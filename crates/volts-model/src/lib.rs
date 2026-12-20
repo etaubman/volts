@@ -2,13 +2,17 @@
 
 mod analytics;
 mod apply;
+mod bench;
+mod compiled;
 mod conflate;
 mod filter;
 mod filter_expr;
 mod gates;
 mod inspector;
 mod oracle;
+mod partition;
 mod patch;
+mod query;
 mod record;
 mod repair;
 mod snapshot;
@@ -18,6 +22,8 @@ mod volatile_log;
 
 pub use analytics::{section12_fixture, window_stats, EventType, MarketEvent, WindowStats};
 pub use apply::apply_mutations;
+pub use bench::run_bench;
+pub use compiled::{verify_x04, CompiledFilter, CompiledPlan};
 pub use conflate::{ConflationEngine, DeliveryMode, VirtualClock};
 pub use filter::{order_row_json, Filter, FilterError};
 pub use filter_expr::{eval_expr, parse_expr, Expr, ParseError};
@@ -30,10 +36,14 @@ pub use oracle::{
     apply_mutation_to_store, transitions_for_mutation, AppliedTransition, MaterializedRow,
     OracleState, PartitionOracle, RemovalReason, ReplayResult, SnapshotResult,
 };
+pub use partition::PartitionScheduler;
 pub use patch::{apply_patch_ops, PatchOp, RecordPatch};
+pub use query::{
+    verify_v05_indexed, verify_v16, verify_x05, ExplainPlan, IndexedStore, PlanFamily,
+};
 pub use record::{checked_add_i64, OrderRow, StateMutation};
 pub use repair::{KeyRepairState, SubmitOutcome};
 pub use snapshot::{SnapshotHandoff, SnapshotReplayer};
 pub use store::{digest_state, EventKind, EventRecord, OwnerStore};
-pub use trace::run_hand_worked_f0_trace;
+pub use trace::{f0_mutations, run_hand_worked_f0_trace};
 pub use volatile_log::{AppliedCursor, RetainedEntry, VolatilePartitionLog};

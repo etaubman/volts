@@ -1,3 +1,4 @@
+mod f5_gates;
 mod fixtures;
 mod parity;
 mod r1_gates;

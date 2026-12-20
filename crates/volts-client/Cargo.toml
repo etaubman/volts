@@ -1,0 +1,11 @@
+[package]
+name = "volts-client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Native Rust client with flux.bin.v1 decoder (F5)"
+publish = false
+
+[dependencies]
+volts-protocol = { path = "../volts-protocol" }
+serde_json = { workspace = true }

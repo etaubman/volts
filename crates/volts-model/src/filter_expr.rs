@@ -439,6 +439,68 @@ pub fn eval_expr(expr: &Expr, row: &Value) -> TriBool {
     }
 }
 
+pub(crate) fn compare_field_value(
+    row: &Value,
+    path: &[String],
+    op: CmpOp,
+    literal: &Literal,
+) -> TriBool {
+    compare_field(row, path, op, literal)
+}
+
+/// Field presence helpers for compiled evaluation (no string keys on hot path).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FieldPresence {
+    Missing,
+    Null,
+    Present,
+}
+
+pub(crate) fn field_presence(row: &Value, path: &[String]) -> FieldPresence {
+    match field_value(row, path) {
+        FieldVal::Missing => FieldPresence::Missing,
+        FieldVal::Null => FieldPresence::Null,
+        FieldVal::Value(_) => FieldPresence::Present,
+    }
+}
+
+impl FieldPresence {
+    pub fn is_null(self) -> TriBool {
+        if matches!(self, FieldPresence::Null) {
+            TriBool::True
+        } else {
+            TriBool::False
+        }
+    }
+
+    pub fn is_missing(self) -> TriBool {
+        if matches!(self, FieldPresence::Missing) {
+            TriBool::True
+        } else {
+            TriBool::False
+        }
+    }
+
+    pub fn is_missing_bool(self) -> bool {
+        matches!(self, FieldPresence::Missing)
+    }
+
+    pub fn is_null_bool(self) -> bool {
+        matches!(self, FieldPresence::Null)
+    }
+
+    pub fn as_value(self, row: &Value, path: &[String]) -> Option<Value> {
+        match field_value(row, path) {
+            FieldVal::Value(v) => Some(v),
+            _ => None,
+        }
+    }
+}
+
+pub(crate) fn literals_equal_json(lit: &Literal, v: &Value) -> bool {
+    literals_equal_value(lit, v)
+}
+
 fn compare_field(row: &Value, path: &[String], op: CmpOp, literal: &Literal) -> TriBool {
     let fv = field_value(row, path);
     match fv {

@@ -125,15 +125,16 @@ pub fn verify_v05() -> Result<()> {
         exprs.len(),
         rows.len()
     );
+    super::query::verify_v05_indexed()?;
     Ok(())
 }
 
-struct GeneratedExpr {
-    source: String,
-    ast: Expr,
+pub(crate) struct GeneratedExpr {
+    pub(crate) source: String,
+    pub(crate) ast: Expr,
 }
 
-fn generate_v05_expressions(count: usize) -> Result<Vec<GeneratedExpr>> {
+pub(crate) fn generate_v05_expressions(count: usize) -> Result<Vec<GeneratedExpr>> {
     let seeds = [
         "/region = 'EMEA'",
         "/status != 'FILLED'",
@@ -156,7 +157,7 @@ fn generate_v05_expressions(count: usize) -> Result<Vec<GeneratedExpr>> {
     Ok(out)
 }
 
-fn generate_v05_rows(count: usize) -> Vec<serde_json::Value> {
+pub(crate) fn generate_v05_rows(count: usize) -> Vec<serde_json::Value> {
     let mut rows = Vec::with_capacity(count);
     for i in 0..count {
         let mut map = serde_json::Map::new();

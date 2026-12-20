@@ -2,6 +2,7 @@ export * from "./types.js";
 export * from "./parse.js";
 export * from "./session.js";
 export * from "./snapshot_epoch.js";
+export * from "./binary.js";
 export * from "./reducer.js";
 export * from "./versioned_reducer.js";
 export * from "./analytics.js";

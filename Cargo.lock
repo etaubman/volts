@@ -1498,12 +1498,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "volts-client"
+version = "0.0.0-f1"
+dependencies = [
+ "serde_json",
+ "volts-protocol",
+]
+
+[[package]]
 name = "volts-conformance"
 version = "0.0.0-f1"
 dependencies = [
  "serde_json",
  "volts-model",
  "volts-sim",
+]
+
+[[package]]
+name = "volts-embed"
+version = "0.0.0-f1"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "volts-model",
+ "volts-types",
 ]
 
 [[package]]
@@ -1578,8 +1596,11 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "volts-client",
+ "volts-embed",
  "volts-instrument",
  "volts-model",
+ "volts-protocol",
  "volts-sim",
  "walkdir",
 ]

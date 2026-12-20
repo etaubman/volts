@@ -40,10 +40,24 @@ V14,F4,conflated subscriptions+virtual clock,volts-xtask verify --id V14,crates/
 X01,F4-F5,crates/volts-instrument/fastpath.rs,volts-xtask verify --id X01,cargo run --locked -p volts-xtask --release -- verify --id X01,codex,DONE
 X02,F4-F5,crates/volts-instrument/topology.rs,volts-xtask verify --id X02,target/evidence/X02/histogram.json,codex,DONE
 X03,F4-F5,crates/volts-instrument/channel.rs,volts-xtask verify --id X03,cargo run --locked -p volts-xtask --release -- verify --id X03,codex,DONE
-X04,F4-F5,portable Filter scan oracle (FilterEvaluator),volts-xtask verify --id X04,cargo run --locked -p volts-xtask -- verify --id X04 (BLOCKED),codex,BLOCKED
-X05,F4-F5,planned: composite/prefix/inverted indexes,volts-xtask verify --id X05,cargo run --locked -p volts-xtask -- verify --id X05 (BLOCKED),codex,BLOCKED
+X04,F4-F5,crates/volts-model/compiled.rs,volts-xtask verify --id X04,cargo run --locked -p volts-xtask --release -- verify --id X04,codex,DONE
+X05,F4-F5,crates/volts-model/query.rs,volts-xtask verify --id X05,cargo run --locked -p volts-xtask --release -- verify --id X05,codex,DONE
 X06,F6-F7,planned: Prometheus/OTLP observability,volts-xtask verify --id X06,cargo run --locked -p volts-xtask -- verify --id X06 (BLOCKED),codex,BLOCKED
-X07,F4-F5,planned: embedded Rust application library,volts-xtask verify --id X07,cargo run --locked -p volts-xtask -- verify --id X07 (BLOCKED),codex,BLOCKED
+X07,F4-F5,crates/volts-embed,volts-xtask verify --id X07,cargo run --locked -p volts-xtask --release -- verify --id X07,codex,DONE
+F5.1,F5,crates/volts-model/query.rs,V05+V16+P04,cargo run --locked -p volts-xtask --release -- verify --id V05, codex,DONE
+F5.2,F5,crates/volts-protocol/binary.rs+volts-client+clients/typescript/binary.ts,V15,cargo run --locked -p volts-xtask --release -- verify --id V15,codex,DONE
+F5.3,F5,crates/volts-model/partition.rs+bench.rs,B01-B08,cargo run --locked -p volts-xtask --release -- verify --id B01,codex,DONE
+V15,F5,flux.bin.v1 framing,volts-xtask verify --id V15,crates/volts-protocol/src/binary.rs,codex,DONE
+V16,F5,indexed pagination+rebuild,volts-xtask verify --id V16,crates/volts-model/src/query.rs,codex,DONE
+P04,F5,concurrent snapshots under load,volts-xtask verify --id P04,target/evidence/P04/,codex,DONE
+B01,F5,bench simple pub/sub,volts-xtask verify --id B01,target/evidence/B01/,codex,DONE
+B02,F5,bench fan-out characterize,volts-xtask verify --id B02,target/evidence/B02/,codex,DONE
+B03,F5,bench many publishers,volts-xtask verify --id B03,target/evidence/B03/,codex,DONE
+B04,F5,bench keyed updates,volts-xtask verify --id B04,target/evidence/B04/,codex,DONE
+B05,F5,bench filtering,volts-xtask verify --id B05,target/evidence/B05/,codex,DONE
+B06,F5,bench deltas characterize,volts-xtask verify --id B06,target/evidence/B06/,codex,DONE
+B07,F5,bench snapshot characterize,volts-xtask verify --id B07,target/evidence/B07/,codex,DONE
+B08,F5,bench conflation characterize,volts-xtask verify --id B08,target/evidence/B08/,codex,DONE
 X08,F6-F7,planned: durable scheduled priority queues,volts-xtask verify --id X08,cargo run --locked -p volts-xtask -- verify --id X08 (BLOCKED),codex,BLOCKED
 X09,F8-F9,planned: multi-language bindings,volts-xtask verify --id X09,cargo run --locked -p volts-xtask -- verify --id X09 (BLOCKED),codex,BLOCKED
 X10,F8-F9,planned: Arrow/Parquet/CLI,volts-xtask verify --id X10,cargo run --locked -p volts-xtask -- verify --id X10 (BLOCKED),codex,BLOCKED

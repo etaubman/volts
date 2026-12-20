@@ -15,6 +15,9 @@ pub fn run(id: &str) -> Result<()> {
         "X01" => volts_instrument::verify_x01(),
         "X02" => volts_instrument::verify_x02(),
         "X03" => volts_instrument::verify_x03(),
+        "X04" => volts_model::verify_x04().map_err(|e| anyhow::anyhow!(e)),
+        "X05" => volts_model::verify_x05().map_err(|e| anyhow::anyhow!(e)),
+        "X07" => volts_embed::verify_x07().map_err(|e| anyhow::anyhow!(e)),
         _ => blocked(id),
     }
 }

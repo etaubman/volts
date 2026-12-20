@@ -1,0 +1,13 @@
+[package]
+name = "volts-embed"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "In-process embeddable Volts node API (Addendum X07)"
+publish = false
+
+[dependencies]
+volts-model = { path = "../volts-model" }
+volts-types = { path = "../volts-types" }
+serde_json = { workspace = true }
+anyhow = { workspace = true }

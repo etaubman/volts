@@ -6,6 +6,8 @@ members = [
     "crates/volts-model",
     "crates/volts-protocol",
     "crates/volts-broker",
+    "crates/volts-embed",
+    "crates/volts-client",
     "tools/sim",
     "xtask",
     "tests/conformance",

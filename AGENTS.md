@@ -19,6 +19,8 @@
 | `crates/volts-model` | Independent sequential reference oracle |
 | `crates/volts-protocol` | v1 framing and limits |
 | `crates/volts-broker` | R1 JSON WebSocket broker + health/metrics |
+| `crates/volts-client` | Rust `flux.bin.v1` decoder (F5) |
+| `crates/volts-embed` | In-process embeddable engine API (X07) |
 | `tools/sim` | Deterministic synthetic event generator |
 | `clients/typescript` | TypeScript wire client SDK |
 | `apps/console` | Embedded operations UI shell |
@@ -37,7 +39,7 @@
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
-cargo run --locked -p volts-xtask --release -- verify --id V01   # … through V14, P01–P03, U01–U05, X01–X03
+cargo run --locked -p volts-xtask --release -- verify --id V01   # … through V16, P01–P04, B01–B08, U01–U05, X01–X07
 cargo run --locked -p volts-xtask --release -- r1-evidence
 cd clients/typescript && npm run build && npm test
 cd apps/console && npm run typecheck && npm run build
