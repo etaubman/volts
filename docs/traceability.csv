@@ -16,7 +16,11 @@ V05,F2,full R1 filter grammar oracle,volts-xtask verify --id V05,crates/volts-mo
 V06,F2,atomic snapshot handoff,volts-xtask verify --id V06,crates/volts-model/src/snapshot.rs,codex,DONE
 V07,F2,membership transitions+OOF,volts-xtask verify --id V07,crates/volts-model/src/gates.rs,codex,DONE
 F0-F3-instr,R1,crates/volts-instrument+metrics,F2 gates,crates/volts-instrument; /metrics instrumentation field,codex,DONE
-C01,F0,spec/parity/capabilities.yaml,parity_report,xtask parity,codex,BLOCKED_REFERENCE
+C01,F12,spec/v1/coverage-matrix.json+docs/COVERAGE-MATRIX.md,C01,cargo run --locked -p volts-xtask --release -- verify --id C01,target/evidence/C01/,codex,DONE
+C02,F12,crates/volts-parity differential harness,C02,cargo run --locked -p volts-xtask --release -- verify --id C02,target/evidence/C02/,codex,DONE
+C03,F12,crates/volts-parity decision+docs/PARITY-DECISION.md,C03,cargo run --locked -p volts-xtask --release -- verify --id C03,target/evidence/C03/,codex,DONE
+C04,F12,crates/volts-parity perf_lab,C04,cargo run --locked -p volts-xtask --release -- verify --id C04,target/evidence/C04/,codex,DONE
+C05,F12,crates/volts-parity stats fail-closed reference broker claims,C05,cargo run --locked -p volts-xtask --release -- verify --id C05,target/evidence/C05/,codex,DONE
 F3.1,R1,crates/volts-model/volatile_log.rs+volts-broker,V08-V10,cargo run --locked -p volts-xtask --release -- verify --id V08, codex,DONE
 F3.2,R1,clients/typescript+apps/console,U04-U05,npm test + console build,codex,DONE
 F3.3,R1,xtask/r1_gates.rs,P01-P03,cargo run --locked -p volts-xtask --release -- verify --id P01, codex,DONE
@@ -93,4 +97,4 @@ V24,F11,upgrade+trace audit+DR rehearsal+downgrade refuse,volts-xtask verify --i
 P07,F11,crates/volts-qualify/soak.rs,volts-xtask verify --id P07,target/evidence/P07/manifest.json,codex,DONE
 X13,F10-F11,crates/volts-cluster/multisite.rs,volts-xtask verify --id X13,target/evidence/X13/manifest.json,codex,DONE
 X14,F10-F11,crates/volts-protocol/profiles.rs+volts-model/ordering.rs,volts-xtask verify --id X14,target/evidence/X14/manifest.json,codex,DONE
-X15,F12,planned: qualification accounting,volts-xtask verify --id X15,cargo run --locked -p volts-xtask -- verify --id X15 (BLOCKED),codex,BLOCKED
+X15,F12,crates/volts-parity accounting+X15 gate,X15,cargo run --locked -p volts-xtask --release -- verify --id X15,target/evidence/C03/,codex,DONE

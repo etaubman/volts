@@ -1,0 +1,16 @@
+[package]
+name = "volts-parity"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "reference parity differential harness, coverage matrix, perf lab, and statistical gates (C01–C05)"
+publish = false
+
+[dependencies]
+volts-model = { path = "../volts-model" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+anyhow = { workspace = true }
+thiserror = { workspace = true }

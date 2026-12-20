@@ -2954,6 +2954,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "volts-parity"
+version = "0.0.0-f1"
+dependencies = [
+ "anyhow",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.21",
+ "volts-model",
+]
+
+[[package]]
 name = "volts-policy"
 version = "0.0.0-f1"
 dependencies = [
@@ -3112,6 +3125,7 @@ dependencies = [
  "volts-embed",
  "volts-instrument",
  "volts-model",
+ "volts-parity",
  "volts-policy",
  "volts-protocol",
  "volts-qualify",

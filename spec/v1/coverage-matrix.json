@@ -1,0 +1,264 @@
+{
+  "version": "1.0.0",
+  "generated_from": "spec/parity/capabilities.yaml + R1-R4 verification gates",
+  "reference": {
+    "reference_build": "UNKNOWN",
+    "attach_status": "EXTERNAL_UNATTACHED",
+    "reference_endpoint_env": "REFERENCE_ENDPOINT",
+    "notes": "No licensed reference broker binary in CI. Rows marked BLOCKED_REFERENCE await an authorized external runner; oracle-verified rows use volts-model."
+  },
+  "gaps": [
+    {
+      "id": "G01",
+      "title": "Durable derived streams for views and OOF",
+      "status": "INTENTIONAL_GAP",
+      "evidence": "docs/REQUIREMENTS.md §24 C06"
+    },
+    {
+      "id": "G02",
+      "title": "Aggregated subscription bookmark replay",
+      "status": "INTENTIONAL_GAP",
+      "evidence": "docs/REQUIREMENTS.md §24 C06"
+    },
+    {
+      "id": "G03",
+      "title": "Session-scoped multi-source ad hoc aggregation",
+      "status": "INTENTIONAL_GAP",
+      "evidence": "docs/REQUIREMENTS.md §24 C06"
+    },
+    {
+      "id": "G04",
+      "title": "Nested delta CPU optimization target",
+      "status": "INTENTIONAL_GAP",
+      "evidence": "docs/REQUIREMENTS.md §24 C06"
+    },
+    {
+      "id": "G05",
+      "title": "Highly selective overlapping subscription index",
+      "status": "INTENTIONAL_GAP",
+      "evidence": "docs/REQUIREMENTS.md §24 C06"
+    },
+    {
+      "id": "G06",
+      "title": "Snapshot/replay contention tail latency",
+      "status": "INTENTIONAL_GAP",
+      "evidence": "docs/REQUIREMENTS.md §24 C06"
+    }
+  ],
+  "rows": [
+    {
+      "id": "C01-CONN-001",
+      "family": "Connections and framing",
+      "title": "WebSocket JSON subprotocol negotiation",
+      "implementation_status": "IMPLEMENTED",
+      "verification_gates": ["V01", "V03"],
+      "oracle": "volts-broker",
+      "reference_verdict": "BLOCKED_REFERENCE",
+      "divergence": "flux.json.v1 subprotocol string frozen per ADR",
+      "fixture": "fixtures/wire/hello-accepted.jsonl"
+    },
+    {
+      "id": "C01-CONN-002",
+      "family": "Connections and framing",
+      "title": "Binary flux.bin.v1 framing",
+      "implementation_status": "IMPLEMENTED",
+      "verification_gates": ["V15"],
+      "oracle": "volts-protocol",
+      "reference_verdict": "BLOCKED_REFERENCE",
+      "divergence": null,
+      "fixture": "fixtures/binary/golden-welcome.bin"
+    },
+    {
+      "id": "C01-PUB-001",
+      "family": "Publish and subscribe",
+      "title": "Deterministic synthetic workload",
+      "implementation_status": "IMPLEMENTED",
+      "verification_gates": ["V02"],
+      "oracle": "volts-sim",
+      "reference_verdict": "ORACLE_VERIFIED",
+      "divergence": null,
+      "fixture": null
+    },
+    {
+      "id": "C01-PUB-002",
+      "family": "Publish and subscribe",
+      "title": "Volatile replay and resume cursors",
+      "implementation_status": "IMPLEMENTED",
+      "verification_gates": ["V08", "V09", "V10"],
+      "oracle": "volts-model",
+      "reference_verdict": "ORACLE_VERIFIED",
+      "divergence": null,
+      "fixture": "fixtures/hand-worked/f0-accepted.jsonl"
+    },
+    {
+      "id": "C01-PAY-001",
+      "family": "Payloads",
+      "title": "JSON payload validation and scaled integers",
+      "implementation_status": "IMPLEMENTED",
+      "verification_gates": ["V04"],
+      "oracle": "volts-model",
+      "reference_verdict": "ORACLE_VERIFIED",
+      "divergence": "FIX/NVFIX/XML/BSON/BFlat not in R1-R4 scope"
+    },
+    {
+      "id": "C01-PAY-002",
+      "family": "Payloads",
+      "title": "Extended wire payload formats (FIX, Protobuf, ...)",
+      "implementation_status": "NOT_STARTED",
+      "verification_gates": [],
+      "oracle": "n/a",
+      "reference_verdict": "BLOCKED_REFERENCE",
+      "divergence": "Documented intentional wire gap"
+    },
+    {
+      "id": "C01-SOW-001",
+      "family": "SOW",
+      "title": "Filtered snapshot + live handoff",
+      "implementation_status": "IMPLEMENTED",
+      "verification_gates": ["V06", "C02"],
+      "oracle": "volts-model",
+      "reference_verdict": "ORACLE_VERIFIED",
+      "fixture": "fixtures/hand-worked/f0-accepted.jsonl"
+    },
+    {
+      "id": "C01-SOW-002",
+      "family": "SOW",
+      "title": "Out-of-focus FILTER_EXIT vs DELETE",
+      "implementation_status": "IMPLEMENTED",
+      "verification_gates": ["V07", "C02"],
+      "oracle": "volts-model",
+      "reference_verdict": "ORACLE_VERIFIED",
+      "fixture": "fixtures/hand-worked/f0-accepted.jsonl"
+    },
+    {
+      "id": "C01-SOW-003",
+      "family": "SOW",
+      "title": "Patch and CAS mutations",
+      "implementation_status": "IMPLEMENTED",
+      "verification_gates": ["V13", "C02"],
+      "oracle": "volts-model",
+      "reference_verdict": "ORACLE_VERIFIED",
+      "divergence": null
+    },
+    {
+      "id": "C01-DEL-001",
+      "family": "Delivery",
+      "title": "Resume cursor idempotency",
+      "implementation_status": "IMPLEMENTED",
+      "verification_gates": ["V10", "C02"],
+      "oracle": "volts-model",
+      "reference_verdict": "ORACLE_VERIFIED",
+      "fixture": "fixtures/hand-worked/f0-accepted.jsonl"
+    },
+    {
+      "id": "C01-DEL-002",
+      "family": "Delivery",
+      "title": "Conflated latest-value delivery",
+      "implementation_status": "IMPLEMENTED",
+      "verification_gates": ["V14", "C02"],
+      "oracle": "volts-model",
+      "reference_verdict": "ORACLE_VERIFIED",
+      "divergence": null
+    },
+    {
+      "id": "C01-JRN-001",
+      "family": "Journal",
+      "title": "Durable journal recovery and replay",
+      "implementation_status": "IMPLEMENTED",
+      "verification_gates": ["V17", "V18", "V19"],
+      "oracle": "volts-storage",
+      "reference_verdict": "ORACLE_VERIFIED",
+      "divergence": null
+    },
+    {
+      "id": "C01-AN-001",
+      "family": "Analytics",
+      "title": "Incremental views and joins",
+      "implementation_status": "IMPLEMENTED",
+      "verification_gates": ["V20", "P06"],
+      "oracle": "volts-views",
+      "reference_verdict": "ORACLE_VERIFIED",
+      "divergence": "G02/G03 bookmark and multi-source gaps documented"
+    },
+    {
+      "id": "C01-QUE-001",
+      "family": "Queues",
+      "title": "Durable work queues and leases",
+      "implementation_status": "IMPLEMENTED",
+      "verification_gates": ["V21", "X08"],
+      "oracle": "volts-storage",
+      "reference_verdict": "ORACLE_VERIFIED",
+      "divergence": null
+    },
+    {
+      "id": "C01-HA-001",
+      "family": "HA",
+      "title": "Raft replication and failover lab",
+      "implementation_status": "IMPLEMENTED",
+      "verification_gates": ["V23", "X13", "X14"],
+      "oracle": "volts-cluster",
+      "reference_verdict": "ORACLE_VERIFIED",
+      "divergence": "Leaderless partition availability differs from reference broker; recorded in COMPATIBILITY.md"
+    },
+    {
+      "id": "C01-OPS-001",
+      "family": "Operational surface",
+      "title": "Policy, audit, and console operations",
+      "implementation_status": "IMPLEMENTED",
+      "verification_gates": ["V22", "U06"],
+      "oracle": "volts-policy",
+      "reference_verdict": "ORACLE_VERIFIED",
+      "divergence": null
+    },
+    {
+      "id": "C01-OPS-002",
+      "family": "Operational surface",
+      "title": "Upgrade, trace audit, soak qualification",
+      "implementation_status": "IMPLEMENTED",
+      "verification_gates": ["V24", "P07"],
+      "oracle": "volts-qualify",
+      "reference_verdict": "ORACLE_VERIFIED",
+      "divergence": null
+    },
+    {
+      "id": "C01-WIRE-001",
+      "family": "Wire and filters",
+      "title": "Full R1 filter grammar",
+      "implementation_status": "IMPLEMENTED",
+      "verification_gates": ["V05", "V07"],
+      "oracle": "volts-model",
+      "reference_verdict": "ORACLE_VERIFIED",
+      "divergence": null
+    },
+    {
+      "id": "C01-WIRE-002",
+      "family": "Wire and filters",
+      "title": "Compiled filter plans (X04)",
+      "implementation_status": "IMPLEMENTED",
+      "verification_gates": ["X04"],
+      "oracle": "volts-model",
+      "reference_verdict": "ORACLE_VERIFIED",
+      "divergence": null
+    },
+    {
+      "id": "C01-BENCH-001",
+      "family": "Publish and subscribe",
+      "title": "Native benchmark characterize B01-B08",
+      "implementation_status": "IMPLEMENTED",
+      "verification_gates": ["B01", "B02", "B03", "B04", "B05", "B06", "B07", "B08"],
+      "oracle": "volts-model",
+      "reference_verdict": "ORACLE_VERIFIED",
+      "divergence": "No head-to-head reference broker numbers without EXTERNAL endpoint"
+    },
+    {
+      "id": "C01-PERF-001",
+      "family": "Delivery",
+      "title": "C04 performance laboratory histograms",
+      "implementation_status": "IMPLEMENTED",
+      "verification_gates": ["C04", "C05"],
+      "oracle": "volts-parity",
+      "reference_verdict": "ORACLE_VERIFIED",
+      "divergence": "Comparative reference broker claims fail-closed in C05"
+    }
+  ]
+}

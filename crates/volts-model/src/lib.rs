@@ -46,6 +46,9 @@ pub use query::{
 pub use record::{checked_add_i64, OrderRow, StateMutation};
 pub use repair::{KeyRepairState, SubmitOutcome};
 pub use snapshot::{SnapshotHandoff, SnapshotReplayer};
-pub use store::{digest_state, EventKind, EventRecord, OwnerStore};
+pub use store::{
+    digest_state, transitions_for_mutation as owner_transitions_for_mutation, EventKind,
+    EventRecord, OwnerStore, PreparedMutation,
+};
 pub use trace::{f0_mutations, run_hand_worked_f0_trace};
 pub use volatile_log::{AppliedCursor, RetainedEntry, VolatilePartitionLog};

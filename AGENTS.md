@@ -34,6 +34,7 @@
 | `crates/volts-cli` | Developer CLI and analytical exports (X10) |
 | `crates/volts-policy` | Identity, authorization policy, audit, runtime profiles (F9) |
 | `crates/volts-wasm` | Sandboxed WASM transform isolation (X11) |
+| `crates/volts-parity` | reference parity matrix, differential harness, perf lab, C01–C05 |
 | `tools/sim` | Deterministic synthetic event generator |
 | `clients/typescript` | TypeScript wire client SDK |
 | `apps/console` | Embedded operations UI shell |
@@ -52,7 +53,7 @@
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
-cargo run --locked -p volts-xtask --release -- verify --id V01   # … through V24, P01–P07, B01–B08, U01–U06, X01–X14
+cargo run --locked -p volts-xtask --release -- verify --id V01   # … through V24, P01–P07, B01–B08, U01–U06, C01–C05, X01–X15
 cargo run --locked -p volts-xtask --release -- r1-evidence
 cargo run --locked -p volts-xtask --release -- r3-evidence
 cargo run --locked -p volts-xtask --release -- r4-evidence

@@ -26,6 +26,14 @@ pub fn run(id: &str) -> Result<()> {
         "X12" => volts_shm::verify_x12().map_err(|e| anyhow::anyhow!(e)),
         "X13" => volts_cluster::verify_x13().map_err(|e| anyhow::anyhow!(e)),
         "X14" => volts_model::verify_x14().map_err(|e| anyhow::anyhow!(e)),
+        "X15" => {
+            volts_parity::verify_c01()?;
+            volts_parity::verify_c02()?;
+            volts_parity::verify_c03()?;
+            volts_parity::verify_c04()?;
+            volts_parity::verify_c05()?;
+            volts_parity::verify_x15()
+        }
         _ => blocked(id),
     }
 }

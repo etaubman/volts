@@ -134,3 +134,13 @@ jobs:
         run: cargo run --locked -p volts-xtask -- fixtures digest > fixtures/DIGESTS.sha256
       - name: C01 fail-closed report
         run: cargo run --locked -p volts-xtask -- parity report --formats json
+      - name: R5 C01–C05 parity gates
+        env:
+          VOLTS_CI: "1"
+        run: |
+          cargo run --locked -p volts-xtask --release -- verify --id C01
+          cargo run --locked -p volts-xtask --release -- verify --id C02
+          cargo run --locked -p volts-xtask --release -- verify --id C03
+          cargo run --locked -p volts-xtask --release -- verify --id C04
+          cargo run --locked -p volts-xtask --release -- verify --id C05
+          cargo run --locked -p volts-xtask --release -- verify --id X15
