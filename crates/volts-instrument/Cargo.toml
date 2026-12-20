@@ -1,0 +1,10 @@
+[package]
+name = "volts-instrument"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Allocation, queue telemetry and portable reference hooks (Addendum 01 F0–F3)"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }

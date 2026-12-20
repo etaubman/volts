@@ -1,8 +1,13 @@
 use anyhow::{bail, Context, Result};
-use volts_model::run_hand_worked_f0_trace;
+use volts_model::{run_hand_worked_f0_trace, verify_v04, verify_v05, verify_v06, verify_v07};
 use volts_sim::{canonical_logical_digest, generate_logical_records, golden_rows, SynthConfig};
 
 pub fn run(id: &str) -> Result<()> {
+    if let Some(rest) = id.strip_prefix('X') {
+        if rest.len() == 2 && rest.chars().all(|c| c.is_ascii_digit()) {
+            return crate::x_cases::run(id);
+        }
+    }
     match id {
         "V01" => crate::v01::verify_v01(),
         "V02" => verify_v02(),
@@ -25,8 +30,12 @@ pub fn run(id: &str) -> Result<()> {
             println!("V03 PASS");
             Ok(())
         }
+        "V04" => verify_v04(),
+        "V05" => verify_v05(),
+        "V06" => verify_v06(),
+        "V07" => verify_v07(),
         other => {
-            bail!("verification {other} is not implemented; supported: V01, V02, V03")
+            bail!("verification {other} is not implemented; supported: V01–V07, X01–X15 (fail-closed)")
         }
     }
 }
@@ -72,7 +81,6 @@ fn verify_v02() -> Result<()> {
         bail!("V02 FAIL: golden rows differ for same seed");
     }
 
-    // Hand-worked trace oracle sanity (F0 acceptance).
     let _hw = run_hand_worked_f0_trace();
 
     println!("V02 PASS");

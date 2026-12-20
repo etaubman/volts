@@ -1,0 +1,53 @@
+use anyhow::{bail, Result};
+use serde::Serialize;
+
+#[derive(Debug, Serialize)]
+struct GateEvidence {
+    id: String,
+    status: &'static str,
+    phase: &'static str,
+    gap: &'static str,
+}
+
+pub fn run(id: &str) -> Result<()> {
+    let evidence = GateEvidence {
+        id: id.to_string(),
+        status: "BLOCKED",
+        phase: phase_for(id),
+        gap: gap_for(id),
+    };
+    println!("{}", serde_json::to_string_pretty(&evidence)?);
+    bail!("{id} BLOCKED: not yet implemented ({})", evidence.gap);
+}
+
+fn phase_for(id: &str) -> &'static str {
+    match id {
+        "X01" | "X02" | "X03" | "X04" | "X05" | "X07" => "F4-F5",
+        "X06" | "X08" => "F6-F7",
+        "X09" | "X10" | "X11" => "F8-F9",
+        "X12" | "X13" | "X14" => "F10-F11",
+        "X15" => "F12",
+        _ => "unknown",
+    }
+}
+
+fn gap_for(id: &str) -> &'static str {
+    match id {
+        "X01" => "fixed-schema allocation zero-heap route + pool exhaustion tests",
+        "X02" => "CPU topology, affinity, B01/B04/B13 placement harness",
+        "X03" => "bounded SPSC/MPSC rings with model-checked schedules",
+        "X04" => "compiled bytecode expression engine parity with scan oracle",
+        "X05" => "composite/prefix/inverted indexes with scan oracle",
+        "X06" => "Prometheus/OTLP dashboards, alerts, config lifecycle",
+        "X07" => "embedded public Rust application library (in-process API)",
+        "X08" => "durable scheduled priority queues (V21)",
+        "X09" => "multi-language bindings and schema generation",
+        "X10" => "Arrow/Parquet/Protobuf analytical tooling + CLI",
+        "X11" => "sandboxed WASM transform isolation",
+        "X12" => "Linux shared-memory transport",
+        "X13" => "multi-site DR profiles",
+        "X14" => "ordered-group sequencing profiles",
+        "X15" => "release qualification accounting with reference parity",
+        _ => "unregistered X case",
+    }
+}

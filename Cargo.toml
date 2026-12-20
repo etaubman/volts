@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/volts-types",
+    "crates/volts-instrument",
     "crates/volts-model",
     "crates/volts-protocol",
     "crates/volts-broker",

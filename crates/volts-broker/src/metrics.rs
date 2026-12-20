@@ -1,8 +1,9 @@
 use serde::Serialize;
 use std::sync::atomic::{AtomicU64, Ordering};
+use volts_instrument::{AllocationStats, InstrumentationSnapshot, QueueTelemetry};
 
 /// Throughput counters per stage (requirements §4 step 7).
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Counters {
     pub received: AtomicU64,
     pub rejected: AtomicU64,
@@ -13,6 +14,26 @@ pub struct Counters {
     pub transmitted: AtomicU64,
     pub sdk_applied: AtomicU64,
     pub rendered: AtomicU64,
+    pub allocation: AllocationStats,
+    pub queues: QueueTelemetry,
+}
+
+impl Default for Counters {
+    fn default() -> Self {
+        Self {
+            received: AtomicU64::new(0),
+            rejected: AtomicU64::new(0),
+            deduplicated: AtomicU64::new(0),
+            committed: AtomicU64::new(0),
+            eligible: AtomicU64::new(0),
+            enqueued: AtomicU64::new(0),
+            transmitted: AtomicU64::new(0),
+            sdk_applied: AtomicU64::new(0),
+            rendered: AtomicU64::new(0),
+            allocation: AllocationStats::default(),
+            queues: QueueTelemetry::default(),
+        }
+    }
 }
 
 impl Counters {
@@ -27,6 +48,7 @@ impl Counters {
             transmitted: self.transmitted.load(Ordering::Relaxed),
             sdk_applied: self.sdk_applied.load(Ordering::Relaxed),
             rendered: self.rendered.load(Ordering::Relaxed),
+            instrumentation: InstrumentationSnapshot::capture(&self.allocation, &self.queues),
         }
     }
 }
@@ -42,4 +64,5 @@ pub struct CounterSnapshot {
     pub transmitted: u64,
     pub sdk_applied: u64,
     pub rendered: u64,
+    pub instrumentation: InstrumentationSnapshot,
 }

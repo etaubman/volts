@@ -7,6 +7,10 @@ description = "Independent sequential reference oracle for Volts state and strea
 
 [dependencies]
 volts-types = { path = "../volts-types" }
+volts-instrument = { path = "../volts-instrument" }
 serde = { workspace = true }
 serde_json = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
 thiserror = { workspace = true }
+anyhow = { workspace = true }

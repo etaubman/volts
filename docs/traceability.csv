@@ -8,20 +8,28 @@ Section21,F0,hand-worked trace,hand_worked,fixtures/hand-worked/f0-accepted.json
 F1.1,R1,crates/volts-broker,V03,crates/volts-broker,codex,DONE
 F1.2,R1,clients/typescript+apps/console,V03+fixtures,clients/typescript,codex,DONE
 F1.3,R1,docker-compose+xtask,V01+V03,docker-compose.yml,codex,DONE
+F2.1,R1,crates/volts-model/store.rs+OwnerStore,V04,cargo run --locked -p volts-xtask --release -- verify --id V04,codex,DONE
+F2.2,R1,crates/volts-model/filter_expr.rs,V05+V07,cargo run --locked -p volts-xtask --release -- verify --id V05; verify --id V07,codex,DONE
+F2.3,R1,crates/volts-model/snapshot.rs,V06,cargo run --locked -p volts-xtask --release -- verify --id V06,codex,DONE
+V04,F2,keyed state+CAS+TTL+expire,volts-xtask verify --id V04,crates/volts-model/src/gates.rs,codex,DONE
+V05,F2,full R1 filter grammar oracle,volts-xtask verify --id V05,crates/volts-model/src/filter_expr.rs,codex,DONE
+V06,F2,atomic snapshot handoff,volts-xtask verify --id V06,crates/volts-model/src/snapshot.rs,codex,DONE
+V07,F2,membership transitions+OOF,volts-xtask verify --id V07,crates/volts-model/src/gates.rs,codex,DONE
+F0-F3-instr,R1,crates/volts-instrument+metrics,F2 gates,crates/volts-instrument; /metrics instrumentation field,codex,DONE
 C01,F0,spec/parity/capabilities.yaml,parity_report,xtask parity,codex,BLOCKED_REFERENCE
 P01,F3,bench/profiles/P01.json,P01,NOT_RUN,codex,NOT_RUN
-X01,F4-F5,planned: allocation + buffer ownership (crates TBD); F0-F3 instrumentation prep,volts-xtask verify --id X01,NOT_RUN; deps: F0-F3 allocation instrumentation; gap: not implemented,codex,planned
-X02,F4-F5,"planned: CPU topology discovery, affinity, placement diagnostics",volts-xtask verify --id X02,"NOT_RUN; deps: X01, B01/B04/B13 harness; gap: not implemented",codex,planned
-X03,F4-F5,"planned: bounded channels, SPSC/MPSC rings, credit accounting",volts-xtask verify --id X03,NOT_RUN; deps: X01; gap: not implemented,codex,planned
-X04,F4-F5,planned: compiled typed-AST expression engine + scan interpreter oracle,volts-xtask verify --id X04,NOT_RUN; deps: F2.2 filter grammar (V05); gap: not implemented,codex,planned
-X05,F4-F5,"planned: composite, prefix and inverted indexes, EXPLAIN, online build",volts-xtask verify --id X05,"NOT_RUN; deps: X04, F5.1 indexes; gap: not implemented",codex,planned
-X07,F4-F5,planned: embedded public Rust application library,volts-xtask verify --id X07,NOT_RUN; deps: F1-F3 server state machine; gap: not implemented,codex,planned
-X06,F6-F7,"planned: Prometheus/OTLP observability, dashboards, config lifecycle",volts-xtask verify --id X06,"NOT_RUN; deps: F6 durable journal, P01; gap: not implemented",codex,planned
-X08,F6-F7,"planned: durable scheduled enqueue, priority bands, weighted fairness, redrive",volts-xtask verify --id X08,"NOT_RUN; deps: F9.1/F9.2 durable queues (V21), journal; gap: not implemented (phase F6-F7 per addendum)",codex,planned
-X09,F8-F9,planned: Rust/TypeScript/Java/Python/C++ bindings and schema generation,volts-xtask verify --id X09,"NOT_RUN; deps: F5.2 binary framing, frozen schemas; gap: not implemented",codex,planned
-X10,F8-F9,"planned: Protobuf/Arrow/Parquet, analytical functions, CLI",volts-xtask verify --id X10,"NOT_RUN; deps: F8 views/analytics, F9 policy; gap: not implemented",codex,planned
-X11,F8-F9,"planned: versioned codec/transform interface, sandboxed WASM extensions",volts-xtask verify --id X11,"NOT_RUN; deps: X09 schemas, F6 journal; gap: not implemented",codex,planned
-X12,F10-F11,planned: Linux same-host shared-memory transport,volts-xtask verify --id X12,"NOT_RUN; deps: F5.2 binary framing, F9 auth; gap: not implemented",codex,planned
-X13,F10-F11,"planned: multi-site profiles, async geo replication, disaster recovery",volts-xtask verify --id X13,"NOT_RUN; deps: F10 consensus (V23), backup/restore; gap: not implemented",codex,planned
-X14,F10-F11,planned: partition/topic/ordered-group ordering profiles,volts-xtask verify --id X14,"NOT_RUN; deps: F10 replication, X03; gap: not implemented",codex,planned
-X15,F12,"planned: qualification and release accounting, C01 expansion",volts-xtask verify --id X15,"NOT_RUN; deps: X01-X14, C01, C05, G04-G06; gap: not implemented; missing reference broker evidence blocks R5",codex,planned
+X01,F4-F5,volts-instrument allocation counters; F0-F3 hooks,volts-xtask verify --id X01,cargo run --locked -p volts-xtask -- verify --id X01 (BLOCKED),codex,BLOCKED
+X02,F4-F5,planned: CPU topology discovery and affinity,volts-xtask verify --id X02,cargo run --locked -p volts-xtask -- verify --id X02 (BLOCKED),codex,BLOCKED
+X03,F4-F5,volts-instrument QueueTelemetry; planned rings,volts-xtask verify --id X03,cargo run --locked -p volts-xtask -- verify --id X03 (BLOCKED),codex,BLOCKED
+X04,F4-F5,portable Filter scan oracle (FilterEvaluator),volts-xtask verify --id X04,cargo run --locked -p volts-xtask -- verify --id X04 (BLOCKED),codex,BLOCKED
+X05,F4-F5,planned: composite/prefix/inverted indexes,volts-xtask verify --id X05,cargo run --locked -p volts-xtask -- verify --id X05 (BLOCKED),codex,BLOCKED
+X06,F6-F7,planned: Prometheus/OTLP observability,volts-xtask verify --id X06,cargo run --locked -p volts-xtask -- verify --id X06 (BLOCKED),codex,BLOCKED
+X07,F4-F5,planned: embedded Rust application library,volts-xtask verify --id X07,cargo run --locked -p volts-xtask -- verify --id X07 (BLOCKED),codex,BLOCKED
+X08,F6-F7,planned: durable scheduled priority queues,volts-xtask verify --id X08,cargo run --locked -p volts-xtask -- verify --id X08 (BLOCKED),codex,BLOCKED
+X09,F8-F9,planned: multi-language bindings,volts-xtask verify --id X09,cargo run --locked -p volts-xtask -- verify --id X09 (BLOCKED),codex,BLOCKED
+X10,F8-F9,planned: Arrow/Parquet/CLI,volts-xtask verify --id X10,cargo run --locked -p volts-xtask -- verify --id X10 (BLOCKED),codex,BLOCKED
+X11,F8-F9,planned: WASM transform isolation,volts-xtask verify --id X11,cargo run --locked -p volts-xtask -- verify --id X11 (BLOCKED),codex,BLOCKED
+X12,F10-F11,planned: shared-memory transport,volts-xtask verify --id X12,cargo run --locked -p volts-xtask -- verify --id X12 (BLOCKED),codex,BLOCKED
+X13,F10-F11,planned: multi-site DR profiles,volts-xtask verify --id X13,cargo run --locked -p volts-xtask -- verify --id X13 (BLOCKED),codex,BLOCKED
+X14,F10-F11,planned: ordering profiles,volts-xtask verify --id X14,cargo run --locked -p volts-xtask -- verify --id X14 (BLOCKED),codex,BLOCKED
+X15,F12,planned: qualification accounting,volts-xtask verify --id X15,cargo run --locked -p volts-xtask -- verify --id X15 (BLOCKED),codex,BLOCKED

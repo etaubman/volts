@@ -1447,6 +1447,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+ "volts-instrument",
  "volts-model",
  "volts-protocol",
  "volts-sim",
@@ -1463,12 +1464,24 @@ dependencies = [
 ]
 
 [[package]]
-name = "volts-model"
+name = "volts-instrument"
 version = "0.0.0-f1"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "volts-model"
+version = "0.0.0-f1"
+dependencies = [
+ "anyhow",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
  "thiserror 2.0.21",
+ "volts-instrument",
  "volts-types",
 ]
 

@@ -55,9 +55,10 @@ pub async fn run_stream(cfg: StreamConfig) -> Result<()> {
     let mutations = generate_state_mutations(cfg.seed, cfg.count.min(100_000_000));
     let interval = Duration::from_secs_f64(1.0 / cfg.rate.max(1.0));
 
-    for (i, (_offset, mutation)) in mutations.iter().enumerate().take(cfg.count) {
+    for (i, mutation) in mutations.iter().enumerate().take(cfg.count) {
         let (key, data, delete) = match mutation {
-            volts_model::StateMutation::Replace(row) => (
+            volts_model::StateMutation::Replace(row)
+            | volts_model::StateMutation::ReplaceIf { row, .. } => (
                 row.key.clone(),
                 Some(json!({
                     "region": row.region,
@@ -66,7 +67,9 @@ pub async fn run_stream(cfg: StreamConfig) -> Result<()> {
                 })),
                 false,
             ),
-            volts_model::StateMutation::Delete { key } => (key.clone(), None, true),
+            volts_model::StateMutation::Delete { key }
+            | volts_model::StateMutation::DeleteIf { key, .. }
+            | volts_model::StateMutation::Expire { key, .. } => (key.clone(), None, true),
         };
         let rid = format!("pub-{i}");
         let frame = if delete {

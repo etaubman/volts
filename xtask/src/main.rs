@@ -2,6 +2,7 @@ mod fixtures;
 mod parity;
 mod v01;
 mod verify;
+mod x_cases;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};

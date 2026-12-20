@@ -32,6 +32,12 @@ jobs:
         run: cargo run --locked -p volts-xtask -- verify --id V02
       - name: V03 verify
         run: cargo run --locked -p volts-xtask -- verify --id V03
+      - name: V04–V07 verify
+        run: |
+          cargo run --locked -p volts-xtask --release -- verify --id V04
+          cargo run --locked -p volts-xtask --release -- verify --id V05
+          cargo run --locked -p volts-xtask --release -- verify --id V06
+          cargo run --locked -p volts-xtask --release -- verify --id V07
       - uses: actions/setup-node@v4
         with:
           node-version: "22"

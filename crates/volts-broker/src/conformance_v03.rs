@@ -15,9 +15,11 @@ pub async fn verify_v03() -> Result<()> {
     let mut filtered = PartitionOracle::new(filter);
     let mut full_count = 0usize;
     let mut filtered_count = 0usize;
-    for (offset, mutation) in &mutations {
-        full_count += full.commit(*offset, mutation.clone())?.len();
-        filtered_count += filtered.commit(*offset, mutation.clone())?.len();
+    for mutation in &mutations {
+        let offset = full.state().committed_offset() + 1;
+        full_count += full.commit(offset, mutation.clone())?.len();
+        let offset = filtered.state().committed_offset() + 1;
+        filtered_count += filtered.commit(offset, mutation.clone())?.len();
     }
     if full_count == 0 || filtered_count == 0 {
         bail!("V03 FAIL: oracle produced empty transition stream");

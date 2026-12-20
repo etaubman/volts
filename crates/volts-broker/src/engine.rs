@@ -4,8 +4,8 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 use volts_model::{
-    apply_mutation_to_store, transitions_for_mutation, AppliedTransition, Filter, OracleState,
-    OrderRow, RemovalReason, StateMutation,
+    transitions_for_mutation, AppliedTransition, Filter, OracleState, OrderRow, RemovalReason,
+    StateMutation,
 };
 use volts_types::{ErrorCode, VoltsError};
 
@@ -63,6 +63,16 @@ impl Engine {
 
     fn enqueue(&self, sid: &str, frame: Value) {
         if let Some(tx) = self.deliveries.get(sid) {
+            let depth = self
+                .counters
+                .enqueued
+                .load(std::sync::atomic::Ordering::Relaxed)
+                .saturating_sub(
+                    self.counters
+                        .transmitted
+                        .load(std::sync::atomic::Ordering::Relaxed),
+                );
+            self.counters.queues.set_delivery_depth(depth);
             let _ = tx.send(frame);
             self.counters
                 .enqueued
@@ -187,7 +197,6 @@ impl Engine {
         self.counters
             .received
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let offset = self.state.committed_offset() + 1;
         let mutation = if delete {
             StateMutation::Delete { key: key.clone() }
         } else {
@@ -200,6 +209,7 @@ impl Engine {
             StateMutation::Replace(row)
         };
 
+        let offset = self.state.committed_offset() + 1;
         if self.state.has_applied_offset(offset) {
             self.counters
                 .deduplicated
@@ -211,16 +221,15 @@ impl Engine {
                 "offset": offset.to_string()
             }));
         }
-        if offset != self.state.committed_offset() + 1 {
-            self.counters
-                .rejected
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            return Err(VoltsError::Coded {
-                code: ErrorCode::CursorExpired,
-                message: "out of order publish".into(),
-                retryable: false,
-            });
-        }
+
+        let Some(prepared) = self.state.inner().try_prepare(&mutation)? else {
+            return Ok(json!({
+                "op": "ACK",
+                "rid": rid,
+                "level": "UNCHANGED",
+                "offset": self.state.committed_offset().to_string()
+            }));
+        };
 
         let mut outbound = Vec::new();
         for (sid, def) in self.subscriptions.iter_mut() {
@@ -250,10 +259,13 @@ impl Engine {
             self.enqueue(&sid, frame);
         }
 
-        apply_mutation_to_store(&mut self.state, offset, mutation);
+        self.state.inner_mut().apply_prepared(offset, prepared);
         self.counters
             .committed
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.counters
+            .allocation
+            .record_allocation(mutation.key().map(|k| k.len() as u64).unwrap_or(0));
 
         Ok(json!({
             "op": "ACK",
@@ -340,6 +352,7 @@ fn transition_to_frame(sid: &str, epoch: u32, dseq: u64, t: &AppliedTransition) 
             let reason_str = match reason {
                 RemovalReason::FilterExit => "FILTER_EXIT",
                 RemovalReason::Delete => "DELETE",
+                RemovalReason::Expire => "EXPIRE",
             };
             json!({
                 "op": "REMOVE",
