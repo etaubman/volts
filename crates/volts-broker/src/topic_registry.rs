@@ -65,6 +65,13 @@ impl TopicRegistry {
         names
     }
 
+    pub async fn all_engines(&self) -> Vec<SharedEngine> {
+        let mut engines = vec![self.default_engine.clone()];
+        let guard = self.extra.lock().await;
+        engines.extend(guard.values().cloned());
+        engines
+    }
+
     pub async fn engine_for(&self, topic: Option<&str>) -> SharedEngine {
         let name = topic
             .filter(|t| !t.is_empty())

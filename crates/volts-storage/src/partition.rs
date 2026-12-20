@@ -5,7 +5,9 @@ use std::path::PathBuf;
 use volts_model::{OwnerStore, StateMutation};
 use volts_types::{ErrorCode, VoltsError};
 
-use crate::checkpoint::{load_checkpoint, newest_checkpoint, write_checkpoint, write_manifest};
+use crate::checkpoint::{
+    load_checkpoint, newest_checkpoint, prune_checkpoints, write_checkpoint, write_manifest,
+};
 use crate::failpoint::{check, FailPoint};
 use crate::format::{JournalEntry, JournalOutcome, Manifest};
 use crate::journal::{apply_entry_to_store, replay_dir, JournalWriter};
@@ -33,6 +35,13 @@ pub enum DurableError {
     Producer(&'static str),
 }
 
+/// Latest installed checkpoint (hot path); populated at open and after each checkpoint.
+#[derive(Debug, Clone)]
+pub struct LatestCheckpoint {
+    pub offset: u64,
+    pub file_name: String,
+}
+
 pub struct DurablePartition {
     pub dir: PathBuf,
     pub generation: [u8; 16],
@@ -43,6 +52,7 @@ pub struct DurablePartition {
     pub published_offset: u64,
     pub staged: Option<StagedWrite>,
     pub recovery_status: String,
+    latest_checkpoint: Option<LatestCheckpoint>,
 }
 
 #[derive(Debug, Clone)]
@@ -63,12 +73,21 @@ impl DurablePartition {
         let mut store = OwnerStore::default();
         let mut recovery_status = "clean".into();
         let mut cut = 0u64;
+        let mut latest_checkpoint = None;
         if let Some(cp) = newest_checkpoint(&dir) {
+            let file_name = cp
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
             match load_checkpoint(&cp) {
                 Ok(body) => {
                     cut = body.cut_offset;
                     store = body.store;
                     recovery_status = format!("restored_checkpoint_{cut}");
+                    latest_checkpoint = Some(LatestCheckpoint {
+                        offset: cut,
+                        file_name,
+                    });
                 }
                 Err(_) => recovery_status = "checkpoint_invalid".into(),
             }
@@ -85,6 +104,7 @@ impl DurablePartition {
             journal,
             staged: None,
             recovery_status,
+            latest_checkpoint,
         };
         let stats = replay_dir(&part.dir, &mut part.store, cut)?;
         part.published_offset = part.store.committed_offset();
@@ -103,9 +123,12 @@ impl DurablePartition {
             partition: self.partition,
             committed_offset: self.store.committed_offset(),
             retention_floor: 0,
-            checkpoint_path: newest_checkpoint(&self.dir)
-                .map(|p| p.file_name().unwrap().to_string_lossy().into_owned()),
-            checkpoint_offset: self.store.committed_offset(),
+            checkpoint_path: self.latest_checkpoint.as_ref().map(|c| c.file_name.clone()),
+            checkpoint_offset: self
+                .latest_checkpoint
+                .as_ref()
+                .map(|c| c.offset)
+                .unwrap_or(0),
             segments: self.journal.segment_refs(),
             state_digest: self.store.state_digest(),
         };
@@ -193,11 +216,25 @@ impl DurablePartition {
         })
     }
 
-    pub fn checkpoint(&mut self) -> Result<u64, DurableError> {
+    /// Write a full SOW checkpoint, prune older snapshots, and refresh the manifest without scanning the directory.
+    pub fn checkpoint(&mut self, retain: usize) -> Result<u64, DurableError> {
         let cut = self.store.committed_offset();
-        write_checkpoint(&self.dir, &self.store, &self.ledger, cut)?;
+        let path = write_checkpoint(&self.dir, &self.store, &self.ledger, cut)?;
+        let file_name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| format!("checkpoint-{cut}.snap"));
+        self.latest_checkpoint = Some(LatestCheckpoint {
+            offset: cut,
+            file_name,
+        });
+        prune_checkpoints(&self.dir, retain)?;
         self.persist_manifest()?;
         Ok(cut)
+    }
+
+    pub fn latest_checkpoint(&self) -> Option<&LatestCheckpoint> {
+        self.latest_checkpoint.as_ref()
     }
 
     pub fn state_digest(&self) -> String {
@@ -210,4 +247,98 @@ pub fn generation_from_str(s: &str) -> [u8; 16] {
     let mut out = [0u8; 16];
     out.copy_from_slice(&h[..16]);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::checkpoint::count_checkpoints;
+    use tempfile::TempDir;
+    use volts_model::OrderRow;
+
+    #[test]
+    fn many_writes_without_checkpoint_do_not_create_snaps() {
+        let dir = TempDir::new().expect("tmpdir");
+        let gen = generation_from_str("cp-test");
+        let mut part = DurablePartition::open(dir.path(), gen).expect("open");
+        for i in 0..1500u64 {
+            let row = OrderRow {
+                key: format!("k{i}"),
+                region: "EMEA".into(),
+                status: "WORKING".into(),
+                filled: Some(i as i64),
+            };
+            part.durable_write(StateMutation::Replace(row), "test", 1, i + 1, i, i)
+                .expect("write");
+        }
+        assert_eq!(
+            count_checkpoints(dir.path()).expect("count"),
+            0,
+            "journal-only writes must not create checkpoint snapshots"
+        );
+    }
+
+    #[test]
+    fn checkpoint_retention_keeps_newest_k() {
+        let dir = TempDir::new().expect("tmpdir");
+        let gen = generation_from_str("retain");
+        let mut part = DurablePartition::open(dir.path(), gen).expect("open");
+        for round in 0..5u64 {
+            let row = OrderRow {
+                key: format!("r{round}"),
+                region: "EMEA".into(),
+                status: "WORKING".into(),
+                filled: Some(round as i64),
+            };
+            part.durable_write(
+                StateMutation::Replace(row),
+                "test",
+                1,
+                round + 1,
+                round,
+                round,
+            )
+            .expect("write");
+            part.checkpoint(2).expect("checkpoint");
+        }
+        assert_eq!(
+            count_checkpoints(dir.path()).expect("count"),
+            2,
+            "retain=2 should leave only two checkpoint files"
+        );
+    }
+
+    #[test]
+    fn restart_recovers_from_checkpoint_and_journal() {
+        let dir = TempDir::new().expect("tmpdir");
+        let gen = generation_from_str("recover");
+        let mut part = DurablePartition::open(dir.path(), gen).expect("open");
+        for i in 0..100u64 {
+            let row = OrderRow {
+                key: format!("k{i}"),
+                region: "EMEA".into(),
+                status: "WORKING".into(),
+                filled: Some(i as i64),
+            };
+            part.durable_write(StateMutation::Replace(row), "test", 1, i + 1, i, i)
+                .expect("write");
+        }
+        part.checkpoint(2).expect("checkpoint");
+        for i in 100..120u64 {
+            let row = OrderRow {
+                key: format!("k{i}"),
+                region: "EMEA".into(),
+                status: "WORKING".into(),
+                filled: Some(i as i64),
+            };
+            part.durable_write(StateMutation::Replace(row), "test", 1, i + 1, i, i)
+                .expect("write");
+        }
+        let digest = part.state_digest();
+        let offset = part.store.committed_offset();
+        drop(part);
+        let restored = DurablePartition::open(dir.path(), gen).expect("reopen");
+        assert_eq!(restored.store.committed_offset(), offset);
+        assert_eq!(restored.state_digest(), digest);
+    }
 }

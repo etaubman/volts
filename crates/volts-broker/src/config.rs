@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use volts_policy::{RuntimeProfile, RuntimeProfileConfig};
 
+use crate::checkpoint_policy::CheckpointPolicy;
 use crate::cluster::ClusterLeadership;
 
 #[derive(Clone)]
@@ -22,6 +23,7 @@ pub struct BrokerConfig {
     pub data_dir: Option<PathBuf>,
     pub cluster: Option<ClusterLeadership>,
     pub disk_pressure: Arc<AtomicBool>,
+    pub checkpoint_policy: CheckpointPolicy,
 }
 
 impl Default for BrokerConfig {
@@ -40,6 +42,7 @@ impl Default for BrokerConfig {
             data_dir: None,
             cluster: None,
             disk_pressure: Arc::new(AtomicBool::new(false)),
+            checkpoint_policy: CheckpointPolicy::default(),
         }
     }
 }

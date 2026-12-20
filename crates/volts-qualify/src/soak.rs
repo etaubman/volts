@@ -169,7 +169,7 @@ fn verify_durable_checkpoint_roundtrip() -> Result<()> {
     part.durable_write(mutation.clone(), "p07", 1, offset, 0, 0)
         .context("durable write")?;
     let digest_before = part.state_digest();
-    let _ = part.checkpoint();
+    let _ = part.checkpoint(2);
     let restored = DurablePartition::open(dir.path(), gen)?;
     if restored.store.committed_offset() != offset {
         bail!(

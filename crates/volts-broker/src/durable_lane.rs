@@ -3,14 +3,22 @@
 use std::path::PathBuf;
 use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use volts_storage::partition::{generation_from_str, DurablePartition};
+
+#[derive(Debug)]
+pub(crate) struct LaneCheckpointState {
+    pub last_at: Instant,
+    pub commits_since: u64,
+}
 
 pub struct DurableLane {
     pub partition_dir: PathBuf,
     pub partition: Mutex<DurablePartition>,
     pub service_snapshot_path: PathBuf,
     pub producer_seq: AtomicU64,
+    pub(crate) checkpoint: Mutex<LaneCheckpointState>,
 }
 
 impl DurableLane {
@@ -27,6 +35,10 @@ impl DurableLane {
             partition: Mutex::new(partition),
             service_snapshot_path: data_dir.join("service_snapshot.json"),
             producer_seq: AtomicU64::new(1),
+            checkpoint: Mutex::new(LaneCheckpointState {
+                last_at: Instant::now(),
+                commits_since: 0,
+            }),
         }))
     }
 

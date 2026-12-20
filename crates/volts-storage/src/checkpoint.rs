@@ -83,6 +83,49 @@ pub fn write_checkpoint(
     Ok(final_path)
 }
 
+/// Remove older `checkpoint-*.snap` files, keeping the `retain` newest by cut offset.
+pub fn prune_checkpoints(dir: &Path, retain: usize) -> Result<(), JournalError> {
+    if retain == 0 {
+        return Ok(());
+    }
+    let mut checkpoints: Vec<(u64, PathBuf)> = Vec::new();
+    for ent in std::fs::read_dir(dir)? {
+        let ent = ent?;
+        let name = ent.file_name().to_string_lossy().into_owned();
+        if let Some(off) = name
+            .strip_prefix("checkpoint-")
+            .and_then(|s| s.strip_suffix(".snap"))
+            .and_then(|s| s.parse().ok())
+        {
+            checkpoints.push((off, ent.path()));
+        }
+    }
+    checkpoints.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, path) in checkpoints.into_iter().skip(retain) {
+        std::fs::remove_file(path)?;
+    }
+    Ok(())
+}
+
+/// Count `checkpoint-*.snap` files in a partition directory (for tests and diagnostics).
+pub fn count_checkpoints(dir: &Path) -> std::io::Result<usize> {
+    let mut n = 0usize;
+    for ent in std::fs::read_dir(dir)? {
+        let ent = ent?;
+        let name = ent.file_name().to_string_lossy().into_owned();
+        if name.starts_with("checkpoint-") && name.ends_with(".snap") {
+            n += 1;
+        }
+    }
+    Ok(n)
+}
+
+fn checkpoint_offset_from_name(name: &str) -> Option<u64> {
+    name.strip_prefix("checkpoint-")
+        .and_then(|s| s.strip_suffix(".snap"))
+        .and_then(|s| s.parse().ok())
+}
+
 pub fn load_checkpoint(path: &Path) -> Result<SnapshotBody, JournalError> {
     let mut file = File::open(path)?;
     let mut magic = [0u8; 4];
@@ -110,11 +153,7 @@ pub fn newest_checkpoint(dir: &Path) -> Option<PathBuf> {
     for ent in std::fs::read_dir(dir).ok()? {
         let ent = ent.ok()?;
         let name = ent.file_name().to_string_lossy().into_owned();
-        if let Some(off) = name
-            .strip_prefix("checkpoint-")
-            .and_then(|s| s.strip_suffix(".snap"))
-            .and_then(|s| s.parse().ok())
-        {
+        if let Some(off) = checkpoint_offset_from_name(&name) {
             if best.as_ref().is_none_or(|(b, _)| off > *b) {
                 best = Some((off, ent.path()));
             }

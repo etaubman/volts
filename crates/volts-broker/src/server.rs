@@ -54,6 +54,7 @@ pub struct AppState {
     pub data_dir: Option<std::path::PathBuf>,
     pub cluster: Option<ClusterLeadership>,
     pub disk_pressure: Arc<AtomicBool>,
+    pub checkpoint_policy: crate::checkpoint_policy::CheckpointPolicy,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -137,15 +138,25 @@ impl BrokerRuntime {
         let cut = engine.committed_offset();
         let checksum = engine.restore_live_views_checksum(cut);
         let snap = self.service.to_snapshot(&checksum);
-        if let Some(lane) = engine.durable_lane() {
+        if engine.durable_lane().is_some() {
             let mut d = self.service.derived.lock().map_err(std_lock_err)?;
             d.source_cursor = cut;
             d.published_watermark = engine.live_views.join.published_watermark();
             d.plan_revision = self.service.policy.lock().map_err(std_lock_err)?.revision();
-            let mut part = lane.partition.lock().map_err(std_lock_err)?;
-            let _ = part.checkpoint();
         }
+        crate::persist::force_checkpoint_engine(&engine, &self.config.checkpoint_policy)?;
         persist_service_snapshot(&service_snapshot_path(data_dir), &snap)
+    }
+
+    /// Checkpoint every topic partition that has been opened (force=true).
+    pub async fn checkpoint_all_durable(&self) -> std::io::Result<()> {
+        let engines = self.topics.all_engines().await;
+        let policy = &self.config.checkpoint_policy;
+        for eng_arc in engines {
+            let eng = eng_arc.read().await;
+            crate::persist::force_checkpoint_engine(&eng, policy)?;
+        }
+        Ok(())
     }
 
     pub fn app_state(&self, ready: Arc<AtomicBool>) -> AppState {
@@ -164,6 +175,7 @@ impl BrokerRuntime {
             data_dir: self.config.data_dir.clone(),
             cluster: self.config.cluster.clone(),
             disk_pressure: self.config.disk_pressure.clone(),
+            checkpoint_policy: self.config.checkpoint_policy.clone(),
         }
     }
 

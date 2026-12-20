@@ -283,7 +283,7 @@ pub fn verify_v19() -> Result<()> {
         bail!("V19 FAIL: per-key history too short");
     }
 
-    part.checkpoint()?;
+    part.checkpoint(2)?;
     let backup_dir = TempDir::new()?;
     std::fs::create_dir_all(backup_dir.path())?;
     for ent in std::fs::read_dir(dir.path())? {
@@ -339,7 +339,7 @@ pub fn verify_p05() -> Result<()> {
         }
     }
     let digest_mid = part.state_digest();
-    part.checkpoint()?;
+    part.checkpoint(2)?;
     for i in 0..tail {
         let row = OrderRow {
             key: format!("T{i}"),

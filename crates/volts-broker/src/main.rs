@@ -4,7 +4,8 @@ use std::sync::Arc;
 use clap::Parser;
 use tracing_subscriber::EnvFilter;
 use volts_broker::{
-    acquire_data_dir_lock, BrokerConfig, BrokerRuntime, ClusterConfig, ClusterLeadership,
+    acquire_data_dir_lock, BrokerConfig, BrokerRuntime, CheckpointPolicy, ClusterConfig,
+    ClusterLeadership,
 };
 use volts_policy::RuntimeProfile;
 
@@ -26,6 +27,20 @@ struct Cli {
     cluster_dir: Option<std::path::PathBuf>,
     #[arg(long, default_value_t = 1)]
     cluster_node_id: u32,
+    #[arg(long, default_value_t = 30)]
+    checkpoint_interval_secs: u64,
+    #[arg(long, default_value_t = 5000)]
+    checkpoint_every_commits: u64,
+    #[arg(long, default_value_t = 2)]
+    checkpoint_retain: usize,
+}
+
+fn env_u64(key: &str) -> Option<u64> {
+    std::env::var(key).ok().and_then(|v| v.parse().ok())
+}
+
+fn env_usize(key: &str) -> Option<usize> {
+    std::env::var(key).ok().and_then(|v| v.parse().ok())
 }
 
 #[tokio::main]
@@ -77,9 +92,16 @@ async fn main() -> anyhow::Result<()> {
     let config = BrokerConfig {
         ws_bind,
         admin_bind,
-        data_dir: cli.data_dir,
+        data_dir: cli.data_dir.clone(),
         cluster,
         disk_pressure,
+        checkpoint_policy: CheckpointPolicy {
+            interval_secs: env_u64("VOLTS_CHECKPOINT_INTERVAL_SECS")
+                .unwrap_or(cli.checkpoint_interval_secs),
+            every_commits: env_u64("VOLTS_CHECKPOINT_EVERY_COMMITS")
+                .unwrap_or(cli.checkpoint_every_commits),
+            retain: env_usize("VOLTS_CHECKPOINT_RETAIN").unwrap_or(cli.checkpoint_retain),
+        },
         ..Default::default()
     }
     .with_profile(profile);
@@ -105,6 +127,10 @@ async fn main() -> anyhow::Result<()> {
     tokio::select! {
         r = admin => r??,
         r = ws => r??,
+    }
+    if cli.data_dir.is_some() {
+        runtime.checkpoint_all_durable().await?;
+        runtime.persist_service_state()?;
     }
     Ok(())
 }
