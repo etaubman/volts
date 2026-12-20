@@ -12,6 +12,7 @@ mod reader_isolation;
 mod routing;
 pub mod server;
 mod service_state;
+mod topic_registry;
 
 pub use durable_lane::DurableLane;
 pub use durable_service::{load_service_snapshot, persist_service_snapshot, DerivedStreamState};
@@ -25,3 +26,4 @@ pub use config::BrokerConfig;
 pub use engine::{Engine, SharedEngine};
 pub use metrics::{CounterSnapshot, Counters};
 pub use server::BrokerRuntime;
+pub use topic_registry::TopicRegistry;

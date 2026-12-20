@@ -40,6 +40,7 @@ pub fn verify_v23() -> Result<()> {
     let mut recovery_ok = 0u32;
     let mut write_seq = 0u64;
     let mut quorum_receipts: Vec<u64> = Vec::new();
+    let mut last_committed = 0u64;
 
     for round in 0..200 {
         for _ in 0..5 {
@@ -50,10 +51,13 @@ pub fn verify_v23() -> Result<()> {
                 status: "WORKING".into(),
                 filled: Some(write_seq as i64),
             };
-            if let Some(ClientRedirect::Ok { log_index, .. }) =
-                sim.client_write_on_leader(row, "v23-client", write_seq)?
-            {
-                quorum_receipts.push(log_index);
+            let _ = sim.client_write_on_leader(row, "v23-client", write_seq)?;
+            if let Some(leader) = sim.leader_id() {
+                let ci = sim.nodes.get(&leader).unwrap().raft.commit_index;
+                if ci > last_committed {
+                    quorum_receipts.push(ci);
+                    last_committed = ci;
+                }
             }
         }
         for _ in 0..3 {

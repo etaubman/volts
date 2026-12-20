@@ -2,14 +2,8 @@
   "id": "P01",
   "status": "PASS",
   "phase": "F3",
-  "commit": null,
-  "profileHash": null,
+  "profile": "component-reducer-benchmark",
   "seed": 42,
   "durationSeconds": 300,
-  "publicationRate": null,
-  "uiApplyRate": null,
-  "missing": null,
-  "duplicateEffects": null,
-  "evidence": [],
-  "notes": "R1 F3: in-process reducer reconciliation gate; see target/evidence/P01/manifest.json."
+  "notes": "In-process OracleState reducer component benchmark (not end-to-end broker). See target/evidence/P01/manifest.json and volts-xtask verify --id DESKTOP_ACCEPT for live WebSocket acceptance."
 }

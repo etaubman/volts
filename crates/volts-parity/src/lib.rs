@@ -6,6 +6,7 @@ pub mod coverage;
 pub mod decision;
 pub mod differential;
 pub mod g_gates;
+pub mod manifest;
 pub mod perf_lab;
 pub mod qualification;
 pub mod scenarios;

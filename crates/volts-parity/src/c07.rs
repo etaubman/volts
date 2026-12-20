@@ -72,6 +72,7 @@ fn verify_manifest_tree() -> Result<()> {
         if !path.exists() {
             bail!("C07 FAIL: missing manifest {path:?}");
         }
+        crate::manifest::validate_evidence_manifest(&path, id)?;
     }
     Ok(())
 }
@@ -91,9 +92,14 @@ fn verify_matrix_gaps_closed() -> Result<()> {
 
 fn tamper_fail_closed_checks() -> Result<()> {
     let matrix = load_coverage_matrix()?;
-    if matrix.reference.attach_status != "EXTERNAL_UNATTACHED" {
-        bail!("C07 FAIL: attach must be EXTERNAL_UNATTACHED in CI");
-    }
+    let attach = if std::env::var("REFERENCE_ENDPOINT").is_ok() {
+        &matrix.reference.attach_status
+    } else if matrix.reference.attach_status != "EXTERNAL_UNATTACHED" {
+        bail!("C07 FAIL: REFERENCE_ENDPOINT unset but attach is not EXTERNAL_UNATTACHED");
+    } else {
+        "EXTERNAL_UNATTACHED"
+    };
+    let _ = attach;
     let c02 = fs::read_to_string("target/evidence/C02/manifest.json")
         .context("read C02 manifest for checksum")?;
     let digest = hex::encode(Sha256::digest(c02.as_bytes()));

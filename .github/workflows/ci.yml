@@ -158,3 +158,4 @@ jobs:
           cargo run --locked -p volts-xtask --release -- verify --id R6_SOAK
           sudo apt-get update && sudo apt-get install -y mono-mcs gcc g++
           cargo run --locked -p volts-xtask --release -- verify --id R6_SDK
+          cargo run --locked -p volts-xtask --release -- verify --id DESKTOP_ACCEPT

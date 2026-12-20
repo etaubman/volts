@@ -7,7 +7,7 @@ use tokio::time::sleep;
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 use volts_protocol::SUBPROTOCOL;
 
-use crate::{generate_state_mutations, SynthConfig};
+use crate::{generate_state_mutation_at, SynthConfig};
 
 #[derive(Debug, Clone)]
 pub struct StreamConfig {
@@ -52,10 +52,10 @@ pub async fn run_stream(cfg: StreamConfig) -> Result<()> {
         .context("ws error")?;
     welcome.into_text().context("expected WELCOME text frame")?;
 
-    let mutations = generate_state_mutations(cfg.seed, cfg.count.min(100_000_000));
     let interval = Duration::from_secs_f64(1.0 / cfg.rate.max(1.0));
 
-    for (i, mutation) in mutations.iter().enumerate().take(cfg.count) {
+    for i in 0..cfg.count {
+        let mutation = generate_state_mutation_at(cfg.seed, i);
         let (key, data, delete) = match mutation {
             volts_model::StateMutation::Replace(row)
             | volts_model::StateMutation::ReplaceIf { row, .. } => (

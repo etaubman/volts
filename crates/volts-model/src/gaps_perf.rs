@@ -116,24 +116,24 @@ impl SubscriptionIndex {
         self.filters.iter().filter(|f| f.matches(row)).count()
     }
 
-    pub fn evaluate_indexed(&self, row: &OrderRow) -> (usize, u64) {
+    pub fn evaluate_indexed(&self, row: &OrderRow) -> (usize, IndexedEvalStats) {
         let mut matches = 0usize;
-        let mut evals = 0u64;
-        for (key, ids) in &self.predicate_buckets {
-            evals += 1;
-            let sample = self.filters[ids[0]].clone();
-            if sample.matches(row) {
-                for &id in ids {
-                    if self.filters[id].matches(row) {
-                        matches += 1;
-                    }
-                }
-            } else {
-                let _ = key;
+        let mut stats = IndexedEvalStats::default();
+        for ids in self.predicate_buckets.values() {
+            stats.bucket_checks += 1;
+            stats.predicate_evals += 1;
+            if self.filters[ids[0]].matches(row) {
+                matches += ids.len();
             }
         }
-        (matches, evals)
+        (matches, stats)
     }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct IndexedEvalStats {
+    pub predicate_evals: u64,
+    pub bucket_checks: u64,
 }
 
 fn filter_signature(f: &Filter) -> u64 {
@@ -237,11 +237,12 @@ pub fn verify_g05() -> anyhow::Result<serde_json::Value> {
         filled: Some(1),
     };
     let naive_matches = idx.evaluate_naive(&row);
-    let (indexed_matches, evals) = idx.evaluate_indexed(&row);
+    let (indexed_matches, eval_stats) = idx.evaluate_indexed(&row);
     if naive_matches != indexed_matches {
         anyhow::bail!("G05 FAIL: membership mismatch");
     }
     let naive_evals = sub_count as u64;
+    let evals = eval_stats.predicate_evals;
     let gain = 1.0 - (evals as f64 / naive_evals as f64);
     if gain < 0.10 && !ci {
         anyhow::bail!("G05 FAIL: eval reduction {gain:.2} < 10%");

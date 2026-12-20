@@ -229,24 +229,24 @@ impl ClusterSim {
             "offset": off,
         }))?;
         drop(part);
-        let leader_node = self.nodes.get_mut(&leader).unwrap();
-        let term = leader_node.raft.current_term;
-        let epoch = leader_node.raft.leader_epoch;
-        let resp = leader_node.raft.client_write(ClientWrite {
-            client_id: client_id.into(),
-            idempotency_key: seq,
-            payload,
-            observed_term: term,
-            observed_leader_epoch: epoch,
-        });
-        if matches!(resp, ClientRedirect::Ok { .. }) {
-            self.replicate_state_to_followers(leader, &digest);
+        let resp = {
+            let leader_node = self.nodes.get_mut(&leader).unwrap();
+            leader_node.raft.client_write(ClientWrite {
+                client_id: client_id.into(),
+                idempotency_key: seq,
+                payload,
+                observed_term: leader_node.raft.current_term,
+                observed_leader_epoch: leader_node.raft.leader_epoch,
+            })
+        };
+        self.broadcast_append(leader);
+        for _ in 0..4 {
+            let deliveries = self.net.step();
+            for (from, to, msg) in deliveries {
+                self.dispatch(to, from, msg);
+            }
         }
         Ok(Some(resp))
-    }
-
-    fn replicate_state_to_followers(&mut self, leader: u32, _digest: &str) {
-        self.broadcast_append(leader);
     }
 
     pub fn kill_leader(&mut self) {

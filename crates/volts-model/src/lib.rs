@@ -30,7 +30,8 @@ pub use conflate::{ConflationEngine, DeliveryMode, VirtualClock};
 pub use filter::{order_row_json, Filter, FilterError};
 pub use filter_expr::{eval_expr, parse_expr, Expr, ParseError};
 pub use gaps_perf::{
-    verify_g04, verify_g05, verify_g06, NestedDoc, SnapshotPool, SubscriptionIndex,
+    verify_g04, verify_g05, verify_g06, IndexedEvalStats, NestedDoc, SnapshotPool,
+    SubscriptionIndex,
 };
 pub use gates::{
     verify_v04, verify_v05, verify_v06, verify_v07, verify_v08, verify_v09, verify_v10, verify_v11,

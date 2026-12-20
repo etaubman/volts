@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -34,10 +34,12 @@ use crate::engine::{Engine, SharedEngine};
 use crate::metrics::{CounterSnapshot, Counters};
 use crate::reader_isolation::ReaderIsolation;
 use crate::service_state::ServiceState;
+use crate::topic_registry::TopicRegistry;
 
 #[derive(Clone)]
 pub struct AppState {
     pub engine: SharedEngine,
+    pub topics: Arc<TopicRegistry>,
     pub counters: Arc<Counters>,
     pub limits: ProtocolLimits,
     pub generation: String,
@@ -56,6 +58,7 @@ pub struct AppState {
 pub struct BrokerRuntime {
     pub config: BrokerConfig,
     pub engine: SharedEngine,
+    pub topics: Arc<TopicRegistry>,
     pub counters: Arc<Counters>,
     pub service: Arc<ServiceState>,
     shutting_down_tx: watch::Sender<bool>,
@@ -88,9 +91,20 @@ impl BrokerRuntime {
             Arc::new(ServiceState::default())
         };
         let engine = Arc::new(RwLock::new(engine));
+        let topics = Arc::new(TopicRegistry::new(
+            config.topic_name.clone(),
+            config.topic_id.clone(),
+            config.generation.clone(),
+            counters.clone(),
+            config.volatile_retention_entries,
+            config.delivery_queue_capacity,
+            config.data_dir.clone(),
+            engine.clone(),
+        ));
         Self {
             config,
             engine,
+            topics,
             counters,
             service,
             shutting_down_tx,
@@ -120,6 +134,7 @@ impl BrokerRuntime {
     pub fn app_state(&self, ready: Arc<AtomicBool>) -> AppState {
         AppState {
             engine: self.engine.clone(),
+            topics: self.topics.clone(),
             counters: self.counters.clone(),
             limits: ProtocolLimits::default(),
             generation: self.config.generation.clone(),
@@ -308,6 +323,7 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
     };
     let (delivery_tx, mut delivery_rx) = tokio::sync::mpsc::channel(queue_cap);
     let mut my_sids: HashSet<String> = HashSet::new();
+    let mut sid_topics: HashMap<String, String> = HashMap::new();
 
     let mut heartbeat = tokio::time::interval(tokio::time::Duration::from_secs(2));
     heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -365,7 +381,11 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
                                 .and_then(|v| v.as_str())
                                 .and_then(|s| s.parse::<u64>().ok())
                                 .unwrap_or(0);
-                            let engine = state.engine.clone();
+                            let topic = sid_topics
+                                .get(sid)
+                                .cloned()
+                                .unwrap_or_else(|| state.topics.default_topic().to_string());
+                            let engine = state.topics.engine_for(Some(&topic)).await;
                             let sid_owned = sid.to_string();
                             let gen_owned = gen.to_string();
                             let rid_owned = rid.to_string();
@@ -436,26 +456,32 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
                     for entry in entries {
                         if let Ok(Command::Publish {
                             rid,
+                            topic,
                             key,
                             data,
                             delete,
                             expected_version,
-                            ..
                         }) = parse_command(&entry)
                         {
                             let expected = expected_version
                                 .as_deref()
                                 .and_then(|s| s.parse().ok());
-                            let mut eng = state.engine.write().await;
-                            match eng.publish(
-                                key,
-                                data,
-                                delete.unwrap_or(false),
-                                expected,
-                                &rid,
-                            ) {
+                            let eng_arc = state.topics.engine_for(Some(&topic)).await;
+                            let ack = {
+                                let mut eng = eng_arc.write().await;
+                                eng.publish(
+                                    key,
+                                    data,
+                                    delete.unwrap_or(false),
+                                    expected,
+                                    &rid,
+                                )
+                            };
+                            match ack {
                                 Ok(ack) => {
                                     let _ = send_text(&mut sender, &ack).await;
+                                    let _ =
+                                        crate::persist::persist_app_state(&state, &eng_arc).await;
                                 }
                                 Err(e) => {
                                     let _ = send_text(&mut sender, &volts_error_frame(&rid, &e)).await;
@@ -534,7 +560,7 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
                     }
                     Command::Publish {
                         rid,
-                        topic: _,
+                        topic,
                         key,
                         data,
                         delete,
@@ -568,13 +594,17 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
                         let expected = expected_version
                             .as_deref()
                             .and_then(|s| s.parse().ok());
-                        let mut eng = state.engine.write().await;
-                        match eng.publish(key, data, delete.unwrap_or(false), expected, &rid) {
+                        let eng_arc = state.topics.engine_for(Some(&topic)).await;
+                        let result = {
+                            let mut eng = eng_arc.write().await;
+                            eng.publish(key, data, delete.unwrap_or(false), expected, &rid)
+                        };
+                        match result {
                             Ok(ack) => {
                                 let _ = send_text(&mut sender, &ack).await;
                                 state.counters.transmitted.fetch_add(1, Ordering::Relaxed);
-                                drop(eng);
-                                let _ = crate::persist::persist_app_state(&state);
+                                let _ =
+                                    crate::persist::persist_app_state(&state, &eng_arc).await;
                             }
                             Err(e) => {
                                 state.counters.rejected.fetch_add(1, Ordering::Relaxed);
@@ -584,7 +614,7 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
                     }
                     Command::Patch {
                         rid,
-                        topic: _,
+                        topic,
                         key,
                         base_version,
                         ops,
@@ -599,17 +629,23 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
                             .iter()
                             .filter_map(|v| serde_json::from_value(v.clone()).ok())
                             .collect();
-                        let mut eng = state.engine.write().await;
-                        match eng.patch(key, base, parsed_ops, expected, &rid) {
+                        let eng_arc = state.topics.engine_for(Some(&topic)).await;
+                        let patch_result = {
+                            let mut eng = eng_arc.write().await;
+                            eng.patch(key, base, parsed_ops, expected, &rid)
+                        };
+                        match patch_result {
                             Ok(ack) => {
                                 let _ = send_text(&mut sender, &ack).await;
+                                let _ =
+                                    crate::persist::persist_app_state(&state, &eng_arc).await;
                             }
                             Err(e) => {
                                 let _ = send_text(&mut sender, &volts_error_frame(&rid, &e)).await;
                             }
                         }
                     }
-                    Command::Subscribe { rid, sid, topic: _, mode, r#where, select: _ } => {
+                    Command::Subscribe { rid, sid, topic, mode, r#where, select: _ } => {
                         if !active { break; }
                         let delivery = match mode.as_deref() {
                             Some(m) if m.eq_ignore_ascii_case("latest") || m.eq_ignore_ascii_case("conflated") => {
@@ -628,10 +664,21 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
                             },
                             None => Filter::match_all(),
                         };
-                        let mut eng = state.engine.write().await;
-                        match eng.add_subscription(sid.clone(), filter, delivery, &rid) {
+                        let topic_name = if topic.is_empty() {
+                            state.topics.default_topic().to_string()
+                        } else {
+                            topic.clone()
+                        };
+                        let eng_arc = state.topics.engine_for(Some(&topic_name)).await;
+                        let sub_result = {
+                            let mut eng = eng_arc.write().await;
+                            eng.add_subscription(sid.clone(), filter, delivery, &rid)
+                        };
+                        match sub_result {
                             Ok(frames) => {
                                 my_sids.insert(sid.clone());
+                                sid_topics.insert(sid.clone(), topic_name);
+                                let mut eng = eng_arc.write().await;
                                 eng.register_delivery(&sid, delivery_tx.clone());
                                 for f in frames {
                                     let _ = send_text(&mut sender, &f).await;
@@ -645,8 +692,16 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
                     }
                     Command::Unsubscribe { rid, sid, epoch } => {
                         if !active { break; }
-                        let mut eng = state.engine.write().await;
-                        match eng.unsubscribe(&sid, epoch) {
+                        let topic = sid_topics
+                            .get(&sid)
+                            .cloned()
+                            .unwrap_or_else(|| state.topics.default_topic().to_string());
+                        let eng_arc = state.topics.engine_for(Some(&topic)).await;
+                        let unsub_result = {
+                            let mut eng = eng_arc.write().await;
+                            eng.unsubscribe(&sid, epoch)
+                        };
+                        match unsub_result {
                             Ok(Some(end)) => {
                                 let _ = send_text(&mut sender, &end).await;
                                 let _ = send_text(&mut sender, &json!({"op":"ACK","rid":rid})).await;

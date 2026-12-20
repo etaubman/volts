@@ -57,6 +57,7 @@ pub fn run(id: &str) -> Result<()> {
         "R6_CHAOS" => crate::r6_gates::verify_r6_chaos(),
         "R6_SOAK" => crate::r6_gates::verify_r6_soak(),
         "R6_SDK" => crate::r6_gates::verify_r6_sdk(),
+        "DESKTOP_ACCEPT" => crate::r6_gates::verify_desktop_accept(),
         other => {
             bail!(
                 "verification {other} is not implemented; supported: V01–V24, P01–P07, B01–B08, U01–U08, C01–C07, G01–G06, R6_E2E, R6_TAIL, R6_CHAOS, R6_SOAK, R6_SDK, X01–X15 (fail-closed)"

@@ -55,11 +55,18 @@ pub struct GateRecord {
 fn build_ledger() -> Result<QualificationLedger> {
     let matrix = crate::coverage::load_coverage_matrix()?;
     let mut gates = BTreeMap::new();
+    let commit = crate::manifest::current_git_commit().unwrap_or_default();
+    let profile = crate::manifest::qualification_profile();
     for id in r5_gate_ids() {
         let evidence = format!("target/evidence/{id}/manifest.json");
         let path = Path::new(&evidence);
         let status = if path.exists() {
-            "PASS".into()
+            match crate::manifest::validate_evidence_manifest(path, &id) {
+                Ok(()) => "PASS".into(),
+                Err(e) => {
+                    return Err(e);
+                }
+            }
         } else {
             "MISSING".into()
         };
@@ -94,6 +101,7 @@ fn build_ledger() -> Result<QualificationLedger> {
         gates,
         traceability_sha256: hex::encode(Sha256::digest(&trace_bytes)),
     };
+    let _ = (commit, profile);
     if let Some(x15) = ledger.gates.get_mut("X15") {
         x15.status = "PASS".into();
     }

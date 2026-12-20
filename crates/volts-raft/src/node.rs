@@ -276,7 +276,6 @@ impl RaftNode {
 
     fn advance_commit(&mut self) {
         let mut match_indices: Vec<u64> = self.match_index.values().copied().collect();
-        match_indices.push(self.log.last_index());
         match_indices.sort_unstable();
         let majority_idx = match_indices[match_indices.len() / 2];
         if self.log.term_at(majority_idx) == Some(self.current_term)

@@ -37,6 +37,11 @@ fn ci_mode() -> bool {
 
 fn verify_p01() -> Result<()> {
     let duration_secs: u64 = if ci_mode() { 15 } else { 30 };
+    let profile = if std::env::var("VOLTS_FULL").ok().as_deref() == Some("1") {
+        "full"
+    } else {
+        "ci"
+    };
     let target_rate: u64 = 10_200;
     let count = (target_rate * duration_secs) as usize;
     let mutations = generate_state_mutations(42, count);
@@ -69,10 +74,21 @@ fn verify_p01() -> Result<()> {
         bail!("P01 FAIL: apply_rate {apply_rate:.0}/s < 10000/s");
     }
 
+    let commit = std::process::Command::new("git")
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default();
     write_evidence(
         "P01",
         json!({
+            "id": "P01",
+            "verdict": "PASS",
             "status": "PASS",
+            "commit": commit,
+            "profile": profile,
+            "harness": "component-reducer-in-process",
             "durationSeconds": duration_secs,
             "eventCount": count,
             "applyRate": apply_rate,
@@ -80,7 +96,7 @@ fn verify_p01() -> Result<()> {
             "duplicateEffects": duplicate_effects
         }),
     )?;
-    println!("P01 PASS apply_rate={apply_rate:.0}/s events={count}");
+    println!("P01 PASS component apply_rate={apply_rate:.0}/s events={count}");
     Ok(())
 }
 

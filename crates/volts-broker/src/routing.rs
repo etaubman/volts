@@ -31,10 +31,8 @@ impl SubscriptionRouter {
             let sample = &self.index.filters()[ids[0]];
             if sample.matches(row) {
                 for &id in ids {
-                    if self.index.filters()[id].matches(row) {
-                        if let Some(sid) = self.sid_by_slot.get(id) {
-                            out.push(sid.as_str());
-                        }
+                    if let Some(sid) = self.sid_by_slot.get(id) {
+                        out.push(sid.as_str());
                     }
                 }
             }

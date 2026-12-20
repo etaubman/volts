@@ -459,16 +459,19 @@ impl Engine {
         }
 
         let mut outbound = Vec::new();
-        let indexed_sids: Vec<String> = row_hint
-            .as_ref()
-            .map(|r| {
-                self.router
-                    .eligible_sids(r)
-                    .into_iter()
-                    .map(|s| s.to_string())
-                    .collect()
-            })
-            .unwrap_or_default();
+        let mut candidate_sids = std::collections::HashSet::new();
+        if let Some(row) = row_hint.as_ref() {
+            for sid in self.router.eligible_sids(row) {
+                candidate_sids.insert(sid.to_string());
+            }
+        }
+        if let Some(key) = mutation.key() {
+            if let Some(before) = self.state.row(key) {
+                for sid in self.router.eligible_sids(before) {
+                    candidate_sids.insert(sid.to_string());
+                }
+            }
+        }
 
         for (sid, def) in self.subscriptions.iter_mut() {
             if def.ended {
@@ -477,12 +480,20 @@ impl Engine {
             if sid.starts_with("view:") {
                 continue;
             }
-            if let Some(row) = row_hint.as_ref() {
-                if !def.filter.is_match_all() {
-                    let in_index = indexed_sids.iter().any(|s| s == sid);
-                    if !in_index && !def.filter.matches(row) {
-                        continue;
+            if !def.filter.is_match_all() {
+                let mut relevant = candidate_sids.contains(sid.as_str());
+                if !relevant {
+                    if let Some(key) = mutation.key() {
+                        if let Some(before) = self.state.row(key) {
+                            relevant |= def.filter.matches(before);
+                        }
                     }
+                    if let Some(row) = row_hint.as_ref() {
+                        relevant |= def.filter.matches(row);
+                    }
+                }
+                if !relevant {
+                    continue;
                 }
             }
             let transitions = transitions_for_mutation(&self.state, &def.filter, offset, &mutation);
