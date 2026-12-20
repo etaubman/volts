@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Volts Console</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <div id="app">
+      <header>
+        <h1>Volts Console</h1>
+        <p class="banner">SIMULATED FEED — not production data</p>
+      </header>
+      <section class="controls">
+        <button id="pause" type="button">Pause source</button>
+        <button id="resume" type="button" disabled>Resume source</button>
+        <span id="status">connecting…</span>
+      </section>
+      <section class="panel">
+        <h2>Raw events</h2>
+        <pre id="log"></pre>
+      </section>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

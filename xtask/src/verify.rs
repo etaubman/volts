@@ -1,12 +1,32 @@
-use anyhow::{bail, Result};
+use anyhow::{bail, Context, Result};
 use volts_model::run_hand_worked_f0_trace;
 use volts_sim::{canonical_logical_digest, generate_logical_records, golden_rows, SynthConfig};
 
 pub fn run(id: &str) -> Result<()> {
     match id {
+        "V01" => crate::v01::verify_v01(),
         "V02" => verify_v02(),
+        "V03" => {
+            let status = std::process::Command::new("cargo")
+                .args([
+                    "test",
+                    "-p",
+                    "volts-broker",
+                    "v03",
+                    "--release",
+                    "--",
+                    "--nocapture",
+                ])
+                .status()
+                .context("cargo test v03_verify")?;
+            if !status.success() {
+                bail!("V03 FAIL (see test output)");
+            }
+            println!("V03 PASS");
+            Ok(())
+        }
         other => {
-            bail!("verification {other} is not implemented in F0 (status NOT_RUN); supported: V02")
+            bail!("verification {other} is not implemented; supported: V01, V02, V03")
         }
     }
 }

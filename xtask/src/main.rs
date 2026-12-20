@@ -1,5 +1,6 @@
 mod fixtures;
 mod parity;
+mod v01;
 mod verify;
 
 use anyhow::Result;

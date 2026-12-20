@@ -5,6 +5,7 @@ use thiserror::Error;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Filter {
     conjuncts: Vec<(String, String)>,
+    match_all: bool,
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -35,10 +36,28 @@ impl Filter {
             }
             conjuncts.push((field.to_string(), value.to_string()));
         }
-        Ok(Self { conjuncts })
+        Ok(Self {
+            conjuncts,
+            match_all: false,
+        })
+    }
+
+    /// Subscription with no `where` clause receives every eligible transition.
+    pub fn match_all() -> Self {
+        Self {
+            conjuncts: Vec::new(),
+            match_all: true,
+        }
+    }
+
+    pub fn is_match_all(&self) -> bool {
+        self.match_all
     }
 
     pub fn matches(&self, row: &OrderRow) -> bool {
+        if self.match_all {
+            return true;
+        }
         self.conjuncts.iter().all(|(field, expected)| {
             let actual = match field.as_str() {
                 "region" => &row.region,

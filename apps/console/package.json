@@ -1,0 +1,19 @@
+{
+  "name": "volts-console",
+  "version": "0.0.0-f1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -p tsconfig.json && vite build",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "preview": "vite preview --host 127.0.0.1 --port 8080"
+  },
+  "dependencies": {
+    "@volts/client": "file:../../clients/typescript"
+  },
+  "devDependencies": {
+    "typescript": "5.7.2",
+    "vite": "6.0.3"
+  }
+}

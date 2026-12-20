@@ -6,6 +6,70 @@ use volts_types::ErrorCode;
 use crate::filter::Filter;
 use crate::record::{OrderRow, StateMutation};
 
+pub fn transitions_for_mutation(
+    state: &OracleState,
+    filter: &Filter,
+    offset: u64,
+    mutation: &StateMutation,
+) -> Vec<AppliedTransition> {
+    let mut transitions = Vec::new();
+    match mutation {
+        StateMutation::Replace(row) => {
+            let before = state.primary.get(&row.key);
+            let was_visible = before.is_some_and(|r| filter.matches(r));
+            let now_visible = filter.matches(row);
+            match (was_visible, now_visible) {
+                (false, true) => transitions.push(AppliedTransition::Upsert {
+                    key: row.key.clone(),
+                    version: offset,
+                    filled: row.filled_qty(),
+                    full: true,
+                }),
+                (true, true) => transitions.push(AppliedTransition::Upsert {
+                    key: row.key.clone(),
+                    version: offset,
+                    filled: row.filled_qty(),
+                    full: false,
+                }),
+                (true, false) => transitions.push(AppliedTransition::Remove {
+                    key: row.key.clone(),
+                    version: offset,
+                    reason: RemovalReason::FilterExit,
+                }),
+                (false, false) => {}
+            }
+        }
+        StateMutation::Delete { key } => {
+            if let Some(before) = state.primary.get(key) {
+                if filter.matches(before) {
+                    transitions.push(AppliedTransition::Remove {
+                        key: key.clone(),
+                        version: offset,
+                        reason: RemovalReason::Delete,
+                    });
+                }
+            }
+        }
+    }
+    transitions
+}
+
+pub fn apply_mutation_to_store(state: &mut OracleState, offset: u64, mutation: StateMutation) {
+    match mutation {
+        StateMutation::Replace(row) => {
+            let key = row.key.clone();
+            state.primary.insert(key.clone(), row);
+            state.versions.insert(key, offset);
+        }
+        StateMutation::Delete { key } => {
+            state.primary.remove(&key);
+            state.versions.remove(&key);
+        }
+    }
+    state.committed_offset = offset;
+    state.applied_offsets.insert(offset, ());
+}
+
 /// Why a row left the filtered materialized view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
@@ -58,6 +122,21 @@ impl OracleState {
     pub fn version_of(&self, key: &str) -> Option<u64> {
         self.versions.get(key).copied()
     }
+
+    pub fn has_applied_offset(&self, offset: u64) -> bool {
+        self.applied_offsets.contains_key(&offset)
+    }
+
+    pub fn visible_rows(&self, filter: &Filter) -> Vec<OrderRow> {
+        let mut rows: Vec<_> = self
+            .primary
+            .values()
+            .filter(|r| filter.matches(r))
+            .cloned()
+            .collect();
+        rows.sort_by(|a, b| a.key.cmp(&b.key));
+        rows
+    }
 }
 
 /// Partition-local sequential oracle (single partition 0 for F0).
@@ -100,69 +179,6 @@ impl PartitionOracle {
         out
     }
 
-    fn transitions_for_mutation(
-        &self,
-        offset: u64,
-        mutation: &StateMutation,
-    ) -> Vec<AppliedTransition> {
-        let mut transitions = Vec::new();
-        match mutation {
-            StateMutation::Replace(row) => {
-                let before = self.state.primary.get(&row.key);
-                let was_visible = before.is_some_and(|r| self.filter.matches(r));
-                let now_visible = self.filter.matches(row);
-                match (was_visible, now_visible) {
-                    (false, true) => transitions.push(AppliedTransition::Upsert {
-                        key: row.key.clone(),
-                        version: offset,
-                        filled: row.filled_qty(),
-                        full: true,
-                    }),
-                    (true, true) => transitions.push(AppliedTransition::Upsert {
-                        key: row.key.clone(),
-                        version: offset,
-                        filled: row.filled_qty(),
-                        full: false,
-                    }),
-                    (true, false) => transitions.push(AppliedTransition::Remove {
-                        key: row.key.clone(),
-                        version: offset,
-                        reason: RemovalReason::FilterExit,
-                    }),
-                    (false, false) => {}
-                }
-            }
-            StateMutation::Delete { key } => {
-                if let Some(before) = self.state.primary.get(key) {
-                    if self.filter.matches(before) {
-                        transitions.push(AppliedTransition::Remove {
-                            key: key.clone(),
-                            version: offset,
-                            reason: RemovalReason::Delete,
-                        });
-                    }
-                }
-            }
-        }
-        transitions
-    }
-
-    fn apply_mutation_to_store(&mut self, offset: u64, mutation: StateMutation) {
-        match mutation {
-            StateMutation::Replace(row) => {
-                let key = row.key.clone();
-                self.state.primary.insert(key.clone(), row);
-                self.state.versions.insert(key, offset);
-            }
-            StateMutation::Delete { key } => {
-                self.state.primary.remove(&key);
-                self.state.versions.remove(&key);
-            }
-        }
-        self.state.committed_offset = offset;
-        self.state.applied_offsets.insert(offset, ());
-    }
-
     /// Apply mutation at `offset`. Idempotent when this offset was already applied.
     pub fn commit(
         &mut self,
@@ -191,8 +207,8 @@ impl PartitionOracle {
             });
         }
 
-        let transitions = self.transitions_for_mutation(offset, &mutation);
-        self.apply_mutation_to_store(offset, mutation);
+        let transitions = transitions_for_mutation(&self.state, &self.filter, offset, &mutation);
+        apply_mutation_to_store(&mut self.state, offset, mutation);
         Ok(transitions)
     }
 

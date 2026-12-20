@@ -1,0 +1,13 @@
+[package]
+name = "volts-protocol"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Volts v1 wire framing, limits, and message helpers"
+publish = false
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+volts-types = { path = "../volts-types" }

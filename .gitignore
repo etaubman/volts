@@ -1,4 +1,7 @@
 /target/
+/node_modules/
+**/node_modules/
+**/dist/
 /private/
 **/*.swp
 .DS_Store

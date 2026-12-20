@@ -1,0 +1,33 @@
+[package]
+name = "volts-broker"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Volts R1 single-node broker (JSON WebSocket ingress)"
+publish = false
+
+[[bin]]
+name = "volts-broker"
+path = "src/main.rs"
+
+[dependencies]
+volts-types = { path = "../volts-types" }
+volts-model = { path = "../volts-model" }
+volts-protocol = { path = "../volts-protocol" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+anyhow = { workspace = true }
+tokio = { version = "=1.43.0", features = ["full"] }
+axum = { version = "=0.7.9", features = ["ws", "macros"] }
+futures-util = { version = "=0.3.31", default-features = false, features = ["sink", "std"] }
+tower = { version = "=0.5.2", features = ["util"] }
+tower-http = { version = "=0.5.2", features = ["cors", "trace"] }
+tracing = "=0.1.41"
+tracing-subscriber = { version = "=0.3.19", features = ["env-filter"] }
+uuid = { version = "=1.11.0", features = ["v4"] }
+clap = { workspace = true }
+volts-sim = { path = "../../tools/sim" }
+tokio-tungstenite = { version = "=0.21.0", default-features = false, features = ["connect", "stream"] }
+
+[dev-dependencies]

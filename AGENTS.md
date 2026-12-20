@@ -8,8 +8,8 @@
 
 | Release | Agent focus |
 |---|---|
-| R0 (current) | Contracts, oracle, deterministic generator, fixtures, offline CI — **no network broker** |
-| R1+ | WebSocket, UI, demo — only after F0 gates pass |
+| R0 | Contracts, oracle, deterministic generator, fixtures, offline CI |
+| R1 (F1) | Bounded WebSocket broker, simulator stream, TS client, console shell, V01/V03 |
 
 ## Repository layout
 
@@ -17,7 +17,11 @@
 |---|---|
 | `crates/volts-types` | IDs, errors, key encoding, shared types (no I/O) |
 | `crates/volts-model` | Independent sequential reference oracle |
+| `crates/volts-protocol` | v1 framing and limits |
+| `crates/volts-broker` | R1 JSON WebSocket broker + health/metrics |
 | `tools/sim` | Deterministic synthetic event generator |
+| `clients/typescript` | TypeScript wire client SDK |
+| `apps/console` | Embedded operations UI shell |
 | `xtask` (`volts-xtask`) | Verification runner, fixture digests, C01 parity reports |
 | `tests/conformance` | V02 and contract tests |
 | `spec/v1/` | Frozen v1 schemas, ops, errors |
@@ -33,7 +37,10 @@
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
+cargo run --locked -p volts-xtask -- verify --id V01
 cargo run --locked -p volts-xtask -- verify --id V02
+cargo run --locked -p volts-xtask -- verify --id V03
+docker compose config --quiet
 cargo run --locked -p volts-xtask -- fixtures digest
 cargo run --locked -p volts-xtask -- parity inventory --reference ./private/reference.toml
 cargo run --locked -p volts-xtask -- parity report --formats json,markdown

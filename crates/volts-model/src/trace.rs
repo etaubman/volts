@@ -1,9 +1,7 @@
 use std::collections::BTreeMap;
 
 use crate::filter::Filter;
-use crate::oracle::{
-    AppliedTransition, MaterializedRow, PartitionOracle, SnapshotResult,
-};
+use crate::oracle::{AppliedTransition, MaterializedRow, PartitionOracle, SnapshotResult};
 use crate::record::{OrderRow, StateMutation};
 
 /// Section 21 hand-worked acceptance trace (F0).

@@ -5,6 +5,9 @@ F0.2,R0,spec/v1+fixtures,hand_worked,fixtures/hand-worked/,codex,DONE
 F0.3,R0,volts-model oracle,V02+hand_worked,crates/volts-model,codex,DONE
 V02,F0,volts-sim deterministic generator,V02,xtask verify,codex,DONE
 Section21,F0,hand-worked trace,hand_worked,fixtures/hand-worked/f0-accepted.jsonl,codex,DONE
+F1.1,R1,crates/volts-broker,V03,crates/volts-broker,codex,DONE
+F1.2,R1,clients/typescript+apps/console,V03+fixtures,clients/typescript,codex,DONE
+F1.3,R1,docker-compose+xtask,V01+V03,docker-compose.yml,codex,DONE
 C01,F0,spec/parity/capabilities.yaml,parity_report,xtask parity,codex,BLOCKED_REFERENCE
 P01,F3,bench/profiles/P01.json,P01,NOT_RUN,codex,NOT_RUN
 X01,F4-F5,planned: allocation + buffer ownership (crates TBD); F0-F3 instrumentation prep,volts-xtask verify --id X01,NOT_RUN; deps: F0-F3 allocation instrumentation; gap: not implemented,codex,planned

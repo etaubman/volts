@@ -1,0 +1,43 @@
+services:
+  broker:
+    build:
+      context: .
+      dockerfile: docker/broker.Dockerfile
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9100:9100"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9100/readyz"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+
+  simulator:
+    build:
+      context: .
+      dockerfile: docker/sim.Dockerfile
+    depends_on:
+      broker:
+        condition: service_healthy
+    environment:
+      VOLTS_BROKER_WS: ws://broker:9000/v1/ws
+      VOLTS_SIM_SEED: "42"
+      VOLTS_SIM_RATE: "2000"
+
+  web:
+    build:
+      context: .
+      dockerfile: docker/web.Dockerfile
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      broker:
+        condition: service_healthy
+    environment:
+      VITE_BROKER_WS: ws://127.0.0.1:9000/v1/ws
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/"]
+      interval: 10s
+      timeout: 5s
+      retries: 6

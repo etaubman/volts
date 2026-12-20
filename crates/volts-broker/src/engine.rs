@@ -1,0 +1,358 @@
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use serde_json::{json, Value};
+use tokio::sync::mpsc;
+use volts_model::{
+    apply_mutation_to_store, transitions_for_mutation, AppliedTransition, Filter, OracleState,
+    OrderRow, RemovalReason, StateMutation,
+};
+use volts_types::{ErrorCode, VoltsError};
+
+use crate::metrics::Counters;
+
+#[derive(Debug, Clone)]
+pub struct SubscriptionDef {
+    #[allow(dead_code)]
+    pub sid: String,
+    pub epoch: u32,
+    pub filter: Filter,
+    pub dseq: u64,
+    pub ended: bool,
+}
+
+pub struct Engine {
+    pub state: OracleState,
+    pub generation: String,
+    pub topic_name: String,
+    pub topic_id: String,
+    subscriptions: HashMap<String, SubscriptionDef>,
+    deliveries: HashMap<String, mpsc::UnboundedSender<Value>>,
+    counters: Arc<Counters>,
+}
+
+impl Engine {
+    pub fn new(
+        generation: String,
+        topic_name: String,
+        topic_id: String,
+        counters: Arc<Counters>,
+    ) -> Self {
+        Self {
+            state: OracleState::default(),
+            generation,
+            topic_name,
+            topic_id,
+            subscriptions: HashMap::new(),
+            deliveries: HashMap::new(),
+            counters,
+        }
+    }
+
+    pub fn register_delivery(&mut self, sid: &str, tx: mpsc::UnboundedSender<Value>) {
+        self.deliveries.insert(sid.to_string(), tx);
+    }
+
+    pub fn unregister_delivery(&mut self, sid: &str) {
+        self.deliveries.remove(sid);
+    }
+
+    pub fn committed_offset(&self) -> u64 {
+        self.state.committed_offset()
+    }
+
+    fn enqueue(&self, sid: &str, frame: Value) {
+        if let Some(tx) = self.deliveries.get(sid) {
+            let _ = tx.send(frame);
+            self.counters
+                .enqueued
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    pub fn add_subscription(
+        &mut self,
+        sid: String,
+        filter: Filter,
+        rid: &str,
+    ) -> Result<Vec<Value>, VoltsError> {
+        if self.subscriptions.contains_key(&sid) {
+            return Err(VoltsError::Coded {
+                code: ErrorCode::BadSchema,
+                message: "duplicate sid".into(),
+                retryable: false,
+            });
+        }
+        if self.subscriptions.len() >= 128 {
+            return Err(VoltsError::Coded {
+                code: ErrorCode::NoSpace,
+                message: "subscription limit".into(),
+                retryable: true,
+            });
+        }
+        let epoch = 1u32;
+        let mut frames = vec![json!({
+            "op": "ACCEPTED",
+            "rid": rid,
+            "sid": sid,
+            "epoch": epoch,
+            "topicId": self.topic_id,
+            "generation": self.generation,
+            "partitions": [0]
+        })];
+
+        let mut def = SubscriptionDef {
+            sid: sid.clone(),
+            epoch,
+            filter: filter.clone(),
+            dseq: 1,
+            ended: false,
+        };
+
+        let cut = self.state.committed_offset();
+        let begin_dseq = def.dseq;
+        frames.push(json!({
+            "op": "SNAPSHOT_BEGIN",
+            "sid": sid,
+            "epoch": epoch,
+            "dseq": begin_dseq.to_string(),
+            "cut": { "0": cut.to_string() }
+        }));
+        def.dseq += 1;
+
+        let visible = self.state.visible_rows(&filter);
+        if !visible.is_empty() {
+            let rows_dseq = def.dseq;
+            let rows: Vec<Value> = visible
+                .iter()
+                .map(|row| row_to_wire(row, self.state.version_of(&row.key).unwrap_or(0)))
+                .collect();
+            frames.push(json!({
+                "op": "ROWS",
+                "sid": sid,
+                "epoch": epoch,
+                "dseq": rows_dseq.to_string(),
+                "rows": rows
+            }));
+            def.dseq += 1;
+        }
+
+        let end_dseq = def.dseq;
+        frames.push(json!({
+            "op": "SNAPSHOT_END",
+            "sid": sid,
+            "epoch": epoch,
+            "dseq": end_dseq.to_string(),
+            "cut": { "0": cut.to_string() },
+            "count": visible.len().to_string()
+        }));
+        def.dseq += 1;
+
+        self.subscriptions.insert(sid, def);
+        self.counters
+            .eligible
+            .fetch_add(frames.len() as u64, std::sync::atomic::Ordering::Relaxed);
+        Ok(frames)
+    }
+
+    pub fn unsubscribe(&mut self, sid: &str, epoch: u32) -> Result<Option<Value>, VoltsError> {
+        let Some(def) = self.subscriptions.get_mut(sid) else {
+            return Ok(None);
+        };
+        if def.epoch != epoch {
+            return Err(VoltsError::Coded {
+                code: ErrorCode::PlanChanged,
+                message: "epoch mismatch".into(),
+                retryable: false,
+            });
+        }
+        def.ended = true;
+        let frame = json!({
+            "op": "END",
+            "sid": sid,
+            "epoch": epoch
+        });
+        self.subscriptions.remove(sid);
+        self.unregister_delivery(sid);
+        Ok(Some(frame))
+    }
+
+    pub fn publish(
+        &mut self,
+        key: String,
+        data: Option<Value>,
+        delete: bool,
+        rid: &str,
+    ) -> Result<Value, VoltsError> {
+        self.counters
+            .received
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let offset = self.state.committed_offset() + 1;
+        let mutation = if delete {
+            StateMutation::Delete { key: key.clone() }
+        } else {
+            let data = data.ok_or_else(|| VoltsError::Coded {
+                code: ErrorCode::BadSchema,
+                message: "missing data".into(),
+                retryable: false,
+            })?;
+            let row = order_from_json(&key, &data)?;
+            StateMutation::Replace(row)
+        };
+
+        if self.state.has_applied_offset(offset) {
+            self.counters
+                .deduplicated
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            return Ok(json!({
+                "op": "ACK",
+                "rid": rid,
+                "level": "APPLIED",
+                "offset": offset.to_string()
+            }));
+        }
+        if offset != self.state.committed_offset() + 1 {
+            self.counters
+                .rejected
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            return Err(VoltsError::Coded {
+                code: ErrorCode::CursorExpired,
+                message: "out of order publish".into(),
+                retryable: false,
+            });
+        }
+
+        let mut outbound = Vec::new();
+        for (sid, def) in self.subscriptions.iter_mut() {
+            if def.ended {
+                continue;
+            }
+            let transitions = transitions_for_mutation(&self.state, &def.filter, offset, &mutation);
+            for t in transitions {
+                self.counters
+                    .eligible
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let frame = transition_to_frame(sid, def.epoch, def.dseq, &t);
+                def.dseq += 1;
+                outbound.push((sid.clone(), frame));
+            }
+            let progress = json!({
+                "op": "PROGRESS",
+                "sid": sid,
+                "epoch": def.epoch,
+                "dseq": def.dseq.to_string(),
+                "through": { "0": offset.to_string() }
+            });
+            def.dseq += 1;
+            outbound.push((sid.clone(), progress));
+        }
+        for (sid, frame) in outbound {
+            self.enqueue(&sid, frame);
+        }
+
+        apply_mutation_to_store(&mut self.state, offset, mutation);
+        self.counters
+            .committed
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+
+        Ok(json!({
+            "op": "ACK",
+            "rid": rid,
+            "level": "APPLIED",
+            "offset": offset.to_string()
+        }))
+    }
+}
+
+fn order_from_json(key: &str, data: &Value) -> Result<OrderRow, VoltsError> {
+    let region = data
+        .get("region")
+        .and_then(|v| v.as_str())
+        .unwrap_or("EMEA")
+        .to_string();
+    let status = data
+        .get("status")
+        .and_then(|v| v.as_str())
+        .unwrap_or("WORKING")
+        .to_string();
+    let filled = data
+        .get("filled")
+        .and_then(|v| v.as_str())
+        .and_then(|s| s.parse().ok())
+        .or_else(|| data.get("filled").and_then(|v| v.as_i64()));
+    if key.is_empty() {
+        return Err(VoltsError::Coded {
+            code: ErrorCode::BadSchema,
+            message: "missing key".into(),
+            retryable: false,
+        });
+    }
+    Ok(OrderRow {
+        key: key.to_string(),
+        region,
+        status,
+        filled,
+    })
+}
+
+fn row_to_wire(row: &OrderRow, version: u64) -> Value {
+    json!({
+        "key": row.key,
+        "version": version.to_string(),
+        "data": {
+            "orderId": row.key,
+            "filled": row.filled_qty().to_string(),
+            "status": row.status,
+            "region": row.region
+        }
+    })
+}
+
+fn transition_to_frame(sid: &str, epoch: u32, dseq: u64, t: &AppliedTransition) -> Value {
+    match t {
+        AppliedTransition::Upsert {
+            key,
+            version,
+            filled,
+            full: _,
+        } => {
+            json!({
+                "op": "UPSERT",
+                "sid": sid,
+                "epoch": epoch,
+                "dseq": dseq.to_string(),
+                "p": 0,
+                "offset": version.to_string(),
+                "key": key,
+                "version": version.to_string(),
+                "data": {
+                    "orderId": key,
+                    "filled": filled.to_string(),
+                    "status": "WORKING"
+                }
+            })
+        }
+        AppliedTransition::Remove {
+            key,
+            version,
+            reason,
+        } => {
+            let reason_str = match reason {
+                RemovalReason::FilterExit => "FILTER_EXIT",
+                RemovalReason::Delete => "DELETE",
+            };
+            json!({
+                "op": "REMOVE",
+                "sid": sid,
+                "epoch": epoch,
+                "dseq": dseq.to_string(),
+                "p": 0,
+                "offset": version.to_string(),
+                "key": key,
+                "reason": reason_str
+            })
+        }
+    }
+}
+
+pub type SharedEngine = Arc<tokio::sync::RwLock<Engine>>;
