@@ -6,22 +6,96 @@
     <title>Volts Console</title>
     <link rel="stylesheet" href="/src/style.css" />
   </head>
-  <body>
-    <div id="app">
-      <header>
-        <h1>Volts Console</h1>
-        <p class="banner">SIMULATED FEED — not production data</p>
-      </header>
-      <section class="controls">
-        <button id="pause" type="button">Pause source</button>
-        <button id="resume" type="button" disabled>Resume source</button>
-        <span id="status">connecting…</span>
+  <body class="theme-dark">
+    <a class="skip-link" href="#main">Skip to main content</a>
+    <header class="top" role="banner">
+      <h1>Volts Operations Console</h1>
+      <p id="status" class="status" aria-live="polite" aria-atomic="true">connecting…</p>
+    </header>
+  <nav class="tabs" role="tablist" aria-label="Workspaces">
+      <button role="tab" id="tab-live" aria-controls="panel-live" aria-selected="true" tabindex="0">
+        Live Stream
+      </button>
+      <button role="tab" id="tab-sow" aria-controls="panel-sow" aria-selected="false" tabindex="-1">
+        SOW Explorer
+      </button>
+      <button role="tab" id="tab-metrics" aria-controls="panel-metrics" aria-selected="false" tabindex="-1">
+        Metrics / Health
+      </button>
+      <button role="tab" id="tab-demo" aria-controls="panel-demo" aria-selected="false" tabindex="-1">
+        Demo Controls
+      </button>
+    </nav>
+    <main id="main" role="main" class="panels">
+      <section
+        id="panel-live"
+        role="tabpanel"
+        aria-labelledby="tab-live"
+        class="panel active"
+        tabindex="0"
+      >
+        <h2>Virtualized tape</h2>
+        <ol id="tape" class="tape" aria-label="Live event tape"></ol>
       </section>
-      <section class="panel">
-        <h2>Raw events</h2>
-        <pre id="log"></pre>
+      <section
+        id="panel-sow"
+        role="tabpanel"
+        aria-labelledby="tab-sow"
+        class="panel"
+        tabindex="0"
+        hidden
+      >
+        <h2>State of world grid</h2>
+        <div class="grid-wrap">
+          <table id="sow-grid" aria-label="Working orders">
+            <thead>
+              <tr>
+                <th scope="col">Key</th>
+                <th scope="col">Region</th>
+                <th scope="col">Status</th>
+                <th scope="col">Filled</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
       </section>
-    </div>
+      <section
+        id="panel-metrics"
+        role="tabpanel"
+        aria-labelledby="tab-metrics"
+        class="panel"
+        tabindex="0"
+        hidden
+      >
+        <h2>Broker metrics</h2>
+        <pre id="metrics" aria-live="polite"></pre>
+      </section>
+      <section
+        id="panel-demo"
+        role="tabpanel"
+        aria-labelledby="tab-demo"
+        class="panel"
+        tabindex="0"
+        hidden
+      >
+        <h2>Seeded demo</h2>
+        <div class="demo-controls">
+          <button id="pause" type="button">Pause source</button>
+          <button id="resume" type="button" disabled>Resume source</button>
+          <button id="step" type="button">Step once</button>
+          <button id="reconnect" type="button">Reconnect feed</button>
+        </div>
+        <label class="filter">
+          Where
+          <input id="filter-expr" type="text" value="/region = 'EMEA' AND /status = 'WORKING'" />
+        </label>
+      </section>
+    </main>
+    <aside id="inspector" aria-label="Record inspector" class="inspector">
+      <h2>Inspector</h2>
+      <pre id="inspector-body"></pre>
+    </aside>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

@@ -35,6 +35,7 @@ pub struct AppState {
     pub generation: String,
     pub ready: Arc<AtomicBool>,
     pub shutting_down: watch::Receiver<bool>,
+    pub static_ui_dir: Option<std::path::PathBuf>,
 }
 
 #[derive(Clone)]
@@ -53,6 +54,8 @@ impl BrokerRuntime {
             config.topic_name.clone(),
             config.topic_id.clone(),
             counters.clone(),
+            config.volatile_retention_entries,
+            config.delivery_queue_capacity,
         );
         let engine = Arc::new(RwLock::new(engine));
         let (shutting_down_tx, _shutting_down_rx) = watch::channel(false);
@@ -72,6 +75,7 @@ impl BrokerRuntime {
             generation: self.config.generation.clone(),
             ready,
             shutting_down: self.shutting_down_tx.subscribe(),
+            static_ui_dir: self.config.static_ui_dir.clone(),
         }
     }
 
@@ -101,12 +105,22 @@ impl BrokerRuntime {
 }
 
 fn admin_router(state: AppState) -> Router {
-    Router::new()
+    let mut router = Router::new()
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
         .route("/metrics", get(metrics))
         .route("/stats", get(metrics))
-        .with_state(state)
+        .route(
+            "/admin/v1/generation/bump",
+            axum::routing::post(admin_bump_generation),
+        );
+
+    if let Some(dir) = &state.static_ui_dir {
+        if dir.exists() {
+            router = router.fallback_service(tower_http::services::ServeDir::new(dir));
+        }
+    }
+    router.with_state(state)
 }
 
 fn ws_router(state: AppState) -> Router {
@@ -128,7 +142,24 @@ async fn readyz(State(state): State<AppState>) -> impl IntoResponse {
 }
 
 async fn metrics(State(state): State<AppState>) -> Json<CounterSnapshot> {
-    Json(state.counters.snapshot())
+    let eng = state.engine.read().await;
+    let recovery = if eng.volatile_log.retention_floor() > 0 {
+        "catch_up"
+    } else {
+        "live"
+    };
+    Json(state.counters.snapshot_with_recovery(
+        &eng.generation,
+        eng.volatile_log.retention_floor(),
+        recovery,
+    ))
+}
+
+async fn admin_bump_generation(State(state): State<AppState>) -> impl IntoResponse {
+    let mut eng = state.engine.write().await;
+    let next = format!("g{}", uuid::Uuid::new_v4());
+    eng.bump_generation(next);
+    Json(json!({"generation": eng.generation, "status": "RESET_REQUIRED"}))
 }
 
 #[derive(Deserialize)]
@@ -148,11 +179,22 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
     let session_id = format!("sess-{}", Uuid::new_v4());
     let mut active = false;
     let hello_deadline = Instant::now() + Duration::from_secs(5);
-    let (delivery_tx, mut delivery_rx) = tokio::sync::mpsc::unbounded_channel();
+    let queue_cap = {
+        let eng = state.engine.read().await;
+        eng.channel_capacity()
+    };
+    let (delivery_tx, mut delivery_rx) = tokio::sync::mpsc::channel(queue_cap);
     let mut my_sids: HashSet<String> = HashSet::new();
+
+    let mut heartbeat = tokio::time::interval(tokio::time::Duration::from_secs(2));
+    heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
     loop {
         tokio::select! {
+            _ = heartbeat.tick(), if active => {
+                let hb = json!({"op":"HEARTBEAT","sessionId": session_id, "generation": state.generation});
+                let _ = send_text(&mut sender, &hb).await;
+            }
             frame = delivery_rx.recv() => {
                 if !active { continue; }
                 let Some(frame) = frame else { break };
@@ -185,6 +227,37 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
                     let _ = send_text(&mut sender, &err).await;
                     break;
                 }
+                if active {
+                    if let Some(op) = value.get("op").and_then(|v| v.as_str()) {
+                        if op == "RESUME" {
+                            let rid = value.get("rid").and_then(|v| v.as_str()).unwrap_or("0");
+                            let sid = value.get("sid").and_then(|v| v.as_str()).unwrap_or("");
+                            let gen = value
+                                .get("generation")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or(&state.generation);
+                            let cursor = value
+                                .get("cursor")
+                                .and_then(|v| v.get("0"))
+                                .and_then(|v| v.as_str())
+                                .and_then(|s| s.parse::<u64>().ok())
+                                .unwrap_or(0);
+                            let mut eng = state.engine.write().await;
+                            match eng.resume_live(sid, cursor, gen, rid) {
+                                Ok(frames) => {
+                                    for f in frames {
+                                        let _ = send_text(&mut sender, &f).await;
+                                    }
+                                }
+                                Err(e) => {
+                                    let _ = send_text(&mut sender, &volts_error_frame(rid, &e)).await;
+                                }
+                            }
+                            continue;
+                        }
+                    }
+                }
+
                 let cmd = match parse_command(&value) {
                     Ok(c) => c,
                     Err(_) => {

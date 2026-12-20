@@ -9,7 +9,7 @@
 | Release | Agent focus |
 |---|---|
 | R0 | Contracts, oracle, deterministic generator, fixtures, offline CI |
-| R1 (F1) | Bounded WebSocket broker, simulator stream, TS client, console shell, V01/V03 |
+| R1 (F1–F3) | Broker, volatile replay, worker-backed console, seeded demo, V01–V12, P01–P03, U01–U05 |
 
 ## Repository layout
 
@@ -37,9 +37,10 @@
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
-cargo run --locked -p volts-xtask -- verify --id V01
-cargo run --locked -p volts-xtask -- verify --id V02
-cargo run --locked -p volts-xtask -- verify --id V03
+cargo run --locked -p volts-xtask --release -- verify --id V01   # … through V12, P01–P03, U01–U05
+cargo run --locked -p volts-xtask --release -- r1-evidence
+cd clients/typescript && npm run build && npm test
+cd apps/console && npm run typecheck && npm run build
 docker compose config --quiet
 cargo run --locked -p volts-xtask -- fixtures digest
 cargo run --locked -p volts-xtask -- parity inventory --reference ./private/reference.toml

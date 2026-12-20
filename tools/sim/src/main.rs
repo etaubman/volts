@@ -28,6 +28,8 @@ struct Cli {
 enum Command {
     /// Offline digest generation (F0 / V02).
     Digest,
+    /// Offline seeded demo barrier digest (U02).
+    DemoBarrier,
     /// Stream state mutations to a Volts broker over WebSocket.
     Stream {
         #[arg(long, default_value = "ws://127.0.0.1:9000/v1/ws")]
@@ -43,6 +45,20 @@ enum Command {
 async fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.command.unwrap_or(Command::Digest) {
+        Command::DemoBarrier => {
+            use sha2::{Digest, Sha256};
+            let m = volts_sim::generate_state_mutations(cli.seed, 100_000);
+            let mut h = Sha256::new();
+            for (i, row) in m.iter().enumerate() {
+                h.update(format!("{}:{}", i + 1, row.key().unwrap_or("")).as_bytes());
+            }
+            writeln!(
+                std::io::stdout(),
+                "seed={} barrier={}",
+                cli.seed,
+                hex::encode(h.finalize())
+            )?;
+        }
         Command::Digest => {
             let config = SynthConfig {
                 seed: cli.seed,

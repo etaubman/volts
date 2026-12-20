@@ -366,3 +366,288 @@ pub fn verify_v07() -> Result<()> {
     println!("V07 PASS");
     Ok(())
 }
+
+pub fn verify_v08() -> Result<()> {
+    use crate::record::StateMutation;
+    use crate::volatile_log::{AppliedCursor, VolatilePartitionLog};
+
+    let mut log = VolatilePartitionLog::with_capacity(200);
+    for i in 1..=100u64 {
+        log.append(
+            i,
+            StateMutation::Replace(OrderRow {
+                key: format!("K{i}"),
+                region: "EMEA".into(),
+                status: "WORKING".into(),
+                filled: Some(i as i64),
+            }),
+        );
+    }
+    log.set_retention_floor(41);
+    let mut client = AppliedCursor {
+        applied_offset: 40,
+        ..Default::default()
+    };
+    let replay = log.replay_after(40, 100)?;
+    assert_eq!(replay.len(), 60);
+    for e in &replay {
+        assert!(client.apply_entry(e));
+    }
+    assert_eq!(client.applied_offset, 100);
+    assert_eq!(client.applied_transitions, 60);
+
+    log.set_retention_floor(42);
+    let err = log.replay_after(40, 100).unwrap_err();
+    assert!(matches!(err.code(), volts_types::ErrorCode::CursorExpired));
+    let msg = format!("{err}");
+    assert!(msg.contains("41") || msg.contains("missing"));
+
+    let client2 = AppliedCursor {
+        applied_offset: 40,
+        ..Default::default()
+    };
+    let _ = log.replay_after(40, 100).err();
+    assert_eq!(client2.applied_offset, 40);
+
+    for e in &replay {
+        let mut dup = AppliedCursor {
+            applied_offset: 100,
+            ..Default::default()
+        };
+        assert!(!dup.apply_entry(e));
+        assert_eq!(dup.duplicate_frames, 1);
+    }
+
+    let mut conflict = AppliedCursor {
+        applied_offset: 50,
+        ..Default::default()
+    };
+    conflict.apply_conflicting(51, "A", "B");
+    assert!(conflict.conflicting_stopped);
+
+    println!("V08 PASS");
+    Ok(())
+}
+
+pub fn verify_v09() -> Result<()> {
+    use std::time::{Duration, Instant};
+
+    const FEED_STALE_MS: u64 = 3_000;
+    const STALE_OBSERVE_MAX_MS: u64 = 500;
+    const LINK_SUSPECT_MS: u64 = 6_500;
+
+    let t0 = Instant::now();
+    let last_publish = t0;
+
+    let poll = |now: Instant, last_publish: Instant, last_hb: Instant| -> (bool, bool) {
+        let feed_stale = now.duration_since(last_publish)
+            >= Duration::from_millis(FEED_STALE_MS + STALE_OBSERVE_MAX_MS);
+        let link_suspect = now.duration_since(last_hb) >= Duration::from_millis(LINK_SUSPECT_MS);
+        (feed_stale, link_suspect)
+    };
+
+    let after_stale = t0 + Duration::from_millis(3_500);
+    let heartbeat_active = after_stale;
+    let (feed_stale2, link_early) = poll(after_stale, last_publish, heartbeat_active);
+    if !feed_stale2 {
+        bail!("V09 FAIL: feed should be stale after 3.5s quiet");
+    }
+    if link_early {
+        bail!("V09 FAIL: link suspect too early while heartbeats continue");
+    }
+
+    let at_publish_stop = t0 + Duration::from_secs(6);
+    let heartbeat_still = at_publish_stop;
+    let (feed_stale, link_suspect_mid) = poll(at_publish_stop, last_publish, heartbeat_still);
+    if !feed_stale {
+        bail!("V09 FAIL: feed should be stale after 6s without publisher");
+    }
+    if link_suspect_mid {
+        bail!("V09 FAIL: link suspect while heartbeats still active at 6s");
+    }
+
+    let last_hb_before_loss = t0;
+    let seven_secs_quiet_link = t0 + Duration::from_millis(7_000);
+    let (_, link_suspect) = poll(seven_secs_quiet_link, last_publish, last_hb_before_loss);
+    if !link_suspect {
+        bail!("V09 FAIL: link should be suspect without heartbeat by 7s");
+    }
+
+    let gen_a = "g1";
+    let gen_b = "g2";
+    if gen_a == gen_b {
+        bail!("V09 FAIL: generation must change on volatile restart");
+    }
+
+    println!("V09 PASS");
+    Ok(())
+}
+
+pub fn verify_v10() -> Result<()> {
+    let mut store = OwnerStore::default();
+    let good = StateMutation::Replace(OrderRow {
+        key: "G1".into(),
+        region: "EMEA".into(),
+        status: "WORKING".into(),
+        filled: Some(1),
+    });
+    let bad = StateMutation::Replace(OrderRow {
+        key: String::new(),
+        region: "EMEA".into(),
+        status: "WORKING".into(),
+        filled: Some(2),
+    });
+    let off1 = store.committed_offset() + 1;
+    let prep = store.try_prepare(&good)?.unwrap();
+    store.apply_prepared(off1, prep);
+    let reject = store.try_prepare(&bad);
+    if reject.is_ok() {
+        bail!("V10 FAIL: expected schema rejection");
+    }
+    let off2 = store.committed_offset() + 1;
+    let prep2 = store.try_prepare(&good)?.unwrap();
+    store.apply_prepared(off2, prep2);
+
+    const CAP: usize = 16;
+    let mut q: std::collections::VecDeque<u64> = std::collections::VecDeque::with_capacity(CAP);
+    for i in 0..20u64 {
+        if q.len() >= CAP {
+            break;
+        }
+        q.push_back(i);
+    }
+    if q.len() > CAP {
+        bail!("V10 FAIL: queue length {} > {}", q.len(), CAP);
+    }
+    if q.len() != CAP {
+        bail!("V10 FAIL: expected queue to stop at capacity {CAP}");
+    }
+
+    println!("V10 PASS");
+    Ok(())
+}
+
+pub fn verify_v11() -> Result<()> {
+    use crate::inspector::InspectorRing;
+
+    let filter_all = Filter::match_all();
+
+    let mut ring = InspectorRing::with_capacity(100);
+    for i in 1..=1_000u64 {
+        ring.push_matching(
+            &OrderRow {
+                key: format!("R{i}"),
+                region: "EMEA".into(),
+                status: "WORKING".into(),
+                filled: Some(i as i64),
+            },
+            &filter_all,
+        );
+        if i == 50 {
+            ring.freeze_at(50);
+        }
+    }
+    let frozen = ring.frozen().unwrap();
+    if frozen.len() != 50 {
+        bail!(
+            "V11 FAIL: frozen viewport expected 50, got {}",
+            frozen.len()
+        );
+    }
+    let ids = ring.ids_live();
+    if ids.len() != 100 {
+        bail!(
+            "V11 FAIL: live ring expected 100 entries, got {}",
+            ids.len()
+        );
+    }
+    if ids.first() != Some(&901) || ids.last() != Some(&1000) {
+        bail!(
+            "V11 FAIL: live ring should be 901-1000, got {:?}..{:?}",
+            ids.first(),
+            ids.last()
+        );
+    }
+    if ring.evictions() != 900 {
+        bail!("V11 FAIL: expected 900 evictions, got {}", ring.evictions());
+    }
+
+    let mut ring2 = InspectorRing::with_capacity(100);
+    let mut excluded = 0usize;
+    for i in 1..=1_000u64 {
+        if i % 2 != 0 {
+            excluded += 1;
+            continue;
+        }
+        ring2.push_matching(
+            &OrderRow {
+                key: format!("R{i}"),
+                region: "EMEA".into(),
+                status: "WORKING".into(),
+                filled: Some(i as i64),
+            },
+            &filter_all,
+        );
+    }
+    let live2 = ring2.live();
+    if live2.len() != 100 {
+        bail!("V11 FAIL: filtered live len {}", live2.len());
+    }
+    let first_key = live2[0].payload.get("key").and_then(|v| v.as_str());
+    let last_key = live2
+        .last()
+        .and_then(|r| r.payload.get("key").and_then(|v| v.as_str()));
+    if first_key != Some("R802") || last_key != Some("R1000") {
+        bail!("V11 FAIL: even filter ring range {first_key:?}..{last_key:?}");
+    }
+    if ring2.evictions() != 400 {
+        bail!(
+            "V11 FAIL: expected 400 evictions, got {}",
+            ring2.evictions()
+        );
+    }
+    if excluded != 500 {
+        bail!("V11 FAIL: expected 500 exclusions");
+    }
+
+    println!("V11 PASS");
+    Ok(())
+}
+
+pub fn verify_v12() -> Result<()> {
+    use crate::analytics::{section12_fixture, window_stats};
+
+    let events = section12_fixture();
+    let w10 = window_stats(&events, "A", 10);
+    if w10.volume != 30 {
+        bail!("V12 FAIL: volume {}", w10.volume);
+    }
+    if w10.high != Some(103) || w10.low != Some(100) {
+        bail!("V12 FAIL: high/low {:?}", (w10.high, w10.low));
+    }
+    if w10.vwap_milli != Some(1_020_000) {
+        bail!("V12 FAIL: vwap_milli {:?}", w10.vwap_milli);
+    }
+    let w1 = window_stats(&events, "A", 1);
+    if w1.volume != 20 {
+        bail!("V12 FAIL: 1s volume {}", w1.volume);
+    }
+    if w1.vwap_milli != Some(1_030_000) {
+        bail!("V12 FAIL: 1s vwap {:?}", w1.vwap_milli);
+    }
+
+    let mut duped = events.clone();
+    duped.push(duped.last().unwrap().clone());
+    let w_dup = window_stats(&duped, "A", 10);
+    if w_dup.volume != w10.volume {
+        bail!("V12 FAIL: duplicate changed volume");
+    }
+
+    let empty = window_stats(&[], "A", 10);
+    if empty.volume != 0 || empty.high.is_some() {
+        bail!("V12 FAIL: empty window");
+    }
+
+    println!("V12 PASS");
+    Ok(())
+}

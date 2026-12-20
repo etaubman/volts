@@ -22,11 +22,15 @@ export interface WireMessage {
   dseq?: string;
   code?: string;
   retryable?: boolean;
-  version?: number;
+  version?: number | string;
   sessionId?: string;
   generation?: string;
   limits?: Record<string, number>;
   rows?: WireRow[];
+  offset?: string;
+  through?: Record<string, string>;
+  key?: string;
+  data?: Record<string, string>;
   [key: string]: unknown;
 }
 

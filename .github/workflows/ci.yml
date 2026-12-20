@@ -32,12 +32,29 @@ jobs:
         run: cargo run --locked -p volts-xtask -- verify --id V02
       - name: V03 verify
         run: cargo run --locked -p volts-xtask -- verify --id V03
-      - name: V04–V07 verify
+      - name: V04–V12 verify
         run: |
           cargo run --locked -p volts-xtask --release -- verify --id V04
           cargo run --locked -p volts-xtask --release -- verify --id V05
           cargo run --locked -p volts-xtask --release -- verify --id V06
           cargo run --locked -p volts-xtask --release -- verify --id V07
+          cargo run --locked -p volts-xtask --release -- verify --id V08
+          cargo run --locked -p volts-xtask --release -- verify --id V09
+          cargo run --locked -p volts-xtask --release -- verify --id V10
+          cargo run --locked -p volts-xtask --release -- verify --id V11
+          cargo run --locked -p volts-xtask --release -- verify --id V12
+      - name: P01–P03 and U01–U05 verify
+        run: |
+          cargo run --locked -p volts-xtask --release -- verify --id P01
+          cargo run --locked -p volts-xtask --release -- verify --id P02
+          cargo run --locked -p volts-xtask --release -- verify --id P03
+          cargo run --locked -p volts-xtask --release -- verify --id U01
+          cargo run --locked -p volts-xtask --release -- verify --id U02
+          cargo run --locked -p volts-xtask --release -- verify --id U03
+          cargo run --locked -p volts-xtask --release -- verify --id U04
+          cargo run --locked -p volts-xtask --release -- verify --id U05
+      - name: R1 evidence package
+        run: cargo run --locked -p volts-xtask --release -- r1-evidence
       - uses: actions/setup-node@v4
         with:
           node-version: "22"

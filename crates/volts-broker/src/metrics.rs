@@ -37,7 +37,12 @@ impl Default for Counters {
 }
 
 impl Counters {
-    pub fn snapshot(&self) -> CounterSnapshot {
+    pub fn snapshot_with_recovery(
+        &self,
+        generation: &str,
+        retention_floor: u64,
+        recovery_status: &str,
+    ) -> CounterSnapshot {
         CounterSnapshot {
             received: self.received.load(Ordering::Relaxed),
             rejected: self.rejected.load(Ordering::Relaxed),
@@ -49,6 +54,9 @@ impl Counters {
             sdk_applied: self.sdk_applied.load(Ordering::Relaxed),
             rendered: self.rendered.load(Ordering::Relaxed),
             instrumentation: InstrumentationSnapshot::capture(&self.allocation, &self.queues),
+            generation: generation.to_string(),
+            retention_floor,
+            recovery_status: recovery_status.to_string(),
         }
     }
 }
@@ -65,4 +73,7 @@ pub struct CounterSnapshot {
     pub sdk_applied: u64,
     pub rendered: u64,
     pub instrumentation: InstrumentationSnapshot,
+    pub generation: String,
+    pub retention_floor: u64,
+    pub recovery_status: String,
 }

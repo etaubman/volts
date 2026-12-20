@@ -1,5 +1,6 @@
 mod fixtures;
 mod parity;
+mod r1_gates;
 mod v01;
 mod verify;
 mod x_cases;
@@ -36,6 +37,8 @@ enum Commands {
     },
     /// Dependency license inventory stub.
     Licenses,
+    /// Emit R1 release evidence and refresh traceability.
+    R1Evidence,
 }
 
 #[derive(Subcommand)]
@@ -67,5 +70,9 @@ fn main() -> Result<()> {
             ParityAction::Report { formats } => parity::report(&formats),
         },
         Commands::Licenses => parity::licenses_stub(),
+        Commands::R1Evidence => {
+            r1_gates::write_r1_evidence()?;
+            r1_gates::update_traceability()
+        }
     }
 }

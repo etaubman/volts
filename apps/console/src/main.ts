@@ -1,67 +1,154 @@
-import { VoltsSession, type WireMessage } from "@volts/client";
+import {
+  VoltsSession,
+  type WireMessage,
+  SnapshotEpoch,
+  windowStats,
+  type TradeEvent,
+} from "@volts/client";
+import StoreWorker from "./worker?worker";
 
-const MAX_LINES = 200;
-const logEl = document.getElementById("log")!;
+const TAPE_CAP = 120;
 const statusEl = document.getElementById("status")!;
+const tapeEl = document.getElementById("tape")!;
+const metricsEl = document.getElementById("metrics")!;
+const gridBody = document.querySelector("#sow-grid tbody")!;
+const inspectorEl = document.getElementById("inspector-body")!;
+const filterInput = document.getElementById("filter-expr") as HTMLInputElement;
 const pauseBtn = document.getElementById("pause") as HTMLButtonElement;
 const resumeBtn = document.getElementById("resume") as HTMLButtonElement;
+const reconnectBtn = document.getElementById("reconnect") as HTMLButtonElement;
 
 const brokerWs =
   (import.meta.env.VITE_BROKER_WS as string | undefined) ??
   "ws://127.0.0.1:9000/v1/ws";
+const metricsUrl =
+  (import.meta.env.VITE_BROKER_METRICS as string | undefined) ??
+  "http://127.0.0.1:9100/metrics";
 
+const worker = new StoreWorker();
+const sow = new SnapshotEpoch();
 let paused = false;
-const lines: string[] = [];
+let session: VoltsSession | undefined;
+const tape: string[] = [];
 
-function append(msg: WireMessage): void {
+worker.onmessage = (ev) => {
+  if (ev.data?.type === "stats") {
+    statusEl.textContent = `live · revision ${ev.data.revision}`;
+  }
+};
+
+function wireTabs(): void {
+  const tabs = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+  const panels = Array.from(document.querySelectorAll<HTMLElement>('[role="tabpanel"]'));
+  tabs.forEach((tab) => {
+    tab.addEventListener("click", () => {
+      tabs.forEach((t, i) => {
+        const selected = t === tab;
+        t.setAttribute("aria-selected", String(selected));
+        t.tabIndex = selected ? 0 : -1;
+        panels[i].hidden = !selected;
+        panels[i].classList.toggle("active", selected);
+      });
+    });
+    tab.addEventListener("keydown", (ev) => {
+      const idx = tabs.indexOf(tab);
+      if (ev.key === "ArrowRight") {
+        tabs[(idx + 1) % tabs.length].focus();
+      }
+      if (ev.key === "ArrowLeft") {
+        tabs[(idx + tabs.length - 1) % tabs.length].focus();
+      }
+    });
+  });
+}
+
+function paintTape(msg: WireMessage): void {
   if (paused) {
     return;
   }
-  lines.push(JSON.stringify(msg));
-  while (lines.length > MAX_LINES) {
-    lines.shift();
+  tape.push(`${msg.op} ${msg.key ?? ""}`);
+  while (tape.length > TAPE_CAP) {
+    tape.shift();
   }
-  logEl.textContent = lines.join("\n");
+  tapeEl.innerHTML = tape
+    .slice(-40)
+    .map((line) => `<li>${line}</li>`)
+    .join("");
 }
 
-async function run(): Promise<void> {
-  const session = new VoltsSession({
-    url: brokerWs,
-    hello: { rid: "ui-1", client: "console-f1" },
-  });
+function paintGrid(): void {
+  const rows = Array.from(sow.rows.values()).slice(0, 80);
+  gridBody.innerHTML = rows
+    .map(
+      (r) =>
+        `<tr><td>${r.key}</td><td>${r.data.region ?? ""}</td><td>${r.data.status ?? ""}</td><td>${r.data.filled ?? ""}</td></tr>`,
+    )
+    .join("");
+}
 
+function handleMessage(msg: WireMessage): void {
+  worker.postMessage({ type: "wire", payload: msg });
+  sow.apply(msg);
+  paintGrid();
+  if (["UPSERT", "REMOVE", "ROWS", "PROGRESS"].includes(msg.op)) {
+    paintTape(msg);
+    inspectorEl.textContent = JSON.stringify(msg, null, 2);
+  }
+}
+
+async function refreshMetrics(): Promise<void> {
+  try {
+    const res = await fetch(metricsUrl);
+    metricsEl.textContent = JSON.stringify(await res.json(), null, 2);
+  } catch {
+    metricsEl.textContent = "metrics unavailable";
+  }
+}
+
+async function connect(): Promise<void> {
+  session?.close();
+  session = new VoltsSession({
+    url: brokerWs,
+    hello: { rid: "ui-1", client: "console-f3", capabilities: ["snapshot", "progress", "resume"] },
+  });
   await session.open();
   statusEl.textContent = "connected";
-
-  session.onData((msg) => {
-    if (["UPSERT", "REMOVE", "ROWS", "PROGRESS", "ACCEPTED"].includes(msg.op)) {
-      append(msg);
-    }
-  });
-
+  session.onData(handleMessage);
   await session.send({
     op: "SUBSCRIBE",
     rid: "ui-sub",
     sid: "console",
     topic: "orders",
     mode: "snapshot_live",
+    where: filterInput.value,
   });
 }
 
+function offlineDemoAnalytics(): void {
+  const fixture: TradeEvent[] = [
+    { sourceSeq: 2n, symbol: "A", eventType: "TRADE", relSecs: -9, price: 100n, quantity: 10n },
+    { sourceSeq: 5n, symbol: "A", eventType: "TRADE", relSecs: 0, price: 103n, quantity: 20n },
+  ];
+  const stats = windowStats(fixture, "A", 10);
+  metricsEl.textContent += `\nwindow_vwap_milli=${stats.vwapMilli}`;
+}
+
+wireTabs();
 pauseBtn.addEventListener("click", () => {
   paused = true;
   pauseBtn.disabled = true;
   resumeBtn.disabled = false;
-  statusEl.textContent = "source paused (UI still connected)";
 });
-
 resumeBtn.addEventListener("click", () => {
   paused = false;
   pauseBtn.disabled = false;
   resumeBtn.disabled = true;
-  statusEl.textContent = "live";
+});
+reconnectBtn.addEventListener("click", () => {
+  void connect();
 });
 
-run().catch((err) => {
-  statusEl.textContent = `error: ${err instanceof Error ? err.message : String(err)}`;
-});
+void connect();
+void refreshMetrics();
+setInterval(() => void refreshMetrics(), 5000);
+offlineDemoAnalytics();

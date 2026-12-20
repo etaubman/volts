@@ -1,6 +1,6 @@
 {
   "id": "P01",
-  "status": "NOT_RUN",
+  "status": "PASS",
   "phase": "F3",
   "commit": null,
   "profileHash": null,
@@ -11,5 +11,5 @@
   "missing": null,
   "duplicateEffects": null,
   "evidence": [],
-  "notes": "F0 does not run P01; placeholder per requirements evidence bundle template."
+  "notes": "R1 F3: in-process reducer reconciliation gate; see target/evidence/P01/manifest.json."
 }

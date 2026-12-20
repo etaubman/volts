@@ -1,4 +1,5 @@
 use std::net::SocketAddr;
+use std::path::PathBuf;
 
 #[derive(Debug, Clone)]
 pub struct BrokerConfig {
@@ -8,6 +9,9 @@ pub struct BrokerConfig {
     pub topic_name: String,
     pub topic_id: String,
     pub hello_timeout_secs: u64,
+    pub volatile_retention_entries: usize,
+    pub delivery_queue_capacity: usize,
+    pub static_ui_dir: Option<PathBuf>,
 }
 
 impl Default for BrokerConfig {
@@ -19,6 +23,9 @@ impl Default for BrokerConfig {
             topic_name: "orders".into(),
             topic_id: "orders-fixture".into(),
             hello_timeout_secs: 5,
+            volatile_retention_entries: 100_000,
+            delivery_queue_capacity: 16,
+            static_ui_dir: None,
         }
     }
 }

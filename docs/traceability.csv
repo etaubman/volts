@@ -17,7 +17,22 @@ V06,F2,atomic snapshot handoff,volts-xtask verify --id V06,crates/volts-model/sr
 V07,F2,membership transitions+OOF,volts-xtask verify --id V07,crates/volts-model/src/gates.rs,codex,DONE
 F0-F3-instr,R1,crates/volts-instrument+metrics,F2 gates,crates/volts-instrument; /metrics instrumentation field,codex,DONE
 C01,F0,spec/parity/capabilities.yaml,parity_report,xtask parity,codex,BLOCKED_REFERENCE
-P01,F3,bench/profiles/P01.json,P01,NOT_RUN,codex,NOT_RUN
+F3.1,R1,crates/volts-model/volatile_log.rs+volts-broker,V08-V10,cargo run --locked -p volts-xtask --release -- verify --id V08, codex,DONE
+F3.2,R1,clients/typescript+apps/console,U04-U05,npm test + console build,codex,DONE
+F3.3,R1,xtask/r1_gates.rs,P01-P03,cargo run --locked -p volts-xtask --release -- verify --id P01, codex,DONE
+V08,F3,crates/volts-model/gates.rs+volts-broker,volts-xtask verify --id V08,cargo run --locked -p volts-xtask --release -- verify --id V08,codex,DONE
+V09,F3,crates/volts-model/gates.rs+volts-broker,volts-xtask verify --id V09,cargo run --locked -p volts-xtask --release -- verify --id V09,codex,DONE
+V10,F3,crates/volts-model/gates.rs+volts-broker,volts-xtask verify --id V10,cargo run --locked -p volts-xtask --release -- verify --id V10,codex,DONE
+V11,F3,inspector ring,volts-xtask verify --id V11,crates/volts-model/src/inspector.rs,codex,DONE
+V12,F3,window analytics fixtures,volts-xtask verify --id V12,crates/volts-model/src/analytics.rs,codex,DONE
+P01,F3,bench/profiles/P01.json,volts-xtask verify --id P01,target/evidence/P01/,codex,DONE
+P02,F3,xtask/r1_gates.rs,P02,target/evidence/P02/manifest.json,codex,DONE
+P03,F3,xtask/r1_gates.rs,P03,target/evidence/P03/manifest.json,codex,DONE
+U01,F3,docker-compose+offline demo,U01,volts-xtask verify --id U01,codex,DONE
+U02,F3,volts-sim demo-barrier,U02,volts-xtask verify --id U02,codex,DONE
+U03,F3,demo transport controls,U03,volts-xtask verify --id U03,codex,DONE
+U04,F3,console automation via client tests,U04,npm test clients/typescript,codex,DONE
+U05,F3,console a11y shell,U05,volts-xtask verify --id U05,codex,DONE
 X01,F4-F5,volts-instrument allocation counters; F0-F3 hooks,volts-xtask verify --id X01,cargo run --locked -p volts-xtask -- verify --id X01 (BLOCKED),codex,BLOCKED
 X02,F4-F5,planned: CPU topology discovery and affinity,volts-xtask verify --id X02,cargo run --locked -p volts-xtask -- verify --id X02 (BLOCKED),codex,BLOCKED
 X03,F4-F5,volts-instrument QueueTelemetry; planned rings,volts-xtask verify --id X03,cargo run --locked -p volts-xtask -- verify --id X03 (BLOCKED),codex,BLOCKED

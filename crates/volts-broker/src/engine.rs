@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use tokio::sync::mpsc;
 use volts_model::{
     transitions_for_mutation, AppliedTransition, Filter, OracleState, OrderRow, RemovalReason,
-    StateMutation,
+    StateMutation, VolatilePartitionLog,
 };
 use volts_types::{ErrorCode, VoltsError};
 
@@ -26,8 +26,11 @@ pub struct Engine {
     pub generation: String,
     pub topic_name: String,
     pub topic_id: String,
+    pub volatile_log: VolatilePartitionLog,
+    volatile_retention_entries: usize,
+    delivery_capacity: usize,
     subscriptions: HashMap<String, SubscriptionDef>,
-    deliveries: HashMap<String, mpsc::UnboundedSender<Value>>,
+    deliveries: HashMap<String, mpsc::Sender<Value>>,
     counters: Arc<Counters>,
 }
 
@@ -37,20 +40,32 @@ impl Engine {
         topic_name: String,
         topic_id: String,
         counters: Arc<Counters>,
+        volatile_retention_entries: usize,
+        delivery_capacity: usize,
     ) -> Self {
         Self {
             state: OracleState::default(),
             generation,
             topic_name,
             topic_id,
+            volatile_log: VolatilePartitionLog::with_capacity(volatile_retention_entries),
+            volatile_retention_entries,
+            delivery_capacity,
             subscriptions: HashMap::new(),
             deliveries: HashMap::new(),
             counters,
         }
     }
 
-    pub fn register_delivery(&mut self, sid: &str, tx: mpsc::UnboundedSender<Value>) {
+    pub fn register_delivery(&mut self, sid: &str, tx: mpsc::Sender<Value>) {
         self.deliveries.insert(sid.to_string(), tx);
+    }
+
+    pub fn bump_generation(&mut self, new_generation: String) {
+        self.generation = new_generation;
+        self.volatile_log = VolatilePartitionLog::with_capacity(self.volatile_retention_entries);
+        self.subscriptions.clear();
+        self.deliveries.clear();
     }
 
     pub fn unregister_delivery(&mut self, sid: &str) {
@@ -63,21 +78,91 @@ impl Engine {
 
     fn enqueue(&self, sid: &str, frame: Value) {
         if let Some(tx) = self.deliveries.get(sid) {
-            let depth = self
-                .counters
-                .enqueued
-                .load(std::sync::atomic::Ordering::Relaxed)
-                .saturating_sub(
-                    self.counters
-                        .transmitted
-                        .load(std::sync::atomic::Ordering::Relaxed),
-                );
+            let depth = (self.delivery_capacity.saturating_sub(tx.capacity())) as u64;
             self.counters.queues.set_delivery_depth(depth);
-            let _ = tx.send(frame);
-            self.counters
-                .enqueued
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            match tx.try_send(frame) {
+                Ok(()) => {
+                    self.counters
+                        .enqueued
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+                Err(_) => {
+                    self.counters
+                        .queues
+                        .enqueue_rejected
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+            }
         }
+    }
+
+    pub fn channel_capacity(&self) -> usize {
+        self.delivery_capacity
+    }
+
+    pub fn resume_live(
+        &mut self,
+        sid: &str,
+        cursor: u64,
+        generation: &str,
+        rid: &str,
+    ) -> Result<Vec<Value>, VoltsError> {
+        if generation != self.generation {
+            return Err(VoltsError::Coded {
+                code: ErrorCode::GenerationChanged,
+                message: "RESET_REQUIRED".into(),
+                retryable: true,
+            });
+        }
+        let Some(def) = self.subscriptions.get_mut(sid) else {
+            return Err(VoltsError::Coded {
+                code: ErrorCode::BadSchema,
+                message: "unknown sid".into(),
+                retryable: false,
+            });
+        };
+        let hw = self.state.committed_offset();
+        let replay = self.volatile_log.replay_after(cursor, hw)?;
+        let mut frames = vec![json!({
+            "op": "RESUME_BEGIN",
+            "rid": rid,
+            "sid": sid,
+            "epoch": def.epoch,
+            "cursor": { "0": cursor.to_string() },
+            "through": { "0": hw.to_string() }
+        })];
+        let mut scratch = OracleState::default();
+        for entry in self.volatile_log.entries() {
+            if entry.offset <= cursor {
+                volts_model::apply_mutation_to_store(
+                    &mut scratch,
+                    entry.offset,
+                    entry.mutation.clone(),
+                );
+            }
+        }
+        for entry in replay {
+            let transitions =
+                transitions_for_mutation(&scratch, &def.filter, entry.offset, &entry.mutation);
+            for t in &transitions {
+                let frame = transition_to_frame(sid, def.epoch, def.dseq, t);
+                def.dseq += 1;
+                frames.push(frame);
+            }
+            volts_model::apply_mutation_to_store(
+                &mut scratch,
+                entry.offset,
+                entry.mutation.clone(),
+            );
+        }
+        frames.push(json!({
+            "op": "RESUME_END",
+            "rid": rid,
+            "sid": sid,
+            "epoch": def.epoch,
+            "through": { "0": hw.to_string() }
+        }));
+        Ok(frames)
     }
 
     pub fn add_subscription(
@@ -260,6 +345,7 @@ impl Engine {
         }
 
         self.state.inner_mut().apply_prepared(offset, prepared);
+        self.volatile_log.append(offset, mutation.clone());
         self.counters
             .committed
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
