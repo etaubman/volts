@@ -1,0 +1,69 @@
+mod fixtures;
+mod parity;
+mod verify;
+
+use anyhow::Result;
+use clap::{Parser, Subcommand};
+
+#[derive(Parser)]
+#[command(
+    name = "volts-xtask",
+    about = "Volts workspace tasks (verify, fixtures, parity)"
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Commands,
+}
+
+#[derive(Subcommand)]
+enum Commands {
+    /// Run a verification gate by ID (e.g. V02).
+    Verify {
+        #[arg(long)]
+        id: String,
+    },
+    /// Compute SHA-256 digests for JSONL fixtures.
+    Fixtures {
+        #[command(subcommand)]
+        action: FixtureAction,
+    },
+    /// C01 parity inventory and fail-closed reports.
+    Parity {
+        #[command(subcommand)]
+        action: ParityAction,
+    },
+    /// Dependency license inventory stub.
+    Licenses,
+}
+
+#[derive(Subcommand)]
+enum FixtureAction {
+    Digest,
+}
+
+#[derive(Subcommand)]
+enum ParityAction {
+    Inventory {
+        #[arg(long, default_value = "./private/reference.toml")]
+        reference: String,
+    },
+    Report {
+        #[arg(long, value_delimiter = ',', default_value = "json,markdown")]
+        formats: Vec<String>,
+    },
+}
+
+fn main() -> Result<()> {
+    let cli = Cli::parse();
+    match cli.command {
+        Commands::Verify { id } => verify::run(&id),
+        Commands::Fixtures { action } => match action {
+            FixtureAction::Digest => fixtures::digest_all(),
+        },
+        Commands::Parity { action } => match action {
+            ParityAction::Inventory { reference } => parity::inventory(&reference),
+            ParityAction::Report { formats } => parity::report(&formats),
+        },
+        Commands::Licenses => parity::licenses_stub(),
+    }
+}

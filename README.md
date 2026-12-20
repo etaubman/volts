@@ -33,3 +33,16 @@ Work is tracked in [Issues](https://github.com/etaubman/volts/issues) and [Miles
 ## License
 
 Apache-2.0 is *proposed* for original code in the specification. The owner has not yet decided the license. No license is granted until that decision is recorded.
+
+## R0 developer commands (offline)
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+cargo run --locked -p volts-xtask -- verify --id V02
+cargo run --locked -p volts-xtask -- fixtures digest
+cargo run --locked -p volts-xtask -- parity report --formats json,markdown
+```
+
+Agent instructions: [`AGENTS.md`](AGENTS.md).

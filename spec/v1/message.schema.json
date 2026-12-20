@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://volts.dev/spec/v1/message.schema.json",
+  "title": "Volts v1 wire message (JSON text frame)",
+  "type": "object",
+  "required": ["op"],
+  "properties": {
+    "op": {
+      "type": "string",
+      "description": "Uppercase command or response name from ops.json"
+    },
+    "rid": { "type": "string" },
+    "sid": { "type": "string" },
+    "epoch": { "type": "integer", "minimum": 1 },
+    "dseq": { "type": "string", "pattern": "^[0-9]+$" },
+    "topic": { "type": "string" },
+    "topicId": { "type": "string" },
+    "generation": { "type": "string" },
+    "code": { "type": "string" },
+    "retryable": { "type": "boolean" },
+    "details": { "type": "object" }
+  },
+  "additionalProperties": true
+}

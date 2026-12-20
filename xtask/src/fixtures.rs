@@ -1,0 +1,34 @@
+use std::fs;
+use std::path::Path;
+
+use anyhow::{Context, Result};
+use sha2::{Digest, Sha256};
+use walkdir::WalkDir;
+
+pub fn digest_all() -> Result<()> {
+    let root = Path::new("fixtures");
+    if !root.exists() {
+        anyhow::bail!("fixtures/ directory missing");
+    }
+    let mut entries: Vec<(String, String)> = Vec::new();
+    for entry in WalkDir::new(root).into_iter().filter_map(|e| e.ok()) {
+        let path = entry.path();
+        if path.is_file() && path.extension().is_some_and(|e| e == "jsonl") {
+            let bytes = fs::read(path).with_context(|| format!("read {}", path.display()))?;
+            let mut hasher = Sha256::new();
+            hasher.update(&bytes);
+            let digest = hex::encode(hasher.finalize());
+            let rel = path
+                .strip_prefix(root)
+                .unwrap()
+                .to_string_lossy()
+                .to_string();
+            entries.push((rel, digest));
+        }
+    }
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    for (path, digest) in &entries {
+        println!("{path}\t{digest}");
+    }
+    Ok(())
+}

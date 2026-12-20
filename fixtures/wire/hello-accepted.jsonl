@@ -1,0 +1,2 @@
+{"op":"HELLO","rid":"1","versions":[1],"client":"conformance-fixture","capabilities":["snapshot","progress","resume"]}
+{"op":"WELCOME","rid":"1","version":1,"sessionId":"sess-fixture","generation":"g1","limits":{"maxFrameBytes":1048576}}

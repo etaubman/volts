@@ -1,0 +1,11 @@
+[package]
+name = "volts-conformance"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dev-dependencies]
+volts-model = { path = "../../crates/volts-model" }
+volts-sim = { path = "../../tools/sim" }
+serde_json = { workspace = true }

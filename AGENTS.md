@@ -1,0 +1,56 @@
+# Agent and contributor instructions
+
+## Product
+
+**Volts** — standalone Rust messaging and live state engine (open reference broker alternative). Requirements: [`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md) (draft name "Flux"; see [ADR 0001](docs/decisions/0001-project-naming-volts.md)).
+
+## Scope by release
+
+| Release | Agent focus |
+|---|---|
+| R0 (current) | Contracts, oracle, deterministic generator, fixtures, offline CI — **no network broker** |
+| R1+ | WebSocket, UI, demo — only after F0 gates pass |
+
+## Repository layout
+
+| Path | Purpose |
+|---|---|
+| `crates/volts-types` | IDs, errors, key encoding, shared types (no I/O) |
+| `crates/volts-model` | Independent sequential reference oracle |
+| `tools/sim` | Deterministic synthetic event generator |
+| `xtask` (`volts-xtask`) | Verification runner, fixture digests, C01 parity reports |
+| `tests/conformance` | V02 and contract tests |
+| `spec/v1/` | Frozen v1 schemas, ops, errors |
+| `spec/parity/` | C01 capability inventory |
+| `fixtures/` | JSONL traces (accepted / rejected) |
+| `docs/decisions/` | ADRs |
+| `docs/traceability.csv` | Requirement → test mapping |
+
+## Commands (offline, after `cargo fetch`)
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+cargo run --locked -p volts-xtask -- verify --id V02
+cargo run --locked -p volts-xtask -- fixtures digest
+cargo run --locked -p volts-xtask -- parity inventory --reference ./private/reference.toml
+cargo run --locked -p volts-xtask -- parity report --formats json,markdown
+```
+
+Unsupported phase IDs must exit nonzero with a clear message.
+
+## Rules
+
+- Do not add networking, production matcher, persistence, clustering, or performance claims in F0.
+- Preserve existing owner-approved content; record conflicts in `docs/decisions/`.
+- No `LICENSE` file until the owner decides (see ADR 0002).
+- PRs must list scope, test commands, evidence, and risks.
+
+## Conflicts with requirements text
+
+| Topic | Repository choice |
+|---|---|
+| Crate prefix | `volts-*` not `flux-*` |
+| xtask package | `volts-xtask` |
+| Subprotocol string in spec | `flux.json.v1` frozen per requirements §6 |

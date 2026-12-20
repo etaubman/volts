@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "kinds": {
+    "stream": {
+      "canonical_data": "append-only event",
+      "operations": ["append", "filter", "subscribe", "bounded_replay"],
+      "snapshot": false
+    },
+    "state": {
+      "canonical_data": "one live record per key",
+      "operations": [
+        "replace",
+        "patch",
+        "compare_and_set",
+        "delete",
+        "expire",
+        "query",
+        "subscribe"
+      ],
+      "snapshot": true
+    }
+  }
+}

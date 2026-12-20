@@ -1,0 +1,12 @@
+{
+  "vectors": [
+    {
+      "components": [{ "tag": 1, "utf8": "A" }],
+      "hex": "010000000141"
+    },
+    {
+      "components": [{ "tag": 1, "utf8": "order:O7" }],
+      "hex": "01000000086f726465723a4f37"
+    }
+  ]
+}
