@@ -1,5 +1,6 @@
 mod f5_gates;
 mod f6_gates;
+mod f8_gates;
 mod fixtures;
 mod parity;
 mod r1_gates;

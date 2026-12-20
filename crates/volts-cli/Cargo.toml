@@ -1,0 +1,25 @@
+[package]
+name = "volts-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Developer CLI for views, exports and plans (X10)"
+publish = false
+
+[[bin]]
+name = "volts-cli"
+path = "src/main.rs"
+
+[dependencies]
+volts-views = { path = "../volts-views" }
+volts-model = { path = "../volts-model" }
+volts-types = { path = "../volts-types" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+clap = { workspace = true }
+anyhow = { workspace = true }
+prost = { version = "0.13", features = ["derive"] }
+arrow = { version = "54", default-features = false, features = ["ipc"] }
+parquet = { version = "54", default-features = false, features = ["arrow", "snap"] }

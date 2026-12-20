@@ -1,0 +1,144 @@
+//! Protobuf, Arrow IPC and Parquet round-trip helpers.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use arrow::array::{Int64Array, StringArray};
+use arrow::datatypes::{DataType, Field, Schema};
+use arrow::ipc::writer::FileWriter;
+use arrow::record_batch::RecordBatch;
+use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
+use parquet::arrow::ArrowWriter;
+use prost::Message;
+
+use volts_views::TradeOrder;
+
+use crate::pb::TradeRow;
+
+pub fn rows_from_orders(orders: &BTreeMap<String, TradeOrder>) -> Vec<TradeRow> {
+    orders
+        .values()
+        .filter(|o| !o.deleted)
+        .map(|o| TradeRow {
+            order_key: o.order_key.clone(),
+            desk: o.desk.clone(),
+            currency: o.currency.clone(),
+            instrument_id: o.instrument_id.clone(),
+            quantity: o.quantity,
+            security_price: None,
+        })
+        .collect()
+}
+
+pub fn protobuf_roundtrip(rows: &[TradeRow]) -> anyhow::Result<Vec<TradeRow>> {
+    let mut out = Vec::new();
+    for row in rows {
+        let mut buf = Vec::new();
+        row.encode(&mut buf)?;
+        out.push(TradeRow::decode(buf.as_slice())?);
+    }
+    Ok(out)
+}
+
+pub fn arrow_ipc_roundtrip(rows: &[TradeRow], path: &Path) -> anyhow::Result<Vec<TradeRow>> {
+    let schema = Schema::new(vec![
+        Field::new("order_key", DataType::Utf8, false),
+        Field::new("quantity", DataType::Int64, false),
+    ]);
+    let keys: StringArray = rows.iter().map(|r| Some(r.order_key.as_str())).collect();
+    let qty: Int64Array = rows.iter().map(|r| Some(r.quantity)).collect();
+    let batch = RecordBatch::try_new(
+        std::sync::Arc::new(schema.clone()),
+        vec![std::sync::Arc::new(keys), std::sync::Arc::new(qty)],
+    )?;
+    {
+        let file = std::fs::File::create(path)?;
+        let mut writer = FileWriter::try_new(file, &schema)?;
+        writer.write(&batch)?;
+        writer.finish()?;
+    }
+    let file = std::fs::File::open(path)?;
+    let reader = arrow::ipc::reader::FileReader::try_new(file, None)?;
+    let mut out = Vec::new();
+    for batch in reader {
+        let batch = batch?;
+        let keys = batch
+            .column(0)
+            .as_any()
+            .downcast_ref::<StringArray>()
+            .ok_or_else(|| anyhow::anyhow!("key column"))?;
+        let qty = batch
+            .column(1)
+            .as_any()
+            .downcast_ref::<Int64Array>()
+            .ok_or_else(|| anyhow::anyhow!("qty column"))?;
+        for i in 0..batch.num_rows() {
+            out.push(TradeRow {
+                order_key: keys.value(i).to_string(),
+                desk: String::new(),
+                currency: String::new(),
+                instrument_id: String::new(),
+                quantity: qty.value(i),
+                security_price: None,
+            });
+        }
+    }
+    Ok(out)
+}
+
+pub fn parquet_roundtrip(rows: &[TradeRow], path: &Path) -> anyhow::Result<Vec<TradeRow>> {
+    let schema = Schema::new(vec![
+        Field::new("order_key", DataType::Utf8, false),
+        Field::new("quantity", DataType::Int64, false),
+    ]);
+    let keys: StringArray = rows.iter().map(|r| Some(r.order_key.as_str())).collect();
+    let qty: Int64Array = rows.iter().map(|r| Some(r.quantity)).collect();
+    let batch = RecordBatch::try_new(
+        std::sync::Arc::new(schema.clone()),
+        vec![std::sync::Arc::new(keys), std::sync::Arc::new(qty)],
+    )?;
+    {
+        let file = std::fs::File::create(path)?;
+        let mut writer = ArrowWriter::try_new(file, std::sync::Arc::new(schema), None)?;
+        writer.write(&batch)?;
+        writer.close()?;
+    }
+    let file = std::fs::File::open(path)?;
+    let builder = ParquetRecordBatchReaderBuilder::try_new(file)?;
+    let reader = builder.build()?;
+    let mut out = Vec::new();
+    for batch in reader {
+        let batch = batch?;
+        let keys = batch
+            .column(0)
+            .as_any()
+            .downcast_ref::<StringArray>()
+            .ok_or_else(|| anyhow::anyhow!("key column"))?;
+        let qty = batch
+            .column(1)
+            .as_any()
+            .downcast_ref::<Int64Array>()
+            .ok_or_else(|| anyhow::anyhow!("qty column"))?;
+        for i in 0..batch.num_rows() {
+            out.push(TradeRow {
+                order_key: keys.value(i).to_string(),
+                desk: String::new(),
+                currency: String::new(),
+                instrument_id: String::new(),
+                quantity: qty.value(i),
+                security_price: None,
+            });
+        }
+    }
+    Ok(out)
+}
+
+pub fn digest_rows(rows: &[TradeRow]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    for r in rows {
+        h.update(r.order_key.as_bytes());
+        h.update(r.quantity.to_le_bytes());
+    }
+    hex::encode(h.finalize())
+}

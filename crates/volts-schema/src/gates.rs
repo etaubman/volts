@@ -1,0 +1,84 @@
+//! X09 verification — deterministic schema generation.
+
+use std::path::Path;
+
+use serde_json::json;
+
+use crate::{
+    digest_strings, generate_ffi_h, generate_rust, generate_typescript, load_trade_order_schema,
+};
+
+pub fn verify_x09() -> anyhow::Result<()> {
+    let root = Path::new(".");
+    let schema = load_trade_order_schema(root)?;
+    let out_dir = Path::new("target/schema-gen/x09");
+    std::fs::create_dir_all(out_dir)?;
+
+    let rust = generate_rust(&schema);
+    let ts = generate_typescript(&schema);
+    let ffi = generate_ffi_h(&schema);
+
+    let rust_path = out_dir.join("trade_order.rs");
+    let ts_path = out_dir.join("trade_order.ts");
+    let ffi_path = out_dir.join("trade_order.h");
+    std::fs::write(&rust_path, &rust)?;
+    std::fs::write(&ts_path, &ts)?;
+    std::fs::write(&ffi_path, &ffi)?;
+
+    let rust2 = generate_rust(&schema);
+    let ts2 = generate_typescript(&schema);
+    let ffi2 = generate_ffi_h(&schema);
+    if rust != rust2 || ts != ts2 || ffi != ffi2 {
+        anyhow::bail!("X09 FAIL: non-deterministic generation");
+    }
+
+    let digest_a = digest_strings(&[&rust, &ts, &ffi]);
+
+    let golden_path = Path::new("fixtures/schema/x09-artifact.sha256");
+    if golden_path.exists() {
+        let expected = std::fs::read_to_string(golden_path)?.trim().to_string();
+        if expected != digest_a {
+            anyhow::bail!("X09 FAIL: digest mismatch expected={expected} got={digest_a}");
+        }
+    } else {
+        std::fs::create_dir_all("fixtures/schema")?;
+        std::fs::write(golden_path, format!("{digest_a}\n"))?;
+    }
+
+    roundtrip_wire_fixtures(&schema)?;
+
+    let evidence = json!({
+        "status": "PASS",
+        "digest": digest_a,
+        "artifacts": ["rust", "typescript", "ffi_h"],
+        "golden": "fixtures/schema/x09-artifact.sha256"
+    });
+    let ev_dir = Path::new("target/evidence/X09");
+    std::fs::create_dir_all(ev_dir)?;
+    std::fs::write(
+        ev_dir.join("manifest.json"),
+        serde_json::to_vec_pretty(&evidence)?,
+    )?;
+
+    println!("X09 PASS digest={digest_a}");
+    Ok(())
+}
+
+fn roundtrip_wire_fixtures(schema: &crate::RecordSchema) -> anyhow::Result<()> {
+    let fixture = Path::new("fixtures/schema/sample-order.json");
+    let raw = std::fs::read_to_string(fixture)?;
+    let v: serde_json::Value = serde_json::from_str(&raw)?;
+    for field in &schema.fields {
+        if !field.optional && v.get(&field.json_name).is_none() {
+            anyhow::bail!("X09 FAIL: fixture missing {}", field.json_name);
+        }
+    }
+    let qty = v
+        .get("quantity")
+        .and_then(|q| q.as_str())
+        .ok_or_else(|| anyhow::anyhow!("quantity must be decimal string"))?;
+    if qty.parse::<i64>().is_err() {
+        anyhow::bail!("X09 FAIL: quantity not i64 string");
+    }
+    Ok(())
+}

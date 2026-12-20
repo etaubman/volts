@@ -68,8 +68,13 @@ B06,F5,bench deltas characterize,volts-xtask verify --id B06,target/evidence/B06
 B07,F5,bench snapshot characterize,volts-xtask verify --id B07,target/evidence/B07/,codex,DONE
 B08,F5,bench conflation characterize,volts-xtask verify --id B08,target/evidence/B08/,codex,DONE
 X08,F6-F7,crates/volts-storage/queue.rs,volts-xtask verify --id X08,cargo run --locked -p volts-xtask --release -- verify --id X08,codex,DONE
-X09,F8-F9,planned: multi-language bindings,volts-xtask verify --id X09,cargo run --locked -p volts-xtask -- verify --id X09 (BLOCKED),codex,BLOCKED
-X10,F8-F9,planned: Arrow/Parquet/CLI,volts-xtask verify --id X10,cargo run --locked -p volts-xtask -- verify --id X10 (BLOCKED),codex,BLOCKED
+F8.1,R3,crates/volts-views/aggregate.rs,V20,cargo run --locked -p volts-xtask --release -- verify --id V20,codex,DONE
+F8.2,R3,crates/volts-views/join.rs,V20+P06,crates/volts-views/src/gates.rs,codex,DONE
+F8.3,R3,crates/volts-views/sql.rs,P06,cargo run --locked -p volts-xtask --release -- verify --id P06,codex,DONE
+V20,F8,incremental views+join oracle barriers,volts-xtask verify --id V20,target/evidence/V20/manifest.json,codex,DONE
+P06,F8,10k/s grouped fan-out+adhoc scans,volts-xtask verify --id P06,target/evidence/P06/manifest.json,codex,DONE
+X09,F8-F9,crates/volts-schema,volts-xtask verify --id X09,fixtures/schema/x09-artifact.sha256,codex,DONE
+X10,F8-F9,crates/volts-cli,volts-xtask verify --id X10,target/evidence/X10/manifest.json,codex,DONE
 X11,F8-F9,planned: WASM transform isolation,volts-xtask verify --id X11,cargo run --locked -p volts-xtask -- verify --id X11 (BLOCKED),codex,BLOCKED
 X12,F10-F11,planned: shared-memory transport,volts-xtask verify --id X12,cargo run --locked -p volts-xtask -- verify --id X12 (BLOCKED),codex,BLOCKED
 X13,F10-F11,planned: multi-site DR profiles,volts-xtask verify --id X13,cargo run --locked -p volts-xtask -- verify --id X13 (BLOCKED),codex,BLOCKED

@@ -1,0 +1,11 @@
+syntax = "proto3";
+package volts.analytics.v1;
+
+message TradeRow {
+  string order_key = 1;
+  string desk = 2;
+  string currency = 3;
+  string instrument_id = 4;
+  int64 quantity = 5;
+  optional int64 security_price = 6;
+}

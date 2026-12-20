@@ -22,6 +22,9 @@
 | `crates/volts-storage` | R2 journal, checkpoints, recovery, replay, queues |
 | `crates/volts-client` | Rust `flux.bin.v1` decoder (F5) |
 | `crates/volts-embed` | In-process embeddable engine API (X07) |
+| `crates/volts-views` | Incremental views, joins, bounded SQL (F8) |
+| `crates/volts-schema` | Schema-to-type generation (X09) |
+| `crates/volts-cli` | Developer CLI and analytical exports (X10) |
 | `tools/sim` | Deterministic synthetic event generator |
 | `clients/typescript` | TypeScript wire client SDK |
 | `apps/console` | Embedded operations UI shell |
@@ -40,7 +43,7 @@
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
-cargo run --locked -p volts-xtask --release -- verify --id V01   # … through V19, P01–P05, B01–B08, U01–U05, X01–X08
+cargo run --locked -p volts-xtask --release -- verify --id V01   # … through V20, P01–P06, B01–B08, U01–U05, X01–X10
 cargo run --locked -p volts-xtask --release -- r1-evidence
 cd clients/typescript && npm run build && npm test
 cd apps/console && npm run typecheck && npm run build
