@@ -1,0 +1,34 @@
+name: ci
+
+on:
+  push:
+    branches: [main, "cursor/**"]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -Dwarnings
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.83.0
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: cargo fetch
+        run: cargo fetch --locked
+      - name: fmt
+        run: cargo fmt --all -- --check
+      - name: clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: test
+        run: cargo test --workspace --locked
+      - name: V02 verify
+        run: cargo run --locked -p volts-xtask -- verify --id V02
+      - name: fixture digests
+        run: cargo run --locked -p volts-xtask -- fixtures digest > fixtures/DIGESTS.sha256
+      - name: C01 fail-closed report
+        run: cargo run --locked -p volts-xtask -- parity report --formats json

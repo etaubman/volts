@@ -1,0 +1,12 @@
+{"phase":"f0","partition":0,"filter":"/region = 'EMEA' AND /status = 'WORKING'","snapshot_cut":2}
+{"offset":1,"op":"REPLACE","key":"A","region":"EMEA","status":"WORKING","filled":"0","expect_visible":"UPSERT","expect_version":"1"}
+{"offset":2,"op":"REPLACE","key":"B","region":"AMER","status":"WORKING","filled":"0","expect_visible":"absent"}
+{"offset":3,"op":"REPLACE","key":"A","region":"EMEA","status":"WORKING","filled":"10","expect_visible":"UPSERT","expect_version":"3"}
+{"offset":4,"op":"REPLACE","key":"B","region":"EMEA","status":"WORKING","filled":"5","expect_visible":"UPSERT","expect_version":"4"}
+{"offset":5,"op":"REPLACE","key":"A","region":"EMEA","status":"FILLED","filled":"20","expect_visible":"REMOVE","reason":"FILTER_EXIT"}
+{"offset":6,"op":"DELETE","key":"B","expect_visible":"REMOVE","reason":"DELETE"}
+{"offset":7,"op":"REPLACE","key":"A","region":"EMEA","status":"WORKING","filled":"25","expect_visible":"UPSERT","expect_version":"7","full":true}
+{"expect_final_visible":[{"key":"A","version":"7","filled":"25"}]}
+{"expect_resume_from_offset":4,"expect_suffix_offsets":[5,6,7]}
+{"expect_idempotent_offset":7}
+{"expect_cut_after_invalid_replacement":7}

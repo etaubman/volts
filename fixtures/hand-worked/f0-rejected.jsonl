@@ -1,0 +1,3 @@
+{"phase":"f0","kind":"rejected","note":"Invalid replacements must not advance committed cut"}
+{"offset":8,"op":"REPLACE","key":"","region":"EMEA","status":"WORKING","filled":"1","expect_error":"BAD_SCHEMA"}
+{"expect_committed_offset_unchanged":7}

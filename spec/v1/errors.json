@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "families": [
+  {
+      "codes": [
+        "INVALID_FRAME",
+        "UNSUPPORTED_VERSION",
+        "TOO_LARGE"
+      ],
+      "sdk_action": "Reject locally where possible; close framing violations."
+    },
+    {
+      "codes": [
+        "BAD_SCHEMA",
+        "BAD_FILTER",
+        "IMMUTABLE_KEY",
+        "OVERFLOW"
+      ],
+      "sdk_action": "Surface field path; preserve last valid state."
+    },
+    {
+      "codes": ["DENIED", "AUTH_EXPIRED", "POLICY_CHANGED"],
+      "sdk_action": "Stop affected delivery; purge visible state; reauthorize."
+    },
+    {
+      "codes": ["VERSION_CONFLICT", "SEQUENCE_CONFLICT", "SEQUENCE_GAP"],
+      "sdk_action": "Return authorized metadata; reconcile."
+    },
+    {
+      "codes": ["CURSOR_EXPIRED", "GENERATION_CHANGED", "PLAN_CHANGED"],
+      "sdk_action": "Mark interval unavailable; rebuild state."
+    },
+    {
+      "codes": ["LAGGED", "BUSY", "NO_SPACE", "NOT_LEADER"],
+      "sdk_action": "Back off; refresh owner; retry with safe identity."
+    },
+    {
+      "codes": ["OUTCOME_UNKNOWN", "CORRUPT_LOG", "NO_QUORUM"],
+      "sdk_action": "Do not invent success; fence or reconcile."
+    },
+    {
+      "codes": ["UNSUPPORTED"],
+      "sdk_action": "Fail closed; never simulate success."
+    }
+  ]
+}

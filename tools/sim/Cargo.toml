@@ -1,0 +1,20 @@
+[package]
+name = "volts-sim"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Deterministic synthetic event generator for Volts (F0)"
+
+[[bin]]
+name = "volts-sim"
+path = "src/main.rs"
+
+[dependencies]
+volts-types = { path = "../../crates/volts-types" }
+volts-model = { path = "../../crates/volts-model" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+clap = { workspace = true }
+anyhow = { workspace = true }

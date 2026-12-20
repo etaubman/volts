@@ -1,0 +1,9 @@
+requirement_id,phase,implementation,test_id,evidence,owner,status
+APP-06,R0,workspace+ci,V02,.github/workflows/ci.yml,codex,IN_PROGRESS
+F0.1,R0,crates+tools+xtask,V02,tools/sim,codex,DONE
+F0.2,R0,spec/v1+fixtures,hand_worked,fixtures/hand-worked/,codex,DONE
+F0.3,R0,volts-model oracle,V02+hand_worked,crates/volts-model,codex,DONE
+V02,F0,volts-sim deterministic generator,V02,xtask verify,codex,DONE
+Section21,F0,hand-worked trace,hand_worked,fixtures/hand-worked/f0-accepted.jsonl,codex,DONE
+C01,F0,spec/parity/capabilities.yaml,parity_report,xtask parity,codex,BLOCKED_REFERENCE
+P01,F3,bench/profiles/P01.json,P01,NOT_RUN,codex,NOT_RUN

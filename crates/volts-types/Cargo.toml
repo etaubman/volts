@@ -1,0 +1,11 @@
+[package]
+name = "volts-types"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Volts shared types, errors, and key encoding (no I/O)"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }

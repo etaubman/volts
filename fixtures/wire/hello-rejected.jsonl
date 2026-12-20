@@ -1,0 +1,2 @@
+{"op":"HELLO","rid":"1","versions":[99]}
+{"op":"ERROR","rid":"1","code":"UNSUPPORTED_VERSION","retryable":false}

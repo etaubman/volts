@@ -1,0 +1,15 @@
+{
+  "id": "P01",
+  "status": "NOT_RUN",
+  "phase": "F3",
+  "commit": null,
+  "profileHash": null,
+  "seed": 42,
+  "durationSeconds": 300,
+  "publicationRate": null,
+  "uiApplyRate": null,
+  "missing": null,
+  "duplicateEffects": null,
+  "evidence": [],
+  "notes": "F0 does not run P01; placeholder per requirements evidence bundle template."
+}

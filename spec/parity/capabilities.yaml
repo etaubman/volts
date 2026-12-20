@@ -1,0 +1,87 @@
+# C01 provisional capability inventory (F0). The reference broker reference not bundled.
+version: 0.1
+reference:
+  reference_build: UNKNOWN
+  status: BLOCKED
+  notes: "No authorized reference broker installation in CI; rows default to native-oracle-only."
+
+families:
+  - id: C01-CONN-001
+    family: Connections and framing
+    title: WebSocket JSON subprotocol negotiation
+    authoritative_url: https://example.invalid/reference-broker-docs
+    version: UNKNOWN
+    fixture: fixtures/wire/hello-accepted.jsonl
+    observable: Client receives WELCOME with limits after HELLO
+    normalization: Map flux.json.v1 requirement string to volts implementation epoch
+    implementation_status: NOT_STARTED
+    oracle: volts-model
+    tests: [V01]
+    benchmark: null
+    owner: codex
+    gap_ticket: 2
+    verdict: BLOCKED
+
+  - id: C01-SOW-001
+    family: SOW
+    title: Filtered snapshot + live handoff (working orders)
+    authoritative_url: https://example.invalid/reference-broker-docs
+    version: UNKNOWN
+    fixture: fixtures/hand-worked/f0-accepted.jsonl
+    observable: Snapshot rows and OOF removes match filter semantics
+    normalization: Compare keyed multiset + ordered suffix transitions
+    implementation_status: ORACLE_ONLY
+    oracle: volts-model
+    tests: [hand_worked]
+    benchmark: null
+    owner: codex
+    gap_ticket: null
+    verdict: NATIVE_ORACLE_PASS
+
+  - id: C01-SOW-002
+    family: SOW
+    title: Out-of-focus FILTER_EXIT vs DELETE
+    authoritative_url: https://example.invalid/reference-broker-docs
+    version: UNKNOWN
+    fixture: fixtures/hand-worked/f0-accepted.jsonl
+    observable: Distinct removal reasons on filtered subscription
+    normalization: Reason enum equality
+    implementation_status: ORACLE_ONLY
+    oracle: volts-model
+    tests: [hand_worked]
+    benchmark: null
+    owner: codex
+    gap_ticket: null
+    verdict: NATIVE_ORACLE_PASS
+
+  - id: C01-DEL-001
+    family: Delivery
+    title: Resume cursor idempotency at same offset
+    authoritative_url: https://example.invalid/reference-broker-docs
+    version: UNKNOWN
+    fixture: fixtures/hand-worked/f0-accepted.jsonl
+    observable: Duplicate apply at committed offset has no second effect
+    normalization: Compare materialized state digest
+    implementation_status: ORACLE_ONLY
+    oracle: volts-model
+    tests: [hand_worked]
+    benchmark: null
+    owner: codex
+    gap_ticket: null
+    verdict: NATIVE_ORACLE_PASS
+
+  - id: C01-GEN-001
+    family: Publish and subscribe
+    title: Deterministic synthetic workload (V02)
+    authoritative_url: https://example.invalid/reference-broker-docs
+    version: N/A
+    fixture: null
+    observable: Canonical digest stable per seed for 1M logical records
+    normalization: SHA-256 over canonical JSON lines
+    implementation_status: IMPLEMENTED
+    oracle: volts-sim + volts-model
+    tests: [V02]
+    benchmark: null
+    owner: codex
+    gap_ticket: null
+    verdict: PASS

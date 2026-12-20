@@ -1,0 +1,22 @@
+[package]
+name = "volts-xtask"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Volts verification runner, fixture digests, and C01 parity reports"
+publish = false
+
+[[bin]]
+name = "volts-xtask"
+path = "src/main.rs"
+
+[dependencies]
+volts-sim = { path = "../tools/sim" }
+volts-model = { path = "../crates/volts-model" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+clap = { workspace = true }
+anyhow = { workspace = true }
+walkdir = "=2.4.0"
