@@ -25,5 +25,5 @@ pub use cluster::{acquire_data_dir_lock, ClusterConfig, ClusterLeadership, Leade
 pub use config::BrokerConfig;
 pub use engine::{Engine, SharedEngine};
 pub use metrics::{CounterSnapshot, Counters};
-pub use server::BrokerRuntime;
+pub use server::{BrokerInitError, BrokerRuntime};
 pub use topic_registry::TopicRegistry;

@@ -261,7 +261,7 @@ fn r6_chaos_three_node_leader_failover_and_durable_restart() {
         data_dir: Some(data_tmp.path().to_path_buf()),
         ..Default::default()
     };
-    let runtime = volts_broker::BrokerRuntime::new(config);
+    let runtime = volts_broker::BrokerRuntime::new(config).unwrap();
     assert!(
         runtime.engine.blocking_read().committed_offset() >= 1,
         "durable SOW offset survives restart"

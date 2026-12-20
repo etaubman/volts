@@ -129,6 +129,7 @@ jobs:
           cd ../../apps/console
           npm install
           npm run typecheck
+          npm run test
           npm run build
       - name: fixture digests
         run: cargo run --locked -p volts-xtask -- fixtures digest > fixtures/DIGESTS.sha256

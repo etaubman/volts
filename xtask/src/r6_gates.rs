@@ -86,7 +86,7 @@ pub fn verify_r6_tail() -> Result<()> {
         data_dir: Some(tmp.path().to_path_buf()),
         ..BrokerConfig::default()
     };
-    let runtime = BrokerRuntime::new(config);
+    let runtime = BrokerRuntime::new(config)?;
     {
         let mut eng = runtime.engine.blocking_write();
         let data = serde_json::json!({
@@ -267,7 +267,7 @@ pub fn verify_r6_soak() -> Result<()> {
         admin_bind: "127.0.0.1:19401".parse().expect("parse"),
         ..BrokerConfig::default()
     };
-    let broker = BrokerRuntime::new(config);
+    let broker = BrokerRuntime::new(config)?;
 
     let mut latencies = Vec::with_capacity(publish_iters as usize);
     let mut rss_samples = Vec::new();
@@ -597,7 +597,7 @@ async fn desktop_accept_async() -> Result<()> {
         admin_bind: format!("127.0.0.1:{}", port + 1).parse()?,
         ..BrokerConfig::default()
     };
-    let broker = Arc::new(BrokerRuntime::new(config));
+    let broker = Arc::new(BrokerRuntime::new(config)?);
     let ready = Arc::new(AtomicBool::new(true));
     let ws_state = broker.app_state(ready.clone());
     let admin_state = broker.app_state(ready);

@@ -90,7 +90,7 @@ async fn main() -> anyhow::Result<()> {
     let runtime = Arc::new(BrokerRuntime::new_with_lock(
         config,
         partition_lock.map(Arc::new),
-    ));
+    )?);
     let ready = Arc::new(AtomicBool::new(true));
 
     let admin_state = runtime.app_state(ready.clone());

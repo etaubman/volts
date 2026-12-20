@@ -32,7 +32,7 @@ fn r6_restart_preserves_durable_sow_views_policy_queue() {
         generation: "g-r6".into(),
         ..Default::default()
     };
-    let runtime = BrokerRuntime::new(config.clone());
+    let runtime = BrokerRuntime::new(config.clone()).unwrap();
     {
         let mut eng = runtime.engine.blocking_write();
         publish_sample(&mut eng);
@@ -70,7 +70,7 @@ fn r6_restart_preserves_durable_sow_views_policy_queue() {
 
     drop(runtime);
 
-    let runtime2 = BrokerRuntime::new(config);
+    let runtime2 = BrokerRuntime::new(config).unwrap();
     let eng = runtime2.engine.blocking_read();
     assert_eq!(eng.committed_offset(), 1, "SOW offset after restart");
     assert!(eng.state.row("o-1").is_some());

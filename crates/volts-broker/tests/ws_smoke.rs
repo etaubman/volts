@@ -18,7 +18,7 @@ async fn v03_ws_delivery() {
         admin_bind: format!("127.0.0.1:{}", port + 1).parse().unwrap(),
         ..Default::default()
     };
-    let rt = Arc::new(BrokerRuntime::new(config));
+    let rt = Arc::new(BrokerRuntime::new(config).unwrap());
     let ready = Arc::new(AtomicBool::new(true));
     let ws_state = rt.app_state(ready.clone());
     let admin_state = rt.app_state(ready);

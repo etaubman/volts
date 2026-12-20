@@ -14,7 +14,7 @@
 | Matrix rows | 21 |
 | Oracle-verified rows | 18 |
 | reference-broker-blocked / unknown rows | 3 |
-| Intentional gaps (G01–G06) | 0 |
+| Closed gaps (G01–G06) | 6 |
 | C02 scenarios matched | 5 / 5 |
 
 ## Decision

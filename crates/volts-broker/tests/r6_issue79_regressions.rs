@@ -39,7 +39,7 @@ async fn spawn_broker(data_dir: Option<std::path::PathBuf>) -> (Arc<BrokerRuntim
         data_dir,
         ..Default::default()
     };
-    let rt = Arc::new(BrokerRuntime::new(config));
+    let rt = Arc::new(BrokerRuntime::new(config).unwrap());
     let ready = Arc::new(AtomicBool::new(true));
     let ws_state = rt.app_state(ready.clone());
     let admin_state = rt.app_state(ready);
@@ -230,7 +230,7 @@ fn filter_exit_emits_oof_and_matches_snapshot() {
 
 #[tokio::test]
 async fn topic_isolation_orders_vs_trades() {
-    let rt = Arc::new(BrokerRuntime::new(BrokerConfig::default()));
+    let rt = Arc::new(BrokerRuntime::new(BrokerConfig::default()).unwrap());
     let orders = rt.topics.engine_for(Some("orders")).await;
     let trades = rt.topics.engine_for(Some("trades")).await;
 

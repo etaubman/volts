@@ -56,6 +56,16 @@ pub struct AppState {
     pub disk_pressure: Arc<AtomicBool>,
 }
 
+#[derive(Debug, thiserror::Error)]
+pub enum BrokerInitError {
+    #[error("failed to open durable partition lane: {0}")]
+    Durable(#[from] volts_storage::partition::DurableError),
+}
+
+fn std_lock_err<T>(err: std::sync::PoisonError<T>) -> std::io::Error {
+    std::io::Error::other(err.to_string())
+}
+
 #[derive(Clone)]
 pub struct BrokerRuntime {
     pub config: BrokerConfig,
@@ -68,11 +78,14 @@ pub struct BrokerRuntime {
 }
 
 impl BrokerRuntime {
-    pub fn new(config: BrokerConfig) -> Self {
+    pub fn new(config: BrokerConfig) -> Result<Self, BrokerInitError> {
         Self::new_with_lock(config, None)
     }
 
-    pub fn new_with_lock(config: BrokerConfig, partition_lock: Option<Arc<std::fs::File>>) -> Self {
+    pub fn new_with_lock(
+        config: BrokerConfig,
+        partition_lock: Option<Arc<std::fs::File>>,
+    ) -> Result<Self, BrokerInitError> {
         let counters = Arc::new(Counters::default());
         let mut engine = Engine::new(
             config.generation.clone(),
@@ -85,8 +98,7 @@ impl BrokerRuntime {
         let (shutting_down_tx, _shutting_down_rx) = watch::channel(false);
         let service = if let Some(ref data_dir) = config.data_dir {
             let snap = load_service_snapshot(data_dir);
-            let lane = DurableLane::open(data_dir, &config.generation)
-                .expect("open durable lane when data_dir is configured");
+            let lane = DurableLane::open(data_dir, &config.generation)?;
             engine.attach_durable(lane);
             Arc::new(ServiceState::from_snapshot(snap))
         } else {
@@ -103,7 +115,7 @@ impl BrokerRuntime {
             config.data_dir.clone(),
             engine.clone(),
         ));
-        Self {
+        Ok(Self {
             config,
             engine,
             topics,
@@ -111,23 +123,26 @@ impl BrokerRuntime {
             service,
             shutting_down_tx,
             _partition_lock: partition_lock,
-        }
+        })
     }
 
     pub fn persist_service_state(&self) -> std::io::Result<()> {
         let Some(ref data_dir) = self.config.data_dir else {
             return Ok(());
         };
-        let engine = self.engine.blocking_read();
+        let engine = self
+            .engine
+            .try_read()
+            .map_err(|e| std::io::Error::other(format!("engine read lock: {e}")))?;
         let cut = engine.committed_offset();
         let checksum = engine.restore_live_views_checksum(cut);
         let snap = self.service.to_snapshot(&checksum);
         if let Some(lane) = engine.durable_lane() {
-            let mut d = self.service.derived.lock().expect("derived");
+            let mut d = self.service.derived.lock().map_err(std_lock_err)?;
             d.source_cursor = cut;
             d.published_watermark = engine.live_views.join.published_watermark();
-            d.plan_revision = self.service.policy.lock().expect("policy").revision();
-            let mut part = lane.partition.lock().expect("partition");
+            d.plan_revision = self.service.policy.lock().map_err(std_lock_err)?.revision();
+            let mut part = lane.partition.lock().map_err(std_lock_err)?;
             let _ = part.checkpoint();
         }
         persist_service_snapshot(&service_snapshot_path(data_dir), &snap)

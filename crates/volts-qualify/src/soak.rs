@@ -203,7 +203,7 @@ async fn ws_bookmark_resume_async(cursor: u64) -> Result<()> {
         ..BrokerConfig::default()
     };
     let generation = config.generation.clone();
-    let broker = Arc::new(BrokerRuntime::new(config));
+    let broker = Arc::new(BrokerRuntime::new(config)?);
     let ready = Arc::new(AtomicBool::new(true));
     let ws_state = broker.app_state(ready.clone());
     let admin_state = broker.app_state(ready);
