@@ -23,6 +23,8 @@ volts-schema = { path = "../crates/volts-schema" }
 volts-cli = { path = "../crates/volts-cli" }
 volts-policy = { path = "../crates/volts-policy" }
 volts-wasm = { path = "../crates/volts-wasm" }
+volts-cluster = { path = "../crates/volts-cluster" }
+volts-shm = { path = "../crates/volts-shm" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }

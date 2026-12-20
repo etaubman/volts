@@ -1,0 +1,20 @@
+[package]
+name = "volts-cluster"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Three-node cluster metadata, fault harness, and V23 gates"
+publish = false
+
+[dependencies]
+volts-raft = { path = "../volts-raft" }
+volts-model = { path = "../volts-model" }
+volts-storage = { path = "../volts-storage" }
+volts-types = { path = "../volts-types" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+anyhow = { workspace = true }
+thiserror = { workspace = true }
+tempfile = "3.14"
+hex = { workspace = true }

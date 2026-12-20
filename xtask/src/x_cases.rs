@@ -23,6 +23,7 @@ pub fn run(id: &str) -> Result<()> {
         "X09" => volts_schema::verify_x09().map_err(|e| anyhow::anyhow!(e)),
         "X10" => volts_cli::verify_x10().map_err(|e| anyhow::anyhow!(e)),
         "X11" => volts_wasm::verify_x11().map_err(|e| anyhow::anyhow!(e)),
+        "X12" => volts_shm::verify_x12().map_err(|e| anyhow::anyhow!(e)),
         _ => blocked(id),
     }
 }

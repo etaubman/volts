@@ -71,6 +71,10 @@ jobs:
           cargo run --locked -p volts-xtask --release -- verify --id V21
           cargo run --locked -p volts-xtask --release -- verify --id V22
           cargo run --locked -p volts-xtask --release -- verify --id U06
+      - name: V23 and X12 verify
+        run: |
+          cargo run --locked -p volts-xtask --release -- verify --id V23
+          cargo run --locked -p volts-xtask --release -- verify --id X12
       - name: V17–V19 and P05 verify
         run: |
           cargo run --locked -p volts-xtask --release -- verify --id V17

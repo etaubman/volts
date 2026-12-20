@@ -1,3 +1,4 @@
+mod f10_gates;
 mod f5_gates;
 mod f6_gates;
 mod f8_gates;

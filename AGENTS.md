@@ -21,6 +21,9 @@
 | `crates/volts-protocol` | v1 framing and limits |
 | `crates/volts-broker` | R1 JSON WebSocket broker + health/metrics |
 | `crates/volts-storage` | R2 journal, checkpoints, recovery, replay, queues |
+| `crates/volts-raft` | F10 deterministic Raft core |
+| `crates/volts-cluster` | F10 cluster metadata, fault harness, V23 |
+| `crates/volts-shm` | F10–F11 Linux shared-memory transport (X12) |
 | `crates/volts-client` | Rust `flux.bin.v1` decoder (F5) |
 | `crates/volts-embed` | In-process embeddable engine API (X07) |
 | `crates/volts-views` | Incremental views, joins, bounded SQL (F8) |
