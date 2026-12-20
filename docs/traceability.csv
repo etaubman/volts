@@ -33,9 +33,13 @@ U02,F3,volts-sim demo-barrier,U02,volts-xtask verify --id U02,codex,DONE
 U03,F3,demo transport controls,U03,volts-xtask verify --id U03,codex,DONE
 U04,F3,console automation via client tests,U04,npm test clients/typescript,codex,DONE
 U05,F3,console a11y shell,U05,volts-xtask verify --id U05,codex,DONE
-X01,F4-F5,volts-instrument allocation counters; F0-F3 hooks,volts-xtask verify --id X01,cargo run --locked -p volts-xtask -- verify --id X01 (BLOCKED),codex,BLOCKED
-X02,F4-F5,planned: CPU topology discovery and affinity,volts-xtask verify --id X02,cargo run --locked -p volts-xtask -- verify --id X02 (BLOCKED),codex,BLOCKED
-X03,F4-F5,volts-instrument QueueTelemetry; planned rings,volts-xtask verify --id X03,cargo run --locked -p volts-xtask -- verify --id X03 (BLOCKED),codex,BLOCKED
+F4.1,R2,crates/volts-model/patch.rs+repair.rs; volts-broker PATCH; clients/typescript versioned_reducer,V13,cargo run --locked -p volts-xtask --release -- verify --id V13,codex,DONE
+F4.2,R2,crates/volts-model/conflate.rs; volts-broker latest-only subscribe,V14,cargo run --locked -p volts-xtask --release -- verify --id V14,codex,DONE
+V13,F4,patch CAS repair+TS reducers,volts-xtask verify --id V13,crates/volts-model/src/gates.rs,codex,DONE
+V14,F4,conflated subscriptions+virtual clock,volts-xtask verify --id V14,crates/volts-model/src/conflate.rs,codex,DONE
+X01,F4-F5,crates/volts-instrument/fastpath.rs,volts-xtask verify --id X01,cargo run --locked -p volts-xtask --release -- verify --id X01,codex,DONE
+X02,F4-F5,crates/volts-instrument/topology.rs,volts-xtask verify --id X02,target/evidence/X02/histogram.json,codex,DONE
+X03,F4-F5,crates/volts-instrument/channel.rs,volts-xtask verify --id X03,cargo run --locked -p volts-xtask --release -- verify --id X03,codex,DONE
 X04,F4-F5,portable Filter scan oracle (FilterEvaluator),volts-xtask verify --id X04,cargo run --locked -p volts-xtask -- verify --id X04 (BLOCKED),codex,BLOCKED
 X05,F4-F5,planned: composite/prefix/inverted indexes,volts-xtask verify --id X05,cargo run --locked -p volts-xtask -- verify --id X05 (BLOCKED),codex,BLOCKED
 X06,F6-F7,planned: Prometheus/OTLP observability,volts-xtask verify --id X06,cargo run --locked -p volts-xtask -- verify --id X06 (BLOCKED),codex,BLOCKED

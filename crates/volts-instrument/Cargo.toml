@@ -8,3 +8,6 @@ description = "Allocation, queue telemetry and portable reference hooks (Addendu
 [dependencies]
 serde = { workspace = true }
 serde_json = { workspace = true }
+anyhow = { workspace = true }
+libc = "0.2"
+thiserror = { workspace = true }

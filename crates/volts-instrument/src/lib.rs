@@ -4,15 +4,25 @@
 //! bounded channels remain the oracle/fallback.
 
 mod alloc;
+mod channel;
+mod fastpath;
 mod queue;
 mod reference;
+mod topology;
 
 pub use alloc::{AllocationSnapshot, AllocationStats};
+pub use channel::{MpscBounded, SpscRing};
+pub use fastpath::{verify_x01, FastRoute, FixedSchemaMessage};
 pub use queue::{QueueSnapshot, QueueTelemetry};
 pub use reference::{
     ExpressionEngine, FilterEvaluator, PortableFilterScan, StateMutationApplicator, TestHooks,
     TriBool,
 };
+pub use topology::{discover_topology, verify_x02, LatencyHistogram};
+
+pub fn verify_x03() -> anyhow::Result<()> {
+    channel::verify_x03()
+}
 
 /// Combined telemetry export shape for `/metrics` (Prometheus-oriented counters).
 #[derive(Debug, Clone, serde::Serialize)]

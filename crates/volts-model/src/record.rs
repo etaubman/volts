@@ -11,6 +11,17 @@ pub struct OrderRow {
     pub filled: Option<i64>,
 }
 
+impl Default for OrderRow {
+    fn default() -> Self {
+        Self {
+            key: String::new(),
+            region: "EMEA".into(),
+            status: "WORKING".into(),
+            filled: None,
+        }
+    }
+}
+
 impl OrderRow {
     pub fn filled_qty(&self) -> i64 {
         self.filled.unwrap_or(0)
@@ -25,6 +36,18 @@ pub enum StateMutation {
     ReplaceIf {
         row: OrderRow,
         expected_version: Option<u64>,
+    },
+    /// Ordered patch; `base_version` must match live version when row exists.
+    Patch {
+        key: String,
+        base_version: u64,
+        ops: Vec<crate::patch::PatchOp>,
+    },
+    PatchIf {
+        key: String,
+        base_version: u64,
+        expected_version: Option<u64>,
+        ops: Vec<crate::patch::PatchOp>,
     },
     Delete {
         key: String,
@@ -45,6 +68,7 @@ impl StateMutation {
         match self {
             StateMutation::Replace(r) => Some(&r.key),
             StateMutation::ReplaceIf { row, .. } => Some(&row.key),
+            StateMutation::Patch { key, .. } | StateMutation::PatchIf { key, .. } => Some(key),
             StateMutation::Delete { key } | StateMutation::DeleteIf { key, .. } => Some(key),
             StateMutation::Expire { key, .. } => Some(key),
         }
@@ -54,7 +78,7 @@ impl StateMutation {
 /// Checked scaled integer add for patch-style updates.
 pub fn checked_add_i64(base: i64, delta: i64) -> Result<i64, VoltsError> {
     base.checked_add(delta).ok_or_else(|| VoltsError::Coded {
-        code: ErrorCode::BadSchema,
+        code: ErrorCode::Overflow,
         message: "integer overflow".into(),
         retryable: false,
     })

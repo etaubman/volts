@@ -31,6 +31,19 @@ pub enum Command {
         data: Option<Value>,
         #[serde(default)]
         delete: Option<bool>,
+        #[serde(default, rename = "expectedVersion")]
+        expected_version: Option<String>,
+    },
+    Patch {
+        rid: String,
+        topic: String,
+        key: String,
+        #[serde(rename = "baseVersion")]
+        base_version: String,
+        #[serde(default)]
+        ops: Vec<Value>,
+        #[serde(default, rename = "expectedVersion")]
+        expected_version: Option<String>,
     },
     Subscribe {
         rid: String,

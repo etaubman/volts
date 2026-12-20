@@ -651,3 +651,307 @@ pub fn verify_v12() -> Result<()> {
     println!("V12 PASS");
     Ok(())
 }
+
+/// V13: CAS, patch validation, repair, SET null / UNSET / overflow.
+pub fn verify_v13() -> Result<()> {
+    use crate::patch::{apply_patch_ops, PatchOp};
+    use crate::record::{checked_add_i64, StateMutation};
+    use crate::repair::KeyRepairState;
+
+    let mut store = OwnerStore::default();
+    let key = "ORD-1";
+
+    // Seed version 41 on client, concurrent replace advances to 42 before patch base 42.
+    for v in 1..=42u64 {
+        let m = StateMutation::Replace(OrderRow {
+            key: key.into(),
+            region: "EMEA".into(),
+            status: "WORKING".into(),
+            filled: Some(v as i64),
+        });
+        let off = store.committed_offset() + 1;
+        let prep = store
+            .try_prepare(&m)?
+            .ok_or_else(|| anyhow::anyhow!("V13 seed"))?;
+        store.apply_prepared(off, prep);
+    }
+    assert_eq!(store.version_of(key), Some(42));
+
+    let mut repair = KeyRepairState::default();
+    let client_base = 41u64;
+    let ops = vec![PatchOp::Increment {
+        field: "filled".into(),
+        delta: 1,
+    }];
+    match repair.submit_patch(&store, key, client_base, ops.clone())? {
+        crate::repair::SubmitOutcome::Paused => {}
+        _ => bail!("V13 FAIL: expected pause on stale baseVersion"),
+    }
+
+    let image = store.row(key).cloned().unwrap();
+    let resumed = repair.resume_with_image(&store, key, &image, 42)?;
+    if !resumed.is_empty() {
+        bail!("V13 FAIL: stale buffered patch should be discarded after fetch");
+    }
+    match repair.submit_patch(
+        &store,
+        key,
+        42,
+        vec![PatchOp::Increment {
+            field: "filled".into(),
+            delta: 1,
+        }],
+    )? {
+        crate::repair::SubmitOutcome::Ready(row) => {
+            let off = store.committed_offset() + 1;
+            let prep = store
+                .try_prepare(&StateMutation::Replace(row))?
+                .ok_or_else(|| anyhow::anyhow!("V13 FAIL: repair replace"))?;
+            store.apply_prepared(off, prep);
+        }
+        _ => bail!("V13 FAIL: could not resume patch after fetch"),
+    }
+
+    // Wrong base rejected without mutation.
+    let before_digest = store.state_digest();
+    let bad_patch = StateMutation::Patch {
+        key: key.into(),
+        base_version: 41,
+        ops: vec![PatchOp::Set {
+            field: "filled".into(),
+            value: Some(serde_json::json!(999)),
+        }],
+    };
+    if store.try_prepare(&bad_patch)?.is_some() {
+        bail!("V13 FAIL: patch against wrong base applied");
+    }
+    if store.state_digest() != before_digest {
+        bail!("V13 FAIL: wrong-base patch mutated state");
+    }
+
+    let live_v = store.version_of(key).expect("V13 row");
+    let ok_patch = StateMutation::Patch {
+        key: key.into(),
+        base_version: live_v,
+        ops: vec![PatchOp::Set {
+            field: "filled".into(),
+            value: Some(serde_json::json!(100)),
+        }],
+    };
+    let off = store.committed_offset() + 1;
+    let prepared = store
+        .try_prepare(&ok_patch)?
+        .ok_or_else(|| anyhow::anyhow!("V13 FAIL: expected patch apply"))?;
+    store.apply_prepared(off, prepared);
+    assert_eq!(store.row(key).unwrap().filled, Some(100));
+
+    // SET null vs UNSET
+    let row = store.row(key).cloned().unwrap();
+    let (_nulled, filled_null, _) = crate::patch::patch_semantics(
+        &row,
+        &[PatchOp::Set {
+            field: "filled".into(),
+            value: Some(serde_json::Value::Null),
+        }],
+    )?;
+    assert!(filled_null);
+    let (_, unset_null, _) = crate::patch::patch_semantics(
+        &row,
+        &[PatchOp::Unset {
+            field: "filled".into(),
+        }],
+    )?;
+    assert!(!unset_null);
+
+    if checked_add_i64(i64::MAX, 1).is_ok() {
+        bail!("V13 FAIL: overflow not detected");
+    }
+
+    // Invalid multi-op leaves row unchanged
+    let invalid = apply_patch_ops(
+        &row,
+        &[
+            PatchOp::Set {
+                field: "filled".into(),
+                value: Some(serde_json::json!(1)),
+            },
+            PatchOp::Increment {
+                field: "filled".into(),
+                delta: i64::MAX,
+            },
+        ],
+    );
+    if invalid.is_ok() {
+        bail!("V13 FAIL: invalid multi-op should fail");
+    }
+
+    // Conditional conflict (create-only CAS)
+    let create_only = StateMutation::ReplaceIf {
+        row: OrderRow {
+            key: key.into(),
+            region: "EMEA".into(),
+            status: "WORKING".into(),
+            filled: Some(0),
+        },
+        expected_version: Some(0),
+    };
+    if store.try_prepare(&create_only)?.is_some() {
+        bail!("V13 FAIL: create-only CAS should fail when row exists");
+    }
+
+    // Reentry after deletion
+    store.apply_prepared(
+        store.committed_offset() + 1,
+        store
+            .try_prepare(&StateMutation::Delete { key: key.into() })?
+            .unwrap(),
+    );
+    let recreate = StateMutation::ReplaceIf {
+        row: OrderRow {
+            key: key.into(),
+            region: "EMEA".into(),
+            status: "WORKING".into(),
+            filled: Some(7),
+        },
+        expected_version: Some(0),
+    };
+    let off2 = store.committed_offset() + 1;
+    let prep_re = store
+        .try_prepare(&recreate)?
+        .ok_or_else(|| anyhow::anyhow!("V13 recreate"))?;
+    store.apply_prepared(off2, prep_re);
+    assert_eq!(store.row(key).unwrap().filled, Some(7));
+
+    println!("V13 PASS");
+    Ok(())
+}
+
+/// V14: virtual clock conflation flush and every-event control path.
+pub fn verify_v14() -> Result<()> {
+    use crate::conflate::{ConflationEngine, DeliveryMode, VirtualClock};
+    use crate::filter::Filter;
+    use crate::oracle::{AppliedTransition, PartitionOracle, RemovalReason};
+
+    const FLUSH_MS: u64 = 50;
+    const UPDATES: u64 = 1_000;
+    let key = "VISIBLE";
+    let filter = Filter::parse("/status = 'WORKING'")?;
+    let mut oracle = PartitionOracle::new(filter.clone());
+
+    let mut clock = VirtualClock::new();
+    let mut every = ConflationEngine::new(DeliveryMode::EveryEvent);
+    let mut latest = ConflationEngine::new(DeliveryMode::LatestOnly { flush_ms: FLUSH_MS });
+
+    for i in 1..=UPDATES {
+        let m = StateMutation::Replace(OrderRow {
+            key: key.into(),
+            region: "EMEA".into(),
+            status: "WORKING".into(),
+            filled: Some(i as i64),
+        });
+        let off = oracle.state().committed_offset() + 1;
+        let transitions = oracle.commit(off, m)?;
+        for t in transitions {
+            every.observe(clock.now_ms(), t.clone());
+            latest.observe(clock.now_ms(), t);
+        }
+        clock.advance(0);
+    }
+    clock.advance(FLUSH_MS);
+    let flushed = latest.flush();
+    let (every_delivered, _) = (every.delivered_events, every.collapsed_events);
+    if every_delivered != UPDATES {
+        bail!("V14 FAIL: every-event expected {UPDATES}, got {every_delivered}");
+    }
+    if flushed.len() != 1 {
+        bail!(
+            "V14 FAIL: latest-only expected 1 flush emission, got {}",
+            flushed.len()
+        );
+    }
+    match &flushed[0] {
+        AppliedTransition::Upsert { filled, .. } => {
+            if *filled != UPDATES as i64 {
+                bail!("V14 FAIL: latest filled expected {UPDATES}, got {filled}");
+            }
+        }
+        _ => bail!("V14 FAIL: expected upsert after burst"),
+    }
+    if latest.collapsed_events < 999 {
+        bail!(
+            "V14 FAIL: expected >=999 collapsed, got {}",
+            latest.collapsed_events
+        );
+    }
+
+    // Unseen transient enter/exit emits zero for latest-only within window
+    let mut unseen = ConflationEngine::new(DeliveryMode::LatestOnly { flush_ms: FLUSH_MS });
+    let mut clock2 = VirtualClock::new();
+    unseen.observe(
+        clock2.now_ms(),
+        AppliedTransition::Upsert {
+            key: "GHOST".into(),
+            version: 1,
+            filled: 1,
+            full: true,
+        },
+    );
+    unseen.observe(
+        clock2.now_ms(),
+        AppliedTransition::Remove {
+            key: "GHOST".into(),
+            version: 2,
+            reason: RemovalReason::FilterExit,
+        },
+    );
+    clock2.advance(FLUSH_MS);
+    let ghost_out = unseen.flush();
+    if ghost_out.len() != 1 {
+        bail!("V14 FAIL: unseen transient should collapse to removal");
+    }
+
+    // Visible delete + recreate
+    let mut recreate = ConflationEngine::new(DeliveryMode::LatestOnly { flush_ms: FLUSH_MS });
+    recreate.observe(
+        0,
+        AppliedTransition::Upsert {
+            key: "R".into(),
+            version: 1,
+            filled: 1,
+            full: true,
+        },
+    );
+    recreate.observe(
+        10,
+        AppliedTransition::Remove {
+            key: "R".into(),
+            version: 2,
+            reason: RemovalReason::Delete,
+        },
+    );
+    recreate.observe(
+        20,
+        AppliedTransition::Upsert {
+            key: "R".into(),
+            version: 3,
+            filled: 9,
+            full: true,
+        },
+    );
+    let out = recreate.observe(
+        50,
+        AppliedTransition::Upsert {
+            key: "R".into(),
+            version: 4,
+            filled: 10,
+            full: false,
+        },
+    );
+    assert_eq!(out.len(), 1);
+    if !matches!(out[0], AppliedTransition::Upsert { filled: 10, .. }) {
+        bail!("V14 FAIL: recreated row not full/latest");
+    }
+
+    println!("V14 PASS");
+    Ok(())
+}

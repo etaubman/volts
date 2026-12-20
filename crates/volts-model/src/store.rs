@@ -6,6 +6,7 @@ use volts_types::{ErrorCode, VoltsError};
 
 use crate::filter::Filter;
 use crate::oracle::{AppliedTransition, RemovalReason};
+use crate::patch::apply_patch_ops;
 use crate::record::{OrderRow, StateMutation};
 
 /// Authoritative keyed partition state (single owner, partition 0).
@@ -104,12 +105,33 @@ impl OwnerStore {
                 }
                 let current = self.versions.get(&row.key).copied();
                 if let Some(expected) = expected_version {
-                    if current != Some(*expected) {
+                    if *expected == 0 {
+                        if current.is_some() {
+                            return Ok(None);
+                        }
+                    } else if current != Some(*expected) {
                         return Ok(None);
                     }
                 }
                 Ok(Some(PreparedMutation::Replace(row.clone())))
             }
+            StateMutation::Patch {
+                key,
+                base_version,
+                ops,
+            } => prepare_patch(self, key, *base_version, None, ops),
+            StateMutation::PatchIf {
+                key,
+                base_version,
+                expected_version,
+                ops,
+            } => prepare_patch(
+                self,
+                key,
+                *base_version,
+                expected_version.as_ref().copied(),
+                ops,
+            ),
             StateMutation::Delete { key } => {
                 if !self.primary.contains_key(key) {
                     return Ok(None);
@@ -122,7 +144,11 @@ impl OwnerStore {
             } => {
                 let current = self.versions.get(key).copied();
                 if let Some(expected) = expected_version {
-                    if current != Some(*expected) {
+                    if *expected == 0 {
+                        if current.is_some() {
+                            return Ok(None);
+                        }
+                    } else if current != Some(*expected) {
                         return Ok(None);
                     }
                 }
@@ -218,6 +244,48 @@ pub enum PreparedMutation {
     Replace(OrderRow),
     Delete { key: String },
     Expire { key: String },
+}
+
+fn prepare_patch(
+    store: &OwnerStore,
+    key: &str,
+    base_version: u64,
+    expected_version: Option<u64>,
+    ops: &[crate::patch::PatchOp],
+) -> Result<Option<PreparedMutation>, VoltsError> {
+    let current = store.version_of(key);
+    if let Some(expected) = expected_version {
+        if expected == 0 {
+            if current.is_some() {
+                return Ok(None);
+            }
+        } else if current != Some(expected) {
+            return Ok(None);
+        }
+    }
+    let Some(live) = current else {
+        if base_version != 0 {
+            return Err(VoltsError::Coded {
+                code: ErrorCode::VersionConflict,
+                message: "patch of absent row".into(),
+                retryable: false,
+            });
+        }
+        let shell = OrderRow {
+            key: key.to_string(),
+            region: "EMEA".into(),
+            status: "WORKING".into(),
+            filled: None,
+        };
+        let next = apply_patch_ops(&shell, ops)?;
+        return Ok(Some(PreparedMutation::Replace(next)));
+    };
+    if base_version != live {
+        return Ok(None);
+    }
+    let base_row = store.row(key).cloned().unwrap_or_default();
+    let next = apply_patch_ops(&base_row, ops)?;
+    Ok(Some(PreparedMutation::Replace(next)))
 }
 
 pub fn digest_state(

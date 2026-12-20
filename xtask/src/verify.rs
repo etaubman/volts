@@ -1,5 +1,8 @@
 use anyhow::{bail, Context, Result};
-use volts_model::{run_hand_worked_f0_trace, verify_v04, verify_v05, verify_v06, verify_v07};
+use volts_model::{
+    run_hand_worked_f0_trace, verify_v04, verify_v05, verify_v06, verify_v07, verify_v13,
+    verify_v14,
+};
 use volts_sim::{canonical_logical_digest, generate_logical_records, golden_rows, SynthConfig};
 
 pub fn run(id: &str) -> Result<()> {
@@ -34,11 +37,13 @@ pub fn run(id: &str) -> Result<()> {
         "V05" => verify_v05(),
         "V06" => verify_v06(),
         "V07" => verify_v07(),
+        "V13" => verify_v13(),
+        "V14" => verify_v14(),
         "V08" | "V09" | "V10" | "V11" | "V12" | "P01" | "P02" | "P03" | "U01" | "U02" | "U03"
         | "U04" | "U05" => crate::r1_gates::verify_gate(id),
         other => {
             bail!(
-                "verification {other} is not implemented; supported: V01–V12, P01–P03, U01–U05, X01–X15 (fail-closed)"
+                "verification {other} is not implemented; supported: V01–V14, P01–P03, U01–U05, X01–X15 (fail-closed)"
             )
         }
     }

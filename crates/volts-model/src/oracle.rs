@@ -5,7 +5,7 @@ use volts_types::ErrorCode;
 
 use crate::filter::Filter;
 use crate::record::{OrderRow, StateMutation};
-use crate::store::{transitions_for_mutation as store_trans, OwnerStore, PreparedMutation};
+use crate::store::{transitions_for_mutation as store_trans, OwnerStore};
 
 pub fn transitions_for_mutation(
     state: &OracleState,
@@ -13,12 +13,10 @@ pub fn transitions_for_mutation(
     offset: u64,
     mutation: &StateMutation,
 ) -> Vec<AppliedTransition> {
-    let prepared = match mutation {
-        StateMutation::Replace(row) => PreparedMutation::Replace(row.clone()),
-        StateMutation::ReplaceIf { row, .. } => PreparedMutation::Replace(row.clone()),
-        StateMutation::Delete { key } => PreparedMutation::Delete { key: key.clone() },
-        StateMutation::DeleteIf { key, .. } => PreparedMutation::Delete { key: key.clone() },
-        StateMutation::Expire { key, .. } => PreparedMutation::Expire { key: key.clone() },
+    let prepared = match state.inner().try_prepare(mutation) {
+        Ok(Some(p)) => p,
+        Ok(None) => return vec![],
+        Err(_) => return vec![],
     };
     store_trans(state.inner(), filter, offset, &prepared)
 }

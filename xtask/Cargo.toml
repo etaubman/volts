@@ -13,6 +13,7 @@ path = "src/main.rs"
 [dependencies]
 volts-sim = { path = "../tools/sim" }
 volts-model = { path = "../crates/volts-model" }
+volts-instrument = { path = "../crates/volts-instrument" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }

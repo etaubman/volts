@@ -4,8 +4,8 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 use volts_model::{
-    transitions_for_mutation, AppliedTransition, Filter, OracleState, OrderRow, RemovalReason,
-    StateMutation, VolatilePartitionLog,
+    transitions_for_mutation, AppliedTransition, ConflationEngine, DeliveryMode, Filter,
+    OracleState, OrderRow, PatchOp, RemovalReason, StateMutation, VolatilePartitionLog,
 };
 use volts_types::{ErrorCode, VoltsError};
 
@@ -19,6 +19,10 @@ pub struct SubscriptionDef {
     pub filter: Filter,
     pub dseq: u64,
     pub ended: bool,
+    #[allow(dead_code)]
+    pub delivery: DeliveryMode,
+    pub conflation: ConflationEngine,
+    pub conflation_clock_ms: u64,
 }
 
 pub struct Engine {
@@ -169,6 +173,7 @@ impl Engine {
         &mut self,
         sid: String,
         filter: Filter,
+        delivery: DeliveryMode,
         rid: &str,
     ) -> Result<Vec<Value>, VoltsError> {
         if self.subscriptions.contains_key(&sid) {
@@ -202,6 +207,9 @@ impl Engine {
             filter: filter.clone(),
             dseq: 1,
             ended: false,
+            delivery: delivery.clone(),
+            conflation: ConflationEngine::new(delivery),
+            conflation_clock_ms: 0,
         };
 
         let cut = self.state.committed_offset();
@@ -277,13 +285,21 @@ impl Engine {
         key: String,
         data: Option<Value>,
         delete: bool,
+        expected_version: Option<u64>,
         rid: &str,
     ) -> Result<Value, VoltsError> {
         self.counters
             .received
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mutation = if delete {
-            StateMutation::Delete { key: key.clone() }
+            if let Some(expected) = expected_version {
+                StateMutation::DeleteIf {
+                    key: key.clone(),
+                    expected_version: Some(expected),
+                }
+            } else {
+                StateMutation::Delete { key: key.clone() }
+            }
         } else {
             let data = data.ok_or_else(|| VoltsError::Coded {
                 code: ErrorCode::BadSchema,
@@ -291,7 +307,14 @@ impl Engine {
                 retryable: false,
             })?;
             let row = order_from_json(&key, &data)?;
-            StateMutation::Replace(row)
+            if let Some(expected) = expected_version {
+                StateMutation::ReplaceIf {
+                    row,
+                    expected_version: Some(expected),
+                }
+            } else {
+                StateMutation::Replace(row)
+            }
         };
 
         let offset = self.state.committed_offset() + 1;
@@ -307,13 +330,70 @@ impl Engine {
             }));
         }
 
-        let Some(prepared) = self.state.inner().try_prepare(&mutation)? else {
+        self.commit_mutation(offset, mutation, rid)
+    }
+
+    pub fn patch(
+        &mut self,
+        key: String,
+        base_version: u64,
+        ops: Vec<PatchOp>,
+        expected_version: Option<u64>,
+        rid: &str,
+    ) -> Result<Value, VoltsError> {
+        self.counters
+            .received
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let mutation = if let Some(expected) = expected_version {
+            StateMutation::PatchIf {
+                key: key.clone(),
+                base_version,
+                expected_version: Some(expected),
+                ops,
+            }
+        } else {
+            StateMutation::Patch {
+                key,
+                base_version,
+                ops,
+            }
+        };
+        let offset = self.state.committed_offset() + 1;
+        self.commit_mutation(offset, mutation, rid)
+    }
+
+    fn commit_mutation(
+        &mut self,
+        offset: u64,
+        mutation: StateMutation,
+        rid: &str,
+    ) -> Result<Value, VoltsError> {
+        if self.state.has_applied_offset(offset) {
+            self.counters
+                .deduplicated
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             return Ok(json!({
                 "op": "ACK",
                 "rid": rid,
-                "level": "UNCHANGED",
-                "offset": self.state.committed_offset().to_string()
+                "level": "APPLIED",
+                "offset": offset.to_string()
             }));
+        }
+
+        let prepared = match self.state.inner().try_prepare(&mutation)? {
+            Some(p) => p,
+            None => {
+                return Ok(json!({
+                    "op": "ACK",
+                    "rid": rid,
+                    "level": if matches!(mutation, StateMutation::ReplaceIf { .. } | StateMutation::DeleteIf { .. } | StateMutation::Patch { .. } | StateMutation::PatchIf { .. }) {
+                        "REJECTED"
+                    } else {
+                        "UNCHANGED"
+                    },
+                    "offset": self.state.committed_offset().to_string()
+                }));
+            }
         };
 
         let mut outbound = Vec::new();
@@ -326,9 +406,12 @@ impl Engine {
                 self.counters
                     .eligible
                     .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let frame = transition_to_frame(sid, def.epoch, def.dseq, &t);
-                def.dseq += 1;
-                outbound.push((sid.clone(), frame));
+                let emitted = def.conflation.observe(def.conflation_clock_ms, t.clone());
+                for et in emitted {
+                    let frame = transition_to_frame(sid, def.epoch, def.dseq, &et);
+                    def.dseq += 1;
+                    outbound.push((sid.clone(), frame));
+                }
             }
             let progress = json!({
                 "op": "PROGRESS",

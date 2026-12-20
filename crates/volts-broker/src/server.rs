@@ -16,7 +16,7 @@ use tokio::sync::{watch, RwLock};
 use tokio::time::Instant;
 use tracing::info;
 use uuid::Uuid;
-use volts_model::Filter;
+use volts_model::{DeliveryMode, Filter, PatchOp};
 use volts_protocol::{
     decode_frame, encode_frame, parse_command, Command, ProtocolLimits, DEFAULT_LIMITS,
     SUBPROTOCOL, WS_PATH,
@@ -288,11 +288,26 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
                         continue;
                     }
                     for entry in entries {
-                        if let Ok(Command::Publish { rid, key, data, delete, .. }) =
-                            parse_command(&entry)
+                        if let Ok(Command::Publish {
+                            rid,
+                            key,
+                            data,
+                            delete,
+                            expected_version,
+                            ..
+                        }) = parse_command(&entry)
                         {
+                            let expected = expected_version
+                                .as_deref()
+                                .and_then(|s| s.parse().ok());
                             let mut eng = state.engine.write().await;
-                            match eng.publish(key, data, delete.unwrap_or(false), &rid) {
+                            match eng.publish(
+                                key,
+                                data,
+                                delete.unwrap_or(false),
+                                expected,
+                                &rid,
+                            ) {
                                 Ok(ack) => {
                                     let _ = send_text(&mut sender, &ack).await;
                                 }
@@ -351,10 +366,20 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
                         let _ = send_text(&mut sender, &end).await;
                         break;
                     }
-                    Command::Publish { rid, topic: _, key, data, delete } => {
+                    Command::Publish {
+                        rid,
+                        topic: _,
+                        key,
+                        data,
+                        delete,
+                        expected_version,
+                    } => {
                         if !active { break; }
+                        let expected = expected_version
+                            .as_deref()
+                            .and_then(|s| s.parse().ok());
                         let mut eng = state.engine.write().await;
-                        match eng.publish(key, data, delete.unwrap_or(false), &rid) {
+                        match eng.publish(key, data, delete.unwrap_or(false), expected, &rid) {
                             Ok(ack) => {
                                 let _ = send_text(&mut sender, &ack).await;
                                 state.counters.transmitted.fetch_add(1, Ordering::Relaxed);
@@ -365,8 +390,41 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
                             }
                         }
                     }
-                    Command::Subscribe { rid, sid, topic: _, mode: _, r#where, select: _ } => {
+                    Command::Patch {
+                        rid,
+                        topic: _,
+                        key,
+                        base_version,
+                        ops,
+                        expected_version,
+                    } => {
                         if !active { break; }
+                        let base = base_version.parse::<u64>().unwrap_or(0);
+                        let expected = expected_version
+                            .as_deref()
+                            .and_then(|s| s.parse().ok());
+                        let parsed_ops: Vec<PatchOp> = ops
+                            .iter()
+                            .filter_map(|v| serde_json::from_value(v.clone()).ok())
+                            .collect();
+                        let mut eng = state.engine.write().await;
+                        match eng.patch(key, base, parsed_ops, expected, &rid) {
+                            Ok(ack) => {
+                                let _ = send_text(&mut sender, &ack).await;
+                            }
+                            Err(e) => {
+                                let _ = send_text(&mut sender, &volts_error_frame(&rid, &e)).await;
+                            }
+                        }
+                    }
+                    Command::Subscribe { rid, sid, topic: _, mode, r#where, select: _ } => {
+                        if !active { break; }
+                        let delivery = match mode.as_deref() {
+                            Some(m) if m.eq_ignore_ascii_case("latest") || m.eq_ignore_ascii_case("conflated") => {
+                                DeliveryMode::LatestOnly { flush_ms: 50 }
+                            }
+                            _ => DeliveryMode::EveryEvent,
+                        };
                         let filter = match r#where {
                             Some(expr) => match Filter::parse(&expr) {
                                 Ok(f) => f,
@@ -379,7 +437,7 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
                             None => Filter::match_all(),
                         };
                         let mut eng = state.engine.write().await;
-                        match eng.add_subscription(sid.clone(), filter, &rid) {
+                        match eng.add_subscription(sid.clone(), filter, delivery, &rid) {
                             Ok(frames) => {
                                 my_sids.insert(sid.clone());
                                 eng.register_delivery(&sid, delivery_tx.clone());

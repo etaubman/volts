@@ -7,14 +7,25 @@ struct GateEvidence {
     status: &'static str,
     phase: &'static str,
     gap: &'static str,
+    evidence_path: Option<String>,
 }
 
 pub fn run(id: &str) -> Result<()> {
+    match id {
+        "X01" => volts_instrument::verify_x01(),
+        "X02" => volts_instrument::verify_x02(),
+        "X03" => volts_instrument::verify_x03(),
+        _ => blocked(id),
+    }
+}
+
+fn blocked(id: &str) -> Result<()> {
     let evidence = GateEvidence {
         id: id.to_string(),
         status: "BLOCKED",
         phase: phase_for(id),
         gap: gap_for(id),
+        evidence_path: None,
     };
     println!("{}", serde_json::to_string_pretty(&evidence)?);
     bail!("{id} BLOCKED: not yet implemented ({})", evidence.gap);

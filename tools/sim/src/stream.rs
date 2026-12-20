@@ -70,6 +70,52 @@ pub async fn run_stream(cfg: StreamConfig) -> Result<()> {
             volts_model::StateMutation::Delete { key }
             | volts_model::StateMutation::DeleteIf { key, .. }
             | volts_model::StateMutation::Expire { key, .. } => (key.clone(), None, true),
+            volts_model::StateMutation::Patch {
+                key,
+                base_version,
+                ops,
+            } => {
+                let patch_frame = json!({
+                    "op": "PATCH",
+                    "rid": format!("pub-{i}"),
+                    "topic": cfg.topic,
+                    "key": key,
+                    "baseVersion": base_version.to_string(),
+                    "ops": ops
+                });
+                let text = serde_json::to_string(&patch_frame)?;
+                write
+                    .send(tokio_tungstenite::tungstenite::Message::Text(text))
+                    .await?;
+                if interval > Duration::ZERO {
+                    tokio::time::sleep(interval).await;
+                }
+                continue;
+            }
+            volts_model::StateMutation::PatchIf {
+                key,
+                base_version,
+                expected_version,
+                ops,
+            } => {
+                let patch_frame = json!({
+                    "op": "PATCH",
+                    "rid": format!("pub-{i}"),
+                    "topic": cfg.topic,
+                    "key": key,
+                    "baseVersion": base_version.to_string(),
+                    "expectedVersion": expected_version.map(|v| v.to_string()),
+                    "ops": ops
+                });
+                let text = serde_json::to_string(&patch_frame)?;
+                write
+                    .send(tokio_tungstenite::tungstenite::Message::Text(text))
+                    .await?;
+                if interval > Duration::ZERO {
+                    tokio::time::sleep(interval).await;
+                }
+                continue;
+            }
         };
         let rid = format!("pub-{i}");
         let frame = if delete {
