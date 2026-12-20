@@ -1,9 +1,13 @@
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 
 use volts_policy::{RuntimeProfile, RuntimeProfileConfig};
 
-#[derive(Debug, Clone)]
+use crate::cluster::ClusterLeadership;
+
+#[derive(Clone)]
 pub struct BrokerConfig {
     pub ws_bind: SocketAddr,
     pub admin_bind: SocketAddr,
@@ -16,6 +20,8 @@ pub struct BrokerConfig {
     pub static_ui_dir: Option<PathBuf>,
     pub runtime: RuntimeProfileConfig,
     pub data_dir: Option<PathBuf>,
+    pub cluster: Option<ClusterLeadership>,
+    pub disk_pressure: Arc<AtomicBool>,
 }
 
 impl Default for BrokerConfig {
@@ -32,6 +38,8 @@ impl Default for BrokerConfig {
             static_ui_dir: None,
             runtime: RuntimeProfileConfig::dev_defaults(),
             data_dir: None,
+            cluster: None,
+            disk_pressure: Arc::new(AtomicBool::new(false)),
         }
     }
 }

@@ -19,6 +19,7 @@ members = [
     "crates/volts-cluster",
     "crates/volts-shm",
     "crates/volts-parity",
+    "crates/volts-ffi",
     "tools/sim",
     "xtask",
     "tests/conformance",

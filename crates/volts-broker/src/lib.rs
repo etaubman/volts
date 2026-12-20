@@ -1,5 +1,6 @@
 //! Volts R1 broker library (ingress, session negotiation, health).
 
+mod cluster;
 mod config;
 mod durable_lane;
 mod durable_service;
@@ -19,6 +20,7 @@ pub use reader_isolation::ReaderIsolation;
 mod conformance_v03;
 pub use conformance_v03::verify_v03;
 
+pub use cluster::{acquire_data_dir_lock, ClusterConfig, ClusterLeadership, LeaderRecord};
 pub use config::BrokerConfig;
 pub use engine::{Engine, SharedEngine};
 pub use metrics::{CounterSnapshot, Counters};

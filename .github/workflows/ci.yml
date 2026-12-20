@@ -152,3 +152,9 @@ jobs:
         run: |
           cargo run --locked -p volts-xtask --release -- verify --id R6_E2E
           cargo run --locked -p volts-xtask --release -- verify --id R6_TAIL
+      - name: R6 chaos soak and native SDK gates
+        run: |
+          cargo run --locked -p volts-xtask --release -- verify --id R6_CHAOS
+          cargo run --locked -p volts-xtask --release -- verify --id R6_SOAK
+          sudo apt-get update && sudo apt-get install -y mono-mcs gcc g++
+          cargo run --locked -p volts-xtask --release -- verify --id R6_SDK

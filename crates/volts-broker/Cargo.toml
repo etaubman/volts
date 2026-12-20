@@ -10,6 +10,10 @@ publish = false
 name = "volts-broker"
 path = "src/main.rs"
 
+[[bin]]
+name = "voltsd"
+path = "src/main.rs"
+
 [dependencies]
 volts-types = { path = "../volts-types" }
 volts-instrument = { path = "../volts-instrument" }
@@ -33,6 +37,8 @@ uuid = { version = "=1.11.0", features = ["v4"] }
 clap = { workspace = true }
 volts-sim = { path = "../../tools/sim" }
 tokio-tungstenite = { version = "=0.21.0", default-features = false, features = ["connect", "stream"] }
+fs2 = "0.4"
+parking_lot = "0.12"
 
 [dev-dependencies]
 tempfile = "3.14"

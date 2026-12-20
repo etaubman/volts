@@ -1,6 +1,8 @@
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+
+use crate::cluster::ClusterLeadership;
 use std::time::Duration;
 
 use axum::extract::ws::WebSocketUpgrade;
@@ -46,6 +48,8 @@ pub struct AppState {
     pub runtime_profile: volts_policy::RuntimeProfile,
     pub readers: Arc<ReaderIsolation>,
     pub data_dir: Option<std::path::PathBuf>,
+    pub cluster: Option<ClusterLeadership>,
+    pub disk_pressure: Arc<AtomicBool>,
 }
 
 #[derive(Clone)]
@@ -55,10 +59,15 @@ pub struct BrokerRuntime {
     pub counters: Arc<Counters>,
     pub service: Arc<ServiceState>,
     shutting_down_tx: watch::Sender<bool>,
+    _partition_lock: Option<Arc<std::fs::File>>,
 }
 
 impl BrokerRuntime {
     pub fn new(config: BrokerConfig) -> Self {
+        Self::new_with_lock(config, None)
+    }
+
+    pub fn new_with_lock(config: BrokerConfig, partition_lock: Option<Arc<std::fs::File>>) -> Self {
         let counters = Arc::new(Counters::default());
         let mut engine = Engine::new(
             config.generation.clone(),
@@ -85,6 +94,7 @@ impl BrokerRuntime {
             counters,
             service,
             shutting_down_tx,
+            _partition_lock: partition_lock,
         }
     }
 
@@ -120,6 +130,8 @@ impl BrokerRuntime {
             runtime_profile: self.config.runtime.profile,
             readers: Arc::new(ReaderIsolation::default()),
             data_dir: self.config.data_dir.clone(),
+            cluster: self.config.cluster.clone(),
+            disk_pressure: self.config.disk_pressure.clone(),
         }
     }
 
@@ -161,7 +173,12 @@ fn admin_router(state: AppState) -> Router {
         .route("/admin/v1/policy", get(admin_policy))
         .route("/admin/v1/audit", get(admin_audit))
         .route("/admin/v1/queues", get(admin_queues))
-        .route("/admin/v1/diagnostics", get(admin_diagnostics));
+        .route("/admin/v1/diagnostics", get(admin_diagnostics))
+        .route("/admin/v1/cluster", get(admin_cluster))
+        .route(
+            "/admin/v1/disk-pressure",
+            axum::routing::post(admin_disk_pressure),
+        );
 
     if let Some(dir) = &state.static_ui_dir {
         if dir.exists() {
@@ -234,6 +251,26 @@ async fn admin_queues(State(state): State<AppState>) -> Json<Value> {
         "stats": stats,
         "dlqLen": q.dlq().len(),
     }))
+}
+
+async fn admin_cluster(State(state): State<AppState>) -> Json<Value> {
+    match &state.cluster {
+        Some(c) => Json(c.status()),
+        None => Json(json!({"cluster": "disabled"})),
+    }
+}
+
+#[derive(Deserialize)]
+struct DiskPressureBody {
+    enabled: bool,
+}
+
+async fn admin_disk_pressure(
+    State(state): State<AppState>,
+    Json(body): Json<DiskPressureBody>,
+) -> Json<Value> {
+    state.disk_pressure.store(body.enabled, Ordering::Relaxed);
+    Json(json!({"diskPressure": body.enabled}))
 }
 
 async fn admin_diagnostics(State(state): State<AppState>) -> Json<Value> {
@@ -439,6 +476,19 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
                         if active {
                             continue;
                         }
+                        if let Some(cluster) = &state.cluster {
+                            if !cluster.is_leader() {
+                                let err = json!({
+                                    "op": "ERROR",
+                                    "rid": rid,
+                                    "code": "NOT_LEADER",
+                                    "retryable": true,
+                                    "leaderWs": cluster.leader_ws_url(),
+                                });
+                                let _ = send_text(&mut sender, &err).await;
+                                continue;
+                            }
+                        }
                         if !versions.contains(&1) {
                             let err = json!({"op":"ERROR","rid":rid,"code":"UNSUPPORTED_VERSION","retryable":false});
                             let _ = send_text(&mut sender, &err).await;
@@ -491,6 +541,30 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
                         expected_version,
                     } => {
                         if !active { break; }
+                        if let Some(cluster) = &state.cluster {
+                            if !cluster.is_leader() {
+                                let err = json!({
+                                    "op": "ERROR",
+                                    "rid": rid,
+                                    "code": "NOT_LEADER",
+                                    "retryable": true,
+                                    "leaderWs": cluster.leader_ws_url(),
+                                });
+                                let _ = send_text(&mut sender, &err).await;
+                                continue;
+                            }
+                        }
+                        if state.disk_pressure.load(Ordering::Relaxed) {
+                            state.counters.rejected.fetch_add(1, Ordering::Relaxed);
+                            let err = json!({
+                                "op": "ERROR",
+                                "rid": rid,
+                                "code": "DISK_PRESSURE",
+                                "retryable": true,
+                            });
+                            let _ = send_text(&mut sender, &err).await;
+                            continue;
+                        }
                         let expected = expected_version
                             .as_deref()
                             .and_then(|s| s.parse().ok());

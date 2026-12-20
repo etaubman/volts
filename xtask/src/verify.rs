@@ -54,9 +54,12 @@ pub fn run(id: &str) -> Result<()> {
         | "U04" | "U05" => crate::r1_gates::verify_gate(id),
         "R6_E2E" => crate::r6_gates::verify_r6_e2e(),
         "R6_TAIL" => crate::r6_gates::verify_r6_tail(),
+        "R6_CHAOS" => crate::r6_gates::verify_r6_chaos(),
+        "R6_SOAK" => crate::r6_gates::verify_r6_soak(),
+        "R6_SDK" => crate::r6_gates::verify_r6_sdk(),
         other => {
             bail!(
-                "verification {other} is not implemented; supported: V01–V24, P01–P07, B01–B08, U01–U08, C01–C07, G01–G06, R6_E2E, R6_TAIL, X01–X15 (fail-closed)"
+                "verification {other} is not implemented; supported: V01–V24, P01–P07, B01–B08, U01–U08, C01–C07, G01–G06, R6_E2E, R6_TAIL, R6_CHAOS, R6_SOAK, R6_SDK, X01–X15 (fail-closed)"
             )
         }
     }
