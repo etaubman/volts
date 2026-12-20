@@ -53,10 +53,11 @@
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
-cargo run --locked -p volts-xtask --release -- verify --id V01   # … through V24, P01–P07, B01–B08, U01–U06, C01–C05, X01–X15
+cargo run --locked -p volts-xtask --release -- verify --id V01   # … through V24, P01–P07, B01–B08, U01–U08, C01–C07, G01–G06, X01–X15
 cargo run --locked -p volts-xtask --release -- r1-evidence
 cargo run --locked -p volts-xtask --release -- r3-evidence
 cargo run --locked -p volts-xtask --release -- r4-evidence
+cargo run --locked -p volts-xtask --release -- r5-evidence
 cargo run --locked -p volts-xtask --release -- r4-release-bundle
 cd clients/typescript && npm run build && npm test
 cd apps/console && npm run typecheck && npm run build

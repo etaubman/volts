@@ -8,6 +8,7 @@ publish = false
 
 [dependencies]
 volts-model = { path = "../volts-model" }
+volts-views = { path = "../volts-views" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }

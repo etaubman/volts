@@ -97,4 +97,13 @@ V24,F11,upgrade+trace audit+DR rehearsal+downgrade refuse,volts-xtask verify --i
 P07,F11,crates/volts-qualify/soak.rs,volts-xtask verify --id P07,target/evidence/P07/manifest.json,codex,DONE
 X13,F10-F11,crates/volts-cluster/multisite.rs,volts-xtask verify --id X13,target/evidence/X13/manifest.json,codex,DONE
 X14,F10-F11,crates/volts-protocol/profiles.rs+volts-model/ordering.rs,volts-xtask verify --id X14,target/evidence/X14/manifest.json,codex,DONE
-X15,F12,crates/volts-parity accounting+X15 gate,X15,cargo run --locked -p volts-xtask --release -- verify --id X15,target/evidence/C03/,codex,DONE
+C06,F12,crates/volts-views gaps+volts-model gaps_perf,C06,cargo run --locked -p volts-xtask --release -- verify --id C06,target/evidence/C06/,codex,DONE
+C07,F12,crates/volts-parity/c07.rs r5 rerun,C07,cargo run --locked -p volts-xtask --release -- verify --id C07,target/evidence/C07/,codex,DONE
+G01,F12,crates/volts-views/gaps.rs derived journal,G01,cargo run --locked -p volts-xtask --release -- verify --id G01,target/evidence/G01/,codex,DONE
+G02,F12,crates/volts-views/gaps.rs bookmark aggregates,G02,cargo run --locked -p volts-xtask --release -- verify --id G02,target/evidence/G02/,codex,DONE
+G03,F12,crates/volts-views/gaps.rs multi-source SQL,G03,cargo run --locked -p volts-xtask --release -- verify --id G03,target/evidence/G03/,codex,DONE
+G04,F12,crates/volts-model/gaps_perf.rs nested deltas,G04,cargo run --locked -p volts-xtask --release -- verify --id G04,target/evidence/G04/,codex,DONE
+G05,F12,crates/volts-model/gaps_perf.rs subscription index,G05,cargo run --locked -p volts-xtask --release -- verify --id G05,target/evidence/G05/,codex,DONE
+G06,F12,crates/volts-model/gaps_perf.rs snapshot pool,G06,cargo run --locked -p volts-xtask --release -- verify --id G06,target/evidence/G06/,codex,DONE
+U08,F12,apps/console parity tab+volts-parity/u08.rs,U08,cargo run --locked -p volts-xtask --release -- verify --id U08,target/evidence/U08/,codex,DONE
+X15,F12,crates/volts-parity/qualification.rs+X15 gate,X15,cargo run --locked -p volts-xtask --release -- verify --id X15,target/evidence/X15/,codex,DONE

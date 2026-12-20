@@ -53,6 +53,8 @@ enum Commands {
     R3Evidence,
     /// Emit R4 qualification evidence package.
     R4Evidence,
+    /// Emit R5 parity and gap-closure evidence package.
+    R5Evidence,
     /// Build R4 release binaries, SBOM, and bundle manifest.
     R4ReleaseBundle,
 }
@@ -93,6 +95,7 @@ fn main() -> Result<()> {
         Commands::R2Evidence => f6_gates::write_r2_evidence(),
         Commands::R3Evidence => f9_gates::write_r3_evidence(),
         Commands::R4Evidence => release::write_r4_evidence(),
+        Commands::R5Evidence => volts_parity::write_r5_evidence(),
         Commands::R4ReleaseBundle => release::r4_release_bundle(),
     }
 }

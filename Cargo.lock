@@ -2964,6 +2964,7 @@ dependencies = [
  "sha2",
  "thiserror 2.0.21",
  "volts-model",
+ "volts-views",
 ]
 
 [[package]]

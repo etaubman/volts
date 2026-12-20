@@ -5,7 +5,7 @@ Volts R4 completes replicated-service qualification (`V23`, `V24`, `P07`, `X12`�
 ## Product scope
 
 - No public `LICENSE` until owner decision ([ADR 0002](decisions/0002-license-unresolved.md)).
-- reference parity claims remain **blocked** until R5 (`C01`–`C07`, `X15`); native gates run fail-closed without a reference broker.
+- Full **marketing** reference parity remains **blocked** without a licensed reference broker (`EXTERNAL_UNATTACHED`). R5 native gates (`C01`–`C07`, `G01`–`G06`, `U08`, `X15`) pass against the independent oracle; external head-to-head requires `REFERENCE_ENDPOINT` on a qualified host.
 - Java, Python, and C++ SDKs are not yet qualified (see requirements §19).
 
 ## Replication and geography

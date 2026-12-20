@@ -49,7 +49,7 @@ fn seed_hot_orders(oracle_orders: &mut BTreeMap<String, TradeOrder>, n: usize) -
     n
 }
 
-fn apply_event(
+pub fn apply_event(
     stack: &mut LiveViewStack,
     oracle_orders: &mut BTreeMap<String, TradeOrder>,
     oracle_secs: &mut BTreeMap<String, SecurityRef>,

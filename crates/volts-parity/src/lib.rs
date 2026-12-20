@@ -1,12 +1,16 @@
 //! R5 comparative parity: differential harness (C02), decision (C03), perf lab (C04), stats (C05).
 
 pub mod adapter;
+pub mod c07;
 pub mod coverage;
 pub mod decision;
 pub mod differential;
+pub mod g_gates;
 pub mod perf_lab;
+pub mod qualification;
 pub mod scenarios;
 pub mod stats;
+pub mod u08;
 pub mod x15;
 
 pub use adapter::{
@@ -36,6 +40,46 @@ pub fn verify_c04() -> anyhow::Result<()> {
 
 pub fn verify_c05() -> anyhow::Result<()> {
     stats::verify_c05()
+}
+
+pub fn verify_c06() -> anyhow::Result<()> {
+    g_gates::verify_c06()
+}
+
+pub fn verify_g01() -> anyhow::Result<()> {
+    g_gates::verify_g01()
+}
+
+pub fn verify_g02() -> anyhow::Result<()> {
+    g_gates::verify_g02()
+}
+
+pub fn verify_g03() -> anyhow::Result<()> {
+    g_gates::verify_g03()
+}
+
+pub fn verify_g04() -> anyhow::Result<()> {
+    g_gates::verify_g04()
+}
+
+pub fn verify_g05() -> anyhow::Result<()> {
+    g_gates::verify_g05()
+}
+
+pub fn verify_g06() -> anyhow::Result<()> {
+    g_gates::verify_g06()
+}
+
+pub fn verify_c07() -> anyhow::Result<()> {
+    c07::verify_c07()
+}
+
+pub fn verify_u08() -> anyhow::Result<()> {
+    u08::verify_u08()
+}
+
+pub fn write_r5_evidence() -> anyhow::Result<()> {
+    c07::write_r5_evidence()
 }
 
 pub fn verify_x15() -> anyhow::Result<()> {

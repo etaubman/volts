@@ -53,7 +53,7 @@ impl GroupKey {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GroupAgg {
     pub count: u64,
     pub sum_qty: i64,

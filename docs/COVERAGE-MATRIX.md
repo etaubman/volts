@@ -38,9 +38,9 @@ Each family below must appear in the JSON matrix (denominator is never shrunk).
 | Operational surface | V22, U06, V24, P07 | `ORACLE_VERIFIED` |
 | Wire and filters | V05, X04 | `ORACLE_VERIFIED` |
 
-## Intentional gaps (G01–G06)
+## Gap closures (G01–G06)
 
-See JSON `gaps` array. These remain explicit capability boundaries from requirements section 24 C06; they do not silently pass as reference parity.
+R5 Batch 2 closed all six C06 gap tickets (status `CLOSED` in JSON `gaps`). Verification is oracle-backed via `cargo run --locked -p volts-xtask --release -- verify --id C06`. External reference broker head-to-head for these extensions remains `EXTERNAL_UNATTACHED`.
 
 ## Verification
 

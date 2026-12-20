@@ -23,6 +23,7 @@ pub struct ParityDecision {
     pub rows_oracle_verified: usize,
     pub rows_blocked_reference: usize,
     pub rows_intentional_gap: usize,
+    pub gaps_closed: usize,
     pub c02_scenarios_matched: usize,
     pub c02_scenarios_run: usize,
     pub decision: String,
@@ -58,6 +59,8 @@ pub fn generate_parity_decision() -> Result<ParityDecision> {
         "FAIL: differential mismatch between Volts and oracle.".into()
     };
 
+    let gaps_closed = matrix.gaps.iter().filter(|g| g.status == "CLOSED").count();
+
     Ok(ParityDecision {
         id: "C03".into(),
         status: if oracle_ok { "PASS" } else { "FAIL" },
@@ -68,6 +71,7 @@ pub fn generate_parity_decision() -> Result<ParityDecision> {
         rows_oracle_verified: oracle_verified,
         rows_blocked_reference: blocked_reference,
         rows_intentional_gap: intentional_gap,
+        gaps_closed,
         c02_scenarios_matched: c02.scenarios_matched,
         c02_scenarios_run: c02.scenarios_run,
         decision,
@@ -120,7 +124,7 @@ pub fn verify_c03() -> Result<()> {
 - Full reference parity claim: **{}** (blocked without licensed reference runs)\n\
 - External reference broker attach: `{}`\n\n\
 ## Coverage accounting\n\n| Metric | Count |\n|---|---|\n\
-| Matrix rows | {} |\n| Oracle-verified rows | {} |\n| reference-broker-blocked / unknown rows | {} |\n| Intentional gaps (G01–G06) | {} |\n| C02 scenarios matched | {} / {} |\n\n\
+| Matrix rows | {} |\n| Oracle-verified rows | {} |\n| reference-broker-blocked / unknown rows | {} |\n| Closed gaps (G01–G06) | {} |\n| C02 scenarios matched | {} / {} |\n\n\
 ## Decision\n\n{}\n\n\
 ## Evidence\n\n- Matrix: `spec/v1/coverage-matrix.json`\n\
 - Differential: `target/evidence/C02/manifest.json`\n\
@@ -132,7 +136,7 @@ pub fn verify_c03() -> Result<()> {
         decision.rows_total,
         decision.rows_oracle_verified,
         decision.rows_blocked_reference,
-        decision.rows_intentional_gap,
+        decision.gaps_closed,
         decision.c02_scenarios_matched,
         decision.c02_scenarios_run,
         decision.decision,

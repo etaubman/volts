@@ -31,6 +31,7 @@ const adminBase =
 const queueEl = document.getElementById("queue-monitor")!;
 const policyEl = document.getElementById("policy-view")!;
 const diagnosticsEl = document.getElementById("diagnostics")!;
+const parityEl = document.getElementById("parity-view")!;
 const joinsEl = document.getElementById("joins-view")!;
 const sqlOutEl = document.getElementById("sql-output")!;
 const sqlRunBtn = document.getElementById("sql-run") as HTMLButtonElement;
@@ -116,6 +117,28 @@ async function refreshMetrics(): Promise<void> {
   }
 }
 
+async function refreshParityEvidence(): Promise<void> {
+  const gates = ["C01", "C02", "C03", "C04", "C05", "C06", "C07", "G01", "G02", "G03", "G04", "G05", "G06", "U08", "X15", "R5"];
+  const lines: string[] = [
+    "R5 verification manifests (offline bundle; EXTERNAL_UNATTACHED reference broker in CI)",
+    `gates: ${gates.join(", ")}`,
+  ];
+  for (const id of gates) {
+    try {
+      const res = await fetch(`/evidence/${id}/manifest.json`);
+      if (res.ok) {
+        const body = await res.json();
+        lines.push(`${id}: ${body.status ?? body.release ?? "ok"}`);
+      } else {
+        lines.push(`${id}: missing (run volts-xtask verify / r5-evidence)`);
+      }
+    } catch {
+      lines.push(`${id}: unavailable in static build`);
+    }
+  }
+  parityEl.textContent = lines.join("\n");
+}
+
 async function refreshAdminPanels(): Promise<void> {
   try {
     const [policy, queues, diag] = await Promise.all([
@@ -184,4 +207,6 @@ void refreshMetrics();
 setInterval(() => void refreshMetrics(), 5000);
 void refreshAdminPanels();
 setInterval(() => void refreshAdminPanels(), 8000);
+void refreshParityEvidence();
+setInterval(() => void refreshParityEvidence(), 12000);
 offlineDemoAnalytics();

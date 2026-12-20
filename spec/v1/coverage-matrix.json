@@ -11,37 +11,37 @@
     {
       "id": "G01",
       "title": "Durable derived streams for views and OOF",
-      "status": "INTENTIONAL_GAP",
+      "status": "CLOSED",
       "evidence": "docs/REQUIREMENTS.md §24 C06"
     },
     {
       "id": "G02",
       "title": "Aggregated subscription bookmark replay",
-      "status": "INTENTIONAL_GAP",
+      "status": "CLOSED",
       "evidence": "docs/REQUIREMENTS.md §24 C06"
     },
     {
       "id": "G03",
       "title": "Session-scoped multi-source ad hoc aggregation",
-      "status": "INTENTIONAL_GAP",
+      "status": "CLOSED",
       "evidence": "docs/REQUIREMENTS.md §24 C06"
     },
     {
       "id": "G04",
       "title": "Nested delta CPU optimization target",
-      "status": "INTENTIONAL_GAP",
+      "status": "CLOSED",
       "evidence": "docs/REQUIREMENTS.md §24 C06"
     },
     {
       "id": "G05",
       "title": "Highly selective overlapping subscription index",
-      "status": "INTENTIONAL_GAP",
+      "status": "CLOSED",
       "evidence": "docs/REQUIREMENTS.md §24 C06"
     },
     {
       "id": "G06",
       "title": "Snapshot/replay contention tail latency",
-      "status": "INTENTIONAL_GAP",
+      "status": "CLOSED",
       "evidence": "docs/REQUIREMENTS.md §24 C06"
     }
   ],

@@ -32,6 +32,10 @@ pub fn run(id: &str) -> Result<()> {
             volts_parity::verify_c03()?;
             volts_parity::verify_c04()?;
             volts_parity::verify_c05()?;
+            volts_parity::verify_c06()?;
+            volts_parity::write_r5_evidence()?;
+            volts_parity::verify_c07()?;
+            volts_parity::verify_u08()?;
             volts_parity::verify_x15()
         }
         _ => blocked(id),
