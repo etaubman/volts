@@ -148,3 +148,7 @@ jobs:
           cargo run --locked -p volts-xtask --release -- verify --id C07
           cargo run --locked -p volts-xtask --release -- verify --id U08
           cargo run --locked -p volts-xtask --release -- verify --id X15
+      - name: R6 broker integration and tail latency gates
+        run: |
+          cargo run --locked -p volts-xtask --release -- verify --id R6_E2E
+          cargo run --locked -p volts-xtask --release -- verify --id R6_TAIL

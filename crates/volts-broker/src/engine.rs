@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use serde_json::{json, Value};
@@ -8,8 +9,12 @@ use volts_model::{
     OracleState, OrderRow, PatchOp, RemovalReason, StateMutation, VolatilePartitionLog,
 };
 use volts_types::{ErrorCode, VoltsError};
+use volts_views::{LiveViewStack, TradeOrder};
 
+use crate::durable_lane::DurableLane;
+use crate::fastpath::WireFastLane;
 use crate::metrics::Counters;
+use crate::routing::SubscriptionRouter;
 
 #[derive(Debug, Clone)]
 pub struct SubscriptionDef {
@@ -36,6 +41,11 @@ pub struct Engine {
     subscriptions: HashMap<String, SubscriptionDef>,
     deliveries: HashMap<String, mpsc::Sender<Value>>,
     counters: Arc<Counters>,
+    pub live_views: LiveViewStack,
+    router: SubscriptionRouter,
+    fast_lane: WireFastLane,
+    durable: Option<Arc<DurableLane>>,
+    pending_publish_data: Option<Value>,
 }
 
 impl Engine {
@@ -58,7 +68,36 @@ impl Engine {
             subscriptions: HashMap::new(),
             deliveries: HashMap::new(),
             counters,
+            live_views: LiveViewStack::default(),
+            router: SubscriptionRouter::default(),
+            fast_lane: WireFastLane::default(),
+            durable: None,
+            pending_publish_data: None,
         }
+    }
+
+    pub fn attach_durable(&mut self, lane: Arc<DurableLane>) {
+        if let Ok(part) = lane.partition.lock() {
+            self.state = OracleState::from_store(part.store.clone());
+        }
+        self.durable = Some(lane);
+    }
+
+    pub fn durable_lane(&self) -> Option<&Arc<DurableLane>> {
+        self.durable.as_ref()
+    }
+
+    pub fn restore_live_views_checksum(&self, cut: u64) -> String {
+        self.live_views.checksum_at_cut(cut)
+    }
+
+    pub fn rebuild_router(&mut self) {
+        let subs = self
+            .subscriptions
+            .iter()
+            .filter(|(sid, _)| !sid.starts_with("view:"))
+            .map(|(sid, def)| (sid.clone(), def.filter.clone()));
+        self.router.rebuild(subs);
     }
 
     pub fn register_delivery(&mut self, sid: &str, tx: mpsc::Sender<Value>) {
@@ -251,7 +290,8 @@ impl Engine {
         }));
         def.dseq += 1;
 
-        self.subscriptions.insert(sid, def);
+        self.subscriptions.insert(sid.clone(), def);
+        self.rebuild_router();
         self.counters
             .eligible
             .fetch_add(frames.len() as u64, std::sync::atomic::Ordering::Relaxed);
@@ -276,6 +316,7 @@ impl Engine {
             "epoch": epoch
         });
         self.subscriptions.remove(sid);
+        self.rebuild_router();
         self.unregister_delivery(sid);
         Ok(Some(frame))
     }
@@ -291,6 +332,7 @@ impl Engine {
         self.counters
             .received
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.pending_publish_data = data.clone();
         let mutation = if delete {
             if let Some(expected) = expected_version {
                 StateMutation::DeleteIf {
@@ -396,10 +438,52 @@ impl Engine {
             }
         };
 
+        if let Some(lane) = &self.durable {
+            let seq = lane.producer_seq.fetch_add(1, Ordering::Relaxed);
+            let now = DurableLane::now_ns();
+            let mut part = lane.partition.lock().expect("partition");
+            part.durable_write(mutation.clone(), "broker", 1, seq, now, now)
+                .map_err(|e| VoltsError::Coded {
+                    code: ErrorCode::Busy,
+                    message: format!("durable write: {e}"),
+                    retryable: true,
+                })?;
+        }
+
+        let row_hint = mutation_row_hint(&mutation, &self.pending_publish_data);
+        if let Some(row) = row_hint.as_ref() {
+            let frame = self
+                .fast_lane
+                .route_json_payload(&row.key, &row.region, &row.status);
+            let _ = frame.field_offsets();
+        }
+
         let mut outbound = Vec::new();
+        let indexed_sids: Vec<String> = row_hint
+            .as_ref()
+            .map(|r| {
+                self.router
+                    .eligible_sids(r)
+                    .into_iter()
+                    .map(|s| s.to_string())
+                    .collect()
+            })
+            .unwrap_or_default();
+
         for (sid, def) in self.subscriptions.iter_mut() {
             if def.ended {
                 continue;
+            }
+            if sid.starts_with("view:") {
+                continue;
+            }
+            if let Some(row) = row_hint.as_ref() {
+                if !def.filter.is_match_all() {
+                    let in_index = indexed_sids.iter().any(|s| s == sid);
+                    if !in_index && !def.filter.matches(row) {
+                        continue;
+                    }
+                }
             }
             let transitions = transitions_for_mutation(&self.state, &def.filter, offset, &mutation);
             for t in transitions {
@@ -429,6 +513,13 @@ impl Engine {
 
         self.state.inner_mut().apply_prepared(offset, prepared);
         self.volatile_log.append(offset, mutation.clone());
+
+        if let (Some(row), Some(data)) = (row_hint.as_ref(), self.pending_publish_data.take()) {
+            let trade = trade_from_publish(&row.key, &data, row);
+            if self.live_views.apply_order(offset, trade).is_ok() {
+                self.fan_out_live_views(offset);
+            }
+        }
         self.counters
             .committed
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -534,6 +625,90 @@ fn transition_to_frame(sid: &str, epoch: u32, dseq: u64, t: &AppliedTransition) 
                 "reason": reason_str
             })
         }
+    }
+}
+
+impl Engine {
+    fn fan_out_live_views(&mut self, offset: u64) {
+        let join_wm = self.live_views.join.published_watermark();
+        let grouped_sum = self.live_views.checksum_at_cut(offset);
+        let mut outbound = Vec::new();
+        for (sid, def) in self.subscriptions.iter_mut() {
+            if def.ended || !sid.starts_with("view:") {
+                continue;
+            }
+            let frame = if sid.contains("join") {
+                json!({
+                    "op": "VIEW_JOIN",
+                    "sid": sid,
+                    "epoch": def.epoch,
+                    "dseq": def.dseq.to_string(),
+                    "watermark": join_wm.to_string(),
+                    "offset": offset.to_string(),
+                })
+            } else {
+                json!({
+                    "op": "VIEW_GROUPED",
+                    "sid": sid,
+                    "epoch": def.epoch,
+                    "dseq": def.dseq.to_string(),
+                    "checksum": grouped_sum.clone(),
+                    "offset": offset.to_string(),
+                })
+            };
+            def.dseq += 1;
+            outbound.push((sid.clone(), frame));
+        }
+        for (sid, frame) in outbound {
+            self.enqueue(&sid, frame);
+        }
+    }
+}
+
+fn mutation_row_hint(mutation: &StateMutation, data: &Option<Value>) -> Option<OrderRow> {
+    match mutation {
+        StateMutation::Replace(row) | StateMutation::ReplaceIf { row, .. } => Some(row.clone()),
+        StateMutation::Patch { key, .. } | StateMutation::PatchIf { key, .. } => {
+            data.as_ref().map(|d| order_from_json(key, d).ok())?
+        }
+        StateMutation::Delete { key } | StateMutation::DeleteIf { key, .. } => Some(OrderRow {
+            key: key.clone(),
+            region: "EMEA".into(),
+            status: "WORKING".into(),
+            filled: None,
+        }),
+        StateMutation::Expire { key, .. } => Some(OrderRow {
+            key: key.clone(),
+            region: "EMEA".into(),
+            status: "EXPIRED".into(),
+            filled: None,
+        }),
+    }
+}
+
+fn trade_from_publish(key: &str, data: &Value, row: &OrderRow) -> TradeOrder {
+    TradeOrder {
+        order_key: key.to_string(),
+        desk: data
+            .get("desk")
+            .and_then(|v| v.as_str())
+            .unwrap_or("desk-1")
+            .to_string(),
+        currency: data
+            .get("currency")
+            .and_then(|v| v.as_str())
+            .unwrap_or("USD")
+            .to_string(),
+        instrument_id: data
+            .get("instrument_id")
+            .and_then(|v| v.as_str())
+            .unwrap_or("INS-DEFAULT")
+            .to_string(),
+        quantity: data
+            .get("quantity")
+            .and_then(|v| v.as_i64())
+            .unwrap_or_else(|| row.filled_qty()),
+        deleted: false,
     }
 }
 

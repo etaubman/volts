@@ -24,8 +24,13 @@ use volts_protocol::{
 use volts_types::{ErrorCode, VoltsError};
 
 use crate::config::BrokerConfig;
+use crate::durable_lane::DurableLane;
+use crate::durable_service::{
+    load_service_snapshot, persist_service_snapshot, service_snapshot_path,
+};
 use crate::engine::{Engine, SharedEngine};
 use crate::metrics::{CounterSnapshot, Counters};
+use crate::reader_isolation::ReaderIsolation;
 use crate::service_state::ServiceState;
 
 #[derive(Clone)]
@@ -39,6 +44,8 @@ pub struct AppState {
     pub static_ui_dir: Option<std::path::PathBuf>,
     pub service: Arc<ServiceState>,
     pub runtime_profile: volts_policy::RuntimeProfile,
+    pub readers: Arc<ReaderIsolation>,
+    pub data_dir: Option<std::path::PathBuf>,
 }
 
 #[derive(Clone)]
@@ -53,7 +60,7 @@ pub struct BrokerRuntime {
 impl BrokerRuntime {
     pub fn new(config: BrokerConfig) -> Self {
         let counters = Arc::new(Counters::default());
-        let engine = Engine::new(
+        let mut engine = Engine::new(
             config.generation.clone(),
             config.topic_name.clone(),
             config.topic_id.clone(),
@@ -61,9 +68,17 @@ impl BrokerRuntime {
             config.volatile_retention_entries,
             config.delivery_queue_capacity,
         );
-        let engine = Arc::new(RwLock::new(engine));
         let (shutting_down_tx, _shutting_down_rx) = watch::channel(false);
-        let service = Arc::new(ServiceState::default());
+        let service = if let Some(ref data_dir) = config.data_dir {
+            let snap = load_service_snapshot(data_dir);
+            let lane = DurableLane::open(data_dir, &config.generation)
+                .expect("open durable lane when data_dir is configured");
+            engine.attach_durable(lane);
+            Arc::new(ServiceState::from_snapshot(snap))
+        } else {
+            Arc::new(ServiceState::default())
+        };
+        let engine = Arc::new(RwLock::new(engine));
         Self {
             config,
             engine,
@@ -71,6 +86,25 @@ impl BrokerRuntime {
             service,
             shutting_down_tx,
         }
+    }
+
+    pub fn persist_service_state(&self) -> std::io::Result<()> {
+        let Some(ref data_dir) = self.config.data_dir else {
+            return Ok(());
+        };
+        let engine = self.engine.blocking_read();
+        let cut = engine.committed_offset();
+        let checksum = engine.restore_live_views_checksum(cut);
+        let snap = self.service.to_snapshot(&checksum);
+        if let Some(lane) = engine.durable_lane() {
+            let mut d = self.service.derived.lock().expect("derived");
+            d.source_cursor = cut;
+            d.published_watermark = engine.live_views.join.published_watermark();
+            d.plan_revision = self.service.policy.lock().expect("policy").revision();
+            let mut part = lane.partition.lock().expect("partition");
+            let _ = part.checkpoint();
+        }
+        persist_service_snapshot(&service_snapshot_path(data_dir), &snap)
     }
 
     pub fn app_state(&self, ready: Arc<AtomicBool>) -> AppState {
@@ -84,6 +118,8 @@ impl BrokerRuntime {
             static_ui_dir: self.config.static_ui_dir.clone(),
             service: self.service.clone(),
             runtime_profile: self.config.runtime.profile,
+            readers: Arc::new(ReaderIsolation::default()),
+            data_dir: self.config.data_dir.clone(),
         }
     }
 
@@ -292,15 +328,38 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
                                 .and_then(|v| v.as_str())
                                 .and_then(|s| s.parse::<u64>().ok())
                                 .unwrap_or(0);
-                            let mut eng = state.engine.write().await;
-                            match eng.resume_live(sid, cursor, gen, rid) {
-                                Ok(frames) => {
+                            let engine = state.engine.clone();
+                            let sid_owned = sid.to_string();
+                            let gen_owned = gen.to_string();
+                            let rid_owned = rid.to_string();
+                            match state
+                                .readers
+                                .try_run_heavy(async move {
+                                    let mut eng = engine.write().await;
+                                    eng.resume_live(&sid_owned, cursor, &gen_owned, &rid_owned)
+                                })
+                                .await
+                            {
+                                Ok(Ok(frames)) => {
                                     for f in frames {
                                         let _ = send_text(&mut sender, &f).await;
                                     }
                                 }
-                                Err(e) => {
-                                    let _ = send_text(&mut sender, &volts_error_frame(rid, &e)).await;
+                                Ok(Err(e)) => {
+                                    let _ = send_text(
+                                        &mut sender,
+                                        &volts_error_frame(rid, &e),
+                                    )
+                                    .await;
+                                }
+                                Err(()) => {
+                                    let err = json!({
+                                        "op": "ERROR",
+                                        "code": "BUSY",
+                                        "retryable": true,
+                                        "message": "heavy reader shed"
+                                    });
+                                    let _ = send_text(&mut sender, &err).await;
                                 }
                             }
                             continue;
@@ -440,6 +499,8 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
                             Ok(ack) => {
                                 let _ = send_text(&mut sender, &ack).await;
                                 state.counters.transmitted.fetch_add(1, Ordering::Relaxed);
+                                drop(eng);
+                                let _ = crate::persist::persist_app_state(&state);
                             }
                             Err(e) => {
                                 state.counters.rejected.fetch_add(1, Ordering::Relaxed);

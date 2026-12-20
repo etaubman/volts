@@ -15,6 +15,8 @@ struct Cli {
     admin_bind: String,
     #[arg(long, default_value = "dev")]
     profile: String,
+    #[arg(long)]
+    data_dir: Option<std::path::PathBuf>,
 }
 
 #[tokio::main]
@@ -31,6 +33,7 @@ async fn main() -> anyhow::Result<()> {
     let config = BrokerConfig {
         ws_bind: cli.ws_bind.parse()?,
         admin_bind: cli.admin_bind.parse()?,
+        data_dir: cli.data_dir,
         ..Default::default()
     }
     .with_profile(profile);

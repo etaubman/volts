@@ -107,3 +107,5 @@ G05,F12,crates/volts-model/gaps_perf.rs subscription index,G05,cargo run --locke
 G06,F12,crates/volts-model/gaps_perf.rs snapshot pool,G06,cargo run --locked -p volts-xtask --release -- verify --id G06,target/evidence/G06/,codex,DONE
 U08,F12,apps/console parity tab+volts-parity/u08.rs,U08,cargo run --locked -p volts-xtask --release -- verify --id U08,target/evidence/U08/,codex,DONE
 X15,F12,crates/volts-parity/qualification.rs+X15 gate,X15,cargo run --locked -p volts-xtask --release -- verify --id X15,target/evidence/X15/,codex,DONE
+R6.1,R6,crates/volts-broker+durable lane+views+service snapshot,R6_E2E,cargo run --locked -p volts-xtask --release -- verify --id R6_E2E,crates/volts-broker/tests/r6_restart_integration.rs,codex,DONE
+R6.7,R6,crates/volts-broker routing+fastpath+reader isolation,R6_TAIL,cargo run --locked -p volts-xtask --release -- verify --id R6_TAIL,target/evidence/R6_TAIL/,codex,DONE

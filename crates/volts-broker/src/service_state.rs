@@ -4,11 +4,15 @@ use std::sync::Mutex;
 use volts_policy::{AuditLog, AuthEpoch, PolicyBundle, PolicyStore, TenantPolicy};
 use volts_storage::{WorkQueue, WorkQueueConfig};
 
+use crate::durable_service::DerivedStreamState;
+
 #[derive(Debug)]
 pub struct ServiceState {
     pub policy: Mutex<PolicyStore>,
     pub audit: Mutex<AuditLog>,
     pub queue: Mutex<WorkQueue>,
+    pub derived: Mutex<DerivedStreamState>,
+    pub live_views_checksum: Mutex<String>,
 }
 
 impl Default for ServiceState {
@@ -35,6 +39,8 @@ impl Default for ServiceState {
             })),
             audit: Mutex::new(AuditLog::default()),
             queue: Mutex::new(WorkQueue::new(WorkQueueConfig::default())),
+            derived: Mutex::new(DerivedStreamState::default()),
+            live_views_checksum: Mutex::new(String::new()),
         }
     }
 }

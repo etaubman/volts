@@ -15,6 +15,7 @@ pub struct BrokerConfig {
     pub delivery_queue_capacity: usize,
     pub static_ui_dir: Option<PathBuf>,
     pub runtime: RuntimeProfileConfig,
+    pub data_dir: Option<PathBuf>,
 }
 
 impl Default for BrokerConfig {
@@ -30,6 +31,7 @@ impl Default for BrokerConfig {
             delivery_queue_capacity: 16,
             static_ui_dir: None,
             runtime: RuntimeProfileConfig::dev_defaults(),
+            data_dir: None,
         }
     }
 }

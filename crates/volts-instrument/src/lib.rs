@@ -12,7 +12,7 @@ mod topology;
 
 pub use alloc::{AllocationSnapshot, AllocationStats};
 pub use channel::{MpscBounded, SpscRing};
-pub use fastpath::{verify_x01, FastRoute, FixedSchemaMessage};
+pub use fastpath::{verify_x01, FastRoute, FixedSchemaMessage, PayloadPool};
 pub use queue::{QueueSnapshot, QueueTelemetry};
 pub use reference::{
     ExpressionEngine, FilterEvaluator, PortableFilterScan, StateMutationApplicator, TestHooks,

@@ -1,10 +1,20 @@
 //! Volts R1 broker library (ingress, session negotiation, health).
 
 mod config;
+mod durable_lane;
+mod durable_service;
 mod engine;
+mod fastpath;
 mod metrics;
+mod persist;
+mod reader_isolation;
+mod routing;
 pub mod server;
 mod service_state;
+
+pub use durable_lane::DurableLane;
+pub use durable_service::{load_service_snapshot, persist_service_snapshot, DerivedStreamState};
+pub use reader_isolation::ReaderIsolation;
 
 mod conformance_v03;
 pub use conformance_v03::verify_v03;

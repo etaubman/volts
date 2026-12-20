@@ -104,6 +104,14 @@ impl SubscriptionIndex {
         }
     }
 
+    pub fn filters(&self) -> &[Filter] {
+        &self.filters
+    }
+
+    pub fn predicate_buckets(&self) -> &HashMap<u64, Vec<usize>> {
+        &self.predicate_buckets
+    }
+
     pub fn evaluate_naive(&self, row: &OrderRow) -> usize {
         self.filters.iter().filter(|f| f.matches(row)).count()
     }

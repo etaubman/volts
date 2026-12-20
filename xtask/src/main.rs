@@ -8,6 +8,7 @@ mod f9_gates;
 mod fixtures;
 mod parity;
 mod r1_gates;
+mod r6_gates;
 mod release;
 mod v01;
 mod verify;

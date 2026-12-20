@@ -80,4 +80,26 @@ impl AuditLog {
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
+
+    pub fn restore(entries: Vec<AuditEntry>) -> Self {
+        let mut log = Self::default();
+        for e in entries {
+            if !e.entry_hash.is_empty() && log.verify_chain_for_append(&e) {
+                log.tail_hash = e.entry_hash.clone();
+                log.entries.push(e);
+            }
+        }
+        log
+    }
+
+    fn verify_chain_for_append(&self, e: &AuditEntry) -> bool {
+        if e.prev_hash != self.tail_hash {
+            return false;
+        }
+        let body = format!(
+            "{}|{}|{}|{}|{}|{}|{}",
+            e.seq, e.epoch, e.actor, e.action, e.reason, e.redacted_detail, e.prev_hash
+        );
+        hex::encode(Sha256::digest(body.as_bytes())) == e.entry_hash
+    }
 }

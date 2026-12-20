@@ -65,6 +65,10 @@ pub struct OracleState {
 }
 
 impl OracleState {
+    pub fn from_store(store: OwnerStore) -> Self {
+        Self { store }
+    }
+
     pub fn inner(&self) -> &OwnerStore {
         &self.store
     }

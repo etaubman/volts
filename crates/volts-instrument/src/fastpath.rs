@@ -67,7 +67,7 @@ impl PayloadPool {
         }
     }
 
-    pub fn acquire(&mut self) -> Result<PooledBlock, ()> {
+    pub fn acquire(&mut self) -> Result<PooledBlock, RouteError> {
         if let Some(mut buf) = self.free.pop() {
             self.hits.fetch_add(1, Ordering::Relaxed);
             if buf.len() != self.block_size {
@@ -77,7 +77,7 @@ impl PayloadPool {
         } else {
             self.misses.fetch_add(1, Ordering::Relaxed);
             self.rejected.fetch_add(1, Ordering::Relaxed);
-            Err(())
+            Err(RouteError)
         }
     }
 
@@ -180,7 +180,7 @@ impl FastRoute {
         if let Some(old) = self.slots.slots[slot_idx].payload.take() {
             self.pool.release(old);
         }
-        let mut block = self.pool.acquire().map_err(|()| RouteError)?;
+        let mut block = self.pool.acquire()?;
         block.as_mut_slice()[..128].copy_from_slice(&self.scratch);
         if self.slots.publish(slot_idx, block).is_some() {
             return Err(RouteError);

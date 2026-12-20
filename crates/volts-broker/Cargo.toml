@@ -17,6 +17,7 @@ volts-model = { path = "../volts-model" }
 volts-protocol = { path = "../volts-protocol" }
 volts-policy = { path = "../volts-policy" }
 volts-storage = { path = "../volts-storage" }
+volts-views = { path = "../volts-views" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
@@ -34,3 +35,4 @@ volts-sim = { path = "../../tools/sim" }
 tokio-tungstenite = { version = "=0.21.0", default-features = false, features = ["connect", "stream"] }
 
 [dev-dependencies]
+tempfile = "3.14"
