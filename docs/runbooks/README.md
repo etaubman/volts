@@ -1,6 +1,10 @@
 # Runbooks
 
-Operational runbooks are introduced in later phases (F6+ recovery, F11 qualification).
+| Runbook | Phase |
+|---|---|
+| [recovery.md](recovery.md) | F6–F7 durable single-node recovery |
+
+Additional runbooks (F11 qualification) land in later phases.
 
 F0 runbooks:
 

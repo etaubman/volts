@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Volts R2 durable storage format freeze",
+  "formatVersion": 1,
+  "endianness": "little",
+  "checksum": "CRC32C",
+  "magic": {
+    "segment": "VLOG",
+    "snapshot": "VSNP"
+  },
+  "segment": {
+    "headerBytes": 48,
+    "fields": [
+      "magic",
+      "format_version",
+      "generation",
+      "partition",
+      "first_offset",
+      "created_ns",
+      "header_crc"
+    ],
+    "recordFraming": "u32_le length + payload + u32_le crc32c(payload)"
+  },
+  "defaults": {
+    "segmentBytes": 268435456,
+    "seekEveryRecords": 1024,
+    "groupCommitBytes": 1048576,
+    "groupCommitMs": 1
+  },
+  "snapshot": {
+    "bodyEncoding": "json",
+    "footerFields": ["cut_offset", "row_count", "digest", "footer_crc"]
+  },
+  "manifest": "manifest.json",
+  "goldenVectors": [
+    "fixtures/storage/golden-segment-header.bin",
+    "fixtures/storage/golden-entry.bin"
+  ]
+}

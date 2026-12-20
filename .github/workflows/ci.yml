@@ -47,14 +47,22 @@ jobs:
           cargo run --locked -p volts-xtask --release -- verify --id V14
           cargo run --locked -p volts-xtask --release -- verify --id V15
           cargo run --locked -p volts-xtask --release -- verify --id V16
-      - name: X01–X07 verify
+      - name: X01–X08 verify
         run: |
           cargo run --locked -p volts-xtask --release -- verify --id X01
           cargo run --locked -p volts-xtask --release -- verify --id X02
           cargo run --locked -p volts-xtask --release -- verify --id X03
           cargo run --locked -p volts-xtask --release -- verify --id X04
           cargo run --locked -p volts-xtask --release -- verify --id X05
+          cargo run --locked -p volts-xtask --release -- verify --id X06
           cargo run --locked -p volts-xtask --release -- verify --id X07
+          cargo run --locked -p volts-xtask --release -- verify --id X08
+      - name: V17–V19 and P05 verify
+        run: |
+          cargo run --locked -p volts-xtask --release -- verify --id V17
+          cargo run --locked -p volts-xtask --release -- verify --id V18
+          cargo run --locked -p volts-xtask --release -- verify --id V19
+          cargo run --locked -p volts-xtask --release -- verify --id P05
       - name: P04 and B01–B08 verify
         run: |
           cargo run --locked -p volts-xtask --release -- verify --id P04

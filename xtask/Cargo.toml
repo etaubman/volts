@@ -17,6 +17,7 @@ volts-instrument = { path = "../crates/volts-instrument" }
 volts-client = { path = "../crates/volts-client" }
 volts-embed = { path = "../crates/volts-embed" }
 volts-protocol = { path = "../crates/volts-protocol" }
+volts-storage = { path = "../crates/volts-storage" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }

@@ -29,7 +29,7 @@ impl OrderRow {
 }
 
 /// Mutation applied at a committed offset (pure, checked).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StateMutation {
     Replace(OrderRow),
     /// Conditional replace; fails closed without advancing offset on version mismatch.

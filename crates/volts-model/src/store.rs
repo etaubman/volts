@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use volts_types::{ErrorCode, VoltsError};
 
@@ -10,7 +10,7 @@ use crate::patch::apply_patch_ops;
 use crate::record::{OrderRow, StateMutation};
 
 /// Authoritative keyed partition state (single owner, partition 0).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct OwnerStore {
     pub committed_offset: u64,
     pub primary: BTreeMap<String, OrderRow>,
@@ -21,14 +21,14 @@ pub struct OwnerStore {
     pub event_log: Vec<EventRecord>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EventRecord {
     pub offset: u64,
     pub kind: EventKind,
     pub key: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EventKind {
     Replace,

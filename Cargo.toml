@@ -8,6 +8,7 @@ members = [
     "crates/volts-broker",
     "crates/volts-embed",
     "crates/volts-client",
+    "crates/volts-storage",
     "tools/sim",
     "xtask",
     "tests/conformance",
@@ -27,5 +28,6 @@ sha2 = "0.10"
 hex = "0.4"
 clap = { version = "=4.5.23", features = ["derive"] }
 anyhow = "1.0"
+crc32c = "0.6"
 tokio = { version = "1.43", features = ["full"] }
 futures-util = "0.3.31"

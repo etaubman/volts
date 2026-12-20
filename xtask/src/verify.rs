@@ -42,11 +42,12 @@ pub fn run(id: &str) -> Result<()> {
         "V15" | "V16" | "P04" | "B01" | "B02" | "B03" | "B04" | "B05" | "B06" | "B07" | "B08" => {
             crate::f5_gates::verify_gate(id)
         }
+        "V17" | "V18" | "V19" | "P05" => crate::f6_gates::verify_gate(id),
         "V08" | "V09" | "V10" | "V11" | "V12" | "P01" | "P02" | "P03" | "U01" | "U02" | "U03"
         | "U04" | "U05" => crate::r1_gates::verify_gate(id),
         other => {
             bail!(
-                "verification {other} is not implemented; supported: V01–V16, P01–P04, B01–B08, U01–U05, X01–X15 (fail-closed)"
+                "verification {other} is not implemented; supported: V01–V19, P01–P05, B01–B08, U01–U05, X01–X15 (fail-closed)"
             )
         }
     }

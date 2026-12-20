@@ -18,6 +18,8 @@ pub fn run(id: &str) -> Result<()> {
         "X04" => volts_model::verify_x04().map_err(|e| anyhow::anyhow!(e)),
         "X05" => volts_model::verify_x05().map_err(|e| anyhow::anyhow!(e)),
         "X07" => volts_embed::verify_x07().map_err(|e| anyhow::anyhow!(e)),
+        "X06" => volts_storage::verify_x06().map_err(|e| anyhow::anyhow!(e)),
+        "X08" => volts_storage::verify_x08().map_err(|e| anyhow::anyhow!(e)),
         _ => blocked(id),
     }
 }
