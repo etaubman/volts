@@ -26,6 +26,7 @@ R4 is the native engineering milestone. R5 is the mandatory comparative release.
 ## Documentation
 
 - [Requirements, architecture and implementation plan](docs/REQUIREMENTS.md) (Draft 1.1, verbatim; drafted as "Flux")
+- [Engineering Addendum 01 (X01–X15)](docs/ADDENDUM-01.md) (verbatim; drafted as "Flux"). Apply alongside the requirements: it adds engineering contracts X01–X15, sequenced across F0–F12, and is tracked in [`docs/traceability.csv`](docs/traceability.csv). Base SHA-256 `862d2ba8…cd9693` matches `docs/REQUIREMENTS.md` exactly.
 - [First assignment (Section 21)](docs/REQUIREMENTS.md#21-first-assignment): implement F0 only. Tracked as the first issue in milestone R0.
 
 Work is tracked in [Issues](https://github.com/etaubman/volts/issues) and [Milestones](https://github.com/etaubman/volts/milestones).

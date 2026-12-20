@@ -7,3 +7,18 @@ V02,F0,volts-sim deterministic generator,V02,xtask verify,codex,DONE
 Section21,F0,hand-worked trace,hand_worked,fixtures/hand-worked/f0-accepted.jsonl,codex,DONE
 C01,F0,spec/parity/capabilities.yaml,parity_report,xtask parity,codex,BLOCKED_REFERENCE
 P01,F3,bench/profiles/P01.json,P01,NOT_RUN,codex,NOT_RUN
+X01,F4-F5,planned: allocation + buffer ownership (crates TBD); F0-F3 instrumentation prep,volts-xtask verify --id X01,NOT_RUN; deps: F0-F3 allocation instrumentation; gap: not implemented,codex,planned
+X02,F4-F5,"planned: CPU topology discovery, affinity, placement diagnostics",volts-xtask verify --id X02,"NOT_RUN; deps: X01, B01/B04/B13 harness; gap: not implemented",codex,planned
+X03,F4-F5,"planned: bounded channels, SPSC/MPSC rings, credit accounting",volts-xtask verify --id X03,NOT_RUN; deps: X01; gap: not implemented,codex,planned
+X04,F4-F5,planned: compiled typed-AST expression engine + scan interpreter oracle,volts-xtask verify --id X04,NOT_RUN; deps: F2.2 filter grammar (V05); gap: not implemented,codex,planned
+X05,F4-F5,"planned: composite, prefix and inverted indexes, EXPLAIN, online build",volts-xtask verify --id X05,"NOT_RUN; deps: X04, F5.1 indexes; gap: not implemented",codex,planned
+X07,F4-F5,planned: embedded public Rust application library,volts-xtask verify --id X07,NOT_RUN; deps: F1-F3 server state machine; gap: not implemented,codex,planned
+X06,F6-F7,"planned: Prometheus/OTLP observability, dashboards, config lifecycle",volts-xtask verify --id X06,"NOT_RUN; deps: F6 durable journal, P01; gap: not implemented",codex,planned
+X08,F6-F7,"planned: durable scheduled enqueue, priority bands, weighted fairness, redrive",volts-xtask verify --id X08,"NOT_RUN; deps: F9.1/F9.2 durable queues (V21), journal; gap: not implemented (phase F6-F7 per addendum)",codex,planned
+X09,F8-F9,planned: Rust/TypeScript/Java/Python/C++ bindings and schema generation,volts-xtask verify --id X09,"NOT_RUN; deps: F5.2 binary framing, frozen schemas; gap: not implemented",codex,planned
+X10,F8-F9,"planned: Protobuf/Arrow/Parquet, analytical functions, CLI",volts-xtask verify --id X10,"NOT_RUN; deps: F8 views/analytics, F9 policy; gap: not implemented",codex,planned
+X11,F8-F9,"planned: versioned codec/transform interface, sandboxed WASM extensions",volts-xtask verify --id X11,"NOT_RUN; deps: X09 schemas, F6 journal; gap: not implemented",codex,planned
+X12,F10-F11,planned: Linux same-host shared-memory transport,volts-xtask verify --id X12,"NOT_RUN; deps: F5.2 binary framing, F9 auth; gap: not implemented",codex,planned
+X13,F10-F11,"planned: multi-site profiles, async geo replication, disaster recovery",volts-xtask verify --id X13,"NOT_RUN; deps: F10 consensus (V23), backup/restore; gap: not implemented",codex,planned
+X14,F10-F11,planned: partition/topic/ordered-group ordering profiles,volts-xtask verify --id X14,"NOT_RUN; deps: F10 replication, X03; gap: not implemented",codex,planned
+X15,F12,"planned: qualification and release accounting, C01 expansion",volts-xtask verify --id X15,"NOT_RUN; deps: X01-X14, C01, C05, G04-G06; gap: not implemented; missing reference broker evidence blocks R5",codex,planned

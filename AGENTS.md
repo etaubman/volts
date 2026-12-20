@@ -2,7 +2,7 @@
 
 ## Product
 
-**Volts** — standalone Rust messaging and live state engine (open reference broker alternative). Requirements: [`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md) (draft name "Flux"; see [ADR 0001](docs/decisions/0001-project-naming-volts.md)).
+**Volts** — standalone Rust messaging and live state engine (open reference broker alternative). Requirements: [`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md) (draft name "Flux"; see [ADR 0001](docs/decisions/0001-project-naming-volts.md)). Engineering Addendum 01: [`docs/ADDENDUM-01.md`](docs/ADDENDUM-01.md) (X01–X15, apply alongside the requirements).
 
 ## Scope by release
 
@@ -24,6 +24,7 @@
 | `spec/parity/` | C01 capability inventory |
 | `fixtures/` | JSONL traces (accepted / rejected) |
 | `docs/decisions/` | ADRs |
+| `docs/ADDENDUM-01.md` | Engineering Addendum 01 (X01–X15) |
 | `docs/traceability.csv` | Requirement → test mapping |
 
 ## Commands (offline, after `cargo fetch`)
