@@ -24,7 +24,11 @@ impl RuntimeProfileConfig {
         Self {
             profile: RuntimeProfile::Dev,
             bind_public: false,
-            cors_origins: vec!["http://127.0.0.1:5173".into()],
+            cors_origins: vec![
+                "*".into(),
+                "http://127.0.0.1:8080".into(),
+                "http://127.0.0.1:5173".into(),
+            ],
             require_tls: false,
             tls: None,
             allow_anonymous_ingress: true,

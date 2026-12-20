@@ -1,4 +1,7 @@
-import { defineConfig } from "vite";
+import { defineConfig } from "vitest/config";
+
+const brokerAdmin = "http://127.0.0.1:9100";
+const brokerWs = "ws://127.0.0.1:9000";
 
 export default defineConfig({
   worker: {
@@ -7,9 +10,20 @@ export default defineConfig({
   server: {
     host: "127.0.0.1",
     port: 8080,
+    proxy: {
+      "/v1/ws": { target: brokerWs, ws: true, changeOrigin: true },
+      "/admin": { target: brokerAdmin, changeOrigin: true },
+      "/metrics": { target: brokerAdmin, changeOrigin: true },
+      "/healthz": { target: brokerAdmin, changeOrigin: true },
+      "/readyz": { target: brokerAdmin, changeOrigin: true },
+      "/stats": { target: brokerAdmin, changeOrigin: true },
+    },
   },
   preview: {
     host: "127.0.0.1",
     port: 8080,
+  },
+  test: {
+    environment: "node",
   },
 });

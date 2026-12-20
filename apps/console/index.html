@@ -8,187 +8,263 @@
   </head>
   <body class="theme-dark">
     <a class="skip-link" href="#main">Skip to main content</a>
-    <header class="top" role="banner">
-      <h1>Volts Operations Console</h1>
-      <p id="status" class="status" aria-live="polite" aria-atomic="true">connecting…</p>
-    </header>
-  <nav class="tabs" role="tablist" aria-label="Workspaces">
-      <button role="tab" id="tab-live" aria-controls="panel-live" aria-selected="true" tabindex="0">
-        Live Stream
-      </button>
-      <button role="tab" id="tab-sow" aria-controls="panel-sow" aria-selected="false" tabindex="-1">
-        SOW Explorer
-      </button>
-      <button role="tab" id="tab-queues" aria-controls="panel-queues" aria-selected="false" tabindex="-1">
-        Queues / DLQ
-      </button>
-      <button role="tab" id="tab-policy" aria-controls="panel-policy" aria-selected="false" tabindex="-1">
-        Auth &amp; Policy
-      </button>
-      <button role="tab" id="tab-sql" aria-controls="panel-sql" aria-selected="false" tabindex="-1">
-        read-only SQL
-      </button>
-      <button role="tab" id="tab-joins" aria-controls="panel-joins" aria-selected="false" tabindex="-1">
-        Views / Joins
-      </button>
-      <button role="tab" id="tab-metrics" aria-controls="panel-metrics" aria-selected="false" tabindex="-1">
-        Metrics / Health
-      </button>
-      <button role="tab" id="tab-diagnostics" aria-controls="panel-diagnostics" aria-selected="false" tabindex="-1">
-        Diagnostics
-      </button>
-      <button role="tab" id="tab-parity" aria-controls="panel-parity" aria-selected="false" tabindex="-1">
-        R5 parity evidence
-      </button>
-      <button role="tab" id="tab-demo" aria-controls="panel-demo" aria-selected="false" tabindex="-1">
-        Demo Controls
-      </button>
-    </nav>
-    <main id="main" role="main" class="panels">
-      <section
-        id="panel-live"
-        role="tabpanel"
-        aria-labelledby="tab-live"
-        class="panel active"
-        tabindex="0"
-      >
-        <h2>Virtualized tape</h2>
-        <ol id="tape" class="tape" aria-label="Live event tape"></ol>
-      </section>
-      <section
-        id="panel-sow"
-        role="tabpanel"
-        aria-labelledby="tab-sow"
-        class="panel"
-        tabindex="0"
-        hidden
-      >
-        <h2>State of world grid</h2>
-        <div class="grid-wrap">
-          <table id="sow-grid" aria-label="Working orders">
-            <thead>
-              <tr>
-                <th scope="col">Key</th>
-                <th scope="col">Region</th>
-                <th scope="col">Status</th>
-                <th scope="col">Filled</th>
-              </tr>
-            </thead>
-            <tbody></tbody>
-          </table>
+    <div id="app" class="app-shell">
+      <aside id="sidebar" class="sidebar" aria-label="Primary navigation">
+        <div class="brand-block">
+          <div class="brand-mark">V</div>
+          <div>
+            <div class="brand-name">Volts</div>
+            <div class="brand-sub">Operations</div>
+          </div>
         </div>
-      </section>
-      <section
-        id="panel-queues"
-        role="tabpanel"
-        aria-labelledby="tab-queues"
-        class="panel"
-        tabindex="0"
-        hidden
-      >
-        <h2>Durable work queues</h2>
-        <p>Monitor leases, visibility timeouts, retries and DLQ routing.</p>
-        <pre id="queue-monitor" aria-live="polite">DLQ depth: —</pre>
-      </section>
-      <section
-        id="panel-policy"
-        role="tabpanel"
-        aria-labelledby="tab-policy"
-        class="panel"
-        tabindex="0"
-        hidden
-      >
-        <h2>Authorization and audit</h2>
-        <p>auth epoch, policy revision and tamper-evident audit trail.</p>
-        <pre id="policy-view" aria-live="polite">auth epoch: —</pre>
-      </section>
-      <section
-        id="panel-sql"
-        role="tabpanel"
-        aria-labelledby="tab-sql"
-        class="panel"
-        tabindex="0"
-        hidden
-      >
-        <h2>read-only SQL runner</h2>
-        <p>Explain plans, cancel long scans, no mutations.</p>
-        <textarea id="sql-input" rows="4" aria-label="SQL query">SELECT order_key, desk FROM orders LIMIT 10</textarea>
-        <button id="sql-run" type="button">Explain</button>
-        <pre id="sql-output"></pre>
-      </section>
-      <section
-        id="panel-joins"
-        role="tabpanel"
-        aria-labelledby="tab-joins"
-        class="panel"
-        tabindex="0"
-        hidden
-      >
-        <h2>Incremental views and joins inspector</h2>
-        <pre id="joins-view" aria-live="polite">watermark: —</pre>
-      </section>
-      <section
-        id="panel-metrics"
-        role="tabpanel"
-        aria-labelledby="tab-metrics"
-        class="panel"
-        tabindex="0"
-        hidden
-      >
-        <h2>Broker metrics</h2>
-        <pre id="metrics" aria-live="polite"></pre>
-      </section>
-      <section
-        id="panel-diagnostics"
-        role="tabpanel"
-        aria-labelledby="tab-diagnostics"
-        class="panel"
-        tabindex="0"
-        hidden
-      >
-        <h2>Diagnostics panel</h2>
-        <pre id="diagnostics" aria-live="polite">runtime profile: —</pre>
-      </section>
-      <section
-        id="panel-parity"
-        role="tabpanel"
-        aria-labelledby="tab-parity"
-        class="panel"
-        tabindex="0"
-        hidden
-      >
-        <h2>parity evidence viewer</h2>
-        <p>
-          R5 verification gate manifests (C01–C07, G01–G06, U08, X15). External reference broker reference:
-          <code>EXTERNAL_UNATTACHED</code> unless <code>REFERENCE_ENDPOINT</code> is set on the host runner.
-        </p>
-        <pre id="parity-view" aria-live="polite">loading parity evidence…</pre>
-      </section>
-      <section
-        id="panel-demo"
-        role="tabpanel"
-        aria-labelledby="tab-demo"
-        class="panel"
-        tabindex="0"
-        hidden
-      >
-        <h2>Seeded demo</h2>
-        <div class="demo-controls">
-          <button id="pause" type="button">Pause source</button>
-          <button id="resume" type="button" disabled>Resume source</button>
-          <button id="step" type="button">Step once</button>
-          <button id="reconnect" type="button">Reconnect feed</button>
-        </div>
-        <label class="filter">
-          Where
-          <input id="filter-expr" type="text" value="/region = 'EMEA' AND /status = 'WORKING'" />
-        </label>
-      </section>
-    </main>
-    <aside id="inspector" aria-label="Record inspector" class="inspector">
-      <h2>Inspector</h2>
-      <pre id="inspector-body"></pre>
-    </aside>
+        <nav class="nav-groups">
+          <div class="nav-group">
+            <div class="nav-label">Monitor</div>
+            <button type="button" class="nav-item active" data-panel="panel-overview">Overview</button>
+            <button type="button" class="nav-item" data-panel="panel-live">Live Stream</button>
+            <button type="button" class="nav-item" data-panel="panel-metrics">Metrics &amp; Telemetry</button>
+          </div>
+          <div class="nav-group">
+            <div class="nav-label">Data &amp; Queries</div>
+            <button type="button" class="nav-item" data-panel="panel-sow">Topics &amp; SOW</button>
+            <button type="button" class="nav-item" data-panel="panel-joins">Views &amp; Joins</button>
+            <button type="button" class="nav-item" data-panel="panel-sql">SQL Studio</button>
+          </div>
+          <div class="nav-group">
+            <div class="nav-label">Operations</div>
+            <button type="button" class="nav-item" data-panel="panel-queues">Queues &amp; DLQ</button>
+            <button type="button" class="nav-item" data-panel="panel-demo">Demo &amp; Load</button>
+          </div>
+          <div class="nav-group">
+            <div class="nav-label">Governance</div>
+            <button type="button" class="nav-item" data-panel="panel-policy">Auth &amp; Policy</button>
+            <button type="button" class="nav-item" data-panel="panel-diagnostics">Diagnostics</button>
+          </div>
+          <div class="nav-group">
+            <div class="nav-label">Verification</div>
+            <button type="button" class="nav-item" data-panel="panel-parity">Parity &amp; Gate Evidence</button>
+          </div>
+        </nav>
+        <button type="button" id="sidebar-collapse" class="sidebar-collapse" aria-label="Collapse sidebar">
+          «
+        </button>
+      </aside>
+      <div class="shell-main">
+        <header class="topbar" role="banner">
+          <div class="topbar-left">
+            <span class="env-pill" id="env-pill">dev</span>
+            <span id="status" class="conn-badge" aria-live="polite" aria-atomic="true" tabindex="0"
+              >connecting…</span
+            >
+            <label class="topic-select-label">
+              Topic
+              <select id="topic-select" aria-label="Active topic"></select>
+            </label>
+          </div>
+          <div class="topbar-right">
+            <button type="button" id="cmd-palette-open" class="kbd-btn" title="Command palette (Ctrl+K)">
+              ⌘K
+            </button>
+            <span id="live-indicator" class="live-pill live">LIVE</span>
+            <button type="button" id="theme-toggle" class="icon-btn" aria-label="Toggle theme">◐</button>
+          </div>
+        </header>
+        <main id="main" role="main" class="workspace" tabindex="0">
+          <section
+            id="panel-overview"
+            class="view-panel active"
+            role="tabpanel"
+            aria-labelledby="nav-overview"
+            tabindex="0"
+          >
+            <div class="kpi-strip" id="kpi-strip" aria-live="polite"></div>
+            <div class="two-col">
+              <article class="card">
+                <h2>Cluster health</h2>
+                <div id="cluster-health" class="mono-block"></div>
+              </article>
+              <article class="card">
+                <h2>Throughput sparkline</h2>
+                <svg id="spark-throughput" class="spark" viewBox="0 0 200 40" aria-hidden="true"></svg>
+              </article>
+            </div>
+          </section>
+          <section
+            id="panel-live"
+            class="view-panel"
+            role="tabpanel"
+            hidden
+            tabindex="0"
+          >
+            <div class="toolbar">
+              <button type="button" id="tape-pause" class="btn-sm">Pause tape</button>
+              <button type="button" id="tape-resume" class="btn-sm" disabled>Resume tape</button>
+              <label class="chk">
+                <input type="checkbox" id="show-progress" />
+                Show PROGRESS
+              </label>
+              <button type="button" id="reconnect" class="btn-sm">Reconnect</button>
+            </div>
+            <div class="tape-wrap">
+              <table class="dense-table" id="tape-table" aria-label="Live event tape">
+                <thead>
+                  <tr>
+                    <th>Time</th>
+                    <th>Op</th>
+                    <th>Topic</th>
+                    <th>Key</th>
+                    <th>Summary</th>
+                  </tr>
+                </thead>
+                <tbody id="tape"></tbody>
+              </table>
+            </div>
+          </section>
+          <section id="panel-sow" class="view-panel" role="tabpanel" hidden tabindex="0">
+            <div class="toolbar">
+              <div class="filter-row">
+                <input
+                  id="filter-expr"
+                  type="text"
+                  class="filter-input"
+                  value="/region = 'EMEA' AND /status = 'WORKING'"
+                  aria-label="SOW filter expression"
+                />
+                <button type="button" id="filter-apply" class="btn-sm">Apply</button>
+                <button type="button" class="chip" data-filter="/status = 'WORKING'">WORKING</button>
+                <button type="button" class="chip" data-filter="/region = 'EMEA'">EMEA</button>
+              </div>
+              <div class="workbench">
+                <button type="button" id="wb-publish" class="btn-sm">Publish test</button>
+                <button type="button" id="wb-patch" class="btn-sm">Patch</button>
+                <button type="button" id="wb-delete" class="btn-sm danger">Delete</button>
+              </div>
+            </div>
+            <div class="grid-wrap">
+              <table id="sow-grid" class="dense-table" aria-label="Working orders">
+                <thead>
+                  <tr>
+                    <th scope="col">Key</th>
+                    <th scope="col">Region</th>
+                    <th scope="col">Status</th>
+                    <th scope="col">Filled</th>
+                    <th scope="col">Desk</th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </section>
+          <section id="panel-joins" class="view-panel" role="tabpanel" hidden tabindex="0">
+            <h2>Incremental views and joins</h2>
+            <div id="join-lineage" class="mono-block" aria-live="polite">watermark: —</div>
+            <h3>Grouped aggregates</h3>
+            <table class="dense-table" id="grouped-table">
+              <thead>
+                <tr>
+                  <th>Desk</th>
+                  <th>Currency</th>
+                  <th>Count</th>
+                  <th>Sum Qty</th>
+                  <th>Min</th>
+                  <th>Max</th>
+                  <th>Avg</th>
+                </tr>
+              </thead>
+              <tbody id="joins-view"></tbody>
+            </table>
+            <h3>Join lineage rows</h3>
+            <table class="dense-table" id="joined-table">
+              <thead>
+                <tr>
+                  <th>Order</th>
+                  <th>Desk</th>
+                  <th>Symbol</th>
+                  <th>Qty</th>
+                  <th>Sec price</th>
+                </tr>
+              </thead>
+              <tbody id="joined-rows"></tbody>
+            </table>
+          </section>
+          <section id="panel-sql" class="view-panel" role="tabpanel" hidden tabindex="0">
+            <h2>read-only SQL</h2>
+            <p class="hint">Explain plans, cancel long scans, no mutations.</p>
+            <textarea id="sql-input" rows="5" aria-label="SQL query"
+              >SELECT order_key, region, status FROM orders WHERE /status = 'WORKING' LIMIT 25</textarea
+            >
+            <div class="toolbar">
+              <button id="sql-run" type="button" class="btn-sm primary">Run</button>
+              <button id="sql-explain" type="button" class="btn-sm">Explain</button>
+              <button id="sql-cancel" type="button" class="btn-sm" disabled>Cancel</button>
+              <button id="sql-export-csv" type="button" class="btn-sm">CSV</button>
+              <button id="sql-export-json" type="button" class="btn-sm">JSON</button>
+              <span id="sql-timing" class="badge"></span>
+            </div>
+            <div id="sql-plan" class="plan-tree mono-block"></div>
+            <pre id="sql-output"></pre>
+            <table class="dense-table" id="sql-results">
+              <thead><tr id="sql-result-head"></tr></thead>
+              <tbody id="sql-result-body"></tbody>
+            </table>
+            <details>
+              <summary>Query history</summary>
+              <ul id="sql-history" class="history-list"></ul>
+            </details>
+          </section>
+          <section id="panel-queues" class="view-panel" role="tabpanel" hidden tabindex="0">
+            <h2>Durable work queues</h2>
+            <p>Monitor leases, visibility timeouts, retries and DLQ routing.</p>
+            <pre id="queue-monitor" aria-live="polite">DLQ depth: —</pre>
+          </section>
+          <section id="panel-policy" class="view-panel" role="tabpanel" hidden tabindex="0">
+            <h2>Authorization and audit</h2>
+            <p>auth epoch, policy revision and tamper-evident audit trail.</p>
+            <pre id="policy-view" aria-live="polite">auth epoch: —</pre>
+          </section>
+          <section id="panel-metrics" class="view-panel" role="tabpanel" hidden tabindex="0">
+            <h2>Broker metrics</h2>
+            <input id="metrics-filter" type="search" placeholder="Filter metrics…" class="filter-input" />
+            <pre id="metrics" class="mono-block" aria-live="polite"></pre>
+          </section>
+          <section id="panel-diagnostics" class="view-panel" role="tabpanel" hidden tabindex="0">
+            <h2>Diagnostics panel</h2>
+            <pre id="diagnostics" aria-live="polite">runtime profile: —</pre>
+            <button type="button" id="diag-bundle" class="btn-sm">Download diagnostic bundle</button>
+          </section>
+          <section id="panel-parity" class="view-panel" role="tabpanel" hidden tabindex="0">
+            <h2>parity evidence viewer</h2>
+            <p>
+              R5 verification gate manifests (C01–C07, G01–G06, U08, X15). External reference broker reference:
+              <code>EXTERNAL_UNATTACHED</code> unless <code>REFERENCE_ENDPOINT</code> is set on the host runner.
+            </p>
+            <pre id="parity-view" aria-live="polite">loading parity evidence…</pre>
+          </section>
+          <section id="panel-demo" class="view-panel" role="tabpanel" hidden tabindex="0">
+            <h2>Seeded demo &amp; load controls</h2>
+            <div class="demo-controls">
+              <button id="pause" type="button" class="btn-sm">Pause source</button>
+              <button id="resume" type="button" class="btn-sm" disabled>Resume source</button>
+              <button id="step" type="button" class="btn-sm">Step once</button>
+            </div>
+            <div id="analytics-summary" class="mono-block" aria-live="polite"></div>
+          </section>
+        </main>
+        <aside id="inspector" class="inspector-drawer" aria-label="Record inspector">
+          <div class="inspector-head">
+            <h2>Inspector</h2>
+            <button type="button" id="inspector-pause" class="btn-sm">Pause</button>
+            <button type="button" id="inspector-resume" class="btn-sm" disabled>Resume</button>
+            <button type="button" id="inspector-close" class="icon-btn" aria-label="Close inspector">×</button>
+          </div>
+          <pre id="inspector-body" class="mono-block"></pre>
+        </aside>
+      </div>
+    </div>
+    <div id="cmd-palette" class="cmd-palette hidden" role="dialog" aria-modal="true" hidden>
+      <input id="cmd-palette-input" type="text" placeholder="Jump to view or run action…" autocomplete="off" />
+      <ul id="cmd-palette-list"></ul>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

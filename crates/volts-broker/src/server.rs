@@ -7,18 +7,20 @@ use std::time::Duration;
 
 use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::{Query, State};
-use axum::http::StatusCode;
+use axum::http::{Method, StatusCode};
 use axum::response::IntoResponse;
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::sync::{watch, RwLock};
 use tokio::time::Instant;
+use tower_http::cors::{Any, CorsLayer};
 use tracing::info;
 use uuid::Uuid;
-use volts_model::{DeliveryMode, Filter, PatchOp};
+use volts_model::{DeliveryMode, Filter, OrderRow, PatchOp};
+use volts_policy::RuntimeProfileConfig;
 use volts_protocol::{
     decode_frame, encode_frame, parse_command, Command, ProtocolLimits, DEFAULT_LIMITS,
     SUBPROTOCOL, WS_PATH,
@@ -175,32 +177,56 @@ impl BrokerRuntime {
     }
 }
 
+fn cors_layer(runtime: &RuntimeProfileConfig) -> CorsLayer {
+    let methods = [
+        Method::GET,
+        Method::POST,
+        Method::PUT,
+        Method::DELETE,
+        Method::OPTIONS,
+    ];
+    let layer = CorsLayer::new().allow_methods(methods).allow_headers(Any);
+    if runtime.cors_origins.iter().any(|o| o == "*") {
+        layer.allow_origin(Any)
+    } else {
+        let origins: Vec<_> = runtime
+            .cors_origins
+            .iter()
+            .filter_map(|o| o.parse().ok())
+            .collect();
+        layer.allow_origin(origins)
+    }
+}
+
 fn admin_router(state: AppState) -> Router {
+    let profile_cfg = match state.runtime_profile {
+        volts_policy::RuntimeProfile::Dev => RuntimeProfileConfig::dev_defaults(),
+        volts_policy::RuntimeProfile::ProdHardened => RuntimeProfileConfig::prod_defaults(),
+    };
+    let cors = cors_layer(&profile_cfg);
     let mut router = Router::new()
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
         .route("/metrics", get(metrics))
         .route("/stats", get(metrics))
-        .route(
-            "/admin/v1/generation/bump",
-            axum::routing::post(admin_bump_generation),
-        )
+        .route("/admin/v1/generation/bump", post(admin_bump_generation))
         .route("/admin/v1/policy", get(admin_policy))
         .route("/admin/v1/audit", get(admin_audit))
         .route("/admin/v1/queues", get(admin_queues))
         .route("/admin/v1/diagnostics", get(admin_diagnostics))
         .route("/admin/v1/cluster", get(admin_cluster))
-        .route(
-            "/admin/v1/disk-pressure",
-            axum::routing::post(admin_disk_pressure),
-        );
+        .route("/admin/v1/topics", get(admin_topics))
+        .route("/admin/v1/sow", get(admin_sow))
+        .route("/admin/v1/views", get(admin_views))
+        .route("/admin/v1/sql", post(admin_sql))
+        .route("/admin/v1/disk-pressure", post(admin_disk_pressure));
 
     if let Some(dir) = &state.static_ui_dir {
         if dir.exists() {
             router = router.fallback_service(tower_http::services::ServeDir::new(dir));
         }
     }
-    router.with_state(state)
+    router.layer(cors).with_state(state)
 }
 
 fn ws_router(state: AppState) -> Router {
@@ -297,6 +323,212 @@ async fn admin_diagnostics(State(state): State<AppState>) -> Json<Value> {
         "runtimeProfile": format!("{:?}", state.runtime_profile),
         "runtimeOk": runtime_ok,
         "tlsRequired": state.runtime_profile == volts_policy::RuntimeProfile::ProdHardened,
+    }))
+}
+
+#[derive(Deserialize)]
+struct TopicQuery {
+    topic: Option<String>,
+}
+
+async fn admin_topics(State(state): State<AppState>) -> Json<Value> {
+    let topics = state.topics.list_topics().await;
+    Json(json!({ "topics": topics, "default": state.topics.default_topic() }))
+}
+
+#[derive(Deserialize)]
+struct SowQuery {
+    topic: Option<String>,
+    #[serde(rename = "where")]
+    where_expr: Option<String>,
+    limit: Option<usize>,
+}
+
+async fn admin_sow(State(state): State<AppState>, Query(q): Query<SowQuery>) -> Json<Value> {
+    let eng = state.topics.engine_for(q.topic.as_deref()).await;
+    let guard = eng.read().await;
+    let filter = parse_console_filter(q.where_expr.as_deref());
+    let limit = q.limit.unwrap_or(500).min(10_000);
+    let rows: Vec<Value> = guard
+        .state
+        .visible_rows(&filter)
+        .into_iter()
+        .take(limit)
+        .map(order_row_json)
+        .collect();
+    Json(json!({
+        "topic": guard.topic_name,
+        "rowCount": rows.len(),
+        "committedOffset": guard.committed_offset(),
+        "rows": rows,
+    }))
+}
+
+async fn admin_views(State(state): State<AppState>, Query(q): Query<TopicQuery>) -> Json<Value> {
+    let eng = state.topics.engine_for(q.topic.as_deref()).await;
+    let guard = eng.read().await;
+    let lv = &guard.live_views;
+    let grouped: Vec<Value> = lv
+        .grouped
+        .group_aggs()
+        .iter()
+        .map(|(k, agg)| {
+            json!({
+                "desk": k.desk,
+                "currency": k.currency,
+                "count": agg.count,
+                "sumQty": agg.sum_qty,
+                "minQty": agg.min_qty,
+                "maxQty": agg.max_qty,
+                "avgQty": agg.avg_qty(),
+            })
+        })
+        .collect();
+    let joined: Vec<Value> = lv
+        .join
+        .joined()
+        .values()
+        .take(2_000)
+        .map(|j| {
+            json!({
+                "orderKey": j.order_key,
+                "desk": j.desk,
+                "currency": j.currency,
+                "instrumentId": j.instrument_id,
+                "quantity": j.quantity,
+                "securitySymbol": j.security_symbol,
+                "securityPrice": j.security_price,
+            })
+        })
+        .collect();
+    Json(json!({
+        "grouped": grouped,
+        "joined": joined,
+        "joinLineage": {
+            "sourceWatermark": lv.join.source_watermark(),
+            "publishedWatermark": lv.join.published_watermark(),
+            "stale": lv.join.is_stale(),
+            "groupedCompletedWatermark": lv.grouped.completed_watermark(),
+            "groupedSourceWatermark": lv.grouped.source_watermark(),
+        },
+    }))
+}
+
+#[derive(Deserialize)]
+struct SqlBody {
+    sql: String,
+    explain: Option<bool>,
+    topic: Option<String>,
+}
+
+async fn admin_sql(State(state): State<AppState>, Json(body): Json<SqlBody>) -> Json<Value> {
+    let eng = state.topics.engine_for(body.topic.as_deref()).await;
+    let guard = eng.read().await;
+    let started = std::time::Instant::now();
+    match run_console_sql(&body.sql, &guard, body.explain.unwrap_or(false)) {
+        Ok(v) => {
+            let mut out = v;
+            if let Some(obj) = out.as_object_mut() {
+                obj.insert(
+                    "timingMs".into(),
+                    json!(started.elapsed().as_secs_f64() * 1000.0),
+                );
+            }
+            Json(out)
+        }
+        Err(e) => Json(json!({ "error": e, "rows": [], "rowCount": 0 })),
+    }
+}
+
+fn order_row_json(row: OrderRow) -> Value {
+    json!({
+        "order_key": row.key,
+        "key": row.key,
+        "region": row.region,
+        "status": row.status,
+        "filled": row.filled,
+    })
+}
+
+fn parse_console_filter(where_expr: Option<&str>) -> Filter {
+    let Some(expr) = where_expr else {
+        return Filter::match_all();
+    };
+    let trimmed = expr.trim();
+    if trimmed.is_empty() {
+        return Filter::match_all();
+    }
+    Filter::parse(trimmed).unwrap_or_else(|_| Filter::match_all())
+}
+
+fn extract_sql_limit(sql: &str) -> usize {
+    let upper = sql.to_uppercase();
+    if let Some(idx) = upper.rfind("LIMIT") {
+        let tail = sql[idx + 5..].trim();
+        tail.split_whitespace()
+            .next()
+            .and_then(|n| n.trim_end_matches(';').parse().ok())
+            .unwrap_or(100)
+    } else {
+        100
+    }
+}
+
+fn extract_sql_where(sql: &str) -> Option<String> {
+    let upper = sql.to_uppercase();
+    let start = upper.find("WHERE")? + 5;
+    let rest = &sql[start..];
+    let upper_rest = rest.to_uppercase();
+    let end = upper_rest
+        .find("LIMIT")
+        .or_else(|| upper_rest.find("ORDER"))
+        .unwrap_or(rest.len());
+    let clause = rest[..end].trim().trim_end_matches(';');
+    if clause.is_empty() {
+        None
+    } else {
+        Some(clause.to_string())
+    }
+}
+
+fn run_console_sql(sql: &str, eng: &crate::engine::Engine, explain: bool) -> Result<Value, String> {
+    let trimmed = sql.trim();
+    if trimmed.is_empty() {
+        return Err("empty query".into());
+    }
+    if !trimmed.to_uppercase().starts_with("SELECT") {
+        return Err("console SQL is read-only: only SELECT is allowed".into());
+    }
+    let limit = extract_sql_limit(trimmed).clamp(1, 10_000);
+    let filter = parse_console_filter(extract_sql_where(trimmed).as_deref());
+    let rows: Vec<Value> = eng
+        .state
+        .visible_rows(&filter)
+        .into_iter()
+        .take(limit)
+        .map(order_row_json)
+        .collect();
+    let plan = json!({
+        "operator": "IndexedVisibleScan",
+        "filter": format!("{filter:?}"),
+        "limit": limit,
+        "topic": eng.topic_name,
+        "committedOffset": eng.committed_offset(),
+        "estimatedRows": rows.len(),
+    });
+    if explain {
+        return Ok(json!({
+            "mode": "explain",
+            "plan": plan,
+            "rows": [],
+            "rowCount": 0,
+        }));
+    }
+    Ok(json!({
+        "mode": "execute",
+        "plan": plan,
+        "rows": rows,
+        "rowCount": rows.len(),
     }))
 }
 
