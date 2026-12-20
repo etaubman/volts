@@ -14,6 +14,7 @@ path = "src/main.rs"
 volts-views = { path = "../volts-views" }
 volts-model = { path = "../volts-model" }
 volts-types = { path = "../volts-types" }
+volts-policy = { path = "../volts-policy" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }

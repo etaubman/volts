@@ -19,8 +19,23 @@
       <button role="tab" id="tab-sow" aria-controls="panel-sow" aria-selected="false" tabindex="-1">
         SOW Explorer
       </button>
+      <button role="tab" id="tab-queues" aria-controls="panel-queues" aria-selected="false" tabindex="-1">
+        Queues / DLQ
+      </button>
+      <button role="tab" id="tab-policy" aria-controls="panel-policy" aria-selected="false" tabindex="-1">
+        Auth &amp; Policy
+      </button>
+      <button role="tab" id="tab-sql" aria-controls="panel-sql" aria-selected="false" tabindex="-1">
+        read-only SQL
+      </button>
+      <button role="tab" id="tab-joins" aria-controls="panel-joins" aria-selected="false" tabindex="-1">
+        Views / Joins
+      </button>
       <button role="tab" id="tab-metrics" aria-controls="panel-metrics" aria-selected="false" tabindex="-1">
         Metrics / Health
+      </button>
+      <button role="tab" id="tab-diagnostics" aria-controls="panel-diagnostics" aria-selected="false" tabindex="-1">
+        Diagnostics
       </button>
       <button role="tab" id="tab-demo" aria-controls="panel-demo" aria-selected="false" tabindex="-1">
         Demo Controls
@@ -61,6 +76,55 @@
         </div>
       </section>
       <section
+        id="panel-queues"
+        role="tabpanel"
+        aria-labelledby="tab-queues"
+        class="panel"
+        tabindex="0"
+        hidden
+      >
+        <h2>Durable work queues</h2>
+        <p>Monitor leases, visibility timeouts, retries and DLQ routing.</p>
+        <pre id="queue-monitor" aria-live="polite">DLQ depth: —</pre>
+      </section>
+      <section
+        id="panel-policy"
+        role="tabpanel"
+        aria-labelledby="tab-policy"
+        class="panel"
+        tabindex="0"
+        hidden
+      >
+        <h2>Authorization and audit</h2>
+        <p>auth epoch, policy revision and tamper-evident audit trail.</p>
+        <pre id="policy-view" aria-live="polite">auth epoch: —</pre>
+      </section>
+      <section
+        id="panel-sql"
+        role="tabpanel"
+        aria-labelledby="tab-sql"
+        class="panel"
+        tabindex="0"
+        hidden
+      >
+        <h2>read-only SQL runner</h2>
+        <p>Explain plans, cancel long scans, no mutations.</p>
+        <textarea id="sql-input" rows="4" aria-label="SQL query">SELECT order_key, desk FROM orders LIMIT 10</textarea>
+        <button id="sql-run" type="button">Explain</button>
+        <pre id="sql-output"></pre>
+      </section>
+      <section
+        id="panel-joins"
+        role="tabpanel"
+        aria-labelledby="tab-joins"
+        class="panel"
+        tabindex="0"
+        hidden
+      >
+        <h2>Incremental views and joins inspector</h2>
+        <pre id="joins-view" aria-live="polite">watermark: —</pre>
+      </section>
+      <section
         id="panel-metrics"
         role="tabpanel"
         aria-labelledby="tab-metrics"
@@ -70,6 +134,17 @@
       >
         <h2>Broker metrics</h2>
         <pre id="metrics" aria-live="polite"></pre>
+      </section>
+      <section
+        id="panel-diagnostics"
+        role="tabpanel"
+        aria-labelledby="tab-diagnostics"
+        class="panel"
+        tabindex="0"
+        hidden
+      >
+        <h2>Diagnostics panel</h2>
+        <pre id="diagnostics" aria-live="polite">runtime profile: —</pre>
       </section>
       <section
         id="panel-demo"

@@ -1,6 +1,7 @@
 mod f5_gates;
 mod f6_gates;
 mod f8_gates;
+mod f9_gates;
 mod fixtures;
 mod parity;
 mod r1_gates;
@@ -44,6 +45,8 @@ enum Commands {
     R1Evidence,
     /// Emit R2 durable single-node evidence package.
     R2Evidence,
+    /// Emit R3 analytics and service-operation evidence package.
+    R3Evidence,
 }
 
 #[derive(Subcommand)]
@@ -80,5 +83,6 @@ fn main() -> Result<()> {
             r1_gates::update_traceability()
         }
         Commands::R2Evidence => f6_gates::write_r2_evidence(),
+        Commands::R3Evidence => f9_gates::write_r3_evidence(),
     }
 }

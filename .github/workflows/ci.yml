@@ -61,10 +61,16 @@ jobs:
         run: |
           cargo run --locked -p volts-xtask --release -- verify --id V20
           cargo run --locked -p volts-xtask --release -- verify --id P06
-      - name: X09–X10 verify
+      - name: X09–X11 verify
         run: |
           cargo run --locked -p volts-xtask --release -- verify --id X09
           cargo run --locked -p volts-xtask --release -- verify --id X10
+          cargo run --locked -p volts-xtask --release -- verify --id X11
+      - name: V21–V22 and U06 verify
+        run: |
+          cargo run --locked -p volts-xtask --release -- verify --id V21
+          cargo run --locked -p volts-xtask --release -- verify --id V22
+          cargo run --locked -p volts-xtask --release -- verify --id U06
       - name: V17–V19 and P05 verify
         run: |
           cargo run --locked -p volts-xtask --release -- verify --id V17
@@ -82,6 +88,8 @@ jobs:
           cargo run --locked -p volts-xtask --release -- verify --id B06
           cargo run --locked -p volts-xtask --release -- verify --id B07
           cargo run --locked -p volts-xtask --release -- verify --id B08
+      - name: R3 evidence package
+        run: cargo run --locked -p volts-xtask --release -- r3-evidence
       - name: P01–P03 and U01–U05 verify
         run: |
           cargo run --locked -p volts-xtask --release -- verify --id P01

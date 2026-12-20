@@ -1,6 +1,8 @@
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
+use volts_policy::{RuntimeProfile, RuntimeProfileConfig};
+
 #[derive(Debug, Clone)]
 pub struct BrokerConfig {
     pub ws_bind: SocketAddr,
@@ -12,6 +14,7 @@ pub struct BrokerConfig {
     pub volatile_retention_entries: usize,
     pub delivery_queue_capacity: usize,
     pub static_ui_dir: Option<PathBuf>,
+    pub runtime: RuntimeProfileConfig,
 }
 
 impl Default for BrokerConfig {
@@ -26,6 +29,21 @@ impl Default for BrokerConfig {
             volatile_retention_entries: 100_000,
             delivery_queue_capacity: 16,
             static_ui_dir: None,
+            runtime: RuntimeProfileConfig::dev_defaults(),
         }
+    }
+}
+
+impl BrokerConfig {
+    pub fn validate_profile(&self) -> Result<(), Vec<String>> {
+        self.runtime.validate()
+    }
+
+    pub fn with_profile(mut self, profile: RuntimeProfile) -> Self {
+        self.runtime = match profile {
+            RuntimeProfile::Dev => RuntimeProfileConfig::dev_defaults(),
+            RuntimeProfile::ProdHardened => RuntimeProfileConfig::prod_defaults(),
+        };
+        self
     }
 }

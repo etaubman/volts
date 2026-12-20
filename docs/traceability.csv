@@ -75,7 +75,13 @@ V20,F8,incremental views+join oracle barriers,volts-xtask verify --id V20,target
 P06,F8,10k/s grouped fan-out+adhoc scans,volts-xtask verify --id P06,target/evidence/P06/manifest.json,codex,DONE
 X09,F8-F9,crates/volts-schema,volts-xtask verify --id X09,fixtures/schema/x09-artifact.sha256,codex,DONE
 X10,F8-F9,crates/volts-cli,volts-xtask verify --id X10,target/evidence/X10/manifest.json,codex,DONE
-X11,F8-F9,planned: WASM transform isolation,volts-xtask verify --id X11,cargo run --locked -p volts-xtask -- verify --id X11 (BLOCKED),codex,BLOCKED
+F9.1,R3,crates/volts-policy+volts-broker,V22,cargo run --locked -p volts-xtask --release -- verify --id V22,codex,DONE
+F9.2,R3,crates/volts-storage/work_queue.rs,V21,cargo run --locked -p volts-xtask --release -- verify --id V21,codex,DONE
+F9.3,R3,apps/console+volts-broker profiles,U06,cargo run --locked -p volts-xtask --release -- verify --id U06,codex,DONE
+V21,F9,durable work queues leases DLQ,volts-xtask verify --id V21,target/evidence/V21/manifest.json,codex,DONE
+V22,F9,multi-tenant policy epochs audit,volts-xtask verify --id V22,target/evidence/V22/manifest.json,codex,DONE
+U06,R3,R3 operations console hardening,volts-xtask verify --id U06,target/evidence/U06/manifest.json,codex,DONE
+X11,F8-F9,crates/volts-wasm sandbox,volts-xtask verify --id X11,target/evidence/X11/manifest.json,codex,DONE
 X12,F10-F11,planned: shared-memory transport,volts-xtask verify --id X12,cargo run --locked -p volts-xtask -- verify --id X12 (BLOCKED),codex,BLOCKED
 X13,F10-F11,planned: multi-site DR profiles,volts-xtask verify --id X13,cargo run --locked -p volts-xtask -- verify --id X13 (BLOCKED),codex,BLOCKED
 X14,F10-F11,planned: ordering profiles,volts-xtask verify --id X14,cargo run --locked -p volts-xtask -- verify --id X14 (BLOCKED),codex,BLOCKED

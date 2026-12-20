@@ -1,0 +1,13 @@
+[package]
+name = "volts-wasm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Sandboxed WASM transform isolation (Addendum X11)"
+publish = false
+
+[dependencies]
+anyhow = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+wasmtime = { version = "=28.0.0", features = ["wat"] }

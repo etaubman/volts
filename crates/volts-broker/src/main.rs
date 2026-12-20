@@ -4,6 +4,7 @@ use std::sync::Arc;
 use clap::Parser;
 use tracing_subscriber::EnvFilter;
 use volts_broker::{BrokerConfig, BrokerRuntime};
+use volts_policy::RuntimeProfile;
 
 #[derive(Parser)]
 #[command(name = "volts-broker")]
@@ -12,6 +13,8 @@ struct Cli {
     ws_bind: String,
     #[arg(long, default_value = "127.0.0.1:9100")]
     admin_bind: String,
+    #[arg(long, default_value = "dev")]
+    profile: String,
 }
 
 #[tokio::main]
@@ -20,11 +23,20 @@ async fn main() -> anyhow::Result<()> {
         .with_env_filter(EnvFilter::from_default_env().add_directive("volts_broker=info".parse()?))
         .init();
     let cli = Cli::parse();
+    let profile = match cli.profile.as_str() {
+        "dev" => RuntimeProfile::Dev,
+        "prod" | "hardened" => RuntimeProfile::ProdHardened,
+        other => anyhow::bail!("unsupported profile {other}: use dev or prod"),
+    };
     let config = BrokerConfig {
         ws_bind: cli.ws_bind.parse()?,
         admin_bind: cli.admin_bind.parse()?,
         ..Default::default()
-    };
+    }
+    .with_profile(profile);
+    if let Err(errs) = config.validate_profile() {
+        anyhow::bail!("profile validation failed: {errs:?}");
+    }
 
     let runtime = Arc::new(BrokerRuntime::new(config));
     let ready = Arc::new(AtomicBool::new(true));

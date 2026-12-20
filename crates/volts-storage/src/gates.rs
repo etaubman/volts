@@ -22,6 +22,7 @@ use crate::recovery::{
     append_bad_checksum_frame, append_partial_record, inject_torn_tail, recover_partition,
 };
 use crate::replay::{synchronized_cut, ReplayCursor, ReplayEngine};
+use crate::work_queue::{AckOutcome, WorkQueue, WorkQueueConfig};
 
 fn write_evidence(id: &str, body: serde_json::Value) -> Result<()> {
     let dir = Path::new("target/evidence").join(id);
@@ -437,6 +438,109 @@ pub fn verify_x06() -> Result<()> {
         }),
     )?;
     println!("X06 PASS");
+    Ok(())
+}
+
+pub fn verify_v21() -> Result<()> {
+    let cfg = WorkQueueConfig {
+        visibility_timeout_ns: 5_000_000_000,
+        max_attempts: 5,
+        dlq_name: "dlq".into(),
+    };
+    let mut q = WorkQueue::new(cfg.clone());
+    let now = 1_000_000_000u64;
+    for i in 0..1_000u64 {
+        q.enqueue(QueueItem {
+            id: format!("item-{i}"),
+            queue: "work".into(),
+            priority: 0,
+            enqueue_offset: i,
+            eligible_at_ns: now,
+            payload_digest: format!("d{i}"),
+            attempts: 0,
+        });
+    }
+    let c1 = q.receive("consumer-1", 1, now, 200);
+    let c2 = q.receive("consumer-2", 1, now + 1, 200);
+    let c3 = q.receive("consumer-3", 1, now + 2, 200);
+    if q.simultaneous_lease_violation() {
+        bail!("V21 FAIL: simultaneous leases at start");
+    }
+
+    if let Some(lease) = c1.first() {
+        q.kill_consumer("consumer-1", now + 3);
+        if q.ack(&lease.consumer, &lease.item_id, lease.nonce) != AckOutcome::StaleRejected {
+            bail!("V21 FAIL: stale ack after holder killed must be rejected");
+        }
+    }
+
+    let mut poison_q = WorkQueue::new(cfg.clone());
+    poison_q.enqueue(QueueItem {
+        id: "poison".into(),
+        queue: "work".into(),
+        priority: 0,
+        enqueue_offset: 1,
+        eligible_at_ns: now,
+        payload_digest: "bad".into(),
+        attempts: 0,
+    });
+    for i in 0..5u32 {
+        let leases = poison_q.receive("retry-consumer", 1, now + 10 + i as u64, 1);
+        let Some(l) = leases.into_iter().find(|l| l.item_id == "poison") else {
+            bail!("V21 FAIL: could not lease poison for nack {i}");
+        };
+        poison_q.nack("retry-consumer", &l.item_id, l.nonce, now + 11 + i as u64);
+    }
+    if poison_q.dlq().len() != 1 || poison_q.dlq()[0].id != "poison" {
+        bail!("V21 FAIL: expected exactly one DLQ item");
+    }
+
+    for batch in [c2, c3] {
+        for lease in batch {
+            match q.ack(&lease.consumer, &lease.item_id, lease.nonce) {
+                AckOutcome::Accepted | AckOutcome::DuplicateOk => {}
+                AckOutcome::StaleRejected => {}
+            }
+            let dup = q.ack(&lease.consumer, &lease.item_id, lease.nonce);
+            if dup != AckOutcome::DuplicateOk {
+                bail!("V21 FAIL: idempotent ack must accept duplicate");
+            }
+        }
+    }
+
+    let snap = q.snapshot();
+    let mut restarted = WorkQueue::restore(snap, cfg);
+    let mid = restarted.receive("consumer-r", 1, now + 20, 50);
+    if restarted.simultaneous_lease_violation() {
+        bail!("V21 FAIL: simultaneous leases after restart");
+    }
+    for l in mid {
+        let _ = restarted.ack(&l.consumer, &l.item_id, l.nonce);
+    }
+
+    if !restarted.reconcile(1_000) {
+        bail!("V21 FAIL: counts do not reconcile");
+    }
+    if q.stats().stale_acks == 0 {
+        bail!("V21 FAIL: expected stale ack counter");
+    }
+
+    write_evidence(
+        "V21",
+        json!({
+            "status": "PASS",
+            "enqueued": 1000,
+            "dlqPoison": poison_q.dlq().len(),
+            "acked": restarted.stats().acked,
+            "staleAcks": q.stats().stale_acks,
+        }),
+    )?;
+    println!(
+        "V21 PASS dlq={} acked={} stale={}",
+        restarted.dlq().len(),
+        restarted.stats().acked,
+        q.stats().stale_acks
+    );
     Ok(())
 }
 

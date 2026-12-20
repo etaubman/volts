@@ -10,6 +10,7 @@
 |---|---|
 | R0 | Contracts, oracle, deterministic generator, fixtures, offline CI |
 | R1 (F1–F3) | Broker, volatile replay, worker-backed console, seeded demo, V01–V12, P01–P03, U01–U05 |
+| R3 (F8–F9) | Views/joins/SQL, policy, durable queues, WASM isolation, console completion, V20–V22, U06, X11 |
 
 ## Repository layout
 
@@ -25,6 +26,8 @@
 | `crates/volts-views` | Incremental views, joins, bounded SQL (F8) |
 | `crates/volts-schema` | Schema-to-type generation (X09) |
 | `crates/volts-cli` | Developer CLI and analytical exports (X10) |
+| `crates/volts-policy` | Identity, authorization policy, audit, runtime profiles (F9) |
+| `crates/volts-wasm` | Sandboxed WASM transform isolation (X11) |
 | `tools/sim` | Deterministic synthetic event generator |
 | `clients/typescript` | TypeScript wire client SDK |
 | `apps/console` | Embedded operations UI shell |
@@ -43,8 +46,9 @@
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
-cargo run --locked -p volts-xtask --release -- verify --id V01   # … through V20, P01–P06, B01–B08, U01–U05, X01–X10
+cargo run --locked -p volts-xtask --release -- verify --id V01   # … through V22, P01–P06, B01–B08, U01–U06, X01–X11
 cargo run --locked -p volts-xtask --release -- r1-evidence
+cargo run --locked -p volts-xtask --release -- r3-evidence
 cd clients/typescript && npm run build && npm test
 cd apps/console && npm run typecheck && npm run build
 docker compose config --quiet

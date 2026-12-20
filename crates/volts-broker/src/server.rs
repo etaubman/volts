@@ -26,6 +26,7 @@ use volts_types::{ErrorCode, VoltsError};
 use crate::config::BrokerConfig;
 use crate::engine::{Engine, SharedEngine};
 use crate::metrics::{CounterSnapshot, Counters};
+use crate::service_state::ServiceState;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -36,6 +37,8 @@ pub struct AppState {
     pub ready: Arc<AtomicBool>,
     pub shutting_down: watch::Receiver<bool>,
     pub static_ui_dir: Option<std::path::PathBuf>,
+    pub service: Arc<ServiceState>,
+    pub runtime_profile: volts_policy::RuntimeProfile,
 }
 
 #[derive(Clone)]
@@ -43,6 +46,7 @@ pub struct BrokerRuntime {
     pub config: BrokerConfig,
     pub engine: SharedEngine,
     pub counters: Arc<Counters>,
+    pub service: Arc<ServiceState>,
     shutting_down_tx: watch::Sender<bool>,
 }
 
@@ -59,10 +63,12 @@ impl BrokerRuntime {
         );
         let engine = Arc::new(RwLock::new(engine));
         let (shutting_down_tx, _shutting_down_rx) = watch::channel(false);
+        let service = Arc::new(ServiceState::default());
         Self {
             config,
             engine,
             counters,
+            service,
             shutting_down_tx,
         }
     }
@@ -76,6 +82,8 @@ impl BrokerRuntime {
             ready,
             shutting_down: self.shutting_down_tx.subscribe(),
             static_ui_dir: self.config.static_ui_dir.clone(),
+            service: self.service.clone(),
+            runtime_profile: self.config.runtime.profile,
         }
     }
 
@@ -113,7 +121,11 @@ fn admin_router(state: AppState) -> Router {
         .route(
             "/admin/v1/generation/bump",
             axum::routing::post(admin_bump_generation),
-        );
+        )
+        .route("/admin/v1/policy", get(admin_policy))
+        .route("/admin/v1/audit", get(admin_audit))
+        .route("/admin/v1/queues", get(admin_queues))
+        .route("/admin/v1/diagnostics", get(admin_diagnostics));
 
     if let Some(dir) = &state.static_ui_dir {
         if dir.exists() {
@@ -160,6 +172,44 @@ async fn admin_bump_generation(State(state): State<AppState>) -> impl IntoRespon
     let next = format!("g{}", uuid::Uuid::new_v4());
     eng.bump_generation(next);
     Json(json!({"generation": eng.generation, "status": "RESET_REQUIRED"}))
+}
+
+async fn admin_policy(State(state): State<AppState>) -> Json<Value> {
+    let store = state.service.policy.lock().expect("policy lock");
+    Json(json!({
+        "revision": store.revision(),
+        "epoch": store.epoch().0,
+        "profile": format!("{:?}", state.runtime_profile),
+    }))
+}
+
+async fn admin_audit(State(state): State<AppState>) -> Json<Value> {
+    let log = state.service.audit.lock().expect("audit lock");
+    Json(json!({
+        "entries": log.entries(),
+        "chainValid": log.verify_chain(),
+    }))
+}
+
+async fn admin_queues(State(state): State<AppState>) -> Json<Value> {
+    let q = state.service.queue.lock().expect("queue lock");
+    let stats = q.stats();
+    Json(json!({
+        "stats": stats,
+        "dlqLen": q.dlq().len(),
+    }))
+}
+
+async fn admin_diagnostics(State(state): State<AppState>) -> Json<Value> {
+    let store = state.service.policy.lock().expect("policy lock");
+    let runtime_ok = matches!(state.runtime_profile, volts_policy::RuntimeProfile::Dev)
+        || state.runtime_profile == volts_policy::RuntimeProfile::ProdHardened;
+    Json(json!({
+        "policyEpoch": store.epoch().0,
+        "runtimeProfile": format!("{:?}", state.runtime_profile),
+        "runtimeOk": runtime_ok,
+        "tlsRequired": state.runtime_profile == volts_policy::RuntimeProfile::ProdHardened,
+    }))
 }
 
 #[derive(Deserialize)]
@@ -335,6 +385,13 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
                             let _ = send_text(&mut sender, &err).await;
                             continue;
                         }
+                        let policy_epoch = state
+                            .service
+                            .policy
+                            .lock()
+                            .expect("policy lock")
+                            .epoch()
+                            .0;
                         let welcome = json!({
                             "op": "WELCOME",
                             "rid": rid,
@@ -350,7 +407,7 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
                                 "maxSubscriptions": DEFAULT_LIMITS.max_subscriptions
                             },
                             "heartbeatSecs": 2,
-                            "policyEpoch": 1
+                            "policyEpoch": policy_epoch
                         });
                         let _ = send_text(&mut sender, &welcome).await;
                         active = true;

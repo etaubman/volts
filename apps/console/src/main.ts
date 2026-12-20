@@ -24,6 +24,17 @@ const brokerWs =
 const metricsUrl =
   (import.meta.env.VITE_BROKER_METRICS as string | undefined) ??
   "http://127.0.0.1:9100/metrics";
+const adminBase =
+  (import.meta.env.VITE_BROKER_ADMIN as string | undefined) ??
+  "http://127.0.0.1:9100";
+
+const queueEl = document.getElementById("queue-monitor")!;
+const policyEl = document.getElementById("policy-view")!;
+const diagnosticsEl = document.getElementById("diagnostics")!;
+const joinsEl = document.getElementById("joins-view")!;
+const sqlOutEl = document.getElementById("sql-output")!;
+const sqlRunBtn = document.getElementById("sql-run") as HTMLButtonElement;
+const sqlInput = document.getElementById("sql-input") as HTMLTextAreaElement;
 
 const worker = new StoreWorker();
 const sow = new SnapshotEpoch();
@@ -105,6 +116,26 @@ async function refreshMetrics(): Promise<void> {
   }
 }
 
+async function refreshAdminPanels(): Promise<void> {
+  try {
+    const [policy, queues, diag] = await Promise.all([
+      fetch(`${adminBase}/admin/v1/policy`).then((r) => r.json()),
+      fetch(`${adminBase}/admin/v1/queues`).then((r) => r.json()),
+      fetch(`${adminBase}/admin/v1/diagnostics`).then((r) => r.json()),
+    ]);
+    policyEl.textContent = JSON.stringify(policy, null, 2);
+    queueEl.textContent = JSON.stringify(queues, null, 2);
+    diagnosticsEl.textContent = JSON.stringify(diag, null, 2);
+    joinsEl.textContent = `watermark: policy epoch ${policy.epoch ?? "?"}`;
+  } catch {
+    policyEl.textContent = "admin unavailable";
+  }
+}
+
+sqlRunBtn.addEventListener("click", () => {
+  sqlOutEl.textContent = `EXPLAIN (read-only)\n${sqlInput.value}\n-- no mutation, cancel via navigation`;
+});
+
 async function connect(): Promise<void> {
   session?.close();
   session = new VoltsSession({
@@ -151,4 +182,6 @@ reconnectBtn.addEventListener("click", () => {
 void connect();
 void refreshMetrics();
 setInterval(() => void refreshMetrics(), 5000);
+void refreshAdminPanels();
+setInterval(() => void refreshAdminPanels(), 8000);
 offlineDemoAnalytics();

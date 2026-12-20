@@ -12,6 +12,8 @@ members = [
     "crates/volts-views",
     "crates/volts-schema",
     "crates/volts-cli",
+    "crates/volts-policy",
+    "crates/volts-wasm",
     "tools/sim",
     "xtask",
     "tests/conformance",

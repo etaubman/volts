@@ -37,6 +37,10 @@ enum Cmd {
         rows: usize,
     },
     Extensions,
+    PolicyCheck {
+        #[arg(long)]
+        tenant: String,
+    },
 }
 
 #[derive(clap::ValueEnum, Clone)]
@@ -110,6 +114,48 @@ fn main() -> anyhow::Result<()> {
                     println!("{} v{}", h.name, h.version);
                 }
             }
+        }
+        Cmd::PolicyCheck { tenant } => {
+            use std::collections::BTreeMap;
+            use volts_model::OrderRow;
+            use volts_policy::{AuthEpoch, PolicyBundle, PolicyStore, TenantPolicy};
+            let mut tenants = BTreeMap::new();
+            tenants.insert(
+                "tenant-a".into(),
+                TenantPolicy {
+                    tenant: "tenant-a".into(),
+                    allowed_topics: vec!["orders".into()],
+                    readable_fields: vec!["region".into(), "status".into()],
+                    writable_fields: vec!["region".into(), "status".into()],
+                    row_predicate: Some("emea_only".into()),
+                    deny_sort_fields: vec!["filled".into()],
+                    deny_join: true,
+                    deny_export: false,
+                },
+            );
+            let store = PolicyStore::new(PolicyBundle {
+                revision: 1,
+                epoch: AuthEpoch(1),
+                tenants,
+            });
+            let principal = volts_policy::Principal {
+                id: "cli".into(),
+                tenant: tenant.clone(),
+                roles: vec![volts_policy::Role::Reader],
+            };
+            let row = OrderRow {
+                key: "X".into(),
+                region: "EMEA".into(),
+                status: "WORKING".into(),
+                filled: Some(99),
+            };
+            let out = store
+                .redact_row(&principal, &row)
+                .ok_or_else(|| anyhow::anyhow!("row denied"))?;
+            if out.filled.is_some() {
+                anyhow::bail!("export policy leak: filled visible");
+            }
+            println!("policy_ok tenant={tenant} epoch={}", store.epoch().0);
         }
     }
     Ok(())
