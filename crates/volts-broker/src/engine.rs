@@ -46,6 +46,8 @@ pub struct Engine {
     fast_lane: WireFastLane,
     durable: Option<Arc<DurableLane>>,
     pending_publish_data: Option<Value>,
+    /// Full published JSON payloads per key (fields beyond oracle `OrderRow`).
+    payloads: HashMap<String, Value>,
 }
 
 impl Engine {
@@ -73,6 +75,7 @@ impl Engine {
             fast_lane: WireFastLane::default(),
             durable: None,
             pending_publish_data: None,
+            payloads: HashMap::new(),
         }
     }
 
@@ -109,6 +112,16 @@ impl Engine {
         self.volatile_log = VolatilePartitionLog::with_capacity(self.volatile_retention_entries);
         self.subscriptions.clear();
         self.deliveries.clear();
+        self.payloads.clear();
+    }
+
+    /// Tear down a subscription when its WebSocket session ends (no END frame on wire).
+    pub fn abandon_subscription(&mut self, sid: &str) -> bool {
+        let Some(epoch) = self.subscriptions.get(sid).map(|d| d.epoch) else {
+            self.unregister_delivery(sid);
+            return false;
+        };
+        self.unsubscribe(sid, epoch).ok().flatten().is_some()
     }
 
     pub fn unregister_delivery(&mut self, sid: &str) {
@@ -188,7 +201,8 @@ impl Engine {
             let transitions =
                 transitions_for_mutation(&scratch, &def.filter, entry.offset, &entry.mutation);
             for t in &transitions {
-                let frame = transition_to_frame(sid, def.epoch, def.dseq, t);
+                let frame =
+                    transition_to_frame(sid, def.epoch, def.dseq, t, &self.payloads, &self.state);
                 def.dseq += 1;
                 frames.push(frame);
             }
@@ -267,7 +281,13 @@ impl Engine {
             let rows_dseq = def.dseq;
             let rows: Vec<Value> = visible
                 .iter()
-                .map(|row| row_to_wire(row, self.state.version_of(&row.key).unwrap_or(0)))
+                .map(|row| {
+                    row_to_wire(
+                        row,
+                        self.state.version_of(&row.key).unwrap_or(0),
+                        self.payloads.get(&row.key),
+                    )
+                })
                 .collect();
             frames.push(json!({
                 "op": "ROWS",
@@ -450,6 +470,19 @@ impl Engine {
                 })?;
         }
 
+        if let Some(key) = mutation.key() {
+            match &mutation {
+                StateMutation::Delete { .. } | StateMutation::DeleteIf { .. } => {
+                    self.payloads.remove(key);
+                }
+                _ => {
+                    if let Some(data) = &self.pending_publish_data {
+                        merge_payload_entry(&mut self.payloads, key, data);
+                    }
+                }
+            }
+        }
+
         let row_hint = mutation_row_hint(&mutation, &self.pending_publish_data);
         if let Some(row) = row_hint.as_ref() {
             let frame = self
@@ -503,7 +536,14 @@ impl Engine {
                     .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let emitted = def.conflation.observe(def.conflation_clock_ms, t.clone());
                 for et in emitted {
-                    let frame = transition_to_frame(sid, def.epoch, def.dseq, &et);
+                    let frame = transition_to_frame(
+                        sid,
+                        def.epoch,
+                        def.dseq,
+                        &et,
+                        &self.payloads,
+                        &self.state,
+                    );
                     def.dseq += 1;
                     outbound.push((sid.clone(), frame));
                 }
@@ -578,20 +618,49 @@ fn order_from_json(key: &str, data: &Value) -> Result<OrderRow, VoltsError> {
     })
 }
 
-fn row_to_wire(row: &OrderRow, version: u64) -> Value {
+fn merge_payload_entry(payloads: &mut HashMap<String, Value>, key: &str, data: &Value) {
+    let entry = payloads
+        .entry(key.to_string())
+        .or_insert_with(|| Value::Object(serde_json::Map::new()));
+    if let (Some(dst), Some(src)) = (entry.as_object_mut(), data.as_object()) {
+        for (k, v) in src {
+            dst.insert(k.clone(), v.clone());
+        }
+    } else {
+        payloads.insert(key.to_string(), data.clone());
+    }
+}
+
+fn wire_data_for_key(key: &str, row: &OrderRow, filled: i64, stored: Option<&Value>) -> Value {
+    let mut data = serde_json::Map::new();
+    if let Some(Value::Object(obj)) = stored {
+        for (k, v) in obj {
+            data.insert(k.clone(), v.clone());
+        }
+    }
+    data.insert("orderId".into(), json!(key));
+    data.insert("filled".into(), json!(filled.to_string()));
+    data.insert("status".into(), json!(row.status));
+    data.insert("region".into(), json!(row.region));
+    Value::Object(data)
+}
+
+fn row_to_wire(row: &OrderRow, version: u64, stored: Option<&Value>) -> Value {
     json!({
         "key": row.key,
         "version": version.to_string(),
-        "data": {
-            "orderId": row.key,
-            "filled": row.filled_qty().to_string(),
-            "status": row.status,
-            "region": row.region
-        }
+        "data": wire_data_for_key(&row.key, row, row.filled_qty(), stored)
     })
 }
 
-fn transition_to_frame(sid: &str, epoch: u32, dseq: u64, t: &AppliedTransition) -> Value {
+fn transition_to_frame(
+    sid: &str,
+    epoch: u32,
+    dseq: u64,
+    t: &AppliedTransition,
+    payloads: &HashMap<String, Value>,
+    state: &OracleState,
+) -> Value {
     match t {
         AppliedTransition::Upsert {
             key,
@@ -599,6 +668,13 @@ fn transition_to_frame(sid: &str, epoch: u32, dseq: u64, t: &AppliedTransition) 
             filled,
             full: _,
         } => {
+            let row = state.row(key).cloned().unwrap_or_else(|| OrderRow {
+                key: key.clone(),
+                region: "EMEA".into(),
+                status: "WORKING".into(),
+                filled: Some(*filled),
+            });
+            let data = wire_data_for_key(key, &row, *filled, payloads.get(key));
             json!({
                 "op": "UPSERT",
                 "sid": sid,
@@ -608,11 +684,7 @@ fn transition_to_frame(sid: &str, epoch: u32, dseq: u64, t: &AppliedTransition) 
                 "offset": version.to_string(),
                 "key": key,
                 "version": version.to_string(),
-                "data": {
-                    "orderId": key,
-                    "filled": filled.to_string(),
-                    "status": "WORKING"
-                }
+                "data": data
             })
         }
         AppliedTransition::Remove {

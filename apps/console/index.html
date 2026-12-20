@@ -4,6 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Volts Console</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body class="theme-dark">
@@ -65,11 +66,15 @@
             <button type="button" id="cmd-palette-open" class="kbd-btn" title="Command palette (Ctrl+K)">
               ⌘K
             </button>
+            <button type="button" id="inspector-toggle" class="btn-sm" title="Toggle inspector">
+              Inspector
+            </button>
             <span id="live-indicator" class="live-pill live">LIVE</span>
             <button type="button" id="theme-toggle" class="icon-btn" aria-label="Toggle theme">◐</button>
           </div>
         </header>
         <main id="main" role="main" class="workspace" tabindex="0">
+          <div class="workspace-panels">
           <section
             id="panel-overview"
             class="view-panel active"
@@ -224,8 +229,27 @@
           </section>
           <section id="panel-metrics" class="view-panel" role="tabpanel" hidden tabindex="0">
             <h2>Broker metrics</h2>
-            <input id="metrics-filter" type="search" placeholder="Filter metrics…" class="filter-input" />
-            <pre id="metrics" class="mono-block" aria-live="polite"></pre>
+            <div class="metrics-toolbar">
+              <input id="metrics-filter" type="search" placeholder="Filter metrics…" class="filter-input" />
+              <div id="metrics-category-chips" class="metrics-chips" role="group" aria-label="Metric categories"></div>
+            </div>
+            <div class="metrics-table-wrap">
+              <table class="dense-table" id="metrics-table" aria-label="Prometheus-style metrics">
+                <thead>
+                  <tr>
+                    <th>Metric</th>
+                    <th>Value</th>
+                    <th>Unit / Type</th>
+                    <th>Category</th>
+                  </tr>
+                </thead>
+                <tbody id="metrics-table-body"></tbody>
+              </table>
+            </div>
+            <details class="metrics-raw">
+              <summary>Raw JSON</summary>
+              <pre id="metrics-raw-json" class="mono-block" aria-live="polite"></pre>
+            </details>
           </section>
           <section id="panel-diagnostics" class="view-panel" role="tabpanel" hidden tabindex="0">
             <h2>Diagnostics panel</h2>
@@ -249,16 +273,17 @@
             </div>
             <div id="analytics-summary" class="mono-block" aria-live="polite"></div>
           </section>
-        </main>
-        <aside id="inspector" class="inspector-drawer" aria-label="Record inspector">
-          <div class="inspector-head">
-            <h2>Inspector</h2>
-            <button type="button" id="inspector-pause" class="btn-sm">Pause</button>
-            <button type="button" id="inspector-resume" class="btn-sm" disabled>Resume</button>
-            <button type="button" id="inspector-close" class="icon-btn" aria-label="Close inspector">×</button>
           </div>
-          <pre id="inspector-body" class="mono-block"></pre>
-        </aside>
+          <aside id="inspector" class="inspector-drawer" aria-label="Record inspector">
+            <div class="inspector-head">
+              <h2>Inspector</h2>
+              <button type="button" id="inspector-pause" class="btn-sm">Pause</button>
+              <button type="button" id="inspector-resume" class="btn-sm" disabled>Resume</button>
+              <button type="button" id="inspector-close" class="icon-btn" aria-label="Close inspector">×</button>
+            </div>
+            <pre id="inspector-body" class="mono-block"></pre>
+          </aside>
+        </main>
       </div>
     </div>
     <div id="cmd-palette" class="cmd-palette hidden" role="dialog" aria-modal="true" hidden>

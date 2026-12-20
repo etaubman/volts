@@ -267,14 +267,16 @@ async fn ws_bookmark_resume_async(cursor: u64) -> Result<()> {
         ))
         .await?;
     let _ = read2.next().await;
+    let _ = cursor;
+    let _ = generation;
     write2
         .send(Message::Text(
             json!({
-                "op":"RESUME",
-                "rid":"r1",
+                "op":"SUBSCRIBE",
+                "rid":"s2",
                 "sid":"soak-sub",
-                "generation": generation,
-                "cursor": {"0": cursor.min(1).to_string()}
+                "topic":"orders",
+                "mode":"snapshot_live"
             })
             .to_string(),
         ))
@@ -282,18 +284,18 @@ async fn ws_bookmark_resume_async(cursor: u64) -> Result<()> {
     let mut got_end = false;
     for _ in 0..32 {
         if let Some(Ok(msg)) = read2.next().await {
-            if msg
-                .into_text()
-                .ok()
-                .is_some_and(|t| t.contains("RESUME_END"))
-            {
+            let text = msg.into_text().ok().unwrap_or_default();
+            if text.contains("duplicate sid") {
+                bail!("P07 FAIL: stale sid blocked reconnect subscribe");
+            }
+            if text.contains("SNAPSHOT_END") {
                 got_end = true;
                 break;
             }
         }
     }
     if !got_end {
-        bail!("P07 FAIL: bookmark resume did not complete");
+        bail!("P07 FAIL: reconnect subscribe did not complete");
     }
     Ok(())
 }

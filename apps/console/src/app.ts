@@ -9,6 +9,12 @@ import {
 import StoreWorker from "./worker?worker";
 import { brokerConfig } from "./config.js";
 import { BatchedFlush } from "./batch.js";
+import {
+  categoryChipLabels,
+  filterMetricRows,
+  metricRowsFromSnapshot,
+  type MetricCategory,
+} from "./metrics_table.js";
 
 const TAPE_CAP = 200;
 const adminBase = brokerConfig.adminBase;
@@ -25,7 +31,11 @@ type TapeRow = {
 export function bootConsole(): void {
   const statusEl = document.getElementById("status")!;
   const tapeBody = document.querySelector("#tape") as HTMLTableSectionElement;
-  const metricsEl = document.getElementById("metrics")!;
+  const metricsTableBody = document.querySelector(
+    "#metrics-table-body",
+  ) as HTMLTableSectionElement;
+  const metricsRawJson = document.getElementById("metrics-raw-json")!;
+  const metricsCategoryChips = document.getElementById("metrics-category-chips")!;
   const gridBody = document.querySelector("#sow-grid tbody")!;
   const inspectorEl = document.getElementById("inspector-body")!;
   const filterInput = document.getElementById("filter-expr") as HTMLInputElement;
@@ -75,6 +85,7 @@ export function bootConsole(): void {
   let activeTopic = "orders";
   let lastMetrics: Record<string, unknown> | null = null;
   let metricsText = "";
+  const activeMetricCategories = new Set<MetricCategory>();
   let lastSqlRows: Record<string, unknown>[] = [];
   let sqlAbort: AbortController | null = null;
   const tradeEvents: TradeEvent[] = [];
@@ -115,6 +126,16 @@ export function bootConsole(): void {
     });
   }
 
+  function openInspector(): void {
+    document.querySelector(".workspace")?.classList.remove("inspector-closed");
+    document.getElementById("inspector")?.classList.remove("closed");
+  }
+
+  function closeInspector(): void {
+    document.querySelector(".workspace")?.classList.add("inspector-closed");
+    document.getElementById("inspector")?.classList.add("closed");
+  }
+
   function wireNavigation(): void {
     document.querySelectorAll<HTMLButtonElement>(".nav-item").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -132,8 +153,42 @@ export function bootConsole(): void {
       document.body.classList.toggle("theme-dark");
     });
     document.getElementById("inspector-close")?.addEventListener("click", () => {
-      document.querySelector(".workspace")?.classList.add("inspector-closed");
-      document.getElementById("inspector")?.classList.add("closed");
+      closeInspector();
+    });
+    document.getElementById("inspector-toggle")?.addEventListener("click", () => {
+      const closed =
+        document.getElementById("inspector")?.classList.contains("closed") ||
+        document.querySelector(".workspace")?.classList.contains("inspector-closed");
+      if (closed) {
+        openInspector();
+      } else {
+        closeInspector();
+      }
+    });
+  }
+
+  function wireMetricCategoryChips(): void {
+    metricsCategoryChips.innerHTML = categoryChipLabels()
+      .filter((c) => c !== "Other")
+      .map(
+        (c) =>
+          `<button type="button" class="chip metrics-cat" data-cat="${escapeHtml(
+            c,
+          )}">${escapeHtml(c)}</button>`,
+      )
+      .join("");
+    metricsCategoryChips.querySelectorAll<HTMLButtonElement>(".metrics-cat").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const cat = btn.getAttribute("data-cat") as MetricCategory;
+        if (activeMetricCategories.has(cat)) {
+          activeMetricCategories.delete(cat);
+          btn.classList.remove("active");
+        } else {
+          activeMetricCategories.add(cat);
+          btn.classList.add("active");
+        }
+        paintMetricsTable();
+      });
     });
   }
 
@@ -144,6 +199,7 @@ export function bootConsole(): void {
     const commands = [
       { label: "Go: Overview", action: () => showPanel("panel-overview") },
       { label: "Go: Live Stream", action: () => showPanel("panel-live") },
+      { label: "Go: Metrics & Telemetry", action: () => showPanel("panel-metrics") },
       { label: "Go: SOW Explorer", action: () => showPanel("panel-sow") },
       { label: "Go: SQL Studio", action: () => showPanel("panel-sql") },
       { label: "Go: Queues / DLQ", action: () => showPanel("panel-queues") },
@@ -215,6 +271,7 @@ export function bootConsole(): void {
         const key = tr.getAttribute("data-key") ?? "";
         const row = slice.find((x) => x.key === key);
         if (row) {
+          openInspector();
           setInspector(row.raw);
         }
       });
@@ -231,8 +288,8 @@ export function bootConsole(): void {
           r.key,
         )}</td><td>${escapeHtml(String(r.data.region ?? ""))}</td><td>${escapeHtml(
           String(r.data.status ?? ""),
-        )}</td><td>${escapeHtml(String(r.data.filled ?? ""))}</td><td>${escapeHtml(
-          String(r.data.desk ?? ""),
+        )}</td><td>${escapeHtml(String(r.data.filled ?? ""))}</td><td>${cellOrDash(
+          r.data.desk,
         )}</td></tr>`;
       })
       .join("");
@@ -241,6 +298,7 @@ export function bootConsole(): void {
         selectedSowKey = tr.getAttribute("data-key");
         const row = sow.rows.get(selectedSowKey ?? "");
         if (row) {
+          openInspector();
           setInspector({
             op: "ROWS",
             key: row.key,
@@ -265,18 +323,15 @@ export function bootConsole(): void {
     if (!data) {
       return;
     }
-    const price = data.price ?? data.last_price;
+    const price = data.price ?? data.sec_price ?? data.last_price;
     const qty = data.quantity ?? data.qty ?? data.filled;
     const symbol = data.symbol ?? data.instrument_id ?? msg.key ?? "—";
-    if (!price || !qty) {
+    const priceN = coerceBigInt(price);
+    const qtyN = coerceBigInt(qty);
+    if (priceN === null || qtyN === null || qtyN <= 0n) {
       return;
     }
     const seq = BigInt(String(msg.offset ?? msg.dseq ?? tradeEvents.length));
-    const priceN = BigInt(String(price).replace(/\D/g, "") || "0");
-    const qtyN = BigInt(String(qty).replace(/\D/g, "") || "0");
-    if (qtyN <= 0n) {
-      return;
-    }
     tradeEvents.push({
       sourceSeq: seq,
       symbol: String(symbol),
@@ -393,8 +448,16 @@ export function bootConsole(): void {
     const lines: string[] = [];
     for (const sym of symbols) {
       const stats = windowStats(tradeEvents, sym, 3600);
+      const vwap =
+        stats.vwapMilli !== undefined
+          ? (Number(stats.vwapMilli) / 10_000).toFixed(4)
+          : "—";
+      const notional =
+        stats.vwapMilli !== undefined && stats.volume > 0n
+          ? (Number(stats.vwapMilli * stats.volume) / 10_000).toFixed(2)
+          : "—";
       lines.push(
-        `${sym}: vol=${stats.volume} vwap_milli=${stats.vwapMilli ?? "—"} high=${stats.high ?? "—"} low=${stats.low ?? "—"}`,
+        `${sym}: trades_vol=${stats.volume} vwap=${vwap} notional=${notional} high=${stats.high ?? "—"} low=${stats.low ?? "—"}`,
       );
     }
     const fillRate =
@@ -404,27 +467,43 @@ export function bootConsole(): void {
             100
           ).toFixed(1)
         : "—";
-    lines.unshift(`fill_rate_pct=${fillRate} trades=${tradeEvents.length}`);
+    lines.unshift(`fill_rate_pct=${fillRate} trades=${tradeEvents.length} vwap_window=3600s`);
     analyticsSummary.textContent = lines.join("\n");
+  }
+
+  function paintMetricsTable(): void {
+    if (!lastMetrics) {
+      metricsTableBody.innerHTML =
+        '<tr><td colspan="4">metrics unavailable (check broker / CORS / proxy)</td></tr>';
+      return;
+    }
+    const rows = filterMetricRows(
+      metricRowsFromSnapshot(lastMetrics),
+      metricsFilter.value,
+      activeMetricCategories,
+    );
+    metricsTableBody.innerHTML = rows
+      .map(
+        (r) =>
+          `<tr><td>${escapeHtml(r.name)}</td><td>${escapeHtml(r.value)}</td><td>${escapeHtml(
+            r.unit,
+          )}</td><td>${escapeHtml(r.category)}</td></tr>`,
+      )
+      .join("");
+    metricsRawJson.textContent = metricsText;
   }
 
   async function refreshMetrics(): Promise<void> {
     try {
       const res = await fetch(brokerConfig.metricsUrl);
       lastMetrics = (await res.json()) as Record<string, unknown>;
-      const q = metricsFilter.value.trim().toLowerCase();
       metricsText = JSON.stringify(lastMetrics, null, 2);
-      if (q) {
-        const filtered = Object.fromEntries(
-          Object.entries(lastMetrics).filter(([k]) => k.toLowerCase().includes(q)),
-        );
-        metricsEl.textContent = JSON.stringify(filtered, null, 2);
-      } else {
-        metricsEl.textContent = metricsText;
-      }
+      paintMetricsTable();
       uiFlush.schedule();
     } catch {
-      metricsEl.textContent = "metrics unavailable (check broker / CORS / proxy)";
+      metricsTableBody.innerHTML =
+        '<tr><td colspan="4">metrics unavailable (check broker / CORS / proxy)</td></tr>';
+      metricsRawJson.textContent = "";
       statusEl.classList.add("warn");
     }
   }
@@ -512,7 +591,9 @@ export function bootConsole(): void {
           (j) =>
             `<tr><td>${esc(j.orderKey)}</td><td>${esc(j.desk)}</td><td>${esc(
               j.securitySymbol ?? j.instrumentId,
-            )}</td><td>${esc(j.quantity)}</td><td>${esc(j.securityPrice)}</td></tr>`,
+            )}</td><td>${cellOrDash(j.quantity)}</td><td>${cellOrDash(
+              j.securityPrice ?? j.sec_price,
+            )}</td></tr>`,
         )
         .join("");
     } catch {
@@ -649,6 +730,7 @@ export function bootConsole(): void {
 
   wireNavigation();
   wireCommandPalette();
+  wireMetricCategoryChips();
 
   pauseBtn.addEventListener("click", () => {
     livePaused = true;
@@ -720,7 +802,9 @@ export function bootConsole(): void {
   sqlCancelBtn.addEventListener("click", () => sqlAbort?.abort());
   document.getElementById("sql-export-csv")?.addEventListener("click", () => exportSql("csv"));
   document.getElementById("sql-export-json")?.addEventListener("click", () => exportSql("json"));
-  metricsFilter.addEventListener("input", () => void refreshMetrics());
+  metricsFilter.addEventListener("input", () => {
+    paintMetricsTable();
+  });
 
   document.getElementById("diag-bundle")?.addEventListener("click", () => {
     const blob = new Blob(
@@ -786,6 +870,39 @@ function escapeHtml(s: string): string {
 
 function esc(v: unknown): string {
   return escapeHtml(String(v ?? ""));
+}
+
+function cellOrDash(v: unknown): string {
+  if (v === null || v === undefined || v === "") {
+    return "—";
+  }
+  return escapeHtml(String(v));
+}
+
+function coerceBigInt(v: unknown): bigint | null {
+  if (v === null || v === undefined) {
+    return null;
+  }
+  if (typeof v === "bigint") {
+    return v;
+  }
+  if (typeof v === "number" && Number.isFinite(v)) {
+    return BigInt(Math.trunc(v));
+  }
+  const s = String(v).trim();
+  if (!s) {
+    return null;
+  }
+  if (s.includes(".")) {
+    const [whole, frac = "0"] = s.split(".");
+    const fracPad = frac.padEnd(4, "0").slice(0, 4);
+    return BigInt(whole || "0") * 10_000n + BigInt(fracPad);
+  }
+  const digits = s.replace(/[^\d-]/g, "");
+  if (!digits || digits === "-") {
+    return null;
+  }
+  return BigInt(digits);
 }
 
 function formatTime(t: number): string {

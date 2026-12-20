@@ -169,17 +169,20 @@ body {
 }
 
 .shell-main {
-  display: grid;
-  grid-template-rows: var(--topbar-h) 1fr;
+  display: flex;
+  flex-direction: column;
   min-width: 0;
   min-height: 0;
   position: relative;
+  overflow: hidden;
 }
 
 .topbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-shrink: 0;
+  height: var(--topbar-h);
   padding: 0 0.65rem;
   border-bottom: 1px solid var(--border-strong);
   background: var(--bg-elevated);
@@ -291,15 +294,25 @@ textarea {
 }
 
 .workspace {
-  overflow: hidden;
-  display: grid;
-  grid-template-columns: 1fr auto;
+  flex: 1;
+  display: flex;
+  flex-direction: row;
   min-height: 0;
+  overflow: hidden;
   background: var(--bg);
 }
 
-.workspace.inspector-closed {
-  grid-template-columns: 1fr;
+.workspace-panels {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.workspace.inspector-closed .inspector-drawer {
+  display: none;
 }
 
 .view-panel {
@@ -314,6 +327,7 @@ textarea {
 
 .view-panel.active {
   display: flex;
+  flex: 1;
 }
 
 .view-panel[hidden] {
@@ -466,6 +480,38 @@ pre {
 
 .inspector-drawer.closed {
   display: none;
+}
+
+.metrics-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.metrics-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+
+.metrics-chips .chip.active {
+  border-color: var(--accent-dim);
+  color: var(--accent);
+}
+
+.metrics-table-wrap {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+}
+
+.metrics-raw {
+  margin-top: 0.35rem;
+  font-size: var(--fs);
 }
 
 .inspector-head {

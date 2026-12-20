@@ -950,6 +950,8 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
                         };
                         match unsub_result {
                             Ok(Some(end)) => {
+                                my_sids.remove(&sid);
+                                sid_topics.remove(&sid);
                                 let _ = send_text(&mut sender, &end).await;
                                 let _ = send_text(&mut sender, &json!({"op":"ACK","rid":rid})).await;
                             }
@@ -964,6 +966,24 @@ async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
                 }
             }
         }
+    }
+
+    cleanup_connection_subscriptions(&state, &my_sids, &sid_topics).await;
+}
+
+async fn cleanup_connection_subscriptions(
+    state: &AppState,
+    my_sids: &HashSet<String>,
+    sid_topics: &HashMap<String, String>,
+) {
+    for sid in my_sids {
+        let topic = sid_topics
+            .get(sid)
+            .cloned()
+            .unwrap_or_else(|| state.topics.default_topic().to_string());
+        let eng_arc = state.topics.engine_for(Some(&topic)).await;
+        let mut eng = eng_arc.write().await;
+        eng.abandon_subscription(sid);
     }
 }
 
