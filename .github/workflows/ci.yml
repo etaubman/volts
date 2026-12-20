@@ -75,6 +75,14 @@ jobs:
         run: |
           cargo run --locked -p volts-xtask --release -- verify --id V23
           cargo run --locked -p volts-xtask --release -- verify --id X12
+      - name: V24 P07 X13 X14 verify
+        run: |
+          cargo run --locked -p volts-xtask --release -- verify --id P07
+          cargo run --locked -p volts-xtask --release -- verify --id X13
+          cargo run --locked -p volts-xtask --release -- verify --id X14
+          cargo run --locked -p volts-xtask --release -- verify --id V24
+      - name: R4 evidence package
+        run: cargo run --locked -p volts-xtask --release -- r4-evidence
       - name: V17–V19 and P05 verify
         run: |
           cargo run --locked -p volts-xtask --release -- verify --id V17

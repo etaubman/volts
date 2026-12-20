@@ -10,6 +10,7 @@ mod filter_expr;
 mod gates;
 mod inspector;
 mod oracle;
+mod ordering;
 mod partition;
 mod patch;
 mod query;
@@ -36,6 +37,7 @@ pub use oracle::{
     apply_mutation_to_store, transitions_for_mutation, AppliedTransition, MaterializedRow,
     OracleState, PartitionOracle, RemovalReason, ReplayResult, SnapshotResult,
 };
+pub use ordering::{verify_x14, StrongGroupSequencer};
 pub use partition::PartitionScheduler;
 pub use patch::{apply_patch_ops, PatchOp, RecordPatch};
 pub use query::{

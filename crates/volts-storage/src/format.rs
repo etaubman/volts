@@ -6,6 +6,8 @@ use volts_model::{OrderRow, StateMutation};
 pub const MAGIC_SEGMENT: [u8; 4] = *b"VLOG";
 pub const MAGIC_SNAPSHOT: [u8; 4] = *b"VSNP";
 pub const FORMAT_VERSION: u32 = 1;
+/// Previous on-disk format generation still accepted for upgrade (F11).
+pub const FORMAT_VERSION_PREVIOUS: u32 = 1;
 
 pub const DEFAULT_SEGMENT_BYTES: u64 = 256 * 1024 * 1024;
 pub const DEFAULT_SEEK_EVERY: u32 = 1024;
@@ -180,6 +182,19 @@ pub fn golden_segment_header_bytes() -> Vec<u8> {
         header_crc: 0,
     };
     hdr.encode()
+}
+
+pub fn supports_upgrade(from_version: u32, to_version: u32) -> bool {
+    from_version == FORMAT_VERSION_PREVIOUS
+        && to_version == FORMAT_VERSION
+        && from_version <= to_version
+}
+
+pub fn downgrade_allowed(from_version: u32, to_version: u32) -> Result<(), FormatError> {
+    if to_version < from_version {
+        return Err(FormatError::Version);
+    }
+    Ok(())
 }
 
 pub fn golden_wrapped_empty_entry() -> Vec<u8> {

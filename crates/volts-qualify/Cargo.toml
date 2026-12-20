@@ -1,0 +1,20 @@
+[package]
+name = "volts-qualify"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "R4 F11 upgrade checks, soak harness, trace audit, and DR rehearsal"
+publish = false
+
+[dependencies]
+volts-cluster = { path = "../volts-cluster" }
+volts-model = { path = "../volts-model" }
+volts-protocol = { path = "../volts-protocol" }
+volts-storage = { path = "../volts-storage" }
+volts-sim = { path = "../../tools/sim" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+anyhow = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+tempfile = "3.14"

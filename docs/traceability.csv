@@ -87,6 +87,10 @@ F10.2,F10,crates/volts-raft+volts-cluster/sim.rs,V23,cargo run --locked -p volts
 F10.3,F10,crates/volts-cluster/gates.rs,V23,membership/disk-pressure/lag in V23 gate,codex,DONE
 V23,F10,three-node raft+fault injection,volts-xtask verify --id V23,target/evidence/V23/manifest.json,codex,DONE
 X12,F10-F11,crates/volts-shm,volts-xtask verify --id X12,cargo run --locked -p volts-xtask --release -- verify --id X12,codex,DONE
-X13,F10-F11,planned: multi-site DR profiles,volts-xtask verify --id X13,cargo run --locked -p volts-xtask -- verify --id X13 (BLOCKED),codex,BLOCKED
-X14,F10-F11,planned: ordering profiles,volts-xtask verify --id X14,cargo run --locked -p volts-xtask -- verify --id X14 (BLOCKED),codex,BLOCKED
+F11.1,R4,crates/volts-qualify+volts-cluster/multisite,V24+P07+X13+X14,cargo run --locked -p volts-xtask --release -- verify --id V24,codex,DONE
+F11.2,R4,deploy/Dockerfile+xtask/release.rs+r4-release-bundle,V24+docs,target/release-bundle/,codex,DONE
+V24,F11,upgrade+trace audit+DR rehearsal+downgrade refuse,volts-xtask verify --id V24,target/evidence/V24/manifest.json,codex,DONE
+P07,F11,crates/volts-qualify/soak.rs,volts-xtask verify --id P07,target/evidence/P07/manifest.json,codex,DONE
+X13,F10-F11,crates/volts-cluster/multisite.rs,volts-xtask verify --id X13,target/evidence/X13/manifest.json,codex,DONE
+X14,F10-F11,crates/volts-protocol/profiles.rs+volts-model/ordering.rs,volts-xtask verify --id X14,target/evidence/X14/manifest.json,codex,DONE
 X15,F12,planned: qualification accounting,volts-xtask verify --id X15,cargo run --locked -p volts-xtask -- verify --id X15 (BLOCKED),codex,BLOCKED

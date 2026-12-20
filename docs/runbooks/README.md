@@ -4,7 +4,11 @@
 |---|---|
 | [recovery.md](recovery.md) | F6–F7 durable single-node recovery |
 
-Additional runbooks (F11 qualification) land in later phases.
+| Runbook | Phase |
+|---|---|
+| [recovery.md](recovery.md) | R2 durable recovery |
+| [upgrade-rollback.md](upgrade-rollback.md) | R4 F11 upgrade / soak / rollback |
+| [multi-site-dr.md](multi-site-dr.md) | R4 X13 multi-site DR |
 
 F0 runbooks:
 

@@ -1,4 +1,5 @@
 mod f10_gates;
+mod f11_gates;
 mod f5_gates;
 mod f6_gates;
 mod f8_gates;
@@ -6,6 +7,7 @@ mod f9_gates;
 mod fixtures;
 mod parity;
 mod r1_gates;
+mod release;
 mod v01;
 mod verify;
 mod x_cases;
@@ -48,6 +50,10 @@ enum Commands {
     R2Evidence,
     /// Emit R3 analytics and service-operation evidence package.
     R3Evidence,
+    /// Emit R4 qualification evidence package.
+    R4Evidence,
+    /// Build R4 release binaries, SBOM, and bundle manifest.
+    R4ReleaseBundle,
 }
 
 #[derive(Subcommand)]
@@ -85,5 +91,7 @@ fn main() -> Result<()> {
         }
         Commands::R2Evidence => f6_gates::write_r2_evidence(),
         Commands::R3Evidence => f9_gates::write_r3_evidence(),
+        Commands::R4Evidence => release::write_r4_evidence(),
+        Commands::R4ReleaseBundle => release::r4_release_bundle(),
     }
 }

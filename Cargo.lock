@@ -2977,6 +2977,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "volts-qualify"
+version = "0.0.0-f1"
+dependencies = [
+ "anyhow",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "volts-cluster",
+ "volts-model",
+ "volts-protocol",
+ "volts-sim",
+ "volts-storage",
+]
+
+[[package]]
 name = "volts-raft"
 version = "0.0.0-f1"
 dependencies = [
@@ -3097,6 +3114,7 @@ dependencies = [
  "volts-model",
  "volts-policy",
  "volts-protocol",
+ "volts-qualify",
  "volts-schema",
  "volts-shm",
  "volts-sim",

@@ -14,6 +14,7 @@ members = [
     "crates/volts-cli",
     "crates/volts-policy",
     "crates/volts-wasm",
+    "crates/volts-qualify",
     "crates/volts-raft",
     "crates/volts-cluster",
     "crates/volts-shm",

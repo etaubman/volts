@@ -24,6 +24,8 @@ pub fn run(id: &str) -> Result<()> {
         "X10" => volts_cli::verify_x10().map_err(|e| anyhow::anyhow!(e)),
         "X11" => volts_wasm::verify_x11().map_err(|e| anyhow::anyhow!(e)),
         "X12" => volts_shm::verify_x12().map_err(|e| anyhow::anyhow!(e)),
+        "X13" => volts_cluster::verify_x13().map_err(|e| anyhow::anyhow!(e)),
+        "X14" => volts_model::verify_x14().map_err(|e| anyhow::anyhow!(e)),
         _ => blocked(id),
     }
 }

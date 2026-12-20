@@ -11,6 +11,7 @@
 | R0 | Contracts, oracle, deterministic generator, fixtures, offline CI |
 | R1 (F1–F3) | Broker, volatile replay, worker-backed console, seeded demo, V01–V12, P01–P03, U01–U05 |
 | R3 (F8–F9) | Views/joins/SQL, policy, durable queues, WASM isolation, console completion, V20–V22, U06, X11 |
+| R4 (F10–F11) | Consensus, qualification, packaging, multi-site DR, ordering profiles, V23–V24, P07, X12–X14 |
 
 ## Repository layout
 
@@ -24,6 +25,8 @@
 | `crates/volts-raft` | F10 deterministic Raft core |
 | `crates/volts-cluster` | F10 cluster metadata, fault harness, V23 |
 | `crates/volts-shm` | F10–F11 Linux shared-memory transport (X12) |
+| `crates/volts-qualify` | R4 F11 upgrade/soak/trace audit (V24, P07) |
+| `deploy/` | R4 container image and manifest (F11.2) |
 | `crates/volts-client` | Rust `flux.bin.v1` decoder (F5) |
 | `crates/volts-embed` | In-process embeddable engine API (X07) |
 | `crates/volts-views` | Incremental views, joins, bounded SQL (F8) |
@@ -49,9 +52,11 @@
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
-cargo run --locked -p volts-xtask --release -- verify --id V01   # … through V22, P01–P06, B01–B08, U01–U06, X01–X11
+cargo run --locked -p volts-xtask --release -- verify --id V01   # … through V24, P01–P07, B01–B08, U01–U06, X01–X14
 cargo run --locked -p volts-xtask --release -- r1-evidence
 cargo run --locked -p volts-xtask --release -- r3-evidence
+cargo run --locked -p volts-xtask --release -- r4-evidence
+cargo run --locked -p volts-xtask --release -- r4-release-bundle
 cd clients/typescript && npm run build && npm test
 cd apps/console && npm run typecheck && npm run build
 docker compose config --quiet

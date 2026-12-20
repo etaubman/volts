@@ -1,0 +1,18 @@
+{
+  "images": [
+    {
+      "name": "volts-broker",
+      "dockerfile": "deploy/Dockerfile",
+      "binary": "volts-broker",
+      "defaultPort": 8080,
+      "profiles": ["dev", "prod"]
+    },
+    {
+      "name": "volts-cli",
+      "dockerfile": "deploy/Dockerfile",
+      "binary": "volts-cli",
+      "entry": "cli-sidecar"
+    }
+  ],
+  "sbom": "target/release-bundle/sbom.cyclonedx.json"
+}
