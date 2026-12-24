@@ -36,6 +36,9 @@ pub struct RaftNode {
     pub paused: bool,
     pub crashed: bool,
     applied_digests: Vec<String>,
+    // No-ops do not produce digests. Track where each state was applied so
+    // a compacted prefix never carries a newer suffix's state.
+    digest_indices: Vec<u64>,
     idempotency: BTreeMap<(String, u64), u64>,
     pub disk_pressure: bool,
 }
@@ -60,6 +63,7 @@ impl RaftNode {
             paused: false,
             crashed: false,
             applied_digests: Vec::new(),
+            digest_indices: Vec::new(),
             idempotency: BTreeMap::new(),
             disk_pressure: false,
         }
@@ -71,10 +75,17 @@ impl RaftNode {
 
     pub fn set_voters(&mut self, voters: Vec<NodeId>) {
         self.voters = voters;
+        self.next_index.retain(|id, _| self.voters.contains(id));
+        self.match_index.retain(|id, _| self.voters.contains(id));
+        if !self.voters.contains(&self.id)
+            || self.leader_id.is_some_and(|id| !self.voters.contains(&id))
+        {
+            self.step_down(self.current_term);
+        }
     }
 
     pub fn tick(&mut self) -> Vec<NodeAction> {
-        if self.crashed || self.paused {
+        if self.crashed || self.paused || !self.voters.contains(&self.id) {
             return Vec::new();
         }
         let mut actions = Vec::new();
@@ -99,6 +110,9 @@ impl RaftNode {
     }
 
     pub fn start_election(&mut self) {
+        if !self.voters.contains(&self.id) {
+            return;
+        }
         self.role = RaftRole::Candidate;
         self.current_term += 1;
         self.voted_for = Some(self.id);
@@ -107,15 +121,17 @@ impl RaftNode {
     }
 
     pub fn become_leader(&mut self) {
+        if !self.voters.contains(&self.id) {
+            return;
+        }
         self.role = RaftRole::Leader;
         self.leader_id = Some(self.id);
         self.leader_epoch += 1;
         self.heartbeat_ticks = 0;
         let next = self.log.last_index() + 1;
-        let last = self.log.last_index();
         for v in &self.voters {
             self.next_index.insert(*v, next);
-            self.match_index.insert(*v, last);
+            self.match_index.insert(*v, 0);
         }
         let appended = self.log.append(self.current_term, vec![Command::Noop]);
         if let Some(e) = appended.last() {
@@ -125,7 +141,10 @@ impl RaftNode {
     }
 
     pub fn handle_request_vote(&mut self, req: RequestVote) -> RequestVoteResponse {
-        if self.crashed {
+        if self.crashed
+            || !self.voters.contains(&self.id)
+            || !self.voters.contains(&req.candidate_id)
+        {
             return RequestVoteResponse {
                 term: self.current_term,
                 vote_granted: false,
@@ -190,14 +209,7 @@ impl RaftNode {
     }
 
     pub fn handle_append_entries(&mut self, ae: AppendEntries) -> AppendEntriesResponse {
-        if self.crashed {
-            return AppendEntriesResponse {
-                term: self.current_term,
-                success: false,
-                match_index: 0,
-            };
-        }
-        if ae.term < self.current_term {
+        if self.crashed || ae.term < self.current_term || !self.voters.contains(&ae.leader_id) {
             return AppendEntriesResponse {
                 term: self.current_term,
                 success: false,
@@ -210,57 +222,76 @@ impl RaftNode {
         self.leader_epoch = ae.leader_epoch;
         self.election_ticks = 0;
 
-        if ae.prev_log_index > 0 {
-            match self.log.term_at(ae.prev_log_index) {
-                Some(t) if t == ae.prev_log_term => {}
-                _ => {
-                    return AppendEntriesResponse {
-                        term: self.current_term,
-                        success: false,
-                        match_index: self.log.last_index(),
-                    };
-                }
+        let rejected = AppendEntriesResponse {
+            term: self.current_term,
+            success: false,
+            match_index: self.log.last_index(),
+        };
+        // Check all indices before mutating the log. A delayed heartbeat proves
+        // only its prefix and must never truncate a newer, matching suffix.
+        let mut matched = ae.prev_log_index;
+        for entry in &ae.entries {
+            if matched.checked_add(1) != Some(entry.index)
+                || (entry.index <= self.commit_index
+                    && self.log.term_at(entry.index) != Some(entry.term))
+            {
+                return rejected;
             }
+            matched = entry.index;
         }
-        let conflict_from = ae.prev_log_index + 1;
-        if self.log.last_index() >= conflict_from {
-            self.log.truncate_suffix(conflict_from);
-        }
-        for e in ae.entries {
-            if e.index <= self.log.last_index() {
-                if self.log.term_at(e.index) != Some(e.term) {
-                    self.log.truncate_suffix(e.index);
-                    self.log.append(e.term, vec![e.command.clone()]);
-                }
-            } else {
-                self.log.append(e.term, vec![e.command.clone()]);
+        if self.log.term_at(ae.prev_log_index) != Some(ae.prev_log_term) {
+            let Some(digest) = ae.snapshot_digest else {
+                return rejected;
+            };
+            if ae.prev_log_index <= self.commit_index || ae.prev_log_index > ae.leader_commit {
+                return rejected;
             }
+            self.idempotency.retain(|_, idx| *idx <= self.commit_index);
+            self.log
+                .install_snapshot_truncate(ae.prev_log_index, ae.prev_log_term);
+            self.commit_index = ae.prev_log_index;
+            self.last_applied = ae.prev_log_index;
+            self.push_applied_digest(digest);
         }
-        if ae.leader_commit > self.commit_index {
-            self.commit_index = ae.leader_commit.min(self.log.last_index());
+        for entry in ae.entries {
+            if self.log.term_at(entry.index) == Some(entry.term) {
+                continue;
+            }
+            if entry.index <= self.log.last_index() {
+                self.log.truncate_suffix(entry.index);
+                self.idempotency.retain(|_, idx| *idx < entry.index);
+            }
+            self.log.append(entry.term, vec![entry.command]);
+        }
+        let commit = ae.leader_commit.min(matched);
+        if commit > self.commit_index {
+            self.commit_index = commit;
             self.apply_committed();
-        }
-        if let Some(d) = ae.snapshot_digest {
-            if self.log.last_index() < ae.prev_log_index {
-                self.applied_digests.push(d);
-            }
         }
         AppendEntriesResponse {
             term: self.current_term,
             success: true,
-            match_index: self.log.last_index(),
+            match_index: matched,
         }
     }
 
     pub fn handle_append_response(&mut self, from: NodeId, resp: AppendEntriesResponse) {
-        if self.crashed || self.role != RaftRole::Leader || resp.term > self.current_term {
-            if resp.term > self.current_term {
-                self.step_down(resp.term);
-            }
+        if self.crashed || !self.voters.contains(&from) {
             return;
         }
+        if resp.term > self.current_term {
+            self.step_down(resp.term);
+        }
+        if resp.term != self.current_term || self.role != RaftRole::Leader {
+            return;
+        }
+        let matched = self.match_index.get(&from).copied().unwrap_or(0);
         if resp.success {
-            self.next_index.insert(from, resp.match_index + 1);
+            if resp.match_index < matched || resp.match_index > self.log.last_index() {
+                return;
+            }
+            self.next_index
+                .insert(from, resp.match_index.saturating_add(1));
             self.match_index.insert(from, resp.match_index);
             self.advance_commit();
         } else {
@@ -270,14 +301,23 @@ impl RaftNode {
                 .copied()
                 .unwrap_or(1)
                 .saturating_sub(1);
-            self.next_index.insert(from, next.max(1));
+            self.next_index
+                .insert(from, next.max(matched.saturating_add(1)));
         }
     }
 
     fn advance_commit(&mut self) {
-        let mut match_indices: Vec<u64> = self.match_index.values().copied().collect();
-        match_indices.sort_unstable();
-        let majority_idx = match_indices[match_indices.len() / 2];
+        let mut match_indices: Vec<u64> = self
+            .match_index
+            .iter()
+            .filter(|(id, _)| self.voters.contains(id))
+            .map(|(_, &index)| index)
+            .collect();
+        // The (floor(n / 2) + 1)th highest match requires a strict majority.
+        match_indices.sort_unstable_by(|a, b| b.cmp(a));
+        let Some(&majority_idx) = match_indices.get(self.voters.len() / 2) else {
+            return;
+        };
         if self.log.term_at(majority_idx) == Some(self.current_term)
             && majority_idx > self.commit_index
         {
@@ -295,7 +335,7 @@ impl RaftNode {
                 if let Command::Apply { payload } = &e.command {
                     if let Ok(v) = serde_json::from_slice::<serde_json::Value>(payload) {
                         if let Some(d) = v.get("digest").and_then(|x| x.as_str()) {
-                            self.applied_digests.push(d.to_string());
+                            self.push_applied_digest(d.to_string());
                         }
                     }
                 }
@@ -344,23 +384,23 @@ impl RaftNode {
             };
         }
         let key = (req.client_id.clone(), req.idempotency_key);
-        if let Some(idx) = self.idempotency.get(&key) {
-            return ClientRedirect::Ok {
-                log_index: *idx,
-                term: self.current_term,
-            };
-        }
-        let entries = self.log.append(
-            self.current_term,
-            vec![Command::Apply {
-                payload: req.payload,
-            }],
-        );
-        let idx = entries.last().map(|e| e.index).unwrap_or(0);
-        self.idempotency.insert(key, idx);
-        self.match_index.insert(self.id, idx);
-        self.next_index.insert(self.id, idx.saturating_add(1));
-        self.advance_commit();
+        let idx = if let Some(&idx) = self.idempotency.get(&key) {
+            // A retry reuses the proposal, but still has to pass the commit check below.
+            idx
+        } else {
+            self.log.append(
+                self.current_term,
+                vec![Command::Apply {
+                    payload: req.payload,
+                }],
+            );
+            let idx = self.log.last_index();
+            self.idempotency.insert(key, idx);
+            self.match_index.insert(self.id, idx);
+            self.next_index.insert(self.id, idx.saturating_add(1));
+            self.advance_commit();
+            idx
+        };
         if self.commit_index < idx {
             return ClientRedirect::NotLeader {
                 leader_id: Some(self.id),
@@ -375,12 +415,18 @@ impl RaftNode {
     }
 
     pub fn build_append(&self, peer: NodeId) -> AppendEntries {
-        let prev_idx = self
+        let mut prev_idx = self
             .next_index
             .get(&peer)
             .copied()
             .unwrap_or(1)
             .saturating_sub(1);
+        let mut snapshot_digest = None;
+        if prev_idx < self.log.snapshot_index {
+            prev_idx = self.log.snapshot_index;
+            let count = self.digest_indices.partition_point(|&i| i <= prev_idx);
+            snapshot_digest = self.applied_digests[..count].last().cloned();
+        }
         let prev_term = self.log.term_at(prev_idx).unwrap_or(0);
         let start = prev_idx + 1;
         let entries = self.log.entries_from(start);
@@ -392,7 +438,7 @@ impl RaftNode {
             prev_log_term: prev_term,
             entries,
             leader_commit: self.commit_index,
-            snapshot_digest: None,
+            snapshot_digest,
         }
     }
 
@@ -425,5 +471,6 @@ impl RaftNode {
 
     pub fn push_applied_digest(&mut self, digest: String) {
         self.applied_digests.push(digest);
+        self.digest_indices.push(self.last_applied);
     }
 }

@@ -123,7 +123,7 @@ impl ClusterSim {
     fn broadcast_request_vote(&mut self, from: u32) {
         let req = self.nodes.get(&from).unwrap().raft.build_request_vote();
         let term = req.term;
-        for to in self.nodes.keys().copied() {
+        for &to in self.nodes[&from].raft.voters() {
             if to != from {
                 self.net.send(from, to, RaftMsg::RequestVote(req.clone()));
             }
@@ -134,20 +134,18 @@ impl ClusterSim {
     fn handle_local_vote(&mut self, candidate: u32, term: u64) {
         let cand_last_index = self.nodes.get(&candidate).unwrap().raft.log.last_index();
         let cand_last_term = self.nodes.get(&candidate).unwrap().raft.log.last_term();
-        let ids: Vec<u32> = self.nodes.keys().copied().collect();
+        let voters = self.nodes[&candidate].raft.voters().to_vec();
         let mut granted = Vec::new();
-        for id in ids {
-            let resp = self
-                .nodes
-                .get_mut(&id)
-                .unwrap()
-                .raft
-                .handle_request_vote(RequestVote {
-                    term,
-                    candidate_id: candidate,
-                    last_log_index: cand_last_index,
-                    last_log_term: cand_last_term,
-                });
+        for &id in &voters {
+            let Some(node) = self.nodes.get_mut(&id) else {
+                continue;
+            };
+            let resp = node.raft.handle_request_vote(RequestVote {
+                term,
+                candidate_id: candidate,
+                last_log_index: cand_last_index,
+                last_log_term: cand_last_term,
+            });
             if resp.vote_granted {
                 granted.push(id);
             }
@@ -158,7 +156,7 @@ impl ClusterSim {
             entry.insert(g);
         }
         entry.insert(candidate);
-        if entry.len() * 2 > self.nodes.len() {
+        if entry.len() * 2 > voters.len() {
             self.nodes.get_mut(&candidate).unwrap().raft.become_leader();
         }
     }
@@ -183,6 +181,9 @@ impl ClusterSim {
                 self.net.send(to, from, RaftMsg::RequestVoteResp(resp));
             }
             RaftMsg::RequestVoteResp(resp) => {
+                if !node.raft.voters().contains(&from) {
+                    return;
+                }
                 if let Some(NodeAction::BroadcastAppend) =
                     node.raft.handle_request_vote_response(resp)
                 {
@@ -268,14 +269,18 @@ impl ClusterSim {
 
     pub fn majority_committed_digest(&self) -> Option<String> {
         let mut counts: HashMap<String, usize> = HashMap::new();
-        for n in self.nodes.values() {
+        let voters = match &self.metadata {
+            ClusterMetadata::V1(m) => &m.voters,
+            ClusterMetadata::V2(m) => &m.voters,
+        };
+        for n in self.nodes.values().filter(|n| voters.contains(&n.raft.id)) {
             if let Some(d) = n.raft.committed_digest_chain().last() {
                 *counts.entry(d.clone()).or_default() += 1;
             }
         }
         counts
             .into_iter()
-            .find(|(_, c)| *c * 2 > self.nodes.len())
+            .find(|(_, c)| *c * 2 > voters.len())
             .map(|(d, _)| d)
     }
 
@@ -307,25 +312,25 @@ impl ClusterSim {
         if let ClusterMetadata::V2(ref mut m) = self.metadata {
             m.voters = new_voters;
             m.joint_voters = None;
-        }
-        for n in self.nodes.values_mut() {
-            n.raft.set_voters(vec![1, 2, 3]);
+            for n in self.nodes.values_mut() {
+                n.raft.set_voters(m.voters.clone());
+            }
         }
     }
 
     pub fn migrate_partition_generation(&mut self, partition: u32, to_gen: u64) {
         if let ClusterMetadata::V2(ref mut m) = self.metadata {
-            m.migration = Some(crate::metadata::GenerationMigration {
-                from_generation: 1,
-                to_generation: to_gen,
-                partition,
-                status: crate::metadata::MigrationStatus::Cutover,
-            });
             if let Some(pg) = m
                 .partition_generations
                 .iter_mut()
                 .find(|p| p.partition == partition)
             {
+                m.migration = Some(crate::metadata::GenerationMigration {
+                    from_generation: pg.generation,
+                    to_generation: to_gen,
+                    partition,
+                    status: crate::metadata::MigrationStatus::Cutover,
+                });
                 pg.generation = to_gen;
             }
         }

@@ -143,11 +143,16 @@ impl<M: Clone> SimNetwork<M> {
             return;
         }
         let mut deliver_at = self.tick + 1;
-        if r < cfg.drop_prob + cfg.reorder_prob {
+        let reordered = r < cfg.drop_prob + cfg.reorder_prob;
+        if reordered {
             deliver_at = self.tick + 3 + self.rng.next_u64() % 4;
             self.stats.reordered += 1;
         }
-        if r < cfg.drop_prob + cfg.reorder_prob + cfg.dup_prob {
+        if cfg.delay_ticks > 0 {
+            deliver_at = deliver_at.saturating_add(cfg.delay_ticks as u64);
+            self.stats.delayed += 1;
+        }
+        if !reordered && r < cfg.drop_prob + cfg.reorder_prob + cfg.dup_prob {
             self.stats.duplicated += 1;
             self.pending.push_back(SimEnvelope {
                 from,
@@ -155,10 +160,6 @@ impl<M: Clone> SimNetwork<M> {
                 deliver_at,
                 msg: msg.clone(),
             });
-        }
-        if cfg.delay_ticks > 0 {
-            deliver_at = deliver_at.saturating_add(cfg.delay_ticks as u64);
-            self.stats.delayed += 1;
         }
         self.pending.push_back(SimEnvelope {
             from,

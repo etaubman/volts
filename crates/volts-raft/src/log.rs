@@ -3,11 +3,12 @@ use crate::types::{Command, LogEntry, Term};
 #[derive(Debug, Clone, Default)]
 pub struct RaftLog {
     entries: Vec<LogEntry>,
+    pub(crate) snapshot_index: u64,
 }
 
 impl RaftLog {
     pub fn last_index(&self) -> u64 {
-        self.entries.len() as u64
+        self.entries.last().map_or(0, |entry| entry.index)
     }
 
     pub fn last_term(&self) -> Term {
@@ -18,7 +19,9 @@ impl RaftLog {
         if index == 0 {
             return Some(0);
         }
-        self.entries.get((index - 1) as usize).map(|e| e.term)
+        // A snapshot keeps its original index as the first entry.
+        let pos = index.checked_sub(self.entries.first()?.index)?;
+        self.entries.get(usize::try_from(pos).ok()?).map(|e| e.term)
     }
 
     pub fn append(&mut self, term: Term, cmds: Vec<Command>) -> Vec<LogEntry> {
@@ -37,25 +40,16 @@ impl RaftLog {
     }
 
     pub fn truncate_suffix(&mut self, from_index: u64) {
-        if from_index == 0 {
-            self.entries.clear();
-            return;
-        }
-        let keep = (from_index - 1) as usize;
-        if keep < self.entries.len() {
-            self.entries.truncate(keep);
+        let keep = self.entries.partition_point(|e| e.index < from_index);
+        self.entries.truncate(keep);
+        if keep == 0 {
+            self.snapshot_index = 0;
         }
     }
 
     pub fn entries_from(&self, start: u64) -> Vec<LogEntry> {
-        if start == 0 {
-            return self.entries.clone();
-        }
-        self.entries
-            .iter()
-            .skip((start.saturating_sub(1)) as usize)
-            .cloned()
-            .collect()
+        let pos = self.entries.partition_point(|e| e.index < start);
+        self.entries[pos..].to_vec()
     }
 
     pub fn committed_apply<F>(&self, up_to: u64, mut apply: F)
@@ -75,6 +69,7 @@ impl RaftLog {
         last_included_term: Term,
     ) {
         self.entries.clear();
+        self.snapshot_index = last_included_index;
         if last_included_index > 0 {
             self.entries.push(LogEntry {
                 term: last_included_term,
