@@ -144,7 +144,7 @@ pub(crate) async fn bookmarks(ctx: &Ctx) -> GroupOutput {
         let head = res.acked;
         let mut log = Vec::new();
         plan.append_to(&mut log);
-        let mem_cursor = head - retention / 2;
+        let mem_cursor = head.saturating_sub(retention / 2);
         let wal_cursor = head / 2;
         for (id, spec, from) in [
             (
