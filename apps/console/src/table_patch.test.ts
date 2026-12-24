@@ -23,6 +23,14 @@ describe("patchTableBody", () => {
     expect(secondA?.children[1]?.textContent).toBe("updated");
   });
 
+  it("replaces the disconnected placeholder when the first live row arrives", () => {
+    const tbody = document.createElement("tbody");
+    tbody.innerHTML = '<tr class="empty-row"><td>Stream unavailable</td></tr>';
+    patchTableBody(tbody, [{ key: "order-1", cellsHtml: ["UPSERT"] }]);
+    expect(tbody.textContent).toBe("UPSERT");
+    expect(tbody.children.length).toBe(1);
+  });
+
   it("removes stale rows", () => {
     const tbody = document.createElement("tbody");
     patchTableBody(tbody, [{ key: "x", cellsHtml: ["only"] }]);

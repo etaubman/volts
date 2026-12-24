@@ -10,10 +10,13 @@ export type PatchedRow = {
  */
 export function patchTableBody(tbody: HTMLTableSectionElement, rows: PatchedRow[]): void {
   const byKey = new Map<string, HTMLTableRowElement>();
-  for (const tr of Array.from(tbody.querySelectorAll<HTMLTableRowElement>("tr[data-key]"))) {
-    const k = tr.dataset.key;
-    if (k) {
-      byKey.set(k, tr);
+  for (const tr of Array.from(tbody.querySelectorAll<HTMLTableRowElement>("tr"))) {
+    const key = tr.dataset.key;
+    if (key) {
+      byKey.set(key, tr);
+    } else {
+      // Initial loading and empty-state rows have no data key.
+      tr.remove();
     }
   }
 

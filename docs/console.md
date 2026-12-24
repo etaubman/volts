@@ -18,7 +18,7 @@ cargo run --locked -p volts-sim -- stream --url ws://127.0.0.1:9000/v1/ws --rate
 (cd apps/console && npm ci && npm run dev)
 ```
 
-Open `http://127.0.0.1:8080`. The UI proxies API calls per `vite.config.ts`.
+Open `http://127.0.0.1:8080`. The UI proxies API calls per `vite.config.ts`. To watch a complete order, select **orders** in the topic picker, open **Live Stream** and run `./examples/javascript/run.sh` from the repository root. A broker started with `--demo` initially selects the seeded `td.orders` topic. The simulator and language examples publish to `orders`.
 
 ## Navigation
 

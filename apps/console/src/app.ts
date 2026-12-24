@@ -189,7 +189,7 @@ export function bootConsole(): void {
   let tapeFrozen: TapeRow[] | null = null;
   let tapePaused = false;
   let livePaused = false;
-  let activeTopic = "td.orders";
+  let activeTopic = "orders";
   let lastMetrics: Record<string, unknown> | null = null;
   let metricsText = "";
   const activeMetricCategories = new Set<MetricCategory>();
@@ -1369,22 +1369,25 @@ export function bootConsole(): void {
       const body = (await readJsonResponse(res)) as Record<string, unknown>;
       adminPathOk = true;
       lastAdminOkAt = Date.now();
-      const topics = (body.topics ?? ["td.orders"]) as string[];
+      const topics = (body.topics ?? ["orders"]) as string[];
       topicSelect.innerHTML = topics
         .map((t) => `<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`)
         .join("");
       const preferred = topics.includes("td.orders")
         ? "td.orders"
-        : (typeof body.default === "string" && body.default) || topics[0] || "td.orders";
+        : (typeof body.default === "string" && body.default) || topics[0] || "orders";
       activeTopic = preferred;
       topicSelect.value = activeTopic;
+      if (sqlInput.value === sqlInput.defaultValue) {
+        sqlInput.value = sqlInput.defaultValue.replace("FROM orders", () => `FROM ${activeTopic}`);
+      }
     } catch (e) {
       if ((e as Error).name === "AbortError") {
         return;
       }
       adminPathOk = false;
-      topicSelect.innerHTML = `<option value="td.orders">td.orders</option>`;
-      activeTopic = "td.orders";
+      topicSelect.innerHTML = `<option value="orders">orders</option>`;
+      activeTopic = "orders";
     }
   }
 
@@ -1412,7 +1415,7 @@ export function bootConsole(): void {
         if (!preset) {
           return;
         }
-        sqlInput.value = preset.sql;
+        sqlInput.value = preset.sql.replace("FROM orders", () => `FROM ${activeTopic}`);
         sqlPresetChips.querySelectorAll(".sql-preset").forEach((chip) => {
           chip.classList.toggle("active", chip === btn);
         });
@@ -1523,22 +1526,26 @@ export function bootConsole(): void {
       clearTimeout(reconnectTimer);
       reconnectTimer = null;
     }
-    session?.close();
+    const previous = session;
+    const current = new VoltsSession({
+      url: wsUrl,
+      hello: {
+        rid: "ui-1",
+        client: "console-r6",
+        capabilities: ["snapshot", "progress", "resume"],
+      },
+    });
+    // A topic change can start a new connection before the old close event arrives.
+    session = current;
+    previous?.close();
     wsLinkState = "connecting";
     statusEl.textContent = "connecting…";
     statusEl.classList.remove("ok", "warn", "err", "reconnecting");
     paintClusterTopology();
     connectStarted = performance.now();
     try {
-      session = new VoltsSession({
-        url: wsUrl,
-        hello: {
-          rid: "ui-1",
-          client: "console-r6",
-          capabilities: ["snapshot", "progress", "resume"],
-        },
-      });
-      await session.open();
+      await current.open();
+      if (session !== current) return;
       reconnectAttempt = 0;
       brokerSessionStarted = Date.now();
       wsLinkState = "connected";
@@ -1547,14 +1554,16 @@ export function bootConsole(): void {
       statusEl.textContent = `connected · ${latencyMs}ms`;
       statusEl.classList.add("ok");
       paintClusterTopology();
-      session.onData((msg: WireMessage) => {
+      current.onData((msg: WireMessage) => {
+        if (session !== current) return;
         try {
           handleMessage(msg);
         } catch {
           /* malformed/partial — skip frame */
         }
       });
-      onSessionClose(session, () => {
+      onSessionClose(current, () => {
+        if (session !== current) return;
         wsLinkState = "disconnected";
         statusEl.textContent = "disconnected";
         statusEl.classList.remove("ok");
@@ -1565,6 +1574,7 @@ export function bootConsole(): void {
       });
       await resubscribe();
     } catch {
+      if (session !== current) return;
       wsLinkState = "error";
       statusEl.textContent = "connect failed";
       statusEl.classList.add("err");
