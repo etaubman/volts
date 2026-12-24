@@ -3,12 +3,11 @@
 
 from __future__ import annotations
 
+import argparse
 import ctypes
 import json
 import os
-import subprocess
 import sys
-import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
@@ -16,10 +15,10 @@ LIB = REPO / "target" / "release" / "libvolts_ffi.so"
 FIXTURE = REPO / "fixtures" / "binary" / "golden-welcome.bin"
 
 
-def test_ffi_golden() -> None:
-    if not LIB.exists():
-        raise SystemExit(f"missing {LIB}; run cargo build -p volts-ffi --release")
-    lib = ctypes.CDLL(str(LIB))
+def test_ffi_golden(library: Path = LIB) -> None:
+    if not library.exists():
+        raise SystemExit(f"missing {library}; run cargo build -p volts-ffi --release")
+    lib = ctypes.CDLL(str(library.resolve()))
     lib.volts_golden_welcome_frame.argtypes = [
         ctypes.POINTER(ctypes.c_ubyte),
         ctypes.c_size_t,
@@ -38,19 +37,22 @@ def test_ffi_golden() -> None:
     buf = (ctypes.c_ubyte * 4096)()
     n = lib.volts_golden_welcome_frame(buf, 4096)
     assert n > 0
+    assert bytes(buf[:n]) == FIXTURE.read_bytes()
     payload = (ctypes.c_ubyte * 4096)()
     plen = lib.volts_decode_frame(buf, n, payload, 4096)
     assert plen > 0
-    raw = bytes(payload[: plen]) + b"\0"
+    raw = bytes(payload[:plen])
+    assert json.loads(raw)["op"] == "WELCOME"
     assert lib.volts_validate_welcome_json(raw) == 0
     print("python_ffi_golden_ok")
 
 
 def test_fixture_file() -> None:
-    if FIXTURE.exists():
-        data = FIXTURE.read_bytes()
-        assert len(data) >= 40
-        print(f"python_fixture_ok bytes={len(data)}")
+    data = FIXTURE.read_bytes()
+    assert len(data) >= 44
+    assert int.from_bytes(data[:4], "big") == len(data)
+    assert data[4:6] == bytes((1, 2))
+    print(f"python_fixture_ok bytes={len(data)}")
 
 
 def test_live_broker(url: str) -> None:
@@ -62,8 +64,14 @@ def test_live_broker(url: str) -> None:
 
 
 def main() -> None:
-    test_ffi_golden()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--wire-only", type=Path, metavar="LIBRARY",
+                        help="check this native library and the fixture without a broker")
+    args = parser.parse_args()
     test_fixture_file()
+    test_ffi_golden(args.wire_only or LIB)
+    if args.wire_only:
+        return
     url = os.environ.get("VOLTS_WS_URL")
     if url:
         test_live_broker(url)
