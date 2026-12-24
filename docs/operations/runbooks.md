@@ -9,6 +9,8 @@
      --data-dir /var/lib/volts/data \
      --admin-bind 127.0.0.1:9100 \
      --ws-bind 127.0.0.1:9000 \
+     --auth-file /secure/volts-auth.json \
+     --tls-cert /secure/fullchain.pem --tls-key /secure/privkey.pem \
      --profile prod
    ```
 3. Wait for `GET /readyz` → `ready` and `GET /metrics` → `recovery_status` = `live`.

@@ -2,7 +2,9 @@
 
 Volts separates **ingress auth** (WebSocket sessions), **admin auth** (HTTP operator API), **TLS**, and **runtime profile** hardening (`dev` vs `prod`). No secrets belong in the git repository or in log output.
 
-## Threat model (summary)
+## Deployment requirements
+
+**Set the listener credentials explicitly.** The `prod` flag selects a policy profile. The [profile defaults](../crates/volts-policy/src/profile.rs) include a placeholder TLS configuration. The [broker CLI](../crates/volts-broker/src/main.rs) loads the certificate, key, principals and admin token separately. Verify that the listener negotiates TLS and rejects unauthenticated sessions before exposing any endpoint.
 
 | Surface | Default dev | Production hardened |
 |---|---|---|
@@ -20,6 +22,7 @@ Implementation: `volts-policy` (`RuntimeProfileConfig`, `LiveAuth`, `PrincipalSp
 ```bash
 cargo run --locked -p volts-broker --release -- \
   --profile prod \
+  --auth-file /secure/volts-auth.json \
   --tls-cert /path/to/fullchain.pem \
   --tls-key /path/to/privkey.pem \
   --ws-bind 0.0.0.0:9443 \
@@ -40,7 +43,7 @@ Reload without restart: `POST /admin/v1/tls/reload` after replacing files on dis
 
 Terminate TLS at a reverse proxy; proxy WebSocket upgrades to plain `ws://127.0.0.1:9000/v1/ws`. Keep admin on a private interface. Set console `VITE_BROKER_WS` to the public `wss://` URL.
 
-`--profile prod` still requires broker-side TLS configuration unless you document a deliberate exception in your deployment profile (proxy-only TLS is common; align `RuntimeProfileConfig::validate()` with actual listener layout).
+For proxy-only TLS, keep the plain WebSocket listener unreachable from untrusted networks.
 
 ## Session authentication (WebSocket)
 

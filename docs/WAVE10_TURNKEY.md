@@ -1,6 +1,6 @@
 # Wave 10 — turnkey release, E2E demo verification & polish
 
-Wave 10 hardens the **demo cold-start** path used by control-plane compose (`127.0.0.1:19851` / `19852`) and Trader Desktop's Backend Monitor.
+The **demo cold-start** path seeds the in-memory broker. The CLI uses ports 9000 and 9100 unless you pass explicit bind addresses.
 
 ## Health probes
 

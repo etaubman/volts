@@ -1,7 +1,6 @@
 //! reference-broker-parity stress benchmark for the VOLTS broker (wire-level, `flux.json.v1`).
 //!
 //! ```bash
-//! cd control-plane/volts
 //! cargo build --release -p volts-broker --bins
 //! cargo run --release -p volts-broker --bin volts_stress_bench -- --markdown /tmp/reference.md
 //! # Quick smoke (seconds, not minutes):

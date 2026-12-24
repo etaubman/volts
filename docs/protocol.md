@@ -1,6 +1,6 @@
 # Wire protocol & client reference
 
-> **Wave 4 operator reference:** [`PROTOCOL.md`](PROTOCOL.md) — framing, SOW subscribe/publish/deltas, bookmarks, backpressure, and wire examples.
+See [wire examples](wire-examples.md) for complete messages and [live SDK examples](../examples/README.md) for programs you can run.
 
 Frozen v1 schemas live under [`spec/v1/`](../spec/v1/). Subprotocol strings intentionally retain the historical `flux.*` prefix per [ADR 0001](decisions/0001-project-naming-volts.md) and requirements §6.
 
@@ -9,7 +9,7 @@ Frozen v1 schemas live under [`spec/v1/`](../spec/v1/). Subprotocol strings inte
 | Transport | Subprotocol / framing | Default path |
 |---|---|---|
 | JSON WebSocket | `flux.json.v1` | `/v1/ws` on broker WS listener (default `127.0.0.1:9000`) |
-| Binary WebSocket or TCP | `flux.bin.v1` | 40-byte big-endian header + extensions + payload |
+| Binary codec | `flux.bin.v1` | 40-byte big-endian header, extension block and payload. The live examples use JSON. |
 
 Starter conformance notes: [`spec/v1/wire-conformance.md`](../spec/v1/wire-conformance.md).
 
@@ -25,7 +25,7 @@ Starter conformance notes: [`spec/v1/wire-conformance.md`](../spec/v1/wire-confo
    connection's other subscriptions may arrive between its frames, so match replies by `rid`
    and frames by `sid`. A subscription's own live changes always follow its end marker.
    `UNSUBSCRIBE` or a revocation ends it early, without an end marker.
-5. Server streams `ROW`, `DELTA`, `OOF`, `PROGRESS`, `GAP`, `ACK`, `ERROR` per [`spec/v1/ops.json`](../spec/v1/ops.json).
+5. Snapshot batches arrive as `ROWS`. After `SNAPSHOT_END`, process `UPSERT` and `REMOVE` for that `sid`. A filtered row that stops matching produces `REMOVE` with reason `FILTER_EXIT`.
 
 Message JSON schema: [`spec/v1/message.schema.json`](../spec/v1/message.schema.json).  
 Error codes: [`spec/v1/errors.json`](../spec/v1/errors.json).
@@ -210,7 +210,7 @@ CORS allowlist follows `RuntimeProfileConfig` (dev allows local console origins;
 ## TypeScript client
 
 ```typescript
-import { VoltsSession, SnapshotEpoch } from "@volts/client";
+import { VoltsSession } from "@volts/client";
 
 const session = new VoltsSession({
   url: "ws://127.0.0.1:9000/v1/ws",
@@ -220,6 +220,7 @@ const welcome = await session.open();
 await session.send({
   op: "SUBSCRIBE",
   rid: "sub-1",
+  sid: "orders-emea",
   topic: "orders",
   mode: "snapshot_live",
   where: "/region = 'EMEA'",
@@ -229,10 +230,10 @@ await session.send({
 Build and test:
 
 ```bash
-cd clients/typescript && npm install && npm run build && npm test
+(cd clients/typescript && npm ci && npm run build && npm test)
 ```
 
-## Rust binary client
+## Rust client
 
 ```rust
 use volts_client::{decode_golden_payload, golden_welcome_frame};
@@ -245,14 +246,14 @@ Golden fixture: `fixtures/binary/golden-welcome.bin` (gate `V15`).
 
 Failover-aware JSON session (`volts_client::failover`): follows `NOT_LEADER` to the current
 leader, refuses brokers behind the newest epoch it has seen, and re-subscribes from the last
-delivered offset without gaps or duplicates.
+delivered offset. Check for `Diverged` after a failover to a shorter history.
 
 ```rust
 use volts_client::failover::{Event, FailoverClient, FailoverConfig, Start};
 
 let mut client = FailoverClient::connect(FailoverConfig::new([primary_ws, replica_ws])).await?;
 client.subscribe("orders-all", "orders", None, Start::After(0)).await?;
-let offset = client.publish("orders", "K1", serde_json::json!({"px": 1})).await?;
+let ack = client.publish("orders", "K1", serde_json::json!({"px": 1})).await?;
 while let Some(event) = client.next_event(std::time::Duration::from_secs(1)).await? {
     if let Event::Upsert { key, offset, .. } = event { /* ... */ }
 }
@@ -276,6 +277,6 @@ for order in orders {
 }
 ```
 
-## Python / JVM / C# starters
+## Additional client libraries
 
-See `clients/python`, `clients/java`, `clients/csharp`, and `clients/cpp` for wire conformance harnesses invoked by `volts-xtask verify --id R6_SDK`.
+See the [SDK table](../README.md#choose-a-client) for live Python, C, C++, Java and C# clients. The separate [binary fixture checks](../spec/v1/wire-conformance.md) run through `volts-xtask verify --id R6_SDK`.

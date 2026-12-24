@@ -1,157 +1,70 @@
 # Volts
 
-**Volts** is a standalone, open-source Rust messaging and live state engine—an open alternative to commercial messaging brokers. One repository ships the broker, deterministic reference oracle, SDKs (TypeScript, Rust, and conformance starters in other languages), the **Operations Console**, synthetic load tools, verification gates, and an reference parity matrix with honest `EXTERNAL_UNATTACHED` status when no licensed reference is attached.
+Volts is a Rust message broker that keeps the latest document for each key. A subscriber can read the current state of a topic, follow live changes that match a filter, or resume from a saved offset. The broker, clients, simulator, operations console and example data all live in this repository.
 
-> **Naming.** The requirements draft uses the product name **Flux** (`flux.json.v1`, `flux-server`). The shipped project name is **Volts** (`volts-*` crates, `volts-broker` binary). See [ADR 0001](docs/decisions/0001-project-naming-volts.md). Requirements text remains verbatim in [`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md).
+[User guide](https://volts.ethantaubman.com/) · [Examples](examples/README.md) · [Wire protocol](docs/protocol.md) · [Operations](docs/operations/README.md)
 
-## Architecture
+## Run your first order
 
-```mermaid
-flowchart TB
-  subgraph clients
-    TS["@volts/client\n(TypeScript)"]
-    RS["volts-client\n(Rust binary)"]
-    GUI["Operations Console\napps/console"]
-  end
-  subgraph broker["volts-broker"]
-    WS["WebSocket flux.json.v1\n/v1/ws"]
-    ADM["Admin HTTP\n/metrics /admin/v1/*"]
-    ENG["TopicRegistry + Engine"]
-    STO["Optional DurableLane\nvolts-storage"]
-  end
-  subgraph cluster
-    RAFT["volts-raft / volts-cluster"]
-  end
-  subgraph truth
-    ORA["volts-model oracle"]
-  end
-  TS --> WS
-  RS --> WS
-  GUI --> WS
-  GUI --> ADM
-  WS --> ENG
-  ADM --> ENG
-  ENG --> STO
-  ENG --> RAFT
-  ENG -.-> ORA
+Use a Linux shell with Bash, a C compiler and [Rustup](https://rustup.rs/). The checkout pins Rust 1.88.0. Run these commands from a directory where you keep source code.
+
+```sh
+git clone https://github.com/etaubman/volts.git
+cd volts
+./examples/run rust
 ```
 
-Deep dive: [`docs/architecture/core-engine.md`](docs/architecture/core-engine.md) · Wire reference: [`docs/protocol.md`](docs/protocol.md) · Wave 4 runbooks: [`docs/OPERATOR_RUNBOOK.md`](docs/OPERATOR_RUNBOOK.md), [`docs/AI_SOW_TOPICS.md`](docs/AI_SOW_TOPICS.md), [`docs/CONFIG_REFERENCE.md`](docs/CONFIG_REFERENCE.md) · Wave 10 turnkey: [`docs/WAVE10_TURNKEY.md`](docs/WAVE10_TURNKEY.md)
+The first run downloads and builds dependencies. The example starts an in-memory broker on a free loopback port, subscribes to EMEA orders, then publishes a synthetic order. Look for **ACK** and **UPSERT** with the same offset. The example checks the document and exits, taking the broker and its data with it.
 
-## Feature matrix vs reference broker (summary)
+## Choose a client
 
-| Area | Volts (native gates) | reference broker comparative |
+The SDKs use JSON over WebSocket. Choose a language to see how to use its local package in your own application. Each command starts its own broker.
+
+| SDK | Run from the repository root | Additional tools |
 |---|---|---|
-| SOW + filters + OOF | `V06`–`V10`, `C02` | Oracle-verified; external run `EXTERNAL_UNATTACHED` |
-| Durable journal / recovery | `V17`–`V19`, `P05` | Oracle-verified |
-| Views / joins / SQL admin | `V20`–`V22`, `U06` | Oracle-verified |
-| Queues / policy | `V21`–`V22`, `X08` | Oracle-verified |
-| HA / consensus | `V23`, `X13`–`X14` | Oracle-verified |
-| Console + qualification | `U05`, `R6_*`, `P07`, `V24` | Native; reference broker SDK parity blocked without reference |
-| Comparative perf ratios | `C04` lab | `C05` rejects claims without measured reference broker |
+| [TypeScript](clients/typescript/README.md) | `./examples/run typescript` | Node.js 24 and npm |
+| [Rust](crates/volts-client/README.md) | `./examples/run rust` | None |
+| [Python](clients/python/README.md) | `./examples/run python` | Python 3.11+ with venv and pip |
+| [C](clients/c/README.md) | `./examples/run c` | C11 compiler |
+| [C++](clients/cpp/README.md) | `./examples/run cpp` | C++17 compiler |
+| [Java](clients/java/README.md) | `./examples/run java` | JDK 17+, curl and sha256sum or shasum |
+| [C#](clients/csharp/README.md) | `./examples/run csharp` | .NET 8 SDK |
 
-Full matrix: [`docs/COVERAGE-MATRIX.md`](docs/COVERAGE-MATRIX.md) · [`spec/v1/coverage-matrix.json`](spec/v1/coverage-matrix.json)
+To see the wire messages behind the [message lab](https://volts.ethantaubman.com/#lab), run `./examples/run javascript` with Node.js 24. The [plain JavaScript example](examples/javascript/first-order.mjs) follows an order through a partial fill and a final fill. The completed order leaves the subscriber's working set while the broker keeps the latest document.
 
-## Demo quickstart (Trader Desktop topology)
+## Keep a broker running
 
-```bash
-cargo run --locked -p volts-broker -- --demo
-# WebSocket ws://127.0.0.1:19851/v1/ws · admin http://127.0.0.1:19852/readyz
-curl -fsS http://127.0.0.1:19852/healthz | jq .
-curl -fsS http://127.0.0.1:19852/admin/v1/monitor | jq '.sowTopicCount,.latencyUs'
+For local development, start the broker in one terminal.
+
+```sh
+cargo run --locked -p volts-broker
 ```
 
-## Quickstart (3 commands)
+In a second terminal, check readiness, run a client directly and read the current orders.
 
-```bash
-# 1) Broker
-cargo run --locked -p volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100
-
-# 2) Synthetic stream
-cargo run --locked -p volts-sim -- stream --url ws://127.0.0.1:9000/v1/ws --rate 1500 --events 20000
-
-# 3) Operations Console (install deps once per clone)
-cd apps/console && npm install && npm run dev
-# → http://127.0.0.1:8080
+```sh
+curl -fsS http://127.0.0.1:9100/readyz
+./examples/rust/run.sh
+curl -fsS 'http://127.0.0.1:9100/admin/v1/sow?topic=orders'
 ```
 
-## SDK examples
+Clients connect to `ws://127.0.0.1:9000/v1/ws`. The HTTP admin API listens on `127.0.0.1:9100`. The default broker accepts anonymous connections and keeps data in memory. Stop it with Ctrl+C. See [configuration](docs/CONFIG_REFERENCE.md) and [security](docs/SECURITY_AND_AUTH.md) before changing those defaults.
 
-**TypeScript** (`clients/typescript`):
+## Explore the console
 
-```typescript
-import { VoltsSession } from "@volts/client";
+With Docker Compose v2, start the broker, simulator and console together from a clean checkout. Stop any other local broker using ports 9000 and 9100 first.
 
-const s = new VoltsSession({
-  url: "ws://127.0.0.1:9000/v1/ws",
-  hello: { rid: "demo", client: "readme" },
-});
-await s.open();
-await s.send({
-  op: "SUBSCRIBE",
-  rid: "sub-1",
-  topic: "orders",
-  mode: "snapshot_live",
-  where: "/region = 'EMEA'",
-});
+```sh
+docker compose up --build
 ```
 
-**Rust binary decode** (`crates/volts-client`): see [`docs/protocol.md`](docs/protocol.md).
+Open [the console](http://127.0.0.1:8080), select **Live Stream** and inspect an order. Run `docker compose down` to remove the containers. For a local Vite setup, follow the [console guide](docs/console.md).
 
-## Release roadmap
+## Learn more
 
-| Release | Scope | Key exits |
-|---|---|---|
-| **R0** | Contracts, oracle, fixtures, offline CI | `V02`, traceability |
-| **R1** | Single-node WS broker, sim, console shell, demo | `V01`–`V12`, `P01`–`P03`, `U01`–`U05` |
-| **R2** | Durable journal, binary transport | `V13`–`V19`, `P04`–`P05` |
-| **R3** | Views, queues, policy, SQL admin | `V20`–`V22`, `P06`, `U06` |
-| **R4** | Raft, qualification packaging | `V23`–`V24`, `P07`, `U07` |
-| **R5** | reference parity matrix & gap closure | `C01`–`C07`, `G01`–`G06`, `U08` |
-| **R6** | Production hardening, console completion, tail/chaos/soak/SDK gates | `R6_E2E`, `R6_TAIL`, `R6_CHAOS`, `R6_SOAK`, `R6_SDK`, `DESKTOP_ACCEPT` |
+- [Run the examples](examples/README.md) with a temporary broker or your own instance.
+- [Understand snapshots, filters and replay](docs/wire-examples.md) and [how the engine works](docs/architecture/README.md).
+- [Run a seeded demo](docs/OPERATOR_RUNBOOK.md) or [set up durable storage](docs/operations/deployment.md).
+- [Test changes](docs/operations/qualification.md) and review the [requirements](docs/REQUIREMENTS.md), [engineering addendum](docs/ADDENDUM-01.md) and [traceability matrix](docs/traceability.csv).
 
-## Health endpoints (admin listener)
-
-| Path | Purpose |
-| --- | --- |
-| `/healthz` | Liveness JSON |
-| `/livez` | Accepting traffic (not draining) |
-| `/readyz` | Readiness + demo `sowTopicCount` |
-| `/startupz` | Boot / topic visibility |
-| `/admin/v1/monitor` | Backend Monitor snapshot (counters, latency estimates, safety, multi-agent) |
-
-## Verification gates
-
-```bash
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
-RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
-cargo test --workspace --locked
-cargo run --locked -p volts-xtask --release -- verify --id W10_TURNKEY
-cargo run --locked -p volts-xtask --release -- verify --id V02   # … through V24, P01–P07, B01–B08, U01–U08, C01–C07, G01–G06, X01–X15
-cargo run --locked -p volts-xtask --release -- verify --id R6_E2E
-cargo run --locked -p volts-xtask --release -- verify --id R6_TAIL
-cargo run --locked -p volts-xtask --release -- verify --id P07
-VOLTS_FULL=1 cargo run --locked -p volts-xtask --release -- verify --id DESKTOP_ACCEPT
-cd clients/typescript && npm run build && npm test
-cd apps/console && npm run typecheck && npm run test && npm run build
-```
-
-Qualification guide: [`docs/operations/qualification.md`](docs/operations/qualification.md)
-
-## Documentation index
-
-| Doc | Description |
-|---|---|
-| [Requirements & plan](docs/REQUIREMENTS.md) | Draft 1.1 specification (Flux naming inside) |
-| [Engineering Addendum X01–X15](docs/ADDENDUM-01.md) | Engineering contracts |
-| [Architecture](docs/architecture/README.md) | Engine, protocol, replication |
-| [Operations](docs/operations/README.md) | Deploy, metrics, runbooks, qualification |
-| [Console guide](docs/console.md) | Operations Console UI |
-| [Runbooks](docs/runbooks/README.md) | Recovery, upgrade, DR |
-| [Traceability](docs/traceability.csv) | Requirement → test mapping |
-| [Agent instructions](AGENTS.md) | Contributor / agent commands |
-
-## License
-
-Apache-2.0 is *proposed* for original code. The owner has not decided the license; **no `LICENSE` file** until recorded ([ADR 0002](docs/decisions/0002-license-unresolved.md)).
+The protocol names `flux.json.v1` and `flux.bin.v1` retain the project's [original naming](docs/decisions/0001-project-naming-volts.md). The project license is [undecided](docs/decisions/0002-license-unresolved.md). The packages are intended for local builds.

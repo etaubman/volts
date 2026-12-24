@@ -1,8 +1,8 @@
-# VOLTS architecture and protocol reference (v1)
+# Volts wire examples and framing
 
 Canonical schemas: [`spec/v1/`](../spec/v1/). Historical subprotocol prefix `flux.*` is frozen per [ADR 0001](decisions/0001-project-naming-volts.md).
 
-This document complements the shorter [`protocol.md`](protocol.md) with framing detail, SOW semantics, and copy-paste wire examples. Client SDK notes in `protocol.md` still apply.
+Use the [JavaScript walkthrough](../examples/javascript/first-order.mjs) to run a complete exchange or consult the [protocol reference](protocol.md) for the HTTP API and client details.
 
 ## Architecture snapshot
 
@@ -13,9 +13,9 @@ sequenceDiagram
   participant O as volts-model oracle
   C->>B: HELLO
   B->>C: WELCOME (limits, epoch, policy)
-  C->>B: SUBSCRIBE (mode, filter, bookmark)
-  B->>C: SNAPSHOT_BEGIN / ROW / SNAPSHOT_END
-  B->>C: DELTA / OOF / PROGRESS (live)
+  C->>B: SUBSCRIBE (mode, where, bookmark)
+  B->>C: SNAPSHOT_BEGIN / ROWS / SNAPSHOT_END
+  B->>C: UPSERT / REMOVE (live)
   C->>B: PUBLISH
   B->>C: ACK
   B-.->O: conformance gates compare behavior
@@ -33,7 +33,7 @@ sequenceDiagram
 | Transport | Subprotocol | Path / framing |
 |---|---|---|
 | JSON WebSocket | `flux.json.v1` | `ws://host:9000/v1/ws` — one UTF-8 JSON object per text frame |
-| Binary WebSocket / TCP | `flux.bin.v1` | 40-byte big-endian header + extensions + payload (see `volts-protocol::HEADER_LEN`) |
+| Binary codec | `flux.bin.v1` | 40-byte big-endian header + extensions + payload (see `volts-protocol::HEADER_LEN`) |
 
 ### JSON frame rules
 
@@ -44,7 +44,7 @@ sequenceDiagram
 
 ### Binary header (summary)
 
-Big-endian layout: magic, version, command code, flags, header length, payload length, topic id hash, extensions. Decoder entry point: `volts_protocol::decode_binary_frame`. Golden fixture: `fixtures/binary/golden-welcome.bin` (gate `V15`).
+The big-endian header contains total length, version, command, flags, topic and subscription handles, source offset, ingest time and correlation. A four-byte extension length follows. Payload starts at byte `44 + extension_length`. See the [Rust decoder](../crates/volts-protocol/src/binary.rs) and [golden frame](../fixtures/binary/golden-welcome.bin).
 
 ## Session lifecycle (JSON)
 
@@ -75,7 +75,7 @@ Optional `HELLO.epoch` carries the highest leader epoch the client has seen; bro
 Successful commit:
 
 ```json
-{"op":"ACK","rid":"pub-1","level":"COMMITTED","offset":"42"}
+{"op":"ACK","rid":"pub-1","level":"APPLIED","achieved":"APPLIED","offset":"42"}
 ```
 
 Durable topics with `--replication-sync-ack` return `level":"APPLIED"` only after one replica has written the offset to its journal file (written, not fsynced; one replica, not a quorum).
@@ -89,15 +89,15 @@ Durable topics with `--replication-sync-ack` return `level":"APPLIED"` only afte
   "sid": "s-orders-emea",
   "topic": "orders",
   "mode": "snapshot_live",
-  "filter": "/region = 'EMEA' AND /status = 'WORKING'"
+  "where": "/region = 'EMEA' AND /status = 'WORKING'"
 }
 ```
 
 Typical server stream:
 
 1. `ACCEPTED` with subscription metadata.
-2. `SNAPSHOT_BEGIN` / `ROW` (snapshot rows matching filter at cut) / `SNAPSHOT_END`.
-3. Live `ROW` (upserts), `DELTA` (conditional patches), `OOF` (out-of-filter removals), `PROGRESS`.
+2. `SNAPSHOT_BEGIN`, zero or more `ROWS` batches matching the filter at the cut, then `SNAPSHOT_END`.
+3. Live `UPSERT` and `REMOVE` frames. A publisher can receive the corresponding `ACK` before or after delivery.
 
 Hand-worked oracle trace for filter + resume semantics: [`fixtures/hand-worked/f0-accepted.jsonl`](../fixtures/hand-worked/f0-accepted.jsonl).
 
@@ -115,16 +115,16 @@ A **topic** is a partitioned stream of keyed documents. The broker maintains a *
 
 Keyed mutations flow: `PUBLISH` → engine → SOW row update → fan-out to matching subscriptions. Conformance tests compare broker output to `volts-model` (not to external reference broker unless parity reference is attached).
 
-### Subscribe modes (starter)
+### Subscription options
 
-| `mode` | Behavior |
+| Option | Behavior |
 |---|---|
-| `snapshot_live` | SOW image at cut, then live updates |
-| Delta-capable profiles | `DELTA` frames with `delta:true` and `prev:"<version>"` (apply only when `prev` matches held version) |
+| `mode: "snapshot_live"` | SOW image at cut, then live updates |
+| `delta: true` | `UPSERT` frames with `delta:true` and `prev:"<version>"` (apply only when `prev` matches held version) |
 
 ### Delta subscribe
 
-Delta `UPSERT` replaces a full row when the subscriber already holds version `prev`. If a delta would skip past a change still held for a slow consumer, the broker disconnects with `SLOW_CLIENT` (`DeltaResync`) so the client resumes from its cursor.
+Merge a delta `UPSERT` into the current row only when its version matches `prev`. Request a fresh snapshot if the base is missing or stale. If a delta would skip past a change still held for a slow consumer, the broker disconnects with `SLOW_CLIENT` (`DeltaResync`) so the client resumes from its cursor.
 
 ### Protected Trader Desktop topics
 

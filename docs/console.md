@@ -4,6 +4,8 @@ The **Volts Operations Console** (`apps/console`) is a Vite SPA that connects to
 
 ## Run locally
 
+Use Rustup and Node.js 24 with npm. Run each block of commands from the repository root in its own terminal. The console imports the TypeScript client from this checkout.
+
 ```bash
 # Terminal 1 — broker
 cargo run --locked -p volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100
@@ -12,7 +14,8 @@ cargo run --locked -p volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.
 cargo run --locked -p volts-sim -- stream --url ws://127.0.0.1:9000/v1/ws --rate 2000 --events 50000
 
 # Terminal 3 — console
-cd apps/console && npm install && npm run dev
+(cd clients/typescript && npm ci && npm run build)
+(cd apps/console && npm ci && npm run dev)
 ```
 
 Open `http://127.0.0.1:8080`. The UI proxies API calls per `vite.config.ts`.

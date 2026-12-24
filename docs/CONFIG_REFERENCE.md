@@ -24,7 +24,7 @@ All settings for `volts-broker` (also `voltsd` entrypoint). Sources: CLI (`main.
 | `--auth-file` | none | JSON principals file |
 | `--tls-cert` | none | Requires `--tls-key` |
 | `--tls-key` | none | Requires `--tls-cert` |
-| `--demo` | false | Cold-start demo binds + seed |
+| `--demo` | false | Seed an in-memory demo on the configured ports |
 | `--demo-seed` | `42` | Showcase RNG seed |
 
 `--replicate-from` cannot combine with `--cluster-dir`. `--replication-sync-ack` requires `--data-dir`.
@@ -115,11 +115,12 @@ All settings for `volts-broker` (also `voltsd` entrypoint). Sources: CLI (`main.
 | `VOLTS_BROKER_WS` | simulator | `ws://broker:9000/v1/ws` |
 | `VOLTS_SIM_SEED` | simulator | `42` |
 | `VOLTS_SIM_RATE` | simulator | `2000` |
-| `VITE_BROKER_WS` | web console | `ws://127.0.0.1:9000/v1/ws` |
+
+The console uses its own origin. Nginx proxies WebSocket and admin requests to the broker service.
 
 ### Simulator (`tools/sim`)
 
-CLI flags (`--url`, `--rate`, `--events`, `--seed`) override env when present.
+Pass `--seed` before the `stream` subcommand. The simulator image supplies `--url`, `--rate` and `--seed` from the variables above.
 
 ## Runtime profile validation (`volts-policy`)
 
@@ -127,7 +128,7 @@ CLI flags (`--url`, `--rate`, `--events`, `--seed`) override env when present.
 |---|---|---|
 | Anonymous ingress | Allowed | Rejected |
 | Wildcard CORS | Allowed | Rejected |
-| TLS required | No | Yes (config must include listener material) |
+| TLS required | No | Yes in policy. Supply actual listener files separately |
 | Public bind without TLS | — | Rejected |
 
 ## Memory profile presets (`VoltsMemoryProfile`)

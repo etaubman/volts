@@ -1,6 +1,6 @@
 # Qualification & benchmarking
 
-All gates run through **`volts-xtask`** (offline after `cargo fetch`):
+Run the numbered release checks through **`volts-xtask`** from the repository root.
 
 ```bash
 cargo run --locked -p volts-xtask --release -- verify --id <GATE_ID>
@@ -14,9 +14,11 @@ Unsupported IDs exit nonzero with a fail-closed message. Evidence artifacts land
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
-cd clients/typescript && npm run build && npm test
-cd apps/console && npm run typecheck && npm run test && npm run build
+./scripts/test-sdks.sh
+(cd apps/console && npm ci && npm run typecheck && npm test && npm run build)
 ```
+
+The [example guide](../../examples/README.md) lists the toolchains for the live SDK tests. The first run downloads dependencies. The separate `R6_SDK` check exercises the golden binary fixture. Its optional language checks can be skipped when a compiler is missing.
 
 ## R6 production gates
 
@@ -110,3 +112,29 @@ cargo run --locked -p volts-xtask -- fixtures digest
 ## Traceability
 
 Requirement → test mapping: [`docs/traceability.csv`](../traceability.csv).
+
+## Feature matrix vs reference broker (summary)
+
+| Area | Volts (native gates) | reference broker comparative |
+|---|---|---|
+| SOW + filters + OOF | `V06`–`V10`, `C02` | Oracle-verified; external run `EXTERNAL_UNATTACHED` |
+| Durable journal / recovery | `V17`–`V19`, `P05` | Oracle-verified |
+| Views / joins / SQL admin | `V20`–`V22`, `U06` | Oracle-verified |
+| Queues / policy | `V21`–`V22`, `X08` | Oracle-verified |
+| HA / consensus | `V23`, `X13`–`X14` | Oracle-verified |
+| Console + qualification | `U05`, `R6_*`, `P07`, `V24` | Native; reference broker SDK parity blocked without reference |
+| Comparative perf ratios | `C04` lab | `C05` rejects claims without measured reference broker |
+
+Full matrix: [`docs/COVERAGE-MATRIX.md`](../COVERAGE-MATRIX.md) · [`spec/v1/coverage-matrix.json`](../../spec/v1/coverage-matrix.json)
+
+## Release roadmap
+
+| Release | Scope | Key exits |
+|---|---|---|
+| **R0** | Contracts, oracle, fixtures, offline CI | `V02`, traceability |
+| **R1** | Single-node WS broker, sim, console shell, demo | `V01`–`V12`, `P01`–`P03`, `U01`–`U05` |
+| **R2** | Durable journal, binary transport | `V13`–`V19`, `P04`–`P05` |
+| **R3** | Views, queues, policy, SQL admin | `V20`–`V22`, `P06`, `U06` |
+| **R4** | Raft, qualification packaging | `V23`–`V24`, `P07`, `U07` |
+| **R5** | reference parity matrix & gap closure | `C01`–`C07`, `G01`–`G06`, `U08` |
+| **R6** | Production hardening, console completion, tail/chaos/soak/SDK gates | `R6_E2E`, `R6_TAIL`, `R6_CHAOS`, `R6_SOAK`, `R6_SDK`, `DESKTOP_ACCEPT` |

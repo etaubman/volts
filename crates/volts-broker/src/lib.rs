@@ -4,7 +4,7 @@
 //! Operator demo profile: [`demo`] (`--demo` / `VOLTS_DEMO=1`).
 //! Wave 10 health probes: `/healthz`, `/livez`, `/readyz`, `/startupz`; Backend Monitor: `/admin/v1/monitor`.
 //!
-//! Protocol and SOW semantics: `docs/PROTOCOL.md` in the repository tree.
+//! Protocol and SOW semantics: `docs/wire-examples.md` in the repository tree.
 
 pub mod ack;
 pub mod ack_stream;

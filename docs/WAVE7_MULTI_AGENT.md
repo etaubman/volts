@@ -1,6 +1,6 @@
 # Wave 7 — Multi-agent showcase & copilot SOW depth
 
-Scope: `control-plane/volts/` only. Library entry point: `volts-agent`.
+The `volts-agent` crate provides the multi-agent tools.
 
 ## Collaboration channels
 
@@ -38,7 +38,6 @@ Demo cold-start seeds the three Wave 7 topics via `volts_broker::demo::ai_sow_to
 ## Tests
 
 ```bash
-cd control-plane/volts
 cargo test -p volts-agent --test wave7_multi_agent
 cargo test -p volts-agent
 ```

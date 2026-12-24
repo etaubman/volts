@@ -1,8 +1,8 @@
 # AI agent and desk SOW topic catalog
 
-Volts exposes **keyed SOW topics** for Trader Desktop (`td.*`), stack health, and the AI Agent Fleet (`agent.*`, `desk.state`). This document is the broker-side catalog for operators and integrators working under `control-plane/volts/`.
+Volts exposes **keyed SOW topics** for Trader Desktop (`td.*`), stack health, and the AI Agent Fleet (`agent.*`, `desk.state`). The standalone demo seeds these topics locally. Trader Desktop and Agent Fleet are optional external consumers or publishers.
 
-Wire transport: `flux.json.v1` WebSocket (`/v1/ws`), subscribe mode typically `snapshot_live` or stack-specific `SOW_AND_DELTA` aliases in TypeScript clients.
+Subscribe over `flux.json.v1` WebSocket (`/v1/ws`) with `mode: "snapshot_live"`.
 
 ## Envelope shapes (two families)
 
@@ -18,7 +18,7 @@ Used by `agent-fleet` live bridge and Trader Desktop ingest for high-frequency A
 | `emitted_at_ms` | i64 | Wall time (ms) |
 | `data` | object | Topic-specific payload |
 
-Rust reference: `crates/agent-fleet/src/live_bridge/sow_envelope.rs` (read-only; not modified in this crate).
+This envelope belongs to the external Agent Fleet bridge.
 
 ### 2. `volts-agent` typed envelope (guardrails + tooling)
 
@@ -115,7 +115,7 @@ Production payloads may add fields; consumers should honor `schemaVersion` / inn
 | `td.control` | Lossless | Commands + acks |
 | `td.control_ack` | Lossless | Protected (paired with control) |
 
-Publisher-side field shapes for the full execution stack are documented in the repository root `docs/protocols/volts-sow-topics.md` (read-only reference for integrators).
+For complete local sample documents see [the demo seed](../crates/volts-broker/src/demo/snapshot.rs).
 
 Trader Desktop broker service subscribes on connect to `td.quotes`, `td.orders`, `td.executions`, `td.control` and merges `agent.proposals` / `agent.decisions` into HITL UI state (`agentSowStore.ts` in trader-desktop).
 
@@ -144,7 +144,7 @@ Agent topics in demo mode are **volatile** (no `--data-dir`): restart clears unl
 }
 ```
 
-Trader Desktop uses the same pattern with optional `where` / `filter` predicates per symbol or desk.
+Trader Desktop uses the same pattern with optional `where` predicates per symbol or desk.
 
 ## How publishers emit (Agent Fleet)
 

@@ -1,6 +1,6 @@
 # Wave 8 — chaos, fuzzing, and adversarial AI safety (Slot 3)
 
-American English stakeholder summary for the VOLTS control plane (`control-plane/volts/`).
+These checks cover fault injection and agent safety in Volts.
 
 ## Threat model
 
@@ -31,7 +31,7 @@ Untrusted inputs arrive from:
 ## Operator visibility
 
 ```bash
-curl -s "http://127.0.0.1:19852/admin/v1/safety" | jq .
+curl -s "http://127.0.0.1:9100/admin/v1/safety" | jq .
 ```
 
 Returns Wave 8 counters, per-agent quota snapshot, and recent blocked adversarial attempts.
@@ -51,7 +51,6 @@ Returns Wave 8 counters, per-agent quota snapshot, and recent blocked adversaria
 ## Test commands
 
 ```bash
-cd control-plane/volts
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace

@@ -16,7 +16,6 @@ Volts treats performance evidence as **measured gates**, not marketing numbers. 
 Entry point:
 
 ```bash
-cd control-plane/volts
 cargo run --locked -p volts-xtask --release -- verify --id B01
 ```
 
@@ -148,7 +147,6 @@ See [`SOAK-AND-CHAOS.md`](SOAK-AND-CHAOS.md).
 ## Reproduce before/after a change
 
 ```bash
-cd control-plane/volts
 cargo run --locked -p volts-xtask --release -- verify --id B01
 cargo run --locked -p volts-xtask --release -- verify --id DESKTOP_ACCEPT
 cargo run --locked -p volts-xtask --release -- verify --id R6_TAIL

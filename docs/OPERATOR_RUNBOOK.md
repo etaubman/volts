@@ -7,19 +7,18 @@ Turnkey paths for local demos, health checks, seeded showcase data, graceful shu
 No Docker required. In-memory broker, loopback binds, deterministic AI + `td.*` seed:
 
 ```bash
-cd control-plane/volts
 cargo run --locked -p volts-broker --release -- --demo
 ```
 
 | Setting | Value |
 |---|---|
-| WebSocket | `ws://127.0.0.1:19851/v1/ws` |
-| Admin HTTP | `http://127.0.0.1:19852` |
+| WebSocket | `ws://127.0.0.1:9000/v1/ws` |
+| Admin HTTP | `http://127.0.0.1:9100` |
 | Seed | `42` (override with `--demo-seed N`) |
 | Data | Volatile (no `--data-dir`) |
 | Generation | `demo-g-{seed}` |
 
-Optional custom seed:
+For a different seed, use the following command. Pass `--ws-bind 127.0.0.1:19851 --admin-bind 127.0.0.1:19852` if a desktop integration expects those ports.
 
 ```bash
 cargo run --locked -p volts-broker --release -- --demo --demo-seed 9001
@@ -31,7 +30,7 @@ On startup the broker calls `seed_demo_showcase`: showcase quotes, orders, execu
 
 ### Docker compose (broker + sim + console)
 
-From `control-plane/volts`:
+Run from the repository root with the local broker stopped.
 
 ```bash
 docker compose up --build
@@ -55,7 +54,7 @@ docker compose up --build
 Demo readiness example:
 
 ```bash
-curl -fsS http://127.0.0.1:19852/readyz | jq .
+curl -fsS http://127.0.0.1:9100/readyz | jq .
 ```
 
 Expect `"status": "ready"` once seeding completes (usually < 1s).
@@ -78,7 +77,7 @@ curl -fsS http://127.0.0.1:9100/metrics
 Reset example:
 
 ```bash
-curl -fsS -X POST http://127.0.0.1:19852/admin/v1/demo/reset_demo -H 'Content-Type: application/json' -d '{}'
+curl -fsS -X POST http://127.0.0.1:9100/admin/v1/demo/reset_demo -H 'Content-Type: application/json' -d '{}'
 ```
 
 ## Graceful shutdown
@@ -103,7 +102,7 @@ Startup diagnostics (topology, WAL sync mode, hugepages) log once at boot under 
 
 | Symptom | Likely cause | Recovery |
 |---|---|---|
-| `readyz` never 200 | Port conflict on 19851/19852 or 9000/9100 | Free port or change `--ws-bind` / `--admin-bind` |
+| `readyz` never 200 | Port conflict on 9000/9100 | Free port or change `--ws-bind` / `--admin-bind` |
 | Second broker exits on start | `data_dir` file lock | Run single writer per partition directory |
 | `HELLO` fails / wrong subprotocol | Client not using `flux.json.v1` | Fix URL path `/v1/ws` and subprotocol |
 | `NOT_LEADER` after failover | Stale epoch or fenced node | Reconnect using `leaderWs` from error; run promote/fence per [`protocol.md`](protocol.md) |
@@ -111,7 +110,7 @@ Startup diagnostics (topology, WAL sync mode, hugepages) log once at boot under 
 | `BUSY` on bookmark replay | Catch-up barrier exceeded | Retry; raise `VOLTS_SNAPSHOT_CATCHUP_BYTES` or memory profile |
 | `CORRUPT_LOG` on durable topic | WAL fsync failure | Restore from checkpoint; see [`runbooks/recovery.md`](runbooks/recovery.md) |
 | Demo reset 404 | Broker not started with `--demo` | Restart with `--demo` flag |
-| Empty AI topics in UI | Not subscribed / wrong port | Point TD at `19851` in demo or re-run reset |
+| Empty AI topics in UI | Not subscribed / wrong port | Point TD at `9000` in demo or re-run reset |
 
 ## Production single-node (non-demo)
 
@@ -132,13 +131,11 @@ See [`SECURITY_AND_AUTH.md`](SECURITY_AND_AUTH.md) and [`CONFIG_REFERENCE.md`](C
 ## Verification commands (operator)
 
 ```bash
-cd control-plane/volts
 cargo fmt --all -- --check
-cargo clippy --all-targets -- -D warnings
-cargo doc --no-deps
-cargo test
-cargo test --doc
-bash ../../scripts/check-markdown-links.sh
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo doc --no-deps --locked
+cargo test --workspace --locked
+./examples/run rust
 ```
 
 Evidence gates: [`operations/qualification.md`](operations/qualification.md).

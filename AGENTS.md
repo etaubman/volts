@@ -36,7 +36,9 @@
 | `crates/volts-wasm` | Sandboxed WASM transform isolation (X11) |
 | `crates/volts-parity` | reference parity matrix, differential harness, perf lab, C01–C05 |
 | `tools/sim` | Deterministic synthetic event generator |
-| `clients/typescript` | TypeScript wire client SDK |
+| `clients/` | TypeScript, Python, C, C++, Java and C# SDKs |
+| `crates/volts-ffi` | Shared library for C and C++ |
+| `examples/` | Runnable client examples and isolated broker launcher |
 | `apps/console` | Embedded operations UI shell |
 | `xtask` (`volts-xtask`) | Verification runner, fixture digests, C01 parity reports |
 | `tests/conformance` | V02 and contract tests |
@@ -47,7 +49,7 @@
 | `docs/ADDENDUM-01.md` | Engineering Addendum 01 (X01–X15) |
 | `docs/traceability.csv` | Requirement → test mapping |
 
-## Commands (offline, after `cargo fetch`)
+## Commands from the repository root
 
 ```bash
 cargo fmt --all -- --check
@@ -59,8 +61,9 @@ cargo run --locked -p volts-xtask --release -- r3-evidence
 cargo run --locked -p volts-xtask --release -- r4-evidence
 cargo run --locked -p volts-xtask --release -- r5-evidence
 cargo run --locked -p volts-xtask --release -- r4-release-bundle
-cd clients/typescript && npm run build && npm test
-cd apps/console && npm run typecheck && npm run build
+./scripts/test-sdks.sh  # All live examples and SDK tests, see examples/README.md
+(cd clients/typescript && npm ci && npm run build && npm test)
+(cd apps/console && npm ci && npm run typecheck && npm test && npm run build)
 docker compose config --quiet
 cargo run --locked -p volts-xtask -- fixtures digest
 cargo run --locked -p volts-xtask -- parity inventory --reference ./private/reference.toml

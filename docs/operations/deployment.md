@@ -34,13 +34,13 @@ CLI flag `--profile` selects `RuntimeProfile`:
 | Profile | CLI value | Behavior |
 |---|---|---|
 | Dev | `dev` | Local CORS for console (`127.0.0.1:8080`), anonymous ingress allowed, TLS off |
-| Production hardened | `prod` or `hardened` | TLS required, no wildcard CORS, anonymous ingress denied |
+| Production hardened | `prod` or `hardened` | Restricted CORS and hardened policy defaults. Configure TLS and authentication separately |
 
 Configuration struct: `volts_policy::RuntimeProfileConfig` (`dev_defaults()` / `prod_defaults()`). Validation runs at broker startup via `BrokerConfig::validate_profile()`.
 
-### TLS / mTLS
+### TLS
 
-Prod profile sets `require_tls: true` and expects `tls: Some(TlsListenerConfig::…)` with certificate material validated by `TlsListenerConfig::validate()`. Terminate TLS at the broker or an ingress proxy; when terminating upstream, keep admin and WebSocket paths consistent with your `VITE_BROKER_*` console env vars.
+The production policy describes the intended deployment. Configure the actual client listener with `--tls-cert` and `--tls-key` and set `--auth-file` separately. See [security and authentication](../SECURITY_AND_AUTH.md).
 
 ### Auth / RBAC
 
@@ -57,7 +57,8 @@ Dev allows `*` and local console origins. Prod allows an explicit origin list on
 ## Operations Console (dev proxy)
 
 ```bash
-cd apps/console && npm install && npm run dev
+(cd clients/typescript && npm ci && npm run build)
+(cd apps/console && npm ci && npm run dev)
 ```
 
 Vite proxies `/v1/ws`, `/admin`, `/metrics`, `/healthz`, `/readyz`, `/stats` to `127.0.0.1:9000` / `9100` (see `apps/console/vite.config.ts`).
