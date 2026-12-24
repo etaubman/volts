@@ -70,14 +70,17 @@ pub fn validate_claims(
     } else {
         "UNDERPOWERED"
     };
+    let blocked_comparative = claims
+        .iter()
+        .filter(|c| {
+            (c.claim_type.contains("reference") || c.claim_type.contains("comparative"))
+                && c.reference_metric.is_none()
+        })
+        .count();
     let qualification_ok = validations.iter().all(|v| v.verdict != "REJECTED_INVALID")
         && paired.pass
         && tool_health == "OK"
-        && rejected
-            == claims
-                .iter()
-                .filter(|c| c.reference_metric.is_none())
-                .count();
+        && rejected == blocked_comparative;
     let status = if validations.iter().any(|v| v.verdict == "REJECTED_INVALID") {
         "FAIL"
     } else if qualification_ok {
