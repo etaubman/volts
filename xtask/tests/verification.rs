@@ -340,3 +340,23 @@ fn derived_stream_replay_resumes_after_the_saved_cut() {
     assert_eq!(group["hotDependents"], 2000);
     assert_ne!(group["joinDigest"], group["groupDigest"]);
 }
+
+#[test]
+fn license_report_rejects_missing_or_inconsistent_notices() {
+    let w = Workspace::new(&[
+        "LICENSE",
+        "clients/typescript/LICENSE",
+        "clients/python/LICENSE",
+        "website/LICENSE.txt",
+    ]);
+    let args = ["licenses"];
+    let report = success(w.command(&args));
+    assert!(report.contains("workspace_crates=MIT"));
+
+    fs::write(w.0.path().join("website/LICENSE.txt"), "MIT License\n").unwrap();
+    w.reject(&args, "website/LICENSE.txt differs from LICENSE");
+    fs::write(w.0.path().join("LICENSE"), "MIT License\n").unwrap();
+    w.reject(&args, "expected the MIT license");
+    fs::remove_file(w.0.path().join("LICENSE")).unwrap();
+    w.reject(&args, "read LICENSE");
+}

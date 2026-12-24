@@ -61,4 +61,4 @@ This is the user guide for Volts, published at https://volts.ethantaubman.com/. 
 - [HTTP endpoints](https://volts.ethantaubman.com/#http): Look up the broker's 37 admin-listener routes and the separate client WebSocket upgrade, including the reads that can open a topic or advance a sampling interval.
 - [Error codes](https://volts.ethantaubman.com/#errors): Decide whether a failure affected the connection, a single write or the subscriber’s local copy before choosing a recovery action.
 - [Tools and verification](https://volts.ethantaubman.com/#tools): Use reproducible fixtures to check your code, then test a real subscriber against an isolated development broker.
-- [About this guide](https://volts.ethantaubman.com/#about): A field guide to Volts JSON v1 for application developers and broker operators.
+- [About this guide](https://volts.ethantaubman.com/#about): A field guide to Volts JSON v1 for application developers and broker operators. Includes the [MIT License](https://volts.ethantaubman.com/LICENSE.txt) and font notices.

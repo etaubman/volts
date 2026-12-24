@@ -55,7 +55,7 @@ enum Commands {
         #[command(subcommand)]
         action: ParityAction,
     },
-    /// Dependency license inventory stub.
+    /// Check the project notice and report the workspace license.
     Licenses,
     /// Emit R1 release evidence and refresh traceability.
     R1Evidence,
@@ -99,7 +99,15 @@ fn main() -> Result<()> {
             ParityAction::Inventory { reference } => parity::inventory(&reference),
             ParityAction::Report { formats } => parity::report(&formats),
         },
-        Commands::Licenses => parity::licenses_stub(),
+        Commands::Licenses => {
+            release::verify_license()?;
+            println!(
+                "license_decision={} (see LICENSE)",
+                env!("CARGO_PKG_LICENSE")
+            );
+            println!("workspace_crates={}", env!("CARGO_PKG_LICENSE"));
+            Ok(())
+        }
         Commands::R1Evidence => {
             r1_gates::write_r1_evidence()?;
             r1_gates::update_traceability()

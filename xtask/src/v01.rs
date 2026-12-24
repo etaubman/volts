@@ -18,9 +18,7 @@ pub fn verify_v01() -> Result<()> {
             bail!("V01 FAIL: missing required path {path}");
         }
     }
-    if Path::new("LICENSE").exists() {
-        bail!("V01 FAIL: LICENSE must not be present (ADR 0002)");
-    }
+    crate::release::verify_license().context("V01 FAIL: project license")?;
 
     let compose_text = std::fs::read_to_string("docker-compose.yml")?;
     if !compose_text.contains("127.0.0.1:8080") || !compose_text.contains("127.0.0.1:9000") {

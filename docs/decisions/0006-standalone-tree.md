@@ -10,7 +10,7 @@ The base of the standalone update is the `control-plane/volts` tree at `3ca8e944
 - Keep the [agent state test vectors](../../fixtures/agent-sow-v2) beside the other fixtures. The seven valid examples and one invalid schema case come from `qualification/contracts` at the same source revision.
 - Use `volts-broker` as the default executable for the broker package and retain the `voltsd` alias. The CLI uses ports 9000 and 9100 even with `--demo`. Specify different addresses explicitly.
 - Keep the [protocol reference](../protocol.md) and [wire examples](../wire-examples.md) in files with distinct names so case-insensitive filesystems can check out both.
-- Build clients from the checkout. The [SDK checks](../../scripts/test-sdks.sh) exercise live sessions separately from the release fixture checks. The [license decision](0002-license-unresolved.md) remains open.
+- Build clients from the checkout. The [SDK checks](../../scripts/test-sdks.sh) exercise live sessions separately from the release fixture checks. See [ADR 0002](0002-mit-license.md) for the project license and distribution requirements.
 
 ## Reference terminology
 

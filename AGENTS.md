@@ -79,7 +79,7 @@ Unsupported phase IDs must exit nonzero with a clear message.
 
 - Do not add networking, production matcher, persistence, clustering, or performance claims in F0.
 - Preserve existing owner-approved content; record conflicts in `docs/decisions/`.
-- No `LICENSE` file until the owner decides (see ADR 0002).
+- Keep the [MIT notice](LICENSE) with distributions and preserve third-party notices. See [ADR 0002](docs/decisions/0002-mit-license.md).
 - PRs must list scope, test commands, evidence, and risks.
 
 ## Conflicts with requirements text

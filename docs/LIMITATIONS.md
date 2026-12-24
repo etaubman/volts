@@ -4,7 +4,6 @@ Use the repository checks to establish what works for a specific build. Producti
 
 ## Product scope
 
-- The public license decision remains open under [ADR 0002](decisions/0002-license-unresolved.md).
 - The R5 native checks (`C01`–`C07`, `G01`–`G06`, `U08`, `X15`) include comparisons with an independent oracle. Full parity claims require separate measurements against a reference broker on a qualified host. Consult the [coverage matrix](COVERAGE-MATRIX.md).
 - The [SDK checks](../scripts/test-sdks.sh) exercise live examples and language-specific tests. The `R6_SDK` gate checks binary codec fixtures. Review the [implementation plan](REQUIREMENTS.md#19-implementation-plan) for the wider qualification scope.
 - A default local broker keeps state in memory. Configure `--data-dir` to retain a journal, then verify [receipt levels](RECEIPT_LEVELS.md). A successful publish can precede the local disk sync.

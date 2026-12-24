@@ -5611,9 +5611,13 @@ The [SDK examples](https://volts.ethantaubman.com/#examples) come from the progr
 
 The [benchmark results](https://volts.ethantaubman.com/#performance) come from separate archived release measurements on 23 December 2026 at build `f320d36d`. The diagrams explain implementation behaviour. Test failover, durability and operating limits on the intended deployment.
 
+### Project license
+
+Volts, its SDKs, examples and documentation are available under the [MIT License](https://volts.ethantaubman.com/LICENSE.txt). Include the copyright and permission notice when redistributing copies or substantial portions of the software. Third-party dependencies retain their own licenses.
+
 ### Typography and credits
 
-The guide uses the Volts artwork, Space Grotesk, Inter and DM Mono.
+The guide uses the Volts artwork, Space Grotesk, Inter and DM Mono. Each typeface has its own notice below.
 
 **DM Mono · SIL Open Font License**
 

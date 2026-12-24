@@ -60,4 +60,4 @@ cargo run --locked -p volts-xtask --release -- verify --id V24
 cargo run --locked -p volts-xtask --release -- r4-release-bundle
 ```
 
-Inspect `target/evidence/V24/manifest.json` for the rehearsal result. The [bundle manifest](../xtask/src/release.rs) contains binary and lockfile digests plus the SBOM component count. Record the deployed image digest separately. Run the [qualification checks](operations/qualification.md) independently of packaging.
+Inspect `target/evidence/V24/manifest.json` for the rehearsal result. The [bundle manifest](../xtask/src/release.rs) contains SHA-256 digests for the binaries, lockfiles and [MIT notice](../LICENSE), plus the SBOM component count. Keep `LICENSE` with the binaries when redistributing them. Record the deployed image digest separately. Run the [qualification checks](operations/qualification.md) independently of packaging.

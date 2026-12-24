@@ -42,7 +42,7 @@ The operations UI and demo are required product deliverables. All data flows thr
 | Decision | Default | Revisit trigger |
 |---|---|---|
 | Packaging | Cargo workspace, separately packaged TypeScript client, admin UI and simulator in the same repository | Owner chooses extraction or independent publication |
-| License | Apache-2.0 proposed for original code. Inventory each dependency and its license. | Owner decides project license and publication. Do not publish packages or grant a license on the owner's behalf. |
+| License | [MIT](../LICENSE) for original code, as recorded in [ADR 0002](decisions/0002-mit-license.md). Inventory each dependency and its license. | The owner decides package publication separately. |
 | Ordering | One partition per topic for R1. Partition order everywhere. | Cross-topic order required by a named workflow |
 | Protocol | JSON text WebSocket first, binary framing later | Measured encoding or bandwidth cost |
 | Durability | Explicitly volatile R1, locally durable R2, quorum profile R4 | Recovery objectives change |
@@ -51,7 +51,7 @@ The operations UI and demo are required product deliverables. All data flows thr
 | Identity | Local synthetic principal for loopback demo only | Remote or multi-user use requires authenticated mode |
 | Delivery | Every event by default. Explicit current-state optimization per subscription. | Consumer opts into a different documented contract |
 
-Product decisions still requiring owner ratification include name, license, release visibility, final hardware and SLOs, geographic topology, tenant isolation requirements, archive obligations and production risk approval. Development may proceed on the local defaults. Track decisions as ADRs with date, alternatives, consequences, rollback and tests.
+Product decisions still requiring owner ratification include release visibility, final hardware and SLOs, geographic topology, tenant isolation requirements, archive obligations and production risk approval. Development may proceed on the local defaults. Track decisions as ADRs with date, alternatives, consequences, rollback and tests.
 
 ## 3. Runtime and component ownership
 

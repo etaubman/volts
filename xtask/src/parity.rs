@@ -124,9 +124,3 @@ pub fn report(formats: &[String]) -> Result<()> {
     }
     Ok(())
 }
-
-pub fn licenses_stub() -> Result<()> {
-    println!("license_decision=UNRESOLVED (see docs/decisions/0002-license-unresolved.md)");
-    println!("workspace_crates=UNLICENSED");
-    Ok(())
-}

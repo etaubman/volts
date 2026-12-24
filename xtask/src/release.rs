@@ -10,6 +10,30 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use walkdir::WalkDir;
 
+/// npm, Python builds and the static site each ship from a subdirectory.
+/// Keep their standalone notices in sync with the repository root.
+pub fn verify_license() -> Result<()> {
+    let notice = fs::read_to_string("LICENSE").context("read LICENSE")?;
+    if env!("CARGO_PKG_LICENSE") != "MIT"
+        || notice.lines().next() != Some("MIT License")
+        || !notice.contains("Permission is hereby granted")
+        || !notice.contains("WITHOUT WARRANTY OF ANY KIND")
+    {
+        bail!("expected the MIT license in Cargo.toml and LICENSE (ADR 0002)");
+    }
+    for path in [
+        "clients/typescript/LICENSE",
+        "clients/python/LICENSE",
+        "website/LICENSE.txt",
+    ] {
+        let copy = fs::read_to_string(path).with_context(|| format!("read {path}"))?;
+        if !notice.lines().eq(copy.lines()) {
+            bail!("{path} differs from LICENSE");
+        }
+    }
+    Ok(())
+}
+
 pub fn write_r4_evidence() -> Result<()> {
     let dir = Path::new("target/evidence/R4");
     fs::create_dir_all(dir)?;
@@ -25,6 +49,7 @@ pub fn write_r4_evidence() -> Result<()> {
 }
 
 pub fn r4_release_bundle() -> Result<()> {
+    verify_license()?;
     let bundle = Path::new("target/release-bundle");
     if bundle.exists() {
         fs::remove_dir_all(bundle)?;
@@ -38,6 +63,7 @@ pub fn r4_release_bundle() -> Result<()> {
     let cli = latest_binary("volts-cli")?;
     fs::copy(&broker, bundle.join("volts-broker"))?;
     fs::copy(&cli, bundle.join("volts-cli"))?;
+    fs::copy("LICENSE", bundle.join("LICENSE"))?;
 
     let sbom = generate_sbom()?;
     fs::write(
@@ -49,6 +75,7 @@ pub fn r4_release_bundle() -> Result<()> {
         "release": "R4",
         "brokerSha256": file_sha256(&bundle.join("volts-broker"))?,
         "cliSha256": file_sha256(&bundle.join("volts-cli"))?,
+        "licenseSha256": file_sha256(&bundle.join("LICENSE"))?,
         "cargoLockSha256": file_sha256(Path::new("Cargo.lock"))?,
         "npmLocks": npm_lock_digests()?,
         "sbomComponents": sbom["components"].as_array().map(|a| a.len()).unwrap_or(0),

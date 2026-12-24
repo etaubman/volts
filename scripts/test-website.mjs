@@ -15,7 +15,7 @@ try {
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   page.on("console", (msg) => {
-    if (msg.type() === "error") errors.push(msg.text());
+    if (msg.type() === "error") errors.push(`${msg.location().url} ${msg.text()}`);
   });
 
   // Intercept every request before it leaves Chromium. Only static files below /guide/ may load.
@@ -67,6 +67,16 @@ try {
     await page.locator("#page-" + name).waitFor();
   }
   for (const chapter of chapters) await openChapter(chapter);
+
+  await openChapter("about");
+  // Fetch the linked text in the guide's page so the browser stays under /guide/.
+  const link = page.getByRole("link", { name: "MIT License", exact: true });
+  assert.equal(await link.getAttribute("href"), "LICENSE.txt");
+  const notice = await readFile(new URL("../LICENSE", root), "utf8");
+  assert.equal(await link.evaluate(async (a) => (await fetch(a.href)).text()), notice);
+  for (const guide of [index, full]) {
+    assert.ok(guide.includes("[MIT License](https://volts.ethantaubman.com/LICENSE.txt)"));
+  }
 
   await openChapter("home");
   await page.click("#theme");

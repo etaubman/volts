@@ -97,4 +97,8 @@ Open [the console](http://127.0.0.1:8080), select **Live Stream** and inspect an
 - [Test changes](docs/operations/qualification.md) and review the [requirements](docs/REQUIREMENTS.md), [engineering addendum](docs/ADDENDUM-01.md) and [traceability matrix](docs/traceability.csv).
 - [Get the Volts logos and repository artwork](docs/brand/README.md).
 
-The protocol names `flux.json.v1` and `flux.bin.v1` retain the project's [original naming](docs/decisions/0001-project-naming-volts.md). The project license is [undecided](docs/decisions/0002-license-unresolved.md). Build the SDKs from this checkout.
+The protocol names `flux.json.v1` and `flux.bin.v1` retain the project's [original naming](docs/decisions/0001-project-naming-volts.md).
+
+## License
+
+Volts, its SDKs, examples and documentation are available under the [MIT License](LICENSE). Include the copyright and permission notice when redistributing copies or substantial portions of the software. Third-party dependencies and [bundled fonts](docs/brand/README.md) retain their own licenses.

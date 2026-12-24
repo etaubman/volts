@@ -4,6 +4,7 @@ COPY . .
 RUN cargo build --locked --release -p volts-sim
 
 FROM debian:bookworm-slim
+COPY --chmod=0644 LICENSE /LICENSE
 COPY --from=build /src/target/release/volts-sim /usr/local/bin/volts-sim
 USER nobody
 ENV VOLTS_BROKER_WS=ws://broker:9000/v1/ws

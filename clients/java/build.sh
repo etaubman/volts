@@ -15,4 +15,4 @@ else
   echo "$sha  $gson" | shasum -a 256 --check
 fi
 javac --release 17 -cp "$gson" -d target/java/classes clients/java/src/volts/client/*.java
-jar --create --file target/java/volts.jar -C target/java/classes .
+jar --create --file target/java/volts.jar -C target/java/classes . -C . LICENSE
