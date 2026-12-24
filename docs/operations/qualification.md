@@ -32,7 +32,7 @@ npm ci --prefix apps/console
 npm --prefix apps/console run coverage
 ```
 
-The Rust script clears prior workspace coverage artifacts, measures the test suite and writes `target/llvm-cov/html/index.html`. Set `EXTENDED=1` to include the longer loopback workloads for replay, transport, queries, journal recovery and other broker operations. Their assertions check delivery and report contents. Use release builds for performance measurements. The ordinary Cargo run also checks doctests.
+The Rust script clears prior workspace coverage artifacts, measures the test suite and writes `target/llvm-cov/html/index.html`. Set `EXTENDED=1` to include the longer loopback workloads for replay, transport, queries, journal recovery and other broker operations. Their assertions check delivery and report contents. Run `cargo test --workspace --lib --locked -- --ignored` for the four optional library checks. Use release builds for performance measurements. The ordinary Cargo run also checks doctests.
 
 The SDK check runs all live examples first. Each client suite then tests protocol behavior on its own, including malformed frames and disconnects. Use Python 3.11 or newer and GCC with gcov for the native tests. The coverage option installs its Python, Java and .NET reporting tools locally under `target/`.
 

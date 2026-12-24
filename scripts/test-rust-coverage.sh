@@ -4,11 +4,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-args=(--workspace --locked --no-report)
 cargo llvm-cov clean --workspace
-cargo llvm-cov "${args[@]}" --no-fail-fast
+cargo llvm-cov --workspace --locked --no-report --no-fail-fast
 if [[ ${EXTENDED:-0} == 1 ]]; then
-  cargo llvm-cov "${args[@]}" --no-clean --test stress_cli -- --ignored
+  cargo llvm-cov --workspace --locked --no-clean --test stress_cli --summary-only -- --ignored
+else
+  cargo llvm-cov report --summary-only
 fi
-cargo llvm-cov report --summary-only
 cargo llvm-cov report --html
