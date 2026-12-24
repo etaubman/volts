@@ -104,6 +104,7 @@ async fn f2_strict_durable_publish_waits_for_durable_achieved() {
         "strict client must not get WRITTEN-only acknowledgement: {ack}"
     );
     broker.stop();
+    std::env::remove_var("VOLTS_WAL_SYNC_MODE");
 }
 
 // --- F3: retry identity binds payload, not only key --------------------------------

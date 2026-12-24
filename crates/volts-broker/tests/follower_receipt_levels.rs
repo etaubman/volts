@@ -2,8 +2,10 @@
 
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+static WAL_SYNC_ENV: Mutex<()> = Mutex::new(());
 
 use futures_util::{SinkExt, StreamExt};
 use serde_json::json;
@@ -12,6 +14,8 @@ use tokio_tungstenite::{connect_async, tungstenite::Message};
 use volts_broker::{wal_lane::WalSyncMode, BrokerConfig, BrokerRuntime};
 
 async fn start(data_dir: &Path, env: &[(&str, &str)]) -> String {
+    let _env = WAL_SYNC_ENV.lock().unwrap();
+    std::env::remove_var("VOLTS_WAL_SYNC_MODE");
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     drop(listener);
@@ -81,6 +85,7 @@ async fn durable_publish_ack_carries_achieved_at_least_written() {
 
 #[tokio::test]
 async fn inline_wal_mode_requires_data_dir_at_startup() {
+    let _env = WAL_SYNC_ENV.lock().unwrap();
     std::env::set_var("VOLTS_WAL_SYNC_MODE", "inline");
     let err = volts_broker::wal_lane::effective_for_data_dir(false).unwrap_err();
     assert!(err.contains("data-dir"));
