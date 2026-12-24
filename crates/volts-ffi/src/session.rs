@@ -143,7 +143,7 @@ pub unsafe extern "C" fn volts_session_open(
 }
 
 /// # Safety
-/// The session must be live. The returned string is borrowed until close.
+/// A non-null session must be live. The returned string is borrowed until close.
 #[no_mangle]
 pub unsafe extern "C" fn volts_session_welcome(session: *const Session) -> *const c_char {
     ffi(ptr::null(), || {
@@ -185,7 +185,7 @@ unsafe fn send(session: *mut Session, frame: String) -> Result<i32> {
 }
 
 /// # Safety
-/// Supply an exclusive open session and a NUL-terminated JSON command.
+/// Non-null arguments must be an exclusive open session and a NUL-terminated JSON command.
 #[no_mangle]
 pub unsafe extern "C" fn volts_session_send(session: *mut Session, frame: *const c_char) -> i32 {
     ffi(-1, || unsafe { send(session, text(frame)?.to_owned()) })
@@ -236,7 +236,7 @@ pub unsafe extern "C" fn volts_session_publish(
 }
 
 /// # Safety
-/// Supply an exclusive open session and a writable frame. All returned strings
+/// Non-null arguments must be an exclusive open session and a writable frame. All returned strings
 /// are borrowed until the next read on this session or session close.
 #[no_mangle]
 pub unsafe extern "C" fn volts_session_next(session: *mut Session, out: *mut Frame) -> i32 {
@@ -283,6 +283,16 @@ mod tests {
         accept_hdr,
         handshake::server::{Request, Response},
     };
+
+    #[test]
+    fn panics_are_reported_as_failures_at_the_ffi_boundary() {
+        let status = ffi(-1, || panic!("test panic"));
+        assert_eq!(status, -1);
+        assert_eq!(
+            unsafe { text(crate::volts_last_error()).unwrap() },
+            "unexpected client failure"
+        );
+    }
 
     #[test]
     fn last_error_belongs_to_the_calling_thread() {
@@ -335,6 +345,8 @@ mod tests {
             ] {
                 socket.send(Message::Text(frame.to_string())).unwrap();
             }
+            let raw = socket.read().unwrap().into_text().unwrap();
+            assert_eq!(raw, r#"{"op":"UNSUBSCRIBE","rid":"u","sid":"book"}"#);
             assert!(matches!(socket.read().unwrap(), Message::Close(_)));
         });
 
@@ -382,6 +394,8 @@ mod tests {
             assert_eq!(text(ack.rid).unwrap(), "fill");
             assert_eq!(text(ack.level).unwrap(), "APPLIED");
             assert_eq!(text(ack.offset).unwrap(), "12");
+            let raw = cr#"{"op":"UNSUBSCRIBE","rid":"u","sid":"book"}"#;
+            assert_eq!(volts_session_send(session, raw.as_ptr()), 0);
             volts_session_close(session);
         }
         server.join().unwrap();

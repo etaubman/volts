@@ -17,3 +17,19 @@ test("section 12 window fixture", () => {
   assert.equal(w10.low, 100n);
   assert.equal(w10.vwapMilli, 1_020_000n);
 });
+
+test("ignore invalid and repeated trades without losing precision", () => {
+  const first = { ...fixture[1], sourceSeq: 2n ** 58n, quantity: 3n };
+  const result = windowStats([
+    { ...first, quantity: 0n },
+    first,
+    { ...first, price: 1_000n },
+    { ...first, sourceSeq: first.sourceSeq + 1n, price: 80n, quantity: 1n },
+    { ...first, sourceSeq: first.sourceSeq + 2n, relSecs: 1 },
+    { ...first, sourceSeq: first.sourceSeq + 3n, quantity: -1n },
+  ], "A", 10);
+  assert.deepEqual(result, { high: 100n, low: 80n, volume: 4n, vwapMilli: 950_000n });
+  assert.deepEqual(windowStats(fixture, "X", 10), {
+    high: undefined, low: undefined, volume: 0n, vwapMilli: undefined,
+  });
+});

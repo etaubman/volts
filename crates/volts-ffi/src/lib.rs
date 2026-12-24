@@ -2,6 +2,8 @@
 
 #![allow(clippy::manual_c_str_literals)]
 
+#[cfg(test)]
+mod abi_tests;
 mod session;
 
 use std::cell::RefCell;
@@ -38,7 +40,8 @@ pub extern "C" fn volts_last_error() -> *const c_char {
 /// Decode a `flux.bin.v1` frame. Returns payload length or negative error code.
 ///
 /// # Safety
-/// `data` must point to `len` valid bytes. `out_payload` must point to `out_cap` writable bytes when non-null.
+/// Non-null `data` must point to `len` valid bytes. Non-null `out_payload`
+/// must point to `out_cap` writable bytes.
 #[no_mangle]
 pub unsafe extern "C" fn volts_decode_frame(
     data: *const u8,
@@ -101,7 +104,7 @@ pub unsafe extern "C" fn volts_golden_welcome_frame(out: *mut u8, out_cap: usize
 /// Validate UTF-8 JSON payload starts with WELCOME op. Returns 0 on success.
 ///
 /// # Safety
-/// `payload` must be a null-terminated valid UTF-8 C string.
+/// Non-null `payload` must point to a readable, NUL-terminated byte string.
 #[no_mangle]
 pub unsafe extern "C" fn volts_validate_welcome_json(payload: *const c_char) -> i32 {
     if payload.is_null() {

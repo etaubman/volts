@@ -151,3 +151,58 @@ test("pending frames are byte-bounded and overflow asks for a resync", () => {
   assert.equal(s.overflows, 1);
   assert.equal(epoch.needsResync(), true);
 });
+
+test("non-data progress advances delivery sequence, bad keys cannot change the view", () => {
+  const { epoch, next } = opened();
+  epoch.apply({ op: "PROGRESS", dseq: next(), through: { "0": "88" } });
+  epoch.apply({ op: "UPSERT", dseq: next() });
+  epoch.apply({ op: "FETCH_KEY", version: "3" });
+  epoch.apply({ op: "UPSERT", key: "A", version: 88, dseq: next() });
+  epoch.apply({ op: "UPSERT", key: "A", delta: true, prev: 88n, version: 89, dseq: next() });
+  assert.deepEqual([...epoch.rows.values()], [{ key: "A", version: "89", data: {} }]);
+  assert.equal(epoch.stats().gaps, 0);
+});
+
+test("a repair tombstone discards older held deltas, then a new image restores the key", () => {
+  const { epoch, repairs } = opened();
+  epoch.apply(delta("A", 8, 7, { qty: "9" }));
+  assert.deepEqual(repairs, [{ kind: "key", key: "A", have: undefined }]);
+  epoch.apply({ op: "FETCH_KEY", key: "A", version: 9, removed: true });
+  assert.equal(epoch.isPaused("A"), false);
+  assert.equal(epoch.rows.size, 0);
+  assert.equal(epoch.stats().stale, 1);
+  epoch.apply({ op: "FETCH_KEY", key: "A", version: 10 });
+  assert.deepEqual(epoch.rows.get("A"), { key: "A", version: "10", data: {} });
+  assert.equal(epoch.pendingCount("A"), 0);
+});
+
+test("a failed key repair never applies queued successors across a hole", () => {
+  const { epoch, repairs } = opened();
+  epoch.apply(delta("A", 5, 4, { qty: "1" }));
+  epoch.apply(upsert("A", 6, { qty: "2" }));
+  epoch.apply({ op: "FETCH_KEY", key: "A", version: "3" });
+  assert.deepEqual(repairs.map((req) => req.kind), ["key", "resync"]);
+  assert.equal(epoch.rows.get("A")?.version, "3");
+  assert.equal(epoch.needsResync(), true);
+});
+
+test("snapshot and live rows without versions are readable but cannot anchor a delta", () => {
+  const { epoch, repairs } = opened([{ key: "A", version: "", data: {} }]);
+  epoch.apply({ op: "UPSERT", key: "A", data: { qty: "1" } });
+  assert.equal(epoch.rows.get("A")?.version, "");
+  epoch.apply({ op: "UPSERT", delta: true, key: "A", data: { qty: "2" } });
+  assert.equal(epoch.isPaused("A"), true);
+  assert.deepEqual(repairs, [{ kind: "key", key: "A", have: undefined }]);
+});
+
+test("the pending byte limit counts the UTF-8 wire size", () => {
+  const held = delta("A", 8, 7, { source: "東京" });
+  const bytes = new TextEncoder().encode(JSON.stringify(held)).length;
+  const exact = opened([], { maxPendingBytes: bytes });
+  exact.epoch.apply({ ...held, prev: 7n });
+  assert.equal(exact.epoch.stats().pendingBytes, bytes);
+  const short = opened([], { maxPendingBytes: bytes - 1 });
+  short.epoch.apply(held);
+  assert.deepEqual(short.repairs.map((r) => r.kind), ["resync"]);
+  assert.equal(short.epoch.stats().pendingBytes, 0);
+});

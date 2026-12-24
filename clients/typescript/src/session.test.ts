@@ -14,6 +14,7 @@ class FakeSocket extends EventTarget {
     assert.equal(protocol, SUBPROTOCOL);
     FakeSocket.instance = this;
     queueMicrotask(() => {
+      if (this.readyState !== 0) return;
       this.readyState = FakeSocket.OPEN;
       this.dispatchEvent(new Event("open"));
     });
@@ -37,18 +38,23 @@ class FakeSocket extends EventTarget {
   }
 }
 
-async function connect(t: TestContext, timeoutMs = 1000) {
+function mockSession(t: TestContext, hello = { client: "test", rid: "hello" }, timeoutMs?: number) {
   const original = globalThis.WebSocket;
   globalThis.WebSocket = FakeSocket as unknown as typeof WebSocket;
   const session = new VoltsSession({
     url: "ws://localhost/v1/ws",
-    hello: { client: "test", rid: "hello" },
+    hello,
     timeoutMs,
   });
   t.after(() => {
     session.close();
     globalThis.WebSocket = original;
   });
+  return session;
+}
+
+async function connect(t: TestContext, timeoutMs = 1000) {
+  const session = mockSession(t, undefined, timeoutMs);
   assert.equal((await session.open()).op, "WELCOME");
   return { session, ws: FakeSocket.instance };
 }
@@ -81,6 +87,27 @@ test("duplicate IDs cannot replace pending requests and disconnect rejects all w
   await assert.rejects(write, /closed/);
   await assert.rejects(delivery, /closed/);
   await assert.rejects(session.send(frame), /not open/);
+});
+
+test("a handshake timeout closes the socket and a fresh connection has independent waits", async (t) => {
+  const options = { url: "ws://localhost/v1/ws", hello: { client: "test", rid: "hello" } };
+  const session = mockSession(t, options.hello, 10);
+  const opened = session.open();
+  const previous = FakeSocket.instance;
+  previous.send = () => {};
+  await assert.rejects(opened, /No reply for hello/);
+  assert.equal(previous.readyState, 3);
+  await assert.rejects(session.open(), /new VoltsSession/);
+
+  const fresh = new VoltsSession(options);
+  t.after(() => fresh.close());
+  assert.equal((await fresh.open()).op, "WELCOME");
+  const pending = fresh.publish("orders", "A", {});
+  const current = FakeSocket.instance;
+  const rid = current.sent.at(-1)!.rid;
+  previous.receive({ op: "ACK", rid, offset: "old" });
+  current.receive({ op: "ACK", rid, offset: "new" });
+  assert.equal((await pending).offset, "new");
 });
 
 test("unanswered requests and delivery waits expire", async (t) => {
@@ -117,4 +144,79 @@ test("session helpers send snapshot_live, carry the epoch and surface broker err
   assert.equal(stop.epoch, 4);
   ws.receive({ op: "ACK", rid: stop.rid });
   assert.equal((await stopped).op, "ACK");
+});
+
+test("authenticated HELLO forwards the caller's capabilities and negotiates only once", async (t) => {
+  const hello = { client: "desk", rid: "auth", token: "test-token", capabilities: ["snapshot"] };
+  const session = mockSession(t, hello);
+  await assert.rejects(session.waitFor(() => true), /not open/);
+  await assert.rejects(session.publish("orders", "A", {}), /not open/);
+  await session.open();
+  const ws = FakeSocket.instance;
+  assert.deepEqual(ws.sent, [{ ...hello, op: "HELLO", versions: [1] }]);
+  await assert.rejects(session.open(), /new VoltsSession/);
+  assert.deepEqual(await session.send({ op: "PONG" }), { op: "UNKNOWN" });
+  assert.deepEqual(ws.sent[1], { op: "PONG" });
+});
+
+test("an empty HELLO ID fails before sending any frame", async (t) => {
+  const session = mockSession(t, { client: "desk", rid: "" });
+  await assert.rejects(session.open(), /HELLO requires a request ID/);
+  assert.deepEqual(FakeSocket.instance.sent, []);
+  assert.equal(FakeSocket.instance.readyState, 3);
+});
+
+for (const reply of [{ op: "WELCOME", version: 2 }, { op: "ERROR", code: "UNAUTHORIZED" }]) {
+  test("invalid handshake closes the socket on " + reply.op, async (t) => {
+    const session = mockSession(t);
+    const opened = session.open();
+    const ws = FakeSocket.instance;
+    ws.send = (text: string) => ws.receive({ ...reply, rid: JSON.parse(text).rid });
+    await assert.rejects(opened, (error) => {
+      assert.ok(error instanceof VoltsError);
+      assert.equal(error.message, "Unexpected reply: " + (reply.code ?? reply.op));
+      assert.deepEqual(error.frame, { ...reply, rid: "hello" });
+      return true;
+    });
+    assert.equal(ws.readyState, 3);
+  });
+}
+
+test("throwing predicates reject only their own wait and identical predicates each resolve", async (t) => {
+  const { session, ws } = await connect(t);
+  const predicate = () => true;
+  const broken = session.waitFor(() => { throw new Error("bad selector"); });
+  const a = session.waitFor(predicate);
+  const b = session.waitFor(predicate);
+  ws.receive({ op: "PONG" });
+  await assert.rejects(broken, /bad selector/);
+  assert.equal((await a).op, "PONG");
+  assert.equal((await b).op, "PONG");
+});
+
+test("synchronous send errors release the request ID", async (t) => {
+  const { session, ws } = await connect(t);
+  const write = { op: "PING", rid: "custom" };
+  ws.send = () => { throw new Error("transport failure"); };
+  await assert.rejects(session.send(write), /transport failure/);
+  ws.send = FakeSocket.prototype.send;
+  const retry = session.send(write);
+  ws.receive({ op: "PONG", rid: "custom" });
+  assert.equal((await retry).op, "PONG");
+});
+
+test("a transport error rejects both requests and delivery waits", async (t) => {
+  const { session, ws } = await connect(t);
+  const reply = session.publish("orders", "A", {});
+  const item = session.waitFor(() => true);
+  ws.dispatchEvent(new Event("error"));
+  await Promise.all([assert.rejects(reply, /WebSocket error/), assert.rejects(item, /WebSocket error/)]);
+});
+
+test("explicit close rejects work and prevents new delivery waits", async (t) => {
+  const { session } = await connect(t);
+  const item = session.waitFor(() => true);
+  session.close();
+  await assert.rejects(item, /Session closed/);
+  await assert.rejects(session.waitFor(() => true), /not open/);
 });

@@ -8,8 +8,23 @@ export class SnapshotEpoch {
   private live = new Map<string, WireRow>();
   private complete = false;
 
+  acceptsEpoch(msg: WireMessage): boolean {
+    return msg.op === "SNAPSHOT_BEGIN" || msg.epoch === undefined || Number(msg.epoch) === this.epoch;
+  }
+
   apply(msg: WireMessage): void {
-    const op = String(msg.op ?? "");
+    // Fence stale deliveries before a versioned reducer can consume their dseq.
+    if (!this.acceptsEpoch(msg)) {
+      return;
+    }
+    if (this.complete && (msg.op === "ROWS" || msg.op === "SNAPSHOT_END")) {
+      return;
+    }
+    this.applyCurrent(msg);
+  }
+
+  protected applyCurrent(msg: WireMessage): void {
+    const op = msg.op;
     if (op === "SNAPSHOT_BEGIN") {
       this.epoch = Number(msg.epoch ?? 0);
       this.cut = (msg.cut as Record<string, string>) ?? {};

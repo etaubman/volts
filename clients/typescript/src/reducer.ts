@@ -29,16 +29,18 @@ export class AuthoritativeStore {
   ingest(msg: WireMessage): void {
     const sid = String(msg.sid ?? "default");
     const epoch = this.subscription(sid);
-    epoch.apply(msg);
+    if (!epoch.acceptsEpoch(msg)) return;
     const through = msg.through as Record<string, string> | undefined;
     const offset =
       (typeof msg.offset === "string" ? msg.offset : undefined) ?? through?.["0"];
-    if (offset) {
-      const key = `${sid}:${offset}`;
-      if (this.stats.appliedOffsets.has(key)) {
-        this.stats.duplicateFrames += 1;
-        return;
-      }
+    // A replay boundary can advertise the final offset before its row arrives.
+    const key = offset && JSON.stringify([sid, msg.epoch, msg.p ?? 0, msg.offset !== undefined, offset]);
+    if (key && this.stats.appliedOffsets.has(key)) {
+      this.stats.duplicateFrames += 1;
+      return;
+    }
+    epoch.apply(msg);
+    if (key) {
       this.stats.appliedOffsets.add(key);
       this.stats.sdkApplied += 1n;
       this.stats.committedRevision += 1n;

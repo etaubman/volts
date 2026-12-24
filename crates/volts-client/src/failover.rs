@@ -36,6 +36,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{FutureExt, SinkExt, StreamExt};
 use serde_json::{json, Value};
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::time::Instant;
 use tokio_tungstenite::{connect_async, tungstenite::Message, MaybeTlsStream, WebSocketStream};
 
@@ -96,7 +97,7 @@ impl FailoverConfig {
 pub enum ClientError {
     /// No broker accepted this client as leader within `failover_timeout`.
     NoLeader(String),
-    /// The leader refused the request (the broker's `ERROR` frame).
+    /// The request was refused (an `ERROR` frame or a locally detected duplicate ID).
     Rejected(Value),
     /// The leader did not answer within `request_timeout`.
     Timeout(&'static str),
@@ -190,15 +191,22 @@ struct Subscription {
     after: Option<u64>,
 }
 
-struct Conn {
-    write: SplitSink<Ws, Message>,
-    read: SplitStream<Ws>,
+// A redirected initial SUBSCRIBE still has a caller waiting for its reply.
+// Keep the refusal separate from the result of restoring the rest of the session.
+struct InitialSubscription<'a> {
+    sid: &'a str,
+    refusal: Option<Value>,
+}
+
+struct Conn<S = MaybeTlsStream<tokio::net::TcpStream>> {
+    write: SplitSink<WebSocketStream<S>, Message>,
+    read: SplitStream<WebSocketStream<S>>,
     /// Text frames read while a send was blocked.
     inbox: VecDeque<String>,
 }
 
-impl Conn {
-    fn new(ws: Ws) -> Self {
+impl<S: AsyncRead + AsyncWrite + Unpin> Conn<S> {
+    fn new(ws: WebSocketStream<S>) -> Self {
         let (write, read) = ws.split();
         Self {
             write,
@@ -301,7 +309,7 @@ impl FailoverClient {
             outcomes: VecDeque::new(),
             auth_refused: None,
         };
-        client.find_leader(None).await?;
+        client.find_leader(None, None).await?;
         client.events.clear();
         Ok(client)
     }
@@ -334,6 +342,14 @@ impl FailoverClient {
         filter: Option<&str>,
         start: Start,
     ) -> Result<(), ClientError> {
+        // Replacing an active entry before the broker rejects a duplicate would
+        // also discard the original subscription's bookmark and queued updates.
+        if self.subs.contains_key(sid) {
+            return Err(ClientError::Rejected(json!({
+                "op": "ERROR", "sid": sid, "code": "BAD_SCHEMA",
+                "message": "duplicate sid", "retryable": false
+            })));
+        }
         self.subs.insert(
             sid.to_string(),
             Subscription {
@@ -345,19 +361,28 @@ impl FailoverClient {
                 },
             },
         );
-        match self.send_subscribe(sid).await {
-            Ok(()) => Ok(()),
-            Err(Ok(err)) => {
-                self.subs.remove(sid);
-                Err(if is_auth_error(&err) {
-                    ClientError::AuthRevoked(err)
+        let refusal = match self.send_subscribe(sid).await {
+            Ok(()) => return Ok(()),
+            Err(Ok(err)) => err,
+            Err(Err(Lost(hint))) => {
+                let mut initial = InitialSubscription { sid, refusal: None };
+                let result = self.find_leader(hint, Some(&mut initial)).await;
+                if let Some(err) = initial.refusal {
+                    err
                 } else {
-                    ClientError::Rejected(err)
-                })
+                    if result.is_err() {
+                        self.subs.remove(sid);
+                    }
+                    return result;
+                }
             }
-            // A failover re-subscribes everything, this one included.
-            Err(Err(Lost(hint))) => self.find_leader(hint).await,
-        }
+        };
+        self.subs.remove(sid);
+        Err(if is_auth_error(&refusal) {
+            ClientError::AuthRevoked(refusal)
+        } else {
+            ClientError::Rejected(refusal)
+        })
     }
 
     /// Upsert `data` at `key`; returns the committed offset and achieved receipt level.
@@ -543,7 +568,7 @@ impl FailoverClient {
             None => return Ok(false),
         };
         if let Some(Lost(hint)) = lost {
-            self.find_leader(hint).await?;
+            self.find_leader(hint, None).await?;
         }
         Ok(true)
     }
@@ -756,11 +781,39 @@ impl FailoverClient {
     }
 
     /// Connect to the leader (trying `hint` first) and resume every subscription.
-    async fn find_leader(&mut self, hint: Option<String>) -> Result<(), ClientError> {
+    async fn find_leader(
+        &mut self,
+        hint: Option<String>,
+        initial: Option<&mut InitialSubscription<'_>>,
+    ) -> Result<(), ClientError> {
         self.ws = None;
-        let deadline = Instant::now() + self.config.failover_timeout;
+        if self.config.endpoints.is_empty() && hint.is_none() {
+            return Err(ClientError::NoLeader("no endpoints configured".into()));
+        }
+        // A stalled handshake, resubscribe or retry delay must not extend the
+        // overall budget. Discard a partially resumed connection on timeout.
+        let mut last_error = String::from("connection timed out");
+        match tokio::time::timeout(
+            self.config.failover_timeout,
+            self.try_leaders(hint, &mut last_error, initial),
+        )
+        .await
+        {
+            Ok(result) => result,
+            Err(_) => {
+                self.ws = None;
+                Err(ClientError::NoLeader(last_error))
+            }
+        }
+    }
+
+    async fn try_leaders(
+        &mut self,
+        hint: Option<String>,
+        last_error: &mut String,
+        mut initial: Option<&mut InitialSubscription<'_>>,
+    ) -> Result<(), ClientError> {
         let mut hints: VecDeque<String> = hint.into_iter().collect();
-        let mut last_error = String::from("no endpoints configured");
         loop {
             let mut round: Vec<String> = Vec::new();
             for url in hints.drain(..).chain(self.config.endpoints.iter().cloned()) {
@@ -777,7 +830,7 @@ impl FailoverClient {
                     Ok(ws) => {
                         self.ws = Some(Conn::new(ws));
                         self.leader = url;
-                        let mut resumed = self.resubscribe().await;
+                        let mut resumed = self.resubscribe(initial.as_deref_mut()).await;
                         if resumed.is_ok() {
                             resumed = self.resend().await;
                         }
@@ -792,18 +845,15 @@ impl FailoverClient {
                             Err(Lost(next)) => {
                                 self.ws = None;
                                 hints.extend(next);
-                                last_error = format!("{} dropped during resubscribe", self.leader);
+                                *last_error = format!("{} dropped during resubscribe", self.leader);
                             }
                         }
                     }
                     Err((why, next)) => {
-                        last_error = format!("{url}: {why}");
+                        *last_error = format!("{url}: {why}");
                         hints.extend(next.filter(|n| n != &url));
                     }
                 }
-            }
-            if Instant::now() >= deadline {
-                return Err(ClientError::NoLeader(last_error));
             }
             tokio::time::sleep(self.config.retry_every).await;
         }
@@ -825,8 +875,9 @@ impl FailoverClient {
         if ws.send(Message::Text(hello.to_string())).await.is_err() {
             return Err(("closed before WELCOME".into(), None));
         }
+        let deadline = Instant::now() + wait;
         let reply = loop {
-            match tokio::time::timeout(wait, ws.next()).await {
+            match tokio::time::timeout_at(deadline, ws.next()).await {
                 Ok(Some(Ok(Message::Text(t)))) => {
                     let v: Value = serde_json::from_str(&t).unwrap_or(Value::Null);
                     if v["op"] != "HEARTBEAT" {
@@ -838,7 +889,7 @@ impl FailoverClient {
             }
         };
         self.note_epoch(&reply);
-        if reply["code"] == "AUTH_FAILED" {
+        if is_auth_error(&reply) {
             self.auth_refused = Some(reply.clone());
         }
         match (reply["op"].as_str(), reply["role"].as_str()) {
@@ -851,7 +902,10 @@ impl FailoverClient {
         }
     }
 
-    async fn resubscribe(&mut self) -> Result<(), Lost> {
+    async fn resubscribe(
+        &mut self,
+        mut initial: Option<&mut InitialSubscription<'_>>,
+    ) -> Result<(), Lost> {
         let sids: Vec<String> = self.subs.keys().cloned().collect();
         for sid in sids {
             match self.send_subscribe(&sid).await {
@@ -860,7 +914,9 @@ impl FailoverClient {
                 // Refused after failover (e.g. the bookmark aged out): the subscription ends.
                 Err(Ok(err)) => {
                     self.subs.remove(&sid);
-                    if is_auth_error(&err) {
+                    if let Some(request) = initial.as_deref_mut().filter(|r| r.sid == sid) {
+                        request.refusal = Some(err);
+                    } else if is_auth_error(&err) {
                         self.events.push_back(Event::Revoked {
                             sid,
                             reason: err["reason"].as_str().unwrap_or_default().to_string(),
@@ -878,7 +934,12 @@ fn write_rid(seq: u64) -> String {
 }
 
 fn write_seq(rid: &str) -> Option<u64> {
-    rid.strip_prefix('p')?.parse().ok()
+    let digits = rid.strip_prefix('p')?;
+    // Request IDs are opaque. "+1" and "01" parse as 1 but were never sent.
+    if !matches!(digits.as_bytes().first(), Some(b'1'..=b'9')) {
+        return None;
+    }
+    digits.parse().ok()
 }
 
 fn hint(frame: &Value) -> Option<String> {
@@ -890,6 +951,59 @@ mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
     use tokio::net::TcpListener;
+    use tokio_tungstenite::tungstenite::protocol::Role;
+
+    // Use a bounded pipe so a blocked write is deterministic across platforms.
+    async fn small_pipe() -> (
+        Conn<tokio::io::DuplexStream>,
+        WebSocketStream<tokio::io::DuplexStream>,
+    ) {
+        let (a, b) = tokio::io::duplex(64);
+        let ws = WebSocketStream::from_raw_socket(a, Role::Client, None).await;
+        let peer = WebSocketStream::from_raw_socket(b, Role::Server, None).await;
+        (Conn::new(ws), peer)
+    }
+
+    #[tokio::test]
+    async fn blocked_writes_preserve_incoming_messages_in_order() {
+        let (mut conn, mut peer) = small_pipe().await;
+        let payload = "x".repeat(1024);
+        peer.send(Message::Text("first".into())).await.unwrap();
+        peer.send(Message::Pong(vec![])).await.unwrap();
+        peer.send(Message::Text("second".into())).await.unwrap();
+        {
+            let send = conn.send(payload.clone());
+            tokio::pin!(send);
+            assert!(send.as_mut().now_or_never().is_none());
+            let (sent, read) = tokio::time::timeout(Duration::from_secs(2), async {
+                tokio::join!(send, peer.next())
+            })
+            .await
+            .expect("blocked writer did not recover");
+            assert!(sent.is_ok());
+            assert_eq!(read.unwrap().unwrap(), Message::Text(payload));
+        }
+        assert_eq!(conn.inbox.len(), 2);
+        assert_eq!(
+            conn.next().now_or_never().flatten().as_deref(),
+            Some("first")
+        );
+        assert_eq!(
+            conn.next().now_or_never().flatten().as_deref(),
+            Some("second")
+        );
+        assert!(conn.next().now_or_never().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_peer_close_interrupts_a_blocked_write() {
+        let (mut conn, mut peer) = small_pipe().await;
+        peer.close(None).await.unwrap();
+        let sent = tokio::time::timeout(Duration::from_secs(2), conn.send("x".repeat(1024)))
+            .await
+            .expect("did not notice peer close");
+        assert!(sent.is_err());
+    }
 
     fn client() -> FailoverClient {
         FailoverClient {
@@ -981,6 +1095,23 @@ mod tests {
     #[test]
     fn producer_ids_are_unique_per_client() {
         assert_ne!(client().producer_id(), client().producer_id());
+    }
+
+    #[tokio::test]
+    async fn an_unreachable_broker_leaves_a_failed_subscription_id_reusable() {
+        let mut c = client();
+        c.config.endpoints.clear();
+        for _ in 0..2 {
+            let error = c
+                .subscribe("new", "orders", None, Start::After(7))
+                .await
+                .unwrap_err();
+            assert!(matches!(error, ClientError::NoLeader(_)));
+            assert_eq!(c.delivered("new"), None);
+            assert_eq!(c.delivered("s"), Some(5));
+        }
+        // A revocation can remove a queued ID while another is being restored.
+        assert!(c.send_subscribe("new").await.is_ok());
     }
 
     #[test]
@@ -1168,7 +1299,7 @@ mod tests {
         let new = broker(vec![Script::Serve], log.clone()).await;
         let mut c = FailoverClient::connect(quick([new.clone()])).await.unwrap();
         c.config.endpoints = vec![new.clone()];
-        c.find_leader(Some(old.clone())).await.unwrap();
+        c.find_leader(Some(old.clone()), None).await.unwrap();
         assert_eq!(c.leader(), old);
         for i in 0..10 {
             c.submit("t", &format!("K{i}"), json!({})).await.unwrap();
@@ -1283,6 +1414,7 @@ mod tests {
             }
         };
         assert!(matches!(refused, ClientError::Backlogged("write outcomes")));
+        assert!(refused.to_string().contains("write outcomes"));
         assert!(c.outcomes.len() + c.outstanding() <= 8);
         collect(&mut c).await;
 

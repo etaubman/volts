@@ -31,3 +31,9 @@ For your own project, include `volts.h`, link `libvolts_ffi` and make the matchi
 - On a local failure, read `volts_last_error()` before another failure on this thread. Close each successful session once with `volts_session_close`. On a gap or disconnect, reconnect and take a fresh snapshot. The library never retries a write. A missing ACK leaves the write outcome uncertain.
 
 Run `cargo test --locked -p volts-ffi` for loopback and decoder tests. See also the [C++17 wrapper](../cpp/README.md).
+
+## Native test suite
+
+From the repository root, run `./examples/run python` once to prepare the Python WebSocket dependency. Run `./clients/c/test.sh` to compile both native tests with warnings as errors, check the binary fixtures and exercise the clients against a scripted loopback peer. To use an existing Python 3.11+ environment with `websockets`, set `PYTHON` to its interpreter path.
+
+With GCC and gcov installed, run `COVERAGE=1 ./clients/c/test.sh` for annotated C and C++ results in `target/native-tests/native.gcov`. C calls the Rust library directly, so measure the implementation in `crates/volts-ffi` with Rust coverage tools.

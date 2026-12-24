@@ -82,7 +82,7 @@ class VoltsSession:
         try:
             async for raw in self._ws:
                 msg = json.loads(raw)
-                if not isinstance(msg, dict) or not isinstance(msg.get("op"), str):
+                if not isinstance(msg, dict) or not isinstance(msg.get("op"), str) or not msg["op"]:
                     raise ValueError("invalid Volts frame")
                 self._dispatch(msg)
         except Exception as error:
@@ -110,6 +110,10 @@ class VoltsSession:
             return
 
         if snapshot and not snapshot.result.done():
+            # Delayed rows or terminal frames from a prior use of this sid
+            # cannot change or end the new snapshot.
+            if snapshot.epoch is not None and msg.get("epoch", snapshot.epoch) != snapshot.epoch:
+                return
             if op in ("ERROR", "END", "GAP"):
                 snapshot.result.set_exception(VoltsError(msg))
                 return
@@ -165,7 +169,7 @@ class VoltsSession:
     ) -> list[Frame]:
         """Return snapshot rows at SNAPSHOT_END and keep the subscription live."""
         frame = {
-            "op": "SUBSCRIBE", "rid": rid or uuid4().hex, "sid": sid,
+            "op": "SUBSCRIBE", "rid": uuid4().hex if rid is None else rid, "sid": sid,
             "topic": topic, "mode": "snapshot_live",
         }
         if where is not None:
@@ -188,7 +192,7 @@ class VoltsSession:
     ) -> Frame:
         """Wait for this write's ACK, retaining any earlier live deliveries."""
         return await self._request({
-            "op": "PUBLISH", "rid": rid or uuid4().hex, "topic": topic,
+            "op": "PUBLISH", "rid": uuid4().hex if rid is None else rid, "topic": topic,
             "key": key, "data": data,
         }, "ACK")
 

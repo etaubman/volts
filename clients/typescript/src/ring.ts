@@ -4,7 +4,11 @@ export class InspectorRing {
   private inner: WireRow[] = [];
   private frozen: WireRow[] | null = null;
 
-  constructor(private readonly capacity: number) {}
+  constructor(private readonly capacity: number) {
+    if (!Number.isSafeInteger(capacity) || capacity < 0) {
+      throw new RangeError("Inspector capacity must be a nonnegative integer");
+    }
+  }
 
   push(row: WireRow, matches: boolean): void {
     if (!matches) {

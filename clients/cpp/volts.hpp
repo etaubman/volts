@@ -71,28 +71,37 @@ public:
     }
 };
 
-inline std::vector<uint8_t> golden_welcome_frame() {
-    std::vector<uint8_t> buf(4096);
-    auto n = volts_golden_welcome_frame(buf.data(), buf.size());
+namespace detail {
+
+// The C API returns a signed length. Check errors before converting it to a size.
+inline size_t checked_size(intptr_t n) {
     if (n < 0) {
         throw std::runtime_error(volts_last_error());
     }
-    buf.resize(static_cast<size_t>(n));
+    return static_cast<size_t>(n);
+}
+
+}  // namespace detail
+
+inline std::vector<uint8_t> golden_welcome_frame() {
+    std::vector<uint8_t> buf(4096);
+    buf.resize(detail::checked_size(volts_golden_welcome_frame(buf.data(), buf.size())));
     return buf;
 }
 
 inline std::string decode_welcome_payload(const std::vector<uint8_t>& frame) {
-    std::vector<uint8_t> payload(8192);
-    auto n = volts_decode_frame(frame.data(), frame.size(), payload.data(), payload.size());
-    if (n < 0) {
+    // The binary payload is length-delimited, but the JSON validator takes a C string.
+    std::string payload(frame.size(), '\0');
+    auto n = volts_decode_frame(frame.data(), frame.size(),
+                                reinterpret_cast<uint8_t*>(payload.data()), payload.size());
+    payload.resize(detail::checked_size(n));
+    if (payload.find('\0') != std::string::npos) {
+        throw std::runtime_error("embedded NUL in WELCOME payload");
+    }
+    if (volts_validate_welcome_json(payload.c_str()) != 0) {
         throw std::runtime_error(volts_last_error());
     }
-    payload.resize(static_cast<size_t>(n));
-    payload.push_back('\0');
-    if (volts_validate_welcome_json(reinterpret_cast<const char*>(payload.data())) != 0) {
-        throw std::runtime_error(volts_last_error());
-    }
-    return std::string(reinterpret_cast<const char*>(payload.data()));
+    return payload;
 }
 
 }  // namespace volts

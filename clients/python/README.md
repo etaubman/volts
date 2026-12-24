@@ -15,3 +15,14 @@ Use `async with VoltsSession(url) as session` for one connection. Alternatively,
 - Inspect `VoltsError.frame` for broker refusals. On a gap, timeout, overflow or lost connection, create a fresh session and take another snapshot before relying on the view. The client does not retry writes.
 
 With the package installed, run the loopback tests using `python -m unittest discover -s clients/python -p 'test_session.py'`. The separate `test_conformance.py` harness also needs the Rust native library.
+
+## Measure test coverage
+
+Run these commands from the repository root in your virtual environment. The tests use loopback WebSocket peers with controlled replies and disconnects.
+
+```sh
+cd clients/python
+python -m pip install . 'coverage>=7,<8'
+python -m coverage run --branch --source=volts_client -m unittest discover -p 'test_session.py'
+python -m coverage report -m
+```

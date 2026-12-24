@@ -75,8 +75,8 @@ export class VersionedSnapshotEpoch extends SnapshotEpoch {
     this.onRepair = opts.onRepair;
   }
 
-  apply(msg: WireMessage): void {
-    const op = String(msg.op ?? "");
+  protected override applyCurrent(msg: WireMessage): void {
+    const op = msg.op;
     if (op === "FETCH_KEY") {
       this.applyRepair(msg);
       return;
@@ -84,14 +84,14 @@ export class VersionedSnapshotEpoch extends SnapshotEpoch {
     if (op === "SNAPSHOT_BEGIN") {
       this.reset();
       this.lastDseq = parseVersion(msg.dseq);
-      super.apply(msg);
+      super.applyCurrent(msg);
       return;
     }
     if (!this.acceptDseq(msg)) {
       return;
     }
     if (op === "ROWS" || op === "SNAPSHOT_END") {
-      super.apply(msg);
+      super.applyCurrent(msg);
       if (op === "SNAPSHOT_END" && this.isComplete()) {
         this.versions.clear();
         for (const [key, row] of this.rows) {
@@ -107,7 +107,7 @@ export class VersionedSnapshotEpoch extends SnapshotEpoch {
       this.applyLive(msg);
       return;
     }
-    super.apply(msg);
+    super.applyCurrent(msg);
   }
 
   isPaused(key: string): boolean {
@@ -174,7 +174,7 @@ export class VersionedSnapshotEpoch extends SnapshotEpoch {
 
   /** Apply one frame to an unpaused key; returns false if it paused the key. */
   private applyToKey(key: string, msg: WireMessage): boolean {
-    const op = String(msg.op ?? "");
+    const op = msg.op;
     const version = parseVersion(msg.version ?? msg.offset);
     const current = this.versions.get(key);
     if (version !== undefined && current !== undefined && version <= current) {
@@ -311,6 +311,9 @@ function parseVersion(v: unknown): bigint | undefined {
   return undefined;
 }
 
+const encoder = new TextEncoder();
+
 function approxBytes(msg: WireMessage): number {
-  return JSON.stringify(msg).length;
+  const json = JSON.stringify(msg, (_, v) => typeof v === "bigint" ? v.toString() : v);
+  return encoder.encode(json).byteLength;
 }

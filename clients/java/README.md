@@ -45,4 +45,8 @@ class Publish {
 - `publish(topic, key, data)` serialises the document with Gson and waits for the matching ACK. The session retains interleaved frames in arrival order up to 1,024 messages or 4,194,304 UTF-16 code units. Drain them with `receive()`.
 - On broker ERROR inspect `VoltsSession.BrokerException.frame`. A broker error, inbox overflow, transport failure or network timeout closes the session. A timed-out write may already have succeeded. The SDK does not retry. Open a fresh session and take a new snapshot on disconnect or a gap in `dseq`.
 
-The standalone `src/VoltsWireConformance.java` checks the binary fixture for the native conformance gate. Live sessions use [JSON WebSockets](../../docs/protocol.md).
+## Tests and coverage
+
+`./clients/java/test.sh` uses an ephemeral loopback listener to verify the WebSocket upgrade, HELLO and fragmented messages. Scripted frames exercise subscription ordering, inbox limits, deadlines and malformed replies. The standalone `src/VoltsWireConformance.java` checks the golden binary fixture and rejects corrupt variants. Live sessions use [JSON WebSockets](../../docs/protocol.md).
+
+For coverage of the client JAR, run `./clients/java/test.sh --coverage` with JDK 17 or 21. The script downloads and verifies JaCoCo 0.8.13 on first use. Open `target/coverage/java/html/index.html` or read `target/coverage/java/coverage.xml`. The separate fixture checker is outside the JAR.

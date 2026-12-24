@@ -23,11 +23,14 @@ export function evaluateHealth(
   health: LinkHealth,
 ): LinkHealth {
   let feedState = health.feedState;
+  if (feedState === "closed" || feedState === "denied" || feedState === "gap") {
+    return { ...health };
+  }
   if (nowMs - health.lastProgressMs >= FEED_STALE_MS) {
     feedState = "stale";
   }
   if (nowMs - health.lastHeartbeatMs >= LINK_SUSPECT_MS) {
-    feedState = feedState === "closed" ? "closed" : "gap";
+    feedState = "gap";
   }
   return { ...health, feedState };
 }

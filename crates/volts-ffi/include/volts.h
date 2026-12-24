@@ -52,10 +52,10 @@ int32_t volts_session_send(volts_session *session, const char *frame_json);
 int32_t volts_session_next(volts_session *session, volts_frame *out);
 
 /** Decode flux.bin.v1 frame. Returns payload length or negative error code. */
-long volts_decode_frame(const uint8_t *data, size_t len, uint8_t *out_payload, size_t out_cap);
+intptr_t volts_decode_frame(const uint8_t *data, size_t len, uint8_t *out_payload, size_t out_cap);
 
 /** Copy golden WELCOME frame into out. Returns length or negative error. */
-long volts_golden_welcome_frame(uint8_t *out, size_t out_cap);
+intptr_t volts_golden_welcome_frame(uint8_t *out, size_t out_cap);
 
 /** Return 0 when payload JSON has op=WELCOME. */
 int32_t volts_validate_welcome_json(const char *payload_utf8);

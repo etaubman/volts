@@ -31,3 +31,5 @@ Construct a move-only `volts::Session(url, timeout_ms, token)` to complete the o
 | `next()` | Return an owning `std::optional<volts::Frame>`. An empty result means the read timed out. |
 
 A frame owns `op`, `rid`, `sid`, `key`, `level`, `offset` and the complete JSON string in `json`. Use distinct request IDs. Reads include heartbeats and broker `ERROR` frames. The matching `UPSERT` may arrive before its `ACK`. Local failures throw exceptions. After a gap or disconnect, open a new session and take a fresh snapshot. Writes are never retried automatically, and an absent ACK leaves the outcome uncertain.
+
+The [native test suite](../c/README.md#native-test-suite) checks the C++ wrapper against scripted WebSocket messages, timeouts, malformed payloads and exact-size buffers.

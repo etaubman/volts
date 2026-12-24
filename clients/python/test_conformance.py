@@ -24,14 +24,14 @@ def test_ffi_golden() -> None:
         ctypes.POINTER(ctypes.c_ubyte),
         ctypes.c_size_t,
     ]
-    lib.volts_golden_welcome_frame.restype = ctypes.c_long
+    lib.volts_golden_welcome_frame.restype = ctypes.c_ssize_t
     lib.volts_decode_frame.argtypes = [
         ctypes.POINTER(ctypes.c_ubyte),
         ctypes.c_size_t,
         ctypes.POINTER(ctypes.c_ubyte),
         ctypes.c_size_t,
     ]
-    lib.volts_decode_frame.restype = ctypes.c_long
+    lib.volts_decode_frame.restype = ctypes.c_ssize_t
     lib.volts_validate_welcome_json.argtypes = [ctypes.c_char_p]
     lib.volts_validate_welcome_json.restype = ctypes.c_int
 

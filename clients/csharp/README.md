@@ -37,4 +37,8 @@ Console.WriteLine(ack.GetProperty("offset"));
 - `PublishAsync(topic, key, data)` serialises the document using the supplied property names and waits for the matching ACK. The session retains interleaved frames in arrival order up to 1,024 messages or 4 MiB. Drain them with `ReceiveAsync()`.
 - On broker ERROR inspect `BrokerException.Frame`. A broker error, inbox overflow, transport failure or in-flight cancellation closes the session. Timeouts raise `OperationCanceledException`. A timed-out write may already have succeeded. The SDK does not retry. Open a fresh session and take a new snapshot on disconnect or a gap in `dseq`.
 
-The standalone `WireConformance.cs` checks the binary fixture for the native conformance gate. Live sessions use [JSON WebSockets](../../docs/protocol.md).
+## Tests and coverage
+
+`./clients/csharp/test.sh` uses the ASP.NET Core shared framework included with the .NET SDK for an ephemeral loopback WebSocket server. It exercises protocol negotiation, fragmented messages, queued deliveries, cancellation and frame limits. The standalone `WireConformance.cs` checks the golden binary fixture and rejects corrupt variants. Live sessions use [JSON WebSockets](../../docs/protocol.md).
+
+For coverage of the client library, run `./clients/csharp/test.sh --coverage`. The script installs Coverlet 6.0.4 under `target/coverage-tools` on first use and writes a Cobertura report to `target/coverage/csharp/coverage.xml`. The separate fixture checker is outside the client assembly.

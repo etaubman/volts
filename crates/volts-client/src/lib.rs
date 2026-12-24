@@ -20,14 +20,31 @@ pub use volts_protocol::{
 /// assert!(json.is_object());
 /// ```
 pub fn decode_golden_payload() -> Result<serde_json::Value, BinaryError> {
-    let frame = golden_welcome_frame();
-    match decode_binary_frame(&frame) {
+    decode_payload(&golden_welcome_frame())
+}
+
+fn decode_payload(frame: &[u8]) -> Result<serde_json::Value, BinaryError> {
+    match decode_binary_frame(frame) {
         DecodeOutcome::Complete(decoded) => {
-            let v: serde_json::Value =
-                serde_json::from_slice(&decoded.payload).map_err(|_| BinaryError::Overflow)?;
-            Ok(v)
+            serde_json::from_slice(&decoded.payload).map_err(|_| BinaryError::Overflow)
         }
         DecodeOutcome::Need(_) => Err(BinaryError::TooShort),
         DecodeOutcome::Error(e) => Err(e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn damaged_payloads_preserve_binary_errors_and_reject_invalid_json() {
+        let mut frame = golden_welcome_frame();
+        let end = frame.len() - 1;
+        assert_eq!(decode_payload(&frame[..end]), Err(BinaryError::TooShort));
+        frame[end] = 0xff;
+        assert!(decode_payload(&frame).is_err());
+        frame[5] = 0xff;
+        assert_eq!(decode_payload(&frame), Err(BinaryError::UnknownCommand));
     }
 }

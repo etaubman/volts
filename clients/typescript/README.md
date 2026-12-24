@@ -11,6 +11,8 @@ npm run build
 npm test
 ```
 
+Run `npm run coverage` in the same directory with Node.js 24 to rebuild and report V8 line, branch and function coverage for the compiled SDK. Tests import the public entry point and exercise all runtime modules.
+
 In a separate application, run `npm install /path/to/volts/clients/typescript` after the build. Import the local package with `import { VoltsSession } from "@volts/client"`. This checkout uses no published package.
 
 ## Session lifecycle

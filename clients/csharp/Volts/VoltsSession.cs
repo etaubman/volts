@@ -43,7 +43,8 @@ public sealed class VoltsSession : IDisposable
             };
             if (token != null) hello["token"] = token;
             session.Welcome = await session.RequestAsync(hello, "WELCOME", deadline.Token).ConfigureAwait(false);
-            if (session.Welcome.GetProperty("version").GetInt32() != 1)
+            if (!session.Welcome.TryGetProperty("version", out var version)
+                || version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out var major) || major != 1)
                 throw new InvalidDataException("Expected Volts version 1");
             return session;
         }
@@ -104,6 +105,7 @@ public sealed class VoltsSession : IDisposable
         CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
+        cancellationToken.ThrowIfCancellationRequested();
         using var deadline = Deadline(cancellationToken);
         string rid = (++sequence).ToString(System.Globalization.CultureInfo.InvariantCulture);
         request["rid"] = rid;
