@@ -1,7 +1,7 @@
 FROM rust:1.88.0-bookworm AS build
 WORKDIR /src
 COPY . .
-RUN cargo build --release -p volts-broker
+RUN cargo build --locked --release -p volts-broker --bin volts-broker
 
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates && rm -rf /var/lib/apt/lists/*

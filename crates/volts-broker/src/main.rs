@@ -78,7 +78,7 @@ struct Cli {
     /// PEM private key for `--tls-cert` (or `VOLTS_TLS_KEY`).
     #[arg(long, value_name = "PATH", requires = "tls_cert")]
     tls_key: Option<std::path::PathBuf>,
-    /// Cold-start demo: `127.0.0.1:19851` / `19852`, in-memory seeded AI + td.* SOW (no docker).
+    /// Seed in-memory AI and td.* topics on the configured WebSocket and admin ports.
     #[arg(long)]
     demo: bool,
     #[arg(long, default_value_t = volts_broker::demo::DemoConfig::DEFAULT_SEED)]

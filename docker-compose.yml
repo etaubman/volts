@@ -40,10 +40,8 @@ services:
     depends_on:
       broker:
         condition: service_healthy
-    environment:
-      VITE_BROKER_WS: ws://127.0.0.1:9000/v1/ws
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/"]
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
       interval: 10s
       timeout: 5s
       retries: 6

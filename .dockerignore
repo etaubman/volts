@@ -2,3 +2,14 @@ target
 .git
 **/node_modules
 **/*.log
+**/dist
+**/__pycache__
+**/*.egg-info
+**/.venv
+**/.env*
+private
+**/*.pem
+**/*.key
+**/obj
+clients/csharp/**/bin
+examples/csharp/**/bin

@@ -7,7 +7,9 @@ const dockerRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "do
 const nginxConf = readFileSync(join(dockerRoot, "nginx.conf"), "utf8");
 
 describe("volts console docker nginx proxy", () => {
-  it("proxies websocket and admin paths to the volts service", () => {
+  it("proxies websocket and admin paths to the Compose broker service", () => {
+    expect(nginxConf).toContain("server broker:9000;");
+    expect(nginxConf).toContain("server broker:9100;");
     expect(nginxConf).toContain("location /v1/ws");
     expect(nginxConf).toContain("proxy_pass http://volts_broker_ws");
     expect(nginxConf).toContain("location /admin");

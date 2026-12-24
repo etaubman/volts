@@ -14,4 +14,4 @@ COPY --from=builder /src/target/release/volts-cli /usr/local/bin/volts-cli
 USER volts
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/volts-broker"]
-CMD ["--profile", "prod", "--bind", "0.0.0.0:8080"]
+CMD ["--profile", "prod", "--ws-bind", "0.0.0.0:8080"]
