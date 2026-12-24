@@ -39,17 +39,22 @@ use tokio_tungstenite::WebSocketStream;
 mod cases_data;
 mod cases_ha;
 mod cases_stream;
+mod driver;
 mod env_info;
+mod latency;
 mod load;
 mod manifest;
+mod prepared;
 mod publisher;
 mod scoreboard;
 mod suite;
 
+use latency::{latency_pct, LatencyAcc};
 use load::{publish_all, run_load, run_plan, LatSink, LoadCfg, Loaded};
-use manifest::{audit_rows, BodyFn, Manifest, Plan, Sow, Verdict};
-use publisher::{now_ns, run_publishers, PubCfg, PubResult};
-use scoreboard::{analyze_ramp, percentiles, rank, LoadStep, Pct, RampConfigResult, Tolerance};
+use manifest::{audit_rows, Plan, Sow, Verdict};
+pub(crate) use prepared::{ramp_body, replay_body, sow_body, stream_body, VENUES};
+use publisher::{now_ns, run_publishers, set_publisher_cpus, PubCfg, PubResult};
+use scoreboard::{analyze_ramp, rank, LoadStep, Pct, RampConfigResult, Tolerance};
 
 /// Plain TCP or TLS client stream, boxed so one WebSocket type serves both.
 trait Io: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send {}
@@ -75,6 +80,10 @@ struct Cli {
     /// (default: `$BROKER_CPUS`).
     #[arg(long)]
     broker_cpus: Option<String>,
+    /// Pin load-generator pacer threads with `taskset`-style CPU list (Linux); default
+    /// `$PUBLISHER_CPUS` or the inverse of `--broker-cpus` when set.
+    #[arg(long)]
+    publisher_cpus: Option<String>,
     /// Directory for broker data dirs and TLS/auth files (default: `$VOLTS_BENCH_DATA_DIR`,
     /// else the OS temp dir).
     #[arg(long)]
@@ -699,22 +708,6 @@ where
 // Scenario: step-ramp breakpoint
 // ---------------------------------------------------------------------------
 
-fn ramp_body(publisher: usize, key_slice: u64, m: Manifest) -> BodyFn {
-    Arc::new(move |n, ts| {
-        let k = publisher as u64 * key_slice + n % key_slice;
-        (
-            format!("K{k}"),
-            format!(
-                "{{\"symbol\":\"SYM{}\",\"account\":\"ACC{}\",\"status\":\"WORKING\",\"venue\":\"XNAS\",\"bid\":100.25,\"ask\":100.27,\"qty\":{},{},\"_ts\":{ts}}}",
-                k % 500,
-                k % 50,
-                n % 1000,
-                m.member(n)
-            ),
-        )
-    })
-}
-
 async fn run_ramp(
     cli: &Cli,
     exe: &Path,
@@ -754,6 +747,23 @@ async fn run_ramp(
             eprintln!("[ramp] mode={mode} subs={subs}");
             let mut results = Vec::new();
             let mut audit_failures = Vec::new();
+            if !cli.quick {
+                let peak: f64 = parse_list::<u64>(&cli.steps)
+                    .into_iter()
+                    .filter(|&r| r > 0)
+                    .map(|r| r as f64)
+                    .fold(0.0, f64::max);
+                if peak > 0.0 {
+                    let pubs = cli.publishers.max(1);
+                    match driver::calibrate_driver(peak, pubs, 2.0).await {
+                        Ok(c) => eprintln!(
+                            "[ramp] driver calibration: {:.0} msg/s offered, {:.0} achieved ({:.1}× headroom), ack p99 {:?}",
+                            c.offered_rate, c.achieved_rate, c.headroom_ratio, c.p99_ms
+                        ),
+                        Err(e) => audit_failures.push(format!("driver calibration: {e}")),
+                    }
+                }
+            }
             let mut saturated = false;
             for (i, &rate) in steps.iter().enumerate() {
                 if saturated && rate != 0 {
@@ -785,7 +795,7 @@ async fn run_ramp(
                 if let Some(why) = verdict.failure() {
                     audit_failures.push(format!("ramp step {step_id}: subscribers {why}"));
                 }
-                let mut send_lag = res.send_lag_ns.clone();
+                let send_lag = latency_pct(&res.send_lag);
                 let step = LoadStep {
                     offered: if rate == 0 {
                         "max".into()
@@ -803,7 +813,7 @@ async fn run_ramp(
                     fanout_out: verdict.received as f64 / (res.ack_secs + drain_secs).max(1e-6),
                     latency: e2e,
                     worst_reader,
-                    send_lag: percentiles(&mut send_lag, res.send_lag_max_ns),
+                    send_lag,
                     window_blocked_ms: res.blocked.as_secs_f64() * 1e3,
                     drops: verdict.missing,
                     broker_rejected: broker.enqueue_rejected().saturating_sub(rejected_before),
@@ -835,32 +845,6 @@ async fn run_ramp(
         }
     }
     out
-}
-
-const VENUES: [&str; 4] = ["XNAS", "XNYS", "BATS", "ARCA"];
-
-fn sow_body(
-    publisher: usize,
-    slice: u64,
-    status: &'static str,
-    qty_base: u64,
-    m: Manifest,
-) -> BodyFn {
-    Arc::new(move |n, ts| {
-        let i = publisher as u64 * slice + n;
-        (
-            format!("O{i}"),
-            format!(
-                "{{\"symbol\":\"SYM{}\",\"account\":\"ACC{}\",\"client_slang\":\"desk-{}\",\"status\":\"{status}\",\"venue\":\"{}\",\"side\":\"BUY\",\"px\":101.5,\"qty\":{},{},\"_ts\":{ts}}}",
-                i % 1000,
-                i % 100,
-                i % 20,
-                VENUES[(i % 4) as usize],
-                qty_base + i % 1000,
-                m.member(n)
-            ),
-        )
-    })
 }
 
 // ---------------------------------------------------------------------------
@@ -925,8 +909,7 @@ async fn run_slow(cli: &Cli, exe: &Path) -> Vec<(Value, Verdict)> {
         })
         .await;
         let (res, pct, fast_drops) = (loaded.res, loaded.e2e, loaded.verdict.missing);
-        let mut ack = res.ack_lat_ns.clone();
-        let ack_pct = percentiles(&mut ack, res.ack_max_ns);
+        let ack_pct = latency_pct(&res.ack_lat);
         let metrics = broker.metrics();
         let rejected = broker.enqueue_rejected().saturating_sub(rej0);
         eprintln!(
@@ -959,21 +942,6 @@ async fn run_slow(cli: &Cli, exe: &Path) -> Vec<(Value, Verdict)> {
 // ---------------------------------------------------------------------------
 // Scenario: bookmark replay + crash recovery
 // ---------------------------------------------------------------------------
-
-/// Rows `R{first}`.. in order.
-fn replay_body(first: u64, m: Manifest) -> BodyFn {
-    Arc::new(move |i, ts| {
-        let n = first + i;
-        (
-            format!("R{n}"),
-            format!(
-                "{{\"symbol\":\"SYM{}\",\"seq\":{n},\"status\":\"WORKING\",{},\"_ts\":{ts}}}",
-                n % 500,
-                m.member(i)
-            ),
-        )
-    })
-}
 
 #[derive(Debug, Default, serde::Serialize)]
 struct ReplayCheck {
@@ -1110,8 +1078,8 @@ async fn run_conflation(cli: &Cli, exe: &Path) -> (Value, Verdict) {
     let every = Arc::new(LatSink::default());
     let e2 = every.clone();
     let every_reader = spawn_reader(er, move |t| e2.record(t));
-    type Seen = (u64, HashMap<String, u64>, Vec<u32>);
-    let latest: Arc<Mutex<Seen>> = Arc::new(Mutex::new((0, HashMap::new(), Vec::new())));
+    type Seen = (u64, HashMap<String, u64>, LatencyAcc);
+    let latest: Arc<Mutex<Seen>> = Arc::new(Mutex::new((0, HashMap::new(), LatencyAcc::default())));
     let l2 = latest.clone();
     let conf_reader = spawn_reader(cr, move |t| {
         if t.contains("\"op\":\"UPSERT\"") {
@@ -1123,7 +1091,7 @@ async fn run_conflation(cli: &Cli, exe: &Path) -> (Value, Verdict) {
             }
             if let Some(ts) = find_u64(t, "\"_ts\":") {
                 let d = now_ns().saturating_sub(ts);
-                g.2.push(d.min(u32::MAX as u64) as u32);
+                g.2.record(d);
             }
         }
     });
@@ -1141,14 +1109,18 @@ async fn run_conflation(cli: &Cli, exe: &Path) -> (Value, Verdict) {
     let sinks = [every];
     let loaded = run_load(&broker.ws_url, broker.pid(), &sinks, &cfg, |p, m| {
         let last = per_key_last.clone();
-        Arc::new(move |n, ts| {
+        Arc::new(move |n, ts, key, data| {
             let k = p as u64 * (keys / 2) + n % (keys / 2);
             let seq = n * 2 + p as u64 + 1;
             last[k as usize].fetch_max(seq, Ordering::Relaxed);
-            (
-                format!("Q{k}"),
-                format!("{{\"symbol\":\"SYM{k}\",\"bid\":100.1,\"ask\":100.2,\"seq\":{seq},{},\"_ts\":{ts}}}", m.member(n)),
-            )
+            key.clear();
+            key.push('Q');
+            key.push_str(&k.to_string());
+            data.clear();
+            data.push_str(&format!(
+                "{{\"symbol\":\"SYM{k}\",\"bid\":100.1,\"ask\":100.2,\"seq\":{seq},{},\"_ts\":{ts}}}",
+                m.member(n)
+            ));
         })
     })
     .await;
@@ -1157,7 +1129,7 @@ async fn run_conflation(cli: &Cli, exe: &Path) -> (Value, Verdict) {
     every_reader.abort();
     conf_reader.abort();
     let every_n = loaded.verdict.received;
-    let (conf_n, last_seen, mut lat) = std::mem::take(&mut *latest.lock().expect("latest"));
+    let (conf_n, last_seen, lat_acc) = std::mem::take(&mut *latest.lock().expect("latest"));
     let mut converged = 0u64;
     for k in 0..keys {
         let want = per_key_last[k as usize].load(Ordering::Relaxed);
@@ -1165,7 +1137,7 @@ async fn run_conflation(cli: &Cli, exe: &Path) -> (Value, Verdict) {
             converged += 1;
         }
     }
-    let lat_pct = percentiles(&mut lat, 0);
+    let lat_pct = latency_pct(&lat_acc);
     let reduction = if every_n > 0 {
         (1.0 - conf_n as f64 / every_n as f64) * 100.0
     } else {
@@ -1255,17 +1227,18 @@ async fn run_qos(
     };
     let plan = Plan::new(topic, pubs, total / pubs as u64, |p, m| {
         let (last, pad) = (per_key_last.clone(), pad.clone());
-        Arc::new(move |n, ts| {
+        Arc::new(move |n, ts, key, data| {
             let seq = n * pubs as u64 + p as u64 + 1;
             let k = seq % keys;
             last[k as usize].fetch_max(seq, Ordering::Relaxed);
-            (
-                format!("Q{k}"),
-                format!(
-                    "{{\"seq\":{seq},{},\"_ts\":{ts},\"pad\":\"{pad}\"}}",
-                    m.member(n)
-                ),
-            )
+            key.clear();
+            key.push('Q');
+            key.push_str(&k.to_string());
+            data.clear();
+            data.push_str(&format!(
+                "{{\"seq\":{seq},{},\"_ts\":{ts},\"pad\":\"{pad}\"}}",
+                m.member(n)
+            ));
         })
     });
     let loaded = run_plan(&broker.ws_url, broker.pid(), &[fast], &cfg, &plan).await;
@@ -1760,8 +1733,7 @@ async fn run_replication_ack_modes(cli: &Cli, exe: &Path, total: u64) -> Value {
             track_ack: true,
         })
         .await;
-        let mut lat = paced.ack_lat_ns.clone();
-        let ack = percentiles(&mut lat, paced.ack_max_ns);
+        let ack = latency_pct(&paced.ack_lat);
         let status = http_get_json(&primary.admin, "/admin/v1/replication").unwrap_or_default();
         eprintln!(
             "  replication {mode}: {rate:.0} msg/s ({} errors); ack p50 {} p99 {}",
@@ -1818,7 +1790,14 @@ async fn main() {
         .clone()
         .or_else(|| env_nonempty("BROKER_CPUS"))
         .filter(|c| !c.trim().is_empty());
-    let _ = BROKER_CPUS.set(pin);
+    let _ = BROKER_CPUS.set(pin.clone());
+    let pub_pin = cli
+        .publisher_cpus
+        .clone()
+        .or_else(|| env_nonempty("PUBLISHER_CPUS"))
+        .or(pin)
+        .filter(|c| !c.trim().is_empty());
+    set_publisher_cpus(pub_pin);
     let root = cli
         .data_root
         .clone()

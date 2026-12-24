@@ -104,6 +104,7 @@ impl Pct {
     }
 }
 
+#[allow(dead_code)] // legacy u32 reports and unit tests in this module
 pub(crate) fn percentiles(samples: &mut [u32], max_ns: u64) -> Pct {
     if samples.is_empty() {
         return Pct::default();

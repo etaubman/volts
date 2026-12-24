@@ -13,8 +13,20 @@ use futures_util::SinkExt;
 use tokio::sync::Notify;
 use tokio_tungstenite::tungstenite::Message;
 
+use crate::latency::LatencyAcc;
 use crate::manifest::{BodyFn, Submitted};
+use crate::prepared::PubFrameBuf;
 use crate::{find_u64, spawn_reader, ws_connect};
+
+static PUBLISHER_CPUS: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+
+pub(crate) fn set_publisher_cpus(cpus: Option<String>) {
+    let _ = PUBLISHER_CPUS.set(cpus);
+}
+
+fn publisher_cpus() -> Option<&'static str> {
+    PUBLISHER_CPUS.get().and_then(|c| c.as_deref())
+}
 
 /// Wall-clock nanoseconds that never step: one wall-clock reading at start plus a monotonic
 /// clock since. Every clock reading for a run comes from the same process.
@@ -60,11 +72,9 @@ pub(crate) struct PubResult {
     pub send_secs: f64,
     pub ack_secs: f64,
     /// Intended arrival (or submission, without a rate) to reply.
-    pub ack_lat_ns: Vec<u32>,
-    pub ack_max_ns: u64,
+    pub ack_lat: LatencyAcc,
     /// Intended arrival to submission, at a fixed rate.
-    pub send_lag_ns: Vec<u32>,
-    pub send_lag_max_ns: u64,
+    pub send_lag: LatencyAcc,
     /// Time spent with the window full.
     pub blocked: Duration,
     pub bytes_sent: u64,
@@ -77,7 +87,7 @@ impl PubResult {
         self.intended.saturating_sub(self.sent)
     }
 
-    fn add(&mut self, r: PubResult) {
+    fn add(&mut self, mut r: PubResult) {
         self.intended += r.intended;
         self.sent += r.sent;
         self.acked += r.acked;
@@ -86,10 +96,8 @@ impl PubResult {
         self.errors += r.errors;
         self.send_secs = self.send_secs.max(r.send_secs);
         self.ack_secs = self.ack_secs.max(r.ack_secs);
-        self.ack_lat_ns.extend(r.ack_lat_ns);
-        self.ack_max_ns = self.ack_max_ns.max(r.ack_max_ns);
-        self.send_lag_ns.extend(r.send_lag_ns);
-        self.send_lag_max_ns = self.send_lag_max_ns.max(r.send_lag_max_ns);
+        self.ack_lat.merge(std::mem::take(&mut r.ack_lat));
+        self.send_lag.merge(std::mem::take(&mut r.send_lag));
         self.blocked = self.blocked.max(r.blocked);
         self.bytes_sent += r.bytes_sent;
         self.submitted.extend(r.submitted);
@@ -122,7 +130,7 @@ struct Replies {
     closed: AtomicBool,
     /// Signaled by every reply: credit came back.
     credit: Notify,
-    latency: Mutex<(Vec<u32>, u64)>,
+    latency: Mutex<LatencyAcc>,
     refused_ids: Mutex<Vec<u64>>,
 }
 
@@ -136,6 +144,9 @@ impl Replies {
 /// milliseconds, too coarse to pace tens of thousands of arrivals per second.
 fn spawn_pacer(rate: f64, start: Instant, stop: Arc<AtomicBool>, tick: Arc<Notify>) {
     std::thread::spawn(move || {
+        if let Some(cpus) = publisher_cpus() {
+            let _ = crate::driver::pin_current_thread(cpus);
+        }
         while !stop.load(Ordering::Relaxed) {
             let next = due(rate, start.elapsed(), u64::MAX) as f64 / rate;
             let wait = Duration::from_secs_f64(next).saturating_sub(start.elapsed());
@@ -167,9 +178,7 @@ async fn run_publisher(url: String, cfg: PubCfg, reply_wait: Duration) -> PubRes
                 if let Some(n) = track.then(|| find_u64(t, "\"rid\":")).flatten() {
                     let stamp = arrival_ns[(n as usize) % ACK_RING].load(Ordering::Relaxed);
                     let d = now_ns().saturating_sub(stamp);
-                    let mut g = replies.latency.lock().expect("ack latency");
-                    g.0.push(d.min(u32::MAX as u64) as u32);
-                    g.1 = g.1.max(d);
+                    replies.latency.lock().expect("ack latency").record(d);
                 }
                 replies.acked.fetch_add(1, Ordering::Release);
             } else if t.contains("\"op\":\"ACK\"") || t.contains("\"op\":\"ERROR\"") {
@@ -198,6 +207,9 @@ async fn run_publisher(url: String, cfg: PubCfg, reply_wait: Duration) -> PubRes
     }
 
     let mut out = PubResult::default();
+    let mut frame_buf = PubFrameBuf::default();
+    let mut key_buf = String::with_capacity(32);
+    let mut data_buf = String::with_capacity(512);
     let mut failed = false;
     while !failed && !replies.closed.load(Ordering::Acquire) {
         let elapsed = start.elapsed();
@@ -235,22 +247,18 @@ async fn run_publisher(url: String, cfg: PubCfg, reply_wait: Duration) -> PubRes
                 Some((rate, _)) => {
                     let intended = start_ns + (n as f64 / rate * 1e9) as u64;
                     let lag = now.saturating_sub(intended);
-                    out.send_lag_ns.push(lag.min(u32::MAX as u64) as u32);
-                    out.send_lag_max_ns = out.send_lag_max_ns.max(lag);
+                    out.send_lag.record(lag);
                     intended
                 }
                 None => now,
             };
-            let (key, data) = (cfg.body)(n, stamp);
+            (cfg.body)(n, stamp, &mut key_buf, &mut data_buf);
             if cfg.track_ack {
                 arrival_ns[(n as usize) % ACK_RING].store(stamp, Ordering::Relaxed);
             }
-            let frame = format!(
-                "{{\"op\":\"PUBLISH\",\"rid\":\"{n}\",\"topic\":\"{}\",\"key\":\"{key}\",\"data\":{data}}}",
-                cfg.topic
-            );
+            let frame = frame_buf.publish_json(n, &cfg.topic, &key_buf, &data_buf);
             let len = frame.len() as u64;
-            if write.feed(Message::Text(frame)).await.is_err() {
+            if write.feed(Message::Text(frame.to_string())).await.is_err() {
                 failed = true;
                 break;
             }
@@ -276,8 +284,7 @@ async fn run_publisher(url: String, cfg: PubCfg, reply_wait: Duration) -> PubRes
     out.unresolved = out.sent.saturating_sub(out.acked + out.refused);
     out.errors = out.refused + out.unresolved + failed as u64;
     out.ack_secs = (replies.last_ack_ns.load(Ordering::Relaxed) as f64 / 1e9).max(out.send_secs);
-    (out.ack_lat_ns, out.ack_max_ns) =
-        std::mem::take(&mut *replies.latency.lock().expect("ack latency"));
+    out.ack_lat = std::mem::take(&mut *replies.latency.lock().expect("ack latency"));
     out.submitted = vec![Submitted {
         sent: out.sent,
         refused: std::mem::take(&mut *replies.refused_ids.lock().expect("refused")),
@@ -359,7 +366,15 @@ mod tests {
             duration: Duration::from_millis(200),
             total,
             window,
-            body: Arc::new(|n, ts| (format!("K{n}"), format!("{{\"_ts\":{ts}}}"))),
+            body: Arc::new(|n, ts, key, data| {
+                key.clear();
+                key.push('K');
+                key.push_str(&n.to_string());
+                data.clear();
+                data.push_str("{\"_ts\":");
+                data.push_str(&ts.to_string());
+                data.push('}');
+            }),
             track_ack: true,
         }
     }
@@ -381,7 +396,7 @@ mod tests {
         let r = run_publishers(&url, 1, |_| cfg(None, Some(100), 8)).await;
         assert_eq!((r.intended, r.sent, r.acked), (100, 100, 90));
         assert_eq!((r.refused, r.unresolved, r.errors), (10, 0, 10));
-        assert_eq!(r.ack_lat_ns.len(), 90);
+        assert_eq!(r.ack_lat.n(), 90);
         assert_eq!(r.submitted.len(), 1);
         assert_eq!(r.submitted[0].sent, 100);
         let tens: Vec<u64> = (0..10).map(|n| n * 10).collect();
