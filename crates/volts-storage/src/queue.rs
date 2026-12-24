@@ -115,6 +115,25 @@ impl DurableQueue {
         out
     }
 
+    pub fn backlog_snapshot(&self) -> Vec<QueueItem> {
+        self.backlog.iter().map(|e| e.item.clone()).collect()
+    }
+
+    pub fn restore_backlog(&mut self, items: Vec<QueueItem>) {
+        for item in items {
+            self.backlog.push(HeapEntry {
+                priority: item.priority,
+                enqueue_offset: item.enqueue_offset,
+                eligible_at_ns: item.eligible_at_ns,
+                item,
+            });
+        }
+    }
+
+    pub fn backlog_len(&self) -> usize {
+        self.backlog.len()
+    }
+
     pub fn ack(&mut self, item_id: &str, consumer: &str, nonce: u64) -> bool {
         let idx = self
             .leases

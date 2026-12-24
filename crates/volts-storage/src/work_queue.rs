@@ -10,9 +10,15 @@ use crate::queue::{DurableQueue, Lease, QueueItem};
 pub struct WorkQueueSnapshot {
     pub leases: Vec<Lease>,
     pub acknowledged: HashSet<String>,
+    #[serde(default)]
+    pub pending: Vec<QueueItem>,
     pub dlq: Vec<QueueItem>,
     pub attempts: HashMap<String, u32>,
     pub ack_tokens: HashSet<String>,
+    #[serde(default)]
+    pub lease_expiry: HashMap<String, u64>,
+    #[serde(default)]
+    pub dead_consumers: HashSet<String>,
     pub stats: WorkQueueStats,
     pub ledger_accepted: u64,
 }
@@ -245,9 +251,12 @@ impl WorkQueue {
         WorkQueueSnapshot {
             leases: self.inner.leases.clone(),
             acknowledged: self.inner.acknowledged.clone(),
+            pending: self.inner.backlog_snapshot(),
             dlq: self.dlq.clone(),
             attempts: self.item_attempts.clone(),
             ack_tokens: self.ack_tokens.clone(),
+            lease_expiry: self.lease_expiry.clone(),
+            dead_consumers: self.dead_consumers.clone(),
             stats: self.stats.clone(),
             ledger_accepted: self.inner.ledger_accepted,
         }
@@ -258,14 +267,15 @@ impl WorkQueue {
         inner.leases = snap.leases;
         inner.acknowledged = snap.acknowledged;
         inner.ledger_accepted = snap.ledger_accepted;
+        inner.restore_backlog(snap.pending);
         Self {
             inner,
             config,
             dlq: snap.dlq,
             item_attempts: snap.attempts,
             ack_tokens: snap.ack_tokens,
-            lease_expiry: HashMap::new(),
-            dead_consumers: HashSet::new(),
+            lease_expiry: snap.lease_expiry,
+            dead_consumers: snap.dead_consumers,
             stats: snap.stats,
         }
     }
@@ -279,9 +289,13 @@ impl WorkQueue {
     }
 
     pub fn reconcile(&self, expect_enqueued: u64) -> bool {
-        self.stats.enqueued == expect_enqueued
-            && self.stats.acked + self.stats.dead_lettered + self.inner.leases.len() as u64
-                <= expect_enqueued
+        if self.stats.enqueued != expect_enqueued {
+            return false;
+        }
+        let pending = self.inner.backlog_len() as u64;
+        let leased = self.inner.leases.len() as u64;
+        let accounted = self.stats.acked + self.stats.dead_lettered + leased + pending;
+        accounted == expect_enqueued
     }
 }
 

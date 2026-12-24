@@ -2678,11 +2678,12 @@ impl Engine {
                 retryable: true,
             });
         }
+        let op_digest = volts_storage::ProducerLedger::digest_mutation(&mutation);
         let produced =
             producer.map(|(id, seq)| (id, seq, mutation.key().unwrap_or_default().to_string()));
         if let Some((id, seq, key)) = &produced {
             let (id, seq) = (*id, *seq);
-            match self.producers.check(id, seq, key) {
+            match self.producers.check(id, seq, key, &op_digest) {
                 ProducerCheck::New => {}
                 ProducerCheck::Duplicate(original) => {
                     self.counters.deduplicated.fetch_add(1, Ordering::Relaxed);
@@ -2692,8 +2693,8 @@ impl Engine {
                     return Err(VoltsError::Coded {
                         code: ErrorCode::SequenceConflict,
                         message: format!(
-                            "producer {id} sequence {seq} was applied at offset {original} \
-                             for a different key"
+                            "producer {id} sequence {seq} conflicts with outcome at offset \
+                             {original} (key or payload)"
                         ),
                         retryable: false,
                     });
@@ -2713,7 +2714,7 @@ impl Engine {
         let ack = self.commit_one(offset, mutation, data, expiration, producer, None)?;
         if let Some((id, seq, key)) = produced {
             if self.state.committed_offset() == offset {
-                self.producers.record(id, seq, offset, &key);
+                self.producers.record(id, seq, offset, &key, &op_digest);
             }
         }
         self.evict_over_cap();
@@ -2775,7 +2776,12 @@ impl Engine {
             Some(entry.ingest_ns).filter(|t| *t > 0),
         )?;
         if let (Some((id, seq)), Some(key)) = (producer, entry.mutation.key()) {
-            self.producers.record(id, seq, entry.offset, key);
+            let digest = if entry.request_digest.is_empty() {
+                volts_storage::ProducerLedger::digest_mutation(&entry.mutation)
+            } else {
+                entry.request_digest.clone()
+            };
+            self.producers.record(id, seq, entry.offset, key, &digest);
         }
         if self.state.committed_offset() != entry.offset {
             return Err(VoltsError::Coded {

@@ -20,6 +20,9 @@ pub struct ProducedWrite {
     pub seq: u64,
     pub offset: u64,
     pub key: String,
+    /// Hex digest of the serialized mutation (see [`crate::producer::ProducerLedger::digest_mutation`]).
+    #[serde(default)]
+    pub digest: String,
 }
 
 /// How a write with a producer identity relates to what this topic already applied.
@@ -43,7 +46,7 @@ pub enum ProducerCheck {
 pub struct ProducerWindow {
     writes: VecDeque<ProducedWrite>,
     high_water: BTreeMap<String, u64>,
-    index: HashMap<(String, u64), (u64, String)>,
+    index: HashMap<(String, u64), (u64, String, String)>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -59,7 +62,12 @@ impl From<ProducerWindowWire> for ProducerWindow {
         let index = w
             .writes
             .iter()
-            .map(|p| ((p.producer.clone(), p.seq), (p.offset, p.key.clone())))
+            .map(|p| {
+                (
+                    (p.producer.clone(), p.seq),
+                    (p.offset, p.key.clone(), p.digest.clone()),
+                )
+            })
             .collect();
         Self {
             writes: w.writes,
@@ -93,9 +101,10 @@ impl ProducerWindow {
         self.writes.len()
     }
 
-    pub fn check(&self, producer: &str, seq: u64, key: &str) -> ProducerCheck {
-        if let Some((offset, k)) = self.index.get(&(producer.to_string(), seq)) {
-            return if k == key {
+    pub fn check(&self, producer: &str, seq: u64, key: &str, digest: &str) -> ProducerCheck {
+        if let Some((offset, k, d)) = self.index.get(&(producer.to_string(), seq)) {
+            let same = k == key && (d.is_empty() || digest.is_empty() || d == digest);
+            return if same {
                 ProducerCheck::Duplicate(*offset)
             } else {
                 ProducerCheck::Conflict(*offset)
@@ -107,21 +116,29 @@ impl ProducerWindow {
         ProducerCheck::New
     }
 
-    pub fn record(&mut self, producer: &str, seq: u64, offset: u64, key: &str) {
+    pub fn record(&mut self, producer: &str, seq: u64, offset: u64, key: &str, digest: &str) {
         let hw = self.high_water.entry(producer.to_string()).or_insert(0);
         *hw = (*hw).max(seq);
-        self.index
-            .insert((producer.to_string(), seq), (offset, key.to_string()));
+        let digest = digest.to_string();
+        self.index.insert(
+            (producer.to_string(), seq),
+            (offset, key.to_string(), digest.clone()),
+        );
         self.writes.push_back(ProducedWrite {
             producer: producer.to_string(),
             seq,
             offset,
             key: key.to_string(),
+            digest,
         });
         while self.writes.len() > PRODUCER_WINDOW {
             if let Some(old) = self.writes.pop_front() {
                 let id = (old.producer, old.seq);
-                if self.index.get(&id).is_some_and(|(o, _)| *o == old.offset) {
+                if self
+                    .index
+                    .get(&id)
+                    .is_some_and(|(o, _, _)| *o == old.offset)
+                {
                     self.index.remove(&id);
                 }
             }
@@ -167,8 +184,13 @@ impl RowExtras {
             return;
         };
         if let Some(producer) = entry.producer_id.strip_prefix(CLIENT_PRODUCER_PREFIX) {
+            let digest = if entry.request_digest.is_empty() {
+                crate::producer::ProducerLedger::digest_mutation(&entry.mutation)
+            } else {
+                entry.request_digest.clone()
+            };
             self.producers
-                .record(producer, entry.producer_seq, entry.offset, key);
+                .record(producer, entry.producer_seq, entry.offset, key, &digest);
         }
         if entry.mutation.is_removal() {
             self.docs.remove(key);
@@ -265,12 +287,23 @@ mod tests {
         x.apply(&produced);
         let back: RowExtras = serde_json::from_str(&serde_json::to_string(&x).unwrap()).unwrap();
         assert_eq!(back, x);
+        let digest = crate::producer::ProducerLedger::digest_mutation(&produced.mutation);
         for w in [&x.producers, &back.producers] {
-            assert_eq!(w.check("p1", 3, "k"), ProducerCheck::Duplicate(7));
-            assert_eq!(w.check("p1", 3, "other"), ProducerCheck::Conflict(7));
-            assert_eq!(w.check("p1", 2, "k"), ProducerCheck::OutcomeUnknown);
-            assert_eq!(w.check("p1", 4, "k"), ProducerCheck::New);
-            assert_eq!(w.check("p2", 3, "k"), ProducerCheck::New);
+            assert_eq!(w.check("p1", 3, "k", &digest), ProducerCheck::Duplicate(7));
+            assert_eq!(
+                w.check("p1", 3, "other", &digest),
+                ProducerCheck::Conflict(7)
+            );
+            assert_eq!(
+                w.check("p1", 3, "k", "different"),
+                ProducerCheck::Conflict(7)
+            );
+            assert_eq!(
+                w.check("p1", 2, "k", &digest),
+                ProducerCheck::OutcomeUnknown
+            );
+            assert_eq!(w.check("p1", 4, "k", &digest), ProducerCheck::New);
+            assert_eq!(w.check("p2", 3, "k", &digest), ProducerCheck::New);
         }
         let plain = serde_json::to_string(&RowExtras::default()).unwrap();
         assert!(
@@ -279,13 +312,14 @@ mod tests {
         );
 
         let mut w = ProducerWindow::default();
+        let digest = "d";
         for seq in 1..=(PRODUCER_WINDOW as u64 + 10) {
-            w.record("p", seq, seq, "k");
+            w.record("p", seq, seq, "k", digest);
         }
         assert_eq!(w.len(), PRODUCER_WINDOW);
-        assert_eq!(w.check("p", 5, "k"), ProducerCheck::OutcomeUnknown);
+        assert_eq!(w.check("p", 5, "k", digest), ProducerCheck::OutcomeUnknown);
         assert_eq!(
-            w.check("p", PRODUCER_WINDOW as u64 + 10, "k"),
+            w.check("p", PRODUCER_WINDOW as u64 + 10, "k", digest),
             ProducerCheck::Duplicate(PRODUCER_WINDOW as u64 + 10)
         );
     }
