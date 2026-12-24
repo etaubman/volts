@@ -626,6 +626,7 @@ fn admin_router(state: AppState) -> Router {
             get(crate::replication::replication_stream),
         )
         .route("/admin/v1/sow", get(admin_sow))
+        .route("/admin/v1/views/status", get(admin_views_status))
         .route("/admin/v1/views", get(admin_views))
         .route("/admin/v1/sql", post(admin_sql))
         .route("/admin/v1/disk-pressure", post(admin_disk_pressure))
@@ -1180,16 +1181,45 @@ async fn admin_sow(
     })))
 }
 
-async fn admin_views(
+#[derive(Deserialize)]
+struct ViewsQuery {
+    topic: Option<String>,
+    #[serde(default, rename = "joinedLimit")]
+    joined_limit: Option<usize>,
+}
+
+async fn admin_views_status(
     State(state): State<AppState>,
     Query(q): Query<TopicQuery>,
 ) -> Result<Json<Value>, TopicRefusal> {
     let eng = admin_engine(&state, q.topic.as_deref()).await?;
+    let topic = q
+        .topic
+        .unwrap_or_else(|| state.topics.default_topic().to_string());
+    let mut body = eng.read().await.views_passive_status();
+    if let Some(obj) = body.as_object_mut() {
+        obj.insert("topic".into(), json!(topic));
+    }
+    Ok(Json(body))
+}
+
+async fn admin_views(
+    State(state): State<AppState>,
+    Query(q): Query<ViewsQuery>,
+) -> Result<Json<Value>, TopicRefusal> {
+    let eng = admin_engine(&state, q.topic.as_deref()).await?;
     activate_live_views(&eng).await;
-    let (groups, joined, joined_rows, lineage) = {
+    let joined_page = q.joined_limit.unwrap_or(2_000).clamp(1, 2_000);
+    let (groups, joined, joined_rows, lineage, generation) = {
         let guard = eng.read().await;
         let lv = &guard.live_views;
-        let joined: Vec<_> = lv.join.joined().values().take(2_000).cloned().collect();
+        let joined: Vec<_> = lv
+            .join
+            .joined()
+            .values()
+            .take(joined_page)
+            .cloned()
+            .collect();
         let lineage = json!({
             "sourceWatermark": lv.join.source_watermark(),
             "publishedWatermark": lv.join.published_watermark(),
@@ -1198,7 +1228,13 @@ async fn admin_views(
             "groupedSourceWatermark": lv.grouped.source_watermark(),
         });
         let groups = lv.grouped.group_aggs();
-        (groups, joined, lv.join.joined().len(), lineage)
+        (
+            groups,
+            joined,
+            lv.join.joined().len(),
+            lineage,
+            guard.generation.clone(),
+        )
     };
     let grouped: Vec<Value> = groups
         .iter()
@@ -1229,9 +1265,11 @@ async fn admin_views(
         })
         .collect();
     Ok(Json(json!({
+        "generation": generation,
         "grouped": grouped,
         "joined": joined,
         "joinedRows": joined_rows,
+        "joinedLimit": joined_page,
         "joinLineage": lineage,
     })))
 }
