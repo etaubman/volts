@@ -11,29 +11,13 @@ use crate::manifest::{Expected, Ledger};
 use crate::publisher::arrivals;
 use crate::scoreboard::show_ms;
 use crate::suite::{CaseResult, Ctx, GroupOutput, FANOUT_SUBS, PAYLOADS};
+use crate::latency::{latency_pct, LogHist};
 use crate::{
-    bench_tmp_dir, cpu_pct, now_ns, percentiles, proc_sample, proc_status_kb, register_endpoint,
-    run_load, run_publishers, spawn_reader, subscribe, ws_connect, ws_open, BodyFn, Broker,
+    bench_tmp_dir, cpu_pct, now_ns, proc_sample, proc_status_kb, register_endpoint, run_load,
+    run_publishers, spawn_reader, stream_body, subscribe, ws_connect, ws_open, BodyFn, Broker,
     EndpointAuth, LatSink, LoadCfg, Loaded, Manifest, Pct, Plan, PubCfg, PubResult, Verdict,
-    WsWrite, VENUES,
+    WsWrite,
 };
-
-/// Document with its identity and send stamp, padded to roughly `pad` bytes.
-pub(crate) fn stream_body(p: usize, keys_per_pub: u64, pad: Arc<str>, m: Manifest) -> BodyFn {
-    Arc::new(move |n, ts| {
-        let k = p as u64 * keys_per_pub + n % keys_per_pub;
-        (
-            format!("K{k}"),
-            format!(
-                "{{\"symbol\":\"SYM{}\",\"venue\":\"{}\",\"qty\":{},\"pad\":\"{pad}\",{},\"_ts\":{ts}}}",
-                k % 500,
-                VENUES[(k % 4) as usize],
-                n % 1000,
-                m.member(n)
-            ),
-        )
-    })
-}
 
 /// Padding that brings a [`stream_body`] document to about `target` bytes.
 pub(crate) fn pad_for(target: usize) -> Arc<str> {
@@ -155,10 +139,8 @@ pub(crate) async fn drive(url: &str, pid: u32, subs: &Subs, cfg: &StreamCfg) -> 
         worst_reader,
         ..Default::default()
     };
-    let mut send_lag = res.send_lag_ns.clone();
-    st.send_lag = percentiles(&mut send_lag, res.send_lag_max_ns);
-    let mut ack = res.ack_lat_ns.clone();
-    st.ack = percentiles(&mut ack, res.ack_max_ns);
+    st.send_lag = latency_pct(&res.send_lag);
+    st.ack = latency_pct(&res.ack_lat);
     st.ingress = res.acked as f64 / res.ack_secs.max(1e-6);
     let span = (res.ack_secs + drain_secs).max(1e-6);
     st.egress = verdict.received as f64 / span;
@@ -584,75 +566,6 @@ pub(crate) async fn transport(ctx: &Ctx) -> GroupOutput {
 // soak.mixed
 // ---------------------------------------------------------------------------
 
-/// Log-linear latency histogram (64 sub-buckets per power of two of microseconds,
-/// <1.6% relative error), so long soaks do not keep every sample.
-#[derive(Clone)]
-pub(crate) struct LogHist {
-    counts: Vec<u64>,
-    n: u64,
-    max_ns: u64,
-}
-
-const SUB: u64 = 64;
-
-impl Default for LogHist {
-    fn default() -> Self {
-        Self {
-            counts: vec![0; (SUB * 40) as usize],
-            n: 0,
-            max_ns: 0,
-        }
-    }
-}
-
-impl LogHist {
-    fn index(us: u64) -> usize {
-        if us < SUB {
-            return us as usize;
-        }
-        let exp = 63 - us.leading_zeros() as u64;
-        let shift = exp - 6;
-        let sub = (us >> shift) - SUB;
-        ((shift + 1) * SUB + sub) as usize
-    }
-
-    fn lower_bound_us(idx: usize) -> u64 {
-        let idx = idx as u64;
-        if idx < SUB {
-            return idx;
-        }
-        let shift = idx / SUB - 1;
-        let sub = idx % SUB;
-        (SUB + sub) << shift
-    }
-
-    pub fn record(&mut self, ns: u64) {
-        let i = Self::index(ns / 1_000).min(self.counts.len() - 1);
-        self.counts[i] += 1;
-        self.n += 1;
-        self.max_ns = self.max_ns.max(ns);
-    }
-
-    pub fn merge(&mut self, o: &LogHist) {
-        for (a, b) in self.counts.iter_mut().zip(&o.counts) {
-            *a += *b;
-        }
-        self.n += o.n;
-        self.max_ns = self.max_ns.max(o.max_ns);
-    }
-
-    pub fn pct(&self) -> Pct {
-        Pct::of(self.n, self.max_ns as f64 / 1e6, |rank| {
-            let mut seen = 0;
-            let bucket = self.counts.iter().position(|c| {
-                seen += c;
-                seen > rank
-            });
-            bucket.map_or(0.0, |i| Self::lower_bound_us(i) as f64 / 1e3)
-        })
-    }
-}
-
 struct SoakAcc {
     windows: Vec<LogHist>,
     ledger: Ledger,
@@ -882,15 +795,13 @@ pub(crate) async fn soak(ctx: &Ctx) -> GroupOutput {
     }
     let mut ack = LogHist::default();
     for r in &results {
-        for &ns in &r.ack_lat_ns {
-            ack.record(ns as u64);
-        }
+        r.ack_lat.merge_into(&mut ack);
     }
     c.summary = format!(
         "{secs:.0} s at {:.0} msg/s total: per-second p99 median {}, worst {}; RSS {warm:.0} MB at 10% -> {last:.0} MB at end (peak {peak:.0} MB); ack p99 {}",
         rate_per_topic * 2.0,
-        show_ms(median_window_p99, all.n),
-        show_ms(worst_window_p99, all.n),
+        show_ms(median_window_p99, all.n()),
+        show_ms(worst_window_p99, all.n()),
         ack.pct().p99()
     );
     c.details = json!({
@@ -910,27 +821,3 @@ pub(crate) async fn soak(ctx: &Ctx) -> GroupOutput {
     out
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn log_histogram_buckets_round_trip_within_two_percent() {
-        for us in [0u64, 1, 63, 64, 65, 100, 1_000, 12_345, 987_654, 10_000_000] {
-            let lb = LogHist::lower_bound_us(LogHist::index(us));
-            assert!(lb <= us, "{us}: lower bound {lb}");
-            assert!(us - lb <= us / 60 + 1, "{us}: lower bound {lb} too coarse");
-        }
-        let mut h = LogHist::default();
-        for i in 1..=1000u64 {
-            h.record(i * 1_000_000);
-        }
-        let p = h.pct();
-        assert_eq!(p.n, 1000);
-        let near = |v: Option<f64>, want: f64| (v.unwrap() - want).abs() / want < 0.02;
-        assert!(near(p.p50_ms, 500.0), "{}", p.p50());
-        assert!(near(p.p99_ms, 990.0), "{}", p.p99());
-        assert_eq!(p.max_ms, 1000.0);
-        assert_eq!(LogHist::default().pct().p50_ms, None);
-    }
-}

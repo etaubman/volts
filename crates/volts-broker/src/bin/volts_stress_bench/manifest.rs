@@ -10,8 +10,15 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock};
 
-/// `(n, stamp)` to `(key, document)` for the `n`th message of one publisher connection.
-pub(crate) type BodyFn = Arc<dyn Fn(u64, u64) -> (String, String) + Send + Sync>;
+/// `(n, stamp)` into reusable `(key, document)` buffers for the `n`th message of one connection.
+pub(crate) type BodyFn = Arc<dyn Fn(u64, u64, &mut String, &mut String) + Send + Sync>;
+
+pub(crate) fn body_pair(body: &BodyFn, n: u64, ts: u64) -> (String, String) {
+    let mut key = String::new();
+    let mut data = String::new();
+    body(n, ts, &mut key, &mut data);
+    (key, data)
+}
 
 /// Distinguish successive loads in this process. A clock-based starting
 /// value reduces accidental reuse across runs, but separate processes do
@@ -117,7 +124,7 @@ impl Plan {
     fn announced(&self, tag: Tag) -> Option<(String, u32)> {
         let mut streams = self.manifests.iter().zip(&self.bodies);
         let (n, body) = streams.find_map(|(m, b)| Some((m.position(tag)?, b)))?;
-        let (key, data) = body(n, 0);
+        let (key, data) = body_pair(body, n, 0);
         let digest = read_doc(&key, &data)?.digest;
         Some((key, digest))
     }
@@ -133,7 +140,7 @@ impl Plan {
         for (body, sub) in self.bodies.iter().zip(submitted) {
             let digests: Vec<u32> = (0..sub.sent)
                 .map(|n| {
-                    let (key, data) = body(n, 0);
+                    let (key, data) = body_pair(body, n, 0);
                     if in_view(&key, &data) {
                         read_doc(&key, &data).map_or(MALFORMED, |d| d.digest)
                     } else {
@@ -157,7 +164,7 @@ impl Plan {
     pub fn apply(&self, sow: &mut Sow) {
         for (m, body) in self.manifests.iter().zip(&self.bodies) {
             for n in 0..m.count {
-                let (key, data) = body(n, 0);
+                let (key, data) = body_pair(body, n, 0);
                 let digest = read_doc(&key, &data).map_or(MALFORMED, |d| d.digest);
                 sow.insert(key, digest);
             }
@@ -169,7 +176,7 @@ impl Plan {
     pub fn append_to(&self, log: &mut Vec<u32>) {
         assert_eq!(self.manifests.len(), 1, "one connection has one order");
         log.extend((0..self.manifests[0].count).map(|n| {
-            let (key, data) = (self.bodies[0])(n, 0);
+            let (key, data) = body_pair(&self.bodies[0], n, 0);
             read_doc(&key, &data).map_or(MALFORMED, |d| d.digest)
         }));
     }

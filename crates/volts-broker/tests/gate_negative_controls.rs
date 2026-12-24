@@ -12,7 +12,7 @@ mod manifest;
 #[path = "support/node.rs"]
 mod node;
 
-use manifest::{audit_rows, Ledger, Plan, Sow, Submitted, Verdict};
+use manifest::{audit_rows, body_pair, Ledger, Plan, Sow, Submitted, Verdict};
 use node::{next_text, publish, send, session, Broker, Ws};
 
 const TOPIC: &str = "orders";
@@ -64,9 +64,14 @@ async fn subscribe(ws: &mut Ws, sid: &str) -> Vec<String> {
 /// Publish the same four documents, under a new epoch, and capture what is delivered.
 async fn run(broker: &Broker) -> Run {
     let plan = Plan::new(TOPIC, 1, MESSAGES, |_, manifest| {
-        Arc::new(move |n, _| {
-            let doc = format!("{{{},\"n\":{n},\"px\":\"10{n}.5\"}}", manifest.member(n));
-            (format!("K{n}"), doc)
+        Arc::new(move |n, _, key, data| {
+            key.clear();
+            key.push_str("K");
+            key.push_str(&n.to_string());
+            data.clear();
+            data.push_str("{");
+            data.push_str(&manifest.member(n));
+            data.push_str(&format!(",\"n\":{n},\"px\":\"10{n}.5\"}}"));
         })
     });
     let mut reader = session(&broker.ws_url()).await;
@@ -75,7 +80,7 @@ async fn run(broker: &Broker) -> Run {
     let body = plan.body(0);
     let mut live = Vec::new();
     for n in 0..MESSAGES {
-        let (key, doc) = body(n, 0);
+        let (key, doc) = body_pair(&body, n, 0);
         let doc: Value = serde_json::from_str(&doc).unwrap();
         let ack = publish(&mut writer, TOPIC, &key, &doc).await;
         assert_eq!(ack["level"], "APPLIED", "{ack}");

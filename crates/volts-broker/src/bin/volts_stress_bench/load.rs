@@ -7,7 +7,8 @@ use std::time::{Duration, Instant};
 
 use crate::manifest::{BodyFn, Ledger, Manifest, Plan, Verdict};
 use crate::publisher::{arrivals, now_ns, run_publishers, PubCfg, PubResult};
-use crate::scoreboard::{percentiles, worst_reader, Pct};
+use crate::latency::{latency_pct, LatencyAcc};
+use crate::scoreboard::{worst_reader, Pct};
 use crate::{cpu_pct, find_u64, proc_sample};
 
 /// Delivery that makes no progress for this long has ended.
@@ -20,8 +21,7 @@ const PROBE_MESSAGES: u64 = 2_048;
 #[derive(Default)]
 struct Account {
     ledger: Option<Ledger>,
-    lat_ns: Vec<u32>,
-    max_ns: u64,
+    lat: LatencyAcc,
     last_rx: Option<Instant>,
     /// Frames that arrived while no load was announced; charged to the next one.
     strays: u64,
@@ -56,8 +56,7 @@ impl LatSink {
         }
         if let Some(ts) = find_u64(text, "\"_ts\":") {
             let d = now.saturating_sub(ts);
-            a.lat_ns.push(d.min(u32::MAX as u64) as u32);
-            a.max_ns = a.max_ns.max(d);
+            a.lat.record(d);
         }
         a.last_rx = Some(Instant::now());
     }
@@ -190,7 +189,7 @@ pub(crate) async fn run_plan(
         cpu: cpu_pct(p0, p1),
         ..Default::default()
     };
-    let (mut lat, mut max_ns, mut last_rx, mut readers) = (Vec::new(), 0, None, Vec::new());
+    let (mut lat, mut last_rx, mut readers) = (LatencyAcc::default(), None, Vec::new());
     for s in sinks {
         let mut a = std::mem::take(&mut *s.account.lock().expect("sink"));
         if let Some(ledger) = &a.ledger {
@@ -198,12 +197,11 @@ pub(crate) async fn run_plan(
             v.unexpected += a.strays;
             out.verdict.absorb(v);
         }
-        readers.push(percentiles(&mut a.lat_ns, a.max_ns));
-        max_ns = max_ns.max(a.max_ns);
-        lat.append(&mut a.lat_ns);
+        readers.push(latency_pct(&a.lat));
+        lat.merge(std::mem::take(&mut a.lat));
         last_rx = last_rx.max(a.last_rx);
     }
-    out.e2e = percentiles(&mut lat, max_ns);
+    out.e2e = latency_pct(&lat);
     out.worst_reader = worst_reader(readers);
     out.drain_secs = last_rx.map_or(0.0, |t: Instant| {
         t.saturating_duration_since(replied).as_secs_f64()
