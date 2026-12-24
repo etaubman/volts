@@ -1,22 +1,24 @@
-//! C ABI surface for wire decode and golden-frame conformance (R6.3).
+//! C ABI for blocking WebSocket sessions and binary frame decoding.
 
 #![allow(clippy::manual_c_str_literals)]
 
+mod session;
+
+use std::cell::RefCell;
 use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
 use std::ptr;
 
 use volts_protocol::{decode_binary_frame, golden_welcome_frame, DecodeOutcome};
 
-use std::sync::Mutex;
-
-static LAST_ERROR: Mutex<Option<CString>> = Mutex::new(None);
+// A failure on another thread must never invalidate a returned error pointer.
+thread_local! {
+    static LAST_ERROR: RefCell<Option<CString>> = const { RefCell::new(None) };
+}
 
 fn set_error(msg: impl Into<String>) {
-    let Ok(mut g) = LAST_ERROR.lock() else {
-        return;
-    };
-    *g = Some(CString::new(msg.into()).unwrap_or_else(|_| CString::new("error").unwrap()));
+    let message = CString::new(msg.into()).unwrap_or_else(|_| c"error".to_owned());
+    LAST_ERROR.set(Some(message));
 }
 
 /// Returns library version string (caller must not free).
@@ -27,13 +29,10 @@ pub extern "C" fn volts_version() -> *const c_char {
     VER.as_ptr() as *const c_char
 }
 
-/// Last error message from the most recent failing call (caller must not free).
+/// Borrowed until the next failing call on this thread, or thread exit.
 #[no_mangle]
 pub extern "C" fn volts_last_error() -> *const c_char {
-    let Ok(g) = LAST_ERROR.lock() else {
-        return std::ptr::null();
-    };
-    g.as_ref().map(|s| s.as_ptr()).unwrap_or(std::ptr::null())
+    LAST_ERROR.with_borrow(|message| message.as_ref().map_or(ptr::null(), |s| s.as_ptr()))
 }
 
 /// Decode a `flux.bin.v1` frame. Returns payload length or negative error code.

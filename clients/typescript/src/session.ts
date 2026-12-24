@@ -6,74 +6,177 @@ export interface HelloOptions {
   rid: string;
   client: string;
   capabilities?: string[];
+  token?: string;
 }
 
 export interface SessionOptions {
   url: string;
   hello: HelloOptions;
+  /** Deadline for each connection, request or delivery wait. Defaults to 10 seconds. */
+  timeoutMs?: number;
+}
+
+type Match = (msg: WireMessage) => boolean;
+type Handler = (msg: WireMessage) => void;
+interface Waiter {
+  resolve: Handler;
+  reject: (error: Error) => void;
+}
+
+export class VoltsError extends Error {
+  constructor(readonly frame: WireMessage) {
+    super(`Unexpected reply: ${frame.code ?? frame.op}`);
+  }
 }
 
 export class VoltsSession {
-  private ws: WebSocket;
-  private pending = new Map<string, (msg: WireMessage) => void>();
+  private ws?: WebSocket;
+  private nextId = 0;
+  private readonly pending = new Map<string, Waiter>();
+  private readonly deliveries = new Map<Match, Waiter>();
+  private readonly handlers = new Set<Handler>();
+  private readonly timeoutMs: number;
 
   constructor(private readonly options: SessionOptions) {
-    this.ws = new WebSocket(options.url, SUBPROTOCOL);
+    this.timeoutMs = options.timeoutMs ?? 10_000;
   }
 
   async open(): Promise<WireMessage> {
-    await new Promise<void>((resolve, reject) => {
-      this.ws.addEventListener("open", () => resolve(), { once: true });
-      this.ws.addEventListener("error", () => reject(new Error("ws error")), {
-        once: true,
-      });
-    });
-    this.ws.addEventListener("message", (ev) => {
-      const text = String(ev.data);
-      const msg = parseFrame(text);
-      if (msg.rid && this.pending.has(msg.rid)) {
-        const cb = this.pending.get(msg.rid)!;
-        this.pending.delete(msg.rid);
-        cb(msg);
+    if (this.ws) throw new Error("Create a new VoltsSession for each connection");
+    const { url, hello } = this.options;
+    const ws = new WebSocket(url, SUBPROTOCOL);
+    this.ws = ws;
+    ws.addEventListener("message", (event) => {
+      let frame: WireMessage;
+      try {
+        frame = parseFrame(String(event.data));
+      } catch (error) {
+        this.fail(new Error("Invalid Volts frame", { cause: error }));
+        ws.close();
+        return;
       }
+      if (frame.rid) this.pending.get(frame.rid)?.resolve(frame);
+      for (const [matches, waiter] of this.deliveries) {
+        try {
+          if (matches(frame)) waiter.resolve(frame);
+        } catch (error) {
+          waiter.reject(error as Error);
+        }
+      }
+      for (const handler of this.handlers) handler(frame);
     });
-    return this.send({
-      op: "HELLO",
-      rid: this.options.hello.rid,
-      versions: [1],
-      client: this.options.hello.client,
-      capabilities: this.options.hello.capabilities ?? ["snapshot", "progress"],
-    });
+    ws.addEventListener("error", () => this.fail(new Error("WebSocket error")));
+    ws.addEventListener("close", () => this.fail(new Error("WebSocket closed")));
+
+    try {
+      const welcome = await this.request({
+        ...hello, op: "HELLO", versions: [1],
+        capabilities: hello.capabilities ?? ["snapshot", "progress"],
+      }, true);
+      if (welcome.op !== "WELCOME" || welcome.version !== 1) {
+        throw new VoltsError(welcome);
+      }
+      return welcome;
+    } catch (error) {
+      this.close();
+      throw error;
+    }
   }
 
+  /** Publish a full document and wait for its ACK. */
+  publish(topic: string, key: string, data: Record<string, unknown>): Promise<WireMessage> {
+    return this.command({ op: "PUBLISH", topic, key, data }, "ACK");
+  }
+
+  /** Start a snapshot and live subscription. Deliveries follow ACCEPTED. */
+  subscribe(sid: string, topic: string, where?: string): Promise<WireMessage> {
+    return this.command({ op: "SUBSCRIBE", sid, topic, where, mode: "snapshot_live" }, "ACCEPTED");
+  }
+
+  unsubscribe(sid: string, epoch: number): Promise<WireMessage> {
+    return this.command({ op: "UNSUBSCRIBE", sid, epoch }, "ACK");
+  }
+
+  private async command(command: Record<string, unknown>, expected: string): Promise<WireMessage> {
+    const reply = await this.send({ ...command, rid: `sdk-${++this.nextId}` });
+    if (reply.op !== expected) throw new VoltsError(reply);
+    return reply;
+  }
+
+  /** Resolve with the first correlated reply, including a broker ERROR. */
   send(payload: Record<string, unknown>): Promise<WireMessage> {
-    return new Promise((resolve, reject) => {
-      const rid = String(payload.rid ?? "");
-      if (rid) {
-        this.pending.set(rid, resolve);
-      }
-      this.ws.send(JSON.stringify(payload));
-      if (!rid) {
-        resolve({ op: "UNKNOWN" });
-      }
-      this.ws.addEventListener(
-        "error",
-        () => reject(new Error("ws send failed")),
-        { once: true },
-      );
+    return this.request(payload, false);
+  }
+
+  private async request(payload: Record<string, unknown>, opening: boolean): Promise<WireMessage> {
+    const ws = this.ws;
+    if (!ws || (!opening && ws.readyState !== WebSocket.OPEN)) {
+      throw new Error("WebSocket is not open");
+    }
+    const rid = String(payload.rid ?? "");
+    const text = JSON.stringify(payload);
+    if (!rid) {
+      if (opening) throw new Error("HELLO requires a request ID");
+      ws.send(text);
+      return { op: "UNKNOWN" };
+    }
+    if (this.pending.has(rid)) throw new Error(`Duplicate pending request ID: ${rid}`);
+    return this.wait(this.pending, rid, `No reply for ${rid}`, (waiter) => {
+      const submit = () => {
+        try {
+          ws.send(text);
+        } catch (error) {
+          waiter.reject(error as Error);
+        }
+      };
+      if (opening) ws.addEventListener("open", submit, { once: true });
+      else submit();
     });
   }
 
-  onData(handler: (msg: WireMessage) => void): void {
-    this.ws.addEventListener("message", (ev) => {
-      const msg = parseFrame(String(ev.data));
-      if (!msg.rid || !this.pending.has(msg.rid)) {
-        handler(msg);
-      }
+  /** Wait for a future frame. Register the wait before issuing the triggering command. */
+  waitFor(matches: Match): Promise<WireMessage> {
+    if (this.ws?.readyState !== WebSocket.OPEN) {
+      return Promise.reject(new Error("WebSocket is not open"));
+    }
+    // Give repeated uses of the same predicate independent timers.
+    return this.wait(this.deliveries, (msg) => matches(msg), "Timed out waiting for a delivery");
+  }
+
+  private wait<Key>(
+    registry: Map<Key, Waiter>,
+    key: Key,
+    timeout: string,
+    start?: (waiter: Waiter) => void,
+  ): Promise<WireMessage> {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => waiter.reject(new Error(timeout)), this.timeoutMs);
+      const cleanup = () => {
+        clearTimeout(timer);
+        registry.delete(key);
+      };
+      const waiter: Waiter = {
+        resolve: (msg) => { cleanup(); resolve(msg); },
+        reject: (error) => { cleanup(); reject(error); },
+      };
+      registry.set(key, waiter);
+      start?.(waiter);
     });
+  }
+
+  /** Observe all frames, including request replies. The returned function removes the handler. */
+  onData(handler: Handler): () => void {
+    this.handlers.add(handler);
+    return () => this.handlers.delete(handler);
+  }
+
+  private fail(error: Error): void {
+    for (const waiter of this.pending.values()) waiter.reject(error);
+    for (const waiter of this.deliveries.values()) waiter.reject(error);
   }
 
   close(): void {
-    this.ws.close();
+    this.fail(new Error("Session closed"));
+    this.ws?.close();
   }
 }

@@ -4,7 +4,10 @@ export type WireOp =
   | "ERROR"
   | "PING"
   | "PONG"
+  | "PUBLISH"
+  | "ACK"
   | "SUBSCRIBE"
+  | "UNSUBSCRIBE"
   | "ACCEPTED"
   | "SNAPSHOT_BEGIN"
   | "ROWS"
@@ -22,6 +25,7 @@ export interface WireMessage {
   rid?: string;
   /** Achieved durability on `ACK` (W13-08). */
   achieved?: ReceiptAchieved | string;
+  level?: ReceiptAchieved | string;
   sid?: string;
   epoch?: number;
   dseq?: string;

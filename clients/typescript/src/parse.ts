@@ -2,7 +2,7 @@ import type { WireMessage } from "./types.js";
 
 export function parseFrame(line: string): WireMessage {
   const value = JSON.parse(line) as WireMessage;
-  if (!value.op) {
+  if (typeof value?.op !== "string" || !value.op) {
     throw new Error("INVALID_FRAME: missing op");
   }
   return value;

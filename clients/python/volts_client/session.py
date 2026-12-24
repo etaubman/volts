@@ -1,110 +1,240 @@
-"""Minimal JSON WebSocket client for flux.json.v1 (R6.3)."""
+"""Async JSON WebSocket client for flux.json.v1."""
 
 from __future__ import annotations
 
 import asyncio
 import json
-from typing import Any, Callable, Optional
+from dataclasses import dataclass, field
+from typing import Any, Callable
+from uuid import uuid4
 
 import websockets
 
+Frame = dict[str, Any]
+
+
+class VoltsError(RuntimeError):
+    """A broker refusal or a terminal subscription frame."""
+
+    def __init__(self, frame: Frame) -> None:
+        self.frame = frame
+        super().__init__(f"{frame['op']} {frame.get('code', '')}: {frame.get('message', '')}")
+
+
+@dataclass
+class _Snapshot:
+    result: asyncio.Future
+    started: bool = False
+    epoch: int | None = None
+    rows: list[Frame] = field(default_factory=list)
+
 
 class VoltsSession:
-    def __init__(self, url: str, *, client: str = "python-sdk") -> None:
+    """One reader routes request replies, snapshot batches and live deliveries."""
+
+    def __init__(
+        self, url: str, *, client: str = "python-sdk", timeout: float = 10,
+        token: str | None = None,
+    ) -> None:
         self._url = url
         self._client = client
-        self._ws: Optional[websockets.WebSocketClientProtocol] = None
-        self._session_id: Optional[str] = None
+        self._timeout = timeout
+        self._token = token
+        self._ws = None
+        self._reader: asyncio.Task | None = None
+        self._pending: dict[str, asyncio.Future] = {}
+        self._snapshots: dict[str, _Snapshot] = {}
+        self._epochs: dict[str, int] = {}
+        self._events: asyncio.Queue[Frame | None] = asyncio.Queue(maxsize=1025)
+        self._failure: Exception | None = None
 
-    async def open(self, rid: str = "hello-1") -> dict[str, Any]:
+    async def __aenter__(self) -> VoltsSession:
+        await self.open()
+        return self
+
+    async def __aexit__(self, *exc) -> None:
+        await self.close()
+
+    async def open(self, rid: str = "hello-1") -> Frame:
+        if self._reader is not None:
+            raise RuntimeError("create a new VoltsSession for each connection")
         self._ws = await websockets.connect(
-            self._url, subprotocols=["flux.json.v1"]
+            self._url, subprotocols=["flux.json.v1"],
+            open_timeout=self._timeout, close_timeout=self._timeout,
         )
-        await self._ws.send(
-            json.dumps(
-                {
-                    "op": "HELLO",
-                    "rid": rid,
-                    "versions": [1],
-                    "client": self._client,
-                    "capabilities": ["snapshot", "progress"],
-                }
-            )
-        )
-        msg = json.loads(await self._ws.recv())
-        if msg.get("op") != "WELCOME":
-            raise RuntimeError(f"expected WELCOME, got {msg}")
-        self._session_id = msg.get("sessionId")
-        return msg
+        self._reader = asyncio.create_task(self._read_frames())
+        hello = {
+            "op": "HELLO", "rid": rid, "versions": [1], "client": self._client,
+            "capabilities": ["snapshot", "progress"],
+        }
+        if self._token is not None:
+            hello["token"] = self._token
+        try:
+            welcome = await self._request(hello, "WELCOME")
+            if welcome.get("version") != 1:
+                raise ValueError("expected Volts protocol version 1")
+            return welcome
+        except BaseException:
+            await self.close()
+            raise
 
-    async def subscribe_sow(self, sid: str, topic: str = "orders") -> None:
-        assert self._ws is not None
-        await self._ws.send(
-            json.dumps(
-                {
-                    "op": "SUBSCRIBE",
-                    "rid": "sub-1",
-                    "sid": sid,
-                    "topic": topic,
-                    "mode": "snapshot_live",
-                }
-            )
-        )
-        while True:
-            msg = json.loads(await self._ws.recv())
-            if msg.get("op") == "SNAPSHOT_END":
+    async def _read_frames(self) -> None:
+        try:
+            async for raw in self._ws:
+                msg = json.loads(raw)
+                if not isinstance(msg, dict) or not isinstance(msg.get("op"), str):
+                    raise ValueError("invalid Volts frame")
+                self._dispatch(msg)
+        except Exception as error:
+            # Keep the live reader coroutine out of exceptions sent across tasks.
+            self._failure = error.with_traceback(None)
+        finally:
+            error = self._failure or ConnectionError("Volts session closed")
+            for future in self._pending.values():
+                if not future.done():
+                    future.set_exception(error)
+            self._events.put_nowait(None)
+            await self._ws.close()
+
+    def _dispatch(self, msg: Frame) -> None:
+        op = msg["op"]
+        pending = self._pending.get(msg.get("rid"))
+        snapshot = self._snapshots.get(msg.get("sid"))
+        if pending and not pending.done():
+            if op == "ERROR":
+                pending.set_exception(VoltsError(msg))
+            elif op == "ACCEPTED" and snapshot and snapshot.result is pending:
+                snapshot.epoch = msg["epoch"]
+            else:
+                pending.set_result(msg)
+            return
+
+        if snapshot and not snapshot.result.done():
+            if op in ("ERROR", "END", "GAP"):
+                snapshot.result.set_exception(VoltsError(msg))
                 return
+            if snapshot.epoch is not None and msg.get("epoch") == snapshot.epoch:
+                if op == "SNAPSHOT_BEGIN":
+                    snapshot.started = True
+                    return
+                if snapshot.started and op == "ROWS":
+                    snapshot.rows.extend(msg["rows"])
+                    return
+                if snapshot.started and op == "SNAPSHOT_END":
+                    if int(msg["count"]) != len(snapshot.rows):
+                        raise ValueError("incomplete snapshot")
+                    self._epochs[msg["sid"]] = snapshot.epoch
+                    snapshot.result.set_result(snapshot.rows)
+                    return
+
+        # A full delivery queue must not block the reader and starve publisher ACKs.
+        # Reserve its final slot for the shutdown marker.
+        if self._events.qsize() >= self._events.maxsize - 1:
+            raise BufferError("live queue full, reconnect and take a fresh snapshot")
+        self._events.put_nowait(msg)
+
+    async def _request(self, frame: Frame, expected: str) -> Any:
+        if self._reader is None or self._reader.done():
+            raise self._failure or ConnectionError("Volts session is not open")
+        rid = frame["rid"]
+        if not rid or rid in self._pending:
+            raise ValueError("request ID must be nonempty and unique")
+        future = asyncio.get_running_loop().create_future()
+        sid = frame["sid"] if frame["op"] == "SUBSCRIBE" else None
+        if sid is not None:
+            if sid in self._snapshots:
+                raise ValueError("snapshot already in progress")
+            self._snapshots[sid] = _Snapshot(future)
+        self._pending[rid] = future
+        try:
+            async with asyncio.timeout(self._timeout):
+                await self._ws.send(json.dumps(frame, allow_nan=False))
+                result = await future
+            if isinstance(result, list):
+                return result
+            if result["op"] == expected and sid is None:
+                return result
+            raise RuntimeError(f"expected {expected}, got {result['op']}")
+        finally:
+            self._pending.pop(rid)
+            self._snapshots.pop(sid, None)
+
+    async def subscribe_sow(
+        self, sid: str, topic: str = "orders", *, where: str | None = None,
+        rid: str | None = None,
+    ) -> list[Frame]:
+        """Return snapshot rows at SNAPSHOT_END and keep the subscription live."""
+        frame = {
+            "op": "SUBSCRIBE", "rid": rid or uuid4().hex, "sid": sid,
+            "topic": topic, "mode": "snapshot_live",
+        }
+        if where is not None:
+            frame["where"] = where
+        return await self._request(frame, "SNAPSHOT_END")
+
+    async def unsubscribe(self, sid: str) -> Frame:
+        """End this snapshot subscription and return the request ACK."""
+        if sid not in self._epochs:
+            raise ValueError("unknown subscription")
+        ack = await self._request({
+            "op": "UNSUBSCRIBE", "rid": uuid4().hex, "sid": sid,
+            "epoch": self._epochs[sid],
+        }, "ACK")
+        del self._epochs[sid]
+        return ack
 
     async def publish(
-        self, key: str, data: dict[str, Any], *, rid: str = "pub-1"
-    ) -> dict[str, Any]:
-        assert self._ws is not None
-        await self._ws.send(
-            json.dumps(
-                {
-                    "op": "PUBLISH",
-                    "rid": rid,
-                    "topic": "orders",
-                    "key": key,
-                    "data": data,
-                }
-            )
-        )
-        return json.loads(await self._ws.recv())
+        self, key: str, data: Frame, *, topic: str = "orders", rid: str | None = None,
+    ) -> Frame:
+        """Wait for this write's ACK, retaining any earlier live deliveries."""
+        return await self._request({
+            "op": "PUBLISH", "rid": rid or uuid4().hex, "topic": topic,
+            "key": key, "data": data,
+        }, "ACK")
 
-    async def on_data(self, handler: Callable[[dict[str, Any]], None]) -> None:
-        assert self._ws is not None
-        async for raw in self._ws:
-            msg = json.loads(raw)
-            if msg.get("op") not in ("ACK", "PONG"):
+    async def receive(self) -> Frame:
+        """Return the next unsolicited frame, waiting until data or disconnect."""
+        if self._reader is None:
+            raise ConnectionError("Volts session is not open")
+        msg = await self._events.get()
+        if msg is None:
+            self._events.put_nowait(None)
+            raise self._failure or ConnectionError("Volts session closed")
+        if msg["op"] == "ERROR":
+            raise VoltsError(msg)
+        return msg
+
+    async def on_data(self, handler: Callable[[Frame], None]) -> None:
+        while True:
+            try:
+                msg = await self.receive()
+            except ConnectionError:
+                if self._reader is None or self._failure is not None:
+                    raise
+                return
+            if msg["op"] not in ("ACK", "PONG"):
                 handler(msg)
 
     async def close(self) -> None:
         if self._ws is not None:
             await self._ws.close()
-            self._ws = None
-
-
-async def _demo_main(url: str) -> None:
-    sess = VoltsSession(url)
-    await sess.open()
-    await sess.subscribe_sow("py-s1")
-    ack = await sess.publish(
-        "PY-1",
-        {
-            "region": "EMEA",
-            "status": "WORKING",
-            "filled": "1",
-            "desk": "d",
-            "currency": "USD",
-            "instrument_id": "INS",
-            "quantity": 1,
-        },
-    )
-    if ack.get("op") != "ACK":
-        raise RuntimeError(ack)
-    await sess.close()
+        if self._reader is not None:
+            await self._reader
 
 
 def run_live_smoke(url: str) -> None:
-    asyncio.run(_demo_main(url))
+    """Run the optional broker check used by test_conformance.py."""
+    async def smoke() -> None:
+        key = f"PY-{uuid4()}"
+        async with VoltsSession(url) as session:
+            await session.subscribe_sow(f"py-{key}", where=f"/key = '{key}'")
+            ack = await session.publish(key, {"region": "EMEA", "status": "WORKING"})
+            async with asyncio.timeout(10):
+                while True:
+                    msg = await session.receive()
+                    if msg.get("op") == "UPSERT" and msg.get("key") == key:
+                        if msg.get("version") != ack["offset"]:
+                            raise RuntimeError("write offset differs from live version")
+                        return
+
+    asyncio.run(smoke())

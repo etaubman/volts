@@ -3128,7 +3128,10 @@ dependencies = [
 name = "volts-ffi"
 version = "0.0.0-f1"
 dependencies = [
+ "futures-util",
  "serde_json",
+ "tokio",
+ "tokio-tungstenite 0.21.0",
  "volts-protocol",
 ]
 

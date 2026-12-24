@@ -1,3 +1,3 @@
-from .session import VoltsSession
+from .session import VoltsError, VoltsSession
 
-__all__ = ["VoltsSession"]
+__all__ = ["VoltsError", "VoltsSession"]
