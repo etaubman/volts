@@ -8,10 +8,10 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::json;
 use tokio_tungstenite::tungstenite::Message;
 
-use crate::publisher::{arrivals, now_ns, run_publishers, PubCfg, PubResult};
-use crate::prepared::ramp_body;
-use crate::{find_u64, spawn_reader, ws_connect};
 use crate::manifest::{BodyFn, Manifest, Plan};
+use crate::prepared::ramp_body;
+use crate::publisher::{arrivals, now_ns, run_publishers, PubCfg, PubResult};
+use crate::{find_u64, spawn_reader, ws_connect};
 
 /// Spawn a local WebSocket server that validates PUBLISH frames and replies `APPLIED`.
 pub(crate) async fn spawn_validating_echo() -> String {
@@ -49,7 +49,9 @@ pub(crate) async fn spawn_validating_echo() -> String {
                     if v["op"] != "PUBLISH" {
                         continue;
                     }
-                    let Some(rid) = v["rid"].as_str() else { continue };
+                    let Some(rid) = v["rid"].as_str() else {
+                        continue;
+                    };
                     if v.get("topic").and_then(|x| x.as_str()).is_none() {
                         continue;
                     }
@@ -122,7 +124,8 @@ pub(crate) async fn calibrate_driver(
     if achieved < target * 0.95 {
         return Err(format!(
             "driver achieved {:.0} msg/s, below {:.0} required ({factor}× probe)",
-            achieved, target * 0.95
+            achieved,
+            target * 0.95
         ));
     }
     Ok(DriverCalib {

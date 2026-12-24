@@ -10,10 +10,10 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use crate::cases_stream::Subs;
+use crate::latency::{latency_pct, LatencyAcc};
 use crate::manifest::{audit_rows, Ledger, Manifest, Plan, Sow, Verdict};
 use crate::publisher::arrivals;
 use crate::suite::{pct_ms, CaseResult, Ctx, GroupOutput, QUERY_TITLES, SOW_SIZES};
-use crate::latency::{latency_pct, LatencyAcc};
 use crate::{
     cpu_pct, find_after, find_str, find_u64, http_get_json, now_ns, proc_sample, publish_all,
     run_plan, run_publishers, sow_body, spawn_reader, subscribe, ws_connect, BodyFn, Broker,

@@ -5,9 +5,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::latency::{latency_pct, LatencyAcc};
 use crate::manifest::{BodyFn, Ledger, Manifest, Plan, Verdict};
 use crate::publisher::{arrivals, now_ns, run_publishers, PubCfg, PubResult};
-use crate::latency::{latency_pct, LatencyAcc};
 use crate::scoreboard::{worst_reader, Pct};
 use crate::{cpu_pct, find_u64, proc_sample};
 

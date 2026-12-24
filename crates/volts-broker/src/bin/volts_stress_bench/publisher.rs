@@ -178,11 +178,7 @@ async fn run_publisher(url: String, cfg: PubCfg, reply_wait: Duration) -> PubRes
                 if let Some(n) = track.then(|| find_u64(t, "\"rid\":")).flatten() {
                     let stamp = arrival_ns[(n as usize) % ACK_RING].load(Ordering::Relaxed);
                     let d = now_ns().saturating_sub(stamp);
-                    replies
-                        .latency
-                        .lock()
-                        .expect("ack latency")
-                        .record(d);
+                    replies.latency.lock().expect("ack latency").record(d);
                 }
                 replies.acked.fetch_add(1, Ordering::Release);
             } else if t.contains("\"op\":\"ACK\"") || t.contains("\"op\":\"ERROR\"") {

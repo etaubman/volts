@@ -49,11 +49,11 @@ mod publisher;
 mod scoreboard;
 mod suite;
 
+use latency::{latency_pct, percentiles_u32, LatencyAcc, LogHist};
 use load::{publish_all, run_load, run_plan, LatSink, LoadCfg, Loaded};
 use manifest::{audit_rows, BodyFn, Manifest, Plan, Sow, Verdict};
-use latency::{latency_pct, percentiles_u32, LatencyAcc, LogHist};
-use publisher::{now_ns, run_publishers, set_publisher_cpus, PubCfg, PubResult};
 pub(crate) use prepared::{ramp_body, replay_body, sow_body, stream_body, VENUES};
+use publisher::{now_ns, run_publishers, set_publisher_cpus, PubCfg, PubResult};
 use scoreboard::{analyze_ramp, percentiles, rank, LoadStep, Pct, RampConfigResult, Tolerance};
 
 /// Plain TCP or TLS client stream, boxed so one WebSocket type serves both.

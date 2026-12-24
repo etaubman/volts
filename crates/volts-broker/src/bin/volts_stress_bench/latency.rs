@@ -1,7 +1,7 @@
 //! Latency sample streams for the stress harness: bounded log-linear histograms with full
 //! nanosecond range (no `u32` clamp) and optional exact capture for qualification.
 
-use crate::scoreboard::{Pct, rank};
+use crate::scoreboard::{rank, Pct};
 
 /// Log-linear latency histogram (64 sub-buckets per power of two of microseconds,
 /// <1.6% relative error), so long runs do not keep every sample.

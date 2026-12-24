@@ -7,11 +7,11 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+use crate::latency::{latency_pct, LogHist};
 use crate::manifest::{Expected, Ledger};
 use crate::publisher::arrivals;
 use crate::scoreboard::show_ms;
 use crate::suite::{CaseResult, Ctx, GroupOutput, FANOUT_SUBS, PAYLOADS};
-use crate::latency::{latency_pct, LogHist};
 use crate::{
     bench_tmp_dir, cpu_pct, now_ns, proc_sample, proc_status_kb, register_endpoint, run_load,
     run_publishers, spawn_reader, stream_body, subscribe, ws_connect, ws_open, BodyFn, Broker,
@@ -820,4 +820,3 @@ pub(crate) async fn soak(ctx: &Ctx) -> GroupOutput {
     out.cases.push(c.finish(started));
     out
 }
-

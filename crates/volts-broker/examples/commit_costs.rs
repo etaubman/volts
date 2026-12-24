@@ -199,7 +199,12 @@ fn main() {
             .map(|i| subscribe(&mut eng, &format!("s{i}"), "/quantity > 1000000"))
             .collect();
         let timed = time_phase(&mut eng, 1_000, &mut readers, false, Phase::LastReader);
-        report("shared filter that never matches", subs, "commit+drain", timed);
+        report(
+            "shared filter that never matches",
+            subs,
+            "commit+drain",
+            timed,
+        );
     }
     for ended in [0, 1_000, 10_000] {
         let mut eng = engine();
@@ -209,6 +214,11 @@ fn main() {
         }
         let mut readers = [subscribe(&mut eng, "s", "/region = 'EMEA'")];
         let timed = time_phase(&mut eng, 1_000, &mut readers, false, Phase::LastReader);
-        report("after ended filters on other fields", ended, "commit+drain", timed);
+        report(
+            "after ended filters on other fields",
+            ended,
+            "commit+drain",
+            timed,
+        );
     }
 }

@@ -27,7 +27,9 @@ pub(crate) fn ramp_body(publisher: usize, key_slice: u64, m: Manifest) -> BodyFn
         write_u64(data, k % 500);
         data.push_str("\",\"account\":\"ACC");
         write_u64(data, k % 50);
-        data.push_str("\",\"status\":\"WORKING\",\"venue\":\"XNAS\",\"bid\":100.25,\"ask\":100.27,\"qty\":");
+        data.push_str(
+            "\",\"status\":\"WORKING\",\"venue\":\"XNAS\",\"bid\":100.25,\"ask\":100.27,\"qty\":",
+        );
         write_u64(data, n % 1000);
         data.push(',');
         data.push_str(&member_fn(n));
@@ -129,13 +131,7 @@ impl Default for PubFrameBuf {
 }
 
 impl PubFrameBuf {
-    pub fn publish_json(
-        &mut self,
-        n: u64,
-        topic: &str,
-        key: &str,
-        data: &str,
-    ) -> &str {
+    pub fn publish_json(&mut self, n: u64, topic: &str, key: &str, data: &str) -> &str {
         self.frame.clear();
         self.frame.push_str("{\"op\":\"PUBLISH\",\"rid\":\"");
         write_u64(&mut self.frame, n);
