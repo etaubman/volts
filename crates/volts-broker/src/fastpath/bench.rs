@@ -20,6 +20,39 @@ pub const BUDGET_SUB_ROUTER_CANDIDATES_P99_US: u64 = 40;
 pub const BUDGET_FANOUT_COALESCE_P99_US: u64 = 30;
 pub const MIN_SUB_ROUTER_OPS: f64 = 40_000.0;
 
+/// Remove `count` subscriptions that share one match-all predicate (E08 isolation).
+pub fn bench_shared_subscription_remove(count: usize, warmup: u32) -> HotPathBenchRow {
+    let filter = Filter::match_all();
+    let name: &'static str = match count {
+        1_000 => "remove_1000",
+        5_000 => "remove_5000",
+        20_000 => "remove_20000",
+        _ => "remove_shared",
+    };
+    for _ in 0..warmup {
+        let mut router = SubscriptionRouter::default();
+        for slot in 0..count {
+            router.insert(slot, &filter);
+        }
+        for slot in 0..count {
+            router.remove(slot);
+        }
+    }
+    let mut router = SubscriptionRouter::default();
+    for slot in 0..count {
+        router.insert(slot, &filter);
+    }
+    let mut samples = Vec::with_capacity(count);
+    let start = Instant::now();
+    for slot in 0..count {
+        let t0 = Instant::now();
+        router.remove(slot);
+        samples.push(t0.elapsed().as_nanos() as u64);
+        black_box(router.is_empty());
+    }
+    bench_row(name, count as u64, start, samples)
+}
+
 pub fn bench_subscription_router_candidates(iterations: u64) -> HotPathBenchRow {
     let mut router = SubscriptionRouter::default();
     for slot in 0..64 {
