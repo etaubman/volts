@@ -9,7 +9,7 @@ services:
       - "127.0.0.1:9000:9000"
       - "127.0.0.1:9100:9100"
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9100/readyz"]
+      test: ["CMD", "curl", "--noproxy", "127.0.0.1", "-fsS", "http://127.0.0.1:9100/readyz"]
       interval: 5s
       timeout: 3s
       retries: 12
@@ -41,7 +41,7 @@ services:
       broker:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      test: ["CMD", "wget", "-Y", "off", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
       interval: 10s
       timeout: 5s
       retries: 6

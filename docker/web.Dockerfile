@@ -9,5 +9,5 @@ FROM nginxinc/nginx-unprivileged:1.28-alpine AS runtime
 COPY --chown=nginx:nginx docker/nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build --chown=nginx:nginx /src/apps/console/dist /usr/share/nginx/html
 EXPOSE 8080
-HEALTHCHECK CMD wget -q -O /dev/null http://127.0.0.1:8080/ || exit 1
+HEALTHCHECK CMD wget -Y off -q -O /dev/null http://127.0.0.1:8080/ || exit 1
 USER nginx
