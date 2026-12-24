@@ -5,3 +5,6 @@
 /private/
 **/*.swp
 .DS_Store
+
+# Local test reports
+**/coverage/

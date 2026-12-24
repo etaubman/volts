@@ -15,10 +15,38 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 ./scripts/test-sdks.sh
-(cd apps/console && npm ci && npm run typecheck && npm test && npm run build)
+(cd apps/console && npm ci && npm run typecheck && npm run coverage && npm run build)
 ```
 
 The [example guide](../../examples/README.md) lists the toolchains for the live SDK tests. The first run downloads dependencies. The separate `R6_SDK` check exercises the golden binary fixture. Its optional language checks can be skipped when a compiler is missing.
+
+## Coverage
+
+Run these checks from the repository root on Linux. For Rust coverage, install the LLVM tools for the pinned toolchain and [cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov) (tested with 0.9.4).
+
+```bash
+rustup component add llvm-tools-preview
+./scripts/test-rust-coverage.sh
+COVERAGE=1 ./scripts/test-sdks.sh
+npm ci --prefix apps/console
+npm --prefix apps/console run coverage
+```
+
+The Rust script clears prior workspace coverage artifacts, measures the test suite and writes `target/llvm-cov/html/index.html`. Set `EXTENDED=1` to include the longer loopback workloads for replay, transport, queries, journal recovery and other broker operations. Their assertions check delivery and report contents. Use release builds for performance measurements. The ordinary Cargo run also checks doctests.
+
+The SDK check runs all live examples first. Each client suite then tests protocol behavior on its own, including malformed frames and disconnects. Use Python 3.11 or newer and GCC with gcov for the native tests. The coverage option installs its Python, Java and .NET reporting tools locally under `target/`.
+
+| Component | Measurement and output |
+|---|---|
+| Rust client and C ABI | LLVM line, region and function summary in the terminal, with a separate build under `target/sdk-llvm-cov/` |
+| C and C++ | gcov results in `target/native-tests/native.gcov`. The C driver calls the Rust ABI. The C++ wrapper has its own result. |
+| TypeScript | Node.js 24 V8 report for compiled client modules in the terminal |
+| Python | Statement and branch report at `target/coverage/python/html/index.html` |
+| Java | JaCoCo report at `target/coverage/java/html/index.html` for the client JAR |
+| C# | Coverlet report at `target/coverage/csharp/coverage.xml` for the client assembly |
+| Operations Console | Vitest V8 report at `apps/console/coverage/index.html`, including the worker and application entry point |
+
+The SDK check builds the TypeScript package that the console imports. CI checks the console coverage thresholds and runs the [guide browser tests](../website.md#check-the-site). Each tool counts code differently. Compare results within the same suite and keep live interoperability checks separate from code coverage.
 
 ## R6 production gates
 
