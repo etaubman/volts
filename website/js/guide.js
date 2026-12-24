@@ -1,0 +1,318 @@
+(() => {
+  'use strict';
+  const $ = (s, el = document) => el.querySelector(s),
+    all = (s, el = document) => Array.from(el.querySelectorAll(s)),
+    id = k => document.getElementById(k);
+  const {
+    pages,
+    fixture
+  } = window.VOLTS_CONTENT;
+  const escape = s => String(s).replace(/[&<>"']/g, a => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;'
+  } [a]));
+  let timer;
+
+  function tell(s) {
+    id('toast').textContent = s;
+    clearTimeout(timer);
+    timer = setTimeout(() => id('toast').textContent = '', 2200)
+  }
+  async function copy(s) {
+    try {
+      await navigator.clipboard.writeText(s)
+    } catch {
+      const el = document.createElement('textarea');
+      el.style.cssText = 'position:fixed;top:0;left:-9999px';
+      el.value = s;
+      const a = document.activeElement;
+      document.body.append(el);
+      el.select();
+      let done = false;
+      try {
+        done = document.execCommand('copy')
+      } catch {}
+      el.remove();
+      a?.focus({
+        preventScroll: true
+      });
+      if (!done) {
+        window.prompt('Copy this text', s);
+        return
+      }
+    }
+    tell('Copied to clipboard')
+  }
+  window.guide = {
+    copy
+  };
+  document.addEventListener('click', e => {
+    const el = e.target.closest('button');
+    if (!el) return;
+
+    if (el.matches('button.copy')) copy(el.closest('.codebox').querySelector('code').textContent);
+  });
+  const board = $('.filter-slot');
+  board.innerHTML = `<div class="fg-controls"><label>Region<select id="fg-region"><option value="EMEA">EMEA</option><option value="AMER">AMER</option><option value="">All regions</option></select></label>
+<label>Status<select id="fg-status"><option>WORKING</option><option>PAUSED</option><option>FILLED</option><option value="">All statuses</option></select></label>
+<label>Minimum filled<select id="fg-min"><option value="0">Any</option><option value="1">1 share</option><option value="10000">10,000 shares</option><option value="50000">50,000 shares</option><option value="60000">60,000 shares</option></select></label>
+<button class="btn" id="fg-reset">Reset</button></div>
+<div class="fg-predicate"><span><b id="fg-count"></b> match</span><code id="fg-expr"></code></div>
+<div class="fg-grid"></div>
+<div class="codebox"><div><span>SUBSCRIBE · JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code id="fg-json"></code></pre></div>`;
+  const reg = id('fg-region'),
+    st = id('fg-status'),
+    min = id('fg-min');
+
+  function predicate() {
+    const expr = [reg.value && "/region = '" + reg.value + "'", st.value && "/status = '" + st.value + "'", +min.value > 0 && '/filled >= ' + min.value].filter(Boolean).join(' AND ');
+    id('fg-expr').textContent = expr || 'All records · where omitted';
+    const cmd = {
+      op: 'SUBSCRIBE',
+      rid: 'filter-read',
+      sid: 'guide-filter-1',
+      topic: 'guide.orders',
+      mode: 'snapshot_live'
+    };
+    if (expr) cmd.where = expr;
+    id('fg-json').textContent = JSON.stringify(cmd, null, 2);
+    let count = 0;
+    $('.fg-grid').innerHTML = '<table><thead><tr><th>Key</th><th>Symbol</th><th>Region</th><th>Status</th><th>Filled</th><th>Result</th></tr></thead><tbody>' + fixture.map(r => {
+      let match = (!reg.value || reg.value === r.region) && (!st.value || st.value === r.status) && +min.value <= r.filled;
+      if (match) count++;
+      return '<tr class="' + (match ? 'yes' : 'no') + '">' + [r.key, r.symbol, r.region, r.status, r.filled.toLocaleString('en-GB'), match ? '✓ In' : '– Out'].map(v => '<td>' + v + '</td>').join('') + '</tr>'
+    }).join('') + '</tbody></table>';
+    id('fg-count').textContent = count + ' / ' + fixture.length
+  }
+  board.onchange = predicate;
+  id('fg-reset').onclick = () => {
+    [reg, st, min].forEach(c => c.selectedIndex = 0);
+    predicate()
+  };
+  predicate();
+  id('errq').oninput = e => {
+    let q = e.target.value.toLowerCase().trim(),
+      n = 0;
+    all('.erritem').forEach(b => {
+      const match = b.textContent.toLowerCase().includes(q);
+      b.hidden = !match;
+      if (match) n++
+    });
+    id('errcount').textContent = n + ' results'
+  };
+  const rail = $('.rail'),
+    menu = $('.mobilemenu');
+
+  function toggleMenu(show) {
+    document.body.classList.toggle('menu-open', show);
+    id('veil').hidden = !show;
+    menu.setAttribute('aria-expanded', show);
+    if (show) $('nav a[aria-current=page]')?.focus()
+  }
+  menu.onclick = () => toggleMenu(!document.body.classList.contains('menu-open'));
+  id('veil').onclick = () => toggleMenu(false);
+  const theme = id('theme');
+
+  function setTheme(v) {
+    let dark = v === 'dark';
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    theme.title = theme.ariaLabel = dark ? 'Switch to light mode' : 'Switch to dark mode';
+    theme.textContent = dark ? '☼' : '☾';
+    try {
+      localStorage.setItem('volts-guide-appearance', v)
+    } catch {}
+  }
+  let t = 'dark';
+  try {
+    t = localStorage.getItem('volts-guide-appearance') || 'dark'
+  } catch {}
+  setTheme(t);
+  theme.onclick = () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+  let key = 'home',
+    toc = [],
+    queued = false;
+
+  function spy() {
+    if (!toc.length || queued) return;
+    queued = true;
+    requestAnimationFrame(() => {
+      queued = false;
+      let s = toc[0];
+      for (let a of toc)
+        if (id(a.hash.split('/')[1])?.getBoundingClientRect().top <= 145) s = a;
+      if (window.scrollY + innerHeight >= document.documentElement.scrollHeight - 8) s = toc.at(-1);
+      for (let a of toc) a.classList.toggle('here', a === s)
+    })
+  }
+  window.addEventListener('scroll', spy, {
+    passive: true
+  });
+
+  function route(first = false) {
+    let [k, fragment] = location.hash.slice(1).split('/');
+    if (k === 'main') {
+      id('main').focus();
+      return
+    }
+    if (k === 'sources') k = 'about';
+    if (!Object.hasOwn(pages, k)) k = 'home';
+    key = k;
+    const section = id('page-' + k);
+    all('.page').forEach(el => el.hidden = el !== section);
+    document.body.dataset.page = k;
+    all('a[data-nav]').forEach(a => {
+      if (a.dataset.nav === k) a.setAttribute('aria-current', 'page');
+      else a.removeAttribute('aria-current')
+    });
+    document.title = k === 'home' ? 'VOLTS · User guide' : $('h1', section).textContent + ' · VOLTS';
+    let nav = $('nav'),
+      link = $('[aria-current="page"]', nav);
+    if (link.offsetTop - nav.scrollTop < 15 || link.offsetTop - nav.scrollTop > nav.clientHeight - 52) nav.scrollTop = link.offsetTop - nav.clientHeight * .42;
+    const target = fragment && id(fragment) && section.contains(id(fragment)) ? id(fragment) : null;
+    if (!first) {
+      let focus = target || $('h1', section);
+      focus.setAttribute('tabindex', '-1');
+      focus.focus({
+        preventScroll: true
+      })
+    }
+    if (target) target.scrollIntoView({
+      block: 'start'
+    });
+    else window.scrollTo(0, 0);
+    toc = all('.toc a[href*="/"]', section);
+    spy();
+  }
+  window.addEventListener('hashchange', () => route());
+  if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+  document.addEventListener('click', e => {
+    const a = e.target.closest('a[href^="#"]');
+    if (!a || e.ctrlKey || e.metaKey) return;
+    toggleMenu(false);
+    if (a.hash === location.hash) {
+      e.preventDefault();
+      route()
+    }
+  });
+  const dialog = id('find'),
+    q = id('q'),
+    results = id('results'),
+    printer = id('printer'),
+    entries = [];
+
+  function index() {
+    for (const [k, [group, symbol, label]] of Object.entries(pages)) {
+      const page = id('page-' + k);
+      const title = k === 'home' ? 'Guide overview' : $('h1', page).textContent;
+      entries.push({
+        k,
+        group,
+        title,
+        label,
+        hash: '#' + k,
+        body: $('.lead', page)?.textContent || 'From snapshot to stream',
+        page: true
+      });
+      for (let h of all('.prose h2', page)) {
+        let body = '',
+          node = h.nextElementSibling;
+        while (node && node.tagName !== 'H2') {
+          if (!node.classList.contains('licences-slot') && !node.querySelector('.license')) body += ' ' + node.textContent;
+          node = node.nextElementSibling
+        }
+        entries.push({
+          k,
+          group: label,
+          title: h.textContent.replace(/#$/, ''),
+          label: '',
+          hash: '#' + k + '/' + h.id,
+          body: body.replace(/\s+/g, ' ').trim()
+        });
+      }
+    }
+    for (let item of entries) {
+      item.i = (item.title + ' ' + item.label + ' ' + item.body).toLowerCase()
+    }
+  }
+
+  function search() {
+    const s = q.value.toLowerCase().trim(),
+      terms = s.split(/\s+/);
+    const rows = (s ? entries.filter(a => terms.every(v => a.i.includes(v))).map(a => {
+      let title = (a.title + ' ' + a.label).toLowerCase();
+      return {
+        ...a,
+        score: (title.includes(s) ? 100 : 0) + (a.title.toLowerCase().startsWith(s) ? 25 : 0) + (a.page ? 5 : 0) + terms.filter(v => title.includes(v)).length * 12 + (a.body.toLowerCase().includes(s) ? 4 : 0)
+      }
+    }).sort((a, b) => b.score - a.score) : entries.filter(a => a.page && ['architecture', 'quickstart', 'lab', 'read-path', 'screens', 'performance', 'incidents'].includes(a.k))).slice(0, 35);
+    results.innerHTML = rows.map(r => {
+      const low = r.body.toLowerCase(),
+        pos = s ? low.indexOf(s) : -1,
+        start = pos < 50 ? 0 : pos - 45;
+      const b = r.body.slice(start, start + 155);
+      let bit = escape(b);
+      if (pos >= 0) bit = escape(b.slice(0, pos - start)) + '<mark>' + escape(b.slice(pos - start, pos - start + s.length)) + '</mark>' + escape(b.slice(pos - start + s.length));
+      return '<a class="result" href="' + r.hash + '"><small>' + escape(r.group) + '</small><b>' + escape(r.title) + '</b><span>' + (start ? '…' : '') + bit + '</span></a>'
+    }).join('') || '<p class="nohits">No matching chapters. Try a shorter term such as “cursor” or “snapshot”.</p>';
+    results.scrollTop = 0;
+  }
+
+  function showFind() {
+    toggleMenu(false);
+    if (!entries.length) index();
+    q.value = '';
+    search();
+    dialog.showModal();
+    q.focus()
+  }
+  id('search').onclick = showFind;
+  q.oninput = search;
+  results.onclick = e => {
+    if (e.target.closest('a')) dialog.close()
+  };
+  dialog.onkeydown = e => {
+    let a = all('.result'),
+      i = a.indexOf(document.activeElement);
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (e.key === 'ArrowUp' && i === 0) q.focus();
+      else a[i < 0 ? (e.key === 'ArrowUp' ? a.length - 1 : 0) : (i + (e.key === 'ArrowDown' ? 1 : -1) + a.length) % a.length]?.focus()
+    } else if (e.key === 'Enter' && e.target === q) {
+      e.preventDefault();
+      a[0]?.click()
+    }
+  };
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && document.body.classList.contains('menu-open')) {
+      toggleMenu(false);
+      menu.focus()
+    }
+    if (dialog.open || printer.open || e.altKey || e.target.closest('input,select,textarea,[contenteditable=true]')) return;
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' || e.key === '/') {
+      e.preventDefault();
+      showFind()
+    }
+  });
+  all('dialog').forEach(el => {
+    el.onclick = e => {
+      if (e.target === el || e.target.closest('.dismiss')) el.close()
+    }
+  });
+  id('print').onclick = () => printer.showModal();
+
+  function print(allChapters) {
+    printer.close();
+    document.body.classList.toggle('entire', allChapters);
+    window.print()
+  }
+  id('printall').onclick = () => print(true);
+  all('.print-current').forEach(b => b.onclick = () => print(false));
+  window.addEventListener('afterprint', () => document.body.classList.remove('entire'));
+  route(true);
+  document.fonts.ready.then(() => {
+    if (location.hash.includes('/')) route(true)
+  });
+})();

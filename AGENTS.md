@@ -40,6 +40,7 @@
 | `crates/volts-ffi` | Shared library for C and C++ |
 | `examples/` | Runnable client examples and isolated broker launcher |
 | `apps/console` | Embedded operations UI shell |
+| `website/` | Static user guide, interactive examples and Markdown exports. See [website checks](docs/website.md). |
 | `xtask` (`volts-xtask`) | Verification runner, fixture digests, C01 parity reports |
 | `tests/conformance` | V02 and contract tests |
 | `spec/v1/` | Frozen v1 schemas, ops, errors |

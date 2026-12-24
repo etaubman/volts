@@ -1,4 +1,5 @@
 target
+website
 .git
 **/node_modules
 **/*.log

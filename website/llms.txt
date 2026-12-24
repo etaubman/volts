@@ -1,0 +1,63 @@
+# VOLTS · User guide
+
+> Explore VOLTS messaging, topic architecture, snapshots, filtered subscriptions, measured performance, operations and recovery. Start a broker, publish an order and watch the matching records change in real time.
+
+This is the user guide for VOLTS, published at https://volts.ethantaubman.com/. The full guide text, converted to Markdown (all 31 chapters plus the overview, including code examples, tables and the benchmark data), is at https://volts.ethantaubman.com/llms-full.txt.
+
+## Full guide
+
+- [VOLTS User Guide, full text (Markdown)](https://volts.ethantaubman.com/llms-full.txt): the complete guide in one plain-text file
+- [Benchmark data (CSV)](https://volts.ethantaubman.com/data/sweep_steps.csv): the per-step results behind the Performance benchmarks chapter
+
+## Overview
+
+- [Overview](https://volts.ethantaubman.com/#home): From snapshot to stream. Start a broker, publish an order and watch the matching records change in real time.
+
+## Get started
+
+- [Start a local broker](https://volts.ethantaubman.com/#quickstart): Run a private development instance, verify that it is ready and send one order through the full snapshot and live update cycle.
+- [Follow one order](https://volts.ethantaubman.com/#first-order): This small Node.js program verifies three distinct outcomes on a disposable broker using just the standard WebSocket API.
+- [Message lab](https://volts.ethantaubman.com/#lab): Step through a publisher, a broker and one subscriber. Compare the topic’s current record with the row visible on a trading screen.
+- [How live state works](https://volts.ethantaubman.com/#concepts): A Volts topic can answer two different questions at once. Which rows match now, and what changes after that point?
+
+## Architecture
+
+- [System overview](https://volts.ethantaubman.com/#architecture): VOLTS keeps the latest document for each key and sends changes to interested readers. A new reader can start with the current state and stay up to date on the same subscription.
+- [Inside a publish](https://volts.ethantaubman.com/#write-path): Follow an order from the publisher’s socket to a committed change. See where VOLTS checks the write, how competing updates are ordered and what the receipt proves.
+- [Snapshots and fan-out](https://volts.ethantaubman.com/#read-path): The broker preserves a snapshot at a chosen position while publishers keep writing. It holds newer changes until the starting image is complete.
+- [Storage and failover](https://volts.ethantaubman.com/#recovery): A restart, a subscriber reconnect and a change of primary solve three different problems. Each needs a different record of where processing stopped.
+
+## Messaging
+
+- [Publish and amend](https://volts.ethantaubman.com/#publishing): Choose a key that survives the life of a record. Track the outcome of each write separately from the resulting subscriber events.
+- [Snapshots and streams](https://volts.ethantaubman.com/#subscriptions): Build a consistent local view by taking a snapshot at a known position, then applying changes in delivery order.
+- [Filters](https://volts.ethantaubman.com/#filters): A filter defines which rows belong in a subscriber’s view. It also determines when an update should remove a row from that view.
+- [Replay and recovery](https://volts.ethantaubman.com/#reconnect): Keep a processed position alongside the data it describes so a reconnect can recover missed work without silently skipping it.
+- [Views, joins and SQL](https://volts.ethantaubman.com/#views): Build a desk total and enrich orders with security reference data, then use a bounded admin query to check the underlying keys.
+- [Work queues](https://volts.ethantaubman.com/#queues): Use the queue monitor to inspect work-item counters and the Rust library to exercise claims, retries and acknowledgement rules.
+
+## Developers
+
+- [Choose a client](https://volts.ethantaubman.com/#sdks): Match the code in your checkout to the job you need it to perform, from a live order subscription to a binary fixture check.
+- [TypeScript](https://volts.ethantaubman.com/#typescript): Use the local TypeScript client to publish one synthetic order, take a filtered snapshot and prove that the same order changes in the live stream.
+- [Rust](https://volts.ethantaubman.com/#rust): Use volts_client::failover to open a JSON session, publish an order and match the resulting event to the committed offset.
+- [Binary frames](https://volts.ethantaubman.com/#binary): Check a decoder against a known Volts frame before using it in a transport adapter.
+- [Performance benchmarks](https://volts.ethantaubman.com/#performance): How many publishes should a client leave unanswered? A local test with ten subscribers measured both the rate of accepted writes and the time messages took to reach readers.
+
+## Operate Volts
+
+- [Operations Console](https://volts.ethantaubman.com/#console): Follow a single order from its WebSocket message into the current state grid, then check the same order through the admin listener.
+- [Console walkthrough](https://volts.ethantaubman.com/#screens): Follow a synthetic order through the running console. Select any screenshot to enlarge it, view it at actual size or save the full 1920 × 1280 PNG.
+- [Broker configuration](https://volts.ethantaubman.com/#configuration): Choose a launch mode, set the two listeners explicitly and check the resulting process before connecting clients.
+- [Health and metrics](https://volts.ethantaubman.com/#monitoring): Follow one publish from the process probes through the topic, its current rows and the queues feeding subscribers.
+- [Durability and restart](https://volts.ethantaubman.com/#durability): Run a controlled restart, compare a recovered row with its publish receipt and verify a copy of the data before relying on it.
+- [Replication and failover](https://volts.ethantaubman.com/#clustering): Set up a primary and a replica on one machine, prove that a specific offset arrived and promote the replica in an isolated exercise.
+- [Troubleshooting](https://volts.ethantaubman.com/#incidents): Identify the first point where the observed state diverges from the expected state, then retest that point after each change.
+
+## Reference
+
+- [WebSocket commands](https://volts.ethantaubman.com/#wire): This reference covers the standalone Volts JSON listener, including commands dispatched separately from the basic command parser.
+- [HTTP endpoints](https://volts.ethantaubman.com/#http): Look up the broker's 37 admin-listener routes and the separate client WebSocket upgrade, including the reads that can open a topic or advance a sampling interval.
+- [Error codes](https://volts.ethantaubman.com/#errors): Decide whether a failure affected the connection, a single write or the subscriber’s local copy before choosing a recovery action.
+- [Tools and verification](https://volts.ethantaubman.com/#tools): Use reproducible fixtures to check your code, then test a real subscriber against an isolated development broker.
+- [About this guide](https://volts.ethantaubman.com/#about): A field guide to VOLTS JSON v1 for application developers and broker operators.

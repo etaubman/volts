@@ -26,4 +26,4 @@ Start with [your first order](../README.md#run-your-first-order). The example ru
 - [Explore the architecture](architecture/README.md) and [run the qualification checks](operations/qualification.md).
 - [Review the standalone layout](decisions/0006-standalone-tree.md) and [find the logos and artwork](brand/README.md).
 
-The [online user guide](https://volts.ethantaubman.com/) includes an interactive message lab. For commands and file paths in this checkout, use the local guides above.
+Explore the message lab in the [online user guide](https://volts.ethantaubman.com/) or [serve the guide from this checkout](website.md).

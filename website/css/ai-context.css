@@ -1,0 +1,160 @@
+/* "Use with AI" header button, hero link and dialog. Uses the guide's own
+   theme variables, so it follows dark and light mode. */
+#ai-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: 12px var(--mono);
+  color: var(--mint);
+  background: var(--tint);
+  border: 1px solid transparent;
+  border-radius: 4px;
+  padding: 4px 9px;
+  white-space: nowrap;
+  cursor: pointer
+}
+
+#ai-open:hover {
+  border-color: var(--mint)
+}
+
+#ai-open svg {
+  width: 14px;
+  height: 14px;
+  flex: none
+}
+
+.hero .ai-hero {
+  padding: 10px 16px;
+  font-size: 13px
+}
+
+.ai-dialog {
+  width: min(640px, 94vw)
+}
+
+.ai-dialog .qline strong {
+  font: 600 16px var(--head)
+}
+
+.ai-body {
+  padding: 18px 20px 20px;
+  overflow: auto
+}
+
+.ai-intro {
+  margin: 0 0 16px;
+  color: var(--body);
+  font-size: 14px
+}
+
+.ai-option {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 14px 16px;
+  background: var(--surface)
+}
+
+.ai-option + .ai-option {
+  margin-top: 12px
+}
+
+.ai-option h3 {
+  margin: 0 0 4px;
+  font: 600 14.5px var(--head);
+  color: var(--text)
+}
+
+.ai-option h3 span {
+  color: var(--mint);
+  font-family: var(--mono);
+  font-size: 12px;
+  margin-right: 8px
+}
+
+.ai-option p {
+  margin: 0 0 10px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.55
+}
+
+.ai-prompt,
+.ai-url {
+  display: block;
+  margin: 0 0 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--code);
+  color: var(--body);
+  font: 12px/1.55 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere
+}
+
+.ai-url {
+  color: var(--link)
+}
+
+.ai-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px
+}
+
+.ai-actions .btn {
+  cursor: pointer
+}
+
+.ai-actions .btn.ai-done {
+  border-color: var(--mint);
+  color: var(--mint)
+}
+
+.ai-actions .btn.primary.ai-done {
+  color: var(--bg)
+}
+
+.ai-links {
+  font-size: 13px;
+  display: inline-flex;
+  gap: 14px;
+  margin-left: auto
+}
+
+.ai-links a {
+  color: var(--link)
+}
+
+.ai-status {
+  min-height: 20px;
+  margin: 12px 0 0;
+  font-size: 12.5px;
+  color: var(--mint)
+}
+
+@media(max-width:760px) {
+  #ai-open {
+    padding: 4px 7px
+  }
+
+  .ai-links {
+    margin-left: 0
+  }
+}
+
+@media(max-width:570px) {
+  #ai-open span {
+    display: none
+  }
+
+  #ai-open:after {
+    content: "AI"
+  }
+
+  .top-end {
+    gap: 10px
+  }
+}

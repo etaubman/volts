@@ -67,6 +67,7 @@ Open [the console](http://127.0.0.1:8080), select **Live Stream** and inspect an
 
 ## Learn more
 
+- [Run the user guide locally](docs/website.md) with search, screenshots and the interactive message lab.
 - [Run the examples](examples/README.md) with a temporary broker or your own instance.
 - [Understand snapshots, filters and replay](docs/wire-examples.md) and [how the engine works](docs/architecture/README.md).
 - [Run a seeded demo](docs/OPERATOR_RUNBOOK.md) or [set up durable storage](docs/operations/deployment.md).

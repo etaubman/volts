@@ -1,0 +1,433 @@
+/* System map, request sequence, snapshot handover and recovery */
+.brand img {
+  flex-shrink: 0
+}
+
+.right-data {
+  text-align: right
+}
+
+.homeheading .caps a {
+  text-decoration: none
+}
+
+.example {
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 14px;
+  margin: 17px 0
+}
+
+.example summary {
+  color: var(--mint)
+}
+
+.example .codebox {
+  margin-bottom: 0
+}
+
+.lab-track i.fill-0 {
+  width: 0
+}
+
+.lab-track i.fill-45 {
+  width: 45%
+}
+
+.lab-track i.fill-100 {
+  width: 100%
+}
+
+.system-map,
+.pathline,
+.range-demo,
+.watermarks,
+.cut-demo {
+  margin: 20px 0 28px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  border-radius: 10px;
+  padding: 21px;
+  break-inside: avoid
+}
+
+.map-head,
+.cut-top,
+.cut-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+  color: var(--muted);
+  gap: 8px
+}
+
+.map-head,
+.cut-top {
+  margin-bottom: 16px
+}
+
+.system-map .caps,
+.cut-top .caps,
+.watermarks .caps {
+  color: var(--mint)
+}
+
+.map-row,
+.state-strip,
+.pathline,
+.range-demo,
+.cut-track {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(2, minmax(0, 1fr))
+}
+
+.map-row.three,
+.state-strip {
+  grid-template-columns: repeat(3, minmax(0, 1fr))
+}
+
+.component,
+.cut-track button,
+.state-strip>div {
+  background: var(--panel);
+  padding: 11px 15px;
+  border: 1px solid var(--line);
+  border-radius: 6px
+}
+
+.component:hover,
+.cut-track button:hover {
+  border-color: var(--muted)
+}
+
+.component[aria-pressed=true],
+.cut-track button[aria-pressed=true] {
+  border-color: var(--mint);
+  color: var(--mint);
+  background: var(--tint)
+}
+
+.component small,
+.state-strip small,
+.pathline small,
+.range-demo span {
+  display: block;
+  color: var(--muted);
+  font: 11px/1.5 var(--mono);
+  margin-bottom: 4px
+}
+
+.component b,
+.state-strip b {
+  display: block;
+  font: 700 16px/1.35 var(--head);
+  letter-spacing: -.02em
+}
+
+.component[aria-pressed=true] small {
+  color: var(--mint)
+}
+
+.channels {
+  text-align: center;
+  color: var(--muted);
+  font: 12px/1.4 var(--mono);
+  padding: 9px 0
+}
+
+.broker-frame {
+  border: 1px dashed var(--sub);
+  background: var(--bg);
+  border-radius: 8px;
+  padding: 14px
+}
+
+.broker-frame .caps {
+  margin-bottom: 12px
+}
+
+#component-detail,
+.trace-point p {
+  font-size: 14px;
+  line-height: 1.6
+}
+
+#component-detail {
+  border-top: 1px solid var(--line);
+  margin-top: 18px;
+  padding-top: 13px
+}
+
+#component-detail b,
+.trace-code,
+.range-demo b,
+.wm b {
+  color: var(--mint)
+}
+
+#component-detail p {
+  margin-top: 4px
+}
+
+.system-map button {
+  min-width: 0;
+  overflow-wrap: anywhere
+}
+
+.pathline,
+.range-demo {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 20px
+}
+
+.pathline>div,
+.range-demo>div {
+  position: relative
+}
+
+.pathline>div:not(:last-child):after,
+.range-demo>div:not(:last-child):after {
+  content: '→';
+  position: absolute;
+  top: 26%;
+  right: -11px;
+  color: var(--mint)
+}
+
+.pathline small {
+  color: var(--mint)
+}
+
+.pathline span {
+  display: block;
+  font-size: 12px;
+  color: var(--muted)
+}
+
+.range-demo b {
+  font: 700 19px/1.5 var(--head)
+}
+
+.cut-track {
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  margin-bottom: 17px
+}
+
+.cut-track button {
+  font: 13px/1.2 var(--mono);
+  text-align: center;
+  padding: 9px 0
+}
+
+.state-strip b {
+  font-size: 14px
+}
+
+.state-strip {
+  margin-bottom: 14px
+}
+
+.trace-code {
+  font: 12px/1.4 var(--mono)
+}
+
+.trace-point h3 {
+  margin: 7px 0;
+  font-size: 21px
+}
+
+.cut-tools {
+  margin-top: 18px
+}
+
+.cut-tools button:disabled {
+  opacity: .5
+}
+
+.wm {
+  display: grid;
+  grid-template-columns: 165px 1fr 24px;
+  gap: 13px;
+  align-items: center;
+  padding: 7px 0;
+  font-size: 13px
+}
+
+.watermarks .caps {
+  margin-bottom: 15px
+}
+
+.wm b,
+.wm-ticks {
+  font: 12px var(--mono)
+}
+
+.wm-line {
+  height: 8px;
+  background: var(--line);
+  border-radius: 3px
+}
+
+.wm-line i {
+  background: var(--mint);
+  display: block;
+  height: 100%;
+  border-radius: 3px
+}
+
+.w50 {
+  width: 100%
+}
+
+.w48 {
+  width: 80%
+}
+
+.w47 {
+  width: 70%
+}
+
+.w42 {
+  width: 20%
+}
+
+.wm-ticks {
+  margin: 4px 36px 0 177px;
+  display: flex;
+  justify-content: space-between;
+  color: var(--muted)
+}
+
+@media(max-width:700px) {
+
+  .system-map,
+  .cut-demo,
+  .pathline,
+  .range-demo,
+  .watermarks {
+    padding: 12px
+  }
+
+  .broker-frame {
+    padding: 9px
+  }
+
+  .component,
+  .state-strip>div {
+    padding: 9px
+  }
+
+  .component b {
+    font-size: 14px
+  }
+
+  .map-row,
+  .cut-track {
+    gap: 6px
+  }
+
+  .component small,
+  .channels {
+    font-size: 10px
+  }
+
+  .map-row.three,
+  .state-strip {
+    grid-template-columns: 1fr;
+    gap: 6px
+  }
+
+  .map-row.three .component,
+  .state-strip>div {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px
+  }
+
+  .map-row.three small {
+    order: 2
+  }
+
+  .map-row.three small,
+  .state-strip small {
+    margin: 0
+  }
+
+  .map-head {
+    font-size: 11px
+  }
+
+  .wm {
+    grid-template-columns: 110px 1fr 19px;
+    gap: 7px;
+    font-size: 11px;
+    line-height: 1.3
+  }
+
+  .wm-ticks {
+    margin: 4px 27px 0 117px;
+    font-size: 10px
+  }
+
+  .pathline,
+  .range-demo {
+    grid-template-columns: 1fr 1fr
+  }
+
+  .pathline>div:nth-child(2):after,
+  .range-demo>div:nth-child(2):after {
+    display: none
+  }
+
+  .homeheading .caps {
+    display: none
+  }
+}
+
+@media print {
+
+  .system-map,
+  .cut-demo {
+    break-inside: auto
+  }
+
+  .component {
+    display: block !important
+  }
+
+  .map-head span:last-child,
+  .cut-tools,
+  .cut-track,
+  .cut-top span:last-child {
+    display: none
+  }
+
+  .system-map #component-detail div[hidden],
+  .cut-demo .trace-point[hidden],
+  .entire .system-map #component-detail div[hidden],
+  .entire .trace-body .trace-point[hidden] {
+    display: block !important
+  }
+
+  .trace-point,
+  #component-detail>div {
+    break-inside: avoid;
+    margin-top: 11px
+  }
+
+  .trace-point p,
+  #component-detail p {
+    font-size: 9pt
+  }
+
+  .paper-index a {
+    line-height: 1.6 !important
+  }
+
+  .example[open] .codebox {
+    display: block
+  }
+}
