@@ -34,6 +34,7 @@
 <meta name="twitter:image:alt" content="Volts user guide preview: the Volts logo and glass Volts mark on a dark background, with the headline “From snapshot to stream.”"/>
 <link as="image" href="images/volts-glass.png" rel="preload"/>
 <script defer="" src="js/content.js"></script>
+<script defer="" src="js/highlight.js"></script>
 <script defer="" src="js/guide.js"></script>
 <script defer="" src="js/message-lab.js"></script>
 <script defer="" src="js/viewer.js"></script>
@@ -45,7 +46,7 @@
 <a aria-label="Volts user guide" class="brand" href="#home"><img alt="Volts" class="logo-dark" height="96" src="images/volts-on-dark.svg" width="549"/><img alt="Volts" class="logo-light" height="96" src="images/volts-on-light.svg" width="549"/><span>Docs</span></a>
 <div class="toptools"><button aria-label="Search the guide" id="search"><svg fill="none" height="17" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" width="17"><circle cx="10.5" cy="10.5" r="7.2"></circle><path d="m16 16 5 5"></path></svg><span>Search the guide</span><kbd>Ctrl K</kbd></button>
 <div class="top-end"><button id="ai-open" type="button" data-ai-open="" aria-haspopup="dialog" aria-controls="ai-dialog" title="Use with AI"><svg aria-hidden="true" fill="none" height="14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" width="14"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8Z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8Z"/></svg><span>Use with AI</span></button><a class="release" href="#about">JSON v1</a><button aria-label="Switch theme" id="theme" title="Switch theme">☼</button><button id="print">Print <span>⌄</span></button></div></div></header>
-<div hidden="" id="veil"></div><aside class="rail"><nav aria-label="Guide chapters"><div class="menu-group"><span class="caps">Get started</span><a data-nav="home" href="#home">Overview</a><a data-nav="quickstart" href="#quickstart">Start a local broker</a><a data-nav="first-order" href="#first-order">Follow one order</a><a data-nav="lab" href="#lab">Message lab<small>Try</small></a><a data-nav="concepts" href="#concepts">How live state works</a></div><div class="menu-group"><span class="caps">Architecture</span><a data-nav="architecture" href="#architecture">System overview</a><a data-nav="write-path" href="#write-path">Inside a publish</a><a data-nav="read-path" href="#read-path">Snapshots and fan-out<small>Try</small></a><a data-nav="recovery" href="#recovery">Storage and failover</a></div><div class="menu-group"><span class="caps">Messaging</span><a data-nav="publishing" href="#publishing">Publish and amend</a><a data-nav="subscriptions" href="#subscriptions">Snapshots and streams</a><a data-nav="filters" href="#filters">Filters<small>Try</small></a><a data-nav="reconnect" href="#reconnect">Replay and recovery</a><a data-nav="views" href="#views">Views, joins and SQL</a><a data-nav="queues" href="#queues">Work queues</a></div><div class="menu-group"><span class="caps">Developers</span><a data-nav="sdks" href="#sdks">Choose a client</a><a data-nav="examples" href="#examples">SDK examples</a><a data-nav="typescript" href="#typescript">TypeScript</a><a data-nav="rust" href="#rust">Rust</a><a data-nav="binary" href="#binary">Binary frames</a><a data-nav="performance" href="#performance">Performance benchmarks</a></div><div class="menu-group"><span class="caps">Operate Volts</span><a data-nav="console" href="#console">Operations Console</a><a data-nav="screens" href="#screens">Console walkthrough</a><a data-nav="configuration" href="#configuration">Broker configuration</a><a data-nav="monitoring" href="#monitoring">Health and metrics</a><a data-nav="durability" href="#durability">Durability and restart</a><a data-nav="clustering" href="#clustering">Replication and failover</a><a data-nav="incidents" href="#incidents">Troubleshooting</a></div><div class="menu-group"><span class="caps">Reference</span><a data-nav="wire" href="#wire">WebSocket commands</a><a data-nav="http" href="#http">HTTP endpoints</a><a data-nav="errors" href="#errors">Error codes</a><a data-nav="tools" href="#tools">Tools and verification</a><a data-nav="about" href="#about">About this guide</a></div></nav><a class="version" href="#about"><span>About this guide</span><span>→</span></a></aside>
+<div hidden="" id="veil"></div><aside class="rail"><nav aria-label="Guide chapters"><div class="menu-group"><span class="caps">Get started</span><a data-nav="home" href="#home">Overview</a><a data-nav="quickstart" href="#quickstart">Start a local broker</a><a data-nav="first-order" href="#first-order">Follow one order</a><a data-nav="lab" href="#lab">Message lab<small>Try</small></a><a data-nav="concepts" href="#concepts">How live state works</a></div><div class="menu-group"><span class="caps">Architecture</span><a data-nav="architecture" href="#architecture">System overview</a><a data-nav="write-path" href="#write-path">Inside a publish</a><a data-nav="read-path" href="#read-path">Snapshots and fan-out<small>Try</small></a><a data-nav="recovery" href="#recovery">Storage and failover</a></div><div class="menu-group"><span class="caps">Messaging</span><a data-nav="publishing" href="#publishing">Publish and amend</a><a data-nav="subscriptions" href="#subscriptions">Snapshots and streams</a><a data-nav="filters" href="#filters">Filters<small>Try</small></a><a data-nav="reconnect" href="#reconnect">Replay and recovery</a><a data-nav="views" href="#views">Views, joins and SQL</a><a data-nav="queues" href="#queues">Work queues</a></div><div class="menu-group"><span class="caps">Developers</span><a data-nav="sdks" href="#sdks">Choose a client</a><a data-nav="examples" href="#examples">SDK examples</a><div class="nav-examples" aria-label="SDK example languages"><a href="#examples/rust-orders">Rust</a><a href="#examples/typescript-orders">TypeScript</a><a href="#examples/python-orders">Python</a><a href="#examples/c-orders">C</a><a href="#examples/cpp-orders">C++</a><a href="#examples/java-orders">Java</a><a href="#examples/csharp-orders">C#</a><a href="#examples/javascript-orders">JavaScript</a></div><a data-nav="typescript" href="#typescript">TypeScript</a><a data-nav="rust" href="#rust">Rust</a><a data-nav="binary" href="#binary">Binary frames</a><a data-nav="performance" href="#performance">Performance benchmarks</a></div><div class="menu-group"><span class="caps">Operate Volts</span><a data-nav="console" href="#console">Operations Console</a><a data-nav="screens" href="#screens">Console walkthrough</a><a data-nav="configuration" href="#configuration">Broker configuration</a><a data-nav="monitoring" href="#monitoring">Health and metrics</a><a data-nav="durability" href="#durability">Durability and restart</a><a data-nav="clustering" href="#clustering">Replication and failover</a><a data-nav="incidents" href="#incidents">Troubleshooting</a></div><div class="menu-group"><span class="caps">Reference</span><a data-nav="wire" href="#wire">WebSocket commands</a><a data-nav="http" href="#http">HTTP endpoints</a><a data-nav="errors" href="#errors">Error codes</a><a data-nav="tools" href="#tools">Tools and verification</a><a data-nav="about" href="#about">About this guide</a></div></nav><a class="version" href="#about"><span>About this guide</span><span>→</span></a></aside>
 <main id="main" tabindex="-1">
 
 <section class="page home" data-key="home" id="page-home"><div class="hero"><span class="caps overline">Volts   /   User guide</span><h1>From snapshot<br/>to <em>stream.</em></h1>
@@ -1419,6 +1420,7 @@ cargo<span class="w"> </span>run<span class="w"> </span>--locked<span class="w">
 
 <h2 id="sdks-client-capabilities">Client capabilities<a aria-label="Link to Client capabilities" class="anchor" href="#sdks/sdks-client-capabilities">#</a></h2>
 <p>Choose an SDK to open a complete program. Each language has five examples, including a quote publish, a live order and a filter exit. The <a href="#examples/javascript-orders">plain JavaScript walkthrough</a> uses the WebSocket API directly. All seven SDKs use JSON over WebSocket for live traffic.</p>
+<nav class="sdk-index" aria-label="Open SDK examples"><a href="#examples/rust-orders">Rust</a><a href="#examples/typescript-orders">TypeScript</a><a href="#examples/python-orders">Python</a><a href="#examples/c-orders">C</a><a href="#examples/cpp-orders">C++</a><a href="#examples/java-orders">Java</a><a href="#examples/csharp-orders">C#</a><a href="#examples/javascript-orders">JavaScript</a></nav>
 <div class="tablewrap"><table><thead><tr><th>Client</th><th>Where to start</th><th>Integration detail</th></tr></thead><tbody><tr><td><a href="#examples/rust-orders">Rust</a></td><td><a href="#examples/rust-pipeline">Pipeline writes</a> and <a href="#examples/rust-replay">resume from an offset</a></td><td>The failover client uses bookmarks. For an initial image of current rows, use a JSON snapshot subscription.</td></tr><tr><td><a href="#examples/typescript-orders">TypeScript</a></td><td><a href="#examples/typescript-snapshot">Maintain a versioned snapshot</a></td><td>Attach a handler before subscribing. The application initiates repairs and reconnects.</td></tr><tr><td><a href="#examples/python-orders">Python</a></td><td><a href="#examples/python-snapshot">Consume a filtered snapshot</a></td><td>Snapshots are collected in memory. Use one reader for live events.</td></tr><tr><td><a href="#examples/c-orders">C</a></td><td><a href="#examples/c-publish">Check a publish receipt</a></td><td>Copy borrowed fields before reading the next frame. Link the native library.</td></tr><tr><td><a href="#examples/cpp-orders">C++</a></td><td><a href="#examples/cpp-replay">Replay a missed change</a></td><td>The C++17 wrapper owns frame data and releases the session on scope exit.</td></tr><tr><td><a href="#examples/java-orders">Java</a></td><td><a href="#examples/java-filter-exit">Watch a filter exit</a></td><td>Use one caller per session and a deadline for each phase.</td></tr><tr><td><a href="#examples/csharp-orders">C#</a></td><td><a href="#examples/csharp-unsubscribe">Stop one subscription</a></td><td>Await each operation and use a cancellation token to bound the exchange.</td></tr></tbody></table></div>
 <p>Use the local packages in the checkout. Each SDK’s README shows the application dependency and setup. For a list of commands, run the launcher from the repository root.</p>
 <div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run --list
@@ -1468,10 +1470,11 @@ mono<span class="w"> </span>target/release/WireConformance.exe</code></pre></div
 <section class="recipe" data-language="rust" data-label="Rust" data-tools="Rustup selects the pinned toolchain." data-task="orders" data-title="Follow an order">
 <h2 id="rust-orders">Rust · Follow an order<a class="anchor" href="#examples/rust-orders" aria-label="Link to this example">#</a></h2>
 <p>Subscribe from the current head. Match the order key, document and offset in the live update to the acknowledged write.</p>
-<div class="codebox"><div><span>Run from the repository root</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run rust orders</code></pre></div>
-<details class="example-output"><summary>Sample output</summary><pre tabindex="0">ACK rust-… at 1 (APPLIED)
+<ul class="example-notes"><li>Connect with volts_client::failover and subscribe from Start::Now so the reader begins at the current head.</li><li>Publish one EMEA order, then wait for the matching UPSERT on the same subscription.</li><li>The live key, document and offset must equal the APPLIED receipt.</li></ul>
+<div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run rust orders</code></pre></div>
+<details class="example-output" open><summary>Sample output</summary><pre tabindex="0">ACK rust-… at 1 (APPLIED)
 UPSERT rust-… at 1 {&quot;filled&quot;:&quot;0&quot;,&quot;orderId&quot;:&quot;rust-…&quot;,&quot;quantity&quot;:10,&quot;region&quot;:&quot;EMEA&quot;,&quot;status&quot;:&quot;WORKING&quot;}</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/rust/first_order.rs</span><button class="copy">Copy</button></div><pre tabindex="0"><code>//! Subscribe from the current head, then correlate a write with its live update.
+<div class="codebox"><div><span>examples/rust/first_order.rs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/main/examples/rust/first_order.rs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>//! Subscribe from the current head, then correlate a write with its live update.
 
 use std::{env, error::Error, time::Duration};
 
@@ -1524,10 +1527,11 @@ async fn first_order() -&gt; Result&lt;(), Box&lt;dyn Error&gt;&gt; {
 <section class="recipe" data-language="rust" data-label="Rust" data-tools="Rustup selects the pinned toolchain." data-task="publish" data-title="Publish a quote">
 <h2 id="rust-publish">Rust · Publish a quote<a class="anchor" href="#examples/rust-publish" aria-label="Link to this example">#</a></h2>
 <p>Send two prices for the same key. Compare their receipt offsets to see which write came later.</p>
-<div class="codebox"><div><span>Run from the repository root</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run rust publish</code></pre></div>
-<details class="example-output"><summary>Sample output</summary><pre tabindex="0">VOD.L-… bid 7230 at offset 1 (APPLIED)
+<ul class="example-notes"><li>Replace the quote at one stable key so later writes overwrite the same record.</li><li>Compare the two APPLIED receipt offsets to see which price the broker committed last.</li><li>The failover client reports the committed offset with each publish result.</li></ul>
+<div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run rust publish</code></pre></div>
+<details class="example-output" open><summary>Sample output</summary><pre tabindex="0">VOD.L-… bid 7230 at offset 1 (APPLIED)
 VOD.L-… bid 7235 at offset 2 (APPLIED)</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/rust/publish.rs</span><button class="copy">Copy</button></div><pre tabindex="0"><code>//! Replace a quote at a stable key and compare the two publish receipts.
+<div class="codebox"><div><span>examples/rust/publish.rs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/main/examples/rust/publish.rs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>//! Replace a quote at a stable key and compare the two publish receipts.
 use std::{env, error::Error};
 
 use serde_json::json;
@@ -1560,11 +1564,12 @@ async fn main() -&gt; Result&lt;(), Box&lt;dyn Error&gt;&gt; {
 <section class="recipe" data-language="rust" data-label="Rust" data-tools="Rustup selects the pinned toolchain." data-task="pipeline" data-title="Pipeline writes">
 <h2 id="rust-pipeline">Rust · Pipeline writes<a class="anchor" href="#examples/rust-pipeline" aria-label="Link to this example">#</a></h2>
 <p>Submit three orders before awaiting their receipts. Map each result back to the right symbol by its producer sequence.</p>
-<div class="codebox"><div><span>Run from the repository root</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run rust pipeline</code></pre></div>
-<details class="example-output"><summary>Sample output</summary><pre tabindex="0">VOD.L sequence 1 reached offset 1
+<ul class="example-notes"><li>Submit three publishes before awaiting any receipt so writes stay in flight together.</li><li>Match each result to its symbol through the producer sequence, not arrival order.</li><li>The broker still assigns a strictly increasing offset to each accepted write.</li></ul>
+<div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run rust pipeline</code></pre></div>
+<details class="example-output" open><summary>Sample output</summary><pre tabindex="0">VOD.L sequence 1 reached offset 1
 AZN.L sequence 2 reached offset 2
 SHEL.L sequence 3 reached offset 3</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/rust/pipeline.rs</span><button class="copy">Copy</button></div><pre tabindex="0"><code>//! Submit a bounded group of writes and reconcile each result with its input.
+<div class="codebox"><div><span>examples/rust/pipeline.rs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/main/examples/rust/pipeline.rs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>//! Submit a bounded group of writes and reconcile each result with its input.
 use std::{collections::BTreeMap, env, error::Error, time::Duration};
 
 use serde_json::json;
@@ -1611,10 +1616,11 @@ async fn main() -&gt; Result&lt;(), Box&lt;dyn Error&gt;&gt; {
 <section class="recipe" data-language="rust" data-label="Rust" data-tools="Rustup selects the pinned toolchain." data-task="filter-exit" data-title="Watch a filter exit">
 <h2 id="rust-filter-exit">Rust · Watch a filter exit<a class="anchor" href="#examples/rust-filter-exit" aria-label="Link to this example">#</a></h2>
 <p>Fill a working order. Match the final write to the REMOVE event that takes it out of the subscriber’s view.</p>
-<div class="codebox"><div><span>Run from the repository root</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run rust filter-exit</code></pre></div>
-<details class="example-output"><summary>Sample output</summary><pre tabindex="0">Visible order-…
+<ul class="example-notes"><li>Subscribe to working orders, then fill the watched key so it leaves the filter.</li><li>The subscriber receives REMOVE with reason FILTER_EXIT for that key.</li><li>The filled order remains on the topic; only the filtered view drops it.</li></ul>
+<div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run rust filter-exit</code></pre></div>
+<details class="example-output" open><summary>Sample output</summary><pre tabindex="0">Visible order-…
 FILTER_EXIT order-… remains on the topic</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/rust/filter_exit.rs</span><button class="copy">Copy</button></div><pre tabindex="0"><code>//! Watch one working order enter a view, then leave when it fills.
+<div class="codebox"><div><span>examples/rust/filter_exit.rs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/main/examples/rust/filter_exit.rs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>//! Watch one working order enter a view, then leave when it fills.
 use std::{env, error::Error, time::Duration};
 
 use serde_json::json;
@@ -1665,9 +1671,10 @@ async fn main() -&gt; Result&lt;(), Box&lt;dyn Error&gt;&gt; {
 <section class="recipe" data-language="rust" data-label="Rust" data-tools="Rustup selects the pinned toolchain." data-task="replay" data-title="Resume from a bookmark">
 <h2 id="rust-replay">Rust · Resume from a bookmark<a class="anchor" href="#examples/rust-replay" aria-label="Link to this example">#</a></h2>
 <p>Save an offset, publish a change and start a reader after the saved position. Check that it recovers the missed change.</p>
-<div class="codebox"><div><span>Run from the repository root</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run rust replay</code></pre></div>
-<details class="example-output"><summary>Sample output</summary><pre tabindex="0">Resumed after 1, recovered order-… at 2</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/rust/replay.rs</span><button class="copy">Copy</button></div><pre tabindex="0"><code>//! Open a new session and recover a change published after a saved offset.
+<ul class="example-notes"><li>Save the last processed offset as a bookmark after the first observed change.</li><li>Publish another change, then start a reader after that saved position.</li><li>Replay recovers the missed update without skipping the stored offset.</li></ul>
+<div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run rust replay</code></pre></div>
+<details class="example-output" open><summary>Sample output</summary><pre tabindex="0">Resumed after 1, recovered order-… at 2</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
+<div class="codebox"><div><span>examples/rust/replay.rs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/main/examples/rust/replay.rs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>//! Open a new session and recover a change published after a saved offset.
 use std::{env, error::Error, time::Duration};
 
 use serde_json::json;
@@ -1719,10 +1726,11 @@ async fn main() -&gt; Result&lt;(), Box&lt;dyn Error&gt;&gt; {
 <section class="recipe" data-language="typescript" data-label="TypeScript" data-tools="Use Node.js 24 and npm." data-task="orders" data-title="Follow an order">
 <h2 id="typescript-orders">TypeScript · Follow an order<a class="anchor" href="#examples/typescript-orders" aria-label="Link to this example">#</a></h2>
 <p>Build a versioned view from a snapshot. Apply a partial fill and compare the resulting row version to the receipt.</p>
-<div class="codebox"><div><span>Run from the repository root</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run typescript orders</code></pre></div>
-<details class="example-output"><summary>Sample output</summary><pre tabindex="0">Snapshot TS-… fill 0
+<ul class="example-notes"><li>Attach the data handler before subscribing so the snapshot and live fill cannot race the listener.</li><li>VersionedSnapshotEpoch builds the local row from SNAPSHOT frames, then applies the UPSERT.</li><li>The live row version must match the publish receipt offset.</li></ul>
+<div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run typescript orders</code></pre></div>
+<details class="example-output" open><summary>Sample output</summary><pre tabindex="0">Snapshot TS-… fill 0
 Live TS-… fill 25 ACK 2</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/typescript/orders.mts</span><button class="copy">Copy</button></div><pre tabindex="0"><code>import assert from &quot;node:assert/strict&quot;;
+<div class="codebox"><div><span>examples/typescript/orders.mts</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/main/examples/typescript/orders.mts" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>import assert from &quot;node:assert/strict&quot;;
 import { randomUUID } from &quot;node:crypto&quot;;
 import { VoltsSession, VersionedSnapshotEpoch } from &quot;../../clients/typescript/dist/index.js&quot;;
 import type { WireMessage } from &quot;../../clients/typescript/dist/index.js&quot;;
@@ -1784,10 +1792,11 @@ try {
 <section class="recipe" data-language="typescript" data-label="TypeScript" data-tools="Use Node.js 24 and npm." data-task="publish" data-title="Publish a quote">
 <h2 id="typescript-publish">TypeScript · Publish a quote<a class="anchor" href="#examples/typescript-publish" aria-label="Link to this example">#</a></h2>
 <p>Send two prices for the same key. Compare their receipt offsets to see which write came later.</p>
-<div class="codebox"><div><span>Run from the repository root</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run typescript publish</code></pre></div>
-<details class="example-output"><summary>Sample output</summary><pre tabindex="0">VOD.L-… bid 7230 at offset 1 APPLIED
+<ul class="example-notes"><li>Publish two prices for the same quote key on one VoltsSession.</li><li>Each APPLIED receipt carries the committed offset for that write.</li><li>The later offset is the current quote; earlier receipts stay comparable.</li></ul>
+<div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run typescript publish</code></pre></div>
+<details class="example-output" open><summary>Sample output</summary><pre tabindex="0">VOD.L-… bid 7230 at offset 1 APPLIED
 VOD.L-… bid 7235 at offset 2 APPLIED</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/typescript/publish.mts</span><button class="copy">Copy</button></div><pre tabindex="0"><code>// Replace a quote at a stable key and compare the two publish receipts.
+<div class="codebox"><div><span>examples/typescript/publish.mts</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/main/examples/typescript/publish.mts" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>// Replace a quote at a stable key and compare the two publish receipts.
 import assert from &quot;node:assert/strict&quot;;
 import { randomUUID } from &quot;node:crypto&quot;;
 import { VoltsSession } from &quot;../../clients/typescript/dist/index.js&quot;;
@@ -1819,9 +1828,10 @@ try {
 <section class="recipe" data-language="typescript" data-label="TypeScript" data-tools="Use Node.js 24 and npm." data-task="snapshot" data-title="Select working orders">
 <h2 id="typescript-snapshot">TypeScript · Select working orders<a class="anchor" href="#examples/typescript-snapshot" aria-label="Link to this example">#</a></h2>
 <p>Write three orders, then verify that the initial snapshot contains only the two that match the filter.</p>
-<div class="codebox"><div><span>Run from the repository root</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run typescript snapshot</code></pre></div>
-<details class="example-output"><summary>Sample output</summary><pre tabindex="0">Working orders: AIR.PA VOD.L</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/typescript/snapshot.mts</span><button class="copy">Copy</button></div><pre tabindex="0"><code>// Select the two working orders from a batch of three.
+<ul class="example-notes"><li>Write three orders, then subscribe with a WORKING filter for that batch.</li><li>Collect every ROWS frame until SNAPSHOT_END before reading the view.</li><li>The snapshot contains only the two working orders; the filled order stays out.</li></ul>
+<div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run typescript snapshot</code></pre></div>
+<details class="example-output" open><summary>Sample output</summary><pre tabindex="0">Working orders: AIR.PA VOD.L</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
+<div class="codebox"><div><span>examples/typescript/snapshot.mts</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/main/examples/typescript/snapshot.mts" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>// Select the two working orders from a batch of three.
 import assert from &quot;node:assert/strict&quot;;
 import { randomUUID } from &quot;node:crypto&quot;;
 import { VoltsSession, VersionedSnapshotEpoch } from &quot;../../clients/typescript/dist/index.js&quot;;
@@ -1864,9 +1874,10 @@ try {
 <section class="recipe" data-language="typescript" data-label="TypeScript" data-tools="Use Node.js 24 and npm." data-task="filter-exit" data-title="Watch a filter exit">
 <h2 id="typescript-filter-exit">TypeScript · Watch a filter exit<a class="anchor" href="#examples/typescript-filter-exit" aria-label="Link to this example">#</a></h2>
 <p>Fill a working order. Match the final write to the REMOVE event that takes it out of the subscriber’s view.</p>
-<div class="codebox"><div><span>Run from the repository root</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run typescript filter-exit</code></pre></div>
-<details class="example-output"><summary>Sample output</summary><pre tabindex="0">TS-… left the working set FILTER_EXIT</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/typescript/filter_exit.mts</span><button class="copy">Copy</button></div><pre tabindex="0"><code>// Observe a filled order leaving the working set.
+<ul class="example-notes"><li>Watch one working order, then publish the fill that takes it out of the filter.</li><li>The same subscription delivers REMOVE with FILTER_EXIT for that key.</li><li>The record remains on the topic after it leaves the working view.</li></ul>
+<div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run typescript filter-exit</code></pre></div>
+<details class="example-output" open><summary>Sample output</summary><pre tabindex="0">TS-… left the working set FILTER_EXIT</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
+<div class="codebox"><div><span>examples/typescript/filter_exit.mts</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/main/examples/typescript/filter_exit.mts" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>// Observe a filled order leaving the working set.
 import assert from &quot;node:assert/strict&quot;;
 import { randomUUID } from &quot;node:crypto&quot;;
 import { VoltsSession, VersionedSnapshotEpoch } from &quot;../../clients/typescript/dist/index.js&quot;;
@@ -1913,9 +1924,10 @@ try {
 <section class="recipe" data-language="typescript" data-label="TypeScript" data-tools="Use Node.js 24 and npm." data-task="replay" data-title="Resume from a bookmark">
 <h2 id="typescript-replay">TypeScript · Resume from a bookmark<a class="anchor" href="#examples/typescript-replay" aria-label="Link to this example">#</a></h2>
 <p>Save an offset, publish a change and start a reader after the saved position. Check that it recovers the missed change.</p>
-<div class="codebox"><div><span>Run from the repository root</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run typescript replay</code></pre></div>
-<details class="example-output"><summary>Sample output</summary><pre tabindex="0">Resumed after 1 recovered TS-… at 2</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/typescript/replay.mts</span><button class="copy">Copy</button></div><pre tabindex="0"><code>// Open a new session and recover a change published after a saved offset.
+<ul class="example-notes"><li>Record the offset of the last applied change as a bookmark.</li><li>Publish a later change, then resume a reader after the saved offset.</li><li>Replay delivers the missed update and stops at the requested through position.</li></ul>
+<div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run typescript replay</code></pre></div>
+<details class="example-output" open><summary>Sample output</summary><pre tabindex="0">Resumed after 1 recovered TS-… at 2</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
+<div class="codebox"><div><span>examples/typescript/replay.mts</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/main/examples/typescript/replay.mts" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>// Open a new session and recover a change published after a saved offset.
 import assert from &quot;node:assert/strict&quot;;
 import { randomUUID } from &quot;node:crypto&quot;;
 import { VoltsSession } from &quot;../../clients/typescript/dist/index.js&quot;;
@@ -1966,10 +1978,11 @@ try {
 <section class="recipe" data-language="python" data-label="Python" data-tools="Use Python 3.11 or later with venv and pip." data-task="orders" data-title="Follow an order">
 <h2 id="python-orders">Python · Follow an order<a class="anchor" href="#examples/python-orders" aria-label="Link to this example">#</a></h2>
 <p>Await the initial order, then consume a partial fill from the asynchronous event stream.</p>
-<div class="codebox"><div><span>Run from the repository root</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run python orders</code></pre></div>
-<details class="example-output"><summary>Sample output</summary><pre tabindex="0">Snapshot PY-… 0
+<ul class="example-notes"><li>Use VoltsSession as an async context manager against the JSON WebSocket.</li><li>subscribe_sow collects the filtered snapshot in memory before live reads.</li><li>The next UPSERT fill and version must match the second publish receipt.</li></ul>
+<div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run python orders</code></pre></div>
+<details class="example-output" open><summary>Sample output</summary><pre tabindex="0">Snapshot PY-… 0
 Live PY-… fill 25 ACK 2</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/python/orders.py</span><button class="copy">Copy</button></div><pre tabindex="0"><code>&quot;&quot;&quot;Observe a seeded order in a snapshot and its next fill in the live feed.&quot;&quot;&quot;
+<div class="codebox"><div><span>examples/python/orders.py</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/main/examples/python/orders.py" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>&quot;&quot;&quot;Observe a seeded order in a snapshot and its next fill in the live feed.&quot;&quot;&quot;
 
 import asyncio
 import os
@@ -2018,10 +2031,11 @@ if __name__ == &quot;__main__&quot;:
 <section class="recipe" data-language="python" data-label="Python" data-tools="Use Python 3.11 or later with venv and pip." data-task="publish" data-title="Publish a quote">
 <h2 id="python-publish">Python · Publish a quote<a class="anchor" href="#examples/python-publish" aria-label="Link to this example">#</a></h2>
 <p>Send two prices for the same key. Compare their receipt offsets to see which write came later.</p>
-<div class="codebox"><div><span>Run from the repository root</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run python publish</code></pre></div>
-<details class="example-output"><summary>Sample output</summary><pre tabindex="0">VOD.L-… bid 7230 at offset 1 APPLIED
+<ul class="example-notes"><li>Publish two quotes for one key through the Python session helper.</li><li>Each receipt reports APPLIED and the committed offset.</li><li>Compare those offsets to see which price landed later.</li></ul>
+<div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run python publish</code></pre></div>
+<details class="example-output" open><summary>Sample output</summary><pre tabindex="0">VOD.L-… bid 7230 at offset 1 APPLIED
 VOD.L-… bid 7235 at offset 2 APPLIED</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/python/publish.py</span><button class="copy">Copy</button></div><pre tabindex="0"><code>&quot;&quot;&quot;Replace a quote at a stable key and compare the two publish receipts.&quot;&quot;&quot;
+<div class="codebox"><div><span>examples/python/publish.py</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/main/examples/python/publish.py" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>&quot;&quot;&quot;Replace a quote at a stable key and compare the two publish receipts.&quot;&quot;&quot;
 
 import asyncio
 import os
@@ -2053,9 +2067,10 @@ if __name__ == &quot;__main__&quot;:
 <section class="recipe" data-language="python" data-label="Python" data-tools="Use Python 3.11 or later with venv and pip." data-task="snapshot" data-title="Select working orders">
 <h2 id="python-snapshot">Python · Select working orders<a class="anchor" href="#examples/python-snapshot" aria-label="Link to this example">#</a></h2>
 <p>Write three orders, then verify that the initial snapshot contains only the two that match the filter.</p>
-<div class="codebox"><div><span>Run from the repository root</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run python snapshot</code></pre></div>
-<details class="example-output"><summary>Sample output</summary><pre tabindex="0">Working orders: AIR.PA VOD.L</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/python/snapshot.py</span><button class="copy">Copy</button></div><pre tabindex="0"><code>&quot;&quot;&quot;Select the two working orders from a batch of three.&quot;&quot;&quot;
+<ul class="example-notes"><li>Seed three orders, then request a snapshot filtered to WORKING rows.</li><li>The helper returns the matching snapshot rows after the image completes.</li><li>Only the two working orders appear; the filled order is excluded.</li></ul>
+<div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run python snapshot</code></pre></div>
+<details class="example-output" open><summary>Sample output</summary><pre tabindex="0">Working orders: AIR.PA VOD.L</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
+<div class="codebox"><div><span>examples/python/snapshot.py</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/main/examples/python/snapshot.py" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>&quot;&quot;&quot;Select the two working orders from a batch of three.&quot;&quot;&quot;
 
 import asyncio
 import os
@@ -2091,9 +2106,10 @@ if __name__ == &quot;__main__&quot;:
 <section class="recipe" data-language="python" data-label="Python" data-tools="Use Python 3.11 or later with venv and pip." data-task="filter-exit" data-title="Watch a filter exit">
 <h2 id="python-filter-exit">Python · Watch a filter exit<a class="anchor" href="#examples/python-filter-exit" aria-label="Link to this example">#</a></h2>
 <p>Fill a working order. Match the final write to the REMOVE event that takes it out of the subscriber’s view.</p>
-<div class="codebox"><div><span>Run from the repository root</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run python filter-exit</code></pre></div>
-<details class="example-output"><summary>Sample output</summary><pre tabindex="0">PY-… left the working set FILTER_EXIT</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/python/filter_exit.py</span><button class="copy">Copy</button></div><pre tabindex="0"><code>&quot;&quot;&quot;Observe a filled order leaving the working set.&quot;&quot;&quot;
+<ul class="example-notes"><li>Keep a filtered subscription open while the watched order is filled.</li><li>The live stream reports that the key left the working set with FILTER_EXIT.</li><li>The filled order remains stored on the topic.</li></ul>
+<div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run python filter-exit</code></pre></div>
+<details class="example-output" open><summary>Sample output</summary><pre tabindex="0">PY-… left the working set FILTER_EXIT</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
+<div class="codebox"><div><span>examples/python/filter_exit.py</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/main/examples/python/filter_exit.py" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>&quot;&quot;&quot;Observe a filled order leaving the working set.&quot;&quot;&quot;
 
 import asyncio
 import os
@@ -2134,10 +2150,11 @@ if __name__ == &quot;__main__&quot;:
 <section class="recipe" data-language="python" data-label="Python" data-tools="Use Python 3.11 or later with venv and pip." data-task="unsubscribe" data-title="Stop one subscription">
 <h2 id="python-unsubscribe">Python · Stop one subscription<a class="anchor" href="#examples/python-unsubscribe" aria-label="Link to this example">#</a></h2>
 <p>Subscribe twice. End one subscription, then verify that the other still receives the next change.</p>
-<div class="codebox"><div><span>Run from the repository root</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run python unsubscribe</code></pre></div>
-<details class="example-output"><summary>Sample output</summary><pre tabindex="0">Panel closed
+<ul class="example-notes"><li>Open two subscriptions on the same session: a panel view and an audit view.</li><li>Unsubscribe the panel, then publish another change.</li><li>The remaining audit subscription still receives the fill.</li></ul>
+<div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run python unsubscribe</code></pre></div>
+<details class="example-output" open><summary>Sample output</summary><pre tabindex="0">Panel closed
 Audit received PY-… fill 25</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/python/unsubscribe.py</span><button class="copy">Copy</button></div><pre tabindex="0"><code>&quot;&quot;&quot;Stop one subscription while another keeps receiving fills.&quot;&quot;&quot;
+<div class="codebox"><div><span>examples/python/unsubscribe.py</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/main/examples/python/unsubscribe.py" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>&quot;&quot;&quot;Stop one subscription while another keeps receiving fills.&quot;&quot;&quot;
 
 import asyncio
 import os
@@ -2185,11 +2202,12 @@ if __name__ == &quot;__main__&quot;:
 <section class="recipe" data-language="c" data-label="C" data-tools="Use a C11 compiler." data-task="orders" data-title="Follow an order">
 <h2 id="c-orders">C · Follow an order<a class="anchor" href="#examples/c-orders" aria-label="Link to this example">#</a></h2>
 <p>Read an order through the C API. Copy borrowed fields before the next read and handle live data arriving ahead of its receipt.</p>
-<div class="codebox"><div><span>Run from the repository root</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run c orders</code></pre></div>
-<details class="example-output"><summary>Sample output</summary><pre tabindex="0">Snapshot {&quot;op&quot;:&quot;ROWS&quot;,…}
+<ul class="example-notes"><li>Drive the native session with volts_session_publish and volts_session_next.</li><li>Copy borrowed frame fields before the next read overwrites them.</li><li>A live UPSERT can arrive before its ACK; match both to the same offset.</li></ul>
+<div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run c orders</code></pre></div>
+<details class="example-output" open><summary>Sample output</summary><pre tabindex="0">Snapshot {&quot;op&quot;:&quot;ROWS&quot;,…}
 Live {&quot;op&quot;:&quot;UPSERT&quot;,…,&quot;offset&quot;:&quot;2&quot;,…}
 ACK 2</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/c/orders.c</span><button class="copy">Copy</button></div><pre tabindex="0"><code>#include &quot;volts.h&quot;
+<div class="codebox"><div><span>examples/c/orders.c</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/main/examples/c/orders.c" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>#include &quot;volts.h&quot;
 
 #include &lt;stdio.h&gt;
 #include &lt;stdlib.h&gt;
@@ -2289,9 +2307,10 @@ int main(void) {
 <section class="recipe" data-language="c" data-label="C" data-tools="Use a C11 compiler." data-task="publish" data-title="Publish a quote">
 <h2 id="c-publish">C · Publish a quote<a class="anchor" href="#examples/c-publish" aria-label="Link to this example">#</a></h2>
 <p>Publish a quote and check the broker’s acknowledgement for the request ID, receipt level and offset.</p>
-<div class="codebox"><div><span>Run from the repository root</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run c publish</code></pre></div>
-<details class="example-output"><summary>Sample output</summary><pre tabindex="0">Quote C-… applied at 1</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/c/publish.c</span><button class="copy">Copy</button></div><pre tabindex="0"><code>#include &quot;volts.h&quot;
+<ul class="example-notes"><li>Publish one quote and wait for the ACK that echoes the request ID.</li><li>Check the receipt level is APPLIED and capture the committed offset.</li><li>The C API reports errors through volts_last_error when a call fails.</li></ul>
+<div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run c publish</code></pre></div>
+<details class="example-output" open><summary>Sample output</summary><pre tabindex="0">Quote C-… applied at 1</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
+<div class="codebox"><div><span>examples/c/publish.c</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/main/examples/c/publish.c" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>#include &quot;volts.h&quot;
 
 #include &lt;stdio.h&gt;
 #include &lt;stdlib.h&gt;
@@ -2351,10 +2370,11 @@ int main(void) {
 <section class="recipe" data-language="c" data-label="C" data-tools="Use a C11 compiler." data-task="snapshot" data-title="Select working orders">
 <h2 id="c-snapshot">C · Select working orders<a class="anchor" href="#examples/c-snapshot" aria-label="Link to this example">#</a></h2>
 <p>Write three orders, then verify that the initial snapshot contains only the two that match the filter.</p>
-<div class="codebox"><div><span>Run from the repository root</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run c snapshot</code></pre></div>
-<details class="example-output"><summary>Sample output</summary><pre tabindex="0">{&quot;op&quot;:&quot;ROWS&quot;,…}
+<ul class="example-notes"><li>Write three orders, then subscribe with a WORKING filter.</li><li>Read ROWS frames until SNAPSHOT_END for that subscription ID.</li><li>The snapshot count is 2; the filled order is absent from the image.</li></ul>
+<div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run c snapshot</code></pre></div>
+<details class="example-output" open><summary>Sample output</summary><pre tabindex="0">{&quot;op&quot;:&quot;ROWS&quot;,…}
 {&quot;count&quot;:&quot;2&quot;,&quot;cut&quot;:{&quot;0&quot;:&quot;3&quot;},&quot;dseq&quot;:&quot;3&quot;,&quot;epoch&quot;:1,&quot;op&quot;:&quot;SNAPSHOT_END&quot;,&quot;sid&quot;:&quot;desk&quot;}</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/c/snapshot.c</span><button class="copy">Copy</button></div><pre tabindex="0"><code>#include &quot;volts.h&quot;
+<div class="codebox"><div><span>examples/c/snapshot.c</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/main/examples/c/snapshot.c" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>#include &quot;volts.h&quot;
 
 #include &lt;stdio.h&gt;
 #include &lt;stdlib.h&gt;
@@ -2433,9 +2453,10 @@ int main(void) {
 <section class="recipe" data-language="c" data-label="C" data-tools="Use a C11 compiler." data-task="filter-exit" data-title="Watch a filter exit">
 <h2 id="c-filter-exit">C · Watch a filter exit<a class="anchor" href="#examples/c-filter-exit" aria-label="Link to this example">#</a></h2>
 <p>Fill a working order. Match the final write to the REMOVE event that takes it out of the subscriber’s view.</p>
-<div class="codebox"><div><span>Run from the repository root</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run c filter-exit</code></pre></div>
-<details class="example-output"><summary>Sample output</summary><pre tabindex="0">{&quot;op&quot;:&quot;REMOVE&quot;,&quot;sid&quot;:&quot;working&quot;,&quot;epoch&quot;:1,&quot;dseq&quot;:&quot;4&quot;,&quot;p&quot;:0,&quot;offset&quot;:&quot;2&quot;,&quot;key&quot;:&quot;C-…&quot;,&quot;reason&quot;:&quot;FILTER_EXIT&quot;}</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/c/filter-exit.c</span><button class="copy">Copy</button></div><pre tabindex="0"><code>#include &quot;volts.h&quot;
+<ul class="example-notes"><li>Subscribe to working orders and fill the watched key.</li><li>The next matching frame is REMOVE with reason FILTER_EXIT.</li><li>Copy the JSON payload before requesting the following frame.</li></ul>
+<div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run c filter-exit</code></pre></div>
+<details class="example-output" open><summary>Sample output</summary><pre tabindex="0">{&quot;op&quot;:&quot;REMOVE&quot;,&quot;sid&quot;:&quot;working&quot;,&quot;epoch&quot;:1,&quot;dseq&quot;:&quot;4&quot;,&quot;p&quot;:0,&quot;offset&quot;:&quot;2&quot;,&quot;key&quot;:&quot;C-…&quot;,&quot;reason&quot;:&quot;FILTER_EXIT&quot;}</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
+<div class="codebox"><div><span>examples/c/filter-exit.c</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/main/examples/c/filter-exit.c" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>#include &quot;volts.h&quot;
 
 #include &lt;stdio.h&gt;
 #include &lt;stdlib.h&gt;
@@ -2517,11 +2538,12 @@ int main(void) {
 <section class="recipe" data-language="c" data-label="C" data-tools="Use a C11 compiler." data-task="replay" data-title="Resume from a bookmark">
 <h2 id="c-replay">C · Resume from a bookmark<a class="anchor" href="#examples/c-replay" aria-label="Link to this example">#</a></h2>
 <p>Save an offset, publish a change and start a reader after the saved position. Check that it recovers the missed change.</p>
-<div class="codebox"><div><span>Run from the repository root</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run c replay</code></pre></div>
-<details class="example-output"><summary>Sample output</summary><pre tabindex="0">{&quot;op&quot;:&quot;REPLAY_BEGIN&quot;,…}
+<ul class="example-notes"><li>Save an offset, publish a later change, then subscribe after the bookmark.</li><li>The session emits REPLAY_BEGIN, the missed UPSERT, then REPLAY_END.</li><li>The recovered offset is the change that arrived after the saved position.</li></ul>
+<div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run c replay</code></pre></div>
+<details class="example-output" open><summary>Sample output</summary><pre tabindex="0">{&quot;op&quot;:&quot;REPLAY_BEGIN&quot;,…}
 {&quot;op&quot;:&quot;UPSERT&quot;,…,&quot;offset&quot;:&quot;2&quot;,…}
 {&quot;count&quot;:&quot;1&quot;,&quot;dseq&quot;:&quot;3&quot;,&quot;epoch&quot;:1,&quot;op&quot;:&quot;REPLAY_END&quot;,&quot;sid&quot;:&quot;catchup&quot;,&quot;through&quot;:{&quot;0&quot;:&quot;2&quot;}}</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/c/replay.c</span><button class="copy">Copy</button></div><pre tabindex="0"><code>#include &quot;volts.h&quot;
+<div class="codebox"><div><span>examples/c/replay.c</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/main/examples/c/replay.c" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>#include &quot;volts.h&quot;
 
 #include &lt;stdio.h&gt;
 #include &lt;stdlib.h&gt;
@@ -2604,11 +2626,12 @@ int main(void) {
 <section class="recipe" data-language="cpp" data-label="C++" data-tools="Use a C++17 compiler." data-task="orders" data-title="Follow an order">
 <h2 id="cpp-orders">C++ · Follow an order<a class="anchor" href="#examples/cpp-orders" aria-label="Link to this example">#</a></h2>
 <p>Keep the snapshot and live frames in owning C++ objects. Check the update before the session goes out of scope.</p>
-<div class="codebox"><div><span>Run from the repository root</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run cpp orders</code></pre></div>
-<details class="example-output"><summary>Sample output</summary><pre tabindex="0">Snapshot {&quot;op&quot;:&quot;ROWS&quot;,…}
+<ul class="example-notes"><li>volts::Session owns the connection and releases it when the object leaves scope.</li><li>Keep snapshot and live frames in owning C++ objects before the next read.</li><li>Check the live update against the publish receipt before the session ends.</li></ul>
+<div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run cpp orders</code></pre></div>
+<details class="example-output" open><summary>Sample output</summary><pre tabindex="0">Snapshot {&quot;op&quot;:&quot;ROWS&quot;,…}
 Live {&quot;op&quot;:&quot;UPSERT&quot;,…,&quot;offset&quot;:&quot;2&quot;,…}
 ACK 2</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/cpp/orders.cpp</span><button class="copy">Copy</button></div><pre tabindex="0"><code>#include &quot;volts.hpp&quot;
+<div class="codebox"><div><span>examples/cpp/orders.cpp</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/main/examples/cpp/orders.cpp" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>#include &quot;volts.hpp&quot;
 
 #include &lt;chrono&gt;
 #include &lt;cstdlib&gt;
@@ -2677,9 +2700,10 @@ int main() try {
 <section class="recipe" data-language="cpp" data-label="C++" data-tools="Use a C++17 compiler." data-task="publish" data-title="Publish a quote">
 <h2 id="cpp-publish">C++ · Publish a quote<a class="anchor" href="#examples/cpp-publish" aria-label="Link to this example">#</a></h2>
 <p>Publish a quote and check the broker’s acknowledgement for the request ID, receipt level and offset.</p>
-<div class="codebox"><div><span>Run from the repository root</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run cpp publish</code></pre></div>
-<details class="example-output"><summary>Sample output</summary><pre tabindex="0">Quote CPP-… applied at 1</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/cpp/publish.cpp</span><button class="copy">Copy</button></div><pre tabindex="0"><code>#include &quot;volts.hpp&quot;
+<ul class="example-notes"><li>Publish one quote through the C++17 wrapper around the native session.</li><li>Confirm the ACK request ID, APPLIED level and committed offset.</li><li>Owning frame strings remain valid after the next read.</li></ul>
+<div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run cpp publish</code></pre></div>
+<details class="example-output" open><summary>Sample output</summary><pre tabindex="0">Quote CPP-… applied at 1</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
+<div class="codebox"><div><span>examples/cpp/publish.cpp</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/main/examples/cpp/publish.cpp" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>#include &quot;volts.hpp&quot;
 
 #include &lt;chrono&gt;
 #include &lt;cstdlib&gt;
@@ -2718,10 +2742,11 @@ int main() try {
 <section class="recipe" data-language="cpp" data-label="C++" data-tools="Use a C++17 compiler." data-task="snapshot" data-title="Select working orders">
 <h2 id="cpp-snapshot">C++ · Select working orders<a class="anchor" href="#examples/cpp-snapshot" aria-label="Link to this example">#</a></h2>
 <p>Write three orders, then verify that the initial snapshot contains only the two that match the filter.</p>
-<div class="codebox"><div><span>Run from the repository root</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run cpp snapshot</code></pre></div>
-<details class="example-output"><summary>Sample output</summary><pre tabindex="0">{&quot;op&quot;:&quot;ROWS&quot;,…}
+<ul class="example-notes"><li>Seed three orders and subscribe with a WORKING filter.</li><li>Read ROWS until SNAPSHOT_END on the desk subscription.</li><li>The completed image contains only the two working orders.</li></ul>
+<div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run cpp snapshot</code></pre></div>
+<details class="example-output" open><summary>Sample output</summary><pre tabindex="0">{&quot;op&quot;:&quot;ROWS&quot;,…}
 {&quot;count&quot;:&quot;2&quot;,&quot;cut&quot;:{&quot;0&quot;:&quot;3&quot;},&quot;dseq&quot;:&quot;3&quot;,&quot;epoch&quot;:1,&quot;op&quot;:&quot;SNAPSHOT_END&quot;,&quot;sid&quot;:&quot;desk&quot;}</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/cpp/snapshot.cpp</span><button class="copy">Copy</button></div><pre tabindex="0"><code>#include &quot;volts.hpp&quot;
+<div class="codebox"><div><span>examples/cpp/snapshot.cpp</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/main/examples/cpp/snapshot.cpp" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>#include &quot;volts.hpp&quot;
 
 #include &lt;chrono&gt;
 #include &lt;cstdlib&gt;
@@ -2779,9 +2804,10 @@ int main() try {
 <section class="recipe" data-language="cpp" data-label="C++" data-tools="Use a C++17 compiler." data-task="filter-exit" data-title="Watch a filter exit">
 <h2 id="cpp-filter-exit">C++ · Watch a filter exit<a class="anchor" href="#examples/cpp-filter-exit" aria-label="Link to this example">#</a></h2>
 <p>Fill a working order. Match the final write to the REMOVE event that takes it out of the subscriber’s view.</p>
-<div class="codebox"><div><span>Run from the repository root</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run cpp filter-exit</code></pre></div>
-<details class="example-output"><summary>Sample output</summary><pre tabindex="0">{&quot;op&quot;:&quot;REMOVE&quot;,&quot;sid&quot;:&quot;working&quot;,&quot;epoch&quot;:1,&quot;dseq&quot;:&quot;4&quot;,&quot;p&quot;:0,&quot;offset&quot;:&quot;2&quot;,&quot;key&quot;:&quot;CPP-…&quot;,&quot;reason&quot;:&quot;FILTER_EXIT&quot;}</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/cpp/filter-exit.cpp</span><button class="copy">Copy</button></div><pre tabindex="0"><code>#include &quot;volts.hpp&quot;
+<ul class="example-notes"><li>Watch a working order, then publish the fill that breaks the filter.</li><li>The wrapper surfaces REMOVE with FILTER_EXIT for that key.</li><li>The filled record stays on the topic after it leaves the view.</li></ul>
+<div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run cpp filter-exit</code></pre></div>
+<details class="example-output" open><summary>Sample output</summary><pre tabindex="0">{&quot;op&quot;:&quot;REMOVE&quot;,&quot;sid&quot;:&quot;working&quot;,&quot;epoch&quot;:1,&quot;dseq&quot;:&quot;4&quot;,&quot;p&quot;:0,&quot;offset&quot;:&quot;2&quot;,&quot;key&quot;:&quot;CPP-…&quot;,&quot;reason&quot;:&quot;FILTER_EXIT&quot;}</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
+<div class="codebox"><div><span>examples/cpp/filter-exit.cpp</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/main/examples/cpp/filter-exit.cpp" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>#include &quot;volts.hpp&quot;
 
 #include &lt;chrono&gt;
 #include &lt;cstdlib&gt;
@@ -2842,11 +2868,12 @@ int main() try {
 <section class="recipe" data-language="cpp" data-label="C++" data-tools="Use a C++17 compiler." data-task="replay" data-title="Resume from a bookmark">
 <h2 id="cpp-replay">C++ · Resume from a bookmark<a class="anchor" href="#examples/cpp-replay" aria-label="Link to this example">#</a></h2>
 <p>Save an offset, publish a change and start a reader after the saved position. Check that it recovers the missed change.</p>
-<div class="codebox"><div><span>Run from the repository root</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run cpp replay</code></pre></div>
-<details class="example-output"><summary>Sample output</summary><pre tabindex="0">{&quot;op&quot;:&quot;REPLAY_BEGIN&quot;,…}
+<ul class="example-notes"><li>Bookmark an offset, publish a missed change, then resume after the bookmark.</li><li>Replay delivers REPLAY_BEGIN, the missed UPSERT and REPLAY_END.</li><li>The recovered row is the change committed after the saved position.</li></ul>
+<div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run cpp replay</code></pre></div>
+<details class="example-output" open><summary>Sample output</summary><pre tabindex="0">{&quot;op&quot;:&quot;REPLAY_BEGIN&quot;,…}
 {&quot;op&quot;:&quot;UPSERT&quot;,…,&quot;offset&quot;:&quot;2&quot;,…}
 {&quot;count&quot;:&quot;1&quot;,&quot;dseq&quot;:&quot;3&quot;,&quot;epoch&quot;:1,&quot;op&quot;:&quot;REPLAY_END&quot;,&quot;sid&quot;:&quot;catchup&quot;,&quot;through&quot;:{&quot;0&quot;:&quot;2&quot;}}</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/cpp/replay.cpp</span><button class="copy">Copy</button></div><pre tabindex="0"><code>#include &quot;volts.hpp&quot;
+<div class="codebox"><div><span>examples/cpp/replay.cpp</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/main/examples/cpp/replay.cpp" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>#include &quot;volts.hpp&quot;
 
 #include &lt;chrono&gt;
 #include &lt;cstdlib&gt;
@@ -2908,10 +2935,11 @@ int main() try {
 <section class="recipe" data-language="java" data-label="Java" data-tools="Use JDK 17 or later, curl and sha256sum or shasum." data-task="orders" data-title="Follow an order">
 <h2 id="java-orders">Java · Follow an order<a class="anchor" href="#examples/java-orders" aria-label="Link to this example">#</a></h2>
 <p>Read a filtered snapshot and a partial fill over one WebSocket session. Bound the wait for each phase.</p>
-<div class="codebox"><div><span>Run from the repository root</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run java orders</code></pre></div>
-<details class="example-output"><summary>Sample output</summary><pre tabindex="0">Snapshot JAVA-… working
+<ul class="example-notes"><li>Connect VoltsSession with a deadline, then publish and subscribe on one session.</li><li>Use one caller for receive and bound each wait with the remaining timeout.</li><li>The snapshot row version and later fill must match the publish receipts.</li></ul>
+<div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run java orders</code></pre></div>
+<details class="example-output" open><summary>Sample output</summary><pre tabindex="0">Snapshot JAVA-… working
 Live JAVA-… fill 25 ACK 2</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/java/FirstOrder.java</span><button class="copy">Copy</button></div><pre tabindex="0"><code>import java.net.URI;
+<div class="codebox"><div><span>examples/java/FirstOrder.java</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/main/examples/java/FirstOrder.java" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>import java.net.URI;
 import java.time.Duration;
 import java.util.Map;
 import java.util.UUID;
@@ -2978,9 +3006,10 @@ public final class FirstOrder {
 <section class="recipe" data-language="java" data-label="Java" data-tools="Use JDK 17 or later, curl and sha256sum or shasum." data-task="publish" data-title="Publish a quote">
 <h2 id="java-publish">Java · Publish a quote<a class="anchor" href="#examples/java-publish" aria-label="Link to this example">#</a></h2>
 <p>Send two prices for the same key. Compare their receipt offsets to see which write came later.</p>
-<div class="codebox"><div><span>Run from the repository root</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run java publish</code></pre></div>
-<details class="example-output"><summary>Sample output</summary><pre tabindex="0">VOD.L-… bid 7120 -&gt; 7125, ACK offsets 1 -&gt; 2</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/java/PublishQuote.java</span><button class="copy">Copy</button></div><pre tabindex="0"><code>import java.net.URI;
+<ul class="example-notes"><li>Publish two quotes for the same key on one Java session.</li><li>Each receipt reports the committed ACK offset.</li><li>The later offset is the current price for that key.</li></ul>
+<div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run java publish</code></pre></div>
+<details class="example-output" open><summary>Sample output</summary><pre tabindex="0">VOD.L-… bid 7120 -&gt; 7125, ACK offsets 1 -&gt; 2</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
+<div class="codebox"><div><span>examples/java/PublishQuote.java</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/main/examples/java/PublishQuote.java" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>import java.net.URI;
 import java.time.Duration;
 import java.util.Map;
 import java.util.UUID;
@@ -3008,10 +3037,11 @@ public final class PublishQuote {
 <section class="recipe" data-language="java" data-label="Java" data-tools="Use JDK 17 or later, curl and sha256sum or shasum." data-task="snapshot" data-title="Select working orders">
 <h2 id="java-snapshot">Java · Select working orders<a class="anchor" href="#examples/java-snapshot" aria-label="Link to this example">#</a></h2>
 <p>Write three orders, then verify that the initial snapshot contains only the two that match the filter.</p>
-<div class="codebox"><div><span>Run from the repository root</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run java snapshot</code></pre></div>
-<details class="example-output"><summary>Sample output</summary><pre tabindex="0">Working order …-1
+<ul class="example-notes"><li>Write three orders and subscribe with a WORKING filter.</li><li>Read until SNAPSHOT_END before treating the image as complete.</li><li>Only the two working keys appear in the snapshot output.</li></ul>
+<div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run java snapshot</code></pre></div>
+<details class="example-output" open><summary>Sample output</summary><pre tabindex="0">Working order …-1
 Working order …-3</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/java/SelectOrders.java</span><button class="copy">Copy</button></div><pre tabindex="0"><code>import java.net.URI;
+<div class="codebox"><div><span>examples/java/SelectOrders.java</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/main/examples/java/SelectOrders.java" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>import java.net.URI;
 import java.time.Duration;
 import java.util.HashSet;
 import java.util.Map;
@@ -3057,9 +3087,10 @@ public final class SelectOrders {
 <section class="recipe" data-language="java" data-label="Java" data-tools="Use JDK 17 or later, curl and sha256sum or shasum." data-task="filter-exit" data-title="Watch a filter exit">
 <h2 id="java-filter-exit">Java · Watch a filter exit<a class="anchor" href="#examples/java-filter-exit" aria-label="Link to this example">#</a></h2>
 <p>Fill a working order. Match the final write to the REMOVE event that takes it out of the subscriber’s view.</p>
-<div class="codebox"><div><span>Run from the repository root</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run java filter-exit</code></pre></div>
-<details class="example-output"><summary>Sample output</summary><pre tabindex="0">JAVA-… filled, removed from the working orders view</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/java/FilterExit.java</span><button class="copy">Copy</button></div><pre tabindex="0"><code>import java.net.URI;
+<ul class="example-notes"><li>Subscribe to working orders and fill the watched key.</li><li>The session reports that the key was removed from the working view.</li><li>The filled order remains on the topic after FILTER_EXIT.</li></ul>
+<div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run java filter-exit</code></pre></div>
+<details class="example-output" open><summary>Sample output</summary><pre tabindex="0">JAVA-… filled, removed from the working orders view</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
+<div class="codebox"><div><span>examples/java/FilterExit.java</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/main/examples/java/FilterExit.java" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>import java.net.URI;
 import java.time.Duration;
 import java.util.Map;
 import java.util.UUID;
@@ -3101,9 +3132,10 @@ public final class FilterExit {
 <section class="recipe" data-language="java" data-label="Java" data-tools="Use JDK 17 or later, curl and sha256sum or shasum." data-task="unsubscribe" data-title="Stop one subscription">
 <h2 id="java-unsubscribe">Java · Stop one subscription<a class="anchor" href="#examples/java-unsubscribe" aria-label="Link to this example">#</a></h2>
 <p>Subscribe twice. End one subscription, then verify that the other still receives the next change.</p>
-<div class="codebox"><div><span>Run from the repository root</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run java unsubscribe</code></pre></div>
-<details class="example-output"><summary>Sample output</summary><pre tabindex="0">Panel stopped, audit received JAVA-…</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/java/Unsubscribe.java</span><button class="copy">Copy</button></div><pre tabindex="0"><code>import java.net.URI;
+<ul class="example-notes"><li>Open a panel subscription and an audit subscription on one session.</li><li>Unsubscribe the panel, then publish another change.</li><li>The audit subscription still receives the fill.</li></ul>
+<div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run java unsubscribe</code></pre></div>
+<details class="example-output" open><summary>Sample output</summary><pre tabindex="0">Panel stopped, audit received JAVA-…</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
+<div class="codebox"><div><span>examples/java/Unsubscribe.java</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/main/examples/java/Unsubscribe.java" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>import java.net.URI;
 import java.time.Duration;
 import java.util.Map;
 import java.util.UUID;
@@ -3144,10 +3176,11 @@ public final class Unsubscribe {
 <section class="recipe" data-language="csharp" data-label="C#" data-tools="Use the .NET 8 SDK." data-task="orders" data-title="Follow an order">
 <h2 id="csharp-orders">C# · Follow an order<a class="anchor" href="#examples/csharp-orders" aria-label="Link to this example">#</a></h2>
 <p>Use one cancellation token to bound a snapshot, a publish and the matching live delivery.</p>
-<div class="codebox"><div><span>Run from the repository root</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run csharp orders</code></pre></div>
-<details class="example-output"><summary>Sample output</summary><pre tabindex="0">Snapshot CS-… working
+<ul class="example-notes"><li>Connect with VoltsSession.ConnectAsync and one cancellation token for the whole exchange.</li><li>Await publish, snapshot and the matching live delivery in order.</li><li>The live fill and ACK offset must agree before the token expires.</li></ul>
+<div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run csharp orders</code></pre></div>
+<details class="example-output" open><summary>Sample output</summary><pre tabindex="0">Snapshot CS-… working
 Live CS-… fill 25 ACK 2</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/csharp/Program.cs</span><button class="copy">Copy</button></div><pre tabindex="0"><code>using Volts;
+<div class="codebox"><div><span>examples/csharp/Program.cs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/main/examples/csharp/Program.cs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>using Volts;
 
 static object Order(string filled) =&gt; new { symbol = &quot;VOD.L&quot;, region = &quot;EMEA&quot;, status = &quot;WORKING&quot;, filled };
 
@@ -3201,9 +3234,10 @@ await session.UnsubscribeAsync(sid, subscription.GetProperty(&quot;epoch&quot;).
 <section class="recipe" data-language="csharp" data-label="C#" data-tools="Use the .NET 8 SDK." data-task="publish" data-title="Publish a quote">
 <h2 id="csharp-publish">C# · Publish a quote<a class="anchor" href="#examples/csharp-publish" aria-label="Link to this example">#</a></h2>
 <p>Send two prices for the same key. Compare their receipt offsets to see which write came later.</p>
-<div class="codebox"><div><span>Run from the repository root</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run csharp publish</code></pre></div>
-<details class="example-output"><summary>Sample output</summary><pre tabindex="0">VOD.L-… bid 7120 -&gt; 7125, ACK offsets 1 -&gt; 2</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/csharp/PublishQuote.cs</span><button class="copy">Copy</button></div><pre tabindex="0"><code>using Volts;
+<ul class="example-notes"><li>Publish two quotes for one key with the same cancellation token.</li><li>Each PublishAsync result carries the committed ACK offset.</li><li>Compare the two offsets to see which write landed later.</li></ul>
+<div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run csharp publish</code></pre></div>
+<details class="example-output" open><summary>Sample output</summary><pre tabindex="0">VOD.L-… bid 7120 -&gt; 7125, ACK offsets 1 -&gt; 2</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
+<div class="codebox"><div><span>examples/csharp/PublishQuote.cs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/main/examples/csharp/PublishQuote.cs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>using Volts;
 
 var uri = new Uri(Environment.GetEnvironmentVariable(&quot;VOLTS_WS_URL&quot;) ?? &quot;ws://127.0.0.1:9000/v1/ws&quot;);
 using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
@@ -3223,10 +3257,11 @@ Console.WriteLine($&quot;{key} bid 7120 -&gt; 7125, ACK offsets {before} -&gt; {
 <section class="recipe" data-language="csharp" data-label="C#" data-tools="Use the .NET 8 SDK." data-task="snapshot" data-title="Select working orders">
 <h2 id="csharp-snapshot">C# · Select working orders<a class="anchor" href="#examples/csharp-snapshot" aria-label="Link to this example">#</a></h2>
 <p>Write three orders, then verify that the initial snapshot contains only the two that match the filter.</p>
-<div class="codebox"><div><span>Run from the repository root</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run csharp snapshot</code></pre></div>
-<details class="example-output"><summary>Sample output</summary><pre tabindex="0">Working order …-1
+<ul class="example-notes"><li>Write three orders, then subscribe with a WORKING filter.</li><li>Receive frames until SNAPSHOT_END for that subscription.</li><li>Only the two working orders are printed from the snapshot.</li></ul>
+<div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run csharp snapshot</code></pre></div>
+<details class="example-output" open><summary>Sample output</summary><pre tabindex="0">Working order …-1
 Working order …-3</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/csharp/SelectOrders.cs</span><button class="copy">Copy</button></div><pre tabindex="0"><code>using Volts;
+<div class="codebox"><div><span>examples/csharp/SelectOrders.cs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/main/examples/csharp/SelectOrders.cs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>using Volts;
 
 var uri = new Uri(Environment.GetEnvironmentVariable(&quot;VOLTS_WS_URL&quot;) ?? &quot;ws://127.0.0.1:9000/v1/ws&quot;);
 using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
@@ -3265,9 +3300,10 @@ if (expected.Count != 0) throw new InvalidDataException($&quot;Missing orders {s
 <section class="recipe" data-language="csharp" data-label="C#" data-tools="Use the .NET 8 SDK." data-task="filter-exit" data-title="Watch a filter exit">
 <h2 id="csharp-filter-exit">C# · Watch a filter exit<a class="anchor" href="#examples/csharp-filter-exit" aria-label="Link to this example">#</a></h2>
 <p>Fill a working order. Match the final write to the REMOVE event that takes it out of the subscriber’s view.</p>
-<div class="codebox"><div><span>Run from the repository root</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run csharp filter-exit</code></pre></div>
-<details class="example-output"><summary>Sample output</summary><pre tabindex="0">CS-… filled, removed from the working orders view</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/csharp/FilterExit.cs</span><button class="copy">Copy</button></div><pre tabindex="0"><code>using Volts;
+<ul class="example-notes"><li>Watch a working order and publish the fill that leaves the filter.</li><li>The live stream reports that the key left the working orders view.</li><li>The filled record remains on the topic.</li></ul>
+<div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run csharp filter-exit</code></pre></div>
+<details class="example-output" open><summary>Sample output</summary><pre tabindex="0">CS-… filled, removed from the working orders view</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
+<div class="codebox"><div><span>examples/csharp/FilterExit.cs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/main/examples/csharp/FilterExit.cs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>using Volts;
 
 var uri = new Uri(Environment.GetEnvironmentVariable(&quot;VOLTS_WS_URL&quot;) ?? &quot;ws://127.0.0.1:9000/v1/ws&quot;);
 using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
@@ -3303,9 +3339,10 @@ while (true)
 <section class="recipe" data-language="csharp" data-label="C#" data-tools="Use the .NET 8 SDK." data-task="unsubscribe" data-title="Stop one subscription">
 <h2 id="csharp-unsubscribe">C# · Stop one subscription<a class="anchor" href="#examples/csharp-unsubscribe" aria-label="Link to this example">#</a></h2>
 <p>Subscribe twice. End one subscription, then verify that the other still receives the next change.</p>
-<div class="codebox"><div><span>Run from the repository root</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run csharp unsubscribe</code></pre></div>
-<details class="example-output"><summary>Sample output</summary><pre tabindex="0">Panel stopped, audit received CS-…</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/csharp/Unsubscribe.cs</span><button class="copy">Copy</button></div><pre tabindex="0"><code>using Volts;
+<ul class="example-notes"><li>Subscribe twice, then stop the panel subscription.</li><li>Publish another change after the panel is closed.</li><li>The audit subscription still receives the fill.</li></ul>
+<div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run csharp unsubscribe</code></pre></div>
+<details class="example-output" open><summary>Sample output</summary><pre tabindex="0">Panel stopped, audit received CS-…</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
+<div class="codebox"><div><span>examples/csharp/Unsubscribe.cs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/main/examples/csharp/Unsubscribe.cs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>using Volts;
 
 var uri = new Uri(Environment.GetEnvironmentVariable(&quot;VOLTS_WS_URL&quot;) ?? &quot;ws://127.0.0.1:9000/v1/ws&quot;);
 using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
@@ -3337,12 +3374,13 @@ while (true)
 <section class="recipe" data-language="javascript" data-label="JavaScript" data-tools="Use Node.js 24. No packages are needed." data-task="orders" data-title="Follow a complete fill">
 <h2 id="javascript-orders">JavaScript · Follow a complete fill<a class="anchor" href="#examples/javascript-orders" aria-label="Link to this example">#</a></h2>
 <p>Follow one order from a snapshot through a partial fill and a filter exit, then unsubscribe using the raw JSON protocol.</p>
-<div class="codebox"><div><span>Run from the repository root</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run javascript orders</code></pre></div>
-<details class="example-output"><summary>Sample output</summary><pre tabindex="0">Snapshot JS-… working
+<ul class="example-notes"><li>Open a flux.json.v1 WebSocket with the Node.js standard API and no packages.</li><li>Keep one inbox so a live UPSERT can arrive before its publish ACK.</li><li>Follow snapshot, partial fill, FILTER_EXIT and unsubscribe; the filled order stays on the topic.</li></ul>
+<div class="codebox"><div><span>Run from the repository root</span><button class="copy" type="button">Copy</button></div><pre tabindex="0"><code>./examples/run javascript orders</code></pre></div>
+<details class="example-output" open><summary>Sample output</summary><pre tabindex="0">Snapshot JS-… working
 Live JS-… fill 54000 ACK 2
 Left the working set FILTER_EXIT
 Unsubscribed. The filled order remains on the topic.</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-<div class="codebox"><div><span>examples/javascript/first-order.mjs</span><button class="copy">Copy</button></div><pre tabindex="0"><code>// Node.js 24+ with no packages. Use a disposable development broker.
+<div class="codebox"><div><span>examples/javascript/first-order.mjs</span><span class="codebox-actions"><a class="source-link" href="https://github.com/etaubman/volts/blob/main/examples/javascript/first-order.mjs" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span></div><pre tabindex="0"><code>// Node.js 24+ with no packages. Use a disposable development broker.
 import assert from &quot;node:assert/strict&quot;;
 import { randomUUID } from &quot;node:crypto&quot;;
 import { on, once } from &quot;node:events&quot;;

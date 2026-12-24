@@ -378,6 +378,45 @@ nav a[aria-current=page] {
   box-shadow: inset 2px 0 var(--mint)
 }
 
+.nav-examples {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px 6px;
+  margin: 2px 0 8px 8px
+}
+
+.nav-examples a {
+  padding: 4px 8px;
+  font-size: 12px
+}
+
+.nav-examples a[aria-current] {
+  background: var(--tint);
+  color: var(--mint);
+  font-weight: 650
+}
+
+.sdk-index {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 18px
+}
+
+.sdk-index a {
+  padding: 6px 11px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  text-decoration: none;
+  color: var(--body);
+  font: 500 13px/1.4 var(--sans)
+}
+
+.sdk-index a:hover {
+  border-color: var(--mint);
+  color: var(--mint)
+}
+
 nav a small {
   font: 10px/1.45 var(--mono);
   color: var(--mint);
@@ -858,6 +897,25 @@ h2:hover .anchor,
   letter-spacing: .06em
 }
 
+.codebox-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0
+}
+
+.codebox .source-link {
+  color: #9ad7c8;
+  text-decoration: none;
+  text-transform: none;
+  letter-spacing: 0;
+  font: 500 12px var(--sans)
+}
+
+.codebox .source-link:hover {
+  color: #50f5c8
+}
+
 .codebox button {
   font: 500 12px var(--sans);
   color: #d8e8ef;
@@ -912,6 +970,83 @@ h2:hover .anchor,
 
 .codebox .err {
   color: inherit
+}
+
+.codebox .p, .codebox .w {
+  color: inherit
+}
+
+.codebox.has-lines .line {
+  display: block;
+  padding-left: 3.4em;
+  text-indent: -3.4em
+}
+
+.codebox.has-lines .line::before {
+  content: attr(data-ln);
+  display: inline-block;
+  width: 2.2em;
+  margin-right: 1.2em;
+  color: #6d8198;
+  text-align: right;
+  text-indent: 0;
+  user-select: none
+}
+
+.codebox.is-collapsed pre {
+  max-height: 28em
+}
+
+.codebox.is-collapsed pre::after {
+  content: "";
+  display: block;
+  height: 0
+}
+
+:root[data-theme=light] .codebox {
+  background: #f7f9fb;
+  border-color: #d5dee8;
+  color: #1b2a3a
+}
+
+:root[data-theme=light] .codebox>div {
+  background: #eef3f7;
+  color: #4b5d70;
+  border-bottom-color: #d5dee8
+}
+
+:root[data-theme=light] .codebox button,
+:root[data-theme=light] .codebox .source-link {
+  color: #24586a
+}
+
+:root[data-theme=light] .codebox button:hover,
+:root[data-theme=light] .codebox .source-link:hover {
+  color: #00745f
+}
+
+:root[data-theme=light] .codebox :is(.s, .s1, .s2, .sa, .sb, .se, .sr, .sx, .sh) {
+  color: #0b6b4f
+}
+
+:root[data-theme=light] .codebox :is(.k, .kn, .kd, .kc, .kt, .nt, .nb, .o, .ow) {
+  color: #1d4f91
+}
+
+:root[data-theme=light] .codebox :is(.mf, .mi, .m, .mh, .il) {
+  color: #9a4d00
+}
+
+:root[data-theme=light] .codebox :is(.nf, .nx, .nv, .na) {
+  color: #5b3ea6
+}
+
+:root[data-theme=light] .codebox :is(.c, .c1, .cm, .ch, .cp) {
+  color: #5d6f82
+}
+
+:root[data-theme=light] .codebox.has-lines .line::before {
+  color: #7b8b9c
 }
 
 .toc {
@@ -1819,6 +1954,20 @@ dialog::backdrop {
     padding: 12px
   }
 
+  .codebox.has-lines .line {
+    padding-left: 2.7em;
+    text-indent: -2.7em
+  }
+
+  .codebox.has-lines .line::before {
+    width: 1.8em;
+    margin-right: .9em
+  }
+
+  .codebox>div {
+    flex-wrap: wrap
+  }
+
   .filelink small {
     font-size: 11px;
     line-height: 1.4
@@ -2028,8 +2177,13 @@ dialog::backdrop {
   }
 
   .codebox span,
-  .codebox code span {
+  .codebox code span,
+  .codebox .line::before {
     color: #122436 !important
+  }
+
+  .codebox.is-collapsed pre {
+    max-height: none
   }
 
   .codebox pre {
@@ -3075,6 +3229,17 @@ dialog::backdrop {
 
 .example-setup summary, .example-output summary {
   cursor: pointer
+}
+
+.example-notes {
+  margin: 0 0 16px;
+  padding-left: 1.15em;
+  color: var(--body);
+  font-size: 14.5px
+}
+
+.example-notes li {
+  margin: 0 0 6px
 }
 
 .example-output {

@@ -9,35 +9,60 @@
         "file": "first_order.rs",
         "title": "Follow an order",
         "check": "Subscribe from the current head. Match the order key, document and offset in the live update to the acknowledged write.",
-        "output": "ACK rust-… at 1 (APPLIED)\nUPSERT rust-… at 1 {\"filled\":\"0\",\"orderId\":\"rust-…\",\"quantity\":10,\"region\":\"EMEA\",\"status\":\"WORKING\"}"
+        "output": "ACK rust-… at 1 (APPLIED)\nUPSERT rust-… at 1 {\"filled\":\"0\",\"orderId\":\"rust-…\",\"quantity\":10,\"region\":\"EMEA\",\"status\":\"WORKING\"}",
+        "notes": [
+          "Connect with volts_client::failover and subscribe from Start::Now so the reader begins at the current head.",
+          "Publish one EMEA order, then wait for the matching UPSERT on the same subscription.",
+          "The live key, document and offset must equal the APPLIED receipt."
+        ]
       },
       {
         "id": "publish",
         "file": "publish.rs",
         "title": "Publish a quote",
         "check": "Send two prices for the same key. Compare their receipt offsets to see which write came later.",
-        "output": "VOD.L-… bid 7230 at offset 1 (APPLIED)\nVOD.L-… bid 7235 at offset 2 (APPLIED)"
+        "output": "VOD.L-… bid 7230 at offset 1 (APPLIED)\nVOD.L-… bid 7235 at offset 2 (APPLIED)",
+        "notes": [
+          "Replace the quote at one stable key so later writes overwrite the same record.",
+          "Compare the two APPLIED receipt offsets to see which price the broker committed last.",
+          "The failover client reports the committed offset with each publish result."
+        ]
       },
       {
         "id": "pipeline",
         "file": "pipeline.rs",
         "title": "Pipeline writes",
         "check": "Submit three orders before awaiting their receipts. Map each result back to the right symbol by its producer sequence.",
-        "output": "VOD.L sequence 1 reached offset 1\nAZN.L sequence 2 reached offset 2\nSHEL.L sequence 3 reached offset 3"
+        "output": "VOD.L sequence 1 reached offset 1\nAZN.L sequence 2 reached offset 2\nSHEL.L sequence 3 reached offset 3",
+        "notes": [
+          "Submit three publishes before awaiting any receipt so writes stay in flight together.",
+          "Match each result to its symbol through the producer sequence, not arrival order.",
+          "The broker still assigns a strictly increasing offset to each accepted write."
+        ]
       },
       {
         "id": "filter-exit",
         "file": "filter_exit.rs",
         "title": "Watch a filter exit",
         "check": "Fill a working order. Match the final write to the REMOVE event that takes it out of the subscriber’s view.",
-        "output": "Visible order-…\nFILTER_EXIT order-… remains on the topic"
+        "output": "Visible order-…\nFILTER_EXIT order-… remains on the topic",
+        "notes": [
+          "Subscribe to working orders, then fill the watched key so it leaves the filter.",
+          "The subscriber receives REMOVE with reason FILTER_EXIT for that key.",
+          "The filled order remains on the topic; only the filtered view drops it."
+        ]
       },
       {
         "id": "replay",
         "file": "replay.rs",
         "title": "Resume from a bookmark",
         "check": "Save an offset, publish a change and start a reader after the saved position. Check that it recovers the missed change.",
-        "output": "Resumed after 1, recovered order-… at 2"
+        "output": "Resumed after 1, recovered order-… at 2",
+        "notes": [
+          "Save the last processed offset as a bookmark after the first observed change.",
+          "Publish another change, then start a reader after that saved position.",
+          "Replay recovers the missed update without skipping the stored offset."
+        ]
       }
     ]
   },
@@ -51,35 +76,60 @@
         "file": "orders.mts",
         "title": "Follow an order",
         "check": "Build a versioned view from a snapshot. Apply a partial fill and compare the resulting row version to the receipt.",
-        "output": "Snapshot TS-… fill 0\nLive TS-… fill 25 ACK 2"
+        "output": "Snapshot TS-… fill 0\nLive TS-… fill 25 ACK 2",
+        "notes": [
+          "Attach the data handler before subscribing so the snapshot and live fill cannot race the listener.",
+          "VersionedSnapshotEpoch builds the local row from SNAPSHOT frames, then applies the UPSERT.",
+          "The live row version must match the publish receipt offset."
+        ]
       },
       {
         "id": "publish",
         "file": "publish.mts",
         "title": "Publish a quote",
         "check": "Send two prices for the same key. Compare their receipt offsets to see which write came later.",
-        "output": "VOD.L-… bid 7230 at offset 1 APPLIED\nVOD.L-… bid 7235 at offset 2 APPLIED"
+        "output": "VOD.L-… bid 7230 at offset 1 APPLIED\nVOD.L-… bid 7235 at offset 2 APPLIED",
+        "notes": [
+          "Publish two prices for the same quote key on one VoltsSession.",
+          "Each APPLIED receipt carries the committed offset for that write.",
+          "The later offset is the current quote; earlier receipts stay comparable."
+        ]
       },
       {
         "id": "snapshot",
         "file": "snapshot.mts",
         "title": "Select working orders",
         "check": "Write three orders, then verify that the initial snapshot contains only the two that match the filter.",
-        "output": "Working orders: AIR.PA VOD.L"
+        "output": "Working orders: AIR.PA VOD.L",
+        "notes": [
+          "Write three orders, then subscribe with a WORKING filter for that batch.",
+          "Collect every ROWS frame until SNAPSHOT_END before reading the view.",
+          "The snapshot contains only the two working orders; the filled order stays out."
+        ]
       },
       {
         "id": "filter-exit",
         "file": "filter_exit.mts",
         "title": "Watch a filter exit",
         "check": "Fill a working order. Match the final write to the REMOVE event that takes it out of the subscriber’s view.",
-        "output": "TS-… left the working set FILTER_EXIT"
+        "output": "TS-… left the working set FILTER_EXIT",
+        "notes": [
+          "Watch one working order, then publish the fill that takes it out of the filter.",
+          "The same subscription delivers REMOVE with FILTER_EXIT for that key.",
+          "The record remains on the topic after it leaves the working view."
+        ]
       },
       {
         "id": "replay",
         "file": "replay.mts",
         "title": "Resume from a bookmark",
         "check": "Save an offset, publish a change and start a reader after the saved position. Check that it recovers the missed change.",
-        "output": "Resumed after 1 recovered TS-… at 2"
+        "output": "Resumed after 1 recovered TS-… at 2",
+        "notes": [
+          "Record the offset of the last applied change as a bookmark.",
+          "Publish a later change, then resume a reader after the saved offset.",
+          "Replay delivers the missed update and stops at the requested through position."
+        ]
       }
     ]
   },
@@ -93,35 +143,60 @@
         "file": "orders.py",
         "title": "Follow an order",
         "check": "Await the initial order, then consume a partial fill from the asynchronous event stream.",
-        "output": "Snapshot PY-… 0\nLive PY-… fill 25 ACK 2"
+        "output": "Snapshot PY-… 0\nLive PY-… fill 25 ACK 2",
+        "notes": [
+          "Use VoltsSession as an async context manager against the JSON WebSocket.",
+          "subscribe_sow collects the filtered snapshot in memory before live reads.",
+          "The next UPSERT fill and version must match the second publish receipt."
+        ]
       },
       {
         "id": "publish",
         "file": "publish.py",
         "title": "Publish a quote",
         "check": "Send two prices for the same key. Compare their receipt offsets to see which write came later.",
-        "output": "VOD.L-… bid 7230 at offset 1 APPLIED\nVOD.L-… bid 7235 at offset 2 APPLIED"
+        "output": "VOD.L-… bid 7230 at offset 1 APPLIED\nVOD.L-… bid 7235 at offset 2 APPLIED",
+        "notes": [
+          "Publish two quotes for one key through the Python session helper.",
+          "Each receipt reports APPLIED and the committed offset.",
+          "Compare those offsets to see which price landed later."
+        ]
       },
       {
         "id": "snapshot",
         "file": "snapshot.py",
         "title": "Select working orders",
         "check": "Write three orders, then verify that the initial snapshot contains only the two that match the filter.",
-        "output": "Working orders: AIR.PA VOD.L"
+        "output": "Working orders: AIR.PA VOD.L",
+        "notes": [
+          "Seed three orders, then request a snapshot filtered to WORKING rows.",
+          "The helper returns the matching snapshot rows after the image completes.",
+          "Only the two working orders appear; the filled order is excluded."
+        ]
       },
       {
         "id": "filter-exit",
         "file": "filter_exit.py",
         "title": "Watch a filter exit",
         "check": "Fill a working order. Match the final write to the REMOVE event that takes it out of the subscriber’s view.",
-        "output": "PY-… left the working set FILTER_EXIT"
+        "output": "PY-… left the working set FILTER_EXIT",
+        "notes": [
+          "Keep a filtered subscription open while the watched order is filled.",
+          "The live stream reports that the key left the working set with FILTER_EXIT.",
+          "The filled order remains stored on the topic."
+        ]
       },
       {
         "id": "unsubscribe",
         "file": "unsubscribe.py",
         "title": "Stop one subscription",
         "check": "Subscribe twice. End one subscription, then verify that the other still receives the next change.",
-        "output": "Panel closed\nAudit received PY-… fill 25"
+        "output": "Panel closed\nAudit received PY-… fill 25",
+        "notes": [
+          "Open two subscriptions on the same session: a panel view and an audit view.",
+          "Unsubscribe the panel, then publish another change.",
+          "The remaining audit subscription still receives the fill."
+        ]
       }
     ]
   },
@@ -135,35 +210,60 @@
         "file": "orders.c",
         "title": "Follow an order",
         "check": "Read an order through the C API. Copy borrowed fields before the next read and handle live data arriving ahead of its receipt.",
-        "output": "Snapshot {\"op\":\"ROWS\",…}\nLive {\"op\":\"UPSERT\",…,\"offset\":\"2\",…}\nACK 2"
+        "output": "Snapshot {\"op\":\"ROWS\",…}\nLive {\"op\":\"UPSERT\",…,\"offset\":\"2\",…}\nACK 2",
+        "notes": [
+          "Drive the native session with volts_session_publish and volts_session_next.",
+          "Copy borrowed frame fields before the next read overwrites them.",
+          "A live UPSERT can arrive before its ACK; match both to the same offset."
+        ]
       },
       {
         "id": "publish",
         "file": "publish.c",
         "title": "Publish a quote",
         "check": "Publish a quote and check the broker’s acknowledgement for the request ID, receipt level and offset.",
-        "output": "Quote C-… applied at 1"
+        "output": "Quote C-… applied at 1",
+        "notes": [
+          "Publish one quote and wait for the ACK that echoes the request ID.",
+          "Check the receipt level is APPLIED and capture the committed offset.",
+          "The C API reports errors through volts_last_error when a call fails."
+        ]
       },
       {
         "id": "snapshot",
         "file": "snapshot.c",
         "title": "Select working orders",
         "check": "Write three orders, then verify that the initial snapshot contains only the two that match the filter.",
-        "output": "{\"op\":\"ROWS\",…}\n{\"count\":\"2\",\"cut\":{\"0\":\"3\"},\"dseq\":\"3\",\"epoch\":1,\"op\":\"SNAPSHOT_END\",\"sid\":\"desk\"}"
+        "output": "{\"op\":\"ROWS\",…}\n{\"count\":\"2\",\"cut\":{\"0\":\"3\"},\"dseq\":\"3\",\"epoch\":1,\"op\":\"SNAPSHOT_END\",\"sid\":\"desk\"}",
+        "notes": [
+          "Write three orders, then subscribe with a WORKING filter.",
+          "Read ROWS frames until SNAPSHOT_END for that subscription ID.",
+          "The snapshot count is 2; the filled order is absent from the image."
+        ]
       },
       {
         "id": "filter-exit",
         "file": "filter-exit.c",
         "title": "Watch a filter exit",
         "check": "Fill a working order. Match the final write to the REMOVE event that takes it out of the subscriber’s view.",
-        "output": "{\"op\":\"REMOVE\",\"sid\":\"working\",\"epoch\":1,\"dseq\":\"4\",\"p\":0,\"offset\":\"2\",\"key\":\"C-…\",\"reason\":\"FILTER_EXIT\"}"
+        "output": "{\"op\":\"REMOVE\",\"sid\":\"working\",\"epoch\":1,\"dseq\":\"4\",\"p\":0,\"offset\":\"2\",\"key\":\"C-…\",\"reason\":\"FILTER_EXIT\"}",
+        "notes": [
+          "Subscribe to working orders and fill the watched key.",
+          "The next matching frame is REMOVE with reason FILTER_EXIT.",
+          "Copy the JSON payload before requesting the following frame."
+        ]
       },
       {
         "id": "replay",
         "file": "replay.c",
         "title": "Resume from a bookmark",
         "check": "Save an offset, publish a change and start a reader after the saved position. Check that it recovers the missed change.",
-        "output": "{\"op\":\"REPLAY_BEGIN\",…}\n{\"op\":\"UPSERT\",…,\"offset\":\"2\",…}\n{\"count\":\"1\",\"dseq\":\"3\",\"epoch\":1,\"op\":\"REPLAY_END\",\"sid\":\"catchup\",\"through\":{\"0\":\"2\"}}"
+        "output": "{\"op\":\"REPLAY_BEGIN\",…}\n{\"op\":\"UPSERT\",…,\"offset\":\"2\",…}\n{\"count\":\"1\",\"dseq\":\"3\",\"epoch\":1,\"op\":\"REPLAY_END\",\"sid\":\"catchup\",\"through\":{\"0\":\"2\"}}",
+        "notes": [
+          "Save an offset, publish a later change, then subscribe after the bookmark.",
+          "The session emits REPLAY_BEGIN, the missed UPSERT, then REPLAY_END.",
+          "The recovered offset is the change that arrived after the saved position."
+        ]
       }
     ]
   },
@@ -177,35 +277,60 @@
         "file": "orders.cpp",
         "title": "Follow an order",
         "check": "Keep the snapshot and live frames in owning C++ objects. Check the update before the session goes out of scope.",
-        "output": "Snapshot {\"op\":\"ROWS\",…}\nLive {\"op\":\"UPSERT\",…,\"offset\":\"2\",…}\nACK 2"
+        "output": "Snapshot {\"op\":\"ROWS\",…}\nLive {\"op\":\"UPSERT\",…,\"offset\":\"2\",…}\nACK 2",
+        "notes": [
+          "volts::Session owns the connection and releases it when the object leaves scope.",
+          "Keep snapshot and live frames in owning C++ objects before the next read.",
+          "Check the live update against the publish receipt before the session ends."
+        ]
       },
       {
         "id": "publish",
         "file": "publish.cpp",
         "title": "Publish a quote",
         "check": "Publish a quote and check the broker’s acknowledgement for the request ID, receipt level and offset.",
-        "output": "Quote CPP-… applied at 1"
+        "output": "Quote CPP-… applied at 1",
+        "notes": [
+          "Publish one quote through the C++17 wrapper around the native session.",
+          "Confirm the ACK request ID, APPLIED level and committed offset.",
+          "Owning frame strings remain valid after the next read."
+        ]
       },
       {
         "id": "snapshot",
         "file": "snapshot.cpp",
         "title": "Select working orders",
         "check": "Write three orders, then verify that the initial snapshot contains only the two that match the filter.",
-        "output": "{\"op\":\"ROWS\",…}\n{\"count\":\"2\",\"cut\":{\"0\":\"3\"},\"dseq\":\"3\",\"epoch\":1,\"op\":\"SNAPSHOT_END\",\"sid\":\"desk\"}"
+        "output": "{\"op\":\"ROWS\",…}\n{\"count\":\"2\",\"cut\":{\"0\":\"3\"},\"dseq\":\"3\",\"epoch\":1,\"op\":\"SNAPSHOT_END\",\"sid\":\"desk\"}",
+        "notes": [
+          "Seed three orders and subscribe with a WORKING filter.",
+          "Read ROWS until SNAPSHOT_END on the desk subscription.",
+          "The completed image contains only the two working orders."
+        ]
       },
       {
         "id": "filter-exit",
         "file": "filter-exit.cpp",
         "title": "Watch a filter exit",
         "check": "Fill a working order. Match the final write to the REMOVE event that takes it out of the subscriber’s view.",
-        "output": "{\"op\":\"REMOVE\",\"sid\":\"working\",\"epoch\":1,\"dseq\":\"4\",\"p\":0,\"offset\":\"2\",\"key\":\"CPP-…\",\"reason\":\"FILTER_EXIT\"}"
+        "output": "{\"op\":\"REMOVE\",\"sid\":\"working\",\"epoch\":1,\"dseq\":\"4\",\"p\":0,\"offset\":\"2\",\"key\":\"CPP-…\",\"reason\":\"FILTER_EXIT\"}",
+        "notes": [
+          "Watch a working order, then publish the fill that breaks the filter.",
+          "The wrapper surfaces REMOVE with FILTER_EXIT for that key.",
+          "The filled record stays on the topic after it leaves the view."
+        ]
       },
       {
         "id": "replay",
         "file": "replay.cpp",
         "title": "Resume from a bookmark",
         "check": "Save an offset, publish a change and start a reader after the saved position. Check that it recovers the missed change.",
-        "output": "{\"op\":\"REPLAY_BEGIN\",…}\n{\"op\":\"UPSERT\",…,\"offset\":\"2\",…}\n{\"count\":\"1\",\"dseq\":\"3\",\"epoch\":1,\"op\":\"REPLAY_END\",\"sid\":\"catchup\",\"through\":{\"0\":\"2\"}}"
+        "output": "{\"op\":\"REPLAY_BEGIN\",…}\n{\"op\":\"UPSERT\",…,\"offset\":\"2\",…}\n{\"count\":\"1\",\"dseq\":\"3\",\"epoch\":1,\"op\":\"REPLAY_END\",\"sid\":\"catchup\",\"through\":{\"0\":\"2\"}}",
+        "notes": [
+          "Bookmark an offset, publish a missed change, then resume after the bookmark.",
+          "Replay delivers REPLAY_BEGIN, the missed UPSERT and REPLAY_END.",
+          "The recovered row is the change committed after the saved position."
+        ]
       }
     ]
   },
@@ -219,35 +344,60 @@
         "file": "FirstOrder.java",
         "title": "Follow an order",
         "check": "Read a filtered snapshot and a partial fill over one WebSocket session. Bound the wait for each phase.",
-        "output": "Snapshot JAVA-… working\nLive JAVA-… fill 25 ACK 2"
+        "output": "Snapshot JAVA-… working\nLive JAVA-… fill 25 ACK 2",
+        "notes": [
+          "Connect VoltsSession with a deadline, then publish and subscribe on one session.",
+          "Use one caller for receive and bound each wait with the remaining timeout.",
+          "The snapshot row version and later fill must match the publish receipts."
+        ]
       },
       {
         "id": "publish",
         "file": "PublishQuote.java",
         "title": "Publish a quote",
         "check": "Send two prices for the same key. Compare their receipt offsets to see which write came later.",
-        "output": "VOD.L-… bid 7120 -> 7125, ACK offsets 1 -> 2"
+        "output": "VOD.L-… bid 7120 -> 7125, ACK offsets 1 -> 2",
+        "notes": [
+          "Publish two quotes for the same key on one Java session.",
+          "Each receipt reports the committed ACK offset.",
+          "The later offset is the current price for that key."
+        ]
       },
       {
         "id": "snapshot",
         "file": "SelectOrders.java",
         "title": "Select working orders",
         "check": "Write three orders, then verify that the initial snapshot contains only the two that match the filter.",
-        "output": "Working order …-1\nWorking order …-3"
+        "output": "Working order …-1\nWorking order …-3",
+        "notes": [
+          "Write three orders and subscribe with a WORKING filter.",
+          "Read until SNAPSHOT_END before treating the image as complete.",
+          "Only the two working keys appear in the snapshot output."
+        ]
       },
       {
         "id": "filter-exit",
         "file": "FilterExit.java",
         "title": "Watch a filter exit",
         "check": "Fill a working order. Match the final write to the REMOVE event that takes it out of the subscriber’s view.",
-        "output": "JAVA-… filled, removed from the working orders view"
+        "output": "JAVA-… filled, removed from the working orders view",
+        "notes": [
+          "Subscribe to working orders and fill the watched key.",
+          "The session reports that the key was removed from the working view.",
+          "The filled order remains on the topic after FILTER_EXIT."
+        ]
       },
       {
         "id": "unsubscribe",
         "file": "Unsubscribe.java",
         "title": "Stop one subscription",
         "check": "Subscribe twice. End one subscription, then verify that the other still receives the next change.",
-        "output": "Panel stopped, audit received JAVA-…"
+        "output": "Panel stopped, audit received JAVA-…",
+        "notes": [
+          "Open a panel subscription and an audit subscription on one session.",
+          "Unsubscribe the panel, then publish another change.",
+          "The audit subscription still receives the fill."
+        ]
       }
     ]
   },
@@ -261,35 +411,60 @@
         "file": "Program.cs",
         "title": "Follow an order",
         "check": "Use one cancellation token to bound a snapshot, a publish and the matching live delivery.",
-        "output": "Snapshot CS-… working\nLive CS-… fill 25 ACK 2"
+        "output": "Snapshot CS-… working\nLive CS-… fill 25 ACK 2",
+        "notes": [
+          "Connect with VoltsSession.ConnectAsync and one cancellation token for the whole exchange.",
+          "Await publish, snapshot and the matching live delivery in order.",
+          "The live fill and ACK offset must agree before the token expires."
+        ]
       },
       {
         "id": "publish",
         "file": "PublishQuote.cs",
         "title": "Publish a quote",
         "check": "Send two prices for the same key. Compare their receipt offsets to see which write came later.",
-        "output": "VOD.L-… bid 7120 -> 7125, ACK offsets 1 -> 2"
+        "output": "VOD.L-… bid 7120 -> 7125, ACK offsets 1 -> 2",
+        "notes": [
+          "Publish two quotes for one key with the same cancellation token.",
+          "Each PublishAsync result carries the committed ACK offset.",
+          "Compare the two offsets to see which write landed later."
+        ]
       },
       {
         "id": "snapshot",
         "file": "SelectOrders.cs",
         "title": "Select working orders",
         "check": "Write three orders, then verify that the initial snapshot contains only the two that match the filter.",
-        "output": "Working order …-1\nWorking order …-3"
+        "output": "Working order …-1\nWorking order …-3",
+        "notes": [
+          "Write three orders, then subscribe with a WORKING filter.",
+          "Receive frames until SNAPSHOT_END for that subscription.",
+          "Only the two working orders are printed from the snapshot."
+        ]
       },
       {
         "id": "filter-exit",
         "file": "FilterExit.cs",
         "title": "Watch a filter exit",
         "check": "Fill a working order. Match the final write to the REMOVE event that takes it out of the subscriber’s view.",
-        "output": "CS-… filled, removed from the working orders view"
+        "output": "CS-… filled, removed from the working orders view",
+        "notes": [
+          "Watch a working order and publish the fill that leaves the filter.",
+          "The live stream reports that the key left the working orders view.",
+          "The filled record remains on the topic."
+        ]
       },
       {
         "id": "unsubscribe",
         "file": "Unsubscribe.cs",
         "title": "Stop one subscription",
         "check": "Subscribe twice. End one subscription, then verify that the other still receives the next change.",
-        "output": "Panel stopped, audit received CS-…"
+        "output": "Panel stopped, audit received CS-…",
+        "notes": [
+          "Subscribe twice, then stop the panel subscription.",
+          "Publish another change after the panel is closed.",
+          "The audit subscription still receives the fill."
+        ]
       }
     ]
   },
@@ -303,7 +478,12 @@
         "file": "first-order.mjs",
         "title": "Follow a complete fill",
         "check": "Follow one order from a snapshot through a partial fill and a filter exit, then unsubscribe using the raw JSON protocol.",
-        "output": "Snapshot JS-… working\nLive JS-… fill 54000 ACK 2\nLeft the working set FILTER_EXIT\nUnsubscribed. The filled order remains on the topic."
+        "output": "Snapshot JS-… working\nLive JS-… fill 54000 ACK 2\nLeft the working set FILTER_EXIT\nUnsubscribed. The filled order remains on the topic.",
+        "notes": [
+          "Open a flux.json.v1 WebSocket with the Node.js standard API and no packages.",
+          "Keep one inbox so a live UPSERT can arrive before its publish ACK.",
+          "Follow snapshot, partial fill, FILTER_EXIT and unsubscribe; the filled order stays on the topic."
+        ]
       }
     ]
   }

@@ -188,6 +188,10 @@
       option(recipe, recipe.dataset.label, lang === language)));
     $('#page-examples .tasks').replaceChildren(...recipes.filter(r => r.dataset.language === language)
       .map(r => option(r, r.dataset.title, r === active)));
+    all('.nav-examples a').forEach(a => {
+      if (a.getAttribute('href') === '#examples/' + language + '-orders') a.setAttribute('aria-current', 'true');
+      else a.removeAttribute('aria-current');
+    });
     $('.example-setup summary').textContent = 'Setup · Linux, Bash, Rustup and a C compiler. ' + tools;
     document.title = active.dataset.label + ' · ' + active.dataset.title + ' · Volts';
   }
@@ -215,6 +219,7 @@
     });
     document.title = k === 'home' ? 'Volts · User guide' : $('h1', section).textContent + ' · Volts';
     if (k === 'examples') showExample(fragment);
+    else all('.nav-examples a').forEach(a => a.removeAttribute('aria-current'));
     let nav = $('nav'),
       link = $('[aria-current="page"]', nav);
     if (link.offsetTop - nav.scrollTop < 15 || link.offsetTop - nav.scrollTop > nav.clientHeight - 52) nav.scrollTop = link.offsetTop - nav.clientHeight * .42;
