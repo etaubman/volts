@@ -21,11 +21,16 @@ export function resolvedTheme(mode: ThemeMode): "light" | "dark" {
   return mode;
 }
 
-/** Apply resolved light/dark classes on `document.body`. */
+/** Keep the browser chrome and native controls in step with the console canvas. */
 export function applyResolvedTheme(resolved: "light" | "dark"): void {
   document.body.classList.remove("theme-light", "theme-dark");
   document.body.classList.add(resolved === "light" ? "theme-light" : "theme-dark");
   document.documentElement.dataset.theme = resolved;
+  document.documentElement.style.colorScheme = resolved;
+  const themeColor = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+  if (themeColor) {
+    themeColor.content = getComputedStyle(document.body).getPropertyValue("--bg").trim();
+  }
 }
 
 export function setThemeMode(mode: ThemeMode): ThemeMode {

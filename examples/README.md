@@ -1,3 +1,10 @@
+<a href="../README.md">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../apps/console/public/brand/volts-horizontal-on-dark.svg">
+    <img src="../apps/console/public/brand/volts-horizontal-on-light.svg" width="172" alt="Volts home">
+  </picture>
+</a>
+
 # Live order examples
 
 Run `./examples/run rust` from the repository root. The [launcher](../crates/volts-broker/examples/sdk.rs) starts the Volts WebSocket server on an operating-system assigned loopback port. It keeps data in memory, exposes no admin listener and closes the server when the client exits. Each example supplies its own data. You can run them in any order or in isolation.

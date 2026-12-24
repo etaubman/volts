@@ -14,6 +14,24 @@ describe("console shell layout", () => {
     expect(html).toContain("/fonts/volts-fonts.css");
     expect(html).toContain('/favicon.svg"');
     expect(html).toContain("/site.webmanifest");
+    const manifest = JSON.parse(readFileSync(join(root, "public/site.webmanifest"), "utf8"));
+    expect(html).toContain(`<title>${manifest.name}</title>`);
+    for (const icon of manifest.icons) {
+      expect(readFileSync(join(root, "public", icon.src)).length).toBeGreaterThan(0);
+    }
+  });
+
+  it("ships a license notice for each self-hosted typeface", () => {
+    const fonts = join(root, "public/fonts");
+    const css = readFileSync(join(fonts, "volts-fonts.css"), "utf8");
+    const families = new Set([...css.matchAll(/font-family:\s*["']([^"']+)["']/g)].map((m) => m[1]));
+    expect(families.size).toBeGreaterThan(0);
+    for (const family of families) {
+      const slug = family.toLowerCase().replaceAll(" ", "-");
+      const notice = readFileSync(join(fonts, `OFL-${slug}.txt`), "utf8");
+      expect(notice).toContain(family);
+      expect(notice).toContain("SIL Open Font License");
+    }
   });
 
   it("uses a dedicated topbar row so main content cannot overlap the header", () => {

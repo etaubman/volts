@@ -1,8 +1,13 @@
-# Volts
+<picture>
+  <source media="(max-width: 600px)" srcset="docs/brand/repository-card.png">
+  <img src="docs/brand/readme-banner.png" width="100%" alt="Volts — Rust messaging and live state engine">
+</picture>
 
-Volts is a Rust message broker that keeps the latest document for each key. A subscriber can read the current state of a topic, follow live changes that match a filter, or resume from a saved offset. The broker, clients, simulator, operations console and example data all live in this repository.
+# From snapshot to stream.
 
-[User guide](https://volts.ethantaubman.com/) · [Examples](examples/README.md) · [Wire protocol](docs/protocol.md) · [Operations](docs/operations/README.md)
+Volts is a Rust messaging and live state engine. Subscribe to a topic to get the latest document for each key, then follow changes on the same subscription. Apply a filter to track just the orders you care about, or resume from a saved offset.
+
+[User guide](https://volts.ethantaubman.com/) · [SDKs](#choose-a-client) · [Examples](examples/README.md) · [Documentation](docs/README.md) · [Operations](docs/operations/README.md)
 
 ## Run your first order
 
@@ -52,7 +57,7 @@ Clients connect to `ws://127.0.0.1:9000/v1/ws`. The HTTP admin API listens on `1
 
 ## Explore the console
 
-With Docker Compose v2, start the broker, simulator and console together from a clean checkout. Stop any other local broker using ports 9000 and 9100 first.
+With Docker Compose v2, start the broker, simulator and Volts Operations Console together from a clean checkout. Stop any other local broker using ports 9000 and 9100 first.
 
 ```sh
 docker compose up --build
@@ -66,5 +71,6 @@ Open [the console](http://127.0.0.1:8080), select **Live Stream** and inspect an
 - [Understand snapshots, filters and replay](docs/wire-examples.md) and [how the engine works](docs/architecture/README.md).
 - [Run a seeded demo](docs/OPERATOR_RUNBOOK.md) or [set up durable storage](docs/operations/deployment.md).
 - [Test changes](docs/operations/qualification.md) and review the [requirements](docs/REQUIREMENTS.md), [engineering addendum](docs/ADDENDUM-01.md) and [traceability matrix](docs/traceability.csv).
+- [Get the Volts logos and repository artwork](docs/brand/README.md).
 
 The protocol names `flux.json.v1` and `flux.bin.v1` retain the project's [original naming](docs/decisions/0001-project-naming-volts.md). The project license is [undecided](docs/decisions/0002-license-unresolved.md). The packages are intended for local builds.
