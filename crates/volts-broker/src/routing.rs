@@ -282,7 +282,6 @@ impl SubscriptionRouter {
         }
     }
 
-
     /// Predicates whose membership may change for a record moving from `before` to
     /// `after`, each once.
     pub fn candidates(

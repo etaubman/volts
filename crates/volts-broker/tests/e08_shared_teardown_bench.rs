@@ -19,7 +19,7 @@ fn e08_shared_subscription_remove_scorecard() {
     if std::env::var("VOLTS_SKIP_SLOW").is_ok() {
         return;
     }
-  for count in [1_000, 5_000, 20_000] {
+    for count in [1_000, 5_000, 20_000] {
         let mut totals_ms = Vec::with_capacity(PAIRS);
         for pair in 0..PAIRS {
             let row = bench_shared_subscription_remove(count, u32::from(pair == 0));
