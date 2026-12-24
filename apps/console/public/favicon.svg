@@ -1,4 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="Volts">
-  <rect width="32" height="32" rx="6" fill="#0891b2"/>
-  <path fill="#e8eef7" d="M9 22V10h3.2l4.1 7.2V10H19v12h-3.1l-4.2-7.4V22H9z"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160" viewBox="0 0 160 160" role="img" aria-label="VOLTS"><title>VOLTS</title><rect width="160" height="160" rx="30" fill="#080B10"/><g fill="#50F5C8" transform="translate(15 31.25) scale(1.015625)"><path d="M0 0H32L56 48L40 80Z M48 0H80L64 32Z M96 0H128L80 96H48Z"/></g></svg>

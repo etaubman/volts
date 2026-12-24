@@ -11,3 +11,4 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 volts-types = { path = "../volts-types" }
+volts-instrument = { path = "../volts-instrument" }

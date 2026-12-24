@@ -2,9 +2,9 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use sha2::{Digest, Sha256};
 use volts_types::VoltsError;
 
+use crate::image::{digest_groups, GroupImage, CHUNK_GROUPS};
 use crate::record::{GroupAgg, GroupKey, TradeOrder};
 
 #[derive(Debug, Default)]
@@ -47,6 +47,8 @@ pub struct GroupedView {
     per_order: HashMap<String, (GroupKey, i64)>,
     source_watermark: u64,
     completed_watermark: u64,
+    /// Follows `groups` from the first [`GroupedView::image`] on.
+    image: Option<GroupImage>,
 }
 
 impl GroupedView {
@@ -56,6 +58,15 @@ impl GroupedView {
 
     pub fn completed_watermark(&self) -> u64 {
         self.completed_watermark
+    }
+
+    pub(crate) fn reserve(&mut self, orders: usize) {
+        self.per_order.reserve(orders);
+    }
+
+    pub(crate) fn set_watermark(&mut self, cut: u64) {
+        self.source_watermark = cut;
+        self.completed_watermark = cut;
     }
 
     pub fn set_completed_watermark(&mut self, w: u64) {
@@ -81,11 +92,17 @@ impl GroupedView {
     }
 
     fn add_contribution(&mut self, key: &GroupKey, qty: i64) -> Result<(), VoltsError> {
-        let st = self.groups.entry(key.clone()).or_default();
+        let st = match self.groups.get_mut(key) {
+            Some(st) => st,
+            None => self.groups.entry(key.clone()).or_default(),
+        };
         st.agg.add_qty(qty)?;
         st.minmax.add(qty);
         st.agg.min_qty = st.minmax.min();
         st.agg.max_qty = st.minmax.max();
+        if let Some(image) = &mut self.image {
+            image.set(key, Some(st.agg));
+        }
         Ok(())
     }
 
@@ -95,11 +112,23 @@ impl GroupedView {
             st.agg.retract_qty(qty)?;
             st.agg.min_qty = st.minmax.min();
             st.agg.max_qty = st.minmax.max();
-            if st.agg.count == 0 {
+            let agg = (st.agg.count > 0).then_some(st.agg);
+            if agg.is_none() {
                 self.groups.remove(key);
+            }
+            if let Some(image) = &mut self.image {
+                image.set(key, agg);
             }
         }
         Ok(())
+    }
+
+    pub fn group_of(&self, order_key: &str) -> Option<&GroupKey> {
+        self.per_order.get(order_key).map(|(k, _)| k)
+    }
+
+    pub fn group(&self, key: &GroupKey) -> Option<GroupAgg> {
+        self.groups.get(key).map(|st| st.agg)
     }
 
     pub fn group_aggs(&self) -> BTreeMap<GroupKey, GroupAgg> {
@@ -110,20 +139,26 @@ impl GroupedView {
     }
 
     pub fn digest(&self) -> String {
-        let mut h = Sha256::new();
-        for (k, st) in &self.groups {
-            h.update(k.desk.as_bytes());
-            h.update(k.currency.as_bytes());
-            h.update(st.agg.count.to_le_bytes());
-            h.update(st.agg.sum_qty.to_le_bytes());
-            if let Some(mn) = st.agg.min_qty {
-                h.update(mn.to_le_bytes());
-            }
-            if let Some(mx) = st.agg.max_qty {
-                h.update(mx.to_le_bytes());
-            }
-        }
-        hex::encode(h.finalize())
+        digest_groups(self.groups.iter().map(|(k, st)| (k, &st.agg)))
+    }
+
+    /// So few groups that a digest costs less than an image to take it from later.
+    pub fn is_small(&self) -> bool {
+        self.groups.len() <= CHUNK_GROUPS
+    }
+
+    /// The groups as they are now, to digest later.
+    pub fn image(&mut self) -> GroupImage {
+        self.image
+            .get_or_insert_with(|| {
+                GroupImage::new(self.groups.iter().map(|(k, st)| (k.clone(), st.agg)))
+            })
+            .clone()
+    }
+
+    /// Stop following changes for images nobody takes.
+    pub fn drop_image(&mut self) {
+        self.image = None;
     }
 }
 

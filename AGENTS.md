@@ -27,7 +27,7 @@
 | `crates/volts-shm` | F10–F11 Linux shared-memory transport (X12) |
 | `crates/volts-qualify` | R4 F11 upgrade/soak/trace audit (V24, P07) |
 | `deploy/` | R4 container image and manifest (F11.2) |
-| `crates/volts-client` | Rust `flux.bin.v1` decoder (F5) |
+| `crates/volts-client` | Rust `flux.bin.v1` decoder (F5) and failover-aware JSON session |
 | `crates/volts-embed` | In-process embeddable engine API (X07) |
 | `crates/volts-views` | Incremental views, joins, bounded SQL (F8) |
 | `crates/volts-schema` | Schema-to-type generation (X09) |

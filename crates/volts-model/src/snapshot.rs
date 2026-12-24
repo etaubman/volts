@@ -10,8 +10,6 @@ use crate::store::{transitions_for_mutation, OwnerStore, PreparedMutation};
 pub struct SnapshotHandoff {
     pub cut: u64,
     pinned: OwnerStore,
-    #[allow(dead_code)]
-    tail_from: u64,
     buffered: Vec<(u64, Vec<AppliedTransition>)>,
     snapshot_rows: Vec<MaterializedRow>,
     live: bool,
@@ -33,7 +31,6 @@ impl SnapshotHandoff {
         Self {
             cut,
             pinned,
-            tail_from: cut.saturating_add(1),
             buffered: Vec::new(),
             snapshot_rows,
             live: false,

@@ -1,16 +1,28 @@
 //! Durable partition lane attached to the live broker engine.
 
 use std::path::PathBuf;
-use std::sync::atomic::AtomicU64;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Instant;
 
-use volts_storage::partition::{generation_from_str, DurablePartition};
+use tokio::sync::Notify;
+use volts_storage::journal::JournalError;
+use volts_storage::partition::{generation_from_str, DurablePartition, ShadowState};
+use volts_storage::time_index::SegmentTimes;
+
+use crate::engine::Bookmark;
 
 #[derive(Debug)]
 pub(crate) struct LaneCheckpointState {
     pub last_at: Instant,
-    pub commits_since: u64,
+    /// Committed offset covered by the newest checkpoint.
+    pub last_offset: u64,
+    /// Copy of the partition store (and row extras) as of the newest checkpoint, advanced
+    /// from the WAL for the next one so checkpoints never clone the live store under the
+    /// partition lock.
+    pub shadow: Option<ShadowState>,
+    /// Why the last attempt failed, until one succeeds.
+    pub last_error: Option<String>,
 }
 
 pub struct DurableLane {
@@ -18,28 +30,148 @@ pub struct DurableLane {
     pub partition: Mutex<DurablePartition>,
     pub service_snapshot_path: PathBuf,
     pub producer_seq: AtomicU64,
+    /// Highest offset in the journal file, for readers of it that hold no lock.
+    written: AtomicU64,
     pub(crate) checkpoint: Mutex<LaneCheckpointState>,
+    /// Held while a checkpoint is taken, so a lane never takes two at once. Never take it
+    /// while holding any other lock of the lane.
+    pub(crate) checkpointing: Mutex<()>,
+    /// Serializes checkpoint file cleanup (pruning, manifest, WAL compaction), which runs
+    /// without the partition lock. Never take `partition` while holding it.
+    pub(crate) checkpoint_io: Mutex<()>,
+    /// Held for a whole lookup, so concurrent ones read each segment once.
+    times: Mutex<SegmentTimes>,
+    pub(crate) sync: LaneSync,
+}
+
+/// A lane's place in the background fsync schedule.
+#[derive(Default)]
+pub(crate) struct LaneSync {
+    /// Where the lane announces new writes; unset while no flusher serves it.
+    queue: OnceLock<Arc<WalSyncQueue>>,
+    queued: AtomicBool,
+    /// The flusher was woken for a full batch it has not claimed yet.
+    woken: AtomicBool,
+    /// Notified when the flusher claims a batch or a sync ends.
+    progress: Notify,
+    /// The checkpoint scheduler knows this lane has writes no checkpoint covers.
+    uncheckpointed: AtomicBool,
+    /// What the broker-wide counters already include.
+    pub inline_syncs: AtomicU64,
+    pub fenced: AtomicBool,
+}
+
+/// Lanes with writes that are not yet on stable storage, each listed once, so the flusher
+/// finds them without visiting any topic.
+#[derive(Default)]
+pub struct WalSyncQueue {
+    dirty: Mutex<Vec<Weak<DurableLane>>>,
+    wake: Notify,
+    /// Lanes with writes no checkpoint covers, for the checkpoint scheduler.
+    uncheckpointed: Mutex<Vec<Weak<DurableLane>>>,
+    uncheckpointed_added: Notify,
+}
+
+impl WalSyncQueue {
+    /// Take every listed lane. One written to from here on lists itself again.
+    pub(crate) fn take(&self) -> Vec<Arc<DurableLane>> {
+        let dirty = std::mem::take(&mut *crate::sync::lock_unpoisoned(&self.dirty));
+        let lanes: Vec<_> = dirty.iter().filter_map(Weak::upgrade).collect();
+        for lane in &lanes {
+            lane.sync.queued.store(false, Ordering::SeqCst);
+        }
+        lanes
+    }
+
+    /// Take the lanes newly behind their checkpoint. Each lists itself again only after
+    /// [`DurableLane::checkpoint_settled`].
+    pub(crate) fn take_uncheckpointed(&self) -> Vec<Weak<DurableLane>> {
+        std::mem::take(&mut *crate::sync::lock_unpoisoned(&self.uncheckpointed))
+    }
+
+    /// Completes when a lane was listed for [`Self::take_uncheckpointed`].
+    pub(crate) async fn uncheckpointed_added(&self) {
+        self.uncheckpointed_added.notified().await
+    }
+
+    /// Completes when a lane has filled a group-commit batch.
+    pub(crate) async fn woken(&self) {
+        self.wake.notified().await
+    }
 }
 
 impl DurableLane {
     pub fn open(
         data_dir: &std::path::Path,
         generation: &str,
+        wal_group_commit_bytes: u64,
+    ) -> Result<Arc<Self>, volts_storage::partition::DurableError> {
+        Self::open_with_retention(data_dir, generation, wal_group_commit_bytes, 0, 0)
+    }
+
+    /// Like [`Self::open`], deleting WAL segments behind checkpoints once more than
+    /// `wal_retain_entries` newer entries exist (0 keeps the whole WAL), and rolling
+    /// segments at `wal_segment_bytes` (0 keeps the 8 MiB default).
+    pub fn open_with_retention(
+        data_dir: &std::path::Path,
+        generation: &str,
+        wal_group_commit_bytes: u64,
+        wal_retain_entries: u64,
+        wal_segment_bytes: u64,
     ) -> Result<Arc<Self>, volts_storage::partition::DurableError> {
         std::fs::create_dir_all(data_dir)?;
         let part_dir = data_dir.join("partition");
         let gen = generation_from_str(generation);
-        let partition = DurablePartition::open(&part_dir, gen)?;
+        let mut partition = DurablePartition::open(&part_dir, gen)?;
+        partition.configure_group_commit(wal_group_commit_bytes);
+        let background = !matches!(
+            crate::wal_lane::effective_for_data_dir(true)
+                .unwrap_or(crate::wal_lane::WalSyncMode::BackgroundDeferred),
+            crate::wal_lane::WalSyncMode::Inline
+        );
+        partition.set_background_wal_sync(background);
+        partition.set_wal_retention(wal_retain_entries);
+        if wal_segment_bytes > 0 {
+            partition.set_wal_segment_bytes(wal_segment_bytes);
+        }
+        let last_offset = partition.latest_checkpoint().map(|c| c.offset).unwrap_or(0);
+        let written = AtomicU64::new(partition.committed_offset());
+        let shadow = Some(ShadowState {
+            store: partition.store.clone_without_history(),
+            extras: partition.recovered_extras().cloned(),
+        });
         Ok(Arc::new(Self {
             partition_dir: part_dir,
             partition: Mutex::new(partition),
             service_snapshot_path: data_dir.join("service_snapshot.json"),
             producer_seq: AtomicU64::new(1),
+            written,
             checkpoint: Mutex::new(LaneCheckpointState {
                 last_at: Instant::now(),
-                commits_since: 0,
+                last_offset,
+                shadow,
+                last_error: None,
             }),
+            checkpointing: Mutex::new(()),
+            checkpoint_io: Mutex::new(()),
+            times: Mutex::default(),
+            sync: LaneSync::default(),
         }))
+    }
+
+    /// Bookmark replaying every journaled entry committed at or after `ts_ns`, from those up
+    /// to offset `committed` (exact; blocking).
+    pub fn bookmark_at_time(&self, ts_ns: u64, committed: u64) -> Result<Bookmark, JournalError> {
+        let first = crate::sync::lock_unpoisoned(&self.times).first_at_or_after(
+            &self.partition_dir,
+            ts_ns,
+            committed,
+        )?;
+        Ok(match first {
+            Some(o) if o > 1 => Bookmark::After(o - 1),
+            Some(_) => Bookmark::Epoch,
+            None => Bookmark::Now,
+        })
     }
 
     pub fn now_ns() -> u64 {
@@ -47,5 +179,124 @@ impl DurableLane {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos() as u64)
             .unwrap_or(0)
+    }
+
+    pub fn maybe_flush_idle(
+        &self,
+        max_wait: std::time::Duration,
+    ) -> Result<(), volts_storage::partition::DurableError> {
+        let mut part = crate::sync::lock_unpoisoned(&self.partition);
+        part.maybe_flush_idle(max_wait)
+    }
+
+    pub fn complete_wal_sync(&self, through: u64, result: std::io::Result<()>) {
+        let requested = {
+            let mut part = crate::sync::lock_unpoisoned(&self.partition);
+            part.complete_wal_sync(through, result);
+            part.wal_sync_requested()
+        };
+        self.sync.progress.notify_waiters();
+        if requested {
+            // The batch that filled meanwhile is due now, not at the next interval.
+            self.wake_flusher();
+        }
+    }
+
+    /// Announce this lane's writes to `queue` from now on.
+    pub(crate) fn serve_with(self: &Arc<Self>, queue: Arc<WalSyncQueue>) {
+        if self.sync.queue.set(queue).is_ok() {
+            self.list_for_sync();
+            self.list_uncheckpointed();
+        }
+    }
+
+    fn list_uncheckpointed(self: &Arc<Self>) {
+        if let Some(queue) = self.sync.queue.get() {
+            if !self.sync.uncheckpointed.swap(true, Ordering::SeqCst) {
+                crate::sync::lock_unpoisoned(&queue.uncheckpointed).push(Arc::downgrade(self));
+                queue.uncheckpointed_added.notify_one();
+            }
+        }
+    }
+
+    /// The scheduler is done with this lane: it lists itself again if a write came after
+    /// the checkpoint, or when the next one comes.
+    pub(crate) fn checkpoint_settled(self: &Arc<Self>) {
+        self.sync.uncheckpointed.store(false, Ordering::SeqCst);
+        if self.uncheckpointed_entries() > 0 {
+            self.list_uncheckpointed();
+        }
+    }
+
+    /// Entries only the journal holds.
+    pub(crate) fn uncheckpointed_entries(&self) -> u64 {
+        let committed = crate::sync::lock_unpoisoned(&self.partition).committed_offset();
+        let covered = crate::sync::lock_unpoisoned(&self.checkpoint).last_offset;
+        committed.saturating_sub(covered)
+    }
+
+    pub(crate) fn list_for_sync(self: &Arc<Self>) {
+        if let Some(queue) = self.sync.queue.get() {
+            if !self.sync.queued.swap(true, Ordering::SeqCst) {
+                crate::sync::lock_unpoisoned(&queue.dirty).push(Arc::downgrade(self));
+            }
+        }
+    }
+
+    /// After an append to `part`, this lane's partition.
+    pub(crate) fn note_append(self: &Arc<Self>, part: &DurablePartition) {
+        self.list_for_sync();
+        self.list_uncheckpointed();
+        if part.wal_sync_requested() && !self.sync.woken.swap(true, Ordering::SeqCst) {
+            self.wake_flusher();
+        }
+    }
+
+    /// Every entry of `part`, this lane's partition, is in the journal file.
+    pub(crate) fn note_written(&self, part: &DurablePartition) {
+        self.written
+            .store(part.committed_offset(), Ordering::Release);
+    }
+
+    pub(crate) fn written_through(&self) -> u64 {
+        self.written.load(Ordering::Acquire)
+    }
+
+    fn wake_flusher(&self) {
+        if let Some(queue) = self.sync.queue.get() {
+            queue.wake.notify_one();
+        }
+    }
+
+    /// The flusher claimed what was unsynced.
+    pub(crate) fn sync_claimed(&self) {
+        self.sync.woken.store(false, Ordering::SeqCst);
+        self.sync.progress.notify_waiters();
+    }
+
+    /// Wait, without holding the topic, until this lane can take more writes without an
+    /// fsync running under one of them.
+    pub(crate) async fn sync_room(&self) {
+        if self.sync.queue.get().is_none() {
+            return;
+        }
+        loop {
+            let progress = self.sync.progress.notified();
+            tokio::pin!(progress);
+            progress.as_mut().enable();
+            if !crate::sync::lock_unpoisoned(&self.partition).wal_sync_behind() {
+                return;
+            }
+            progress.await;
+        }
+    }
+
+    pub fn wal_sync_stats(&self) -> volts_storage::journal::WalSyncStats {
+        crate::sync::lock_unpoisoned(&self.partition).wal_sync_stats()
+    }
+
+    pub fn flush_wal(&self) -> Result<(), volts_storage::partition::DurableError> {
+        let mut part = crate::sync::lock_unpoisoned(&self.partition);
+        part.flush_wal()
     }
 }

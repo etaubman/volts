@@ -1,6 +1,9 @@
 //! R2 on-disk format (little-endian, CRC32C). See `spec/v1/storage-r2.json`.
 
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
 use volts_model::{OrderRow, StateMutation};
 
 pub const MAGIC_SEGMENT: [u8; 4] = *b"VLOG";
@@ -121,7 +124,7 @@ impl SegmentHeader {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct JournalEntry {
     pub offset: u64,
     pub ingest_ns: u64,
@@ -131,6 +134,145 @@ pub struct JournalEntry {
     pub request_digest: String,
     pub mutation: StateMutation,
     pub outcome: JournalOutcome,
+    /// Full message document as delivered to subscribers, or for a removal the document
+    /// it removed (absent in pre-payload journals).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payload: Option<serde_json::Value>,
+    /// The key's version before this entry (`0` when absent; missing in older journals).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prev_version: Option<u64>,
+    /// Wall-clock SOW expiration deadline (Unix ns) set by this write, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expire_at_ns: Option<u64>,
+}
+
+/// [`JournalEntry`] decoded with its payload left as the journaled JSON text, for readers
+/// that only keep the text.
+#[derive(Deserialize)]
+pub struct JournalEntryRaw<'a> {
+    offset: u64,
+    ingest_ns: u64,
+    event_ns: u64,
+    producer_id: String,
+    producer_seq: u64,
+    request_digest: String,
+    mutation: StateMutation,
+    outcome: JournalOutcome,
+    #[serde(default, borrow)]
+    payload: Option<&'a RawValue>,
+    #[serde(default)]
+    prev_version: Option<u64>,
+    #[serde(default)]
+    expire_at_ns: Option<u64>,
+}
+
+impl<'a> JournalEntryRaw<'a> {
+    /// The entry without its payload, and the payload text (`None` when absent or null).
+    pub fn split(self) -> (JournalEntry, Option<&'a str>) {
+        let entry = JournalEntry {
+            offset: self.offset,
+            ingest_ns: self.ingest_ns,
+            event_ns: self.event_ns,
+            producer_id: self.producer_id,
+            producer_seq: self.producer_seq,
+            request_digest: self.request_digest,
+            mutation: self.mutation,
+            outcome: self.outcome,
+            payload: None,
+            prev_version: self.prev_version,
+            expire_at_ns: self.expire_at_ns,
+        };
+        (entry, self.payload.map(|p| p.get()))
+    }
+}
+
+/// Compact JSON text this process encoded or has already parsed, which the journal copies
+/// into a record without checking it again.
+#[derive(Debug, Clone)]
+pub struct EncodedJson(Arc<str>);
+
+impl EncodedJson {
+    /// Take text from outside, refusing it unless it is one JSON value.
+    pub fn parse(text: Arc<str>) -> serde_json::Result<Self> {
+        serde_json::from_str::<&RawValue>(&text)?;
+        Ok(Self(text))
+    }
+
+    pub fn encode(value: &impl Serialize) -> serde_json::Result<Self> {
+        Ok(Self(serde_json::to_string(value)?.into()))
+    }
+
+    /// Text the caller serialized or parsed itself. Anything else corrupts the record it
+    /// ends up in.
+    pub fn already_checked(text: Arc<str>) -> Self {
+        debug_assert!(
+            serde_json::from_str::<&RawValue>(&text).is_ok(),
+            "not JSON: {text}"
+        );
+        Self(text)
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Borrowed form of [`JournalEntry`] that encodes to the same bytes, with the payload
+/// already encoded as compact JSON (the document the broker serialized for fanout), so the
+/// hot path journals an entry without cloning or re-encoding its document.
+pub struct JournalEntryRef<'a> {
+    pub head: EntryHead<'a>,
+    pub payload: Option<&'a EncodedJson>,
+    pub prev_version: Option<u64>,
+    pub expire_at_ns: Option<u64>,
+}
+
+/// The fields every entry has, in journal order.
+#[derive(Serialize)]
+pub struct EntryHead<'a> {
+    pub offset: u64,
+    pub ingest_ns: u64,
+    pub event_ns: u64,
+    pub producer_id: &'a str,
+    pub producer_seq: u64,
+    pub request_digest: &'a str,
+    pub mutation: &'a StateMutation,
+    pub outcome: &'a JournalOutcome,
+}
+
+impl JournalEntryRef<'_> {
+    pub fn encode_into(&self, out: &mut Vec<u8>) -> serde_json::Result<()> {
+        serde_json::to_writer(&mut *out, &self.head)?;
+        out.pop();
+        if let Some(doc) = self.payload {
+            out.extend_from_slice(b",\"payload\":");
+            out.extend_from_slice(doc.as_str().as_bytes());
+        }
+        for (name, n) in [
+            (",\"prev_version\":", self.prev_version),
+            (",\"expire_at_ns\":", self.expire_at_ns),
+        ] {
+            if let Some(n) = n {
+                out.extend_from_slice(name.as_bytes());
+                serde_json::to_writer(&mut *out, &n)?;
+            }
+        }
+        out.push(b'}');
+        Ok(())
+    }
+}
+
+/// Optional per-entry data journaled alongside a mutation.
+#[derive(Debug, Clone, Default)]
+pub struct EntryExtras {
+    pub payload: Option<serde_json::Value>,
+    /// The payload already serialized as compact JSON, checked before it is journaled;
+    /// used instead of `payload` when set.
+    pub payload_json: Option<Arc<str>>,
+    /// The payload in a form that needs no check; used instead of both when set.
+    pub encoded: Option<EncodedJson>,
+    pub prev_version: Option<u64>,
+    pub expire_at_ns: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -212,7 +354,70 @@ pub fn golden_wrapped_empty_entry() -> Vec<u8> {
             filled: Some(0),
         }),
         outcome: JournalOutcome::Applied { row: None },
+        payload: None,
+        prev_version: None,
+        expire_at_ns: None,
     };
     let payload = serde_json::to_vec(&entry).unwrap();
     wrap_record(&payload)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn borrowed_entry_encodes_to_the_owned_entry_bytes() {
+        let doc = serde_json::json!({"orderId": "K0", "px": 1.25, "tags": ["a", "b"]});
+        let encoded = EncodedJson::encode(&doc).unwrap();
+        for (payload, prev_version, expire_at_ns) in [
+            (Some(doc), Some(4), Some(5)),
+            (None, Some(4), None),
+            (None, None, Some(5)),
+            (None, None, None),
+        ] {
+            let owned = JournalEntry {
+                offset: 9,
+                ingest_ns: 1,
+                event_ns: 2,
+                producer_id: "broker".into(),
+                producer_seq: 3,
+                request_digest: String::new(),
+                mutation: StateMutation::Delete { key: "K0".into() },
+                outcome: JournalOutcome::Applied { row: None },
+                payload,
+                prev_version,
+                expire_at_ns,
+            };
+            let borrowed = JournalEntryRef {
+                head: EntryHead {
+                    offset: 9,
+                    ingest_ns: 1,
+                    event_ns: 2,
+                    producer_id: "broker",
+                    producer_seq: 3,
+                    request_digest: "",
+                    mutation: &owned.mutation,
+                    outcome: &owned.outcome,
+                },
+                payload: owned.payload.is_some().then_some(&encoded),
+                prev_version,
+                expire_at_ns,
+            };
+            let mut bytes = b"before".to_vec();
+            borrowed.encode_into(&mut bytes).unwrap();
+            assert_eq!(bytes[6..], serde_json::to_vec(&owned).unwrap());
+            let back: JournalEntry = serde_json::from_slice(&bytes[6..]).unwrap();
+            assert_eq!(back, owned);
+        }
+    }
+
+    #[test]
+    fn text_from_outside_must_be_one_json_value() {
+        for bad in ["", "{", "{} {}", "{\"a\":1}}", "nul"] {
+            assert!(EncodedJson::parse(bad.into()).is_err(), "{bad}");
+        }
+        let text = "{\"a\":[1,null]}";
+        assert_eq!(EncodedJson::parse(text.into()).unwrap().as_str(), text);
+    }
 }

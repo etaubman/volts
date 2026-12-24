@@ -1,0 +1,121 @@
+//! The engine's answer to a write, kept typed until the session writes it.
+
+use serde_json::{json, Value};
+use volts_storage::ReceiptLevel;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AckLevel {
+    /// Committed at the ack's offset.
+    Applied,
+    /// A version condition did not hold; nothing changed.
+    Rejected,
+    /// There was nothing to change.
+    Unchanged,
+}
+
+impl AckLevel {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AckLevel::Applied => "APPLIED",
+            AckLevel::Rejected => "REJECTED",
+            AckLevel::Unchanged => "UNCHANGED",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Ack {
+    pub level: AckLevel,
+    /// Where the write was applied, or the topic's committed offset if it was not.
+    pub offset: u64,
+    /// A retry of a producer write applied earlier, at `offset`.
+    pub duplicate: bool,
+    /// How durable the write at `offset` is so far; `Applied` when nothing was written.
+    pub achieved: ReceiptLevel,
+}
+
+impl Ack {
+    pub(crate) fn new(level: AckLevel, offset: u64, achieved: ReceiptLevel) -> Self {
+        Self {
+            level,
+            offset,
+            duplicate: false,
+            achieved,
+        }
+    }
+
+    pub(crate) fn duplicate_of(offset: u64, achieved: ReceiptLevel) -> Self {
+        Self {
+            duplicate: true,
+            ..Self::new(AckLevel::Applied, offset, achieved)
+        }
+    }
+
+    pub fn applied_offset(&self) -> Option<u64> {
+        (self.level == AckLevel::Applied).then_some(self.offset)
+    }
+
+    pub fn to_value(self, rid: &str) -> Value {
+        let mut v = json!({
+            "op": "ACK",
+            "rid": rid,
+            "level": self.level.as_str(),
+            "achieved": self.achieved.wire_name(),
+            "offset": self.offset.to_string(),
+        });
+        if self.duplicate {
+            v["duplicate"] = json!(true);
+        }
+        v
+    }
+
+    /// Append the `ACK` frame for request `rid`: the bytes of [`Self::to_value`] encoded.
+    pub(crate) fn write_json(self, rid: &str, out: &mut Vec<u8>) {
+        out.extend_from_slice(b"{\"achieved\":\"");
+        out.extend_from_slice(self.achieved.wire_name().as_bytes());
+        out.extend_from_slice(b"\",");
+        if self.duplicate {
+            out.extend_from_slice(b"\"duplicate\":true,");
+        }
+        out.extend_from_slice(b"\"level\":\"");
+        out.extend_from_slice(self.level.as_str().as_bytes());
+        out.extend_from_slice(b"\",\"offset\":\"");
+        out.extend_from_slice(itoa::Buffer::new().format(self.offset).as_bytes());
+        out.extend_from_slice(b"\",\"op\":\"ACK\",\"rid\":");
+        let _ = serde_json::to_writer(&mut *out, rid);
+        out.push(b'}');
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn written_bytes_are_the_encoded_value() {
+        let rids = [
+            "",
+            "42",
+            "quote\" back\\slash /",
+            "tab\t nl\n nul\u{0} esc\u{1b} del\u{7f}",
+            "h\u{e9}llo \u{65e5}\u{672c} \u{1f680} \u{2028}",
+        ];
+        let levels = [AckLevel::Applied, AckLevel::Rejected, AckLevel::Unchanged];
+        let mut out = Vec::new();
+        for rid in rids {
+            for offset in [0, 1, u64::MAX] {
+                let duplicate = Ack::duplicate_of(offset, ReceiptLevel::Durable);
+                for ack in levels
+                    .map(|l| Ack::new(l, offset, ReceiptLevel::Written))
+                    .into_iter()
+                    .chain([duplicate])
+                {
+                    out.clear();
+                    ack.write_json(rid, &mut out);
+                    let value = serde_json::to_vec(&ack.to_value(rid)).unwrap();
+                    assert_eq!(out, value);
+                }
+            }
+        }
+    }
+}

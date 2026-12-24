@@ -25,5 +25,6 @@ fn kind_name(kind: &EventKind) -> &'static str {
         EventKind::Replace => "replace",
         EventKind::Delete => "delete",
         EventKind::Expire => "expire",
+        EventKind::Evict => "evict",
     }
 }

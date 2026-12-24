@@ -11,6 +11,7 @@ use crate::partition::PartitionScheduler;
 use crate::query::IndexedStore;
 use crate::record::{OrderRow, StateMutation};
 use crate::store::OwnerStore;
+use volts_instrument::TriBool;
 
 fn ci_mode() -> bool {
     std::env::var("GITHUB_ACTIONS").ok().as_deref() == Some("true")
@@ -202,6 +203,63 @@ pub fn verify_scheduler_fairness() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Interpreted vs compiled filter evaluation over a SOW row plus document (ns/eval).
+pub fn filter_eval_bench(iters: u32) -> serde_json::Value {
+    use crate::compiled::CompiledPlan;
+    use crate::filter::RowDoc;
+    use std::hint::black_box;
+
+    let row = OrderRow {
+        key: "o1".into(),
+        region: "EMEA".into(),
+        status: "WORKING".into(),
+        filled: Some(5),
+    };
+    let doc = json!({
+        "sym": "AAPL", "venue": "XNAS", "qty": 100, "px": 12.5, "bid": 10, "ask": 10.5,
+        "pnl": -42, "acct": {"id": "A7"}
+    });
+    let rd = RowDoc {
+        row: &row,
+        doc: Some(&doc),
+    };
+    let filters = [
+        "/status = 'WORKING' AND /venue IN ('XNAS', 'ARCX', 'BATS', 'EDGX')",
+        "/sym LIKE 'AA%'",
+        "/sym LIKE '^AA'",
+        "/qty * /px > 1000",
+        "UPPER(/sym) = 'AAPL' AND /bid < /ask",
+        "/px BETWEEN 10 AND 20.5 AND /acct/id = 'A7'",
+    ];
+    let time = |f: &dyn Fn() -> bool| {
+        for _ in 0..iters / 10 {
+            black_box(f());
+        }
+        let start = Instant::now();
+        for _ in 0..iters {
+            black_box(f());
+        }
+        start.elapsed().as_nanos() as f64 / iters as f64
+    };
+    let results: Vec<serde_json::Value> = filters
+        .iter()
+        .map(|src| {
+            let filter = Filter::parse(src).expect("bench filter");
+            let plan = CompiledPlan::compile(filter.expr().expect("expr"), 0).expect("compiles");
+            let interpreted =
+                time(&|| filter.evaluate_interpreted(black_box(&rd)) == TriBool::True);
+            let compiled = time(&|| plan.eval(black_box(&rd)) == TriBool::True);
+            json!({
+                "filter": src,
+                "interpretedNsPerEval": (interpreted * 10.0).round() / 10.0,
+                "compiledNsPerEval": (compiled * 10.0).round() / 10.0,
+                "speedup": (interpreted / compiled * 100.0).round() / 100.0,
+            })
+        })
+        .collect();
+    json!({ "iterations": iters, "results": results })
+}
+
 pub fn run_bench(id: &str) -> anyhow::Result<serde_json::Value> {
     match id {
         "B01" => verify_b01(),
@@ -213,5 +271,23 @@ pub fn run_bench(id: &str) -> anyhow::Result<serde_json::Value> {
         "B07" => verify_b07(),
         "B08" => verify_b08(),
         other => anyhow::bail!("unknown bench {other}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// `cargo test -p volts-model --release -- --ignored filter_eval_bench --nocapture`
+    #[test]
+    #[ignore]
+    fn filter_eval_bench() {
+        let report = super::filter_eval_bench(2_000_000);
+        println!("{}", serde_json::to_string_pretty(&report).unwrap());
+    }
+
+    #[test]
+    #[ignore]
+    fn x04_and_v05_gates() {
+        crate::compiled::verify_x04().unwrap();
+        crate::gates::verify_v05().unwrap();
     }
 }

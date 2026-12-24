@@ -9,19 +9,22 @@ use volts_broker::{BrokerConfig, BrokerRuntime};
 
 #[tokio::test]
 async fn v03_ws_delivery() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let port = listener.local_addr().unwrap().port();
-    drop(listener);
+    let ws_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let ws_port = ws_listener.local_addr().unwrap().port();
+    drop(ws_listener);
+    let admin_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let admin_port = admin_listener.local_addr().unwrap().port();
+    drop(admin_listener);
 
     let config = BrokerConfig {
-        ws_bind: format!("127.0.0.1:{port}").parse().unwrap(),
-        admin_bind: format!("127.0.0.1:{}", port + 1).parse().unwrap(),
+        ws_bind: format!("127.0.0.1:{ws_port}").parse().unwrap(),
+        admin_bind: format!("127.0.0.1:{admin_port}").parse().unwrap(),
         ..Default::default()
     };
     let rt = Arc::new(BrokerRuntime::new(config).unwrap());
     let ready = Arc::new(AtomicBool::new(true));
-    let ws_state = rt.app_state(ready.clone());
-    let admin_state = rt.app_state(ready);
+    let ws_state = rt.app_state(ready.clone(), None);
+    let admin_state = rt.app_state(ready, None);
     tokio::spawn({
         let rt = rt.clone();
         async move { rt.run_ws(ws_state).await }
@@ -30,9 +33,16 @@ async fn v03_ws_delivery() {
         let rt = rt.clone();
         async move { rt.run_admin(admin_state).await }
     });
-    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    let admin_addr: std::net::SocketAddr = format!("127.0.0.1:{admin_port}").parse().unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while std::time::Instant::now() < deadline {
+        if tokio::net::TcpStream::connect(admin_addr).await.is_ok() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
 
-    let url = format!("ws://127.0.0.1:{port}/v1/ws");
+    let url = format!("ws://127.0.0.1:{ws_port}/v1/ws");
     let (sub, _) = connect_async(&url).await.unwrap();
     let (mut sub_write, mut sub_read) = sub.split();
     sub_write

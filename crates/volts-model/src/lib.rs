@@ -3,6 +3,7 @@
 mod analytics;
 mod apply;
 mod bench;
+mod chunked;
 mod compiled;
 mod conflate;
 mod filter;
@@ -10,6 +11,8 @@ mod filter_expr;
 mod gaps_perf;
 mod gates;
 mod inspector;
+mod like;
+mod memory_profile;
 mod oracle;
 mod ordering;
 mod partition;
@@ -20,15 +23,20 @@ mod repair;
 mod snapshot;
 mod store;
 mod trace;
+mod value;
 mod volatile_log;
 
 pub use analytics::{section12_fixture, window_stats, EventType, MarketEvent, WindowStats};
 pub use apply::apply_mutations;
-pub use bench::run_bench;
+pub use bench::{filter_eval_bench, run_bench};
+pub use chunked::ChunkedDeque;
 pub use compiled::{verify_x04, CompiledFilter, CompiledPlan};
 pub use conflate::{ConflationEngine, DeliveryMode, VirtualClock};
-pub use filter::{order_row_json, Filter, FilterError};
-pub use filter_expr::{eval_expr, parse_expr, Expr, ParseError};
+pub use filter::{order_row_json, EqualityHint, Filter, FilterError, RowDoc};
+pub use filter_expr::{
+    eval_expr, eval_expr_src, json_field, parse_expr, ArithOp, CmpOp, Expr, FieldRef, FieldSource,
+    Func, LikePattern, Literal, ParseError, ValueExpr,
+};
 pub use gaps_perf::{
     verify_g04, verify_g05, verify_g06, IndexedEvalStats, NestedDoc, SnapshotPool,
     SubscriptionIndex,
@@ -38,6 +46,7 @@ pub use gates::{
     verify_v12, verify_v13, verify_v14,
 };
 pub use inspector::InspectorRing;
+pub use memory_profile::{VoltsMemoryProfile, DEFAULT_SNAPSHOT_CATCHUP_BYTES};
 pub use oracle::{
     apply_mutation_to_store, transitions_for_mutation, AppliedTransition, MaterializedRow,
     OracleState, PartitionOracle, RemovalReason, ReplayResult, SnapshotResult,

@@ -9,3 +9,6 @@ description = "Volts shared types, errors, and key encoding (no I/O)"
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
+
+[dev-dependencies]
+hex = { workspace = true }

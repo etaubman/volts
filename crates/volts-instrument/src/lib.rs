@@ -9,6 +9,7 @@ mod fastpath;
 mod queue;
 mod reference;
 mod topology;
+pub mod wave9;
 
 pub use alloc::{AllocationSnapshot, AllocationStats};
 pub use channel::{MpscBounded, SpscRing};
@@ -18,7 +19,7 @@ pub use reference::{
     ExpressionEngine, FilterEvaluator, PortableFilterScan, StateMutationApplicator, TestHooks,
     TriBool,
 };
-pub use topology::{discover_topology, verify_x02, LatencyHistogram};
+pub use topology::{discover_topology, verify_x02, LatencyHistogram, TopologySnapshot};
 
 pub fn verify_x03() -> anyhow::Result<()> {
     channel::verify_x03()
@@ -27,14 +28,16 @@ pub fn verify_x03() -> anyhow::Result<()> {
 /// Combined telemetry export shape for `/metrics` (Prometheus-oriented counters).
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct InstrumentationSnapshot {
-    pub allocation: AllocationSnapshot,
+    /// `None` when the process does not measure its allocator, which is not the same as
+    /// having allocated nothing.
+    pub allocation: Option<AllocationSnapshot>,
     pub queues: QueueSnapshot,
 }
 
 impl InstrumentationSnapshot {
-    pub fn capture(alloc: &AllocationStats, queues: &QueueTelemetry) -> Self {
+    pub fn capture(alloc: Option<&AllocationStats>, queues: &QueueTelemetry) -> Self {
         Self {
-            allocation: alloc.snapshot(),
+            allocation: alloc.map(AllocationStats::snapshot),
             queues: queues.snapshot(),
         }
     }

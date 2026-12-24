@@ -108,10 +108,10 @@ impl ServiceState {
     }
 
     pub fn to_snapshot(&self, live_checksum: &str) -> ServiceSnapshot {
-        let policy = self.policy.lock().expect("policy").bundle().clone();
-        let audit_entries = self.audit.lock().expect("audit").entries().to_vec();
-        let queue = self.queue.lock().expect("queue").snapshot();
-        let derived = self.derived.lock().expect("derived").clone();
+        let policy = crate::sync::lock_unpoisoned(&self.policy).bundle().clone();
+        let audit_entries = crate::sync::lock_unpoisoned(&self.audit).entries().to_vec();
+        let queue = crate::sync::lock_unpoisoned(&self.queue).snapshot();
+        let derived = crate::sync::lock_unpoisoned(&self.derived).clone();
         ServiceSnapshot {
             policy,
             audit_entries,

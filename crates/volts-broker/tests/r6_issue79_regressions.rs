@@ -1,150 +1,41 @@
 //! Issue #79 regression tests (correctness blockers).
 
-use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
-use futures_util::{SinkExt, StreamExt};
 use serde_json::json;
 use tempfile::TempDir;
-use tokio::net::TcpListener;
 use tokio::sync::mpsc;
-use tokio_tungstenite::{connect_async, tungstenite::Message};
 use volts_broker::{BrokerConfig, BrokerRuntime};
 use volts_model::{DeliveryMode, Filter};
 
-async fn next_ack(
-    read: &mut (impl StreamExt<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin),
-) {
-    loop {
-        let msg = read
-            .next()
-            .await
-            .expect("ws frame")
-            .expect("ws ok")
-            .into_text()
-            .expect("text");
-        if msg.contains("\"op\":\"ACK\"") {
-            return;
-        }
-    }
-}
+#[path = "support/node.rs"]
+mod node;
 
-async fn spawn_broker(data_dir: Option<std::path::PathBuf>) -> (Arc<BrokerRuntime>, String) {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let port = listener.local_addr().unwrap().port();
-    drop(listener);
-    let config = BrokerConfig {
-        ws_bind: format!("127.0.0.1:{port}").parse().unwrap(),
-        admin_bind: format!("127.0.0.1:{}", port + 1).parse().unwrap(),
-        data_dir,
-        ..Default::default()
-    };
-    let rt = Arc::new(BrokerRuntime::new(config).unwrap());
-    let ready = Arc::new(AtomicBool::new(true));
-    let ws_state = rt.app_state(ready.clone());
-    let admin_state = rt.app_state(ready);
-    tokio::spawn({
-        let rt = rt.clone();
-        async move { rt.run_ws(ws_state).await }
-    });
-    tokio::spawn({
-        let rt = rt.clone();
-        async move { rt.run_admin(admin_state).await }
-    });
-    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
-    (rt, format!("ws://127.0.0.1:{port}/v1/ws"))
-}
+use node::{publish, session, Broker, Rows};
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn durable_two_publish_restart_restores_sow() {
     let tmp = TempDir::new().unwrap();
-    let data_dir = tmp.path().to_path_buf();
-    let (_rt, url) = spawn_broker(Some(data_dir.clone())).await;
+    let start = || Broker::start("broker", 38710, 38810, Some(tmp.path()), &[]);
+    let mut rows = Rows::new();
 
-    let (mut write, mut read) = {
-        let (ws, _) = connect_async(&url).await.unwrap();
-        ws.split()
-    };
-    write
-        .send(Message::Text(
-            json!({"op":"HELLO","rid":"h1","versions":[1]}).to_string(),
-        ))
-        .await
-        .unwrap();
-    let _ = read.next().await.unwrap().unwrap();
-
-    for (rid, key, val) in [("p1", "k-a", "alpha"), ("p2", "k-b", "beta")] {
-        write
-            .send(Message::Text(
-                json!({
-                    "op":"PUBLISH",
-                    "rid": rid,
-                    "topic":"orders",
-                    "key": key,
-                    "data": {
-                        "region":"EMEA",
-                        "status":"WORKING",
-                        "filled":"1",
-                        "marker": val
-                    }
-                })
-                .to_string(),
-            ))
-            .await
-            .unwrap();
-        next_ack(&mut read).await;
+    let broker = start();
+    let mut ws = session(&broker.ws_url()).await;
+    for (key, marker) in [("k-a", "alpha"), ("k-b", "beta")] {
+        let doc = json!({"region": "EMEA", "status": "WORKING", "filled": "1", "marker": marker});
+        let ack = publish(&mut ws, "orders", key, &doc).await;
+        assert_eq!(ack["level"], "APPLIED", "{ack}");
+        rows.insert(key.into(), doc);
     }
+    broker.stop();
 
-    drop(write);
-    drop(read);
-    drop(_rt);
+    let broker = start();
+    broker.assert_rows("orders", &rows).await;
+    broker.crash();
 
-    let (_rt2, url2) = spawn_broker(Some(data_dir)).await;
-    let (mut sub_w, mut sub_r) = {
-        let (ws, _) = connect_async(&url2).await.unwrap();
-        ws.split()
-    };
-    sub_w
-        .send(Message::Text(
-            json!({"op":"HELLO","rid":"h2","versions":[1]}).to_string(),
-        ))
-        .await
-        .unwrap();
-    let _ = sub_r.next().await.unwrap().unwrap();
-    sub_w
-        .send(Message::Text(
-            json!({
-                "op":"SUBSCRIBE",
-                "rid":"s1",
-                "sid":"all",
-                "topic":"orders",
-                "mode":"snapshot_live"
-            })
-            .to_string(),
-        ))
-        .await
-        .unwrap();
-
-    let mut keys = std::collections::HashSet::new();
-    while keys.len() < 2 {
-        let msg = tokio::time::timeout(std::time::Duration::from_secs(5), sub_r.next())
-            .await
-            .unwrap()
-            .unwrap()
-            .unwrap()
-            .into_text()
-            .unwrap();
-        if msg.contains("k-a") {
-            keys.insert("k-a");
-        }
-        if msg.contains("k-b") {
-            keys.insert("k-b");
-        }
-        if msg.contains("SNAPSHOT_END") && keys.len() == 2 {
-            break;
-        }
-    }
-    assert_eq!(keys.len(), 2);
+    let broker = start();
+    broker.assert_rows("orders", &rows).await;
+    broker.stop();
 }
 
 #[test]
@@ -157,6 +48,7 @@ fn filter_exit_emits_oof_and_matches_snapshot() {
         counters,
         10_000,
         32,
+        512,
     );
     let emea = Filter::parse("/region = 'EMEA'").unwrap();
     let amer = Filter::parse("/region = 'AMER'").unwrap();
@@ -231,8 +123,8 @@ fn filter_exit_emits_oof_and_matches_snapshot() {
 #[tokio::test]
 async fn topic_isolation_orders_vs_trades() {
     let rt = Arc::new(BrokerRuntime::new(BrokerConfig::default()).unwrap());
-    let orders = rt.topics.engine_for(Some("orders")).await;
-    let trades = rt.topics.engine_for(Some("trades")).await;
+    let orders = rt.topics.engine_for(Some("orders")).await.unwrap();
+    let trades = rt.topics.engine_for(Some("trades")).await.unwrap();
 
     let ord_data = json!({"region":"EMEA","status":"WORKING","filled":"7"});
     let trd_data = json!({"region":"EMEA","status":"WORKING","filled":"9"});

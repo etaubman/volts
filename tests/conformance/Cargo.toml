@@ -9,3 +9,4 @@ publish = false
 volts-model = { path = "../../crates/volts-model" }
 volts-sim = { path = "../../tools/sim" }
 serde_json = { workspace = true }
+walkdir = "=2.4.0"

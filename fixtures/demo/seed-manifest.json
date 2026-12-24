@@ -1,0 +1,22 @@
+{
+  "description": "Topics that must have seeded SOW rows after demo cold-start (Wave 10 golden helper).",
+  "minimumSowTopicCount": 5,
+  "topics": [
+    "agent.activity",
+    "agent.alerts",
+    "agent.audit",
+    "agent.coordination",
+    "agent.debates",
+    "agent.decisions",
+    "agent.handoffs",
+    "agent.proposals",
+    "agent.roi",
+    "agent.timeline",
+    "desk.state",
+    "stack.health",
+    "td.control",
+    "td.executions",
+    "td.orders",
+    "td.quotes"
+  ]
+}

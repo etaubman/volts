@@ -1,0 +1,428 @@
+//! Load generator: open-loop at a fixed rate, or closed-loop behind an outstanding window.
+//!
+//! At a fixed rate every arrival has a time it was meant to happen, and that is the stamp
+//! the message carries: time spent waiting for permission to send counts as latency instead
+//! of silently thinning the load. Every arrival ends in exactly one bucket (see
+//! [`PubResult`]).
+
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::{Duration, Instant};
+
+use futures_util::SinkExt;
+use tokio::sync::Notify;
+use tokio_tungstenite::tungstenite::Message;
+
+use crate::manifest::{BodyFn, Submitted};
+use crate::{find_u64, spawn_reader, ws_connect};
+
+/// Wall-clock nanoseconds that never step: one wall-clock reading at start plus a monotonic
+/// clock since. All stamps of a run come from this process, so differences are exact.
+pub(crate) fn now_ns() -> u64 {
+    static BASE: LazyLock<(u64, Instant)> = LazyLock::new(|| {
+        let wall = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0);
+        (wall, Instant::now())
+    });
+    BASE.0 + BASE.1.elapsed().as_nanos() as u64
+}
+
+#[derive(Clone)]
+pub(crate) struct PubCfg {
+    pub topic: String,
+    pub rate: Option<f64>,
+    pub duration: Duration,
+    pub total: Option<u64>,
+    /// Most messages awaiting a reply.
+    pub window: u64,
+    pub body: BodyFn,
+    pub track_ack: bool,
+}
+
+/// Where every arrival ended up:
+/// `intended = unsent + sent` and `sent = acked + refused + unresolved`.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct PubResult {
+    /// Arrivals the schedule asked for (equal to `sent` without a rate).
+    pub intended: u64,
+    /// Handed to the connection.
+    pub sent: u64,
+    /// Answered `APPLIED`.
+    pub acked: u64,
+    /// Answered with anything else.
+    pub refused: u64,
+    /// No answer by the end of the run: the outcome is unknown.
+    pub unresolved: u64,
+    /// `refused + unresolved`, plus one per connection that failed while sending.
+    pub errors: u64,
+    pub send_secs: f64,
+    pub ack_secs: f64,
+    /// Intended arrival (or submission, without a rate) to reply.
+    pub ack_lat_ns: Vec<u32>,
+    pub ack_max_ns: u64,
+    /// Intended arrival to submission, at a fixed rate.
+    pub send_lag_ns: Vec<u32>,
+    pub send_lag_max_ns: u64,
+    /// Time spent with the window full.
+    pub blocked: Duration,
+    pub bytes_sent: u64,
+    /// Per connection, what the loss gate expects to be delivered.
+    pub submitted: Vec<Submitted>,
+}
+
+impl PubResult {
+    pub fn unsent(&self) -> u64 {
+        self.intended.saturating_sub(self.sent)
+    }
+
+    fn add(&mut self, r: PubResult) {
+        self.intended += r.intended;
+        self.sent += r.sent;
+        self.acked += r.acked;
+        self.refused += r.refused;
+        self.unresolved += r.unresolved;
+        self.errors += r.errors;
+        self.send_secs = self.send_secs.max(r.send_secs);
+        self.ack_secs = self.ack_secs.max(r.ack_secs);
+        self.ack_lat_ns.extend(r.ack_lat_ns);
+        self.ack_max_ns = self.ack_max_ns.max(r.ack_max_ns);
+        self.send_lag_ns.extend(r.send_lag_ns);
+        self.send_lag_max_ns = self.send_lag_max_ns.max(r.send_lag_max_ns);
+        self.blocked = self.blocked.max(r.blocked);
+        self.bytes_sent += r.bytes_sent;
+        self.submitted.extend(r.submitted);
+    }
+}
+
+/// How many arrivals a schedule of `rate` per second has in `duration`.
+pub(crate) fn arrivals(rate: f64, duration: Duration) -> u64 {
+    (duration.as_secs_f64() * rate).ceil() as u64
+}
+
+/// Arrivals `n` whose intended time `n / rate` has come after `elapsed`, out of `total`.
+fn due(rate: f64, elapsed: Duration, total: u64) -> u64 {
+    ((elapsed.as_secs_f64() * rate) as u64 + 1).min(total)
+}
+
+const ACK_RING: usize = 1 << 20;
+/// Wake-ups come from replies and the pacer; this only bounds the cost of a lost one.
+const WAKE_RECHECK: Duration = Duration::from_millis(50);
+/// How long after the run arrivals that are already due may still be submitted.
+const TAIL_GRACE: Duration = Duration::from_millis(100);
+/// How long to wait for outstanding replies before calling them unresolved.
+const REPLY_WAIT: Duration = Duration::from_secs(30);
+
+#[derive(Default)]
+struct Replies {
+    acked: AtomicU64,
+    refused: AtomicU64,
+    last_ack_ns: AtomicU64,
+    closed: AtomicBool,
+    /// Signaled by every reply: credit came back.
+    credit: Notify,
+    latency: Mutex<(Vec<u32>, u64)>,
+    refused_ids: Mutex<Vec<u64>>,
+}
+
+impl Replies {
+    fn resolved(&self) -> u64 {
+        self.acked.load(Ordering::Acquire) + self.refused.load(Ordering::Acquire)
+    }
+}
+
+/// Wakes the publisher when the next arrival is due. The runtime's timer ticks in whole
+/// milliseconds, too coarse to pace tens of thousands of arrivals per second.
+fn spawn_pacer(rate: f64, start: Instant, stop: Arc<AtomicBool>, tick: Arc<Notify>) {
+    std::thread::spawn(move || {
+        while !stop.load(Ordering::Relaxed) {
+            let next = due(rate, start.elapsed(), u64::MAX) as f64 / rate;
+            let wait = Duration::from_secs_f64(next).saturating_sub(start.elapsed());
+            std::thread::sleep(wait.clamp(Duration::from_micros(20), WAKE_RECHECK));
+            tick.notify_one();
+        }
+    });
+}
+
+async fn run_publisher(url: String, cfg: PubCfg, reply_wait: Duration) -> PubResult {
+    let (mut write, read) = ws_connect(&url, "stress-bench-pub").await;
+    let replies = Arc::new(Replies::default());
+    let stamps: Arc<Vec<AtomicU64>> = Arc::new(if cfg.track_ack {
+        (0..ACK_RING).map(|_| AtomicU64::new(0)).collect()
+    } else {
+        Vec::new()
+    });
+    let start = Instant::now();
+    let start_ns = now_ns();
+    let reader = {
+        let (replies, stamps, track) = (replies.clone(), stamps.clone(), cfg.track_ack);
+        let on_close = replies.clone();
+        let inner = spawn_reader(read, move |t| {
+            let applied = t.contains("\"op\":\"ACK\"") && t.contains("APPLIED");
+            if applied {
+                replies
+                    .last_ack_ns
+                    .store(start.elapsed().as_nanos() as u64, Ordering::Relaxed);
+                if let Some(n) = track.then(|| find_u64(t, "\"rid\":")).flatten() {
+                    let stamp = stamps[(n as usize) % ACK_RING].load(Ordering::Relaxed);
+                    let d = now_ns().saturating_sub(stamp);
+                    let mut g = replies.latency.lock().expect("ack latency");
+                    g.0.push(d.min(u32::MAX as u64) as u32);
+                    g.1 = g.1.max(d);
+                }
+                replies.acked.fetch_add(1, Ordering::Release);
+            } else if t.contains("\"op\":\"ACK\"") || t.contains("\"op\":\"ERROR\"") {
+                if let Some(n) = find_u64(t, "\"rid\":") {
+                    replies.refused_ids.lock().expect("refused").push(n);
+                }
+                replies.refused.fetch_add(1, Ordering::Release);
+            } else {
+                return;
+            }
+            replies.credit.notify_one();
+        });
+        tokio::spawn(async move {
+            let _ = inner.await;
+            on_close.closed.store(true, Ordering::Release);
+            on_close.credit.notify_one();
+        })
+    };
+
+    let scheduled = cfg
+        .rate
+        .map(|r| (r, cfg.total.unwrap_or_else(|| arrivals(r, cfg.duration))));
+    let (tick, stop) = (Arc::new(Notify::new()), Arc::new(AtomicBool::new(false)));
+    if let Some((rate, _)) = scheduled {
+        spawn_pacer(rate, start, stop.clone(), tick.clone());
+    }
+
+    let mut out = PubResult::default();
+    let mut failed = false;
+    while !failed && !replies.closed.load(Ordering::Acquire) {
+        let elapsed = start.elapsed();
+        let target = match scheduled {
+            Some((_, total)) if out.sent >= total => break,
+            Some(_) if cfg.total.is_none() && elapsed >= cfg.duration + TAIL_GRACE => break,
+            Some((rate, total)) => due(rate, elapsed, total),
+            None => match cfg.total {
+                Some(total) if out.sent >= total => break,
+                Some(total) => total.min(out.sent + 256),
+                None if elapsed >= cfg.duration => break,
+                None => out.sent + 256,
+            },
+        };
+        let upto = target.min(replies.resolved() + cfg.window);
+        if upto <= out.sent {
+            let window_full = target > out.sent;
+            let waiting = Instant::now();
+            let _ = tokio::time::timeout(WAKE_RECHECK, async {
+                if window_full {
+                    replies.credit.notified().await;
+                } else {
+                    tick.notified().await;
+                }
+            })
+            .await;
+            if window_full {
+                out.blocked += waiting.elapsed();
+            }
+            continue;
+        }
+        for n in out.sent..upto {
+            let now = now_ns();
+            let stamp = match scheduled {
+                Some((rate, _)) => {
+                    let intended = start_ns + (n as f64 / rate * 1e9) as u64;
+                    let lag = now.saturating_sub(intended);
+                    out.send_lag_ns.push(lag.min(u32::MAX as u64) as u32);
+                    out.send_lag_max_ns = out.send_lag_max_ns.max(lag);
+                    intended
+                }
+                None => now,
+            };
+            let (key, data) = (cfg.body)(n, stamp);
+            if cfg.track_ack {
+                stamps[(n as usize) % ACK_RING].store(stamp, Ordering::Relaxed);
+            }
+            let frame = format!(
+                "{{\"op\":\"PUBLISH\",\"rid\":\"{n}\",\"topic\":\"{}\",\"key\":\"{key}\",\"data\":{data}}}",
+                cfg.topic
+            );
+            let len = frame.len() as u64;
+            if write.feed(Message::Text(frame)).await.is_err() {
+                failed = true;
+                break;
+            }
+            out.sent = n + 1;
+            out.bytes_sent += len;
+        }
+        failed |= write.flush().await.is_err();
+    }
+    stop.store(true, Ordering::Relaxed);
+    out.send_secs = start.elapsed().as_secs_f64();
+    let deadline = Instant::now() + reply_wait;
+    while replies.resolved() < out.sent
+        && !replies.closed.load(Ordering::Acquire)
+        && Instant::now() < deadline
+    {
+        let _ = tokio::time::timeout(WAKE_RECHECK, replies.credit.notified()).await;
+    }
+    let _ = write.send(Message::Close(None)).await;
+    reader.abort();
+    out.intended = scheduled.map_or(out.sent, |(_, total)| total);
+    out.acked = replies.acked.load(Ordering::Acquire);
+    out.refused = replies.refused.load(Ordering::Acquire);
+    out.unresolved = out.sent.saturating_sub(out.acked + out.refused);
+    out.errors = out.refused + out.unresolved + failed as u64;
+    out.ack_secs = (replies.last_ack_ns.load(Ordering::Relaxed) as f64 / 1e9).max(out.send_secs);
+    (out.ack_lat_ns, out.ack_max_ns) =
+        std::mem::take(&mut *replies.latency.lock().expect("ack latency"));
+    out.submitted = vec![Submitted {
+        sent: out.sent,
+        refused: std::mem::take(&mut *replies.refused_ids.lock().expect("refused")),
+    }];
+    out
+}
+
+pub(crate) async fn run_publishers(
+    url: &str,
+    n: usize,
+    cfg_for: impl Fn(usize) -> PubCfg,
+) -> PubResult {
+    let handles: Vec<_> = (0..n)
+        .map(|i| tokio::spawn(run_publisher(url.to_string(), cfg_for(i), REPLY_WAIT)))
+        .collect();
+    let mut total = PubResult::default();
+    for h in handles {
+        total.add(h.await.expect("publisher"));
+    }
+    total
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use futures_util::StreamExt;
+    use serde_json::{json, Value};
+
+    /// A broker that greets, then answers the publish with rid `n` with `reply(n)` (`None`:
+    /// never), and hangs up after `hang_up_after` publishes.
+    async fn scripted_broker(
+        reply: impl Fn(u64) -> Option<Value> + Send + 'static,
+        hang_up_after: u64,
+    ) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}/v1/ws", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await.unwrap();
+            #[allow(clippy::result_large_err)]
+            let echo_protocol =
+                |req: &tokio_tungstenite::tungstenite::handshake::server::Request,
+                 mut res: tokio_tungstenite::tungstenite::handshake::server::Response| {
+                    if let Some(p) = req.headers().get("Sec-WebSocket-Protocol") {
+                        res.headers_mut()
+                            .insert("Sec-WebSocket-Protocol", p.clone());
+                    }
+                    Ok(res)
+                };
+            let mut ws = tokio_tungstenite::accept_hdr_async(tcp, echo_protocol)
+                .await
+                .unwrap();
+            let mut seen = 0;
+            while let Some(Ok(msg)) = ws.next().await {
+                let Message::Text(t) = msg else { continue };
+                let v: Value = serde_json::from_str(&t).unwrap();
+                if v["op"] == "HELLO" {
+                    let hi = json!({"op": "WELCOME"}).to_string();
+                    ws.send(Message::Text(hi)).await.unwrap();
+                    continue;
+                }
+                let n: u64 = v["rid"].as_str().unwrap().parse().unwrap();
+                if let Some(mut answer) = reply(n) {
+                    answer["rid"] = v["rid"].clone();
+                    ws.send(Message::Text(answer.to_string())).await.unwrap();
+                }
+                seen += 1;
+                if seen == hang_up_after {
+                    return;
+                }
+            }
+        });
+        url
+    }
+
+    fn cfg(rate: Option<f64>, total: Option<u64>, window: u64) -> PubCfg {
+        PubCfg {
+            topic: "t".into(),
+            rate,
+            duration: Duration::from_millis(200),
+            total,
+            window,
+            body: Arc::new(|n, ts| (format!("K{n}"), format!("{{\"_ts\":{ts}}}"))),
+            track_ack: true,
+        }
+    }
+
+    fn applied() -> Option<Value> {
+        Some(json!({"op": "ACK", "level": "APPLIED"}))
+    }
+
+    #[tokio::test]
+    async fn every_arrival_lands_in_exactly_one_bucket() {
+        let url = scripted_broker(
+            |n| match n % 10 {
+                0 => Some(json!({"op": "ERROR", "code": "BUSY"})),
+                _ => applied(),
+            },
+            u64::MAX,
+        )
+        .await;
+        let r = run_publishers(&url, 1, |_| cfg(None, Some(100), 8)).await;
+        assert_eq!((r.intended, r.sent, r.acked), (100, 100, 90));
+        assert_eq!((r.refused, r.unresolved, r.errors), (10, 0, 10));
+        assert_eq!(r.ack_lat_ns.len(), 90);
+        assert_eq!(r.submitted.len(), 1);
+        assert_eq!(r.submitted[0].sent, 100);
+        let tens: Vec<u64> = (0..10).map(|n| n * 10).collect();
+        assert_eq!(r.submitted[0].refused, tens);
+    }
+
+    #[tokio::test]
+    async fn writes_a_lost_connection_leaves_unanswered_are_unresolved_not_forgotten() {
+        let url = scripted_broker(|n| (n < 5).then(applied).flatten(), 12).await;
+        let r = run_publishers(&url, 1, |_| cfg(None, Some(20), 20)).await;
+        assert_eq!(r.acked, 5);
+        assert_eq!(r.sent, r.acked + r.refused + r.unresolved);
+        assert!(r.unresolved >= 7, "{r:?}");
+        assert!(r.errors >= r.unresolved);
+    }
+
+    #[tokio::test]
+    async fn a_stalled_broker_cannot_hide_the_arrivals_it_held_up() {
+        // Only the first message is ever answered, so the window of 2 stays full.
+        let url = scripted_broker(|n| (n == 0).then(applied).flatten(), u64::MAX).await;
+        let r = run_publisher(url, cfg(Some(1_000.0), None, 2), Duration::from_millis(50)).await;
+        assert_eq!(r.intended, 200);
+        assert_eq!((r.sent, r.acked, r.unresolved), (3, 1, 2));
+        assert_eq!(r.unsent(), 197);
+        assert!(r.blocked >= Duration::from_millis(150), "{:?}", r.blocked);
+    }
+
+    #[test]
+    fn arrivals_are_due_at_their_place_in_the_schedule() {
+        assert_eq!(due(1_000.0, Duration::ZERO, 10), 1);
+        assert_eq!(due(1_000.0, Duration::from_micros(2_500), 10), 3);
+        assert_eq!(due(1_000.0, Duration::from_secs(1), 10), 10);
+    }
+
+    #[test]
+    fn stamps_never_go_backwards() {
+        let mut last = now_ns();
+        for _ in 0..10_000 {
+            let t = now_ns();
+            assert!(t >= last);
+            last = t;
+        }
+    }
+}

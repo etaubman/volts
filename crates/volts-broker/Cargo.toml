@@ -14,6 +14,10 @@ path = "src/main.rs"
 name = "voltsd"
 path = "src/main.rs"
 
+[[bin]]
+name = "volts_stress_bench"
+path = "src/bin/volts_stress_bench/main.rs"
+
 [dependencies]
 volts-types = { path = "../volts-types" }
 volts-instrument = { path = "../volts-instrument" }
@@ -22,8 +26,11 @@ volts-protocol = { path = "../volts-protocol" }
 volts-policy = { path = "../volts-policy" }
 volts-storage = { path = "../volts-storage" }
 volts-views = { path = "../volts-views" }
+volts-agent = { path = "../volts-agent" }
 serde = { workspace = true }
 serde_json = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
 thiserror = { workspace = true }
 anyhow = { workspace = true }
 tokio = { version = "=1.43.0", features = ["full"] }
@@ -37,8 +44,18 @@ uuid = { version = "=1.11.0", features = ["v4"] }
 clap = { workspace = true }
 volts-sim = { path = "../../tools/sim" }
 tokio-tungstenite = { version = "=0.21.0", default-features = false, features = ["connect", "stream"] }
+hyper = { version = "=1.13.1", default-features = false, features = ["http1", "server"] }
+hyper-util = { version = "=0.1.21", default-features = false, features = ["tokio", "server", "http1", "service"] }
+tokio-rustls = { version = "=0.26.2", default-features = false, features = ["ring", "tls12", "logging"] }
+rustls-pki-types = { version = "1.12", features = ["std"] }
 fs2 = "0.4"
 parking_lot = "0.12"
+itoa = "1"
+mimalloc = { version = "=0.1.52", default-features = false }
+libc = "0.2"
+# Self-signed PKI for the volts_stress_bench TLS cases.
+rcgen = { version = "=0.13.2", default-features = false, features = ["ring", "pem"] }
 
 [dev-dependencies]
 tempfile = "3.14"
+volts-client = { path = "../volts-client" }

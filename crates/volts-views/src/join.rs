@@ -1,26 +1,35 @@
 //! Unique-key left join with reverse maps and chunked fan-out.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::ops::Bound;
+use std::sync::Arc;
 
 use sha2::{Digest, Sha256};
 
 use crate::record::{JoinedOrder, SecurityRef, TradeOrder};
 use volts_types::{ErrorCode, VoltsError};
 
-const DEFAULT_CHUNK: usize = 512;
+/// One changed security whose orders are being rejoined.
+#[derive(Debug)]
+struct FanOut {
+    instrument: String,
+    /// Source offset the change was applied at.
+    cut: u64,
+    /// Last order rejoined.
+    after: Option<String>,
+}
 
 #[derive(Debug)]
 pub struct JoinEngine {
     orders: BTreeMap<String, TradeOrder>,
     securities: BTreeMap<String, SecurityRef>,
-    joined: BTreeMap<String, JoinedOrder>,
-    reverse: HashMap<String, Vec<String>>,
-    fan_out_queue: VecDeque<(String, u64)>,
-    pending_cut: Option<u64>,
+    joined: BTreeMap<String, Arc<JoinedOrder>>,
+    reverse: HashMap<String, BTreeSet<String>>,
+    fan_out: VecDeque<FanOut>,
+    /// Instruments in `fan_out` whose pass has not started.
+    waiting: HashSet<String>,
     published_watermark: u64,
     source_watermark: u64,
-    chunk_budget: usize,
-    stale: bool,
 }
 
 impl Default for JoinEngine {
@@ -36,30 +45,30 @@ impl JoinEngine {
             securities: BTreeMap::new(),
             joined: BTreeMap::new(),
             reverse: HashMap::new(),
-            fan_out_queue: VecDeque::new(),
-            pending_cut: None,
+            fan_out: VecDeque::new(),
+            waiting: HashSet::new(),
             published_watermark: 0,
             source_watermark: 0,
-            chunk_budget: DEFAULT_CHUNK,
-            stale: false,
         }
-    }
-
-    pub fn with_chunk_budget(mut self, n: usize) -> Self {
-        self.chunk_budget = n.max(1);
-        self
     }
 
     pub fn source_watermark(&self) -> u64 {
         self.source_watermark
     }
 
+    /// Every joined row reflects both sides through here. Holds still while a security's
+    /// orders are being rejoined.
     pub fn published_watermark(&self) -> u64 {
         self.published_watermark
     }
 
+    pub(crate) fn set_watermark(&mut self, cut: u64) {
+        self.source_watermark = cut;
+        self.published_watermark = cut;
+    }
+
     pub fn is_stale(&self) -> bool {
-        self.stale
+        !self.fan_out.is_empty()
     }
 
     pub fn validate_no_duplicate_active_securities(
@@ -88,7 +97,16 @@ impl JoinEngine {
         Ok(())
     }
 
-    pub fn upsert_security(&mut self, offset: u64, sec: SecurityRef) -> Result<(), VoltsError> {
+    /// Apply a security and rejoin all of its orders.
+    pub fn upsert_security(&mut self, offset: u64, sec: SecurityRef) {
+        self.enqueue_security(offset, sec);
+        while self.is_stale() {
+            self.fan_out(usize::MAX);
+        }
+    }
+
+    /// Apply a security; [`Self::fan_out`] rejoins its orders.
+    pub fn enqueue_security(&mut self, offset: u64, sec: SecurityRef) {
         self.source_watermark = offset;
         let instrument = sec.instrument_id.clone();
         if sec.deleted {
@@ -96,23 +114,76 @@ impl JoinEngine {
         } else {
             self.securities.insert(instrument.clone(), sec);
         }
-        self.pending_cut = Some(offset);
-        self.stale = true;
-        self.fan_out_queue.push_back((instrument, offset));
-        self.drain_fan_out_chunks()?;
-        Ok(())
+        if self.waiting.insert(instrument.clone()) {
+            self.fan_out.push_back(FanOut {
+                instrument,
+                cut: offset,
+                after: None,
+            });
+        }
     }
 
-    pub fn upsert_order(&mut self, offset: u64, order: TradeOrder) -> Result<(), VoltsError> {
+    /// Rejoin up to `max_orders` orders of changed securities; returns those whose row
+    /// changed.
+    pub fn fan_out(&mut self, max_orders: usize) -> Vec<String> {
+        let mut changed = Vec::new();
+        let mut left = max_orders.max(1);
+        while left > 0 {
+            let Some(mut pass) = self.fan_out.pop_front() else {
+                break;
+            };
+            if pass.after.is_none() {
+                self.waiting.remove(&pass.instrument);
+            }
+            let from = match pass.after.as_deref() {
+                Some(k) => Bound::Excluded(k),
+                None => Bound::Unbounded,
+            };
+            let orders = self.reverse.get(&pass.instrument);
+            let mut last = None;
+            let mut more = false;
+            for key in orders
+                .into_iter()
+                .flat_map(|o| o.range::<str, _>((from, Bound::Unbounded)))
+            {
+                if left == 0 {
+                    more = true;
+                    break;
+                }
+                left -= 1;
+                last = Some(key);
+                let Some(order) = self.orders.get(key) else {
+                    continue;
+                };
+                let row = self.materialize_row(order);
+                if self.joined.get(key).map(Arc::as_ref) != Some(&row) {
+                    self.joined.insert(key.clone(), Arc::new(row));
+                    changed.push(key.clone());
+                }
+            }
+            if more {
+                pass.after = last.cloned().or(pass.after);
+                self.fan_out.push_front(pass);
+                break;
+            }
+            let through = match self.fan_out.front() {
+                Some(next) => next.cut.saturating_sub(1),
+                None => self.source_watermark,
+            };
+            self.published_watermark = self.published_watermark.max(through);
+        }
+        changed
+    }
+
+    pub fn upsert_order(&mut self, offset: u64, order: TradeOrder) {
         self.source_watermark = offset;
-        if let Some(prev_inst) = self
+        let moved_from = self
             .orders
             .get(&order.order_key)
-            .map(|p| p.instrument_id.clone())
-        {
-            if prev_inst != order.instrument_id {
-                self.remove_reverse(&prev_inst, &order.order_key);
-            }
+            .filter(|prev| prev.instrument_id != order.instrument_id)
+            .map(|prev| prev.instrument_id.clone());
+        if let Some(instrument) = moved_from {
+            self.remove_reverse(&instrument, &order.order_key);
         }
         if order.deleted {
             if let Some(prev) = self.orders.remove(&order.order_key) {
@@ -120,25 +191,45 @@ impl JoinEngine {
             }
             self.joined.remove(&order.order_key);
         } else {
-            self.orders.insert(order.order_key.clone(), order.clone());
             self.add_reverse(&order.instrument_id, &order.order_key);
             let row = self.materialize_row(&order);
-            self.joined.insert(order.order_key.clone(), row);
+            match self.joined.get_mut(&order.order_key) {
+                Some(shared) => match Arc::get_mut(shared) {
+                    Some(joined) => *joined = row,
+                    None => *shared = Arc::new(row),
+                },
+                None => {
+                    self.joined.insert(order.order_key.clone(), Arc::new(row));
+                }
+            }
+            match self.orders.get_mut(&order.order_key) {
+                Some(prev) => *prev = order,
+                None => {
+                    self.orders.insert(order.order_key.clone(), order);
+                }
+            }
         }
-        self.try_publish(offset);
-        Ok(())
+        if self.fan_out.is_empty() {
+            self.published_watermark = self.published_watermark.max(offset);
+        }
     }
 
     fn add_reverse(&mut self, instrument: &str, order_key: &str) {
+        if let Some(set) = self.reverse.get_mut(instrument) {
+            if !set.contains(order_key) {
+                set.insert(order_key.to_string());
+            }
+            return;
+        }
         self.reverse
             .entry(instrument.to_string())
             .or_default()
-            .push(order_key.to_string());
+            .insert(order_key.to_string());
     }
 
     fn remove_reverse(&mut self, instrument: &str, order_key: &str) {
         if let Some(v) = self.reverse.get_mut(instrument) {
-            v.retain(|k| k != order_key);
+            v.remove(order_key);
             if v.is_empty() {
                 self.reverse.remove(instrument);
             }
@@ -158,35 +249,11 @@ impl JoinEngine {
         }
     }
 
-    fn drain_fan_out_chunks(&mut self) -> Result<(), VoltsError> {
-        while let Some((instrument, cut)) = self.fan_out_queue.pop_front() {
-            let keys: Vec<String> = self.reverse.get(&instrument).cloned().unwrap_or_default();
-            for chunk in keys.chunks(self.chunk_budget) {
-                for order_key in chunk {
-                    if let Some(order) = self.orders.get(order_key) {
-                        let row = self.materialize_row(order);
-                        self.joined.insert(order_key.clone(), row);
-                    }
-                }
-                self.try_publish(cut);
-            }
-            if self.fan_out_queue.is_empty() {
-                self.pending_cut = None;
-                self.stale = false;
-                self.published_watermark = cut;
-            }
-        }
-        Ok(())
+    pub fn securities(&self) -> &BTreeMap<String, SecurityRef> {
+        &self.securities
     }
 
-    fn try_publish(&mut self, cut: u64) {
-        if self.fan_out_queue.is_empty() && self.pending_cut.is_none() {
-            self.published_watermark = self.published_watermark.max(cut);
-            self.stale = false;
-        }
-    }
-
-    pub fn joined(&self) -> &BTreeMap<String, JoinedOrder> {
+    pub fn joined(&self) -> &BTreeMap<String, Arc<JoinedOrder>> {
         &self.joined
     }
 
@@ -214,7 +281,7 @@ impl JoinEngine {
 pub fn scan_join(
     orders: &BTreeMap<String, TradeOrder>,
     securities: &BTreeMap<String, SecurityRef>,
-) -> BTreeMap<String, JoinedOrder> {
+) -> BTreeMap<String, Arc<JoinedOrder>> {
     let mut out = BTreeMap::new();
     for o in orders.values() {
         if o.deleted {
@@ -223,7 +290,7 @@ pub fn scan_join(
         let sec = securities.get(&o.instrument_id).filter(|s| !s.deleted);
         out.insert(
             o.order_key.clone(),
-            JoinedOrder {
+            Arc::new(JoinedOrder {
                 order_key: o.order_key.clone(),
                 desk: o.desk.clone(),
                 currency: o.currency.clone(),
@@ -231,7 +298,7 @@ pub fn scan_join(
                 quantity: o.quantity,
                 security_symbol: sec.map(|s| s.symbol.clone()),
                 security_price: sec.map(|s| s.price),
-            },
+            }),
         );
     }
     out

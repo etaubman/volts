@@ -36,7 +36,7 @@ flowchart TB
   ENG -.-> ORA
 ```
 
-Deep dive: [`docs/architecture/core-engine.md`](docs/architecture/core-engine.md) · Wire reference: [`docs/protocol.md`](docs/protocol.md)
+Deep dive: [`docs/architecture/core-engine.md`](docs/architecture/core-engine.md) · Wire reference: [`docs/protocol.md`](docs/protocol.md) · Wave 4 runbooks: [`docs/OPERATOR_RUNBOOK.md`](docs/OPERATOR_RUNBOOK.md), [`docs/AI_SOW_TOPICS.md`](docs/AI_SOW_TOPICS.md), [`docs/CONFIG_REFERENCE.md`](docs/CONFIG_REFERENCE.md) · Wave 10 turnkey: [`docs/WAVE10_TURNKEY.md`](docs/WAVE10_TURNKEY.md)
 
 ## Feature matrix vs reference broker (summary)
 
@@ -51,6 +51,15 @@ Deep dive: [`docs/architecture/core-engine.md`](docs/architecture/core-engine.md
 | Comparative perf ratios | `C04` lab | `C05` rejects claims without measured reference broker |
 
 Full matrix: [`docs/COVERAGE-MATRIX.md`](docs/COVERAGE-MATRIX.md) · [`spec/v1/coverage-matrix.json`](spec/v1/coverage-matrix.json)
+
+## Demo quickstart (Trader Desktop topology)
+
+```bash
+cargo run --locked -p volts-broker -- --demo
+# WebSocket ws://127.0.0.1:19851/v1/ws · admin http://127.0.0.1:19852/readyz
+curl -fsS http://127.0.0.1:19852/healthz | jq .
+curl -fsS http://127.0.0.1:19852/admin/v1/monitor | jq '.sowTopicCount,.latencyUs'
+```
 
 ## Quickstart (3 commands)
 
@@ -83,7 +92,7 @@ await s.send({
   rid: "sub-1",
   topic: "orders",
   mode: "snapshot_live",
-  filter: "/region = 'EMEA'",
+  where: "/region = 'EMEA'",
 });
 ```
 
@@ -101,12 +110,24 @@ await s.send({
 | **R5** | reference parity matrix & gap closure | `C01`–`C07`, `G01`–`G06`, `U08` |
 | **R6** | Production hardening, console completion, tail/chaos/soak/SDK gates | `R6_E2E`, `R6_TAIL`, `R6_CHAOS`, `R6_SOAK`, `R6_SDK`, `DESKTOP_ACCEPT` |
 
+## Health endpoints (admin listener)
+
+| Path | Purpose |
+| --- | --- |
+| `/healthz` | Liveness JSON |
+| `/livez` | Accepting traffic (not draining) |
+| `/readyz` | Readiness + demo `sowTopicCount` |
+| `/startupz` | Boot / topic visibility |
+| `/admin/v1/monitor` | Backend Monitor snapshot (counters, latency estimates, safety, multi-agent) |
+
 ## Verification gates
 
 ```bash
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 cargo test --workspace --locked
+cargo run --locked -p volts-xtask --release -- verify --id W10_TURNKEY
 cargo run --locked -p volts-xtask --release -- verify --id V02   # … through V24, P01–P07, B01–B08, U01–U08, C01–C07, G01–G06, X01–X15
 cargo run --locked -p volts-xtask --release -- verify --id R6_E2E
 cargo run --locked -p volts-xtask --release -- verify --id R6_TAIL

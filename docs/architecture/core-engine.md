@@ -64,7 +64,7 @@ Optional `--cluster-dir` enables leader election and replicated metadata. Only n
 
 ### SQL read-only admin engine
 
-`POST /admin/v1/sql` accepts bounded, read-only SQL over live view state (plans exposed to the console SQL Studio). Writes and DDL are rejected at the API.
+`POST /admin/v1/sql` accepts bounded, read-only SQL over current rows (plans exposed to the console SQL Studio). A query reads no further than its `LIMIT`, holds the topic for a bounded number of rows at a time, and `explain` reads no rows at all. Writes and DDL are rejected at the API.
 
 ### Tail-latency optimizations
 
@@ -72,8 +72,10 @@ Optional `--cluster-dir` enables leader election and replicated metadata. Only n
 |---|---|---|
 | Inverted subscription index | `volts-model::SubscriptionIndex` | `R6_TAIL` |
 | Filter-exit (OOF) fan-out regression tests | `volts-broker` integration tests | `R6_TAIL` |
-| Wire fast lane | `volts-broker::fastpath` | broker hot-path tests |
-| Instrumentation histograms | `volts-instrument` | evidence JSON under `target/evidence/` |
+| Wire fast lane (pooled frames, sharded topics, fan-out coalesce) | `volts-broker::fastpath` | `W9_HOTPATH`, `wave9_hotpath` tests |
+| Reusable binary codec + fast bookmarks | `volts-protocol::wave9` | `wave9_hotpath` tests |
+| Agent-bus dispatch scratch | `volts-agent::wave9` | `wave9_hotpath` tests |
+| Instrumentation histograms | `volts-instrument::wave9` | `W9_HOTPATH`, evidence JSON under `target/evidence/` |
 
 ## Client SDKs
 

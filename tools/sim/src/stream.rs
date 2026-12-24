@@ -69,7 +69,8 @@ pub async fn run_stream(cfg: StreamConfig) -> Result<()> {
             ),
             volts_model::StateMutation::Delete { key }
             | volts_model::StateMutation::DeleteIf { key, .. }
-            | volts_model::StateMutation::Expire { key, .. } => (key.clone(), None, true),
+            | volts_model::StateMutation::Expire { key, .. }
+            | volts_model::StateMutation::Evict { key, .. } => (key.clone(), None, true),
             volts_model::StateMutation::Patch {
                 key,
                 base_version,

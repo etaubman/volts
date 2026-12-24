@@ -21,6 +21,7 @@
 |---|---|---|
 | Torn active tail | Truncated last frame | Restart; no data loss for acknowledged prefix |
 | Interior checksum | `quarantined_interior` | Stop writes; copy segments aside; restore from verified backup |
+| Missing entries | `missing_entries_after_<offset>` | The journal ends short of the next checkpoint or skips entries. Stop writes; restore the missing segments or a verified backup |
 | Invalid snapshot | `checkpoint_invalid` | Fall back to older checkpoint + replay suffix |
 | ENOSPC / sync fail | write error, fenced partition | Free disk; never acknowledge weaker receipt level |
 

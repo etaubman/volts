@@ -1,0 +1,213 @@
+//! Announced loads: the subscribers get the manifests, the publishers run, and every
+//! subscriber's ledger is settled against what was submitted.
+
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use crate::manifest::{BodyFn, Ledger, Manifest, Plan, Verdict};
+use crate::publisher::{arrivals, now_ns, run_publishers, PubCfg, PubResult};
+use crate::scoreboard::{percentiles, worst_reader, Pct};
+use crate::{cpu_pct, find_u64, proc_sample};
+
+/// Delivery that makes no progress for this long has ended.
+const STALLED: Duration = Duration::from_millis(1_500);
+/// How long a complete subscriber keeps listening for messages it must not get.
+const LINGER: Duration = Duration::from_millis(100);
+/// Messages per connection that estimate how many an unthrottled load should announce.
+const PROBE_MESSAGES: u64 = 2_048;
+
+#[derive(Default)]
+struct Account {
+    ledger: Option<Ledger>,
+    lat_ns: Vec<u32>,
+    max_ns: u64,
+    last_rx: Option<Instant>,
+    /// Frames that arrived while no load was announced; charged to the next one.
+    strays: u64,
+}
+
+/// One subscriber's deliveries.
+#[derive(Default)]
+pub(crate) struct LatSink {
+    account: Mutex<Account>,
+    pub bytes: AtomicU64,
+}
+
+impl LatSink {
+    fn announce(&self, topic: &str, plan: &Plan) {
+        let mut a = self.account.lock().expect("sink");
+        a.ledger = Some(Ledger::new(topic, &plan.manifests));
+    }
+
+    pub fn record(&self, text: &str) {
+        let now = now_ns();
+        self.bytes.fetch_add(text.len() as u64, Ordering::Relaxed);
+        if !text.contains("\"op\":\"UPSERT\"") {
+            return;
+        }
+        let mut a = self.account.lock().expect("sink");
+        let Some(ledger) = a.ledger.as_mut() else {
+            a.strays += 1;
+            return;
+        };
+        if !ledger.observe(text) {
+            return;
+        }
+        if let Some(ts) = find_u64(text, "\"_ts\":") {
+            let d = now.saturating_sub(ts);
+            a.lat_ns.push(d.min(u32::MAX as u64) as u32);
+            a.max_ns = a.max_ns.max(d);
+        }
+        a.last_rx = Some(Instant::now());
+    }
+
+    fn received(&self) -> u64 {
+        let a = self.account.lock().expect("sink");
+        a.ledger.as_ref().map_or(0, Ledger::received)
+    }
+}
+
+/// Wait until every sink has `expected` messages, or delivery stalls.
+async fn wait_for_delivery(sinks: &[Arc<LatSink>], expected: u64, max_wait: Duration) {
+    let start = Instant::now();
+    let mut last_total = 0u64;
+    let mut stable_since = Instant::now();
+    while start.elapsed() < max_wait {
+        let received: Vec<u64> = sinks.iter().map(|s| s.received()).collect();
+        if received.iter().all(|n| *n >= expected) {
+            return;
+        }
+        let total = received.iter().sum();
+        if total != last_total {
+            last_total = total;
+            stable_since = Instant::now();
+        } else if stable_since.elapsed() > STALLED {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct LoadCfg {
+    pub topic: String,
+    pub publishers: usize,
+    /// Per publisher; `None` is unthrottled.
+    pub rate: Option<f64>,
+    pub secs: f64,
+    pub window: u64,
+    pub track_ack: bool,
+}
+
+#[derive(Debug, Default, Clone)]
+pub(crate) struct Loaded {
+    pub res: PubResult,
+    /// All subscribers together.
+    pub verdict: Verdict,
+    pub e2e: Pct,
+    pub worst_reader: Pct,
+    /// From the last reply to the last delivery.
+    pub drain_secs: f64,
+    pub cpu: f64,
+}
+
+/// Run `cfg` for about `cfg.secs` into `sinks`, all subscribed to `cfg.topic`. The length of
+/// an unthrottled load has to be announced as well, so a short load measures the rate first;
+/// it counts toward the verdict only.
+pub(crate) async fn run_load(
+    url: &str,
+    pid: u32,
+    sinks: &[Arc<LatSink>],
+    cfg: &LoadCfg,
+    body: impl Fn(usize, Manifest) -> BodyFn,
+) -> Loaded {
+    let mut probe = Loaded::default();
+    let count = match cfg.rate {
+        Some(rate) => arrivals(rate, Duration::from_secs_f64(cfg.secs)),
+        None => {
+            let plan = Plan::new(&cfg.topic, cfg.publishers, PROBE_MESSAGES, &body);
+            probe = run_plan(url, pid, sinks, cfg, &plan).await;
+            let rate = probe.res.acked as f64 / probe.res.ack_secs.max(1e-3);
+            ((rate * cfg.secs / cfg.publishers as f64) as u64).max(PROBE_MESSAGES)
+        }
+    };
+    let plan = Plan::new(&cfg.topic, cfg.publishers, count, &body);
+    let mut out = run_plan(url, pid, sinks, cfg, &plan).await;
+    out.res.errors += probe.res.errors;
+    let (required, received) = (out.verdict.expected, out.verdict.received);
+    out.verdict.absorb(probe.verdict);
+    (out.verdict.expected, out.verdict.received) = (required, received);
+    out
+}
+
+async fn publish(url: &str, cfg: &LoadCfg, plan: &Plan) -> PubResult {
+    run_publishers(url, plan.manifests.len(), |p| PubCfg {
+        topic: cfg.topic.clone(),
+        rate: cfg.rate,
+        duration: Duration::from_secs_f64(cfg.secs),
+        total: cfg.rate.is_none().then_some(plan.manifests[p].count),
+        window: cfg.window,
+        body: plan.body(p),
+        track_ack: cfg.track_ack,
+    })
+    .await
+}
+
+/// Publish `plan` unthrottled, for a topic that is read back later.
+pub(crate) async fn publish_all(url: &str, plan: &Plan) -> PubResult {
+    let cfg = LoadCfg {
+        topic: plan.manifests[0].topic.clone(),
+        publishers: plan.manifests.len(),
+        rate: None,
+        secs: 0.0,
+        window: 4_096,
+        track_ack: false,
+    };
+    publish(url, &cfg, plan).await
+}
+
+/// Publish `plan` (which must fit `cfg`) and settle every sink against it.
+pub(crate) async fn run_plan(
+    url: &str,
+    pid: u32,
+    sinks: &[Arc<LatSink>],
+    cfg: &LoadCfg,
+    plan: &Plan,
+) -> Loaded {
+    for s in sinks {
+        s.announce(&cfg.topic, plan);
+    }
+    let p0 = proc_sample(pid);
+    let res = publish(url, cfg, plan).await;
+    let replied = Instant::now();
+    wait_for_delivery(sinks, res.acked, Duration::from_secs(30)).await;
+    let p1 = proc_sample(pid);
+    tokio::time::sleep(LINGER).await;
+
+    let expected = plan.expect(&res.submitted, |_, _| true);
+    let mut out = Loaded {
+        cpu: cpu_pct(p0, p1),
+        ..Default::default()
+    };
+    let (mut lat, mut max_ns, mut last_rx, mut readers) = (Vec::new(), 0, None, Vec::new());
+    for s in sinks {
+        let mut a = std::mem::take(&mut *s.account.lock().expect("sink"));
+        if let Some(ledger) = &a.ledger {
+            let mut v = ledger.settle(&expected);
+            v.unexpected += a.strays;
+            out.verdict.absorb(v);
+        }
+        readers.push(percentiles(&mut a.lat_ns, a.max_ns));
+        max_ns = max_ns.max(a.max_ns);
+        lat.append(&mut a.lat_ns);
+        last_rx = last_rx.max(a.last_rx);
+    }
+    out.e2e = percentiles(&mut lat, max_ns);
+    out.worst_reader = worst_reader(readers);
+    out.drain_secs = last_rx.map_or(0.0, |t: Instant| {
+        t.saturating_duration_since(replied).as_secs_f64()
+    });
+    out.res = res;
+    out
+}

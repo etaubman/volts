@@ -19,8 +19,8 @@ async fn broker_pair() -> (Arc<BrokerRuntime>, u16) {
     };
     let rt = Arc::new(BrokerRuntime::new(config).unwrap());
     let ready = Arc::new(AtomicBool::new(true));
-    let ws_state = rt.app_state(ready.clone());
-    let admin_state = rt.app_state(ready);
+    let ws_state = rt.app_state(ready.clone(), None);
+    let admin_state = rt.app_state(ready, None);
     tokio::spawn({
         let rt = rt.clone();
         async move { rt.run_ws(ws_state).await }

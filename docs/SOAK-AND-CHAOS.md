@@ -20,7 +20,7 @@ cargo run --locked -p volts-xtask --release -- verify --id R6_SOAK
 
 | Gate | Purpose |
 |---|---|
-| `R6_CHAOS` | Multi-process 3-node file-lock cluster, `SIGKILL` leader, disk pressure, bookmark `RESUME` |
+| `R6_CHAOS` | Multi-process 3-node file-lock cluster, `SIGKILL` leader and restart it from disk, rolling restart with epoch fencing, disk pressure, bookmark `RESUME`; broker exit codes are in the evidence |
 | `R6_SOAK` | Sustained publish soak with p50/p99/p99.9/p99.99 and RSS growth bounds |
 | `R6_SDK` | C/C++/Python/Java/C# wire conformance matrix |
 
@@ -28,7 +28,7 @@ cargo run --locked -p volts-xtask --release -- verify --id R6_SOAK
 
 ```bash
 cargo build -p volts-broker --release --locked
-cargo test -p volts-broker r6_chaos --release --locked -- --nocapture --test-threads=1
+cargo test -p volts-broker --test r6_chaos_multiprocess --test rolling_restart_fencing --release --locked -- --nocapture --test-threads=1
 
 export VOLTS_FULL=1   # optional full-scale soak (longer)
 cargo run --locked -p volts-xtask --release -- verify --id R6_CHAOS

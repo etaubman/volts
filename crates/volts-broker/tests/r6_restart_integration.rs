@@ -2,10 +2,16 @@
 
 use std::sync::Arc;
 
+use serde_json::json;
 use tempfile::TempDir;
-use volts_broker::{BrokerConfig, BrokerRuntime, DurableLane};
+use volts_broker::{load_service_snapshot, persist_service_snapshot};
 use volts_model::Filter;
 use volts_policy::AuthEpoch;
+
+#[path = "support/node.rs"]
+mod node;
+
+use node::{publish, session, Broker, Rows};
 
 fn publish_sample(engine: &mut volts_broker::Engine) {
     let rid = "r1";
@@ -23,76 +29,57 @@ fn publish_sample(engine: &mut volts_broker::Engine) {
         .expect("publish");
 }
 
-#[test]
-fn r6_restart_preserves_durable_sow_views_policy_queue() {
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn r6_restart_preserves_durable_sow_views_policy_queue() {
     let tmp = TempDir::new().expect("tmpdir");
-    let data_dir = tmp.path().to_path_buf();
-    let config = BrokerConfig {
-        data_dir: Some(data_dir.clone()),
-        generation: "g-r6".into(),
-        ..Default::default()
-    };
-    let runtime = BrokerRuntime::new(config.clone()).unwrap();
-    {
-        let mut eng = runtime.engine.blocking_write();
-        publish_sample(&mut eng);
-        assert_eq!(eng.committed_offset(), 1);
+    let start = || Broker::start("broker", 38700, 38800, Some(tmp.path()), &[]);
+    let doc = json!({
+        "region": "EMEA",
+        "status": "WORKING",
+        "filled": "10",
+        "desk": "d1",
+        "currency": "USD",
+        "instrument_id": "INS1",
+        "quantity": 100
+    });
+    let rows = Rows::from([("o-1".to_string(), doc.clone())]);
+
+    let broker = start();
+    let ack = publish(&mut session(&broker.ws_url()).await, "orders", "o-1", &doc).await;
+    assert_eq!(ack["level"], "APPLIED", "{ack}");
+    let views = broker.get("/admin/v1/views?topic=orders");
+    assert_ne!(views["grouped"], json!([]), "{views}");
+    broker.stop();
+
+    // No admin call changes the policy bundle or enqueues work, so put them in the state
+    // the stopped process left; the next one has to load them and write them out again.
+    let mut state = load_service_snapshot(tmp.path());
+    state.policy.revision = 2;
+    state.policy.epoch = AuthEpoch(2);
+    state.queue.stats.enqueued = 1;
+    let path = tmp.path().join("service_snapshot.json");
+    persist_service_snapshot(&path, &state).expect("persist");
+
+    for _ in 0..2 {
+        let broker = start();
+        assert_eq!(broker.committed("orders"), 1, "SOW offset after restart");
+        broker.assert_rows("orders", &rows).await;
+        assert_eq!(broker.get("/admin/v1/views?topic=orders"), views);
+        let policy = broker.get("/admin/v1/policy");
+        assert_eq!(policy["epoch"], 2, "{policy}");
+        assert_eq!(policy["revision"], 2, "{policy}");
+        let queues = broker.get("/admin/v1/queues");
+        assert_eq!(queues["stats"]["enqueued"], 1, "{queues}");
+        assert_eq!(broker.get("/admin/v1/audit")["chainValid"], true);
+        let written = std::fs::metadata(&path).unwrap().modified().unwrap();
+        broker.stop();
+        // Without SIGTERM the process is killed and cannot write it.
+        let rewritten = std::fs::metadata(&path).unwrap().modified().unwrap() > written;
         assert!(
-            eng.durable_lane().is_some(),
-            "durable lane must be attached"
+            rewritten || !cfg!(unix),
+            "shutdown writes the service state"
         );
-        let cut = eng.committed_offset();
-        let checksum = eng.restore_live_views_checksum(cut);
-        assert!(!checksum.is_empty());
-
-        let mut policy = runtime.service.policy.lock().expect("policy");
-        let mut bundle = policy.bundle().clone();
-        bundle.revision = 2;
-        bundle.epoch = AuthEpoch(2);
-        policy.reload(bundle).expect("reload");
-
-        runtime
-            .service
-            .queue
-            .lock()
-            .expect("queue")
-            .enqueue(volts_storage::queue::QueueItem {
-                id: "task-1".into(),
-                queue: "default".into(),
-                priority: 0,
-                enqueue_offset: 1,
-                eligible_at_ns: 0,
-                payload_digest: "d".into(),
-                attempts: 0,
-            });
     }
-    runtime.persist_service_state().expect("persist");
-
-    drop(runtime);
-
-    let runtime2 = BrokerRuntime::new(config).unwrap();
-    let eng = runtime2.engine.blocking_read();
-    assert_eq!(eng.committed_offset(), 1, "SOW offset after restart");
-    assert!(eng.state.row("o-1").is_some());
-
-    let policy_epoch = runtime2.service.policy.lock().expect("policy").epoch().0;
-    assert_eq!(policy_epoch, 2, "policy epoch survives restart");
-
-    let queue_len = runtime2
-        .service
-        .queue
-        .lock()
-        .expect("queue")
-        .stats()
-        .enqueued;
-    assert_eq!(queue_len, 1, "queue enqueue count");
-
-    let audit_ok = runtime2.service.audit.lock().expect("audit").verify_chain();
-    assert!(audit_ok || runtime2.service.audit.lock().unwrap().is_empty());
-
-    let lane = DurableLane::open(&data_dir, "g-r6").expect("open lane");
-    let part = lane.partition.lock().expect("partition");
-    assert_eq!(part.store.committed_offset(), 1);
 }
 
 #[test]
@@ -104,6 +91,7 @@ fn r6_indexed_fanout_and_view_subscriptions() {
         Arc::new(volts_broker::Counters::default()),
         10_000,
         8,
+        512,
     );
     let filter = Filter::parse("/region = 'EMEA'").expect("filter");
     let frames = engine

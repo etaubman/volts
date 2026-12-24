@@ -1,33 +1,1009 @@
-use std::collections::HashMap;
-use std::sync::atomic::Ordering;
+//! Single-writer topic engine: SOW, content-filtered fan-out, bookmark replay, conflation, expiry.
+//!
+//! Hot path per commit: one `try_prepare`, one document merge, one body serialization, an
+//! equality-indexed candidate lookup, and one borrowed filter evaluation (before/after) per
+//! candidate. Frames are pre-serialized text; slow subscribers never block the publisher.
+
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 use volts_model::{
-    transitions_for_mutation, AppliedTransition, ConflationEngine, DeliveryMode, Filter,
-    OracleState, OrderRow, PatchOp, RemovalReason, StateMutation, VolatilePartitionLog,
+    DeliveryMode, Filter, OracleState, OrderRow, PatchOp, PreparedMutation, RemovalReason, RowDoc,
+    StateMutation, VolatilePartitionLog,
 };
 use volts_types::{ErrorCode, VoltsError};
-use volts_views::{LiveViewStack, TradeOrder};
+use volts_views::{
+    GroupAgg, GroupKey, JoinedOrder, LiveViewStack, SecurityRef, TradeOrder, ViewChanges,
+};
 
+use crate::ack::{Ack, AckLevel};
+use crate::ai_wiring::{note_ai_publish, note_ai_slow_drop, slow_client_for_topic};
+use crate::bookmarks::CommitTimes;
+use crate::conflation::Conflator;
+use crate::doc::{self, apply_row_fields, Prior, StoredDoc};
 use crate::durable_lane::DurableLane;
-use crate::fastpath::WireFastLane;
+use crate::frame::{
+    delta_body, json_string, remove_body, splice, upsert_body, upsert_body_raw, ChangeBody,
+    LazyChecksum, OutFrame,
+};
+use crate::join_feed::{FeedCursor, FeedDelta, JoinFeed};
 use crate::metrics::Counters;
 use crate::routing::SubscriptionRouter;
+use crate::sow_index::{SowIndexes, MEMO_INDEX_MIN_ROWS};
+use crate::subscriber_delivery::{
+    held_change_bytes, is_protected_topic, CatchupSegment, DeliverySink, HeldChange, HoldBudget,
+    SlowClientKick, SlowClientPolicy, SlowClientState, SlowOutcome, SubscriberOutbound,
+};
+use crate::view_build::{RightSide, ViewBuild};
+use volts_storage::extras::{ProducerCheck, ProducerWindow, RowExtras, CLIENT_PRODUCER_PREFIX};
+use volts_storage::format::{EncodedJson, EntryExtras, JournalEntry, JournalOutcome};
+use volts_storage::partition::ShadowState;
+use volts_storage::ReceiptLevel;
+
+/// Per-topic ceiling; per-session limits are enforced by the protocol layer.
+pub const MAX_TOPIC_SUBSCRIPTIONS: usize = 100_000;
+/// Rows per SOW `ROWS` frame (keeps frames well under the 1 MiB client limit).
+pub const SNAPSHOT_CHUNK_ROWS: usize = 1_000;
+/// Document bytes after which a `ROWS` frame is sent short of its row limit. The row that
+/// crosses it is the frame's last, so one oversized row travels in a frame of its own size.
+pub const SNAPSHOT_CHUNK_BYTES: usize = 512 * 1024;
+/// Right-side changes read from the join feed at a time.
+const JOIN_FEED_STEP: usize = 1_024;
+/// Keys added to the eviction order by each commit in the last eighth before the key cap.
+/// More than 7, so that it is complete before the cap is reached.
+const EVICTION_ORDER_KEYS_PER_COMMIT: usize = 16;
+/// Orders rejoined after a security changed, by one commit and by one tick.
+const JOIN_ORDERS_PER_COMMIT: usize = 256;
+const JOIN_ORDERS_PER_TICK: usize = 4_096;
+/// SOW keys added to an unfinished memo index per tick.
+const INDEX_BUILD_SLICE_KEYS: usize = 1_024;
+/// Memo-index hits above this are left to a full scan: the key list is copied under the lock.
+const INDEXED_SNAPSHOT_MAX_KEYS: usize = 8_192;
+/// Default bound on live changes plus saved cut images one stepped snapshot holds.
+pub const DEFAULT_SNAPSHOT_HELD_LIMIT: usize = 1 << 18;
+/// Distinct keys a conflation window holds before it is flushed early.
+pub const DEFAULT_CONFLATION_MAX_KEYS: usize = 65_536;
+
+/// How a conflated (`LatestOnly`) subscription coalesces changes within its window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConflationOptions {
+    /// Payload paths (JSON pointers such as `/symbol`) whose values form the conflation
+    /// key; `None` conflates by SOW key. Removals are always kept per SOW key, so a
+    /// delete is never coalesced away by an update to another row with the same value.
+    pub key_paths: Option<Vec<String>>,
+    /// Distinct keys held in one window; reaching it flushes the window early.
+    pub max_keys: usize,
+}
+
+impl Default for ConflationOptions {
+    fn default() -> Self {
+        Self {
+            key_paths: None,
+            max_keys: DEFAULT_CONFLATION_MAX_KEYS,
+        }
+    }
+}
+
+impl ConflationOptions {
+    /// Conflation key of a change to `key` whose document is `doc`.
+    fn key_for(&self, key: &Arc<str>, doc: Option<&Value>, upsert: bool) -> Option<Arc<str>> {
+        let paths = self.key_paths.as_ref()?;
+        if !upsert {
+            return Some(Arc::from(format!("\u{0}{key}")));
+        }
+        let doc = doc?;
+        let mut out = String::new();
+        for (i, path) in paths.iter().enumerate() {
+            if i > 0 {
+                out.push('\u{1f}');
+            }
+            match doc.pointer(path)? {
+                Value::String(v) => out.push_str(v),
+                other => out.push_str(&other.to_string()),
+            }
+        }
+        Some(Arc::from(out))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Bookmark {
+    /// Replay the full retained history.
+    Epoch,
+    /// Live only, no replay.
+    Now,
+    /// Replay everything after this committed offset.
+    After(u64),
+}
+
+impl Bookmark {
+    /// Accepts `"EPOCH"`, `"NOW"`, `"0"`, `"123"`, `123`, or `{"0": "123"}`.
+    pub fn parse(v: &Value) -> Option<Self> {
+        match v {
+            Value::Number(n) => n.as_u64().map(Self::from_offset),
+            Value::String(s) => {
+                let s = s.trim();
+                if s.eq_ignore_ascii_case("EPOCH") {
+                    Some(Bookmark::Epoch)
+                } else if s.eq_ignore_ascii_case("NOW") {
+                    Some(Bookmark::Now)
+                } else {
+                    s.parse::<u64>().ok().map(Self::from_offset)
+                }
+            }
+            Value::Object(m) => m.get("0").and_then(Self::parse),
+            _ => None,
+        }
+    }
+
+    fn from_offset(n: u64) -> Self {
+        if n == 0 {
+            Bookmark::Epoch
+        } else {
+            Bookmark::After(n)
+        }
+    }
+
+    pub fn after_offset(self, committed: u64) -> u64 {
+        match self {
+            Bookmark::Epoch => 0,
+            Bookmark::Now => committed,
+            Bookmark::After(n) => n.min(committed),
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
-pub struct SubscriptionDef {
-    #[allow(dead_code)]
-    pub sid: String,
-    pub epoch: u32,
-    pub filter: Filter,
-    pub dseq: u64,
-    pub ended: bool,
-    #[allow(dead_code)]
+pub struct SubscribeOptions {
     pub delivery: DeliveryMode,
-    pub conflation: ConflationEngine,
-    pub conflation_clock_ms: u64,
+    /// Field-level deltas for records that stay in the result set.
+    pub delta: bool,
+    /// Replay from the transaction log instead of a SOW snapshot.
+    pub bookmark: Option<Bookmark>,
+    /// SOW snapshot before live updates (`sow_and_subscribe`); ignored with a bookmark.
+    pub snapshot: bool,
+    /// What to do when the subscriber cannot keep up with its queue.
+    pub slow_client: SlowClientPolicy,
+    /// Where a `disconnect` policy reports the subscription to its session.
+    pub slow_client_kick: Option<Arc<SlowClientKick>>,
+    /// Conflation key and window bound for `LatestOnly` delivery.
+    pub conflation: ConflationOptions,
+}
+
+impl Default for SubscribeOptions {
+    fn default() -> Self {
+        Self {
+            delivery: DeliveryMode::EveryEvent,
+            delta: false,
+            bookmark: None,
+            snapshot: true,
+            slow_client: SlowClientPolicy::default(),
+            slow_client_kick: None,
+            conflation: ConflationOptions::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+enum ReplayKind {
+    Upsert(Arc<str>),
+    Remove(Arc<str>),
+    /// Filter exit of a key whose membership before the bookmark is not yet known.
+    Unresolved,
+}
+
+impl ReplayKind {
+    fn size(&self) -> usize {
+        match self {
+            Self::Upsert(body) | Self::Remove(body) => body.len(),
+            Self::Unresolved => 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct ReplayItem {
+    kind: ReplayKind,
+}
+
+/// A non-matching update to a key first touched inside the replay window. The subscriber
+/// held the key iff the document at `prev_version` (its state at the bookmark) matched.
+#[derive(Debug, Clone)]
+struct PendingExit {
+    item: usize,
+    key: String,
+    offset: u64,
+    prev_version: u64,
+}
+
+/// Replay frames read from the WAL at a time, so a long replay does not have to fit in
+/// memory.
+const REPLAY_PAGE_BYTES: usize = 16 << 20;
+
+/// Replay progress carried from an out-of-lock WAL scan into [`Engine::subscribe`].
+#[derive(Debug, Default)]
+pub struct ReplayCursor {
+    items: VecDeque<ReplayItem>,
+    /// Size of the bodies in `items`.
+    bytes: usize,
+    through: u64,
+    /// Filter membership of keys touched in the replay window.
+    held: HashMap<String, bool>,
+    pending: Vec<PendingExit>,
+    /// A page has been read, so running past retention is no longer the bookmark's fault.
+    resumed: bool,
+}
+
+impl ReplayCursor {
+    pub fn starting_at(after: u64) -> Self {
+        Self {
+            through: after,
+            ..Default::default()
+        }
+    }
+
+    pub fn through(&self) -> u64 {
+        self.through
+    }
+
+    pub fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    fn push(&mut self, kind: ReplayKind) {
+        self.bytes += kind.size();
+        self.items.push_back(ReplayItem { kind });
+    }
+
+    fn offer(
+        &mut self,
+        filter: &Filter,
+        offset: u64,
+        mutation: &StateMutation,
+        payload: Option<&str>,
+        prev_version: Option<u64>,
+    ) {
+        self.through = self.through.max(offset);
+        let Some(key) = mutation.key() else {
+            return;
+        };
+        let key_json = json_string(key);
+        if mutation.is_removal() {
+            let held = match self.held.insert(key.to_string(), false) {
+                Some(held) => held,
+                // A removal journals the removed document, which is the key's state at
+                // the bookmark; without one, err toward a REMOVE (a no-op for the client).
+                None => {
+                    filter.is_match_all()
+                        || payload
+                            .and_then(|t| serde_json::from_str::<Value>(t).ok())
+                            .is_none_or(|doc| doc_matches(filter, key, &doc))
+                }
+            };
+            if held {
+                let reason = match mutation {
+                    StateMutation::Expire { .. } => "EXPIRE",
+                    StateMutation::Evict { .. } => "EVICT",
+                    _ => "DELETE",
+                };
+                self.push(ReplayKind::Remove(remove_body(offset, &key_json, reason)));
+            }
+            return;
+        }
+        let is_patch = matches!(
+            mutation,
+            StateMutation::Patch { .. } | StateMutation::PatchIf { .. }
+        );
+        let parsed_text: Option<Value>;
+        let doc: Option<&Value> = match payload {
+            Some(t) if is_patch || !filter.is_match_all() => {
+                parsed_text = serde_json::from_str(t).ok();
+                parsed_text.as_ref()
+            }
+            _ => None,
+        };
+        let derived;
+        let row = match mutation {
+            StateMutation::Replace(row) | StateMutation::ReplaceIf { row, .. } => row,
+            _ => match doc.and_then(|doc| order_from_json(key, doc).ok()) {
+                Some(r) => {
+                    derived = r;
+                    &derived
+                }
+                None => return,
+            },
+        };
+        if filter.matches_doc(row, doc) {
+            self.held.insert(key.to_string(), true);
+            let body = match (payload, doc) {
+                (Some(t), _) => upsert_body_raw(offset, &key_json, t, false),
+                (_, Some(doc)) => upsert_body(offset, &key_json, doc, false),
+                _ => upsert_body(offset, &key_json, &wire_doc(key, row, None), false),
+            };
+            self.push(ReplayKind::Upsert(body));
+            return;
+        }
+        match self.held.insert(key.to_string(), false) {
+            Some(true) => self.push(ReplayKind::Remove(remove_body(
+                offset,
+                &key_json,
+                "FILTER_EXIT",
+            ))),
+            Some(false) => {}
+            None => {
+                if let Some(prev_version) = prev_version.filter(|v| *v > 0) {
+                    self.pending.push(PendingExit {
+                        item: self.items.len(),
+                        key: key.to_string(),
+                        offset,
+                        prev_version,
+                    });
+                    self.push(ReplayKind::Unresolved);
+                }
+            }
+        }
+    }
+
+    /// Resolve pending filter exits with the document `lookup` finds at each previous
+    /// version; a version it cannot find gets a REMOVE (a no-op for a client without it).
+    fn resolve(&mut self, filter: &Filter, mut lookup: impl FnMut(u64) -> Option<Value>) {
+        for p in std::mem::take(&mut self.pending) {
+            let held = lookup(p.prev_version).is_none_or(|doc| doc_matches(filter, &p.key, &doc));
+            if held {
+                let kind =
+                    ReplayKind::Remove(remove_body(p.offset, &json_string(&p.key), "FILTER_EXIT"));
+                self.bytes += kind.size();
+                self.items[p.item].kind = kind;
+            }
+        }
+    }
+
+    /// The first `n` replay items as `UPSERT`/`REMOVE` bodies, removed from the cursor
+    /// (exits must be resolved first).
+    fn take_frames(&mut self, n: usize) -> Vec<(&'static str, Arc<str>)> {
+        debug_assert!(self.pending.is_empty());
+        let n = n.min(self.items.len());
+        let bytes = &mut self.bytes;
+        self.items
+            .drain(..n)
+            .inspect(|item| *bytes -= item.kind.size())
+            .filter_map(|item| match item.kind {
+                ReplayKind::Upsert(body) => Some(("UPSERT", body)),
+                ReplayKind::Remove(body) => Some(("REMOVE", body)),
+                ReplayKind::Unresolved => None,
+            })
+            .collect()
+    }
+
+    /// Replayed `UPSERT`/`REMOVE` bodies in order (resolved exits only).
+    fn into_frames(self) -> impl Iterator<Item = (&'static str, Arc<str>)> {
+        self.items.into_iter().filter_map(|item| match item.kind {
+            ReplayKind::Upsert(body) => Some(("UPSERT", body)),
+            ReplayKind::Remove(body) => Some(("REMOVE", body)),
+            ReplayKind::Unresolved => None,
+        })
+    }
+}
+
+/// The document the retained entry at `version` produced, if still in memory.
+fn retained_doc(log: &VolatilePartitionLog, version: u64) -> Option<Value> {
+    let entry = log.get(version)?;
+    match (&entry.payload, &entry.mutation) {
+        (Some(text), _) => serde_json::from_str(text).ok(),
+        (None, StateMutation::Replace(row) | StateMutation::ReplaceIf { row, .. }) => {
+            Some(wire_doc(&row.key, row, None))
+        }
+        _ => None,
+    }
+}
+
+fn doc_matches(filter: &Filter, key: &str, doc: &Value) -> bool {
+    order_from_json(key, doc).is_ok_and(|row| filter.matches_doc(&row, Some(doc)))
+}
+
+/// The next part of a replay that only the WAL holds, read without the topic's lock.
+#[derive(Debug)]
+pub struct ReplayPage {
+    dir: PathBuf,
+    filter: Filter,
+    through: u64,
+    max_bytes: usize,
+    cursor: ReplayCursor,
+}
+
+impl ReplayPage {
+    /// Read entries until the frames they produce reach the page size or the end of the
+    /// part, whichever comes first (blocking).
+    pub fn read(mut self) -> Result<ReplayCursor, VoltsError> {
+        replay_page(
+            &self.dir,
+            &self.filter,
+            self.through,
+            self.max_bytes,
+            &mut self.cursor,
+        )?;
+        Ok(self.cursor)
+    }
+}
+
+/// Scan journal entries after `cursor.through`, up to `through` or until about `max_bytes`
+/// of frames are waiting in `cursor`, then resolve filter exits against the documents the
+/// WAL holds at earlier versions.
+fn replay_page(
+    dir: &Path,
+    filter: &Filter,
+    through: u64,
+    max_bytes: usize,
+    cursor: &mut ReplayCursor,
+) -> Result<(), VoltsError> {
+    let after = cursor.through;
+    let resumed = std::mem::replace(&mut cursor.resumed, true);
+    let expired = |message: String| VoltsError::Coded {
+        code: ErrorCode::CursorExpired,
+        message,
+        retryable: resumed,
+    };
+    let wal_err = |e: volts_storage::journal::JournalError| VoltsError::Coded {
+        code: ErrorCode::Busy,
+        message: format!("wal replay: {e}"),
+        retryable: true,
+    };
+    // Checked before and after the scan: compaction may delete segments meanwhile.
+    let compacted_past = || {
+        let earliest = volts_storage::journal::earliest_offset(dir).unwrap_or(1);
+        (earliest > after + 1).then(|| {
+            expired(format!(
+                "offset {after} is older than the retained WAL (from {earliest})"
+            ))
+        })
+    };
+    if let Some(e) = compacted_past() {
+        return Err(e);
+    }
+    let mut full = false;
+    volts_storage::journal::scan_entries_after_text(dir, after, through, |entry, doc| {
+        if matches!(
+            entry.outcome,
+            volts_storage::format::JournalOutcome::Applied { .. }
+        ) {
+            cursor.offer(
+                filter,
+                entry.offset,
+                &entry.mutation,
+                doc,
+                entry.prev_version,
+            );
+            full = cursor.bytes >= max_bytes;
+        }
+        !full
+    })
+    .map_err(wal_err)?;
+    if let Some(e) = compacted_past() {
+        return Err(e);
+    }
+    if !full && cursor.through < through {
+        return Err(expired(format!(
+            "journal ends at {} before {through}",
+            cursor.through
+        )));
+    }
+    if !cursor.pending.is_empty() {
+        let wanted = cursor.pending.iter().map(|p| p.prev_version).collect();
+        let mut docs: HashMap<u64, Value> = HashMap::new();
+        volts_storage::journal::read_entries_at(dir, &wanted, |entry| {
+            if !matches!(
+                entry.outcome,
+                volts_storage::format::JournalOutcome::Applied { .. }
+            ) {
+                return;
+            }
+            let doc = match (entry.payload, &entry.mutation) {
+                (Some(doc), _) => Some(doc),
+                (None, StateMutation::Replace(row) | StateMutation::ReplaceIf { row, .. }) => {
+                    Some(wire_doc(&row.key, row, None))
+                }
+                _ => None,
+            };
+            if let Some(doc) = doc {
+                docs.insert(entry.offset, doc);
+            }
+        })
+        .map_err(wal_err)?;
+        cursor.resolve(filter, |v| docs.get(&v).cloned());
+    }
+    Ok(())
+}
+
+/// A client write checked and shaped before the topic is locked for it.
+#[derive(Debug)]
+pub struct PreparedWrite {
+    mutation: StateMutation,
+    data: Option<Value>,
+    expiration: Option<Duration>,
+}
+
+impl PreparedWrite {
+    /// `expiration` is the per-message SOW expiration (reference broker `expiration`).
+    pub fn publish(
+        key: String,
+        data: Option<Value>,
+        delete: bool,
+        expected_version: Option<u64>,
+        expiration: Option<Duration>,
+    ) -> Result<Self, VoltsError> {
+        let mutation = if delete {
+            match expected_version {
+                Some(expected) => StateMutation::DeleteIf {
+                    key,
+                    expected_version: Some(expected),
+                },
+                None => StateMutation::Delete { key },
+            }
+        } else {
+            let row = match data.as_ref() {
+                Some(d) => order_from_json(&key, d)?,
+                None => {
+                    return Err(VoltsError::Coded {
+                        code: ErrorCode::BadSchema,
+                        message: "missing data".into(),
+                        retryable: false,
+                    })
+                }
+            };
+            match expected_version {
+                Some(expected) => StateMutation::ReplaceIf {
+                    row,
+                    expected_version: Some(expected),
+                },
+                None => StateMutation::Replace(row),
+            }
+        };
+        Ok(Self {
+            mutation,
+            data,
+            expiration,
+        })
+    }
+
+    pub fn patch(
+        key: String,
+        base_version: u64,
+        ops: Vec<PatchOp>,
+        expected_version: Option<u64>,
+    ) -> Self {
+        let mutation = match expected_version {
+            Some(expected) => StateMutation::PatchIf {
+                key,
+                base_version,
+                expected_version: Some(expected),
+                ops,
+            },
+            None => StateMutation::Patch {
+                key,
+                base_version,
+                ops,
+            },
+        };
+        Self {
+            mutation,
+            data: None,
+            expiration: None,
+        }
+    }
+}
+
+/// A snapshot row's `data`.
+#[derive(Debug)]
+pub enum RowData {
+    /// Compact JSON, spliced as is.
+    Text(Arc<str>),
+    Doc(Arc<Value>),
+    Joined(Arc<JoinedOrder>),
+    Group(GroupKey, GroupAgg),
+}
+
+impl RowData {
+    /// Encoded size: exact for text, a guess for a document not encoded yet.
+    fn size_hint(&self) -> usize {
+        match self {
+            RowData::Text(t) => t.len(),
+            _ => 160,
+        }
+    }
+}
+
+/// Frames returned from subscribe; `Rows` are rendered by the caller outside the topic lock.
+#[derive(Debug)]
+pub enum PendingFrame {
+    Ready(OutFrame),
+    Rows {
+        sid_json: Arc<str>,
+        epoch: u32,
+        dseq: u64,
+        rows: Vec<(String, u64, RowData)>,
+    },
+}
+
+impl PendingFrame {
+    pub fn render(self) -> OutFrame {
+        match self {
+            PendingFrame::Ready(f) => f,
+            PendingFrame::Rows {
+                sid_json,
+                epoch,
+                dseq,
+                rows,
+            } => {
+                let size: usize = rows
+                    .iter()
+                    .map(|(key, _, data)| 48 + key.len() + data.size_hint())
+                    .sum();
+                let mut buf: Vec<u8> = Vec::with_capacity(64 + sid_json.len() + size);
+                buf.extend_from_slice(b"{\"op\":\"ROWS\",\"sid\":");
+                buf.extend_from_slice(sid_json.as_bytes());
+                buf.extend_from_slice(b",\"epoch\":");
+                buf.extend_from_slice(itoa::Buffer::new().format(epoch).as_bytes());
+                buf.extend_from_slice(b",\"dseq\":\"");
+                buf.extend_from_slice(itoa::Buffer::new().format(dseq).as_bytes());
+                buf.extend_from_slice(b"\",\"rows\":[");
+                for (i, (key, version, data)) in rows.iter().enumerate() {
+                    if i > 0 {
+                        buf.push(b',');
+                    }
+                    buf.extend_from_slice(b"{\"key\":");
+                    let _ = serde_json::to_writer(&mut buf, key);
+                    buf.extend_from_slice(b",\"version\":\"");
+                    buf.extend_from_slice(itoa::Buffer::new().format(*version).as_bytes());
+                    buf.extend_from_slice(b"\",\"data\":");
+                    match data {
+                        RowData::Text(t) => buf.extend_from_slice(t.as_bytes()),
+                        RowData::Doc(d) => {
+                            let _ = serde_json::to_writer(&mut buf, d.as_ref());
+                        }
+                        RowData::Joined(row) => {
+                            let _ = serde_json::to_writer(&mut buf, &joined_row_doc(row));
+                        }
+                        RowData::Group(key, agg) => {
+                            let _ = serde_json::to_writer(&mut buf, &group_row_doc(key, agg));
+                        }
+                    }
+                    buf.push(b'}');
+                }
+                buf.extend_from_slice(b"]}");
+                OutFrame::from_text(String::from_utf8(buf).unwrap_or_default())
+            }
+        }
+    }
+}
+
+/// Expirations per [`Engine::tick`]; the rest stay queued for the next one.
+pub const MAX_EXPIRIES_PER_TICK: usize = 256;
+/// Conflated and backlogged frames sent per [`Engine::tick`], across subscriptions.
+const MAX_FRAMES_PER_TICK: usize = 4_096;
+/// Conflated frames of one subscription sent per tick, and per commit that reaches it.
+const CONFLATED_PER_TICK: usize = 1_024;
+const CONFLATED_PER_COMMIT: usize = 64;
+/// Tombstone / history rows removed per retention pass (slice-bounded GC).
+pub const SOW_HISTORY_PRUNE_BUDGET: usize = 2_048;
+
+/// One authoritative SOW expiry deadline per key. Replacing or removing a key cancels its
+/// previous deadline, so the timer count is bounded by live expiring keys on primaries and
+/// replicas alike (replicas keep the primary's deadlines but never fire them).
+#[derive(Debug, Default)]
+struct ExpiryTimers {
+    by_key: HashMap<String, (Instant, u64)>,
+    due: std::collections::BTreeSet<(Instant, u64, String)>,
+}
+
+impl ExpiryTimers {
+    fn len(&self) -> usize {
+        self.by_key.len()
+    }
+
+    #[cfg(test)]
+    fn is_empty(&self) -> bool {
+        self.by_key.is_empty()
+    }
+
+    fn clear(&mut self) {
+        self.by_key.clear();
+        self.due.clear();
+    }
+
+    fn set(&mut self, key: &str, at: Instant, version: u64) {
+        if let Some((old_at, old_version)) = self.by_key.insert(key.to_string(), (at, version)) {
+            self.due.remove(&(old_at, old_version, key.to_string()));
+        }
+        self.due.insert((at, version, key.to_string()));
+    }
+
+    fn cancel(&mut self, key: &str) {
+        if let Some((at, version)) = self.by_key.remove(key) {
+            self.due.remove(&(at, version, key.to_string()));
+        }
+    }
+
+    fn next_due(&self, now: Instant) -> bool {
+        self.due.first().is_some_and(|(at, _, _)| *at <= now)
+    }
+
+    /// Up to `limit` due `(key, version)` timers, earliest first, removed from the set.
+    fn take_due(&mut self, now: Instant, limit: usize) -> Vec<(String, u64)> {
+        let mut out = Vec::new();
+        while out.len() < limit && self.next_due(now) {
+            let Some((_, version, key)) = self.due.pop_first() else {
+                break;
+            };
+            self.by_key.remove(&key);
+            out.push((key, version));
+        }
+        out
+    }
+
+    #[cfg(test)]
+    fn peek(&self) -> Option<(Instant, u64, &str)> {
+        self.due.first().map(|(at, v, k)| (*at, *v, k.as_str()))
+    }
+}
+
+/// A full-scan SOW snapshot or a bookmark replay in progress (see
+/// [`Engine::snapshot_step`]).
+#[derive(Debug)]
+pub struct SnapshotScan {
+    id: u64,
+    sid: String,
+    state_epoch: u64,
+    cut: u64,
+    kind: ScanKind,
+}
+
+#[derive(Debug)]
+enum ScanKind {
+    Sow(SnapshotRows),
+    /// The keys a memo index selected at the cut. A key that enters the filter later is a
+    /// change after the cut, which the subscription holds like any other.
+    Indexed {
+        rows: SnapshotRows,
+        keys: std::vec::IntoIter<Arc<str>>,
+    },
+    /// Replay of `(bookmark, cut]`: WAL pages read outside the lock, then the volatile log
+    /// read in chunks, while live changes wait behind a barrier.
+    Replay {
+        cursor: ReplayCursor,
+        emitted: usize,
+    },
+}
+
+impl SnapshotScan {
+    pub fn is_replay(&self) -> bool {
+        matches!(self.kind, ScanKind::Replay { .. })
+    }
+
+    /// Continue a replay with the page [`Engine::take_replay_page`] asked for.
+    pub fn resume(&mut self, read: ReplayCursor) {
+        if let ScanKind::Replay { cursor, .. } = &mut self.kind {
+            *cursor = read;
+        }
+    }
+}
+
+/// Snapshot rows batched into `ROWS` frames of up to [`SNAPSHOT_CHUNK_ROWS`] rows and about
+/// [`SNAPSHOT_CHUNK_BYTES`].
+#[derive(Debug)]
+struct SnapshotRows {
+    sid_json: Arc<str>,
+    epoch: u32,
+    chunk: Vec<(String, u64, RowData)>,
+    chunk_bytes: usize,
+    count: usize,
+}
+
+impl SnapshotRows {
+    fn new(sid_json: Arc<str>, epoch: u32) -> Self {
+        Self {
+            sid_json,
+            epoch,
+            chunk: Vec::new(),
+            chunk_bytes: 0,
+            count: 0,
+        }
+    }
+
+    /// Add `key` if it matches; returns whether a full chunk is ready.
+    fn offer(
+        &mut self,
+        key: &str,
+        row: &OrderRow,
+        filter: &Filter,
+        store: &volts_model::OwnerStore,
+        payloads: &HashMap<String, StoredDoc>,
+    ) -> bool {
+        let doc = payloads.get(key);
+        if !filter.matches_doc(row, doc.map(|d| d.value.as_ref())) {
+            return false;
+        }
+        let version = store.versions.get(key).copied().unwrap_or(0);
+        self.add(key, row, doc, version)
+    }
+
+    /// Add `key` as `row` / `doc` at `version` if it matches.
+    fn offer_image(
+        &mut self,
+        key: &str,
+        row: &OrderRow,
+        doc: Option<&StoredDoc>,
+        version: u64,
+        filter: &Filter,
+    ) -> bool {
+        if !filter.matches_doc(row, doc.map(|d| d.value.as_ref())) {
+            return false;
+        }
+        self.add(key, row, doc, version)
+    }
+
+    fn add(&mut self, key: &str, row: &OrderRow, doc: Option<&StoredDoc>, version: u64) -> bool {
+        let data = match doc {
+            Some(d) => RowData::Text(d.text.clone()),
+            None => RowData::Doc(Arc::new(wire_doc(key, row, None))),
+        };
+        self.push(key.to_string(), version, data)
+    }
+
+    /// Add an already-rendered row; returns whether a full chunk is ready.
+    fn push(&mut self, key: String, version: u64, data: RowData) -> bool {
+        self.chunk_bytes += key.len() + data.size_hint();
+        self.chunk.push((key, version, data));
+        self.count += 1;
+        self.chunk.len() >= SNAPSHOT_CHUNK_ROWS || self.chunk_bytes >= SNAPSHOT_CHUNK_BYTES
+    }
+
+    fn take_chunk(&mut self, dseq: &mut u64) -> PendingFrame {
+        let frame = PendingFrame::Rows {
+            sid_json: self.sid_json.clone(),
+            epoch: self.epoch,
+            dseq: *dseq,
+            rows: std::mem::take(&mut self.chunk),
+        };
+        self.chunk_bytes = 0;
+        *dseq += 1;
+        frame
+    }
+
+    /// Flush the partial chunk; returns the total row count.
+    fn finish(&mut self, frames: &mut Vec<PendingFrame>, dseq: &mut u64) -> usize {
+        if !self.chunk.is_empty() {
+            frames.push(self.take_chunk(dseq));
+        }
+        self.count
+    }
+}
+
+fn snapshot_end(sid: &str, epoch: u32, dseq: &mut u64, cut: u64, count: usize) -> PendingFrame {
+    let frame = PendingFrame::Ready(OutFrame::from_value(&json!({
+        "op": "SNAPSHOT_END",
+        "sid": sid,
+        "epoch": epoch,
+        "dseq": dseq.to_string(),
+        "cut": { "0": cut.to_string() },
+        "count": count.to_string()
+    })));
+    *dseq += 1;
+    frame
+}
+
+/// A stepped snapshot in progress. Every live change after the cut is held until
+/// `SNAPSHOT_END`, and the first change to a key the scan has not reached yet saves the
+/// key's state at the cut, which the scan sends instead of the newer state. The snapshot
+/// is therefore exactly the SOW at the cut, followed by every change after it in order.
+#[derive(Debug)]
+struct SnapshotProgress {
+    scan_id: u64,
+    /// Last key scanned: keys up to it are live, later keys are still to be read.
+    cursor: Option<String>,
+    held: VecDeque<HeldChange>,
+    /// Bytes reserved for `held` (or what a conflation window holds instead) and
+    /// `preimages`.
+    reserved: usize,
+    /// State at the cut of unscanned keys changed since (`None`: absent at the cut).
+    preimages: BTreeMap<String, Option<Preimage>>,
+    /// More accumulated than may be held; the next step fails.
+    overrun: Option<Overrun>,
+    /// A replay barrier: every key is past the cut, so changes are held without preimages.
+    all_keys: bool,
+}
+
+impl SnapshotProgress {
+    fn new(scan_id: u64, all_keys: bool) -> Self {
+        Self {
+            scan_id,
+            cursor: None,
+            held: VecDeque::new(),
+            reserved: 0,
+            preimages: BTreeMap::new(),
+            overrun: None,
+            all_keys,
+        }
+    }
+
+    fn covers(&self, key: &str) -> bool {
+        self.all_keys || self.cursor.as_deref().is_some_and(|c| key <= c)
+    }
+
+    #[cfg(test)]
+    fn retained(&self) -> usize {
+        self.held.len() + self.preimages.len()
+    }
+
+    /// The scan has read every key up to `key`; returns the bytes its images held.
+    fn pass(&mut self, key: String) -> usize {
+        let mut rest = self.preimages.split_off(key.as_str());
+        let last = rest.remove_entry(key.as_str());
+        let read = std::mem::replace(&mut self.preimages, rest);
+        let bytes = read
+            .iter()
+            .chain(last.iter().map(|(k, image)| (k, image)))
+            .map(|(k, image)| preimage_bytes(k, image.as_ref()))
+            .sum();
+        self.reserved -= bytes;
+        self.cursor = Some(key);
+        bytes
+    }
+
+    /// Give up on the snapshot; returns the bytes it had reserved.
+    fn abandon(&mut self, cause: Overrun) -> usize {
+        self.overrun = Some(cause);
+        self.held = VecDeque::new();
+        self.preimages = BTreeMap::new();
+        std::mem::take(&mut self.reserved)
+    }
+}
+
+/// Why a snapshot or replay could not hold the changes committed beside it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Overrun {
+    /// More changes and images than the engine's limit.
+    Changes,
+    /// More bytes than its own bound or the topic's budget.
+    Bytes,
+}
+
+/// A key's row, document and version at a snapshot's cut.
+#[derive(Debug, Clone)]
+struct Preimage {
+    row: OrderRow,
+    doc: Option<StoredDoc>,
+    version: u64,
+}
+
+fn preimage_bytes(key: &str, image: Option<&Preimage>) -> usize {
+    let doc = image.and_then(|i| i.doc.as_ref());
+    std::mem::size_of::<Preimage>() + key.len() + doc.map_or(0, |d| d.text.len())
+}
+
+#[derive(Debug)]
+struct SubSlot {
+    sid: String,
+    sid_json: Arc<str>,
+    epoch: u32,
+    filter: Filter,
+    dseq: u64,
+    is_view: bool,
+    delta: bool,
+    conflate: Option<Conflator>,
+    sink: Option<DeliverySink>,
+    outbound: SubscriberOutbound,
+    slow: SlowClientState,
+    dropped: u64,
+    snapshot: Option<SnapshotProgress>,
 }
 
 pub struct Engine {
@@ -37,17 +1013,110 @@ pub struct Engine {
     pub topic_id: String,
     pub volatile_log: VolatilePartitionLog,
     volatile_retention_entries: usize,
+    /// Byte bound on `volatile_log` (`0`: entry count only).
+    volatile_retention_bytes: usize,
+    /// SOW key cap; rows beyond it are evicted (independent of the replay window).
+    sow_max_keys: usize,
     delivery_capacity: usize,
-    subscriptions: HashMap<String, SubscriptionDef>,
-    deliveries: HashMap<String, mpsc::Sender<Value>>,
+    quote_ring_capacity: usize,
+    slots: Vec<Option<SubSlot>>,
+    free_slots: Vec<usize>,
+    slot_by_sid: HashMap<String, usize>,
+    view_slots: Vec<usize>,
+    /// Slot [`Engine::drain_subscribers`] continues with.
+    drain_from: usize,
+    pending_sinks: HashMap<String, DeliverySink>,
     counters: Arc<Counters>,
+    /// This topic's share of the shared `expired` / `evicted` counters.
+    expired: u64,
+    evicted: u64,
+    /// Replica of a replication primary: rejects writes and applies the primary's journal
+    /// instead, including its expirations and evictions.
+    follower: bool,
     pub live_views: LiveViewStack,
+    /// Live views still being built; `views_active` once they are done.
+    view_build: Option<ViewBuild>,
+    /// Live views are maintained only once a view is subscribed or queried; until then
+    /// commits skip them and their checksum is empty.
+    views_active: bool,
     router: SubscriptionRouter,
-    fast_lane: WireFastLane,
+    candidates: Vec<usize>,
     durable: Option<Arc<DurableLane>>,
-    pending_publish_data: Option<Value>,
-    /// Full published JSON payloads per key (fields beyond oracle `OrderRow`).
-    payloads: HashMap<String, Value>,
+    replay_page_bytes: usize,
+    /// Inside [`Engine::begin_wal_batch`]: journal entries are buffered, not yet written.
+    wal_batch: bool,
+    /// See [`Engine::wal_sync_behind`].
+    wal_behind: bool,
+    /// Commit times over the replay window, for timestamp bookmarks.
+    commit_times: CommitTimes,
+    /// Latest delivered document per live key, shared with snapshot frames.
+    payloads: HashMap<String, StoredDoc>,
+    sow_index: SowIndexes,
+    expiry: ExpiryTimers,
+    /// Bumped whenever the topic state is replaced wholesale (snapshot install, generation
+    /// bump), which invalidates snapshot scans in progress.
+    state_epoch: u64,
+    next_scan_id: u64,
+    /// Recent client producer writes, so a retried publish is acknowledged, not reapplied.
+    producers: ProducerWindow,
+    /// Live changes and saved cut images one stepped snapshot may hold before it fails.
+    snapshot_held_limit: usize,
+    /// Bytes of live changes one snapshot or replay may hold, and then queue as its
+    /// catch-up, before it fails (`0`: count limit and topic budget only).
+    snapshot_held_bytes: usize,
+    /// Bytes held behind full session queues across this topic's subscriptions.
+    hold_budget: Arc<HoldBudget>,
+    /// Shared right side of the live join (the securities topic).
+    join_feed: Option<Arc<JoinFeed>>,
+    /// This topic is the join's right side: its commits are recorded in `join_feed`.
+    join_right: bool,
+    join_cursor: FeedCursor,
+}
+
+/// Client producer identity of a write (`producerId`, `producerSeq`).
+pub type Producer<'a> = Option<(&'a str, u64)>;
+
+/// The `durable` block of [`Engine::stats`]. Takes the partition lock and reads the WAL
+/// directory: call it without holding the engine.
+fn lane_stats(lane: &DurableLane) -> Value {
+    let (checkpoint, recovery, sync) = lane.partition.lock().map_or((None, None, None), |p| {
+        (
+            p.latest_checkpoint().map(|c| c.offset),
+            Some(p.recovery_status.clone()),
+            Some(p.wal_sync_stats()),
+        )
+    });
+    let wal = volts_storage::journal::wal_stats(&lane.partition_dir);
+    let uncheckpointed = lane.uncheckpointed_entries();
+    let (since_checkpoint, checkpoint_error) = {
+        let st = crate::sync::lock_unpoisoned(&lane.checkpoint);
+        (st.last_at.elapsed(), st.last_error.clone())
+    };
+    json!({
+        "checkpointOffset": checkpoint,
+        "uncheckpointedEntries": uncheckpointed,
+        "msSinceCheckpoint": since_checkpoint.as_millis() as u64,
+        "checkpointError": checkpoint_error,
+        "recoveryStatus": recovery,
+        "walSegments": wal.segments,
+        "walBytes": wal.bytes,
+        "walEarliestOffset": wal.earliest_offset,
+        "walSync": sync,
+    })
+}
+
+/// [`Engine::stats`] of a shared engine, holding it only for the in-memory part.
+pub async fn shared_stats(engine: &SharedEngine) -> Value {
+    let (mut stats, lane) = {
+        let eng = engine.read().await;
+        (eng.memory_stats(), eng.durable.clone())
+    };
+    if let Some(lane) = lane {
+        stats["durable"] = tokio::task::spawn_blocking(move || lane_stats(&lane))
+            .await
+            .unwrap_or(Value::Null);
+    }
+    stats
 }
 
 impl Engine {
@@ -58,66 +1127,538 @@ impl Engine {
         counters: Arc<Counters>,
         volatile_retention_entries: usize,
         delivery_capacity: usize,
+        quote_ring_capacity: usize,
     ) -> Self {
         Self {
-            state: OracleState::default(),
+            state: OracleState::from_store(volts_model::OwnerStore::default().without_history()),
             generation,
             topic_name,
             topic_id,
             volatile_log: VolatilePartitionLog::with_capacity(volatile_retention_entries),
             volatile_retention_entries,
+            volatile_retention_bytes: 0,
+            sow_max_keys: volatile_retention_entries,
             delivery_capacity,
-            subscriptions: HashMap::new(),
-            deliveries: HashMap::new(),
+            quote_ring_capacity,
+            slots: Vec::new(),
+            free_slots: Vec::new(),
+            slot_by_sid: HashMap::new(),
+            view_slots: Vec::new(),
+            drain_from: 0,
+            pending_sinks: HashMap::new(),
             counters,
+            expired: 0,
+            evicted: 0,
+            follower: false,
             live_views: LiveViewStack::default(),
+            view_build: None,
+            views_active: false,
             router: SubscriptionRouter::default(),
-            fast_lane: WireFastLane::default(),
+            candidates: Vec::new(),
             durable: None,
-            pending_publish_data: None,
+            replay_page_bytes: REPLAY_PAGE_BYTES,
+            wal_batch: false,
+            wal_behind: false,
+            commit_times: CommitTimes::default(),
             payloads: HashMap::new(),
+            sow_index: SowIndexes::default(),
+            expiry: ExpiryTimers::default(),
+            state_epoch: 0,
+            next_scan_id: 0,
+            producers: ProducerWindow::default(),
+            snapshot_held_limit: DEFAULT_SNAPSHOT_HELD_LIMIT,
+            snapshot_held_bytes: volts_model::DEFAULT_SNAPSHOT_CATCHUP_BYTES,
+            hold_budget: Arc::new(HoldBudget::default()),
+            join_feed: None,
+            join_right: false,
+            join_cursor: FeedCursor::default(),
         }
     }
 
-    pub fn attach_durable(&mut self, lane: Arc<DurableLane>) {
-        if let Ok(part) = lane.partition.lock() {
-            self.state = OracleState::from_store(part.store.clone());
+    /// Attach the shared join right side. The right topic records every commit in the
+    /// feed; other topics pull it into their live join in the right topic's commit order.
+    pub fn set_join_feed(&mut self, feed: Arc<JoinFeed>, is_right: bool) {
+        self.join_feed = Some(feed);
+        self.join_right = is_right;
+        self.join_cursor = FeedCursor::default();
+        if is_right {
+            self.publish_right_side();
+        } else if self.views_active {
+            self.rebuild_live_views();
         }
+    }
+
+    pub fn is_join_right(&self) -> bool {
+        self.join_right
+    }
+
+    fn publish_right_side(&self) {
+        let (Some(feed), true) = (self.join_feed.as_ref(), self.join_right) else {
+            return;
+        };
+        let store = self.state.inner();
+        feed.replace_all(store.primary.keys().map(|k| {
+            (
+                store.versions.get(k).copied().unwrap_or(0),
+                k.as_str(),
+                self.payloads.get(k).map(|d| d.value.as_ref()),
+            )
+        }));
+    }
+
+    /// Apply right-side changes recorded since this topic last looked, rejoining up to
+    /// `max_orders` of the orders they touch.
+    fn pull_join_feed(&mut self, max_orders: usize) -> ViewChanges {
+        let mut changes = ViewChanges::default();
+        if !self.views_active || self.join_right {
+            return changes;
+        }
+        let behind = |f: &Arc<JoinFeed>| f.seq() != self.join_cursor.seq;
+        if let Some(feed) = self.join_feed.clone().filter(behind) {
+            let (cursor, delta) = feed.since(self.join_cursor, JOIN_FEED_STEP);
+            let replaced = cursor.generation != self.join_cursor.generation;
+            self.join_cursor = cursor;
+            match delta {
+                FeedDelta::Resync(rows) if replaced => {
+                    let joined = |views: &LiveViewStack| {
+                        views.join.joined().keys().cloned().collect::<Vec<_>>()
+                    };
+                    changes.joined.extend(joined(&self.live_views));
+                    self.rebuild_views_with(rows);
+                    changes.joined.extend(joined(&self.live_views));
+                }
+                FeedDelta::Changes(rows) | FeedDelta::Resync(rows) => {
+                    let offset = self.state.committed_offset();
+                    for (version, sec) in rows {
+                        self.live_views
+                            .enqueue_security_versioned(offset, version, sec);
+                    }
+                }
+            }
+        }
+        changes.merge(self.live_views.fan_out_securities(max_orders));
+        changes
+    }
+
+    /// Bound the bytes this topic's subscriptions may hold behind full session queues
+    /// (`0`: unbounded). A subscription that would exceed it is handled as if its own
+    /// backlog were full.
+    pub fn set_hold_budget_bytes(&mut self, bytes: usize) {
+        self.hold_budget.set_limit(bytes);
+    }
+
+    pub fn hold_budget(&self) -> &Arc<HoldBudget> {
+        &self.hold_budget
+    }
+
+    /// Bound the live changes (plus saved cut images) a stepped snapshot may hold behind
+    /// its scan; a snapshot that exceeds it fails with a retryable `BUSY`.
+    /// Bound the bytes of live changes a snapshot or replay holds past its cut (`0`: none).
+    pub fn set_snapshot_held_bytes(&mut self, bytes: usize) {
+        self.snapshot_held_bytes = bytes;
+    }
+
+    pub fn set_snapshot_held_limit(&mut self, limit: usize) {
+        self.snapshot_held_limit = limit.max(1);
+    }
+
+    /// Bound the in-memory replay log by approximate bytes as well as entries (`0`: entries
+    /// only). Older bookmarks replay from the WAL on durable topics and are reported
+    /// expired (retryable) on volatile ones.
+    pub fn set_volatile_retention_bytes(&mut self, bytes: usize) {
+        self.volatile_retention_bytes = bytes;
+        let log = std::mem::take(&mut self.volatile_log);
+        self.volatile_log = log.with_max_bytes(bytes);
+        self.apply_retention_bounds();
+    }
+
+    fn fresh_volatile_log(&self) -> VolatilePartitionLog {
+        VolatilePartitionLog::with_capacity(self.volatile_retention_entries)
+            .with_max_bytes(self.volatile_retention_bytes)
+    }
+
+    fn near_key_cap(&self) -> bool {
+        let cap = self.sow_max_keys.max(1);
+        self.state.inner().primary_key_count() >= cap - cap / 8
+    }
+
+    /// Have the eviction order ready if evictions are near, before writes arrive.
+    fn prepare_evictions(&mut self) {
+        if self.near_key_cap() {
+            self.state.inner_mut().maintain_eviction_order();
+        }
+    }
+
+    /// Cap the SOW at `keys` rows (defaults to the replay retention); excess rows are
+    /// evicted oldest-version first with `REMOVE reason:"EVICT"`.
+    pub fn set_sow_max_keys(&mut self, keys: usize) {
+        self.sow_max_keys = keys.max(1);
+        self.prepare_evictions();
+        self.evict_over_cap();
+    }
+
+    /// Adopt the lane's recovered store as this engine's state. The partition switches to
+    /// journal-only mode, so each durable commit is prepared and applied once (here) and
+    /// only journaled by the partition.
+    pub fn attach_durable(&mut self, lane: Arc<DurableLane>) {
+        let extras = match lane.partition.lock() {
+            Ok(mut part) => {
+                self.state = OracleState::from_store(part.enter_journal_only().without_history());
+                // Each commit writes its entry itself unless a WAL batch is open.
+                let _ = part.set_deferred_writes(true);
+                part.take_recovered_extras()
+            }
+            Err(_) => RowExtras::default(),
+        };
+        self.prepare_evictions();
+        self.restore_extras(extras);
         self.durable = Some(lane);
+        self.evict_over_cap();
+    }
+
+    /// Rebuild the document cache, live views and pending expirations after restart.
+    fn restore_extras(&mut self, extras: RowExtras) {
+        self.producers = extras.producers;
+        let store = self.state.inner();
+        for (key, text) in extras.docs {
+            let (Some(_), Ok(doc)) = (store.primary.get(&key), serde_json::from_str(&text)) else {
+                continue;
+            };
+            let doc = StoredDoc::restored(doc, text.into());
+            self.payloads.insert(key, doc);
+        }
+        let (now, now_ns) = (Instant::now(), DurableLane::now_ns());
+        for (key, at_ns) in extras.expire_at_ns {
+            if let Some(&version) = store.versions.get(&key) {
+                let wait = Duration::from_nanos(at_ns.saturating_sub(now_ns));
+                self.expiry.set(&key, now + wait, version);
+            }
+        }
+        if self.views_active {
+            self.rebuild_live_views();
+        }
+        self.publish_right_side();
+    }
+
+    /// Operator view of the topic and each subscription (served at `/admin/v1/stats`).
+    pub fn stats(&self) -> Value {
+        let mut stats = self.memory_stats();
+        stats["durable"] = self.durable.as_deref().map(lane_stats).into();
+        stats
+    }
+
+    /// [`Self::stats`] with `durable` left null: only what is in memory, so a reader never
+    /// waits for the partition lock or the disk while holding the engine.
+    pub fn memory_stats(&self) -> Value {
+        let subscriptions: Vec<Value> = self
+            .slots
+            .iter()
+            .flatten()
+            .map(|slot| {
+                let (depth, capacity) = slot.sink.as_ref().map_or((0, 0), |s| {
+                    (
+                        s.max_capacity().saturating_sub(s.capacity()),
+                        s.max_capacity(),
+                    )
+                });
+                json!({
+                    "sid": slot.sid,
+                    "filter": slot.filter.source(),
+                    "view": slot.is_view,
+                    "delta": slot.delta,
+                    "delivered": slot.dseq,
+                    "queueDepth": depth,
+                    "queueCapacity": capacity,
+                    "dropped": slot.dropped,
+                    "coalescedQuotes": slot.slow.coalesced,
+                    "slowClient": {
+                        "policy": slot.slow.policy.action.as_str(),
+                        "backlogLimit": slot.slow.policy.backlog,
+                        "backlog": slot.slow.backlog_len(),
+                        "backlogPeak": slot.slow.backlog_peak,
+                        "queueWatermark": slot.slow.queue_watermark,
+                        "droppedOldest": slot.slow.dropped_oldest,
+                        "droppedNewest": slot.slow.dropped_newest,
+                        "coalesced": slot.slow.coalesced,
+                        "heldBytes": slot.slow.held_bytes(),
+                        "heldBytesPeak": slot.slow.held_bytes_peak,
+                        "catchup": slot.slow.catchup_len(),
+                        "deliveredThrough": slot.slow.delivered_through().to_string(),
+                        "budgetRefusals": slot.slow.budget_refusals,
+                        "disconnected": slot.slow.disconnected,
+                        "disconnectCause": slot.slow.disconnect_cause.map(|c| format!("{c:?}")),
+                    },
+                    "conflation": slot.conflate.as_ref().map(|c| json!({
+                        "windowMs": c.window.as_millis() as u64,
+                        "key": c.options.key_paths,
+                        "maxKeys": c.options.max_keys,
+                        "pending": c.len(),
+                        "collapsed": c.collapsed,
+                        "earlyFlushes": c.early_flushes,
+                    })),
+                })
+            })
+            .collect();
+        json!({
+            "topic": self.topic_name,
+            "generation": self.generation,
+            "committedOffset": self.committed_offset(),
+            "sowRecords": self.sow_len(),
+            "sowKeyCap": self.sow_max_keys,
+            "pendingExpirations": self.expiry.len(),
+            "expired": self.expired,
+            "evicted": self.evicted,
+            "replayWindow": {
+                "earliestOffset": self.volatile_log.earliest_retained(),
+                "entries": self.volatile_log.len(),
+                "bytes": self.volatile_log.retained_bytes(),
+                "limitBytes": self.volatile_log.max_bytes(),
+            },
+            "held": {
+                "bytes": self.hold_budget.used(),
+                "limitBytes": self.hold_budget.limit(),
+                "peakBytes": self.hold_budget.peak(),
+                "refusals": self.hold_budget.refusals(),
+            },
+            "subscriptionCount": subscriptions.len(),
+            "subscriptions": subscriptions,
+            "durable": null,
+        })
+    }
+
+    /// Offset a bookmark replays after; `EPOCH` starts at the oldest retained entry.
+    pub fn bookmark_after(&self, bookmark: Bookmark) -> u64 {
+        let committed = self.committed_offset();
+        if bookmark != Bookmark::Epoch {
+            return bookmark.after_offset(committed);
+        }
+        let oldest = match &self.durable {
+            Some(lane) => volts_storage::journal::earliest_offset(&lane.partition_dir),
+            None => self.volatile_log.earliest_retained(),
+        };
+        oldest.map_or(0, |o| o.saturating_sub(1)).min(committed)
+    }
+
+    /// Records currently in the SOW.
+    pub fn sow_len(&self) -> usize {
+        self.state.primary_key_count()
+    }
+
+    pub fn active_subscription_count(&self) -> usize {
+        self.slots.iter().flatten().count()
     }
 
     pub fn durable_lane(&self) -> Option<&Arc<DurableLane>> {
         self.durable.as_ref()
     }
 
+    /// How durable the commit at `offset` is by now. Inside a journal batch nothing counts
+    /// as written yet; whoever ends the batch asks again.
+    fn receipt_at(&self, offset: u64) -> ReceiptLevel {
+        match &self.durable {
+            Some(lane) if !self.wal_batch => {
+                ReceiptLevel::for_wal_offset(&lane.wal_sync_stats(), offset)
+            }
+            _ => ReceiptLevel::Applied,
+        }
+    }
+
+    /// Bookmark replaying every entry this topic committed at or after `ts_ns`, from the
+    /// in-memory replay window; `None` when `ts_ns` is older than the window.
+    pub fn bookmark_at_time(&self, ts_ns: u64) -> Option<Bookmark> {
+        if ts_ns > DurableLane::now_ns() {
+            return Some(Bookmark::Now);
+        }
+        self.commit_times.bookmark_at(ts_ns)
+    }
+
+    /// Buffer the journal entries of the commits that follow and write them with one
+    /// `write` in [`Engine::end_wal_batch`]. The caller must end the batch, and must not
+    /// acknowledge any of its commits, before releasing the topic lock.
+    pub fn begin_wal_batch(&mut self) {
+        self.wal_batch = self.durable.is_some();
+        self.wal_behind = false;
+    }
+
+    /// Write the batch's journal entries. On failure the lane refuses further writes, and
+    /// the batch's commits (already applied in memory) must be reported as failed.
+    pub fn end_wal_batch(&mut self) -> Result<(), VoltsError> {
+        if !std::mem::take(&mut self.wal_batch) {
+            return Ok(());
+        }
+        let Some(lane) = &self.durable else {
+            return Ok(());
+        };
+        let mut part = lane
+            .partition
+            .lock()
+            .map_err(|e| durable_write_error(e.to_string()))?;
+        part.write_buffered()
+            .map_err(|e| durable_write_error(e.to_string()))?;
+        lane.note_written(&part);
+        Ok(())
+    }
+
+    /// Whether, as of the last commit, unsynced writes are close to where the next one runs
+    /// an fsync itself. Callers that can wait for [`DurableLane::sync_room`] should.
+    pub(crate) fn wal_sync_behind(&self) -> bool {
+        self.wal_behind
+    }
+
+    /// Journal directory for out-of-lock bookmark replay.
+    pub fn wal_dir(&self) -> Option<PathBuf> {
+        self.durable.as_ref().map(|l| l.partition_dir.clone())
+    }
+
+    /// Live-view checksum at `cut`; empty while no view has been subscribed or queried.
     pub fn restore_live_views_checksum(&self, cut: u64) -> String {
-        self.live_views.checksum_at_cut(cut)
+        if self.views_active {
+            self.live_views.checksum_at_cut(cut)
+        } else {
+            String::new()
+        }
+    }
+
+    pub fn live_views_active(&self) -> bool {
+        self.views_active
+    }
+
+    /// Start maintaining live views, built from the current SOW within this call.
+    pub fn activate_live_views(&mut self) {
+        while !self.step_view_build(&mut None, usize::MAX) {}
+    }
+
+    /// The join's right side, for a topic that is not itself that side.
+    pub(crate) fn left_join_feed(&self) -> Option<Arc<JoinFeed>> {
+        self.join_feed.clone().filter(|_| !self.join_right)
+    }
+
+    /// Advance the live-view build by up to `max_rows`, starting it from `right` (or the
+    /// join feed) if none is under way. `true` once the views are live.
+    pub(crate) fn step_view_build(
+        &mut self,
+        right: &mut Option<RightSide>,
+        max_rows: usize,
+    ) -> bool {
+        if self.views_active {
+            return true;
+        }
+        let mut build = match self.view_build.take() {
+            Some(build) => build,
+            None => {
+                let from_feed = || self.left_join_feed().map(|f| f.rows());
+                let right = right.take().or_else(from_feed).unwrap_or_default();
+                ViewBuild::new(right, self.state.inner().primary.len())
+            }
+        };
+        let payloads = &self.payloads;
+        let order = |key: &str, row: &OrderRow| {
+            payloads
+                .get(key)
+                .map(|doc| trade_from_publish(key, &doc.value, row))
+        };
+        if !build.step(self.state.inner(), order, max_rows) {
+            self.view_build = Some(build);
+            return false;
+        }
+        (self.live_views, self.join_cursor) = build.finish(self.state.committed_offset());
+        self.views_active = true;
+        // Nobody can have subscribed to a view yet, so there is nobody to tell.
+        self.pull_join_feed(max_rows);
+        true
+    }
+
+    fn rebuild_live_views(&mut self) {
+        let (cursor, right) = self.left_join_feed().map(|f| f.rows()).unwrap_or_default();
+        self.join_cursor = cursor;
+        self.rebuild_views_with(right);
+    }
+
+    /// Rebuild live views from `right` (join right side) and the SOW in commit order.
+    fn rebuild_views_with(&mut self, right: Vec<(u64, SecurityRef)>) {
+        let store = self.state.inner();
+        let mut rows: Vec<(u64, &String, &OrderRow)> = store
+            .primary
+            .iter()
+            .map(|(k, row)| (store.versions.get(k).copied().unwrap_or(0), k, row))
+            .collect();
+        rows.sort_unstable_by_key(|(v, _, _)| *v);
+        let mut views = LiveViewStack::default();
+        for (version, sec) in right {
+            let _ = views.apply_security_versioned(0, version, sec);
+        }
+        for (version, key, row) in rows {
+            if let Some(doc) = self.payloads.get(key) {
+                let _ = views.apply_order(version, trade_from_publish(key, &doc.value, row));
+            }
+        }
+        self.live_views = views;
     }
 
     pub fn rebuild_router(&mut self) {
-        let subs = self
-            .subscriptions
-            .iter()
-            .filter(|(sid, _)| !sid.starts_with("view:"))
-            .map(|(sid, def)| (sid.clone(), def.filter.clone()));
-        self.router.rebuild(subs);
+        self.router.clear();
+        for (i, slot) in self.slots.iter().enumerate() {
+            if let Some(s) = slot {
+                if !s.is_view {
+                    self.router.insert(i, &s.filter);
+                }
+            }
+        }
+    }
+
+    pub fn subscription_count(&self) -> usize {
+        self.slot_by_sid.len()
+    }
+
+    pub fn indexed_subscription_count(&self) -> usize {
+        self.router.indexed_len()
     }
 
     pub fn register_delivery(&mut self, sid: &str, tx: mpsc::Sender<Value>) {
-        self.deliveries.insert(sid.to_string(), tx);
+        self.attach_sink(sid, DeliverySink::Json(tx));
+    }
+
+    pub fn register_wire_delivery(&mut self, sid: &str, tx: mpsc::Sender<OutFrame>) {
+        self.attach_sink(sid, DeliverySink::Wire(tx));
+    }
+
+    fn attach_sink(&mut self, sid: &str, sink: DeliverySink) {
+        match self.slot_by_sid.get(sid).copied() {
+            Some(i) => {
+                if let Some(slot) = self.slots[i].as_mut() {
+                    slot.sink = Some(sink);
+                }
+            }
+            None => {
+                self.pending_sinks.insert(sid.to_string(), sink);
+            }
+        }
     }
 
     pub fn bump_generation(&mut self, new_generation: String) {
+        self.state_epoch += 1;
         self.generation = new_generation;
-        self.volatile_log = VolatilePartitionLog::with_capacity(self.volatile_retention_entries);
-        self.subscriptions.clear();
-        self.deliveries.clear();
+        self.volatile_log = self.fresh_volatile_log();
+        self.slots.clear();
+        self.free_slots.clear();
+        self.slot_by_sid.clear();
+        self.view_slots.clear();
+        self.pending_sinks.clear();
+        self.router.clear();
         self.payloads.clear();
+        self.sow_index.clear();
+        self.expiry.clear();
+        self.commit_times.clear();
     }
 
     /// Tear down a subscription when its WebSocket session ends (no END frame on wire).
     pub fn abandon_subscription(&mut self, sid: &str) -> bool {
-        let Some(epoch) = self.subscriptions.get(sid).map(|d| d.epoch) else {
+        let Some(epoch) = self
+            .slot_by_sid
+            .get(sid)
+            .and_then(|i| self.slots[*i].as_ref())
+            .map(|s| s.epoch)
+        else {
             self.unregister_delivery(sid);
             return false;
         };
@@ -125,35 +1666,134 @@ impl Engine {
     }
 
     pub fn unregister_delivery(&mut self, sid: &str) {
-        self.deliveries.remove(sid);
+        self.pending_sinks.remove(sid);
+        if let Some(i) = self.slot_by_sid.get(sid).copied() {
+            if let Some(slot) = self.slots[i].as_mut() {
+                slot.sink = None;
+            }
+        }
     }
 
     pub fn committed_offset(&self) -> u64 {
         self.state.committed_offset()
     }
 
-    fn enqueue(&self, sid: &str, frame: Value) {
-        if let Some(tx) = self.deliveries.get(sid) {
-            let depth = (self.delivery_capacity.saturating_sub(tx.capacity())) as u64;
-            self.counters.queues.set_delivery_depth(depth);
-            match tx.try_send(frame) {
-                Ok(()) => {
-                    self.counters
-                        .enqueued
-                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                }
-                Err(_) => {
-                    self.counters
-                        .queues
-                        .enqueue_rejected
-                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    pub fn channel_capacity(&self) -> usize {
+        self.delivery_capacity
+    }
+
+    #[cfg(test)]
+    pub(crate) fn stored_doc(&self, key: &str) -> Option<(&Value, &str)> {
+        let doc = self.payloads.get(key)?;
+        Some((&doc.value, &doc.text))
+    }
+
+    pub fn payload_cache_len(&self) -> usize {
+        self.payloads.len()
+    }
+
+    /// Frames dropped for `sid` because its delivery queue was full.
+    pub fn dropped_for(&self, sid: &str) -> u64 {
+        self.slot_by_sid
+            .get(sid)
+            .and_then(|i| self.slots[*i].as_ref())
+            .map(|s| s.dropped)
+            .unwrap_or(0)
+    }
+
+    /// Whether [`Engine::tick`] has work (conflation windows, coalesced quotes, expirations).
+    pub fn needs_tick(&self) -> bool {
+        self.join_feed_pending()
+            || self.sow_index.is_building()
+            || (!self.follower && self.expiry.next_due(Instant::now()))
+            || self.slots.iter().flatten().any(|s| {
+                s.slow.backlog_len() > 0
+                    || (s.snapshot.is_none() && s.conflate.as_ref().is_some_and(|c| c.len() > 0))
+            })
+    }
+
+    fn join_feed_pending(&self) -> bool {
+        self.views_active
+            && !self.join_right
+            && (self.live_views.join.is_stale()
+                || self
+                    .join_feed
+                    .as_ref()
+                    .is_some_and(|f| f.seq() != self.join_cursor.seq))
+    }
+
+    /// Do a bounded amount of timer work: right-side join changes, due conflation windows,
+    /// held frames and expirations. `true` when more is due already.
+    pub fn tick(&mut self, now: Instant) -> bool {
+        self.pull_join_feed_between_commits(JOIN_ORDERS_PER_TICK);
+        self.build_index_slice(INDEX_BUILD_SLICE_KEYS);
+        let mut more = self.join_feed_pending() | self.drain_subscribers(now);
+        let _ = self.live_views.prune_tombstones(SOW_HISTORY_PRUNE_BUDGET);
+        if !self.follower {
+            self.expire_due(now);
+            more |= self.expiry.next_due(now);
+        }
+        more
+    }
+
+    /// Send up to [`MAX_FRAMES_PER_TICK`] conflated and held frames, continuing with the
+    /// subscription the last call stopped at. `true` when some are left that could go now.
+    fn drain_subscribers(&mut self, now: Instant) -> bool {
+        let topic = self.topic_name.as_str();
+        let mut delivery = Delivery::new(topic, &self.counters);
+        let mut left = MAX_FRAMES_PER_TICK;
+        let mut more = false;
+        let slots = self.slots.len();
+        for i in 0..slots {
+            let idx = (self.drain_from + i) % slots;
+            if left == 0 {
+                self.drain_from = idx;
+                return true;
+            }
+            let Some(slot) = self.slots[idx].as_mut() else {
+                continue;
+            };
+            let sent = flush_conflated(slot, now, CONFLATED_PER_TICK.min(left), &mut delivery);
+            left -= sent;
+            more |= sent > 0 && slot.conflate.as_ref().is_some_and(|c| c.is_closed());
+            if slot.slow.backlog_len() > 0 {
+                if let Some(sink) = slot.sink.as_ref() {
+                    left = left.saturating_sub(slot.slow.drain(&mut slot.outbound, topic, sink));
                 }
             }
         }
+        more
     }
 
-    pub fn channel_capacity(&self) -> usize {
-        self.delivery_capacity
+    /// Expire up to [`MAX_EXPIRIES_PER_TICK`] due records, journaled with one write.
+    fn expire_due(&mut self, now: Instant) {
+        let due = self.expiry.take_due(now, MAX_EXPIRIES_PER_TICK);
+        if due.is_empty() {
+            return;
+        }
+        self.begin_wal_batch();
+        for (key, version) in due {
+            if self.state.version_of(&key) != Some(version) {
+                continue;
+            }
+            let offset = self.state.committed_offset() + 1;
+            let expire = StateMutation::Expire {
+                key,
+                scheduled_version: version,
+            };
+            let expired = self.commit_mutation(offset, expire, None, None, None);
+            if expired.is_ok() && self.state.committed_offset() >= offset {
+                self.counters.expired.fetch_add(1, Ordering::Relaxed);
+                self.expired += 1;
+            }
+        }
+        if let Err(e) = self.end_wal_batch() {
+            tracing::error!(topic = %self.topic_name, error = %e, "expirations not journaled");
+        }
+    }
+
+    pub fn tick_subscriber_quotes(&mut self) {
+        self.tick(Instant::now());
     }
 
     pub fn resume_live(
@@ -170,7 +1810,12 @@ impl Engine {
                 retryable: true,
             });
         }
-        let Some(def) = self.subscriptions.get_mut(sid) else {
+        let Some(slot) = self
+            .slot_by_sid
+            .get(sid)
+            .copied()
+            .and_then(|i| self.slots[i].as_mut())
+        else {
             return Err(VoltsError::Coded {
                 code: ErrorCode::BadSchema,
                 message: "unknown sid".into(),
@@ -183,45 +1828,38 @@ impl Engine {
             "op": "RESUME_BEGIN",
             "rid": rid,
             "sid": sid,
-            "epoch": def.epoch,
+            "epoch": slot.epoch,
             "cursor": { "0": cursor.to_string() },
             "through": { "0": hw.to_string() }
         })];
-        let mut scratch = OracleState::default();
-        for entry in self.volatile_log.entries() {
-            if entry.offset <= cursor {
-                volts_model::apply_mutation_to_store(
-                    &mut scratch,
-                    entry.offset,
-                    entry.mutation.clone(),
-                );
-            }
-        }
-        for entry in replay {
-            let transitions =
-                transitions_for_mutation(&scratch, &def.filter, entry.offset, &entry.mutation);
-            for t in &transitions {
-                let frame =
-                    transition_to_frame(sid, def.epoch, def.dseq, t, &self.payloads, &self.state);
-                def.dseq += 1;
-                frames.push(frame);
-            }
-            volts_model::apply_mutation_to_store(
-                &mut scratch,
+        let mut rc = ReplayCursor::starting_at(cursor);
+        for entry in &replay {
+            rc.offer(
+                &slot.filter,
                 entry.offset,
-                entry.mutation.clone(),
+                &entry.mutation,
+                entry.payload.as_deref(),
+                Some(entry.prev_version),
             );
+        }
+        let log = &self.volatile_log;
+        rc.resolve(&slot.filter, |v| retained_doc(log, v));
+        for (op, body) in rc.into_frames() {
+            let text = splice(op, &slot.sid_json, slot.epoch, slot.dseq, &body);
+            slot.dseq += 1;
+            frames.push(serde_json::from_str(&text).unwrap_or(Value::Null));
         }
         frames.push(json!({
             "op": "RESUME_END",
             "rid": rid,
             "sid": sid,
-            "epoch": def.epoch,
+            "epoch": slot.epoch,
             "through": { "0": hw.to_string() }
         }));
         Ok(frames)
     }
 
+    /// Compatibility entry point: SOW-and-subscribe with frames decoded to JSON values.
     pub fn add_subscription(
         &mut self,
         sid: String,
@@ -229,14 +1867,69 @@ impl Engine {
         delivery: DeliveryMode,
         rid: &str,
     ) -> Result<Vec<Value>, VoltsError> {
-        if self.subscriptions.contains_key(&sid) {
+        let frames = self.subscribe(
+            sid,
+            filter,
+            SubscribeOptions {
+                delivery,
+                ..SubscribeOptions::default()
+            },
+            rid,
+            None,
+            None,
+        )?;
+        Ok(frames.into_iter().map(|f| f.render().to_value()).collect())
+    }
+
+    /// Register a subscription and its delivery sink atomically (no lost-update window
+    /// between snapshot cut and live fan-out), returning snapshot/replay frames to send first.
+    /// A full-scan SOW snapshot runs to completion here; see [`Engine::subscribe_begin`] to
+    /// stream it in steps without holding the topic lock throughout.
+    pub fn subscribe(
+        &mut self,
+        sid: String,
+        filter: Filter,
+        opts: SubscribeOptions,
+        rid: &str,
+        sink: Option<DeliverySink>,
+        prefetched: Option<ReplayCursor>,
+    ) -> Result<Vec<PendingFrame>, VoltsError> {
+        let (mut frames, scan) = self.subscribe_begin(sid, filter, opts, rid, sink, prefetched)?;
+        if let Some(mut scan) = scan {
+            loop {
+                let (rest, done) = self.snapshot_step(&mut scan, usize::MAX)?;
+                frames.extend(rest);
+                if done {
+                    break;
+                }
+            }
+        }
+        Ok(frames)
+    }
+
+    /// Like [`Engine::subscribe`], but a SOW snapshot that needs a full scan is returned as
+    /// a [`SnapshotScan`] to drive with [`Engine::snapshot_step`] (the frames returned here
+    /// end at `SNAPSHOT_BEGIN`). The subscription is registered at the cut either way.
+    pub fn subscribe_begin(
+        &mut self,
+        sid: String,
+        filter: Filter,
+        opts: SubscribeOptions,
+        rid: &str,
+        sink: Option<DeliverySink>,
+        prefetched: Option<ReplayCursor>,
+    ) -> Result<(Vec<PendingFrame>, Option<SnapshotScan>), VoltsError> {
+        let mut scan = false;
+        let mut indexed: Option<Vec<Arc<str>>> = None;
+        let mut replay: Option<ReplayCursor> = None;
+        if self.slot_by_sid.contains_key(&sid) {
             return Err(VoltsError::Coded {
                 code: ErrorCode::BadSchema,
                 message: "duplicate sid".into(),
                 retryable: false,
             });
         }
-        if self.subscriptions.len() >= 128 {
+        if self.slot_by_sid.len() >= MAX_TOPIC_SUBSCRIPTIONS {
             return Err(VoltsError::Coded {
                 code: ErrorCode::NoSpace,
                 message: "subscription limit".into(),
@@ -244,7 +1937,10 @@ impl Engine {
             });
         }
         let epoch = 1u32;
-        let mut frames = vec![json!({
+        let sid_json: Arc<str> = json_string(&sid).into();
+        let cut = self.state.committed_offset();
+        let mut dseq = 1u64;
+        let mut frames = vec![PendingFrame::Ready(OutFrame::from_value(&json!({
             "op": "ACCEPTED",
             "rid": rid,
             "sid": sid,
@@ -252,95 +1948,625 @@ impl Engine {
             "topicId": self.topic_id,
             "generation": self.generation,
             "partitions": [0]
-        })];
+        })))];
 
-        let mut def = SubscriptionDef {
-            sid: sid.clone(),
-            epoch,
-            filter: filter.clone(),
-            dseq: 1,
-            ended: false,
-            delivery: delivery.clone(),
-            conflation: ConflationEngine::new(delivery),
-            conflation_clock_ms: 0,
-        };
-
-        let cut = self.state.committed_offset();
-        let begin_dseq = def.dseq;
-        frames.push(json!({
-            "op": "SNAPSHOT_BEGIN",
-            "sid": sid,
-            "epoch": epoch,
-            "dseq": begin_dseq.to_string(),
-            "cut": { "0": cut.to_string() }
-        }));
-        def.dseq += 1;
-
-        let visible = self.state.visible_rows(&filter);
-        if !visible.is_empty() {
-            let rows_dseq = def.dseq;
-            let rows: Vec<Value> = visible
-                .iter()
-                .map(|row| {
-                    row_to_wire(
-                        row,
-                        self.state.version_of(&row.key).unwrap_or(0),
-                        self.payloads.get(&row.key),
-                    )
-                })
-                .collect();
-            frames.push(json!({
-                "op": "ROWS",
+        let is_view = sid.starts_with("view:");
+        if is_view {
+            // A view's rows are taken under the topic lock at the cut, so the deltas that
+            // follow start exactly after it; they are encoded once the lock is released.
+            self.activate_live_views();
+            self.pull_join_feed_between_commits(JOIN_ORDERS_PER_COMMIT);
+            frames.push(PendingFrame::Ready(OutFrame::from_value(&json!({
+                "op": "SNAPSHOT_BEGIN",
                 "sid": sid,
                 "epoch": epoch,
-                "dseq": rows_dseq.to_string(),
-                "rows": rows
-            }));
-            def.dseq += 1;
+                "dseq": dseq.to_string(),
+                "cut": { "0": cut.to_string() },
+                "view": if is_join_view(&sid) { "join" } else { "grouped" },
+            }))));
+            dseq += 1;
+            let mut count = 0;
+            if opts.snapshot {
+                let mut rows = SnapshotRows::new(sid_json.clone(), epoch);
+                for (key, row) in self.view_snapshot(is_join_view(&sid)) {
+                    if rows.push(key, cut, row) {
+                        frames.push(rows.take_chunk(&mut dseq));
+                    }
+                }
+                count = rows.finish(&mut frames, &mut dseq);
+            }
+            frames.push(snapshot_end(&sid, epoch, &mut dseq, cut, count));
+        } else if let Some(bookmark) = opts.bookmark {
+            let after = self.bookmark_after(bookmark);
+            let mut cursor = prefetched
+                .filter(|c| c.through >= after)
+                .unwrap_or_else(|| ReplayCursor::starting_at(after));
+            if !cursor.resumed && self.replay_leaves_memory(&cursor, cut) {
+                // Before the subscription is accepted, so a bookmark older than what is
+                // retained is refused outright.
+                let Some(dir) = self.wal_dir() else {
+                    return Err(VoltsError::Coded {
+                        code: ErrorCode::CursorExpired,
+                        message: format!(
+                            "bookmark {after} older than retained history (floor {})",
+                            self.volatile_log.retention_floor()
+                        ),
+                        retryable: false,
+                    });
+                };
+                let through = self.replay_wal_end(&cursor, cut);
+                replay_page(&dir, &filter, through, self.replay_page_bytes, &mut cursor)?;
+            }
+            frames.push(PendingFrame::Ready(OutFrame::from_value(&json!({
+                "op": "REPLAY_BEGIN",
+                "sid": sid,
+                "epoch": epoch,
+                "dseq": dseq.to_string(),
+                "from": { "0": after.to_string() },
+                "through": { "0": cut.to_string() }
+            }))));
+            dseq += 1;
+            replay = Some(cursor);
+        } else {
+            frames.push(PendingFrame::Ready(OutFrame::from_value(&json!({
+                "op": "SNAPSHOT_BEGIN",
+                "sid": sid,
+                "epoch": epoch,
+                "dseq": dseq.to_string(),
+                "cut": { "0": cut.to_string() }
+            }))));
+            dseq += 1;
+            if opts.snapshot {
+                match self.indexed_snapshot_keys(&filter) {
+                    Some(keys) if keys.len() > SNAPSHOT_CHUNK_ROWS => indexed = Some(keys),
+                    Some(keys) => {
+                        let store = self.state.inner();
+                        let mut rows = SnapshotRows::new(sid_json.clone(), epoch);
+                        for key in &keys {
+                            if let Some((key, row)) = store.primary.get_key_value(key.as_ref()) {
+                                if rows.offer(key, row, &filter, store, &self.payloads) {
+                                    frames.push(rows.take_chunk(&mut dseq));
+                                }
+                            }
+                        }
+                        let count = rows.finish(&mut frames, &mut dseq);
+                        frames.push(snapshot_end(&sid, epoch, &mut dseq, cut, count));
+                    }
+                    _ => scan = true,
+                }
+            } else {
+                frames.push(snapshot_end(&sid, epoch, &mut dseq, cut, 0));
+            }
         }
 
-        let end_dseq = def.dseq;
-        frames.push(json!({
-            "op": "SNAPSHOT_END",
-            "sid": sid,
-            "epoch": epoch,
-            "dseq": end_dseq.to_string(),
-            "cut": { "0": cut.to_string() },
-            "count": visible.len().to_string()
-        }));
-        def.dseq += 1;
-
-        self.subscriptions.insert(sid.clone(), def);
-        self.rebuild_router();
+        let conflate = match opts.delivery {
+            DeliveryMode::LatestOnly { .. } if is_protected_topic(&self.topic_name) => None,
+            DeliveryMode::LatestOnly { flush_ms } => {
+                let options = ConflationOptions {
+                    max_keys: opts.conflation.max_keys.max(1),
+                    ..opts.conflation.clone()
+                };
+                let window = Duration::from_millis(flush_ms.max(1));
+                Some(Conflator::new(window, options))
+            }
+            DeliveryMode::EveryEvent => None,
+        };
+        let rows = || SnapshotRows::new(sid_json.clone(), epoch);
+        let kind = match (replay, indexed) {
+            (Some(cursor), _) => Some(ScanKind::Replay { cursor, emitted: 0 }),
+            (None, Some(keys)) => Some(ScanKind::Indexed {
+                rows: rows(),
+                keys: keys.into_iter(),
+            }),
+            (None, None) => scan.then(|| ScanKind::Sow(rows())),
+        };
+        let scan = kind.map(|kind| {
+            self.next_scan_id += 1;
+            SnapshotScan {
+                id: self.next_scan_id,
+                sid: sid.clone(),
+                state_epoch: self.state_epoch,
+                cut,
+                kind,
+            }
+        });
+        let mut slow = SlowClientState::new(
+            slow_client_for_topic(&self.topic_name, opts.slow_client),
+            opts.slow_client_kick.clone(),
+        )
+        .with_budget(self.hold_budget.clone())
+        .with_catchup_limit(self.snapshot_held_bytes);
+        slow.set_delivered_through(cut);
+        let sink = sink.or_else(|| self.pending_sinks.remove(&sid));
+        let slot = SubSlot {
+            sid: sid.clone(),
+            sid_json,
+            epoch,
+            filter,
+            dseq,
+            is_view,
+            delta: opts.delta,
+            conflate,
+            sink,
+            outbound: SubscriberOutbound::new(self.quote_ring_capacity),
+            slow,
+            dropped: 0,
+            snapshot: scan
+                .as_ref()
+                .map(|s| SnapshotProgress::new(s.id, matches!(s.kind, ScanKind::Replay { .. }))),
+        };
+        let idx = match self.free_slots.pop() {
+            Some(i) => i,
+            None => {
+                self.slots.push(None);
+                self.slots.len() - 1
+            }
+        };
+        if is_view {
+            self.view_slots.push(idx);
+        } else {
+            self.router.insert(idx, &slot.filter);
+        }
+        self.slots[idx] = Some(slot);
+        self.slot_by_sid.insert(sid, idx);
         self.counters
             .eligible
-            .fetch_add(frames.len() as u64, std::sync::atomic::Ordering::Relaxed);
-        Ok(frames)
+            .fetch_add(frames.len() as u64, Ordering::Relaxed);
+        Ok((frames, scan))
+    }
+
+    /// Keys a memo index selects for `filter`; `None` when the filter needs a full scan,
+    /// which counts towards indexing its fields.
+    fn indexed_snapshot_keys(&mut self, filter: &Filter) -> Option<Vec<Arc<str>>> {
+        let hints = filter.equality_hints();
+        if hints.is_empty() {
+            return None;
+        }
+        let keys = self.sow_index.lookup(&hints, INDEXED_SNAPSHOT_MAX_KEYS);
+        if keys.is_none() && self.state.primary_key_count() >= MEMO_INDEX_MIN_ROWS {
+            self.sow_index.note_scan(&hints);
+        }
+        keys
+    }
+
+    /// Add up to `max_keys` more keys to the index being built, if any.
+    fn build_index_slice(&mut self, max_keys: usize) {
+        if !self.sow_index.is_building() {
+            return;
+        }
+        let store = self.state.inner();
+        let after = match self.sow_index.build_after() {
+            Some(k) => std::ops::Bound::Excluded(k),
+            None => std::ops::Bound::Unbounded,
+        };
+        let mut range = store
+            .primary
+            .range::<str, _>((after, std::ops::Bound::Unbounded));
+        let rows: Vec<(&String, &OrderRow)> = range.by_ref().take(max_keys).collect();
+        let last = range.next().is_none();
+        let payloads = &self.payloads;
+        let rows = rows.into_iter().map(|(k, row)| {
+            let doc = payloads.get(k).map(|d| d.value.as_ref());
+            (k.as_str(), RowDoc { row, doc })
+        });
+        self.sow_index
+            .build_slice(rows, last, INDEXED_SNAPSHOT_MAX_KEYS);
+    }
+
+    /// Advance a full-scan SOW snapshot by up to `max_keys` keys in key order, returning
+    /// the `ROWS` frames produced and whether the snapshot finished (`SNAPSHOT_END`
+    /// included). Between steps the caller releases the topic lock: changes to keys already
+    /// scanned are held and delivered after `SNAPSHOT_END`, and keys not yet scanned are
+    /// read at their newest version when the scan reaches them, so every key is delivered
+    /// once with every later change after it. Fails (dropping the subscription) if the
+    /// subscription went away or the topic state was replaced mid-scan.
+    pub fn snapshot_step(
+        &mut self,
+        scan: &mut SnapshotScan,
+        max_keys: usize,
+    ) -> Result<(Vec<PendingFrame>, bool), VoltsError> {
+        let max_keys = max_keys.max(1);
+        let idx = self
+            .slot_by_sid
+            .get(&scan.sid)
+            .copied()
+            .filter(|&i| {
+                self.slots[i]
+                    .as_ref()
+                    .and_then(|s| s.snapshot.as_ref())
+                    .is_some_and(|p| p.scan_id == scan.id)
+            })
+            .ok_or_else(|| VoltsError::Coded {
+                code: ErrorCode::Busy,
+                message: "subscription ended during its snapshot".into(),
+                retryable: true,
+            })?;
+        if scan.state_epoch != self.state_epoch {
+            if let Some(epoch) = self.slots[idx].as_ref().map(|s| s.epoch) {
+                let _ = self.unsubscribe(&scan.sid, epoch);
+            }
+            return Err(VoltsError::Coded {
+                code: ErrorCode::Busy,
+                message: "topic state was replaced during the snapshot; resubscribe".into(),
+                retryable: true,
+            });
+        }
+        let progress = self.slots[idx].as_ref().and_then(|s| s.snapshot.as_ref());
+        if let Some(cause) = progress.and_then(|p| p.overrun) {
+            if let Some(epoch) = self.slots[idx].as_ref().map(|s| s.epoch) {
+                let _ = self.unsubscribe(&scan.sid, epoch);
+            }
+            self.counters
+                .snapshot_overruns
+                .fetch_add(1, Ordering::Relaxed);
+            return Err(VoltsError::Coded {
+                code: ErrorCode::Busy,
+                message: match cause {
+                    Overrun::Changes => format!(
+                        "snapshot fell behind live writes (more than {} changes held); resubscribe",
+                        self.snapshot_held_limit
+                    ),
+                    Overrun::Bytes => {
+                        "changes after the cut do not fit the catch-up bound; resubscribe".into()
+                    }
+                },
+                retryable: true,
+            });
+        }
+        let (mut frames, done) = match &mut scan.kind {
+            ScanKind::Sow(rows) => self.sow_step(idx, rows, max_keys),
+            ScanKind::Indexed { rows, keys } => self.indexed_step(idx, rows, keys, max_keys),
+            ScanKind::Replay { cursor, emitted } => {
+                match self.replay_step(idx, cursor, emitted, scan.cut, max_keys) {
+                    Ok(step) => step,
+                    Err(e) => {
+                        if let Some(epoch) = self.slots[idx].as_ref().map(|s| s.epoch) {
+                            let _ = self.unsubscribe(&scan.sid, epoch);
+                        }
+                        return Err(e);
+                    }
+                }
+            }
+        };
+        if !done {
+            self.counters
+                .eligible
+                .fetch_add(frames.len() as u64, Ordering::Relaxed);
+            return Ok((frames, false));
+        }
+        let slot = self.slots[idx].as_mut().expect("checked slot");
+        let mut dseq = slot.dseq;
+        match &mut scan.kind {
+            ScanKind::Sow(rows) | ScanKind::Indexed { rows, .. } => {
+                let count = rows.finish(&mut frames, &mut dseq);
+                frames.push(snapshot_end(
+                    &scan.sid, slot.epoch, &mut dseq, scan.cut, count,
+                ));
+            }
+            ScanKind::Replay { emitted, .. } => {
+                frames.push(PendingFrame::Ready(OutFrame::from_value(&json!({
+                    "op": "REPLAY_END",
+                    "sid": scan.sid,
+                    "epoch": slot.epoch,
+                    "dseq": dseq.to_string(),
+                    "through": { "0": scan.cut.to_string() },
+                    "count": emitted.to_string()
+                }))));
+                dseq += 1;
+            }
+        }
+        slot.dseq = dseq;
+        self.start_catchup(idx);
+        self.counters
+            .eligible
+            .fetch_add(frames.len() as u64, Ordering::Relaxed);
+        Ok((frames, true))
+    }
+
+    /// Scan up to `max_keys` SOW keys of a stepped snapshot (see [`Engine::snapshot_step`]).
+    fn sow_step(
+        &mut self,
+        idx: usize,
+        rows: &mut SnapshotRows,
+        max_keys: usize,
+    ) -> (Vec<PendingFrame>, bool) {
+        let slot = self.slots[idx].as_mut().expect("checked slot");
+        let progress = slot.snapshot.as_mut().expect("checked snapshot");
+        let store = self.state.inner();
+        let mut dseq = slot.dseq;
+        let mut frames = Vec::new();
+        let after = match progress.cursor.as_deref() {
+            Some(c) => std::ops::Bound::Excluded(c),
+            None => std::ops::Bound::Unbounded,
+        };
+        let mut live = store
+            .primary
+            .range::<str, _>((after, std::ops::Bound::Unbounded))
+            .peekable();
+        let mut saved = progress
+            .preimages
+            .range::<str, _>((after, std::ops::Bound::Unbounded))
+            .peekable();
+        let mut visited = 0usize;
+        let mut last: Option<&str> = None;
+        while visited < max_keys {
+            // Merge the live keys with keys that existed at the cut but changed since;
+            // a saved image wins over the live row.
+            let from_saved = match (live.peek(), saved.peek()) {
+                (None, None) => break,
+                (Some(_), None) => false,
+                (None, Some(_)) => true,
+                (Some((lk, _)), Some((sk, _))) => sk.as_str() <= lk.as_str(),
+            };
+            visited += 1;
+            let full = if from_saved {
+                let (key, image) = saved.next().expect("peeked");
+                if live.peek().is_some_and(|(lk, _)| *lk == key) {
+                    live.next();
+                }
+                last = Some(key);
+                image.as_ref().is_some_and(|img| {
+                    rows.offer_image(key, &img.row, img.doc.as_ref(), img.version, &slot.filter)
+                })
+            } else {
+                let (key, row) = live.next().expect("peeked");
+                last = Some(key);
+                rows.offer(key, row, &slot.filter, store, &self.payloads)
+            };
+            if full {
+                frames.push(rows.take_chunk(&mut dseq));
+            }
+        }
+        let done = live.peek().is_none() && saved.peek().is_none();
+        let last = last.map(str::to_owned);
+        drop(live);
+        drop(saved);
+        if let Some(k) = last {
+            slot.slow.release(progress.pass(k));
+        }
+        slot.dseq = dseq;
+        (frames, done)
+    }
+
+    /// Read up to `max_keys` of the keys an indexed snapshot selected at its cut, each as it
+    /// was then (see [`Engine::snapshot_step`]).
+    fn indexed_step(
+        &mut self,
+        idx: usize,
+        rows: &mut SnapshotRows,
+        keys: &mut std::vec::IntoIter<Arc<str>>,
+        max_keys: usize,
+    ) -> (Vec<PendingFrame>, bool) {
+        let slot = self.slots[idx].as_mut().expect("checked slot");
+        let progress = slot.snapshot.as_mut().expect("checked snapshot");
+        let store = self.state.inner();
+        let mut dseq = slot.dseq;
+        let mut frames = Vec::new();
+        let mut last = None;
+        for key in keys.by_ref().take(max_keys) {
+            let full = match progress.preimages.get(key.as_ref()) {
+                Some(image) => image.as_ref().is_some_and(|img| {
+                    rows.offer_image(&key, &img.row, img.doc.as_ref(), img.version, &slot.filter)
+                }),
+                None => store
+                    .primary
+                    .get(key.as_ref())
+                    .is_some_and(|row| rows.offer(&key, row, &slot.filter, store, &self.payloads)),
+            };
+            if full {
+                frames.push(rows.take_chunk(&mut dseq));
+            }
+            last = Some(key);
+        }
+        if let Some(k) = last {
+            slot.slow.release(progress.pass(k.to_string()));
+        }
+        slot.dseq = dseq;
+        (frames, keys.len() == 0)
+    }
+
+    /// Whether the next entry a replay needs is no longer in the volatile log.
+    fn replay_leaves_memory(&self, cursor: &ReplayCursor, cut: u64) -> bool {
+        let need = cursor.through + 1;
+        cursor.items.is_empty()
+            && need <= cut
+            && (self.volatile_log.retention_floor() > need
+                || self
+                    .volatile_log
+                    .earliest_retained()
+                    .is_none_or(|e| e > need))
+    }
+
+    /// How far the WAL has to be read before the volatile log can take over.
+    fn replay_wal_end(&self, cursor: &ReplayCursor, cut: u64) -> u64 {
+        match self.volatile_log.earliest_retained() {
+            Some(first) if first > cursor.through + 1 => (first - 1).min(cut),
+            _ => cut,
+        }
+    }
+
+    /// The page of WAL that `scan` needs before its next step, for the caller to read
+    /// without the topic's lock and hand back with [`SnapshotScan::resume`].
+    pub fn take_replay_page(&self, scan: &mut SnapshotScan) -> Option<ReplayPage> {
+        let ScanKind::Replay { cursor, .. } = &mut scan.kind else {
+            return None;
+        };
+        if scan.state_epoch != self.state_epoch || !self.replay_leaves_memory(cursor, scan.cut) {
+            return None;
+        }
+        let idx = *self.slot_by_sid.get(&scan.sid)?;
+        Some(ReplayPage {
+            dir: self.wal_dir()?,
+            filter: self.slots[idx].as_ref()?.filter.clone(),
+            through: self.replay_wal_end(cursor, scan.cut),
+            max_bytes: self.replay_page_bytes,
+            cursor: std::mem::take(cursor),
+        })
+    }
+
+    /// The first page of a replay after `after`, if the volatile log does not reach back
+    /// that far.
+    pub fn first_replay_page(&self, after: u64, filter: &Filter) -> Option<ReplayPage> {
+        let cursor = ReplayCursor::starting_at(after);
+        let cut = self.state.committed_offset();
+        if !self.replay_leaves_memory(&cursor, cut) {
+            return None;
+        }
+        Some(ReplayPage {
+            dir: self.wal_dir()?,
+            filter: filter.clone(),
+            through: self.replay_wal_end(&cursor, cut),
+            max_bytes: self.replay_page_bytes,
+            cursor,
+        })
+    }
+
+    /// Bytes of replay frames read from the WAL at a time.
+    pub fn set_replay_page_bytes(&mut self, bytes: usize) {
+        self.replay_page_bytes = bytes.max(1);
+    }
+
+    /// Emit up to `max_items` replay frames (WAL items first, then volatile-log entries up
+    /// to `cut`), resolving filter exits per chunk. What the volatile log no longer holds is
+    /// read from the WAL, a page per step, unless the caller has done so
+    /// ([`Engine::take_replay_page`]); a volatile topic fails retryably with
+    /// `CURSOR_EXPIRED` instead.
+    fn replay_step(
+        &mut self,
+        idx: usize,
+        cursor: &mut ReplayCursor,
+        emitted: &mut usize,
+        cut: u64,
+        max_items: usize,
+    ) -> Result<(Vec<PendingFrame>, bool), VoltsError> {
+        let wal_dir = self.wal_dir();
+        let wal_end = self.replay_wal_end(cursor, cut);
+        let slot = self.slots[idx].as_mut().expect("checked slot");
+        let log = &self.volatile_log;
+        let mut dseq = slot.dseq;
+        let mut frames = Vec::new();
+        let mut budget = max_items;
+        let done = loop {
+            if !cursor.items.is_empty() {
+                let n = budget.min(cursor.items.len());
+                for (op, body) in cursor.take_frames(n) {
+                    frames.push(PendingFrame::Ready(OutFrame::spliced(
+                        op,
+                        &slot.sid_json,
+                        slot.epoch,
+                        dseq,
+                        body,
+                    )));
+                    dseq += 1;
+                    *emitted += 1;
+                }
+                budget -= n;
+                if budget == 0 {
+                    break cursor.items.is_empty() && cursor.through >= cut;
+                }
+                continue;
+            }
+            if cursor.through >= cut {
+                break true;
+            }
+            let need = cursor.through + 1;
+            if log.retention_floor() > need || log.earliest_retained().is_none_or(|e| e > need) {
+                if let Some(dir) = &wal_dir {
+                    if !frames.is_empty() {
+                        break false;
+                    }
+                    replay_page(dir, &slot.filter, wal_end, self.replay_page_bytes, cursor)?;
+                    continue;
+                }
+                slot.dseq = dseq;
+                return Err(VoltsError::Coded {
+                    code: ErrorCode::CursorExpired,
+                    message: format!(
+                        "replay needs offset {need}, but retention moved past it (floor {}); resubscribe",
+                        log.retention_floor()
+                    ),
+                    retryable: true,
+                });
+            }
+            let mut taken = 0usize;
+            for entry in log.range_after(cursor.through, cut).take(budget) {
+                cursor.offer(
+                    &slot.filter,
+                    entry.offset,
+                    &entry.mutation,
+                    entry.payload.as_deref(),
+                    Some(entry.prev_version),
+                );
+                taken += 1;
+            }
+            cursor.resolve(&slot.filter, |v| retained_doc(log, v));
+            budget = budget.saturating_sub(taken);
+            if budget == 0 {
+                break false;
+            }
+        };
+        slot.dseq = dseq;
+        Ok((frames, done))
+    }
+
+    /// End a snapshot or replay: the changes held past its cut go ahead of every later
+    /// frame. A conflated subscription's are in its window already.
+    fn start_catchup(&mut self, idx: usize) {
+        let Some(slot) = self.slots[idx].as_mut() else {
+            return;
+        };
+        let Some(progress) = slot.snapshot.take() else {
+            return;
+        };
+        let n = progress.held.len() as u64;
+        let dseq = slot.dseq;
+        slot.dseq += n;
+        let Some(sink) = slot.sink.as_ref().filter(|_| n > 0) else {
+            slot.slow.release(progress.reserved);
+            return;
+        };
+        let segment = CatchupSegment {
+            changes: progress.held,
+            sid_json: slot.sid_json.clone(),
+            epoch: slot.epoch,
+            dseq,
+        };
+        slot.slow.begin_catchup(segment, progress.reserved);
+        self.counters.enqueued.fetch_add(n, Ordering::Relaxed);
+        slot.slow.drain(&mut slot.outbound, &self.topic_name, sink);
     }
 
     pub fn unsubscribe(&mut self, sid: &str, epoch: u32) -> Result<Option<Value>, VoltsError> {
-        let Some(def) = self.subscriptions.get_mut(sid) else {
+        let Some(idx) = self.slot_by_sid.get(sid).copied() else {
+            self.pending_sinks.remove(sid);
             return Ok(None);
         };
-        if def.epoch != epoch {
+        if self.slots[idx].as_ref().map(|s| s.epoch) != Some(epoch) {
             return Err(VoltsError::Coded {
                 code: ErrorCode::PlanChanged,
                 message: "epoch mismatch".into(),
                 retryable: false,
             });
         }
-        def.ended = true;
-        let frame = json!({
+        self.slot_by_sid.remove(sid);
+        if let Some(slot) = self.slots[idx].take() {
+            if slot.is_view {
+                self.view_slots.retain(|v| *v != idx);
+            } else {
+                self.router.remove(idx);
+            }
+        }
+        self.free_slots.push(idx);
+        self.pending_sinks.remove(sid);
+        Ok(Some(json!({
             "op": "END",
             "sid": sid,
             "epoch": epoch
-        });
-        self.subscriptions.remove(sid);
-        self.rebuild_router();
-        self.unregister_delivery(sid);
-        Ok(Some(frame))
+        })))
     }
 
+    /// [`Engine::write`] of an unconditional or version-checked publish, answered as the
+    /// `ACK` frame for `rid`.
     pub fn publish(
         &mut self,
         key: String,
@@ -349,245 +2575,963 @@ impl Engine {
         expected_version: Option<u64>,
         rid: &str,
     ) -> Result<Value, VoltsError> {
-        self.counters
-            .received
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        self.pending_publish_data = data.clone();
-        let mutation = if delete {
-            if let Some(expected) = expected_version {
-                StateMutation::DeleteIf {
-                    key: key.clone(),
-                    expected_version: Some(expected),
-                }
-            } else {
-                StateMutation::Delete { key: key.clone() }
-            }
-        } else {
-            let data = data.ok_or_else(|| VoltsError::Coded {
-                code: ErrorCode::BadSchema,
-                message: "missing data".into(),
-                retryable: false,
-            })?;
-            let row = order_from_json(&key, &data)?;
-            if let Some(expected) = expected_version {
-                StateMutation::ReplaceIf {
-                    row,
-                    expected_version: Some(expected),
-                }
-            } else {
-                StateMutation::Replace(row)
-            }
-        };
-
-        let offset = self.state.committed_offset() + 1;
-        if self.state.has_applied_offset(offset) {
-            self.counters
-                .deduplicated
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            return Ok(json!({
-                "op": "ACK",
-                "rid": rid,
-                "level": "APPLIED",
-                "offset": offset.to_string()
-            }));
-        }
-
-        self.commit_mutation(offset, mutation, rid)
+        self.publish_with_expiration(key, data, delete, expected_version, rid, None, None)
     }
 
-    pub fn patch(
+    #[allow(clippy::too_many_arguments)]
+    pub fn publish_with_expiration(
         &mut self,
         key: String,
-        base_version: u64,
-        ops: Vec<PatchOp>,
+        data: Option<Value>,
+        delete: bool,
         expected_version: Option<u64>,
         rid: &str,
+        expiration: Option<Duration>,
+        producer: Producer<'_>,
     ) -> Result<Value, VoltsError> {
-        self.counters
-            .received
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let mutation = if let Some(expected) = expected_version {
-            StateMutation::PatchIf {
-                key: key.clone(),
-                base_version,
-                expected_version: Some(expected),
-                ops,
-            }
-        } else {
-            StateMutation::Patch {
-                key,
-                base_version,
-                ops,
-            }
-        };
+        let write = PreparedWrite::publish(key, data, delete, expected_version, expiration)?;
+        self.write(write, producer).map(|ack| ack.to_value(rid))
+    }
+
+    /// Commit a prepared write. One whose `producer` identity was already applied is
+    /// acknowledged with its original offset and changes nothing.
+    pub fn write(
+        &mut self,
+        write: PreparedWrite,
+        producer: Producer<'_>,
+    ) -> Result<Ack, VoltsError> {
         let offset = self.state.committed_offset() + 1;
-        self.commit_mutation(offset, mutation, rid)
+        self.commit_mutation(
+            offset,
+            write.mutation,
+            write.data,
+            write.expiration,
+            producer,
+        )
     }
 
     fn commit_mutation(
         &mut self,
         offset: u64,
         mutation: StateMutation,
-        rid: &str,
-    ) -> Result<Value, VoltsError> {
-        if self.state.has_applied_offset(offset) {
-            self.counters
-                .deduplicated
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            return Ok(json!({
-                "op": "ACK",
-                "rid": rid,
-                "level": "APPLIED",
-                "offset": offset.to_string()
-            }));
+        data: Option<Value>,
+        expiration: Option<Duration>,
+        producer: Producer<'_>,
+    ) -> Result<Ack, VoltsError> {
+        if self.follower {
+            return Err(VoltsError::Coded {
+                code: ErrorCode::NotLeader,
+                message: format!(
+                    "topic {} is a replica; publish to the primary",
+                    self.topic_name
+                ),
+                retryable: true,
+            });
         }
-
-        let prepared = match self.state.inner().try_prepare(&mutation)? {
-            Some(p) => p,
-            None => {
-                return Ok(json!({
-                    "op": "ACK",
-                    "rid": rid,
-                    "level": if matches!(mutation, StateMutation::ReplaceIf { .. } | StateMutation::DeleteIf { .. } | StateMutation::Patch { .. } | StateMutation::PatchIf { .. }) {
-                        "REJECTED"
-                    } else {
-                        "UNCHANGED"
-                    },
-                    "offset": self.state.committed_offset().to_string()
-                }));
+        let produced =
+            producer.map(|(id, seq)| (id, seq, mutation.key().unwrap_or_default().to_string()));
+        if let Some((id, seq, key)) = &produced {
+            let (id, seq) = (*id, *seq);
+            match self.producers.check(id, seq, key) {
+                ProducerCheck::New => {}
+                ProducerCheck::Duplicate(original) => {
+                    self.counters.deduplicated.fetch_add(1, Ordering::Relaxed);
+                    return Ok(Ack::duplicate_of(original, self.receipt_at(original)));
+                }
+                ProducerCheck::Conflict(original) => {
+                    return Err(VoltsError::Coded {
+                        code: ErrorCode::SequenceConflict,
+                        message: format!(
+                            "producer {id} sequence {seq} was applied at offset {original} \
+                             for a different key"
+                        ),
+                        retryable: false,
+                    });
+                }
+                ProducerCheck::OutcomeUnknown => {
+                    return Err(VoltsError::Coded {
+                        code: ErrorCode::OutcomeUnknown,
+                        message: format!(
+                            "producer {id} sequence {seq} is at or below its high-water mark \
+                             and no longer in the deduplication window"
+                        ),
+                        retryable: false,
+                    });
+                }
             }
+        }
+        let ack = self.commit_one(offset, mutation, data, expiration, producer, None)?;
+        if let Some((id, seq, key)) = produced {
+            if self.state.committed_offset() == offset {
+                self.producers.record(id, seq, offset, &key);
+            }
+        }
+        self.evict_over_cap();
+        Ok(ack)
+    }
+
+    pub fn is_follower(&self) -> bool {
+        self.follower
+    }
+
+    /// Switch between replica and primary. Promotion re-enables expirations (already
+    /// scheduled from the replicated deadlines) and enforces the key cap.
+    pub fn set_follower(&mut self, follower: bool) {
+        self.follower = follower;
+        if !follower {
+            self.evict_over_cap();
+        }
+    }
+
+    /// Apply one entry from the primary's journal at the primary's offset. Returns whether
+    /// it was applied (`false` for non-applied records and offsets already held).
+    pub fn apply_replicated(&mut self, entry: &JournalEntry) -> Result<bool, VoltsError> {
+        if !matches!(entry.outcome, JournalOutcome::Applied { .. }) {
+            return Ok(false);
+        }
+        let committed = self.state.committed_offset();
+        if entry.offset <= committed {
+            return Ok(false);
+        }
+        if entry.offset != committed + 1 {
+            return Err(VoltsError::Coded {
+                code: ErrorCode::SequenceGap,
+                message: format!("replica at {committed}, primary sent {}", entry.offset),
+                retryable: true,
+            });
+        }
+        let ttl = entry
+            .expire_at_ns
+            .map(|at| Duration::from_nanos(at.saturating_sub(DurableLane::now_ns())));
+        let data = match entry.mutation {
+            StateMutation::Delete { .. }
+            | StateMutation::DeleteIf { .. }
+            | StateMutation::Expire { .. }
+            | StateMutation::Evict { .. } => None,
+            _ => entry.payload.clone(),
         };
+        let producer = entry
+            .producer_id
+            .strip_prefix(CLIENT_PRODUCER_PREFIX)
+            .map(|id| (id, entry.producer_seq));
+        // The primary's commit time, so timestamp bookmarks resolve the same way on a
+        // promoted replica (including one that caught up long after the writes).
+        self.commit_one(
+            entry.offset,
+            entry.mutation.clone(),
+            data,
+            ttl,
+            producer,
+            Some(entry.ingest_ns).filter(|t| *t > 0),
+        )?;
+        if let (Some((id, seq)), Some(key)) = (producer, entry.mutation.key()) {
+            self.producers.record(id, seq, entry.offset, key);
+        }
+        if self.state.committed_offset() != entry.offset {
+            return Err(VoltsError::Coded {
+                code: ErrorCode::CorruptLog,
+                message: format!("replica could not apply primary offset {}", entry.offset),
+                retryable: false,
+            });
+        }
+        match entry.mutation {
+            StateMutation::Expire { .. } => {
+                self.counters.expired.fetch_add(1, Ordering::Relaxed);
+                self.expired += 1;
+            }
+            StateMutation::Evict { .. } => {
+                self.counters.evicted.fetch_add(1, Ordering::Relaxed);
+                self.evicted += 1;
+            }
+            _ => {}
+        }
+        Ok(true)
+    }
 
+    /// Replace this topic's state with a primary checkpoint (replica bootstrap, or a
+    /// replica that fell behind the primary's compacted WAL). History before the cut is
+    /// not replayable here afterwards.
+    pub fn install_snapshot(
+        &mut self,
+        store: volts_model::OwnerStore,
+        extras: RowExtras,
+    ) -> Result<(), VoltsError> {
+        let store = store.without_history();
+        let cut = store.committed_offset();
         if let Some(lane) = &self.durable {
-            let seq = lane.producer_seq.fetch_add(1, Ordering::Relaxed);
-            let now = DurableLane::now_ns();
-            let mut part = lane.partition.lock().expect("partition");
-            part.durable_write(mutation.clone(), "broker", 1, seq, now, now)
-                .map_err(|e| VoltsError::Coded {
-                    code: ErrorCode::Busy,
-                    message: format!("durable write: {e}"),
-                    retryable: true,
-                })?;
+            let io = |e: String| VoltsError::Coded {
+                code: ErrorCode::Busy,
+                message: format!("install snapshot: {e}"),
+                retryable: true,
+            };
+            // One in progress is of the state being replaced, and may be of a later offset.
+            let _no_checkpoint = crate::sync::lock_unpoisoned(&lane.checkpointing);
+            let mut part = lane.partition.lock().map_err(|e| io(e.to_string()))?;
+            part.install_snapshot(&store, &extras)
+                .map_err(|e| io(e.to_string()))?;
+            lane.note_written(&part);
+            drop(part);
+            let mut st = lane.checkpoint.lock().map_err(|e| io(e.to_string()))?;
+            st.last_offset = cut;
+            st.last_at = Instant::now();
+            st.last_error = None;
+            st.shadow = Some(ShadowState {
+                store: store.clone(),
+                extras: Some(extras.clone()),
+            });
         }
+        self.state_epoch += 1;
+        self.state = OracleState::from_store(store);
+        self.prepare_evictions();
+        self.payloads.clear();
+        self.live_views = LiveViewStack::default();
+        self.view_build = None;
+        self.sow_index = SowIndexes::default();
+        self.expiry.clear();
+        self.volatile_log = self.fresh_volatile_log();
+        self.restore_extras(extras);
+        Ok(())
+    }
 
-        if let Some(key) = mutation.key() {
-            match &mutation {
-                StateMutation::Delete { .. } | StateMutation::DeleteIf { .. } => {
-                    self.payloads.remove(key);
-                }
-                _ => {
-                    if let Some(data) = &self.pending_publish_data {
-                        merge_payload_entry(&mut self.payloads, key, data);
-                    }
+    /// Commit an `Evict` for each lowest-version key while the SOW exceeds its key cap,
+    /// so subscribers, bookmark replay and the WAL all see the removal.
+    fn evict_over_cap(&mut self) {
+        if self.follower {
+            return;
+        }
+        let max_keys = self.sow_max_keys.max(1);
+        while let Some((key, version)) = self.state.inner_mut().eviction_victim(max_keys) {
+            let before = self.state.committed_offset();
+            let mutation = StateMutation::Evict { key, version };
+            if self
+                .commit_one(before + 1, mutation, None, None, None, None)
+                .is_err()
+                || self.state.committed_offset() == before
+            {
+                break;
+            }
+            self.counters.evicted.fetch_add(1, Ordering::Relaxed);
+            self.evicted += 1;
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn commit_one(
+        &mut self,
+        offset: u64,
+        mutation: StateMutation,
+        data: Option<Value>,
+        expiration: Option<Duration>,
+        producer: Producer<'_>,
+        commit_ns: Option<u64>,
+    ) -> Result<Ack, VoltsError> {
+        if self.state.has_applied_offset(offset) {
+            self.counters.deduplicated.fetch_add(1, Ordering::Relaxed);
+            return Ok(Ack::new(AckLevel::Applied, offset, self.receipt_at(offset)));
+        }
+        let Some(prepared) = self.state.inner().try_prepare(&mutation)? else {
+            let level = if matches!(
+                mutation,
+                StateMutation::ReplaceIf { .. }
+                    | StateMutation::DeleteIf { .. }
+                    | StateMutation::Patch { .. }
+                    | StateMutation::PatchIf { .. }
+            ) {
+                AckLevel::Rejected
+            } else {
+                AckLevel::Unchanged
+            };
+            let committed = self.state.committed_offset();
+            return Ok(Ack::new(level, committed, ReceiptLevel::Applied));
+        };
+        let key = match &prepared {
+            PreparedMutation::Replace(row) => row.key.clone(),
+            PreparedMutation::Delete { key }
+            | PreparedMutation::Expire { key }
+            | PreparedMutation::Evict { key } => key.clone(),
+        };
+        let (doc_key, prev) = self.payloads.remove_entry(&key).unzip();
+        let (new_doc, prior) = match &prepared {
+            PreparedMutation::Replace(row) => {
+                let (new, prior) = doc::merge(&key, row, prev, data);
+                (Some(new), prior)
+            }
+            _ => (None, prev.map_or(Prior::Absent, Prior::Whole)),
+        };
+        let trade = match (&prepared, &new_doc) {
+            (PreparedMutation::Replace(row), Some(d))
+                if self.views_active
+                    || self.view_build.as_ref().is_some_and(|b| b.has_passed(&key)) =>
+            {
+                Some(trade_from_publish(&key, &d.value, row))
+            }
+            _ => None,
+        };
+        let removed = !matches!(prepared, PreparedMutation::Replace(_));
+        // Removal entries carry the removed document so filtered replay can tell whether
+        // a subscriber held the key before its bookmark.
+        let entry_text: Option<Arc<str>> = match (&new_doc, &prior) {
+            (Some(new), _) => Some(new.text.clone()),
+            (None, Prior::Whole(old)) => Some(old.text.clone()),
+            (None, _) => None,
+        };
+        let prev_version = self.state.version_of(&key).unwrap_or(0);
+
+        let now = DurableLane::now_ns();
+        let committed_at = commit_ns.unwrap_or(now);
+        if let Some(lane) = &self.durable {
+            let (producer_id, seq) = match producer {
+                Some((id, seq)) => (
+                    std::borrow::Cow::Owned(format!("{CLIENT_PRODUCER_PREFIX}{id}")),
+                    seq,
+                ),
+                None => (
+                    std::borrow::Cow::Borrowed("broker"),
+                    lane.producer_seq.fetch_add(1, Ordering::Relaxed),
+                ),
+            };
+            let floor = self.volatile_log.retention_floor();
+            let mut part = crate::sync::lock_unpoisoned(&lane.partition);
+            let extras = EntryExtras {
+                payload: None,
+                payload_json: None,
+                encoded: entry_text.clone().map(EncodedJson::already_checked),
+                prev_version: Some(prev_version),
+                expire_at_ns: expiration
+                    .filter(|_| !removed)
+                    .map(|ttl| now.saturating_add(ttl.as_nanos() as u64)),
+            };
+            let mut written = part
+                .append_applied_ref(
+                    offset,
+                    &mutation,
+                    &extras,
+                    &producer_id,
+                    1,
+                    seq,
+                    committed_at,
+                    committed_at,
+                )
+                .map(drop);
+            if written.is_ok() && !self.wal_batch {
+                written = part.write_buffered();
+                if written.is_ok() {
+                    lane.note_written(&part);
                 }
             }
-        }
-
-        let row_hint = mutation_row_hint(&mutation, &self.pending_publish_data);
-        if let Some(row) = row_hint.as_ref() {
-            let frame = self
-                .fast_lane
-                .route_json_payload(&row.key, &row.region, &row.status);
-            let _ = frame.field_offsets();
-        }
-
-        let mut outbound = Vec::new();
-        let mut candidate_sids = std::collections::HashSet::new();
-        if let Some(row) = row_hint.as_ref() {
-            for sid in self.router.eligible_sids(row) {
-                candidate_sids.insert(sid.to_string());
-            }
-        }
-        if let Some(key) = mutation.key() {
-            if let Some(before) = self.state.row(key) {
-                for sid in self.router.eligible_sids(before) {
-                    candidate_sids.insert(sid.to_string());
+            lane.note_append(&part);
+            self.wal_behind = part.wal_sync_behind();
+            if let Err(e) = written {
+                drop(part);
+                if let Some(prev) = prior.restore(new_doc) {
+                    self.payloads.insert(key, prev);
                 }
+                return Err(durable_write_error(e.to_string()));
             }
+            part.trim(floor);
         }
 
-        for (sid, def) in self.subscriptions.iter_mut() {
-            if def.ended {
+        self.fan_out(offset, &key, &prepared, &prior, new_doc.as_ref());
+
+        if self.sow_index.is_live() {
+            match &prepared {
+                PreparedMutation::Replace(row) => self.sow_index.update(
+                    &key,
+                    Some(&RowDoc {
+                        row,
+                        doc: new_doc.as_ref().map(|d| d.value.as_ref()),
+                    }),
+                ),
+                _ => self.sow_index.remove(&key),
+            }
+        }
+        self.state.inner_mut().apply_prepared(offset, prepared);
+        // The order costs every write, so it is built only once evictions are near, and in
+        // steps that end well before the first.
+        if !self.state.inner().eviction_order_ready() && self.near_key_cap() {
+            let step = EVICTION_ORDER_KEYS_PER_COMMIT;
+            self.state.inner_mut().extend_eviction_order(step);
+        }
+        let payload_bytes = entry_text
+            .as_ref()
+            .map(|t| t.len() as u64)
+            .unwrap_or(0)
+            .saturating_add(key.len() as u64);
+        self.volatile_log
+            .append_with_payload(offset, mutation, entry_text, prev_version);
+        self.apply_retention_bounds();
+        let window_start = self.volatile_log.earliest_retained().unwrap_or(offset);
+        self.commit_times.record(committed_at, offset, window_start);
+
+        if self.join_right {
+            if let Some(feed) = &self.join_feed {
+                feed.record(offset, &key, new_doc.as_ref().map(|d| d.value.as_ref()));
+            }
+        }
+        if self.views_active {
+            let mut changes = self.pull_join_feed(JOIN_ORDERS_PER_COMMIT);
+            let applied = match trade {
+                Some(trade) => self.live_views.apply_order_tracked(offset, trade),
+                None if removed => self.live_views.remove_order(offset, &key),
+                None => Ok(ViewChanges::default()),
+            };
+            if let Ok(c) = applied {
+                changes.merge(c);
+            }
+            self.fan_out_live_views(offset, &changes, true);
+        } else if let Some(build) = &mut self.view_build {
+            if (trade.is_some() || removed) && build.has_passed(&key) {
+                build.apply(offset, &key, trade);
+            }
+        }
+        if let Some(doc) = new_doc {
+            self.payloads
+                .insert(doc_key.unwrap_or_else(|| key.clone()), doc);
+        }
+        match expiration {
+            Some(ttl) if !removed => self.expiry.set(&key, Instant::now() + ttl, offset),
+            _ => self.expiry.cancel(&key),
+        }
+        self.counters.committed.fetch_add(1, Ordering::Relaxed);
+        note_ai_publish(
+            &self.counters,
+            &self.counters.ai_topics,
+            &self.topic_name,
+            payload_bytes,
+            self.sow_len() as u64,
+        );
+        Ok(Ack::new(AckLevel::Applied, offset, self.receipt_at(offset)))
+    }
+
+    fn fan_out(
+        &mut self,
+        offset: u64,
+        key: &str,
+        prepared: &PreparedMutation,
+        prior: &Prior,
+        new_doc: Option<&StoredDoc>,
+    ) {
+        if self.router.is_empty() {
+            return;
+        }
+        let before = self.state.row(key).map(|row| prior.image(row, new_doc));
+        let after = match prepared {
+            PreparedMutation::Replace(row) => Some(RowDoc {
+                row,
+                doc: new_doc.map(|d| d.value.as_ref()),
+            }),
+            _ => None,
+        };
+        let mut cands = std::mem::take(&mut self.candidates);
+        self.router
+            .candidates(before.as_ref(), after.as_ref(), &mut cands);
+        if cands.is_empty() {
+            self.candidates = cands;
+            return;
+        }
+        let removal = match prepared {
+            PreparedMutation::Replace(_) => RemovalReason::FilterExit,
+            PreparedMutation::Delete { .. } => RemovalReason::Delete,
+            PreparedMutation::Expire { .. } => RemovalReason::Expire,
+            PreparedMutation::Evict { .. } => RemovalReason::Evict,
+        };
+        let key_json = json_string(key);
+        let key_arc: Arc<str> = Arc::from(key);
+        let mut full_body: Option<Arc<str>> = None;
+        let mut delta_cache: Option<Option<Arc<str>>> = None;
+        let prev_version = self.state.inner().versions.get(key).copied();
+        let mut rm_body: Option<Arc<str>> = None;
+        let mut now: Option<Instant> = None;
+        let mut cut_image: Option<Option<Preimage>> = None;
+        let mut delivery = Delivery::new(&self.topic_name, &self.counters);
+        // Subscriptions with one filter share its evaluation.
+        let router = &self.router;
+        let matched = cands.iter().flat_map(|&id| {
+            let (filter, slots) = router.predicate(id);
+            let was = before.as_ref().is_some_and(|d| filter.matches_source(d));
+            let is = after.as_ref().is_some_and(|d| filter.matches_source(d));
+            let slots = if was || is { slots } else { &[] };
+            slots.iter().map(move |&idx| (idx, was, is))
+        });
+
+        for (idx, was, is) in matched {
+            let Some(slot) = self.slots.get_mut(idx).and_then(|s| s.as_mut()) else {
                 continue;
-            }
-            if sid.starts_with("view:") {
-                continue;
-            }
-            if !def.filter.is_match_all() {
-                let mut relevant = candidate_sids.contains(sid.as_str());
-                if !relevant {
-                    if let Some(key) = mutation.key() {
-                        if let Some(before) = self.state.row(key) {
-                            relevant |= def.filter.matches(before);
-                        }
-                    }
-                    if let Some(row) = row_hint.as_ref() {
-                        relevant |= def.filter.matches(row);
-                    }
+            };
+            delivery.eligible += 1;
+            let change = if is {
+                let full = || {
+                    let doc = new_doc.map_or("", |d| &d.text);
+                    upsert_body_raw(offset, &key_json, doc, false)
+                };
+                // A delta is only safe where nothing can replace it before delivery: a
+                // subscription holding latest-by-key gets full rows.
+                let delta_ok =
+                    was && slot.delta && slot.conflate.is_none() && !slot.slow.holds_latest();
+                let delta = if delta_ok {
+                    delta_cache
+                        .get_or_insert_with(|| {
+                            let fields = prior.delta(new_doc?)?;
+                            let prev = prev_version.unwrap_or(0);
+                            Some(delta_body(offset, &key_json, &fields, prev))
+                        })
+                        .clone()
+                } else {
+                    None
+                };
+                match delta {
+                    Some(body) => ChangeBody {
+                        offset,
+                        upsert: true,
+                        delta: true,
+                        body,
+                    },
+                    None => ChangeBody {
+                        offset,
+                        upsert: true,
+                        delta: false,
+                        body: full_body.get_or_insert_with(full).clone(),
+                    },
                 }
-                if !relevant {
+            } else {
+                let body = rm_body
+                    .get_or_insert_with(|| remove_body(offset, &key_json, reason_str(removal)))
+                    .clone();
+                ChangeBody {
+                    offset,
+                    upsert: false,
+                    delta: false,
+                    body,
+                }
+            };
+            let ckey = slot.conflate.as_ref().and_then(|c| {
+                let doc = if is {
+                    after.as_ref().and_then(|d| d.doc)
+                } else {
+                    None
+                };
+                c.options.key_for(&key_arc, doc, is)
+            });
+            if let Some(progress) = slot.snapshot.as_mut() {
+                if progress.overrun.is_some() {
                     continue;
                 }
-            }
-            let transitions = transitions_for_mutation(&self.state, &def.filter, offset, &mutation);
-            for t in transitions {
-                self.counters
-                    .eligible
-                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let emitted = def.conflation.observe(def.conflation_clock_ms, t.clone());
-                for et in emitted {
-                    let frame = transition_to_frame(
-                        sid,
-                        def.epoch,
-                        def.dseq,
-                        &et,
-                        &self.payloads,
-                        &self.state,
-                    );
-                    def.dseq += 1;
-                    outbound.push((sid.clone(), frame));
+                let mut bytes = held_change_bytes(key, &change);
+                if !progress.covers(key) && !progress.preimages.contains_key(key) {
+                    let image = cut_image.get_or_insert_with(|| {
+                        before.as_ref().map(|b| Preimage {
+                            row: b.base.row.clone(),
+                            doc: prior.stored(new_doc),
+                            version: self.state.inner().versions.get(key).copied().unwrap_or(0),
+                        })
+                    });
+                    bytes += preimage_bytes(key, image.as_ref());
+                    progress.preimages.insert(key.to_string(), image.clone());
                 }
+                let fits = slot.slow.reserve(bytes);
+                if fits {
+                    progress.reserved += bytes;
+                }
+                let waiting = match slot.conflate.as_mut() {
+                    Some(conf) => {
+                        let t = *now.get_or_insert_with(Instant::now);
+                        let ckey = ckey.as_ref().unwrap_or(&key_arc);
+                        if let Some(old) = conf.hold(ckey, &key_arc, change, t) {
+                            let freed = held_change_bytes(key, &old).min(progress.reserved);
+                            progress.reserved -= freed;
+                            slot.slow.release(freed);
+                        }
+                        conf.len()
+                    }
+                    None => {
+                        progress.held.push_back(HeldChange {
+                            key: key_arc.clone(),
+                            change,
+                        });
+                        progress.held.len()
+                    }
+                };
+                let limit = self.snapshot_held_bytes;
+                let overrun = if waiting + progress.preimages.len() > self.snapshot_held_limit {
+                    Some(Overrun::Changes)
+                } else if !fits || (limit > 0 && progress.reserved > limit) {
+                    Some(Overrun::Bytes)
+                } else {
+                    None
+                };
+                if let Some(cause) = overrun {
+                    slot.slow.release(progress.abandon(cause));
+                }
+                continue;
             }
-            let progress = json!({
-                "op": "PROGRESS",
-                "sid": sid,
-                "epoch": def.epoch,
-                "dseq": def.dseq.to_string(),
-                "through": { "0": offset.to_string() }
-            });
-            def.dseq += 1;
-            outbound.push((sid.clone(), progress));
+            emit_change(
+                slot,
+                &key_arc,
+                ckey.as_ref(),
+                change,
+                &mut now,
+                &mut delivery,
+            );
         }
-        for (sid, frame) in outbound {
-            self.enqueue(&sid, frame);
+        self.candidates = cands;
+    }
+
+    fn apply_retention_bounds(&mut self) {
+        let floor = self.volatile_log.retention_floor();
+        self.state
+            .inner_mut()
+            .prune_history_before_budget(floor, SOW_HISTORY_PRUNE_BUDGET);
+    }
+
+    /// [`Self::pull_join_feed`] when no commit follows to report its changes.
+    fn pull_join_feed_between_commits(&mut self, max_orders: usize) {
+        let was = self.live_views.join.published_watermark();
+        let changes = self.pull_join_feed(max_orders);
+        if !changes.is_empty() || self.live_views.join.published_watermark() != was {
+            let offset = self.state.committed_offset();
+            self.fan_out_live_views(offset, &changes, false);
         }
+    }
 
-        self.state.inner_mut().apply_prepared(offset, prepared);
-        self.volatile_log.append(offset, mutation.clone());
+    /// Send view changes to their subscribers. Between commits (`committed` false) a grouped
+    /// view changes only when the views were rebuilt; its subscribers hear nothing else.
+    fn fan_out_live_views(&mut self, offset: u64, changes: &ViewChanges, committed: bool) {
+        if self.view_slots.is_empty() {
+            self.live_views.grouped.drop_image();
+            return;
+        }
+        let join_wm = self.live_views.join.published_watermark();
+        let mut grouped_sum: Option<Arc<LazyChecksum>> = None;
+        let mut join_bodies: Option<Vec<ViewDelta>> = None;
+        let mut group_bodies: Option<Vec<ViewDelta>> = None;
+        let mut delivery = Delivery::new(&self.topic_name, &self.counters);
+        for &idx in &self.view_slots {
+            let Some(slot) = self.slots.get_mut(idx).and_then(|s| s.as_mut()) else {
+                continue;
+            };
+            let join = is_join_view(&slot.sid);
+            if !join && !committed && changes.groups.is_empty() {
+                continue;
+            }
+            let bodies = if join {
+                join_bodies.get_or_insert_with(|| {
+                    let rows = self.live_views.join.joined();
+                    changes
+                        .joined
+                        .iter()
+                        .map(|k| {
+                            view_delta(offset, k.clone(), rows.get(k).map(|r| joined_row_doc(r)))
+                        })
+                        .collect()
+                })
+            } else {
+                group_bodies.get_or_insert_with(|| {
+                    let grouped = &self.live_views.grouped;
+                    changes
+                        .groups
+                        .iter()
+                        .map(|g| {
+                            view_delta(
+                                offset,
+                                group_row_key(g),
+                                grouped.group(g).map(|a| group_row_doc(g, &a)),
+                            )
+                        })
+                        .collect()
+                })
+            };
+            for (upsert, key, body) in bodies.iter() {
+                let change = ChangeBody {
+                    offset,
+                    upsert: *upsert,
+                    delta: false,
+                    body: body.clone(),
+                };
+                let frame = change_frame(slot, slot.dseq, change, key.clone());
+                slot.dseq += 1;
+                deliver(slot, frame, &mut delivery);
+            }
+            let frame = if join {
+                OutFrame::from_value(&json!({
+                    "op": "VIEW_JOIN",
+                    "sid": slot.sid,
+                    "epoch": slot.epoch,
+                    "dseq": slot.dseq.to_string(),
+                    "watermark": join_wm.to_string(),
+                    "offset": offset.to_string(),
+                }))
+            } else {
+                let sum = grouped_sum.get_or_insert_with(|| {
+                    let sum = if self.live_views.grouped.is_small() {
+                        self.live_views.grouped.drop_image();
+                        LazyChecksum::ready(self.live_views.checksum_at_cut(offset))
+                    } else {
+                        LazyChecksum::new(offset, self.live_views.grouped.image())
+                    };
+                    Arc::new(sum)
+                });
+                OutFrame::checksummed(
+                    sum.clone(),
+                    &json!({
+                        "op": "VIEW_GROUPED",
+                        "sid": slot.sid,
+                        "epoch": slot.epoch,
+                        "dseq": slot.dseq.to_string(),
+                        "offset": offset.to_string(),
+                    }),
+                )
+            };
+            slot.dseq += 1;
+            deliver(slot, frame, &mut delivery);
+        }
+    }
 
-        if let (Some(row), Some(data)) = (row_hint.as_ref(), self.pending_publish_data.take()) {
-            let trade = trade_from_publish(&row.key, &data, row);
-            if self.live_views.apply_order(offset, trade).is_ok() {
-                self.fan_out_live_views(offset);
+    /// Current rows of a live view, keyed as its deltas are.
+    pub fn view_rows(&self, join: bool) -> Vec<(String, Value)> {
+        self.view_snapshot(join)
+            .into_iter()
+            .map(|(key, row)| match row {
+                RowData::Joined(row) => (key, joined_row_doc(&row)),
+                RowData::Group(group, agg) => (key, group_row_doc(&group, &agg)),
+                RowData::Doc(doc) => (key, Arc::unwrap_or_clone(doc)),
+                RowData::Text(text) => (key, serde_json::from_str(&text).unwrap_or_default()),
+            })
+            .collect()
+    }
+
+    fn view_snapshot(&self, join: bool) -> Vec<(String, RowData)> {
+        if join {
+            self.live_views
+                .join
+                .joined()
+                .iter()
+                .map(|(k, row)| (k.clone(), RowData::Joined(row.clone())))
+                .collect()
+        } else {
+            self.live_views
+                .grouped
+                .group_aggs()
+                .into_iter()
+                .map(|(g, a)| (group_row_key(&g), RowData::Group(g, a)))
+                .collect()
+        }
+    }
+}
+
+/// One view row change: (upsert, key, spliced body).
+type ViewDelta = (bool, Arc<str>, Arc<str>);
+
+fn view_delta(offset: u64, key: String, doc: Option<Value>) -> ViewDelta {
+    let key_json = json_string(&key);
+    match doc {
+        Some(doc) => (
+            true,
+            key.into(),
+            upsert_body(offset, &key_json, &doc, false),
+        ),
+        None => (false, key.into(), remove_body(offset, &key_json, "VIEW")),
+    }
+}
+
+/// `view:join*` subscriptions receive the joined rows; other `view:*` the grouped rows.
+fn is_join_view(sid: &str) -> bool {
+    sid.contains("join")
+}
+
+fn group_row_key(g: &GroupKey) -> String {
+    format!("{}|{}", g.desk, g.currency)
+}
+
+fn group_row_doc(g: &GroupKey, a: &GroupAgg) -> Value {
+    json!({
+        "desk": g.desk,
+        "currency": g.currency,
+        "count": a.count,
+        "sumQty": a.sum_qty,
+        "minQty": a.min_qty,
+        "maxQty": a.max_qty,
+        "avgQty": a.avg_qty(),
+    })
+}
+
+fn joined_row_doc(row: &JoinedOrder) -> Value {
+    json!({
+        "orderKey": row.order_key,
+        "desk": row.desk,
+        "currency": row.currency,
+        "instrumentId": row.instrument_id,
+        "quantity": row.quantity,
+        "securitySymbol": row.security_symbol,
+        "securityPrice": row.security_price,
+    })
+}
+
+/// Deliver one change to a live subscription (through its conflation window, if any).
+#[allow(clippy::too_many_arguments)]
+fn emit_change(
+    slot: &mut SubSlot,
+    key: &Arc<str>,
+    ckey: Option<&Arc<str>>,
+    change: ChangeBody,
+    now: &mut Option<Instant>,
+    delivery: &mut Delivery<'_>,
+) {
+    if let Some(conf) = slot.conflate.as_mut() {
+        let t = *now.get_or_insert_with(Instant::now);
+        conf.hold(ckey.unwrap_or(key), key, change, t);
+        flush_conflated(slot, t, CONFLATED_PER_COMMIT, delivery);
+        return;
+    }
+    let dseq = slot.dseq;
+    slot.dseq += 1;
+    let frame = change_frame(slot, dseq, change, key.clone());
+    deliver(slot, frame, delivery);
+}
+
+fn change_frame(slot: &SubSlot, dseq: u64, change: ChangeBody, key: Arc<str>) -> OutFrame {
+    change.into_frame(&slot.sid_json, slot.epoch, dseq, key)
+}
+
+/// Frames offered to subscribers for one commit, tick or scan. Counters that only describe
+/// the traffic are added up here and published once, not once per subscriber.
+struct Delivery<'a> {
+    topic: &'a str,
+    counters: &'a Counters,
+    eligible: u64,
+    enqueued: u64,
+    /// Deepest session queue seen, in frames.
+    depth: Option<u64>,
+}
+
+impl<'a> Delivery<'a> {
+    fn new(topic: &'a str, counters: &'a Counters) -> Self {
+        Self {
+            topic,
+            counters,
+            eligible: 0,
+            enqueued: 0,
+            depth: None,
+        }
+    }
+}
+
+impl Drop for Delivery<'_> {
+    fn drop(&mut self) {
+        let add = |counter: &AtomicU64, n: u64| {
+            if n > 0 {
+                counter.fetch_add(n, Ordering::Relaxed);
+            }
+        };
+        add(&self.counters.eligible, self.eligible);
+        add(&self.counters.enqueued, self.enqueued);
+        if let Some(depth) = self.depth {
+            self.counters.queues.set_delivery_depth(depth);
+        }
+    }
+}
+
+fn deliver(slot: &mut SubSlot, frame: OutFrame, delivery: &mut Delivery<'_>) {
+    let Some(sink) = slot.sink.as_ref() else {
+        return;
+    };
+    let depth = sink.max_capacity().saturating_sub(sink.capacity()) as u64;
+    delivery.depth = delivery.depth.max(Some(depth));
+    let (topic, counters) = (delivery.topic, delivery.counters);
+    let slow = &counters.slow_clients;
+    match slot.slow.offer(&mut slot.outbound, topic, frame, sink) {
+        SlowOutcome::Delivered => delivery.enqueued += 1,
+        SlowOutcome::Backlogged => {
+            delivery.enqueued += 1;
+            slow.backlogged.fetch_add(1, Ordering::Relaxed);
+        }
+        SlowOutcome::Coalesced => {
+            delivery.enqueued += 1;
+            slow.coalesced.fetch_add(1, Ordering::Relaxed);
+        }
+        outcome @ (SlowOutcome::DroppedNewest | SlowOutcome::DroppedOldest) => {
+            slot.dropped += 1;
+            counters
+                .queues
+                .enqueue_rejected
+                .fetch_add(1, Ordering::Relaxed);
+            let n = if outcome == SlowOutcome::DroppedOldest {
+                &slow.dropped_oldest
+            } else {
+                &slow.dropped_newest
+            };
+            n.fetch_add(1, Ordering::Relaxed);
+            note_ai_slow_drop(&counters.ai_topics, topic, 1);
+        }
+        SlowOutcome::Disconnected => {
+            slot.dropped += 1;
+            slot.sink = None;
+            slow.disconnects.fetch_add(1, Ordering::Relaxed);
+            if let Some(kick) = &slot.slow.kick {
+                kick.kick(&slot.sid, slot.slow.delivered_through());
             }
         }
-        self.counters
-            .committed
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        self.counters
-            .allocation
-            .record_allocation(mutation.key().map(|k| k.len() as u64).unwrap_or(0));
+        SlowOutcome::Closed => {}
+    }
+}
 
-        Ok(json!({
-            "op": "ACK",
-            "rid": rid,
-            "level": "APPLIED",
-            "offset": offset.to_string()
-        }))
+/// Send up to `max` changes of a conflation window that is due or full; returns how many.
+/// Nothing is sent while a snapshot or replay is in progress.
+fn flush_conflated(
+    slot: &mut SubSlot,
+    now: Instant,
+    max: usize,
+    delivery: &mut Delivery<'_>,
+) -> usize {
+    let ready = |c: &mut Conflator| c.poll(now);
+    if slot.snapshot.is_some() || !slot.conflate.as_mut().is_some_and(ready) {
+        return 0;
+    }
+    let mut sent = 0;
+    while sent < max {
+        let Some((key, change)) = slot.conflate.as_mut().and_then(Conflator::next) else {
+            break;
+        };
+        let dseq = slot.dseq;
+        slot.dseq += 1;
+        let frame = change_frame(slot, dseq, change, key);
+        deliver(slot, frame, delivery);
+        sent += 1;
+    }
+    sent
+}
+
+fn durable_write_error(e: String) -> VoltsError {
+    if e.contains("journal poisoned") {
+        return VoltsError::Coded {
+            code: ErrorCode::CorruptLog,
+            message: format!("durable lane fenced: {e}"),
+            retryable: false,
+        };
+    }
+    VoltsError::Coded {
+        code: ErrorCode::Busy,
+        message: format!("durable write: {e}"),
+        retryable: true,
+    }
+}
+
+fn reason_str(reason: RemovalReason) -> &'static str {
+    match reason {
+        RemovalReason::FilterExit => "FILTER_EXIT",
+        RemovalReason::Delete => "DELETE",
+        RemovalReason::Expire => "EXPIRE",
+        RemovalReason::Evict => "EVICT",
     }
 }
 
 fn order_from_json(key: &str, data: &Value) -> Result<OrderRow, VoltsError> {
+    if key.is_empty() {
+        return Err(VoltsError::Coded {
+            code: ErrorCode::BadSchema,
+            message: "missing key".into(),
+            retryable: false,
+        });
+    }
     let region = data
         .get("region")
         .and_then(|v| v.as_str())
@@ -603,13 +3547,6 @@ fn order_from_json(key: &str, data: &Value) -> Result<OrderRow, VoltsError> {
         .and_then(|v| v.as_str())
         .and_then(|s| s.parse().ok())
         .or_else(|| data.get("filled").and_then(|v| v.as_i64()));
-    if key.is_empty() {
-        return Err(VoltsError::Coded {
-            code: ErrorCode::BadSchema,
-            message: "missing key".into(),
-            retryable: false,
-        });
-    }
     Ok(OrderRow {
         key: key.to_string(),
         region,
@@ -618,175 +3555,27 @@ fn order_from_json(key: &str, data: &Value) -> Result<OrderRow, VoltsError> {
     })
 }
 
-fn merge_payload_entry(payloads: &mut HashMap<String, Value>, key: &str, data: &Value) {
-    let entry = payloads
-        .entry(key.to_string())
-        .or_insert_with(|| Value::Object(serde_json::Map::new()));
-    if let (Some(dst), Some(src)) = (entry.as_object_mut(), data.as_object()) {
-        for (k, v) in src {
-            dst.insert(k.clone(), v.clone());
-        }
-    } else {
-        payloads.insert(key.to_string(), data.clone());
-    }
-}
-
-fn wire_data_for_key(key: &str, row: &OrderRow, filled: i64, stored: Option<&Value>) -> Value {
-    let mut data = serde_json::Map::new();
-    if let Some(Value::Object(obj)) = stored {
-        for (k, v) in obj {
-            data.insert(k.clone(), v.clone());
-        }
-    }
-    data.insert("orderId".into(), json!(key));
-    data.insert("filled".into(), json!(filled.to_string()));
-    data.insert("status".into(), json!(row.status));
-    data.insert("region".into(), json!(row.region));
-    Value::Object(data)
-}
-
-fn row_to_wire(row: &OrderRow, version: u64, stored: Option<&Value>) -> Value {
-    json!({
-        "key": row.key,
-        "version": version.to_string(),
-        "data": wire_data_for_key(&row.key, row, row.filled_qty(), stored)
-    })
-}
-
-fn transition_to_frame(
-    sid: &str,
-    epoch: u32,
-    dseq: u64,
-    t: &AppliedTransition,
-    payloads: &HashMap<String, Value>,
-    state: &OracleState,
-) -> Value {
-    match t {
-        AppliedTransition::Upsert {
-            key,
-            version,
-            filled,
-            full: _,
-        } => {
-            let row = state.row(key).cloned().unwrap_or_else(|| OrderRow {
-                key: key.clone(),
-                region: "EMEA".into(),
-                status: "WORKING".into(),
-                filled: Some(*filled),
-            });
-            let data = wire_data_for_key(key, &row, *filled, payloads.get(key));
-            json!({
-                "op": "UPSERT",
-                "sid": sid,
-                "epoch": epoch,
-                "dseq": dseq.to_string(),
-                "p": 0,
-                "offset": version.to_string(),
-                "key": key,
-                "version": version.to_string(),
-                "data": data
-            })
-        }
-        AppliedTransition::Remove {
-            key,
-            version,
-            reason,
-        } => {
-            let reason_str = match reason {
-                RemovalReason::FilterExit => "FILTER_EXIT",
-                RemovalReason::Delete => "DELETE",
-                RemovalReason::Expire => "EXPIRE",
-            };
-            json!({
-                "op": "REMOVE",
-                "sid": sid,
-                "epoch": epoch,
-                "dseq": dseq.to_string(),
-                "p": 0,
-                "offset": version.to_string(),
-                "key": key,
-                "reason": reason_str
-            })
-        }
-    }
-}
-
-impl Engine {
-    fn fan_out_live_views(&mut self, offset: u64) {
-        let join_wm = self.live_views.join.published_watermark();
-        let grouped_sum = self.live_views.checksum_at_cut(offset);
-        let mut outbound = Vec::new();
-        for (sid, def) in self.subscriptions.iter_mut() {
-            if def.ended || !sid.starts_with("view:") {
-                continue;
-            }
-            let frame = if sid.contains("join") {
-                json!({
-                    "op": "VIEW_JOIN",
-                    "sid": sid,
-                    "epoch": def.epoch,
-                    "dseq": def.dseq.to_string(),
-                    "watermark": join_wm.to_string(),
-                    "offset": offset.to_string(),
-                })
-            } else {
-                json!({
-                    "op": "VIEW_GROUPED",
-                    "sid": sid,
-                    "epoch": def.epoch,
-                    "dseq": def.dseq.to_string(),
-                    "checksum": grouped_sum.clone(),
-                    "offset": offset.to_string(),
-                })
-            };
-            def.dseq += 1;
-            outbound.push((sid.clone(), frame));
-        }
-        for (sid, frame) in outbound {
-            self.enqueue(&sid, frame);
-        }
-    }
-}
-
-fn mutation_row_hint(mutation: &StateMutation, data: &Option<Value>) -> Option<OrderRow> {
-    match mutation {
-        StateMutation::Replace(row) | StateMutation::ReplaceIf { row, .. } => Some(row.clone()),
-        StateMutation::Patch { key, .. } | StateMutation::PatchIf { key, .. } => {
-            data.as_ref().map(|d| order_from_json(key, d).ok())?
-        }
-        StateMutation::Delete { key } | StateMutation::DeleteIf { key, .. } => Some(OrderRow {
-            key: key.clone(),
-            region: "EMEA".into(),
-            status: "WORKING".into(),
-            filled: None,
-        }),
-        StateMutation::Expire { key, .. } => Some(OrderRow {
-            key: key.clone(),
-            region: "EMEA".into(),
-            status: "EXPIRED".into(),
-            filled: None,
-        }),
-    }
+fn wire_doc(key: &str, row: &OrderRow, stored: Option<&Value>) -> Value {
+    let mut map = stored
+        .and_then(|v| v.as_object())
+        .cloned()
+        .unwrap_or_default();
+    apply_row_fields(&mut map, key, row);
+    Value::Object(map)
 }
 
 fn trade_from_publish(key: &str, data: &Value, row: &OrderRow) -> TradeOrder {
+    let field = |name: &str, default: &str| {
+        data.get(name)
+            .and_then(|v| v.as_str())
+            .unwrap_or(default)
+            .to_string()
+    };
     TradeOrder {
         order_key: key.to_string(),
-        desk: data
-            .get("desk")
-            .and_then(|v| v.as_str())
-            .unwrap_or("desk-1")
-            .to_string(),
-        currency: data
-            .get("currency")
-            .and_then(|v| v.as_str())
-            .unwrap_or("USD")
-            .to_string(),
-        instrument_id: data
-            .get("instrument_id")
-            .and_then(|v| v.as_str())
-            .unwrap_or("INS-DEFAULT")
-            .to_string(),
+        desk: field("desk", "desk-1"),
+        currency: field("currency", "USD"),
+        instrument_id: field("instrument_id", "INS-DEFAULT"),
         quantity: data
             .get("quantity")
             .and_then(|v| v.as_i64())
@@ -796,3 +3585,2746 @@ fn trade_from_publish(key: &str, data: &Value, row: &OrderRow) -> TradeOrder {
 }
 
 pub type SharedEngine = Arc<tokio::sync::RwLock<Engine>>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn engine(retention: usize) -> Engine {
+        Engine::new(
+            "g".into(),
+            "orders".into(),
+            "t".into(),
+            Arc::new(Counters::default()),
+            retention,
+            1024,
+            512,
+        )
+    }
+
+    fn drain(rx: &mut mpsc::Receiver<OutFrame>) -> Vec<Value> {
+        let mut out = Vec::new();
+        while let Ok(f) = rx.try_recv() {
+            out.push(f.to_value());
+        }
+        out
+    }
+
+    #[test]
+    fn live_views_stay_inactive_until_used_and_rebuild_to_the_eager_result() {
+        let publish_all = |eng: &mut Engine| {
+            for i in 0..200u64 {
+                let doc = json!({
+                    "desk": format!("desk-{}", i % 3),
+                    "currency": if i % 2 == 0 { "USD" } else { "EUR" },
+                    "instrument_id": format!("INS{}", i % 7),
+                    "quantity": (i * 10) as i64,
+                });
+                eng.publish(format!("k{}", i % 50), Some(doc), false, None, "p")
+                    .unwrap();
+            }
+        };
+        let mut eager = engine(1000);
+        eager.activate_live_views();
+        publish_all(&mut eager);
+        let mut lazy = engine(1000);
+        publish_all(&mut lazy);
+        assert!(!lazy.live_views_active());
+        assert!(lazy.restore_live_views_checksum(200).is_empty());
+        assert!(lazy.live_views.grouped.group_aggs().is_empty());
+        lazy.subscribe(
+            "view:grouped".into(),
+            Filter::match_all(),
+            SubscribeOptions::default(),
+            "r",
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(lazy.live_views_active());
+        assert_eq!(
+            lazy.live_views.grouped.group_aggs(),
+            eager.live_views.grouped.group_aggs()
+        );
+        assert_eq!(
+            lazy.live_views.join.joined(),
+            eager.live_views.join.joined()
+        );
+        publish_all(&mut lazy);
+        publish_all(&mut eager);
+        assert_eq!(
+            lazy.live_views.grouped.group_aggs(),
+            eager.live_views.grouped.group_aggs()
+        );
+        assert!(!lazy.restore_live_views_checksum(400).is_empty());
+    }
+
+    #[test]
+    fn a_security_with_many_orders_reaches_subscribers_in_turns() {
+        const ORDERS: usize = 3 * JOIN_ORDERS_PER_TICK;
+        let feed = Arc::new(JoinFeed::default());
+        let mut orders = named_engine("orders", 1_000_000, 16);
+        let mut secs = named_engine("securities", 1_000_000, 16);
+        orders.set_join_feed(feed.clone(), false);
+        secs.set_join_feed(feed, true);
+        let order = |qty: usize| {
+            json!({"desk": format!("d{}", qty % 50), "currency": "USD",
+                "instrument_id": "I1", "quantity": qty})
+        };
+        for i in 0..ORDERS {
+            orders
+                .publish(format!("o{i:05}"), Some(order(i)), false, None, "p")
+                .unwrap();
+        }
+        let price = |p: i64| Some(json!({"symbol": "S", "price": p}));
+        secs.publish("I1".into(), price(1), false, None, "p")
+            .unwrap();
+        let mut rx = HashMap::new();
+        for sid in ["view:join", "view:grouped"] {
+            let (tx, r) = mpsc::channel(1 << 16);
+            let sink = Some(DeliverySink::Wire(tx));
+            let opts = SubscribeOptions::default();
+            orders
+                .subscribe(sid.into(), Filter::match_all(), opts, "r", sink, None)
+                .unwrap();
+            rx.insert(sid, r);
+        }
+        let mut take = |sid: &str| {
+            let rx = rx.get_mut(sid).unwrap();
+            std::iter::from_fn(|| rx.try_recv().ok()).collect::<Vec<_>>()
+        };
+        while orders.needs_tick() {
+            orders.tick(Instant::now());
+        }
+        take("view:join");
+        take("view:grouped");
+
+        secs.publish("I1".into(), price(2), false, None, "p")
+            .unwrap();
+        orders.tick(Instant::now());
+        let first = take("view:join");
+        assert_eq!(first.len(), JOIN_ORDERS_PER_TICK + 1);
+        orders
+            .publish("o00000".into(), Some(order(7)), false, None, "p")
+            .unwrap();
+        let grouped = take("view:grouped");
+        let last = grouped.last().unwrap();
+        // The checksum is that of its own commit, however much later it is computed.
+        let sum = orders.restore_live_views_checksum(orders.committed_offset());
+        orders
+            .publish("o00001".into(), Some(order(9)), false, None, "p")
+            .unwrap();
+        let value = last.to_value();
+        assert_eq!(value["checksum"], json!(sum));
+        let text = last.clone().into_text();
+        assert_eq!(text, serde_json::to_string(&value).unwrap());
+        assert_eq!(text.len(), last.len());
+        assert_eq!(last.sid().as_deref(), Some("view:grouped"));
+
+        let mut turns = 0;
+        while orders.needs_tick() {
+            orders.tick(Instant::now());
+            turns += 1;
+        }
+        assert!((2..=3).contains(&turns), "{turns}");
+        let frames = take("view:join");
+        let mark = frames.last().unwrap().to_value();
+        assert_eq!(mark["op"], "VIEW_JOIN");
+        assert_eq!(mark["watermark"], orders.committed_offset().to_string());
+        let rows = orders.live_views.join.joined();
+        assert!(rows.values().all(|r| r.security_price == Some(2)));
+    }
+
+    #[test]
+    fn views_built_between_commits_are_exact_when_they_go_live() {
+        for max_rows in [1, 7, 64] {
+            let feed = Arc::new(JoinFeed::default());
+            let mut orders = engine(1_000_000);
+            let mut secs = named_engine("securities", 1_000_000, 16);
+            orders.set_join_feed(feed.clone(), false);
+            secs.set_join_feed(feed, true);
+            let mut rng = Churn(41);
+            let mut commit = |orders: &mut Engine, secs: &mut Engine| {
+                let (key, inst) = (
+                    format!("o{:03}", rng.next(300)),
+                    format!("I{}", rng.next(9)),
+                );
+                match rng.next(8) {
+                    0 => orders.publish(key, None, true, None, "p"),
+                    1 => orders.publish(key, Some(json!({"quantity": 3})), false, None, "p"),
+                    2 => secs.publish(inst, None, true, None, "p"),
+                    3 => {
+                        let doc = json!({"symbol": "S", "price": rng.next(90)});
+                        secs.publish(inst, Some(doc), false, None, "p")
+                    }
+                    _ => {
+                        let doc = json!({
+                            "desk": format!("desk-{}", rng.next(4)),
+                            "currency": "USD",
+                            "instrument_id": inst,
+                            "quantity": rng.next(50) as i64 + 1,
+                        });
+                        orders.publish(key, Some(doc), false, None, "p")
+                    }
+                }
+                .unwrap();
+            };
+            for _ in 0..600 {
+                commit(&mut orders, &mut secs);
+            }
+            let mut steps = 0;
+            while !orders.step_view_build(&mut None, max_rows) {
+                assert!(!orders.live_views_active());
+                steps += 1;
+                for _ in 0..3 {
+                    commit(&mut orders, &mut secs);
+                }
+            }
+            assert!(steps > 2);
+            for _ in 0..300 {
+                commit(&mut orders, &mut secs);
+            }
+            orders.tick(Instant::now());
+            let (mut grouped, mut joined) = (BTreeMap::new(), BTreeMap::new());
+            let (frames, _rx) = view_sub(&mut orders, "view:grouped");
+            apply_view_frames(&mut grouped, frames);
+            let (frames, _rx) = view_sub(&mut orders, "view:join");
+            apply_view_frames(&mut joined, frames);
+            assert_eq!((grouped, joined), scanned_views(&orders, &secs));
+            let cut = orders.committed_offset();
+            assert_eq!(orders.live_views.join.published_watermark(), cut);
+        }
+    }
+
+    #[test]
+    fn a_snapshot_install_restarts_an_unfinished_view_build() {
+        let mut eng = engine(1_000);
+        for i in 0..50 {
+            let doc = json!({"desk": "old", "quantity": 1});
+            eng.publish(format!("k{i:02}"), Some(doc), false, None, "p")
+                .unwrap();
+        }
+        assert!(!eng.step_view_build(&mut None, 10));
+        eng.install_snapshot(volts_model::OwnerStore::default(), RowExtras::default())
+            .unwrap();
+        eng.activate_live_views();
+        assert!(eng.live_views.grouped.group_aggs().is_empty());
+        assert!(eng.live_views.join.joined().is_empty());
+    }
+
+    fn view_sub(eng: &mut Engine, sid: &str) -> (Vec<Value>, mpsc::Receiver<OutFrame>) {
+        let (tx, rx) = mpsc::channel(1_000_000);
+        let frames = eng
+            .subscribe(
+                sid.into(),
+                Filter::match_all(),
+                SubscribeOptions::default(),
+                "r",
+                Some(DeliverySink::Wire(tx)),
+                None,
+            )
+            .unwrap()
+            .into_iter()
+            .map(|f| f.render().to_value())
+            .collect();
+        (frames, rx)
+    }
+
+    /// A client replica of a view built only from the frames it was sent.
+    fn apply_view_frames(replica: &mut BTreeMap<String, Value>, frames: Vec<Value>) {
+        for f in frames {
+            match f["op"].as_str().unwrap() {
+                "SNAPSHOT_BEGIN" => replica.clear(),
+                "ROWS" => {
+                    for row in f["rows"].as_array().unwrap() {
+                        replica.insert(row["key"].as_str().unwrap().into(), row["data"].clone());
+                    }
+                }
+                "UPSERT" => {
+                    replica.insert(f["key"].as_str().unwrap().into(), f["data"].clone());
+                }
+                "REMOVE" => {
+                    replica.remove(f["key"].as_str().unwrap());
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// The views recomputed from scratch over the current SOW of both topics.
+    fn scanned_views(
+        orders: &Engine,
+        securities: &Engine,
+    ) -> (BTreeMap<String, Value>, BTreeMap<String, Value>) {
+        let store = orders.state.inner();
+        let trades: BTreeMap<String, TradeOrder> = store
+            .primary
+            .iter()
+            .filter_map(|(k, row)| {
+                let doc = orders.payloads.get(k)?;
+                Some((k.clone(), trade_from_publish(k, &doc.value, row)))
+            })
+            .collect();
+        let secs: BTreeMap<String, SecurityRef> = securities
+            .payloads
+            .iter()
+            .map(|(k, d)| {
+                (
+                    k.clone(),
+                    SecurityRef {
+                        instrument_id: k.clone(),
+                        symbol: d.value["symbol"].as_str().unwrap_or_default().into(),
+                        price: d.value["price"].as_i64().unwrap_or(0),
+                        deleted: false,
+                    },
+                )
+            })
+            .collect();
+        let grouped = volts_views::scan_aggregate(&trades)
+            .iter()
+            .map(|(g, a)| (group_row_key(g), group_row_doc(g, a)))
+            .collect();
+        let joined = volts_views::scan_join(&trades, &secs)
+            .iter()
+            .map(|(k, row)| (k.clone(), joined_row_doc(row)))
+            .collect();
+        (grouped, joined)
+    }
+
+    #[test]
+    fn views_stay_consistent_with_the_sow_through_partial_updates_deletes_and_late_subscribers() {
+        let feed = Arc::new(JoinFeed::default());
+        let mut orders = engine(1_000_000);
+        let mut secs = Engine::new(
+            "g".into(),
+            "securities".into(),
+            "securities-id".into(),
+            Arc::new(Counters::default()),
+            1_000_000,
+            16,
+            1024,
+        );
+        orders.set_join_feed(feed.clone(), false);
+        secs.set_join_feed(feed, true);
+        secs.publish(
+            "I0".into(),
+            Some(json!({"symbol": "AAA", "price": 5})),
+            false,
+            None,
+            "p",
+        )
+        .unwrap();
+
+        let mut grouped = BTreeMap::new();
+        let mut joined = BTreeMap::new();
+        let (frames, mut grouped_rx) = view_sub(&mut orders, "view:grouped");
+        apply_view_frames(&mut grouped, frames);
+        let mut late: Option<(BTreeMap<String, Value>, mpsc::Receiver<OutFrame>)> = None;
+        let mut join_rx: Option<mpsc::Receiver<OutFrame>> = None;
+
+        let mut state = 0x5eed_u64;
+        for step in 0..6_000u64 {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            let key = format!("o{}", (state >> 33) % 120);
+            let inst = format!("I{}", (state >> 41) % 8);
+            match (state >> 52) % 10 {
+                0 => {
+                    orders.publish(key, None, true, None, "p").unwrap();
+                }
+                1 => {
+                    // Partial update: the merged document keeps desk and instrument.
+                    orders
+                        .publish(
+                            key,
+                            Some(json!({"quantity": step as i64 % 97})),
+                            false,
+                            None,
+                            "p",
+                        )
+                        .unwrap();
+                }
+                2 => {
+                    secs.publish(inst, None, true, None, "p").unwrap();
+                }
+                3 => {
+                    let doc = json!({"symbol": format!("S{}", step % 13), "price": step as i64});
+                    secs.publish(inst, Some(doc), false, None, "p").unwrap();
+                }
+                _ => {
+                    let doc = json!({
+                        "desk": format!("desk-{}", (state >> 20) % 4),
+                        "currency": if (state >> 24) % 2 == 0 { "USD" } else { "EUR" },
+                        "instrument_id": inst,
+                        "quantity": ((state >> 28) % 500) as i64,
+                    });
+                    orders.publish(key, Some(doc), false, None, "p").unwrap();
+                }
+            }
+            if step % 7 == 0 {
+                orders.tick(Instant::now());
+            }
+            if step == 2_000 {
+                let (frames, rx) = view_sub(&mut orders, "view:join");
+                apply_view_frames(&mut joined, frames);
+                join_rx = Some(rx);
+            }
+            if step == 4_000 {
+                let mut replica = BTreeMap::new();
+                let (frames, rx) = view_sub(&mut orders, "view:join-late");
+                apply_view_frames(&mut replica, frames);
+                late = Some((replica, rx));
+            }
+        }
+        orders.tick(Instant::now());
+
+        let (want_grouped, want_joined) = scanned_views(&orders, &secs);
+        apply_view_frames(&mut grouped, drain(&mut grouped_rx));
+        apply_view_frames(&mut joined, drain(join_rx.as_mut().unwrap()));
+        let (mut late_replica, mut late_rx) = late.unwrap();
+        apply_view_frames(&mut late_replica, drain(&mut late_rx));
+        assert_eq!(grouped, want_grouped);
+        assert_eq!(joined, want_joined);
+        assert_eq!(late_replica, want_joined);
+        assert!(want_joined.values().any(|r| r["securityPrice"].is_i64()));
+        assert!(want_joined.values().any(|r| r["securityPrice"].is_null()));
+
+        let incremental = (orders.view_rows(false), orders.view_rows(true));
+        orders.rebuild_live_views();
+        assert_eq!(
+            (orders.view_rows(false), orders.view_rows(true)),
+            incremental
+        );
+    }
+
+    #[test]
+    fn view_frames_follow_the_snapshot_and_name_the_rows_they_change() {
+        let mut eng = engine(1000);
+        let order = |desk: &str, qty: i64| json!({"desk": desk, "currency": "USD", "instrument_id": "I1", "quantity": qty});
+        eng.publish("a".into(), Some(order("d1", 10)), false, None, "p")
+            .unwrap();
+        let (frames, mut rx) = view_sub(&mut eng, "view:grouped");
+        let ops: Vec<&str> = frames.iter().map(|f| f["op"].as_str().unwrap()).collect();
+        assert_eq!(ops, ["ACCEPTED", "SNAPSHOT_BEGIN", "ROWS", "SNAPSHOT_END"]);
+        assert_eq!(frames[2]["rows"][0]["data"]["sumQty"], 10);
+
+        eng.publish("a".into(), Some(order("d2", 10)), false, None, "p")
+            .unwrap();
+        let moved = drain(&mut rx);
+        let ops: Vec<(&str, &str)> = moved
+            .iter()
+            .map(|f| (f["op"].as_str().unwrap(), f["key"].as_str().unwrap_or("")))
+            .collect();
+        assert_eq!(
+            ops,
+            [
+                ("REMOVE", "d1|USD"),
+                ("UPSERT", "d2|USD"),
+                ("VIEW_GROUPED", "")
+            ]
+        );
+        let dseqs: Vec<u64> = frames
+            .iter()
+            .chain(moved.iter())
+            .filter_map(|f| f["dseq"].as_str()?.parse().ok())
+            .collect();
+        assert!(dseqs.windows(2).all(|w| w[1] == w[0] + 1), "{dseqs:?}");
+
+        eng.publish("a".into(), None, true, None, "p").unwrap();
+        let gone = drain(&mut rx);
+        assert_eq!(gone[0]["op"], "REMOVE");
+        assert_eq!(gone[0]["key"], "d2|USD");
+        assert!(eng.view_rows(false).is_empty());
+    }
+
+    #[test]
+    fn upsert_carries_new_row_fields_and_payload() {
+        let mut eng = engine(1000);
+        let (tx, mut rx) = mpsc::channel(64);
+        eng.subscribe(
+            "s".into(),
+            Filter::match_all(),
+            SubscribeOptions::default(),
+            "r",
+            Some(DeliverySink::Wire(tx)),
+            None,
+        )
+        .unwrap();
+        eng.publish(
+            "k".into(),
+            Some(json!({"status":"WORKING","venue":"XNAS"})),
+            false,
+            None,
+            "p1",
+        )
+        .unwrap();
+        eng.publish(
+            "k".into(),
+            Some(json!({"status":"FILLED"})),
+            false,
+            None,
+            "p2",
+        )
+        .unwrap();
+        let frames = drain(&mut rx);
+        assert_eq!(frames.len(), 2, "no PROGRESS frames on the publish path");
+        assert_eq!(frames[1]["data"]["status"], "FILLED");
+        assert_eq!(
+            frames[1]["data"]["venue"], "XNAS",
+            "fields merge across publishes"
+        );
+    }
+
+    #[test]
+    fn payload_filters_index_and_oof() {
+        let mut eng = engine(1000);
+        let (tx, mut rx) = mpsc::channel(64);
+        eng.subscribe(
+            "s".into(),
+            Filter::parse("/venue = 'XNAS' AND /px > 10").unwrap(),
+            SubscribeOptions::default(),
+            "r",
+            Some(DeliverySink::Wire(tx)),
+            None,
+        )
+        .unwrap();
+        assert_eq!(eng.indexed_subscription_count(), 1);
+        eng.publish(
+            "a".into(),
+            Some(json!({"venue":"ARCX","px":20})),
+            false,
+            None,
+            "1",
+        )
+        .unwrap();
+        eng.publish(
+            "b".into(),
+            Some(json!({"venue":"XNAS","px":20})),
+            false,
+            None,
+            "2",
+        )
+        .unwrap();
+        eng.publish(
+            "b".into(),
+            Some(json!({"venue":"XNAS","px":5})),
+            false,
+            None,
+            "3",
+        )
+        .unwrap();
+        eng.publish("b".into(), None, true, None, "4").unwrap();
+        let ops: Vec<String> = drain(&mut rx)
+            .iter()
+            .map(|f| {
+                format!(
+                    "{}:{}",
+                    f["op"].as_str().unwrap(),
+                    f["key"].as_str().unwrap()
+                )
+            })
+            .collect();
+        assert_eq!(ops, vec!["UPSERT:b", "REMOVE:b"]);
+    }
+
+    #[test]
+    fn delta_subscription_sends_changed_fields_only() {
+        let mut eng = engine(1000);
+        let (tx, mut rx) = mpsc::channel(64);
+        eng.subscribe(
+            "s".into(),
+            Filter::match_all(),
+            SubscribeOptions {
+                delta: true,
+                ..SubscribeOptions::default()
+            },
+            "r",
+            Some(DeliverySink::Wire(tx)),
+            None,
+        )
+        .unwrap();
+        eng.publish("k".into(), Some(json!({"px":1,"qty":5})), false, None, "1")
+            .unwrap();
+        eng.publish("k".into(), Some(json!({"px":2,"qty":5})), false, None, "2")
+            .unwrap();
+        let frames = drain(&mut rx);
+        assert!(frames[0].get("delta").is_none());
+        assert_eq!(frames[1]["delta"], true);
+        assert_eq!(frames[1]["data"]["px"], 2);
+        assert!(frames[1]["data"].get("qty").is_none());
+    }
+
+    #[test]
+    fn conflation_collapses_to_latest_per_key() {
+        let mut eng = engine(1000);
+        let (tx, mut rx) = mpsc::channel(64);
+        eng.subscribe(
+            "s".into(),
+            Filter::match_all(),
+            SubscribeOptions {
+                delivery: DeliveryMode::LatestOnly { flush_ms: 10_000 },
+                ..SubscribeOptions::default()
+            },
+            "r",
+            Some(DeliverySink::Wire(tx)),
+            None,
+        )
+        .unwrap();
+        for i in 0..50 {
+            eng.publish(
+                format!("k{}", i % 5),
+                Some(json!({"seq": i})),
+                false,
+                None,
+                "p",
+            )
+            .unwrap();
+        }
+        assert!(drain(&mut rx).is_empty());
+        assert!(eng.needs_tick());
+        eng.tick(Instant::now() + Duration::from_secs(11));
+        let frames = drain(&mut rx);
+        assert_eq!(frames.len(), 5);
+        assert!(frames
+            .iter()
+            .all(|f| f["data"]["seq"].as_i64().unwrap() >= 45));
+    }
+
+    fn conflated_sub(
+        eng: &mut Engine,
+        conflation: ConflationOptions,
+        cap: usize,
+    ) -> mpsc::Receiver<OutFrame> {
+        let (tx, rx) = mpsc::channel(cap);
+        eng.subscribe(
+            "s".into(),
+            Filter::match_all(),
+            SubscribeOptions {
+                delivery: DeliveryMode::LatestOnly { flush_ms: 10_000 },
+                conflation,
+                ..SubscribeOptions::default()
+            },
+            "r",
+            Some(DeliverySink::Wire(tx)),
+            None,
+        )
+        .unwrap();
+        rx
+    }
+
+    #[test]
+    fn conflation_key_coalesces_by_payload_field_and_never_drops_a_delete() {
+        let mut eng = engine(1000);
+        let mut rx = conflated_sub(
+            &mut eng,
+            ConflationOptions {
+                key_paths: Some(vec!["/symbol".into()]),
+                ..ConflationOptions::default()
+            },
+            64,
+        );
+        drain(&mut rx);
+        for i in 0..40u64 {
+            let sym = format!("S{}", i % 4);
+            eng.publish(
+                format!("k{}", i % 8),
+                Some(json!({"symbol": sym, "i": i})),
+                false,
+                None,
+                "p",
+            )
+            .unwrap();
+        }
+        eng.publish("k3".into(), None, true, None, "p").unwrap();
+        eng.tick(Instant::now() + Duration::from_secs(11));
+        let frames = drain(&mut rx);
+        let upserts: Vec<&Value> = frames.iter().filter(|f| f["op"] == "UPSERT").collect();
+        let removes: Vec<&Value> = frames.iter().filter(|f| f["op"] == "REMOVE").collect();
+        // One frame per symbol (the newest), plus the delete of k3 kept on its own.
+        assert_eq!(upserts.len(), 4, "{frames:?}");
+        let mut latest: Vec<i64> = upserts
+            .iter()
+            .map(|f| f["data"]["i"].as_i64().unwrap())
+            .collect();
+        latest.sort_unstable();
+        assert_eq!(latest, vec![36, 37, 38, 39]);
+        assert_eq!(removes.len(), 1);
+        assert_eq!(removes[0]["key"], "k3");
+        let offsets: Vec<u64> = frames
+            .iter()
+            .map(|f| f["offset"].as_str().unwrap().parse().unwrap())
+            .collect();
+        assert!(
+            offsets.windows(2).all(|w| w[0] < w[1]),
+            "commit order: {offsets:?}"
+        );
+    }
+
+    #[test]
+    fn a_large_conflation_window_is_sent_in_slices_beside_other_subscribers() {
+        const KEYS: usize = 3 * CONFLATED_PER_TICK;
+        let mut eng = engine(1_000_000);
+        let mut rx = conflated_sub(&mut eng, ConflationOptions::default(), 1 << 16);
+        let mut rxs = Vec::new();
+        for i in 0..6 {
+            let (tx, r) = mpsc::channel(1 << 16);
+            let opts = SubscribeOptions {
+                delivery: DeliveryMode::LatestOnly { flush_ms: 10_000 },
+                ..SubscribeOptions::default()
+            };
+            let sink = Some(DeliverySink::Wire(tx));
+            eng.subscribe(format!("s{i}"), Filter::match_all(), opts, "r", sink, None)
+                .unwrap();
+            rxs.push(r);
+        }
+        drain(&mut rx);
+        rxs.iter_mut().for_each(|r| drop(drain(r)));
+        for i in 0..KEYS {
+            put(&mut eng, &format!("k{i:05}"), json!({"v": 1}), None);
+        }
+        let later = Instant::now() + Duration::from_secs(11);
+        assert!(eng.tick(later), "more is due");
+        assert_eq!(drain(&mut rx).len(), CONFLATED_PER_TICK);
+        // A key still to be sent changes: both versions arrive, in order.
+        put(&mut eng, "k03000", json!({"v": 2}), None);
+        let mut ticks = 1;
+        while eng.tick(later) {
+            ticks += 1;
+        }
+        assert!(ticks > 4, "{ticks} ticks for {} frames", 7 * KEYS);
+        for i in 0..5 {
+            eng.tick(later + Duration::from_secs(11 * (i + 1)));
+        }
+        rxs.push(rx);
+        for (i, rx) in rxs.iter_mut().enumerate() {
+            let frames = drain(rx);
+            let versions: Vec<&Value> = frames
+                .iter()
+                .filter(|f| f["key"] == "k03000")
+                .map(|f| &f["data"]["v"])
+                .collect();
+            // A window still open when the key changed holds only the newest version.
+            assert_eq!(**versions.last().unwrap(), json!(2));
+            let first = if i == 6 { CONFLATED_PER_TICK } else { 0 };
+            assert_eq!(frames.len() + first, KEYS + versions.len() - 1);
+            assert!(i != 6 || versions.len() == 2);
+        }
+        assert!(!eng.needs_tick());
+    }
+
+    #[test]
+    fn a_conflated_snapshot_holds_one_change_per_key_and_returns_its_budget() {
+        for finish in [true, false] {
+            let mut eng = engine(1_000_000);
+            for i in 0..5_000 {
+                put(&mut eng, &format!("k{i:05}"), json!({"v": 0}), None);
+            }
+            let (tx, mut rx) = mpsc::channel(1 << 16);
+            let opts = SubscribeOptions {
+                delivery: DeliveryMode::LatestOnly { flush_ms: 1 },
+                ..SubscribeOptions::default()
+            };
+            let sink = Some(DeliverySink::Wire(tx));
+            let (_, scan) = eng
+                .subscribe_begin("s".into(), Filter::match_all(), opts, "r", sink, None)
+                .unwrap();
+            let mut scan = scan.unwrap();
+            assert!(!eng.snapshot_step(&mut scan, 100).unwrap().1);
+            for v in 1..=400 {
+                put(&mut eng, "k00001", json!({"v": v}), None);
+                put(&mut eng, "k04999", json!({"v": v}), None);
+            }
+            let later = Instant::now() + Duration::from_secs(1);
+            eng.tick(later);
+            assert!(
+                drain(&mut rx).is_empty(),
+                "nothing goes before the snapshot"
+            );
+            let used = eng.hold_budget().used();
+            assert!(used > 0 && used < 2_000, "{used} bytes for two keys");
+            if !finish {
+                eng.unsubscribe("s", 1).unwrap();
+                assert_eq!(eng.hold_budget().used(), 0);
+                continue;
+            }
+            while !eng.snapshot_step(&mut scan, 1_000).unwrap().1 {}
+            assert_eq!(eng.hold_budget().used(), 0);
+            eng.tick(later);
+            let live: Vec<i64> = drain(&mut rx)
+                .iter()
+                .map(|f| f["data"]["v"].as_i64().unwrap())
+                .collect();
+            assert_eq!(live, [400, 400]);
+        }
+    }
+
+    #[test]
+    fn conflation_window_flushes_early_at_its_key_bound() {
+        let mut eng = engine(10_000);
+        let mut rx = conflated_sub(
+            &mut eng,
+            ConflationOptions {
+                max_keys: 100,
+                ..ConflationOptions::default()
+            },
+            10_000,
+        );
+        drain(&mut rx);
+        for i in 0..250u64 {
+            eng.publish(format!("k{i}"), Some(json!({"i": i})), false, None, "p")
+                .unwrap();
+        }
+        // Two full windows went out without waiting for the 10 s interval.
+        assert_eq!(drain(&mut rx).len(), 200);
+        let stats = eng.stats();
+        let conf = &stats["subscriptions"][0]["conflation"];
+        assert_eq!(conf["earlyFlushes"], 2);
+        assert_eq!(conf["pending"], 50);
+        eng.tick(Instant::now() + Duration::from_secs(11));
+        assert_eq!(drain(&mut rx).len(), 50);
+    }
+
+    #[test]
+    fn conflate_slow_client_converges_to_the_sow_and_bounds_topic_memory() {
+        let mut eng = engine(100_000);
+        eng.set_hold_budget_bytes(1 << 20);
+        let (slow_tx, mut slow_rx) = mpsc::channel(4);
+        let (fast_tx, mut fast_rx) = mpsc::channel(100_000);
+        for (sid, tx, policy) in [
+            (
+                "slow",
+                slow_tx,
+                SlowClientPolicy::new(crate::SlowClientAction::Conflate, None),
+            ),
+            ("fast", fast_tx, SlowClientPolicy::default()),
+        ] {
+            eng.subscribe(
+                sid.into(),
+                Filter::match_all(),
+                SubscribeOptions {
+                    slow_client: policy,
+                    ..SubscribeOptions::default()
+                },
+                "r",
+                Some(DeliverySink::Wire(tx)),
+                None,
+            )
+            .unwrap();
+        }
+        let mut view: BTreeMap<String, Value> = BTreeMap::new();
+        let apply = |view: &mut BTreeMap<String, Value>, f: Value| match f["op"].as_str() {
+            Some("UPSERT") => {
+                view.insert(f["key"].as_str().unwrap().into(), f["data"].clone());
+            }
+            Some("REMOVE") => {
+                view.remove(f["key"].as_str().unwrap());
+            }
+            _ => {}
+        };
+        let mut fast_frames = 0;
+        let mut state = 7u64;
+        for i in 0..20_000u64 {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            let key = format!("k{}", (state >> 33) % 300);
+            if (state >> 20) % 10 == 0 {
+                eng.publish(key, None, true, None, "p").unwrap();
+            } else {
+                eng.publish(key, Some(json!({"i": i})), false, None, "p")
+                    .unwrap();
+            }
+            // The slow reader takes one frame every 50 commits.
+            if i % 50 == 0 {
+                if let Ok(f) = slow_rx.try_recv() {
+                    apply(&mut view, f.to_value());
+                }
+            }
+            while fast_rx.try_recv().is_ok() {
+                fast_frames += 1;
+            }
+            assert!(eng.hold_budget().used() <= 1 << 20);
+        }
+        loop {
+            eng.tick(Instant::now());
+            let mut got = false;
+            while let Ok(f) = slow_rx.try_recv() {
+                apply(&mut view, f.to_value());
+                got = true;
+            }
+            if !got && !eng.needs_tick() {
+                break;
+            }
+        }
+        let sow: BTreeMap<String, Value> = sow_docs(&eng).into_iter().collect();
+        assert_eq!(view, sow);
+        let stats = eng.stats();
+        let slow = &stats["subscriptions"][0]["slowClient"];
+        assert!(slow["coalesced"].as_u64().unwrap() > 1_000, "{slow}");
+        assert_eq!(slow["disconnected"], false);
+        assert_eq!(stats["held"]["bytes"], 0);
+        assert_eq!(
+            (fast_frames + drain(&mut fast_rx).len()) as u64,
+            eng.committed_offset()
+        );
+        assert_eq!(eng.dropped_for("fast"), 0);
+    }
+
+    #[test]
+    fn bookmark_replay_from_memory_and_expired_cursor() {
+        let mut eng = engine(8);
+        for i in 1..=6u64 {
+            eng.publish(format!("k{i}"), Some(json!({"i": i})), false, None, "p")
+                .unwrap();
+        }
+        let frames = eng
+            .subscribe(
+                "s".into(),
+                Filter::match_all(),
+                SubscribeOptions {
+                    bookmark: Some(Bookmark::After(3)),
+                    ..SubscribeOptions::default()
+                },
+                "r",
+                None,
+                None,
+            )
+            .unwrap();
+        let offsets: Vec<String> = frames
+            .into_iter()
+            .map(|f| f.render().to_value())
+            .filter(|v| v["op"] == "UPSERT")
+            .map(|v| v["offset"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(offsets, vec!["4", "5", "6"]);
+        for i in 7..=20u64 {
+            eng.publish(format!("k{i}"), Some(json!({"i": i})), false, None, "p")
+                .unwrap();
+        }
+        let err = eng
+            .subscribe(
+                "s2".into(),
+                Filter::match_all(),
+                SubscribeOptions {
+                    bookmark: Some(Bookmark::After(2)),
+                    ..SubscribeOptions::default()
+                },
+                "r",
+                None,
+                None,
+            )
+            .unwrap_err();
+        assert!(matches!(err.code(), ErrorCode::CursorExpired));
+    }
+
+    #[test]
+    fn expiration_removes_record_with_expire_reason() {
+        let mut eng = engine(1000);
+        let (tx, mut rx) = mpsc::channel(64);
+        eng.subscribe(
+            "s".into(),
+            Filter::match_all(),
+            SubscribeOptions::default(),
+            "r",
+            Some(DeliverySink::Wire(tx)),
+            None,
+        )
+        .unwrap();
+        eng.publish_with_expiration(
+            "k".into(),
+            Some(json!({"px": 1})),
+            false,
+            None,
+            "p",
+            Some(Duration::from_millis(5)),
+            None,
+        )
+        .unwrap();
+        eng.tick(Instant::now() + Duration::from_secs(1));
+        let frames = drain(&mut rx);
+        assert_eq!(frames.last().unwrap()["reason"], "EXPIRE");
+        assert!(eng.state.row("k").is_none());
+        assert_eq!(eng.payload_cache_len(), 0);
+    }
+
+    fn expire_removes(rx: &mut mpsc::Receiver<OutFrame>) -> Vec<String> {
+        drain(rx)
+            .iter()
+            .filter(|f| f["op"] == "REMOVE" && f["reason"] == "EXPIRE")
+            .map(|f| f["key"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn expiry_keeps_one_cancellable_deadline_per_key_through_promotion() {
+        let (a, b) = (
+            tempfile::TempDir::new().unwrap(),
+            tempfile::TempDir::new().unwrap(),
+        );
+        let mut primary = durable_engine(a.path(), 1000, 0);
+        let mut replica = engine(1000);
+        replica.set_follower(true);
+        replica.attach_durable(DurableLane::open(b.path(), "g", 1 << 20).unwrap());
+        let mut tail = volts_storage::journal::WalTailer::new(primary.wal_dir().unwrap(), 0);
+        let hour = Some(Duration::from_secs(3600));
+        for round in 0..500u64 {
+            for k in 0..5u64 {
+                put(&mut primary, &format!("k{k}"), json!({"r": round}), hour);
+            }
+            primary.publish("k4".into(), None, true, None, "d").unwrap();
+            assert!(primary.expiry.len() <= 4, "round {round}");
+        }
+        follow(&primary, &mut replica, &mut tail);
+        assert_eq!(primary.expiry.len(), 4);
+        assert_eq!(replica.expiry.len(), 4, "replicas keep deadlines");
+
+        let ms = |n| Some(Duration::from_millis(n));
+        put(&mut primary, "late", json!({}), ms(30));
+        put(&mut primary, "mid", json!({}), ms(20));
+        put(&mut primary, "soon", json!({}), ms(10));
+        put(&mut primary, "kept", json!({}), ms(10));
+        put(&mut primary, "kept", json!({"refreshed": true}), None);
+        put(&mut primary, "gone", json!({}), ms(10));
+        primary
+            .publish("gone".into(), None, true, None, "d")
+            .unwrap();
+        follow(&primary, &mut replica, &mut tail);
+        assert_eq!(replica.expiry.len(), 7);
+
+        let (tx, mut rx) = mpsc::channel(256);
+        replica
+            .subscribe(
+                "s".into(),
+                Filter::match_all(),
+                SubscribeOptions::default(),
+                "r",
+                Some(DeliverySink::Wire(tx)),
+                None,
+            )
+            .unwrap();
+        drain(&mut rx);
+        let later = Instant::now() + Duration::from_secs(1);
+        replica.tick(later);
+        assert!(expire_removes(&mut rx).is_empty(), "followers never expire");
+        assert_eq!(replica.sow_len(), primary.sow_len());
+
+        let started = Instant::now();
+        replica.set_follower(false);
+        replica.tick(later);
+        assert!(started.elapsed() < Duration::from_millis(500));
+        let mut removed = expire_removes(&mut rx);
+        removed.sort();
+        assert_eq!(removed, ["late", "mid", "soon"]);
+        assert!(replica.state.row("kept").is_some(), "no stale removal");
+        assert_eq!(replica.expiry.len(), 4);
+        assert_eq!(replica.stats()["pendingExpirations"], 4);
+    }
+
+    #[test]
+    fn expiry_drains_due_work_in_bounded_batches() {
+        let mut eng = engine(20_000);
+        let (tx, mut rx) = mpsc::channel(20_000);
+        eng.subscribe(
+            "s".into(),
+            Filter::match_all(),
+            SubscribeOptions::default(),
+            "r",
+            Some(DeliverySink::Wire(tx)),
+            None,
+        )
+        .unwrap();
+        let total = MAX_EXPIRIES_PER_TICK + 100;
+        for i in 0..total {
+            put(&mut eng, &format!("k{i}"), json!({}), Some(Duration::ZERO));
+        }
+        drain(&mut rx);
+        let now = Instant::now() + Duration::from_millis(1);
+        eng.tick(now);
+        assert_eq!(expire_removes(&mut rx).len(), MAX_EXPIRIES_PER_TICK);
+        assert_eq!(eng.expiry.len(), 100);
+        assert!(eng.needs_tick());
+        eng.tick(now);
+        assert_eq!(expire_removes(&mut rx).len(), 100);
+        assert_eq!(eng.sow_len(), 0);
+        assert!(eng.expiry.is_empty());
+    }
+
+    #[test]
+    fn key_cap_eviction_sends_remove_and_replays() {
+        let mut eng = engine(3);
+        let (tx, mut rx) = mpsc::channel(64);
+        eng.subscribe(
+            "s".into(),
+            Filter::match_all(),
+            SubscribeOptions::default(),
+            "r",
+            Some(DeliverySink::Wire(tx)),
+            None,
+        )
+        .unwrap();
+        for k in ["a", "b", "c", "d", "e"] {
+            eng.publish(k.into(), Some(json!({"k": k})), false, None, "p")
+                .unwrap();
+        }
+        assert_eq!(eng.sow_len(), 3);
+        assert_eq!(eng.counters.evicted.load(Ordering::Relaxed), 2);
+        let removes: Vec<(String, String)> = drain(&mut rx)
+            .iter()
+            .filter(|f| f["op"] == "REMOVE")
+            .map(|f| {
+                (
+                    f["key"].as_str().unwrap().to_string(),
+                    f["reason"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            removes,
+            vec![("a".into(), "EVICT".into()), ("b".into(), "EVICT".into())]
+        );
+
+        let replay: Vec<Value> = eng
+            .subscribe(
+                "r".into(),
+                Filter::match_all(),
+                SubscribeOptions {
+                    bookmark: Some(Bookmark::After(eng.committed_offset() - 2)),
+                    ..SubscribeOptions::default()
+                },
+                "r",
+                None,
+                None,
+            )
+            .unwrap()
+            .into_iter()
+            .map(|f| f.render().to_value())
+            .filter(|f| f["op"] == "UPSERT" || f["op"] == "REMOVE")
+            .collect();
+        let ops: Vec<String> = replay
+            .iter()
+            .map(|f| {
+                format!(
+                    "{}:{}",
+                    f["op"].as_str().unwrap(),
+                    f["key"].as_str().unwrap()
+                )
+            })
+            .collect();
+        assert_eq!(ops, vec!["UPSERT:e", "REMOVE:b"]);
+        assert_eq!(replay[1]["reason"], "EVICT");
+    }
+
+    fn replay_ops(eng: &mut Engine, sid: &str, filter: &str, after: u64) -> Vec<String> {
+        eng.subscribe(
+            sid.into(),
+            Filter::parse(filter).unwrap(),
+            SubscribeOptions {
+                bookmark: Some(Bookmark::After(after)),
+                ..SubscribeOptions::default()
+            },
+            "r",
+            None,
+            None,
+        )
+        .unwrap()
+        .into_iter()
+        .map(|f| f.render().to_value())
+        .filter(|f| f["op"] == "UPSERT" || f["op"] == "REMOVE")
+        .map(|f| {
+            let reason = f["reason"]
+                .as_str()
+                .map(|r| format!(":{r}"))
+                .unwrap_or_default();
+            format!(
+                "{}:{}{reason}",
+                f["op"].as_str().unwrap(),
+                f["key"].as_str().unwrap()
+            )
+        })
+        .collect()
+    }
+
+    /// Before the bookmark: `held` and `gone` match, `cold` and `quiet` do not. In the window
+    /// `held` leaves the filter, `gone` and `cold` are deleted, `quiet` changes but still does
+    /// not match. Only the keys the subscriber held may produce a REMOVE.
+    fn publish_exit_scenario(eng: &mut Engine) -> u64 {
+        let put = |eng: &mut Engine, k: &str, status: &str| {
+            eng.publish(
+                k.into(),
+                Some(json!({ "status": status })),
+                false,
+                None,
+                "p",
+            )
+            .unwrap();
+        };
+        put(eng, "held", "WORKING");
+        put(eng, "gone", "WORKING");
+        put(eng, "cold", "FILLED");
+        put(eng, "quiet", "FILLED");
+        let bookmark = eng.committed_offset();
+        put(eng, "held", "FILLED");
+        eng.publish("gone".into(), None, true, None, "d").unwrap();
+        eng.publish("cold".into(), None, true, None, "d").unwrap();
+        put(eng, "quiet", "CANCELED");
+        bookmark
+    }
+
+    const EXITS: [&str; 2] = ["REMOVE:held:FILTER_EXIT", "REMOVE:gone:DELETE"];
+
+    #[test]
+    fn filtered_replay_removes_keys_held_before_the_bookmark() {
+        let mut eng = engine(1000);
+        let bookmark = publish_exit_scenario(&mut eng);
+        assert_eq!(
+            replay_ops(&mut eng, "s", "/status = 'WORKING'", bookmark),
+            EXITS
+        );
+        let (tx, _rx) = mpsc::channel(64);
+        eng.subscribe(
+            "live".into(),
+            Filter::parse("/status = 'WORKING'").unwrap(),
+            SubscribeOptions::default(),
+            "r",
+            Some(DeliverySink::Wire(tx)),
+            None,
+        )
+        .unwrap();
+        let ops: Vec<String> = eng
+            .resume_live("live", bookmark, "g", "r")
+            .unwrap()
+            .iter()
+            .filter(|f| f["op"] == "REMOVE")
+            .map(|f| {
+                format!(
+                    "REMOVE:{}:{}",
+                    f["key"].as_str().unwrap(),
+                    f["reason"].as_str().unwrap()
+                )
+            })
+            .collect();
+        assert_eq!(ops, EXITS);
+    }
+
+    #[test]
+    fn filtered_replay_from_wal_resolves_exits_from_earlier_versions() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let mut eng = engine(4);
+        eng.attach_durable(DurableLane::open(tmp.path(), "g", 1 << 20).unwrap());
+        let bookmark = publish_exit_scenario(&mut eng);
+        for i in 0..6 {
+            eng.publish(
+                "quiet".into(),
+                Some(json!({"status": "FILLED", "i": i})),
+                false,
+                None,
+                "f",
+            )
+            .unwrap();
+        }
+        assert!(
+            eng.volatile_log.earliest_retained().unwrap() > bookmark + 4,
+            "window must come from the WAL"
+        );
+        assert_eq!(
+            replay_ops(&mut eng, "s", "/status = 'WORKING'", bookmark),
+            EXITS
+        );
+        let all = replay_ops(
+            &mut eng,
+            "a",
+            "/status IN ('WORKING', 'FILLED', 'CANCELED')",
+            bookmark,
+        );
+        let removes: Vec<&String> = all.iter().filter(|o| o.starts_with("REMOVE")).collect();
+        assert_eq!(removes, ["REMOVE:gone:DELETE", "REMOVE:cold:DELETE"]);
+    }
+
+    /// Replays the same history in pages of `page_bytes`, handing every second page over the
+    /// way a session does, while writes push the volatile log past the replay's position.
+    #[test]
+    fn a_replay_read_in_pages_sends_what_one_read_in_full_does() {
+        let history = |page_bytes: usize, filter: &str| {
+            let tmp = tempfile::TempDir::new().unwrap();
+            let mut eng = engine(200);
+            eng.set_sow_max_keys(10_000);
+            let lane = DurableLane::open_with_retention(tmp.path(), "g", 1 << 20, 0, 20_000);
+            eng.attach_durable(lane.unwrap());
+            eng.set_replay_page_bytes(page_bytes);
+            let write = |eng: &mut Engine, i: u64| {
+                let key = format!("k{:02}", i * 7 % 90);
+                if i % 41 == 0 {
+                    eng.publish(key, None, true, None, "d").unwrap();
+                } else {
+                    let side = if i * i % 11 < 5 { "B" } else { "S" };
+                    put(eng, &key, json!({"side": side, "i": i}), None);
+                }
+            };
+            (1..=2_000).for_each(|i| write(&mut eng, i));
+            let after = 333;
+            let first = eng
+                .first_replay_page(after, &Filter::parse(filter).unwrap())
+                .expect("only the WAL reaches back this far");
+            let opts = SubscribeOptions {
+                bookmark: Some(Bookmark::After(after)),
+                ..SubscribeOptions::default()
+            };
+            let (begin, scan) = eng
+                .subscribe_begin(
+                    "s".into(),
+                    Filter::parse(filter).unwrap(),
+                    opts,
+                    "r",
+                    None,
+                    Some(first.read().unwrap()),
+                )
+                .unwrap();
+            let mut frames: Vec<Value> = begin.into_iter().map(|f| f.render().to_value()).collect();
+            let (mut scan, mut pages, mut steps) = (scan.unwrap(), 0, 0);
+            loop {
+                if steps % 2 == 0 {
+                    if let Some(page) = eng.take_replay_page(&mut scan) {
+                        pages += 1;
+                        // The topic is free while the page is read.
+                        (0..30).for_each(|i| write(&mut eng, 10_000 + steps * 30 + i));
+                        let read = page.read().unwrap();
+                        assert!(
+                            read.bytes < page_bytes.saturating_add(400),
+                            "{}",
+                            read.bytes
+                        );
+                        scan.resume(read);
+                    }
+                }
+                steps += 1;
+                let (out, done) = eng.snapshot_step(&mut scan, 50).unwrap();
+                frames.extend(out.into_iter().map(|f| f.render().to_value()));
+                if done {
+                    return (frames, pages);
+                }
+            }
+        };
+        for filter in ["1 = 1", "/side = 'B'"] {
+            let (whole, none) = history(usize::MAX, filter);
+            assert_eq!(whole.last().unwrap()["op"], "REPLAY_END");
+            assert_eq!(none, 0, "the first page is all of it");
+            let (paged, pages) = history(3_000, filter);
+            assert!(pages > 5, "{pages}");
+            assert_eq!(whole, paged, "{filter}");
+            apply_replay(&paged);
+        }
+    }
+
+    #[test]
+    fn a_replay_that_falls_behind_wal_retention_can_be_retried() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let mut eng = engine(4);
+        eng.set_sow_max_keys(100);
+        let lane = DurableLane::open_with_retention(tmp.path(), "g", 1 << 20, 0, 1_000).unwrap();
+        eng.attach_durable(lane);
+        eng.set_replay_page_bytes(500);
+        for i in 0..100 {
+            put(&mut eng, "k", json!({ "i": i }), None);
+        }
+        let drop_oldest_segments = || {
+            let mut segments: Vec<_> = std::fs::read_dir(tmp.path().join("partition"))
+                .unwrap()
+                .map(|e| e.unwrap().path())
+                .filter(|p| p.extension().is_some_and(|x| x == "log"))
+                .collect();
+            segments.sort();
+            segments[..segments.len() / 2]
+                .iter()
+                .for_each(|p| std::fs::remove_file(p).unwrap());
+        };
+        let begin = |eng: &mut Engine, sid: &str| {
+            let opts = SubscribeOptions {
+                bookmark: Some(Bookmark::After(1)),
+                ..SubscribeOptions::default()
+            };
+            eng.subscribe_begin(sid.into(), Filter::match_all(), opts, "r", None, None)
+        };
+        let mut scan = begin(&mut eng, "s").unwrap().1.unwrap();
+        eng.snapshot_step(&mut scan, 1_000).unwrap();
+        drop_oldest_segments();
+        let err = eng.snapshot_step(&mut scan, 1_000).unwrap_err();
+        assert_eq!(
+            (err.code(), err.retryable()),
+            (ErrorCode::CursorExpired, true)
+        );
+        assert!(!eng.slot_by_sid.contains_key("s"));
+        // Asking for the same bookmark again cannot succeed.
+        let err = begin(&mut eng, "t").unwrap_err();
+        assert_eq!(
+            (err.code(), err.retryable()),
+            (ErrorCode::CursorExpired, false)
+        );
+        assert!(!eng.slot_by_sid.contains_key("t"));
+    }
+
+    fn durable_engine(dir: &std::path::Path, keys: usize, wal_retain: u64) -> Engine {
+        let mut eng = engine(keys);
+        eng.attach_durable(
+            DurableLane::open_with_retention(dir, "g", 1 << 20, wal_retain, 0).unwrap(),
+        );
+        eng
+    }
+
+    fn shut_down(eng: Engine) {
+        eng.durable.as_ref().unwrap().flush_wal().unwrap();
+    }
+
+    fn put(eng: &mut Engine, key: &str, doc: Value, ttl: Option<Duration>) {
+        eng.publish_with_expiration(key.into(), Some(doc), false, None, "p", ttl, None)
+            .unwrap();
+    }
+
+    #[test]
+    fn expirations_survive_restart() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let mut eng = durable_engine(tmp.path(), 1000, 0);
+        let short = Some(Duration::from_millis(50));
+        put(&mut eng, "short", json!({"v": 1}), short);
+        put(
+            &mut eng,
+            "long",
+            json!({"v": 2}),
+            Some(Duration::from_secs(3600)),
+        );
+        put(&mut eng, "plain", json!({"v": 3}), None);
+        put(&mut eng, "cleared", json!({"v": 4}), short);
+        put(&mut eng, "cleared", json!({"v": 5}), None);
+        shut_down(eng);
+
+        let mut eng = durable_engine(tmp.path(), 1000, 0);
+        assert_eq!(eng.sow_len(), 4);
+        assert_eq!(eng.payloads["cleared"].value["v"], 5);
+        let (tx, mut rx) = mpsc::channel(64);
+        eng.subscribe(
+            "s".into(),
+            Filter::match_all(),
+            SubscribeOptions::default(),
+            "r",
+            Some(DeliverySink::Wire(tx)),
+            None,
+        )
+        .unwrap();
+        eng.tick(Instant::now() + Duration::from_secs(1));
+        let removes: Vec<Value> = drain(&mut rx)
+            .into_iter()
+            .filter(|f| f["op"] == "REMOVE")
+            .collect();
+        assert_eq!(removes.len(), 1);
+        assert_eq!(removes[0]["key"], "short");
+        assert_eq!(removes[0]["reason"], "EXPIRE");
+        for key in ["long", "plain", "cleared"] {
+            assert!(eng.state.row(key).is_some(), "{key}");
+        }
+    }
+
+    #[test]
+    fn wal_compaction_keeps_rows_docs_and_ttls_across_restart() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let mut eng = durable_engine(tmp.path(), 30, 10);
+        let lane = eng.durable.clone().unwrap();
+        lane.partition.lock().unwrap().set_wal_segment_bytes(512);
+        for i in 0..200u64 {
+            let ttl = (i % 20 == 0).then(|| Duration::from_secs(3600));
+            put(&mut eng, &format!("k{}", i % 20), json!({"i": i}), ttl);
+        }
+        let before = volts_storage::journal::wal_stats(&lane.partition_dir);
+        crate::checkpoint_policy::maybe_checkpoint_lane(
+            &lane,
+            &crate::checkpoint_policy::CheckpointPolicy::default(),
+            crate::checkpoint_policy::CheckpointWhen::Always,
+        )
+        .unwrap();
+        let after = volts_storage::journal::wal_stats(&lane.partition_dir);
+        assert!(after.segments < before.segments, "{before:?} -> {after:?}");
+        let earliest = after.earliest_offset.unwrap();
+        assert!(earliest > 100 && earliest <= 191, "{earliest}");
+
+        let err = eng
+            .subscribe(
+                "old".into(),
+                Filter::match_all(),
+                SubscribeOptions {
+                    bookmark: Some(Bookmark::After(5)),
+                    ..SubscribeOptions::default()
+                },
+                "r",
+                None,
+                None,
+            )
+            .unwrap_err();
+        assert!(matches!(err.code(), ErrorCode::CursorExpired));
+        assert_eq!(eng.bookmark_after(Bookmark::Epoch), earliest - 1);
+        drop(lane);
+        shut_down(eng);
+
+        let mut eng = durable_engine(tmp.path(), 30, 10);
+        assert_eq!(eng.sow_len(), 20);
+        for k in 0..20u64 {
+            assert_eq!(eng.payloads[&format!("k{k}")].value["i"], 180 + k);
+        }
+        assert_eq!(eng.expiry.len(), 1);
+        assert_eq!(eng.expiry.peek().unwrap().2, "k0");
+        let ops = replay_ops(&mut eng, "s", "/i >= 0", 195);
+        assert_eq!(
+            ops,
+            [
+                "UPSERT:k15",
+                "UPSERT:k16",
+                "UPSERT:k17",
+                "UPSERT:k18",
+                "UPSERT:k19"
+            ]
+        );
+    }
+
+    #[test]
+    fn stats_report_topic_and_subscription_state() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let mut eng = durable_engine(tmp.path(), 2, 0);
+        let (tx, _rx) = mpsc::channel(8);
+        eng.subscribe(
+            "s".into(),
+            Filter::parse("/k = 'c'").unwrap(),
+            SubscribeOptions::default(),
+            "r",
+            Some(DeliverySink::Wire(tx)),
+            None,
+        )
+        .unwrap();
+        for k in ["a", "b", "c"] {
+            put(&mut eng, k, json!({"k": k}), None);
+        }
+        let stats = eng.stats();
+        assert_eq!(stats["sowRecords"], 2);
+        assert_eq!(stats["sowKeyCap"], 2);
+        assert_eq!(stats["evicted"], 1);
+        assert_eq!(stats["committedOffset"], 4);
+        assert_eq!(stats["subscriptionCount"], 1);
+        let sub = &stats["subscriptions"][0];
+        assert_eq!(sub["sid"], "s");
+        assert_eq!(sub["filter"], "/k = 'c'");
+        assert_eq!(sub["queueCapacity"], 8);
+        assert!(sub["queueDepth"].as_u64().unwrap() >= 1);
+        assert_eq!(stats["durable"]["walSegments"], 1);
+        assert_eq!(stats["durable"]["walEarliestOffset"], 1);
+    }
+
+    #[test]
+    fn sow_key_cap_is_independent_of_replay_retention() {
+        let mut eng = engine(2);
+        eng.set_sow_max_keys(10);
+        for k in ["a", "b", "c", "d", "e"] {
+            put(&mut eng, k, json!({"k": k}), None);
+        }
+        assert_eq!(eng.sow_len(), 5);
+        eng.set_sow_max_keys(3);
+        assert_eq!(eng.sow_len(), 3);
+        assert!(eng.state.row("a").is_none() && eng.state.row("b").is_none());
+        assert_eq!(eng.stats()["evicted"], 2);
+    }
+
+    fn sow_docs(eng: &Engine) -> Vec<(String, Value)> {
+        let mut rows: Vec<(String, Value)> = eng
+            .payloads
+            .iter()
+            .map(|(k, v)| (k.clone(), (*v.value).clone()))
+            .collect();
+        rows.sort_by(|a, b| a.0.cmp(&b.0));
+        rows
+    }
+
+    fn follow(
+        primary: &Engine,
+        replica: &mut Engine,
+        tail: &mut volts_storage::journal::WalTailer,
+    ) {
+        primary.durable.as_ref().unwrap().flush_wal().unwrap();
+        loop {
+            let entries = tail.poll(64).unwrap();
+            if entries.is_empty() {
+                break;
+            }
+            for e in &entries {
+                replica.apply_replicated(e).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn replica_follows_primary_wal_and_takes_over_on_promotion() {
+        let (a, b) = (
+            tempfile::TempDir::new().unwrap(),
+            tempfile::TempDir::new().unwrap(),
+        );
+        let mut primary = durable_engine(a.path(), 3, 0);
+        let mut replica = engine(3);
+        replica.set_follower(true);
+        replica.attach_durable(DurableLane::open(b.path(), "g", 1 << 20).unwrap());
+        let (tx, mut rx) = mpsc::channel(64);
+        replica
+            .subscribe(
+                "s".into(),
+                Filter::match_all(),
+                SubscribeOptions::default(),
+                "r",
+                Some(DeliverySink::Wire(tx)),
+                None,
+            )
+            .unwrap();
+        let mut tail = volts_storage::journal::WalTailer::new(primary.wal_dir().unwrap(), 0);
+        put(&mut primary, "a", json!({"px": 1}), None);
+        put(
+            &mut primary,
+            "b",
+            json!({"px": 2}),
+            Some(Duration::from_millis(30)),
+        );
+        put(&mut primary, "c", json!({"px": 3}), None);
+        put(&mut primary, "a", json!({"px": 4}), None);
+        put(&mut primary, "d", json!({"px": 5}), None);
+        primary
+            .publish("c".into(), None, true, None, "del")
+            .unwrap();
+        follow(&primary, &mut replica, &mut tail);
+        assert_eq!(replica.committed_offset(), primary.committed_offset());
+        assert_eq!(sow_docs(&replica), sow_docs(&primary));
+        let reasons: Vec<String> = drain(&mut rx)
+            .iter()
+            .filter(|f| f["op"] == "REMOVE")
+            .map(|f| {
+                format!(
+                    "{}:{}",
+                    f["key"].as_str().unwrap(),
+                    f["reason"].as_str().unwrap()
+                )
+            })
+            .collect();
+        assert_eq!(reasons, ["b:EVICT", "c:DELETE"]);
+        assert_eq!(replica.stats()["evicted"], 1);
+
+        let err = replica
+            .publish("x".into(), Some(json!({"px": 9})), false, None, "w")
+            .unwrap_err();
+        assert!(matches!(err.code(), ErrorCode::NotLeader));
+        replica.tick(Instant::now() + Duration::from_secs(5));
+        assert_eq!(replica.committed_offset(), primary.committed_offset());
+
+        replica.set_follower(false);
+        let head = replica.committed_offset();
+        put(&mut replica, "e", json!({"px": 6}), None);
+        put(&mut replica, "f", json!({"px": 7}), None);
+        assert_eq!(
+            replica.committed_offset(),
+            head + 3,
+            "two inserts, one eviction"
+        );
+        assert_eq!(replica.sow_len(), 3);
+        assert!(replica.state.row("a").is_none());
+    }
+
+    #[test]
+    fn replica_bootstraps_from_primary_checkpoint_after_compaction() {
+        let (a, b) = (
+            tempfile::TempDir::new().unwrap(),
+            tempfile::TempDir::new().unwrap(),
+        );
+        let mut primary = durable_engine(a.path(), 30, 10);
+        let lane = primary.durable.clone().unwrap();
+        lane.partition.lock().unwrap().set_wal_segment_bytes(512);
+        for i in 0..200u64 {
+            let ttl = (i == 199).then(|| Duration::from_secs(3600));
+            put(&mut primary, &format!("k{}", i % 20), json!({"i": i}), ttl);
+        }
+        crate::checkpoint_policy::maybe_checkpoint_lane(
+            &lane,
+            &crate::checkpoint_policy::CheckpointPolicy::default(),
+            crate::checkpoint_policy::CheckpointWhen::Always,
+        )
+        .unwrap();
+        for i in 200..210u64 {
+            put(&mut primary, &format!("k{}", i % 20), json!({"i": i}), None);
+        }
+        let wal = primary.wal_dir().unwrap();
+        let mut tail = volts_storage::journal::WalTailer::new(&wal, 0);
+        assert!(tail.poll(10).is_err(), "WAL from offset 1 is compacted");
+
+        let snap = volts_storage::partition::load_newest_snapshot(&wal)
+            .unwrap()
+            .unwrap();
+        let mut replica = engine(30);
+        replica.set_follower(true);
+        replica.attach_durable(DurableLane::open(b.path(), "g", 1 << 20).unwrap());
+        replica
+            .install_snapshot(snap.store, snap.extras.unwrap())
+            .unwrap();
+        assert_eq!(replica.committed_offset(), 200);
+        let mut tail = volts_storage::journal::WalTailer::new(&wal, 200);
+        follow(&primary, &mut replica, &mut tail);
+        assert_eq!(replica.committed_offset(), 210);
+        assert_eq!(sow_docs(&replica), sow_docs(&primary));
+        assert_eq!(replica.expiry.len(), 1);
+        shut_down(replica);
+
+        let reopened = durable_engine(b.path(), 30, 10);
+        assert_eq!(reopened.committed_offset(), 210);
+        assert_eq!(sow_docs(&reopened), sow_docs(&primary));
+    }
+
+    #[test]
+    fn eviction_order_is_ready_before_the_cap_is_reached() {
+        let mut eng = engine(1_000);
+        let mut write = |i: usize| {
+            eng.publish(format!("k{i}"), Some(json!({"n": i})), false, None, "p")
+                .unwrap();
+            let store = eng.state.inner();
+            (store.version_index_len(), store.eviction_order_ready())
+        };
+        for i in 0..874 {
+            assert_eq!(write(i), (0, false), "far from the cap");
+        }
+        let mut before = 0;
+        for i in 874..1_000 {
+            let (len, _) = write(i);
+            assert!(len <= before + 1 + EVICTION_ORDER_KEYS_PER_COMMIT, "{i}");
+            before = len;
+        }
+        assert_eq!(write(999), (1_000, true));
+        assert_eq!(write(1_000), (1_000, true));
+        assert!(eng.state.row("k0").is_none() && eng.state.row("k1").is_some());
+
+        let store = eng.state.inner().clone_without_history();
+        let extras = RowExtras::default();
+        for (cap, ready) in [(10_000, false), (1_100, true)] {
+            let mut replica = engine(cap);
+            replica
+                .install_snapshot(store.clone(), extras.clone())
+                .unwrap();
+            assert_eq!(replica.state.inner().eviction_order_ready(), ready);
+        }
+    }
+
+    #[test]
+    fn evictions_are_durable() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let mut eng = durable_engine(tmp.path(), 3, 0);
+        for k in ["a", "b", "c", "d", "e"] {
+            put(&mut eng, k, json!({"k": k}), None);
+        }
+        assert_eq!(
+            eng.counters
+                .evicted
+                .load(std::sync::atomic::Ordering::Relaxed),
+            2
+        );
+        shut_down(eng);
+        let eng = durable_engine(tmp.path(), 3, 0);
+        assert_eq!(eng.sow_len(), 3);
+        assert!(eng.state.row("a").is_none() && eng.state.row("b").is_none());
+        assert_eq!(eng.committed_offset(), 7);
+    }
+
+    #[test]
+    fn snapshot_chunks_rows() {
+        let mut eng = engine(10_000);
+        for i in 0..2_500u64 {
+            eng.publish(format!("k{i:05}"), Some(json!({"i": i})), false, None, "p")
+                .unwrap();
+        }
+        let frames: Vec<Value> = eng
+            .subscribe(
+                "s".into(),
+                Filter::match_all(),
+                SubscribeOptions::default(),
+                "r",
+                None,
+                None,
+            )
+            .unwrap()
+            .into_iter()
+            .map(|f| f.render().to_value())
+            .collect();
+        let rows: Vec<usize> = frames
+            .iter()
+            .filter(|f| f["op"] == "ROWS")
+            .map(|f| f["rows"].as_array().unwrap().len())
+            .collect();
+        assert_eq!(rows, vec![1000, 1000, 500]);
+        assert_eq!(frames.last().unwrap()["count"], "2500");
+    }
+
+    #[test]
+    fn stepped_snapshot_with_interleaved_writes_matches_the_sow() {
+        let mut eng = engine(100_000);
+        for i in 0..3_000u64 {
+            eng.publish(format!("k{i:05}"), Some(json!({"v": i})), false, None, "p")
+                .unwrap();
+        }
+        let cut = eng.committed_offset();
+        let (tx, mut rx) = mpsc::channel(100_000);
+        let (begin, scan) = eng
+            .subscribe_begin(
+                "s".into(),
+                Filter::match_all(),
+                SubscribeOptions::default(),
+                "r",
+                Some(DeliverySink::Wire(tx)),
+                None,
+            )
+            .unwrap();
+        let mut scan = scan.expect("match-all snapshots are stepped");
+        let mut frames: Vec<Value> = begin.into_iter().map(|f| f.render().to_value()).collect();
+        let mut step = 0u64;
+        loop {
+            let (out, done) = eng.snapshot_step(&mut scan, 250).unwrap();
+            frames.extend(out.into_iter().map(|f| f.render().to_value()));
+            if done {
+                break;
+            }
+            // Between steps: rewrite a scanned key, an unscanned key, delete one of each,
+            // and insert keys on both sides of the cursor.
+            let s = step * 250;
+            for key in [format!("k{:05}", s / 2), format!("k{:05}", 2_999 - s / 2)] {
+                eng.publish(
+                    key,
+                    Some(json!({"v": "new", "step": step})),
+                    false,
+                    None,
+                    "w",
+                )
+                .unwrap();
+            }
+            for key in [format!("k{:05}", s + 1), format!("k{:05}", 2_998 - s)] {
+                eng.publish(key, None, true, None, "d").unwrap();
+            }
+            for key in [format!("a{step:02}"), format!("z{step:02}")] {
+                eng.publish(key, Some(json!({"v": "ins"})), false, None, "i")
+                    .unwrap();
+            }
+            step += 1;
+        }
+        assert!(step >= 10, "the scan took several steps");
+        let end = frames.last().unwrap();
+        assert_eq!(end["op"], "SNAPSHOT_END");
+        assert_eq!(end["cut"]["0"], cut.to_string());
+        eng.publish(
+            "k00000".into(),
+            Some(json!({"v": "live"})),
+            false,
+            None,
+            "l",
+        )
+        .unwrap();
+        frames.extend(drain(&mut rx));
+
+        let mut view: std::collections::BTreeMap<String, Value> = Default::default();
+        let mut seen_rows = std::collections::BTreeSet::new();
+        let mut dseq = 0u64;
+        let mut ended = false;
+        for f in &frames {
+            if let Some(d) = f["dseq"].as_str() {
+                let d: u64 = d.parse().unwrap();
+                assert!(d > dseq, "dseq strictly increases: {d} after {dseq}");
+                dseq = d;
+            }
+            match f["op"].as_str().unwrap() {
+                "ROWS" => {
+                    assert!(!ended);
+                    for row in f["rows"].as_array().unwrap() {
+                        let key = row["key"].as_str().unwrap().to_string();
+                        assert!(seen_rows.insert(key.clone()), "{key} sent twice");
+                        view.insert(key, row["data"].clone());
+                    }
+                }
+                "SNAPSHOT_END" => ended = true,
+                "UPSERT" => {
+                    assert!(ended, "no live change before SNAPSHOT_END");
+                    view.insert(f["key"].as_str().unwrap().into(), f["data"].clone());
+                }
+                "REMOVE" => {
+                    assert!(ended);
+                    assert!(view.remove(f["key"].as_str().unwrap()).is_some());
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(view.into_iter().collect::<Vec<_>>(), sow_docs(&eng));
+    }
+
+    #[test]
+    fn memo_index_snapshots_match_full_scan() {
+        fn snapshot_keys(eng: &mut Engine, sid: &str, filter: &str) -> Vec<String> {
+            let frames = eng
+                .subscribe(
+                    sid.into(),
+                    Filter::parse(filter).unwrap(),
+                    SubscribeOptions::default(),
+                    "r",
+                    None,
+                    None,
+                )
+                .unwrap();
+            let mut keys: Vec<String> = frames
+                .into_iter()
+                .map(|f| f.render().to_value())
+                .filter(|f| f["op"] == "ROWS")
+                .flat_map(|f| f["rows"].as_array().unwrap().clone())
+                .map(|r| r["key"].as_str().unwrap().to_string())
+                .collect();
+            keys.sort();
+            keys
+        }
+        fn brute(eng: &Engine, symbols: &[&str], venue: Option<&str>) -> Vec<String> {
+            let mut keys: Vec<String> = eng
+                .payloads
+                .iter()
+                .filter(|(_, d)| symbols.iter().any(|s| d.value["symbol"] == *s))
+                .filter(|(_, d)| venue.is_none_or(|v| d.value["venue"] == v))
+                .map(|(k, _)| k.clone())
+                .collect();
+            keys.sort();
+            keys
+        }
+
+        let mut eng = engine(100_000);
+        let n = MEMO_INDEX_MIN_ROWS as u64 + 1_000;
+        for i in 0..n {
+            let doc = json!({"symbol": format!("S{}", i % 50), "venue": if i % 2 == 0 { "XNAS" } else { "ARCX" }});
+            eng.publish(format!("k{i}"), Some(doc), false, None, "p")
+                .unwrap();
+        }
+        let build = |eng: &mut Engine| {
+            while eng.needs_tick() {
+                eng.tick(Instant::now());
+            }
+        };
+        let first = snapshot_keys(&mut eng, "a", "/symbol = 'S7'");
+        assert_eq!(first, brute(&eng, &["S7"], None));
+        assert!(!eng.needs_tick(), "one query builds nothing");
+        snapshot_keys(&mut eng, "a2", "/symbol = 'S7'");
+        assert_eq!(eng.sow_index.len(), 0, "the query itself builds nothing");
+        build(&mut eng);
+        assert_eq!(eng.sow_index.len(), 1);
+        assert_eq!(snapshot_keys(&mut eng, "a3", "/symbol = 'S7'"), first);
+
+        for i in 0..200u64 {
+            eng.publish(
+                format!("k{i}"),
+                Some(json!({"symbol": "S7", "venue": "XNAS"})),
+                false,
+                None,
+                "m",
+            )
+            .unwrap();
+        }
+        for i in 200..260u64 {
+            eng.publish(format!("k{i}"), None, true, None, "d").unwrap();
+        }
+        eng.publish(
+            "fresh".into(),
+            Some(json!({"symbol": "S9", "venue": "XNAS"})),
+            false,
+            None,
+            "f",
+        )
+        .unwrap();
+
+        assert_eq!(
+            snapshot_keys(&mut eng, "b", "/symbol = 'S7'"),
+            brute(&eng, &["S7"], None)
+        );
+        assert_eq!(
+            snapshot_keys(&mut eng, "c", "/symbol IN ('S9', 'S3') AND /venue = 'XNAS'"),
+            brute(&eng, &["S9", "S3"], Some("XNAS"))
+        );
+        assert!(snapshot_keys(&mut eng, "d", "/symbol = 'nope'").is_empty());
+        assert_eq!(eng.sow_index.len(), 1, "an indexed query needs no more");
+    }
+
+    /// `n` rows of `bucket = 'a'` among others, with `bucket` indexed.
+    fn indexed_engine(n: usize) -> Engine {
+        let mut eng = engine(1_000_000);
+        for i in 0..n.max(MEMO_INDEX_MIN_ROWS) * 2 {
+            let bucket = if i % 2 == 0 && i / 2 < n {
+                "a".into()
+            } else {
+                format!("b{i}")
+            };
+            let doc = json!({"bucket": bucket, "i": i});
+            eng.publish(format!("k{i:05}"), Some(doc), false, None, "p")
+                .unwrap();
+        }
+        for sid in ["w1", "w2"] {
+            let filter = Filter::parse("/bucket = 'a'").unwrap();
+            let opts = SubscribeOptions::default();
+            eng.subscribe(sid.into(), filter, opts, "r", None, None)
+                .unwrap();
+            eng.unsubscribe(sid, 1).unwrap();
+        }
+        while eng.needs_tick() {
+            eng.tick(Instant::now());
+        }
+        assert_eq!(eng.sow_index.len(), 1);
+        eng
+    }
+
+    #[test]
+    fn indexed_snapshots_chunk_rows_at_every_boundary() {
+        for (n, want) in [
+            (999, vec![999]),
+            (1_000, vec![1_000]),
+            (1_001, vec![1_000, 1]),
+            (8_192, [vec![1_000; 8], vec![192]].concat()),
+            (8_193, [vec![1_000; 8], vec![193]].concat()),
+        ] {
+            let mut eng = indexed_engine(n);
+            let filter = Filter::parse("/bucket = 'a'").unwrap();
+            let opts = SubscribeOptions::default();
+            let frames: Vec<Value> = eng
+                .subscribe("s".into(), filter, opts, "r", None, None)
+                .unwrap()
+                .into_iter()
+                .map(|f| f.render().to_value())
+                .collect();
+            let rows: Vec<usize> = frames
+                .iter()
+                .filter(|f| f["op"] == "ROWS")
+                .map(|f| f["rows"].as_array().unwrap().len())
+                .collect();
+            assert_eq!(rows, want, "{n} matches");
+            let ends = frames.iter().filter(|f| f["op"] == "SNAPSHOT_END").count();
+            assert_eq!(ends, 1);
+            assert_eq!(frames.last().unwrap()["count"], n.to_string());
+            let dseqs: Vec<u64> = frames[1..]
+                .iter()
+                .map(|f| f["dseq"].as_str().unwrap().parse().unwrap())
+                .collect();
+            assert!(dseqs.windows(2).all(|w| w[1] == w[0] + 1), "{dseqs:?}");
+        }
+    }
+
+    #[test]
+    fn an_indexed_snapshot_is_the_cut_under_updates_deletes_and_moves() {
+        let mut eng = indexed_engine(3_000);
+        let filter = Filter::parse("/bucket = 'a'").unwrap();
+        let at_cut = sow_with_versions(&eng, &filter);
+        let (tx, mut rx) = mpsc::channel(100_000);
+        let (begin, scan) = eng
+            .subscribe_begin(
+                "s".into(),
+                filter.clone(),
+                SubscribeOptions::default(),
+                "r",
+                Some(DeliverySink::Wire(tx)),
+                None,
+            )
+            .unwrap();
+        let mut scan = scan.expect("more than one chunk is stepped");
+        assert!(matches!(scan.kind, ScanKind::Indexed { .. }));
+        let mut frames: Vec<Value> = begin.into_iter().map(|f| f.render().to_value()).collect();
+        let mut rng = Churn(7);
+        loop {
+            churn(&mut eng, &mut rng, 60, 1);
+            let (out, done) = eng.snapshot_step(&mut scan, 100).unwrap();
+            frames.extend(out.into_iter().map(|f| f.render().to_value()));
+            if done {
+                break;
+            }
+            assert!(rx.try_recv().is_err(), "live changes wait for SNAPSHOT_END");
+        }
+        let mut have = SowAt::new();
+        for row in frames
+            .iter()
+            .filter(|f| f["op"] == "ROWS")
+            .flat_map(|f| f["rows"].as_array().unwrap())
+        {
+            let version = row["version"].as_str().unwrap().parse().unwrap();
+            let key = row["key"].as_str().unwrap().to_string();
+            assert!(have.insert(key, (version, row["data"].clone())).is_none());
+        }
+        assert_eq!(have, at_cut);
+        for f in drain_until_idle(&mut eng, "s", &mut rx) {
+            let key = f["key"].as_str().unwrap().to_string();
+            if f["op"] == "UPSERT" {
+                let version = f["version"].as_str().unwrap().parse().unwrap();
+                have.insert(key, (version, f["data"].clone()));
+            } else {
+                have.remove(&key);
+            }
+        }
+        assert_eq!(have, sow_with_versions(&eng, &filter));
+    }
+
+    #[test]
+    fn an_indexed_snapshot_ends_when_its_subscription_does() {
+        let mut eng = indexed_engine(2_000);
+        let filter = Filter::parse("/bucket = 'a'").unwrap();
+        let opts = SubscribeOptions::default();
+        let (_, scan) = eng
+            .subscribe_begin("s".into(), filter, opts, "r", None, None)
+            .unwrap();
+        let mut scan = scan.unwrap();
+        eng.snapshot_step(&mut scan, 100).unwrap();
+        eng.unsubscribe("s", 1).unwrap();
+        assert!(eng.snapshot_step(&mut scan, 100).is_err());
+    }
+
+    #[test]
+    fn rows_frames_are_bounded_by_bytes_and_carry_one_oversized_row() {
+        let mut eng = engine(10_000);
+        let big = "x".repeat(SNAPSHOT_CHUNK_BYTES + 10);
+        for i in 0..300u64 {
+            let pad = if i == 100 {
+                big.clone()
+            } else {
+                "y".repeat(4_096)
+            };
+            eng.publish(
+                format!("k{i:03}"),
+                Some(json!({"pad": pad})),
+                false,
+                None,
+                "p",
+            )
+            .unwrap();
+        }
+        let opts = SubscribeOptions::default();
+        let frames = eng
+            .subscribe("s".into(), Filter::match_all(), opts, "r", None, None)
+            .unwrap();
+        let mut keys = 0;
+        for f in frames {
+            let f = f.render();
+            assert!(
+                f.len() < 2 * SNAPSHOT_CHUNK_BYTES + 64 * 1024,
+                "{}",
+                f.len()
+            );
+            let v = f.to_value();
+            keys += v["rows"].as_array().map_or(0, Vec::len);
+        }
+        assert_eq!(keys, 300);
+    }
+
+    /// Deterministic xorshift for churn tests.
+    struct Churn(u64);
+
+    impl Churn {
+        fn next(&mut self, n: u64) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0 % n
+        }
+    }
+
+    /// Random writes between snapshot steps: rewrites, deletes, inserts on both sides of
+    /// the scan cursor, and moves in and out of `bucket = 'a'`.
+    fn churn(eng: &mut Engine, rng: &mut Churn, n: usize, step: u64) {
+        for i in 0..n {
+            let key = format!("k{:05}", rng.next(6_000));
+            let bucket = if rng.next(2) == 0 { "a" } else { "b" };
+            if rng.next(5) == 0 && eng.state.row(&key).is_some() {
+                eng.publish(key, None, true, None, "d").unwrap();
+            } else {
+                let doc = json!({"bucket": bucket, "step": step, "i": i});
+                eng.publish(key, Some(doc), false, None, "w").unwrap();
+            }
+        }
+    }
+
+    type SowAt = std::collections::BTreeMap<String, (u64, Value)>;
+
+    fn sow_with_versions(eng: &Engine, filter: &Filter) -> SowAt {
+        let store = eng.state.inner();
+        store
+            .primary
+            .iter()
+            .filter(|(k, row)| {
+                filter.matches_doc(row, eng.payloads.get(*k).map(|d| d.value.as_ref()))
+            })
+            .map(|(k, _)| {
+                let doc = eng.payloads.get(k).map(|d| (*d.value).clone()).unwrap();
+                (k.clone(), (store.versions[k], doc))
+            })
+            .collect()
+    }
+
+    /// Run a stepped snapshot under churn and check it is exactly the SOW at the cut,
+    /// then every later change once, in commit order, converging on the final SOW.
+    fn assert_point_in_time_snapshot(filter: &str, seed: u64, delta: bool) {
+        assert_point_in_time_snapshot_with(filter, seed, delta, 1_000_000, 40);
+    }
+
+    /// Read everything the subscription is handed, ticking so held frames drain, the way
+    /// a slow socket eventually catches up.
+    fn drain_until_idle(
+        eng: &mut Engine,
+        sid: &str,
+        rx: &mut mpsc::Receiver<OutFrame>,
+    ) -> Vec<Value> {
+        let mut out = Vec::new();
+        for _ in 0..1_000_000 {
+            let got = drain(rx);
+            let more = !got.is_empty();
+            out.extend(got);
+            let held = eng
+                .slot_by_sid
+                .get(sid)
+                .and_then(|&i| eng.slots[i].as_ref())
+                .map_or(0, |s| s.slow.backlog_len());
+            if held == 0 && !more {
+                return out;
+            }
+            eng.tick(Instant::now());
+        }
+        panic!("{sid} never drained");
+    }
+
+    /// [`assert_point_in_time_snapshot`] with a session queue of `queue` frames that is not
+    /// read until the snapshot ends, and `per_step` changes between scan steps.
+    fn assert_point_in_time_snapshot_with(
+        filter: &str,
+        seed: u64,
+        delta: bool,
+        queue: usize,
+        per_step: usize,
+    ) {
+        let filter = Filter::parse(filter).unwrap();
+        let mut eng = engine(1_000_000);
+        let mut rng = Churn(seed);
+        for i in 0..4_000u64 {
+            let bucket = if i % 3 == 0 { "a" } else { "b" };
+            let doc = json!({"bucket": bucket, "seed": i});
+            eng.publish(format!("k{:05}", i * 3 / 2), Some(doc), false, None, "p")
+                .unwrap();
+        }
+        let cut = eng.committed_offset();
+        let at_cut = sow_with_versions(&eng, &filter);
+        let (tx, mut rx) = mpsc::channel(queue);
+        let opts = SubscribeOptions {
+            delta,
+            ..SubscribeOptions::default()
+        };
+        let (begin, scan) = eng
+            .subscribe_begin(
+                "s".into(),
+                filter.clone(),
+                opts,
+                "r",
+                Some(DeliverySink::Wire(tx)),
+                None,
+            )
+            .unwrap();
+        let mut scan = scan.expect("full scan");
+        let mut frames: Vec<Value> = begin.into_iter().map(|f| f.render().to_value()).collect();
+        let mut steps = 0u64;
+        let mut peak_retained = 0usize;
+        loop {
+            let (out, done) = eng.snapshot_step(&mut scan, 97).unwrap();
+            frames.extend(out.into_iter().map(|f| f.render().to_value()));
+            if done {
+                break;
+            }
+            churn(&mut eng, &mut rng, per_step, steps);
+            let retained = eng.slots[eng.slot_by_sid["s"]]
+                .as_ref()
+                .and_then(|s| s.snapshot.as_ref())
+                .map_or(0, |p| p.retained());
+            peak_retained = peak_retained.max(retained);
+            steps += 1;
+        }
+        assert!(steps > 20, "the scan took {steps} steps");
+        assert!(peak_retained <= DEFAULT_SNAPSHOT_HELD_LIMIT);
+        churn(&mut eng, &mut rng, 200, steps);
+        frames.extend(drain_until_idle(&mut eng, "s", &mut rx));
+        let last = eng.committed_offset();
+        let slot = eng.slots[eng.slot_by_sid["s"]].as_ref().unwrap();
+        assert!(!slot.slow.disconnected, "the catch-up fit its bound");
+        assert_eq!(
+            slot.slow.dropped_newest, 0,
+            "nothing behind the barrier is dropped"
+        );
+
+        let mut snapshot = SowAt::new();
+        let mut view: std::collections::BTreeMap<String, Value> = Default::default();
+        let mut versions: HashMap<String, u64> = HashMap::new();
+        let mut ended = false;
+        let mut prev_offset = cut;
+        let mut dseq = 0u64;
+        for f in &frames {
+            if let Some(d) = f["dseq"].as_str() {
+                let d: u64 = d.parse().unwrap();
+                assert!(d > dseq, "dseq strictly increases");
+                dseq = d;
+            }
+            match f["op"].as_str().unwrap() {
+                "ROWS" => {
+                    assert!(!ended);
+                    for row in f["rows"].as_array().unwrap() {
+                        let key = row["key"].as_str().unwrap().to_string();
+                        let version: u64 = row["version"].as_str().unwrap().parse().unwrap();
+                        assert!(version <= cut, "{key}: row newer than the cut");
+                        assert!(
+                            snapshot
+                                .insert(key.clone(), (version, row["data"].clone()))
+                                .is_none(),
+                            "{key} sent twice"
+                        );
+                        versions.insert(key.clone(), version);
+                        view.insert(key, row["data"].clone());
+                    }
+                }
+                "SNAPSHOT_END" => {
+                    assert_eq!(f["cut"]["0"], cut.to_string());
+                    assert_eq!(f["count"], at_cut.len().to_string());
+                    ended = true;
+                }
+                op @ ("UPSERT" | "REMOVE") => {
+                    assert!(ended, "no live change before SNAPSHOT_END");
+                    let key = f["key"].as_str().unwrap().to_string();
+                    let offset: u64 = f["offset"].as_str().unwrap().parse().unwrap();
+                    assert!(offset > prev_offset, "{op} {key}: offsets in commit order");
+                    prev_offset = offset;
+                    let v = versions.entry(key.clone()).or_insert(0);
+                    assert!(offset > *v, "{key}: version regressed {offset} <= {v}");
+                    *v = offset;
+                    if op == "REMOVE" {
+                        assert!(view.remove(&key).is_some(), "REMOVE of {key} it never had");
+                    } else if f["delta"] == true {
+                        let base = view.get_mut(&key).expect("delta on a held key");
+                        for (k, val) in f["data"].as_object().unwrap() {
+                            base[k] = val.clone();
+                        }
+                    } else {
+                        view.insert(key, f["data"].clone());
+                    }
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(snapshot, at_cut, "snapshot is the SOW at the cut");
+        let expected_dseq = frames.iter().filter(|f| f["dseq"].is_string()).count() as u64;
+        assert_eq!(dseq, expected_dseq, "dseq has no gaps");
+        assert!(prev_offset <= last);
+        let now: std::collections::BTreeMap<String, Value> = sow_with_versions(&eng, &filter)
+            .into_iter()
+            .map(|(k, (_, d))| (k, d))
+            .collect();
+        assert_eq!(view, now, "snapshot plus changes converge on the SOW");
+    }
+
+    #[test]
+    fn stepped_snapshot_is_exactly_the_sow_at_the_cut_under_churn() {
+        for seed in [7, 0x5eed, 0xdead_beef] {
+            assert_point_in_time_snapshot("1 = 1", seed, false);
+        }
+    }
+
+    #[test]
+    fn filtered_stepped_snapshot_is_point_in_time_under_filter_moves() {
+        for seed in [11, 0xabc, 0x1234_5678] {
+            assert_point_in_time_snapshot("/bucket = 'a'", seed, false);
+            assert_point_in_time_snapshot("/bucket = 'a' OR /seed > 3000", seed, true);
+        }
+    }
+
+    #[test]
+    fn stepped_snapshot_fails_retryably_when_churn_exceeds_its_held_limit() {
+        let mut eng = engine(1_000_000);
+        eng.set_snapshot_held_limit(500);
+        for i in 0..5_000u64 {
+            eng.publish(format!("k{i:05}"), Some(json!({"i": i})), false, None, "p")
+                .unwrap();
+        }
+        let (tx, _rx) = mpsc::channel(1_000_000);
+        let (_, scan) = eng
+            .subscribe_begin(
+                "s".into(),
+                Filter::match_all(),
+                SubscribeOptions::default(),
+                "r",
+                Some(DeliverySink::Wire(tx)),
+                None,
+            )
+            .unwrap();
+        let mut scan = scan.unwrap();
+        let mut rng = Churn(3);
+        assert!(!eng.snapshot_step(&mut scan, 100).unwrap().1);
+        churn(&mut eng, &mut rng, 600, 0);
+        let retained = eng.slots[eng.slot_by_sid["s"]]
+            .as_ref()
+            .and_then(|s| s.snapshot.as_ref())
+            .map(|p| (p.overrun, p.retained()))
+            .unwrap();
+        let overrun = Some(Overrun::Changes);
+        assert_eq!(retained, (overrun, 0), "an overrun drops what it held");
+        let err = eng.snapshot_step(&mut scan, 100).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Busy);
+        assert!(err.retryable());
+        assert!(!eng.slot_by_sid.contains_key("s"), "subscription removed");
+        assert_eq!(eng.counters.snapshot_overruns.load(Ordering::Relaxed), 1);
+
+        // A resubscribe that keeps up completes.
+        let (tx, _rx) = mpsc::channel(1_000_000);
+        let (_, scan) = eng
+            .subscribe_begin(
+                "s".into(),
+                Filter::match_all(),
+                SubscribeOptions::default(),
+                "r2",
+                Some(DeliverySink::Wire(tx)),
+                None,
+            )
+            .unwrap();
+        let mut scan = scan.unwrap();
+        loop {
+            let (_, done) = eng.snapshot_step(&mut scan, 1_000).unwrap();
+            if done {
+                break;
+            }
+            churn(&mut eng, &mut rng, 50, 1);
+        }
+    }
+
+    #[test]
+    fn stepped_snapshot_catchup_survives_a_stalled_socket() {
+        // 600 changes between steps, delivered to a 16-frame queue nobody reads until the
+        // snapshot ends: the held changes queue behind a barrier instead of dropping.
+        assert_point_in_time_snapshot_with("1 = 1", 0x600, false, 16, 600);
+        assert_point_in_time_snapshot_with("/bucket = 'a'", 0x601, true, 16, 600);
+    }
+
+    #[test]
+    fn stepped_snapshot_fails_retryably_past_its_byte_bound_or_the_topic_budget() {
+        let start = |eng: &mut Engine, sid: &str| {
+            let (tx, rx) = mpsc::channel(16);
+            let (_, scan) = eng
+                .subscribe_begin(
+                    sid.into(),
+                    Filter::match_all(),
+                    SubscribeOptions::default(),
+                    "r",
+                    Some(DeliverySink::Wire(tx)),
+                    None,
+                )
+                .unwrap();
+            (scan.unwrap(), rx)
+        };
+        let mut eng = engine(1_000_000);
+        for i in 0..5_000u64 {
+            eng.publish(format!("k{i:05}"), Some(json!({"i": i})), false, None, "p")
+                .unwrap();
+        }
+        let mut rng = Churn(9);
+        eng.set_snapshot_held_bytes(16 * 1024);
+        let (mut scan, _rx) = start(&mut eng, "tiny");
+        assert!(!eng.snapshot_step(&mut scan, 100).unwrap().1);
+        churn(&mut eng, &mut rng, 600, 0);
+        let err = eng.snapshot_step(&mut scan, 100).unwrap_err();
+        assert_eq!((err.code(), err.retryable()), (ErrorCode::Busy, true));
+        assert!(!eng.slot_by_sid.contains_key("tiny"));
+
+        // Held within the scan's bound, but the topic budget cannot take the catch-up.
+        eng.set_snapshot_held_bytes(0);
+        eng.set_hold_budget_bytes(4 * 1024);
+        let (mut scan, _rx) = start(&mut eng, "budget");
+        assert!(!eng.snapshot_step(&mut scan, 100).unwrap().1);
+        churn(&mut eng, &mut rng, 600, 1);
+        let err = loop {
+            match eng.snapshot_step(&mut scan, 10_000) {
+                Ok((_, false)) => continue,
+                Ok((_, true)) => panic!("catch-up should not fit"),
+                Err(e) => break e,
+            }
+        };
+        assert_eq!((err.code(), err.retryable()), (ErrorCode::Busy, true));
+        assert!(err.to_string().contains("catch-up"), "{err}");
+        assert_eq!(eng.hold_budget().used(), 0);
+        assert_eq!(eng.counters.snapshot_overruns.load(Ordering::Relaxed), 2);
+    }
+
+    fn named_engine(topic: &str, retention: usize, queue: usize) -> Engine {
+        Engine::new(
+            "g".into(),
+            topic.into(),
+            "t".into(),
+            Arc::new(Counters::default()),
+            retention,
+            queue,
+            64,
+        )
+    }
+
+    #[test]
+    fn stalled_quote_reader_converges_on_the_book_with_bounded_held_bytes() {
+        let mut eng = named_engine("td.quotes", 100_000, 128);
+        eng.set_hold_budget_bytes(0);
+        let kick = Arc::new(SlowClientKick::default());
+        let (tx, mut rx) = mpsc::channel(128);
+        eng.subscribe(
+            "q".into(),
+            Filter::match_all(),
+            SubscribeOptions {
+                slow_client: SlowClientPolicy::new(
+                    crate::subscriber_delivery::SlowClientAction::Conflate,
+                    Some(1_000),
+                ),
+                slow_client_kick: Some(kick.clone()),
+                ..SubscribeOptions::default()
+            },
+            "r",
+            Some(DeliverySink::Wire(tx)),
+            None,
+        )
+        .unwrap();
+        drain(&mut rx);
+        // 800 keys rotated 25 times: far beyond the 64-deep quote ring.
+        for round in 0..25u64 {
+            for k in 0..800u64 {
+                let doc = json!({"bid": round * 1_000 + k});
+                eng.publish(format!("q{k:03}"), Some(doc), false, None, "p")
+                    .unwrap();
+            }
+        }
+        eng.publish("q042".into(), None, true, None, "d").unwrap();
+        let slot = eng.slots[eng.slot_by_sid["q"]].as_ref().unwrap();
+        assert_eq!(slot.slow.backlog_len(), 800, "one held change per key");
+        let peak = slot.slow.held_bytes_peak;
+        assert!(peak > 0 && peak < 800 * 200, "peak charged bytes {peak}");
+        assert_eq!(eng.hold_budget().used(), slot.slow.held_bytes());
+        assert!(slot.slow.coalesced > 0);
+
+        let mut book: BTreeMap<String, Value> = BTreeMap::new();
+        for f in drain_until_idle(&mut eng, "q", &mut rx) {
+            let key = f["key"].as_str().unwrap().to_string();
+            match f["op"].as_str().unwrap() {
+                "REMOVE" => {
+                    book.remove(&key);
+                }
+                _ => {
+                    book.insert(key, f["data"].clone());
+                }
+            }
+        }
+        assert_eq!(book.len(), 799);
+        assert!(
+            !book.contains_key("q042"),
+            "the delete superseded the held quote"
+        );
+        assert_eq!(book, sow_docs(&eng).into_iter().collect::<BTreeMap<_, _>>());
+        assert_eq!(eng.hold_budget().used(), 0);
+        assert!(kick.take().is_empty());
+
+        // More distinct keys than the bound held at once: an explicit overload break.
+        for k in 0..1_500u64 {
+            eng.publish(
+                format!("x{k:04}"),
+                Some(json!({"bid": k})),
+                false,
+                None,
+                "p",
+            )
+            .unwrap();
+        }
+        let kicked = kick.take();
+        assert_eq!(kicked.len(), 1);
+        assert_eq!(kicked[0].sid, "q");
+        assert!(kicked[0].cursor > 0);
+        let stats = eng.stats();
+        let sub = &stats["subscriptions"][0]["slowClient"];
+        assert_eq!(sub["disconnected"], true);
+        assert_eq!(sub["disconnectCause"], "Backlog");
+        assert_eq!(eng.hold_budget().used(), 0);
+    }
+
+    /// Run a stepped replay from `bookmark` with `per_step` writes between steps.
+    fn stepped_replay(
+        eng: &mut Engine,
+        sid: &str,
+        filter: &str,
+        bookmark: Bookmark,
+        step: usize,
+        writes: &mut dyn FnMut(&mut Engine, u64),
+    ) -> Result<(Vec<Value>, mpsc::Receiver<OutFrame>), VoltsError> {
+        let (tx, rx) = mpsc::channel(32);
+        let (begin, scan) = eng.subscribe_begin(
+            sid.into(),
+            Filter::parse(filter).unwrap(),
+            SubscribeOptions {
+                bookmark: Some(bookmark),
+                ..SubscribeOptions::default()
+            },
+            "r",
+            Some(DeliverySink::Wire(tx)),
+            None,
+        )?;
+        let mut frames: Vec<Value> = begin.into_iter().map(|f| f.render().to_value()).collect();
+        let mut scan = scan.expect("replays are stepped");
+        assert!(scan.is_replay());
+        let mut n = 0;
+        loop {
+            let (out, done) = eng.snapshot_step(&mut scan, step)?;
+            frames.extend(out.into_iter().map(|f| f.render().to_value()));
+            if done {
+                return Ok((frames, rx));
+            }
+            writes(eng, n);
+            n += 1;
+        }
+    }
+
+    /// Apply replay plus live frames: dseq contiguous, each offset once and increasing.
+    fn apply_replay(frames: &[Value]) -> (BTreeMap<String, Value>, u64) {
+        let mut view = BTreeMap::new();
+        let mut dseq = 0u64;
+        let mut last = 0u64;
+        let mut ended = false;
+        for f in frames {
+            if let Some(d) = f["dseq"].as_str() {
+                let d: u64 = d.parse().unwrap();
+                assert_eq!(d, dseq + 1, "dseq is contiguous");
+                dseq = d;
+            }
+            match f["op"].as_str().unwrap() {
+                "REPLAY_END" => ended = true,
+                op @ ("UPSERT" | "REMOVE") => {
+                    let offset: u64 = f["offset"].as_str().unwrap().parse().unwrap();
+                    assert!(
+                        offset > last,
+                        "{op} at {offset} after {last}: no duplicates"
+                    );
+                    last = offset;
+                    let key = f["key"].as_str().unwrap().to_string();
+                    if op == "REMOVE" {
+                        view.remove(&key);
+                    } else {
+                        view.insert(key, f["data"].clone());
+                    }
+                }
+                _ => assert!(!ended || f["op"] == "REPLAY_END"),
+            }
+        }
+        assert!(ended);
+        (view, last)
+    }
+
+    #[test]
+    fn stepped_replay_from_epoch_streams_in_chunks_behind_a_live_barrier() {
+        let mut eng = engine(50_000);
+        let put = |eng: &mut Engine, k: u64, side: &str, i: u64| {
+            eng.publish(
+                format!("k{k:03}"),
+                Some(json!({"side": side, "i": i})),
+                false,
+                None,
+                "p",
+            )
+            .unwrap();
+        };
+        for i in 0..3_000u64 {
+            put(&mut eng, i % 300, if i % 4 == 0 { "S" } else { "B" }, i);
+            if i % 97 == 0 {
+                eng.publish(format!("k{:03}", i % 300), None, true, None, "d")
+                    .unwrap();
+            }
+        }
+        let cut = eng.committed_offset();
+        let mut writes = |eng: &mut Engine, n: u64| {
+            for j in 0..40u64 {
+                put(
+                    eng,
+                    (n * 7 + j) % 300,
+                    if j % 3 == 0 { "S" } else { "B" },
+                    10_000 + n,
+                );
+            }
+            eng.publish(format!("k{:03}", n % 300), None, true, None, "d")
+                .unwrap();
+        };
+        let (mut a, mut rx_a) =
+            stepped_replay(&mut eng, "all", "1 = 1", Bookmark::Epoch, 100, &mut writes).unwrap();
+        // A second, filtered reader replays while the first one's catch-up is still held.
+        let (mut b, mut rx_b) = stepped_replay(
+            &mut eng,
+            "buys",
+            "/side = 'B'",
+            Bookmark::After(cut / 2),
+            64,
+            &mut writes,
+        )
+        .unwrap();
+        let end = a.iter().find(|f| f["op"] == "REPLAY_END").unwrap();
+        assert_eq!(end["through"]["0"], cut.to_string());
+        a.extend(drain_until_idle(&mut eng, "all", &mut rx_a));
+        b.extend(drain_until_idle(&mut eng, "buys", &mut rx_b));
+
+        let sow: BTreeMap<String, Value> = sow_docs(&eng).into_iter().collect();
+        let (view, last) = apply_replay(&a);
+        assert_eq!(view, sow, "replay plus catch-up converges on the SOW");
+        assert_eq!(last, eng.committed_offset());
+        let buys: BTreeMap<String, Value> =
+            sow.into_iter().filter(|(_, d)| d["side"] == "B").collect();
+        let (view, _) = apply_replay(&b);
+        assert_eq!(view, buys, "filter exits leave the filtered view");
+        assert!(b.iter().any(|f| f["reason"] == "FILTER_EXIT"));
+        for sid in ["all", "buys"] {
+            let slot = eng.slots[eng.slot_by_sid[sid]].as_ref().unwrap();
+            assert_eq!(slot.slow.dropped_newest, 0);
+            assert!(!slot.slow.disconnected);
+        }
+        assert_eq!(eng.hold_budget().used(), 0);
+    }
+
+    #[test]
+    fn stepped_replay_fails_retryably_once_retention_passes_its_position() {
+        let mut eng = engine(500);
+        for i in 0..400u64 {
+            eng.publish(
+                format!("k{}", i % 50),
+                Some(json!({"i": i})),
+                false,
+                None,
+                "p",
+            )
+            .unwrap();
+        }
+        let floor = eng.bookmark_after(Bookmark::Epoch);
+        // Each step writes more than the replay reads, so the ring overtakes it.
+        let mut writes = |eng: &mut Engine, n: u64| {
+            for j in 0..300u64 {
+                eng.publish(
+                    format!("k{}", j % 50),
+                    Some(json!({"n": n})),
+                    false,
+                    None,
+                    "w",
+                )
+                .unwrap();
+            }
+        };
+        let err = stepped_replay(
+            &mut eng,
+            "s",
+            "1 = 1",
+            Bookmark::After(floor),
+            50,
+            &mut writes,
+        )
+        .unwrap_err();
+        assert_eq!(
+            (err.code(), err.retryable()),
+            (ErrorCode::CursorExpired, true)
+        );
+        assert!(
+            !eng.slot_by_sid.contains_key("s"),
+            "the subscription is removed"
+        );
+        assert_eq!(eng.hold_budget().used(), 0);
+    }
+}

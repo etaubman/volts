@@ -66,8 +66,6 @@ pub struct IndexedStore {
     range_sorted: BTreeMap<(String, String), String>,
     composite: HashMap<String, BTreeMap<Vec<u8>, BTreeSet<String>>>,
     prefix: BTreeMap<String, BTreeSet<String>>,
-    #[allow(dead_code)]
-    tags: HashMap<String, BTreeMap<String, BTreeSet<String>>>,
     pub indexes: Vec<IndexMeta>,
     rebuild: Option<IndexRebuildJob>,
 }
@@ -81,10 +79,6 @@ pub struct IndexMeta {
 
 #[derive(Debug, Clone)]
 struct IndexRebuildJob {
-    #[allow(dead_code)]
-    name: String,
-    #[allow(dead_code)]
-    pinned_cut: u64,
     keys_at_cut: BTreeSet<String>,
     ready: Option<BTreeMap<String, BTreeSet<String>>>,
 }
@@ -103,7 +97,6 @@ impl IndexedStore {
             range_sorted: BTreeMap::new(),
             composite: HashMap::new(),
             prefix: BTreeMap::new(),
-            tags: HashMap::new(),
             indexes: Vec::new(),
             rebuild: None,
         }
@@ -164,12 +157,9 @@ impl IndexedStore {
         self.indexes.retain(|m| m.name != name);
     }
 
-    pub fn start_online_rebuild(&mut self, name: String) {
-        let pinned = self.inner.committed_offset();
+    pub fn start_online_rebuild(&mut self, _name: String) {
         let keys: BTreeSet<String> = self.inner.primary.keys().cloned().collect();
         self.rebuild = Some(IndexRebuildJob {
-            name,
-            pinned_cut: pinned,
             keys_at_cut: keys,
             ready: None,
         });

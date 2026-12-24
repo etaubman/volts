@@ -35,7 +35,7 @@
       "sdk_action": "Back off; refresh owner; retry with safe identity."
     },
     {
-      "codes": ["OUTCOME_UNKNOWN", "CORRUPT_LOG", "NO_QUORUM"],
+      "codes": ["OUTCOME_UNKNOWN", "CORRUPT_LOG", "NO_QUORUM", "REPLICATION_TIMEOUT"],
       "sdk_action": "Do not invent success; fence or reconcile."
     },
     {

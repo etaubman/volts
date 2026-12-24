@@ -1,0 +1,1304 @@
+//! Failover-aware VOLTS session over WebSocket JSON.
+//!
+//! [`FailoverClient`] keeps one session on the broker that currently takes writes:
+//!
+//! - `NOT_LEADER` (from a replica, a fenced former primary, or a broker behind the newest
+//!   leader epoch this client has seen) is followed to its `leaderWs` hint, then to the
+//!   configured endpoints, until a primary answers or `failover_timeout` passes.
+//! - On disconnect the client fails over the same way and re-subscribes every subscription
+//!   with a bookmark at the last offset it delivered, dropping anything at or below that
+//!   offset, so subscribers see no gaps and no duplicates.
+//! - `HELLO` carries the highest leader epoch seen, so a stale primary that has not yet been
+//!   fenced cannot take this client back.
+//!
+//! Every publish carries this client's producer id and a per-publish sequence
+//! (`producerId`, `producerSeq`), unchanged when it is retried. A publish whose
+//! acknowledgement was lost with the connection (even after the broker committed it) is sent
+//! again to the new leader, which acknowledges the original offset instead of applying it a
+//! second time when it already holds that write (same broker, or a replica it reached), so
+//! each logical publish is applied once. With asynchronous replication the new leader may
+//! lack writes the old one acknowledged; it then applies the retry fresh, and a subscription
+//! that already delivered the lost writes reports [`Event::Diverged`] and continues on the
+//! new leader's history.
+//!
+//! [`FailoverClient::publish`] waits for each acknowledgement. [`FailoverClient::submit`]
+//! pipelines instead: up to [`FailoverConfig::max_outstanding`] writes (and
+//! [`FailoverConfig::max_outstanding_bytes`]) are in flight at once, a full window waits for
+//! returned credit, and every submitted write ends as exactly one [`WriteOutcome`]. After a
+//! failover the unanswered ones are sent again in their original order under their original
+//! sequence.
+
+use std::collections::{BTreeMap, VecDeque};
+use std::fmt;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use futures_util::stream::{SplitSink, SplitStream};
+use futures_util::{FutureExt, SinkExt, StreamExt};
+use serde_json::{json, Value};
+use tokio::time::Instant;
+use tokio_tungstenite::{connect_async, tungstenite::Message, MaybeTlsStream, WebSocketStream};
+
+type Ws = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
+
+/// Publisher acknowledgment: logical offset and achieved durability.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PublishAck {
+    pub offset: u64,
+    pub achieved: String,
+}
+
+/// Where and how patiently to look for the leader.
+#[derive(Debug, Clone)]
+pub struct FailoverConfig {
+    /// Client WebSocket URLs (`ws://host:port/v1/ws`) of every broker that may lead.
+    pub endpoints: Vec<String>,
+    /// Give up looking for a leader after this long.
+    pub failover_timeout: Duration,
+    /// Pause between rounds over the endpoints.
+    pub retry_every: Duration,
+    /// Per-connection and per-request timeout.
+    pub request_timeout: Duration,
+    /// Bearer token sent in `HELLO` (brokers with auth configured require one).
+    pub token: Option<String>,
+    /// Most writes awaiting an answer; also the most answered writes held for
+    /// [`FailoverClient::next_outcome`]. Keep it below the broker's window of recent
+    /// producer sequences (16,384 per topic), or a retry may no longer be recognized.
+    pub max_outstanding: usize,
+    /// Most encoded bytes awaiting an answer (a single larger write is sent on its own).
+    pub max_outstanding_bytes: usize,
+    /// Most undelivered [`Event`]s held before writes are refused with
+    /// [`ClientError::Backlogged`].
+    pub max_events: usize,
+}
+
+impl FailoverConfig {
+    pub fn new(endpoints: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        Self {
+            endpoints: endpoints.into_iter().map(Into::into).collect(),
+            failover_timeout: Duration::from_secs(15),
+            retry_every: Duration::from_millis(100),
+            request_timeout: Duration::from_secs(5),
+            token: None,
+            max_outstanding: 256,
+            max_outstanding_bytes: 4 << 20,
+            max_events: 65_536,
+        }
+    }
+
+    pub fn with_token(mut self, token: impl Into<String>) -> Self {
+        self.token = Some(token.into());
+        self
+    }
+}
+
+#[derive(Debug)]
+pub enum ClientError {
+    /// No broker accepted this client as leader within `failover_timeout`.
+    NoLeader(String),
+    /// The leader refused the request (the broker's `ERROR` frame).
+    Rejected(Value),
+    /// The leader did not answer within `request_timeout`.
+    Timeout(&'static str),
+    /// Authentication failed or was revoked (`AUTH_FAILED`, `AUTH_REVOKED`,
+    /// `NOT_ENTITLED`); failing over cannot help, so the client stops retrying.
+    AuthRevoked(Value),
+    /// The caller must collect what is already here (events or write outcomes) before this
+    /// client takes in more. The write was not sent.
+    Backlogged(&'static str),
+}
+
+impl fmt::Display for ClientError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoLeader(why) => write!(f, "no leader reachable: {why}"),
+            Self::Rejected(err) => write!(f, "rejected: {err}"),
+            Self::Timeout(what) => write!(f, "timed out waiting for {what}"),
+            Self::AuthRevoked(err) => write!(f, "not authorized: {err}"),
+            Self::Backlogged(what) => write!(f, "too many uncollected {what}"),
+        }
+    }
+}
+
+impl std::error::Error for ClientError {}
+
+/// A delivered change, or a change of leader.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Event {
+    Upsert {
+        sid: String,
+        key: String,
+        offset: u64,
+        data: Value,
+    },
+    Remove {
+        sid: String,
+        key: String,
+        offset: u64,
+        reason: String,
+    },
+    /// Now connected to `leader`; every subscription resumed after its last delivered offset.
+    FailedOver { leader: String, epoch: u64 },
+    /// The new leader's history ends at `resumed_after`, before offsets this subscription
+    /// already delivered (up to `delivered`); delivery continues from the new history.
+    Diverged {
+        sid: String,
+        delivered: u64,
+        resumed_after: u64,
+    },
+    /// The broker ended this subscription because its entitlement was revoked.
+    Revoked { sid: String, reason: String },
+}
+
+/// How one submitted write ended.
+#[derive(Debug)]
+pub struct WriteOutcome {
+    /// Sequence returned by [`FailoverClient::submit`].
+    pub seq: u64,
+    /// The committed offset, or why the leader refused it.
+    pub result: Result<PublishAck, ClientError>,
+    /// The leader had already applied this write; `result` holds the original offset.
+    pub duplicate: bool,
+    /// Times it was sent.
+    pub attempts: u32,
+    /// From submission to this answer.
+    pub age: Duration,
+}
+
+/// A write that has been sent and not answered.
+struct Pending {
+    frame: String,
+    submitted: Instant,
+    /// When the current leader was sent it.
+    sent: Instant,
+    attempts: u32,
+}
+
+/// Where a new subscription starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Start {
+    /// Only changes after the current head.
+    Now,
+    /// Replay every change after this offset (`0`: from the oldest retained), then live.
+    After(u64),
+}
+
+struct Subscription {
+    topic: String,
+    filter: Option<String>,
+    /// Last offset delivered; `None` until a `Start::Now` subscription learns the head.
+    after: Option<u64>,
+}
+
+struct Conn {
+    write: SplitSink<Ws, Message>,
+    read: SplitStream<Ws>,
+    /// Text frames read while a send was blocked.
+    inbox: VecDeque<String>,
+}
+
+impl Conn {
+    fn new(ws: Ws) -> Self {
+        let (write, read) = ws.split();
+        Self {
+            write,
+            read,
+            inbox: VecDeque::new(),
+        }
+    }
+
+    /// Send `text`, reading meanwhile: a broker blocked on writing to this client would
+    /// otherwise never get around to reading from it.
+    async fn send(&mut self, text: String) -> Result<(), Lost> {
+        let send = self.write.send(Message::Text(text));
+        tokio::pin!(send);
+        loop {
+            tokio::select! {
+                biased;
+                sent = &mut send => return sent.map_err(|_| Lost(None)),
+                msg = self.read.next() => match msg {
+                    Some(Ok(Message::Text(t))) => self.inbox.push_back(t),
+                    Some(Ok(Message::Close(_)) | Err(_)) | None => return Err(Lost(None)),
+                    Some(Ok(_)) => {}
+                },
+            }
+        }
+    }
+
+    /// Next text frame; `None` once the connection is gone. Cancel-safe.
+    async fn next(&mut self) -> Option<String> {
+        if let Some(t) = self.inbox.pop_front() {
+            return Some(t);
+        }
+        loop {
+            match self.read.next().await {
+                Some(Ok(Message::Text(t))) => return Some(t),
+                Some(Ok(Message::Close(_)) | Err(_)) | None => return None,
+                Some(Ok(_)) => {}
+            }
+        }
+    }
+}
+
+/// The connection was lost or the broker stopped leading; `Some` names the next leader.
+struct Lost(Option<String>);
+
+pub struct FailoverClient {
+    config: FailoverConfig,
+    ws: Option<Conn>,
+    leader: String,
+    epoch: u64,
+    subs: BTreeMap<String, Subscription>,
+    events: VecDeque<Event>,
+    next_rid: u64,
+    producer_id: String,
+    /// Sequence of the last logical publish (`producerSeq`).
+    producer_seq: u64,
+    /// Unanswered writes by `producerSeq`.
+    outstanding: BTreeMap<u64, Pending>,
+    outstanding_bytes: usize,
+    /// Answered writes nobody collected yet.
+    outcomes: VecDeque<WriteOutcome>,
+    /// A broker refused this client's credential in `HELLO`.
+    auth_refused: Option<Value>,
+}
+
+fn is_auth_error(frame: &Value) -> bool {
+    matches!(
+        frame["code"].as_str(),
+        Some("AUTH_FAILED" | "AUTH_REVOKED" | "NOT_ENTITLED")
+    )
+}
+
+/// A producer id unique to this client instance.
+fn new_producer_id() -> String {
+    static INSTANCE: AtomicU64 = AtomicU64::new(0);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    format!(
+        "fo-{:x}-{nanos:x}-{}",
+        std::process::id(),
+        INSTANCE.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
+impl FailoverClient {
+    /// Connect to whichever configured broker currently leads.
+    pub async fn connect(config: FailoverConfig) -> Result<Self, ClientError> {
+        let mut client = Self {
+            config,
+            ws: None,
+            leader: String::new(),
+            epoch: 0,
+            subs: BTreeMap::new(),
+            events: VecDeque::new(),
+            next_rid: 1,
+            producer_id: new_producer_id(),
+            producer_seq: 0,
+            outstanding: BTreeMap::new(),
+            outstanding_bytes: 0,
+            outcomes: VecDeque::new(),
+            auth_refused: None,
+        };
+        client.find_leader(None).await?;
+        client.events.clear();
+        Ok(client)
+    }
+
+    /// Client URL of the current leader.
+    pub fn leader(&self) -> &str {
+        &self.leader
+    }
+
+    /// Highest leader epoch seen.
+    pub fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
+    /// Producer id sent with every publish (`producerId`).
+    pub fn producer_id(&self) -> &str {
+        &self.producer_id
+    }
+
+    /// Last offset delivered on `sid`.
+    pub fn delivered(&self, sid: &str) -> Option<u64> {
+        self.subs.get(sid).and_then(|s| s.after)
+    }
+
+    /// Subscribe to `topic` (optionally filtered) and keep the subscription across failovers.
+    pub async fn subscribe(
+        &mut self,
+        sid: &str,
+        topic: &str,
+        filter: Option<&str>,
+        start: Start,
+    ) -> Result<(), ClientError> {
+        self.subs.insert(
+            sid.to_string(),
+            Subscription {
+                topic: topic.to_string(),
+                filter: filter.map(str::to_string),
+                after: match start {
+                    Start::Now => None,
+                    Start::After(n) => Some(n),
+                },
+            },
+        );
+        match self.send_subscribe(sid).await {
+            Ok(()) => Ok(()),
+            Err(Ok(err)) => {
+                self.subs.remove(sid);
+                Err(if is_auth_error(&err) {
+                    ClientError::AuthRevoked(err)
+                } else {
+                    ClientError::Rejected(err)
+                })
+            }
+            // A failover re-subscribes everything, this one included.
+            Err(Err(Lost(hint))) => self.find_leader(hint).await,
+        }
+    }
+
+    /// Upsert `data` at `key`; returns the committed offset and achieved receipt level.
+    pub async fn publish(
+        &mut self,
+        topic: &str,
+        key: &str,
+        data: Value,
+    ) -> Result<PublishAck, ClientError> {
+        let seq = self.submit(topic, key, data).await?;
+        self.answer(seq).await
+    }
+
+    /// Delete `key`; returns the committed offset and achieved receipt level.
+    pub async fn delete(&mut self, topic: &str, key: &str) -> Result<PublishAck, ClientError> {
+        let seq = self.submit_delete(topic, key).await?;
+        self.answer(seq).await
+    }
+
+    /// Next event, waiting at most `wait`; reconnects to the leader as needed.
+    pub async fn next_event(&mut self, wait: Duration) -> Result<Option<Event>, ClientError> {
+        let deadline = Instant::now() + wait;
+        loop {
+            if let Some(ev) = self.events.pop_front() {
+                return Ok(Some(ev));
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if !self.drive(left).await? && left.is_zero() {
+                return Ok(None);
+            }
+        }
+    }
+
+    /// Send an upsert of `data` at `key` without waiting for its answer; returns its
+    /// sequence, which [`next_outcome`](Self::next_outcome) reports exactly once. Waits only
+    /// while the window is full.
+    ///
+    /// Writes are applied in submission order. A refused one does not hold back the ones
+    /// after it.
+    pub async fn submit(
+        &mut self,
+        topic: &str,
+        key: &str,
+        data: Value,
+    ) -> Result<u64, ClientError> {
+        self.send_write(json!({"op": "PUBLISH", "topic": topic, "key": key, "data": data}))
+            .await
+    }
+
+    /// [`submit`](Self::submit) for a delete of `key`.
+    pub async fn submit_delete(&mut self, topic: &str, key: &str) -> Result<u64, ClientError> {
+        self.send_write(json!({"op": "PUBLISH", "topic": topic, "key": key, "delete": true}))
+            .await
+    }
+
+    /// Next answered write, waiting at most `wait` (zero: only what has arrived); `None` when nothing is outstanding or
+    /// the wait is over. On an error the unanswered writes stay outstanding and the next
+    /// call tries again.
+    pub async fn next_outcome(
+        &mut self,
+        wait: Duration,
+    ) -> Result<Option<WriteOutcome>, ClientError> {
+        let deadline = Instant::now() + wait;
+        loop {
+            if let Some(done) = self.outcomes.pop_front() {
+                return Ok(Some(done));
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if self.outstanding.is_empty() {
+                return Ok(None);
+            }
+            self.events_have_room()?;
+            if !self.drive(left).await? && left.is_zero() {
+                return Ok(None);
+            }
+        }
+    }
+
+    /// Writes sent and not answered.
+    pub fn outstanding(&self) -> usize {
+        self.outstanding.len()
+    }
+
+    /// Stop retrying every unanswered write and return their sequences. Whether they were
+    /// applied is unknown.
+    pub fn abandon_outstanding(&mut self) -> Vec<u64> {
+        self.outstanding_bytes = 0;
+        std::mem::take(&mut self.outstanding).into_keys().collect()
+    }
+
+    fn events_have_room(&self) -> Result<(), ClientError> {
+        if self.events.len() >= self.config.max_events {
+            return Err(ClientError::Backlogged("events"));
+        }
+        Ok(())
+    }
+
+    fn window_has_room(&self, bytes: usize) -> bool {
+        self.outstanding.is_empty()
+            || (self.outstanding.len() < self.config.max_outstanding
+                && self.outstanding_bytes + bytes <= self.config.max_outstanding_bytes)
+    }
+
+    /// Reserve credit for one logical write, then send it under this client's next sequence.
+    async fn send_write(&mut self, mut frame: Value) -> Result<u64, ClientError> {
+        let seq = self.producer_seq + 1;
+        frame["rid"] = json!(write_rid(seq));
+        frame["producerId"] = json!(self.producer_id);
+        frame["producerSeq"] = json!(seq);
+        let frame = frame.to_string();
+        loop {
+            self.events_have_room()?;
+            if self.outcomes.len() >= self.config.max_outstanding {
+                return Err(ClientError::Backlogged("write outcomes"));
+            }
+            if self.window_has_room(frame.len()) {
+                break;
+            }
+            self.drive(self.config.request_timeout).await?;
+        }
+        self.producer_seq = seq;
+        self.outstanding_bytes += frame.len();
+        let now = Instant::now();
+        self.outstanding.insert(
+            seq,
+            Pending {
+                frame: frame.clone(),
+                submitted: now,
+                sent: now,
+                attempts: 0,
+            },
+        );
+        // From here on the write is outstanding: a lost connection is retried by whoever
+        // drives the session next, not reported as a failure of this call.
+        if let Some(conn) = self.ws.as_mut() {
+            match conn.send(frame).await {
+                Ok(()) => {
+                    if let Some(p) = self.outstanding.get_mut(&seq) {
+                        p.attempts = 1;
+                    }
+                }
+                Err(_) => self.ws = None,
+            }
+        }
+        Ok(seq)
+    }
+
+    /// Wait for the answer to `seq`; other outcomes stay queued. Giving up abandons it.
+    async fn answer(&mut self, seq: u64) -> Result<PublishAck, ClientError> {
+        loop {
+            if let Some(at) = self.outcomes.iter().position(|o| o.seq == seq) {
+                return self.outcomes.remove(at).expect("position").result;
+            }
+            if let Err(e) = self.drive(self.config.request_timeout).await {
+                if let Some(p) = self.outstanding.remove(&seq) {
+                    self.outstanding_bytes -= p.frame.len();
+                }
+                return Err(e);
+            }
+        }
+    }
+
+    /// Take in one frame, or fail over when the connection is gone or the oldest
+    /// unanswered write has waited `request_timeout`. Returns after at most `wait`, unless
+    /// it is failing over; `false` when nothing arrived.
+    async fn drive(&mut self, wait: Duration) -> Result<bool, ClientError> {
+        let expires = self
+            .outstanding
+            .first_key_value()
+            .map(|(_, p)| p.sent + self.config.request_timeout);
+        let until = Instant::now() + wait;
+        let received = if wait.is_zero() {
+            // A zero timeout still waits for the runtime's next millisecond tick.
+            self.recv().now_or_never()
+        } else {
+            let wake = expires.map_or(until, |e| e.min(until));
+            tokio::time::timeout_at(wake, self.recv()).await.ok()
+        };
+        let lost = match received {
+            Some(Ok(frame)) => self.unsolicited(&frame),
+            Some(Err(lost)) => Some(lost),
+            None if expires.is_some_and(|e| e <= Instant::now()) => Some(Lost(None)),
+            None => return Ok(false),
+        };
+        if let Some(Lost(hint)) = lost {
+            self.find_leader(hint).await?;
+        }
+        Ok(true)
+    }
+
+    /// Settle an outstanding write from its reply; `false` when `frame` is not one.
+    fn settle(&mut self, frame: &Value) -> bool {
+        let Some(seq) = frame["rid"].as_str().and_then(write_seq) else {
+            return false;
+        };
+        let Some(p) = self.outstanding.remove(&seq) else {
+            return false;
+        };
+        self.outstanding_bytes -= p.frame.len();
+        let offset = frame["offset"].as_str().and_then(|o| o.parse().ok());
+        self.outcomes.push_back(WriteOutcome {
+            seq,
+            result: match offset {
+                Some(offset) if frame["op"] == "ACK" => Ok(PublishAck {
+                    offset,
+                    // A broker without receipt levels only says that it applied the write.
+                    achieved: frame["achieved"].as_str().unwrap_or("APPLIED").to_string(),
+                }),
+                _ if is_auth_error(frame) => Err(ClientError::AuthRevoked(frame.clone())),
+                _ => Err(ClientError::Rejected(frame.clone())),
+            },
+            duplicate: frame["duplicate"] == true,
+            attempts: p.attempts,
+            age: p.submitted.elapsed(),
+        });
+        true
+    }
+
+    /// Send every unanswered write to the leader just found, oldest first.
+    async fn resend(&mut self) -> Result<(), Lost> {
+        let conn = self.ws.as_mut().ok_or(Lost(None))?;
+        for p in self.outstanding.values_mut() {
+            p.sent = Instant::now();
+            p.attempts += 1;
+            conn.send(p.frame.clone()).await?;
+        }
+        Ok(())
+    }
+
+    /// `Ok(Err(frame))`: the broker refused the subscription.
+    async fn send_subscribe(&mut self, sid: &str) -> Result<(), Result<Value, Lost>> {
+        let rid = self.rid();
+        let Some(sub) = self.subs.get(sid) else {
+            return Ok(());
+        };
+        let mut frame = json!({
+            "op": "SUBSCRIBE",
+            "rid": rid,
+            "sid": sid,
+            "topic": sub.topic,
+            "bookmark": sub.after.map_or_else(|| "NOW".to_string(), |a| a.to_string()),
+        });
+        if let Some(f) = &sub.filter {
+            frame["where"] = json!(f);
+        }
+        let reply = self.request(&frame, &rid).await.map_err(Err)?;
+        if reply["op"] == "ACCEPTED" {
+            Ok(())
+        } else if reply["code"] == "NOT_LEADER" {
+            self.note_epoch(&reply);
+            Err(Err(Lost(hint(&reply))))
+        } else {
+            Err(Ok(reply))
+        }
+    }
+
+    /// Send `frame` and wait for the reply carrying `rid`, queueing events seen meanwhile.
+    async fn request(&mut self, frame: &Value, rid: &str) -> Result<Value, Lost> {
+        let conn = self.ws.as_mut().ok_or(Lost(None))?;
+        conn.send(frame.to_string()).await?;
+        let deadline = Instant::now() + self.config.request_timeout;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let frame = match tokio::time::timeout(left, self.recv()).await {
+                Ok(r) => r?,
+                Err(_) => return Err(Lost(None)),
+            };
+            if frame["rid"].as_str() == Some(rid) {
+                return Ok(frame);
+            }
+            if let Some(lost) = self.unsolicited(&frame) {
+                return Err(lost);
+            }
+        }
+    }
+
+    async fn recv(&mut self) -> Result<Value, Lost> {
+        loop {
+            let conn = self.ws.as_mut().ok_or(Lost(None))?;
+            let Some(text) = conn.next().await else {
+                self.ws = None;
+                return Err(Lost(None));
+            };
+            let Ok(v) = serde_json::from_str::<Value>(&text) else {
+                continue;
+            };
+            if v["op"] != "HEARTBEAT" {
+                return Ok(v);
+            }
+        }
+    }
+
+    /// Apply a frame nobody is waiting for; `Some` when it says this broker stopped leading.
+    fn unsolicited(&mut self, frame: &Value) -> Option<Lost> {
+        match frame["op"].as_str() {
+            Some("UPSERT") | Some("REMOVE") => self.deliver(frame),
+            Some("REPLAY_BEGIN") => self.replay_begins(frame),
+            Some("ACK") => {
+                self.settle(frame);
+            }
+            Some("ERROR") if frame["code"] == "NOT_LEADER" => {
+                self.note_epoch(frame);
+                self.ws = None;
+                return Some(Lost(hint(frame)));
+            }
+            Some("ERROR") if self.settle(frame) => {}
+            Some("ERROR") if frame["code"] == "AUTH_REVOKED" => match frame["sid"].as_str() {
+                Some(sid) => {
+                    if self.subs.remove(sid).is_some() {
+                        self.events.push_back(Event::Revoked {
+                            sid: sid.to_string(),
+                            reason: frame["reason"].as_str().unwrap_or_default().to_string(),
+                        });
+                    }
+                }
+                // The session's credential was revoked: reconnecting surfaces it.
+                None => {
+                    self.ws = None;
+                    return Some(Lost(None));
+                }
+            },
+            _ => {}
+        }
+        None
+    }
+
+    fn deliver(&mut self, frame: &Value) {
+        let Some(sid) = frame["sid"].as_str() else {
+            return;
+        };
+        let Some(offset) = frame["offset"].as_str().and_then(|o| o.parse::<u64>().ok()) else {
+            return;
+        };
+        let Some(sub) = self.subs.get_mut(sid) else {
+            return;
+        };
+        if sub.after.is_some_and(|a| offset <= a) {
+            return;
+        }
+        sub.after = Some(offset);
+        let key = frame["key"].as_str().unwrap_or_default().to_string();
+        self.events.push_back(if frame["op"] == "UPSERT" {
+            Event::Upsert {
+                sid: sid.to_string(),
+                key,
+                offset,
+                data: frame["data"].clone(),
+            }
+        } else {
+            Event::Remove {
+                sid: sid.to_string(),
+                key,
+                offset,
+                reason: frame["reason"].as_str().unwrap_or_default().to_string(),
+            }
+        });
+    }
+
+    fn replay_begins(&mut self, frame: &Value) {
+        let Some(sid) = frame["sid"].as_str() else {
+            return;
+        };
+        let Some(from) = frame["from"]["0"]
+            .as_str()
+            .and_then(|o| o.parse::<u64>().ok())
+        else {
+            return;
+        };
+        let Some(sub) = self.subs.get_mut(sid) else {
+            return;
+        };
+        match sub.after {
+            Some(delivered) if from < delivered => {
+                sub.after = Some(from);
+                self.events.push_back(Event::Diverged {
+                    sid: sid.to_string(),
+                    delivered,
+                    resumed_after: from,
+                });
+            }
+            Some(_) => {}
+            None => sub.after = Some(from),
+        }
+    }
+
+    fn note_epoch(&mut self, frame: &Value) {
+        if let Some(e) = frame["epoch"].as_u64() {
+            self.epoch = self.epoch.max(e);
+        }
+    }
+
+    fn rid(&mut self) -> String {
+        let rid = format!("c{}", self.next_rid);
+        self.next_rid += 1;
+        rid
+    }
+
+    /// Connect to the leader (trying `hint` first) and resume every subscription.
+    async fn find_leader(&mut self, hint: Option<String>) -> Result<(), ClientError> {
+        self.ws = None;
+        let deadline = Instant::now() + self.config.failover_timeout;
+        let mut hints: VecDeque<String> = hint.into_iter().collect();
+        let mut last_error = String::from("no endpoints configured");
+        loop {
+            let mut round: Vec<String> = Vec::new();
+            for url in hints.drain(..).chain(self.config.endpoints.iter().cloned()) {
+                if !round.contains(&url) {
+                    round.push(url);
+                }
+            }
+            for url in round {
+                let hello = self.hello(&url).await;
+                if let Some(refused) = self.auth_refused.take() {
+                    return Err(ClientError::AuthRevoked(refused));
+                }
+                match hello {
+                    Ok(ws) => {
+                        self.ws = Some(Conn::new(ws));
+                        self.leader = url;
+                        let mut resumed = self.resubscribe().await;
+                        if resumed.is_ok() {
+                            resumed = self.resend().await;
+                        }
+                        match resumed {
+                            Ok(()) => {
+                                self.events.push_back(Event::FailedOver {
+                                    leader: self.leader.clone(),
+                                    epoch: self.epoch,
+                                });
+                                return Ok(());
+                            }
+                            Err(Lost(next)) => {
+                                self.ws = None;
+                                hints.extend(next);
+                                last_error = format!("{} dropped during resubscribe", self.leader);
+                            }
+                        }
+                    }
+                    Err((why, next)) => {
+                        last_error = format!("{url}: {why}");
+                        hints.extend(next.filter(|n| n != &url));
+                    }
+                }
+            }
+            if Instant::now() >= deadline {
+                return Err(ClientError::NoLeader(last_error));
+            }
+            tokio::time::sleep(self.config.retry_every).await;
+        }
+    }
+
+    /// Open a session on `url` if it leads; otherwise why not and where the leader is.
+    async fn hello(&mut self, url: &str) -> Result<Ws, (String, Option<String>)> {
+        let wait = self.config.request_timeout;
+        let (mut ws, _) = match tokio::time::timeout(wait, connect_async(url)).await {
+            Ok(Ok(c)) => c,
+            Ok(Err(e)) => return Err((e.to_string(), None)),
+            Err(_) => return Err(("connect timed out".into(), None)),
+        };
+        let mut hello =
+            json!({"op": "HELLO", "rid": "hello", "versions": [1], "epoch": self.epoch});
+        if let Some(token) = &self.config.token {
+            hello["token"] = json!(token);
+        }
+        if ws.send(Message::Text(hello.to_string())).await.is_err() {
+            return Err(("closed before WELCOME".into(), None));
+        }
+        let reply = loop {
+            match tokio::time::timeout(wait, ws.next()).await {
+                Ok(Some(Ok(Message::Text(t)))) => {
+                    let v: Value = serde_json::from_str(&t).unwrap_or(Value::Null);
+                    if v["op"] != "HEARTBEAT" {
+                        break v;
+                    }
+                }
+                Ok(Some(Ok(_))) => {}
+                _ => return Err(("no WELCOME".into(), None)),
+            }
+        };
+        self.note_epoch(&reply);
+        if reply["code"] == "AUTH_FAILED" {
+            self.auth_refused = Some(reply.clone());
+        }
+        match (reply["op"].as_str(), reply["role"].as_str()) {
+            (Some("WELCOME"), Some("primary")) => Ok(ws),
+            (Some("WELCOME"), role) => {
+                let _ = ws.close(None).await;
+                Err((format!("role {}", role.unwrap_or("unknown")), hint(&reply)))
+            }
+            _ => Err((reply.to_string(), hint(&reply))),
+        }
+    }
+
+    async fn resubscribe(&mut self) -> Result<(), Lost> {
+        let sids: Vec<String> = self.subs.keys().cloned().collect();
+        for sid in sids {
+            match self.send_subscribe(&sid).await {
+                Ok(()) => {}
+                Err(Err(lost)) => return Err(lost),
+                // Refused after failover (e.g. the bookmark aged out): the subscription ends.
+                Err(Ok(err)) => {
+                    self.subs.remove(&sid);
+                    if is_auth_error(&err) {
+                        self.events.push_back(Event::Revoked {
+                            sid,
+                            reason: err["reason"].as_str().unwrap_or_default().to_string(),
+                        });
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn write_rid(seq: u64) -> String {
+    format!("p{seq}")
+}
+
+fn write_seq(rid: &str) -> Option<u64> {
+    rid.strip_prefix('p')?.parse().ok()
+}
+
+fn hint(frame: &Value) -> Option<String> {
+    frame["leaderWs"].as_str().map(str::to_string)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+    use tokio::net::TcpListener;
+
+    fn client() -> FailoverClient {
+        FailoverClient {
+            config: FailoverConfig::new(["ws://a"]),
+            ws: None,
+            leader: String::new(),
+            epoch: 0,
+            subs: BTreeMap::from([(
+                "s".to_string(),
+                Subscription {
+                    topic: "t".into(),
+                    filter: None,
+                    after: Some(5),
+                },
+            )]),
+            events: VecDeque::new(),
+            next_rid: 1,
+            producer_id: new_producer_id(),
+            producer_seq: 0,
+            outstanding: BTreeMap::new(),
+            outstanding_bytes: 0,
+            outcomes: VecDeque::new(),
+            auth_refused: None,
+        }
+    }
+
+    #[test]
+    fn revoked_subscriptions_end_and_revoked_sessions_reconnect() {
+        let mut c = client();
+        let sub_revoked = json!({"op": "ERROR", "sid": "s", "code": "AUTH_REVOKED",
+            "reason": "topic_not_entitled"});
+        assert!(c.unsolicited(&sub_revoked).is_none());
+        assert_eq!(
+            c.events.pop_front(),
+            Some(Event::Revoked {
+                sid: "s".into(),
+                reason: "topic_not_entitled".into()
+            })
+        );
+        assert_eq!(c.delivered("s"), None, "not resubscribed after a failover");
+        assert!(c.unsolicited(&upsert(9)).is_none());
+        assert!(c.events.is_empty());
+
+        let session_revoked = json!({"op": "ERROR", "code": "AUTH_REVOKED",
+            "reason": "token_revoked"});
+        assert!(c.unsolicited(&session_revoked).is_some());
+        assert!(is_auth_error(&session_revoked));
+        assert!(!is_auth_error(&json!({"code": "NOT_LEADER"})));
+    }
+
+    fn upsert(offset: u64) -> Value {
+        json!({"op": "UPSERT", "sid": "s", "offset": offset.to_string(), "key": "k", "data": {}})
+    }
+
+    #[test]
+    fn replayed_offsets_at_or_below_the_bookmark_are_dropped() {
+        let mut c = client();
+        for o in [4, 5, 6, 6, 7] {
+            assert!(c.unsolicited(&upsert(o)).is_none());
+        }
+        let offsets: Vec<u64> = c
+            .events
+            .iter()
+            .map(|e| match e {
+                Event::Upsert { offset, .. } => *offset,
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(offsets, [6, 7]);
+        assert_eq!(c.delivered("s"), Some(7));
+    }
+
+    #[test]
+    fn shorter_leader_history_is_reported_and_followed() {
+        let mut c = client();
+        c.unsolicited(&json!({"op": "REPLAY_BEGIN", "sid": "s", "from": {"0": "3"}}));
+        assert_eq!(
+            c.events.pop_front(),
+            Some(Event::Diverged {
+                sid: "s".into(),
+                delivered: 5,
+                resumed_after: 3
+            })
+        );
+        c.unsolicited(&upsert(4));
+        assert_eq!(c.delivered("s"), Some(4));
+    }
+
+    #[test]
+    fn producer_ids_are_unique_per_client() {
+        assert_ne!(client().producer_id(), client().producer_id());
+    }
+
+    #[test]
+    fn not_leader_carries_the_hint_and_epoch() {
+        let mut c = client();
+        let lost = c
+            .unsolicited(&json!({"op": "ERROR", "rid": "0", "code": "NOT_LEADER", "leaderWs": "ws://b", "epoch": 3}))
+            .expect("lost");
+        assert_eq!(lost.0.as_deref(), Some("ws://b"));
+        assert_eq!(c.epoch(), 3);
+    }
+
+    /// What a scripted broker does with the publishes of one connection.
+    #[derive(Clone, Copy)]
+    enum Script {
+        /// Apply and answer everything.
+        Serve,
+        /// Apply everything, answer the first `answers`, and hang up after `applies`.
+        HangUp { applies: usize, answers: usize },
+        /// Apply everything and answer once `n` are unanswered.
+        AnswerInBatches(usize),
+        /// Stop leading after `n` applied writes.
+        StopLeading(usize),
+        /// Before each answer, deliver `n` updates to the subscription `s`.
+        FloodEvents(u64),
+    }
+
+    /// A broker's log, shared by its replicas: `(producerSeq, key)` in commit order.
+    #[derive(Default)]
+    struct Log {
+        commits: Vec<(u64, String)>,
+        received: usize,
+        max_unanswered: usize,
+        events: u64,
+    }
+
+    type SharedLog = Arc<Mutex<Log>>;
+
+    /// Serve one connection per script, in order; the last one repeats.
+    async fn broker(scripts: Vec<Script>, log: SharedLog) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}/v1/ws", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            for n in 0.. {
+                let (tcp, _) = listener.accept().await.unwrap();
+                let script = scripts[n.min(scripts.len() - 1)];
+                let _ = serve(tcp, script, log.clone()).await;
+            }
+        });
+        url
+    }
+
+    async fn serve(
+        tcp: tokio::net::TcpStream,
+        script: Script,
+        log: SharedLog,
+    ) -> Result<(), tokio_tungstenite::tungstenite::Error> {
+        let mut ws = tokio_tungstenite::accept_async(tcp).await?;
+        let (mut applied, mut answered) = (0, 0);
+        let mut held: Vec<Value> = Vec::new();
+        while let Some(Ok(Message::Text(t))) = ws.next().await {
+            let v: Value = serde_json::from_str(&t).unwrap();
+            let reply = match v["op"].as_str().unwrap() {
+                "HELLO" => json!({"op": "WELCOME", "role": "primary", "epoch": 1}),
+                "SUBSCRIBE" => json!({"op": "ACCEPTED", "rid": v["rid"]}),
+                _ => {
+                    if matches!(script, Script::StopLeading(n) if applied >= n) {
+                        let refused = json!({"op": "ERROR", "rid": v["rid"], "code": "NOT_LEADER"});
+                        ws.send(Message::Text(refused.to_string())).await?;
+                        continue;
+                    }
+                    let (ack, events) = {
+                        let mut log = log.lock().unwrap();
+                        let seq = v["producerSeq"].as_u64().unwrap();
+                        log.received += 1;
+                        let had = log.commits.iter().position(|(s, _)| *s == seq);
+                        let offset = had.unwrap_or_else(|| {
+                            let key = v["key"].as_str().unwrap().to_string();
+                            log.commits.push((seq, key));
+                            log.commits.len() - 1
+                        }) + 1;
+                        let mut ack = json!({"op": "ACK", "rid": v["rid"], "level": "APPLIED",
+                            "offset": offset.to_string()});
+                        if had.is_some() {
+                            ack["duplicate"] = json!(true);
+                        }
+                        let first = log.events + 1;
+                        if let Script::FloodEvents(n) = script {
+                            log.events += n;
+                        }
+                        (ack, first..log.events + 1)
+                    };
+                    for offset in events {
+                        ws.send(Message::Text(upsert(offset).to_string())).await?;
+                    }
+                    applied += 1;
+                    match script {
+                        Script::HangUp { applies, answers } => {
+                            if answered < answers {
+                                answered += 1;
+                                ws.send(Message::Text(ack.to_string())).await?;
+                            }
+                            if applied == applies {
+                                return Ok(());
+                            }
+                            continue;
+                        }
+                        Script::AnswerInBatches(n) => {
+                            held.push(ack);
+                            {
+                                let mut log = log.lock().unwrap();
+                                log.max_unanswered = log.max_unanswered.max(held.len());
+                            }
+                            if held.len() < n {
+                                continue;
+                            }
+                            for ack in held.drain(..) {
+                                ws.send(Message::Text(ack.to_string())).await?;
+                            }
+                            continue;
+                        }
+                        _ => ack,
+                    }
+                }
+            };
+            ws.send(Message::Text(reply.to_string())).await?;
+        }
+        Ok(())
+    }
+
+    async fn collect(c: &mut FailoverClient) -> Vec<WriteOutcome> {
+        let mut out = Vec::new();
+        while let Some(o) = c.next_outcome(Duration::from_secs(10)).await.unwrap() {
+            out.push(o);
+        }
+        out
+    }
+
+    fn quick(urls: impl IntoIterator<Item = String>) -> FailoverConfig {
+        FailoverConfig {
+            retry_every: Duration::from_millis(5),
+            ..FailoverConfig::new(urls)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_disconnect_after_apply_before_reply_commits_every_write_once() {
+        let log = SharedLog::default();
+        let lossy = Script::HangUp {
+            applies: 12,
+            answers: 4,
+        };
+        let url = broker(vec![lossy, Script::Serve], log.clone()).await;
+        let mut c = FailoverClient::connect(quick([url])).await.unwrap();
+        for i in 0..20 {
+            c.submit("t", &format!("K{i}"), json!({"i": i}))
+                .await
+                .unwrap();
+        }
+        let done = collect(&mut c).await;
+        let seqs: Vec<u64> = done.iter().map(|o| o.seq).collect();
+        assert_eq!(
+            seqs,
+            (1..=20).collect::<Vec<_>>(),
+            "one outcome each, in order"
+        );
+        for o in &done {
+            assert_eq!(
+                o.result.as_ref().unwrap().offset,
+                o.seq,
+                "its original offset"
+            );
+        }
+        assert_eq!(done.iter().filter(|o| o.duplicate).count(), 8);
+        assert!(done[4..12].iter().all(|o| o.duplicate && o.attempts == 2));
+        let want: Vec<_> = (0..20).map(|i| (i + 1, format!("K{i}"))).collect();
+        assert_eq!(log.lock().unwrap().commits, want);
+    }
+
+    #[tokio::test]
+    async fn a_leader_change_moves_outstanding_writes_in_order() {
+        // Both brokers share the log: the second one leads with everything replicated.
+        let log = SharedLog::default();
+        let old = broker(vec![Script::StopLeading(5)], log.clone()).await;
+        let new = broker(vec![Script::Serve], log.clone()).await;
+        let mut c = FailoverClient::connect(quick([new.clone()])).await.unwrap();
+        c.config.endpoints = vec![new.clone()];
+        c.find_leader(Some(old.clone())).await.unwrap();
+        assert_eq!(c.leader(), old);
+        for i in 0..10 {
+            c.submit("t", &format!("K{i}"), json!({})).await.unwrap();
+        }
+        let done = collect(&mut c).await;
+        assert_eq!(c.leader(), new);
+        assert_eq!(done.len(), 10);
+        assert!(done.iter().all(|o| !o.duplicate && o.result.is_ok()));
+        let want: Vec<_> = (0..10).map(|i| (i + 1, format!("K{i}"))).collect();
+        assert_eq!(log.lock().unwrap().commits, want);
+    }
+
+    #[tokio::test]
+    async fn the_window_bounds_unanswered_writes_and_reopens_on_credit() {
+        let log = SharedLog::default();
+        let url = broker(vec![Script::AnswerInBatches(8)], log.clone()).await;
+        let mut c = FailoverClient::connect(FailoverConfig {
+            max_outstanding: 8,
+            ..quick([url])
+        })
+        .await
+        .unwrap();
+        let mut done = 0;
+        for i in 0..64 {
+            c.submit("t", "K", json!({"i": i})).await.unwrap();
+            assert!(c.outstanding() <= 8, "{} outstanding", c.outstanding());
+            while let Some(o) = c.outcomes.pop_front() {
+                o.result.unwrap();
+                done += 1;
+            }
+        }
+        done += collect(&mut c).await.len();
+        assert_eq!(done, 64);
+        let log = log.lock().unwrap();
+        assert_eq!((log.received, log.max_unanswered), (64, 8), "used in full");
+    }
+
+    #[tokio::test]
+    async fn the_byte_budget_admits_one_oversized_write_at_a_time() {
+        let url = broker(vec![Script::Serve], SharedLog::default()).await;
+        let mut c = FailoverClient::connect(FailoverConfig {
+            max_outstanding_bytes: 1_000,
+            ..quick([url])
+        })
+        .await
+        .unwrap();
+        let big = "x".repeat(5_000);
+        for i in 0..12 {
+            let pad = if i % 4 == 3 { big.as_str() } else { "x" };
+            c.submit("t", "K", json!({"pad": pad})).await.unwrap();
+            assert!(c.outstanding_bytes <= 1_000 || c.outstanding() == 1);
+        }
+        assert_eq!(collect(&mut c).await.len(), 12);
+        assert_eq!(c.outstanding_bytes, 0);
+    }
+
+    #[tokio::test]
+    async fn a_neglected_subscription_stops_new_writes_without_losing_events() {
+        let log = SharedLog::default();
+        let url = broker(vec![Script::FloodEvents(10)], log.clone()).await;
+        let mut c = FailoverClient::connect(FailoverConfig {
+            max_events: 50,
+            ..quick([url])
+        })
+        .await
+        .unwrap();
+        c.subscribe("s", "t", None, Start::After(0)).await.unwrap();
+        let (mut published, mut events) = (0, Vec::new());
+        let mut refused = 0;
+        while published < 20 {
+            match c.publish("t", "K", json!({})).await {
+                Ok(_) => published += 1,
+                Err(ClientError::Backlogged("events")) => {
+                    refused += 1;
+                    assert!(c.events.len() <= 60, "{}", c.events.len());
+                    while let Some(Event::Upsert { offset, .. }) =
+                        c.next_event(Duration::ZERO).await.unwrap()
+                    {
+                        events.push(offset);
+                    }
+                }
+                Err(e) => panic!("{e}"),
+            }
+        }
+        while let Some(Event::Upsert { offset, .. }) =
+            c.next_event(Duration::from_millis(50)).await.unwrap()
+        {
+            events.push(offset);
+        }
+        assert!(refused > 0);
+        assert_eq!(events, (1..=200).collect::<Vec<_>>());
+        assert_eq!(
+            log.lock().unwrap().received,
+            20,
+            "a refused write is not sent"
+        );
+    }
+
+    #[tokio::test]
+    async fn uncollected_outcomes_are_bounded_and_unreachable_writes_can_be_abandoned() {
+        let log = SharedLog::default();
+        let url = broker(vec![Script::Serve], log).await;
+        let mut c = FailoverClient::connect(FailoverConfig {
+            max_outstanding: 4,
+            ..quick([url])
+        })
+        .await
+        .unwrap();
+        let refused = loop {
+            if let Err(e) = c.submit("t", "K", json!({})).await {
+                break e;
+            }
+        };
+        assert!(matches!(refused, ClientError::Backlogged("write outcomes")));
+        assert!(c.outcomes.len() + c.outstanding() <= 8);
+        collect(&mut c).await;
+
+        c.config.endpoints = vec!["ws://127.0.0.1:1/".into()];
+        c.config.failover_timeout = Duration::ZERO;
+        c.ws = None;
+        let seq = c.submit("t", "K", json!({})).await.unwrap();
+        let err = c.next_outcome(Duration::from_secs(5)).await.unwrap_err();
+        assert!(matches!(err, ClientError::NoLeader(_)));
+        assert_eq!(c.abandon_outstanding(), [seq]);
+        assert!(c
+            .next_outcome(Duration::from_secs(5))
+            .await
+            .unwrap()
+            .is_none());
+        assert!(c.publish("t", "K", json!({})).await.is_err());
+        assert_eq!(c.outstanding(), 0, "a failed publish is not sent later");
+    }
+}

@@ -15,8 +15,74 @@ import {
   metricRowsFromSnapshot,
   type MetricCategory,
 } from "./metrics_table.js";
+import { RingBuffer } from "./ring_buffer.js";
+import { patchTableBody, sortRows, type SortDir } from "./table_patch.js";
+import {
+  cycleThemeMode,
+  readStoredTheme,
+  resolvedTheme,
+  setThemeMode,
+  themeLabel,
+  wireSystemThemeListener,
+  type ThemeMode,
+} from "./theme.js";
+import {
+  formatUs,
+  parseMonitorSnapshot,
+  slowDropTotal,
+  type MonitorSnapshot,
+} from "./telemetry.js";
+import { drawSparkline } from "./sparkline.js";
+import { buildDemoPublishFrame, buildWorkbenchPublishFrame } from "./demo_publish.js";
+import {
+  subscriberRowCells,
+  subscriberRowsFromAdminStats,
+  subscriberWirePayload,
+  type SubscriberRow,
+} from "./subscribers.js";
+import { queueMonitorRows } from "./queue_rows.js";
+import {
+  summarizeWireMessage,
+  tapeFrameIdentity,
+  tapeRowKey,
+} from "./tape_summary.js";
+import { onSessionClose } from "./session_hooks.js";
+import {
+  clusterTopologyFromInputs,
+  renderClusterTopologyHtml,
+  type BrokerPathHealth,
+} from "./cluster_health.js";
+import { readJsonResponse } from "./fetch_json.js";
+import {
+  classifyStreamEmpty,
+  streamEmptyRowHtml,
+  type WsLinkState,
+} from "./stream_empty_state.js";
+import { renderInspectorBody } from "./inspector_frame.js";
+import {
+  buildOverviewTapeRows,
+  mergeOverviewTopics,
+  overviewEmptyRowHtml,
+  overviewTapeCells,
+  overviewTopicCells,
+  sortOverviewTopics,
+  topicSummaryWireMessage,
+  type OverviewTopicRow,
+} from "./overview_live.js";
+import {
+  chartCalloutsHtml,
+  chartStats,
+  drawMetricsChart,
+  pickHoverIndex,
+  type ChartHover,
+} from "./metrics_chart.js";
+import { applyPauseToggleButton } from "./pause_toggle.js";
+import { SQL_PRESETS } from "./sql_presets.js";
+import { liveTapeCells } from "./tape_cells.js";
 
-const TAPE_CAP = 200;
+const TAPE_CAP = 400;
+const WS_PRESETS_KEY = "volts-console-ws-presets";
+const WS_ACTIVE_KEY = "volts-console-ws-active";
 const adminBase = brokerConfig.adminBase;
 
 type TapeRow = {
@@ -36,13 +102,18 @@ export function bootConsole(): void {
   ) as HTMLTableSectionElement;
   const metricsRawJson = document.getElementById("metrics-raw-json")!;
   const metricsCategoryChips = document.getElementById("metrics-category-chips")!;
-  const gridBody = document.querySelector("#sow-grid tbody")!;
+  const gridBody = document.querySelector("#sow-grid tbody") as HTMLTableSectionElement;
   const inspectorEl = document.getElementById("inspector-body")!;
   const filterInput = document.getElementById("filter-expr") as HTMLInputElement;
-  const pauseBtn = document.getElementById("pause") as HTMLButtonElement;
-  const resumeBtn = document.getElementById("resume") as HTMLButtonElement;
+  const livePauseToggle = document.getElementById("live-pause-toggle") as HTMLButtonElement;
   const reconnectBtn = document.getElementById("reconnect") as HTMLButtonElement;
-  const queueEl = document.getElementById("queue-monitor")!;
+  const queueTableBody = document.querySelector(
+    "#queues-table-body",
+  ) as HTMLTableSectionElement;
+  const queueDlqKpi = document.getElementById("queue-dlq-depth")!;
+  const subscribersFilter = document.getElementById(
+    "subscribers-filter",
+  ) as HTMLInputElement;
   const policyEl = document.getElementById("policy-view")!;
   const diagnosticsEl = document.getElementById("diagnostics")!;
   const parityEl = document.getElementById("parity-view")!;
@@ -55,46 +126,167 @@ export function bootConsole(): void {
   const sqlExplainBtn = document.getElementById("sql-explain") as HTMLButtonElement;
   const sqlCancelBtn = document.getElementById("sql-cancel") as HTMLButtonElement;
   const sqlInput = document.getElementById("sql-input") as HTMLTextAreaElement;
-  const sqlTimingEl = document.getElementById("sql-timing")!;
+  const sqlRowCountEl = document.getElementById("sql-row-count")!;
+  const sqlElapsedEl = document.getElementById("sql-elapsed")!;
+  const sqlPresetChips = document.getElementById("sql-preset-chips")!;
   const sqlHead = document.getElementById("sql-result-head")!;
   const sqlResultBody = document.getElementById("sql-result-body")!;
   const sqlHistory = document.getElementById("sql-history")!;
+  const liveTapeBadge = document.getElementById("live-tape-badge");
+  const sowLiveBadge = document.getElementById("sow-live-badge");
+  const sowGridSearch = document.getElementById("sow-grid-search") as HTMLInputElement | null;
   const topicSelect = document.getElementById("topic-select") as HTMLSelectElement;
+  const endpointSelect = document.getElementById("endpoint-select") as HTMLSelectElement;
+  const streamFilterInput = document.getElementById("stream-filter") as HTMLInputElement;
+  const topicsTableBody = document.querySelector(
+    "#topics-table-body",
+  ) as HTMLTableSectionElement;
+  const subscribersTableBody = document.querySelector(
+    "#subscribers-table-body",
+  ) as HTMLTableSectionElement;
+  const overviewMetricsChart = document.getElementById(
+    "overview-metrics-chart",
+  ) as HTMLCanvasElement;
+  const overviewChartCallouts = document.getElementById("overview-chart-callouts")!;
+  const overviewChartTooltip = document.getElementById("overview-chart-tooltip")!;
+  const overviewTopicsBody = document.querySelector(
+    "#overview-topics-body",
+  ) as HTMLTableSectionElement;
+  const overviewTapeBody = document.querySelector(
+    "#overview-tape-body",
+  ) as HTMLTableSectionElement;
+  const sparkBrokerThroughput = document.getElementById(
+    "spark-broker-throughput",
+  ) as HTMLCanvasElement;
+  const sparkBrokerLatency = document.getElementById(
+    "spark-broker-latency",
+  ) as HTMLCanvasElement;
+  const brokerQueueTelemetry = document.getElementById("broker-queue-telemetry")!;
+  const telHealth = document.getElementById("tel-health")!;
+  const telRate = document.getElementById("tel-rate")!;
+  const telP50 = document.getElementById("tel-p50")!;
+  const telP99 = document.getElementById("tel-p99")!;
+  const telTopics = document.getElementById("tel-topics")!;
+  const telSubs = document.getElementById("tel-subs")!;
+  const telDrops = document.getElementById("tel-drops")!;
+  const themeToggleBtn = document.getElementById("theme-toggle") as HTMLButtonElement;
+  const themeToggleLabel = document.getElementById("theme-toggle-label");
+  const themeIcon = document.getElementById("theme-icon");
   const showProgress = document.getElementById("show-progress") as HTMLInputElement;
   const tapePauseBtn = document.getElementById("tape-pause") as HTMLButtonElement;
   const tapeResumeBtn = document.getElementById("tape-resume") as HTMLButtonElement;
-  const inspectorPauseBtn = document.getElementById("inspector-pause") as HTMLButtonElement;
-  const inspectorResumeBtn = document.getElementById("inspector-resume") as HTMLButtonElement;
   const liveIndicator = document.getElementById("live-indicator")!;
   const kpiStrip = document.getElementById("kpi-strip")!;
   const clusterHealth = document.getElementById("cluster-health")!;
-  const sparkThroughput = document.getElementById("spark-throughput")!;
   const analyticsSummary = document.getElementById("analytics-summary")!;
   const metricsFilter = document.getElementById("metrics-filter") as HTMLInputElement;
   const envPill = document.getElementById("env-pill")!;
 
   const worker = new StoreWorker();
-  const sow = new SnapshotEpoch();
+  let sow = new SnapshotEpoch();
   let session: VoltsSession | undefined;
-  const tapeBuffer: TapeRow[] = [];
+  const tapeBuffer = new RingBuffer<TapeRow>(TAPE_CAP);
   let tapeFrozen: TapeRow[] | null = null;
-  let inspectorFrozen: string | null = null;
-  let inspectorPaused = false;
   let tapePaused = false;
   let livePaused = false;
-  let activeTopic = "orders";
+  let activeTopic = "td.orders";
   let lastMetrics: Record<string, unknown> | null = null;
   let metricsText = "";
   const activeMetricCategories = new Set<MetricCategory>();
   let lastSqlRows: Record<string, unknown>[] = [];
+  let lastSqlElapsedMs: number | null = null;
   let sqlAbort: AbortController | null = null;
   const tradeEvents: TradeEvent[] = [];
   const throughputSamples: number[] = [];
+  const latencyP99Samples: number[] = [];
+  const latencyP50Samples: number[] = [];
+  const topicMsgCounts = new Map<string, number>();
+  const topicDrops = new Map<string, number>();
+  const topicSparkHistories = new Map<string, number[]>();
+  let lastOverviewTopicRows: OverviewTopicRow[] = [];
+  let overviewTopicKbdIndex = -1;
+  let overviewTapeKbdIndex = -1;
+  let lastClusterRaw: Record<string, unknown> = { cluster: "disabled" };
+  let brokerSessionStarted = Date.now();
+  let overviewTopicSortKey: keyof OverviewTopicRow = "msgps";
+  let overviewTopicSortDir: SortDir = "desc";
+  let chartHover: ChartHover = null;
   let lastMsgCount = 0;
+  let lastMonitor: MonitorSnapshot | null = null;
+  let themeMode: ThemeMode = readStoredTheme();
+  let wsUrl = brokerConfig.wsUrl;
+  let reconnectAttempt = 0;
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  let topicSortKey: "topic" | "msgps" | "sow" | "subs" = "topic";
+  let topicSortDir: SortDir = "asc";
   let lastInspectorMsg: WireMessage | null = null;
   let selectedSowKey: string | null = null;
   let connectStarted = 0;
   let latencyMs = 0;
+  let wsLinkState: WsLinkState = "connecting";
+  let adminPathOk = false;
+  let metricsPathOk = false;
+  let lastAdminOkAt: number | null = null;
+  let lastMetricsOkAt: number | null = null;
+  let adminFetchAbort: AbortController | null = null;
+  let totalMsgsOnActiveTopic = 0;
+
+  function brokerPathHealth(): BrokerPathHealth {
+    return {
+      ws: wsLinkState,
+      admin: adminPathOk,
+      metrics: metricsPathOk,
+      lastAdminOkAt,
+      lastMetricsOkAt,
+    };
+  }
+
+  function resetBrokerState(clearEndpointDisplay = false): void {
+    sqlAbort?.abort();
+    sqlAbort = null;
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+    adminFetchAbort?.abort();
+    adminFetchAbort = new AbortController();
+    session?.close();
+    session = undefined;
+    reconnectAttempt = 0;
+    lastMetrics = null;
+    metricsText = "";
+    lastMonitor = null;
+    lastClusterRaw = { cluster: "disabled" };
+    adminPathOk = false;
+    metricsPathOk = false;
+    lastAdminOkAt = null;
+    lastMetricsOkAt = null;
+    totalMsgsOnActiveTopic = 0;
+    topicMsgCounts.clear();
+    topicDrops.clear();
+    tapeBuffer.clear();
+    tapeFrozen = null;
+    throughputSamples.length = 0;
+    latencyP50Samples.length = 0;
+    latencyP99Samples.length = 0;
+    lastMsgCount = 0;
+    sow = new SnapshotEpoch();
+    wsLinkState = "connecting";
+    if (clearEndpointDisplay) {
+      statusEl.textContent = "connecting…";
+    }
+    statusEl.classList.remove("ok", "warn", "err", "reconnecting");
+    liveIndicator.textContent = "CONNECTING";
+    liveIndicator.classList.remove("live", "paused");
+    paintMetricsTable();
+    paintSubscribersTable([]);
+    subscribersTableBody.innerHTML =
+      '<tr><td colspan="7" class="empty-state">Subscribers loading…</td></tr>';
+    policyEl.textContent = "Loading admin…";
+    joinLineageEl.textContent = "Loading views…";
+    paintClusterTopology();
+    uiFlush.flushNow();
+  }
 
   worker.onmessage = (ev) => {
     if (ev.data?.type === "stats") {
@@ -106,9 +298,16 @@ export function bootConsole(): void {
   const uiFlush = new BatchedFlush(() => {
     paintTape();
     paintGrid();
+    paintTopicsTable();
     paintKpis();
     paintAnalytics();
-  });
+    paintTopbarTelemetry();
+    paintBrokerHealth();
+    paintClusterTopology();
+    paintOverviewChart();
+    paintOverviewTopicsTable();
+    paintOverviewTapeTable();
+  }, 100);
 
   function adminUrl(path: string): string {
     return `${adminBase}${path}`;
@@ -129,6 +328,13 @@ export function bootConsole(): void {
   function openInspector(): void {
     document.querySelector(".workspace")?.classList.remove("inspector-closed");
     document.getElementById("inspector")?.classList.remove("closed");
+    if (lastInspectorMsg) {
+      const theme = resolvedTheme(themeMode);
+      inspectorEl.innerHTML = renderInspectorBody(lastInspectorMsg, theme);
+    } else {
+      inspectorEl.innerHTML =
+        '<p class="inspector-empty muted">Select a tape or SOW row to inspect payload JSON.</p>';
+    }
   }
 
   function closeInspector(): void {
@@ -148,9 +354,22 @@ export function bootConsole(): void {
     document.getElementById("sidebar-collapse")?.addEventListener("click", () => {
       document.getElementById("app")?.classList.toggle("sidebar-collapsed");
     });
-    document.getElementById("theme-toggle")?.addEventListener("click", () => {
-      document.body.classList.toggle("theme-light");
-      document.body.classList.toggle("theme-dark");
+    updateThemeToggleUi();
+    themeToggleBtn?.addEventListener("click", () => {
+      themeMode = cycleThemeMode(themeMode);
+      updateThemeToggleUi();
+      paintBrokerHealth();
+      paintOverviewChart();
+      if (lastInspectorMsg) {
+        setInspector(lastInspectorMsg);
+      }
+    });
+    wireSystemThemeListener(() => {
+      if (themeMode === "system") {
+        setThemeMode("system");
+        updateThemeToggleUi();
+        paintBrokerHealth();
+      }
     });
     document.getElementById("inspector-close")?.addEventListener("click", () => {
       closeInspector();
@@ -192,47 +411,124 @@ export function bootConsole(): void {
     });
   }
 
+  function closeCommandPalette(): void {
+    const palette = document.getElementById("cmd-palette");
+    if (!palette) {
+      return;
+    }
+    palette.hidden = true;
+    palette.classList.add("hidden");
+  }
+
   function wireCommandPalette(): void {
     const palette = document.getElementById("cmd-palette")!;
     const input = document.getElementById("cmd-palette-input") as HTMLInputElement;
     const list = document.getElementById("cmd-palette-list")!;
-    const commands = [
-      { label: "Go: Overview", action: () => showPanel("panel-overview") },
-      { label: "Go: Live Stream", action: () => showPanel("panel-live") },
-      { label: "Go: Metrics & Telemetry", action: () => showPanel("panel-metrics") },
-      { label: "Go: SOW Explorer", action: () => showPanel("panel-sow") },
-      { label: "Go: SQL Studio", action: () => showPanel("panel-sql") },
-      { label: "Go: Queues / DLQ", action: () => showPanel("panel-queues") },
-      { label: "Reconnect broker", action: () => void connect() },
-      { label: "Toggle theme", action: () => document.getElementById("theme-toggle")?.click() },
-    ];
+    type PaletteCommand = { label: string; keywords?: string; action: () => void };
+    let filteredCommands: PaletteCommand[] = [];
+    let focusedIdx = 0;
+
+    function navCommands(): PaletteCommand[] {
+      const staticNav: PaletteCommand[] = [
+        { label: "Go: Overview", action: () => showPanel("panel-overview") },
+        { label: "Go: Live Stream & SOW", action: () => showPanel("panel-live") },
+        { label: "Go: Broker Health", action: () => showPanel("panel-broker") },
+        { label: "Go: Metrics & Telemetry", action: () => showPanel("panel-metrics") },
+        { label: "Go: Topics & SOW", action: () => showPanel("panel-sow") },
+        { label: "Go: Subscribers", action: () => showPanel("panel-subscribers") },
+        { label: "Go: Views & Joins", action: () => showPanel("panel-joins") },
+        { label: "Go: SQL Studio", action: () => showPanel("panel-sql") },
+        { label: "Go: Queues & DLQ", action: () => showPanel("panel-queues") },
+        { label: "Go: Demo & Load", action: () => showPanel("panel-demo") },
+        { label: "Go: Auth & Policy", action: () => showPanel("panel-policy") },
+        { label: "Go: Diagnostics", action: () => showPanel("panel-diagnostics") },
+        { label: "Go: Parity & Gate Evidence", action: () => showPanel("panel-parity") },
+        { label: "Focus stream filter", action: () => streamFilterInput?.focus() },
+        { label: "Reconnect broker", action: () => void connect() },
+        { label: "Send demo burst", action: () => void sendDemoBurst() },
+        { label: "Toggle theme", action: () => themeToggleBtn?.click() },
+      ];
+      const topicNav = Array.from(topicSelect.options).map((opt) => {
+        const topic = opt.value;
+        return {
+          label: `Topic: ${topic}`,
+          keywords: topic,
+          action: () => {
+            activeTopic = topic;
+            topicSelect.value = topic;
+            showPanel("panel-sow");
+            void connect();
+          },
+        };
+      });
+      return [...staticNav, ...topicNav];
+    }
+
+    function paintPaletteList(commands: PaletteCommand[]): void {
+      filteredCommands = commands;
+      focusedIdx = 0;
+      list.innerHTML = commands
+        .map(
+          (c, i) =>
+            `<li><button type="button" data-idx="${i}" class="${
+              i === 0 ? "focused" : ""
+            }">${escapeHtml(c.label)}</button></li>`,
+        )
+        .join("");
+    }
+
+    function syncFocusRing(): void {
+      list.querySelectorAll<HTMLButtonElement>("button").forEach((btn, i) => {
+        btn.classList.toggle("focused", i === focusedIdx);
+      });
+      const active = list.querySelector<HTMLButtonElement>("button.focused");
+      active?.scrollIntoView({ block: "nearest" });
+    }
+
+    function runFocused(): void {
+      filteredCommands[focusedIdx]?.action();
+      closeCommandPalette();
+    }
 
     function openPalette(): void {
       palette.hidden = false;
       palette.classList.remove("hidden");
       input.value = "";
-      list.innerHTML = commands
-        .map(
-          (c, i) =>
-            `<li><button type="button" data-idx="${i}">${c.label}</button></li>`,
-        )
-        .join("");
+      paintPaletteList(navCommands());
       input.focus();
     }
 
-    function closePalette(): void {
-      palette.hidden = true;
-      palette.classList.add("hidden");
-    }
-
     document.getElementById("cmd-palette-open")?.addEventListener("click", openPalette);
-    document.addEventListener("keydown", (ev) => {
-      if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === "k") {
-        ev.preventDefault();
-        openPalette();
+    input.addEventListener("input", () => {
+      const q = input.value.trim().toLowerCase();
+      const all = navCommands();
+      if (!q) {
+        paintPaletteList(all);
+        return;
       }
-      if (ev.key === "Escape") {
-        closePalette();
+      paintPaletteList(
+        all.filter(
+          (c) =>
+            c.label.toLowerCase().includes(q) ||
+            (c.keywords?.toLowerCase().includes(q) ?? false),
+        ),
+      );
+    });
+    input.addEventListener("keydown", (ev) => {
+      if (!filteredCommands.length) {
+        return;
+      }
+      if (ev.key === "ArrowDown") {
+        ev.preventDefault();
+        focusedIdx = Math.min(focusedIdx + 1, filteredCommands.length - 1);
+        syncFocusRing();
+      } else if (ev.key === "ArrowUp") {
+        ev.preventDefault();
+        focusedIdx = Math.max(focusedIdx - 1, 0);
+        syncFocusRing();
+      } else if (ev.key === "Enter") {
+        ev.preventDefault();
+        runFocused();
       }
     });
     list.addEventListener("click", (ev) => {
@@ -241,81 +537,455 @@ export function bootConsole(): void {
         return;
       }
       const idx = Number(btn.getAttribute("data-idx"));
-      commands[idx]?.action();
-      closePalette();
+      if (Number.isFinite(idx)) {
+        focusedIdx = idx;
+        runFocused();
+      }
     });
     palette.addEventListener("click", (ev) => {
       if (ev.target === palette) {
-        closePalette();
+        closeCommandPalette();
       }
     });
   }
 
-  function paintTape(): void {
-    const rows = tapeFrozen ?? tapeBuffer;
-    const showProg = showProgress.checked;
-    const filtered = showProg ? rows : rows.filter((r) => r.op !== "PROGRESS");
-    const slice = filtered.slice(-80);
-    tapeBody.innerHTML = slice
-      .map((r) => {
-        const cls = `badge-op ${r.op}`;
-        return `<tr data-key="${escapeHtml(r.key)}"><td class="mono">${formatTime(
-          r.t,
-        )}</td><td><span class="${cls}">${escapeHtml(r.op)}</span></td><td>${escapeHtml(
-          r.topic,
-        )}</td><td>${escapeHtml(r.key)}</td><td>${escapeHtml(r.summary)}</td></tr>`;
-      })
-      .join("");
-    tapeBody.querySelectorAll("tr").forEach((tr) => {
-      tr.addEventListener("click", () => {
-        const key = tr.getAttribute("data-key") ?? "";
-        const row = slice.find((x) => x.key === key);
-        if (row) {
-          openInspector();
-          setInspector(row.raw);
-        }
-      });
+  let tapeClickBound = false;
+  let overviewTapeClickBound = false;
+  let lastSubscriberRows: SubscriberRow[] = [];
+  let lastQueueSnapshot: Record<string, unknown> = {};
+  let lastQueueRows: ReturnType<typeof queueMonitorRows> = [];
+  let lastMetricDisplayRows: ReturnType<typeof filterMetricRows> = [];
+
+  function wireTapeDelegation(): void {
+    if (tapeClickBound) {
+      return;
+    }
+    tapeClickBound = true;
+    tapeBody.addEventListener("click", (ev) => {
+      const tr = (ev.target as HTMLElement).closest("tr");
+      if (!tr?.dataset.key) {
+        return;
+      }
+      const row = tapeRowByKey.get(tr.dataset.key);
+      if (row) {
+        openInspector();
+        setInspector(row.raw);
+      }
     });
   }
 
-  function paintGrid(): void {
-    const rows = Array.from(sow.rows.values()) as WireRow[];
-    gridBody.innerHTML = rows
-      .slice(0, 500)
-      .map((r) => {
-        const sel = r.key === selectedSowKey ? "selected" : "";
-        return `<tr class="${sel}" data-key="${escapeHtml(r.key)}"><td>${escapeHtml(
-          r.key,
-        )}</td><td>${escapeHtml(String(r.data.region ?? ""))}</td><td>${escapeHtml(
-          String(r.data.status ?? ""),
-        )}</td><td>${escapeHtml(String(r.data.filled ?? ""))}</td><td>${cellOrDash(
-          r.data.desk,
-        )}</td></tr>`;
-      })
-      .join("");
-    gridBody.querySelectorAll("tr").forEach((tr) => {
-      tr.addEventListener("click", () => {
-        selectedSowKey = tr.getAttribute("data-key");
-        const row = sow.rows.get(selectedSowKey ?? "");
-        if (row) {
-          openInspector();
-          setInspector({
-            op: "ROWS",
-            key: row.key,
-            data: row.data,
-          } as WireMessage);
-        }
-        paintGrid();
-      });
+  function wireOverviewTapeDelegation(): void {
+    if (overviewTapeClickBound) {
+      return;
+    }
+    overviewTapeClickBound = true;
+    overviewTapeBody.addEventListener("click", (ev) => {
+      const tr = (ev.target as HTMLElement).closest("tr");
+      if (!tr?.dataset.key) {
+        return;
+      }
+      const row = tapeRowByKey.get(tr.dataset.key) ?? findTapeByRowKey(tr.dataset.key);
+      if (row) {
+        openInspector();
+        setInspector(row.raw);
+      }
     });
+  }
+
+  const tapeRowByKey = new Map<string, TapeRow>();
+
+  function syncTapeRowKeys(slice: TapeRow[]): void {
+    for (const r of slice) {
+      const identity = tapeFrameIdentity({ ...r.raw, key: r.key || undefined }, r.t);
+      tapeRowByKey.set(tapeRowKey(r.t, r.op, identity), r);
+    }
+  }
+
+  function streamMatchesFilter(row: TapeRow, query: string): boolean {
+    const q = query.trim();
+    if (!q) {
+      return true;
+    }
+    const hay = `${row.topic} ${row.key} ${row.op} ${row.summary}`;
+    if (q.startsWith("/") && q.endsWith("/") && q.length > 2) {
+      try {
+        return new RegExp(q.slice(1, -1), "i").test(hay);
+      } catch {
+        return hay.toLowerCase().includes(q.toLowerCase());
+      }
+    }
+    return hay.toLowerCase().includes(q.toLowerCase());
+  }
+
+  function paintTape(): void {
+    wireTapeDelegation();
+    const rows = tapeFrozen ?? tapeBuffer.toArray();
+    const showProg = showProgress.checked;
+    const streamQ = streamFilterInput?.value ?? "";
+    tapeRowByKey.clear();
+    const filtered = rows.filter((r) => {
+      if (!showProg && r.op === "PROGRESS") {
+        return false;
+      }
+      return streamMatchesFilter(r, streamQ);
+    });
+    const slice = filtered.slice(-120);
+    syncTapeRowKeys(slice);
+    if (!slice.length) {
+      const kind = classifyStreamEmpty({
+        wsState: wsLinkState,
+        hasMessagesOnTopic: totalMsgsOnActiveTopic > 0,
+        filterActive: Boolean(streamQ.trim()),
+        sowRowCount: sow.rows.size,
+        tableFilteredEmpty: true,
+      });
+      tapeBody.innerHTML = streamEmptyRowHtml(5, kind, activeTopic, streamQ);
+      syncPanelLiveBadges();
+      return;
+    }
+    patchTableBody(
+      tapeBody,
+      slice.map((r, i) => {
+        const identity = tapeFrameIdentity({ ...r.raw, key: r.key || undefined }, r.t);
+        const rowKey = tapeRowKey(r.t, r.op, identity);
+        const prev = i > 0 ? slice[i - 1] : undefined;
+        return {
+          key: rowKey,
+          className: r.op === "ERROR" ? "tape-row-error" : "",
+          cellsHtml: liveTapeCells(r, prev),
+        };
+      }),
+    );
+    syncPanelLiveBadges();
+  }
+
+  function syncPanelLiveBadges(): void {
+    const tapeLive = !tapePaused && !livePaused;
+    liveTapeBadge?.classList.toggle("live", tapeLive);
+    liveTapeBadge?.classList.toggle("paused", !tapeLive);
+    liveTapeBadge && (liveTapeBadge.textContent = tapeLive ? "LIVE" : "PAUSED");
+    sowLiveBadge?.classList.toggle("live", !livePaused);
+    sowLiveBadge?.classList.toggle("paused", livePaused);
+    sowLiveBadge && (sowLiveBadge.textContent = livePaused ? "PAUSED" : "LIVE");
+  }
+
+  function sowGridMatchesSearch(r: WireRow, query: string): boolean {
+    const q = query.trim().toLowerCase();
+    if (!q) {
+      return true;
+    }
+    const hay = `${r.key} ${r.data.region ?? ""} ${r.data.status ?? ""} ${r.data.desk ?? ""} ${r.data.filled ?? ""}`;
+    return hay.toLowerCase().includes(q);
+  }
+
+  function paintGrid(): void {
+    const searchQ = sowGridSearch?.value ?? "";
+    const allRows = Array.from(sow.rows.values()) as WireRow[];
+    const rows = allRows.filter((r) => sowGridMatchesSearch(r, searchQ));
+    const subscriptionFilter = filterInput.value.trim();
+    if (!rows.length) {
+      const filterActive = Boolean(subscriptionFilter || searchQ.trim());
+      const kind = classifyStreamEmpty({
+        wsState: wsLinkState,
+        hasMessagesOnTopic: totalMsgsOnActiveTopic > 0,
+        filterActive,
+        sowRowCount: allRows.length,
+        tableFilteredEmpty: true,
+      });
+      const filterLabel = subscriptionFilter || searchQ.trim();
+      gridBody.innerHTML = streamEmptyRowHtml(5, kind, activeTopic, filterLabel);
+      return;
+    }
+    patchTableBody(
+      gridBody,
+      rows.slice(0, 800).map((r) => ({
+        key: r.key,
+        className: r.key === selectedSowKey ? "selected" : "",
+        cellsHtml: [
+          escapeHtml(r.key),
+          escapeHtml(String(r.data.region ?? "")),
+          escapeHtml(String(r.data.status ?? "")),
+          escapeHtml(String(r.data.filled ?? "")),
+          cellOrDash(r.data.desk),
+        ],
+      })),
+    );
+  }
+
+  if (!gridBody.dataset.wired) {
+    gridBody.dataset.wired = "1";
+    gridBody.addEventListener("click", (ev) => {
+      const tr = (ev.target as HTMLElement).closest("tr");
+      if (!tr?.dataset.key) {
+        return;
+      }
+      selectedSowKey = tr.dataset.key;
+      const row = sow.rows.get(selectedSowKey);
+      if (row) {
+        openInspector();
+        setInspector({
+          op: "ROWS",
+          key: row.key,
+          data: row.data,
+        } as WireMessage);
+      }
+      paintGrid();
+    });
+  }
+
+  function paintTopicsTable(): void {
+    const monitorTopics = lastMonitor?.sowTopics ?? [];
+    type TopicRow = { topic: string; msgps: number; sow: number; subs: number };
+    const merged = new Map<string, TopicRow>();
+    for (const t of monitorTopics) {
+      merged.set(t.topic, {
+        topic: t.topic,
+        msgps: topicMsgCounts.get(t.topic) ?? 0,
+        sow: t.sowRecords,
+        subs: t.subscriptions,
+      });
+    }
+    for (const [topic, count] of topicMsgCounts) {
+      if (!merged.has(topic)) {
+        merged.set(topic, { topic, msgps: count, sow: 0, subs: 0 });
+      }
+    }
+    let list = [...merged.values()];
+    const accessor = (r: TopicRow) => {
+      if (topicSortKey === "topic") {
+        return r.topic;
+      }
+      if (topicSortKey === "msgps") {
+        return r.msgps;
+      }
+      if (topicSortKey === "sow") {
+        return r.sow;
+      }
+      return r.subs;
+    };
+    list = sortRows(list, accessor, topicSortDir);
+    patchTableBody(
+      topicsTableBody,
+      list.map((r) => ({
+        key: r.topic,
+        className: r.topic === activeTopic ? "selected" : "",
+        cellsHtml: [
+          escapeHtml(r.topic),
+          escapeHtml(String(r.msgps)),
+          escapeHtml(String(r.sow)),
+          escapeHtml(String(r.subs)),
+        ],
+      })),
+    );
+  }
+
+  function paintSubscribersTable(rows: SubscriberRow[]): void {
+    lastSubscriberRows = rows;
+    const q = subscribersFilter?.value?.trim().toLowerCase() ?? "";
+    const filtered = q
+      ? rows.filter((r) => {
+          const hay = `${r.topic} ${r.sid} ${r.policy} ${r.filter}`.toLowerCase();
+          return hay.includes(q);
+        })
+      : rows;
+    patchTableBody(
+      subscribersTableBody,
+      filtered.map((r) => ({
+        key: r.key,
+        cellsHtml: subscriberRowCells(r),
+      })),
+    );
+  }
+
+  function updateThemeToggleUi(): void {
+    if (!themeToggleBtn) {
+      return;
+    }
+    const label = themeLabel(themeMode);
+    themeToggleBtn.title = `Theme: ${label} (T)`;
+    if (themeIcon) {
+      themeIcon.textContent = resolvedTheme(themeMode) === "dark" ? "◑" : "◐";
+    }
+    if (themeToggleLabel) {
+      themeToggleLabel.textContent = label;
+    }
+  }
+
+  function paintClusterTopology(): void {
+    const uptimeSec =
+      wsLinkState === "connected" ? (Date.now() - brokerSessionStarted) / 1000 : 0;
+    const vm = clusterTopologyFromInputs({
+      clusterRaw: lastClusterRaw,
+      wsUrl,
+      metrics: lastMetrics,
+      monitor: lastMonitor,
+      uptimeSec,
+      paths: brokerPathHealth(),
+    });
+    clusterHealth.innerHTML = renderClusterTopologyHtml(vm);
+  }
+
+  function paintOverviewChart(): void {
+    const series = {
+      throughput: throughputSamples,
+      latencyP50: latencyP50Samples,
+      latencyP99: latencyP99Samples,
+    };
+    drawMetricsChart(overviewMetricsChart, series, chartHover);
+    const tpStats = chartStats(throughputSamples);
+    const latStats = chartStats(latencyP99Samples);
+    overviewChartCallouts.innerHTML = chartCalloutsHtml(tpStats, latStats);
+    if (chartHover) {
+      overviewChartTooltip.classList.remove("hidden");
+      const fmtLat = (us: number) =>
+        us >= 1000 ? `${(us / 1000).toFixed(2)} ms` : `${Math.round(us)} µs`;
+      overviewChartTooltip.textContent = `${chartHover.throughput.toFixed(0)} msg/s · p50 ${fmtLat(chartHover.p50)} · p99 ${fmtLat(chartHover.p99)}`;
+    } else {
+      overviewChartTooltip.classList.add("hidden");
+    }
+  }
+
+  function snapshotTopicSparkHistories(): void {
+    for (const [topic, count] of topicMsgCounts) {
+      const hist = topicSparkHistories.get(topic) ?? [];
+      hist.push(count);
+      while (hist.length > 24) {
+        hist.shift();
+      }
+      topicSparkHistories.set(topic, hist);
+    }
+  }
+
+  function topicRowClass(topic: string, kbdIndex: number, rowIndex: number): string {
+    const parts: string[] = [];
+    if (topic === activeTopic) {
+      parts.push("selected");
+    }
+    if (kbdIndex === rowIndex) {
+      parts.push("kbd-focus");
+    }
+    return parts.join(" ");
+  }
+
+  function paintOverviewTopicsTable(): void {
+    const rows = sortOverviewTopics(
+      mergeOverviewTopics(lastMonitor?.sowTopics ?? [], topicMsgCounts, topicDrops),
+      overviewTopicSortKey,
+      overviewTopicSortDir,
+    );
+    lastOverviewTopicRows = rows;
+    if (overviewTopicKbdIndex >= rows.length) {
+      overviewTopicKbdIndex = rows.length - 1;
+    }
+    if (rows.length === 0) {
+      overviewTopicsBody.innerHTML = overviewEmptyRowHtml(6, "Awaiting topic samples…", true);
+      return;
+    }
+    const maxMsgps = Math.max(...rows.map((r) => r.msgps), 1);
+    const maxDrops = Math.max(...rows.map((r) => r.drops), 1);
+    patchTableBody(
+      overviewTopicsBody,
+      rows.map((r, i) => ({
+        key: r.topic,
+        className: topicRowClass(r.topic, overviewTopicKbdIndex, i),
+        cellsHtml: overviewTopicCells(r, {
+          sparkSamples: topicSparkHistories.get(r.topic) ?? [],
+          maxMsgps,
+          maxDrops,
+        }),
+      })),
+    );
+  }
+
+  function paintOverviewTapeTable(): void {
+    wireOverviewTapeDelegation();
+    const source = tapeFrozen ?? tapeBuffer.toArray();
+    const tapeRows = buildOverviewTapeRows(source, 48);
+    syncTapeRowKeys(source.slice(-48));
+    if (overviewTapeKbdIndex >= tapeRows.length) {
+      overviewTapeKbdIndex = tapeRows.length - 1;
+    }
+    if (tapeRows.length === 0) {
+      overviewTapeBody.innerHTML = overviewEmptyRowHtml(5, "Awaiting stream frames…", true);
+      return;
+    }
+    patchTableBody(
+      overviewTapeBody,
+      tapeRows.map((r, i) => ({
+        key: r.rowKey,
+        className: [r.op === "ERROR" ? "tape-row-error" : "", overviewTapeKbdIndex === i ? "kbd-focus" : ""]
+          .filter(Boolean)
+          .join(" "),
+        cellsHtml: overviewTapeCells(r),
+      })),
+    );
+  }
+
+  function activateOverviewTopic(topic: string): void {
+    activeTopic = topic;
+    topicSelect.value = activeTopic;
+    const row = lastOverviewTopicRows.find((r) => r.topic === topic);
+    openInspector();
+    if (row) {
+      setInspector(topicSummaryWireMessage(row) as WireMessage);
+    }
+  }
+
+  async function sendDemoBurst(count = 40): Promise<void> {
+    if (!session) {
+      await connect();
+    }
+    const topic = activeTopic || topicSelect.value || "orders";
+    const burstAt = Date.now();
+    for (let i = 0; i < count; i++) {
+      await session?.send(buildDemoPublishFrame(topic, i, burstAt));
+    }
+    uiFlush.schedule();
+  }
+
+  function paintTopbarTelemetry(): void {
+    const rate = throughputSamples.length ? throughputSamples[throughputSamples.length - 1]! : 0;
+    telRate.textContent = `${rate.toFixed(0)}`;
+    const lat = lastMonitor?.latencyUs;
+    telP50.textContent = formatUs(lat?.deliveryP50 ?? lat?.ingressP50);
+    telP99.textContent = formatUs(lat?.deliveryP99 ?? lat?.ingressP99);
+    telTopics.textContent = String(lastMonitor?.sowTopicCount ?? "—");
+    telSubs.textContent = String(lastMonitor?.activeSubscribers ?? "—");
+    const drops = slowDropTotal(lastMonitor);
+    telDrops.textContent = String(drops);
+    telDrops.classList.toggle("warn", drops > 0);
+    const paths = brokerPathHealth();
+  const fullyHealthy =
+    wsLinkState === "connected" && paths.admin && paths.metrics;
+    telHealth.textContent = fullyHealthy
+      ? "OK"
+      : wsLinkState === "connected" && (!paths.admin || !paths.metrics)
+        ? "DEGRADED"
+        : statusEl.classList.contains("reconnecting")
+          ? "…"
+          : "—";
+    telHealth.classList.toggle("err", !fullyHealthy && wsLinkState !== "connecting");
+  }
+
+  function paintBrokerHealth(): void {
+    drawSparkline(sparkBrokerThroughput, throughputSamples);
+    drawSparkline(sparkBrokerLatency, latencyP99Samples, "--warn-stroke");
+    const inst = lastMonitor?.counters?.instrumentation?.queues;
+    const rss = lastMonitor?.counters?.gauges?.processRssBytes;
+    const lines = [
+      `queue_depth ${inst?.depth ?? "—"}`,
+      `ingress_delay_ns ${inst?.ingressDelayNs ?? "—"}`,
+      `delivery_delay_ns ${inst?.deliveryDelayNs ?? "—"}`,
+      `process_rss ${rss !== undefined ? `${(rss / 2 ** 20).toFixed(1)} MiB` : "—"}`,
+      `slow_drops ${slowDropTotal(lastMonitor)}`,
+    ];
+    brokerQueueTelemetry.textContent = lines.join("\n");
   }
 
   function setInspector(msg: WireMessage): void {
     lastInspectorMsg = msg;
-    if (inspectorPaused) {
-      return;
-    }
-    inspectorEl.textContent = JSON.stringify(msg, null, 2);
+    const theme = resolvedTheme(themeMode);
+    inspectorEl.innerHTML = renderInspectorBody(msg, theme);
   }
 
   function ingestTradeFromMessage(msg: WireMessage): void {
@@ -347,43 +1017,36 @@ export function bootConsole(): void {
 
   function handleMessage(msg: WireMessage): void {
     worker.postMessage({ type: "wire", payload: msg });
+    if (livePaused) {
+      return;
+    }
     sow.apply(msg);
     ingestTradeFromMessage(msg);
     lastMsgCount += 1;
+    const msgTopic = String((msg as { topic?: string }).topic ?? activeTopic);
+    topicMsgCounts.set(msgTopic, (topicMsgCounts.get(msgTopic) ?? 0) + 1);
+    if (msgTopic === activeTopic) {
+      totalMsgsOnActiveTopic += 1;
+    }
 
     const op = String(msg.op);
     if (!tapePaused) {
       const row: TapeRow = {
         t: Date.now(),
         op,
-        topic: activeTopic,
-        key: String(msg.key ?? ""),
-        summary: summarizeMsg(msg),
+        topic: msgTopic,
+        key: String(msg.key ?? "").trim(),
+        summary: summarizeWireMessage(msg),
         raw: msg,
       };
       tapeBuffer.push(row);
-      while (tapeBuffer.length > TAPE_CAP) {
-        tapeBuffer.shift();
-      }
     }
 
     if (["UPSERT", "REMOVE", "ROWS", "PROGRESS", "PUBLISH", "DELTA", "OOF"].includes(op)) {
-      if (!inspectorPaused) {
-        setInspector(msg);
-      }
+      setInspector(msg);
     }
 
     uiFlush.schedule();
-  }
-
-  function summarizeMsg(msg: WireMessage): string {
-    if (msg.data && Object.keys(msg.data).length) {
-      const parts = Object.entries(msg.data)
-        .slice(0, 3)
-        .map(([k, v]) => `${k}=${v}`);
-      return parts.join(" ");
-    }
-    return "";
   }
 
   function paintKpis(): void {
@@ -393,54 +1056,41 @@ export function bootConsole(): void {
     const m = lastMetrics;
     const committed = Number(m.committed ?? 0);
     const transmitted = Number(m.transmitted ?? 0);
-    const sdk = Number(m.sdk_applied ?? 0);
     const keys = sow.rows.size;
-    const subs = 1;
+    const subs = lastMonitor?.activeSubscribers ?? 1;
     const qDepth = Number(
       (m.instrumentation as { queues?: { depth?: number } })?.queues?.depth ?? 0,
     );
-    const rss =
-      (m.instrumentation as { allocation?: { bytes_allocated?: number } })?.allocation
-        ?.bytes_allocated ?? "—";
+    const rssBytes =
+      (m.gauges as { processRssBytes?: number } | undefined)?.processRssBytes ??
+      lastMonitor?.counters?.gauges?.processRssBytes ??
+      0;
+    const rss = rssBytes > 0 ? `${(rssBytes / 2 ** 20).toFixed(0)} MB` : "—";
     const rate = throughputSamples.length
       ? throughputSamples[throughputSamples.length - 1]
       : 0;
+    const lat = lastMonitor?.latencyUs;
+    const p50 = formatUs(lat?.deliveryP50 ?? lat?.ingressP50);
+    const p99 = formatUs(lat?.deliveryP99 ?? lat?.ingressP99);
+    const delta = committed - transmitted;
+    const drops = slowDropTotal(lastMonitor);
     kpiStrip.innerHTML = [
-      kpi("Throughput", `${rate.toFixed(0)} msg/s`),
-      kpi("p99 latency", `${latencyMs} ms`),
-      kpi("SOW keys", String(keys)),
-      kpi("Subs", String(subs)),
-      kpi("Queue depth", String(qDepth)),
-      kpi("Committed", String(committed)),
-      kpi("Transmitted", String(transmitted)),
-      kpi("SDK applied", String(sdk)),
-      kpi("Memory", String(rss)),
+      kpi("Throughput", `${rate.toFixed(0)} msg/s`, "kpi-accent"),
+      kpi("p50 latency", p50, ""),
+      kpi("p99 latency", p99, ""),
+      kpi("SOW keys", String(keys), ""),
+      kpi("Subscribers", String(subs), ""),
+      kpi("Queue depth", String(qDepth), qDepth > 100 ? "kpi-warn" : ""),
+      kpi("Commit Δ", String(delta), delta > 0 ? "kpi-warn" : ""),
+      kpi("Slow drops", String(drops), drops > 0 ? "kpi-warn" : ""),
     ].join("");
-    paintSpark();
   }
 
-  function kpi(label: string, value: string): string {
-    return `<div class="kpi"><div class="kpi-label">${escapeHtml(
+  function kpi(label: string, value: string, extraClass: string): string {
+    const cls = extraClass ? `kpi ${extraClass}` : "kpi";
+    return `<div class="${cls}"><div class="kpi-label">${escapeHtml(
       label,
     )}</div><div class="kpi-value">${escapeHtml(value)}</div></div>`;
-  }
-
-  function paintSpark(): void {
-    if (!sparkThroughput || throughputSamples.length < 2) {
-      return;
-    }
-    const w = 200;
-    const h = 40;
-    const max = Math.max(...throughputSamples, 1);
-    const pts = throughputSamples
-      .slice(-40)
-      .map((v, i, arr) => {
-        const x = (i / Math.max(arr.length - 1, 1)) * w;
-        const y = h - (v / max) * (h - 4) - 2;
-        return `${x.toFixed(1)},${y.toFixed(1)}`;
-      })
-      .join(" ");
-    sparkThroughput.innerHTML = `<polyline fill="none" stroke="var(--accent)" stroke-width="1.5" points="${pts}" />`;
   }
 
   function paintAnalytics(): void {
@@ -482,29 +1132,115 @@ export function bootConsole(): void {
       metricsFilter.value,
       activeMetricCategories,
     );
-    metricsTableBody.innerHTML = rows
-      .map(
-        (r) =>
-          `<tr><td>${escapeHtml(r.name)}</td><td>${escapeHtml(r.value)}</td><td>${escapeHtml(
-            r.unit,
-          )}</td><td>${escapeHtml(r.category)}</td></tr>`,
-      )
-      .join("");
+    lastMetricDisplayRows = rows;
+    patchTableBody(
+      metricsTableBody,
+      rows.map((r) => ({
+        key: r.name,
+        cellsHtml: [
+          escapeHtml(r.name),
+          `<span class="num">${escapeHtml(r.value)}</span>`,
+          escapeHtml(r.unit),
+          `<span class="meta-chip metric-cat">${escapeHtml(r.category)}</span>`,
+        ],
+      })),
+    );
     metricsRawJson.textContent = metricsText;
+  }
+
+  function paintQueueTable(body: Record<string, unknown>): void {
+    lastQueueSnapshot = body;
+    const rows = queueMonitorRows(body);
+    lastQueueRows = rows;
+    const dlq = body.dlqLen;
+    if (queueDlqKpi) {
+      queueDlqKpi.textContent = dlq !== undefined ? String(dlq) : "—";
+      queueDlqKpi.classList.toggle("kpi-warn", Number(dlq) > 0);
+    }
+    if (!queueTableBody) {
+      return;
+    }
+    patchTableBody(
+      queueTableBody,
+      rows.map((r) => ({
+        key: r.key,
+        cellsHtml: [
+          escapeHtml(r.name),
+          `<span class="num">${escapeHtml(r.depth)}</span>`,
+          `<span class="num">${escapeHtml(r.inflight)}</span>`,
+          `<span class="num">${escapeHtml(r.leased)}</span>`,
+          `<span class="status-pill status-pill--${r.state === "healthy" || r.state === "idle" ? "healthy" : "degraded"}">${escapeHtml(r.state)}</span>`,
+        ],
+      })),
+    );
+  }
+
+  function adminFetchInit(): RequestInit {
+    return adminFetchAbort ? { signal: adminFetchAbort.signal } : {};
+  }
+
+  async function refreshMonitor(): Promise<void> {
+    try {
+      const res = await fetch(adminUrl("/admin/v1/monitor"), adminFetchInit());
+      const body = (await readJsonResponse(res)) as Record<string, unknown>;
+      adminPathOk = true;
+      lastAdminOkAt = Date.now();
+      lastMonitor = parseMonitorSnapshot(body);
+      const p99 = lastMonitor.latencyUs?.deliveryP99 ?? 0;
+      const p50 = lastMonitor.latencyUs?.deliveryP50 ?? lastMonitor.latencyUs?.ingressP50 ?? 0;
+      latencyP99Samples.push(p99);
+      latencyP50Samples.push(p50);
+      if (latencyP99Samples.length > 80) {
+        latencyP99Samples.shift();
+      }
+      if (latencyP50Samples.length > 80) {
+        latencyP50Samples.shift();
+      }
+      uiFlush.schedule();
+    } catch (e) {
+      if ((e as Error).name !== "AbortError") {
+        adminPathOk = false;
+      }
+    }
+  }
+
+  async function refreshAdminStats(): Promise<void> {
+    try {
+      const res = await fetch(adminUrl("/admin/v1/stats"), adminFetchInit());
+      const body = (await readJsonResponse(res)) as Record<string, unknown>;
+      adminPathOk = true;
+      lastAdminOkAt = Date.now();
+      paintSubscribersTable(subscriberRowsFromAdminStats(body));
+    } catch (e) {
+      if ((e as Error).name === "AbortError") {
+        return;
+      }
+      adminPathOk = false;
+      subscribersTableBody.innerHTML =
+        '<tr><td colspan="7" class="empty-state">Subscribers unavailable — check admin listener</td></tr>';
+    }
   }
 
   async function refreshMetrics(): Promise<void> {
     try {
-      const res = await fetch(brokerConfig.metricsUrl);
-      lastMetrics = (await res.json()) as Record<string, unknown>;
+      const res = await fetch(brokerConfig.metricsUrl, adminFetchInit());
+      lastMetrics = (await readJsonResponse(res)) as Record<string, unknown>;
+      metricsPathOk = true;
+      lastMetricsOkAt = Date.now();
       metricsText = JSON.stringify(lastMetrics, null, 2);
       paintMetricsTable();
       uiFlush.schedule();
-    } catch {
+    } catch (e) {
+      if ((e as Error).name === "AbortError") {
+        return;
+      }
+      metricsPathOk = false;
+      lastMetrics = null;
       metricsTableBody.innerHTML =
         '<tr><td colspan="4">metrics unavailable (check broker / CORS / proxy)</td></tr>';
       metricsRawJson.textContent = "";
       statusEl.classList.add("warn");
+      paintClusterTopology();
     }
   }
 
@@ -550,19 +1286,31 @@ export function bootConsole(): void {
 
   async function refreshAdminPanels(): Promise<void> {
     try {
+      const init = adminFetchInit();
       const [policy, queues, diag, cluster] = await Promise.all([
-        fetch(adminUrl("/admin/v1/policy")).then((r) => r.json()),
-        fetch(adminUrl("/admin/v1/queues")).then((r) => r.json()),
-        fetch(adminUrl("/admin/v1/diagnostics")).then((r) => r.json()),
-        fetch(adminUrl("/admin/v1/cluster")).then((r) => r.json()),
+        fetch(adminUrl("/admin/v1/policy"), init).then((r) => readJsonResponse(r)),
+        fetch(adminUrl("/admin/v1/queues"), init).then((r) => readJsonResponse(r)),
+        fetch(adminUrl("/admin/v1/diagnostics"), init).then((r) => readJsonResponse(r)),
+        fetch(adminUrl("/admin/v1/cluster"), init).then((r) => readJsonResponse(r)),
       ]);
+      adminPathOk = true;
+      lastAdminOkAt = Date.now();
       policyEl.textContent = JSON.stringify({ policy, audit_hint: "GET /admin/v1/audit" }, null, 2);
-      queueEl.textContent = JSON.stringify(queues, null, 2);
+      paintQueueTable(queues as Record<string, unknown>);
       diagnosticsEl.textContent = JSON.stringify(diag, null, 2);
-      clusterHealth.textContent = JSON.stringify(cluster, null, 2);
-      envPill.textContent = String(policy.profile ?? "dev").replace(/.*::/, "");
-    } catch {
+      lastClusterRaw = cluster as Record<string, unknown>;
+      paintClusterTopology();
+      envPill.textContent = String((policy as Record<string, unknown>).profile ?? "dev").replace(
+        /.*::/,
+        "",
+      );
+    } catch (e) {
+      if ((e as Error).name === "AbortError") {
+        return;
+      }
+      adminPathOk = false;
       policyEl.textContent = "admin unavailable — start volts-broker admin listener";
+      paintClusterTopology();
     }
   }
 
@@ -570,50 +1318,109 @@ export function bootConsole(): void {
     try {
       const res = await fetch(
         adminUrl(`/admin/v1/views?topic=${encodeURIComponent(activeTopic)}`),
+        adminFetchInit(),
       );
-      const body = await res.json();
+      const body = (await readJsonResponse(res)) as Record<string, unknown>;
+      adminPathOk = true;
+      lastAdminOkAt = Date.now();
       joinLineageEl.textContent = JSON.stringify(body.joinLineage ?? {}, null, 2);
       const grouped = (body.grouped ?? []) as Record<string, unknown>[];
-      joinsGroupedBody.innerHTML = grouped
-        .map(
-          (g) =>
-            `<tr><td>${esc(g.desk)}</td><td>${esc(g.currency)}</td><td>${esc(
-              g.count,
-            )}</td><td>${esc(g.sumQty)}</td><td>${esc(g.minQty)}</td><td>${esc(
-              g.maxQty,
-            )}</td><td>${esc(g.avgQty)}</td></tr>`,
-        )
-        .join("");
+      patchTableBody(
+        joinsGroupedBody,
+        grouped.map((g, i) => ({
+          key: `${String(g.desk ?? "")}:${String(g.currency ?? "")}:${i}`,
+          cellsHtml: [
+            esc(g.desk),
+            esc(g.currency),
+            `<span class="num">${esc(g.count)}</span>`,
+            `<span class="num">${esc(g.sumQty)}</span>`,
+            `<span class="num">${esc(g.minQty)}</span>`,
+            `<span class="num">${esc(g.maxQty)}</span>`,
+            `<span class="num">${esc(g.avgQty)}</span>`,
+          ],
+        })),
+      );
       const joined = (body.joined ?? []) as Record<string, unknown>[];
-      joinedRowsBody.innerHTML = joined
-        .slice(0, 200)
-        .map(
-          (j) =>
-            `<tr><td>${esc(j.orderKey)}</td><td>${esc(j.desk)}</td><td>${esc(
-              j.securitySymbol ?? j.instrumentId,
-            )}</td><td>${cellOrDash(j.quantity)}</td><td>${cellOrDash(
-              j.securityPrice ?? j.sec_price,
-            )}</td></tr>`,
-        )
-        .join("");
-    } catch {
+      patchTableBody(
+        joinedRowsBody,
+        joined.slice(0, 200).map((j, i) => ({
+          key: String(j.orderKey ?? i),
+          cellsHtml: [
+            esc(j.orderKey),
+            esc(j.desk),
+            esc(j.securitySymbol ?? j.instrumentId),
+            cellOrDash(j.quantity),
+            cellOrDash(j.securityPrice ?? j.sec_price),
+          ],
+        })),
+      );
+    } catch (e) {
+      if ((e as Error).name === "AbortError") {
+        return;
+      }
+      adminPathOk = false;
       joinLineageEl.textContent = "views unavailable";
     }
   }
 
   async function loadTopics(): Promise<void> {
     try {
-      const res = await fetch(adminUrl("/admin/v1/topics"));
-      const body = await res.json();
-      const topics = (body.topics ?? ["orders"]) as string[];
+      const res = await fetch(adminUrl("/admin/v1/topics"), adminFetchInit());
+      const body = (await readJsonResponse(res)) as Record<string, unknown>;
+      adminPathOk = true;
+      lastAdminOkAt = Date.now();
+      const topics = (body.topics ?? ["td.orders"]) as string[];
       topicSelect.innerHTML = topics
         .map((t) => `<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`)
         .join("");
-      activeTopic = body.default ?? topics[0] ?? "orders";
+      const preferred = topics.includes("td.orders")
+        ? "td.orders"
+        : (typeof body.default === "string" && body.default) || topics[0] || "td.orders";
+      activeTopic = preferred;
       topicSelect.value = activeTopic;
-    } catch {
-      topicSelect.innerHTML = `<option value="orders">orders</option>`;
+    } catch (e) {
+      if ((e as Error).name === "AbortError") {
+        return;
+      }
+      adminPathOk = false;
+      topicSelect.innerHTML = `<option value="td.orders">td.orders</option>`;
+      activeTopic = "td.orders";
     }
+  }
+
+  function updateSqlEditorStatus(): void {
+    const lines = sqlInput.value.split("\n").length;
+    sqlRowCountEl.textContent = `rows ${lines}`;
+    if (lastSqlElapsedMs !== null) {
+      sqlElapsedEl.textContent = `elapsed ${lastSqlElapsedMs.toFixed(2)} ms`;
+    }
+  }
+
+  function wireSqlPresets(): void {
+    if (!sqlPresetChips.dataset.wired) {
+      sqlPresetChips.dataset.wired = "1";
+      sqlPresetChips.innerHTML = SQL_PRESETS.map(
+        (p) =>
+          `<button type="button" class="chip sql-preset" data-preset-id="${escapeHtml(p.id)}">${escapeHtml(p.label)}</button>`,
+      ).join("");
+      sqlPresetChips.addEventListener("click", (ev) => {
+        const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>(".sql-preset");
+        if (!btn) {
+          return;
+        }
+        const preset = SQL_PRESETS.find((p) => p.id === btn.dataset.presetId);
+        if (!preset) {
+          return;
+        }
+        sqlInput.value = preset.sql;
+        sqlPresetChips.querySelectorAll(".sql-preset").forEach((chip) => {
+          chip.classList.toggle("active", chip === btn);
+        });
+        updateSqlEditorStatus();
+        void runSql(false);
+      });
+    }
+    updateSqlEditorStatus();
   }
 
   async function runSql(explain: boolean): Promise<void> {
@@ -621,6 +1428,7 @@ export function bootConsole(): void {
     sqlAbort = new AbortController();
     sqlCancelBtn.disabled = false;
     const sql = sqlInput.value.trim();
+    const started = performance.now();
     try {
       const res = await fetch(adminUrl("/admin/v1/sql"), {
         method: "POST",
@@ -628,22 +1436,48 @@ export function bootConsole(): void {
         body: JSON.stringify({ sql, explain, topic: activeTopic }),
         signal: sqlAbort.signal,
       });
-      const body = await res.json();
+      const body = (await readJsonResponse(res)) as Record<string, unknown>;
       if (body.error) {
         sqlOutEl.textContent = String(body.error);
         sqlPlanEl.textContent = "";
+        sqlPlanEl.classList.add("hidden");
+        sqlPlanEl.hidden = true;
+        lastSqlElapsedMs = performance.now() - started;
+        sqlElapsedEl.textContent = `elapsed ${lastSqlElapsedMs.toFixed(2)} ms`;
         return;
       }
-      sqlTimingEl.textContent = body.timingMs
-        ? `${Number(body.timingMs).toFixed(2)} ms · ${body.rowCount ?? 0} rows`
-        : "";
-      sqlPlanEl.textContent = JSON.stringify(body.plan ?? {}, null, 2);
+      lastSqlElapsedMs =
+        body.timingMs !== undefined ? Number(body.timingMs) : performance.now() - started;
       lastSqlRows = (body.rows ?? []) as Record<string, unknown>[];
+      const rowCount = body.rowCount ?? lastSqlRows.length;
+      sqlElapsedEl.textContent = `elapsed ${lastSqlElapsedMs.toFixed(2)} ms`;
+      sqlRowCountEl.textContent = `rows ${rowCount}`;
+      if (explain && body.plan) {
+        sqlPlanEl.textContent = JSON.stringify(body.plan ?? {}, null, 2);
+        sqlPlanEl.classList.remove("hidden");
+        sqlPlanEl.hidden = false;
+      } else {
+        sqlPlanEl.textContent = "";
+        sqlPlanEl.classList.add("hidden");
+        sqlPlanEl.hidden = true;
+      }
       renderSqlResults(lastSqlRows);
       sqlOutEl.textContent = explain ? "EXPLAIN" : "OK";
-      const li = document.createElement("li");
-      li.textContent = sql.slice(0, 120);
-      sqlHistory.prepend(li);
+      const pill = document.createElement("button");
+      pill.type = "button";
+      pill.className = "history-pill";
+      pill.setAttribute("role", "listitem");
+      const label = sql.length > 88 ? `${sql.slice(0, 85)}…` : sql;
+      pill.textContent = label.replaceAll(/\s+/g, " ").trim();
+      pill.title = sql;
+      pill.addEventListener("click", () => {
+        sqlInput.value = sql;
+        void runSql(false);
+      });
+      sqlHistory.prepend(pill);
+      while (sqlHistory.children.length > 12) {
+        sqlHistory.lastChild?.remove();
+      }
     } catch (e) {
       if ((e as Error).name !== "AbortError") {
         sqlOutEl.textContent = String(e);
@@ -662,33 +1496,82 @@ export function bootConsole(): void {
     const cols = Object.keys(rows[0]);
     sqlHead.innerHTML = cols.map((c) => `<th>${escapeHtml(c)}</th>`).join("");
     sqlResultBody.innerHTML = rows
-      .map((r) => {
-        return `<tr>${cols
+      .map((r, rowIdx) => {
+        return `<tr data-key="${rowIdx}">${cols
           .map((c) => `<td>${escapeHtml(String(r[c] ?? ""))}</td>`)
           .join("")}</tr>`;
       })
       .join("");
   }
 
+  function scheduleReconnect(): void {
+    if (reconnectTimer) {
+      return;
+    }
+    const delay = Math.min(30_000, 1000 * 2 ** reconnectAttempt);
+    reconnectAttempt += 1;
+    statusEl.textContent = `↻ ${Math.round(delay / 1000)}s`;
+    statusEl.classList.add("reconnecting");
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      void connect();
+    }, delay);
+  }
+
   async function connect(): Promise<void> {
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
     session?.close();
+    wsLinkState = "connecting";
     statusEl.textContent = "connecting…";
-    statusEl.classList.remove("ok", "warn", "err");
+    statusEl.classList.remove("ok", "warn", "err", "reconnecting");
+    paintClusterTopology();
     connectStarted = performance.now();
-    session = new VoltsSession({
-      url: brokerConfig.wsUrl,
-      hello: {
-        rid: "ui-1",
-        client: "console-r6",
-        capabilities: ["snapshot", "progress", "resume"],
-      },
-    });
-    await session.open();
-    latencyMs = Math.round(performance.now() - connectStarted);
-    statusEl.textContent = `connected · ${latencyMs}ms`;
-    statusEl.classList.add("ok");
-    session.onData(handleMessage);
-    await resubscribe();
+    try {
+      session = new VoltsSession({
+        url: wsUrl,
+        hello: {
+          rid: "ui-1",
+          client: "console-r6",
+          capabilities: ["snapshot", "progress", "resume"],
+        },
+      });
+      await session.open();
+      reconnectAttempt = 0;
+      brokerSessionStarted = Date.now();
+      wsLinkState = "connected";
+      totalMsgsOnActiveTopic = 0;
+      latencyMs = Math.round(performance.now() - connectStarted);
+      statusEl.textContent = `connected · ${latencyMs}ms`;
+      statusEl.classList.add("ok");
+      paintClusterTopology();
+      session.onData((msg: WireMessage) => {
+        try {
+          handleMessage(msg);
+        } catch {
+          /* malformed/partial — skip frame */
+        }
+      });
+      onSessionClose(session, () => {
+        wsLinkState = "disconnected";
+        statusEl.textContent = "disconnected";
+        statusEl.classList.remove("ok");
+        statusEl.classList.add("warn");
+        paintClusterTopology();
+        uiFlush.schedule();
+        scheduleReconnect();
+      });
+      await resubscribe();
+    } catch {
+      wsLinkState = "error";
+      statusEl.textContent = "connect failed";
+      statusEl.classList.add("err");
+      paintClusterTopology();
+      uiFlush.schedule();
+      scheduleReconnect();
+    }
   }
 
   async function resubscribe(): Promise<void> {
@@ -728,33 +1611,154 @@ export function bootConsole(): void {
     a.click();
   }
 
+  document.addEventListener("keydown", (ev) => {
+    const target = ev.target as HTMLElement;
+    const typing =
+      target.tagName === "INPUT" ||
+      target.tagName === "TEXTAREA" ||
+      target.tagName === "SELECT" ||
+      target.isContentEditable;
+    if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === "k") {
+      ev.preventDefault();
+      document.getElementById("cmd-palette-open")?.click();
+    }
+    if (ev.key === "Escape") {
+      closeCommandPalette();
+      closeInspector();
+      if (streamFilterInput && document.activeElement === streamFilterInput) {
+        streamFilterInput.value = "";
+        uiFlush.schedule();
+      }
+      if (metricsFilter && document.activeElement === metricsFilter) {
+        metricsFilter.value = "";
+        paintMetricsTable();
+      }
+    }
+    if (!typing && ev.key === "/") {
+      ev.preventDefault();
+      streamFilterInput?.focus();
+    }
+    if (!typing && ev.key === " ") {
+      ev.preventDefault();
+      toggleLivePause();
+    }
+    if (!typing && ev.key.toLowerCase() === "t") {
+      themeToggleBtn?.click();
+    }
+  });
+
+  setThemeMode(themeMode);
+  updateThemeToggleUi();
+  closeInspector();
+  wireEndpoints();
   wireNavigation();
   wireCommandPalette();
   wireMetricCategoryChips();
 
-  pauseBtn.addEventListener("click", () => {
-    livePaused = true;
-    liveIndicator.textContent = "PAUSED";
-    liveIndicator.classList.remove("live");
-    liveIndicator.classList.add("paused");
-    pauseBtn.disabled = true;
-    resumeBtn.disabled = false;
+  function toggleLivePause(): void {
+    livePaused = !livePaused;
+    applyPauseToggleButton(livePauseToggle, livePaused);
+    if (livePaused) {
+      liveIndicator.textContent = "PAUSED";
+      liveIndicator.classList.remove("live");
+      liveIndicator.classList.add("paused");
+    } else {
+      liveIndicator.textContent = "LIVE";
+      liveIndicator.classList.add("live");
+      liveIndicator.classList.remove("paused");
+      uiFlush.flushNow();
+      if (lastInspectorMsg) {
+        setInspector(lastInspectorMsg);
+      }
+    }
+    syncPanelLiveBadges();
+  }
+
+  applyPauseToggleButton(livePauseToggle, livePaused);
+  livePauseToggle.addEventListener("click", () => toggleLivePause());
+
+  function wireEndpoints(): void {
+    const presets: { id: string; label: string; url: string }[] = [
+      { id: "origin", label: "Same-origin proxy", url: brokerConfig.wsUrl },
+      {
+        id: "local",
+        label: "127.0.0.1:9000",
+        url: "ws://127.0.0.1:9000/v1/ws",
+      },
+    ];
+    const saved = localStorage.getItem(WS_ACTIVE_KEY);
+    if (saved) {
+      wsUrl = saved;
+    }
+    endpointSelect.innerHTML = presets
+      .map(
+        (p) =>
+          `<option value="${escapeHtml(p.url)}">${escapeHtml(p.label)}</option>`,
+      )
+      .join("");
+    if (Array.from(endpointSelect.options).some((o) => o.value === wsUrl)) {
+      endpointSelect.value = wsUrl;
+    } else {
+      const custom = document.createElement("option");
+      custom.value = wsUrl;
+      custom.textContent = "Custom";
+      endpointSelect.appendChild(custom);
+      endpointSelect.value = wsUrl;
+    }
+    endpointSelect.addEventListener("change", () => {
+      wsUrl = endpointSelect.value;
+      localStorage.setItem(WS_ACTIVE_KEY, wsUrl);
+      resetBrokerState();
+      void connect();
+      void refreshMetrics();
+      void refreshMonitor();
+      void refreshAdminStats();
+      void refreshAdminPanels();
+      void refreshViews();
+    });
+    localStorage.setItem(WS_PRESETS_KEY, JSON.stringify(presets));
+  }
+
+  document.querySelectorAll<HTMLTableCellElement>("#topics-table th[data-sort]").forEach((th) => {
+    th.addEventListener("click", () => {
+      const key = th.getAttribute("data-sort") as typeof topicSortKey;
+      if (topicSortKey === key) {
+        topicSortDir = topicSortDir === "asc" ? "desc" : "asc";
+      } else {
+        topicSortKey = key;
+        topicSortDir = "desc";
+      }
+      paintTopicsTable();
+    });
   });
-  resumeBtn.addEventListener("click", () => {
-    livePaused = false;
-    liveIndicator.textContent = "LIVE";
-    liveIndicator.classList.add("live");
-    liveIndicator.classList.remove("paused");
-    pauseBtn.disabled = false;
-    resumeBtn.disabled = true;
-    uiFlush.flushNow();
-  });
+
+  if (!topicsTableBody.dataset.wiredInspect) {
+    topicsTableBody.dataset.wiredInspect = "1";
+    topicsTableBody.addEventListener("click", (ev) => {
+      const tr = (ev.target as HTMLElement).closest("tr");
+      if (!tr?.dataset.key) {
+        return;
+      }
+      const topic = tr.dataset.key;
+      activeTopic = topic;
+      topicSelect.value = topic;
+      const row = mergeOverviewTopics(lastMonitor?.sowTopics ?? [], topicMsgCounts, topicDrops).find(
+        (r) => r.topic === topic,
+      );
+      openInspector();
+      if (row) {
+        setInspector(topicSummaryWireMessage(row) as WireMessage);
+      }
+      paintTopicsTable();
+    });
+  }
 
   tapePauseBtn.addEventListener("click", () => {
     tapePaused = true;
-    tapeFrozen = tapeBuffer.slice();
+    tapeFrozen = tapeBuffer.snapshot();
     tapePauseBtn.disabled = true;
     tapeResumeBtn.disabled = false;
+    syncPanelLiveBadges();
   });
   tapeResumeBtn.addEventListener("click", () => {
     tapePaused = false;
@@ -762,22 +1766,7 @@ export function bootConsole(): void {
     tapePauseBtn.disabled = false;
     tapeResumeBtn.disabled = true;
     paintTape();
-  });
-
-  inspectorPauseBtn.addEventListener("click", () => {
-    inspectorPaused = true;
-    inspectorFrozen = inspectorEl.textContent;
-    inspectorPauseBtn.disabled = true;
-    inspectorResumeBtn.disabled = false;
-  });
-  inspectorResumeBtn.addEventListener("click", () => {
-    inspectorPaused = false;
-    inspectorFrozen = null;
-    inspectorPauseBtn.disabled = false;
-    inspectorResumeBtn.disabled = true;
-    if (lastInspectorMsg) {
-      setInspector(lastInspectorMsg);
-    }
+    syncPanelLiveBadges();
   });
 
   reconnectBtn.addEventListener("click", () => void connect());
@@ -793,17 +1782,307 @@ export function bootConsole(): void {
   });
   topicSelect.addEventListener("change", () => {
     activeTopic = topicSelect.value;
+    totalMsgsOnActiveTopic = 0;
+    sow = new SnapshotEpoch();
     void connect();
     void refreshViews();
   });
 
+  wireSqlPresets();
+  sqlInput.addEventListener("input", () => updateSqlEditorStatus());
+  sqlInput.addEventListener("keydown", (ev) => {
+    if ((ev.metaKey || ev.ctrlKey) && ev.key === "Enter") {
+      ev.preventDefault();
+      void runSql(false);
+    }
+  });
   sqlRunBtn.addEventListener("click", () => void runSql(false));
   sqlExplainBtn.addEventListener("click", () => void runSql(true));
   sqlCancelBtn.addEventListener("click", () => sqlAbort?.abort());
+  sowGridSearch?.addEventListener("input", () => paintGrid());
   document.getElementById("sql-export-csv")?.addEventListener("click", () => exportSql("csv"));
   document.getElementById("sql-export-json")?.addEventListener("click", () => exportSql("json"));
   metricsFilter.addEventListener("input", () => {
     paintMetricsTable();
+  });
+  streamFilterInput?.addEventListener("input", () => uiFlush.schedule());
+  const inspectorCopyBtn = document.getElementById("inspector-copy-json") as HTMLButtonElement;
+  inspectorCopyBtn?.addEventListener("click", async () => {
+    if (!lastInspectorMsg) {
+      return;
+    }
+    const text = JSON.stringify(lastInspectorMsg, null, 2);
+    await navigator.clipboard.writeText(text);
+    const prev = inspectorCopyBtn.textContent;
+    inspectorCopyBtn.textContent = "Copied";
+    inspectorCopyBtn.disabled = true;
+    setTimeout(() => {
+      inspectorCopyBtn.textContent = prev ?? "Copy JSON";
+      inspectorCopyBtn.disabled = false;
+    }, 1200);
+  });
+
+  function wireKbdTbody(
+    tbody: HTMLTableSectionElement,
+    getKeys: () => string[],
+    getIndex: () => number,
+    setIndex: (n: number) => void,
+    onEnter: (key: string, ev: KeyboardEvent) => void,
+    onClickRow: (key: string, rowIndex: number) => void,
+  ): void {
+    if (tbody.dataset.wired === "1") {
+      return;
+    }
+    tbody.dataset.wired = "1";
+    tbody.addEventListener("click", (ev) => {
+      const tr = (ev.target as HTMLElement).closest("tr");
+      if (!tr?.dataset.key) {
+        return;
+      }
+      const keys = getKeys();
+      const idx = keys.indexOf(tr.dataset.key);
+      if (idx >= 0) {
+        setIndex(idx);
+      }
+      onClickRow(tr.dataset.key, idx);
+      paintOverviewTopicsTable();
+      paintOverviewTapeTable();
+    });
+    tbody.addEventListener("keydown", (ev) => {
+      const keys = getKeys();
+      if (!keys.length) {
+        return;
+      }
+      let idx = getIndex();
+      if (idx < 0) {
+        idx = 0;
+      }
+      if (ev.key === "ArrowDown") {
+        ev.preventDefault();
+        setIndex(Math.min(keys.length - 1, idx + 1));
+      } else if (ev.key === "ArrowUp") {
+        ev.preventDefault();
+        setIndex(Math.max(0, idx - 1));
+      } else if (ev.key === "Home") {
+        ev.preventDefault();
+        setIndex(0);
+      } else if (ev.key === "End") {
+        ev.preventDefault();
+        setIndex(keys.length - 1);
+      } else if (ev.key === "Enter" && getIndex() >= 0) {
+        ev.preventDefault();
+        onEnter(keys[getIndex()]!, ev);
+        return;
+      } else {
+        return;
+      }
+      paintOverviewTopicsTable();
+      paintOverviewTapeTable();
+    });
+  }
+
+  wireKbdTbody(
+    overviewTopicsBody,
+    () => lastOverviewTopicRows.map((r) => r.topic),
+    () => overviewTopicKbdIndex,
+    (n) => {
+      overviewTopicKbdIndex = n;
+    },
+    (key, ev) => {
+      activateOverviewTopic(key);
+      if (ev.shiftKey) {
+        showPanel("panel-sow");
+        void connect();
+      }
+    },
+    (key) => {
+      activateOverviewTopic(key);
+    },
+  );
+
+  wireKbdTbody(
+    overviewTapeBody,
+    () =>
+      buildOverviewTapeRows(tapeFrozen ?? tapeBuffer.toArray(), 48).map((r) => r.rowKey),
+    () => overviewTapeKbdIndex,
+    (n) => {
+      overviewTapeKbdIndex = n;
+    },
+    (rowKey) => {
+      const row = tapeRowByKey.get(rowKey) ?? findTapeByRowKey(rowKey);
+      if (row) {
+        openInspector();
+        setInspector(row.raw);
+      }
+    },
+    (rowKey) => {
+      const row = tapeRowByKey.get(rowKey) ?? findTapeByRowKey(rowKey);
+      if (row) {
+        openInspector();
+        setInspector(row.raw);
+      }
+    },
+  );
+
+  document.addEventListener("click", (ev) => {
+    const action = (ev.target as HTMLElement).closest<HTMLElement>("[data-console-action]");
+    if (!action) {
+      return;
+    }
+    const kind = action.getAttribute("data-console-action");
+    if (kind === "demo-burst") {
+      void sendDemoBurst();
+    } else if (kind === "go-demo") {
+      showPanel("panel-demo");
+    } else if (kind === "reconnect-ws") {
+      resetBrokerState();
+      void connect();
+    } else if (kind === "reset-sow-filter") {
+      filterInput.value = "";
+      if (streamFilterInput) {
+        streamFilterInput.value = "";
+      }
+      if (sowGridSearch) {
+        sowGridSearch.value = "";
+      }
+      void resubscribe();
+      uiFlush.schedule();
+    }
+  });
+
+  function findTapeByRowKey(rowKey: string): TapeRow | undefined {
+    const rows = tapeFrozen ?? tapeBuffer.toArray();
+    return rows.find(
+      (r) =>
+        tapeRowKey(r.t, r.op, tapeFrameIdentity({ ...r.raw, key: r.key || undefined }, r.t)) ===
+        rowKey,
+    );
+  }
+
+  subscribersTableBody.addEventListener("click", (ev) => {
+    const tr = (ev.target as HTMLElement).closest<HTMLTableRowElement>("tr[data-key]");
+    if (!tr?.dataset.key) {
+      return;
+    }
+    const row = lastSubscriberRows.find((r) => r.key === tr.dataset.key);
+    if (row) {
+      openInspector();
+      setInspector(subscriberWirePayload(row) as WireMessage);
+    }
+  });
+
+  metricsTableBody.addEventListener("click", (ev) => {
+    const tr = (ev.target as HTMLElement).closest<HTMLTableRowElement>("tr[data-key]");
+    if (!tr?.dataset.key) {
+      return;
+    }
+    const row = lastMetricDisplayRows.find((r) => r.name === tr.dataset.key);
+    openInspector();
+    setInspector({
+      op: "METRIC_ROW",
+      key: tr.dataset.key,
+      data: row
+        ? { name: row.name, value: row.value, unit: row.unit, category: row.category }
+        : { name: tr.dataset.key },
+    } as WireMessage);
+  });
+
+  queueTableBody?.addEventListener("click", (ev) => {
+    const tr = (ev.target as HTMLElement).closest<HTMLTableRowElement>("tr[data-key]");
+    if (!tr?.dataset.key) {
+      return;
+    }
+    const row = lastQueueRows.find((r) => r.key === tr.dataset.key);
+    openInspector();
+    setInspector({
+      op: "QUEUE_STATS",
+      key: tr.dataset.key,
+      data: row
+        ? {
+            name: row.name,
+            depth: row.depth,
+            inflight: row.inflight,
+            leased: row.leased,
+            state: row.state,
+          }
+        : {},
+      snapshot: lastQueueSnapshot,
+    } as WireMessage);
+  });
+
+  subscribersFilter?.addEventListener("input", () => paintSubscribersTable(lastSubscriberRows));
+
+  function wireJoinRowInspector(tbody: HTMLTableSectionElement): void {
+    tbody.addEventListener("click", (ev) => {
+      const tr = (ev.target as HTMLElement).closest<HTMLTableRowElement>("tr[data-key]");
+      if (!tr?.dataset.key) {
+        return;
+      }
+      const cells = Array.from(tr.querySelectorAll("td")).map((td) => td.textContent ?? "");
+      openInspector();
+      setInspector({
+        op: "VIEW_ROW",
+        key: tr.dataset.key,
+        data: { cells: cells.join(" | ") },
+      } as WireMessage);
+    });
+  }
+
+  wireJoinRowInspector(joinsGroupedBody);
+  wireJoinRowInspector(joinedRowsBody);
+
+  document.querySelectorAll<HTMLTableCellElement>("#overview-topics-table th[data-sort]").forEach(
+    (th) => {
+      th.addEventListener("click", () => {
+        const key = th.getAttribute("data-sort") as keyof OverviewTopicRow;
+        if (overviewTopicSortKey === key) {
+          overviewTopicSortDir = overviewTopicSortDir === "asc" ? "desc" : "asc";
+        } else {
+          overviewTopicSortKey = key;
+          overviewTopicSortDir = "desc";
+        }
+        paintOverviewTopicsTable();
+      });
+    },
+  );
+
+  overviewMetricsChart?.addEventListener("mousemove", (ev) => {
+    const rect = overviewMetricsChart.getBoundingClientRect();
+    const len = Math.min(
+      throughputSamples.length,
+      latencyP50Samples.length,
+      latencyP99Samples.length,
+    );
+    const win = Math.min(len, 80);
+    const rel = pickHoverIndex(ev.clientX, rect, win);
+    if (rel === null || win < 2) {
+      chartHover = null;
+    } else {
+      const abs = len - win + rel;
+      chartHover = {
+        index: abs,
+        throughput: throughputSamples[abs] ?? 0,
+        p50: latencyP50Samples[abs] ?? 0,
+        p99: latencyP99Samples[abs] ?? 0,
+      };
+      const padL = 36;
+      const plotW = rect.width - padL - 8;
+      const x = padL + (rel / Math.max(win - 1, 1)) * plotW;
+      overviewChartTooltip.style.left = `${x}px`;
+      overviewChartTooltip.style.top = "8px";
+    }
+    paintOverviewChart();
+  });
+  overviewMetricsChart?.addEventListener("mouseleave", () => {
+    chartHover = null;
+    paintOverviewChart();
+  });
+  document.getElementById("demo-burst")?.addEventListener("click", () => {
+    void sendDemoBurst();
+  });
+  document.getElementById("demo-refresh-metrics")?.addEventListener("click", () => {
+    void refreshMetrics();
+    void refreshMonitor();
   });
 
   document.getElementById("diag-bundle")?.addEventListener("click", () => {
@@ -824,33 +2103,44 @@ export function bootConsole(): void {
   });
 
   document.getElementById("wb-publish")?.addEventListener("click", () => {
-    void session?.send({
-      op: "PUBLISH",
-      rid: "wb-pub",
-      topic: activeTopic,
-      key: `test-${Date.now()}`,
-      data: {
-        region: "EMEA",
-        status: "WORKING",
-        desk: "desk-ui",
-        filled: "0",
-      },
-    });
+    void session?.send(buildWorkbenchPublishFrame(activeTopic));
   });
 
+  if (!sqlResultBody.dataset.wiredInspect) {
+    sqlResultBody.dataset.wiredInspect = "1";
+    sqlResultBody.addEventListener("click", (ev) => {
+      const tr = (ev.target as HTMLElement).closest<HTMLTableRowElement>("tr[data-key]");
+      if (!tr?.dataset.key) {
+        return;
+      }
+      const row = lastSqlRows[Number(tr.dataset.key)];
+      if (!row) {
+        return;
+      }
+      openInspector();
+      setInspector({ op: "SQL_ROW", key: tr.dataset.key, data: row } as WireMessage);
+    });
+  }
+
   setInterval(() => {
-    const now = performance.now();
     throughputSamples.push(lastMsgCount);
-    if (throughputSamples.length > 60) {
+    if (throughputSamples.length > 120) {
       throughputSamples.shift();
+    }
+    snapshotTopicSparkHistories();
+    for (const k of [...topicMsgCounts.keys()]) {
+      topicMsgCounts.set(k, 0);
     }
     lastMsgCount = 0;
     void refreshMetrics();
+    void refreshMonitor();
+    void refreshAdminStats();
     void refreshViews();
   }, 1000);
 
-  void loadTopics();
-  void connect();
+  adminFetchAbort = new AbortController();
+  syncPanelLiveBadges();
+  void loadTopics().then(() => connect());
   void refreshMetrics();
   void refreshAdminPanels();
   setInterval(() => void refreshAdminPanels(), 8000);
@@ -903,9 +2193,4 @@ function coerceBigInt(v: unknown): bigint | null {
     return null;
   }
   return BigInt(digits);
-}
-
-function formatTime(t: number): string {
-  const d = new Date(t);
-  return d.toISOString().slice(11, 23);
 }

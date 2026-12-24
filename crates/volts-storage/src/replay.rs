@@ -132,6 +132,10 @@ fn event_to_mutation(store: &OwnerStore, ev: &EventRecord) -> volts_model::State
             key: ev.key.clone(),
             scheduled_version: ev.offset,
         },
+        EventKind::Evict => StateMutation::Evict {
+            key: ev.key.clone(),
+            version: ev.offset,
+        },
     }
 }
 

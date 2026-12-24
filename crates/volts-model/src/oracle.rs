@@ -34,6 +34,8 @@ pub enum RemovalReason {
     FilterExit,
     Delete,
     Expire,
+    /// Dropped to keep the SOW within its key cap.
+    Evict,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -91,6 +93,10 @@ impl OracleState {
 
     pub fn has_applied_offset(&self, offset: u64) -> bool {
         self.store.has_applied_offset(offset)
+    }
+
+    pub fn primary_key_count(&self) -> usize {
+        self.store.primary_key_count()
     }
 
     pub fn visible_rows(&self, filter: &Filter) -> Vec<OrderRow> {

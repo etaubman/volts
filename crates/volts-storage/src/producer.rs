@@ -12,11 +12,14 @@ pub struct ProducerOutcome {
     pub duplicate_of: Option<u64>,
 }
 
+#[derive(Debug, Clone)]
 pub struct ProducerLedger {
     max_entries: usize,
     max_bytes: usize,
     used_bytes: usize,
     entries: VecDeque<(ProducerKey, ProducerOutcome)>,
+    /// Exact-key index over `entries` (first occurrence), so dedupe lookup is O(1).
+    index: std::collections::HashMap<ProducerKey, ProducerOutcome>,
     high_water: std::collections::HashMap<ProducerKey, u64>,
 }
 
@@ -35,6 +38,7 @@ impl ProducerLedger {
             max_bytes,
             used_bytes: 0,
             entries: VecDeque::new(),
+            index: std::collections::HashMap::new(),
             high_water: std::collections::HashMap::new(),
         }
     }
@@ -53,13 +57,11 @@ impl ProducerLedger {
                 return ProducerLookup::SequenceGap;
             }
         }
-        for (k, out) in &self.entries {
-            if k == key {
-                if out.digest == digest {
-                    return ProducerLookup::Duplicate(out.offset);
-                }
-                return ProducerLookup::SequenceConflict;
+        if let Some(out) = self.index.get(key) {
+            if out.digest == digest {
+                return ProducerLookup::Duplicate(out.offset);
             }
+            return ProducerLookup::SequenceConflict;
         }
         if self
             .high_water
@@ -91,13 +93,23 @@ impl ProducerLedger {
             *entry = key.sequence;
         }
         while self.entries.len() >= self.max_entries || self.used_bytes + size > self.max_bytes {
-            if let Some((_, old)) = self.entries.pop_front() {
+            if let Some((old_key, old)) = self.entries.pop_front() {
+                if self
+                    .index
+                    .get(&old_key)
+                    .is_some_and(|o| o.offset == old.offset)
+                {
+                    self.index.remove(&old_key);
+                }
                 self.used_bytes = self.used_bytes.saturating_sub(old.digest.len() + 48);
             } else {
                 break;
             }
         }
         self.used_bytes += size;
+        self.index
+            .entry(key.clone())
+            .or_insert_with(|| outcome.clone());
         self.entries.push_back((key, outcome));
     }
 }

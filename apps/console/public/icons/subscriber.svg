@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Subscriber">
+  <title>Subscriber</title>
+  <circle cx="9" cy="9" r="3.5"/>
+  <path d="M2.5 20.5v-.75c0-2.8 2.7-4.75 6.5-4.75s6.5 1.95 6.5 4.75v.75M16 6a5 5 0 0 1 0 6m2.75-9a9.1 9.1 0 0 1 0 12"/>
+</svg>

@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::aggregate::scan_aggregate;
 use crate::join::scan_join;
-use crate::record::{GroupKey, SecurityRef, TradeOrder};
+use crate::record::{SecurityRef, TradeOrder};
 use volts_types::{ErrorCode, VoltsError};
 
 #[derive(Debug, Clone, Copy)]
@@ -243,17 +243,4 @@ fn check_budget(
         });
     }
     Ok(())
-}
-
-#[allow(dead_code)]
-pub fn digest_groups(groups: &BTreeMap<GroupKey, crate::record::GroupAgg>) -> String {
-    use sha2::{Digest, Sha256};
-    let mut h = Sha256::new();
-    for (k, agg) in groups {
-        h.update(k.desk.as_bytes());
-        h.update(k.currency.as_bytes());
-        h.update(agg.count.to_le_bytes());
-        h.update(agg.sum_qty.to_le_bytes());
-    }
-    hex::encode(h.finalize())
 }

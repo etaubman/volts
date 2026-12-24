@@ -22,16 +22,37 @@ cd apps/console && npm run typecheck && npm run test && npm run build
 
 | ID | What it proves |
 |---|---|
-| `R6_E2E` | Broker integration tests (`r6_restart`, `r6_issue79` patterns) |
+| `R6_E2E` | Rows, views, policy epoch and queue counts survive restarts of a real broker process (`r6_restart_integration`, `r6_issue79_regressions`) |
 | `R6_TAIL` | Subscription index correctness + tail latency vs naive + filter-exit fan-out |
-| `R6_CHAOS` | Multi-process chaos harness |
-| `R6_SOAK` | Soak / RSS stability |
+| `R6_CHAOS` | Leader crash, rolling restart with fencing, disk pressure and resume on real broker processes (`r6_chaos_multiprocess`, `rolling_restart_fencing`) |
+| `R6_SOAK` | Soak / RSS stability; every attempted publish must commit |
 | `R6_SDK` | Cross-language wire conformance (toolchains optional locally; CI installs `mono-mcs`, `gcc`, `g++`) |
-| `DESKTOP_ACCEPT` | End-to-end publish/ack sustained rate + duplicate detection |
+| `DESKTOP_ACCEPT` | Wire delivery: every subscriber's frames reconciled against the applied publishes, then the applied-ACK rate |
+
+### Broker exits in `R6_E2E` and `R6_CHAOS`
+
+Their restart tests stop and start `volts-broker` processes on the same data directory and read
+back every published value. The rolling restart restarts the primary and the replica from disk,
+promotes the replica, checks that the old primary refuses writers before and after its own
+restart, and rejoins it as a replica. How each process ended (role, requested signal, exit code)
+is in the evidence under `brokerExits`. A gate fails when a restart test recorded no restart or a
+process asked to shut down exited with anything but 0.
+
+### `DESKTOP_ACCEPT` accounting
+
+Three subscribers (`orders`, `trades`, and a filtered `orders` view) read on their own sockets
+for the whole run with `slowClient: disconnect`, so lag fails loudly instead of dropping. The
+publisher pipelines publishes on one socket, then publishes one barrier per topic and waits
+until every subscriber has the barrier. Every ACK or ERROR is classified by `rid` as applied,
+rejected, duplicate, unknown or unacknowledged. Each subscriber's expected effects (an
+`UPSERT` while a row matches, one `REMOVE` when it leaves the filter) are built from the
+applied offsets and compared with what its socket delivered: missing, duplicate, unexpected
+and out-of-order effects, a document that differs from the published one, `dseq` gaps, a missing
+barrier, and any `ERROR` fail the gate with one line per subscriber. CI runs the gate on every VOLTS change.
 
 ### `DESKTOP_ACCEPT` scale knobs
 
-| Environment | Min publish/ack rate | Duration |
+| Environment | Min applied-ACK rate | Duration |
 |---|---|---|
 | Local default | 8,000/s | gate default (~15s) |
 | CI (`CI` / `GITHUB_ACTIONS`) | 4,000/s | shortened |

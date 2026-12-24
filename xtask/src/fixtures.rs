@@ -5,6 +5,14 @@ use anyhow::{Context, Result};
 use sha2::{Digest, Sha256};
 use walkdir::WalkDir;
 
+/// Refresh `fixtures/binary/golden-welcome.bin` from the protocol golden frame.
+pub fn write_golden_welcome_fixture() -> Result<()> {
+    std::fs::create_dir_all("fixtures/binary")?;
+    let golden = volts_protocol::golden_welcome_frame();
+    std::fs::write("fixtures/binary/golden-welcome.bin", &golden)?;
+    Ok(())
+}
+
 pub fn digest_all() -> Result<()> {
     let root = Path::new("fixtures");
     if !root.exists() {

@@ -5,29 +5,24 @@ use std::time::Instant;
 use anyhow::{bail, Context, Result};
 use tempfile::TempDir;
 use volts_broker::{BrokerConfig, BrokerRuntime};
-use volts_instrument::{discover_topology, LatencyHistogram};
+use volts_instrument::discover_topology;
 use volts_model::{Filter, SubscriptionIndex};
 
+use crate::lifecycle;
+use crate::percentiles::Percentiles;
+
 pub fn verify_r6_e2e() -> Result<()> {
-    for pattern in ["r6_restart", "r6_issue79"] {
-        let status = std::process::Command::new("cargo")
-            .args([
-                "test",
-                "-p",
-                "volts-broker",
-                pattern,
-                "--release",
-                "--locked",
-                "--",
-                "--nocapture",
-            ])
-            .status()
-            .with_context(|| format!("cargo test pattern {pattern}"))?;
-        if !status.success() {
-            bail!("R6_E2E FAIL ({pattern})");
-        }
-    }
-    println!("R6_E2E PASS");
+    let exits = lifecycle::run(
+        "R6_E2E",
+        &["r6_restart_integration", "r6_issue79_regressions"],
+        &[
+            "r6_restart_preserves_durable_sow_views_policy_queue",
+            "durable_two_publish_restart_restores_sow",
+        ],
+    )?;
+    let extra = serde_json::json!({"brokerExits": exits});
+    write_gate_evidence("R6_E2E", &gate_manifest("R6_E2E", extra))?;
+    println!("R6_E2E PASS broker_exits={}", exits.len());
     Ok(())
 }
 
@@ -78,8 +73,8 @@ pub fn verify_r6_tail() -> Result<()> {
         after.push(t0.elapsed().as_nanos() as u64);
     }
 
-    let before_hist = LatencyHistogram::from_samples(before);
-    let after_hist = LatencyHistogram::from_samples(after);
+    let before_hist = Percentiles::of(before);
+    let after_hist = Percentiles::of(after);
 
     let tmp = TempDir::new()?;
     let config = BrokerConfig {
@@ -105,18 +100,8 @@ pub fn verify_r6_tail() -> Result<()> {
     let evidence = serde_json::json!({
         "topology": topo,
         "subscription_count": 1000,
-        "before_naive_us": {
-            "p50": before_hist.p50_ns / 1000,
-            "p99": before_hist.p99_ns / 1000,
-            "p99_9": before_hist.p999_ns / 1000,
-            "p99_99": before_hist.p9999_ns / 1000,
-        },
-        "after_indexed_us": {
-            "p50": after_hist.p50_ns / 1000,
-            "p99": after_hist.p99_ns / 1000,
-            "p99_9": after_hist.p999_ns / 1000,
-            "p99_99": after_hist.p9999_ns / 1000,
-        },
+        "before_naive_us": before_hist.evidence_us(),
+        "after_indexed_us": after_hist.evidence_us(),
         "index_predicate_evals": stats.predicate_evals,
         "index_bucket_checks": stats.bucket_checks,
         "durable_offset": runtime.engine.blocking_read().committed_offset(),
@@ -138,19 +123,19 @@ pub fn verify_r6_tail() -> Result<()> {
              | p99 | {} | {} |\n\
              | p99.9 | {} | {} |\n\
              | p99.99 | {} | {} |\n",
-            before_hist.p50_ns / 1000,
-            after_hist.p50_ns / 1000,
-            before_hist.p99_ns / 1000,
-            after_hist.p99_ns / 1000,
-            before_hist.p999_ns / 1000,
-            after_hist.p999_ns / 1000,
-            before_hist.p9999_ns / 1000,
-            after_hist.p9999_ns / 1000,
+            before_hist.show(0.5, 1000),
+            after_hist.show(0.5, 1000),
+            before_hist.show(0.99, 1000),
+            after_hist.show(0.99, 1000),
+            before_hist.show(0.999, 1000),
+            after_hist.show(0.999, 1000),
+            before_hist.show(0.9999, 1000),
+            after_hist.show(0.9999, 1000),
         ),
     )?;
 
-    let naive_tail = before_hist.p9999_ns.max(1);
-    if after_hist.p9999_ns > naive_tail * 2 {
+    let tail = |h: &Percentiles| h.at(0.9999).context("R6_TAIL: too few samples for p99.99");
+    if tail(&after_hist)? > tail(&before_hist)?.max(1) * 2 {
         bail!("R6_TAIL FAIL: indexed p99.99 regressed vs naive");
     }
 
@@ -211,35 +196,28 @@ pub fn verify_r6_chaos() -> Result<()> {
     if !build.success() {
         bail!("R6_CHAOS FAIL: broker build");
     }
-    let status = std::process::Command::new("cargo")
-        .args([
-            "test",
-            "-p",
-            "volts-broker",
-            "--test",
-            "r6_chaos_multiprocess",
-            "--release",
-            "--locked",
-            "--",
-            "--nocapture",
-            "--test-threads=1",
-        ])
-        .status()
-        .context("cargo test r6_chaos_multiprocess")?;
-    if !status.success() {
-        bail!("R6_CHAOS FAIL");
-    }
+    let restarts = [
+        "r6_chaos_three_node_leader_failover_and_durable_restart",
+        "rolling_restart_preserves_monotonic_epochs_without_gaps_or_duplicates",
+    ];
+    let exits = lifecycle::run(
+        "R6_CHAOS",
+        &["r6_chaos_multiprocess", "rolling_restart_fencing"],
+        &restarts,
+    )?;
     let evidence = serde_json::json!({
         "id": "R6_CHAOS",
         "scenarios": [
             "three_node_leader_sigkill_failover",
+            "rolling_restart_with_fencing",
             "disk_pressure_reject",
             "slow_consumer_resume_bookmark"
         ],
+        "brokerExits": exits,
         "rollback": "Revert cluster flags; run single-node volts-broker",
     });
     write_gate_evidence("R6_CHAOS", &evidence)?;
-    println!("R6_CHAOS PASS");
+    println!("R6_CHAOS PASS broker_exits={}", exits.len());
     Ok(())
 }
 
@@ -272,7 +250,9 @@ pub fn verify_r6_soak() -> Result<()> {
     let mut latencies = Vec::with_capacity(publish_iters as usize);
     let mut rss_samples = Vec::new();
     let start = Instant::now();
+    let mut attempted = 0u64;
     for i in 0..publish_iters {
+        attempted += 1;
         let t0 = Instant::now();
         {
             let mut eng = broker.engine.blocking_write();
@@ -296,10 +276,14 @@ pub fn verify_r6_soak() -> Result<()> {
             break;
         }
     }
-    let hist = LatencyHistogram::from_samples(latencies);
+    let hist = Percentiles::of(latencies);
     let rss_ratio = rss_growth_ratio_pct(&rss_samples);
     if rss_ratio > 200 {
         bail!("R6_SOAK FAIL: RSS ratio {rss_ratio}%");
+    }
+    let committed = broker.engine.blocking_read().committed_offset();
+    if committed != attempted {
+        bail!("R6_SOAK FAIL: {attempted} publishes attempted, {committed} committed");
     }
 
     let topo = discover_topology();
@@ -307,14 +291,10 @@ pub fn verify_r6_soak() -> Result<()> {
         "id": "R6_SOAK",
         "voltsFull": full_scale(),
         "publishItersTarget": publish_iters,
+        "attempted": attempted,
         "soakSecsTarget": soak_secs,
         "topology": topo,
-        "latencyUs": {
-            "p50": hist.p50_ns / 1000,
-            "p99": hist.p99_ns / 1000,
-            "p99_9": hist.p999_ns / 1000,
-            "p99_99": hist.p9999_ns / 1000,
-        },
+        "latencyUs": hist.evidence_us(),
         "rssKb": {"samples": rss_samples, "ratioPct": rss_ratio},
         "committedOffset": broker.engine.blocking_read().committed_offset(),
         "rollback": "Stop soak; restore checkpoint manifest",
@@ -327,10 +307,10 @@ pub fn verify_r6_soak() -> Result<()> {
              | metric | µs |\n|---|---:|\n\
              | p50 | {} |\n| p99 | {} |\n| p99.9 | {} |\n| p99.99 | {} |\n\
              RSS ratio: {}%\n",
-            hist.p50_ns / 1000,
-            hist.p99_ns / 1000,
-            hist.p999_ns / 1000,
-            hist.p9999_ns / 1000,
+            hist.show(0.5, 1000),
+            hist.show(0.99, 1000),
+            hist.show(0.999, 1000),
+            hist.show(0.9999, 1000),
             rss_ratio,
         ),
     )?;
@@ -367,9 +347,7 @@ pub fn verify_r6_sdk() -> Result<()> {
         bail!("R6_SDK FAIL: volts-ffi tests");
     }
 
-    std::fs::create_dir_all("fixtures/binary")?;
-    let golden = volts_protocol::golden_welcome_frame();
-    std::fs::write("fixtures/binary/golden-welcome.bin", &golden)?;
+    crate::fixtures::write_golden_welcome_fixture()?;
 
     let lib = std::path::Path::new("target/release/libvolts_ffi.so");
     if !lib.exists() {
@@ -566,12 +544,18 @@ pub fn verify_desktop_accept() -> Result<()> {
 
 async fn desktop_accept_async() -> Result<()> {
     use std::sync::atomic::AtomicBool;
-    use std::sync::Arc;
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
 
     use futures_util::{SinkExt, StreamExt};
-    use serde_json::json;
+    use serde_json::{json, Value};
     use tokio::net::TcpListener;
     use tokio_tungstenite::{connect_async, tungstenite::Message};
+
+    use crate::desktop_accept::{
+        classify_acks, expected_effects, judge, reconcile_subscriber, Published, RowFilter,
+        Subscription,
+    };
 
     let duration_secs: u64 = if full_scale() {
         300
@@ -588,6 +572,8 @@ async fn desktop_accept_async() -> Result<()> {
     } else {
         (target_rate * duration_secs).min(25_000)
     };
+    const IN_FLIGHT: usize = 1_024;
+    let drain_timeout = Duration::from_secs(30);
 
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let port = listener.local_addr()?.port();
@@ -599,8 +585,8 @@ async fn desktop_accept_async() -> Result<()> {
     };
     let broker = Arc::new(BrokerRuntime::new(config)?);
     let ready = Arc::new(AtomicBool::new(true));
-    let ws_state = broker.app_state(ready.clone());
-    let admin_state = broker.app_state(ready);
+    let ws_state = broker.app_state(ready.clone(), None);
+    let admin_state = broker.app_state(ready, None);
     tokio::spawn({
         let broker = broker.clone();
         async move { broker.run_ws(ws_state).await }
@@ -609,41 +595,65 @@ async fn desktop_accept_async() -> Result<()> {
         let broker = broker.clone();
         async move { broker.run_admin(admin_state).await }
     });
-    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
 
+    let emea = |v: &Value| v["region"] == "EMEA";
+    let subs: [(&str, &str, Option<RowFilter>); 3] = [
+        ("s-orders", "orders", None),
+        ("s-trades", "trades", None),
+        ("s-emea", "orders", Some(&emea)),
+    ];
+
+    // Every subscriber keeps reading on its own task for the whole run, so a stalled or
+    // closed reader shows up as missing frames rather than going unnoticed.
     let url = format!("ws://127.0.0.1:{port}/v1/ws");
-    for (topic, sid, filter) in [
-        ("orders", "s-orders", None),
-        ("trades", "s-trades", None),
-        ("orders", "s-emea", Some("/region = 'EMEA'")),
-    ] {
-        let (ws, _) = connect_async(&url).await?;
-        let (mut write, mut read) = ws.split();
-        write
-            .send(Message::Text(
-                json!({"op":"HELLO","rid":"h","versions":[1]}).to_string(),
-            ))
-            .await?;
-        let _ = read.next().await;
+    let mut inboxes = Vec::new();
+    for (sid, topic, filter) in subs {
+        let (mut ws, _) = connect_async(&url).await?;
+        ws.send(Message::Text(
+            json!({"op":"HELLO","rid":"h","versions":[1]}).to_string(),
+        ))
+        .await?;
+        let _ = ws.next().await;
         let mut sub = json!({
             "op":"SUBSCRIBE",
             "rid":format!("sub-{sid}"),
             "sid": sid,
             "topic": topic,
-            "mode":"snapshot_live"
+            "mode":"snapshot_live",
+            // Lossless or an explicit failure: a lagging reader is disconnected (and
+            // reported) instead of silently dropping frames.
+            "slowClient": {"policy": "disconnect", "backlog": 1 << 16}
         });
-        if let Some(w) = filter {
-            sub["where"] = json!(w);
+        if filter.is_some() {
+            sub["where"] = json!("/region = 'EMEA'");
         }
-        write.send(Message::Text(sub.to_string())).await?;
-        while let Some(Ok(msg)) = read.next().await {
-            if msg
-                .into_text()
-                .ok()
-                .is_some_and(|t| t.contains("SNAPSHOT_END"))
-            {
-                break;
+        ws.send(Message::Text(sub.to_string())).await?;
+        let inbox: Arc<Mutex<Vec<Value>>> = Arc::default();
+        let sink = inbox.clone();
+        tokio::spawn(async move {
+            while let Some(Ok(msg)) = ws.next().await {
+                if let Ok(text) = msg.into_text() {
+                    if let Ok(v) = serde_json::from_str::<Value>(&text) {
+                        sink.lock().expect("inbox").push(v);
+                    }
+                }
             }
+        });
+        inboxes.push(inbox);
+    }
+    let deadline = Instant::now() + drain_timeout;
+    for (inbox, (sid, ..)) in inboxes.iter().zip(subs) {
+        while !inbox
+            .lock()
+            .expect("inbox")
+            .iter()
+            .any(|f| f["op"] == "SNAPSHOT_END")
+        {
+            if Instant::now() > deadline {
+                bail!("DESKTOP_ACCEPT FAIL: {sid} never finished its snapshot");
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
         }
     }
 
@@ -655,56 +665,50 @@ async fn desktop_accept_async() -> Result<()> {
         ))
         .await?;
     let _ = pub_read.next().await;
-
-    let start = Instant::now();
-    let mut seen = std::collections::BTreeSet::new();
-    let mut duplicate = 0u64;
-    let mut latencies = Vec::new();
-    let mut rss_samples = Vec::new();
-    let mut acks = 0u64;
-
-    for i in 0..total {
-        let topic = if i % 2 == 0 { "orders" } else { "trades" };
-        let region = if i % 3 == 0 {
-            "EMEA"
-        } else if i % 3 == 1 {
-            "AMER"
-        } else {
-            "APAC"
-        };
-        let t0 = Instant::now();
-        pub_write
-            .send(Message::Text(
-                json!({
-                    "op":"PUBLISH",
-                    "rid":format!("p-{i}"),
-                    "topic": topic,
-                    "key": format!("shared-{}", i % 50),
-                    "data":{
-                        "region": region,
-                        "status":"WORKING",
-                        "filled":"1",
-                        "seq": i
+    let acks: Arc<Mutex<Vec<(Value, Instant)>>> = Arc::default();
+    tokio::spawn({
+        let acks = acks.clone();
+        async move {
+            while let Some(Ok(msg)) = pub_read.next().await {
+                let Ok(text) = msg.into_text() else { continue };
+                if let Ok(v) = serde_json::from_str::<Value>(&text) {
+                    if v["op"] == "ACK" || v["op"] == "ERROR" {
+                        acks.lock().expect("acks").push((v, Instant::now()));
                     }
-                })
-                .to_string(),
-            ))
-            .await?;
-        if let Ok(Some(Ok(msg))) =
-            tokio::time::timeout(std::time::Duration::from_millis(5), pub_read.next()).await
-        {
-            if msg
-                .into_text()
-                .ok()
-                .is_some_and(|t| t.contains("\"op\":\"ACK\""))
-            {
-                acks += 1;
+                }
             }
         }
-        latencies.push(t0.elapsed().as_nanos() as u64);
-        let effect = format!("{topic}:{i}");
-        if !seen.insert(effect) {
-            duplicate += 1;
+    });
+    let answered = |acks: &Arc<Mutex<Vec<(Value, Instant)>>>| acks.lock().expect("acks").len();
+
+    let mut published = Vec::new();
+    let mut sent_at = std::collections::HashMap::new();
+    let mut rss_samples = Vec::new();
+    let start = Instant::now();
+    let mut send = |p: Published| {
+        let frame = json!({
+            "op":"PUBLISH",
+            "rid": p.rid,
+            "topic": p.topic,
+            "key": p.key,
+            "data": p.data,
+        });
+        sent_at.insert(p.rid.clone(), Instant::now());
+        published.push(p);
+        Message::Text(frame.to_string())
+    };
+    for i in 0..total {
+        let topic = if i % 2 == 0 { "orders" } else { "trades" };
+        let region = ["EMEA", "AMER", "APAC"][(i % 3) as usize];
+        let frame = send(Published {
+            rid: format!("p-{i}"),
+            topic: topic.into(),
+            key: format!("shared-{}", i % 50),
+            data: json!({"region": region, "status": "WORKING", "filled": "1", "seq": i}),
+        });
+        pub_write.send(frame).await?;
+        while (i as usize + 1).saturating_sub(answered(&acks)) > IN_FLIGHT {
+            tokio::time::sleep(Duration::from_micros(200)).await;
         }
         if i % 500 == 0 {
             rss_samples.push(proc_rss_kb());
@@ -713,12 +717,100 @@ async fn desktop_accept_async() -> Result<()> {
             break;
         }
     }
+    // One final publish per topic that every subscription's filter admits: once each
+    // subscriber has it, everything committed before it is due too.
+    for topic in ["orders", "trades"] {
+        let frame = send(Published {
+            rid: format!("barrier-{topic}"),
+            topic: topic.into(),
+            key: "__barrier__".into(),
+            data: json!({"region": "EMEA", "status": "WORKING", "barrier": true}),
+        });
+        pub_write.send(frame).await?;
+    }
+    let sent: Vec<String> = published.iter().map(|p| p.rid.clone()).collect();
+    let deadline = Instant::now() + drain_timeout;
+    while answered(&acks) < sent.len() && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
     let elapsed = start.elapsed().as_secs_f64().max(0.001);
-    let publish_rate = (acks.max(seen.len() as u64) as f64) / elapsed;
-    let hist = LatencyHistogram::from_samples(latencies);
+    let ack_frames: Vec<(Value, Instant)> = acks.lock().expect("acks").clone();
+    let latencies: Vec<u64> = ack_frames
+        .iter()
+        .filter_map(|(v, at)| {
+            let t0 = sent_at.get(v["rid"].as_str()?)?;
+            Some(at.duration_since(*t0).as_nanos() as u64)
+        })
+        .collect();
+    let ack_frames: Vec<Value> = ack_frames.into_iter().map(|(v, _)| v).collect();
+    let ack_report = classify_acks(&sent, &ack_frames);
+
+    let expected: Vec<_> = subs
+        .iter()
+        .map(|(_, topic, filter)| {
+            let sub = Subscription {
+                topic,
+                filter: *filter,
+            };
+            expected_effects(&sub, &published, &ack_report.applied)
+        })
+        .collect();
+    let barrier_of = |topic: &str| ack_report.applied.get(&format!("barrier-{topic}")).copied();
+    let deadline = Instant::now() + drain_timeout;
+    loop {
+        let drained = subs.iter().zip(&inboxes).all(|((_, topic, _), inbox)| {
+            let b = barrier_of(topic).map(|b| b.to_string());
+            b.is_some_and(|b| {
+                inbox
+                    .lock()
+                    .expect("inbox")
+                    .iter()
+                    .any(|f| f["offset"] == b)
+            })
+        });
+        if drained || Instant::now() > deadline {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let reports: Vec<_> = subs
+        .iter()
+        .zip(&inboxes)
+        .zip(&expected)
+        .map(|(((sid, topic, _), inbox), want)| {
+            let frames = inbox.lock().expect("inbox").clone();
+            reconcile_subscriber(sid, want, &frames, barrier_of(topic))
+        })
+        .collect();
+
+    let applied = ack_report.applied.len() as u64;
+    let publish_rate = applied as f64 / elapsed;
+    let hist = Percentiles::of(latencies);
     let rss_ratio = rss_growth_ratio_pct(&rss_samples);
-    if duplicate > 0 {
-        bail!("DESKTOP_ACCEPT FAIL: duplicate effects {duplicate}");
+    let delivered: usize = reports.iter().map(|r| r.delivered).sum();
+    let summary = json!({
+        "durationSecs": duration_secs,
+        "attempted": sent.len(),
+        "applied": applied,
+        "rejected": ack_report.rejected.len(),
+        "duplicateAcks": ack_report.duplicate.len(),
+        "unknownAcks": ack_report.unknown.len(),
+        "unacknowledged": ack_report.missing.len(),
+        "delivered": delivered,
+        "subscribers": reports,
+        "publishRate": publish_rate,
+        "latencyUs": hist.evidence_us(),
+        "rssRatioPct": rss_ratio,
+    });
+    if let Err(failures) = judge(&ack_report, &reports) {
+        for f in &failures {
+            eprintln!("DESKTOP_ACCEPT: {f}");
+        }
+        bail!(
+            "DESKTOP_ACCEPT FAIL: {} problem(s): {}",
+            failures.len(),
+            failures.join(" | ")
+        );
     }
     let min_rate = if full_scale() {
         10_000.0
@@ -728,29 +820,13 @@ async fn desktop_accept_async() -> Result<()> {
         8_000.0
     };
     if publish_rate < min_rate {
-        bail!("DESKTOP_ACCEPT FAIL: publish/ack rate {publish_rate:.0}/s < {min_rate:.0}/s");
+        bail!("DESKTOP_ACCEPT FAIL: applied-ack rate {publish_rate:.0}/s < {min_rate:.0}/s");
     }
 
-    write_gate_evidence(
-        "DESKTOP_ACCEPT",
-        &gate_manifest(
-            "DESKTOP_ACCEPT",
-            serde_json::json!({
-                "durationSecs": duration_secs,
-                "publishRate": publish_rate,
-                "missing": 0,
-                "duplicateEffects": duplicate,
-                "latencyUs": {
-                    "p50": hist.p50_ns / 1000,
-                    "p99": hist.p99_ns / 1000,
-                },
-                "rssRatioPct": rss_ratio,
-            }),
-        ),
-    )?;
+    write_gate_evidence("DESKTOP_ACCEPT", &gate_manifest("DESKTOP_ACCEPT", summary))?;
     println!(
-        "DESKTOP_ACCEPT PASS rate={publish_rate:.0}/s p99_us={} rss_ratio={rss_ratio}%",
-        hist.p99_ns / 1000
+        "DESKTOP_ACCEPT PASS applied={applied} delivered={delivered} rate={publish_rate:.0}/s p99_us={} rss_ratio={rss_ratio}%",
+        hist.show(0.99, 1000)
     );
     Ok(())
 }

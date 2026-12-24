@@ -7,18 +7,33 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use volts_model::OwnerStore;
 
+use crate::extras::RowExtras;
 use crate::failpoint::{check, FailPoint};
 use crate::format::{
     crc32c, FormatError, Manifest, SnapshotFooter, FORMAT_VERSION, MAGIC_SNAPSHOT,
 };
 use crate::journal::JournalError;
-use crate::producer::ProducerLedger;
+use crate::producer::{ProducerKey, ProducerLedger};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SnapshotBody {
     pub cut_offset: u64,
     pub store: OwnerStore,
     pub producer_high_water: Vec<(String, u64)>,
+    /// Documents and TTL deadlines at the cut; absent in older checkpoints, which need
+    /// the WAL from offset 1 to rebuild them.
+    #[serde(default)]
+    pub extras: Option<RowExtras>,
+}
+
+/// Serializes identically to [`SnapshotBody`] without cloning the store.
+#[derive(Serialize)]
+struct SnapshotBodyRef<'a> {
+    cut_offset: u64,
+    store: &'a OwnerStore,
+    producer_high_water: Vec<(String, u64)>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    extras: Option<&'a RowExtras>,
 }
 
 pub fn write_checkpoint(
@@ -27,23 +42,34 @@ pub fn write_checkpoint(
     ledger: &ProducerLedger,
     cut: u64,
 ) -> Result<PathBuf, JournalError> {
+    write_checkpoint_with_high_water(dir, store, &ledger.export_high_water(), None, cut)
+}
+
+/// Like [`write_checkpoint`] with the ledger's producer high-water marks already exported.
+pub fn write_checkpoint_with_high_water(
+    dir: &Path,
+    store: &OwnerStore,
+    producer_high_water: &[(ProducerKey, u64)],
+    extras: Option<&RowExtras>,
+    cut: u64,
+) -> Result<PathBuf, JournalError> {
     check(FailPoint::BeforeCheckpoint)?;
     let tmp = dir.join(format!(".checkpoint-{cut}.tmp"));
     let final_name = format!("checkpoint-{cut}.snap");
     let final_path = dir.join(&final_name);
-    let body = SnapshotBody {
+    let body = SnapshotBodyRef {
         cut_offset: cut,
-        store: store.clone(),
-        producer_high_water: ledger
-            .export_high_water()
-            .into_iter()
+        store,
+        producer_high_water: producer_high_water
+            .iter()
             .map(|(k, v)| {
                 (
                     format!("{}:{}:{}", k.producer_id, k.session_epoch, k.sequence),
-                    v,
+                    *v,
                 )
             })
             .collect(),
+        extras,
     };
     let payload = serde_json::to_vec(&body).map_err(|e| JournalError::Other(e.to_string()))?;
     let digest = store.state_digest();
@@ -75,10 +101,7 @@ pub fn write_checkpoint(
     check(FailPoint::AfterCheckpoint)?;
     check(FailPoint::BeforeCheckpointRename)?;
     std::fs::rename(&tmp, &final_path)?;
-    let parent = dir.to_path_buf();
-    if let Some(p) = parent.parent() {
-        File::open(p)?.sync_all().ok();
-    }
+    sync_dir(dir)?;
     check(FailPoint::AfterCheckpointRename)?;
     Ok(final_path)
 }
@@ -143,23 +166,52 @@ pub fn load_checkpoint(path: &Path) -> Result<SnapshotBody, JournalError> {
     let len = u64::from_le_bytes(len_buf) as usize;
     let mut payload = vec![0u8; len];
     file.read_exact(&mut payload)?;
+    let mut footer = Vec::new();
+    file.read_to_end(&mut footer)?;
+    let footer: SnapshotFooter = serde_json::from_slice(&footer)
+        .map_err(|e| JournalError::Other(format!("checkpoint footer: {e}")))?;
+    let unsealed = serde_json::to_vec(&SnapshotFooter {
+        footer_crc: 0,
+        ..footer.clone()
+    })
+    .map_err(|e| JournalError::Other(e.to_string()))?;
+    if crc32c(&unsealed) != footer.footer_crc {
+        return Err(FormatError::Checksum.into());
+    }
     let body: SnapshotBody =
         serde_json::from_slice(&payload).map_err(|e| JournalError::Other(e.to_string()))?;
+    if body.cut_offset != footer.cut_offset || body.store.primary.len() as u64 != footer.row_count {
+        return Err(JournalError::Other(format!(
+            "checkpoint footer (cut {}, {} rows) does not match its body (cut {}, {} rows)",
+            footer.cut_offset,
+            footer.row_count,
+            body.cut_offset,
+            body.store.primary.len()
+        )));
+    }
     Ok(body)
 }
 
 pub fn newest_checkpoint(dir: &Path) -> Option<PathBuf> {
-    let mut best: Option<(u64, PathBuf)> = None;
-    for ent in std::fs::read_dir(dir).ok()? {
-        let ent = ent.ok()?;
-        let name = ent.file_name().to_string_lossy().into_owned();
-        if let Some(off) = checkpoint_offset_from_name(&name) {
-            if best.as_ref().is_none_or(|(b, _)| off > *b) {
-                best = Some((off, ent.path()));
-            }
-        }
-    }
-    best.map(|(_, p)| p)
+    checkpoints_newest_first(dir)
+        .into_iter()
+        .next()
+        .map(|(_, p)| p)
+}
+
+/// Installed checkpoints with their cut offsets, newest first.
+pub fn checkpoints_newest_first(dir: &Path) -> Vec<(u64, PathBuf)> {
+    let mut out: Vec<(u64, PathBuf)> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|ent| {
+            let name = ent.file_name().to_string_lossy().into_owned();
+            checkpoint_offset_from_name(&name).map(|off| (off, ent.path()))
+        })
+        .collect();
+    out.sort_by(|a, b| b.0.cmp(&a.0));
+    out
 }
 
 pub fn write_manifest(dir: &Path, manifest: &Manifest) -> Result<(), JournalError> {
@@ -167,9 +219,24 @@ pub fn write_manifest(dir: &Path, manifest: &Manifest) -> Result<(), JournalErro
     let tmp = dir.join("manifest.json.tmp");
     let bytes =
         serde_json::to_vec_pretty(manifest).map_err(|e| JournalError::Other(e.to_string()))?;
-    std::fs::write(&tmp, &bytes)?;
-    File::open(&tmp)?.sync_all()?;
+    {
+        // Synced through the writing handle: Windows refuses to flush a read-only one.
+        let mut f = File::create(&tmp)?;
+        f.write_all(&bytes)?;
+        f.sync_all()?;
+    }
     std::fs::rename(tmp, path)?;
+    sync_dir(dir)?;
+    Ok(())
+}
+
+/// Make a rename in `dir` durable. Directories cannot be opened for flushing on Windows,
+/// where the rename itself is the barrier.
+pub fn sync_dir(dir: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    File::open(dir)?.sync_all()?;
+    #[cfg(not(unix))]
+    let _ = dir;
     Ok(())
 }
 

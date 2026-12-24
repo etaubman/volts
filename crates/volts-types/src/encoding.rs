@@ -74,6 +74,26 @@ pub fn decode_key(bytes: &[u8]) -> Result<Vec<(KeyComponent, Vec<u8>)>, KeyEncod
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::Value;
+
+    #[test]
+    fn fixture_key_vectors_round_trip() {
+        let raw = include_str!("../../../fixtures/keys/vectors.json");
+        let doc: Value = serde_json::from_str(raw).expect("vectors.json");
+        for entry in doc["vectors"].as_array().expect("vectors array") {
+            let hex = entry["hex"].as_str().expect("hex");
+            let bytes = hex::decode(hex).expect("hex decode");
+            let decoded = decode_key(&bytes).expect("decode fixture key");
+            let re = encode_key(
+                &decoded
+                    .iter()
+                    .map(|(tag, payload)| (tag, payload.as_slice()))
+                    .collect::<Vec<_>>(),
+            )
+            .expect("re-encode");
+            assert_eq!(re, bytes, "round-trip mismatch for {hex}");
+        }
+    }
 
     #[test]
     fn round_trip_text_key() {

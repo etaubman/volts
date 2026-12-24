@@ -1,0 +1,23 @@
+[package]
+name = "volts-agent"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "AI-native Agent-Bus schema, SOW introspection, and broker diagnostics for the VOLTS fleet"
+publish = false
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+volts-types = { path = "../volts-types" }
+volts-protocol = { path = "../volts-protocol" }
+volts-instrument = { path = "../volts-instrument" }
+volts-model = { path = "../volts-model" }
+anyhow = { workspace = true }
+tokio = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }

@@ -14,9 +14,14 @@ export type WireOp =
   | "PROGRESS"
   | "END";
 
+/** Achieved durability on publisher `ACK` frames (`RECEIVED` … `DURABLE`). */
+export type ReceiptAchieved = "RECEIVED" | "APPLIED" | "WRITTEN" | "DURABLE";
+
 export interface WireMessage {
   op: WireOp | string;
   rid?: string;
+  /** Achieved durability on `ACK` (W13-08). */
+  achieved?: ReceiptAchieved | string;
   sid?: string;
   epoch?: number;
   dseq?: string;

@@ -1,7 +1,5 @@
 //! `flux.bin.v1` length-prefixed framing (40-byte header, network order).
 
-use volts_types::{ErrorCode, VoltsError};
-
 pub const BINARY_SUBPROTOCOL: &str = "flux.bin.v1";
 pub const HEADER_LEN: usize = 40;
 pub const MAJOR_VERSION: u8 = 1;
@@ -121,7 +119,7 @@ pub fn encode_frame(
     Ok(out)
 }
 
-fn extensions_encoded(extensions: &[ExtensionField]) -> Result<Vec<u8>, BinaryError> {
+pub(crate) fn extensions_encoded(extensions: &[ExtensionField]) -> Result<Vec<u8>, BinaryError> {
     let mut seen_singleton = false;
     let mut out = Vec::new();
     let ext_len_pos = out.len();
@@ -221,13 +219,4 @@ pub fn golden_welcome_frame() -> Vec<u8> {
         payload,
     )
     .expect("golden frame")
-}
-
-#[allow(dead_code)]
-pub fn to_volts_error(err: BinaryError) -> VoltsError {
-    VoltsError::Coded {
-        code: ErrorCode::InvalidFrame,
-        message: err.to_string(),
-        retryable: false,
-    }
 }

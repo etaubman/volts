@@ -58,9 +58,11 @@ pub fn run(id: &str) -> Result<()> {
         "R6_SOAK" => crate::r6_gates::verify_r6_soak(),
         "R6_SDK" => crate::r6_gates::verify_r6_sdk(),
         "DESKTOP_ACCEPT" => crate::r6_gates::verify_desktop_accept(),
+        "W9_HOTPATH" => crate::wave9_gates::verify_wave9_hotpath(),
+        "W10_TURNKEY" => crate::wave10_gates::verify_wave10_turnkey(),
         other => {
             bail!(
-                "verification {other} is not implemented; supported: V01–V24, P01–P07, B01–B08, U01–U08, C01–C07, G01–G06, R6_E2E, R6_TAIL, R6_CHAOS, R6_SOAK, R6_SDK, X01–X15 (fail-closed)"
+                "verification {other} is not implemented; supported: V01–V24, P01–P07, B01–B08, U01–U08, C01–C07, G01–G06, R6_E2E, R6_TAIL, R6_CHAOS, R6_SOAK, R6_SDK, W9_HOTPATH, W10_TURNKEY, X01–X15 (fail-closed)"
             )
         }
     }

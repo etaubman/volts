@@ -205,8 +205,8 @@ async fn ws_bookmark_resume_async(cursor: u64) -> Result<()> {
     let generation = config.generation.clone();
     let broker = Arc::new(BrokerRuntime::new(config)?);
     let ready = Arc::new(AtomicBool::new(true));
-    let ws_state = broker.app_state(ready.clone());
-    let admin_state = broker.app_state(ready);
+    let ws_state = broker.app_state(ready.clone(), None);
+    let admin_state = broker.app_state(ready, None);
     let b_ws = broker.clone();
     let b_admin = broker.clone();
     tokio::spawn(async move { b_ws.run_ws(ws_state).await });

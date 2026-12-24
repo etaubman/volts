@@ -1,0 +1,748 @@
+//! What a run reports: percentiles, the ramp's operating point, and the comparison with a
+//! saved baseline. Each reported number comes from one measured step, and a comparison
+//! that cannot be made is an error rather than a blank cell.
+
+use std::collections::HashMap;
+
+use serde_json::Value;
+
+use crate::suite::CaseResult;
+
+/// Version 4 leaves out (`null`) percentiles that the sample count does not support.
+/// Version 3 stamps fixed-rate messages with their intended arrival (see
+/// [`crate::publisher`]); version 2 stamped them when they were sent.
+pub(crate) const SCHEMA: &str = "volts-stress-bench/v4";
+/// Schemas whose fixed-rate latency starts at the send.
+const SEND_STAMPED: [Option<&str>; 3] = [
+    None,
+    Some("volts-stress-bench/v1"),
+    Some("volts-stress-bench/v2"),
+];
+
+/// Latency percentiles, `None` where [`rank`] finds too few samples. Reports before version 2
+/// used the camel-case names.
+#[derive(Debug, Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Pct {
+    pub n: u64,
+    #[serde(alias = "p50Ms", deserialize_with = "nullable")]
+    pub p50_ms: Option<f64>,
+    #[serde(alias = "p90Ms", deserialize_with = "nullable")]
+    pub p90_ms: Option<f64>,
+    #[serde(alias = "p99Ms", deserialize_with = "nullable")]
+    pub p99_ms: Option<f64>,
+    #[serde(alias = "p999Ms", deserialize_with = "nullable")]
+    pub p999_ms: Option<f64>,
+    #[serde(alias = "maxMs")]
+    pub max_ms: f64,
+}
+
+/// Accepts `null` but, unlike a plain `Option`, not a missing field.
+fn nullable<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Error> {
+    serde::Deserialize::deserialize(d)
+}
+
+/// The zero-based rank of quantile `q` among `n` samples. `None` when the samples cannot
+/// tell it from the maximum: at least one in `1 / (1 - q)` must lie beyond it, so p99 takes
+/// 100 samples and p99.9 takes 1,000.
+pub(crate) fn rank(n: u64, q: f64) -> Option<u64> {
+    let rank = (n.saturating_sub(1) as f64 * q).round() as u64;
+    (n as f64 * (1.0 - q) > 1.0 - 1e-9 && rank + 1 < n).then_some(rank)
+}
+
+/// A percentile as printed.
+pub(crate) fn show_ms(v: Option<f64>, n: u64) -> String {
+    match v {
+        Some(ms) => format!("{ms:.3} ms"),
+        None => insufficient(n),
+    }
+}
+
+pub(crate) fn insufficient(n: u64) -> String {
+    format!("insufficient samples (n={n})")
+}
+
+impl Pct {
+    /// From `n` samples whose value at a zero-based rank is `at`.
+    pub fn of(n: u64, max_ms: f64, at: impl Fn(u64) -> f64) -> Self {
+        let pick = |q: f64| rank(n, q).map(&at);
+        Self {
+            n,
+            p50_ms: pick(0.50),
+            p90_ms: pick(0.90),
+            p99_ms: pick(0.99),
+            p999_ms: pick(0.999),
+            max_ms,
+        }
+    }
+
+    pub fn p50(&self) -> String {
+        show_ms(self.p50_ms, self.n)
+    }
+
+    pub fn p99(&self) -> String {
+        show_ms(self.p99_ms, self.n)
+    }
+
+    pub fn p999(&self) -> String {
+        show_ms(self.p999_ms, self.n)
+    }
+
+    /// The p99, or the maximum of a sample too small to have one.
+    fn tail_ms(&self) -> f64 {
+        self.p99_ms.unwrap_or(self.max_ms)
+    }
+
+    /// Without the percentiles an older report should not have had.
+    fn supported(self) -> Self {
+        let keep = |q: f64, v: Option<f64>| rank(self.n, q).and(v);
+        Self {
+            p50_ms: keep(0.50, self.p50_ms),
+            p90_ms: keep(0.90, self.p90_ms),
+            p99_ms: keep(0.99, self.p99_ms),
+            p999_ms: keep(0.999, self.p999_ms),
+            ..self
+        }
+    }
+}
+
+pub(crate) fn percentiles(samples: &mut [u32], max_ns: u64) -> Pct {
+    if samples.is_empty() {
+        return Pct::default();
+    }
+    samples.sort_unstable();
+    let max_ns = max_ns.max(*samples.last().unwrap_or(&0) as u64);
+    Pct::of(samples.len() as u64, max_ns as f64 / 1e6, |rank| {
+        samples[rank as usize] as f64 / 1e6
+    })
+}
+
+/// The reader whose own p99 (or maximum) is highest; a pooled distribution hides a single slow one.
+pub(crate) fn worst_reader(readers: impl IntoIterator<Item = Pct>) -> Pct {
+    readers
+        .into_iter()
+        .max_by(|a, b| a.tail_ms().total_cmp(&b.tail_ms()))
+        .unwrap_or_default()
+}
+
+// ---------------------------------------------------------------------------
+// Ramp
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub(crate) struct RampStep {
+    pub offered: String,
+    pub offered_rate: f64,
+    pub intended: u64,
+    pub submitted: u64,
+    pub published: u64,
+    pub refused: u64,
+    pub unresolved: u64,
+    pub observed: u64,
+    pub achieved_in: f64,
+    pub fanout_out: f64,
+    /// Intended arrival to delivery (submission to delivery when unthrottled), all readers.
+    pub latency: Pct,
+    pub worst_reader: Pct,
+    /// Intended arrival to submission: how much of `latency` was spent waiting to send.
+    pub send_lag: Pct,
+    pub window_blocked_ms: f64,
+    pub drops: u64,
+    pub broker_rejected: u64,
+    pub errors: u64,
+    pub cpu_pct: f64,
+    pub rss_mb: f64,
+    /// Runs of missing ids.
+    pub gaps: u64,
+    pub duplicates: u64,
+    /// Out of order, unannounced or altered deliveries.
+    pub mismatched: u64,
+}
+
+impl RampStep {
+    fn lossless(&self) -> bool {
+        self.drops == 0
+            && self.errors == 0
+            && self.unresolved == 0
+            && self.duplicates == 0
+            && self.mismatched == 0
+    }
+
+    /// Lossless at the offered rate with p99 under `limit_ms`.
+    fn qualifies(&self, limit_ms: f64) -> bool {
+        self.lossless()
+            && self.latency.p99_ms.is_some_and(|p99| p99 < limit_ms)
+            && self.achieved_in >= 0.95 * self.offered_rate
+    }
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub(crate) struct RampConfigResult {
+    pub mode: String,
+    pub subscribers: usize,
+    pub steps: Vec<RampStep>,
+    pub healthy_1ms: Option<f64>,
+    pub healthy_5ms: Option<f64>,
+    pub knee: Option<String>,
+    pub breaking_point: Option<String>,
+    pub max_sustained_in: f64,
+    pub max_fanout_out: f64,
+    pub audit_failures: Vec<String>,
+    pub peak_rss_mb: f64,
+}
+
+/// The fixed-rate step with the highest offered rate that qualifies at `limit_ms`.
+fn operating_point(steps: &[RampStep], limit_ms: f64) -> Option<&RampStep> {
+    steps
+        .iter()
+        .filter(|s| s.offered_rate > 0.0 && s.qualifies(limit_ms))
+        .max_by(|a, b| a.offered_rate.total_cmp(&b.offered_rate))
+}
+
+pub(crate) fn analyze_ramp(mode: &str, subs: usize, steps: Vec<RampStep>) -> RampConfigResult {
+    let mut knee = None;
+    for w in steps.windows(2) {
+        let (a, b) = (&w[0], &w[1]);
+        let (Some(before), Some(after)) = (a.latency.p99_ms, b.latency.p99_ms) else {
+            continue;
+        };
+        if after > (before * 2.0).max(1.0) {
+            knee = Some(format!(
+                "{} → {} msg/s offered: p99 {before:.3} → {after:.3} ms",
+                a.offered, b.offered
+            ));
+            break;
+        }
+    }
+    let breaking_point = steps
+        .iter()
+        .find(|s| {
+            !s.lossless()
+                || s.latency.tail_ms() > 50.0
+                || (s.offered_rate > 0.0 && s.achieved_in < 0.9 * s.offered_rate)
+        })
+        .map(|s| {
+            format!(
+                "offered {} msg/s: achieved {:.0}/s in, p99 {}, drops {}, unresolved {}, broker CPU {:.0}%",
+                s.offered, s.achieved_in, s.latency.p99(), s.drops, s.unresolved, s.cpu_pct
+            )
+        });
+    let lossless = || steps.iter().filter(|s| s.lossless());
+    RampConfigResult {
+        mode: mode.into(),
+        subscribers: subs,
+        healthy_1ms: operating_point(&steps, 1.0).map(|s| s.achieved_in),
+        healthy_5ms: operating_point(&steps, 5.0).map(|s| s.achieved_in),
+        knee,
+        breaking_point,
+        max_sustained_in: lossless().map(|s| s.achieved_in).fold(0.0, f64::max),
+        max_fanout_out: lossless().map(|s| s.fanout_out).fold(0.0, f64::max),
+        steps,
+        audit_failures: Vec::new(),
+        peak_rss_mb: 0.0,
+    }
+}
+
+/// One suite case per ramp config. Rate, latency and volumes all describe the operating
+/// point; without one the case fails and reports none.
+pub(crate) fn analyze_ramp_case(r: &RampConfigResult) -> CaseResult {
+    let id = format!("ramp.{}.{}sub", r.mode, r.subscribers);
+    let mut c = CaseResult::new(&id, "E2E at the operating point");
+    let point = operating_point(&r.steps, 5.0);
+    match point {
+        Some(s) => {
+            c.latency = s.latency;
+            c.latency_metric = format!("intended arrival to delivery at {} msg/s", s.offered);
+            c.published = s.published;
+            c.delivered = s.observed;
+            c.ingress_per_sec = s.achieved_in;
+            c.egress_per_sec = s.fanout_out;
+            c.broker_cpu_pct = s.cpu_pct;
+        }
+        None => {
+            c.latency_metric = "no qualifying step".into();
+            c.failures.push(
+                "no fixed-rate step qualified (lossless, at least 95% of the offered rate, p99 under 5 ms)"
+                    .into(),
+            );
+        }
+    }
+    for s in &r.steps {
+        c.drops += s.drops;
+        c.gaps += s.gaps;
+        c.duplicates += s.duplicates;
+        c.errors += s.errors;
+        c.check(
+            s.broker_rejected == 0,
+            format!(
+                "step {}: broker rejected {} frames",
+                s.offered, s.broker_rejected
+            ),
+        );
+    }
+    c.peak_rss_mb = r.peak_rss_mb;
+    for f in &r.audit_failures {
+        c.failures.push(f.clone());
+    }
+    c.summary = format!(
+        "healthy ceiling p99<1 ms {} / p99<5 ms {}; peak lossless ingress {:.0} msg/s (any latency); knee {}; breaking point {}",
+        fmt_rate(r.healthy_1ms),
+        fmt_rate(r.healthy_5ms),
+        r.max_sustained_in,
+        r.knee.as_deref().unwrap_or("not reached"),
+        r.breaking_point.as_deref().unwrap_or("not reached"),
+    );
+    c.details = serde_json::json!({
+        "operatingPoint": point,
+        "healthy1ms": r.healthy_1ms,
+        "healthy5ms": r.healthy_5ms,
+        "maxSustainedIn": r.max_sustained_in,
+        "maxFanoutOut": r.max_fanout_out,
+        "knee": r.knee,
+        "breakingPoint": r.breaking_point,
+    });
+    c
+}
+
+fn fmt_rate(v: Option<f64>) -> String {
+    v.map(|x| format!("{x:.0} msg/s"))
+        .unwrap_or_else(|| "none".into())
+}
+
+/// A latency in a table column that names its unit.
+pub(crate) fn cell(ms: Option<f64>, n: u64) -> String {
+    match ms {
+        _ if n == 0 => "—".into(),
+        Some(ms) => format!("{ms:.3}"),
+        None => insufficient(n),
+    }
+}
+
+pub(crate) fn ramp_markdown(label: &str, configs: &[RampConfigResult]) -> String {
+    let mut md = String::new();
+    for c in configs {
+        md.push_str(&format!(
+            "\n#### Ramp — `{label}` — {} mode, {} subscriber(s)\n\n",
+            c.mode, c.subscribers
+        ));
+        md.push_str("| Offered (msg/s) | Achieved in (msg/s) | Fanout out (msg/s) | p50 (ms) | p99 (ms) | p99.9 (ms) | max (ms) | Worst reader p99 (ms) | Send lag p99 (ms) | Intended | Submitted | Acked | Refused | Unresolved | Drops | Broker CPU | Broker RSS (MB) |\n");
+        md.push_str("|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n");
+        for s in &c.steps {
+            md.push_str(&format!(
+                "| {} | {:.0} | {:.0} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {:.0}% | {:.0} |\n",
+                s.offered,
+                s.achieved_in,
+                s.fanout_out,
+                cell(s.latency.p50_ms, s.latency.n),
+                cell(s.latency.p99_ms, s.latency.n),
+                cell(s.latency.p999_ms, s.latency.n),
+                cell(Some(s.latency.max_ms), s.latency.n),
+                cell(s.worst_reader.p99_ms, s.worst_reader.n),
+                cell(s.send_lag.p99_ms, s.send_lag.n),
+                s.intended,
+                s.submitted,
+                s.published,
+                s.refused,
+                s.unresolved,
+                s.drops,
+                s.cpu_pct,
+                s.rss_mb
+            ));
+        }
+        md.push_str(&format!(
+            "\n- Healthy SLA ceiling (lossless, p99 < 1 ms): **{}**; (p99 < 5 ms): **{}**\n- Knee: {}\n- Breaking point: {}\n- Max lossless ingress {:.0} msg/s; max fanout egress {:.0} msg/s\n",
+            fmt_rate(c.healthy_1ms),
+            fmt_rate(c.healthy_5ms),
+            c.knee.as_deref().unwrap_or("not reached"),
+            c.breaking_point
+                .as_deref()
+                .unwrap_or("not reached (unthrottled step stayed healthy)"),
+            c.max_sustained_in,
+            c.max_fanout_out
+        ));
+    }
+    md
+}
+
+// ---------------------------------------------------------------------------
+// Baseline comparison
+// ---------------------------------------------------------------------------
+
+/// How much worse than the baseline counts as a regression.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Tolerance {
+    pub pct: f64,
+    /// Latency increases below this are noise whatever their ratio.
+    pub floor_ms: f64,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct Comparison {
+    pub markdown: String,
+    /// Case ids whose p99 or ingress is worse than the baseline allows.
+    pub regressions: Vec<String>,
+    /// Cases that measured latency in one run but not comparably in the other.
+    pub unusable: Vec<String>,
+}
+
+impl Comparison {
+    pub fn passed(&self) -> bool {
+        self.regressions.is_empty() && self.unusable.is_empty()
+    }
+}
+
+struct Measured {
+    latency: Pct,
+    ingress: f64,
+    passed: bool,
+}
+
+fn measured(case: &Value) -> Result<Measured, String> {
+    let latency = case.get("latency").ok_or("has no `latency`")?;
+    let latency: Pct =
+        serde_json::from_value(latency.clone()).map_err(|e| format!("`latency`: {e}"))?;
+    Ok(Measured {
+        latency: latency.supported(),
+        ingress: case
+            .get("ingressPerSec")
+            .and_then(Value::as_f64)
+            .ok_or("has no `ingressPerSec`")?,
+        passed: case.get("passed").and_then(Value::as_bool).unwrap_or(true),
+    })
+}
+
+fn cases(report: &Value) -> Result<Vec<(&str, &Value)>, String> {
+    report
+        .get("cases")
+        .and_then(Value::as_array)
+        .ok_or("has no `cases`")?
+        .iter()
+        .map(|c| {
+            let id = c.get("id").and_then(Value::as_str);
+            Ok((id.ok_or("has a case without an `id`")?, c))
+        })
+        .collect()
+}
+
+/// Compare the cases of `current` with the same cases of `baseline`.
+pub(crate) fn compare(
+    baseline: &Value,
+    current: &Value,
+    tolerance: Tolerance,
+) -> Result<Comparison, String> {
+    let base: HashMap<&str, &Value> = cases(baseline)
+        .map_err(|e| format!("baseline {e}"))?
+        .into_iter()
+        .collect();
+    let mut current_cases = cases(current).map_err(|e| format!("this run {e}"))?;
+    current_cases.sort_by_key(|(id, _)| *id);
+    let mut out = Comparison::default();
+    let mut md = String::from(
+        "| Case | Baseline p99 (ms) | Current p99 (ms) | Δ p99 | Baseline ingress (/s) | Current ingress (/s) | Δ ingress | Result |\n|---|---:|---:|---:|---:|---:|---:|---|\n",
+    );
+    for (id, case) in &current_cases {
+        let now = measured(case).map_err(|e| format!("this run: `{id}` {e}"))?;
+        let Some(was) = base.get(id) else {
+            md.push_str(&format!(
+                "| `{id}` | — | {} | — | — | {:.0} | — | new |\n",
+                cell(now.latency.p99_ms, now.latency.n),
+                now.ingress
+            ));
+            continue;
+        };
+        let was = measured(was).map_err(|e| format!("baseline: `{id}` {e}"))?;
+        if (now.latency.n == 0) != (was.latency.n == 0) {
+            let which = if now.latency.n == 0 {
+                "this run"
+            } else {
+                "the baseline"
+            };
+            out.unusable
+                .push(format!("`{id}`: {which} has no latency samples"));
+            md.push_str(&format!(
+                "| `{id}` | {} | {} | — | {:.0} | {:.0} | — | **NOT COMPARABLE** |\n",
+                cell(was.latency.p99_ms, was.latency.n),
+                cell(now.latency.p99_ms, now.latency.n),
+                was.ingress,
+                now.ingress
+            ));
+            continue;
+        }
+        // Samples too small for a p99 on either side are judged by their maximum.
+        let (what, was_ms, now_ms) = match (was.latency.p99_ms, now.latency.p99_ms) {
+            (Some(was), Some(now)) => ("p99", was, now),
+            _ => ("max", was.latency.max_ms, now.latency.max_ms),
+        };
+        let shown = |ms: f64, n: u64| match what {
+            "max" if n > 0 => format!("max {ms:.3} of {n}"),
+            _ => cell(Some(ms), n),
+        };
+        let slower = now_ms - was_ms;
+        let allowed = (was_ms * tolerance.pct / 100.0).max(tolerance.floor_ms);
+        let mut why = Vec::new();
+        if slower > allowed {
+            why.push(what);
+        }
+        if now.ingress < was.ingress * (1.0 - tolerance.pct / 100.0) {
+            why.push("ingress");
+        }
+        if was.passed && !now.passed {
+            why.push("case now fails");
+        }
+        let verdict = if why.is_empty() {
+            "ok".to_string()
+        } else {
+            out.regressions.push(format!("`{id}` ({})", why.join(", ")));
+            format!("**REGRESSION** ({})", why.join(", "))
+        };
+        md.push_str(&format!(
+            "| `{id}` | {} | {} | {slower:+.3} ms ({}) | {:.0} | {:.0} | {} | {verdict} |\n",
+            shown(was_ms, was.latency.n),
+            shown(now_ms, now.latency.n),
+            relative(was_ms, now_ms),
+            was.ingress,
+            now.ingress,
+            relative(was.ingress, now.ingress),
+        ));
+    }
+    let label = |v: &Value, or: &str| {
+        let l = v.get("label").and_then(Value::as_str);
+        l.unwrap_or(or).to_string()
+    };
+    md.push_str(&format!(
+        "\n_{} → {}: {} cases, {} regressed, {} not comparable. Tolerance {:.0}% (latency floor {} ms)._\n",
+        label(baseline, "baseline"),
+        label(current, "current"),
+        current_cases.len(),
+        out.regressions.len(),
+        out.unusable.len(),
+        tolerance.pct,
+        tolerance.floor_ms,
+    ));
+    let schema = |v: &Value| v.get("schema").and_then(Value::as_str).map(str::to_string);
+    if schema(baseline) != schema(current) {
+        let note = if SEND_STAMPED.contains(&schema(baseline).as_deref()) {
+            " Since v3, fixed-rate latency starts at the intended arrival instead of the send, so this run's numbers include send delay the baseline left out."
+        } else {
+            ""
+        };
+        md.push_str(&format!(
+            "\n_The baseline's schema is {}, this run's is {}.{note}_\n",
+            schema(baseline).unwrap_or_else(|| "unknown".into()),
+            schema(current).unwrap_or_else(|| "unknown".into()),
+        ));
+    }
+    out.markdown = md;
+    Ok(out)
+}
+
+fn relative(was: f64, now: f64) -> String {
+    if was > 0.0 {
+        format!("{:+.1}%", (now - was) / was * 100.0)
+    } else {
+        "—".into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    const TOLERANCE: Tolerance = Tolerance {
+        pct: 25.0,
+        floor_ms: 0.05,
+    };
+
+    /// A report built the way a run builds one, from serialized case records.
+    fn report(label: &str, p99_ms: f64, ingress: f64) -> Value {
+        let mut c = CaseResult::new("fanout.durable.10sub", "E2E");
+        c.latency = Pct {
+            n: 1_000,
+            p50_ms: Some(0.2),
+            p90_ms: Some(0.4),
+            p99_ms: Some(p99_ms),
+            p999_ms: Some(p99_ms * 2.0),
+            max_ms: p99_ms * 3.0,
+        };
+        c.ingress_per_sec = ingress;
+        c.passed = true;
+        json!({"schema": SCHEMA, "label": label, "cases": [c]})
+    }
+
+    #[test]
+    fn an_injected_regression_in_a_real_record_fails_the_comparison() {
+        let base = report("base", 1.0, 20_000.0);
+        let same = compare(&base, &report("same", 1.1, 19_500.0), TOLERANCE).unwrap();
+        assert!(same.passed(), "{}", same.markdown);
+
+        let slower = compare(&base, &report("slow", 1.6, 20_000.0), TOLERANCE).unwrap();
+        assert!(!slower.passed());
+        assert_eq!(slower.regressions, ["`fanout.durable.10sub` (p99)"]);
+        assert!(slower.markdown.contains("+0.600 ms (+60.0%)"));
+        assert!(slower.markdown.contains("**REGRESSION** (p99)"));
+
+        let fewer = compare(&base, &report("fewer", 1.0, 10_000.0), TOLERANCE).unwrap();
+        assert_eq!(fewer.regressions, ["`fanout.durable.10sub` (ingress)"]);
+    }
+
+    #[test]
+    fn sub_floor_noise_on_a_fast_case_is_not_a_regression() {
+        let c = compare(
+            &report("base", 0.05, 1.0),
+            &report("now", 0.09, 1.0),
+            TOLERANCE,
+        );
+        assert!(c.unwrap().passed());
+    }
+
+    #[test]
+    fn historical_camel_case_reports_still_compare() {
+        let base = json!({"label": "old", "cases": [{
+            "id": "fanout.durable.10sub",
+            "ingressPerSec": 20_000.0,
+            "latency": {"n": 900, "p50Ms": 0.1, "p90Ms": 0.2, "p99Ms": 1.0, "p999Ms": 2.0, "maxMs": 3.0},
+        }]});
+        let c = compare(&base, &report("new", 2.0, 20_000.0), TOLERANCE).unwrap();
+        assert_eq!(c.regressions.len(), 1);
+        assert!(c.markdown.contains("schema is unknown"));
+        assert!(c.markdown.contains("Since v3"));
+    }
+
+    #[test]
+    fn samples_too_small_for_a_p99_are_compared_by_their_maximum() {
+        let few = |max_ms: f64| {
+            let mut c = CaseResult::new("wal.recovery.10k", "recovery");
+            c.latency = Pct::of(3, max_ms, |_| max_ms);
+            json!({"schema": SCHEMA, "cases": [c]})
+        };
+        let c = compare(&few(100.0), &few(180.0), TOLERANCE).unwrap();
+        assert_eq!(c.regressions, ["`wal.recovery.10k` (max)"]);
+        assert!(c.markdown.contains("max 180.000 of 3"), "{}", c.markdown);
+        assert!(compare(&few(100.0), &few(110.0), TOLERANCE)
+            .unwrap()
+            .passed());
+
+        // A version 3 report gave the maximum of three samples as their p99.
+        let mut old = few(100.0);
+        old["schema"] = json!("volts-stress-bench/v3");
+        old["cases"][0]["latency"]["p99_ms"] = json!(100.0);
+        let c = compare(&old, &few(110.0), TOLERANCE).unwrap();
+        assert!(c.markdown.contains("max 100.000 of 3"), "{}", c.markdown);
+        assert!(!c.markdown.contains("Since v3"));
+    }
+
+    #[test]
+    fn a_percentile_needs_a_sample_beyond_it() {
+        for (q, least) in [(0.5, 3), (0.9, 10), (0.99, 100), (0.999, 1_000)] {
+            assert_eq!(rank(least - 1, q), None, "p{q} of {}", least - 1);
+            let rank = rank(least, q).unwrap();
+            assert!(rank + 1 < least, "p{q} of {least} is the maximum");
+        }
+        assert_eq!(rank(0, 0.5), None);
+
+        let few = percentiles(&mut [1_000_000, 2_000_000, 3_000_000], 0);
+        assert_eq!(few.p50(), "2.000 ms");
+        assert_eq!(few.p99(), "insufficient samples (n=3)");
+        assert_eq!(few.p999(), "insufficient samples (n=3)");
+        assert_eq!(few.max_ms, 3.0);
+        let json = serde_json::to_value(few).unwrap();
+        assert!(json["p99_ms"].is_null() && json["p50_ms"] == 2.0);
+    }
+
+    #[test]
+    fn missing_values_are_errors_not_blanks() {
+        let good = report("now", 1.0, 1.0);
+        let mut no_p99 = report("base", 1.0, 1.0);
+        no_p99["cases"][0]["latency"]
+            .as_object_mut()
+            .unwrap()
+            .remove("p99_ms");
+        let err = compare(&no_p99, &good, TOLERANCE).unwrap_err();
+        assert!(
+            err.contains("fanout.durable.10sub") && err.contains("p99_ms"),
+            "{err}"
+        );
+        assert!(compare(&json!({}), &good, TOLERANCE).is_err());
+
+        let mut unmeasured = report("base", 0.0, 1.0);
+        unmeasured["cases"][0]["latency"]["n"] = json!(0);
+        let c = compare(&unmeasured, &good, TOLERANCE).unwrap();
+        assert!(!c.passed() && c.regressions.is_empty());
+        assert!(c.markdown.contains("NOT COMPARABLE"));
+    }
+
+    fn step(offered: f64, achieved: f64, p99_ms: f64) -> RampStep {
+        RampStep {
+            offered: if offered > 0.0 {
+                offered.to_string()
+            } else {
+                "max".into()
+            },
+            offered_rate: offered,
+            published: achieved as u64,
+            observed: achieved as u64,
+            achieved_in: achieved,
+            fanout_out: achieved,
+            latency: Pct {
+                n: 100,
+                p99_ms: Some(p99_ms),
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_ramp_case_reports_rate_and_latency_from_the_same_step() {
+        let steps = vec![
+            step(1_000.0, 1_000.0, 0.4),
+            step(10_000.0, 10_000.0, 3.0),
+            step(50_000.0, 50_000.0, 80.0),
+            step(0.0, 90_000.0, 200.0),
+        ];
+        let r = analyze_ramp("volatile", 1, steps);
+        assert_eq!(
+            (r.healthy_1ms, r.healthy_5ms),
+            (Some(1_000.0), Some(10_000.0))
+        );
+        let c = analyze_ramp_case(&r);
+        assert!(c.failures.is_empty());
+        assert_eq!((c.ingress_per_sec, c.latency.p99_ms), (10_000.0, Some(3.0)));
+        assert_eq!(c.published, 10_000);
+        assert_eq!(c.details["maxSustainedIn"], 90_000.0);
+    }
+
+    #[test]
+    fn a_ramp_without_a_qualifying_step_fails_and_reports_no_latency() {
+        let mut lossy = step(1_000.0, 1_000.0, 0.4);
+        lossy.unresolved = 1;
+        let steps = vec![lossy, step(10_000.0, 4_000.0, 1.0), step(0.0, 9_000.0, 7.0)];
+        let c = analyze_ramp_case(&analyze_ramp("durable", 10, steps));
+        assert_eq!(c.latency_metric, "no qualifying step");
+        assert_eq!((c.latency.n, c.ingress_per_sec), (0, 0.0));
+        assert_eq!(c.failures.len(), 1);
+    }
+
+    #[test]
+    fn a_step_that_lost_repeated_or_altered_a_message_does_not_qualify() {
+        let good = step(1_000.0, 1_000.0, 0.4);
+        assert!(good.qualifies(1.0));
+        for spoil in [
+            |s: &mut RampStep| s.drops = 1,
+            |s: &mut RampStep| s.duplicates = 1,
+            |s: &mut RampStep| s.mismatched = 1,
+            |s: &mut RampStep| s.latency.p99_ms = None,
+        ] {
+            let mut bad = good.clone();
+            spoil(&mut bad);
+            assert!(!bad.qualifies(1.0), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_worst_reader_is_not_averaged_away() {
+        let slow = percentiles(&mut [5_000_000; 100], 5_000_000);
+        let fast = percentiles(&mut [100_000; 100], 100_000);
+        assert_eq!(worst_reader([fast, slow, fast]).p99_ms, Some(5.0));
+    }
+}

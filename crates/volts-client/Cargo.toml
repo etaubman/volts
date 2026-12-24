@@ -3,9 +3,12 @@ name = "volts-client"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Native Rust client with flux.bin.v1 decoder (F5)"
+description = "Native Rust client: flux.bin.v1 decoder (F5) and a failover-aware WebSocket session"
 publish = false
 
 [dependencies]
 volts-protocol = { path = "../volts-protocol" }
 serde_json = { workspace = true }
+tokio = { version = "=1.43.0", features = ["macros", "net", "rt", "sync", "time"] }
+tokio-tungstenite = { version = "=0.21.0", default-features = false, features = ["connect", "stream"] }
+futures-util = { version = "=0.3.31", default-features = false, features = ["sink", "std"] }

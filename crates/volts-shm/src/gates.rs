@@ -1,16 +1,29 @@
 //! X12 verification gate.
 
+#[cfg(target_os = "linux")]
 use std::path::Path;
+#[cfg(target_os = "linux")]
 use std::time::Instant;
 
 use anyhow::{bail, Result};
+#[cfg(target_os = "linux")]
 use serde_json::json;
+#[cfg(target_os = "linux")]
 use volts_protocol::{encode_binary_frame, CommandCode};
 
+#[cfg(target_os = "linux")]
 use crate::ring::{RingError, ShmRing};
+#[cfg(target_os = "linux")]
 use crate::session::local_peer_auth;
+#[cfg(target_os = "linux")]
 use crate::transport::{fallback_ws_available, TransportMode};
 
+#[cfg(not(target_os = "linux"))]
+pub fn verify_x12() -> Result<()> {
+    bail!("X12 BLOCKED: Linux-only shared-memory transport")
+}
+
+#[cfg(target_os = "linux")]
 fn write_evidence(body: serde_json::Value) -> Result<()> {
     let dir = Path::new("target/evidence").join("X12");
     std::fs::create_dir_all(&dir)?;
@@ -18,11 +31,8 @@ fn write_evidence(body: serde_json::Value) -> Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
 pub fn verify_x12() -> Result<()> {
-    if !cfg!(target_os = "linux") {
-        bail!("X12 BLOCKED: Linux-only shared-memory transport");
-    }
-
     let (token, peer) = local_peer_auth("v12-test", 42)?;
     if peer.scope != "ingest" {
         bail!("X12 FAIL: auth scope");

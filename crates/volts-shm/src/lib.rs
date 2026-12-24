@@ -1,11 +1,15 @@
 //! Linux shared-memory colocated transport (Addendum X12).
 
 pub mod gates;
+#[cfg(target_os = "linux")]
 pub mod ring;
+#[cfg(target_os = "linux")]
 pub mod session;
 pub mod transport;
 
+#[cfg(target_os = "linux")]
 pub use ring::{RingError, ShmRing};
+#[cfg(target_os = "linux")]
 pub use session::AuthorizedPeer;
 pub use transport::{select_transport, TransportMode};
 

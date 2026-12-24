@@ -4,46 +4,104 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Volts Console</title>
+    <meta name="theme-color" content="#080B10" />
+    <link rel="icon" href="/favicon.ico" sizes="any" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/site.webmanifest" />
+    <link rel="stylesheet" href="/fonts/volts-fonts.css" />
+    <script>
+      (function () {
+        try {
+          var k = "volts-console-theme";
+          var m = localStorage.getItem(k);
+          var dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+          if (m === "dark") dark = true;
+          else if (m === "light") dark = false;
+          document.documentElement.dataset.theme = dark ? "dark" : "light";
+          document.documentElement.style.colorScheme = dark ? "dark" : "light";
+        } catch (e) {}
+      })();
+    </script>
     <link rel="stylesheet" href="/src/style.css" />
   </head>
-  <body class="theme-dark">
+  <body>
+    <script>
+      (function () {
+        var t = document.documentElement.dataset.theme || "dark";
+        document.body.classList.add(t === "light" ? "theme-light" : "theme-dark");
+      })();
+    </script>
     <a class="skip-link" href="#main">Skip to main content</a>
     <div id="app" class="app-shell">
       <aside id="sidebar" class="sidebar" aria-label="Primary navigation">
-        <div class="brand-block">
-          <div class="brand-mark">V</div>
-          <div>
-            <div class="brand-name">Volts</div>
-            <div class="brand-sub">Operations</div>
+        <div class="brand-block volts-brand">
+          <svg class="volts-symbol" viewBox="0 0 128 96" width="28" height="21" role="img" aria-label="Volts">
+            <g fill="currentColor">
+              <path fill-rule="evenodd" d="M0 0H32L58 52 42 84Z" />
+              <path fill-rule="evenodd" d="M44 0H76L80 8 64 40Z" />
+              <path fill-rule="evenodd" d="M96 0h32l-48 96h-32Z" />
+            </g>
+          </svg>
+          <div class="volts-signature">
+            <svg class="volts-wordmark" viewBox="0 0 519 100" width="78" height="15" aria-hidden="true">
+              <g fill="currentColor">
+                <path fill-rule="evenodd" d="M0 2H28L56 74L85 2H112L71 98H41Z" />
+                <path
+                  fill-rule="evenodd"
+                  d="M44 0H70C99 0 113 15 113 41V59C113 85 99 100 70 100H44C15 100 1 85 1 59V41C1 15 15 0 44 0Z M46 22C34 22 27 28 27 42V58C27 72 34 78 46 78H68C80 78 87 72 87 58V42C87 28 80 22 68 22Z"
+                  transform="translate(111)"
+                />
+                <path fill-rule="evenodd" d="M0 2H26V76H91L80 98H0Z" transform="translate(238)" />
+                <path fill-rule="evenodd" d="M0 2H103L92 24H60V98H34V24H0Z" transform="translate(310)" />
+                <path
+                  fill-rule="evenodd"
+                  d="M104.5 2L94 23H39C31 23 28 26 28 31C28 36 31 38 39 39L74 42C96 44 106 52 106 69C106 88 94 98 70 98H0L10.5 77H68C77 77 80 74 80 69C80 64 77 62 69 61L34 58C12 56 2 48 2 31C2 12 15 2 39 2Z"
+                  transform="translate(413)"
+                />
+              </g>
+            </svg>
+            <span class="volts-sub">Operations</span>
           </div>
         </div>
         <nav class="nav-groups">
           <div class="nav-group">
             <div class="nav-label">Monitor</div>
-            <button type="button" class="nav-item active" data-panel="panel-overview">Overview</button>
-            <button type="button" class="nav-item" data-panel="panel-live">Live Stream</button>
-            <button type="button" class="nav-item" data-panel="panel-metrics">Metrics &amp; Telemetry</button>
+            <button type="button" class="nav-item active" data-panel="panel-overview" data-icon="health">Overview</button>
+            <button type="button" class="nav-item" data-panel="panel-live" data-icon="live-stream">
+              Live Stream &amp; SOW
+            </button>
+            <button type="button" class="nav-item" data-panel="panel-broker" data-icon="broker">Broker Health</button>
+            <button type="button" class="nav-item" data-panel="panel-metrics" data-icon="metrics">
+              Metrics &amp; Telemetry
+            </button>
           </div>
           <div class="nav-group">
             <div class="nav-label">Data &amp; Queries</div>
-            <button type="button" class="nav-item" data-panel="panel-sow">Topics &amp; SOW</button>
-            <button type="button" class="nav-item" data-panel="panel-joins">Views &amp; Joins</button>
-            <button type="button" class="nav-item" data-panel="panel-sql">SQL Studio</button>
+            <button type="button" class="nav-item" data-panel="panel-sow" data-icon="topics">Topics &amp; SOW</button>
+            <button type="button" class="nav-item" data-panel="panel-subscribers" data-icon="subscriber">
+              Subscribers
+            </button>
+            <button type="button" class="nav-item" data-panel="panel-joins" data-icon="database">Views &amp; Joins</button>
+            <button type="button" class="nav-item" data-panel="panel-sql" data-icon="terminal">SQL Studio</button>
           </div>
           <div class="nav-group">
             <div class="nav-label">Operations</div>
-            <button type="button" class="nav-item" data-panel="panel-queues">Queues &amp; DLQ</button>
-            <button type="button" class="nav-item" data-panel="panel-demo">Demo &amp; Load</button>
+            <button type="button" class="nav-item" data-panel="panel-queues" data-icon="queue">Queues &amp; DLQ</button>
+            <button type="button" class="nav-item" data-panel="panel-demo" data-icon="replay">Demo &amp; Load</button>
           </div>
           <div class="nav-group">
             <div class="nav-label">Governance</div>
-            <button type="button" class="nav-item" data-panel="panel-policy">Auth &amp; Policy</button>
-            <button type="button" class="nav-item" data-panel="panel-diagnostics">Diagnostics</button>
+            <button type="button" class="nav-item" data-panel="panel-policy" data-icon="settings">Auth &amp; Policy</button>
+            <button type="button" class="nav-item" data-panel="panel-diagnostics" data-icon="inspect">
+              Diagnostics
+            </button>
           </div>
           <div class="nav-group">
             <div class="nav-label">Verification</div>
-            <button type="button" class="nav-item" data-panel="panel-parity">Parity &amp; Gate Evidence</button>
+            <button type="button" class="nav-item" data-panel="panel-parity" data-icon="snapshot">
+              Parity &amp; Gate Evidence
+            </button>
           </div>
         </nav>
         <button type="button" id="sidebar-collapse" class="sidebar-collapse" aria-label="Collapse sidebar">
@@ -58,11 +116,31 @@
               >connecting…</span
             >
             <label class="topic-select-label">
+              Endpoint
+              <select id="endpoint-select" aria-label="Broker WebSocket endpoint"></select>
+            </label>
+            <label class="topic-select-label">
               Topic
               <select id="topic-select" aria-label="Active topic"></select>
             </label>
           </div>
+          <div class="topbar-telemetry num" id="topbar-telemetry" aria-live="polite">
+            <div class="tel"><span class="tel-k">Health</span><span class="tel-v" id="tel-health">—</span></div>
+            <span class="tel-div" aria-hidden="true"></span>
+            <div class="tel"><span class="tel-k">msg/s</span><span class="tel-v" id="tel-rate">—</span></div>
+            <span class="tel-div" aria-hidden="true"></span>
+            <div class="tel"><span class="tel-k">p50</span><span class="tel-v" id="tel-p50">—</span></div>
+            <span class="tel-div" aria-hidden="true"></span>
+            <div class="tel"><span class="tel-k">p99</span><span class="tel-v" id="tel-p99">—</span></div>
+            <span class="tel-div" aria-hidden="true"></span>
+            <div class="tel"><span class="tel-k">Topics</span><span class="tel-v" id="tel-topics">—</span></div>
+            <span class="tel-div" aria-hidden="true"></span>
+            <div class="tel"><span class="tel-k">Subs</span><span class="tel-v" id="tel-subs">—</span></div>
+            <span class="tel-div" aria-hidden="true"></span>
+            <div class="tel"><span class="tel-k">Drops</span><span class="tel-v" id="tel-drops">—</span></div>
+          </div>
           <div class="topbar-right">
+            <button type="button" id="live-pause-toggle" class="btn-sm live-pause-toggle" aria-pressed="false" title="Pause live updates (Space)">Pause</button>
             <button type="button" id="cmd-palette-open" class="kbd-btn" title="Command palette (Ctrl+K)">
               ⌘K
             </button>
@@ -70,10 +148,19 @@
               Inspector
             </button>
             <span id="live-indicator" class="live-pill live">LIVE</span>
-            <button type="button" id="theme-toggle" class="icon-btn" aria-label="Toggle theme">◐</button>
+            <button
+              type="button"
+              id="theme-toggle"
+              class="icon-btn theme-toggle"
+              aria-label="Cycle theme (light, dark, system)"
+              title="Theme (T)"
+            >
+              <span class="theme-icon" id="theme-icon">◐</span>
+              <span class="theme-label" id="theme-toggle-label">Dark</span>
+            </button>
           </div>
         </header>
-        <main id="main" role="main" class="workspace" tabindex="0">
+        <main id="main" role="main" class="workspace inspector-closed" tabindex="0">
           <div class="workspace-panels">
           <section
             id="panel-overview"
@@ -82,26 +169,96 @@
             aria-labelledby="nav-overview"
             tabindex="0"
           >
-            <div class="kpi-strip" id="kpi-strip" aria-live="polite"></div>
-            <div class="two-col">
-              <article class="card">
-                <h2>Cluster health</h2>
-                <div id="cluster-health" class="mono-block"></div>
+            <div class="kpi-strip kpi-strip-8" id="kpi-strip" aria-live="polite"></div>
+            <div class="overview-upper two-col">
+              <article class="card cluster-topology-card">
+                <h2>Broker &amp; Cluster Topology</h2>
+                <div id="cluster-health" class="topology-host"></div>
               </article>
-              <article class="card">
-                <h2>Throughput sparkline</h2>
-                <svg id="spark-throughput" class="spark" viewBox="0 0 200 40" aria-hidden="true"></svg>
+              <article class="card chart-card">
+                <h2>Throughput &amp; Latency</h2>
+                <div class="chart-callouts" id="overview-chart-callouts"></div>
+                <div class="chart-wrap">
+                  <canvas
+                    id="overview-metrics-chart"
+                    class="metrics-chart spark-canvas"
+                    width="640"
+                    height="140"
+                    aria-label="Throughput and latency chart"
+                  ></canvas>
+                  <div id="overview-chart-tooltip" class="chart-tooltip hidden" role="status"></div>
+                </div>
+              </article>
+            </div>
+            <div class="overview-lower two-col">
+              <article class="card overview-split-card">
+                <h2>Active Topics &amp; SOW Summary</h2>
+                <div class="overview-table-wrap">
+                  <table
+                    class="dense-table overview-topics-table kbd-table"
+                    id="overview-topics-table"
+                    aria-label="Topic summary"
+                  >
+                    <colgroup>
+                      <col class="col-status" />
+                      <col class="col-topic" />
+                      <col class="col-spark" />
+                      <col class="col-sow" />
+                      <col class="col-subs" />
+                      <col class="col-drop" />
+                    </colgroup>
+                    <thead>
+                      <tr>
+                        <th scope="col" class="col-status-th" aria-label="Status"><span class="sr-only">Status</span></th>
+                        <th scope="col" data-sort="topic">Topic</th>
+                        <th scope="col" data-sort="msgps">msg/s</th>
+                        <th scope="col" data-sort="sow">SOW keys</th>
+                        <th scope="col" data-sort="subs">Subs</th>
+                        <th scope="col" data-sort="drops">Drops</th>
+                      </tr>
+                    </thead>
+                    <tbody id="overview-topics-body" tabindex="0" aria-label="Topic rows, use arrow keys to navigate"></tbody>
+                  </table>
+                </div>
+              </article>
+              <article class="card overview-split-card">
+                <h2>Live Stream Tape</h2>
+                <div class="overview-table-wrap">
+                  <table class="dense-table" id="overview-tape-table" aria-label="Recent stream frames">
+                    <thead>
+                      <tr>
+                        <th>Op</th>
+                        <th>Topic</th>
+                        <th>Key</th>
+                        <th>Offset</th>
+                        <th>Payload</th>
+                      </tr>
+                    </thead>
+                    <tbody id="overview-tape-body" tabindex="0" aria-label="Tape rows, use arrow keys to inspect"></tbody>
+                  </table>
+                </div>
               </article>
             </div>
           </section>
           <section
             id="panel-live"
-            class="view-panel"
+            class="view-panel view-panel-dense"
             role="tabpanel"
             hidden
             tabindex="0"
           >
-            <div class="toolbar">
+            <div class="panel-head">
+              <h2 class="panel-title">Live Stream &amp; SOW</h2>
+              <span id="live-tape-badge" class="live-pill live" aria-live="polite">LIVE</span>
+            </div>
+            <div class="toolbar panel-toolbar">
+              <input
+                id="stream-filter"
+                type="search"
+                class="filter-input"
+                placeholder="Filter stream (topic, key, text, regex)…"
+                aria-label="Live stream filter"
+              />
               <button type="button" id="tape-pause" class="btn-sm">Pause tape</button>
               <button type="button" id="tape-resume" class="btn-sm" disabled>Resume tape</button>
               <label class="chk">
@@ -110,29 +267,35 @@
               </label>
               <button type="button" id="reconnect" class="btn-sm">Reconnect</button>
             </div>
-            <div class="tape-wrap">
-              <table class="dense-table" id="tape-table" aria-label="Live event tape">
+            <div class="tape-wrap dense-scroll">
+              <table class="dense-table kbd-table" id="tape-table" aria-label="Live event tape">
                 <thead>
                   <tr>
                     <th>Time</th>
                     <th>Op</th>
                     <th>Topic</th>
                     <th>Key</th>
+                    <th>Offset</th>
+                    <th>Δ ms</th>
                     <th>Summary</th>
                   </tr>
                 </thead>
-                <tbody id="tape"></tbody>
+                <tbody id="tape" tabindex="0" aria-label="Stream rows, click to inspect"></tbody>
               </table>
             </div>
           </section>
-          <section id="panel-sow" class="view-panel" role="tabpanel" hidden tabindex="0">
-            <div class="toolbar">
+          <section id="panel-sow" class="view-panel view-panel-dense" role="tabpanel" hidden tabindex="0">
+            <div class="panel-head">
+              <h2 class="panel-title">Topics &amp; SOW</h2>
+              <span id="sow-live-badge" class="live-pill live" aria-live="polite">LIVE</span>
+            </div>
+            <div class="toolbar panel-toolbar">
               <div class="filter-row">
                 <input
                   id="filter-expr"
                   type="text"
                   class="filter-input"
-                  value="/region = 'EMEA' AND /status = 'WORKING'"
+                  value="/status = 'WORKING'"
                   aria-label="SOW filter expression"
                 />
                 <button type="button" id="filter-apply" class="btn-sm">Apply</button>
@@ -145,8 +308,28 @@
                 <button type="button" id="wb-delete" class="btn-sm danger">Delete</button>
               </div>
             </div>
-            <div class="grid-wrap">
-              <table id="sow-grid" class="dense-table" aria-label="Working orders">
+            <input
+              id="sow-grid-search"
+              type="search"
+              class="filter-input sow-grid-search"
+              placeholder="Search SOW rows (key, region, desk)…"
+              aria-label="SOW grid search"
+            />
+            <div class="topics-wrap dense-scroll">
+              <table class="dense-table kbd-table" id="topics-table" aria-label="Topic throughput and SOW">
+                <thead>
+                  <tr>
+                    <th scope="col" data-sort="topic">Topic</th>
+                    <th scope="col" data-sort="msgps">msg/s</th>
+                    <th scope="col" data-sort="sow">SOW rows</th>
+                    <th scope="col" data-sort="subs">Subscribers</th>
+                  </tr>
+                </thead>
+                <tbody id="topics-table-body" tabindex="0" aria-label="Topic rows, click to inspect"></tbody>
+              </table>
+            </div>
+            <div class="grid-wrap dense-scroll">
+              <table id="sow-grid" class="dense-table kbd-table" aria-label="Working orders">
                 <thead>
                   <tr>
                     <th scope="col">Key</th>
@@ -160,81 +343,216 @@
               </table>
             </div>
           </section>
-          <section id="panel-joins" class="view-panel" role="tabpanel" hidden tabindex="0">
-            <h2>Incremental views and joins</h2>
-            <div id="join-lineage" class="mono-block" aria-live="polite">watermark: —</div>
-            <h3>Grouped aggregates</h3>
-            <table class="dense-table" id="grouped-table">
-              <thead>
-                <tr>
-                  <th>Desk</th>
-                  <th>Currency</th>
-                  <th>Count</th>
-                  <th>Sum Qty</th>
-                  <th>Min</th>
-                  <th>Max</th>
-                  <th>Avg</th>
-                </tr>
-              </thead>
-              <tbody id="joins-view"></tbody>
-            </table>
-            <h3>Join lineage rows</h3>
-            <table class="dense-table" id="joined-table">
-              <thead>
-                <tr>
-                  <th>Order</th>
-                  <th>Desk</th>
-                  <th>Symbol</th>
-                  <th>Qty</th>
-                  <th>Sec price</th>
-                </tr>
-              </thead>
-              <tbody id="joined-rows"></tbody>
-            </table>
+          <section
+            id="panel-joins"
+            class="view-panel view-panel-dense panel-stack-fill"
+            role="tabpanel"
+            hidden
+            tabindex="0"
+          >
+            <div class="panel-head">
+              <h2 class="panel-title">Views &amp; Joins</h2>
+              <p class="hint panel-hint">Incremental aggregates and join lineage for the active topic</p>
+            </div>
+            <article class="card secondary-card">
+              <h2>Watermark &amp; lineage</h2>
+              <pre id="join-lineage" class="mono-block num" aria-live="polite">watermark: —</pre>
+            </article>
+            <article class="card secondary-card">
+              <h2>Grouped aggregates</h2>
+              <div class="metrics-table-wrap dense-scroll joins-table-wrap panel-fill">
+                <table class="dense-table kbd-table" id="grouped-table" aria-label="Grouped view aggregates">
+                  <thead>
+                    <tr>
+                      <th>Desk</th>
+                      <th>Currency</th>
+                      <th>Count</th>
+                      <th>Sum Qty</th>
+                      <th>Min</th>
+                      <th>Max</th>
+                      <th>Avg</th>
+                    </tr>
+                  </thead>
+                  <tbody id="joins-view"></tbody>
+                </table>
+              </div>
+            </article>
+            <article class="card secondary-card">
+              <h2>Join lineage rows</h2>
+              <div class="metrics-table-wrap dense-scroll joins-table-wrap panel-fill">
+                <table class="dense-table kbd-table" id="joined-table" aria-label="Join result rows">
+                  <thead>
+                    <tr>
+                      <th>Order</th>
+                      <th>Desk</th>
+                      <th>Symbol</th>
+                      <th>Qty</th>
+                      <th>Sec price</th>
+                    </tr>
+                  </thead>
+                  <tbody id="joined-rows"></tbody>
+                </table>
+              </div>
+            </article>
           </section>
-          <section id="panel-sql" class="view-panel" role="tabpanel" hidden tabindex="0">
-            <h2>read-only SQL</h2>
-            <p class="hint">Explain plans, cancel long scans, no mutations.</p>
-            <textarea id="sql-input" rows="5" aria-label="SQL query"
-              >SELECT order_key, region, status FROM orders WHERE /status = 'WORKING' LIMIT 25</textarea
-            >
-            <div class="toolbar">
+          <section id="panel-sql" class="view-panel sql-studio" role="tabpanel" hidden tabindex="0">
+            <div class="panel-head">
+              <h2 class="panel-title">SQL Studio</h2>
+              <p class="hint panel-hint">Read-only queries · explain plans · no mutations</p>
+            </div>
+            <div id="sql-preset-chips" class="sql-preset-chips" role="group" aria-label="Query templates"></div>
+            <div class="sql-editor-shell">
+              <div class="sql-editor-bar">
+                <textarea id="sql-input" class="sql-input" rows="5" aria-label="SQL query" spellcheck="false"
+                  >SELECT order_key, region, status, filled FROM td.orders LIMIT 25</textarea
+                >
+              </div>
+              <div class="sql-status-bar" aria-live="polite">
+                <span id="sql-row-count" class="sql-stat">rows —</span>
+                <span class="sql-stat-div" aria-hidden="true"></span>
+                <span id="sql-elapsed" class="sql-stat">elapsed —</span>
+                <span class="kbd-badge sql-run-hint" title="Run query">⌘↵</span>
+              </div>
+            </div>
+            <div class="toolbar sql-toolbar">
               <button id="sql-run" type="button" class="btn-sm primary">Run</button>
               <button id="sql-explain" type="button" class="btn-sm">Explain</button>
               <button id="sql-cancel" type="button" class="btn-sm" disabled>Cancel</button>
-              <button id="sql-export-csv" type="button" class="btn-sm">CSV</button>
-              <button id="sql-export-json" type="button" class="btn-sm">JSON</button>
-              <span id="sql-timing" class="badge"></span>
+              <span class="sql-export-group">
+                <button id="sql-export-csv" type="button" class="btn-sm">CSV</button>
+                <button id="sql-export-json" type="button" class="btn-sm">JSON</button>
+              </span>
             </div>
-            <div id="sql-plan" class="plan-tree mono-block"></div>
-            <pre id="sql-output"></pre>
-            <table class="dense-table" id="sql-results">
-              <thead><tr id="sql-result-head"></tr></thead>
-              <tbody id="sql-result-body"></tbody>
-            </table>
-            <details>
-              <summary>Query history</summary>
-              <ul id="sql-history" class="history-list"></ul>
-            </details>
+            <div id="sql-plan" class="plan-tree mono-block hidden" hidden></div>
+            <pre id="sql-output" class="sql-status mono-block"></pre>
+            <div class="sql-results-scroll dense-scroll">
+              <table class="dense-table" id="sql-results">
+                <thead><tr id="sql-result-head"></tr></thead>
+                <tbody id="sql-result-body"></tbody>
+              </table>
+            </div>
+            <div class="sql-history-block">
+              <span class="sql-history-label muted">Query history</span>
+              <div id="sql-history" class="history-pills" role="list"></div>
+            </div>
           </section>
-          <section id="panel-queues" class="view-panel" role="tabpanel" hidden tabindex="0">
-            <h2>Durable work queues</h2>
-            <p>Monitor leases, visibility timeouts, retries and DLQ routing.</p>
-            <pre id="queue-monitor" aria-live="polite">DLQ depth: —</pre>
+          <section id="panel-broker" class="view-panel view-panel-dense" role="tabpanel" hidden tabindex="0">
+            <div class="panel-head">
+              <h2 class="panel-title">Broker Health</h2>
+              <p class="hint panel-hint">Ingress throughput, delivery latency, and process queue pressure</p>
+            </div>
+            <div class="two-col">
+              <article class="card secondary-card">
+                <h2>Throughput</h2>
+                <canvas id="spark-broker-throughput" class="spark-canvas" width="400" height="72"></canvas>
+              </article>
+              <article class="card secondary-card">
+                <h2>Delivery latency (µs p50 / p99)</h2>
+                <canvas id="spark-broker-latency" class="spark-canvas" width="400" height="72"></canvas>
+              </article>
+            </div>
+            <article class="card secondary-card">
+              <h2>Queue &amp; memory</h2>
+              <pre id="broker-queue-telemetry" class="mono-block num"></pre>
+            </article>
           </section>
-          <section id="panel-policy" class="view-panel" role="tabpanel" hidden tabindex="0">
-            <h2>Authorization and audit</h2>
-            <p>auth epoch, policy revision and tamper-evident audit trail.</p>
-            <pre id="policy-view" aria-live="polite">auth epoch: —</pre>
+          <section
+            id="panel-subscribers"
+            class="view-panel view-panel-dense panel-stack-fill"
+            role="tabpanel"
+            hidden
+            tabindex="0"
+          >
+            <div class="panel-head">
+              <h2 class="panel-title">Subscribers</h2>
+              <p class="hint panel-hint">
+                Per-topic subscription queues, slow-consumer policy, and backpressure from
+                <code>GET /admin/v1/stats</code>.
+              </p>
+            </div>
+            <input
+              id="subscribers-filter"
+              type="search"
+              class="filter-input"
+              placeholder="Filter subscribers (topic, sid, policy)…"
+              aria-label="Subscribers filter"
+            />
+            <div class="metrics-table-wrap dense-scroll panel-fill">
+              <table class="dense-table kbd-table" aria-label="Active subscriptions">
+                <thead>
+                  <tr>
+                    <th>Topic</th>
+                    <th>SID</th>
+                    <th>Queue</th>
+                    <th>Policy</th>
+                    <th>Held bytes</th>
+                    <th>Dropped</th>
+                    <th>State</th>
+                  </tr>
+                </thead>
+                <tbody id="subscribers-table-body"></tbody>
+              </table>
+            </div>
           </section>
-          <section id="panel-metrics" class="view-panel" role="tabpanel" hidden tabindex="0">
-            <h2>Broker metrics</h2>
-            <div class="metrics-toolbar">
+          <section
+            id="panel-queues"
+            class="view-panel view-panel-dense panel-stack-fill"
+            role="tabpanel"
+            hidden
+            tabindex="0"
+          >
+            <div class="panel-head">
+              <h2 class="panel-title">Queues &amp; DLQ</h2>
+              <p class="hint panel-hint">Leases, visibility timeouts, retries, and dead-letter routing</p>
+            </div>
+            <div class="kpi-strip kpi-strip-dlq">
+              <div class="kpi">
+                <div class="kpi-label">DLQ depth</div>
+                <div class="kpi-value num" id="queue-dlq-depth" aria-live="polite">—</div>
+              </div>
+            </div>
+            <article class="card secondary-card card-stack-fill">
+              <h2>Work queues</h2>
+              <div class="metrics-table-wrap dense-scroll panel-fill">
+                <table class="dense-table kbd-table" id="queues-table" aria-label="Durable queue snapshot">
+                  <thead>
+                    <tr>
+                      <th>Queue</th>
+                      <th>Depth</th>
+                      <th>Inflight</th>
+                      <th>Leased</th>
+                      <th>State</th>
+                    </tr>
+                  </thead>
+                  <tbody id="queues-table-body"></tbody>
+                </table>
+              </div>
+            </article>
+          </section>
+          <section id="panel-policy" class="view-panel view-panel-dense panel-stack-fill" role="tabpanel" hidden tabindex="0">
+            <div class="panel-head">
+              <h2 class="panel-title">Auth &amp; Policy</h2>
+              <p class="hint panel-hint">Auth epoch, policy revision, and tamper-evident audit trail</p>
+            </div>
+            <pre id="policy-view" class="mono-block panel-scroll-fill" aria-live="polite">auth epoch: —</pre>
+          </section>
+          <section
+            id="panel-metrics"
+            class="view-panel view-panel-dense panel-stack-fill"
+            role="tabpanel"
+            hidden
+            tabindex="0"
+          >
+            <div class="panel-head">
+              <h2 class="panel-title">Metrics &amp; Telemetry</h2>
+              <p class="hint panel-hint">Prometheus-style broker counters and gauges · click a row to inspect</p>
+            </div>
+            <div class="metrics-toolbar panel-toolbar">
               <input id="metrics-filter" type="search" placeholder="Filter metrics…" class="filter-input" />
               <div id="metrics-category-chips" class="metrics-chips" role="group" aria-label="Metric categories"></div>
             </div>
-            <div class="metrics-table-wrap">
-              <table class="dense-table" id="metrics-table" aria-label="Prometheus-style metrics">
+            <div class="metrics-table-wrap dense-scroll panel-fill">
+              <table class="dense-table kbd-table" id="metrics-table" aria-label="Prometheus-style metrics">
                 <thead>
                   <tr>
                     <th>Metric</th>
@@ -251,37 +569,37 @@
               <pre id="metrics-raw-json" class="mono-block" aria-live="polite"></pre>
             </details>
           </section>
-          <section id="panel-diagnostics" class="view-panel" role="tabpanel" hidden tabindex="0">
-            <h2>Diagnostics panel</h2>
-            <pre id="diagnostics" aria-live="polite">runtime profile: —</pre>
-            <button type="button" id="diag-bundle" class="btn-sm">Download diagnostic bundle</button>
+          <section id="panel-diagnostics" class="view-panel view-panel-dense panel-stack-fill" role="tabpanel" hidden tabindex="0">
+            <div class="panel-head">
+              <h2 class="panel-title">Diagnostics</h2>
+              <p class="hint panel-hint">Runtime profile, build identity, and operator bundle export</p>
+            </div>
+            <pre id="diagnostics" class="mono-block panel-scroll-fill" aria-live="polite">runtime profile: —</pre>
+            <button type="button" id="diag-bundle" class="btn-sm panel-toolbar">Download diagnostic bundle</button>
           </section>
-          <section id="panel-parity" class="view-panel" role="tabpanel" hidden tabindex="0">
-            <h2>parity evidence viewer</h2>
-            <p>
-              R5 verification gate manifests (C01–C07, G01–G06, U08, X15). External reference broker reference:
-              <code>EXTERNAL_UNATTACHED</code> unless <code>REFERENCE_ENDPOINT</code> is set on the host runner.
-            </p>
-            <pre id="parity-view" aria-live="polite">loading parity evidence…</pre>
+          <section id="panel-parity" class="view-panel view-panel-dense panel-stack-fill" role="tabpanel" hidden tabindex="0">
+            <div class="panel-head">
+              <h2 class="panel-title">Parity &amp; Gate Evidence</h2>
+              <p class="hint panel-hint">R5 verification gate manifests (C01–C07, G01–G06, U08, X15)</p>
+            </div>
+            <pre id="parity-view" class="mono-block panel-scroll-fill" aria-live="polite">loading parity evidence…</pre>
           </section>
           <section id="panel-demo" class="view-panel" role="tabpanel" hidden tabindex="0">
             <h2>Seeded demo &amp; load controls</h2>
             <div class="demo-controls">
-              <button id="pause" type="button" class="btn-sm">Pause source</button>
-              <button id="resume" type="button" class="btn-sm" disabled>Resume source</button>
-              <button id="step" type="button" class="btn-sm">Step once</button>
+              <button id="demo-burst" type="button" class="btn-sm primary">Send demo burst</button>
+              <button id="demo-refresh-metrics" type="button" class="btn-sm">Refresh metrics</button>
             </div>
             <div id="analytics-summary" class="mono-block" aria-live="polite"></div>
           </section>
           </div>
-          <aside id="inspector" class="inspector-drawer" aria-label="Record inspector">
+          <aside id="inspector" class="inspector-drawer closed" aria-label="Record inspector">
             <div class="inspector-head">
               <h2>Inspector</h2>
-              <button type="button" id="inspector-pause" class="btn-sm">Pause</button>
-              <button type="button" id="inspector-resume" class="btn-sm" disabled>Resume</button>
+              <button type="button" id="inspector-copy-json" class="btn-sm" title="Copy JSON">Copy JSON</button>
               <button type="button" id="inspector-close" class="icon-btn" aria-label="Close inspector">×</button>
             </div>
-            <pre id="inspector-body" class="mono-block"></pre>
+            <div id="inspector-body" class="inspector-scroll mono-block"></div>
           </aside>
         </main>
       </div>

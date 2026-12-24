@@ -1,17 +1,19 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+use crate::auth::{AdminToken, AuthHub, SessionAuth};
+use crate::bookmarks::{BookmarkSpec, BookmarkStore};
 use crate::cluster::ClusterLeadership;
 use std::time::Duration;
+use volts_storage::ReceiptLevel;
 
-use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::{Query, State};
 use axum::http::{Method, StatusCode};
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use futures_util::{SinkExt, StreamExt};
+use futures_util::{FutureExt, SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::sync::{watch, RwLock};
@@ -20,23 +22,39 @@ use tower_http::cors::{Any, CorsLayer};
 use tracing::info;
 use uuid::Uuid;
 use volts_model::{DeliveryMode, Filter, OrderRow, PatchOp};
-use volts_policy::RuntimeProfileConfig;
+use volts_policy::{Action, Credential, PrincipalSpec, Revocation, RuntimeProfileConfig};
 use volts_protocol::{
-    decode_frame, encode_frame, parse_command, Command, ProtocolLimits, DEFAULT_LIMITS,
-    SUBPROTOCOL, WS_PATH,
+    decode_message, encode_frame, parse_command_owned, Command, Decoded, ProtocolLimits,
+    PublishFrame, DEFAULT_LIMITS, WS_PATH,
 };
 use volts_types::{ErrorCode, VoltsError};
 
+use crate::ack::Ack;
+use crate::admin_read::read_rows;
+use crate::checkpoint_policy::{maybe_checkpoint_lane, CheckpointWhen};
 use crate::config::BrokerConfig;
 use crate::durable_lane::DurableLane;
 use crate::durable_service::{
     load_service_snapshot, persist_service_snapshot, service_snapshot_path,
 };
-use crate::engine::{Engine, SharedEngine};
+use crate::engine::{
+    Bookmark, ConflationOptions, Engine, PendingFrame, PreparedWrite, ReplayCursor, SharedEngine,
+    SnapshotScan, SubscribeOptions,
+};
+use crate::frame::OutFrame;
 use crate::metrics::{CounterSnapshot, Counters};
+use crate::persist::SharedPersist;
 use crate::reader_isolation::ReaderIsolation;
+use crate::replication::ReplicationState;
 use crate::service_state::ServiceState;
+use crate::subscriber_delivery::{
+    is_protected_topic, DeliverySink, SlowClientKick, SlowClientPolicy,
+};
 use crate::topic_registry::TopicRegistry;
+use crate::transport::{TlsReloader, TransportCounters};
+use crate::view_build::activate_live_views;
+use crate::ws_io::{WsOut, WsStream};
+use tokio_tungstenite::tungstenite::{Error as WsError, Message as WsMessage};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -55,12 +73,32 @@ pub struct AppState {
     pub cluster: Option<ClusterLeadership>,
     pub disk_pressure: Arc<AtomicBool>,
     pub checkpoint_policy: crate::checkpoint_policy::CheckpointPolicy,
+    pub(crate) persist: SharedPersist,
+    pub replication: Arc<ReplicationState>,
+    /// Slow-consumer policy for subscriptions that do not choose one.
+    pub slow_client: SlowClientPolicy,
+    pub bookmarks: Arc<BookmarkStore>,
+    pub auth: Arc<AuthHub>,
+    pub tls: Option<Arc<TlsReloader>>,
+    pub transport: Arc<TransportCounters>,
+    /// A session that has not completed `HELLO` within this is closed.
+    pub hello_timeout: Duration,
+    pub admin_token: Option<AdminToken>,
+    pub demo: Option<Arc<crate::demo::DemoState>>,
+    pub safety: Arc<crate::safety_gate::SafetyGate>,
+    pub disk_stats: Arc<crate::disk_stats_cache::DiskStatsCache>,
 }
 
 #[derive(Debug, thiserror::Error)]
 pub enum BrokerInitError {
     #[error("failed to open durable partition lane: {0}")]
     Durable(#[from] volts_storage::partition::DurableError),
+    #[error("failed to open bookmark store: {0}")]
+    Bookmarks(std::io::Error),
+    #[error("failed to open auth state: {0}")]
+    Auth(String),
+    #[error("failed to load TLS certificate: {0}")]
+    Tls(String),
 }
 
 fn std_lock_err<T>(err: std::sync::PoisonError<T>) -> std::io::Error {
@@ -76,6 +114,21 @@ pub struct BrokerRuntime {
     pub service: Arc<ServiceState>,
     shutting_down_tx: watch::Sender<bool>,
     _partition_lock: Option<Arc<std::fs::File>>,
+    wal_flusher_started: Arc<AtomicBool>,
+    checkpoints_started: Arc<AtomicBool>,
+    ticker_started: Arc<AtomicBool>,
+    follower_started: Arc<AtomicBool>,
+    persist: SharedPersist,
+    pub replication: Arc<ReplicationState>,
+    /// Named subscriber bookmarks (`BOOKMARK_ACK`, `MOST_RECENT`).
+    pub bookmarks: Arc<BookmarkStore>,
+    /// Live session authentication and revocation.
+    pub auth: Arc<AuthHub>,
+    pub tls: Option<Arc<TlsReloader>>,
+    pub transport: Arc<TransportCounters>,
+    pub safety: Arc<crate::safety_gate::SafetyGate>,
+    disk_stats: Arc<crate::disk_stats_cache::DiskStatsCache>,
+    reloader_started: Arc<AtomicBool>,
 }
 
 impl BrokerRuntime {
@@ -88,6 +141,16 @@ impl BrokerRuntime {
         partition_lock: Option<Arc<std::fs::File>>,
     ) -> Result<Self, BrokerInitError> {
         let counters = Arc::new(Counters::default());
+        let mut replication = ReplicationState::new(
+            config.replication.clone(),
+            config.replication_sync_ack,
+            format!("ws://{}/v1/ws", config.ws_bind),
+            format!("ws://{}", config.admin_bind),
+            config.data_dir.as_deref(),
+        );
+        replication.set_stall_after(config.replica_stall_after);
+        let replication = Arc::new(replication);
+        let read_only = replication.writes_blocked();
         let mut engine = Engine::new(
             config.generation.clone(),
             config.topic_name.clone(),
@@ -95,28 +158,98 @@ impl BrokerRuntime {
             counters.clone(),
             config.volatile_retention_entries,
             config.delivery_queue_capacity,
+            config.memory.subscriber_quote_ring_capacity,
         );
+        if read_only {
+            engine.set_follower(true);
+        }
+        engine.set_volatile_retention_bytes(config.memory.volatile_retention_bytes);
+        engine.set_sow_max_keys(config.effective_sow_max_keys());
+        engine.set_hold_budget_bytes(config.topic_hold_max_bytes);
+        engine.set_snapshot_held_bytes(config.memory.snapshot_catchup_bytes);
         let (shutting_down_tx, _shutting_down_rx) = watch::channel(false);
+        let mut default_lane = None;
         let service = if let Some(ref data_dir) = config.data_dir {
             let snap = load_service_snapshot(data_dir);
-            let lane = DurableLane::open(data_dir, &config.generation)?;
+            let lane = DurableLane::open_with_retention(
+                data_dir,
+                &config.generation,
+                config.memory.wal_group_commit_bytes,
+                config.memory.wal_retain_entries,
+                config.memory.wal_segment_bytes,
+            )?;
+            default_lane = Some(lane.clone());
             engine.attach_durable(lane);
             Arc::new(ServiceState::from_snapshot(snap))
         } else {
             Arc::new(ServiceState::default())
         };
+        let join_feed = (!config.join_right_topic.is_empty())
+            .then(|| Arc::new(crate::join_feed::JoinFeed::default()));
+        if let Some(feed) = &join_feed {
+            engine.set_join_feed(feed.clone(), config.topic_name == config.join_right_topic);
+        }
         let engine = Arc::new(RwLock::new(engine));
-        let topics = Arc::new(TopicRegistry::new(
-            config.topic_name.clone(),
-            config.topic_id.clone(),
-            config.generation.clone(),
-            counters.clone(),
-            config.volatile_retention_entries,
-            config.delivery_queue_capacity,
-            config.data_dir.clone(),
-            engine.clone(),
-        ));
+        let topics = Arc::new(
+            TopicRegistry::new(
+                config.topic_name.clone(),
+                config.topic_id.clone(),
+                config.generation.clone(),
+                counters.clone(),
+                config.volatile_retention_entries,
+                config.delivery_queue_capacity,
+                config.memory.subscriber_quote_ring_capacity,
+                config.memory.wal_group_commit_bytes,
+                config.data_dir.clone(),
+                engine.clone(),
+            )
+            .with_wal_retention(
+                config.memory.wal_retain_entries,
+                config.memory.wal_segment_bytes,
+            )
+            .with_volatile_retention_bytes(config.memory.volatile_retention_bytes)
+            .with_sow_max_keys(config.effective_sow_max_keys())
+            .with_hold_budget_bytes(config.topic_hold_max_bytes)
+            .with_snapshot_held_bytes(config.memory.snapshot_catchup_bytes)
+            .with_join_feed(join_feed, config.join_right_topic.clone()),
+        );
+        if let Some(lane) = default_lane {
+            lane.serve_with(topics.wal_sync.clone());
+        }
+        let bookmarks = Arc::new(
+            BookmarkStore::open(config.data_dir.as_deref()).map_err(BrokerInitError::Bookmarks)?,
+        );
+        if read_only {
+            topics
+                .follower
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        let auth = Arc::new(
+            AuthHub::open(
+                config.data_dir.as_deref(),
+                config.auth_principals.clone(),
+                counters.clone(),
+                service.clone(),
+            )
+            .map_err(BrokerInitError::Auth)?
+            .with_file(config.auth_file.clone()),
+        );
+        let tls = config
+            .tls
+            .clone()
+            .map(TlsReloader::load)
+            .transpose()
+            .map_err(BrokerInitError::Tls)?
+            .map(Arc::new);
+        replication.set_admin_token(config.admin_token.clone());
+        let safety = Arc::new(crate::safety_gate::SafetyGate::new());
+        let disk_stats = crate::disk_stats_cache::DiskStatsCache::new();
         Ok(Self {
+            tls,
+            transport: Arc::new(TransportCounters::default()),
+            safety,
+            disk_stats,
+            reloader_started: Arc::new(AtomicBool::new(false)),
             config,
             engine,
             topics,
@@ -124,17 +257,98 @@ impl BrokerRuntime {
             service,
             shutting_down_tx,
             _partition_lock: partition_lock,
+            wal_flusher_started: Arc::new(AtomicBool::new(false)),
+            checkpoints_started: Arc::new(AtomicBool::new(false)),
+            ticker_started: Arc::new(AtomicBool::new(false)),
+            follower_started: Arc::new(AtomicBool::new(false)),
+            persist: SharedPersist::default(),
+            replication,
+            bookmarks,
+            auth,
         })
     }
 
+    /// Build the live views of [`BrokerConfig::live_view_topics`].
+    pub async fn build_declared_views(&self) -> Result<(), VoltsError> {
+        for topic in &self.config.live_view_topics {
+            let engine = self.topics.engine_for(Some(topic)).await?;
+            activate_live_views(&engine).await;
+        }
+        Ok(())
+    }
+
+    /// Drives time-based engine work: conflation windows, coalesced quotes, SOW expiry.
+    fn ensure_engine_ticker(&self) {
+        if self.ticker_started.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let topics = self.topics.clone();
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_millis(5));
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            // One task per topic with work, so a topic that is busy or has much to do does
+            // not make the others late.
+            let mut ticking: HashMap<usize, tokio::task::JoinHandle<()>> = HashMap::new();
+            loop {
+                interval.tick().await;
+                ticking.retain(|_, task| !task.is_finished());
+                for engine in topics.all_engines().await {
+                    let id = Arc::as_ptr(&engine) as usize;
+                    let idle = engine.try_read().is_ok_and(|e| !e.needs_tick());
+                    if !idle && !ticking.contains_key(&id) {
+                        ticking.insert(id, tokio::spawn(tick_engine(engine)));
+                    }
+                }
+            }
+        });
+    }
+
+    fn ensure_wal_group_commit_flusher(&self) {
+        if self.config.data_dir.is_none() {
+            return;
+        }
+        if self.wal_flusher_started.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let max_wait =
+            std::time::Duration::from_millis(self.config.memory.wal_flush_interval_ms.max(1));
+        let flusher = crate::wal_sync::WalSyncFlusher::new(
+            max_wait,
+            crate::wal_sync::DEFAULT_WAL_SYNC_CONCURRENCY,
+            self.counters.clone(),
+        );
+        tokio::spawn(flusher.run(self.topics.wal_sync.clone()));
+    }
+
+    fn ensure_checkpoint_scheduler(&self) {
+        if self.config.data_dir.is_none() || self.checkpoints_started.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let scheduler = crate::persist::CheckpointScheduler::new(
+            self.config.checkpoint_policy.clone(),
+            self.counters.clone(),
+        );
+        tokio::spawn(scheduler.run(self.topics.wal_sync.clone()));
+    }
+
+    /// Checkpoint the default topic if it has entries no checkpoint covers, and save the
+    /// service state.
     pub fn persist_service_state(&self) -> std::io::Result<()> {
-        let Some(ref data_dir) = self.config.data_dir else {
-            return Ok(());
-        };
         let engine = self
             .engine
             .try_read()
             .map_err(|e| std::io::Error::other(format!("engine read lock: {e}")))?;
+        if let (Some(_), Some(lane)) = (&self.config.data_dir, engine.durable_lane()) {
+            let policy = &self.config.checkpoint_policy;
+            maybe_checkpoint_lane(lane, policy, CheckpointWhen::Behind)?;
+        }
+        self.save_service_state(&engine)
+    }
+
+    fn save_service_state(&self, engine: &Engine) -> std::io::Result<()> {
+        let Some(ref data_dir) = self.config.data_dir else {
+            return Ok(());
+        };
         let cut = engine.committed_offset();
         let checksum = engine.restore_live_views_checksum(cut);
         let snap = self.service.to_snapshot(&checksum);
@@ -144,22 +358,33 @@ impl BrokerRuntime {
             d.published_watermark = engine.live_views.join.published_watermark();
             d.plan_revision = self.service.policy.lock().map_err(std_lock_err)?.revision();
         }
-        crate::persist::force_checkpoint_engine(&engine, &self.config.checkpoint_policy)?;
         persist_service_snapshot(&service_snapshot_path(data_dir), &snap)
     }
 
-    /// Checkpoint every topic partition that has been opened (force=true).
-    pub async fn checkpoint_all_durable(&self) -> std::io::Result<()> {
-        let engines = self.topics.all_engines().await;
-        let policy = &self.config.checkpoint_policy;
-        for eng_arc in engines {
-            let eng = eng_arc.read().await;
-            crate::persist::force_checkpoint_engine(&eng, policy)?;
+    /// Flush every open topic, checkpoint those with entries no checkpoint covers and save
+    /// the service state. A topic that fails does not stop the others; every failure is in
+    /// the error.
+    pub async fn persist_for_shutdown(&self) -> std::io::Result<()> {
+        let mut lanes = Vec::new();
+        for engine in self.topics.all_engines().await {
+            lanes.extend(engine.read().await.durable_lane().cloned());
         }
-        Ok(())
+        let mut failures =
+            crate::persist::checkpoint_for_shutdown(lanes, &self.config.checkpoint_policy).await;
+        if let Err(e) = self.save_service_state(&*self.engine.read().await) {
+            failures.push(format!("service state: {e}"));
+        }
+        if failures.is_empty() {
+            return Ok(());
+        }
+        Err(std::io::Error::other(failures.join("; ")))
     }
 
-    pub fn app_state(&self, ready: Arc<AtomicBool>) -> AppState {
+    pub fn app_state(
+        &self,
+        ready: Arc<AtomicBool>,
+        demo: Option<Arc<crate::demo::DemoState>>,
+    ) -> AppState {
         AppState {
             engine: self.engine.clone(),
             topics: self.topics.clone(),
@@ -176,30 +401,101 @@ impl BrokerRuntime {
             cluster: self.config.cluster.clone(),
             disk_pressure: self.config.disk_pressure.clone(),
             checkpoint_policy: self.config.checkpoint_policy.clone(),
+            persist: self.persist.clone(),
+            replication: self.replication.clone(),
+            slow_client: self.config.slow_client,
+            bookmarks: self.bookmarks.clone(),
+            auth: self.auth.clone(),
+            tls: self.tls.clone(),
+            transport: self.transport.clone(),
+            hello_timeout: Duration::from_secs(self.config.hello_timeout_secs.max(1)),
+            admin_token: self.config.admin_token.clone(),
+            demo,
+            safety: self.safety.clone(),
+            disk_stats: Arc::clone(&self.disk_stats),
         }
     }
 
+    /// Poll the TLS and auth files and reload them when they change.
+    fn ensure_reloader(&self) {
+        let Some(every) = self.config.reload_poll else {
+            return;
+        };
+        if (self.tls.is_none() && self.auth.file().is_none())
+            || self.reloader_started.swap(true, Ordering::SeqCst)
+        {
+            return;
+        }
+        let (tls, auth) = (self.tls.clone(), self.auth.clone());
+        let mut shutdown = self.shutting_down_tx.subscribe();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(every);
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tokio::select! {
+                    _ = tick.tick() => {}
+                    _ = shutdown.wait_for(|s| *s) => return,
+                }
+                if let Some(tls) = &tls {
+                    let _ = tls.reload_if_changed();
+                }
+                let _ = auth.reload_file_if_changed().await;
+            }
+        });
+    }
+
     pub fn mark_shutting_down(&self) {
-        let _ = self.shutting_down_tx.send(true);
+        if self.shutting_down_tx.send(true).is_ok() {
+            info!(target: "volts_broker::lifecycle", "shutdown requested; readiness probes will drain");
+        }
+    }
+
+    pub fn shutting_down_receiver(&self) -> watch::Receiver<bool> {
+        self.shutting_down_tx.subscribe()
     }
 
     pub async fn run_admin(&self, state: AppState) -> anyhow::Result<()> {
+        self.ensure_wal_group_commit_flusher();
+        self.ensure_checkpoint_scheduler();
+        self.ensure_engine_ticker();
+        crate::metrics_scrape::spawn_disk_stats_refresher(
+            self.disk_stats.clone(),
+            self.topics.clone(),
+        );
+        self.ensure_reloader();
+        if !self.follower_started.swap(true, Ordering::SeqCst) {
+            crate::replication::spawn_follower(state.clone());
+        }
         let app = admin_router(state);
         info!("admin listening on {}", self.config.admin_bind);
         let listener = tokio::net::TcpListener::bind(self.config.admin_bind).await?;
+        // The replication stream sends small frames and waits for replica acks; Nagle plus
+        // delayed ACKs would add ~40 ms stalls.
         axum::serve(listener, app)
+            .tcp_nodelay(true)
             .with_graceful_shutdown(shutdown_signal(self.shutting_down_tx.subscribe()))
             .await?;
         Ok(())
     }
 
     pub async fn run_ws(&self, state: AppState) -> anyhow::Result<()> {
+        self.ensure_wal_group_commit_flusher();
+        self.ensure_checkpoint_scheduler();
+        self.ensure_engine_ticker();
+        self.ensure_reloader();
         let app = ws_router(state);
-        info!("websocket listening on {}", self.config.ws_bind);
+        let scheme = if self.tls.is_some() { "wss" } else { "ws" };
+        info!("websocket listening on {scheme}://{}", self.config.ws_bind);
         let listener = tokio::net::TcpListener::bind(self.config.ws_bind).await?;
-        axum::serve(listener, app)
-            .with_graceful_shutdown(shutdown_signal(self.shutting_down_tx.subscribe()))
-            .await?;
+        crate::transport::serve(
+            listener,
+            app,
+            self.tls.clone(),
+            self.config.transport_timeouts,
+            self.transport.clone(),
+            shutdown_signal(self.shutting_down_tx.subscribe()),
+        )
+        .await?;
         Ok(())
     }
 }
@@ -233,7 +529,9 @@ fn admin_router(state: AppState) -> Router {
     let cors = cors_layer(&profile_cfg);
     let mut router = Router::new()
         .route("/healthz", get(healthz))
+        .route("/livez", get(livez))
         .route("/readyz", get(readyz))
+        .route("/startupz", get(startupz))
         .route("/metrics", get(metrics))
         .route("/stats", get(metrics))
         .route("/admin/v1/generation/bump", post(admin_bump_generation))
@@ -241,51 +539,290 @@ fn admin_router(state: AppState) -> Router {
         .route("/admin/v1/audit", get(admin_audit))
         .route("/admin/v1/queues", get(admin_queues))
         .route("/admin/v1/diagnostics", get(admin_diagnostics))
+        .route(
+            "/admin/v1/multi-agent/monitor",
+            get(admin_multi_agent_monitor),
+        )
+        .route("/admin/v1/copilot/snapshot", get(admin_copilot_snapshot))
         .route("/admin/v1/cluster", get(admin_cluster))
         .route("/admin/v1/topics", get(admin_topics))
+        .route("/admin/v1/stats", get(admin_stats))
+        .route("/admin/v1/monitor", get(admin_monitor_snapshot))
+        .route("/admin/v1/bookmarks", get(admin_bookmarks))
+        .route("/admin/v1/auth", get(admin_auth))
+        .route("/admin/v1/auth/principals", post(admin_auth_upsert))
+        .route("/admin/v1/auth/revoke", post(admin_auth_revoke))
+        .route("/admin/v1/auth/reload", post(admin_auth_reload))
+        .route("/admin/v1/tls", get(admin_tls))
+        .route("/admin/v1/tls/reload", post(admin_tls_reload))
+        .route(
+            "/admin/v1/replication",
+            get(crate::replication::replication_status),
+        )
+        .route(
+            "/admin/v1/replication/promote",
+            post(crate::replication::replication_promote),
+        )
+        .route(
+            "/admin/v1/replication/fence",
+            post(crate::replication::replication_fence),
+        )
+        .route(
+            "/replication/v1/stream",
+            get(crate::replication::replication_stream),
+        )
         .route("/admin/v1/sow", get(admin_sow))
         .route("/admin/v1/views", get(admin_views))
         .route("/admin/v1/sql", post(admin_sql))
-        .route("/admin/v1/disk-pressure", post(admin_disk_pressure));
+        .route("/admin/v1/disk-pressure", post(admin_disk_pressure))
+        .route("/admin/v1/safety", get(admin_safety));
+
+    if state.demo.is_some() {
+        router = router
+            .route("/admin/v1/demo/reset", post(admin_demo_reset))
+            .route("/admin/v1/demo/reset_demo", post(admin_demo_reset))
+            .route("/admin/v1/demo/chaos_drill", post(admin_demo_chaos))
+            .route("/admin/v1/demo/telemetry", get(admin_demo_telemetry));
+    }
 
     if let Some(dir) = &state.static_ui_dir {
         if dir.exists() {
             router = router.fallback_service(tower_http::services::ServeDir::new(dir));
         }
     }
-    router.layer(cors).with_state(state)
+    let gate = axum::middleware::from_fn_with_state(state.clone(), require_admin_token);
+    router.layer(gate).layer(cors).with_state(state)
+}
+
+/// With an admin token configured, `/admin/*` and `/replication/*` need
+/// `Authorization: Bearer <token>`; health, metrics and the static UI stay open.
+async fn require_admin_token(
+    State(state): State<AppState>,
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let Some(token) = &state.admin_token else {
+        return next.run(req).await;
+    };
+    let path = req.uri().path();
+    let gated = path.starts_with("/admin/") || path.starts_with("/replication/");
+    let presented = req
+        .headers()
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok());
+    if !gated || req.method() == Method::OPTIONS || token.accepts(presented) {
+        return next.run(req).await;
+    }
+    state
+        .counters
+        .auth
+        .admin_denied
+        .fetch_add(1, Ordering::Relaxed);
+    (
+        StatusCode::UNAUTHORIZED,
+        [(axum::http::header::WWW_AUTHENTICATE, "Bearer")],
+        Json(json!({"error": "admin token required"})),
+    )
+        .into_response()
+}
+
+/// Parse an admin request body. Errors give the position only: serde messages quote the
+/// offending value, which may be a token.
+fn admin_body<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, (StatusCode, Json<Value>)> {
+    serde_json::from_slice(body).map_err(|e| {
+        (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": format!(
+                "invalid request body ({:?} error at line {} column {})",
+                e.classify(),
+                e.line(),
+                e.column()
+            )})),
+        )
+    })
+}
+
+async fn admin_tls(State(state): State<AppState>) -> Json<Value> {
+    let mut out = match &state.tls {
+        Some(tls) => tls.status(),
+        None => json!({"enabled": false}),
+    };
+    out["transport"] = serde_json::to_value(state.transport.snapshot()).unwrap_or_default();
+    Json(out)
+}
+
+/// Swap in the certificate files' current contents for new connections; established
+/// sessions keep theirs. A bad file leaves the current certificate in service.
+async fn admin_tls_reload(State(state): State<AppState>) -> (StatusCode, Json<Value>) {
+    let Some(tls) = state.tls.clone() else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "tls is not enabled"})),
+        );
+    };
+    match tokio::task::spawn_blocking(move || tls.reload()).await {
+        Ok(Ok(status)) => (StatusCode::OK, Json(status)),
+        Ok(Err(e)) => (StatusCode::BAD_REQUEST, Json(json!({"error": e}))),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": e.to_string()})),
+        ),
+    }
+}
+
+/// Re-read the auth file and enforce it on live sessions before replying.
+async fn admin_auth_reload(State(state): State<AppState>) -> (StatusCode, Json<Value>) {
+    auth_change_reply(state.auth.reload_file().await)
 }
 
 fn ws_router(state: AppState) -> Router {
     Router::new()
-        .route(WS_PATH, get(ws_upgrade))
+        .route(WS_PATH, get(crate::ws_io::ws_upgrade))
         .with_state(state)
 }
 
 async fn healthz() -> impl IntoResponse {
-    (StatusCode::OK, "ok")
+    (
+        StatusCode::OK,
+        Json(json!({
+            "status": "ok",
+            "probe": "liveness",
+        })),
+    )
+}
+
+/// Accepts traffic when the broker finished boot and is not draining.
+async fn livez(State(state): State<AppState>) -> impl IntoResponse {
+    if !state.ready.load(Ordering::Relaxed) || *state.shutting_down.borrow() {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({"status":"down","probe":"liveness"})),
+        )
+            .into_response();
+    }
+    (
+        StatusCode::OK,
+        Json(json!({"status":"up","probe":"liveness"})),
+    )
+        .into_response()
 }
 
 async fn readyz(State(state): State<AppState>) -> impl IntoResponse {
-    if state.ready.load(Ordering::Relaxed) && !*state.shutting_down.borrow() {
-        (StatusCode::OK, "ready")
-    } else {
-        (StatusCode::SERVICE_UNAVAILABLE, "not ready")
+    if !state.ready.load(Ordering::Relaxed) || *state.shutting_down.borrow() {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({"status":"not_ready","probe":"readiness"})),
+        )
+            .into_response();
+    }
+    let mut subscribers = 0u64;
+    for e in state.topics.all_engines().await {
+        subscribers += e.read().await.active_subscription_count() as u64;
+    }
+    let sow_topic_count = state.topics.list_topics().await.len() as u64;
+    let replication = state.replication.readiness();
+    if let Some(demo) = &state.demo {
+        let mut body = crate::demo::build_readyz(&state.topics, demo, subscribers).await;
+        body.replication = Some(replication);
+        return (StatusCode::OK, Json(body)).into_response();
+    }
+    (
+        StatusCode::OK,
+        Json(json!({
+            "status": "ready",
+            "probe": "readiness",
+            "sowTopicCount": sow_topic_count,
+            "activeSubscribers": subscribers,
+            "shuttingDown": false,
+            "replication": replication,
+        })),
+    )
+        .into_response()
+}
+
+async fn startupz(State(state): State<AppState>) -> Json<Value> {
+    let eng = state.engine.read().await;
+    let generation = eng.generation.clone();
+    drop(eng);
+    let topics = state.topics.list_topics().await;
+    Json(json!({
+        "status": if state.ready.load(Ordering::Relaxed) { "started" } else { "starting" },
+        "probe": "startup",
+        "generation": generation,
+        "wsPath": WS_PATH,
+        "demo": state.demo.is_some(),
+        "topicCount": topics.len(),
+        "durable": state.data_dir.is_some(),
+        "runtimeProfile": format!("{:?}", state.runtime_profile),
+    }))
+}
+
+async fn admin_demo_reset(State(state): State<AppState>) -> impl IntoResponse {
+    let Some(demo) = state.demo.clone() else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error":"demo mode disabled"})),
+        )
+            .into_response();
+    };
+    match crate::demo::reset_demo_showcase(&state.topics, &state.counters, &demo).await {
+        Ok(body) => (StatusCode::OK, Json(body)).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": e.to_string()})),
+        )
+            .into_response(),
     }
 }
 
-async fn metrics(State(state): State<AppState>) -> Json<CounterSnapshot> {
-    let eng = state.engine.read().await;
-    let recovery = if eng.volatile_log.retention_floor() > 0 {
-        "catch_up"
-    } else {
-        "live"
+#[derive(Deserialize)]
+struct ChaosBody {
+    phase: String,
+}
+
+async fn admin_demo_chaos(
+    State(state): State<AppState>,
+    body: axum::body::Bytes,
+) -> impl IntoResponse {
+    let Some(demo) = state.demo.clone() else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error":"demo mode disabled"})),
+        )
+            .into_response();
     };
-    Json(state.counters.snapshot_with_recovery(
-        &eng.generation,
-        eng.volatile_log.retention_floor(),
-        recovery,
-    ))
+    let parsed: ChaosBody = match admin_body(&body) {
+        Ok(v) => v,
+        Err(resp) => return resp.into_response(),
+    };
+    let Some(phase) = crate::demo::ChaosDrillPhase::parse(&parsed.phase) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error":"phase must be pause or resume"})),
+        )
+            .into_response();
+    };
+    match crate::demo::chaos_drill(&state.topics, &state.counters, &demo, phase).await {
+        Ok(report) => (StatusCode::OK, Json(serde_json::to_value(report).unwrap())).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": e.to_string()})),
+        )
+            .into_response(),
+    }
+}
+
+async fn admin_demo_telemetry(State(state): State<AppState>) -> Json<Value> {
+    let body = if let Some(demo) = &state.demo {
+        crate::demo::telemetry_json(&state.topics, demo, &state.counters).await
+    } else {
+        json!({"error":"demo mode disabled"})
+    };
+    Json(body)
+}
+
+async fn metrics(State(state): State<AppState>) -> Json<CounterSnapshot> {
+    Json(crate::metrics_scrape::collect_counter_snapshot(&state).await)
 }
 
 async fn admin_bump_generation(State(state): State<AppState>) -> impl IntoResponse {
@@ -296,7 +833,7 @@ async fn admin_bump_generation(State(state): State<AppState>) -> impl IntoRespon
 }
 
 async fn admin_policy(State(state): State<AppState>) -> Json<Value> {
-    let store = state.service.policy.lock().expect("policy lock");
+    let store = crate::sync::lock_unpoisoned(&state.service.policy);
     Json(json!({
         "revision": store.revision(),
         "epoch": store.epoch().0,
@@ -305,7 +842,7 @@ async fn admin_policy(State(state): State<AppState>) -> Json<Value> {
 }
 
 async fn admin_audit(State(state): State<AppState>) -> Json<Value> {
-    let log = state.service.audit.lock().expect("audit lock");
+    let log = crate::sync::lock_unpoisoned(&state.service.audit);
     Json(json!({
         "entries": log.entries(),
         "chainValid": log.verify_chain(),
@@ -313,7 +850,7 @@ async fn admin_audit(State(state): State<AppState>) -> Json<Value> {
 }
 
 async fn admin_queues(State(state): State<AppState>) -> Json<Value> {
-    let q = state.service.queue.lock().expect("queue lock");
+    let q = crate::sync::lock_unpoisoned(&state.service.queue);
     let stats = q.stats();
     Json(json!({
         "stats": stats,
@@ -341,16 +878,103 @@ async fn admin_disk_pressure(
     Json(json!({"diskPressure": body.enabled}))
 }
 
+async fn admin_safety(State(state): State<AppState>) -> Json<Value> {
+    let report = state.safety.telemetry();
+    Json(serde_json::to_value(report).unwrap_or_else(|_| json!({})))
+}
+
 async fn admin_diagnostics(State(state): State<AppState>) -> Json<Value> {
-    let store = state.service.policy.lock().expect("policy lock");
+    let policy_epoch = crate::sync::lock_unpoisoned(&state.service.policy)
+        .epoch()
+        .0;
     let runtime_ok = matches!(state.runtime_profile, volts_policy::RuntimeProfile::Dev)
         || state.runtime_profile == volts_policy::RuntimeProfile::ProdHardened;
+    let generation = state.engine.read().await.generation.clone();
+    let generated_at_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let eng = state.engine.read().await;
+    let retention_floor = eng.volatile_log.retention_floor();
+    drop(eng);
+    let monitor = crate::monitor_snapshot::collect_backend_monitor_snapshot(
+        &state.topics,
+        &state.counters,
+        &state.safety,
+        &generation,
+        retention_floor,
+        "live",
+        generated_at_ms,
+    )
+    .await;
     Json(json!({
-        "policyEpoch": store.epoch().0,
+        "policyEpoch": policy_epoch,
         "runtimeProfile": format!("{:?}", state.runtime_profile),
         "runtimeOk": runtime_ok,
         "tlsRequired": state.runtime_profile == volts_policy::RuntimeProfile::ProdHardened,
+        "wave10BackendMonitor": serde_json::to_value(&monitor).unwrap_or(json!({})),
     }))
+}
+
+async fn admin_monitor_snapshot(State(state): State<AppState>) -> Json<Value> {
+    let eng = state.engine.read().await;
+    let generation = eng.generation.clone();
+    let retention_floor = eng.volatile_log.retention_floor();
+    let recovery = if retention_floor > 0 {
+        "catch_up"
+    } else {
+        "live"
+    };
+    drop(eng);
+    let generated_at_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let snap = crate::monitor_snapshot::collect_backend_monitor_snapshot(
+        &state.topics,
+        &state.counters,
+        &state.safety,
+        &generation,
+        retention_floor,
+        recovery,
+        generated_at_ms,
+    )
+    .await;
+    Json(serde_json::to_value(snap).unwrap_or(json!({})))
+}
+
+async fn admin_multi_agent_monitor(State(state): State<AppState>) -> Json<Value> {
+    let eng = state.engine.read().await;
+    let generation = eng.generation.clone();
+    drop(eng);
+    let generated_at_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let payload = crate::admin_multi_agent::collect_backend_monitor(
+        &state.topics,
+        &generation,
+        generated_at_ms,
+    )
+    .await;
+    Json(payload)
+}
+
+async fn admin_copilot_snapshot(State(state): State<AppState>) -> Json<Value> {
+    let eng = state.engine.read().await;
+    let generation = eng.generation.clone();
+    drop(eng);
+    let generated_at_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let payload = crate::admin_multi_agent::collect_copilot_snapshot(
+        &state.topics,
+        &generation,
+        generated_at_ms,
+    )
+    .await;
+    Json(payload)
 }
 
 #[derive(Deserialize)]
@@ -363,6 +987,97 @@ async fn admin_topics(State(state): State<AppState>) -> Json<Value> {
     Json(json!({ "topics": topics, "default": state.topics.default_topic() }))
 }
 
+/// Galvanometer-style monitoring: shared counters plus per-topic and per-subscription
+/// state (`?topic=` narrows to one topic).
+async fn admin_bookmarks(State(state): State<AppState>) -> Json<Value> {
+    Json(json!({"topics": state.bookmarks.list()}))
+}
+
+async fn admin_auth(State(state): State<AppState>) -> Json<Value> {
+    Json(state.auth.status())
+}
+
+/// Add a principal or replace its grants (narrowing applies to live sessions at once).
+async fn admin_auth_upsert(
+    State(state): State<AppState>,
+    body: axum::body::Bytes,
+) -> impl IntoResponse {
+    let spec: PrincipalSpec = match admin_body(&body) {
+        Ok(spec) => spec,
+        Err(rejected) => return rejected,
+    };
+    let detail = json!({"principal": spec.id, "roles": spec.roles, "topics": spec.topics});
+    auth_change_reply(
+        state
+            .auth
+            .change("auth.principal_upserted", detail, move |live| {
+                live.upsert(spec)
+            })
+            .await,
+    )
+}
+
+/// Revoke a token, a principal, a role or a topic grant; enforced on live sessions
+/// before the reply.
+async fn admin_auth_revoke(
+    State(state): State<AppState>,
+    body: axum::body::Bytes,
+) -> impl IntoResponse {
+    let change: Revocation = match admin_body(&body) {
+        Ok(change) => change,
+        Err(rejected) => return rejected,
+    };
+    let detail = match &change {
+        Revocation::Token {
+            token,
+            token_sha256,
+        } => json!({"kind": "token", "tokenSha256": token
+            .as_deref()
+            .map(volts_policy::live::token_fingerprint)
+            .or_else(|| token_sha256.clone())}),
+        other => serde_json::to_value(other).unwrap_or_default(),
+    };
+    auth_change_reply(
+        state
+            .auth
+            .change("auth.revoked", detail, move |live| live.revoke(&change))
+            .await,
+    )
+}
+
+fn auth_change_reply(result: Result<Value, String>) -> (StatusCode, Json<Value>) {
+    match result {
+        Ok(v) => (StatusCode::OK, Json(v)),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({"error": e}))),
+    }
+}
+
+async fn admin_stats(State(state): State<AppState>, Query(q): Query<TopicQuery>) -> Json<Value> {
+    let engines = match q.topic.as_deref().filter(|t| !t.is_empty()) {
+        Some(topic) => state.topics.existing(Some(topic)).into_iter().collect(),
+        None => state.topics.all_engines().await,
+    };
+    let mut topics = Vec::with_capacity(engines.len());
+    for eng in engines {
+        topics.push(crate::engine::shared_stats(&eng).await);
+    }
+    let eng = state.engine.read().await;
+    let counters = state.counters.snapshot_with_recovery(
+        &eng.generation,
+        eng.volatile_log.retention_floor(),
+        "live",
+    );
+    Json(json!({
+        "counters": counters,
+        "replication": state.replication.status(),
+        "slowClientDefault": {
+            "policy": state.slow_client.action.as_str(),
+            "backlog": state.slow_client.backlog,
+        },
+        "topics": topics,
+    }))
+}
+
 #[derive(Deserialize)]
 struct SowQuery {
     topic: Option<String>,
@@ -371,33 +1086,67 @@ struct SowQuery {
     limit: Option<usize>,
 }
 
-async fn admin_sow(State(state): State<AppState>, Query(q): Query<SowQuery>) -> Json<Value> {
-    let eng = state.topics.engine_for(q.topic.as_deref()).await;
-    let guard = eng.read().await;
-    let filter = parse_console_filter(q.where_expr.as_deref());
-    let limit = q.limit.unwrap_or(500).min(10_000);
-    let rows: Vec<Value> = guard
-        .state
-        .visible_rows(&filter)
-        .into_iter()
-        .take(limit)
-        .map(order_row_json)
-        .collect();
-    Json(json!({
-        "topic": guard.topic_name,
-        "rowCount": rows.len(),
-        "committedOffset": guard.committed_offset(),
-        "rows": rows,
-    }))
+/// Admin reply for a topic that would not open.
+type TopicRefusal = (StatusCode, Json<Value>);
+
+async fn admin_engine(state: &AppState, topic: Option<&str>) -> Result<SharedEngine, TopicRefusal> {
+    state.topics.engine_for(topic).await.map_err(|e| {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({
+                "error": e.to_string(),
+                "code": error_code_str(e.code()),
+                "retryable": e.retryable(),
+            })),
+        )
+    })
 }
 
-async fn admin_views(State(state): State<AppState>, Query(q): Query<TopicQuery>) -> Json<Value> {
-    let eng = state.topics.engine_for(q.topic.as_deref()).await;
-    let guard = eng.read().await;
-    let lv = &guard.live_views;
-    let grouped: Vec<Value> = lv
-        .grouped
-        .group_aggs()
+async fn admin_sow(
+    State(state): State<AppState>,
+    Query(q): Query<SowQuery>,
+) -> Result<Json<Value>, TopicRefusal> {
+    let topic_name = q
+        .topic
+        .as_deref()
+        .filter(|t| !t.is_empty())
+        .map(str::to_string);
+    let known_before = state.topics.existing(topic_name.as_deref()).is_some();
+    let eng = admin_engine(&state, topic_name.as_deref()).await?;
+    let filter = parse_console_filter(q.where_expr.as_deref());
+    let limit = q.limit.unwrap_or(500).min(10_000);
+    let page = read_rows(&eng, &filter, limit).await;
+    let rows: Vec<Value> = page.rows.into_iter().map(order_row_json).collect();
+    Ok(Json(json!({
+        "topic": page.topic,
+        "rowCount": rows.len(),
+        "committedOffset": page.offset,
+        "coldTopic": !known_before,
+        "rows": rows,
+    })))
+}
+
+async fn admin_views(
+    State(state): State<AppState>,
+    Query(q): Query<TopicQuery>,
+) -> Result<Json<Value>, TopicRefusal> {
+    let eng = admin_engine(&state, q.topic.as_deref()).await?;
+    activate_live_views(&eng).await;
+    let (groups, joined, joined_rows, lineage) = {
+        let guard = eng.read().await;
+        let lv = &guard.live_views;
+        let joined: Vec<_> = lv.join.joined().values().take(2_000).cloned().collect();
+        let lineage = json!({
+            "sourceWatermark": lv.join.source_watermark(),
+            "publishedWatermark": lv.join.published_watermark(),
+            "stale": lv.join.is_stale(),
+            "groupedCompletedWatermark": lv.grouped.completed_watermark(),
+            "groupedSourceWatermark": lv.grouped.source_watermark(),
+        });
+        let groups = lv.grouped.group_aggs();
+        (groups, joined, lv.join.joined().len(), lineage)
+    };
+    let grouped: Vec<Value> = groups
         .iter()
         .map(|(k, agg)| {
             json!({
@@ -411,11 +1160,8 @@ async fn admin_views(State(state): State<AppState>, Query(q): Query<TopicQuery>)
             })
         })
         .collect();
-    let joined: Vec<Value> = lv
-        .join
-        .joined()
-        .values()
-        .take(2_000)
+    let joined: Vec<Value> = joined
+        .iter()
         .map(|j| {
             json!({
                 "orderKey": j.order_key,
@@ -428,17 +1174,12 @@ async fn admin_views(State(state): State<AppState>, Query(q): Query<TopicQuery>)
             })
         })
         .collect();
-    Json(json!({
+    Ok(Json(json!({
         "grouped": grouped,
         "joined": joined,
-        "joinLineage": {
-            "sourceWatermark": lv.join.source_watermark(),
-            "publishedWatermark": lv.join.published_watermark(),
-            "stale": lv.join.is_stale(),
-            "groupedCompletedWatermark": lv.grouped.completed_watermark(),
-            "groupedSourceWatermark": lv.grouped.source_watermark(),
-        },
-    }))
+        "joinedRows": joined_rows,
+        "joinLineage": lineage,
+    })))
 }
 
 #[derive(Deserialize)]
@@ -448,11 +1189,13 @@ struct SqlBody {
     topic: Option<String>,
 }
 
-async fn admin_sql(State(state): State<AppState>, Json(body): Json<SqlBody>) -> Json<Value> {
-    let eng = state.topics.engine_for(body.topic.as_deref()).await;
-    let guard = eng.read().await;
+async fn admin_sql(
+    State(state): State<AppState>,
+    Json(body): Json<SqlBody>,
+) -> Result<Json<Value>, TopicRefusal> {
+    let eng = admin_engine(&state, body.topic.as_deref()).await?;
     let started = std::time::Instant::now();
-    match run_console_sql(&body.sql, &guard, body.explain.unwrap_or(false)) {
+    match run_console_sql(&body.sql, &eng, body.explain.unwrap_or(false)).await {
         Ok(v) => {
             let mut out = v;
             if let Some(obj) = out.as_object_mut() {
@@ -461,9 +1204,9 @@ async fn admin_sql(State(state): State<AppState>, Json(body): Json<SqlBody>) -> 
                     json!(started.elapsed().as_secs_f64() * 1000.0),
                 );
             }
-            Json(out)
+            Ok(Json(out))
         }
-        Err(e) => Json(json!({ "error": e, "rows": [], "rowCount": 0 })),
+        Err(e) => Ok(Json(json!({ "error": e, "rows": [], "rowCount": 0 }))),
     }
 }
 
@@ -518,7 +1261,7 @@ fn extract_sql_where(sql: &str) -> Option<String> {
     }
 }
 
-fn run_console_sql(sql: &str, eng: &crate::engine::Engine, explain: bool) -> Result<Value, String> {
+async fn run_console_sql(sql: &str, engine: &SharedEngine, explain: bool) -> Result<Value, String> {
     let trimmed = sql.trim();
     if trimmed.is_empty() {
         return Err("empty query".into());
@@ -528,459 +1271,2042 @@ fn run_console_sql(sql: &str, eng: &crate::engine::Engine, explain: bool) -> Res
     }
     let limit = extract_sql_limit(trimmed).clamp(1, 10_000);
     let filter = parse_console_filter(extract_sql_where(trimmed).as_deref());
-    let rows: Vec<Value> = eng
-        .state
-        .visible_rows(&filter)
-        .into_iter()
-        .take(limit)
-        .map(order_row_json)
-        .collect();
+    // An explained query reads no rows.
+    let page = read_rows(engine, &filter, if explain { 0 } else { limit }).await;
     let plan = json!({
-        "operator": "IndexedVisibleScan",
+        "operator": "PrimaryKeyScan",
         "filter": format!("{filter:?}"),
         "limit": limit,
-        "topic": eng.topic_name,
-        "committedOffset": eng.committed_offset(),
-        "estimatedRows": rows.len(),
+        "topic": page.topic,
+        "committedOffset": page.offset,
+        "topicRows": page.keys,
+        // Upper bound: the filter's selectivity is not known without reading.
+        "estimatedRows": limit.min(page.keys),
     });
-    if explain {
-        return Ok(json!({
-            "mode": "explain",
-            "plan": plan,
-            "rows": [],
-            "rowCount": 0,
-        }));
-    }
+    let rows: Vec<Value> = page.rows.into_iter().map(order_row_json).collect();
     Ok(json!({
-        "mode": "execute",
+        "mode": if explain { "explain" } else { "execute" },
         "plan": plan,
         "rows": rows,
         "rowCount": rows.len(),
     }))
 }
 
-#[derive(Deserialize)]
-struct WsQuery {}
-
-async fn ws_upgrade(
-    ws: WebSocketUpgrade,
-    State(state): State<AppState>,
-    Query(_query): Query<WsQuery>,
-) -> impl IntoResponse {
-    ws.protocols([SUBPROTOCOL])
-        .on_upgrade(move |socket| handle_socket(socket, state))
+fn spawn_persist_app_state(state: &AppState) {
+    state.persist.request(state);
 }
 
-async fn handle_socket(socket: axum::extract::ws::WebSocket, state: AppState) {
-    let (mut sender, mut receiver) = socket.split();
-    let session_id = format!("sess-{}", Uuid::new_v4());
-    let mut active = false;
-    let hello_deadline = Instant::now() + Duration::from_secs(5);
+/// Max delivery frames coalesced into one socket flush.
+const MAX_WRITE_BATCH: usize = 1024;
+/// In-memory bookmark replay steps (larger than SOW scan steps to cut p99 tail jitter).
+const MEMORY_REPLAY_STEP_KEYS: usize = 16_384;
+/// Delivery bytes gathered into one socket flush.
+const MAX_WRITE_BATCH_BYTES: usize = 256 * 1024;
+/// One inbound turn ends at the first of these limits; the session then writes its replies
+/// and looks at its live queues, heartbeat and revocations before it reads more.
+const MAX_TURN_OPS: usize = 256;
+const MAX_TURN_BYTES: usize = 1024 * 1024;
+const MAX_TURN_TIME: Duration = Duration::from_millis(2);
+/// SOW size above which a subscribe hands its worker's other tasks to another thread.
+const LARGE_SNAPSHOT_ROWS: usize = 10_000;
+/// SOW keys a full-scan snapshot reads per topic write-lock hold (~1–2 ms); publishers and
+/// other subscribers interleave between steps.
+const SNAPSHOT_SCAN_STEP_KEYS: usize = 2_048;
+
+/// Buffered subscribe output (replay frames) written before more is rendered.
+const SEND_PENDING_FLUSH_BYTES: usize = 256 * 1024;
+
+/// Do `engine`'s due timer work, letting its other users in between bounded steps.
+async fn tick_engine(engine: SharedEngine) {
+    if !engine.read().await.needs_tick() {
+        return;
+    }
+    while engine.write().await.tick(std::time::Instant::now()) {
+        tokio::task::yield_now().await;
+    }
+}
+
+fn multi_thread_runtime() -> bool {
+    matches!(
+        tokio::runtime::Handle::current().runtime_flavor(),
+        tokio::runtime::RuntimeFlavor::MultiThread
+    )
+}
+
+/// Max consecutive same-topic publishes committed under one topic write lock.
+const MAX_PUBLISH_RUN: usize = 64;
+/// One write-lock hold of a publish run ends at the first of these limits; the rest of the
+/// run follows in later holds.
+const MAX_HOLD_BYTES: usize = 256 * 1024;
+const MAX_HOLD_TIME: Duration = Duration::from_micros(500);
+
+/// Work done by the current inbound turn.
+struct Turn {
+    started: Instant,
+    ops: usize,
+    bytes: usize,
+}
+
+impl Turn {
+    fn start() -> Self {
+        Self {
+            started: Instant::now(),
+            ops: 0,
+            bytes: 0,
+        }
+    }
+
+    fn spent(&self) -> bool {
+        self.ops >= MAX_TURN_OPS
+            || self.bytes >= MAX_TURN_BYTES
+            || self.started.elapsed() >= MAX_TURN_TIME
+    }
+}
+
+struct PublishJob {
+    rid: String,
+    key: String,
+    data: Option<Value>,
+    delete: bool,
+    expected: Option<u64>,
+    expiration: Option<Duration>,
+    /// Client producer identity (`producerId`, `producerSeq`) for retry deduplication.
+    producer: Option<(String, u64)>,
+    /// Size of the frame that carried it.
+    bytes: usize,
+}
+
+/// A write's request id and outcome.
+type WriteResult = (String, Result<Ack, VoltsError>);
+
+/// An admitted write waiting for its run to be committed.
+struct QueuedWrite {
+    rid: String,
+    write: Result<PreparedWrite, VoltsError>,
+    producer: Option<(String, u64)>,
+    bytes: usize,
+}
+
+/// Commit `writes` in order, appending their outcomes, and return whether the topic is
+/// journaled. The topic is released, and other writers and readers let in, whenever one hold
+/// reaches [`MAX_HOLD_BYTES`] or [`MAX_HOLD_TIME`]. The journal write that ends a hold covers
+/// that hold's commits only.
+async fn commit_run(
+    engine: &SharedEngine,
+    writes: &mut Vec<QueuedWrite>,
+    results: &mut Vec<WriteResult>,
+) -> bool {
+    let mut writes = writes.drain(..);
+    let mut durable = false;
+    while writes.len() > 0 {
+        let first = results.len();
+        let mut bytes = 0;
+        let mut eng = engine.write().await;
+        let started = Instant::now();
+        let lane = eng.durable_lane().cloned();
+        durable = lane.is_some();
+        eng.begin_wal_batch();
+        for w in writes.by_ref() {
+            let producer = w.producer.as_ref().map(|(id, seq)| (id.as_str(), *seq));
+            results.push((w.rid, w.write.and_then(|write| eng.write(write, producer))));
+            bytes += w.bytes;
+            if bytes >= MAX_HOLD_BYTES
+                || started.elapsed() >= MAX_HOLD_TIME
+                || eng.wal_sync_behind()
+            {
+                break;
+            }
+        }
+        let behind = eng.wal_sync_behind();
+        if let Err(e) = eng.end_wal_batch() {
+            for (_, r) in results[first..].iter_mut().filter(|(_, r)| r.is_ok()) {
+                *r = Err(e.clone());
+            }
+        }
+        drop(eng);
+        if let Some(lane) = &lane {
+            let journal = lane.wal_sync_stats();
+            for ack in results[first..]
+                .iter_mut()
+                .filter_map(|(_, r)| r.as_mut().ok())
+            {
+                if let Some(offset) = ack.applied_offset() {
+                    ack.achieved = ReceiptLevel::for_wal_offset(&journal, offset);
+                }
+            }
+        }
+        if let Some(lane) = lane.filter(|_| behind) {
+            lane.sync_room().await;
+        }
+    }
+    durable
+}
+
+/// Both `producerId` and `producerSeq`, or neither; `Err` for half an identity.
+fn producer_identity(
+    id: Option<String>,
+    seq: Option<u64>,
+) -> Result<Option<(String, u64)>, &'static str> {
+    match (id, seq) {
+        (None, None) => Ok(None),
+        (Some(id), Some(seq)) if !id.is_empty() && seq > 0 => Ok(Some((id, seq))),
+        _ => Err("producerId and producerSeq (>= 1) must be sent together"),
+    }
+}
+
+#[derive(PartialEq, Eq)]
+enum Flow {
+    Continue,
+    Close,
+}
+
+struct Session {
+    state: AppState,
+    ws: WsStream,
+    out: WsOut,
+    /// A socket write failed; the session ends.
+    broken: bool,
+    session_id: String,
+    active: bool,
+    hello_deadline: Instant,
+    /// Live frames of protected topics (orders, executions, control): written ahead of
+    /// `delivery_tx`, so a quote burst never delays them.
+    critical_tx: tokio::sync::mpsc::Sender<OutFrame>,
+    delivery_tx: tokio::sync::mpsc::Sender<OutFrame>,
+    my_sids: HashSet<String>,
+    sid_topics: HashMap<String, String>,
+    engines: HashMap<String, SharedEngine>,
+    run_topic: Option<String>,
+    run_results: Vec<WriteResult>,
+    run: Vec<QueuedWrite>,
+    slow_kick: Arc<SlowClientKick>,
+    /// Who authenticated in `HELLO` (`None`: anonymous, while auth is off).
+    cred: Option<Credential>,
+    auth_slot: Arc<SessionAuth>,
+    /// Auth revision when the session authenticated.
+    hello_revision: u64,
+    /// Denials already audited (`action:topic`), so a retry loop does not flood the log.
+    audited_denials: HashSet<String>,
+    delivery_rx: DeliveryRx,
+    turn: Turn,
+    /// Bookmark subscriptions reading the WAL; they register once it is read.
+    preparing: tokio::task::JoinSet<(Subscribe, Result<Option<Replay>, VoltsError>)>,
+    preparing_sids: HashSet<String>,
+    /// Registered subscriptions whose snapshot or replay is still being sent, one step per
+    /// turn in rotation.
+    catching_up: VecDeque<CatchUp>,
+}
+
+/// A validated `SUBSCRIBE`.
+struct Subscribe {
+    rid: String,
+    sid: String,
+    topic: String,
+    engine: SharedEngine,
+    filter: Filter,
+    opts: SubscribeOptions,
+    protected: bool,
+}
+
+/// What a bookmark subscription replays, resolved off the session.
+struct Replay {
+    bookmark: Bookmark,
+    /// The part only the WAL still holds.
+    wal: Option<ReplayCursor>,
+    permit: tokio::sync::OwnedSemaphorePermit,
+}
+
+struct CatchUp {
+    rid: String,
+    sid: String,
+    topic: String,
+    engine: SharedEngine,
+    scan: SnapshotScan,
+    /// The WAL page being read for the next step.
+    page: Option<tokio::task::JoinHandle<Result<ReplayCursor, VoltsError>>>,
+    failed: Option<VoltsError>,
+    /// Held until the replay is sent.
+    _permit: Option<tokio::sync::OwnedSemaphorePermit>,
+    started: Instant,
+    held: Duration,
+    frames: u64,
+}
+
+impl CatchUp {
+    /// Whether the next step can run, taking in the page it was waiting for.
+    fn poll_ready(&mut self, cx: &mut std::task::Context<'_>) -> bool {
+        let Some(page) = &mut self.page else {
+            return true;
+        };
+        let std::task::Poll::Ready(done) = page.poll_unpin(cx) else {
+            return false;
+        };
+        self.page = None;
+        match replay_page_read(done) {
+            Ok(cursor) => self.scan.resume(cursor),
+            Err(e) => self.failed = Some(e),
+        }
+        true
+    }
+}
+
+/// Bring the next subscription that can take a step to the front. Never completes while
+/// every one of them waits for a page.
+async fn next_catch_up(queue: &mut VecDeque<CatchUp>) {
+    std::future::poll_fn(|cx| match queue.iter_mut().position(|c| c.poll_ready(cx)) {
+        Some(i) => {
+            queue.rotate_left(i);
+            std::task::Poll::Ready(())
+        }
+        None => std::task::Poll::Pending,
+    })
+    .await
+}
+
+pub(crate) async fn handle_socket(ws: WsStream, state: AppState) {
     let queue_cap = {
         let eng = state.engine.read().await;
-        eng.channel_capacity()
+        eng.channel_capacity().max(1)
     };
-    let (delivery_tx, mut delivery_rx) = tokio::sync::mpsc::channel(queue_cap);
-    let mut my_sids: HashSet<String> = HashSet::new();
-    let mut sid_topics: HashMap<String, String> = HashMap::new();
+    let (delivery_tx, normal_rx) = tokio::sync::mpsc::channel::<OutFrame>(queue_cap);
+    let (critical_tx, critical_rx) = tokio::sync::mpsc::channel::<OutFrame>(queue_cap);
+    let delivery_rx = DeliveryRx {
+        critical: critical_rx,
+        normal: normal_rx,
+    };
+    let session_id = format!("sess-{}", Uuid::new_v4());
+    let (auth_slot, mut auth_rx) = state.auth.register(&session_id);
+    let hello_timeout = state.hello_timeout;
+    let mut s = Session {
+        state,
+        ws,
+        out: WsOut::default(),
+        broken: false,
+        session_id,
+        active: false,
+        hello_deadline: Instant::now() + hello_timeout,
+        critical_tx,
+        delivery_tx,
+        my_sids: HashSet::new(),
+        sid_topics: HashMap::new(),
+        engines: HashMap::new(),
+        run_topic: None,
+        run_results: Vec::new(),
+        run: Vec::new(),
+        slow_kick: Arc::new(SlowClientKick::default()),
+        cred: None,
+        auth_slot,
+        hello_revision: 0,
+        audited_denials: HashSet::new(),
+        delivery_rx,
+        turn: Turn::start(),
+        preparing: tokio::task::JoinSet::new(),
+        preparing_sids: HashSet::new(),
+        catching_up: VecDeque::new(),
+    };
+    let slow_kick = s.slow_kick.clone();
 
     let mut heartbeat = tokio::time::interval(tokio::time::Duration::from_secs(2));
     heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut fenced = s.state.replication.subscribe_fence();
 
     loop {
         tokio::select! {
-            _ = heartbeat.tick(), if active => {
-                let hb = json!({"op":"HEARTBEAT","sessionId": session_id, "generation": state.generation});
-                let _ = send_text(&mut sender, &hb).await;
+            _ = tokio::time::sleep_until(s.hello_deadline), if !s.active => {
+                s.state.counters.auth.hello_timeouts.fetch_add(1, Ordering::Relaxed);
+                let err = json!({"op":"ERROR","code":"HELLO_TIMEOUT","retryable":true,
+                    "message":"no HELLO before the handshake deadline"});
+                s.feed_value(&err).await;
+                s.close(1008).await;
+                break;
             }
-            frame = delivery_rx.recv() => {
-                if !active { continue; }
-                let Some(frame) = frame else { break };
-                let _ = send_text(&mut sender, &frame).await;
-                state.counters.transmitted.fetch_add(1, Ordering::Relaxed);
-            }
-            frame = receiver.next() => {
-                let Some(Ok(msg)) = frame else { break };
-                if !matches!(msg, axum::extract::ws::Message::Text(_)) {
-                    let _ = sender.send(axum::extract::ws::Message::Close(None)).await;
-                    break;
-                }
-                let bytes = match msg {
-                    axum::extract::ws::Message::Text(t) => t.into_bytes(),
-                    _ => continue,
-                };
-                state.counters.received.fetch_add(1, Ordering::Relaxed);
-                let value = match decode_frame(&state.limits, &bytes) {
-                    Ok(v) => v,
-                    Err(_) => {
-                        state.counters.rejected.fetch_add(1, Ordering::Relaxed);
-                        let err = json!({"op":"ERROR","code":"INVALID_FRAME","retryable":false});
-                        let _ = send_text(&mut sender, &err).await;
-                        let _ = sender.send(axum::extract::ws::Message::Close(None)).await;
-                        break;
-                    }
-                };
-                if !active && Instant::now() > hello_deadline {
-                    let err = json!({"op":"ERROR","code":"AUTH_EXPIRED","retryable":false});
-                    let _ = send_text(&mut sender, &err).await;
-                    break;
-                }
-                if active {
-                    if let Some(op) = value.get("op").and_then(|v| v.as_str()) {
-                        if op == "RESUME" {
-                            let rid = value.get("rid").and_then(|v| v.as_str()).unwrap_or("0");
-                            let sid = value.get("sid").and_then(|v| v.as_str()).unwrap_or("");
-                            let gen = value
-                                .get("generation")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or(&state.generation);
-                            let cursor = value
-                                .get("cursor")
-                                .and_then(|v| v.get("0"))
-                                .and_then(|v| v.as_str())
-                                .and_then(|s| s.parse::<u64>().ok())
-                                .unwrap_or(0);
-                            let topic = sid_topics
-                                .get(sid)
-                                .cloned()
-                                .unwrap_or_else(|| state.topics.default_topic().to_string());
-                            let engine = state.topics.engine_for(Some(&topic)).await;
-                            let sid_owned = sid.to_string();
-                            let gen_owned = gen.to_string();
-                            let rid_owned = rid.to_string();
-                            match state
-                                .readers
-                                .try_run_heavy(async move {
-                                    let mut eng = engine.write().await;
-                                    eng.resume_live(&sid_owned, cursor, &gen_owned, &rid_owned)
-                                })
-                                .await
-                            {
-                                Ok(Ok(frames)) => {
-                                    for f in frames {
-                                        let _ = send_text(&mut sender, &f).await;
-                                    }
-                                }
-                                Ok(Err(e)) => {
-                                    let _ = send_text(
-                                        &mut sender,
-                                        &volts_error_frame(rid, &e),
-                                    )
-                                    .await;
-                                }
-                                Err(()) => {
-                                    let err = json!({
-                                        "op": "ERROR",
-                                        "code": "BUSY",
-                                        "retryable": true,
-                                        "message": "heavy reader shed"
-                                    });
-                                    let _ = send_text(&mut sender, &err).await;
-                                }
-                            }
-                            continue;
-                        }
-                    }
-                }
-
-                let cmd = match parse_command(&value) {
-                    Ok(c) => c,
-                    Err(_) => {
-                        state.counters.rejected.fetch_add(1, Ordering::Relaxed);
-                        let rid = value.get("rid").and_then(|v| v.as_str()).unwrap_or("0");
-                        let err = error_frame(rid, ErrorCode::InvalidFrame, false);
-                        let _ = send_text(&mut sender, &err).await;
-                        continue;
-                    }
-                };
-                if value.get("op").and_then(|v| v.as_str()) == Some("BATCH") {
-                    if !active {
-                        break;
-                    }
-                    let rid = value
-                        .get("rid")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("0")
-                        .to_string();
-                    let entries = value
-                        .get("entries")
-                        .and_then(|v| v.as_array())
-                        .cloned()
-                        .unwrap_or_default();
-                    if entries.len() > state.limits.limits.max_batch_entries {
-                        state.counters.rejected.fetch_add(1, Ordering::Relaxed);
-                        let _ = send_text(&mut sender, &error_frame(&rid, ErrorCode::TooLarge, false)).await;
-                        continue;
-                    }
-                    for entry in entries {
-                        if let Ok(Command::Publish {
-                            rid,
-                            topic,
-                            key,
-                            data,
-                            delete,
-                            expected_version,
-                        }) = parse_command(&entry)
-                        {
-                            let expected = expected_version
-                                .as_deref()
-                                .and_then(|s| s.parse().ok());
-                            let eng_arc = state.topics.engine_for(Some(&topic)).await;
-                            let ack = {
-                                let mut eng = eng_arc.write().await;
-                                eng.publish(
-                                    key,
-                                    data,
-                                    delete.unwrap_or(false),
-                                    expected,
-                                    &rid,
-                                )
-                            };
-                            match ack {
-                                Ok(ack) => {
-                                    let _ = send_text(&mut sender, &ack).await;
-                                    let _ =
-                                        crate::persist::persist_app_state(&state, &eng_arc).await;
-                                }
-                                Err(e) => {
-                                    let _ = send_text(&mut sender, &volts_error_frame(&rid, &e)).await;
-                                }
-                            }
-                        }
-                    }
-                    let _ = send_text(
-                        &mut sender,
-                        &json!({"op":"ACK","rid":rid,"level":"RECEIVED"}),
-                    )
-                    .await;
+            changed = fenced.changed() => {
+                if changed.is_err() || !*fenced.borrow() {
                     continue;
                 }
-
-                match cmd {
-                    Command::Hello { rid, versions, client: _, capabilities } => {
-                        if active {
-                            continue;
-                        }
-                        if let Some(cluster) = &state.cluster {
-                            if !cluster.is_leader() {
-                                let err = json!({
-                                    "op": "ERROR",
-                                    "rid": rid,
-                                    "code": "NOT_LEADER",
-                                    "retryable": true,
-                                    "leaderWs": cluster.leader_ws_url(),
-                                });
-                                let _ = send_text(&mut sender, &err).await;
-                                continue;
-                            }
-                        }
-                        if !versions.contains(&1) {
-                            let err = json!({"op":"ERROR","rid":rid,"code":"UNSUPPORTED_VERSION","retryable":false});
-                            let _ = send_text(&mut sender, &err).await;
-                            continue;
-                        }
-                        let policy_epoch = state
-                            .service
-                            .policy
-                            .lock()
-                            .expect("policy lock")
-                            .epoch()
-                            .0;
-                        let welcome = json!({
-                            "op": "WELCOME",
-                            "rid": rid,
-                            "version": 1,
-                            "sessionId": session_id,
-                            "generation": state.generation,
-                            "capabilities": capabilities,
-                            "limits": {
-                                "maxFrameBytes": DEFAULT_LIMITS.max_frame_bytes,
-                                "maxPayloadBytes": DEFAULT_LIMITS.max_payload_bytes,
-                                "maxBatchEntries": DEFAULT_LIMITS.max_batch_entries,
-                                "maxNesting": DEFAULT_LIMITS.max_nesting,
-                                "maxSubscriptions": DEFAULT_LIMITS.max_subscriptions
-                            },
-                            "heartbeatSecs": 2,
-                            "policyEpoch": policy_epoch
-                        });
-                        let _ = send_text(&mut sender, &welcome).await;
-                        active = true;
-                        state.counters.transmitted.fetch_add(1, Ordering::Relaxed);
-                    }
-                    Command::Ping { rid } => {
-                        if !active { break; }
-                        let pong = json!({"op":"PONG","rid":rid});
-                        let _ = send_text(&mut sender, &pong).await;
-                    }
-                    Command::Close { rid, reason: _ } => {
-                        let end = json!({"op":"END","rid":rid});
-                        let _ = send_text(&mut sender, &end).await;
+                // A newer leader took over: send clients there instead of serving stale state.
+                s.flush_publishes().await;
+                if let Some(err) = s.state.replication.write_rejection("0") {
+                    s.feed_value(&err).await;
+                }
+                s.close(1000).await;
+                break;
+            }
+            changed = auth_rx.changed() => {
+                if changed.is_err() {
+                    continue;
+                }
+                let revision = *auth_rx.borrow_and_update();
+                if s.enforce_auth(revision).await == Flow::Close {
+                    break;
+                }
+            }
+            _ = slow_kick.notify.notified() => {
+                // Frames already queued are part of what the cursor confirms: write them,
+                // then the break, so the client resumes exactly after the last one.
+                while let Some(frame) = s.delivery_rx.try_recv() {
+                    s.out.push(frame);
+                }
+                for kicked in slow_kick.take() {
+                    let err = json!({"op":"ERROR","sid":kicked.sid,"code":"SLOW_CLIENT",
+                        "retryable":true,"cursor":{"0":kicked.cursor.to_string()},
+                        "message":"subscriber fell behind its slow-client limit; disconnected; resubscribe with bookmark = cursor"});
+                    s.feed_value(&err).await;
+                }
+                s.close(1008).await;
+                break;
+            }
+            _ = heartbeat.tick(), if s.active => {
+                let hb = json!({"op":"HEARTBEAT","sessionId": s.session_id, "generation": s.state.generation});
+                s.feed_value(&hb).await;
+                s.flush().await;
+            }
+            frame = s.delivery_rx.recv() => {
+                let Some(frame) = frame else { break };
+                if !s.active { continue; }
+                s.deliver(frame).await;
+            }
+            Some(done) = s.preparing.join_next(), if !s.preparing.is_empty() => {
+                s.prepared(done).await;
+                s.flush().await;
+            }
+            () = next_catch_up(&mut s.catching_up), if !s.catching_up.is_empty() => {
+                s.catch_up_step().await;
+                s.deliver_critical().await;
+                tokio::task::yield_now().await;
+                // This branch is ready most of the time: requests get their turn between its
+                // steps.
+                if let Some(msg) = s.ws.next().now_or_never() {
+                    if s.inbound_turn(msg).await == Flow::Close {
                         break;
                     }
-                    Command::Publish {
-                        rid,
-                        topic,
-                        key,
-                        data,
-                        delete,
-                        expected_version,
-                    } => {
-                        if !active { break; }
-                        if let Some(cluster) = &state.cluster {
-                            if !cluster.is_leader() {
-                                let err = json!({
-                                    "op": "ERROR",
-                                    "rid": rid,
-                                    "code": "NOT_LEADER",
-                                    "retryable": true,
-                                    "leaderWs": cluster.leader_ws_url(),
-                                });
-                                let _ = send_text(&mut sender, &err).await;
-                                continue;
-                            }
-                        }
-                        if state.disk_pressure.load(Ordering::Relaxed) {
-                            state.counters.rejected.fetch_add(1, Ordering::Relaxed);
-                            let err = json!({
-                                "op": "ERROR",
-                                "rid": rid,
-                                "code": "DISK_PRESSURE",
-                                "retryable": true,
-                            });
-                            let _ = send_text(&mut sender, &err).await;
-                            continue;
-                        }
-                        let expected = expected_version
-                            .as_deref()
-                            .and_then(|s| s.parse().ok());
-                        let eng_arc = state.topics.engine_for(Some(&topic)).await;
-                        let result = {
-                            let mut eng = eng_arc.write().await;
-                            eng.publish(key, data, delete.unwrap_or(false), expected, &rid)
-                        };
-                        match result {
-                            Ok(ack) => {
-                                let _ = send_text(&mut sender, &ack).await;
-                                state.counters.transmitted.fetch_add(1, Ordering::Relaxed);
-                                let _ =
-                                    crate::persist::persist_app_state(&state, &eng_arc).await;
-                            }
-                            Err(e) => {
-                                state.counters.rejected.fetch_add(1, Ordering::Relaxed);
-                                let _ = send_text(&mut sender, &volts_error_frame(&rid, &e)).await;
-                            }
-                        }
-                    }
-                    Command::Patch {
-                        rid,
-                        topic,
-                        key,
-                        base_version,
-                        ops,
-                        expected_version,
-                    } => {
-                        if !active { break; }
-                        let base = base_version.parse::<u64>().unwrap_or(0);
-                        let expected = expected_version
-                            .as_deref()
-                            .and_then(|s| s.parse().ok());
-                        let parsed_ops: Vec<PatchOp> = ops
-                            .iter()
-                            .filter_map(|v| serde_json::from_value(v.clone()).ok())
-                            .collect();
-                        let eng_arc = state.topics.engine_for(Some(&topic)).await;
-                        let patch_result = {
-                            let mut eng = eng_arc.write().await;
-                            eng.patch(key, base, parsed_ops, expected, &rid)
-                        };
-                        match patch_result {
-                            Ok(ack) => {
-                                let _ = send_text(&mut sender, &ack).await;
-                                let _ =
-                                    crate::persist::persist_app_state(&state, &eng_arc).await;
-                            }
-                            Err(e) => {
-                                let _ = send_text(&mut sender, &volts_error_frame(&rid, &e)).await;
-                            }
-                        }
-                    }
-                    Command::Subscribe { rid, sid, topic, mode, r#where, select: _ } => {
-                        if !active { break; }
-                        let delivery = match mode.as_deref() {
-                            Some(m) if m.eq_ignore_ascii_case("latest") || m.eq_ignore_ascii_case("conflated") => {
-                                DeliveryMode::LatestOnly { flush_ms: 50 }
-                            }
-                            _ => DeliveryMode::EveryEvent,
-                        };
-                        let filter = match r#where {
-                            Some(expr) => match Filter::parse(&expr) {
-                                Ok(f) => f,
-                                Err(_) => {
-                                    let err = error_frame(&rid, ErrorCode::BadFilter, false);
-                                    let _ = send_text(&mut sender, &err).await;
-                                    continue;
-                                }
-                            },
-                            None => Filter::match_all(),
-                        };
-                        let topic_name = if topic.is_empty() {
-                            state.topics.default_topic().to_string()
-                        } else {
-                            topic.clone()
-                        };
-                        let eng_arc = state.topics.engine_for(Some(&topic_name)).await;
-                        let sub_result = {
-                            let mut eng = eng_arc.write().await;
-                            eng.add_subscription(sid.clone(), filter, delivery, &rid)
-                        };
-                        match sub_result {
-                            Ok(frames) => {
-                                my_sids.insert(sid.clone());
-                                sid_topics.insert(sid.clone(), topic_name);
-                                let mut eng = eng_arc.write().await;
-                                eng.register_delivery(&sid, delivery_tx.clone());
-                                for f in frames {
-                                    let _ = send_text(&mut sender, &f).await;
-                                    state.counters.transmitted.fetch_add(1, Ordering::Relaxed);
-                                }
-                            }
-                            Err(e) => {
-                                let _ = send_text(&mut sender, &volts_error_frame(&rid, &e)).await;
-                            }
-                        }
-                    }
-                    Command::Unsubscribe { rid, sid, epoch } => {
-                        if !active { break; }
-                        let topic = sid_topics
-                            .get(&sid)
-                            .cloned()
-                            .unwrap_or_else(|| state.topics.default_topic().to_string());
-                        let eng_arc = state.topics.engine_for(Some(&topic)).await;
-                        let unsub_result = {
-                            let mut eng = eng_arc.write().await;
-                            eng.unsubscribe(&sid, epoch)
-                        };
-                        match unsub_result {
-                            Ok(Some(end)) => {
-                                my_sids.remove(&sid);
-                                sid_topics.remove(&sid);
-                                let _ = send_text(&mut sender, &end).await;
-                                let _ = send_text(&mut sender, &json!({"op":"ACK","rid":rid})).await;
-                            }
-                            Ok(None) => {
-                                let _ = send_text(&mut sender, &error_frame(&rid, ErrorCode::BadSchema, false)).await;
-                            }
-                            Err(e) => {
-                                let _ = send_text(&mut sender, &volts_error_frame(&rid, &e)).await;
-                            }
-                        }
-                    }
                 }
+            }
+            msg = s.ws.next() => {
+                if s.inbound_turn(msg).await == Flow::Close {
+                    break;
+                }
+            }
+        }
+        if s.broken {
+            break;
+        }
+    }
+
+    cleanup_connection_subscriptions(&s.state, &s.my_sids, &s.sid_topics).await;
+    s.state.auth.unregister(&s.session_id);
+}
+
+/// A session's two live-frame queues; protected-topic frames are always taken first.
+struct DeliveryRx {
+    critical: tokio::sync::mpsc::Receiver<OutFrame>,
+    normal: tokio::sync::mpsc::Receiver<OutFrame>,
+}
+
+impl DeliveryRx {
+    fn try_recv(&mut self) -> Option<OutFrame> {
+        self.critical
+            .try_recv()
+            .or_else(|_| self.normal.try_recv())
+            .ok()
+    }
+
+    /// The next frame, critical first; `None` once both queues are closed.
+    async fn recv(&mut self) -> Option<OutFrame> {
+        tokio::select! {
+            biased;
+            Some(f) = self.critical.recv() => Some(f),
+            Some(f) = self.normal.recv() => Some(f),
+            else => None,
+        }
+    }
+}
+
+fn parse_expiration(v: &Value) -> Option<Duration> {
+    let secs = match v {
+        Value::Number(n) => n.as_f64()?,
+        Value::String(s) => s.trim().parse::<f64>().ok()?,
+        _ => return None,
+    };
+    (secs > 0.0 && secs.is_finite()).then(|| Duration::from_secs_f64(secs))
+}
+
+impl Session {
+    /// Apply auth `revision` to this live session: close it if its credential is gone,
+    /// otherwise end each subscription it is no longer entitled to (dropping frames
+    /// already queued for it), then report the revision as applied.
+    async fn enforce_auth(&mut self, revision: u64) -> Flow {
+        let hub = self.state.auth.clone();
+        if !self.active {
+            hub.applied(&self.auth_slot, revision);
+            return Flow::Continue;
+        }
+        let principal = self.cred.as_ref().map(|c| c.principal.clone());
+        let actor = principal.as_deref().unwrap_or("anonymous").to_string();
+        if let Err(denial) = hub.check_session(self.cred.as_ref()) {
+            self.flush_publishes().await;
+            cleanup_connection_subscriptions(&self.state, &self.my_sids, &self.sid_topics).await;
+            let ended = self.my_sids.len() as u64;
+            self.my_sids.clear();
+            self.sid_topics.clear();
+            self.catching_up.clear();
+            while self.delivery_rx.try_recv().is_some() {}
+            let counters = &self.state.counters.auth;
+            counters.sessions_revoked.fetch_add(1, Ordering::Relaxed);
+            counters
+                .subscriptions_revoked
+                .fetch_add(ended, Ordering::Relaxed);
+            hub.audit(
+                &actor,
+                "auth.session_revoked",
+                denial.reason(),
+                &json!({"sessionId": self.session_id, "revision": revision,
+                    "subscriptionsEnded": ended}),
+            );
+            hub.applied(&self.auth_slot, revision);
+            let err = json!({"op":"ERROR","code":"AUTH_REVOKED","retryable":false,
+                "reason":denial.reason(),"message":denial.message(),"revision":revision});
+            self.feed_value(&err).await;
+            self.close(1008).await;
+            return Flow::Close;
+        }
+        let default_topic = self.state.topics.default_topic().to_string();
+        let mut revoked = Vec::new();
+        for sid in &self.my_sids {
+            let topic = self.sid_topics.get(sid).unwrap_or(&default_topic);
+            if let Err(denial) = hub.authorize(self.cred.as_ref(), Action::Subscribe, topic) {
+                revoked.push((sid.clone(), topic.clone(), denial));
+            }
+        }
+        if !revoked.is_empty() {
+            for (sid, topic, _) in &revoked {
+                if let Some(eng) = self.state.topics.existing(Some(topic)) {
+                    eng.write().await.abandon_subscription(sid);
+                }
+                self.my_sids.remove(sid);
+                self.sid_topics.remove(sid);
+                self.catching_up.retain(|c| c.sid != *sid);
+            }
+            let gone: HashSet<&str> = revoked.iter().map(|(sid, _, _)| sid.as_str()).collect();
+            while let Some(frame) = self.delivery_rx.try_recv() {
+                if !frame.sid().is_some_and(|sid| gone.contains(sid.as_str())) {
+                    self.out.push(frame);
+                }
+            }
+            self.state
+                .counters
+                .auth
+                .subscriptions_revoked
+                .fetch_add(revoked.len() as u64, Ordering::Relaxed);
+            for (sid, topic, denial) in &revoked {
+                hub.audit(
+                    &actor,
+                    "auth.subscription_revoked",
+                    denial.reason(),
+                    &json!({"sessionId": self.session_id, "sid": sid, "topic": topic,
+                        "revision": revision}),
+                );
+                let err = json!({"op":"ERROR","sid":sid,"code":"AUTH_REVOKED",
+                    "retryable":false,"reason":denial.reason(),"message":denial.message(),
+                    "topic":topic,"revision":revision});
+                self.feed_value(&err).await;
+            }
+        }
+        hub.applied(&self.auth_slot, revision);
+        self.flush().await;
+        Flow::Continue
+    }
+
+    /// `Some(error frame)` when this session may not perform `action` on `topic` now.
+    fn auth_denial(
+        &mut self,
+        action: Action,
+        topic: &str,
+        rid: &str,
+        sid: Option<&str>,
+    ) -> Option<Value> {
+        let hub = self.state.auth.clone();
+        if !hub.required() {
+            return None;
+        }
+        let topic = if topic.is_empty() {
+            self.state.topics.default_topic()
+        } else {
+            topic
+        };
+        let denial = hub.authorize(self.cred.as_ref(), action, topic).err()?;
+        let counters = &self.state.counters.auth;
+        match action {
+            Action::Write => counters.publish_denied.fetch_add(1, Ordering::Relaxed),
+            _ => counters.subscribe_denied.fetch_add(1, Ordering::Relaxed),
+        };
+        let code = if denial.ends_session() || hub.revision() > self.hello_revision {
+            "AUTH_REVOKED"
+        } else {
+            "NOT_ENTITLED"
+        };
+        if self.audited_denials.insert(format!("{action:?}:{topic}")) {
+            let actor = self
+                .cred
+                .as_ref()
+                .map_or("anonymous", |c| c.principal.as_str());
+            hub.audit(
+                actor,
+                "auth.denied",
+                denial.reason(),
+                &json!({"sessionId": self.session_id, "action": action, "topic": topic,
+                    "code": code}),
+            );
+        }
+        let mut err = json!({"op":"ERROR","rid":rid,"code":code,"retryable":false,
+            "reason":denial.reason(),"message":denial.message(),"topic":topic});
+        if let Some(sid) = sid {
+            err["sid"] = json!(sid);
+        }
+        Some(err)
+    }
+
+    async fn feed_text(&mut self, text: String) {
+        self.out.push_text(text);
+    }
+
+    async fn feed_value(&mut self, value: &Value) {
+        if let Ok(text) = encode_frame(value) {
+            self.feed_text(text).await;
+        }
+    }
+
+    async fn flush(&mut self) {
+        if self.broken {
+            return;
+        }
+        let refused = std::mem::take(&mut self.out.refused_after_close);
+        if refused > 0 {
+            let refusals = &self.state.counters.egress_after_close_refused;
+            refusals.fetch_add(refused, Ordering::Relaxed);
+        }
+        // Control frames tungstenite queued while reading (pong, close reply) go first, so a
+        // raw write never lands inside one that is partly written.
+        self.broken = self.ws.flush().await.is_err();
+        if self.broken || self.out.is_empty() {
+            return;
+        }
+        let wrote = self.out.write_to(self.ws.get_mut()).await.is_ok();
+        self.broken = !wrote || self.ws.flush().await.is_err();
+        self.state.counters.egress.add(self.out.take_stats());
+    }
+
+    /// Write `first` and the live frames ready behind it, up to one flush.
+    async fn deliver(&mut self, first: OutFrame) {
+        self.out.push(first);
+        let mut n = 1u64;
+        while (n as usize) < MAX_WRITE_BATCH && self.out.buffered_bytes() < MAX_WRITE_BATCH_BYTES {
+            let Some(frame) = self.delivery_rx.try_recv() else {
+                break;
+            };
+            self.out.push(frame);
+            n += 1;
+        }
+        self.state
+            .counters
+            .transmitted
+            .fetch_add(n, Ordering::Relaxed);
+        self.flush().await;
+    }
+
+    /// Write the protected-topic frames that are ready, between steps of longer work.
+    async fn deliver_critical(&mut self) {
+        let mut n = 0u64;
+        while (n as usize) < MAX_WRITE_BATCH {
+            let Ok(frame) = self.delivery_rx.critical.try_recv() else {
+                break;
+            };
+            self.out.push(frame);
+            n += 1;
+        }
+        self.state
+            .counters
+            .transmitted
+            .fetch_add(n, Ordering::Relaxed);
+        self.flush().await;
+    }
+
+    async fn close(&mut self, code: u16) {
+        self.out.push_close(code);
+        self.flush().await;
+    }
+
+    /// Queue a validated publish; consecutive same-topic publishes from one read burst are
+    /// committed under a single write lock by [`Session::flush_publishes`].
+    async fn queue_publish(&mut self, topic: String, job: PublishJob) {
+        if self.run_topic.as_deref() != Some(topic.as_str()) || self.run.len() >= MAX_PUBLISH_RUN {
+            self.flush_publishes().await;
+            self.run_topic = Some(topic);
+        }
+        let write =
+            PreparedWrite::publish(job.key, job.data, job.delete, job.expected, job.expiration);
+        self.run.push(QueuedWrite {
+            rid: job.rid,
+            write,
+            producer: job.producer,
+            bytes: job.bytes,
+        });
+    }
+
+    async fn flush_publishes(&mut self) {
+        if self.run.is_empty() {
+            return;
+        }
+        let Some(topic) = self.run_topic.take() else {
+            return;
+        };
+        let mut jobs = std::mem::take(&mut self.run);
+        let eng_arc = match self.engine(&topic).await {
+            Ok(e) => e,
+            Err(e) => {
+                for j in jobs {
+                    self.state.counters.rejected.fetch_add(1, Ordering::Relaxed);
+                    self.feed_value(&volts_error_frame(&j.rid, &e)).await;
+                }
+                return;
+            }
+        };
+        let mut results = std::mem::take(&mut self.run_results);
+        let replicated = commit_run(&eng_arc, &mut jobs, &mut results).await
+            && self.state.replication.sync_ack().is_some();
+        self.run = jobs;
+        let applied = results
+            .iter()
+            .filter_map(|(_, r)| r.as_ref().ok()?.applied_offset())
+            .max();
+        let unconfirmed = match applied {
+            Some(offset) if replicated => self.await_replicated(&topic, offset).await,
+            _ => None,
+        };
+        let mut committed = false;
+        for (rid, r) in results.drain(..) {
+            committed |= r.is_ok();
+            self.feed_write_result(&rid, r, unconfirmed.as_deref())
+                .await;
+        }
+        self.run_results = results;
+        if committed {
+            spawn_persist_app_state(&self.state);
+        }
+    }
+
+    /// Answer a write. `unconfirmed` is why no replica confirmed it, if one had to.
+    async fn feed_write_result(
+        &mut self,
+        rid: &str,
+        result: Result<Ack, VoltsError>,
+        unconfirmed: Option<&str>,
+    ) {
+        let counters = &self.state.counters;
+        match (result, unconfirmed) {
+            (Ok(ack), Some(why)) if ack.applied_offset().is_some() => {
+                counters.rejected.fetch_add(1, Ordering::Relaxed);
+                counters.transmitted.fetch_add(1, Ordering::Relaxed);
+                self.feed_value(&replication_timeout(rid, ack.offset, why))
+                    .await;
+            }
+            (Ok(ack), _) => {
+                counters.transmitted.fetch_add(1, Ordering::Relaxed);
+                self.out.push_ack(rid, ack);
+            }
+            (Err(e), _) => {
+                counters.rejected.fetch_add(1, Ordering::Relaxed);
+                self.feed_value(&volts_error_frame(rid, &e)).await;
             }
         }
     }
 
-    cleanup_connection_subscriptions(&state, &my_sids, &sid_topics).await;
+    /// Sync-ack mode: wait until a replica confirms `offset`. Returns why it was not
+    /// confirmed, if it was not.
+    async fn await_replicated(&mut self, topic: &str, offset: u64) -> Option<String> {
+        let repl = self.state.replication.clone();
+        repl.notify_appended();
+        let confirmed = repl.await_replicated(topic, offset, ReceiptLevel::Written);
+        tokio::pin!(confirmed);
+        // A slow replica must not hold up this session's own live frames.
+        loop {
+            let frame = tokio::select! {
+                biased;
+                r = &mut confirmed => return r.err(),
+                frame = self.delivery_rx.recv() => frame,
+            };
+            match frame {
+                Some(frame) => self.deliver(frame).await,
+                None => return confirmed.await.err(),
+            }
+        }
+    }
+
+    async fn engine(&mut self, topic: &str) -> Result<SharedEngine, VoltsError> {
+        if let Some(e) = self.engines.get(topic) {
+            return Ok(e.clone());
+        }
+        let e = self.state.topics.engine_for(Some(topic)).await?;
+        self.engines.insert(topic.to_string(), e.clone());
+        Ok(e)
+    }
+
+    /// [`Self::engine`], answering `rid` with the error when the topic will not open.
+    async fn engine_or_reply(&mut self, topic: &str, rid: &str) -> Option<SharedEngine> {
+        match self.engine(topic).await {
+            Ok(e) => Some(e),
+            Err(e) => {
+                self.state.counters.rejected.fetch_add(1, Ordering::Relaxed);
+                self.feed_value(&volts_error_frame(rid, &e)).await;
+                None
+            }
+        }
+    }
+
+    /// Writes on a replica go to the primary; a fenced broker points at its successor.
+    fn replica_write(&self, rid: &str) -> Option<Value> {
+        self.state.replication.write_rejection(rid)
+    }
+
+    fn not_leader(&self, rid: &str) -> Option<Value> {
+        let cluster = self.state.cluster.as_ref()?;
+        (!cluster.is_leader()).then(|| {
+            json!({
+                "op": "ERROR",
+                "rid": rid,
+                "code": "NOT_LEADER",
+                "retryable": true,
+                "leaderWs": cluster.leader_ws_url(),
+            })
+        })
+    }
+
+    /// Every check a write passes before its topic sees it, single or in a batch: fills in
+    /// `job.producer`, or returns the error frame to answer with.
+    fn admit_write(
+        &mut self,
+        topic: &str,
+        job: &mut PublishJob,
+        producer_id: Option<String>,
+        producer_seq: Option<u64>,
+    ) -> Result<(), Value> {
+        let rid = &job.rid;
+        if let Some(err) = self
+            .not_leader(rid)
+            .or_else(|| self.replica_write(rid))
+            .or_else(|| self.auth_denial(Action::Write, topic, rid, None))
+        {
+            return Err(err);
+        }
+        let refuse = |err: Value| {
+            self.state.counters.rejected.fetch_add(1, Ordering::Relaxed);
+            Err(err)
+        };
+        match producer_identity(producer_id, producer_seq) {
+            Ok(p) => job.producer = p,
+            Err(why) => {
+                return refuse(json!({"op":"ERROR","rid":job.rid,"code":"BAD_SCHEMA",
+                    "retryable":false,"message":why}))
+            }
+        }
+        if self.state.disk_pressure.load(Ordering::Relaxed) {
+            return refuse(
+                json!({"op":"ERROR","rid":job.rid,"code":"DISK_PRESSURE","retryable":true}),
+            );
+        }
+        let blocked = job
+            .data
+            .as_ref()
+            .and_then(|data| self.state.safety.check_document(topic, &job.key, data));
+        match blocked {
+            Some(code) => refuse(json!({"op":"ERROR","rid":job.rid,"code":code,"retryable":false})),
+            None => Ok(()),
+        }
+    }
+
+    /// Admit a write into the session's publish run, or answer why not, in request order.
+    async fn handle_publish(
+        &mut self,
+        topic: String,
+        mut job: PublishJob,
+        producer_id: Option<String>,
+        producer_seq: Option<u64>,
+    ) -> Flow {
+        if !self.active {
+            return Flow::Close;
+        }
+        match self.admit_write(&topic, &mut job, producer_id, producer_seq) {
+            Ok(()) => self.queue_publish(topic, job).await,
+            Err(err) => {
+                self.flush_publishes().await;
+                self.feed_value(&err).await;
+            }
+        }
+        Flow::Continue
+    }
+
+    async fn handle_message(&mut self, frame: Option<Result<WsMessage, WsError>>) -> Flow {
+        let Some(Ok(msg)) = frame else {
+            self.flush_publishes().await;
+            return Flow::Close;
+        };
+        let text = match msg {
+            WsMessage::Text(t) => t,
+            WsMessage::Ping(payload) => {
+                self.out.push_pong(&payload);
+                self.flush().await;
+                return Flow::Continue;
+            }
+            WsMessage::Pong(_) => return Flow::Continue,
+            _ => {
+                self.flush_publishes().await;
+                self.close(1000).await;
+                return Flow::Close;
+            }
+        };
+        self.state.counters.received.fetch_add(1, Ordering::Relaxed);
+        self.turn.ops += 1;
+        let frame_bytes = text.len();
+        self.turn.bytes += frame_bytes;
+        let value = match decode_message(&self.state.limits, text.as_str()) {
+            Ok(Decoded::Value(v)) => v,
+            Ok(Decoded::Publish(p)) => {
+                if !self.active && Instant::now() > self.hello_deadline {
+                    let err = json!({"op":"ERROR","code":"AUTH_EXPIRED","retryable":false});
+                    self.feed_value(&err).await;
+                    return Flow::Close;
+                }
+                let expiration = p.expiration.as_ref().and_then(parse_expiration);
+                let PublishFrame {
+                    rid,
+                    topic,
+                    key,
+                    data,
+                    delete,
+                    expected_version,
+                    producer_id,
+                    producer_seq,
+                    ..
+                } = *p;
+                let job = PublishJob {
+                    rid,
+                    key,
+                    data,
+                    delete: delete.unwrap_or(false),
+                    expected: expected_version.as_deref().and_then(|s| s.parse().ok()),
+                    expiration,
+                    producer: None,
+                    bytes: frame_bytes,
+                };
+                return self
+                    .handle_publish(topic, job, producer_id, producer_seq)
+                    .await;
+            }
+            Err(_) => {
+                self.flush_publishes().await;
+                self.state.counters.rejected.fetch_add(1, Ordering::Relaxed);
+                let err = json!({"op":"ERROR","code":"INVALID_FRAME","retryable":false});
+                self.feed_value(&err).await;
+                self.close(1008).await;
+                return Flow::Close;
+            }
+        };
+        if !self.active && Instant::now() > self.hello_deadline {
+            let err = json!({"op":"ERROR","code":"AUTH_EXPIRED","retryable":false});
+            self.feed_value(&err).await;
+            return Flow::Close;
+        }
+        let op = value.get("op").and_then(|v| v.as_str()).unwrap_or("");
+        if op != "PUBLISH" {
+            self.flush_publishes().await;
+        }
+        if self.active && op == "BOOKMARK_ACK" {
+            self.handle_bookmark_ack(&value).await;
+            return Flow::Continue;
+        }
+        if self.active && op == "RESUME" {
+            self.handle_resume(&value).await;
+            return Flow::Continue;
+        }
+        if op == "BATCH" {
+            if !self.active {
+                return Flow::Close;
+            }
+            self.handle_batch(value, frame_bytes).await;
+            return Flow::Continue;
+        }
+        let expiration = value.get("expiration").and_then(parse_expiration);
+        let sub_extras = (op == "SUBSCRIBE").then(|| SubscribeExtras::from_value(&value));
+        let client_epoch = (op == "HELLO")
+            .then(|| value.get("epoch").and_then(|e| e.as_u64()))
+            .flatten();
+        let hello_token = (op == "HELLO")
+            .then(|| {
+                value
+                    .get("token")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            })
+            .flatten();
+        let rid_fallback = value
+            .get("rid")
+            .and_then(|v| v.as_str())
+            .unwrap_or("0")
+            .to_string();
+        let cmd = match parse_command_owned(value) {
+            Ok(c) => c,
+            Err(_) => {
+                self.flush_publishes().await;
+                self.state.counters.rejected.fetch_add(1, Ordering::Relaxed);
+                let err = error_frame(&rid_fallback, ErrorCode::InvalidFrame, false);
+                self.feed_value(&err).await;
+                return Flow::Continue;
+            }
+        };
+        match cmd {
+            Command::Hello {
+                rid,
+                versions,
+                client: _,
+                capabilities,
+            } => {
+                if self.active {
+                    return Flow::Continue;
+                }
+                if let Some(err) = self.not_leader(&rid) {
+                    self.feed_value(&err).await;
+                    return Flow::Continue;
+                }
+                let repl = &self.state.replication;
+                let refused = if repl.is_fenced() {
+                    repl.write_rejection(&rid)
+                } else {
+                    client_epoch.and_then(|e| repl.stale_for_client(&rid, e))
+                };
+                if let Some(err) = refused {
+                    self.feed_value(&err).await;
+                    return Flow::Continue;
+                }
+                if !versions.contains(&1) {
+                    let err = json!({"op":"ERROR","rid":rid,"code":"UNSUPPORTED_VERSION","retryable":false});
+                    self.feed_value(&err).await;
+                    return Flow::Continue;
+                }
+                let hub = self.state.auth.clone();
+                // Read first: any change after this point re-checks the session.
+                self.hello_revision = hub.revision();
+                if hub.required() {
+                    match hub.authenticate(hello_token.as_deref()) {
+                        Ok(cred) => self.cred = Some(cred),
+                        Err(denial) => {
+                            self.state
+                                .counters
+                                .auth
+                                .hello_denied
+                                .fetch_add(1, Ordering::Relaxed);
+                            hub.audit(
+                                "anonymous",
+                                "auth.hello_denied",
+                                denial.reason(),
+                                &json!({"sessionId": self.session_id}),
+                            );
+                            let err = json!({"op":"ERROR","rid":rid,"code":"AUTH_FAILED",
+                                "retryable":false,"reason":denial.reason(),
+                                "message":denial.message()});
+                            self.feed_value(&err).await;
+                            return Flow::Close;
+                        }
+                    }
+                }
+                let principal = self.cred.as_ref().map(|c| c.principal.clone());
+                self.auth_slot.set_principal(principal.clone());
+                let policy_epoch = self
+                    .state
+                    .service
+                    .policy
+                    .lock()
+                    .expect("policy lock")
+                    .epoch()
+                    .0;
+                let welcome = json!({
+                    "op": "WELCOME",
+                    "rid": rid,
+                    "version": 1,
+                    "sessionId": self.session_id,
+                    "generation": self.state.generation,
+                    "capabilities": capabilities,
+                    "limits": {
+                        "maxFrameBytes": DEFAULT_LIMITS.max_frame_bytes,
+                        "maxPayloadBytes": DEFAULT_LIMITS.max_payload_bytes,
+                        "maxBatchEntries": DEFAULT_LIMITS.max_batch_entries,
+                        "maxNesting": DEFAULT_LIMITS.max_nesting,
+                        "maxSubscriptions": DEFAULT_LIMITS.max_subscriptions
+                    },
+                    "heartbeatSecs": 2,
+                    "policyEpoch": policy_epoch,
+                    "principal": principal,
+                    "authRevision": self.hello_revision,
+                    "epoch": self.state.replication.epoch(),
+                    "role": self.state.replication.role(),
+                    "leaderWs": self.state.replication.leader_ws(),
+                });
+                self.feed_value(&welcome).await;
+                self.active = true;
+                self.state
+                    .counters
+                    .transmitted
+                    .fetch_add(1, Ordering::Relaxed);
+            }
+            Command::Ping { rid } => {
+                if !self.active {
+                    return Flow::Close;
+                }
+                self.feed_value(&json!({"op":"PONG","rid":rid})).await;
+            }
+            Command::Close { rid, reason: _ } => {
+                self.feed_value(&json!({"op":"END","rid":rid})).await;
+                return Flow::Close;
+            }
+            Command::Publish {
+                rid,
+                topic,
+                key,
+                data,
+                delete,
+                expected_version,
+                producer_id,
+                producer_seq,
+            } => {
+                let job = PublishJob {
+                    rid,
+                    key,
+                    data,
+                    delete: delete.unwrap_or(false),
+                    expected: expected_version.as_deref().and_then(|s| s.parse().ok()),
+                    expiration,
+                    producer: None,
+                    bytes: frame_bytes,
+                };
+                return self
+                    .handle_publish(topic, job, producer_id, producer_seq)
+                    .await;
+            }
+            Command::Patch {
+                rid,
+                topic,
+                key,
+                base_version,
+                ops,
+                expected_version,
+            } => {
+                if !self.active {
+                    return Flow::Close;
+                }
+                let base = base_version.parse::<u64>().unwrap_or(0);
+                let expected = expected_version.as_deref().and_then(|s| s.parse().ok());
+                let parsed_ops: Vec<PatchOp> = ops
+                    .into_iter()
+                    .filter_map(|v| serde_json::from_value(v).ok())
+                    .collect();
+                if let Some(err) = self
+                    .not_leader(&rid)
+                    .or_else(|| self.replica_write(&rid))
+                    .or_else(|| self.auth_denial(Action::Write, &topic, &rid, None))
+                {
+                    self.feed_value(&err).await;
+                    return Flow::Continue;
+                }
+                let Some(eng_arc) = self.engine_or_reply(&topic, &rid).await else {
+                    return Flow::Continue;
+                };
+                let write = PreparedWrite::patch(key, base, parsed_ops, expected);
+                let (result, durable) = {
+                    let mut eng = eng_arc.write().await;
+                    let durable = eng.durable_lane().is_some();
+                    (eng.write(write, None), durable)
+                };
+                let applied = result.as_ref().ok().and_then(Ack::applied_offset);
+                let unconfirmed = match applied {
+                    Some(offset) if durable && self.state.replication.sync_ack().is_some() => {
+                        self.await_replicated(&topic, offset).await
+                    }
+                    _ => None,
+                };
+                if result.is_ok() {
+                    spawn_persist_app_state(&self.state);
+                }
+                self.feed_write_result(&rid, result, unconfirmed.as_deref())
+                    .await;
+            }
+            Command::Subscribe {
+                rid,
+                sid,
+                topic,
+                mode,
+                r#where,
+                select: _,
+            } => {
+                if !self.active {
+                    return Flow::Close;
+                }
+                if let Some(err) = self.auth_denial(Action::Subscribe, &topic, &rid, Some(&sid)) {
+                    self.feed_value(&err).await;
+                    return Flow::Continue;
+                }
+                self.handle_subscribe(
+                    rid,
+                    sid,
+                    topic,
+                    mode,
+                    r#where,
+                    sub_extras.unwrap_or_default(),
+                )
+                .await;
+            }
+            Command::Unsubscribe { rid, sid, epoch } => {
+                if !self.active {
+                    return Flow::Close;
+                }
+                self.settle_prepared(&sid).await;
+                let topic = self
+                    .sid_topics
+                    .get(&sid)
+                    .cloned()
+                    .unwrap_or_else(|| self.state.topics.default_topic().to_string());
+                let Some(eng_arc) = self.engine_or_reply(&topic, &rid).await else {
+                    return Flow::Continue;
+                };
+                let unsub_result = {
+                    let mut eng = eng_arc.write().await;
+                    eng.unsubscribe(&sid, epoch)
+                };
+                match unsub_result {
+                    Ok(Some(end)) => {
+                        self.my_sids.remove(&sid);
+                        self.sid_topics.remove(&sid);
+                        self.catching_up.retain(|c| c.sid != sid);
+                        self.feed_value(&end).await;
+                        self.feed_value(&json!({"op":"ACK","rid":rid})).await;
+                    }
+                    Ok(None) => {
+                        self.feed_value(&error_frame(&rid, ErrorCode::BadSchema, false))
+                            .await
+                    }
+                    Err(e) => self.feed_value(&volts_error_frame(&rid, &e)).await,
+                }
+            }
+        }
+        Flow::Continue
+    }
+
+    async fn handle_resume(&mut self, value: &Value) {
+        let rid = value.get("rid").and_then(|v| v.as_str()).unwrap_or("0");
+        let sid = value.get("sid").and_then(|v| v.as_str()).unwrap_or("");
+        self.settle_prepared(sid).await;
+        while self.catching_up.iter().any(|c| c.sid == sid) {
+            self.catch_up_step().await;
+            self.deliver_critical().await;
+        }
+        let gen_owned = value
+            .get("generation")
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
+            .unwrap_or_else(|| self.state.generation.clone());
+        let cursor = value
+            .get("cursor")
+            .and_then(|v| v.get("0"))
+            .and_then(|v| v.as_str())
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(0);
+        let topic = self
+            .sid_topics
+            .get(sid)
+            .cloned()
+            .unwrap_or_else(|| self.state.topics.default_topic().to_string());
+        if let Some(err) = self.auth_denial(Action::Subscribe, &topic, rid, Some(sid)) {
+            self.feed_value(&err).await;
+            return;
+        }
+        let Some(engine) = self.engine_or_reply(&topic, rid).await else {
+            return;
+        };
+        let sid_owned = sid.to_string();
+        let rid_owned = rid.to_string();
+        let outcome = self
+            .state
+            .readers
+            .try_run_heavy(async move {
+                let mut eng = engine.write().await;
+                eng.resume_live(&sid_owned, cursor, &gen_owned, &rid_owned)
+            })
+            .await;
+        match outcome {
+            Ok(Ok(frames)) => {
+                for f in frames {
+                    self.feed_value(&f).await;
+                }
+            }
+            Ok(Err(e)) => self.feed_value(&volts_error_frame(rid, &e)).await,
+            Err(()) => {
+                let err = json!({
+                    "op": "ERROR",
+                    "code": "BUSY",
+                    "retryable": true,
+                    "message": "heavy reader shed"
+                });
+                self.feed_value(&err).await;
+            }
+        }
+    }
+
+    /// `BATCH {entries}`: each entry is answered as the `PUBLISH` it is, then the batch is
+    /// acknowledged as received. `batch_bytes` is the size of its frame.
+    async fn handle_batch(&mut self, value: Value, batch_bytes: usize) {
+        let rid = value
+            .get("rid")
+            .and_then(|v| v.as_str())
+            .unwrap_or("0")
+            .to_string();
+        let entries = match value {
+            Value::Object(mut m) => match m.remove("entries") {
+                Some(Value::Array(a)) => a,
+                _ => Vec::new(),
+            },
+            _ => Vec::new(),
+        };
+        if entries.len() > self.state.limits.limits.max_batch_entries {
+            self.state.counters.rejected.fetch_add(1, Ordering::Relaxed);
+            self.feed_value(&error_frame(&rid, ErrorCode::TooLarge, false))
+                .await;
+            return;
+        }
+        let entry_bytes = batch_bytes / entries.len().max(1);
+        for entry in entries {
+            let expiration = entry.get("expiration").and_then(parse_expiration);
+            let entry_rid = entry
+                .get("rid")
+                .and_then(Value::as_str)
+                .unwrap_or("0")
+                .to_string();
+            match parse_command_owned(entry) {
+                Ok(Command::Publish {
+                    rid,
+                    topic,
+                    key,
+                    data,
+                    delete,
+                    expected_version,
+                    producer_id,
+                    producer_seq,
+                }) => {
+                    let job = PublishJob {
+                        rid,
+                        key,
+                        data,
+                        delete: delete.unwrap_or(false),
+                        expected: expected_version.as_deref().and_then(|s| s.parse().ok()),
+                        expiration,
+                        producer: None,
+                        bytes: entry_bytes,
+                    };
+                    self.handle_publish(topic, job, producer_id, producer_seq)
+                        .await;
+                }
+                _ => {
+                    self.flush_publishes().await;
+                    self.state.counters.rejected.fetch_add(1, Ordering::Relaxed);
+                    let err = json!({"op":"ERROR","rid":entry_rid,"code":"BAD_SCHEMA",
+                        "retryable":false,"message":"a batch entry must be a PUBLISH"});
+                    self.feed_value(&err).await;
+                }
+            }
+            self.turn.ops += 1;
+            if self.turn.started.elapsed() >= MAX_TURN_TIME {
+                self.deliver_critical().await;
+                self.turn.started = Instant::now();
+            }
+        }
+        self.flush_publishes().await;
+        self.feed_value(&json!({"op":"ACK","rid":rid,"level":"RECEIVED"}))
+            .await;
+    }
+
+    /// `BOOKMARK_ACK {topic, name, bookmark}`: the subscriber has processed everything
+    /// through `bookmark`; persisted before the `ACK`. Only the replication leader takes
+    /// bookmarks, and they stream to replicas; in sync-ack mode the `ACK` also waits for
+    /// a replica to persist the bookmark (and the entries it covers), so a promoted
+    /// replica resumes the subscriber strictly after it.
+    async fn handle_bookmark_ack(&mut self, value: &Value) {
+        let rid = value
+            .get("rid")
+            .and_then(Value::as_str)
+            .unwrap_or("0")
+            .to_string();
+        if let Some(err) = self.not_leader(&rid).or_else(|| self.replica_write(&rid)) {
+            self.feed_value(&err).await;
+            return;
+        }
+        let name = value
+            .get("name")
+            .and_then(Value::as_str)
+            .filter(|n| !n.is_empty());
+        let offset = value.get("bookmark").and_then(Bookmark::parse);
+        let (Some(name), Some(offset)) = (name, offset) else {
+            let err = json!({"op":"ERROR","rid":rid,"code":"BAD_SCHEMA","retryable":false,
+                "message":"BOOKMARK_ACK needs name and an offset bookmark"});
+            self.feed_value(&err).await;
+            return;
+        };
+        let topic = match value.get("topic").and_then(Value::as_str) {
+            Some(t) if !t.is_empty() => t.to_string(),
+            _ => self.state.topics.default_topic().to_string(),
+        };
+        if let Some(err) = self.auth_denial(Action::Subscribe, &topic, &rid, None) {
+            self.feed_value(&err).await;
+            return;
+        }
+        let Some(eng_arc) = self.engine_or_reply(&topic, &rid).await else {
+            return;
+        };
+        let (generation, committed, durable) = {
+            let eng = eng_arc.read().await;
+            (
+                eng.generation.clone(),
+                eng.committed_offset(),
+                eng.durable_lane().is_some(),
+            )
+        };
+        let offset = offset.after_offset(committed);
+        let store = self.state.bookmarks.clone();
+        let stored = store.record(&topic, name, &generation, offset, DurableLane::now_ns());
+        let version = store.version();
+        if let Err(e) = store.persisted(version).await {
+            let err = json!({"op":"ERROR","rid":rid,"code":"BUSY","retryable":true,
+                "message":format!("bookmark store: {e}")});
+            self.feed_value(&err).await;
+            return;
+        }
+        let repl = self.state.replication.clone();
+        repl.notify_appended();
+        let mut unconfirmed = None;
+        if durable && stored > 0 {
+            unconfirmed = repl
+                .await_coherent_bookmark(&topic, stored, version, ReceiptLevel::Written)
+                .await
+                .err();
+        } else if durable {
+            unconfirmed = repl
+                .await_coherent_bookmark(&topic, 0, version, ReceiptLevel::Written)
+                .await
+                .err();
+        }
+        let reply = match unconfirmed {
+            None => {
+                json!({
+                    "op":"ACK",
+                    "rid":rid,
+                    "level":"PERSISTED",
+                    "achieved":"WRITTEN",
+                    "bookmark":stored.to_string()
+                })
+            }
+            Some(why) => json!({"op":"ERROR","rid":rid,"code":"REPLICATION_TIMEOUT",
+                "retryable":true,"bookmark":stored.to_string(),"message":why}),
+        };
+        self.feed_value(&reply).await;
+    }
+
+    async fn handle_subscribe(
+        &mut self,
+        rid: String,
+        sid: String,
+        topic: String,
+        mode: Option<String>,
+        where_expr: Option<String>,
+        extras: SubscribeExtras,
+    ) {
+        self.settle_prepared(&sid).await;
+        let open = self.my_sids.len() + self.preparing_sids.len();
+        if open >= self.state.limits.limits.max_subscriptions {
+            let err = json!({"op":"ERROR","rid":rid,"code":"NO_SPACE","retryable":true,"message":"session subscription limit"});
+            self.feed_value(&err).await;
+            return;
+        }
+        if let Some(message) = extras.conflation_error.clone() {
+            let err = json!({"op":"ERROR","rid":rid,"code":"BAD_SCHEMA","retryable":false,"message":message});
+            self.feed_value(&err).await;
+            return;
+        }
+        let conflated = matches!(mode.as_deref(), Some(m) if m.eq_ignore_ascii_case("latest") || m.eq_ignore_ascii_case("conflated"));
+        let delivery = if conflated || extras.conflation_ms.is_some() {
+            DeliveryMode::LatestOnly {
+                flush_ms: extras.conflation_ms.unwrap_or(50),
+            }
+        } else {
+            DeliveryMode::EveryEvent
+        };
+        let filter = match where_expr {
+            Some(expr) => match Filter::parse(&expr) {
+                Ok(f) => f,
+                Err(_) => {
+                    self.feed_value(&error_frame(&rid, ErrorCode::BadFilter, false))
+                        .await;
+                    return;
+                }
+            },
+            None => Filter::match_all(),
+        };
+        let topic_name = if topic.is_empty() {
+            self.state.topics.default_topic().to_string()
+        } else {
+            topic
+        };
+        if self.state.replication.topic_reads_quarantined(&topic_name) {
+            let err = json!({
+                "op": "ERROR",
+                "rid": rid,
+                "code": "NOT_SERVING",
+                "retryable": true,
+                "message": format!(
+                    "topic {topic_name} is awaiting a replacement snapshot after divergence"
+                ),
+            });
+            self.feed_value(&err).await;
+            return;
+        }
+        let protected = is_protected_topic(&topic_name);
+        let slow_client = if protected && matches!(delivery, DeliveryMode::LatestOnly { .. }) {
+            Err(format!(
+                "protected topic {topic_name} cannot be conflated; subscribe without a conflation window"
+            ))
+        } else {
+            match &extras.slow_client {
+                Some(v) => SlowClientPolicy::from_json(v, self.state.slow_client)
+                    .and_then(|p| p.check_topic(&topic_name)),
+                None => Ok(crate::ai_wiring::slow_client_for_topic(
+                    &topic_name,
+                    self.state.slow_client,
+                )),
+            }
+        };
+        let slow_client = match slow_client {
+            Ok(p) => p,
+            Err(message) => {
+                let err = json!({"op":"ERROR","rid":rid,"code":"BAD_SCHEMA","retryable":false,"message":message});
+                self.feed_value(&err).await;
+                return;
+            }
+        };
+        let Some(eng_arc) = self.engine_or_reply(&topic_name, &rid).await else {
+            return;
+        };
+        let mut request = Subscribe {
+            rid,
+            sid,
+            topic: topic_name,
+            engine: eng_arc,
+            filter,
+            opts: SubscribeOptions {
+                delivery,
+                delta: extras.delta,
+                bookmark: None,
+                snapshot: extras.snapshot,
+                slow_client,
+                slow_client_kick: Some(self.slow_kick.clone()),
+                conflation: extras.conflation.clone(),
+            },
+            protected,
+        };
+        if request.sid.starts_with("view:") && !request.engine.read().await.live_views_active() {
+            self.preparing_sids.insert(request.sid.clone());
+            self.preparing.spawn(async move {
+                activate_live_views(&request.engine).await;
+                (request, Ok(None))
+            });
+            return;
+        }
+        match extras.bookmark {
+            None => self.begin_subscribe(request, None, None).await,
+            // Nothing to read, and the cut must be taken before the next request.
+            Some(Ok(BookmarkSpec::Offset(Bookmark::Now))) => {
+                request.opts.bookmark = Some(Bookmark::Now);
+                self.begin_subscribe(request, None, None).await;
+            }
+            Some(spec) => {
+                self.preparing_sids.insert(request.sid.clone());
+                let state = self.state.clone();
+                let name = extras.bookmark_name;
+                self.preparing.spawn(async move {
+                    let replay = prepare_replay(&state, &request, spec, name).await;
+                    (request, replay.map(Some))
+                });
+            }
+        }
+    }
+
+    /// Register a subscription whose replay has been read or whose views have been built.
+    async fn prepared(
+        &mut self,
+        done: Result<(Subscribe, Result<Option<Replay>, VoltsError>), tokio::task::JoinError>,
+    ) {
+        let (mut request, replay) = match done {
+            Ok(done) => done,
+            Err(e) => {
+                tracing::error!("subscribe preparation task: {e}");
+                self.broken = true;
+                return;
+            }
+        };
+        self.preparing_sids.remove(&request.sid);
+        // The entitlement may have been revoked meanwhile.
+        if let Some(err) = self.auth_denial(
+            Action::Subscribe,
+            &request.topic,
+            &request.rid,
+            Some(&request.sid),
+        ) {
+            self.feed_value(&err).await;
+            return;
+        }
+        match replay {
+            Ok(None) => self.begin_subscribe(request, None, None).await,
+            Ok(Some(replay)) => {
+                request.opts.bookmark = Some(replay.bookmark);
+                self.begin_subscribe(request, replay.wal, Some(replay.permit))
+                    .await;
+            }
+            Err(e) => self.feed_value(&volts_error_frame(&request.rid, &e)).await,
+        }
+    }
+
+    /// Finish preparing `sid`, so a request about it finds it registered.
+    async fn settle_prepared(&mut self, sid: &str) {
+        while self.preparing_sids.contains(sid) {
+            let Some(done) = self.preparing.join_next().await else {
+                break;
+            };
+            self.prepared(done).await;
+        }
+    }
+
+    /// Register the subscription at the current cut and send what does not need a scan; the
+    /// rest is sent by [`Self::catch_up_step`].
+    async fn begin_subscribe(
+        &mut self,
+        request: Subscribe,
+        wal: Option<ReplayCursor>,
+        permit: Option<tokio::sync::OwnedSemaphorePermit>,
+    ) {
+        let Subscribe {
+            rid,
+            sid,
+            topic,
+            engine,
+            filter,
+            opts,
+            protected,
+        } = request;
+        let started = Instant::now();
+        let mut held = Duration::ZERO;
+        let sink = DeliverySink::Wire(if protected {
+            self.critical_tx.clone()
+        } else {
+            self.delivery_tx.clone()
+        });
+        let begun = {
+            let mut eng = engine.write().await;
+            let _hold = HoldTimer::start(&mut held);
+            let heavy = opts.snapshot && eng.sow_len() >= LARGE_SNAPSHOT_ROWS;
+            let run = || eng.subscribe_begin(sid.clone(), filter, opts, &rid, Some(sink), wal);
+            if heavy && multi_thread_runtime() {
+                tokio::task::block_in_place(run)
+            } else {
+                run()
+            }
+        };
+        let (frames, scan) = match begun {
+            Ok(begun) => begun,
+            Err(e) => {
+                self.feed_value(&volts_error_frame(&rid, &e)).await;
+                return;
+            }
+        };
+        self.my_sids.insert(sid.clone());
+        self.sid_topics.insert(sid.clone(), topic.clone());
+        let frames = self.send_pending(frames).await;
+        self.state
+            .counters
+            .transmitted
+            .fetch_add(frames, Ordering::Relaxed);
+        match scan {
+            Some(scan) => self.catching_up.push_back(CatchUp {
+                rid,
+                sid,
+                topic,
+                engine,
+                scan,
+                page: None,
+                failed: None,
+                _permit: permit,
+                started,
+                held,
+                frames,
+            }),
+            None => log_subscribed(&sid, &topic, frames, held, started),
+        }
+    }
+
+    /// Handle `msg` and what else has arrived, up to the limits of one turn, then write the
+    /// replies.
+    async fn inbound_turn(&mut self, msg: Option<Result<WsMessage, WsError>>) -> Flow {
+        self.turn = Turn::start();
+        let mut flow = self.handle_message(msg).await;
+        while flow == Flow::Continue && !self.turn.spent() {
+            match self.ws.next().now_or_never() {
+                Some(m) => flow = self.handle_message(m).await,
+                None => break,
+            }
+        }
+        self.flush_publishes().await;
+        self.flush().await;
+        flow
+    }
+
+    /// One step of the next subscription still catching up. Its own live changes wait in the
+    /// engine until the step that ends it, so frames of other subscriptions may be written
+    /// between steps.
+    async fn catch_up_step(&mut self) {
+        if self.catching_up.is_empty() {
+            return;
+        }
+        next_catch_up(&mut self.catching_up).await;
+        let Some(mut c) = self.catching_up.pop_front() else {
+            return;
+        };
+        let budget = if c.scan.is_replay() {
+            MEMORY_REPLAY_STEP_KEYS
+        } else {
+            SNAPSHOT_SCAN_STEP_KEYS
+        };
+        let step = {
+            let mut eng = c.engine.write().await;
+            let _hold = HoldTimer::start(&mut c.held);
+            match c.failed.take() {
+                Some(e) => {
+                    let _ = eng.abandon_subscription(&c.sid);
+                    Err(e)
+                }
+                None => match eng.take_replay_page(&mut c.scan) {
+                    Some(page) => {
+                        c.page = Some(tokio::task::spawn_blocking(|| page.read()));
+                        Ok((Vec::new(), false))
+                    }
+                    None => eng.snapshot_step(&mut c.scan, budget),
+                },
+            }
+        };
+        match step {
+            Ok((frames, done)) => {
+                let n = self.send_pending(frames).await;
+                c.frames += n;
+                self.state
+                    .counters
+                    .transmitted
+                    .fetch_add(n, Ordering::Relaxed);
+                if done {
+                    self.flush().await;
+                    log_subscribed(&c.sid, &c.topic, c.frames, c.held, c.started);
+                } else {
+                    self.catching_up.push_back(c);
+                }
+            }
+            Err(e) => {
+                self.my_sids.remove(&c.sid);
+                self.sid_topics.remove(&c.sid);
+                self.feed_value(&volts_error_frame(&c.rid, &e)).await;
+                self.flush().await;
+            }
+        }
+    }
+
+    /// Render and send subscribe frames, flushing after each `ROWS` chunk and whenever
+    /// replay frames have buffered [`SEND_PENDING_FLUSH_BYTES`].
+    async fn send_pending(&mut self, frames: Vec<PendingFrame>) -> u64 {
+        let n = frames.len() as u64;
+        for f in frames {
+            let chunk = matches!(f, PendingFrame::Rows { .. });
+            self.out.push(f.render());
+            if chunk || self.out.buffered_bytes() >= SEND_PENDING_FLUSH_BYTES {
+                // Loopback sockets rarely return Pending, so without this a large
+                // snapshot renders on one worker without yielding to other sessions.
+                self.flush().await;
+                tokio::task::yield_now().await;
+            }
+        }
+        // `SNAPSHOT_END` and other small terminal frames are not ROWS chunks; flush them
+        // here so subscribers are not blocked until the whole SUBSCRIBE handler returns.
+        if !self.out.is_empty() {
+            self.flush().await;
+        }
+        n
+    }
+}
+
+fn log_subscribed(sid: &str, topic: &str, frames: u64, held: Duration, started: Instant) {
+    tracing::debug!(
+        sid = %sid,
+        topic = %topic,
+        frames,
+        held_us = held.as_micros() as u64,
+        total_us = started.elapsed().as_micros() as u64,
+        "subscribe"
+    );
+}
+
+/// Adds the time from its creation to its drop: created once a lock is held, it measures the
+/// hold without the wait for it.
+struct HoldTimer<'a> {
+    since: Instant,
+    total: &'a mut Duration,
+}
+
+impl<'a> HoldTimer<'a> {
+    fn start(total: &'a mut Duration) -> Self {
+        Self {
+            since: Instant::now(),
+            total,
+        }
+    }
+}
+
+impl Drop for HoldTimer<'_> {
+    fn drop(&mut self) {
+        *self.total += self.since.elapsed();
+    }
+}
+
+#[derive(Default)]
+struct SubscribeExtras {
+    delta: bool,
+    bookmark: Option<Result<BookmarkSpec, String>>,
+    bookmark_name: Option<String>,
+    conflation_ms: Option<u64>,
+    conflation: ConflationOptions,
+    conflation_error: Option<String>,
+    snapshot: bool,
+    slow_client: Option<Value>,
+}
+
+impl SubscribeExtras {
+    fn from_value(v: &Value) -> Self {
+        Self {
+            delta: v.get("delta").and_then(|d| d.as_bool()).unwrap_or(false),
+            bookmark: v.get("bookmark").map(BookmarkSpec::parse),
+            bookmark_name: v
+                .get("bookmarkName")
+                .and_then(Value::as_str)
+                .filter(|n| !n.is_empty())
+                .map(str::to_string),
+            conflation_ms: None,
+            conflation: ConflationOptions::default(),
+            conflation_error: None,
+            snapshot: v.get("snapshot").and_then(|d| d.as_bool()).unwrap_or(true),
+            slow_client: v.get("slowClient").cloned(),
+        }
+        .with_conflation(v)
+    }
+
+    /// `conflationMs` (or `conflation_ms`, or reference-broker-style `conflation: "50ms"`),
+    /// `conflationKey` (`"/symbol"` or `["/venue", "/symbol"]`) and `conflationMaxKeys`.
+    fn with_conflation(mut self, v: &Value) -> Self {
+        let window = ["conflationMs", "conflation_ms", "conflation"]
+            .iter()
+            .find_map(|name| v.get(*name).map(|w| (*name, w)));
+        if let Some((name, w)) = window {
+            match parse_conflation_window(w) {
+                Ok(ms) => self.conflation_ms = ms,
+                Err(e) => self.conflation_error = Some(format!("{name}: {e}")),
+            }
+        }
+        if let Some(k) = v.get("conflationKey").or_else(|| v.get("conflation_key")) {
+            let paths: Option<Vec<String>> = match k {
+                Value::String(p) => Some(vec![p.clone()]),
+                Value::Array(a) => a.iter().map(|p| p.as_str().map(str::to_string)).collect(),
+                _ => None,
+            };
+            match paths {
+                Some(p) if !p.is_empty() && p.iter().all(|p| p.starts_with('/') && p.len() > 1) => {
+                    self.conflation.key_paths = Some(p);
+                }
+                _ => {
+                    self.conflation_error = Some(
+                        "conflationKey must be a field path like \"/symbol\" or a list of them"
+                            .into(),
+                    )
+                }
+            }
+        }
+        if let Some(m) = v.get("conflationMaxKeys") {
+            match m.as_u64().filter(|m| *m > 0) {
+                Some(m) => self.conflation.max_keys = m as usize,
+                None => {
+                    self.conflation_error =
+                        Some("conflationMaxKeys must be a positive integer".into())
+                }
+            }
+        }
+        if self.conflation.key_paths.is_some() && self.conflation_ms.is_none() {
+            self.conflation_ms = Some(50);
+        }
+        self
+    }
+}
+
+/// A conflation interval in milliseconds: `50`, `"50"`, `"50ms"`, `"1s"`; `0`, `"none"` or
+/// `"off"` turn conflation off.
+fn parse_conflation_window(v: &Value) -> Result<Option<u64>, String> {
+    let ms = match v {
+        Value::Number(n) => n.as_u64().ok_or("must be a non-negative integer")?,
+        Value::String(s) => {
+            let t = s.trim().to_ascii_lowercase();
+            if t == "none" || t == "off" {
+                return Ok(None);
+            }
+            let (num, scale) = if let Some(n) = t.strip_suffix("ms") {
+                (n, 1)
+            } else if let Some(n) = t.strip_suffix('s') {
+                (n, 1_000)
+            } else {
+                (t.as_str(), 1)
+            };
+            num.trim()
+                .parse::<u64>()
+                .map_err(|_| format!("cannot parse interval {s:?}"))?
+                .checked_mul(scale)
+                .ok_or("interval too large")?
+        }
+        _ => return Err("must be milliseconds or a duration string".into()),
+    };
+    if ms > 60_000 {
+        return Err("interval above 60000 ms".into());
+    }
+    Ok((ms > 0).then_some(ms))
+}
+
+/// Take a replay slot, resolve the bookmark and read what only the WAL holds.
+async fn prepare_replay(
+    state: &AppState,
+    request: &Subscribe,
+    spec: Result<BookmarkSpec, String>,
+    name: Option<String>,
+) -> Result<Replay, VoltsError> {
+    let spec = spec.map_err(bad_bookmark)?;
+    let permit = state
+        .readers
+        .replay_permit()
+        .await
+        .ok_or_else(|| VoltsError::Coded {
+            code: ErrorCode::Busy,
+            message: "too many bookmark replays in progress; retry".into(),
+            retryable: true,
+        })?;
+    let bookmark = resolve_bookmark(
+        state,
+        &request.engine,
+        &request.topic,
+        spec,
+        name.as_deref(),
+    )
+    .await?;
+    let wal = prefetch_wal_replay(&request.engine, bookmark, &request.filter).await?;
+    Ok(Replay {
+        bookmark,
+        wal,
+        permit,
+    })
+}
+
+fn bad_bookmark(message: String) -> VoltsError {
+    VoltsError::Coded {
+        code: ErrorCode::BadSchema,
+        message,
+        retryable: false,
+    }
+}
+
+/// Resolve a subscription's bookmark (named `MOST_RECENT`, timestamp, or offset).
+async fn resolve_bookmark(
+    state: &AppState,
+    engine: &SharedEngine,
+    topic: &str,
+    spec: BookmarkSpec,
+    name: Option<&str>,
+) -> Result<Bookmark, VoltsError> {
+    match spec {
+        BookmarkSpec::Offset(b) => Ok(b),
+        BookmarkSpec::MostRecent => {
+            let name = name.ok_or_else(|| bad_bookmark("MOST_RECENT needs bookmarkName".into()))?;
+            let generation = engine.read().await.generation.clone();
+            Ok(match state.bookmarks.get(topic, name, &generation) {
+                Some(n) if n > 0 => Bookmark::After(n),
+                _ => Bookmark::Epoch,
+            })
+        }
+        BookmarkSpec::Timestamp(ts) => {
+            let (hit, lane, committed) = {
+                let eng = engine.read().await;
+                (
+                    eng.bookmark_at_time(ts),
+                    eng.durable_lane().cloned(),
+                    eng.committed_offset(),
+                )
+            };
+            if let Some(b) = hit {
+                return Ok(b);
+            }
+            let Some(lane) = lane else {
+                return Ok(Bookmark::Epoch);
+            };
+            tokio::task::spawn_blocking(move || lane.bookmark_at_time(ts, committed))
+                .await
+                .map_err(|e| e.to_string())
+                .and_then(|found| found.map_err(|e| e.to_string()))
+                .map_err(|e| VoltsError::Coded {
+                    code: ErrorCode::Busy,
+                    message: format!("timestamp lookup: {e}"),
+                    retryable: true,
+                })
+        }
+    }
+}
+
+/// Read the first page of a bookmark replay that the topic no longer has in memory, without
+/// holding the topic lock.
+async fn prefetch_wal_replay(
+    engine: &SharedEngine,
+    bookmark: Bookmark,
+    filter: &Filter,
+) -> Result<Option<ReplayCursor>, VoltsError> {
+    let page = {
+        let eng = engine.read().await;
+        eng.first_replay_page(eng.bookmark_after(bookmark), filter)
+    };
+    match page {
+        Some(page) => replay_page_read(tokio::task::spawn_blocking(|| page.read()).await).map(Some),
+        None => Ok(None),
+    }
+}
+
+fn replay_page_read(
+    done: Result<Result<ReplayCursor, VoltsError>, tokio::task::JoinError>,
+) -> Result<ReplayCursor, VoltsError> {
+    done.unwrap_or_else(|e| {
+        Err(VoltsError::Coded {
+            code: ErrorCode::Busy,
+            message: format!("wal replay task: {e}"),
+            retryable: true,
+        })
+    })
 }
 
 async fn cleanup_connection_subscriptions(
@@ -989,28 +3315,24 @@ async fn cleanup_connection_subscriptions(
     sid_topics: &HashMap<String, String>,
 ) {
     for sid in my_sids {
-        let topic = sid_topics
-            .get(sid)
-            .cloned()
-            .unwrap_or_else(|| state.topics.default_topic().to_string());
-        let eng_arc = state.topics.engine_for(Some(&topic)).await;
-        let mut eng = eng_arc.write().await;
-        eng.abandon_subscription(sid);
+        let topic = sid_topics.get(sid).map(String::as_str);
+        if let Some(eng) = state.topics.existing(topic) {
+            eng.write().await.abandon_subscription(sid);
+        }
     }
 }
 
-async fn send_text(
-    sender: &mut futures_util::stream::SplitSink<
-        axum::extract::ws::WebSocket,
-        axum::extract::ws::Message,
-    >,
-    value: &Value,
-) -> Result<(), ()> {
-    let text = encode_frame(value).map_err(|_| ())?;
-    sender
-        .send(axum::extract::ws::Message::Text(text))
-        .await
-        .map_err(|_| ())
+/// Offset of an `APPLIED` ack (a new commit), if `ack` is one.
+/// Sync-ack failure: the write is committed (and visible) here but no replica confirmed it.
+fn replication_timeout(rid: &str, offset: u64, why: &str) -> Value {
+    json!({
+        "op": "ERROR",
+        "rid": rid,
+        "code": "REPLICATION_TIMEOUT",
+        "retryable": true,
+        "offset": offset.to_string(),
+        "message": why,
+    })
 }
 
 fn error_frame(rid: &str, code: ErrorCode, retryable: bool) -> Value {
@@ -1032,6 +3354,8 @@ fn error_code_str(code: ErrorCode) -> &'static str {
         ErrorCode::CursorExpired => "CURSOR_EXPIRED",
         ErrorCode::NoSpace => "NO_SPACE",
         ErrorCode::PlanChanged => "PLAN_CHANGED",
+        ErrorCode::Busy => "BUSY",
+        ErrorCode::CorruptLog => "CORRUPT_LOG",
         ErrorCode::Unsupported => "UNSUPPORTED",
         _ => "UNSUPPORTED",
     }
@@ -1047,6 +3371,10 @@ fn volts_error_frame(rid: &str, err: &VoltsError) -> Value {
         ErrorCode::CursorExpired => "CURSOR_EXPIRED",
         ErrorCode::NoSpace => "NO_SPACE",
         ErrorCode::PlanChanged => "PLAN_CHANGED",
+        ErrorCode::NotLeader => "NOT_LEADER",
+        ErrorCode::CorruptLog => "CORRUPT_LOG",
+        ErrorCode::SequenceConflict => "SEQUENCE_CONFLICT",
+        ErrorCode::OutcomeUnknown => "OUTCOME_UNKNOWN",
         other => {
             let s = format!("{other:?}");
             return json!({"op":"ERROR","rid":rid,"code":s.to_uppercase(),"retryable":err.retryable()});
@@ -1060,12 +3388,219 @@ fn volts_error_frame(rid: &str, err: &VoltsError) -> Value {
     })
 }
 
-async fn shutdown_signal(mut shutting_down: watch::Receiver<bool>) {
+/// SIGINT / SIGTERM (Unix): shared by listeners and `main` for ready drain.
+pub async fn await_os_shutdown() {
     let ctrl_c = async {
         let _ = tokio::signal::ctrl_c().await;
     };
+    #[cfg(unix)]
+    {
+        let mut sigterm =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).ok();
+        tokio::select! {
+            _ = ctrl_c => {}
+            _ = async {
+                if let Some(stream) = sigterm.as_mut() {
+                    stream.recv().await;
+                }
+            } => {}
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        ctrl_c.await;
+    }
+}
+
+async fn shutdown_signal(mut shutting_down: watch::Receiver<bool>) {
     tokio::select! {
-        _ = ctrl_c => {},
+        _ = await_os_shutdown() => {},
         _ = shutting_down.changed() => {},
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state(config: BrokerConfig) -> AppState {
+        BrokerRuntime::new(config)
+            .unwrap()
+            .app_state(Arc::new(AtomicBool::new(true)), None)
+    }
+
+    fn queued(key: String, bytes: usize) -> QueuedWrite {
+        let data = Some(json!({"qty": 1}));
+        QueuedWrite {
+            rid: key.clone(),
+            write: PreparedWrite::publish(key, data, false, None, None),
+            producer: None,
+            bytes,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_long_run_lets_a_waiting_writer_in_and_keeps_its_order() {
+        let state = state(BrokerConfig::default());
+        let engine = state.engine.clone();
+        // Two writes reach the byte limit of one hold.
+        let mut run: Vec<_> = (0..6)
+            .map(|i| queued(format!("run{i}"), MAX_HOLD_BYTES / 2))
+            .collect();
+        run[1].write = PreparedWrite::publish("bad".into(), None, false, None, None);
+        let mut results = Vec::new();
+        let busy = engine.clone().write_owned().await;
+        let rival = {
+            let mut commit = std::pin::pin!(commit_run(&engine, &mut run, &mut results));
+            let mut rival = std::pin::pin!(async {
+                let write =
+                    PreparedWrite::publish("rival".into(), Some(json!({})), false, None, None);
+                engine.write().await.write(write.unwrap(), None).unwrap()
+            });
+            assert!(commit.as_mut().now_or_never().is_none());
+            assert!(rival.as_mut().now_or_never().is_none());
+            drop(busy);
+            tokio::join!(commit, rival).1
+        };
+        assert_eq!(rival.offset, 2, "after the run's first hold");
+        let outcome: Vec<_> = results
+            .iter()
+            .map(|(rid, r)| (rid.as_str(), r.as_ref().map(|a| a.offset).ok()))
+            .collect();
+        let want = [
+            ("run0", Some(1)),
+            ("run1", None),
+            ("run2", Some(3)),
+            ("run3", Some(4)),
+            ("run4", Some(5)),
+            ("run5", Some(6)),
+        ];
+        assert_eq!(outcome, want);
+        assert!(run.is_empty() && run.capacity() >= 6, "the queue is reused");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn writes_wait_for_a_stuck_disk_without_holding_their_topic() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = BrokerConfig {
+            data_dir: Some(dir.path().to_path_buf()),
+            ..BrokerConfig::default()
+        };
+        config.memory.wal_group_commit_bytes = 4 * 1024;
+        let state = state(config);
+        let orders = state.topics.engine_for(Some("orders-2")).await.unwrap();
+        let lane = orders.read().await.durable_lane().unwrap().clone();
+
+        // The first fsync of the lane is stuck; the interval is too long to matter.
+        let (release, gate) = std::sync::mpsc::channel::<()>();
+        let gate = std::sync::Mutex::new(gate);
+        let flusher = crate::wal_sync::WalSyncFlusher::with_runner(
+            Duration::from_secs(3_600),
+            1,
+            state.counters.clone(),
+            Arc::new(move |_, job| {
+                let _ = gate.lock().unwrap().recv();
+                job.run()
+            }),
+        );
+        // Another topic, held by a writer throughout, does not keep the flusher from this one.
+        let _held = state.engine.clone().write_owned().await;
+        tokio::spawn(flusher.run(state.topics.wal_sync.clone()));
+
+        let pad = "x".repeat(1_024);
+        let mut run: Vec<_> = (0..60)
+            .map(|i| {
+                let mut write = queued(format!("k{i}"), 1_024);
+                let data = Some(json!({"pad": pad}));
+                write.write = PreparedWrite::publish(format!("k{i}"), data, false, None, None);
+                write
+            })
+            .collect();
+        let writer = {
+            let orders = orders.clone();
+            tokio::spawn(async move {
+                let mut results = Vec::new();
+                commit_run(&orders, &mut run, &mut results).await;
+                results
+            })
+        };
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !lane.partition.lock().unwrap().wal_sync_behind() {
+            assert!(Instant::now() < deadline, "{:?}", lane.wal_sync_stats());
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert!(!writer.is_finished(), "the run waits for the disk");
+        let committed = orders
+            .try_read()
+            .expect("the topic is free meanwhile")
+            .committed_offset();
+        assert!((1..60).contains(&committed), "{committed}");
+
+        drop(release);
+        let results = writer.await.unwrap();
+        assert!(results.len() == 60 && results.iter().all(|(_, r)| r.is_ok()));
+        let stats = lane.wal_sync_stats();
+        assert_eq!((stats.written_through, stats.inline_syncs), (60, 0));
+        assert!(stats.background_syncs > 1, "{stats:?}");
+    }
+
+    /// `scrape` parks on `extra`'s engine, held by a writer. While it is parked no other
+    /// topic's writer may have to wait for it.
+    async fn scrape_parks_without_blocking<T>(
+        state: &AppState,
+        extra: SharedEngine,
+        scrape: impl std::future::Future<Output = T>,
+    ) -> T {
+        let mut scrape = std::pin::pin!(scrape);
+        let busy = extra.write_owned().await;
+        assert!(
+            scrape.as_mut().now_or_never().is_none(),
+            "the scrape should be waiting for the busy topic"
+        );
+        state
+            .engine
+            .try_write()
+            .expect("the default topic stays writable while a scrape waits elsewhere")
+            .publish("O1".into(), Some(json!({"qty": 1})), false, None, "r1")
+            .unwrap();
+        drop(busy);
+        tokio::time::timeout(Duration::from_secs(5), scrape)
+            .await
+            .expect("the scrape finishes once the busy topic frees up")
+    }
+
+    #[tokio::test]
+    async fn a_scrape_waiting_on_one_topic_never_blocks_another_topics_writer() {
+        let state = state(BrokerConfig::default());
+        let extra = state.topics.engine_for(Some("trades")).await.unwrap();
+
+        let Json(snapshot) =
+            scrape_parks_without_blocking(&state, extra.clone(), metrics(State(state.clone())))
+                .await;
+        assert_eq!(snapshot.committed, 1, "the write landed mid-scrape");
+
+        let query = Query(TopicQuery { topic: None });
+        let Json(stats) =
+            scrape_parks_without_blocking(&state, extra, admin_stats(State(state.clone()), query))
+                .await;
+        assert_eq!(stats["topics"].as_array().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn stats_wait_for_a_busy_partition_without_holding_the_engine() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = state(BrokerConfig {
+            data_dir: Some(tmp.path().into()),
+            ..Default::default()
+        });
+        let lane = state.engine.read().await.durable_lane().unwrap().clone();
+        let mut stats = std::pin::pin!(crate::engine::shared_stats(&state.engine));
+        // An inline fsync holds the partition lock like this.
+        let syncing = lane.partition.lock().unwrap();
+        assert!(stats.as_mut().now_or_never().is_none());
+        assert!(state.engine.try_write().is_ok());
+        drop(syncing);
+        assert_eq!(stats.await["durable"]["recoveryStatus"], "clean");
     }
 }

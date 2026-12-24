@@ -9,16 +9,6 @@ use crate::alloc::AllocationStats;
 #[error("fast route rejected")]
 pub struct RouteError;
 
-/// Stable field identifiers for the 128-byte demo fixed schema.
-#[repr(u16)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(dead_code)]
-pub enum FieldId {
-    Key = 1,
-    Filled = 2,
-    RegionCode = 3,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FixedSchemaMessage {
     pub bytes: [u8; 128],

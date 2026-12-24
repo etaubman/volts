@@ -8,7 +8,6 @@ use std::time::Instant;
 
 use serde_json::json;
 
-use crate::join::JoinEngine;
 use crate::live_view::LiveViewStack;
 use crate::record::{SecurityRef, TradeOrder};
 use crate::sql::{execute, parse_sql, QueryBudget, SnapshotReader};
@@ -144,7 +143,6 @@ pub fn verify_v20() -> anyhow::Result<()> {
     let hot_count = if full { 10_000usize } else { 2_000usize };
 
     let mut stack = LiveViewStack::default();
-    stack.join = JoinEngine::new().with_chunk_budget(256);
     let mut oracle_orders = BTreeMap::new();
     let mut oracle_secs = BTreeMap::new();
     let mut offset = 0u64;

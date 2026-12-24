@@ -1,15 +1,18 @@
 //! Append-only segment writer with group commit batching.
 
+use std::collections::BTreeSet;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use serde::Deserialize;
+use serde_json::value::RawValue;
 use volts_model::OwnerStore;
 
 use crate::failpoint::{check, FailPoint};
 use crate::format::{
-    unwrap_record, wrap_record, FormatError, JournalEntry, JournalOutcome, SegmentHeader,
+    unwrap_record, FormatError, JournalEntry, JournalEntryRaw, JournalOutcome, SegmentHeader,
     DEFAULT_GROUP_COMMIT_BYTES, DEFAULT_SEEK_EVERY, FORMAT_VERSION, MAGIC_SEGMENT,
 };
 
@@ -34,6 +37,7 @@ pub struct JournalWriter {
     segment_id: u32,
     segment_path: PathBuf,
     file: File,
+    segment_bytes: u64,
     next_offset: u64,
     pending_bytes: u64,
     last_flush: Instant,
@@ -42,9 +46,99 @@ pub struct JournalWriter {
     records_in_segment: u32,
     max_segment_bytes: u64,
     sparse_index: Vec<(u64, u64)>,
+    /// Hand threshold and rotation fsyncs to [`Self::take_idle_sync`] instead of running
+    /// them inline under the caller's lock.
+    background_sync: bool,
+    sync_requested: bool,
+    /// Rotated-out segments whose fsync is still owed, oldest first.
+    retired: Vec<File>,
+    /// Encoded records not yet written to `file` (deferred mode only).
+    buffer: Vec<u8>,
+    /// Offset of the last record in `buffer`, or last written from it.
+    buffered_offset: u64,
+    /// Highest offset written to `file`.
+    written_offset: u64,
+    /// Hold appended records in `buffer` until [`Self::write_buffered`] (or a sync,
+    /// rotation, or [`DEFERRED_WRITE_BYTES`]) so a batch of entries costs one `write`.
+    deferred: bool,
+    /// Set when a buffered write failed: the file may end in a torn record and memory is
+    /// ahead of it, so every later append fails until the partition is reopened.
+    poisoned: Option<String>,
+    /// Highest offset handed to a background sync job (`synced_offset` when none).
+    submitted_offset: u64,
+    /// Highest offset known to be on stable storage.
+    synced_offset: u64,
+    /// The background job in flight, if any: offsets through `.0`, first appended at `.1`.
+    in_flight: Option<(u64, Instant)>,
+    /// First append not yet handed to a sync job.
+    pending_since: Option<Instant>,
+    inline_syncs: u64,
+    background_syncs: u64,
+    sync_failures: u64,
 }
 
+/// A background fsync handed off by [`JournalWriter::take_idle_sync`]: sync `files` in
+/// order, then report the result with [`JournalWriter::complete_sync`].
+#[derive(Debug)]
+pub struct SyncJob {
+    pub files: Vec<File>,
+    /// Every offset `<= through` is durable once the job succeeds.
+    pub through: u64,
+}
+
+impl SyncJob {
+    /// `fsync` every file in order, stopping at the first failure.
+    pub fn run(&self) -> std::io::Result<()> {
+        for f in &self.files {
+            f.sync_data()?;
+        }
+        Ok(())
+    }
+}
+
+/// One journal's write and sync progress.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WalSyncStats {
+    pub appended_through: u64,
+    /// Handed to the operating system; survives a crash of the process, not of the machine.
+    pub written_through: u64,
+    pub submitted_through: u64,
+    pub synced_through: u64,
+    pub in_flight: bool,
+    /// How long the oldest entry not yet on stable storage has waited.
+    pub oldest_unsynced_ms: Option<u64>,
+    /// Syncs run under the writer (no flusher, or the backstop was crossed).
+    pub inline_syncs: u64,
+    pub background_syncs: u64,
+    pub sync_failures: u64,
+    /// Why the journal refuses appends, when it does.
+    pub fenced: Option<String>,
+}
+
+/// In deferred mode, buffered records are written once they reach this size.
+pub const DEFERRED_WRITE_BYTES: usize = 256 * 1024;
+
+/// With background sync, unsynced bytes beyond this many group-commit batches are
+/// synced inline anyway (the flusher is missing or behind).
+const BACKGROUND_SYNC_BACKSTOP: u64 = 4;
+/// Group-commit batches of unsynced bytes after which a writer that can wait without
+/// holding its topic should ([`JournalWriter::sync_behind`]), one batch short of the
+/// backstop.
+const SYNC_BEHIND_BATCHES: u64 = BACKGROUND_SYNC_BACKSTOP - 1;
+
 impl JournalWriter {
+    pub fn configure_group_commit(&mut self, bytes: u64) {
+        if bytes > 0 {
+            self.group_commit_bytes = bytes;
+        }
+    }
+
+    /// Opt in when a flusher calls [`Self::take_idle_sync`] at least every flush interval.
+    pub fn set_background_sync(&mut self, on: bool) {
+        self.background_sync = on;
+    }
+
     pub fn open_or_create(
         dir: impl AsRef<Path>,
         generation: [u8; 16],
@@ -53,29 +147,42 @@ impl JournalWriter {
     ) -> Result<Self, JournalError> {
         std::fs::create_dir_all(&dir)?;
         let dir = dir.as_ref().to_path_buf();
-        let segment_id = 0u32;
+        // Reopen the newest segment: appending to an older one after rotation would
+        // interleave offsets across segments and break ordered replay.
+        let segment_id = sorted_segments(&dir)?
+            .last()
+            .and_then(|p| segment_id_of(p))
+            .unwrap_or(0);
         let segment_path = dir.join(format!("segment-{segment_id:08}.log"));
         let mut file = OpenOptions::new()
             .create(true)
             .read(true)
             .append(true)
             .open(&segment_path)?;
-        let len = file.metadata()?.len();
-        let mut next_offset = start_offset;
+        let mut len = file.metadata()?.len();
+        if len > 0 && len <= 48 && !segment_header_valid(&mut file)? {
+            // A rotation interrupted before its header reached the disk; the segment holds
+            // no records yet.
+            truncate(&segment_path, 0)?;
+            len = 0;
+        }
+        let mut next_offset = start_offset + 1;
         if len == 0 {
             let hdr = SegmentHeader {
                 magic: MAGIC_SEGMENT,
                 format_version: FORMAT_VERSION,
                 generation,
                 partition,
-                first_offset: start_offset.max(1),
+                first_offset: start_offset + 1,
                 created_ns: 0,
                 header_crc: 0,
             };
             file.write_all(&hdr.encode())?;
+            file.sync_all()?;
         } else {
-            next_offset = scan_segment_last_offset(&mut file)? + 1;
+            next_offset = scan_segment_last_offset(&mut file, &segment_path)? + 1;
         }
+        let segment_bytes = file.metadata()?.len();
         Ok(Self {
             dir,
             generation,
@@ -83,6 +190,7 @@ impl JournalWriter {
             segment_id,
             segment_path,
             file,
+            segment_bytes,
             next_offset,
             pending_bytes: 0,
             last_flush: Instant::now(),
@@ -91,56 +199,260 @@ impl JournalWriter {
             records_in_segment: 0,
             max_segment_bytes: 8 * 1024 * 1024,
             sparse_index: Vec::new(),
+            background_sync: false,
+            sync_requested: false,
+            retired: Vec::new(),
+            buffer: Vec::new(),
+            buffered_offset: next_offset - 1,
+            written_offset: next_offset - 1,
+            deferred: false,
+            poisoned: None,
+            submitted_offset: next_offset - 1,
+            synced_offset: next_offset - 1,
+            in_flight: None,
+            pending_since: None,
+            inline_syncs: 0,
+            background_syncs: 0,
+            sync_failures: 0,
         })
     }
 
+    /// Deferred mode holds appended records in memory until [`Self::write_buffered`] (or a
+    /// sync, rotation, or [`DEFERRED_WRITE_BYTES`]) so a batch of entries costs one
+    /// `write`. Turning it off writes anything buffered.
+    pub fn set_deferred_writes(&mut self, on: bool) -> Result<(), JournalError> {
+        self.deferred = on;
+        if !on {
+            self.write_buffered()?;
+        }
+        Ok(())
+    }
+
+    /// Write buffered records with a single `write` (no fsync).
+    pub fn write_buffered(&mut self) -> Result<(), JournalError> {
+        if let Some(why) = &self.poisoned {
+            return Err(JournalError::Other(format!("journal poisoned: {why}")));
+        }
+        if self.buffer.is_empty() {
+            return Ok(());
+        }
+        let result = self.file.write_all(&self.buffer);
+        self.buffer.clear();
+        if let Err(e) = result {
+            self.poisoned = Some(e.to_string());
+            return Err(e.into());
+        }
+        self.written_offset = self.buffered_offset;
+        Ok(())
+    }
+
+    /// Bytes appended but not yet written to the segment file.
+    pub fn buffered_bytes(&self) -> usize {
+        self.buffer.len()
+    }
+
     pub fn append_entry(&mut self, entry: &JournalEntry) -> Result<(), JournalError> {
+        self.append_with(entry.offset, |out| serde_json::to_writer(out, entry))
+    }
+
+    /// Append the [`JournalEntry`] encoding that `encode` writes.
+    pub(crate) fn append_with(
+        &mut self,
+        offset: u64,
+        encode: impl FnOnce(&mut Vec<u8>) -> serde_json::Result<()>,
+    ) -> Result<(), JournalError> {
+        if let Some(why) = &self.poisoned {
+            return Err(JournalError::Other(format!("journal poisoned: {why}")));
+        }
         check(FailPoint::BeforeAppend)?;
-        let payload = serde_json::to_vec(entry).map_err(|e| JournalError::Other(e.to_string()))?;
-        let frame = wrap_record(&payload);
-        self.file.write_all(&frame)?;
-        self.pending_bytes += frame.len() as u64;
+        let start = self.buffer.len();
+        self.buffer.extend_from_slice(&[0u8; 4]);
+        if let Err(e) = encode(&mut self.buffer) {
+            self.buffer.truncate(start);
+            return Err(JournalError::Other(e.to_string()));
+        }
+        let len = self.buffer.len() - start - 4;
+        let crc = crate::format::crc32c(&self.buffer[start + 4..]);
+        self.buffer[start..start + 4].copy_from_slice(&(len as u32).to_le_bytes());
+        self.buffer.extend_from_slice(&crc.to_le_bytes());
+        let frame_len = (self.buffer.len() - start) as u64;
+        self.buffered_offset = offset;
+        if !self.deferred || self.buffer.len() >= DEFERRED_WRITE_BYTES {
+            self.write_buffered()?;
+        }
+        self.segment_bytes += frame_len;
+        self.pending_bytes += frame_len;
+        self.pending_since.get_or_insert_with(Instant::now);
         self.records_in_segment += 1;
         if self.records_in_segment % self.seek_every == 0 {
-            let pos = self.file.stream_position()?;
-            self.sparse_index.push((entry.offset, pos));
+            self.sparse_index.push((offset, self.segment_bytes));
         }
         check(FailPoint::AfterAppend)?;
         if self.pending_bytes >= self.group_commit_bytes {
-            self.sync()?;
+            self.next_offset = offset + 1;
+            if self.background_sync && !self.unsynced_batches(BACKGROUND_SYNC_BACKSTOP) {
+                self.sync_requested = true;
+            } else {
+                self.inline_syncs += 1;
+                self.sync()?;
+            }
         }
-        if self.file.metadata()?.len() >= self.max_segment_bytes {
+        self.next_offset = offset + 1;
+        if self.segment_bytes >= self.max_segment_bytes {
             self.rotate_segment()?;
         }
-        self.next_offset = entry.offset + 1;
         Ok(())
     }
 
     pub fn sync(&mut self) -> Result<(), JournalError> {
+        self.write_buffered()?;
         check(FailPoint::BeforeSync)?;
+        for old in self.retired.drain(..) {
+            old.sync_all()?;
+        }
         self.file.sync_all()?;
         self.pending_bytes = 0;
+        self.sync_requested = false;
         self.last_flush = Instant::now();
+        self.pending_since = None;
+        self.synced_offset = self.appended_through();
+        self.submitted_offset = self.submitted_offset.max(self.synced_offset);
         check(FailPoint::AfterSync)?;
         Ok(())
     }
 
+    fn unsynced_batches(&self, n: u64) -> bool {
+        self.pending_bytes >= self.group_commit_bytes.saturating_mul(n)
+    }
+
+    /// A group-commit batch filled or a segment rotated since the last sync job.
+    pub fn sync_requested(&self) -> bool {
+        self.sync_requested
+    }
+
+    /// Anything appended or rotated is not yet known to be on stable storage.
+    pub fn owes_sync(&self) -> bool {
+        self.in_flight.is_some()
+            || !self.retired.is_empty()
+            || self.appended_through() > self.synced_offset
+    }
+
+    /// Unsynced bytes are close to where the next append syncs inline. Clears when the
+    /// flusher takes the next job; never set once the journal is fenced.
+    pub fn sync_behind(&self) -> bool {
+        self.background_sync
+            && self.poisoned.is_none()
+            && self.unsynced_batches(SYNC_BEHIND_BATCHES)
+    }
+
+    fn appended_through(&self) -> u64 {
+        self.next_offset.saturating_sub(1)
+    }
+
+    /// Settle the job [`Self::take_idle_sync`] handed out. A failed fsync fences the
+    /// journal: the kernel may have dropped the dirty pages, so nothing after
+    /// `synced_through` can be trusted and every later append fails until the partition
+    /// is reopened (and recovers from what is on disk).
+    pub fn complete_sync(&mut self, through: u64, result: std::io::Result<()>) {
+        if self.in_flight.is_some_and(|(t, _)| t == through) {
+            self.in_flight = None;
+        }
+        match result {
+            Ok(()) => {
+                self.background_syncs += 1;
+                self.synced_offset = self.synced_offset.max(through);
+            }
+            Err(e) => {
+                self.sync_failures += 1;
+                self.poisoned
+                    .get_or_insert_with(|| format!("wal fsync through {through} failed: {e}"));
+            }
+        }
+    }
+
+    /// Fence the journal so every later append fails (see [`Self::complete_sync`]).
+    pub fn fence(&mut self, why: String) {
+        self.poisoned.get_or_insert(why);
+    }
+
+    pub fn sync_stats(&self) -> WalSyncStats {
+        let oldest = match self.in_flight {
+            Some((_, at)) => Some(at),
+            None => self.pending_since,
+        };
+        let oldest = oldest.filter(|_| self.synced_offset < self.appended_through());
+        WalSyncStats {
+            appended_through: self.appended_through(),
+            written_through: self.written_offset,
+            submitted_through: self.submitted_offset,
+            synced_through: self.synced_offset,
+            in_flight: self.in_flight.is_some(),
+            oldest_unsynced_ms: oldest.map(|t| t.elapsed().as_millis() as u64),
+            inline_syncs: self.inline_syncs,
+            background_syncs: self.background_syncs,
+            sync_failures: self.sync_failures,
+            fenced: self.poisoned.clone(),
+        }
+    }
+
+    /// Claim the pending bytes for a [`SyncJob`] the caller runs after releasing the
+    /// writer, so publishers are not blocked behind the disk. Due when `max_wait` has
+    /// passed since the last flush, a group-commit batch filled, or a segment rotated.
+    /// `None` when nothing is owed or a job is still in flight (one job per journal keeps
+    /// its syncs in order); while one is in flight, unsynced bytes keep counting toward
+    /// the inline backstop.
+    pub fn take_idle_sync(&mut self, max_wait: Duration) -> Result<Option<SyncJob>, JournalError> {
+        if let Some(why) = &self.poisoned {
+            return Err(JournalError::Other(format!("journal poisoned: {why}")));
+        }
+        if self.in_flight.is_some() {
+            return Ok(None);
+        }
+        self.write_buffered()?;
+        let due = self.sync_requested
+            || !self.retired.is_empty()
+            || self.last_flush.elapsed() >= max_wait;
+        let owed = self.appended_through() > self.synced_offset || !self.retired.is_empty();
+        if !due || !owed {
+            return Ok(None);
+        }
+        let mut files = std::mem::take(&mut self.retired);
+        files.push(self.file.try_clone()?);
+        let through = self.appended_through();
+        self.in_flight = Some((through, self.pending_since.unwrap_or_else(Instant::now)));
+        self.pending_since = None;
+        self.submitted_offset = through;
+        self.pending_bytes = 0;
+        self.sync_requested = false;
+        self.last_flush = Instant::now();
+        Ok(Some(SyncJob { files, through }))
+    }
+
     pub fn maybe_sync_idle(&mut self, max_wait: Duration) -> Result<(), JournalError> {
         if self.pending_bytes > 0 && self.last_flush.elapsed() >= max_wait {
+            self.inline_syncs += 1;
             self.sync()?;
         }
         Ok(())
     }
 
     fn rotate_segment(&mut self) -> Result<(), JournalError> {
+        self.write_buffered()?;
         check(FailPoint::BeforeSegmentRotate)?;
-        self.sync()?;
+        if !self.background_sync {
+            self.sync()?;
+        }
         self.segment_id += 1;
         self.segment_path = self.dir.join(format!("segment-{:08}.log", self.segment_id));
-        self.file = OpenOptions::new()
+        let next = OpenOptions::new()
             .create_new(true)
             .write(true)
             .open(&self.segment_path)?;
+        let old = std::mem::replace(&mut self.file, next);
+        if self.background_sync {
+            self.retired.push(old);
+            self.sync_requested = true;
+        }
         let hdr = SegmentHeader {
             magic: MAGIC_SEGMENT,
             format_version: FORMAT_VERSION,
@@ -150,10 +462,55 @@ impl JournalWriter {
             created_ns: 0,
             header_crc: 0,
         };
-        self.file.write_all(&hdr.encode())?;
+        let header = hdr.encode();
+        self.file.write_all(&header)?;
+        self.segment_bytes = header.len() as u64;
         self.records_in_segment = 0;
         self.sparse_index.clear();
         check(FailPoint::AfterSegmentRotate)?;
+        Ok(())
+    }
+
+    pub fn set_max_segment_bytes(&mut self, bytes: u64) {
+        self.max_segment_bytes = bytes.max(1);
+    }
+
+    /// Delete sealed segments whose entries all have offsets `<= floor`, oldest first.
+    /// The active segment is never deleted. Returns how many were removed.
+    pub fn compact_through(&mut self, floor: u64) -> Result<usize, JournalError> {
+        let segments = segment_heads(&self.dir)?;
+        let deletable = segments
+            .windows(2)
+            .any(|p| p[0].0 != self.segment_path && p[1].1 <= floor);
+        if deletable && !self.retired.is_empty() {
+            // Retired segments are still open for their owed fsync; Windows refuses to
+            // delete an open file, so settle and close them first.
+            for old in self.retired.drain(..) {
+                old.sync_all()?;
+            }
+        }
+        Ok(remove_sealed_prefix(&segments, &self.segment_path, floor))
+    }
+
+    /// The segment new entries are appended to.
+    pub fn active_segment_path(&self) -> &Path {
+        &self.segment_path
+    }
+
+    /// Start a fresh segment whose first entry is `start + 1` and delete every older one
+    /// (installing a snapshot received from a replication primary).
+    pub fn restart_at(&mut self, start: u64) -> Result<(), JournalError> {
+        self.sync()?;
+        self.next_offset = start + 1;
+        self.buffered_offset = start;
+        self.written_offset = start;
+        self.rotate_segment()?;
+        self.sync()?;
+        for path in sorted_segments(&self.dir)? {
+            if path != self.segment_path {
+                std::fs::remove_file(&path)?;
+            }
+        }
         Ok(())
     }
 
@@ -171,24 +528,84 @@ impl JournalWriter {
     }
 }
 
-fn scan_segment_last_offset(file: &mut File) -> Result<u64, JournalError> {
+fn segment_header_valid(file: &mut File) -> Result<bool, JournalError> {
+    let mut header = [0u8; 48];
+    file.seek(SeekFrom::Start(0))?;
+    let ok = file.read_exact(&mut header).is_ok() && SegmentHeader::decode(&header).is_ok();
+    Ok(ok)
+}
+
+/// Whether a bad record at `off` is the torn end of the segment rather than interior
+/// damage: it is the last frame, or only zeros follow (a size extended before its data
+/// blocks reached the disk).
+fn is_torn_tail(buf: &[u8], off: usize, frame_end: usize) -> bool {
+    frame_end >= buf.len() || buf[off..].iter().all(|b| *b == 0)
+}
+
+/// Cut `path` to `len` bytes and sync it. Uses its own write handle: on Windows an
+/// append-mode handle has no `FILE_WRITE_DATA` access, so `set_len` on it is denied.
+fn truncate(path: &Path, len: u64) -> Result<(), JournalError> {
+    let file = OpenOptions::new().write(true).open(path)?;
+    file.set_len(len)?;
+    file.sync_all()?;
+    Ok(())
+}
+
+fn scan_segment_last_offset(file: &mut File, path: &Path) -> Result<u64, JournalError> {
     file.seek(SeekFrom::Start(48))?;
     let mut last = 0u64;
     let mut buf = Vec::new();
     file.read_to_end(&mut buf)?;
     let mut off = 0usize;
-    while off + 8 <= buf.len() {
-        let len = u32::from_le_bytes(buf[off..off + 4].try_into().unwrap()) as usize;
-        if off + 4 + len + 4 > buf.len() {
+    let mut torn = false;
+    while off < buf.len() {
+        if off + 8 > buf.len() {
+            torn = true;
             break;
         }
-        let payload = unwrap_record(&buf[off..off + 4 + len + 4])?;
-        if let Ok(entry) = serde_json::from_slice::<JournalEntry>(payload) {
-            last = entry.offset;
+        let len = u32::from_le_bytes(buf[off..off + 4].try_into().unwrap()) as usize;
+        if off + 4 + len + 4 > buf.len() {
+            torn = true;
+            break;
         }
-        off += 4 + len + 4;
+        let end = off + 4 + len + 4;
+        let offset = match unwrap_record(&buf[off..end]) {
+            Ok(payload) => peek_offset(payload).or_else(|| {
+                serde_json::from_slice::<JournalEntry>(payload)
+                    .ok()
+                    .map(|e| e.offset)
+            }),
+            Err(FormatError::Checksum) if is_torn_tail(&buf, off, end) => None,
+            Err(e) => return Err(e.into()),
+        };
+        match offset {
+            Some(o) => last = o,
+            // Replay stops at the first record it cannot decode, so anything appended
+            // behind one would be invisible after the next restart.
+            None if is_torn_tail(&buf, off, end) => {
+                torn = true;
+                break;
+            }
+            None => {
+                return Err(JournalError::Other(format!(
+                    "undecodable record at byte {} followed by more data",
+                    48 + off
+                )))
+            }
+        }
+        off = end;
+    }
+    if torn {
+        // Drop a torn tail so records appended after recovery stay readable.
+        truncate(path, 48 + off as u64)?;
     }
     Ok(last)
+}
+
+impl Drop for JournalWriter {
+    fn drop(&mut self) {
+        let _ = self.write_buffered();
+    }
 }
 
 pub fn apply_entry_to_store(store: &mut OwnerStore, entry: &JournalEntry) {
@@ -207,22 +624,38 @@ pub fn replay_dir(
     store: &mut OwnerStore,
     min_offset_exclusive: u64,
 ) -> Result<ReplayStats, JournalError> {
+    replay_dir_visit(dir, store, min_offset_exclusive, |_, _| {})
+}
+
+/// [`replay_dir`], also handing each replayed entry to `visit` after it is applied, with
+/// its payload as the journaled JSON text (the entry's own `payload` is left `None`).
+///
+/// Every record of every segment has its checksum verified. Records at or below
+/// `min_offset_exclusive`, which a checkpoint already covers, are not decoded further.
+pub fn replay_dir_visit(
+    dir: &Path,
+    store: &mut OwnerStore,
+    min_offset_exclusive: u64,
+    mut visit: impl FnMut(&JournalEntry, Option<&str>),
+) -> Result<ReplayStats, JournalError> {
     let mut stats = ReplayStats::default();
-    let mut paths: Vec<_> = std::fs::read_dir(dir)?
-        .filter_map(|e| e.ok())
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "log"))
-        .collect();
-    paths.sort();
-    for path in paths {
+    let mut reached = min_offset_exclusive;
+    let mut rest = Vec::new();
+    for path in sorted_segments(dir)? {
         let mut file = File::open(path)?;
         let mut header_buf = [0u8; 48];
         if file.read_exact(&mut header_buf).is_err() {
             continue;
         }
-        let _hdr = SegmentHeader::decode(&header_buf)?;
-        let mut rest = Vec::new();
+        rest.clear();
         file.read_to_end(&mut rest)?;
+        if let Err(e) = SegmentHeader::decode(&header_buf) {
+            // A header torn by an interrupted rotation, before any record followed it.
+            if rest.is_empty() {
+                continue;
+            }
+            return Err(e.into());
+        }
         let mut off = 0usize;
         while off + 8 <= rest.len() {
             let len = u32::from_le_bytes(rest[off..off + 4].try_into().unwrap()) as usize;
@@ -232,13 +665,20 @@ pub fn replay_dir(
             }
             let frame = &rest[off..off + 4 + len + 4];
             match unwrap_record(frame) {
-                Ok(payload) => match serde_json::from_slice::<JournalEntry>(payload) {
-                    Ok(entry) => {
+                Ok(payload) if peek_offset(payload).is_some_and(|o| o <= min_offset_exclusive) => {}
+                Ok(payload) => match serde_json::from_slice::<JournalEntryRaw>(payload) {
+                    Ok(raw) => {
+                        let (entry, doc) = raw.split();
                         if entry.offset <= min_offset_exclusive {
                             off += 4 + len + 4;
                             continue;
                         }
+                        if entry.offset > reached + 1 {
+                            stats.missing_after.get_or_insert(reached);
+                        }
+                        reached = reached.max(entry.offset);
                         apply_entry_to_store(store, &entry);
+                        visit(&entry, doc);
                         stats.entries += 1;
                         stats.last_offset = entry.offset;
                     }
@@ -263,10 +703,453 @@ pub fn replay_dir(
     Ok(stats)
 }
 
+pub(crate) fn sorted_segments(dir: &Path) -> Result<Vec<PathBuf>, std::io::Error> {
+    let mut paths: Vec<_> = std::fs::read_dir(dir)?
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "log"))
+        .collect();
+    paths.sort();
+    Ok(paths)
+}
+
+/// Segment paths in order with the first offset from each header (unreadable headers
+/// are skipped).
+pub(crate) fn segment_heads(dir: &Path) -> Result<Vec<(PathBuf, u64)>, std::io::Error> {
+    let mut out = Vec::new();
+    for path in sorted_segments(dir)? {
+        let mut header = [0u8; 48];
+        let ok = File::open(&path).and_then(|mut f| f.read_exact(&mut header));
+        if ok.is_err() {
+            continue;
+        }
+        if let Ok(hdr) = SegmentHeader::decode(&header) {
+            out.push((path, hdr.first_offset));
+        }
+    }
+    Ok(out)
+}
+
+/// Delete sealed segments whose entries all have offsets `<= floor`, oldest first, keeping
+/// `active` and every segment after it. Runs without the journal writer: sealed segments
+/// are immutable, and a delete that fails (a reader or an owed fsync holds the file open on
+/// Windows) stops the pass until the next compaction. Returns how many were removed.
+pub fn compact_sealed_segments(
+    dir: &Path,
+    active: &Path,
+    floor: u64,
+) -> Result<usize, JournalError> {
+    let segments = segment_heads(dir)?;
+    let through_active: Vec<(PathBuf, u64)> = segments
+        .into_iter()
+        .take_while(|(p, _)| p.as_path() <= active)
+        .collect();
+    Ok(remove_sealed_prefix(&through_active, active, floor))
+}
+
+fn remove_sealed_prefix(segments: &[(PathBuf, u64)], active: &Path, floor: u64) -> usize {
+    let mut removed = 0;
+    for pair in segments.windows(2) {
+        let (path, _) = &pair[0];
+        let next_first = pair[1].1;
+        // `next_first <= floor` leaves one entry of slack: segments rotated by older
+        // builds record a first offset one below their real first entry.
+        if path == active || next_first > floor {
+            break;
+        }
+        // A reader may hold the file open (Windows refuses the delete); retry next time.
+        if std::fs::remove_file(path).is_err() {
+            break;
+        }
+        removed += 1;
+    }
+    removed
+}
+
+/// Oldest offset still present in the WAL, from the first segment's header.
+pub fn earliest_offset(dir: &Path) -> Option<u64> {
+    segment_heads(dir).ok()?.first().map(|(_, first)| *first)
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+pub struct WalStats {
+    pub segments: usize,
+    pub bytes: u64,
+    pub earliest_offset: Option<u64>,
+}
+
+/// Segment count, total bytes and earliest offset of the WAL in `dir`.
+pub fn wal_stats(dir: &Path) -> WalStats {
+    let heads = segment_heads(dir).unwrap_or_default();
+    WalStats {
+        segments: heads.len(),
+        bytes: heads
+            .iter()
+            .filter_map(|(p, _)| std::fs::metadata(p).ok())
+            .map(|m| m.len())
+            .sum(),
+        earliest_offset: heads.first().map(|(_, f)| *f),
+    }
+}
+
+fn segment_id_of(path: &Path) -> Option<u32> {
+    path.file_stem()?
+        .to_str()?
+        .strip_prefix("segment-")?
+        .parse()
+        .ok()
+}
+
+/// Cheap offset peek: serde writes `offset` first, so skipped records are not fully decoded.
+fn peek_offset(payload: &[u8]) -> Option<u64> {
+    take_number(payload, b"{\"offset\":").map(|(offset, _)| offset)
+}
+
+/// The number after `prefix`, and what follows it.
+pub(crate) fn take_number<'a>(bytes: &'a [u8], prefix: &[u8]) -> Option<(u64, &'a [u8])> {
+    let rest = bytes.strip_prefix(prefix)?;
+    let end = rest.iter().position(|b| !b.is_ascii_digit())?;
+    let number = std::str::from_utf8(&rest[..end]).ok()?.parse().ok()?;
+    Some((number, &rest[end..]))
+}
+
+/// Stream committed journal entries with `after < offset <= through`, in offset order.
+/// `visit` returns `false` to stop early. Readers do not take the writer lock.
+pub fn scan_entries_after(
+    dir: &Path,
+    after: u64,
+    through: u64,
+    mut visit: impl FnMut(JournalEntry) -> bool,
+) -> Result<u64, JournalError> {
+    scan_with(
+        dir,
+        after,
+        through,
+        |_| true,
+        decode_entry,
+        |entry, _| visit(entry),
+    )
+}
+
+/// The committed entries at `offsets`, in offset order. The entries between them are not
+/// decoded.
+pub fn read_entries_at(
+    dir: &Path,
+    offsets: &BTreeSet<u64>,
+    mut visit: impl FnMut(JournalEntry),
+) -> Result<(), JournalError> {
+    let (Some(first), Some(last)) = (offsets.first(), offsets.last()) else {
+        return Ok(());
+    };
+    let wanted = |offset| offsets.contains(&offset);
+    scan_with(
+        dir,
+        first.saturating_sub(1),
+        *last,
+        wanted,
+        decode_entry,
+        |entry, _| {
+            if wanted(entry.offset) {
+                visit(entry);
+            }
+            true
+        },
+    )?;
+    Ok(())
+}
+
+/// [`scan_entries_after`], with each payload handed over as its journaled JSON text (the
+/// entry's own `payload` is left `None`).
+pub fn scan_entries_after_text(
+    dir: &Path,
+    after: u64,
+    through: u64,
+    visit: impl FnMut(JournalEntry, Option<&str>) -> bool,
+) -> Result<u64, JournalError> {
+    scan_with(dir, after, through, |_| true, decode_entry_text, visit)
+}
+
+type Decode = for<'a> fn(&'a [u8]) -> Option<(JournalEntry, Option<&'a str>)>;
+
+fn decode_entry(bytes: &[u8]) -> Option<(JournalEntry, Option<&str>)> {
+    serde_json::from_slice(bytes)
+        .ok()
+        .map(|entry| (entry, None))
+}
+
+fn decode_entry_text(bytes: &[u8]) -> Option<(JournalEntry, Option<&str>)> {
+    serde_json::from_slice::<JournalEntryRaw>(bytes)
+        .ok()
+        .map(JournalEntryRaw::split)
+}
+
+fn scan_with(
+    dir: &Path,
+    after: u64,
+    through: u64,
+    wanted: impl Fn(u64) -> bool,
+    decode: Decode,
+    mut visit: impl FnMut(JournalEntry, Option<&str>) -> bool,
+) -> Result<u64, JournalError> {
+    let mut last = after;
+    let heads = segment_heads(dir)?;
+    for (i, (path, _)) in heads.iter().enumerate() {
+        // Every entry here precedes the next segment's first offset (with one entry of
+        // slack for headers written one low by older builds).
+        if heads.get(i + 1).is_some_and(|(_, next)| *next <= after) {
+            continue;
+        }
+        let Ok(mut file) = File::open(path) else {
+            continue;
+        };
+        let mut header_buf = [0u8; 48];
+        if file.read_exact(&mut header_buf).is_err() {
+            continue;
+        }
+        let hdr = SegmentHeader::decode(&header_buf)?;
+        if hdr.first_offset > through {
+            break;
+        }
+        let mut rest = Vec::new();
+        file.read_to_end(&mut rest)?;
+        let mut off = 0usize;
+        while off + 8 <= rest.len() {
+            let len = u32::from_le_bytes(rest[off..off + 4].try_into().unwrap()) as usize;
+            if off + 4 + len + 4 > rest.len() {
+                break;
+            }
+            let frame = &rest[off..off + 4 + len + 4];
+            off += 4 + len + 4;
+            let Ok(payload) = unwrap_record(frame) else {
+                return Ok(last);
+            };
+            // NoOp records can share an offset with the next applied record, so filter by
+            // bounds only and let the visitor inspect `outcome`.
+            if let Some(o) = peek_offset(payload) {
+                if o <= after {
+                    continue;
+                }
+                if o > through {
+                    return Ok(last);
+                }
+                if !wanted(o) {
+                    continue;
+                }
+            }
+            let Some((entry, doc)) = decode(payload) else {
+                return Ok(last);
+            };
+            if entry.offset <= after {
+                continue;
+            }
+            if entry.offset > through {
+                return Ok(last);
+            }
+            last = last.max(entry.offset);
+            if !visit(entry, doc) {
+                return Ok(last);
+            }
+        }
+    }
+    Ok(last)
+}
+
+/// The WAL no longer reaches back to the offset a [`WalTailer`] needs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WalGap {
+    pub needed: u64,
+    pub earliest: u64,
+}
+
+/// Follows a live WAL directory from an offset, yielding each applied entry once and
+/// following segment rotation without re-reading consumed bytes.
+#[derive(Debug)]
+pub struct WalTailer {
+    dir: PathBuf,
+    segment: Option<PathBuf>,
+    pos: u64,
+    last: u64,
+}
+
+impl WalTailer {
+    pub fn new(dir: impl Into<PathBuf>, after: u64) -> Self {
+        Self {
+            dir: dir.into(),
+            segment: None,
+            pos: 0,
+            last: after,
+        }
+    }
+
+    /// Offset of the newest entry yielded (or the starting offset).
+    pub fn last_offset(&self) -> u64 {
+        self.last
+    }
+
+    /// Up to `max` applied entries after [`Self::last_offset`]; empty when caught up.
+    /// Cheap when idle: one stat for the next segment and one read of the current tail.
+    pub fn poll(&mut self, max: usize) -> Result<Vec<JournalEntry>, WalGap> {
+        let mut out = Vec::new();
+        self.advance(4 << 20, |last, payload| {
+            if out.len() >= max {
+                return Next::Full;
+            }
+            match serde_json::from_slice::<JournalEntry>(payload) {
+                Ok(e) if e.offset > last && matches!(e.outcome, JournalOutcome::Applied { .. }) => {
+                    out.push(e);
+                    Next::Taken(out[out.len() - 1].offset)
+                }
+                _ => Next::Skipped,
+            }
+        })?;
+        Ok(out)
+    }
+
+    /// [`Self::poll`], appending each entry to `out` as its journaled JSON text, separated by
+    /// commas. Returns how many. Stops before the entry that would take `out` past
+    /// `max_bytes`, but always takes one.
+    pub fn poll_text(
+        &mut self,
+        max: usize,
+        max_bytes: usize,
+        out: &mut String,
+    ) -> Result<usize, WalGap> {
+        #[derive(Deserialize)]
+        struct Head<'a> {
+            offset: u64,
+            #[serde(borrow)]
+            outcome: &'a RawValue,
+        }
+        let mut taken = 0;
+        // Entries are rarely smaller than this, so little is read twice.
+        let read_ahead = max.saturating_mul(512).min(max_bytes);
+        self.advance(read_ahead.max(64 << 10) as u64, |last, payload| {
+            if taken >= max || (taken > 0 && out.len() + 1 + payload.len() > max_bytes) {
+                return Next::Full;
+            }
+            let Ok(text) = std::str::from_utf8(payload) else {
+                return Next::Skipped;
+            };
+            match serde_json::from_str::<Head>(text) {
+                Ok(e) if e.offset > last && e.outcome.get().starts_with("{\"applied\"") => {
+                    if taken > 0 {
+                        out.push(',');
+                    }
+                    out.push_str(text);
+                    taken += 1;
+                    Next::Taken(e.offset)
+                }
+                _ => Next::Skipped,
+            }
+        })?;
+        Ok(taken)
+    }
+
+    /// Hand the records after the current position to `visit` until it is full, the end of
+    /// the journal, or about `read_bytes` of one segment.
+    fn advance(
+        &mut self,
+        read_bytes: u64,
+        mut visit: impl FnMut(u64, &[u8]) -> Next,
+    ) -> Result<(), WalGap> {
+        for _ in 0..64 {
+            let current = match self.segment.clone() {
+                Some(p) => p,
+                None => {
+                    let heads = segment_heads(&self.dir).unwrap_or_default();
+                    let Some(&(_, earliest)) = heads.first() else {
+                        return Ok(());
+                    };
+                    if earliest > self.last + 1 {
+                        return Err(WalGap {
+                            needed: self.last + 1,
+                            earliest,
+                        });
+                    }
+                    // `first <= last` (not `last + 1`) tolerates headers written one low.
+                    let idx = heads
+                        .iter()
+                        .rposition(|(_, first)| *first <= self.last)
+                        .unwrap_or(0);
+                    self.pos = 48;
+                    self.segment = Some(heads[idx].0.clone());
+                    heads[idx].0.clone()
+                }
+            };
+            let next = segment_id_of(&current)
+                .map(|id| self.dir.join(format!("segment-{:08}.log", id + 1)));
+            // Checked before reading: once the next segment exists this one is complete.
+            let has_next = next.as_ref().is_some_and(|p| p.exists());
+            let Ok(mut file) = File::open(&current) else {
+                self.segment = None;
+                continue;
+            };
+            if file.seek(SeekFrom::Start(self.pos)).is_err() {
+                return Ok(());
+            }
+            let mut buf = Vec::new();
+            if (&mut file).take(read_bytes).read_to_end(&mut buf).is_err() {
+                return Ok(());
+            }
+            let partial = buf.len() as u64 == read_bytes;
+            let mut off = 0usize;
+            let mut full = false;
+            loop {
+                while !full && off + 8 <= buf.len() {
+                    let len = u32::from_le_bytes(buf[off..off + 4].try_into().unwrap()) as usize;
+                    let end = off + 4 + len + 4;
+                    if end > buf.len() {
+                        break;
+                    }
+                    let Ok(payload) = unwrap_record(&buf[off..end]) else {
+                        break;
+                    };
+                    match visit(self.last, payload) {
+                        Next::Full => {
+                            full = true;
+                            break;
+                        }
+                        Next::Taken(offset) => self.last = offset,
+                        Next::Skipped => {}
+                    }
+                    off = end;
+                }
+                // A frame larger than what was read: read the rest of the segment once.
+                if off == 0 && !full && buf.len() as u64 == read_bytes {
+                    if file.read_to_end(&mut buf).is_err() {
+                        return Ok(());
+                    }
+                    if buf.len() as u64 > read_bytes {
+                        continue;
+                    }
+                }
+                break;
+            }
+            self.pos += off as u64;
+            if full || off < buf.len() || partial || !has_next {
+                return Ok(());
+            }
+            self.segment = next;
+            self.pos = 48;
+        }
+        Ok(())
+    }
+}
+
+/// What a [`WalTailer`] visitor did with a record.
+enum Next {
+    Taken(u64),
+    Skipped,
+    /// No room: the record is offered again next time.
+    Full,
+}
+
 #[derive(Debug, Default, Clone)]
 pub struct ReplayStats {
     pub entries: u64,
     pub last_offset: u64,
     pub torn_tail: bool,
     pub quarantined: bool,
+    /// The offset before the first gap in the replayed entries (a lost segment).
+    pub missing_after: Option<u64>,
 }

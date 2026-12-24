@@ -61,6 +61,11 @@ pub enum StateMutation {
         key: String,
         scheduled_version: u64,
     },
+    /// SOW key-cap eviction; like `Expire`, removes the row only at `version`.
+    Evict {
+        key: String,
+        version: u64,
+    },
 }
 
 impl StateMutation {
@@ -70,8 +75,19 @@ impl StateMutation {
             StateMutation::ReplaceIf { row, .. } => Some(&row.key),
             StateMutation::Patch { key, .. } | StateMutation::PatchIf { key, .. } => Some(key),
             StateMutation::Delete { key } | StateMutation::DeleteIf { key, .. } => Some(key),
-            StateMutation::Expire { key, .. } => Some(key),
+            StateMutation::Expire { key, .. } | StateMutation::Evict { key, .. } => Some(key),
         }
+    }
+
+    /// Whether the mutation removes its key when applied.
+    pub fn is_removal(&self) -> bool {
+        matches!(
+            self,
+            StateMutation::Delete { .. }
+                | StateMutation::DeleteIf { .. }
+                | StateMutation::Expire { .. }
+                | StateMutation::Evict { .. }
+        )
     }
 }
 

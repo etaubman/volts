@@ -1,4 +1,5 @@
 mod c_gates;
+mod desktop_accept;
 mod f10_gates;
 mod f11_gates;
 mod f5_gates;
@@ -6,12 +7,16 @@ mod f6_gates;
 mod f8_gates;
 mod f9_gates;
 mod fixtures;
+mod lifecycle;
 mod parity;
+mod percentiles;
 mod r1_gates;
 mod r6_gates;
 mod release;
 mod v01;
 mod verify;
+mod wave10_gates;
+mod wave9_gates;
 mod x_cases;
 
 use anyhow::Result;

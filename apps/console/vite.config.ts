@@ -24,6 +24,6 @@ export default defineConfig({
     port: 8080,
   },
   test: {
-    environment: "node",
+    environment: "happy-dom",
   },
 });

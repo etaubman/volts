@@ -1,0 +1,1438 @@
+//! Per-subscriber outbound path: bounded backlogs, one ordered latest-by-key queue
+//! (`conflate` and `td.quotes`), and the catch-up barrier behind snapshots and replays.
+
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use serde_json::Value;
+use tokio::sync::mpsc::{self, error::TrySendError};
+
+use crate::frame::{ChangeBody, OutFrame};
+
+/// Topics that must never be conflated or dropped on lag.
+pub fn is_protected_topic(topic: &str) -> bool {
+    matches!(
+        topic,
+        "td.control" | "td.control_ack" | "td.orders" | "td.executions"
+    )
+}
+
+/// Topics whose keyed changes are held latest-by-key behind a deep or full queue whatever
+/// the subscription's policy (top-of-book quotes only need the newest state).
+pub fn is_quote_topic(topic: &str) -> bool {
+    topic == "td.quotes"
+}
+
+/// Where a subscription's live frames go. `Wire` carries pre-serialized text (server path);
+/// `Json` decodes frames for in-process consumers.
+#[derive(Debug, Clone)]
+pub enum DeliverySink {
+    Json(mpsc::Sender<Value>),
+    Wire(mpsc::Sender<OutFrame>),
+}
+
+impl DeliverySink {
+    pub fn capacity(&self) -> usize {
+        match self {
+            DeliverySink::Json(tx) => tx.capacity(),
+            DeliverySink::Wire(tx) => tx.capacity(),
+        }
+    }
+
+    pub fn max_capacity(&self) -> usize {
+        match self {
+            DeliverySink::Json(tx) => tx.max_capacity(),
+            DeliverySink::Wire(tx) => tx.max_capacity(),
+        }
+    }
+
+    fn try_send(&self, frame: OutFrame) -> Result<(), TrySendError<OutFrame>> {
+        match self {
+            DeliverySink::Wire(tx) => tx.try_send(frame),
+            DeliverySink::Json(tx) => match tx.try_send(frame.to_value()) {
+                Ok(()) => Ok(()),
+                Err(TrySendError::Full(_)) => Err(TrySendError::Full(frame)),
+                Err(TrySendError::Closed(_)) => Err(TrySendError::Closed(frame)),
+            },
+        }
+    }
+}
+
+/// What happens when a subscriber cannot keep up: its session queue is full and its
+/// backlog (if any) is at its limit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SlowClientAction {
+    /// Discard the incoming message (the subscriber sees a `dseq` gap).
+    #[default]
+    DropNewest,
+    /// Discard the oldest backlogged message to make room for the incoming one.
+    DropOldest,
+    /// End the subscriber's session with a `SLOW_CLIENT` error naming the offset delivered
+    /// through, so the client can resume from a bookmark without a gap.
+    Disconnect,
+    /// Hold only the newest change per SOW key behind the full queue, delivered in commit
+    /// order once it drains: superseded changes are skipped (a `dseq` gap), the latest
+    /// state of every key is kept. More distinct keys than the backlog ends the session
+    /// with `SLOW_CLIENT`, because latest state could no longer be kept.
+    Conflate,
+}
+
+impl SlowClientAction {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().replace('-', "_").as_str() {
+            "drop_newest" | "drop" => Some(Self::DropNewest),
+            "drop_oldest" | "ring" => Some(Self::DropOldest),
+            "disconnect" => Some(Self::Disconnect),
+            "conflate" | "latest" | "conflate_latest" => Some(Self::Conflate),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::DropNewest => "drop_newest",
+            Self::DropOldest => "drop_oldest",
+            Self::Disconnect => "disconnect",
+            Self::Conflate => "conflate",
+        }
+    }
+}
+
+/// Per-subscription slow-consumer handling. Messages that do not fit the session queue
+/// wait in a bounded in-memory backlog (oldest first, drained ahead of new messages);
+/// `action` applies once the backlog is full. Under `conflate`, `backlog` is the number of
+/// distinct keys held.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SlowClientPolicy {
+    pub action: SlowClientAction,
+    /// Messages (or, for `conflate`, keys) held per subscription beyond the session queue.
+    pub backlog: usize,
+}
+
+/// Backlog used by `drop_oldest` when none is configured (it needs one to drop from).
+pub const DEFAULT_RING_BACKLOG: usize = 1024;
+
+/// Distinct keys `conflate` (and the `td.quotes` latest-by-key queue) holds when no backlog
+/// is configured.
+pub const DEFAULT_CONFLATE_KEYS: usize = 65_536;
+
+/// Messages a protected-topic subscription holds behind its full session queue before it
+/// is disconnected, when no larger backlog is configured.
+pub const DEFAULT_PROTECTED_BACKLOG: usize = 4_096;
+
+/// Default bound on bytes held behind full session queues, across one topic's subscriptions.
+pub const DEFAULT_TOPIC_HOLD_BYTES: usize = 256 * 1024 * 1024;
+
+impl Default for SlowClientPolicy {
+    fn default() -> Self {
+        Self {
+            action: SlowClientAction::DropNewest,
+            backlog: 0,
+        }
+    }
+}
+
+impl SlowClientPolicy {
+    pub fn new(action: SlowClientAction, backlog: Option<usize>) -> Self {
+        let backlog = match (action, backlog) {
+            (SlowClientAction::DropOldest, None | Some(0)) => DEFAULT_RING_BACKLOG,
+            (SlowClientAction::Conflate, None | Some(0)) => DEFAULT_CONFLATE_KEYS,
+            (_, b) => b.unwrap_or(0),
+        };
+        Self { action, backlog }
+    }
+
+    /// `"disconnect"`, or `{"policy": "drop_oldest", "backlog": 5000}`.
+    pub fn from_json(v: &Value, default: SlowClientPolicy) -> Result<Self, String> {
+        let (action, backlog) = match v {
+            Value::String(s) => (Some(s.as_str()), None),
+            Value::Object(m) => (
+                m.get("policy").and_then(Value::as_str),
+                m.get("backlog").and_then(Value::as_u64).map(|b| b as usize),
+            ),
+            _ => return Err("slowClient must be a policy name or object".into()),
+        };
+        let action = match action {
+            Some(a) => SlowClientAction::parse(a)
+                .ok_or_else(|| format!("unknown slowClient policy {a:?}"))?,
+            None => default.action,
+        };
+        let backlog = match backlog {
+            Some(b) => Some(b),
+            // A message backlog default is not a key count.
+            None if action == SlowClientAction::Conflate && default.action != action => None,
+            None => Some(default.backlog),
+        };
+        Ok(Self::new(action, backlog))
+    }
+
+    /// Refuse a policy a subscriber asked for explicitly that could lose a message on a
+    /// protected topic (orders, executions, control): only `disconnect` is allowed there.
+    pub fn check_topic(self, topic: &str) -> Result<Self, String> {
+        if is_protected_topic(topic) && self.action != SlowClientAction::Disconnect {
+            return Err(format!(
+                "slowClient {:?} is not allowed on protected topic {topic}; use \"disconnect\"",
+                self.action.as_str()
+            ));
+        }
+        Ok(self.for_topic(topic))
+    }
+
+    /// The policy a subscription to `topic` runs under. Protected topics never drop or
+    /// conflate: they hold a bounded backlog, then disconnect with a resume cursor.
+    pub fn for_topic(self, topic: &str) -> Self {
+        if !is_protected_topic(topic) {
+            return self;
+        }
+        let backlog = match self.action {
+            SlowClientAction::Disconnect if self.backlog > 0 => self.backlog,
+            _ => self.backlog.max(DEFAULT_PROTECTED_BACKLOG),
+        };
+        Self {
+            action: SlowClientAction::Disconnect,
+            backlog,
+        }
+    }
+}
+
+/// Bytes held behind full session queues across one topic's subscriptions (backlogs,
+/// latest-by-key holds and catch-up barriers). A subscription that would push the topic
+/// past `limit` is treated as if its own backlog were full, so one slow consumer cannot
+/// grow broker memory without bound, and fast subscribers (which hold nothing) are never
+/// affected.
+#[derive(Debug)]
+pub struct HoldBudget {
+    limit: AtomicUsize,
+    used: AtomicUsize,
+    peak: AtomicUsize,
+    refusals: AtomicU64,
+}
+
+impl Default for HoldBudget {
+    fn default() -> Self {
+        Self::new(DEFAULT_TOPIC_HOLD_BYTES)
+    }
+}
+
+impl HoldBudget {
+    /// `limit` bytes (`0`: unbounded).
+    pub fn new(limit: usize) -> Self {
+        Self {
+            limit: AtomicUsize::new(limit),
+            used: AtomicUsize::new(0),
+            peak: AtomicUsize::new(0),
+            refusals: AtomicU64::new(0),
+        }
+    }
+
+    pub fn set_limit(&self, limit: usize) {
+        self.limit.store(limit, Ordering::Relaxed);
+    }
+
+    pub fn limit(&self) -> usize {
+        self.limit.load(Ordering::Relaxed)
+    }
+
+    pub fn used(&self) -> usize {
+        self.used.load(Ordering::Relaxed)
+    }
+
+    pub fn peak(&self) -> usize {
+        self.peak.load(Ordering::Relaxed)
+    }
+
+    pub fn refusals(&self) -> u64 {
+        self.refusals.load(Ordering::Relaxed)
+    }
+
+    fn try_reserve(&self, bytes: usize) -> bool {
+        let limit = self.limit();
+        let mut used = self.used.load(Ordering::Relaxed);
+        loop {
+            let next = used.saturating_add(bytes);
+            if limit > 0 && next > limit {
+                self.refusals.fetch_add(1, Ordering::Relaxed);
+                return false;
+            }
+            match self
+                .used
+                .compare_exchange_weak(used, next, Ordering::Relaxed, Ordering::Relaxed)
+            {
+                Ok(_) => {
+                    self.peak.fetch_max(next, Ordering::Relaxed);
+                    return true;
+                }
+                Err(now) => used = now,
+            }
+        }
+    }
+
+    fn release(&self, bytes: usize) {
+        let _ = self
+            .used
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |u| {
+                Some(u.saturating_sub(bytes))
+            });
+    }
+}
+
+/// A subscription disconnected as a slow consumer, with the newest change offset it was
+/// handed before the break: resubscribing with `bookmark` set to `cursor` resumes it
+/// without a gap.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Kicked {
+    pub sid: String,
+    pub cursor: u64,
+}
+
+/// Sessions learn here which of their subscriptions were disconnected as slow consumers.
+#[derive(Debug, Default)]
+pub struct SlowClientKick {
+    sids: Mutex<Vec<Kicked>>,
+    pub notify: tokio::sync::Notify,
+}
+
+impl SlowClientKick {
+    pub fn kick(&self, sid: &str, cursor: u64) {
+        if let Ok(mut sids) = self.sids.lock() {
+            sids.push(Kicked {
+                sid: sid.to_string(),
+                cursor,
+            });
+        }
+        self.notify.notify_one();
+    }
+
+    pub fn take(&self) -> Vec<Kicked> {
+        self.sids
+            .lock()
+            .map(|mut s| std::mem::take(&mut *s))
+            .unwrap_or_default()
+    }
+}
+
+/// Newest held change per key, in commit order (`conflate` and `td.quotes`).
+#[derive(Debug, Default)]
+struct LatestByKey {
+    order: BTreeMap<u64, (Arc<str>, OutFrame)>,
+    index: HashMap<Arc<str>, u64>,
+    next: u64,
+}
+
+impl LatestByKey {
+    fn len(&self) -> usize {
+        self.order.len()
+    }
+
+    fn held(&self, key: &Arc<str>) -> Option<&OutFrame> {
+        self.index
+            .get(key)
+            .and_then(|seq| self.order.get(seq))
+            .map(|(_, f)| f)
+    }
+
+    /// Replace the held change for `key`, moving it to the back (commit order); returns the
+    /// replaced frame's size.
+    fn replace(&mut self, key: &Arc<str>, frame: OutFrame) -> Option<usize> {
+        let old = self.index.get(key).copied()?;
+        let (_, prev) = self.order.remove(&old)?;
+        self.next += 1;
+        self.order.insert(self.next, (key.clone(), frame));
+        self.index.insert(key.clone(), self.next);
+        Some(prev.len())
+    }
+
+    fn insert(&mut self, key: Arc<str>, frame: OutFrame) {
+        self.next += 1;
+        self.index.insert(key.clone(), self.next);
+        self.order.insert(self.next, (key, frame));
+    }
+
+    fn pop_front(&mut self) -> Option<(u64, Arc<str>, OutFrame)> {
+        let (seq, (key, frame)) = self.order.pop_first()?;
+        self.index.remove(&key);
+        Some((seq, key, frame))
+    }
+
+    /// Put back a frame just taken by [`LatestByKey::pop_front`], at its old position.
+    fn restore(&mut self, seq: u64, key: Arc<str>, frame: OutFrame) {
+        self.index.insert(key.clone(), seq);
+        self.order.insert(seq, (key, frame));
+    }
+
+    fn clear(&mut self) {
+        self.order.clear();
+        self.index.clear();
+    }
+}
+
+/// A change held while a snapshot or replay is in progress.
+#[derive(Debug)]
+pub(crate) struct HeldChange {
+    pub key: Arc<str>,
+    pub change: ChangeBody,
+}
+
+/// Bytes charged for a held change beyond its key and body.
+const HELD_CHANGE_OVERHEAD: usize = 96;
+
+pub(crate) fn held_change_bytes(key: &str, change: &ChangeBody) -> usize {
+    HELD_CHANGE_OVERHEAD + key.len() + change.body.len()
+}
+
+/// The changes committed after a snapshot or replay cut, in order. Their frames are built
+/// as the session queue takes them.
+#[derive(Debug, Default)]
+pub(crate) struct CatchupSegment {
+    pub changes: VecDeque<HeldChange>,
+    pub sid_json: Arc<str>,
+    pub epoch: u32,
+    /// `dseq` of the first change.
+    pub dseq: u64,
+}
+
+/// Why a subscription was disconnected as a slow consumer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DisconnectCause {
+    /// Its policy's backlog (messages or keys) was full.
+    Backlog,
+    /// The topic's [`HoldBudget`] refused more bytes.
+    Budget,
+    /// A snapshot or replay catch-up exceeded its byte bound.
+    Catchup,
+    /// A held change could not be replaced by a delta without losing fields.
+    DeltaResync,
+}
+
+/// Slow-consumer handling state of one subscription.
+#[derive(Debug, Default)]
+pub struct SlowClientState {
+    pub policy: SlowClientPolicy,
+    pub kick: Option<Arc<SlowClientKick>>,
+    /// Changes committed after a snapshot or replay cut, then every newer frame until it
+    /// drains: delivered ahead of everything else and never dropped or conflated.
+    segment: CatchupSegment,
+    /// Frames that arrived behind `segment`.
+    catchup: VecDeque<OutFrame>,
+    /// Bytes charged for both.
+    catchup_bytes: usize,
+    /// Bytes `catchup` may hold (`0`: bounded by the topic budget only).
+    catchup_limit: usize,
+    backlog: VecDeque<OutFrame>,
+    latest: LatestByKey,
+    budget: Option<Arc<HoldBudget>>,
+    held_bytes: usize,
+    /// Highest change offset handed to the session queue (or the subscription's cut).
+    delivered_through: u64,
+    pub backlog_peak: usize,
+    /// Peak session queue occupancy (frames already handed to the socket task).
+    pub queue_watermark: usize,
+    pub held_bytes_peak: usize,
+    pub dropped_oldest: u64,
+    pub dropped_newest: u64,
+    /// Held changes replaced by a newer change to the same key (latest-by-key).
+    pub coalesced: u64,
+    /// Holds refused because the topic's [`HoldBudget`] was exhausted.
+    pub budget_refusals: u64,
+    pub disconnected: bool,
+    pub disconnect_cause: Option<DisconnectCause>,
+}
+
+/// Result of offering a message to a subscription under its [`SlowClientPolicy`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SlowOutcome {
+    Delivered,
+    Backlogged,
+    /// Replaced an older held change to the same key (latest-by-key).
+    Coalesced,
+    DroppedOldest,
+    DroppedNewest,
+    Disconnected,
+    Closed,
+}
+
+impl Drop for SlowClientState {
+    fn drop(&mut self) {
+        self.release_all();
+    }
+}
+
+impl SlowClientState {
+    pub fn new(policy: SlowClientPolicy, kick: Option<Arc<SlowClientKick>>) -> Self {
+        Self {
+            policy,
+            kick,
+            segment: CatchupSegment::default(),
+            catchup: VecDeque::new(),
+            catchup_bytes: 0,
+            catchup_limit: 0,
+            backlog: VecDeque::new(),
+            latest: LatestByKey::default(),
+            budget: None,
+            held_bytes: 0,
+            delivered_through: 0,
+            backlog_peak: 0,
+            queue_watermark: 0,
+            held_bytes_peak: 0,
+            dropped_oldest: 0,
+            dropped_newest: 0,
+            coalesced: 0,
+            budget_refusals: 0,
+            disconnected: false,
+            disconnect_cause: None,
+        }
+    }
+
+    /// Charge held messages to a topic-wide byte budget.
+    pub fn with_budget(mut self, budget: Arc<HoldBudget>) -> Self {
+        self.budget = Some(budget);
+        self
+    }
+
+    /// Bound the bytes a catch-up barrier may hold (`0`: topic budget only).
+    pub fn with_catchup_limit(mut self, bytes: usize) -> Self {
+        self.catchup_limit = bytes;
+        self
+    }
+
+    /// The offset everything up to which is already accounted for (a snapshot or replay
+    /// cut); later deliveries advance it.
+    pub fn set_delivered_through(&mut self, offset: u64) {
+        self.delivered_through = offset;
+    }
+
+    /// Newest change offset handed to the session queue: the resume cursor on disconnect.
+    pub fn delivered_through(&self) -> u64 {
+        self.delivered_through
+    }
+
+    /// Messages held behind the session queue (catch-up, backlog or latest-by-key).
+    pub fn backlog_len(&self) -> usize {
+        self.catchup_len() + self.backlog.len() + self.latest.len()
+    }
+
+    pub fn catchup_len(&self) -> usize {
+        self.segment.changes.len() + self.catchup.len()
+    }
+
+    /// Whether frames are held latest-by-key, where a newer frame may replace one.
+    pub fn holds_latest(&self) -> bool {
+        self.latest.len() > 0
+    }
+
+    pub fn held_bytes(&self) -> usize {
+        self.held_bytes
+    }
+
+    fn coalesces(&self, topic: &str) -> bool {
+        self.policy.action == SlowClientAction::Conflate || is_quote_topic(topic)
+    }
+
+    fn key_limit(&self) -> usize {
+        match self.policy.action {
+            SlowClientAction::Conflate => self.policy.backlog.max(1),
+            _ => DEFAULT_CONFLATE_KEYS,
+        }
+    }
+
+    /// Charge `bytes` to the topic budget; `false` when they do not fit.
+    pub(crate) fn reserve(&mut self, bytes: usize) -> bool {
+        let ok = self.budget.as_ref().is_none_or(|b| b.try_reserve(bytes));
+        if ok {
+            self.held_bytes += bytes;
+            self.held_bytes_peak = self.held_bytes_peak.max(self.held_bytes);
+        } else {
+            self.budget_refusals += 1;
+        }
+        ok
+    }
+
+    pub(crate) fn release(&mut self, bytes: usize) {
+        let bytes = bytes.min(self.held_bytes);
+        self.held_bytes -= bytes;
+        if let Some(b) = &self.budget {
+            b.release(bytes);
+        }
+    }
+
+    fn release_all(&mut self) {
+        self.segment.changes = VecDeque::new();
+        self.catchup.clear();
+        self.catchup_bytes = 0;
+        self.backlog.clear();
+        self.latest.clear();
+        let held = self.held_bytes;
+        self.release(held);
+    }
+
+    fn send(
+        &mut self,
+        outbound: &mut SubscriberOutbound,
+        topic: &str,
+        frame: OutFrame,
+        sink: &DeliverySink,
+    ) -> Result<(), Option<OutFrame>> {
+        let offset = frame.offset();
+        outbound.offer(topic, frame, sink)?;
+        let depth = sink.max_capacity().saturating_sub(sink.capacity());
+        self.queue_watermark = self.queue_watermark.max(depth);
+        self.delivered_through = self.delivered_through.max(offset);
+        Ok(())
+    }
+
+    /// Hold `segment` as a barrier: its changes reach the session queue before anything
+    /// newer, and newer frames queue behind them until they drain. Its `bytes` were reserved
+    /// as the changes were captured.
+    pub(crate) fn begin_catchup(&mut self, segment: CatchupSegment, bytes: usize) {
+        self.catchup_bytes += bytes;
+        self.segment = segment;
+        self.backlog_peak = self.backlog_peak.max(self.backlog_len());
+    }
+
+    fn push_catchup(&mut self, mut frame: OutFrame) -> SlowOutcome {
+        frame.settle();
+        let len = frame.len();
+        if self.catchup_limit > 0 && self.catchup_bytes + len > self.catchup_limit {
+            return self.disconnect(DisconnectCause::Catchup);
+        }
+        if !self.reserve(len) {
+            return self.disconnect(DisconnectCause::Budget);
+        }
+        self.catchup_bytes += len;
+        self.catchup.push_back(frame);
+        self.backlog_peak = self.backlog_peak.max(self.backlog_len());
+        SlowOutcome::Backlogged
+    }
+
+    /// Move held messages to the queue while it has room. Returns how many moved.
+    pub fn drain(
+        &mut self,
+        outbound: &mut SubscriberOutbound,
+        topic: &str,
+        sink: &DeliverySink,
+    ) -> usize {
+        let mut moved = 0;
+        // Nothing is taken from its place until the queue can take it.
+        while outbound.has_room(topic, sink) {
+            let CatchupSegment {
+                changes,
+                sid_json,
+                epoch,
+                dseq,
+            } = &self.segment;
+            let Some(HeldChange { key, change }) = changes.front() else {
+                break;
+            };
+            let bytes = held_change_bytes(key, change);
+            let frame = change
+                .clone()
+                .into_frame(sid_json, *epoch, *dseq, key.clone());
+            match self.send(outbound, topic, frame, sink) {
+                Ok(()) => {
+                    moved += 1;
+                    self.segment.changes.pop_front();
+                    self.segment.dseq += 1;
+                    self.catchup_bytes -= bytes.min(self.catchup_bytes);
+                    self.release(bytes);
+                }
+                Err(Some(_)) => return moved,
+                Err(None) => {
+                    self.release_all();
+                    return moved;
+                }
+            }
+        }
+        if !self.segment.changes.is_empty() || !outbound.has_room(topic, sink) {
+            return moved;
+        }
+        while let Some(frame) = self.catchup.pop_front() {
+            let len = frame.len();
+            match self.send(outbound, topic, frame, sink) {
+                Ok(()) => {
+                    moved += 1;
+                    self.catchup_bytes -= len.min(self.catchup_bytes);
+                    self.release(len);
+                }
+                Err(Some(frame)) => {
+                    self.catchup.push_front(frame);
+                    return moved;
+                }
+                Err(None) => {
+                    self.release_all();
+                    return moved;
+                }
+            }
+        }
+        while let Some(frame) = self.backlog.pop_front() {
+            let len = frame.len();
+            match self.send(outbound, topic, frame, sink) {
+                Ok(()) => {
+                    moved += 1;
+                    self.release(len);
+                }
+                Err(Some(frame)) => {
+                    self.backlog.push_front(frame);
+                    return moved;
+                }
+                Err(None) => {
+                    self.release_all();
+                    return moved;
+                }
+            }
+        }
+        while outbound.has_room(topic, sink) {
+            let Some((seq, key, frame)) = self.latest.pop_front() else {
+                break;
+            };
+            let len = frame.len();
+            match self.send(outbound, topic, frame, sink) {
+                Ok(()) => {
+                    moved += 1;
+                    self.release(len);
+                }
+                Err(Some(frame)) => {
+                    self.latest.restore(seq, key, frame);
+                    break;
+                }
+                Err(None) => {
+                    self.release_all();
+                    break;
+                }
+            }
+        }
+        moved
+    }
+
+    fn synthetic_key(&self) -> Arc<str> {
+        // Unkeyed frames (view frames) are never coalesced: each gets its own slot.
+        Arc::from(format!("\u{0}#{}", self.latest.next + 1))
+    }
+
+    /// Offer `frame`, keeping order behind anything already held.
+    pub fn offer(
+        &mut self,
+        outbound: &mut SubscriberOutbound,
+        topic: &str,
+        frame: OutFrame,
+        sink: &DeliverySink,
+    ) -> SlowOutcome {
+        if self.disconnected {
+            return SlowOutcome::Closed;
+        }
+        if self.backlog_len() > 0 {
+            self.drain(outbound, topic, sink);
+        }
+        if self.catchup_len() > 0 {
+            return self.push_catchup(frame);
+        }
+        let mut frame = if self.backlog_len() == 0 {
+            match self.send(outbound, topic, frame, sink) {
+                Ok(()) => return SlowOutcome::Delivered,
+                Err(None) => return SlowOutcome::Closed,
+                Err(Some(frame)) => frame,
+            }
+        } else {
+            frame
+        };
+        if self.coalesces(topic) {
+            return self.hold_latest(frame);
+        }
+        let len = frame.len();
+        if self.backlog.len() < self.policy.backlog && self.reserve(len) {
+            frame.settle();
+            self.backlog.push_back(frame);
+            self.backlog_peak = self.backlog_peak.max(self.backlog.len());
+            return SlowOutcome::Backlogged;
+        }
+        match self.policy.action {
+            SlowClientAction::DropOldest if !self.backlog.is_empty() => {
+                if let Some(old) = self.backlog.pop_front() {
+                    self.release(old.len());
+                }
+                self.dropped_oldest += 1;
+                if self.reserve(len) {
+                    frame.settle();
+                    self.backlog.push_back(frame);
+                } else {
+                    self.dropped_newest += 1;
+                }
+                SlowOutcome::DroppedOldest
+            }
+            SlowClientAction::Disconnect => {
+                let cause = if self.backlog.len() < self.policy.backlog {
+                    DisconnectCause::Budget
+                } else {
+                    DisconnectCause::Backlog
+                };
+                self.disconnect(cause)
+            }
+            _ => {
+                self.dropped_newest += 1;
+                SlowOutcome::DroppedNewest
+            }
+        }
+    }
+
+    /// Hold the newest change per key in commit order: a newer change (a REMOVE included)
+    /// replaces the held one and moves behind every other held key. The replacement is
+    /// charged the size difference; more keys than the limit, a budget refusal, or a delta
+    /// that would replace a held change (the client would miss that change's fields) end
+    /// the subscription with `SLOW_CLIENT`, so the client resynchronizes.
+    fn hold_latest(&mut self, mut frame: OutFrame) -> SlowOutcome {
+        frame.settle();
+        let len = frame.len();
+        let key = frame
+            .change_key()
+            .cloned()
+            .unwrap_or_else(|| self.synthetic_key());
+        if let Some(prev) = self.latest.held(&key) {
+            if frame.is_delta() {
+                return self.disconnect(DisconnectCause::DeltaResync);
+            }
+            let prev = prev.len();
+            if len > prev && !self.reserve(len - prev) {
+                return self.disconnect(DisconnectCause::Budget);
+            }
+            if let Some(prev) = self.latest.replace(&key, frame) {
+                if prev > len {
+                    self.release(prev - len);
+                }
+            }
+            self.coalesced += 1;
+            return SlowOutcome::Coalesced;
+        }
+        if self.latest.len() >= self.key_limit() {
+            return self.disconnect(DisconnectCause::Backlog);
+        }
+        if !self.reserve(len) {
+            return self.disconnect(DisconnectCause::Budget);
+        }
+        self.latest.insert(key, frame);
+        self.backlog_peak = self.backlog_peak.max(self.latest.len());
+        SlowOutcome::Backlogged
+    }
+
+    fn disconnect(&mut self, cause: DisconnectCause) -> SlowOutcome {
+        self.disconnected = true;
+        self.disconnect_cause = Some(cause);
+        self.release_all();
+        SlowOutcome::Disconnected
+    }
+}
+
+/// The session-queue side of a subscription. `td.quotes` treats a queue deeper than its
+/// quote ring as full, so quotes queue latest-by-key in [`SlowClientState`] rather than
+/// crowding out the session's other subscriptions.
+#[derive(Debug, Default)]
+pub struct SubscriberOutbound {
+    quote_ring_capacity: usize,
+}
+
+impl SubscriberOutbound {
+    pub fn new(quote_ring_capacity: usize) -> Self {
+        Self {
+            quote_ring_capacity: quote_ring_capacity.max(64),
+        }
+    }
+
+    /// Whether `sink` would take a frame now.
+    fn has_room(&self, topic: &str, sink: &DeliverySink) -> bool {
+        let free = sink.capacity();
+        let depth = sink.max_capacity().saturating_sub(free);
+        free > 0 && !(is_quote_topic(topic) && depth >= self.quote_ring_capacity)
+    }
+
+    /// Place `frame` on `sink` or hand it back (`Err(Some(frame))`) when the queue is full
+    /// (for quotes: at least `quote_ring_capacity` deep); `Err(None)` means the sink is
+    /// closed. Never blocks the publisher.
+    fn offer(
+        &mut self,
+        topic: &str,
+        frame: OutFrame,
+        sink: &DeliverySink,
+    ) -> Result<(), Option<OutFrame>> {
+        if is_quote_topic(topic) && !self.has_room(topic, sink) {
+            return Err(Some(frame));
+        }
+        match sink.try_send(frame) {
+            Ok(()) => Ok(()),
+            Err(TrySendError::Full(frame)) => Err(Some(frame)),
+            Err(TrySendError::Closed(_)) => Err(None),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frame(n: u64) -> OutFrame {
+        OutFrame::from_text(format!("{{\"n\":{n}}}"))
+    }
+
+    fn n_of(f: &OutFrame) -> u64 {
+        f.to_value()["n"].as_u64().unwrap()
+    }
+
+    fn run(
+        policy: SlowClientPolicy,
+        offered: u64,
+    ) -> (Vec<SlowOutcome>, SlowClientState, Vec<u64>) {
+        let (tx, mut rx) = mpsc::channel(2);
+        let sink = DeliverySink::Wire(tx);
+        let mut out = SubscriberOutbound::new(64);
+        let mut slow = SlowClientState::new(policy, None);
+        let outcomes = (0..offered)
+            .map(|n| slow.offer(&mut out, "orders", frame(n), &sink))
+            .collect();
+        let mut got = Vec::new();
+        loop {
+            while let Ok(f) = rx.try_recv() {
+                got.push(n_of(&f));
+            }
+            if slow.drain(&mut out, "orders", &sink) == 0 {
+                break;
+            }
+        }
+        (outcomes, slow, got)
+    }
+
+    #[test]
+    fn drop_newest_without_backlog_keeps_the_queue_and_drops_the_rest() {
+        let (outcomes, slow, got) = run(SlowClientPolicy::default(), 5);
+        assert_eq!(got, vec![0, 1]);
+        assert_eq!(slow.dropped_newest, 3);
+        assert_eq!(outcomes[4], SlowOutcome::DroppedNewest);
+    }
+
+    #[test]
+    fn drop_oldest_keeps_the_newest_backlog_in_order() {
+        let policy = SlowClientPolicy::new(SlowClientAction::DropOldest, Some(3));
+        let (_, slow, got) = run(policy, 10);
+        assert_eq!(got, vec![0, 1, 7, 8, 9]);
+        assert_eq!(slow.dropped_oldest, 5);
+        assert_eq!(slow.backlog_peak, 3);
+    }
+
+    #[test]
+    fn disconnect_fires_once_the_backlog_is_full_and_then_refuses() {
+        let kick = Arc::new(SlowClientKick::default());
+        let (tx, _rx) = mpsc::channel(1);
+        let sink = DeliverySink::Wire(tx);
+        let mut out = SubscriberOutbound::new(64);
+        let policy = SlowClientPolicy::new(SlowClientAction::Disconnect, Some(2));
+        let mut slow = SlowClientState::new(policy, Some(kick.clone()));
+        let outcomes: Vec<_> = (0..5)
+            .map(|n| slow.offer(&mut out, "orders", frame(n), &sink))
+            .collect();
+        assert_eq!(
+            outcomes,
+            vec![
+                SlowOutcome::Delivered,
+                SlowOutcome::Backlogged,
+                SlowOutcome::Backlogged,
+                SlowOutcome::Disconnected,
+                SlowOutcome::Closed,
+            ]
+        );
+        assert!(slow.disconnected);
+        assert_eq!(slow.backlog_len(), 0);
+    }
+
+    #[test]
+    fn backlog_drains_ahead_of_new_messages() {
+        let (tx, mut rx) = mpsc::channel(1);
+        let sink = DeliverySink::Wire(tx);
+        let mut out = SubscriberOutbound::new(64);
+        let mut slow = SlowClientState::new(
+            SlowClientPolicy::new(SlowClientAction::DropNewest, Some(8)),
+            None,
+        );
+        for n in 0..4 {
+            slow.offer(&mut out, "orders", frame(n), &sink);
+        }
+        let mut got = vec![n_of(&rx.try_recv().unwrap())];
+        assert_eq!(
+            slow.offer(&mut out, "orders", frame(4), &sink),
+            SlowOutcome::Backlogged
+        );
+        while got.len() < 5 {
+            got.push(n_of(&rx.try_recv().unwrap()));
+            slow.drain(&mut out, "orders", &sink);
+        }
+        assert_eq!(got, vec![0, 1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn policy_json_accepts_names_and_objects() {
+        let base = SlowClientPolicy::default();
+        let p = SlowClientPolicy::from_json(&serde_json::json!("disconnect"), base).unwrap();
+        assert_eq!(p.action, SlowClientAction::Disconnect);
+        let p = SlowClientPolicy::from_json(&serde_json::json!({"policy": "drop-oldest"}), base)
+            .unwrap();
+        assert_eq!(
+            (p.action, p.backlog),
+            (SlowClientAction::DropOldest, DEFAULT_RING_BACKLOG)
+        );
+        let p = SlowClientPolicy::from_json(&serde_json::json!({"backlog": 50}), base).unwrap();
+        assert_eq!((p.action, p.backlog), (SlowClientAction::DropNewest, 50));
+        assert!(SlowClientPolicy::from_json(&serde_json::json!("pause"), base).is_err());
+    }
+
+    fn keyed(key: &str, n: u64, upsert: bool) -> OutFrame {
+        let sid: Arc<str> = Arc::from("\"s\"");
+        let body: Arc<str> = Arc::from(format!("\"key\":\"{key}\",\"n\":{n}}}"));
+        if upsert {
+            OutFrame::upsert(&sid, 1, n, body, Arc::from(key))
+        } else {
+            OutFrame::remove(&sid, 1, n, body, Arc::from(key))
+        }
+    }
+
+    fn drain_all(
+        rx: &mut mpsc::Receiver<OutFrame>,
+        slow: &mut SlowClientState,
+        out: &mut SubscriberOutbound,
+        sink: &DeliverySink,
+    ) -> Vec<Value> {
+        let mut got = Vec::new();
+        loop {
+            while let Ok(f) = rx.try_recv() {
+                got.push(f.to_value());
+            }
+            if slow.drain(out, "orders", sink) == 0 {
+                return got;
+            }
+        }
+    }
+
+    #[test]
+    fn conflate_keeps_the_latest_change_per_key_in_commit_order() {
+        let (tx, mut rx) = mpsc::channel(2);
+        let sink = DeliverySink::Wire(tx);
+        let mut out = SubscriberOutbound::new(64);
+        let mut slow = SlowClientState::new(
+            SlowClientPolicy::new(SlowClientAction::Conflate, None),
+            None,
+        );
+        let changes = [
+            ("a", true),
+            ("b", true),
+            ("c", true),
+            ("a", true),
+            ("d", true),
+            ("c", false),
+            ("b", true),
+            ("a", true),
+        ];
+        let outcomes: Vec<_> = changes
+            .iter()
+            .enumerate()
+            .map(|(n, (k, up))| slow.offer(&mut out, "orders", keyed(k, n as u64, *up), &sink))
+            .collect();
+        assert_eq!(outcomes[0], SlowOutcome::Delivered);
+        assert_eq!(outcomes[2], SlowOutcome::Backlogged);
+        assert_eq!(outcomes[3], SlowOutcome::Backlogged);
+        assert_eq!(outcomes[5], SlowOutcome::Coalesced);
+        assert_eq!(slow.coalesced, 2);
+        let got = drain_all(&mut rx, &mut slow, &mut out, &sink);
+        let seen: Vec<(String, String, u64)> = got
+            .iter()
+            .map(|f| {
+                (
+                    f["op"].as_str().unwrap().to_string(),
+                    f["key"].as_str().unwrap().to_string(),
+                    f["n"].as_u64().unwrap(),
+                )
+            })
+            .collect();
+        // a@0 and b@1 went straight to the queue; then the newest per key in commit order,
+        // the delete of c included.
+        assert_eq!(
+            seen,
+            vec![
+                ("UPSERT".into(), "a".into(), 0),
+                ("UPSERT".into(), "b".into(), 1),
+                ("UPSERT".into(), "d".into(), 4),
+                ("REMOVE".into(), "c".into(), 5),
+                ("UPSERT".into(), "b".into(), 6),
+                ("UPSERT".into(), "a".into(), 7),
+            ]
+        );
+        assert_eq!(slow.held_bytes(), 0);
+    }
+
+    #[test]
+    fn conflate_disconnects_once_it_cannot_keep_every_key() {
+        let kick = Arc::new(SlowClientKick::default());
+        let (tx, _rx) = mpsc::channel(1);
+        let sink = DeliverySink::Wire(tx);
+        let mut out = SubscriberOutbound::new(64);
+        let mut slow = SlowClientState::new(
+            SlowClientPolicy::new(SlowClientAction::Conflate, Some(2)),
+            Some(kick),
+        );
+        let mut outcomes = Vec::new();
+        for (n, k) in ["a", "b", "c", "b", "d"].iter().enumerate() {
+            outcomes.push(slow.offer(&mut out, "orders", keyed(k, n as u64, true), &sink));
+        }
+        assert_eq!(
+            outcomes,
+            vec![
+                SlowOutcome::Delivered,
+                SlowOutcome::Backlogged,
+                SlowOutcome::Backlogged,
+                SlowOutcome::Coalesced,
+                SlowOutcome::Disconnected,
+            ]
+        );
+        assert!(slow.disconnected);
+        assert_eq!(slow.held_bytes(), 0);
+    }
+
+    #[test]
+    fn hold_budget_bounds_a_topic_without_touching_fast_subscribers() {
+        let frame_len = keyed("k", 0, true).len();
+        let budget = Arc::new(HoldBudget::new(frame_len * 10));
+        let mut slow_subs: Vec<_> = (0..2)
+            .map(|_| {
+                let (tx, rx) = mpsc::channel(1);
+                let state = SlowClientState::new(
+                    SlowClientPolicy::new(SlowClientAction::DropNewest, Some(1_000)),
+                    None,
+                )
+                .with_budget(budget.clone());
+                (
+                    DeliverySink::Wire(tx),
+                    rx,
+                    state,
+                    SubscriberOutbound::new(64),
+                )
+            })
+            .collect();
+        let (fast_tx, mut fast_rx) = mpsc::channel(10_000);
+        let fast_sink = DeliverySink::Wire(fast_tx);
+        let mut fast =
+            SlowClientState::new(SlowClientPolicy::default(), None).with_budget(budget.clone());
+        let mut fast_out = SubscriberOutbound::new(64);
+        for n in 0..100u64 {
+            for (sink, _, state, out) in slow_subs.iter_mut() {
+                state.offer(out, "orders", keyed(&format!("k{n}"), n, true), sink);
+            }
+            assert_eq!(
+                fast.offer(
+                    &mut fast_out,
+                    "orders",
+                    keyed(&format!("k{n}"), n, true),
+                    &fast_sink
+                ),
+                SlowOutcome::Delivered
+            );
+        }
+        assert!(budget.used() <= budget.limit());
+        assert!(budget.used() + frame_len > budget.limit());
+        assert!(budget.refusals() > 0);
+        let held: usize = slow_subs.iter().map(|(_, _, s, _)| s.held_bytes()).sum();
+        assert_eq!(held, budget.used());
+        let mut fast_got = 0;
+        while fast_rx.try_recv().is_ok() {
+            fast_got += 1;
+        }
+        assert_eq!(fast_got, 100);
+        // Draining one subscriber returns its bytes; dropping the other returns the rest.
+        let (sink, rx, state, out) = &mut slow_subs[0];
+        while rx.try_recv().is_ok() || state.drain(out, "orders", sink) > 0 {}
+        assert_eq!(state.held_bytes(), 0);
+        slow_subs.clear();
+        assert_eq!(budget.used(), 0);
+        assert!(budget.peak() <= budget.limit());
+    }
+
+    #[test]
+    fn conflate_policy_parses_and_defaults_to_a_key_bound() {
+        let base = SlowClientPolicy::new(SlowClientAction::DropNewest, Some(500));
+        let p = SlowClientPolicy::from_json(&serde_json::json!("conflate"), base).unwrap();
+        assert_eq!(
+            (p.action, p.backlog),
+            (SlowClientAction::Conflate, DEFAULT_CONFLATE_KEYS)
+        );
+        let p = SlowClientPolicy::from_json(&serde_json::json!("disconnect"), base).unwrap();
+        assert_eq!((p.action, p.backlog), (SlowClientAction::Disconnect, 500));
+    }
+
+    fn quote(key: &str, n: u64, upsert: bool) -> OutFrame {
+        keyed(key, n, upsert).at_offset(n, false)
+    }
+
+    #[test]
+    fn quotes_queue_latest_by_key_behind_a_deep_ring_and_a_remove_supersedes() {
+        // A queue of 128 with a 64-deep quote ring: quotes beyond 64 queued hold latest-by-key.
+        let (tx, mut rx) = mpsc::channel(128);
+        let sink = DeliverySink::Wire(tx);
+        let mut out = SubscriberOutbound::new(64);
+        let budget = Arc::new(HoldBudget::new(0));
+        let mut slow =
+            SlowClientState::new(SlowClientPolicy::default(), None).with_budget(budget.clone());
+        let mut n = 0u64;
+        let mut book: BTreeMap<String, u64> = BTreeMap::new();
+        for _round in 0..20 {
+            for k in 0..300u64 {
+                n += 1;
+                let key = format!("q{k}");
+                slow.offer(&mut out, "td.quotes", quote(&key, n, true), &sink);
+                book.insert(key, n);
+            }
+        }
+        n += 1;
+        assert_eq!(
+            slow.offer(&mut out, "td.quotes", quote("q7", n, false), &sink),
+            SlowOutcome::Coalesced
+        );
+        book.remove("q7");
+        assert_eq!(rx.len(), 64, "the quote ring bounds the session queue");
+        assert_eq!(slow.backlog_len(), 300, "one held change per key");
+        let frame_len = quote("q100", 1000, true).len();
+        assert!(slow.held_bytes() <= 300 * frame_len);
+        assert_eq!(budget.used(), slow.held_bytes());
+        let peak = budget.peak();
+        assert!(peak <= 300 * frame_len, "peak {peak}");
+
+        let mut seen: BTreeMap<String, u64> = BTreeMap::new();
+        loop {
+            while let Ok(f) = rx.try_recv() {
+                let v = f.to_value();
+                let key = v["key"].as_str().unwrap().to_string();
+                let at = v["n"].as_u64().unwrap();
+                if v["op"] == "REMOVE" {
+                    seen.remove(&key);
+                } else {
+                    seen.insert(key, at);
+                }
+            }
+            if slow.drain(&mut out, "td.quotes", &sink) == 0 && rx.is_empty() {
+                break;
+            }
+        }
+        assert_eq!(seen, book, "final book is the latest state of every key");
+        assert_eq!(slow.held_bytes(), 0);
+        assert_eq!(budget.used(), 0);
+        assert!(slow.coalesced > 0);
+        assert_eq!(slow.delivered_through(), n);
+    }
+
+    #[test]
+    fn quote_overload_disconnects_at_the_key_or_byte_bound() {
+        let kick = Arc::new(SlowClientKick::default());
+        let (tx, _rx) = mpsc::channel(1);
+        let sink = DeliverySink::Wire(tx);
+        let mut out = SubscriberOutbound::new(64);
+        let mut slow = SlowClientState::new(
+            SlowClientPolicy::new(SlowClientAction::Conflate, Some(10)),
+            Some(kick),
+        );
+        let outcomes: Vec<_> = (0..12u64)
+            .map(|n| {
+                slow.offer(
+                    &mut out,
+                    "td.quotes",
+                    quote(&format!("k{n}"), n + 1, true),
+                    &sink,
+                )
+            })
+            .collect();
+        assert_eq!(outcomes[0], SlowOutcome::Delivered);
+        assert_eq!(outcomes[10], SlowOutcome::Backlogged);
+        assert_eq!(outcomes[11], SlowOutcome::Disconnected);
+        assert_eq!(slow.disconnect_cause, Some(DisconnectCause::Backlog));
+        assert_eq!(slow.delivered_through(), 1);
+
+        let frame_len = quote("k1", 1, true).len();
+        let budget = Arc::new(HoldBudget::new(frame_len * 3));
+        let (tx, _rx) = mpsc::channel(1);
+        let sink = DeliverySink::Wire(tx);
+        let mut slow =
+            SlowClientState::new(SlowClientPolicy::default(), None).with_budget(budget.clone());
+        let outcomes: Vec<_> = (0..6u64)
+            .map(|n| {
+                slow.offer(
+                    &mut out,
+                    "td.quotes",
+                    quote(&format!("k{n}"), n + 1, true),
+                    &sink,
+                )
+            })
+            .collect();
+        assert_eq!(outcomes[4], SlowOutcome::Disconnected);
+        assert_eq!(slow.disconnect_cause, Some(DisconnectCause::Budget));
+        assert_eq!(budget.used(), 0);
+        assert_eq!(budget.peak(), frame_len * 3);
+        assert_eq!(budget.refusals(), 1);
+    }
+
+    #[test]
+    fn a_delta_never_replaces_a_held_change() {
+        let (tx, _rx) = mpsc::channel(1);
+        let sink = DeliverySink::Wire(tx);
+        let mut out = SubscriberOutbound::new(64);
+        let mut slow = SlowClientState::new(
+            SlowClientPolicy::new(SlowClientAction::Conflate, None),
+            None,
+        );
+        slow.offer(&mut out, "orders", quote("a", 1, true), &sink);
+        assert_eq!(
+            slow.offer(&mut out, "orders", quote("a", 2, true), &sink),
+            SlowOutcome::Backlogged
+        );
+        let delta = keyed("a", 3, true).at_offset(3, true);
+        assert_eq!(
+            slow.offer(&mut out, "orders", delta, &sink),
+            SlowOutcome::Disconnected
+        );
+        assert_eq!(slow.disconnect_cause, Some(DisconnectCause::DeltaResync));
+    }
+
+    #[test]
+    fn protected_topics_only_disconnect_behind_a_bounded_backlog() {
+        for action in [
+            SlowClientAction::DropNewest,
+            SlowClientAction::DropOldest,
+            SlowClientAction::Conflate,
+        ] {
+            let p = SlowClientPolicy::new(action, None);
+            assert!(p.check_topic("td.orders").is_err(), "{action:?}");
+            assert_eq!(p.check_topic("td.quotes"), Ok(p));
+            let coerced = p.for_topic("td.executions");
+            assert_eq!(coerced.action, SlowClientAction::Disconnect);
+            assert!(coerced.backlog >= DEFAULT_PROTECTED_BACKLOG);
+        }
+        let p = SlowClientPolicy::new(SlowClientAction::Disconnect, None);
+        assert_eq!(
+            p.check_topic("td.control").unwrap().backlog,
+            DEFAULT_PROTECTED_BACKLOG
+        );
+        let p = SlowClientPolicy::new(SlowClientAction::Disconnect, Some(7));
+        assert_eq!(p.check_topic("td.control_ack").unwrap().backlog, 7);
+        assert_eq!(SlowClientPolicy::default().for_topic("orders").backlog, 0);
+    }
+
+    #[test]
+    fn disconnect_reports_the_offset_delivered_through() {
+        let (tx, mut rx) = mpsc::channel(2);
+        let sink = DeliverySink::Wire(tx);
+        let mut out = SubscriberOutbound::new(64);
+        let mut slow = SlowClientState::new(
+            SlowClientPolicy::new(SlowClientAction::Disconnect, Some(2)),
+            None,
+        );
+        slow.set_delivered_through(10);
+        let outcomes: Vec<_> = (11..=16u64)
+            .map(|n| slow.offer(&mut out, "td.orders", quote("o", n, true), &sink))
+            .collect();
+        assert_eq!(outcomes[4], SlowOutcome::Disconnected);
+        // 11 and 12 reached the queue; 13 and 14 were backlogged and discarded.
+        assert_eq!(slow.delivered_through(), 12);
+        let got: Vec<u64> = std::iter::from_fn(|| rx.try_recv().ok().map(|f| f.offset())).collect();
+        assert_eq!(got, [11, 12]);
+    }
+
+    #[test]
+    fn catchup_is_a_barrier_ahead_of_live_frames_and_is_byte_bounded() {
+        let change = |n: u64| ChangeBody {
+            offset: n,
+            upsert: true,
+            delta: false,
+            body: Arc::from(format!("\"n\":{n}}}")),
+        };
+        let held: VecDeque<HeldChange> = (101..=110u64)
+            .map(|n| HeldChange {
+                key: Arc::from("k"),
+                change: change(n),
+            })
+            .collect();
+        let bytes: usize = held
+            .iter()
+            .map(|h| held_change_bytes(&h.key, &h.change))
+            .sum();
+        let (tx, mut rx) = mpsc::channel(4);
+        let sink = DeliverySink::Wire(tx);
+        let mut out = SubscriberOutbound::new(64);
+        let budget = Arc::new(HoldBudget::new(0));
+        let live = quote("k", 111, true);
+        let mut slow = SlowClientState::new(SlowClientPolicy::default(), None)
+            .with_budget(budget.clone())
+            .with_catchup_limit(bytes);
+        assert!(slow.reserve(bytes));
+        let segment = CatchupSegment {
+            changes: held,
+            sid_json: Arc::from("\"s\""),
+            epoch: 1,
+            dseq: 7,
+        };
+        slow.begin_catchup(segment, bytes);
+        slow.drain(&mut out, "orders", &sink);
+        // Live frames under drop_newest still wait behind the barrier instead of dropping.
+        assert_eq!(
+            slow.offer(&mut out, "orders", live, &sink),
+            SlowOutcome::Backlogged
+        );
+        assert_eq!(slow.catchup_len(), 7);
+        let mut got = Vec::new();
+        let mut dseqs = Vec::new();
+        loop {
+            while let Ok(f) = rx.try_recv() {
+                got.push(f.offset());
+                dseqs.push(
+                    f.to_value()["dseq"]
+                        .as_str()
+                        .unwrap()
+                        .parse::<u64>()
+                        .unwrap(),
+                );
+            }
+            if slow.drain(&mut out, "orders", &sink) == 0 {
+                break;
+            }
+        }
+        assert_eq!(got, (101..=111).collect::<Vec<_>>());
+        assert_eq!(dseqs[..10], (7..=16).collect::<Vec<_>>());
+        assert_eq!(budget.used(), 0);
+        // Once drained, live frames take the normal path again.
+        assert_eq!(
+            slow.offer(&mut out, "orders", quote("k", 112, true), &sink),
+            SlowOutcome::Delivered
+        );
+
+        // Frames that queue behind the barrier count toward its bound.
+        let len = quote("k", 103, true).len();
+        let two: VecDeque<HeldChange> = (101..=102u64)
+            .map(|n| HeldChange {
+                key: Arc::from("k"),
+                change: change(n),
+            })
+            .collect();
+        let one_held = held_change_bytes("k", &change(101));
+        let mut tight = SlowClientState::new(SlowClientPolicy::default(), None)
+            .with_catchup_limit(2 * len + one_held);
+        let segment = CatchupSegment {
+            changes: two,
+            ..CatchupSegment::default()
+        };
+        tight.begin_catchup(segment, 2 * one_held);
+        let (tx, _rx) = mpsc::channel(1);
+        let full = DeliverySink::Wire(tx);
+        assert_eq!(
+            tight.offer(&mut out, "orders", quote("k", 103, true), &full),
+            SlowOutcome::Backlogged
+        );
+        assert_eq!(
+            tight.offer(&mut out, "orders", quote("k", 104, true), &full),
+            SlowOutcome::Backlogged
+        );
+        assert_eq!(
+            tight.offer(&mut out, "orders", quote("k", 105, true), &full),
+            SlowOutcome::Disconnected
+        );
+        assert_eq!(tight.disconnect_cause, Some(DisconnectCause::Catchup));
+    }
+}

@@ -97,7 +97,7 @@ async fn topic_partition_checkpoints_are_throttled() {
     };
     let runtime = Arc::new(BrokerRuntime::new(config).unwrap());
     let topics = runtime.topics.clone();
-    let quotes = topics.engine_for(Some("quotes")).await;
+    let quotes = topics.engine_for(Some("quotes")).await.unwrap();
     {
         let mut eng = quotes.write().await;
         publish_many(&mut eng, 800);

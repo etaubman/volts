@@ -41,9 +41,23 @@ pub enum VoltsError {
 }
 
 impl VoltsError {
+    pub fn coded(code: ErrorCode, message: impl Into<String>, retryable: bool) -> Self {
+        Self::Coded {
+            code,
+            message: message.into(),
+            retryable,
+        }
+    }
+
     pub fn code(&self) -> ErrorCode {
         match self {
             VoltsError::Coded { code, .. } => *code,
+        }
+    }
+
+    pub fn message(&self) -> &str {
+        match self {
+            VoltsError::Coded { message, .. } => message,
         }
     }
 

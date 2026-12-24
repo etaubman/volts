@@ -3,6 +3,8 @@ services:
     build:
       context: .
       dockerfile: docker/broker.Dockerfile
+    image: volts-broker:local
+    restart: unless-stopped
     ports:
       - "127.0.0.1:9000:9000"
       - "127.0.0.1:9100:9100"
@@ -17,6 +19,8 @@ services:
     build:
       context: .
       dockerfile: docker/sim.Dockerfile
+    image: volts-simulator:local
+    restart: unless-stopped
     depends_on:
       broker:
         condition: service_healthy
@@ -29,6 +33,8 @@ services:
     build:
       context: .
       dockerfile: docker/web.Dockerfile
+    image: volts-console:local
+    restart: unless-stopped
     ports:
       - "127.0.0.1:8080:8080"
     depends_on:

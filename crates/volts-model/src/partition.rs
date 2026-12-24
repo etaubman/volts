@@ -2,27 +2,16 @@
 
 use std::collections::{HashMap, VecDeque};
 
-#[derive(Debug, Clone)]
-pub struct TenantQuota {
-    #[allow(dead_code)]
-    pub tenant: String,
-    #[allow(dead_code)]
-    pub weight: u32,
-}
-
-#[derive(Debug, Clone)]
-pub struct WorkerSlot {
-    #[allow(dead_code)]
-    pub id: usize,
-    pub partitions: Vec<u32>,
-    pub queue_depth: u64,
+#[derive(Debug)]
+struct WorkerSlot {
+    partitions: Vec<u32>,
+    queue_depth: u64,
 }
 
 #[derive(Debug)]
 pub struct PartitionScheduler {
     workers: Vec<WorkerSlot>,
     assignments: HashMap<u32, usize>,
-    tenants: Vec<TenantQuota>,
     tenant_queues: HashMap<String, VecDeque<u32>>,
     rr_cursor: usize,
 }
@@ -30,8 +19,7 @@ pub struct PartitionScheduler {
 impl PartitionScheduler {
     pub fn new(worker_count: usize) -> Self {
         let workers = (0..worker_count)
-            .map(|id| WorkerSlot {
-                id,
+            .map(|_| WorkerSlot {
                 partitions: Vec::new(),
                 queue_depth: 0,
             })
@@ -39,17 +27,13 @@ impl PartitionScheduler {
         Self {
             workers,
             assignments: HashMap::new(),
-            tenants: Vec::new(),
             tenant_queues: HashMap::new(),
             rr_cursor: 0,
         }
     }
 
-    pub fn register_tenant(&mut self, tenant: impl Into<String>, weight: u32) {
-        self.tenants.push(TenantQuota {
-            tenant: tenant.into(),
-            weight,
-        });
+    pub fn register_tenant(&mut self, tenant: impl Into<String>, _weight: u32) {
+        self.tenant_queues.entry(tenant.into()).or_default();
     }
 
     pub fn assign_partition(&mut self, partition: u32, tenant: &str) -> usize {

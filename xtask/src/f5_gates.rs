@@ -7,6 +7,8 @@ use volts_client::{decode_binary_frame, golden_welcome_frame, DecodeOutcome};
 use volts_model::{run_bench, verify_v16, Filter, IndexedStore, OrderRow, PartitionScheduler};
 use volts_protocol::{encode_binary_frame, CommandCode};
 
+use crate::percentiles::Percentiles;
+
 pub fn verify_gate(id: &str) -> Result<()> {
     match id {
         "V15" => verify_v15(),
@@ -23,9 +25,8 @@ pub fn verify_gate(id: &str) -> Result<()> {
 }
 
 fn verify_v15() -> Result<()> {
-    std::fs::create_dir_all("fixtures/binary")?;
+    crate::fixtures::write_golden_welcome_fixture()?;
     let golden = golden_welcome_frame();
-    std::fs::write("fixtures/binary/golden-welcome.bin", &golden)?;
     let total = golden.len();
     for split in 0..=total {
         let part = &golden[..split];
@@ -137,7 +138,7 @@ fn verify_p04() -> Result<()> {
     for s in 0..snapshots {
         let snap_start = Instant::now();
         let batch = store.query_indexed(&filter);
-        first_batch_ms.push(snap_start.elapsed().as_millis());
+        first_batch_ms.push(snap_start.elapsed().as_millis() as u64);
         let _ = batch.len();
         for u in 0..updates_per_snap {
             offset += 1;
@@ -153,10 +154,14 @@ fn verify_p04() -> Result<()> {
         }
     }
     let total_elapsed = start_all.elapsed();
-    let p95 = percentile_ms(&first_batch_ms, 95);
+    let first_batch_ms = Percentiles::of(first_batch_ms);
+    let max = first_batch_ms.max().context("P04 opened no snapshot")?;
 
-    if p95 > 500 && !ci {
-        bail!("P04 FAIL: p95 first batch {p95}ms > 500ms");
+    // The requirement is on p95; with too few snapshots to have one, every first batch must
+    // meet it.
+    let gated = first_batch_ms.at(0.95).unwrap_or(max);
+    if gated > 500 && !ci {
+        bail!("P04 FAIL: first batch {gated}ms > 500ms");
     }
     if total_elapsed.as_secs() > 10 && !ci {
         bail!("P04 FAIL: all snapshots > 10s");
@@ -169,22 +174,16 @@ fn verify_p04() -> Result<()> {
             "rows": rows,
             "snapshots": snapshots,
             "cut": cut,
-            "p95FirstBatchMs": p95,
+            "p95FirstBatchMs": first_batch_ms.at(0.95),
+            "maxFirstBatchMs": max,
             "totalMs": total_elapsed.as_millis()
         }),
     )?;
-    println!("P04 PASS p95_first_batch_ms={p95}");
+    println!(
+        "P04 PASS max_first_batch_ms={max} p95_first_batch_ms={}",
+        first_batch_ms.show(0.95, 1)
+    );
     Ok(())
-}
-
-fn percentile_ms(samples: &[u128], pct: u8) -> u128 {
-    if samples.is_empty() {
-        return 0;
-    }
-    let mut v: Vec<_> = samples.to_vec();
-    v.sort_unstable();
-    let idx = ((pct as usize) * v.len() / 100).min(v.len() - 1);
-    v[idx]
 }
 
 fn write_evidence(id: &str, body: serde_json::Value) -> Result<()> {
