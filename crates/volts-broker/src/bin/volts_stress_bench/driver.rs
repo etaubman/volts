@@ -1,17 +1,15 @@
 //! Driver calibration against a validating echo sink (same ACK path as the broker).
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use serde_json::json;
 use tokio_tungstenite::tungstenite::Message;
 
-use crate::manifest::{BodyFn, Manifest, Plan};
+use crate::manifest::{BodyFn, Manifest};
 use crate::prepared::ramp_body;
-use crate::publisher::{arrivals, now_ns, run_publishers, PubCfg, PubResult};
-use crate::{find_u64, spawn_reader, ws_connect};
+use crate::publisher::{arrivals, run_publishers, PubCfg, PubResult};
 
 /// Spawn a local WebSocket server that validates PUBLISH frames and replies `APPLIED`.
 pub(crate) async fn spawn_validating_echo() -> String {
@@ -186,6 +184,7 @@ fn pin_to_cpu(_cpu: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{spawn_reader, ws_connect};
 
     #[tokio::test]
     async fn echo_sink_applies_publishs() {

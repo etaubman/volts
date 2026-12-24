@@ -66,10 +66,10 @@ async fn run(broker: &Broker) -> Run {
     let plan = Plan::new(TOPIC, 1, MESSAGES, |_, manifest| {
         Arc::new(move |n, _, key, data| {
             key.clear();
-            key.push_str("K");
+            key.push('K');
             key.push_str(&n.to_string());
             data.clear();
-            data.push_str("{");
+            data.push('{');
             data.push_str(&manifest.member(n));
             data.push_str(&format!(",\"n\":{n},\"px\":\"10{n}.5\"}}"));
         })

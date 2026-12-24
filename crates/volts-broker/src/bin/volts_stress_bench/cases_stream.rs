@@ -14,9 +14,8 @@ use crate::scoreboard::show_ms;
 use crate::suite::{CaseResult, Ctx, GroupOutput, FANOUT_SUBS, PAYLOADS};
 use crate::{
     bench_tmp_dir, cpu_pct, now_ns, proc_sample, proc_status_kb, register_endpoint, run_load,
-    run_publishers, spawn_reader, stream_body, subscribe, ws_connect, ws_open, BodyFn, Broker,
-    EndpointAuth, LatSink, LoadCfg, Loaded, Manifest, Pct, Plan, PubCfg, PubResult, Verdict,
-    WsWrite,
+    run_publishers, spawn_reader, stream_body, subscribe, ws_connect, ws_open, Broker,
+    EndpointAuth, LatSink, LoadCfg, Loaded, Pct, Plan, PubCfg, PubResult, Verdict, WsWrite,
 };
 
 /// Padding that brings a [`stream_body`] document to about `target` bytes.

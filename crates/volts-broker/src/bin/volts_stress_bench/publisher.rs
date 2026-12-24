@@ -368,7 +368,7 @@ mod tests {
             window,
             body: Arc::new(|n, ts, key, data| {
                 key.clear();
-                key.push_str("K");
+                key.push('K');
                 key.push_str(&n.to_string());
                 data.clear();
                 data.push_str("{\"_ts\":");

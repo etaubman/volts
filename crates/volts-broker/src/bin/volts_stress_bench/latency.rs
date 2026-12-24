@@ -1,7 +1,7 @@
 //! Latency sample streams for the stress harness: bounded log-linear histograms with full
 //! nanosecond range (no `u32` clamp) and optional exact capture for qualification.
 
-use crate::scoreboard::{rank, Pct};
+use crate::scoreboard::Pct;
 
 /// Log-linear latency histogram (64 sub-buckets per power of two of microseconds,
 /// <1.6% relative error), so long runs do not keep every sample.
@@ -52,10 +52,6 @@ impl LogHist {
 
     pub fn n(&self) -> u64 {
         self.n
-    }
-
-    pub fn max_ns(&self) -> u64 {
-        self.max_ns
     }
 
     pub fn pct(&self) -> Pct {
@@ -109,6 +105,7 @@ fn capture_enabled() -> bool {
         .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
 }
 
+#[allow(dead_code)] // qualification capture and exact offline sort
 impl LatencyAcc {
     pub fn record(&mut self, ns: u64) {
         self.hist.record(ns);
@@ -131,10 +128,6 @@ impl LatencyAcc {
             }
         }
         self.capture_overload |= o.capture_overload;
-    }
-
-    pub fn max_ns(&self) -> u64 {
-        self.hist.max_ns()
     }
 
     pub fn n(&self) -> u64 {
@@ -167,18 +160,6 @@ impl LatencyAcc {
 /// Percentiles from a merged latency stream (replaces the old `u32` sample vectors).
 pub(crate) fn latency_pct(acc: &LatencyAcc) -> Pct {
     acc.to_pct()
-}
-
-/// Legacy helper: sort `u32` nanosecond samples (still used in a few migration paths).
-pub(crate) fn percentiles_u32(samples: &mut [u32], max_ns: u64) -> Pct {
-    if samples.is_empty() {
-        return Pct::default();
-    }
-    samples.sort_unstable();
-    let max_ns = max_ns.max(*samples.last().unwrap_or(&0) as u64);
-    Pct::of(samples.len() as u64, max_ns as f64 / 1e6, |rank| {
-        samples[rank as usize] as f64 / 1e6
-    })
 }
 
 #[cfg(test)]

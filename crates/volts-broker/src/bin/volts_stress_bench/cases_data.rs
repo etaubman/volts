@@ -11,13 +11,13 @@ use serde_json::{json, Value};
 
 use crate::cases_stream::Subs;
 use crate::latency::{latency_pct, LatencyAcc};
-use crate::manifest::{audit_rows, Ledger, Manifest, Plan, Sow, Verdict};
+use crate::manifest::{audit_rows, BodyFn, Ledger, Manifest, Plan, Sow, Verdict};
 use crate::publisher::arrivals;
 use crate::suite::{pct_ms, CaseResult, Ctx, GroupOutput, QUERY_TITLES, SOW_SIZES};
 use crate::{
     cpu_pct, find_after, find_str, find_u64, http_get_json, now_ns, proc_sample, publish_all,
-    run_plan, run_publishers, sow_body, spawn_reader, subscribe, ws_connect, BodyFn, Broker,
-    LoadCfg, PubCfg, VENUES,
+    run_plan, run_publishers, sow_body, spawn_reader, subscribe, ws_connect, Broker, LoadCfg,
+    PubCfg, VENUES,
 };
 
 /// Load `rows` SOW records (`O0`..) with [`sow_body`]; returns what the topic now holds and
@@ -518,7 +518,7 @@ pub(crate) async fn delta(ctx: &Ctx) -> GroupOutput {
         let elapsed = res.ack_secs.max(1e-9);
         reader.abort();
         drop(w);
-        let mut g = acc.lock().expect("delta");
+        let g = acc.lock().expect("delta");
         let verdict = g.ledger.settle(&plan.expect(&res.submitted, |_, _| true));
         let mut c = CaseResult::new(&id, "publish -> subscriber E2E");
         c.latency = latency_pct(&g.lat);
@@ -692,7 +692,7 @@ pub(crate) async fn oof(ctx: &Ctx) -> GroupOutput {
     let p1 = proc_sample(broker.pid());
     reader.abort();
     drop(w);
-    let mut g = std::mem::take(&mut *acc.lock().expect("oof"));
+    let g = std::mem::take(&mut *acc.lock().expect("oof"));
     let mut c = CaseResult::new(
         "oof.filter-exit-churn",
         "publish -> REMOVE(FILTER_EXIT) / re-entry UPSERT",
@@ -909,7 +909,7 @@ pub(crate) async fn views(ctx: &Ctx) -> GroupOutput {
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
             let converged_ms = t0.elapsed().as_secs_f64() * 1e3 - secs * 1e3;
-            let mut g = std::mem::take(&mut *replica.lock().expect("replica"));
+            let g = std::mem::take(&mut *replica.lock().expect("replica"));
             c.delivered = g.1;
             c.egress_per_sec = g.1 as f64 / secs.max(1e-9);
             c.check(
