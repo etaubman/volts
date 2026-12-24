@@ -11,9 +11,7 @@ use volts_broker::{BrokerConfig, BrokerRuntime};
 
 fn admin_get(port: u16, path: &str) -> Value {
     let mut stream = TcpStream::connect(format!("127.0.0.1:{port}")).expect("connect admin");
-    let req = format!(
-        "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
-    );
+    let req = format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
     stream.write_all(req.as_bytes()).unwrap();
     let mut buf = Vec::new();
     stream.read_to_end(&mut buf).unwrap();
