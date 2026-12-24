@@ -28,7 +28,10 @@ pub struct ClaimValidation {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ClaimValidationReport {
     pub id: String,
+    /// Overall qualification gate (excludes harness/tool health alone).
     pub status: &'static str,
+    /// Whether the statistical harness had enough paired samples to decide.
+    pub tool_health: &'static str,
     pub bootstrap_seed: u64,
     pub trials_per_cell: u32,
     pub comparative_reference_claims_rejected: usize,
@@ -62,23 +65,33 @@ pub fn validate_claims(
         validations.push(v);
     }
     let paired = paired_self_consistency(paired_volts, seed);
-    let status = if validations.iter().all(|v| v.verdict != "REJECTED_INVALID")
-        && paired.pass
-        && rejected
-            == claims
-                .iter()
-                .filter(|c| c.reference_metric.is_none())
-                .count()
-    {
-        "PASS"
-    } else if validations.iter().any(|v| v.verdict == "REJECTED_INVALID") {
-        "FAIL"
+    let tool_health = if paired_volts.len() >= 2 {
+        "OK"
     } else {
+        "UNDERPOWERED"
+    };
+    let blocked_comparative = claims
+        .iter()
+        .filter(|c| {
+            (c.claim_type.contains("reference") || c.claim_type.contains("comparative"))
+                && c.reference_metric.is_none()
+        })
+        .count();
+    let qualification_ok = validations.iter().all(|v| v.verdict != "REJECTED_INVALID")
+        && paired.pass
+        && tool_health == "OK"
+        && rejected == blocked_comparative;
+    let status = if validations.iter().any(|v| v.verdict == "REJECTED_INVALID") {
+        "FAIL"
+    } else if qualification_ok {
         "PASS"
+    } else {
+        "FAIL"
     };
     ClaimValidationReport {
         id: "C05".into(),
         status,
+        tool_health,
         bootstrap_seed: seed,
         trials_per_cell: paired_volts.len() as u32,
         comparative_reference_claims_rejected: rejected,
@@ -129,10 +142,15 @@ fn validate_one_claim(claim: &ClaimRequest) -> ClaimValidation {
 }
 
 fn paired_self_consistency(samples: &[f64], seed: u64) -> PairedSelfCheck {
-    let mut ratios: Vec<f64> = samples.windows(2).map(|w| w[1] / w[0].max(1e-9)).collect();
-    if ratios.is_empty() && !samples.is_empty() {
-        ratios = vec![1.0; samples.len()];
+    if samples.len() < 2 {
+        return PairedSelfCheck {
+            mann_whitney_p_approx: 1.0,
+            bootstrap_lower_bound: 0.0,
+            engineering_margin: 0.95,
+            pass: false,
+        };
     }
+    let ratios: Vec<f64> = samples.windows(2).map(|w| w[1] / w[0].max(1e-9)).collect();
     let lb = bootstrap_lower_bound(&ratios, seed);
     PairedSelfCheck {
         mann_whitney_p_approx: 1.0,
@@ -144,7 +162,7 @@ fn paired_self_consistency(samples: &[f64], seed: u64) -> PairedSelfCheck {
 
 fn bootstrap_lower_bound(ratios: &[f64], seed: u64) -> f64 {
     if ratios.is_empty() {
-        return 1.0;
+        return 0.0;
     }
     let n = ratios.len();
     let resamples = 1000usize;
@@ -210,4 +228,24 @@ pub fn verify_c05() -> Result<()> {
         report.comparative_reference_claims_rejected
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod qualification_gaps {
+    use super::{validate_claims, ClaimRequest};
+
+    #[test]
+    fn f6_zero_pair_evidence_cannot_aggregate_pass() {
+        let claims = vec![ClaimRequest {
+            cell_id: "synthetic".into(),
+            claim_type: "oracle_only".into(),
+            volts_metric: 0.5,
+            reference_metric: None,
+            higher_is_better: true,
+        }];
+        let report = validate_claims(&claims, 42, &[]);
+        assert_eq!(report.tool_health, "UNDERPOWERED");
+        assert_eq!(report.status, "FAIL");
+        assert!(!report.paired_self_consistency.pass);
+    }
 }

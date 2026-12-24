@@ -343,6 +343,32 @@ fn interrupted_compaction_and_torn_newest_checkpoint_recover_exactly() {
 }
 
 #[test]
+fn checkpoint_with_a_tampered_body_digest_is_not_trusted() {
+    let dir = TempDir::new().unwrap();
+    let mut p = small_segments(dir.path());
+    write(&mut p, 30, 4);
+    let cut = shadow_checkpoint(&mut p, 2);
+    let _off = write(&mut p, 5, 4);
+    let digest = p.state_digest();
+    drop(p);
+    let cp = dir.path().join(format!("checkpoint-{cut}.snap"));
+    let mut bytes = std::fs::read(&cp).unwrap();
+    bytes[56] ^= 0x04;
+    std::fs::write(&cp, bytes).unwrap();
+    assert!(
+        volts_storage::checkpoint::load_checkpoint(&cp).is_err(),
+        "body tamper must fail digest validation"
+    );
+    let p = DurablePartition::open(dir.path(), gen()).unwrap();
+    assert_eq!(
+        p.state_digest(),
+        digest,
+        "WAL must re-establish the true prefix"
+    );
+    assert_ne!(p.recovery_status, format!("restored_checkpoint_{cut}"));
+}
+
+#[test]
 fn checkpoint_with_a_corrupt_footer_is_not_trusted() {
     let dir = TempDir::new().unwrap();
     let mut p = small_segments(dir.path());

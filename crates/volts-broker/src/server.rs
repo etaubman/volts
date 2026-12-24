@@ -35,8 +35,8 @@ use uuid::Uuid;
 use volts_model::{DeliveryMode, Filter, OrderRow, PatchOp};
 use volts_policy::{Action, Credential, PrincipalSpec, Revocation, RuntimeProfileConfig};
 use volts_protocol::{
-    decode_message, encode_frame, parse_command_owned, Command, Decoded, ProtocolLimits,
-    PublishFrame, DEFAULT_LIMITS, WS_PATH,
+    decode_message, encode_frame, parse_command_owned, parse_expected_version, Command, Decoded,
+    ProtocolLimits, PublishFrame, DEFAULT_LIMITS, WS_PATH,
 };
 use volts_types::{ErrorCode, VoltsError};
 
@@ -1424,6 +1424,8 @@ struct PublishJob {
     delete: bool,
     expected: Option<u64>,
     expiration: Option<Duration>,
+    /// When set, do not answer until local `achieved` reaches this level.
+    receipt_floor: Option<ReceiptLevel>,
     /// Client producer identity (`producerId`, `producerSeq`) for retry deduplication.
     producer: Option<(String, u64)>,
     /// Size of the frame that carried it.
@@ -1437,6 +1439,7 @@ type WriteResult = (String, Result<Ack, VoltsError>);
 struct QueuedWrite {
     rid: String,
     write: Result<PreparedWrite, VoltsError>,
+    receipt_floor: Option<ReceiptLevel>,
     producer: Option<(String, u64)>,
     bytes: usize,
 }
@@ -1551,6 +1554,8 @@ struct Session {
     hello_revision: u64,
     /// Denials already audited (`action:topic`), so a retry loop does not flood the log.
     audited_denials: HashSet<String>,
+    /// `HELLO` capability `strict_receipt`: per-write `receipt` floors are enforced.
+    strict_receipt: bool,
     delivery_rx: DeliveryRx,
     turn: Turn,
     /// Bookmark subscriptions reading the WAL; they register once it is read.
@@ -1662,6 +1667,7 @@ pub(crate) async fn handle_socket(ws: WsStream, state: AppState) {
         auth_slot,
         hello_revision: 0,
         audited_denials: HashSet::new(),
+        strict_receipt: false,
         delivery_rx,
         turn: Turn::start(),
         preparing: tokio::task::JoinSet::new(),
@@ -1796,6 +1802,19 @@ fn parse_expiration(v: &Value) -> Option<Duration> {
 }
 
 impl Session {
+    fn publish_receipt_floor(&self, receipt: Option<&str>) -> Option<ReceiptLevel> {
+        if !self.strict_receipt {
+            return None;
+        }
+        match receipt.and_then(ReceiptLevel::parse_wire) {
+            Some(ReceiptLevel::Durable) => Some(ReceiptLevel::Durable),
+            _ => None,
+        }
+    }
+
+    fn bad_schema(&self, rid: &str, message: &'static str) -> Value {
+        json!({"op":"ERROR","rid":rid,"code":"BAD_SCHEMA","retryable":false,"message":message})
+    }
     /// Apply auth `revision` to this live session: close it if its credential is gone,
     /// otherwise end each subscription it is no longer entitled to (dropping frames
     /// already queued for it), then report the revision as applied.
@@ -2014,6 +2033,7 @@ impl Session {
         self.run.push(QueuedWrite {
             rid: job.rid,
             write,
+            receipt_floor: job.receipt_floor,
             producer: job.producer,
             bytes: job.bytes,
         });
@@ -2038,9 +2058,22 @@ impl Session {
             }
         };
         let mut results = std::mem::take(&mut self.run_results);
+        let receipt_floors: Vec<Option<ReceiptLevel>> =
+            jobs.iter().map(|j| j.receipt_floor).collect();
+        let results_base = results.len();
         let replicated = commit_run(&eng_arc, &mut jobs, &mut results).await
             && self.state.replication.sync_ack().is_some();
         self.run = jobs;
+        for (floor, (_, ack)) in receipt_floors
+            .into_iter()
+            .zip(results[results_base..].iter_mut())
+        {
+            if let (Some(required), Ok(ack)) = (floor, ack) {
+                if let Some(offset) = ack.applied_offset() {
+                    ack.achieved = self.await_local_receipt(&eng_arc, offset, required).await;
+                }
+            }
+        }
         let applied = results
             .iter()
             .filter_map(|(_, r)| r.as_ref().ok()?.applied_offset())
@@ -2091,6 +2124,34 @@ impl Session {
 
     /// Sync-ack mode: wait until a replica confirms `offset`. Returns why it was not
     /// confirmed, if it was not.
+    /// Wait until the durable lane reports `required` for `offset`, without blocking live frames.
+    async fn await_local_receipt(
+        &mut self,
+        engine: &SharedEngine,
+        offset: u64,
+        required: ReceiptLevel,
+    ) -> ReceiptLevel {
+        let Some(lane) = engine.read().await.durable_lane().cloned() else {
+            return ReceiptLevel::Applied;
+        };
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let achieved = ReceiptLevel::for_wal_offset(&lane.wal_sync_stats(), offset);
+            if ReceiptLevel::satisfies(achieved, required) {
+                return achieved;
+            }
+            if Instant::now() >= deadline {
+                return achieved;
+            }
+            lane.sync_room().await;
+            let frame =
+                tokio::time::timeout(Duration::from_millis(50), self.delivery_rx.recv()).await;
+            if let Ok(Some(frame)) = frame {
+                self.deliver(frame).await;
+            }
+        }
+    }
+
     async fn await_replicated(&mut self, topic: &str, offset: u64) -> Option<String> {
         let repl = self.state.replication.clone();
         repl.notify_appended();
@@ -2254,15 +2315,25 @@ impl Session {
                     expected_version,
                     producer_id,
                     producer_seq,
+                    receipt,
                     ..
                 } = *p;
+                let expected = match parse_expected_version(expected_version.as_deref()) {
+                    Ok(v) => v,
+                    Err(why) => {
+                        self.flush_publishes().await;
+                        self.feed_value(&self.bad_schema(&rid, why)).await;
+                        return Flow::Continue;
+                    }
+                };
                 let job = PublishJob {
                     rid,
                     key,
                     data,
                     delete: delete.unwrap_or(false),
-                    expected: expected_version.as_deref().and_then(|s| s.parse().ok()),
+                    expected,
                     expiration,
+                    receipt_floor: self.publish_receipt_floor(receipt.as_deref()),
                     producer: None,
                     bytes: frame_bytes,
                 };
@@ -2363,6 +2434,7 @@ impl Session {
                 let hub = self.state.auth.clone();
                 // Read first: any change after this point re-checks the session.
                 self.hello_revision = hub.revision();
+                self.strict_receipt = capabilities.iter().any(|c| c == "strict_receipt");
                 if hub.required() {
                     match hub.authenticate(hello_token.as_deref()) {
                         Ok(cred) => self.cred = Some(cred),
@@ -2444,14 +2516,23 @@ impl Session {
                 expected_version,
                 producer_id,
                 producer_seq,
+                receipt,
             } => {
+                let expected = match parse_expected_version(expected_version.as_deref()) {
+                    Ok(v) => v,
+                    Err(why) => {
+                        self.feed_value(&self.bad_schema(&rid, why)).await;
+                        return Flow::Continue;
+                    }
+                };
                 let job = PublishJob {
                     rid,
                     key,
                     data,
                     delete: delete.unwrap_or(false),
-                    expected: expected_version.as_deref().and_then(|s| s.parse().ok()),
+                    expected,
                     expiration,
+                    receipt_floor: self.publish_receipt_floor(receipt.as_deref()),
                     producer: None,
                     bytes: frame_bytes,
                 };
@@ -2471,7 +2552,13 @@ impl Session {
                     return Flow::Close;
                 }
                 let base = base_version.parse::<u64>().unwrap_or(0);
-                let expected = expected_version.as_deref().and_then(|s| s.parse().ok());
+                let expected = match parse_expected_version(expected_version.as_deref()) {
+                    Ok(v) => v,
+                    Err(why) => {
+                        self.feed_value(&self.bad_schema(&rid, why)).await;
+                        return Flow::Continue;
+                    }
+                };
                 let parsed_ops: Vec<PatchOp> = ops
                     .into_iter()
                     .filter_map(|v| serde_json::from_value(v).ok())
@@ -2666,14 +2753,24 @@ impl Session {
                     expected_version,
                     producer_id,
                     producer_seq,
+                    receipt,
                 }) => {
+                    let expected = match parse_expected_version(expected_version.as_deref()) {
+                        Ok(v) => v,
+                        Err(why) => {
+                            self.flush_publishes().await;
+                            self.feed_value(&self.bad_schema(&entry_rid, why)).await;
+                            continue;
+                        }
+                    };
                     let job = PublishJob {
                         rid,
                         key,
                         data,
                         delete: delete.unwrap_or(false),
-                        expected: expected_version.as_deref().and_then(|s| s.parse().ok()),
+                        expected,
                         expiration,
+                        receipt_floor: self.publish_receipt_floor(receipt.as_deref()),
                         producer: None,
                         bytes: entry_bytes,
                     };
@@ -3502,6 +3599,7 @@ mod tests {
         QueuedWrite {
             rid: key.clone(),
             write: PreparedWrite::publish(key, data, false, None, None),
+            receipt_floor: None,
             producer: None,
             bytes,
         }

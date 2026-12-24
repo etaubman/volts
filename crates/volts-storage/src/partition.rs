@@ -608,6 +608,11 @@ impl DurablePartition {
             }
             (None, None, None) => None,
         };
+        let request_digest = if producer_id.starts_with(crate::extras::CLIENT_PRODUCER_PREFIX) {
+            ProducerLedger::digest_mutation(mutation)
+        } else {
+            String::new()
+        };
         let entry = JournalEntryRef {
             head: EntryHead {
                 offset,
@@ -615,7 +620,7 @@ impl DurablePartition {
                 event_ns,
                 producer_id,
                 producer_seq: sequence,
-                request_digest: "",
+                request_digest: &request_digest,
                 mutation,
                 outcome: &JournalOutcome::Applied { row: None },
             },

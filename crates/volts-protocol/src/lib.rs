@@ -38,8 +38,8 @@ pub use binary::{
 };
 pub use limits::{Limits, ProtocolLimits, DEFAULT_LIMITS};
 pub use message::{
-    decode_frame, decode_message, encode_frame, parse_command, parse_command_owned, Command,
-    Decoded, FrameError, PublishFrame, WireMessage,
+    decode_frame, decode_message, encode_frame, parse_command, parse_command_owned,
+    parse_expected_version, Command, Decoded, FrameError, PublishFrame, WireMessage,
 };
 
 pub use profiles::{

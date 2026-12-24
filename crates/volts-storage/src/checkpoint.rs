@@ -207,6 +207,13 @@ pub fn load_checkpoint(path: &Path) -> Result<SnapshotBody, JournalError> {
             body.store.primary.len()
         )));
     }
+    let body_digest = body.store.state_digest();
+    if footer.digest != body_digest {
+        return Err(JournalError::Other(format!(
+            "checkpoint digest mismatch: footer {} != body {}",
+            footer.digest, body_digest
+        )));
+    }
     Ok(body)
 }
 

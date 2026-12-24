@@ -52,6 +52,8 @@ pub enum Command {
             skip_serializing_if = "Option::is_none"
         )]
         producer_seq: Option<u64>,
+        #[serde(default)]
+        receipt: Option<String>,
     },
     Patch {
         rid: String,
@@ -201,6 +203,19 @@ pub fn parse_command(value: &Value) -> Result<Command, FrameError> {
     serde_json::from_value(value.clone()).map_err(|_| FrameError::UnsupportedOp)
 }
 
+/// Parse `expectedVersion` the same on fast (`PublishFrame`) and generic (`Command`) paths.
+pub fn parse_expected_version(raw: Option<&str>) -> Result<Option<u64>, &'static str> {
+    match raw {
+        None => Ok(None),
+        Some(s) if s.trim().is_empty() => Ok(None),
+        Some(s) => s
+            .trim()
+            .parse::<u64>()
+            .map(Some)
+            .map_err(|_| "expectedVersion must be a non-negative integer"),
+    }
+}
+
 /// Decimal strings preserve the full producer sequence for clients whose
 /// native JSON numbers cannot represent every unsigned 64-bit value.
 fn seq_from_number_or_string<'de, D>(d: D) -> Result<Option<u64>, D::Error>
@@ -310,6 +325,7 @@ mod tests {
                 expected_version,
                 producer_id,
                 producer_seq,
+                receipt: _,
             }) = parse_command_owned(value)
             else {
                 panic!("command refused {text}");
