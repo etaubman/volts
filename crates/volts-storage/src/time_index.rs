@@ -33,7 +33,8 @@ impl SegmentTimes {
         through: u64,
     ) -> Result<Option<u64>, JournalError> {
         let segments = sorted_segments(dir)?;
-        self.sealed.retain(|path, _| segments.contains(path));
+        self.sealed
+            .retain(|path, _| segments.binary_search(path).is_ok());
         for (i, path) in segments.iter().enumerate() {
             if self.sealed.get(path).is_some_and(|newest| *newest < ts_ns) {
                 continue;
@@ -199,6 +200,50 @@ mod tests {
         assert_eq!(times.segments_read(), segments + 2);
     }
 
+    /// Linear-scan oracle used by differential tests below.
+    fn assert_matches_scan(dir: &Path, times: &mut SegmentTimes, ts_ns: u64, through: u64) {
+        let want = scanned(dir, ts_ns, through);
+        let got = times.first_at_or_after(dir, ts_ns, through).unwrap();
+        assert_eq!(got, want, "ts {ts_ns} through {through}");
+    }
+
+    #[test]
+    fn differential_equal_reversed_and_future_timestamps() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let wal = journal(dir.path(), 100);
+        let mut times = SegmentTimes::default();
+        let t50 = time_of(50);
+        let t80 = time_of(80);
+        // Equal to a known commit time.
+        assert_matches_scan(dir.path(), &mut times, t50, 100);
+        // Strictly before the first entry.
+        assert_matches_scan(dir.path(), &mut times, 1, 100);
+        // Beyond every retained commit (future / miss).
+        assert_matches_scan(dir.path(), &mut times, t80 + 10_000, 100);
+        assert_matches_scan(dir.path(), &mut times, u64::MAX, 100);
+        // Reversed query order warms every cached segment then walks backwards.
+        for ts in [t80, t50 + 5, t50, t50 + 5, t80] {
+            assert_matches_scan(dir.path(), &mut times, ts, 100);
+        }
+        drop(wal);
+    }
+
+    #[test]
+    fn differential_while_compaction_removes_segments_and_tail_grows() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let mut wal = journal(dir.path(), 150);
+        let mut times = SegmentTimes::default();
+        for floor in [40_u64, 80, 110] {
+            assert_matches_scan(dir.path(), &mut times, time_of(floor), 150);
+            let active = wal.active_segment_path().to_path_buf();
+            compact_sealed_segments(dir.path(), &active, floor).unwrap();
+            assert_matches_scan(dir.path(), &mut times, time_of(floor), 150);
+        }
+        wal.append_entry(&entry(151, 50_000)).unwrap();
+        assert_matches_scan(dir.path(), &mut times, 50_000, 151);
+        assert_matches_scan(dir.path(), &mut times, time_of(1), 151);
+    }
+
     #[test]
     fn damage_in_a_sealed_segment_is_an_error_and_a_torn_tail_is_not() {
         let dir = tempfile::TempDir::new().unwrap();
@@ -218,5 +263,51 @@ mod tests {
             find(),
             Err(JournalError::Format(FormatError::Checksum))
         ));
+    }
+
+    /// One record per segment so warm pruning cost scales with file count (S11 fixture).
+    fn one_record_segments(dir: &Path, count: usize) -> JournalWriter {
+        let mut wal = JournalWriter::open_or_create(dir, [9; 16], 0, 1).unwrap();
+        wal.set_max_segment_bytes(200);
+        for offset in 1..=count as u64 {
+            wal.append_entry(&entry(offset, 1_000 + offset)).unwrap();
+        }
+        wal
+    }
+
+    /// Warm miss: every sealed segment is cached with a max below the query.
+    /// Run: `cargo test -p volts-storage time_index_warm_prune_bench -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn time_index_warm_prune_bench() {
+        use std::time::Instant;
+        for &segments in &[8_usize, 64, 256, 1024] {
+            let dir = tempfile::TempDir::new().unwrap();
+            let wal = one_record_segments(dir.path(), segments);
+            let through = segments as u64;
+            let miss_ts = 1_000 + through + 1;
+            let mut times = SegmentTimes::default();
+            // Cold: populate cache.
+            let _ = times.first_at_or_after(dir.path(), 1_000, through).unwrap();
+            let cold = Instant::now();
+            let _ = times
+                .first_at_or_after(dir.path(), miss_ts, through)
+                .unwrap();
+            let cold_us = cold.elapsed().as_micros();
+            // Warm: repeat the same miss with a full sealed cache.
+            const REPS: u32 = 160;
+            let start = Instant::now();
+            for _ in 0..REPS {
+                let _ = times
+                    .first_at_or_after(dir.path(), miss_ts, through)
+                    .unwrap();
+            }
+            let warm_us = start.elapsed().as_micros() / u128::from(REPS);
+            let on_disk = sorted_segments(dir.path()).unwrap().len();
+            eprintln!(
+                "segments={segments} on_disk={on_disk} cold_us={cold_us} warm_us_per_lookup={warm_us}"
+            );
+            drop(wal);
+        }
     }
 }
