@@ -14,8 +14,18 @@ use tokio_tungstenite::{connect_async, tungstenite::Message};
 use volts_broker::{wal_lane::WalSyncMode, BrokerConfig, BrokerRuntime};
 
 async fn start(data_dir: &Path, env: &[(&str, &str)]) -> String {
-    let _env = WAL_SYNC_ENV.lock().unwrap();
-    std::env::remove_var("VOLTS_WAL_SYNC_MODE");
+    {
+        let _env = WAL_SYNC_ENV.lock().unwrap();
+        std::env::remove_var("VOLTS_WAL_SYNC_MODE");
+        for (k, v) in env {
+            std::env::set_var(k, v);
+        }
+        let diag = volts_broker::startup_diag::collect_startup_diagnostics(true);
+        assert_eq!(
+            diag.wal_sync_mode,
+            WalSyncMode::BackgroundDeferred.as_diag_str()
+        );
+    }
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     drop(listener);
@@ -25,14 +35,6 @@ async fn start(data_dir: &Path, env: &[(&str, &str)]) -> String {
         data_dir: Some(data_dir.to_path_buf()),
         ..Default::default()
     };
-    for (k, v) in env {
-        std::env::set_var(k, v);
-    }
-    let diag = volts_broker::startup_diag::collect_startup_diagnostics(true);
-    assert_eq!(
-        diag.wal_sync_mode,
-        WalSyncMode::BackgroundDeferred.as_diag_str()
-    );
     let rt = Arc::new(BrokerRuntime::new(config).unwrap());
     let state = rt.app_state(Arc::new(AtomicBool::new(true)), None);
     tokio::spawn(async move { rt.run_ws(state).await });
