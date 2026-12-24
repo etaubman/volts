@@ -23,7 +23,7 @@ struct FieldIndex {
 #[derive(Debug)]
 struct Predicate {
     filter: Filter,
-    slots: Vec<usize>,
+    slots: SharedSlots,
     /// Indexed field and its values; `None` on the scan list.
     route: Option<(Vec<String>, Vec<String>)>,
     /// The [`SubscriptionRouter::candidates`] call that last returned it.
@@ -37,10 +37,82 @@ fn filter_key(filter: &Filter) -> FilterKey {
     (filter.is_match_all(), filter.source().to_string())
 }
 
+/// Tombstone in a shared predicate's slot vector. Never a live subscription index.
+const SLOT_TOMBSTONE: usize = usize::MAX;
+
+/// Compact when at least this many holes accumulate (bounded work per removal).
+const SLOT_COMPACT_HOLES: usize = 64;
+
+/// Slots sharing one predicate, in stable subscription order.
+#[derive(Debug, Default)]
+struct SharedSlots {
+    order: Vec<usize>,
+    /// Live slot → index in `order`.
+    index: HashMap<usize, usize>,
+    holes: usize,
+}
+
+impl SharedSlots {
+    fn len(&self) -> usize {
+        self.order.len().saturating_sub(self.holes)
+    }
+
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    fn push(&mut self, slot: usize) {
+        if self.holes >= SLOT_COMPACT_HOLES && self.holes * 2 >= self.order.len() {
+            self.compact();
+        }
+        let pos = self.order.len();
+        self.order.push(slot);
+        self.index.insert(slot, pos);
+    }
+
+    fn remove(&mut self, slot: usize) -> bool {
+        let Some(&pos) = self.index.get(&slot) else {
+            return false;
+        };
+        if self.order[pos] == SLOT_TOMBSTONE {
+            return false;
+        }
+        self.order[pos] = SLOT_TOMBSTONE;
+        self.index.remove(&slot);
+        self.holes += 1;
+        true
+    }
+
+    fn compact(&mut self) {
+        if self.holes == 0 {
+            return;
+        }
+        let mut write = 0;
+        for read in 0..self.order.len() {
+            let s = self.order[read];
+            if s != SLOT_TOMBSTONE {
+                if write != read {
+                    self.order[write] = s;
+                    self.index.insert(s, write);
+                }
+                write += 1;
+            }
+        }
+        self.order.truncate(write);
+        self.holes = 0;
+    }
+
+    fn iter(&self) -> impl Iterator<Item = usize> + '_ {
+        self.order.iter().copied().filter(|s| *s != SLOT_TOMBSTONE)
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct SubscriptionRouter {
     fields: Vec<FieldIndex>,
     scan: Vec<usize>,
+    /// Predicate id → position in `scan` for O(1) removal when the last slot ends.
+    scan_pos: HashMap<usize, usize>,
     predicates: Vec<Option<Predicate>>,
     free: Vec<usize>,
     by_filter: HashMap<FilterKey, usize>,
@@ -57,6 +129,19 @@ fn str_at<'a>(doc: &'a impl FieldSource, path: &[String]) -> Option<&'a str> {
 }
 
 impl SubscriptionRouter {
+    fn remove_from_scan(&mut self, id: usize) {
+        let Some(pos) = self.scan_pos.remove(&id) else {
+            return;
+        };
+        let last = self.scan.len() - 1;
+        if pos != last {
+            let moved = self.scan[last];
+            self.scan[pos] = moved;
+            self.scan_pos.insert(moved, pos);
+        }
+        self.scan.pop();
+    }
+
     pub fn insert(&mut self, slot: usize, filter: &Filter) {
         self.remove(slot);
         let key = filter_key(filter);
@@ -102,11 +187,15 @@ impl SubscriptionRouter {
                     buckets.entry(v.clone()).or_default().push(id);
                 }
             }
-            None => self.scan.push(id),
+            None => {
+                let pos = self.scan.len();
+                self.scan.push(id);
+                self.scan_pos.insert(id, pos);
+            }
         }
         self.predicates[id] = Some(Predicate {
             filter,
-            slots: Vec::new(),
+            slots: SharedSlots::default(),
             route,
             seen: 0,
         });
@@ -120,7 +209,9 @@ impl SubscriptionRouter {
         let Some(p) = &mut self.predicates[id] else {
             return;
         };
-        p.slots.retain(|s| *s != slot);
+        if !p.slots.remove(slot) {
+            return;
+        }
         if !p.slots.is_empty() {
             return;
         }
@@ -130,7 +221,7 @@ impl SubscriptionRouter {
         self.free.push(id);
         self.by_filter.remove(&filter_key(&p.filter));
         let Some((path, values)) = p.route else {
-            self.scan.retain(|s| *s != id);
+            self.remove_from_scan(id);
             return;
         };
         let Some(field) = self.fields.iter().position(|f| f.path == path) else {
@@ -175,11 +266,18 @@ impl SubscriptionRouter {
         self.fields.len()
     }
 
-    /// The filter of a predicate [`Self::candidates`] returned, and the slots subscribed
-    /// with it.
-    pub fn predicate(&self, id: usize) -> (&Filter, &[usize]) {
+    /// Filter for a predicate id returned by [`Self::candidates`].
+    pub fn predicate_filter(&self, id: usize) -> &Filter {
         match self.predicates[id].as_ref() {
-            Some(p) => (&p.filter, &p.slots),
+            Some(p) => &p.filter,
+            None => unreachable!("no route leads to a removed predicate"),
+        }
+    }
+
+    /// Slots subscribed with this predicate, in stable insertion order.
+    pub fn predicate_slots(&self, id: usize) -> impl Iterator<Item = usize> + '_ {
+        match self.predicates[id].as_ref() {
+            Some(p) => p.slots.iter(),
             None => unreachable!("no route leads to a removed predicate"),
         }
     }
@@ -238,10 +336,7 @@ mod tests {
         });
         let mut ids = Vec::new();
         r.candidates(before.as_ref(), after.as_ref(), &mut ids);
-        let mut out: Vec<usize> = ids
-            .iter()
-            .flat_map(|id| r.predicate(*id).1.to_vec())
-            .collect();
+        let mut out: Vec<usize> = ids.iter().flat_map(|id| r.predicate_slots(*id)).collect();
         out.sort_unstable();
         out
     }
@@ -279,6 +374,61 @@ mod tests {
         assert_eq!(slots(&mut r, None, Some(&json!({"desk": "A"}))), vec![0]);
         r.remove(0);
         assert!(r.is_empty() && r.fields.is_empty() && r.by_filter.is_empty());
+    }
+
+    #[test]
+    fn identical_shared_slots_keep_stable_survivor_order() {
+        let filter = Filter::parse("/desk = 'A'").unwrap();
+        let mut r = SubscriptionRouter::default();
+        for slot in 0..256 {
+            r.insert(slot, &filter);
+        }
+        for slot in (0..256).step_by(2) {
+            r.remove(slot);
+        }
+        let row = OrderRow {
+            key: "k".into(),
+            ..OrderRow::default()
+        };
+        let doc = json!({"desk": "A"});
+        let after = RowDoc {
+            row: &row,
+            doc: Some(&doc),
+        };
+        let mut ids = Vec::new();
+        r.candidates(None::<&RowDoc<'_>>, Some(&after), &mut ids);
+        assert_eq!(ids.len(), 1);
+        let survivors: Vec<_> = r.predicate_slots(ids[0]).collect();
+        let want: Vec<_> = (1..256).step_by(2).collect();
+        assert_eq!(survivors, want);
+    }
+
+    #[test]
+    fn recycled_predicate_slot_storage_is_fresh() {
+        let f1 = Filter::parse("/desk = 'A'").unwrap();
+        let f2 = Filter::parse("/desk = 'B'").unwrap();
+        let mut r = SubscriptionRouter::default();
+        for slot in 0..128 {
+            r.insert(slot, &f1);
+        }
+        for slot in 0..128 {
+            r.remove(slot);
+        }
+        assert!(r.is_empty());
+        r.insert(0, &f2);
+        let mut ids = Vec::new();
+        let doc = json!({"desk": "B"});
+        let row = OrderRow {
+            key: "k".into(),
+            ..OrderRow::default()
+        };
+        let after = RowDoc {
+            row: &row,
+            doc: Some(&doc),
+        };
+        r.candidates(None::<&RowDoc<'_>>, Some(&after), &mut ids);
+        assert_eq!(ids.len(), 1);
+        assert_eq!(r.predicate_slots(ids[0]).collect::<Vec<_>>(), vec![0]);
     }
 
     #[test]

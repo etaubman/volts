@@ -3103,11 +3103,14 @@ impl Engine {
         // Subscriptions with one filter share its evaluation.
         let router = &self.router;
         let matched = cands.iter().flat_map(|&id| {
-            let (filter, slots) = router.predicate(id);
+            let filter = router.predicate_filter(id);
             let was = before.as_ref().is_some_and(|d| filter.matches_source(d));
             let is = after.as_ref().is_some_and(|d| filter.matches_source(d));
-            let slots = if was || is { slots } else { &[] };
-            slots.iter().map(move |&idx| (idx, was, is))
+            let active = was || is;
+            router
+                .predicate_slots(id)
+                .filter(move |_| active)
+                .map(move |idx| (idx, was, is))
         });
 
         for (idx, was, is) in matched {
