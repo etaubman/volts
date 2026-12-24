@@ -1,0 +1,1 @@
+{"schema":1,"topic":"agent.proposals","key":"ACCT-1:prop-42","generation":"01JFEXAMPLE","seq":12,"kind":"upsert","emittedAtMs":1796000000456,"agentId":"venue-triage","auditSeq":88,"data":{"proposalId":"prop-42"}}

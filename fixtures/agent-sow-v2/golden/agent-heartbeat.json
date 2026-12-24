@@ -1,0 +1,1 @@
+{"schema":2,"topic":"agent.heartbeat","key":"fleet-7:hb","generation":"01JFEXAMPLE","seq":16,"kind":"upsert","emittedAtMs":1796000000800,"agentId":"fleet-7","auditSeq":92,"data":{"status":"ok","detail":"cycle complete"}}

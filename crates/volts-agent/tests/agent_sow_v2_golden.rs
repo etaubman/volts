@@ -1,7 +1,7 @@
 //! Golden agent SOW v2 fixtures (W12-08 / G03).
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde_json::{json, Value};
 use volts_agent::{
@@ -9,21 +9,15 @@ use volts_agent::{
     AgentSowVersionStats, ParsedAgentSow, AGENT_SOW_SCHEMA_V2,
 };
 
-fn workspace_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../..")
-        .canonicalize()
-        .expect("workspace root")
-}
-
-fn golden_path(name: &str) -> PathBuf {
-    workspace_root()
-        .join("qualification/contracts/golden")
-        .join(name)
+fn load_fixture(name: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/agent-sow-v2")
+        .join(name);
+    fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
 }
 
 fn load_golden(name: &str) -> String {
-    fs::read_to_string(golden_path(name)).unwrap_or_else(|e| panic!("read {name}: {e}"))
+    load_fixture(&format!("golden/{name}"))
 }
 
 fn assert_round_trip_golden(name: &str) {
@@ -115,10 +109,7 @@ fn v1_envelope_is_counted_separately() {
 
 #[test]
 fn unknown_schema_is_isolated_not_decoded_as_v2() {
-    let raw = fs::read_to_string(
-        workspace_root().join("qualification/contracts/invalid/agent-unknown-schema.json"),
-    )
-    .expect("invalid golden");
+    let raw = load_fixture("invalid/agent-unknown-schema.json");
     let parsed = parse_agent_sow_document("agent.proposals", &raw).unwrap();
     assert!(matches!(parsed, ParsedAgentSow::UnknownVersion { .. }));
     let mut stats = AgentSowVersionStats::default();

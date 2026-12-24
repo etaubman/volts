@@ -1,0 +1,1 @@
+{"schema":2,"topic":"agent.decisions","key":"ACCT-1:prop-42","generation":"01JFEXAMPLE","seq":13,"kind":"upsert","emittedAtMs":1796000000500,"agentId":"desk-supervisor","auditSeq":89,"data":{"proposalId":"prop-42","revision":3,"payloadDigest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","decidedBy":"operator-7","principalKind":"human"}}

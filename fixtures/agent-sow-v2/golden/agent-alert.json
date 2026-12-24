@@ -1,0 +1,1 @@
+{"schema":2,"topic":"agent.alerts","key":"ACCT-1:alert-9","generation":"01JFEXAMPLE","seq":14,"kind":"upsert","emittedAtMs":1796000000600,"agentId":"venue-triage","auditSeq":90,"data":{"accountId":"ACCT-1","alertId":"alert-9","severity":"warning","code":"VENUE_LATENCY","message":"XV2 ack p99 above budget"}}
