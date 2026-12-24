@@ -1558,6 +1558,51 @@ impl Engine {
         self.views_active
     }
 
+    /// Admin metadata without starting or advancing a live-view build.
+    pub(crate) fn views_passive_status(&self) -> serde_json::Value {
+        use serde_json::json;
+        let maintenance = if self.views_active {
+            "live"
+        } else if self.view_build.is_some() {
+            "building"
+        } else {
+            "inactive"
+        };
+        let join_feed_seq = self.join_feed.as_ref().map(|f| f.seq());
+        let join_cursor_seq = self.join_cursor.seq;
+        let join_feed_lag = if self.views_active && !self.join_right {
+            join_feed_seq.map(|s| s.saturating_sub(join_cursor_seq))
+        } else {
+            None
+        };
+        let join_lineage = if self.views_active {
+            json!({
+                "sourceWatermark": self.live_views.join.source_watermark(),
+                "publishedWatermark": self.live_views.join.published_watermark(),
+                "stale": self.live_views.join.is_stale(),
+                "groupedCompletedWatermark": self.live_views.grouped.completed_watermark(),
+                "groupedSourceWatermark": self.live_views.grouped.source_watermark(),
+            })
+        } else {
+            json!(null)
+        };
+        json!({
+            "generation": self.generation,
+            "maintenance": maintenance,
+            "committedOffset": self.state.committed_offset(),
+            "joinFeedSeq": join_feed_seq,
+            "joinCursorSeq": join_cursor_seq,
+            "joinFeedLag": join_feed_lag,
+            "joinStale": self.views_active && self.live_views.join.is_stale(),
+            "joinedRows": if self.views_active {
+                self.live_views.join.joined().len()
+            } else {
+                0usize
+            },
+            "joinLineage": join_lineage,
+        })
+    }
+
     /// Start maintaining live views, built from the current SOW within this call.
     pub fn activate_live_views(&mut self) {
         while !self.step_view_build(&mut None, usize::MAX) {}

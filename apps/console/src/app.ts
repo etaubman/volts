@@ -3,7 +3,7 @@ import {
   type WireMessage,
   type WireRow,
   SnapshotEpoch,
-  windowStats,
+  allWindowStats,
   type TradeEvent,
 } from "@volts/client";
 import StoreWorker from "./worker?worker";
@@ -84,6 +84,8 @@ import { liveTapeCells } from "./tape_cells.js";
 const TAPE_CAP = 400;
 const WS_PRESETS_KEY = "volts-console-ws-presets";
 const WS_ACTIVE_KEY = "volts-console-ws-active";
+const VIEWS_PIN_KEY = "volts-console-views-pin";
+const JOINED_UI_LIMIT = 200;
 const adminBase = brokerConfig.adminBase;
 
 type TapeRow = {
@@ -241,6 +243,13 @@ export function bootConsole(): void {
   let lastMetricsOkAt: number | null = null;
   let adminFetchAbort: AbortController | null = null;
   let totalMsgsOnActiveTopic = 0;
+  let viewsPinRefresh = localStorage.getItem(VIEWS_PIN_KEY) === "1";
+  let viewsTopicGeneration = "";
+  let viewsFetchInflight: { topic: string; generation: string } | null = null;
+  let viewsAbort: AbortController | null = null;
+  let viewsLineageDelayed = false;
+  let tradeEventsRevision = 0;
+  let analyticsCache: { revision: number; text: string } | null = null;
 
   function brokerPathHealth(): BrokerPathHealth {
     return {
@@ -302,7 +311,11 @@ export function bootConsole(): void {
     subscribersTableBody.innerHTML =
       '<tr><td colspan="7" class="empty-state">Subscribers loading…</td></tr>';
     policyEl.textContent = "Loading admin…";
-    joinLineageEl.textContent = "Loading views…";
+    joinLineageEl.textContent = "Views idle — open Views & Joins to activate";
+    viewsTopicGeneration = "";
+    viewsFetchInflight = null;
+    viewsAbort?.abort();
+    viewsAbort = null;
     paintClusterTopology();
     uiFlush.flushNow();
   }
@@ -336,6 +349,15 @@ export function bootConsole(): void {
     return `${adminBase}${path}`;
   }
 
+  function joinsPanelVisible(): boolean {
+    const panel = document.getElementById("panel-joins");
+    return !!panel && !panel.hidden && panel.classList.contains("active");
+  }
+
+  function shouldPollLiveViews(): boolean {
+    return joinsPanelVisible() || viewsPinRefresh;
+  }
+
   function showPanel(panelId: string): void {
     document.querySelectorAll(".view-panel").forEach((p) => {
       const el = p as HTMLElement;
@@ -346,6 +368,9 @@ export function bootConsole(): void {
     document.querySelectorAll(".nav-item").forEach((btn) => {
       btn.classList.toggle("active", btn.getAttribute("data-panel") === panelId);
     });
+    if (panelId === "panel-joins") {
+      void refreshViews();
+    }
   }
 
   function openInspector(): void {
@@ -1043,6 +1068,7 @@ export function bootConsole(): void {
       price: priceN,
       quantity: qtyN,
     });
+    tradeEventsRevision += 1;
     if (tradeEvents.length > 5_000) {
       tradeEvents.splice(0, tradeEvents.length - 4_000);
     }
@@ -1124,10 +1150,13 @@ export function bootConsole(): void {
   }
 
   function paintAnalytics(): void {
-    const symbols = new Set(tradeEvents.map((e) => e.symbol));
+    if (analyticsCache?.revision === tradeEventsRevision) {
+      analyticsSummary.textContent = analyticsCache.text;
+      return;
+    }
+    const statsBySymbol = allWindowStats(tradeEvents, 3600);
     const lines: string[] = [];
-    for (const sym of symbols) {
-      const stats = windowStats(tradeEvents, sym, 3600);
+    for (const [sym, stats] of statsBySymbol) {
       const vwap =
         stats.vwapMilli !== undefined
           ? (Number(stats.vwapMilli) / 10_000).toFixed(4)
@@ -1148,7 +1177,9 @@ export function bootConsole(): void {
           ).toFixed(1)
         : "—";
     lines.unshift(`fill_rate_pct=${fillRate} trades=${tradeEvents.length} vwap_window=3600s`);
-    analyticsSummary.textContent = lines.join("\n");
+    const text = lines.join("\n");
+    analyticsCache = { revision: tradeEventsRevision, text };
+    analyticsSummary.textContent = text;
   }
 
   function paintMetricsTable(): void {
@@ -1346,16 +1377,101 @@ export function bootConsole(): void {
     }
   }
 
-  async function refreshViews(): Promise<void> {
+  function paintPassiveViewsStatus(body: Record<string, unknown>): void {
+    const maintenance = String(body.maintenance ?? "unknown");
+    const joinedRows = body.joinedRows;
+    const stale = body.joinStale === true;
+    viewsLineageDelayed = stale || maintenance === "building";
+    const summary = {
+      passive: true,
+      maintenance,
+      generation: body.generation,
+      committedOffset: body.committedOffset,
+      joinedRows,
+      joinFeedLag: body.joinFeedLag,
+      joinStale: body.joinStale,
+      joinLineage: body.joinLineage ?? null,
+      delayed: viewsLineageDelayed,
+    };
+    joinLineageEl.textContent = JSON.stringify(summary, null, 2);
+  }
+
+  async function refreshViewsStatus(): Promise<void> {
+    if (shouldPollLiveViews()) {
+      return;
+    }
     try {
       const res = await fetch(
-        adminUrl(`/admin/v1/views?topic=${encodeURIComponent(activeTopic)}`),
+        adminUrl(`/admin/v1/views/status?topic=${encodeURIComponent(activeTopic)}`),
         adminFetchInit(),
       );
       const body = (await readJsonResponse(res)) as Record<string, unknown>;
       adminPathOk = true;
       lastAdminOkAt = Date.now();
-      joinLineageEl.textContent = JSON.stringify(body.joinLineage ?? {}, null, 2);
+      const gen = String(body.generation ?? "");
+      if (gen) {
+        viewsTopicGeneration = gen;
+      }
+      paintPassiveViewsStatus(body);
+    } catch (e) {
+      if ((e as Error).name === "AbortError") {
+        return;
+      }
+      adminPathOk = false;
+      joinLineageEl.textContent = "views status unavailable";
+    }
+  }
+
+  async function refreshViews(): Promise<void> {
+    if (!shouldPollLiveViews()) {
+      return;
+    }
+    const topic = activeTopic;
+    const statusRes = await fetch(
+      adminUrl(`/admin/v1/views/status?topic=${encodeURIComponent(topic)}`),
+      adminFetchInit(),
+    ).catch(() => null);
+    let generation = viewsTopicGeneration;
+    if (statusRes?.ok) {
+      const statusBody = (await readJsonResponse(statusRes)) as Record<string, unknown>;
+      generation = String(statusBody.generation ?? generation);
+      viewsTopicGeneration = generation;
+    }
+    if (
+      viewsFetchInflight &&
+      viewsFetchInflight.topic === topic &&
+      viewsFetchInflight.generation === generation
+    ) {
+      return;
+    }
+    viewsAbort?.abort();
+    viewsAbort = new AbortController();
+    const signal = viewsAbort.signal;
+    viewsFetchInflight = { topic, generation };
+    try {
+      const res = await fetch(
+        adminUrl(
+          `/admin/v1/views?topic=${encodeURIComponent(topic)}&joinedLimit=${JOINED_UI_LIMIT}`,
+        ),
+        { ...adminFetchInit(), signal },
+      );
+      const body = (await readJsonResponse(res)) as Record<string, unknown>;
+      if (topic !== activeTopic) {
+        return;
+      }
+      const responseGen = String(body.generation ?? generation);
+      if (responseGen !== viewsTopicGeneration && viewsTopicGeneration) {
+        viewsLineageDelayed = true;
+      }
+      adminPathOk = true;
+      lastAdminOkAt = Date.now();
+      const lineage = {
+        ...(body.joinLineage as Record<string, unknown>),
+        delayed: viewsLineageDelayed,
+        joinedRows: body.joinedRows,
+        joinedLimit: body.joinedLimit ?? JOINED_UI_LIMIT,
+      };
+      joinLineageEl.textContent = JSON.stringify(lineage, null, 2);
       const grouped = (body.grouped ?? []) as Record<string, unknown>[];
       patchTableBody(
         joinsGroupedBody,
@@ -1375,7 +1491,7 @@ export function bootConsole(): void {
       const joined = (body.joined ?? []) as Record<string, unknown>[];
       patchTableBody(
         joinedRowsBody,
-        joined.slice(0, 200).map((j, i) => ({
+        joined.map((j, i) => ({
           key: String(j.orderKey ?? i),
           cellsHtml: [
             esc(j.orderKey),
@@ -1386,12 +1502,17 @@ export function bootConsole(): void {
           ],
         })),
       );
+      viewsLineageDelayed = false;
     } catch (e) {
       if ((e as Error).name === "AbortError") {
         return;
       }
       adminPathOk = false;
       joinLineageEl.textContent = "views unavailable";
+    } finally {
+      if (viewsFetchInflight?.topic === topic && viewsFetchInflight.generation === generation) {
+        viewsFetchInflight = null;
+      }
     }
   }
 
@@ -1709,6 +1830,19 @@ export function bootConsole(): void {
   closeInspector();
   wireEndpoints();
   wireNavigation();
+  const viewsPinInput = document.getElementById("views-pin-refresh") as HTMLInputElement | null;
+  if (viewsPinInput) {
+    viewsPinInput.checked = viewsPinRefresh;
+    viewsPinInput.addEventListener("change", () => {
+      viewsPinRefresh = viewsPinInput.checked;
+      localStorage.setItem(VIEWS_PIN_KEY, viewsPinRefresh ? "1" : "0");
+      if (viewsPinRefresh) {
+        void refreshViews();
+      } else if (!joinsPanelVisible()) {
+        void refreshViewsStatus();
+      }
+    });
+  }
   wireCommandPalette();
   wireMetricCategoryChips();
 
@@ -1777,7 +1911,11 @@ export function bootConsole(): void {
       void refreshMonitor();
       void refreshAdminStats();
       void refreshAdminPanels();
-      void refreshViews();
+      if (shouldPollLiveViews()) {
+        void refreshViews();
+      } else {
+        void refreshViewsStatus();
+      }
     });
     localStorage.setItem(WS_PRESETS_KEY, JSON.stringify(presets));
   }
@@ -1848,7 +1986,15 @@ export function bootConsole(): void {
     totalMsgsOnActiveTopic = 0;
     sow = new SnapshotEpoch();
     void connect();
-    void refreshViews();
+    viewsTopicGeneration = "";
+    viewsFetchInflight = null;
+    viewsAbort?.abort();
+    viewsAbort = null;
+    if (shouldPollLiveViews()) {
+      void refreshViews();
+    } else {
+      void refreshViewsStatus();
+    }
   });
 
   wireSqlPresets();
@@ -2200,7 +2346,11 @@ export function bootConsole(): void {
     void refreshMetrics();
     void refreshMonitor();
     void refreshAdminStats();
-    void refreshViews();
+    if (shouldPollLiveViews()) {
+      void refreshViews();
+    } else {
+      void refreshViewsStatus();
+    }
   }, 1000);
 
   adminFetchAbort = new AbortController();
@@ -2213,7 +2363,7 @@ export function bootConsole(): void {
   setInterval(() => void refreshAdminPanels(), 8000);
   void refreshParityEvidence();
   setInterval(() => void refreshParityEvidence(), 12000);
-  void refreshViews();
+  void refreshViewsStatus();
   uiFlush.flushNow();
 }
 

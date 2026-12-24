@@ -221,7 +221,8 @@ When `VOLTS_ADMIN_TOKEN` is configured, include `Authorization: Bearer <token>` 
 | GET | `/admin/v1/stats?topic=` | Counters, per-topic SOW / eviction / expiry / WAL / checkpoint state, per-subscription queue depth, drops, slow-client backlog, coalescing and conflation |
 | GET | `/admin/v1/bookmarks` | Stored named bookmarks by topic |
 | GET | `/admin/v1/sow?topic=` | SOW rows for topic |
-| GET | `/admin/v1/views?topic=` | Grouped views / joins metadata |
+| GET | `/admin/v1/views/status?topic=` | Passive view maintenance metadata (does not activate views) |
+| GET | `/admin/v1/views?topic=` | Grouped views / joins metadata (activates views); optional `joinedLimit` (max 2,000) |
 | POST | `/admin/v1/sql` | Read-only SQL (`{"sql":"..."}`) |
 | POST | `/admin/v1/generation/bump` | Operator generation reset |
 | POST | `/admin/v1/disk-pressure` | Test hook for disk fencing |

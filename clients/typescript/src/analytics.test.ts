@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { windowStats, type TradeEvent } from "./analytics.js";
+import { allWindowStats, windowStats, type TradeEvent } from "./analytics.js";
 
 const fixture: TradeEvent[] = [
   { sourceSeq: 1n, symbol: "A", eventType: "TRADE", relSecs: -10, price: 90n, quantity: 5n },
@@ -16,6 +16,20 @@ test("section 12 window fixture", () => {
   assert.equal(w10.high, 103n);
   assert.equal(w10.low, 100n);
   assert.equal(w10.vwapMilli, 1_020_000n);
+});
+
+test("one-pass aggregation matches per-symbol scans", () => {
+  const symbols = new Set(fixture.map((e) => e.symbol));
+  const expected = new Map<string, ReturnType<typeof windowStats>>();
+  for (const sym of symbols) {
+    expected.set(sym, windowStats(fixture, sym, 10));
+  }
+  const got = allWindowStats(fixture, 10);
+  assert.equal(got.size, expected.size);
+  for (const [sym, stats] of expected) {
+    assert.deepEqual(got.get(sym), stats, sym);
+  }
+  assert.deepEqual([...got.keys()], ["A", "B"]);
 });
 
 test("ignore invalid and repeated trades without losing precision", () => {
