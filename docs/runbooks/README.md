@@ -18,4 +18,4 @@ cargo run --locked -p volts-xtask -- parity report --formats json,markdown
 
 ## Consolidated operator flows
 
-Daily startup, backup, failover, and troubleshooting: [`docs/operations/runbooks.md`](../operations/runbooks.md).
+See [operator procedures](../operations/runbooks.md) for daily startup, backup, failover and troubleshooting.

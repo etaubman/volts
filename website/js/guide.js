@@ -151,6 +151,33 @@
     passive: true
   });
 
+  // All programs are local to the guide. A shareable link selects both dimensions.
+  const recipes = all('#page-examples .recipe');
+
+  function showExample(fragment) {
+    const active = recipes.find(r => $('h2', r).id === fragment) || recipes[0];
+    const { language, task, tools } = active.dataset;
+    const choices = new Map();
+    for (const recipe of recipes) {
+      recipe.classList.toggle('is-current', recipe === active);
+      const lang = recipe.dataset.language;
+      if (!choices.has(lang) || recipe.dataset.task === task) choices.set(lang, recipe);
+    }
+    function option(recipe, label, selected) {
+      const a = document.createElement('a');
+      a.href = '#examples/' + $('h2', recipe).id;
+      a.textContent = label;
+      if (selected) a.setAttribute('aria-current', 'true');
+      return a;
+    }
+    $('#page-examples .languages').replaceChildren(...Array.from(choices, ([lang, recipe]) =>
+      option(recipe, recipe.dataset.label, lang === language)));
+    $('#page-examples .tasks').replaceChildren(...recipes.filter(r => r.dataset.language === language)
+      .map(r => option(r, r.dataset.title, r === active)));
+    $('.example-setup summary').textContent = 'Setup · Linux, Bash, Rustup and a C compiler. ' + tools;
+    document.title = active.dataset.label + ' · ' + active.dataset.title + ' · Volts';
+  }
+
   function route(first = false) {
     let [k, fragment] = location.hash.slice(1).split('/');
     if (k === 'main') {
@@ -167,7 +194,8 @@
       if (a.dataset.nav === k) a.setAttribute('aria-current', 'page');
       else a.removeAttribute('aria-current')
     });
-    document.title = k === 'home' ? 'VOLTS · User guide' : $('h1', section).textContent + ' · VOLTS';
+    document.title = k === 'home' ? 'Volts · User guide' : $('h1', section).textContent + ' · Volts';
+    if (k === 'examples') showExample(fragment);
     let nav = $('nav'),
       link = $('[aria-current="page"]', nav);
     if (link.offsetTop - nav.scrollTop < 15 || link.offsetTop - nav.scrollTop > nav.clientHeight - 52) nav.scrollTop = link.offsetTop - nav.clientHeight * .42;
@@ -179,7 +207,8 @@
         preventScroll: true
       })
     }
-    if (target) target.scrollIntoView({
+    if (k === 'examples') window.scrollTo(0, 0);
+    else if (target) target.scrollIntoView({
       block: 'start'
     });
     else window.scrollTo(0, 0);
@@ -220,6 +249,7 @@
         let body = '',
           node = h.nextElementSibling;
         while (node && node.tagName !== 'H2') {
+          if (k === 'examples' && node.classList.contains('codebox')) break;
           if (!node.classList.contains('licences-slot') && !node.querySelector('.license')) body += ' ' + node.textContent;
           node = node.nextElementSibling
         }
@@ -227,7 +257,7 @@
           k,
           group: label,
           title: h.textContent.replace(/#$/, ''),
-          label: '',
+          label: k === 'examples' ? h.closest('.recipe').dataset.task : '',
           hash: '#' + k + '/' + h.id,
           body: body.replace(/\s+/g, ' ').trim()
         });

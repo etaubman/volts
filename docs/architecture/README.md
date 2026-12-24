@@ -1,13 +1,13 @@
 # Architecture guides
 
-Volts is a standalone Rust messaging and live-state engine: SOW (state of the world), filtered pub/sub, durable journaling, Raft-backed replication, incremental views/joins, and a read-only SQL admin surface.
+Volts keeps the current row for each key and delivers changes to filtered subscriptions. A [working order](../wire-examples.md#session-lifecycle-json) illustrates how these fit together. A snapshot loads the row, a partial fill updates it, and a final fill removes it from the working-orders screen. The completed order stays in the topic.
 
-| Document | Contents |
+| Question | Where to look |
 |---|---|
-| [Core engine](core-engine.md) | `volts-model` oracle, broker engine, `TopicRegistry`, fan-out, tail optimizations |
-| [Replication & storage](../adr/0005-consensus.md) | Raft quorum, durable partition format (ADR 0004), recovery |
-| [Wire protocol](../protocol.md) | `flux.json.v1` / `flux.bin.v1`, commands, admin HTTP |
-| [Operations](../operations/README.md) | Deployment, metrics, qualification gates, runbooks |
-| [Operations Console](../console.md) | `apps/console` GUI |
+| How does a publish reach subscribers? | [Core engine](core-engine.md) covers the topic registry, routing, filter exits and delivery. |
+| What does a client put on the wire? | [Protocol reference](../protocol.md) covers the JSON WebSocket session, binary codec and HTTP endpoints. |
+| When can I trust a write after restart? | [Receipt levels](../RECEIPT_LEVELS.md), [partition format](../decisions/0004-r2-storage-format.md) and [recovery](../runbooks/recovery.md) cover the journal and checkpoints. |
+| Where is leadership decided? | [Broker leadership and log shipping](core-engine.md#cluster--raft-volts-raft-volts-cluster) describes live behavior. [ADR 0005](../adr/0005-consensus.md) covers the separate consensus design. |
+| How do I observe a running broker? | [Operations](../operations/README.md) covers deployment, metrics, qualification and runbooks. The [Operations Console](../console.md) offers a visual inspection path. |
 
-Repository map (crates): see [`AGENTS.md`](../../AGENTS.md).
+Use the [crate map](../../AGENTS.md#repository-layout) to find the implementation and the [runnable examples](../../examples/README.md) to test client behavior.

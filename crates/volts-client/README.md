@@ -1,10 +1,18 @@
 # Volts for Rust
 
-Run `./examples/run rust` from the repository root. The [complete example](../../examples/rust/first_order.rs) connects to a local broker, filters live orders by region, publishes a document, checks its receipt and reads the matching subscriber event.
+Use `FailoverClient` to follow a topic, resume from a bookmark and keep writes in flight across leader changes. The [first order](../../examples/rust/first_order.rs) subscribes to future EMEA orders, publishes a new one and checks both the delivered document and its offset.
+
+Run from the repository root with the [local broker build tools](../../examples/README.md).
+
+```sh
+./examples/run rust
+```
+
+Look for `ACK` and `UPSERT` with the same key and offset. The launcher stops its temporary broker on exit. [Explore the Rust examples](../../examples/README.md#rust) to try a quote update, a filter exit, replay or a pipeline of writes.
 
 ## Use the client in another crate
 
-For an application next to a checkout called `volts`, add these dependencies to its `Cargo.toml`. Adjust the relative path for your directory layout.
+For a Tokio application next to a checkout called `volts`, add these dependencies to its `Cargo.toml`. Adjust the path to suit your directory layout.
 
 ```toml
 [dependencies]
@@ -13,15 +21,50 @@ tokio = { version = "1", features = ["macros", "rt", "time"] }
 serde_json = "1"
 ```
 
-Copy the example to `src/main.rs`, start the [development broker](../../README.md#keep-a-broker-running) and run `cargo run` in your application. The client uses plain `ws://`. Keep it on a trusted loopback or private transport. The failover client can follow a leader URL supplied by the broker, so only configure trusted brokers.
+Copy [first_order.rs](../../examples/rust/first_order.rs) to `src/main.rs`. Start a [development broker](../../README.md#keep-a-broker-running) and run `cargo run` in your application. The example defaults to `ws://127.0.0.1:9000/v1/ws`. Set `VOLTS_WS_URL` to choose another endpoint.
+
+`FailoverConfig::new([url])` accepts one or more candidate leaders. The client uses plaintext `ws://` and can follow a leader URL supplied by the broker. Use trusted endpoints over loopback or a secure tunnel, especially when passing credentials with `with_token`.
 
 ## Select a starting point
 
-`FailoverClient::connect(FailoverConfig::new([url]))` finds a primary. Use `Start::Now` for future changes or `Start::After(offset)` to replay retained changes after a known commit. The typed client uses bookmarks. The [JSON example](../../examples/javascript/first-order.mjs) shows how to request an initial state snapshot over the wire.
+Pass the starting point as the last argument to `subscribe(sid, topic, filter, start)`. Use a distinct `sid` per subscription.
 
-- `publish` and `delete` wait for a receipt. Inspect both `offset` and `achieved`.
-- `next_event` returns updates, removals and failover information. Handle `Diverged` by rebuilding any state based on the old history. A revoked subscription needs new authorization.
-- For higher throughput, pair `submit` with `next_outcome` and drain live events. See the [pipelined example](examples/pipelined_publish.rs). The client rejects new writes when its queues fill.
-- `decode_binary_frame` and `decode_golden_payload` work on binary data independently of the JSON session.
+| Goal | Starting point |
+|---|---|
+| Follow future changes | `Start::Now` begins after the current head. |
+| Recover missed changes | `Start::After(offset)` replays changes strictly after the saved offset, then continues live. See [replay.rs](../../examples/rust/replay.rs). |
+| Read all retained changes | `Start::After(0)` begins at the oldest retained change. |
 
-Run `cargo test --locked -p volts-client` for the scripted failover and framing tests. Build the API reference with `cargo doc --locked -p volts-client --no-deps`.
+For an initial snapshot of current rows, see the [JSON WebSocket example](../../examples/javascript/first-order.mjs). The typed subscription API uses bookmarks.
+
+Call `next_event(wait)` and route `Upsert` and `Remove` by `sid` and key. `Ok(None)` means the wait expired. Save each processed offset with your application state. The client's `delivered(sid)` tracks the subscription position and may advance before your application commits its work.
+
+## Publish and collect receipts
+
+`publish` and `delete` wait for a receipt. Use `offset` to identify the commit and `achieved` to check [durability](../../docs/RECEIPT_LEVELS.md).
+
+For a [bounded pipeline](../../examples/rust/pipeline.rs), store each sequence returned by `submit` or `submit_delete`. Collect a `WriteOutcome` for each sequence using `next_outcome(wait)` and check `result`. Keep draining until you account for every sequence. `outstanding()` counts unanswered writes only, so completed outcomes may still be waiting.
+
+By default the client allows 256 unanswered writes, 4 MiB of encoded requests and 65,536 queued events. A single larger write can travel alone. On `ClientError::Backlogged`, drain events or outcomes before resubmitting the unsent write.
+
+## Recover after a connection change
+
+The default request timeout is 5 seconds. The client searches for a leader for up to 15 seconds and retries unanswered writes using the same producer ID and sequence.
+
+| Signal | Action |
+|---|---|
+| `Event::FailedOver` | Record the new leader and epoch. The client resumes subscriptions automatically. |
+| `Event::Diverged` | Rebuild state based on the old history. The new leader's log ends before a previously delivered offset. |
+| `Event::Revoked` or `ClientError::AuthRevoked` | Check permissions and credentials before reconnecting or resubscribing. |
+| `ClientError::Rejected` | Inspect the returned JSON for the refusal and correct the request. |
+| `ClientError::NoLeader` or `Timeout` during a write | Reconcile the result before issuing another write. `abandon_outstanding()` stops retries and returns sequences whose outcomes remain unknown. |
+
+## Test and inspect the API
+
+Run `cargo test --locked -p volts-client` for the scripted failover and framing tests. Build the API reference with `cargo doc --locked -p volts-client --no-deps`. The binary helpers `decode_binary_frame` and `decode_golden_payload` work independently of a live session.
+
+The [throughput example](examples/pipelined_publish.rs) compares sequential publishing with windows of 8, 32 and 128. Use a disposable development broker. This command writes 80,000 updates to `example.pipelined`.
+
+```sh
+cargo run --locked --release -p volts-client --example pipelined_publish -- ws://127.0.0.1:9000/v1/ws
+```

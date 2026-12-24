@@ -1,6 +1,8 @@
 # Configuration schema reference
 
-All settings for `volts-broker` (also `voltsd` entrypoint). Sources: CLI (`main.rs`), `BrokerConfig` (`config.rs`), `VoltsMemoryProfile` (`volts-model`), and environment overrides.
+Use the [broker CLI](../crates/volts-broker/src/main.rs) for a running service and [`BrokerConfig`](../crates/volts-broker/src/config.rs) when embedding it. To see flags for this checkout, run `cargo run --locked -p volts-broker -- --help` from the repository root.
+
+The default process serves volatile state on loopback. Supply distinct numeric IP and port pairs for the WebSocket and admin listeners. Check `GET /startupz` for generation, profile, demo mode and durability before admitting traffic.
 
 ## CLI flags (`volts-broker`)
 
@@ -9,8 +11,8 @@ All settings for `volts-broker` (also `voltsd` entrypoint). Sources: CLI (`main.
 | `--ws-bind` | `127.0.0.1:9000` | Client WebSocket listen address |
 | `--admin-bind` | `127.0.0.1:9100` | Admin HTTP listen address |
 | `--profile` | `dev` | `dev` \| `prod` \| `hardened` (`RuntimeProfile`) |
-| `--data-dir` | none | Enables durable WAL; single-writer lock |
-| `--cluster-dir` | none | Raft metadata directory |
+| `--data-dir` | none | Enables the write-ahead log (WAL) and acquires a single-writer lock |
+| `--cluster-dir` | none | Shared lock and leadership files for the [local cluster harness](operations/deployment.md#cluster) |
 | `--cluster-node-id` | `1` | u32 node id |
 | `--checkpoint-interval-secs` | `30` | Durable checkpoint timer |
 | `--checkpoint-every-commits` | `5000` | Checkpoint after N commits |
@@ -18,7 +20,7 @@ All settings for `volts-broker` (also `voltsd` entrypoint). Sources: CLI (`main.
 | `--memory-profile` | env-driven | `desktop-8g` name |
 | `--replicate-from` | none | Replica of primary `ws://host:port` admin URL |
 | `--promote-after-ms` | none | Auto-promote after primary outage (split-brain risk) |
-| `--replication-sync-ack` | false | Durable ACK after one replica has written the entry to its journal file (not fsynced) |
+| `--replication-sync-ack` | false | Wait for one replica to write its journal file. Remote fsync can still be pending |
 | `--replication-sync-timeout-ms` | `1000` | Sync-ack timeout (min 1 ms) |
 | `--replica-stall-after-ms` | `5000` | A behind replica that acknowledges no progress this long is reported stalled (min 1 ms) |
 | `--auth-file` | none | JSON principals file |
@@ -27,7 +29,9 @@ All settings for `volts-broker` (also `voltsd` entrypoint). Sources: CLI (`main.
 | `--demo` | false | Seed an in-memory demo on the configured ports |
 | `--demo-seed` | `42` | Showcase RNG seed |
 
-`--replicate-from` cannot combine with `--cluster-dir`. `--replication-sync-ack` requires `--data-dir`.
+`--replicate-from` cannot combine with `--cluster-dir`. `--replication-sync-ack` requires `--data-dir`. A timeout can follow a local commit. See [replication and promotion](runbooks/multi-site-dr.md).
+
+Run [demo mode](OPERATOR_RUNBOOK.md) separately. It switches to volatile state and disables reload polling. Startup can still acquire a data directory lock before applying demo settings.
 
 ## `BrokerConfig` fields (library / runtime)
 
@@ -42,8 +46,8 @@ All settings for `volts-broker` (also `voltsd` entrypoint). Sources: CLI (`main.
 | `delivery_queue_capacity` | `16` (profile-scaled) | Per-session queue depth |
 | `checkpoint_policy` | 30s / 5000 commits / retain 2 | Durable checkpoints |
 | `slow_client` | `drop_newest`, backlog 0 | Default slow-consumer policy |
-| `topic_hold_max_bytes` | `DEFAULT_TOPIC_HOLD_BYTES` | Per-topic hold behind full queues |
-| `join_right_topic` | join feed default | Right side of live join |
+| `topic_hold_max_bytes` | 256 MiB | Per-topic hold behind full queues |
+| `join_right_topic` | `securities` | Right side of live join |
 | `replication` | none | Optional replica config |
 | `replication_sync_ack` | none | Optional sync duration |
 | `replica_stall_after` | 5 s | Stall interval for replica lag reporting |
@@ -54,28 +58,34 @@ All settings for `volts-broker` (also `voltsd` entrypoint). Sources: CLI (`main.
 | `admin_token` | none | Admin bearer token |
 | `demo` | none | `DemoConfig` when `--demo` |
 
-`with_profile(dev)` applies `VoltsMemoryProfile` retention and queue sizes. `validate_profile()` runs `RuntimeProfileConfig::validate()`.
+These library defaults precede CLI sizing. A default CLI process applies the [memory profile](#memory-profile-presets-voltsmemoryprofile) and starts with 8,192 retained entries, 8,192 keys and 256 queue slots.
 
 ## Environment variables
 
 ### Broker / runtime
 
+- Explicit CLI values take precedence for auth and TLS paths, upstream URL and promotion delay.
+- Valid checkpoint, replication timeout and stall interval environment values override their CLI flags. Invalid numeric environment values can silently fall back to defaults.
+- Either the CLI flag or the corresponding truthy environment value enables demo mode or synchronous replication acknowledgements.
+
 | Variable | Overrides | Bounds / values |
 |---|---|---|
+| `VOLTS_DEMO` | Demo mode | `1`, `true`, `on`, `yes` |
 | `VOLTS_MEMORY_PROFILE` | Base profile | `desktop-8g`, `desktop_8g` |
 | `VOLTS_MEMORY_BUDGET_MB` | Budget-derived profile | usize > 0 |
 | `VOLTS_VOLATILE_RETENTION_ENTRIES` | Retention | max(64, n) |
 | `VOLTS_SOW_MAX_KEYS` | SOW cap | max(1, n) |
 | `VOLTS_SLOW_CLIENT_POLICY` | Slow policy | `drop_newest`, `drop_oldest`, `disconnect` |
 | `VOLTS_SLOW_CLIENT_BACKLOG` | Backlog size | usize |
-| `VOLTS_TOPIC_HOLD_MAX_BYTES` | Topic hold | usize |
-| `VOLTS_JOIN_RIGHT_TOPIC` | Join topic | string |
-| `VOLTS_LIVE_VIEW_TOPICS` | Topics whose live views are built before the broker reports ready; other topics build theirs when a view is first asked for | comma-separated topic names |
-| `VOLTS_SNAPSHOT_CATCHUP_BYTES` | Replay barrier | usize (via memory profile) |
-| `VOLTS_RETENTION_BYTES_PER_TOPIC` | Volatile byte cap | usize |
-| `VOLTS_WAL_RETAIN_ENTRIES` | WAL history | u64 |
+| `VOLTS_TOPIC_HOLD_MAX_BYTES` | Topic hold | Bytes, 0 removes the limit |
+| `VOLTS_JOIN_RIGHT_TOPIC` | Join topic | Empty disables the feed |
+| `VOLTS_LIVE_VIEW_TOPICS` | Build these live views before readiness. Other views build on demand | comma-separated topic names |
+| `VOLTS_SNAPSHOT_CATCHUP_BYTES` | Replay barrier | Bytes, 0 removes the limit |
+| `VOLTS_RETENTION_BYTES_PER_TOPIC` | Volatile byte cap | 0 removes the byte limit |
+| `VOLTS_WAL_RETAIN_ENTRIES` | WAL history | 0 keeps all entries |
 | `VOLTS_WAL_SEGMENT_BYTES` | Segment roll | min 4096 |
-| `VOLTS_WAL_SYNC_MODE` | Sync behavior | `inline`/`sync`/`always`, `deferred`/`background`/`async` |
+| `VOLTS_WAL_SYNC_MODE` | Sync behavior | Deferred by default. `inline`/`sync`/`always`, `deferred`/`background`/`async` |
+| `VOLTS_REQUIRE_REPLICA_DURABLE` | Sync mode validation | Rejects inline WAL sync with `--replication-sync-ack` when enabled |
 | `VOLTS_CHECKPOINT_INTERVAL_SECS` | Checkpoint timer | u64 |
 | `VOLTS_CHECKPOINT_EVERY_COMMITS` | Checkpoint commits | u64 |
 | `VOLTS_CHECKPOINT_RETAIN` | Checkpoint retain | usize |
@@ -91,7 +101,7 @@ All settings for `volts-broker` (also `voltsd` entrypoint). Sources: CLI (`main.
 | `VOLTS_HELLO_TIMEOUT_SECS` | HELLO | min 1 |
 | `VOLTS_RELOAD_POLL_MS` | File poll | `0` disables poll |
 | `VOLTS_ADMIN_TOKEN` | Admin auth | secret (prefer file) |
-| `VOLTS_ADMIN_TOKEN_FILE` | Admin auth file | path |
+| `VOLTS_ADMIN_TOKEN_FILE` | Admin auth file | Takes precedence. A blank token disables the check |
 | `VOLTS_DISK_PRESSURE` | `1` forces pressure flag | test hook |
 | `RUST_LOG` | Tracing | see `log_filter()` |
 
@@ -105,7 +115,6 @@ All settings for `volts-broker` (also `voltsd` entrypoint). Sources: CLI (`main.
 | `VOLTS_SOAK_FULL` | Full soak profile |
 | `VOLTS_FAILPOINT` | Storage fault injection (tests) |
 | `VOLTS_FORCE_SHM_ONLY` | SHM transport tests |
-| `VOLTS_TRANSPORT` | `tcp` to disable SHM |
 | `REFERENCE_ENDPOINT` | Optional endpoint for comparison with a reference broker |
 
 ### Docker compose (`docker-compose.yml`)
@@ -133,11 +142,14 @@ Pass `--seed` before the `stream` subcommand. The simulator image supplies `--ur
 
 ## Memory profile presets (`VoltsMemoryProfile`)
 
-| Preset | budget_mb | volatile_retention_entries (approx) | snapshot_catchup_bytes |
-|---|---|---|---|
-| `ci_defaults()` | 512 | 8_192 | 64 MiB |
-| `desktop_8g()` | 8192 | 2_000_000 | 512 MiB |
-| `from_budget_mb(n)` | n | scaled ~25% budget / 512 B | scaled |
+Choose `--memory-profile desktop-8g` for the named desktop preset. Otherwise `VOLTS_MEMORY_PROFILE` can select it. A positive `VOLTS_MEMORY_BUDGET_MB` derives a scaled profile when no preset is selected. Setting the budget to 8192 can give different limits from the named preset.
+
+| [Preset](../crates/volts-model/src/memory_profile.rs) | Budget (MiB) | Retained entries | Queue slots | Snapshot catch-up | WAL entries |
+|---|---:|---:|---:|---:|---:|
+| `ci_defaults()` | 512 | 8,192 | 256 | 64 MiB | 1,000,000 |
+| `desktop_8g()` | 8,192 | 2,000,000 | 65,536 | 512 MiB | 4,000,000 |
+
+Treat the budget as a sizing input. Track actual memory with `gauges.processRssBytes`. Set `VOLTS_SOW_MAX_KEYS` separately when changing volatile retention.
 
 ## Auth file JSON schema
 
@@ -147,16 +159,15 @@ Pass `--seed` before the `stream` subcommand. The simulator image supplies `--ur
     {
       "id": "string",
       "tenant": "string",
-      "roles": ["publisher"],
+      "roles": ["writer"],
       "topics": ["orders", "agent.*"],
-      "tokens": ["bearer-secret"],
-      "tokenSha256": ["optional-prehashed"]
+      "tokens": ["replace-with-long-random-secret"]
     }
   ]
 }
 ```
 
-Revocation and admin mutations persist under `--data-dir` (see [`SECURITY_AND_AUTH.md`](SECURITY_AND_AUTH.md)).
+Supply precomputed fingerprints in `tokenSha256` if preferred. Revocation and admin mutations persist under `--data-dir` (see [`SECURITY_AND_AUTH.md`](SECURITY_AND_AUTH.md)).
 
 ## Related
 

@@ -4,7 +4,18 @@
 
 `GET /metrics` and `GET /stats` on the **admin** listener return JSON (`CounterSnapshot` from `crates/volts-broker/src/metrics.rs`).
 
-Example fields:
+Start with these read-only requests against a local broker. The probes and JSON counters are accessible even when the admin API requires a token.
+
+```bash
+curl -fsS http://127.0.0.1:9100/startupz
+curl -fsS http://127.0.0.1:9100/readyz
+curl -fsS http://127.0.0.1:9100/metrics | jq '{
+  generation, received, rejected, committed, checkpoint_failures,
+  wal, slow_clients, snapshot_overruns, replicas: .gauges.replicas
+}'
+```
+
+Compare counters over the same interval, accounting for process restarts. One commit may reach many sessions. Use the authenticated [admin path](../SECURITY_AND_AUTH.md#admin-api-authentication) for per-topic detail.
 
 | Field | Meaning |
 |---|---|
@@ -19,32 +30,35 @@ Example fields:
 | `rendered` | UI render counter (console instrumentation) |
 | `generation` | Active broker generation string |
 | `retention_floor` | Volatile replay floor offset |
-| `recovery_status` | e.g. `live`, `catch_up` |
-| `gauges.replicationLagEntriesMax` | On a primary, the most entries any replica has not acknowledged (head minus acknowledged offset); on a replica, how far it is behind |
-| `gauges.replicaLagEntries`, `gauges.replicaLagBytes`, `gauges.replicaLastAckAgeMs` | Worst replica stream on a primary: the maximum across every `(replica, topic, stream)`, never a sum |
+| `recovery_status` | Replay position such as `live` or `catch_up` |
+| `gauges.replicationLagEntriesMax` | On a primary, the most entries any replica has not acknowledged (head minus acknowledged offset). On a replica, how far it is behind |
+| `gauges.replicaLagEntries`, `gauges.replicaLagBytes`, `gauges.replicaLastAckAgeMs` | Maximum on a primary across every `(replica, topic, stream)`, never a sum |
 | `gauges.replicasStalled` | Connected replicas that are behind and acknowledged no progress for `--replica-stall-after-ms` |
-| `gauges.replicationEpoch`, `gauges.replicas[]` | Leader epoch, and one row per replica stream: `replica` (connection), `node`, `epoch`, `topic`, `stream`, `head`, `sent`, `acked`, `replicaLagEntries`, `replicaLagBytes`, `replicaAckLevel`, `replicaLastAckAgeMs`, `state` (`live`, `catching_up`, `stalled`) and the last batch's entries and byte budget |
-| `checkpoints`, `checkpoint_failures` | Checkpoints written and failed; the reason is `checkpointError` per topic in `/admin/v1/stats` |
-| `instrumentation` | Queue telemetry; `allocation` is `null` because the broker does not measure its allocator (use `gauges.processRssBytes` for memory) |
+| `gauges.replicationEpoch`, `gauges.replicas[]` | Leader epoch, and one row per replica stream with `replica` (connection), `node`, `epoch`, `topic`, `stream`, `head`, `sent`, `acked`, `replicaLagEntries`, `replicaLagBytes`, `replicaAckLevel`, `replicaLastAckAgeMs`, `state` (`live`, `catching_up`, `stalled`) and the last batch's entries and byte budget |
+| `wal.syncRetries`, `wal.syncFailures`, `wal.fencedLanes` | Local sync retries, failed syncs and fenced write lanes |
+| `checkpoints`, `checkpoint_failures` | Checkpoints written and failed. The reason is `checkpointError` per topic in `/admin/v1/stats` |
+| `instrumentation` | Queue telemetry. `allocation` is `null` because the broker does not measure its allocator (use `gauges.processRssBytes` for memory) |
 
 ## Health
 
 | Path | Use |
 |---|---|
-| `/healthz` | Process up |
-| `/readyz` | Ready for traffic (not shutting down); `replication` lists role, epoch and stalled replicas |
+| `/healthz` | Process liveness |
+| `/livez` | Returns 503 during drain or before readiness |
+| `/startupz` | Generation, topic count, profile, demo and durability |
+| `/readyz` | Returns 200 when ready. The field `replication` lists role, epoch and stalled replicas |
 
 ## Suggested alerts
 
 | Signal | Likely cause | First action |
 |---|---|---|
-| `readyz` not 200 | Shutdown or boot in progress | Check logs; verify single `data_dir` lock |
-| `gauges.replicasStalled` > 0 | A replica is connected but not acknowledging | `readyz` `replication.stalled` names it; check that host's disk and `GET /admin/v1/replication` |
-| `rejected` / `received` ratio spike | Policy epoch drift or bad publishers | Compare `GET /admin/v1/policy` epoch vs clients |
-| `recovery_status` stuck | Durable replay backlog | Inspect partition dir; run digest CLI (see [recovery](../runbooks/recovery.md)) |
-| `checkpoint_failures` rising | A topic cannot write its checkpoint, so its journal keeps growing | Read `checkpointError` and `uncheckpointedEntries` for the topic in `/admin/v1/stats`; the broker retries every 5 s |
-| `enqueued` ≫ `transmitted` | Slow consumers | Inspect subscription count; enable conflation; scale consumers |
-| Disk pressure hook active | `VOLTS_DISK_PRESSURE` or real ENOSPC | Free disk; verify checkpoint cadence |
+| `readyz` not 200 | Shutdown or boot in progress | Check logs and verify single `data_dir` lock |
+| `gauges.replicasStalled` > 0 | A replica is connected but not acknowledging | `readyz` `replication.stalled` names it. Check that host's disk and `GET /admin/v1/replication` |
+| Rejections rise relative to received frames | Invalid requests or missing permissions | Check client error codes and `GET /admin/v1/policy` |
+| `wal.syncFailures` or `wal.fencedLanes` rises | Failed storage sync | Pause writes, inspect logs and follow [recovery](../runbooks/recovery.md) |
+| `checkpoint_failures` rising | A topic cannot write its checkpoint, so its journal keeps growing | Read `checkpointError` and `uncheckpointedEntries` for the topic in `/admin/v1/stats`. The broker retries every 5 s |
+| Rising `slow_clients` counters | Subscribers falling behind | Inspect queue depth and subscriber throughput before tuning backlog |
+| Disk pressure | `VOLTS_DISK_PRESSURE` or real ENOSPC | Check free space and checkpoint cadence. Preserve the journal |
 
 ## Grafana / Prometheus
 

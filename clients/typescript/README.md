@@ -1,8 +1,18 @@
 # Volts for TypeScript
 
-The client uses the runtime's WebSocket API and ships as an ES module with TypeScript declarations. From the repository root, run `./examples/run typescript` for a temporary broker and a [filtered order subscription](../../examples/typescript/orders.mts) on Node.js 24+. The [JavaScript example](../../examples/javascript/first-order.mjs) walks through the wire protocol with no package dependencies.
+The [order example](../../examples/typescript/orders.mts) builds a filtered view from a snapshot, publishes a fill and checks that the live row advances to the acknowledged version. Run it from the repository root with Node.js 24, npm and the [local broker build tools](../../examples/README.md).
+
+```sh
+./examples/run typescript
+```
+
+Look for `Snapshot` and `Live` with the same key. The fill moves from `0` to `25`. To use a [running development broker](../../examples/README.md#use-a-broker-you-started), run `VOLTS_WS_URL=ws://127.0.0.1:9000/v1/ws ./examples/typescript/run.sh`. For the underlying JSON exchange, see the [plain JavaScript walkthrough](../../examples/javascript/first-order.mjs).
+
+[Explore the TypeScript examples](../../examples/README.md#typescript) to update a quote, select working orders, observe a filter exit or recover a missed fill by bookmark.
 
 ## Install from a local checkout
+
+Build the ES module and TypeScript declarations in this repository.
 
 ```sh
 cd clients/typescript
@@ -11,18 +21,56 @@ npm run build
 npm test
 ```
 
-Run `npm run coverage` in the same directory with Node.js 24 to rebuild and report V8 line, branch and function coverage for the compiled SDK. Tests import the public entry point and exercise all runtime modules.
+Run `npm run coverage` in that directory to rebuild and measure V8 line, branch and function coverage. In your application, run `npm install /path/to/volts/clients/typescript` with the absolute path to the built package. The client uses the runtime's WebSocket API.
 
-In a separate application, run `npm install /path/to/volts/clients/typescript` after the build. Import the local package with `import { VoltsSession } from "@volts/client"`. This checkout uses no published package.
+## Take a filtered snapshot
+
+With a local development broker on port 9000, run this in an ES module. Install the delivery handler and the completion wait before subscribing. A fast broker can send the whole snapshot before the `subscribe` promise settles.
+
+```ts
+import { VoltsSession, VersionedSnapshotEpoch } from "@volts/client";
+
+const session = new VoltsSession({
+  url: "ws://127.0.0.1:9000/v1/ws",
+  hello: { rid: "hello", client: "my-app" },
+});
+const view = new VersionedSnapshotEpoch();
+const sid = "book";
+try {
+  await session.open();
+  session.onData(frame => {
+    if (frame.sid === sid) view.apply(frame);
+  });
+  const [, accepted] = await Promise.all([
+    session.waitFor(m => m.sid === sid && m.op === "SNAPSHOT_END"),
+    session.subscribe(sid, "orders", "/region = 'EMEA'"),
+  ]);
+  if (!view.isComplete() || view.needsResync()) throw new Error("Incomplete view");
+  console.log(view.rows.size, "EMEA orders");
+  if (accepted.epoch !== undefined) await session.unsubscribe(sid, accepted.epoch);
+} finally {
+  session.close();
+}
+```
+
+An empty topic gives a complete view with zero rows. Keep the session and subscription open to apply live changes. Use one reducer per subscription. A jump in `dseq` signals a delivery gap. A key's version can legitimately skip numbers when other keys change.
 
 ## Session lifecycle
 
-- Construct `new VoltsSession({ url, hello: { rid: "hello", client: "my-app" } })` and await `session.open()` for a v1 WELCOME. For a protected broker use `wss://` and supply `hello.token`.
-- `await session.publish(topic, key, data)` returns an ACK. `await session.subscribe(sid, topic, where)` returns ACCEPTED for a snapshot and live subscription. Pass its epoch to `session.unsubscribe(sid, epoch)`. These helpers generate `sdk-...` request IDs and throw `VoltsError` on refusals. Inspect `error.frame` for details.
-- `session.send(frame)` waits for the first reply with the same `rid`. Use unique string IDs and check `reply.op`, including `ERROR`. Sending without an ID resolves with `UNKNOWN` immediately.
-- `session.onData(handler)` observes all frames, including replies. Its return value removes the handler. Route by `sid` before applying a frame to `VersionedSnapshotEpoch`. Inspect `onRepair` or `needsResync()` before using the resulting view.
-- Register `session.waitFor(predicate)` before sending a request to observe a particular future frame. A publisher ACK and the corresponding live change can arrive in either order.
-- Opening, sending with an ID and waiting for a delivery each time out after 10 seconds by default. Override with `timeoutMs`. A timed out write may still have committed.
-- Call `session.close()` in a finally block. A disconnect rejects pending waits. Create a new session and resubscribe for a fresh snapshot when reconnecting.
+| Call | What to expect |
+|---|---|
+| `open()` | Creates the socket and validates the v1 `WELCOME`. Supply `hello.token` over `wss://` for a protected broker. |
+| `publish(topic, key, data)` | Sends a full document and returns its `ACK`. Check `achieved` for [durability](../../docs/RECEIPT_LEVELS.md). |
+| `subscribe(sid, topic, where)` | Returns `ACCEPTED`. Use its `epoch` to unsubscribe later. |
+| `onData(handler)` | Observes every incoming frame, including replies. Call the returned function to detach the handler. |
+| `waitFor(predicate)` | Resolves on a future match. Register the wait before triggering the operation. An update can precede its `ACK`. |
+| `send(frame)` | Returns the first reply with the same `rid`, including `ERROR`. Without an ID it resolves immediately with `UNKNOWN`. |
+| `close()` | Rejects pending waits and closes the socket. Create a new session for the next connection. |
 
-Wire offsets and versions may exceed the safe integer range. Keep them as strings or use `BigInt`. The row declarations assume string fields. Validate values when consuming documents containing other JSON types.
+The command helpers generate `sdk-…` request IDs and reject unexpected replies with `VoltsError`. Inspect `error.frame` for details. When sending raw frames, use distinct string IDs and check `reply.op`. Each open, request and delivery wait defaults to 10 seconds. Set `timeoutMs` to change this. A timed-out write may have committed.
+
+## Repair a live view
+
+Pass `onRepair` to [VersionedSnapshotEpoch](src/versioned_reducer.ts) to learn when a key needs a fresh image or the view needs a full snapshot. The application initiates recovery. Check `isPaused(key)` and `needsResync()` before presenting data as current. After a disconnect, open a new session and resubscribe.
+
+Offsets and versions can exceed JavaScript’s safe integer range. Keep them as strings or convert them to `BigInt`. The row types assume string fields. Validate any numeric or nested values in actual documents.

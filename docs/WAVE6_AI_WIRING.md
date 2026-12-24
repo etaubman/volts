@@ -1,4 +1,4 @@
-# Wave 6 — cross-stack live AI wiring (VOLTS)
+# Wave 6 — live AI integration with Volts
 
 Brief contract for operators and integrators. Full catalog: [`AI_SOW_TOPICS.md`](AI_SOW_TOPICS.md).
 

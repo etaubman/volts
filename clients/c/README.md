@@ -1,12 +1,14 @@
 # Volts for C
 
-The [C header](../../crates/volts-ffi/include/volts.h) exposes blocking JSON WebSocket sessions and binary frame decoding. To try it on Linux, install Rust with Cargo and a C11 compiler, then run this from the repository root.
+The [C header](../../crates/volts-ffi/include/volts.h) exposes blocking JSON WebSocket sessions and binary frame decoding. Run the [order example](../../examples/c/orders.c) from the repository root with a C11 compiler and the [local broker build tools](../../examples/README.md).
 
 ```sh
 ./examples/run c
 ```
 
-The [orders example](../../examples/c/orders.c) creates a unique order, subscribes to that key, reads its snapshot, publishes a fill and checks that the live update and ACK have the same offset. The launcher stops the local broker when the client exits. To use an existing development broker, run `VOLTS_WS_URL=ws://127.0.0.1:9000/v1/ws ./examples/c/run.sh`. This writes to `orders`.
+Look for `Snapshot`, `Live` and `ACK`. The program creates an order, reads its snapshot and checks that the fill and its acknowledgement have the same offset. The launcher stops the temporary broker when the client exits. [Explore the C examples](../../examples/README.md#c) to update a quote, select rows, observe a filter exit or replay from a bookmark.
+
+To write to `orders` on an existing development broker, run `VOLTS_WS_URL=ws://127.0.0.1:9000/v1/ws ./examples/c/run.sh`.
 
 ## Link a program
 
@@ -18,17 +20,29 @@ cc -std=c11 -Icrates/volts-ffi/include examples/c/orders.c \
   -Ltarget/release -lvolts_ffi -Wl,-rpath,"$PWD/target/release" -o target/release/orders-c
 ```
 
-For your own project, include `volts.h`, link `libvolts_ffi` and make the matching shared library available to the loader at runtime. The binary decoder works without a broker.
+For your own project, include `volts.h`, link `libvolts_ffi` and make the matching shared library available to the loader at runtime. Set `CC` to choose a compiler for the launcher. The binary decoder works without a broker.
 
 ## Session contract
 
-- Call `volts_session_open(url, token, timeout_ms)` with a positive timeout. It completes HELLO/WELCOME or returns NULL. Pass NULL for anonymous access. The transport supports plaintext `ws://` only. Use a trusted local connection or a secure tunnel for credentials.
-- `volts_session_welcome(session)` returns the handshake JSON with the session ID and negotiated limits. This string is borrowed until close.
-- Use one caller per session at a time. All input strings are NUL-terminated UTF-8. The timeout applies separately to connection setup and each blocking I/O call.
-- `volts_session_subscribe` requests a snapshot followed by live changes. Pass a filter expression such as `"/region = 'EMEA'"` or NULL. Collect `ROWS` until the matching `sid` receives `SNAPSHOT_END`.
-- `volts_session_publish` accepts a JSON object. `volts_session_send` accepts a complete JSON command. A send returns 0 when written. The broker reports acceptance or rejection separately. Use distinct request IDs and correlate an `ACK` or `ERROR` by `rid`.
-- `volts_session_next` returns 1 for a frame, 0 for an idle timeout or -1 for a failure. It exposes all frames in wire order, including heartbeats and broker errors. An `UPSERT` can precede its `ACK`. Use `frame.json` for the complete document. Copy fields that must survive another read or session close.
-- On a local failure, read `volts_last_error()` before another failure on this thread. Close each successful session once with `volts_session_close`. On a gap or disconnect, reconnect and take a fresh snapshot. The library never retries a write. A missing ACK leaves the write outcome uncertain.
+Open a session with `volts_session_open(url, token, timeout_ms)`. Pass `NULL` for anonymous access and a positive timeout in milliseconds. The transport supports plaintext `ws://` only. Use a trusted local connection or a secure tunnel for credentials.
+
+A successful open completes `HELLO` and `WELCOME`. Read the negotiated limits with `volts_session_welcome(session)`. Its JSON remains valid until close. Use one caller per session and NUL-terminated UTF-8 strings. The timeout applies separately to open and each blocking I/O call.
+
+| Task | Call | What to read next |
+|---|---|---|
+| Subscribe to current and future rows | `volts_session_subscribe` with a filter such as `"/region = 'EMEA'"` or `NULL` | Collect `ROWS` for the matching `sid` through `SNAPSHOT_END`. Apply `UPSERT` and `REMOVE` by key. |
+| Publish a document | `volts_session_publish` with a JSON object | Match `ACK` or `ERROR` to the request ID (`rid`). The live update can arrive first. |
+| Send another command | `volts_session_send` with a complete JSON frame | Follow the [wire protocol](../../docs/protocol.md) for that command. |
+
+All send functions return `0` after writing to the socket. Use distinct request IDs and read the broker's reply separately.
+
+## Read frames safely
+
+`volts_session_next(session, &frame)` returns `1` for a frame, `0` on idle timeout and `-1` on failure. Only inspect `frame` on success. A heartbeat or a broker `ERROR` is also a successful read.
+
+**Copy any strings you need before the next read or close.** All frame fields are borrowed. An absent field is an empty string. Parse `frame.json` for the complete document and the [achieved receipt level](../../docs/RECEIPT_LEVELS.md). The `frame.level` field carries the legacy level.
+
+On a failed open (`NULL`) or negative return, read `volts_last_error()` before the next failure on this thread. Close each successful session once with `volts_session_close`. After a gap or disconnect, reconnect and take a fresh snapshot. The client never retries writes automatically. A missing `ACK` leaves the outcome uncertain.
 
 Run `cargo test --locked -p volts-ffi` for loopback and decoder tests. See also the [C++17 wrapper](../cpp/README.md).
 

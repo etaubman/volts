@@ -63,6 +63,8 @@ cargo run --locked -p volts-xtask --release -- r4-evidence
 cargo run --locked -p volts-xtask --release -- r5-evidence
 cargo run --locked -p volts-xtask --release -- r4-release-bundle
 ./scripts/test-sdks.sh  # All live examples and SDK tests, see examples/README.md
+node scripts/sync-examples.mjs --check  # Regenerate without --check after editing examples
+node scripts/test-website.mjs  # Playwright setup in docs/website.md
 (cd clients/typescript && npm ci && npm run build && npm test)
 (cd apps/console && npm ci && npm run typecheck && npm test && npm run build)
 docker compose config --quiet

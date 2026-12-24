@@ -6,30 +6,35 @@ Volts separates **ingress auth** (WebSocket sessions), **admin auth** (HTTP oper
 
 **Set the listener credentials explicitly.** The `prod` flag selects a policy profile. The [profile defaults](../crates/volts-policy/src/profile.rs) include a placeholder TLS configuration. The [broker CLI](../crates/volts-broker/src/main.rs) loads the certificate, key, principals and admin token separately. Verify that the listener negotiates TLS and rejects unauthenticated sessions before exposing any endpoint.
 
-| Surface | Default dev | Production hardened |
+| Surface | Default dev | Configure before deployment |
 |---|---|---|
 | WebSocket `/v1/ws` | Anonymous allowed | Auth required (`--auth-file` or admin-provisioned principals) |
-| Admin HTTP | Open on loopback | `VOLTS_ADMIN_TOKEN` recommended; bind `127.0.0.1` |
+| Admin HTTP | Open on loopback | Set `VOLTS_ADMIN_TOKEN_FILE` and bind `127.0.0.1` |
 | TLS | Off | Required (`--tls-cert` / `--tls-key` or env) |
 | CORS | `*` + local console | Explicit origin list only |
 
-Implementation: `volts-policy` (`RuntimeProfileConfig`, `LiveAuth`, `PrincipalSpec`).
+The client TLS flags cover the WebSocket listener. The admin listener uses plain HTTP, including the replication upgrade. Keep it private and encrypt any traffic that leaves the host.
 
 ## TLS
 
 ### Broker-terminated TLS
 
+Prepare the [principals file](#auth-file-bootstrap), a separate single-line admin token, PEM files and a private data directory. Replace the paths below with files readable by the broker account. This example keeps both listeners on loopback.
+
 ```bash
+export VOLTS_ADMIN_TOKEN_FILE=/secure/volts-admin-token
+grep -q '[^[:space:]]' "$VOLTS_ADMIN_TOKEN_FILE" || exit 1
 cargo run --locked -p volts-broker --release -- \
+  --data-dir /var/lib/volts/data \
   --profile prod \
   --auth-file /secure/volts-auth.json \
   --tls-cert /path/to/fullchain.pem \
   --tls-key /path/to/privkey.pem \
-  --ws-bind 0.0.0.0:9443 \
+  --ws-bind 127.0.0.1:9443 \
   --admin-bind 127.0.0.1:9100
 ```
 
-Environment equivalents:
+Connect with `wss://` using a hostname covered by the certificate. These environment variables select the same PEM files and tune handshake timing.
 
 | Variable | Purpose |
 |---|---|
@@ -37,11 +42,11 @@ Environment equivalents:
 | `VOLTS_TLS_KEY` | PEM private key path |
 | `VOLTS_TLS_HANDSHAKE_TIMEOUT_MS` | Handshake deadline (default from `transport::Timeouts`) |
 
-Reload without restart: `POST /admin/v1/tls/reload` after replacing files on disk (when `reload_poll` is enabled, files are also polled every 2s by default).
+Replace both PEM files and issue `POST /admin/v1/tls/reload`. Check `GET /admin/v1/tls` and verify the certificate with a new client connection. The broker also polls by default every two seconds outside demo mode.
 
 ### Ingress-terminated TLS
 
-Terminate TLS at a reverse proxy; proxy WebSocket upgrades to plain `ws://127.0.0.1:9000/v1/ws`. Keep admin on a private interface. Set console `VITE_BROKER_WS` to the public `wss://` URL.
+Terminate TLS at a reverse proxy and forward WebSocket upgrades to plain `ws://127.0.0.1:9000/v1/ws`. Keep admin on a private interface. Set console `VITE_BROKER_WS` to the public `wss://` URL.
 
 For proxy-only TLS, keep the plain WebSocket listener unreachable from untrusted networks.
 
@@ -49,13 +54,15 @@ For proxy-only TLS, keep the plain WebSocket listener unreachable from untrusted
 
 ### Auth file bootstrap
 
+Save this structure outside the repository. Replace the sample token with a random secret and restrict topics to those the client needs.
+
 ```json
 {
   "principals": [
     {
       "id": "desk-bot",
       "tenant": "demo",
-      "roles": ["publisher", "subscriber"],
+      "roles": ["writer", "reader"],
       "topics": ["orders", "agent.*", "td.*"],
       "tokens": ["replace-with-long-random-secret"]
     }
@@ -63,13 +70,7 @@ For proxy-only TLS, keep the plain WebSocket listener unreachable from untrusted
 }
 ```
 
-Start broker:
-
-```bash
-cargo run --locked -p volts-broker --release -- \
-  --auth-file /secure/volts-auth.json \
-  --data-dir /var/lib/volts/data
-```
+Use the [role names](../crates/volts-policy/src/live.rs) exactly as written. `writer` allows publishing, `reader` allows reading, subscribing, querying and exporting, and `queue_consumer` allows subscribing and consuming or acknowledging queue items. `operator` grants read, write, subscribe and query. Reserve `admin` for unrestricted actions. Topic grants can be exact names or prefixes ending in `*`.
 
 | Flag / env | Behavior |
 |---|---|
@@ -81,11 +82,17 @@ Tokens are stored internally as **SHA-256 fingerprints** only (`PrincipalSpec::t
 
 ### Client `HELLO`
 
-Sessions present bearer material during negotiation (see `volts-policy::session`). Policy epoch in `WELCOME` must match subsequent publishes; revocations apply to live sessions without waiting for reconnect.
+Negotiate `flux.json.v1` on `/v1/ws` and send the raw session token in `HELLO`. Use a different secret for admin requests.
+
+```json
+{"op":"HELLO","rid":"h1","versions":[1],"token":"replace-with-long-random-secret"}
+```
+
+Check for `WELCOME`. Repeat without a token and expect `AUTH_FAILED`. Then test a valid principal denied access to the target topic and confirm the broker rejects the operation. Revocations apply to live sessions. On `AUTH_REVOKED`, stop the affected workload and check its permissions before reconnecting.
 
 ### Agent guardrails (`volts-agent`)
 
-`validate_agent_publish` restricts topics unless `allow_trading_topics` is true. Default allowed trading prefixes: `agent.`, `orders`, `risk`, `alerts`.
+The [agent draft validator](../crates/volts-agent/src/guardrail.rs) accepts agent bus topics and `agent.*`. Enabling `allow_trading_topics` also permits configured prefixes such as `orders`, `risk` and `alerts`. Session permissions still apply.
 
 ## Admin API authentication
 
@@ -94,47 +101,47 @@ Sessions present bearer material during negotiation (see `volts-policy::session`
 | `VOLTS_ADMIN_TOKEN` | Bearer token required on `/admin/*` and `/replication/*` |
 | `VOLTS_ADMIN_TOKEN_FILE` | Read token from file (preferred over env in production) |
 
-Replicas present the same admin token to the primary replication endpoint.
+The token file takes precedence over the environment token. **A blank token after trimming disables the check.** Replicas present the same admin token to the primary replication endpoint.
+
+Test this from the broker host. The first request should return HTTP 401. The second should return the auth status. The shell passes the header on standard input so the command line contains no token value.
+
+```bash
+ADMIN=http://127.0.0.1:9100
+curl -sS -o /dev/null -w '%{http_code}\n' "$ADMIN/admin/v1/auth"
+printf 'Authorization: Bearer %s\n' "$(cat "$VOLTS_ADMIN_TOKEN_FILE")" |
+  curl -fsS --header @- "$ADMIN/admin/v1/auth"
+```
+
+The bearer check covers `/admin/*` and `/replication/*`. Probes, `/metrics`, `/stats`, preflight requests and static files remain accessible. Restrict the entire listener at the network boundary.
 
 **Never** commit tokens, auth JSON with live secrets, or TLS private keys. Use secret managers and file mounts.
 
 ## Logging and secret handling
 
-`volts_broker::log_filter` forces `tungstenite` / `tokio_tungstenite` to `debug` minimum so handshake `Authorization` headers and message bodies with tokens do not appear at `trace`.
-
-Rules:
+The broker caps WebSocket library tracing at `debug` to reduce the risk of logging credentials. Review application and proxy logs independently.
 
 - Do not log `HELLO` payloads at info level in custom code.
 - Redact `PrincipalSpec` debug output (built-in `Debug` redacts token strings).
-- Rotate tokens via admin revocation APIs; do not append secrets to issue trackers or CI logs.
+- Rotate tokens via admin revocation APIs. Never append secrets to issue trackers or CI logs.
 
 ## Safe local-demo defaults
 
-`--demo` and `--profile dev`:
-
-- Loopback binds only (`127.0.0.1:19851/19852` or `9000/9100`).
-- No auth file required.
-- No TLS.
-- Volatile data only.
-
-Suitable for laptops and CI. **Do not** expose `--demo` or `dev` profile to untrusted networks without enabling `prod` controls.
+With a clean environment, `--demo` uses loopback ports `9000` and `9100`, anonymous access and volatile data. Bind flags can expose the listeners. Keep demos on trusted machines with synthetic data.
 
 ## Production hardening checklist
 
 1. `--profile prod` (or `hardened`).
 2. TLS on client listener (or documented proxy-only TLS with locked-down network path).
-3. `--auth-file` or admin-provisioned principals; no anonymous ingress.
+3. `--auth-file` or admin-provisioned principals. Verify anonymous access fails.
 4. `VOLTS_ADMIN_TOKEN_FILE` on admin listener.
 5. Bind admin to loopback or management VPC only.
-6. Replace `https://console.local` in `RuntimeProfileConfig::prod_defaults()` CORS with real console origins.
-7. Disable `--demo` in production images.
+6. Enforce the intended browser origins at your ingress. The production policy uses `https://console.local` as a placeholder.
+7. Remove `--demo` and unset `VOLTS_DEMO`.
 8. Audit `GET /admin/v1/audit` chain for sensitive operations.
 
 ## Policy and audit
 
-- Policy revision: `GET /admin/v1/policy`
-- Authorization crate: `crates/volts-policy` (`LiveAuth`, `AuditLog`)
-- Gate: `verify_v22` (policy epoch enforcement)
+Check the active policy through `GET /admin/v1/policy` and principal state through `GET /admin/v1/auth`. After changing a principal or revoking a token, inspect `GET /admin/v1/audit` and verify `chainValid`. Keep the bootstrap file consistent with live changes before explicitly reloading it.
 
 ## Related docs
 

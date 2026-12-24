@@ -4,36 +4,48 @@ The **Volts Operations Console** (`apps/console`) is a Vite SPA that connects to
 
 ## Run locally
 
-Use Rustup and Node.js 24 with npm. Run each block of commands from the repository root in its own terminal. The console imports the TypeScript client from this checkout.
+Use Rustup and Node.js 24 with npm. Start from the repository root in each terminal. Use a disposable development broker. The standard console connection sends neither a `HELLO` token nor an admin bearer header.
+
+**Terminal 1** starts an empty broker on loopback.
 
 ```bash
-# Terminal 1 — broker
 cargo run --locked -p volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100
+```
 
-# Terminal 2 — synthetic load (optional)
-cargo run --locked -p volts-sim -- stream --url ws://127.0.0.1:9000/v1/ws --rate 2000 --events 50000
+**Terminal 2** builds the local TypeScript client before starting Vite.
 
-# Terminal 3 — console
+```bash
 (cd clients/typescript && npm ci && npm run build)
 (cd apps/console && npm ci && npm run dev)
 ```
 
-Open `http://127.0.0.1:8080`. The UI proxies API calls per `vite.config.ts`. To watch a complete order, select **orders** in the topic picker, open **Live Stream** and run `./examples/javascript/run.sh` from the repository root. A broker started with `--demo` initially selects the seeded `td.orders` topic. The simulator and language examples publish to `orders`.
+1. Open [the console](http://127.0.0.1:8080/) or the local URL printed by Vite. Select **Same-origin proxy** and **orders**. A [demo broker](OPERATOR_RUNBOOK.md) initially selects `td.orders`.
+2. Open **Topics & SOW** and choose **Publish test** once. This writes a real working order under a `test-` key. Select the row to inspect its current state.
+3. Open **Live Stream & SOW**. Search for that key and click its `UPSERT` to see the received frame. Copy the JSON before another frame replaces the inspector contents.
+4. For a moving example, open a third terminal and run `./examples/javascript/run.sh`. The order keeps its key as its filled quantity changes. Find the two writes on the tape and the latest value in the grid.
+
+For a short workload on `orders`, run this from the repository root.
+
+```bash
+cargo run --locked -p volts-sim -- stream --url ws://127.0.0.1:9000/v1/ws --rate 2000 --events 50000
+```
 
 ## Navigation
 
-Sidebar sections map to view panels in `index.html`:
+Use the sidebar to move between these views.
 
 | Panel | Purpose |
 |---|---|
 | **Overview** | KPI strip, cluster health, connection status |
-| **Live Stream** | Rolling message tape, live pause/resume, filter expression |
+| **Live Stream & SOW** | Recent events, tape pause and stream search |
+| **Broker Health** | Connection, topology, latency and queue telemetry |
+| **Subscribers** | Subscription queues, slow readers and drop counts |
 | **Metrics & Telemetry** | JSON metrics viewer with text filter |
 | **Topics & SOW** | Topic picker, SOW grid, row inspector |
 | **Views & Joins** | Grouped views, joined rows, lineage |
 | **SQL Studio** | Read-only SQL, explain plan, history, cancel |
 | **Queues & DLQ** | Queue monitor via admin API |
-| **Demo & Load** | Seeded demo controls |
+| **Demo & Load** | Metrics and **Send demo burst**, which writes 40 updates across 16 keys on the active topic |
 | **Auth & Policy** | Policy revision / audit snapshot |
 | **Diagnostics** | Broker diagnostics bundle |
 | **Parity & Gate Evidence** | Native gate / parity status |
@@ -43,28 +55,35 @@ Sidebar sections map to view panels in `index.html`:
 | Shortcut | Action |
 |---|---|
 | **⌘K** / **Ctrl+K** | Open command palette |
-| **Escape** | Close command palette |
-
-Command palette actions (see `apps/console/src/app.ts`):
-
-- Go to Overview, Live Stream, SOW Explorer, SQL Studio, Queues / DLQ
-- Reconnect broker
-- Toggle light/dark theme
+| **Escape** | Close the palette or inspector, or clear the active stream or metrics search |
+| **Space** | Toggle live pause outside a text field |
+| **/** | Focus the visible stream filter |
+| **T** | Cycle the theme |
+| **⌘Enter** / **Ctrl+Enter** | Run a query in the SQL editor |
 
 ## Live stream controls
 
-- **Pause / Resume (live)** — freezes the live display while the client continues to process snapshots and changes. Resume shows the latest state.
-- **Tape pause / resume** — freezes the visible tape independently. New frames continue to enter the bounded buffer.
-- **Inspector pause** — freezes detailed message JSON in the inspector drawer.
-- **Filter expression** — client-side tape filter (does not change server subscription filter).
-- **Hide PROGRESS** — toggles PROGRESS rows in the tape.
-- Click a tape row to open the **inspector** with raw wire JSON.
+- **Pause tape** freezes the displayed rows. Grid updates continue and the bounded buffer still receives events. **Resume tape** shows the newest retained entries.
+- The top **Pause** freezes the grid and tape. The client continues applying snapshots and changes. Resume to see the latest rows. A separately paused tape stays paused until you resume it too.
+- Search the retained tape by topic, key, operation or summary. Try `test-` or `/upsert/`. Enable **Show PROGRESS** to include progress frames.
+
+The tape holds 400 entries and renders up to 120 matches. A busy feed can displace a frame while the display is paused.
 
 ## SOW explorer
 
-- Choose **topic** (`orders`, `trades`, etc.).
-- Grid shows current keyed rows from the in-browser `SnapshotEpoch` + worker-backed store.
-- Selecting a row highlights the latest inspector payload.
+The State of the World (SOW) grid displays up to 800 keyed rows. Use the top topic selector to change subscriptions.
+
+- **SOW filter expression** runs on the broker. The initial expression is `/status = 'WORKING'`. Try `/region = 'EMEA'` and choose **Apply**. If the active subscription ID is already in use, choose **Reconnect** in **Live Stream & SOW** and verify the new snapshot.
+- **Search SOW rows** narrows the local grid by key, region or desk. Clear this search when checking a broker filter.
+
+To verify the test order independently on an otherwise empty local broker, query the HTTP projection.
+
+```bash
+curl -fsS --get http://127.0.0.1:9100/admin/v1/sow \
+  --data-urlencode 'topic=orders' \
+  --data-urlencode "where=/status = 'WORKING'" \
+  --data-urlencode 'limit=25'
+```
 
 ## Views & joins
 
@@ -76,15 +95,17 @@ Displays grouped view metadata and joined rows fetched from `GET /admin/v1/views
 - **Run** → `POST /admin/v1/sql`
 - **Explain** — shows plan JSON in the plan pane
 - **Cancel** — aborts in-flight fetch via `AbortController`
-- Results render in a sortable table; timing shown in the footer.
+- Select a result row to inspect it. Export the current results as CSV or JSON.
 
 ## Theming & layout
 
-- **Theme toggle** — switches `theme-light` / `theme-dark` on `body`.
+- **Theme toggle** — cycles through light, dark and system settings.
 - **Sidebar collapse** — hides navigation for small screens.
 - **Inspector close** — collapses the right-hand inspector column.
 
 ## Configuration
+
+The endpoint selector changes the WebSocket only. If the tape and counters disagree, confirm that the socket and HTTP requests reach the same broker. Vite proxies `/v1/ws` to port 9000 and `/admin`, `/metrics`, `/stats`, `/healthz` and `/readyz` to port 9100. Set any overrides at build time.
 
 | Env var | Effect |
 |---|---|
@@ -95,8 +116,8 @@ Displays grouped view metadata and joined rows fetched from `GET /admin/v1/views
 ## Build for production
 
 ```bash
-cd clients/typescript && npm run build
-cd apps/console && npm run typecheck && npm run test && npm run build
+(cd clients/typescript && npm ci && npm run build)
+(cd apps/console && npm ci && npm run typecheck && npm run test && npm run build)
 ```
 
-Serve `apps/console/dist` via `BrokerConfig.static_ui_dir` or any static host with matching API routes.
+Serve `apps/console/dist` via `BrokerConfig.static_ui_dir` or a static host. Configure matching HTTP routes and WebSocket upgrades at the proxy. Keep the console and operator routes on a protected network. Review [listener security](SECURITY_AND_AUTH.md) before deployment.

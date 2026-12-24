@@ -12,8 +12,8 @@
 | [Metrics & observability](metrics.md) | `/metrics` JSON, suggested alerts, Grafana hints |
 | [Qualification & benchmarking](qualification.md) | Every `volts-xtask verify --id …` gate, evidence paths |
 | [Operator runbooks](runbooks.md) | Startup/shutdown, backup, failover, tuning, troubleshooting |
-| [Durable recovery](../runbooks/recovery.md) | Journal + checkpoint PITR |
-| [Upgrade / rollback](../runbooks/upgrade-rollback.md) | R4 qualification packaging |
-| [Multi-site DR](../runbooks/multi-site-dr.md) | X13 drills |
+| [Durable recovery](../runbooks/recovery.md) | Cold backup, journal recovery and restore verification |
+| [Upgrade / rollback](../runbooks/upgrade-rollback.md) | Release rehearsal, downgrade limits and rollback |
+| [Multi-site DR](../runbooks/multi-site-dr.md) | Writer fencing, replica promotion and failback |
 
 Native checks use the independent oracle. The [coverage matrix](../COVERAGE-MATRIX.md) records **`EXTERNAL_UNATTACHED`** when no reference broker is attached.

@@ -1,33 +1,34 @@
 # Known limitations (R4 / F11.2)
 
-Volts R4 completes replicated-service qualification (`V23`, `V24`, `P07`, `X12`–`X14`). The items below are explicit boundaries for operators and integrators.
+Use the repository checks to establish what works for a specific build. Production readiness depends on the workload, hosts, persistence mode, failure scenarios and recovery objectives you verify. The [compatibility matrix](COMPATIBILITY.md) separates live broker behavior from the protocol libraries and simulations.
 
 ## Product scope
 
-- No public `LICENSE` until owner decision ([ADR 0002](decisions/0002-license-unresolved.md)).
-- R5 native gates (`C01`–`C07`, `G01`–`G06`, `U08`, `X15`) use an independent oracle. A claim of full parity requires separate measurements from a reference broker on a qualified host. See the [coverage matrix](COVERAGE-MATRIX.md) for the current status.
-- The [SDK checks](../scripts/test-sdks.sh) verify live examples. Full SDK qualification also requires the shared wire suite in [requirements §19](REQUIREMENTS.md#19-implementation-plan).
+- The public license decision remains open under [ADR 0002](decisions/0002-license-unresolved.md).
+- The R5 native checks (`C01`–`C07`, `G01`–`G06`, `U08`, `X15`) include comparisons with an independent oracle. Full parity claims require separate measurements against a reference broker on a qualified host. Consult the [coverage matrix](COVERAGE-MATRIX.md).
+- The [SDK checks](../scripts/test-sdks.sh) exercise live examples and language-specific tests. The `R6_SDK` gate checks binary codec fixtures. Review the [implementation plan](REQUIREMENTS.md#19-implementation-plan) for the wider qualification scope.
+- A default local broker keeps state in memory. Configure `--data-dir` to retain a journal, then verify [receipt levels](RECEIPT_LEVELS.md). A successful publish can precede the local disk sync.
 
 ## Replication and geography
 
-- **Asynchronous geographic replication does not provide zero RPO** for asynchronously acknowledged traffic (`X13` evidence documents unreplicated ranges on promotion).
-- WAN lab harness uses time-compressed simulation in CI; full `VOLTS_SOAK_HOURS=72` endurance requires operator hardware and optional `VOLTS_SOAK_FULL=1`.
-- Split-brain fencing rejects stale writers; operators must follow runbooks for promotion and failback.
+- An asynchronous replica can lag behind acknowledged writes. Promotion may lose that range. Record the per-topic offsets and fence the former writer before switching traffic. Rehearse [promotion and failback](runbooks/multi-site-dr.md) on the intended topology.
+- Broker sync-ack requires one eligible replica's journal write. Assess replica fsync and quorum requirements separately. The optional shared-directory leadership harness depends on filesystem locking. [V23](../crates/volts-cluster/src/gates.rs) and [X13](../crates/volts-cluster/src/multisite.rs) exercise simulated cluster faults and WAN recovery.
+- [P07](../crates/volts-qualify/src/soak.rs) scales a synthetic workload and includes checkpoint and WebSocket reconnect drills. `VOLTS_SOAK_HOURS=72` requests virtual hours. `VOLTS_SOAK_FULL=1` removes the virtual-duration cap. Compare `virtualSeconds` with `elapsedSecs` in the evidence. A 72-hour endurance claim requires a separate run measured in wall-clock time.
 
 ## Ordering
 
-- `basic-v1` rejects `global-sequenced` and durable-topic capabilities not in the subset matrix.
-- Loss of sequencing authority **halts** strong-group progress until recovery (`X14`).
+- The `basic-v1` library profile excludes durable topics and `global-sequenced` delivery. [X14](../crates/volts-model/src/ordering.rs) exercises strong groups that stop progressing when sequencing authority is lost.
+- For live consumers, check `dseq` within a subscription. The default `drop_newest` policy can lose messages under pressure. Choose [disconnect and replay](protocol.md#slow-consumers) when each change matters, and plan a fresh snapshot if retained history expires.
 
 ## Packaging
 
-- Release bundle is reproducible from workspace lockfiles; image signing and external registry push are operator responsibilities.
-- Shared-memory transport (`X12`) is **Linux-only**; other platforms must use TCP/WebSocket.
+- [Release packaging](COMPATIBILITY.md#container-images) builds locked binaries and an SBOM. Image publication, signing and verification belong to the deployment process.
+- The shared-memory ring and peer authorization in [`volts-shm`](../crates/volts-shm/) are Linux-only (`X12`). Use the [JSON WebSocket](protocol.md#transports) for portable live clients.
 
 ## Development profile
 
-- `dev` runtime profile allows relaxed TLS and CORS; **do not** use for production (see `volts-policy::RuntimeProfile`).
+Keep the `dev` runtime profile on trusted development systems. Before exposing a broker, verify the [deployment configuration](operations/deployment.md), TLS, allowed origins, client permissions and admin network isolation. Protect the admin listener separately from the WebSocket listener. Check both an authorized request and a rejected request.
 
 ## Rollback
 
-- Revert container image digests listed in `target/release-bundle/manifest.json` and restore the last verified checkpoint per `docs/runbooks/upgrade-rollback.md`.
+Record the deployed image digest, configuration and offsets before an upgrade. Retain a complete, tested backup from that release. If the candidate accepts new writes, account for them before restoring the earlier state. Follow the [upgrade and rollback runbook](runbooks/upgrade-rollback.md) for the sequence and checks.

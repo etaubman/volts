@@ -1,4 +1,4 @@
-# Wave 9 — VOLTS hot-path performance and latency budgets
+# Wave 9 — Volts hot-path performance and latency budgets
 
 Wave 9 tightens the publish → SOW upsert → subscription fan-out → WebSocket delivery path. Budgets are enforced by in-crate micro-benchmarks and burst tests (`cargo test wave9`).
 
@@ -30,11 +30,11 @@ Debug builds multiply p99 ceilings (~40×) so CI under CPU contention does not f
 
 ## Run benchmarks and regression tests
 
-From the vendored VOLTS workspace:
+Run these checks from the repository root.
 
 ```bash
-cargo test --workspace wave9_hotpath -- --nocapture
-cargo test --workspace wave9_backpressure
+cargo test --workspace --locked wave9_hotpath -- --nocapture
+cargo test --workspace --locked wave9_backpressure
 cargo run --locked -p volts-xtask --release -- verify --id W9_HOTPATH
 ```
 

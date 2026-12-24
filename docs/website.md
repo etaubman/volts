@@ -1,29 +1,44 @@
 # Run the Volts user guide
 
-The [website directory](../website/) contains the static [public guide](https://volts.ethantaubman.com/). It includes the message lab, architecture diagrams, filters, search, print layouts, screenshots and downloadable guide text. The examples on the page use local sample data. You can explore them without running a broker.
+The [website directory](../website/) contains the [public guide](https://volts.ethantaubman.com/) and its Markdown exports. The message lab, filter builder and diagrams run locally with sample data. The SDK examples show the actual programs from the checkout. Run them in a terminal to connect to a broker.
 
-From the repository root, serve just the website directory.
+Serve the static files from the repository root.
 
 ```sh
 python3 -m http.server 8081 --bind 127.0.0.1 --directory website
 ```
 
-Open [the guide](http://127.0.0.1:8081/) or jump to the [message lab](http://127.0.0.1:8081/#lab). Stop the server with Ctrl+C. No build is required. A static host can serve the same directory under a subpath.
+Open [the guide](http://127.0.0.1:8081/), [try the message lab](http://127.0.0.1:8081/#lab) or [inspect a Python snapshot](http://127.0.0.1:8081/#examples/python-snapshot). Stop the server with Ctrl+C. No build is required. A static host can also serve the directory under a subpath.
 
-## Maintain the guide
+## Update an SDK example
 
-- Edit chapters in [index.html](../website/index.html). Keep chapter IDs in sync with [the navigation and sample data](../website/js/content.js). Links use `#chapter` or `#chapter/section`.
-- Update [the chapter index](../website/llms.txt) and [full Markdown guide](../website/llms-full.txt) alongside changes to the HTML. **Use with AI** copies the local Markdown file. Its shareable URL and starter prompt point to the public site.
-- Keep scripts, images and fonts local. This copy has no visitor counters or tracking service. It saves the theme preference in the browser. The [benchmark data](../website/data/sweep_steps.csv) and broker metrics shown in the guide describe the software.
+1. Edit the program under [examples](../examples/README.md). For a new task, add an entry to [catalog.json](../examples/catalog.json) and a matching case to the language's `run.sh`. Keep `orders` first. The [broker launcher](../crates/volts-broker/examples/sdk.rs) reads the same catalog.
+2. Run the task on a fresh broker. Check the assertions and update the sample output in the catalog. Abbreviate variable keys and long frames with `…`.
+3. Run the generator with Node.js 24. Commit the updated [example index](../examples/README.md), [HTML guide](../website/index.html) and [full Markdown guide](../website/llms-full.txt) with the source.
+
+```sh
+./examples/run python snapshot
+node scripts/sync-examples.mjs
+node scripts/sync-examples.mjs --check
+```
+
+The generator replaces only the marked example sections. Deep links use `#examples/<language>-<task>`. The browser preserves the selected task when the next language supports it. Otherwise it opens that language’s first program.
+
+## Edit a chapter
+
+- Maintain the chapter in [index.html](../website/index.html), including navigation, pager and print links. Keep IDs and ordering in sync with [content.js](../website/js/content.js). Use `#chapter` or `#chapter/section` for links.
+- Update the [chapter index](../website/llms.txt) and [full guide](../website/llms-full.txt) in the same change. **Use with AI** copies the local Markdown file. Its shareable URL and starter prompt point to the public site.
+- Keep scripts, images and fonts local. The site saves the theme preference in the browser and has no visitor tracking. The [benchmark data](../website/data/sweep_steps.csv) and broker metrics describe the software.
 
 ## Check the site
 
-The [browser test](../scripts/test-website.mjs) uses the console's Playwright dependency with Node.js 24. It serves the site from local files under a simulated subpath and rejects unexpected network requests.
+The [browser test](../scripts/test-website.mjs) uses the console’s Playwright dependency. It serves files under a simulated subpath, checks navigation and interactive features, compares examples to source and rejects unexpected network requests.
 
 ```sh
 npm ci --prefix apps/console
 apps/console/node_modules/.bin/playwright install chromium
+node scripts/sync-examples.mjs --check
 node scripts/test-website.mjs
 ```
 
-If Chromium is already installed, skip the browser download and run `CHROMIUM_PATH=/usr/bin/chromium node scripts/test-website.mjs` with its path.
+If Chromium is already installed, skip the browser download and run `CHROMIUM_PATH=/usr/bin/chromium node scripts/test-website.mjs` with its path. For the live SDK tests, use [the qualification guide](operations/qualification.md).

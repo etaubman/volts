@@ -1,6 +1,6 @@
-# VOLTS · User guide
+# Volts · User guide
 
-> Explore VOLTS messaging, topic architecture, snapshots, filtered subscriptions, measured performance, operations and recovery.
+> Run Volts SDK examples, explore snapshots and live updates in the message lab, and learn how to operate a broker and recover a subscription.
 
 Source: https://volts.ethantaubman.com/
 Machine-readable index: https://volts.ethantaubman.com/llms.txt
@@ -35,6 +35,7 @@ Machine-readable index: https://volts.ethantaubman.com/llms.txt
 **Developers**
 
 - [Choose a client](https://volts.ethantaubman.com/#sdks)
+- [SDK examples](https://volts.ethantaubman.com/#examples)
 - [TypeScript](https://volts.ethantaubman.com/#typescript)
 - [Rust](https://volts.ethantaubman.com/#rust)
 - [Binary frames](https://volts.ethantaubman.com/#binary)
@@ -67,9 +68,9 @@ Machine-readable index: https://volts.ethantaubman.com/llms.txt
 
 ## From snapshot to *stream.*
 
-Start a broker, publish an order and watch the matching records change in real time.
+Volts is a Rust messaging and live state engine. Get the latest document for each key, then follow changes on the same subscription.
 
-[Get started](https://volts.ethantaubman.com/#quickstart) · [Try the message lab](https://volts.ethantaubman.com/#lab)
+[Get started](https://volts.ethantaubman.com/#quickstart) · [Try the message lab](https://volts.ethantaubman.com/#lab) · [SDK examples](https://volts.ethantaubman.com/#examples)
 
 ### Choose a path
 
@@ -85,7 +86,7 @@ Take one order from its first write to its final fill.
 
 Subscribe, maintain a local view and recover from gaps.
 
-[Choose an SDK](https://volts.ethantaubman.com/#sdks) · [Inspect the wire protocol](https://volts.ethantaubman.com/#wire) · [Recover a subscription](https://volts.ethantaubman.com/#reconnect)
+[Choose an SDK](https://volts.ethantaubman.com/#sdks) · [Run an example](https://volts.ethantaubman.com/#examples) · [Recover a subscription](https://volts.ethantaubman.com/#reconnect)
 
 #### Operate a broker
 
@@ -113,7 +114,7 @@ Inspect topics, watch delivery and diagnose incidents.
 
 #### Developers
 
-[Choose a client](https://volts.ethantaubman.com/#sdks) · [TypeScript](https://volts.ethantaubman.com/#typescript) · [Rust](https://volts.ethantaubman.com/#rust) · [Binary frames](https://volts.ethantaubman.com/#binary) · [Performance benchmarks](https://volts.ethantaubman.com/#performance)
+[Choose a client](https://volts.ethantaubman.com/#sdks) · [SDK examples](https://volts.ethantaubman.com/#examples) · [TypeScript](https://volts.ethantaubman.com/#typescript) · [Rust](https://volts.ethantaubman.com/#rust) · [Binary frames](https://volts.ethantaubman.com/#binary) · [Performance benchmarks](https://volts.ethantaubman.com/#performance)
 
 #### Operate Volts
 
@@ -135,23 +136,26 @@ Run a private development instance, verify that it is ready and send one order t
 
 ### Choose your starting point
 
-A VOLTS broker keeps the current record for each key and tells subscribers when matching records change. Explore the [system map](https://volts.ethantaubman.com/#architecture) or try the [message lab](https://volts.ethantaubman.com/#lab) before installing anything.
+For a first run on Linux, open a shell at the root of the [Volts checkout](https://github.com/etaubman/volts). With Bash, Rustup and a C compiler installed, one command starts an in-memory broker, runs a client and stops the broker.
 
-| If you want to… | Use | Where to go |
-| --- | --- | --- |
-| Understand a snapshot, a live update and a filter exit | The interactive lab | [Message lab](https://volts.ethantaubman.com/#lab) |
-| Exercise the broker with one known order | Development profile on 9000 and 9100 | Follow this page |
-| Inspect a working order in the console | Screen walkthrough or local demo script | [Console walkthrough](https://volts.ethantaubman.com/#screens) |
-| Retain messages through restart | A new development data directory | [Durability](https://volts.ethantaubman.com/#durability) |
+~~~sh
+./examples/run rust
+~~~
+
+Look for `ACK` and `UPSERT` with the same order key and offset. The first confirms the write. The second shows what reached the subscription. Try the same exercise in [another language](https://volts.ethantaubman.com/#examples) or follow the steps below to keep the broker running.
+
+| Goal | Start here |
+| --- | --- |
+| Watch a working order leave a filtered view without installing anything | [Message lab](https://volts.ethantaubman.com/#lab) |
+| Read and run a complete client | [SDK examples](https://volts.ethantaubman.com/#examples) |
+| Inspect the broker’s current rows | [Volts Operations Console](https://volts.ethantaubman.com/#console) |
+| Keep records through a restart | [Durability and restart](https://volts.ethantaubman.com/#durability) |
 
 ### 1. Check the toolchain
 
-Open a Bash shell in the directory containing your Volts checkout. Skip the first command if you are already at the repository root.
-
-*Shell*
+Use the same checkout for the broker and the clients. Run these commands from its root.
 
 ~~~sh
-cd volts
 git rev-parse HEAD
 rustc --version
 cargo --version
@@ -159,11 +163,7 @@ node --version
 curl --version
 ~~~
 
-The toolchain file pins **Rust 1.88.0**. Use Rustup with Cargo and a working native build toolchain. The sample client uses **Node.js 24** for its built-in WebSocket implementation. Only later JSON inspection recipes require `jq`. A first build needs access to the pinned dependencies. The [guide information page](https://volts.ethantaubman.com/#about) records the revision used here.
-
-If Rustup needs to install the toolchain, run the following once. A managed development machine may already supply it.
-
-*Shell*
+The repository pins **Rust 1.88.0**. The JavaScript walkthrough uses the WebSocket API in **Node.js 24** and needs no packages. The first build downloads dependencies. If Rustup needs to install the toolchain, run these commands once.
 
 ~~~sh
 rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
@@ -185,9 +185,7 @@ The broker package declares several binaries. Specifying `--bin volts-broker` ma
 
 ### 3. Verify both surfaces
 
-In **terminal B**, check the HTTP listener. Run all further Cargo commands from the repository root.
-
-*Shell*
+In **terminal B**, check the admin listener. Wait for a successful readiness response and look for `orders` in the topic list. If a request fails, check terminal A for build errors or an occupied port. See [startup troubleshooting](https://volts.ethantaubman.com/#incidents).
 
 ~~~sh
 curl -fsS http://127.0.0.1:9100/healthz
@@ -195,29 +193,22 @@ curl -fsS http://127.0.0.1:9100/readyz
 curl -fsS http://127.0.0.1:9100/admin/v1/topics
 ~~~
 
-Look for successful HTTP responses and the `orders` topic. Readiness may take longer than process startup. If the requests fail, inspect terminal A for an occupied address or a build failure. [Troubleshoot a startup failure](https://volts.ethantaubman.com/#incidents).
-
-Copy the Node.js example in **Follow one order** into `first-order.mjs` and run it in the directory where you saved it. This connects to port 9000 and leaves a synthetic completed record on the disposable broker.
-
-*Shell*
+Now use the [JavaScript client](https://volts.ethantaubman.com/#examples/javascript-orders) to check the WebSocket listener. The language script connects directly to your running instance. The top-level `./examples/run` command would start a separate broker.
 
 ~~~sh
-node first-order.mjs
+VOLTS_WS_URL=ws://127.0.0.1:9000/v1/ws ./examples/javascript/run.sh
 ~~~
 
-A successful run prints a unique key and the following milestones. The values below illustrate the expected output.
-
-*Text*
+Expect a fresh key on each run. The offset below assumes an empty broker with no other writers.
 
 ~~~text
-Connected GUIDE-…
-Snapshot 1 working order
-Live fill 54000
+Snapshot JS-… working
+Live JS-… fill 54000 ACK 2
 Left the working set FILTER_EXIT
-PASS. The completed order remains in the topic.
+Unsubscribed. The filled order remains on the topic.
 ~~~
 
-The first order existed before the subscription opened. The snapshot therefore proves that you can read existing state. The partial fill proves live delivery. The final fill removes the key from the working-order display while keeping it in the topic. [Read the client line by line](https://volts.ethantaubman.com/#first-order).
+The snapshot contains the original order. A partial fill changes it. The final fill removes the order from the working set while the broker keeps the completed document. [Follow the exchange](https://volts.ethantaubman.com/#first-order) to see how the client checks each step.
 
 ### 4. Inspect or stop
 
@@ -247,123 +238,34 @@ The publisher and subscriber share one connection. The demo creates a fresh orde
 
 ### Run the example
 
-Follow [Start a local broker](https://volts.ethantaubman.com/#quickstart) first. The client uses one isolated, unencrypted loopback connection and requires no package installation. It has no automatic retry loop. If it reports an error, inspect the result before repeating the exercise.
-
-Copy the JavaScript in **Read the code** into a new file named `first-order.mjs`. Run it from that directory.
-
-*Shell*
+From the Volts checkout, run the [complete JavaScript program](https://volts.ethantaubman.com/#examples/javascript-orders) with Node.js 24 and the [broker build tools](https://volts.ethantaubman.com/#quickstart). This version uses a temporary broker.
 
 ~~~sh
-node first-order.mjs
+./examples/run javascript
 ~~~
+
+To inspect the result afterwards, [start a local broker](https://volts.ethantaubman.com/#quickstart) and run the client directly instead.
+
+~~~sh
+./examples/javascript/run.sh
+~~~
+
+The program ends after it sees both the final `ACK` and the subscription’s `END`. A timeout stops the exercise. Check the broker URL and the last completed step before retrying.
 
 ### Read the code
 
-The two independent waits around a write are important. The broker can deliver the subscription change before the matching publisher acknowledgement. A client that waits for the acknowledgement before registering a listener can lose the change.
+Open [first-order.mjs](https://volts.ethantaubman.com/#examples/javascript-orders). The client installs one inbox before sending `HELLO`. A single call to `request` can wait for more than one kind of message.
 
-*JavaScript*
-
-~~~js
-// Node.js 24+. Use only with the isolated Volts development broker in this guide.
-import { randomUUID } from 'node:crypto';
-import assert from 'node:assert/strict';
-
-const topic = 'orders';
-const key = 'GUIDE-' + randomUUID();
-const sid = 'watch-' + key;
-const ws = new WebSocket('ws://127.0.0.1:9000/v1/ws', 'flux.json.v1');
-const send = frame => ws.send(JSON.stringify(frame));
-const pending = [];
-let nextSeq = 1n, failed;
-
-function fail(error) {
-  failed = error;
-  for (const job of pending.splice(0)) job.reject(error);
-}
-function waitFor(match) {
-  if (failed) return Promise.reject(failed);
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => fail(new Error('Timed out waiting for a frame')), 10000);
-    pending.push({
-      match,
-      resolve: v => { clearTimeout(timer); resolve(v); },
-      reject: err => { clearTimeout(timer); reject(err); }
-    });
-  });
-}
-ws.onerror = () => fail(new Error('WebSocket failed. Check the broker and port 9000.'));
-ws.onclose = e => fail(new Error('WebSocket closed ' + e.code));
-ws.onmessage = event => {
-  try {
-    const f = JSON.parse(event.data);
-    if (f.op === 'ERROR') throw new Error(JSON.stringify(f));
-    if (f.sid === sid && f.dseq != null) {
-      assert.equal(BigInt(f.dseq), nextSeq, 'Delivery gap. Rebuild the view.');
-      nextSeq++;
-    }
-    const index = pending.findIndex(job => job.match(f));
-    if (index >= 0) pending.splice(index, 1)[0].resolve(f);
-  } catch (error) { fail(error); }
-};
-
-const reply = (op, rid) => waitFor(f => f.op === op && f.rid === rid);
-const delivery = op => waitFor(f => f.op === op && f.sid === sid);
-function publish(rid, status, filled) {
-  const ack = reply('ACK', rid);
-  send({ op: 'PUBLISH', rid, topic, key,
-    data: { symbol: 'VOD.L', region: 'EMEA', status, filled, qty: 120000 } });
-  return ack.then(f => {
-    assert.equal(f.level, 'APPLIED', 'Inspect the write result before continuing');
-    return f;
-  });
-}
-
-try {
-  const welcome = reply('WELCOME', 'hello');
-  ws.onopen = () => send({ op: 'HELLO', rid: 'hello', versions: [1], client: 'volts-guide' });
-  assert.equal((await welcome).version, 1);
-  console.log('Connected', key);
-
-  const seed = await publish('seed', 'WORKING', 0);
-  const snapshot = Promise.all([
-    reply('ACCEPTED', 'watch'), delivery('SNAPSHOT_BEGIN'),
-    delivery('ROWS'), delivery('SNAPSHOT_END')
-  ]);
-  send({ op: 'SUBSCRIBE', rid: 'watch', sid, topic, mode: 'snapshot_live',
-    where: "/key = '" + key + "' AND /status = 'WORKING'" });
-  const [accepted, , rows, end] = await snapshot;
-  assert.equal(String(end.count), '1');
-  assert.equal(rows.rows[0].key, key);
-  assert.equal(rows.rows[0].version, seed.offset);
-  console.log('Snapshot', end.count, 'working order');
-
-  // Register both waits before yielding. A delivery can precede its write ACK.
-  const [change, update] = await Promise.all([
-    delivery('UPSERT'), publish('partial', 'WORKING', 54000)
-  ]);
-  assert.equal(change.key, key);
-  assert.equal(change.version, update.offset);
-  assert.equal(String(change.data.filled), '54000');
-  console.log('Live fill', change.data.filled);
-
-  const [exit] = await Promise.all([
-    delivery('REMOVE'), publish('finish', 'FILLED', 120000)
-  ]);
-  assert.equal(exit.key, key);
-  assert.equal(exit.reason, 'FILTER_EXIT');
-  console.log('Left the working set', exit.reason);
-
-  const closed = Promise.all([delivery('END'), reply('ACK', 'stop')]);
-  send({ op: 'UNSUBSCRIBE', rid: 'stop', sid, epoch: accepted.epoch });
-  await closed;
-  console.log('PASS. The completed order remains in the topic.');
-} catch (error) {
-  console.error(error.message);
-  process.exitCode = 1;
-} finally {
-  ws.close();
-}
+~~~javascript
+const { UPSERT, ACK } = await publish("partial", "WORKING", 54000, "UPSERT");
+assert.equal(UPSERT.key, key);
+assert.equal(UPSERT.version, ACK.offset);
+assert.equal(String(UPSERT.data.filled), "54000");
 ~~~
+
+The subscription and publisher share a socket. The broker can deliver the change before its receipt. By collecting both messages in either order, the program can compare the row version with the write offset without missing a fast update.
+
+Compare the [message lab](https://volts.ethantaubman.com/#lab) with the code. The lab uses a fixed key so you can replay it. The program uses a fresh `JS-` key each time.
 
 ### Why the checks work
 
@@ -374,17 +276,19 @@ try {
 
 ### Prove that the order still exists
 
-Copy the generated key from the first line of output. In the [console](https://volts.ethantaubman.com/#console), subscribe to `orders` with just the key predicate. Replace the entire quoted value below. Clear any local display search. If reapplying a filter returns a duplicate subscription error, reconnect as described in the console guide.
+On the broker you kept running, inspect the current state. Find the key printed by the client and check for `FILLED` and `120000`.
 
-*Text*
-
-~~~text
-/key = 'GUIDE-replace-with-the-printed-key'
+~~~sh
+curl -fsS 'http://127.0.0.1:9100/admin/v1/sow?topic=orders'
 ~~~
 
-You should now find a `FILLED` row with `120000` filled. Add `AND /status = 'WORKING'` and resubscribe to see why it disappeared. If you restarted the volatile broker between these steps, rerun the example first.
+In the [console](https://volts.ethantaubman.com/#console), select `orders` and filter on just the key. Replace the quoted value with the one you printed.
 
-> This example passed against a local Volts development broker. A separate WebSocket fixture checked both delivery orders and an injected sequence gap.
+~~~text
+/key = 'JS-replace-with-the-printed-key'
+~~~
+
+Add `AND /status = 'WORKING'` and subscribe again. The completed order disappears from the view. Removing a row from this view leaves its document on the topic.
 
 ---
 
@@ -494,16 +398,16 @@ The trading stack can publish projections into Volts for other processes to read
 
 *Architecture* · [Open this chapter on the site](https://volts.ethantaubman.com/#architecture)
 
-## How VOLTS works
+## How Volts works
 
-VOLTS keeps the latest document for each key and sends changes to interested readers. A new reader can start with the current state and stay up to date on the same subscription.
+Volts keeps the latest document for each key and sends changes to interested readers. A new reader can start with the current state and stay up to date on the same subscription.
 
 - Applications (Publish + subscribe)
 - Operations Console (Browser)
 
 *Connection: WebSocket · HTTP + WebSocket*
 
-VOLTS broker   /   one process
+Volts broker   /   one process
 
 - Client listener (9000 · /v1/ws)
 - Admin listener (9100 · HTTP)
@@ -598,7 +502,7 @@ Read [Inside a publish](https://volts.ethantaubman.com/#write-path) to see how c
 
 ## Inside a publish
 
-Follow an order from the publisher’s socket to a committed change. See where VOLTS checks the write, how competing updates are ordered and what the receipt proves.
+Follow an order from the publisher’s socket to a committed change. See where Volts checks the write, how competing updates are ordered and what the receipt proves.
 
 01**Session**Authorise
 
@@ -1586,7 +1490,7 @@ A redelivery can make `delivered` exceed `enqueued`. Neither counter is a ready-
 
 ### Exercise two workers locally
 
-Run both queue checks in the VOLTS workspace. They construct local queues in the verification process. The console monitors a different instance.
+Run both queue checks in the Volts workspace. They construct local queues in the verification process. The console monitors a different instance.
 
 *Shell*
 
@@ -1663,19 +1567,27 @@ Match the code in your checkout to the job you need it to perform, from a live o
 
 ### Client capabilities
 
-| Language | Entry point | Appropriate use | Boundary to check |
-| --- | --- | --- | --- |
-| TypeScript | `clients/typescript` | JSON sessions, snapshot reducers, local queries and binary decoding | The application handles reconnection and repair requests. |
-| Rust | `crates/volts-client` | Failover-aware JSON publishing, bookmark subscriptions and binary framing | The typed subscription API starts from a bookmark. Use the JSON protocol for an initial SOW snapshot. |
-| Python | `clients/python/volts_client` | Async publishing, filtered snapshots and live updates | Snapshots are collected in memory. Drain live events from a single consumer. |
-| C | `crates/volts-ffi/include/volts.h` | Blocking publish and subscribe sessions plus binary frame decoding | Link the native library. Copy borrowed data before reading the next frame. |
-| C++ | `clients/cpp/volts.hpp` | C++17 wrapper with scoped session lifetime and owning frames | Requires the compiled native library. |
-| Java | `clients/java/src/volts/client` | WebSocket sessions, filtered subscriptions and publish receipts | Use JDK 17 or later with Gson. Use one caller per session. |
-| C# | `clients/csharp/Volts` | Asynchronous publishing and live subscriptions | Use .NET 8 and await each operation before starting the next. |
+Choose an SDK to open a complete program. Each language has five examples, including a quote publish, a live order and a filter exit. The [plain JavaScript walkthrough](https://volts.ethantaubman.com/#examples/javascript-orders) uses the WebSocket API directly. All seven SDKs use JSON over WebSocket for live traffic.
 
-From the repository root, run `./examples/run rust` for a live order on a temporary broker. Replace `rust` with `typescript`, `python`, `c`, `cpp`, `java`, `csharp` or `javascript` to use another client. See `examples/README.md` for the tools each one needs.
+| Client | Where to start | Integration detail |
+| --- | --- | --- |
+| [Rust](https://volts.ethantaubman.com/#examples/rust-orders) | [Pipeline writes](https://volts.ethantaubman.com/#examples/rust-pipeline) and [resume from an offset](https://volts.ethantaubman.com/#examples/rust-replay) | The failover client uses bookmarks. For an initial image of current rows, use a JSON snapshot subscription. |
+| [TypeScript](https://volts.ethantaubman.com/#examples/typescript-orders) | [Maintain a versioned snapshot](https://volts.ethantaubman.com/#examples/typescript-snapshot) | Attach a handler before subscribing. The application initiates repairs and reconnects. |
+| [Python](https://volts.ethantaubman.com/#examples/python-orders) | [Consume a filtered snapshot](https://volts.ethantaubman.com/#examples/python-snapshot) | Snapshots are collected in memory. Use one reader for live events. |
+| [C](https://volts.ethantaubman.com/#examples/c-orders) | [Check a publish receipt](https://volts.ethantaubman.com/#examples/c-publish) | Copy borrowed fields before reading the next frame. Link the native library. |
+| [C++](https://volts.ethantaubman.com/#examples/cpp-orders) | [Replay a missed change](https://volts.ethantaubman.com/#examples/cpp-replay) | The C++17 wrapper owns frame data and releases the session on scope exit. |
+| [Java](https://volts.ethantaubman.com/#examples/java-orders) | [Watch a filter exit](https://volts.ethantaubman.com/#examples/java-filter-exit) | Use one caller per session and a deadline for each phase. |
+| [C#](https://volts.ethantaubman.com/#examples/csharp-orders) | [Stop one subscription](https://volts.ethantaubman.com/#examples/csharp-unsubscribe) | Await each operation and use a cancellation token to bound the exchange. |
 
-For an application that needs simultaneous requests and several feeds, choose a client with an explicit dispatch model. Correlate control replies by `rid` and route rows by `sid`. A file test alone says nothing about a client's behaviour during reconnects.
+Use the local packages in the checkout. Each SDK’s README shows the application dependency and setup. For a list of commands, run the launcher from the repository root.
+
+~~~sh
+./examples/run --list
+./examples/run python snapshot
+./examples/run rust all
+~~~
+
+With every toolchain installed, `./examples/run all orders` runs the eight introductions. `./examples/run all` runs every program on a fresh broker. The [examples chapter](https://volts.ethantaubman.com/#examples) lists the prerequisites and shows the exact source for each command.
 
 ### Run the native conformance gate
 
@@ -1694,24 +1606,25 @@ Check the process exit code and capture each language's success line. The manife
 
 ### Check a live Python session
 
-Use an isolated local broker and a fresh Python environment. This test writes `PY-1` on `orders`. The FFI test also needs the native library, even if you only want to check the live session.
+Use Python 3.11 or newer with venv and pip. The launcher creates a virtual environment under `target/examples/python`, installs the checkout’s SDK and starts a temporary broker. The [first program](https://volts.ethantaubman.com/#examples/python-orders) reads a snapshot and a live fill. The [second](https://volts.ethantaubman.com/#examples/python-unsubscribe) stops one subscription and keeps another open.
 
-*Shell*
+~~~sh
+./examples/run python
+./examples/run python unsubscribe
+~~~
+
+For the separate native fixture check, build the shared library and use the Python environment the launcher created. Set `VOLTS_WS_URL` only for a disposable [running broker](https://volts.ethantaubman.com/#quickstart). The live check writes a fresh order on `orders`.
 
 ~~~sh
 cargo build --locked -p volts-ffi --release
-python3 -m venv .venv-volts
-. .venv-volts/bin/activate
-python -m pip install -r clients/python/requirements.txt
-VOLTS_WS_URL=ws://127.0.0.1:9000/v1/ws \
-  python clients/python/test_conformance.py
+VOLTS_WS_URL=ws://127.0.0.1:9000/v1/ws target/examples/python/bin/python clients/python/test_conformance.py
 ~~~
 
-Look for `python_ffi_golden_ok` and `python_live_broker_ok`. A `python_live_skipped` line means no broker was exercised. If the live check prints a valid `UPSERT` where the helper expects an `ACK`, inspect the frame sequence. For a long-running client, use a single receive loop with separate request futures and subscription callbacks. Avoid multiple readers competing for the same WebSocket.
+Look for `python_ffi_golden_ok` and `python_live_broker_ok`. Without a URL the script prints `python_live_skipped`. To explicitly limit the check to the fixture and a given library, pass `--wire-only target/release/libvolts_ffi.so`.
 
 ### Make optional checks explicit
 
-After generating `fixtures/binary/golden-welcome.bin`, run the starter checks independently if your deployment depends on them. The Java source uses `Path.of`. A JDK 11 or later is suitable. The C# example uses Mono.
+The live Java and C# programs use JDK 17 or later with Gson and the .NET 8 SDK respectively. The commands below check the binary fixture independently. They use a JDK with `Path.of` and the Mono compiler and runtime for C#.
 
 *Shell*
 
@@ -1727,6 +1640,2415 @@ Expected markers are `java_wire_conformance_ok` and `csharp_wire_conformance_ok`
 
 ---
 
+*Developers* · [Open this chapter on the site](https://volts.ethantaubman.com/#examples)
+
+## SDK examples
+
+Choose a language and a task. Each program runs against a fresh broker and checks what it receives.
+
+Run the command from the root of the Volts checkout on Linux with Bash, Rustup and a C compiler. The first run downloads dependencies. The launcher picks a free loopback port and stops the broker on exit.
+
+<!-- BEGIN EXAMPLES (scripts/sync-examples.mjs) -->
+
+### Rust · Follow an order
+
+Subscribe from the current head. Match the order key, document and offset in the live update to the acknowledged write. Rustup selects the pinned toolchain.
+
+~~~sh
+./examples/run rust orders
+~~~
+
+Sample output with abbreviated keys and frames on a fresh broker
+
+~~~text
+ACK rust-… at 1 (APPLIED)
+UPSERT rust-… at 1 {"filled":"0","orderId":"rust-…","quantity":10,"region":"EMEA","status":"WORKING"}
+~~~
+
+[`examples/rust/first_order.rs`](https://volts.ethantaubman.com/#examples/rust-orders)
+
+~~~rust
+//! Subscribe from the current head, then correlate a write with its live update.
+
+use std::{env, error::Error, time::Duration};
+
+use serde_json::json;
+use tokio::time::timeout;
+use volts_client::failover::{Event, FailoverClient, FailoverConfig, Start};
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<(), Box<dyn Error>> {
+    timeout(Duration::from_secs(15), first_order()).await?
+}
+
+async fn first_order() -> Result<(), Box<dyn Error>> {
+    let url = env::var("VOLTS_WS_URL").unwrap_or_else(|_| "ws://127.0.0.1:9000/v1/ws".into());
+    let mut client = FailoverClient::connect(FailoverConfig::new([url])).await?;
+    client
+        .subscribe("live", "orders", Some("/region = 'EMEA'"), Start::Now)
+        .await?;
+
+    let id = format!("rust-{}", client.producer_id());
+    let order = json!({
+        "orderId": id, "region": "EMEA", "status": "WORKING", "quantity": 10, "filled": "0"
+    });
+    let ack = client.publish("orders", &id, order.clone()).await?;
+    println!("ACK {id} at {} ({})", ack.offset, ack.achieved);
+
+    while let Some(event) = client.next_event(Duration::from_secs(5)).await? {
+        match event {
+            Event::Upsert {
+                sid,
+                key,
+                data,
+                offset,
+            } if sid == "live" && key == id => {
+                if offset != ack.offset || data != order {
+                    return Err("update differs from the acknowledged order".into());
+                }
+                println!("UPSERT {key} at {offset} {data}");
+                return Ok(());
+            }
+            Event::Revoked { reason, .. } => return Err(reason.into()),
+            Event::Diverged { .. } => return Err("leader history diverged".into()),
+            _ => continue,
+        }
+    }
+    Err("timed out waiting for the live order".into())
+}
+~~~
+
+### Rust · Publish a quote
+
+Send two prices for the same key. Compare their receipt offsets to see which write came later. Rustup selects the pinned toolchain.
+
+~~~sh
+./examples/run rust publish
+~~~
+
+Sample output with abbreviated keys and frames on a fresh broker
+
+~~~text
+VOD.L-… bid 7230 at offset 1 (APPLIED)
+VOD.L-… bid 7235 at offset 2 (APPLIED)
+~~~
+
+[`examples/rust/publish.rs`](https://volts.ethantaubman.com/#examples/rust-publish)
+
+~~~rust
+//! Replace a quote at a stable key and compare the two publish receipts.
+use std::{env, error::Error};
+
+use serde_json::json;
+use volts_client::failover::{FailoverClient, FailoverConfig};
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<(), Box<dyn Error>> {
+    let url = env::var("VOLTS_WS_URL").unwrap_or_else(|_| "ws://127.0.0.1:9000/v1/ws".into());
+    let mut client = FailoverClient::connect(FailoverConfig::new([url])).await?;
+    let key = format!("VOD.L-{}", client.producer_id());
+
+    // Prices are integers in hundredths of a penny.
+    let mut previous = None;
+    for bid in [7230, 7235] {
+        let quote = json!({"symbol": "VOD.L", "bid": bid, "ask": bid + 2});
+        let ack = client.publish("quotes", &key, quote).await?;
+        if let Some(offset) = previous {
+            assert!(ack.offset > offset);
+        }
+        println!(
+            "{key} bid {bid} at offset {} ({})",
+            ack.offset, ack.achieved
+        );
+        previous = Some(ack.offset);
+    }
+    Ok(())
+}
+~~~
+
+### Rust · Pipeline writes
+
+Submit three orders before awaiting their receipts. Map each result back to the right symbol by its producer sequence. Rustup selects the pinned toolchain.
+
+~~~sh
+./examples/run rust pipeline
+~~~
+
+Sample output with abbreviated keys and frames on a fresh broker
+
+~~~text
+VOD.L sequence 1 reached offset 1
+AZN.L sequence 2 reached offset 2
+SHEL.L sequence 3 reached offset 3
+~~~
+
+[`examples/rust/pipeline.rs`](https://volts.ethantaubman.com/#examples/rust-pipeline)
+
+~~~rust
+//! Submit a bounded group of writes and reconcile each result with its input.
+use std::{collections::BTreeMap, env, error::Error, time::Duration};
+
+use serde_json::json;
+use volts_client::failover::{FailoverClient, FailoverConfig};
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<(), Box<dyn Error>> {
+    let url = env::var("VOLTS_WS_URL").unwrap_or_else(|_| "ws://127.0.0.1:9000/v1/ws".into());
+    let mut config = FailoverConfig::new([url]);
+    config.max_outstanding = 3;
+    let mut client = FailoverClient::connect(config).await?;
+    let mut pending = BTreeMap::new();
+
+    for symbol in ["VOD.L", "AZN.L", "SHEL.L"] {
+        let key = format!("{symbol}-{}", client.producer_id());
+        let seq = client
+            .submit(
+                "orders",
+                &key,
+                json!({"symbol": symbol, "status":"WORKING"}),
+            )
+            .await?;
+        pending.insert(seq, symbol);
+    }
+
+    // submit() only returns a sequence. The broker can still refuse that write.
+    while !pending.is_empty() {
+        let outcome = client
+            .next_outcome(Duration::from_secs(5))
+            .await?
+            .ok_or("missing receipt, check the outstanding writes before retrying")?;
+        let symbol = pending.remove(&outcome.seq).ok_or("unexpected sequence")?;
+        let ack = outcome.result?;
+        println!(
+            "{symbol} sequence {} reached offset {}",
+            outcome.seq, ack.offset
+        );
+    }
+    assert_eq!(client.outstanding(), 0);
+    Ok(())
+}
+~~~
+
+### Rust · Watch a filter exit
+
+Fill a working order. Match the final write to the REMOVE event that takes it out of the subscriber’s view. Rustup selects the pinned toolchain.
+
+~~~sh
+./examples/run rust filter-exit
+~~~
+
+Sample output with abbreviated keys and frames on a fresh broker
+
+~~~text
+Visible order-…
+FILTER_EXIT order-… remains on the topic
+~~~
+
+[`examples/rust/filter_exit.rs`](https://volts.ethantaubman.com/#examples/rust-filter-exit)
+
+~~~rust
+//! Watch one working order enter a view, then leave when it fills.
+use std::{env, error::Error, time::Duration};
+
+use serde_json::json;
+use volts_client::failover::{Event, FailoverClient, FailoverConfig, Start};
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<(), Box<dyn Error>> {
+    let url = env::var("VOLTS_WS_URL").unwrap_or_else(|_| "ws://127.0.0.1:9000/v1/ws".into());
+    let mut client = FailoverClient::connect(FailoverConfig::new([url])).await?;
+    let key = format!("order-{}", client.producer_id());
+    let filter = format!("/key = '{key}' AND /status = 'WORKING'");
+    client
+        .subscribe("open", "orders", Some(&filter), Start::Now)
+        .await?;
+
+    for status in ["WORKING", "FILLED"] {
+        let ack = client
+            .publish("orders", &key, json!({"status": status}))
+            .await?;
+        loop {
+            match client.next_event(Duration::from_secs(5)).await? {
+                Some(Event::FailedOver { .. }) => continue,
+                Some(Event::Upsert { key: k, offset, .. }) if status == "WORKING" => {
+                    assert_eq!((k, offset), (key.clone(), ack.offset));
+                    println!("Visible {key}");
+                }
+                Some(Event::Remove {
+                    key: k,
+                    offset,
+                    reason,
+                    ..
+                }) if status == "FILLED" => {
+                    assert_eq!((k, offset), (key.clone(), ack.offset));
+                    assert_eq!(reason, "FILTER_EXIT");
+                    println!("{reason} {key} remains on the topic");
+                }
+                other => {
+                    return Err(format!("expected a change for {status}, got {other:?}").into())
+                }
+            }
+            break;
+        }
+    }
+    Ok(())
+}
+~~~
+
+### Rust · Resume from a bookmark
+
+Save an offset, publish a change and start a reader after the saved position. Check that it recovers the missed change. Rustup selects the pinned toolchain.
+
+~~~sh
+./examples/run rust replay
+~~~
+
+Sample output with abbreviated keys and frames on a fresh broker
+
+~~~text
+Resumed after 1, recovered order-… at 2
+~~~
+
+[`examples/rust/replay.rs`](https://volts.ethantaubman.com/#examples/rust-replay)
+
+~~~rust
+//! Open a new session and recover a change published after a saved offset.
+use std::{env, error::Error, time::Duration};
+
+use serde_json::json;
+use volts_client::failover::{Event, FailoverClient, FailoverConfig, Start};
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<(), Box<dyn Error>> {
+    let url = env::var("VOLTS_WS_URL").unwrap_or_else(|_| "ws://127.0.0.1:9000/v1/ws".into());
+    let config = FailoverConfig::new([url]);
+    let mut writer = FailoverClient::connect(config.clone()).await?;
+    let key = format!("order-{}", writer.producer_id());
+    let first = writer
+        .publish("orders", &key, json!({"filled":"0"}))
+        .await?;
+    // Treat the first state as processed. In an application, save its offset
+    // together with the state, after the business operation has succeeded.
+    let saved = first.offset;
+    let update = writer
+        .publish("orders", &key, json!({"filled":"25"}))
+        .await?;
+    drop(writer);
+
+    let mut reader = FailoverClient::connect(config).await?;
+    let filter = format!("/key = '{key}'");
+    reader
+        .subscribe("catchup", "orders", Some(&filter), Start::After(saved))
+        .await?;
+    loop {
+        match reader.next_event(Duration::from_secs(5)).await? {
+            Some(Event::FailedOver { .. }) => continue,
+            Some(Event::Upsert {
+                key: k,
+                offset,
+                data,
+                ..
+            }) => {
+                assert_eq!(k, key);
+                assert_eq!(offset, update.offset);
+                assert_eq!(data["filled"], "25");
+                println!("Resumed after {saved}, recovered {key} at {offset}");
+                return Ok(());
+            }
+            other => return Err(format!("expected the missed update, got {other:?}").into()),
+        }
+    }
+}
+~~~
+
+### TypeScript · Follow an order
+
+Build a versioned view from a snapshot. Apply a partial fill and compare the resulting row version to the receipt. Use Node.js 24 and npm.
+
+~~~sh
+./examples/run typescript orders
+~~~
+
+Sample output with abbreviated keys and frames on a fresh broker
+
+~~~text
+Snapshot TS-… fill 0
+Live TS-… fill 25 ACK 2
+~~~
+
+[`examples/typescript/orders.mts`](https://volts.ethantaubman.com/#examples/typescript-orders)
+
+~~~typescript
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { VoltsSession, VersionedSnapshotEpoch } from "../../clients/typescript/dist/index.js";
+import type { WireMessage } from "../../clients/typescript/dist/index.js";
+
+const session = new VoltsSession({
+  url: process.env.VOLTS_WS_URL ?? "ws://127.0.0.1:9000/v1/ws",
+  hello: { rid: "hello", client: "typescript-orders" },
+});
+const key = `TS-${randomUUID()}`;
+const sid = `working-${key}`;
+const topic = "orders";
+const view = new VersionedSnapshotEpoch();
+
+function delivery(op: string) {
+  return session.waitFor((msg: WireMessage) => {
+    if (msg.sid !== sid) return false;
+    if (["END", "GAP", "ERROR"].includes(msg.op)) throw new Error(JSON.stringify(msg));
+    return msg.op === op;
+  });
+}
+
+async function publish(filled: string) {
+  const reply = await session.publish(topic, key, {
+    symbol: "VOD.L", region: "EMEA", status: "WORKING", filled,
+  });
+  assert.equal(reply.level, "APPLIED");
+  return reply;
+}
+
+try {
+  await session.open();
+  session.onData((msg) => {
+    if (msg.sid === sid) view.apply(msg);
+  });
+
+  const seed = await publish("0");
+  const [, accepted] = await Promise.all([
+    delivery("SNAPSHOT_END"), session.subscribe(sid, topic, `/key = '${key}'`),
+  ]);
+  assert.ok(view.isComplete());
+  assert.equal(view.rows.get(key)?.version, seed.offset);
+  assert.equal(view.rows.get(key)?.data.filled, "0");
+  console.log("Snapshot", key, "fill", view.rows.get(key)?.data.filled);
+
+  // Either frame can arrive first. Start listening before publishing the change.
+  const [change, ack] = await Promise.all([delivery("UPSERT"), publish("25")]);
+  assert.equal(change.key, key);
+  assert.equal(change.version, ack.offset);
+  assert.equal(view.rows.get(key)?.data.filled, "25");
+  assert.ok(!view.needsResync());
+  console.log("Live", key, "fill", change.data?.filled, "ACK", ack.offset);
+  assert.ok(accepted.epoch !== undefined);
+  await session.unsubscribe(sid, accepted.epoch);
+} finally {
+  session.close();
+}
+~~~
+
+### TypeScript · Publish a quote
+
+Send two prices for the same key. Compare their receipt offsets to see which write came later. Use Node.js 24 and npm.
+
+~~~sh
+./examples/run typescript publish
+~~~
+
+Sample output with abbreviated keys and frames on a fresh broker
+
+~~~text
+VOD.L-… bid 7230 at offset 1 APPLIED
+VOD.L-… bid 7235 at offset 2 APPLIED
+~~~
+
+[`examples/typescript/publish.mts`](https://volts.ethantaubman.com/#examples/typescript-publish)
+
+~~~typescript
+// Replace a quote at a stable key and compare the two publish receipts.
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { VoltsSession } from "../../clients/typescript/dist/index.js";
+
+const session = new VoltsSession({
+  url: process.env.VOLTS_WS_URL ?? "ws://127.0.0.1:9000/v1/ws",
+  hello: { rid: "hello", client: "typescript-publish" },
+});
+const key = `VOD.L-${randomUUID()}`;
+
+try {
+  await session.open();
+  let previous: bigint | undefined;
+  // Prices are integers in hundredths of a penny.
+  for (const bid of [7230, 7235]) {
+    const quote = { symbol: "VOD.L", bid, ask: bid + 2 };
+    const ack = await session.publish("quotes", key, quote);
+    assert.ok(ack.offset);
+    const offset = BigInt(ack.offset);
+    if (previous !== undefined) assert.ok(offset > previous);
+    console.log(key, "bid", bid, "at offset", ack.offset, ack.achieved);
+    previous = offset;
+  }
+} finally {
+  session.close();
+}
+~~~
+
+### TypeScript · Select working orders
+
+Write three orders, then verify that the initial snapshot contains only the two that match the filter. Use Node.js 24 and npm.
+
+~~~sh
+./examples/run typescript snapshot
+~~~
+
+Sample output with abbreviated keys and frames on a fresh broker
+
+~~~text
+Working orders: AIR.PA VOD.L
+~~~
+
+[`examples/typescript/snapshot.mts`](https://volts.ethantaubman.com/#examples/typescript-snapshot)
+
+~~~typescript
+// Select the two working orders from a batch of three.
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { VoltsSession, VersionedSnapshotEpoch } from "../../clients/typescript/dist/index.js";
+
+const session = new VoltsSession({
+  url: process.env.VOLTS_WS_URL ?? "ws://127.0.0.1:9000/v1/ws",
+  hello: { rid: "hello", client: "typescript-snapshot" },
+});
+const batch = randomUUID();
+const orders = { "VOD.L": "WORKING", "AIR.PA": "WORKING", AAPL: "FILLED" };
+const sid = "desk";
+const view = new VersionedSnapshotEpoch();
+
+try {
+  await session.open();
+  for (const [symbol, status] of Object.entries(orders)) {
+    await session.publish("orders", `${batch}-${symbol}`, { batch, symbol, status });
+  }
+
+  // Collect every ROWS batch before reading the view.
+  session.onData(frame => {
+    if (frame.sid === sid) view.apply(frame);
+  });
+  const where = `/batch = '${batch}' AND /status = 'WORKING'`;
+  const [, accepted] = await Promise.all([
+    session.waitFor(frame => frame.sid === sid && frame.op === "SNAPSHOT_END"),
+    session.subscribe(sid, "orders", where),
+  ]);
+  assert.ok(view.isComplete() && !view.needsResync());
+  const symbols = [...view.rows.values()].map(row => row.data.symbol).sort();
+  assert.deepEqual(symbols, ["AIR.PA", "VOD.L"]);
+  console.log("Working orders:", ...symbols);
+  assert.ok(accepted.epoch !== undefined);
+  await session.unsubscribe(sid, accepted.epoch);
+} finally {
+  session.close();
+}
+~~~
+
+### TypeScript · Watch a filter exit
+
+Fill a working order. Match the final write to the REMOVE event that takes it out of the subscriber’s view. Use Node.js 24 and npm.
+
+~~~sh
+./examples/run typescript filter-exit
+~~~
+
+Sample output with abbreviated keys and frames on a fresh broker
+
+~~~text
+TS-… left the working set FILTER_EXIT
+~~~
+
+[`examples/typescript/filter_exit.mts`](https://volts.ethantaubman.com/#examples/typescript-filter-exit)
+
+~~~typescript
+// Observe a filled order leaving the working set.
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { VoltsSession, VersionedSnapshotEpoch } from "../../clients/typescript/dist/index.js";
+
+const session = new VoltsSession({
+  url: process.env.VOLTS_WS_URL ?? "ws://127.0.0.1:9000/v1/ws",
+  hello: { rid: "hello", client: "typescript-filter-exit" },
+});
+const key = `TS-${randomUUID()}`;
+const sid = "working";
+const view = new VersionedSnapshotEpoch();
+
+try {
+  await session.open();
+  await session.publish("orders", key, { symbol: "VOD.L", status: "WORKING" });
+  session.onData(frame => {
+    if (frame.sid === sid) view.apply(frame);
+  });
+  const where = `/key = '${key}' AND /status = 'WORKING'`;
+  const [, accepted] = await Promise.all([
+    session.waitFor(frame => frame.sid === sid && frame.op === "SNAPSHOT_END"),
+    session.subscribe(sid, "orders", where),
+  ]);
+  assert.ok(view.isComplete() && view.rows.has(key));
+
+  // The order still exists on the topic, but it no longer matches.
+  const [removed, ack] = await Promise.all([
+    session.waitFor(frame => frame.sid === sid && frame.op === "REMOVE"),
+    session.publish("orders", key, { symbol: "VOD.L", status: "FILLED" }),
+  ]);
+  assert.equal(removed.key, key);
+  assert.ok(ack.offset);
+  assert.equal(removed.offset, ack.offset);
+  assert.equal(removed.reason, "FILTER_EXIT");
+  assert.ok(!view.rows.has(key) && !view.needsResync());
+  console.log(key, "left the working set", removed.reason);
+  assert.ok(accepted.epoch !== undefined);
+  await session.unsubscribe(sid, accepted.epoch);
+} finally {
+  session.close();
+}
+~~~
+
+### TypeScript · Resume from a bookmark
+
+Save an offset, publish a change and start a reader after the saved position. Check that it recovers the missed change. Use Node.js 24 and npm.
+
+~~~sh
+./examples/run typescript replay
+~~~
+
+Sample output with abbreviated keys and frames on a fresh broker
+
+~~~text
+Resumed after 1 recovered TS-… at 2
+~~~
+
+[`examples/typescript/replay.mts`](https://volts.ethantaubman.com/#examples/typescript-replay)
+
+~~~typescript
+// Open a new session and recover a change published after a saved offset.
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { VoltsSession } from "../../clients/typescript/dist/index.js";
+
+const url = process.env.VOLTS_WS_URL ?? "ws://127.0.0.1:9000/v1/ws";
+const key = `TS-${randomUUID()}`;
+const sid = "catchup";
+
+async function seed() {
+  const writer = new VoltsSession({ url, hello: { rid: "hello", client: "writer" } });
+  try {
+    await writer.open();
+    const first = await writer.publish("orders", key, { filled: "0" });
+    const update = await writer.publish("orders", key, { filled: "25" });
+    assert.ok(first.offset && update.offset);
+    return { saved: first.offset, missed: update.offset };
+  } finally {
+    writer.close();
+  }
+}
+
+// Treat the first version as processed. Resume strictly after its offset.
+const { saved, missed } = await seed();
+const reader = new VoltsSession({ url, hello: { rid: "hello", client: "reader" } });
+try {
+  await reader.open();
+  const [change, reply] = await Promise.all([
+    reader.waitFor(frame => frame.sid === sid && frame.op === "UPSERT"),
+    reader.send({
+      op: "SUBSCRIBE", rid: "resume", sid, topic: "orders",
+      where: `/key = '${key}'`, bookmark: saved,
+    }).then(frame => {
+      assert.equal(frame.op, "ACCEPTED", JSON.stringify(frame));
+      return frame;
+    }),
+  ]);
+  assert.equal(change.key, key);
+  assert.equal(change.version, missed);
+  assert.equal(change.data?.filled, "25");
+  console.log("Resumed after", saved, "recovered", key, "at", missed);
+  assert.ok(reply.epoch !== undefined);
+  await reader.unsubscribe(sid, reply.epoch);
+} finally {
+  reader.close();
+}
+~~~
+
+### Python · Follow an order
+
+Await the initial order, then consume a partial fill from the asynchronous event stream. Use Python 3.11 or later with venv and pip.
+
+~~~sh
+./examples/run python orders
+~~~
+
+Sample output with abbreviated keys and frames on a fresh broker
+
+~~~text
+Snapshot PY-… 0
+Live PY-… fill 25 ACK 2
+~~~
+
+[`examples/python/orders.py`](https://volts.ethantaubman.com/#examples/python-orders)
+
+~~~python
+"""Observe a seeded order in a snapshot and its next fill in the live feed."""
+
+import asyncio
+import os
+from uuid import uuid4
+
+from volts_client import VoltsSession
+
+
+async def main() -> None:
+    url = os.getenv("VOLTS_WS_URL", "ws://127.0.0.1:9000/v1/ws")
+    key = f"PY-{uuid4()}"
+    sid = f"working-{key}"
+    order = {"symbol": "VOD.L", "region": "EMEA", "status": "WORKING", "filled": "0"}
+
+    async with VoltsSession(url) as session:
+        seed = await session.publish(key, order)
+        if seed["level"] != "APPLIED":
+            raise RuntimeError(seed)
+        rows = await session.subscribe_sow(sid, where=f"/key = '{key}'")
+        if len(rows) != 1 or rows[0]["key"] != key or rows[0]["version"] != seed["offset"]:
+            raise RuntimeError(f"unexpected snapshot: {rows}")
+        print("Snapshot", key, rows[0]["data"]["filled"])
+
+        ack = await session.publish(key, {**order, "filled": "25"})
+        if ack["level"] != "APPLIED":
+            raise RuntimeError(ack)
+        async with asyncio.timeout(10):
+            while True:
+                event = await session.receive()
+                if event.get("sid") != sid:
+                    continue
+                if event["op"] in ("END", "GAP"):
+                    raise RuntimeError(event)
+                if event["op"] == "UPSERT" and event.get("key") == key:
+                    break
+        if event["version"] != ack["offset"] or str(event["data"]["filled"]) != "25":
+            raise RuntimeError(f"unexpected delivery: {event}")
+        print("Live", key, "fill", event["data"]["filled"], "ACK", ack["offset"])
+        await session.unsubscribe(sid)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+~~~
+
+### Python · Publish a quote
+
+Send two prices for the same key. Compare their receipt offsets to see which write came later. Use Python 3.11 or later with venv and pip.
+
+~~~sh
+./examples/run python publish
+~~~
+
+Sample output with abbreviated keys and frames on a fresh broker
+
+~~~text
+VOD.L-… bid 7230 at offset 1 APPLIED
+VOD.L-… bid 7235 at offset 2 APPLIED
+~~~
+
+[`examples/python/publish.py`](https://volts.ethantaubman.com/#examples/python-publish)
+
+~~~python
+"""Replace a quote at a stable key and compare the two publish receipts."""
+
+import asyncio
+import os
+from uuid import uuid4
+
+from volts_client import VoltsSession
+
+
+async def main() -> None:
+    url = os.getenv("VOLTS_WS_URL", "ws://127.0.0.1:9000/v1/ws")
+    key = f"VOD.L-{uuid4()}"
+    async with VoltsSession(url) as session:
+        previous = None
+        # Prices are integers in hundredths of a penny.
+        for bid in (7230, 7235):
+            quote = {"symbol": "VOD.L", "bid": bid, "ask": bid + 2}
+            ack = await session.publish(key, quote, topic="quotes")
+            offset = int(ack["offset"])
+            if previous is not None and offset <= previous:
+                raise RuntimeError(f"quote offset did not advance: {ack}")
+            print(key, "bid", bid, "at offset", offset, ack["achieved"])
+            previous = offset
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+~~~
+
+### Python · Select working orders
+
+Write three orders, then verify that the initial snapshot contains only the two that match the filter. Use Python 3.11 or later with venv and pip.
+
+~~~sh
+./examples/run python snapshot
+~~~
+
+Sample output with abbreviated keys and frames on a fresh broker
+
+~~~text
+Working orders: AIR.PA VOD.L
+~~~
+
+[`examples/python/snapshot.py`](https://volts.ethantaubman.com/#examples/python-snapshot)
+
+~~~python
+"""Select the two working orders from a batch of three."""
+
+import asyncio
+import os
+from uuid import uuid4
+
+from volts_client import VoltsSession
+
+
+async def main() -> None:
+    url = os.getenv("VOLTS_WS_URL", "ws://127.0.0.1:9000/v1/ws")
+    batch = str(uuid4())
+    orders = {"VOD.L": "WORKING", "AIR.PA": "WORKING", "AAPL": "FILLED"}
+    async with VoltsSession(url) as session:
+        for symbol, status in orders.items():
+            await session.publish(f"{batch}-{symbol}", {
+                "batch": batch, "symbol": symbol, "status": status,
+            })
+
+        # subscribe_sow collects every row batch through SNAPSHOT_END.
+        where = f"/batch = '{batch}' AND /status = 'WORKING'"
+        rows = await session.subscribe_sow("desk", where=where)
+        await session.unsubscribe("desk")
+        symbols = sorted(row["data"]["symbol"] for row in rows)
+        if symbols != ["AIR.PA", "VOD.L"]:
+            raise RuntimeError(f"unexpected working orders: {rows}")
+        print("Working orders:", *symbols)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+~~~
+
+### Python · Watch a filter exit
+
+Fill a working order. Match the final write to the REMOVE event that takes it out of the subscriber’s view. Use Python 3.11 or later with venv and pip.
+
+~~~sh
+./examples/run python filter-exit
+~~~
+
+Sample output with abbreviated keys and frames on a fresh broker
+
+~~~text
+PY-… left the working set FILTER_EXIT
+~~~
+
+[`examples/python/filter_exit.py`](https://volts.ethantaubman.com/#examples/python-filter-exit)
+
+~~~python
+"""Observe a filled order leaving the working set."""
+
+import asyncio
+import os
+from uuid import uuid4
+
+from volts_client import VoltsSession
+
+
+async def main() -> None:
+    url = os.getenv("VOLTS_WS_URL", "ws://127.0.0.1:9000/v1/ws")
+    key = f"PY-{uuid4()}"
+    async with VoltsSession(url) as session:
+        await session.publish(key, {"symbol": "VOD.L", "status": "WORKING"})
+        where = f"/key = '{key}' AND /status = 'WORKING'"
+        rows = await session.subscribe_sow("working", where=where)
+        if len(rows) != 1 or rows[0]["key"] != key:
+            raise RuntimeError(f"unexpected working set: {rows}")
+
+        # The order still exists on the topic, but it no longer matches.
+        ack = await session.publish(key, {"symbol": "VOD.L", "status": "FILLED"})
+        async with asyncio.timeout(10):
+            while True:
+                event = await session.receive()
+                if event.get("sid") == "working" and event["op"] != "PROGRESS":
+                    break
+        if (event["op"], event.get("reason"), event.get("key")) != ("REMOVE", "FILTER_EXIT", key):
+            raise RuntimeError(f"expected a filter exit: {event}")
+        if event["offset"] != ack["offset"]:
+            raise RuntimeError(f"unexpected removal offset: {event}")
+        print(key, "left the working set", event["reason"])
+        await session.unsubscribe("working")
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+~~~
+
+### Python · Stop one subscription
+
+Subscribe twice. End one subscription, then verify that the other still receives the next change. Use Python 3.11 or later with venv and pip.
+
+~~~sh
+./examples/run python unsubscribe
+~~~
+
+Sample output with abbreviated keys and frames on a fresh broker
+
+~~~text
+Panel closed
+Audit received PY-… fill 25
+~~~
+
+[`examples/python/unsubscribe.py`](https://volts.ethantaubman.com/#examples/python-unsubscribe)
+
+~~~python
+"""Stop one subscription while another keeps receiving fills."""
+
+import asyncio
+import os
+from uuid import uuid4
+
+from volts_client import VoltsSession
+
+
+async def main() -> None:
+    url = os.getenv("VOLTS_WS_URL", "ws://127.0.0.1:9000/v1/ws")
+    key = f"PY-{uuid4()}"
+    async with VoltsSession(url) as session:
+        await session.publish(key, {"filled": "0"})
+        for sid in ("panel", "audit"):
+            await session.subscribe_sow(sid, where=f"/key = '{key}'")
+
+        # unsubscribe waits for its ACK. END comes through the delivery queue.
+        await session.unsubscribe("panel")
+        async with asyncio.timeout(10):
+            while True:
+                event = await session.receive()
+                if event.get("sid") == "panel" and event["op"] != "PROGRESS":
+                    break
+            if event["op"] != "END":
+                raise RuntimeError(f"expected panel to end: {event}")
+            print("Panel closed")
+
+            ack = await session.publish(key, {"filled": "25"})
+            while True:
+                event = await session.receive()
+                if event.get("sid") and event["op"] != "PROGRESS":
+                    break
+            if (event.get("sid"), event["op"], event.get("key")) != ("audit", "UPSERT", key):
+                raise RuntimeError(f"expected audit update: {event}")
+            if event["version"] != ack["offset"] or event["data"]["filled"] != "25":
+                raise RuntimeError(f"unexpected fill: {event}")
+            print("Audit received", key, "fill", event["data"]["filled"])
+        await session.unsubscribe("audit")
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+~~~
+
+### C · Follow an order
+
+Read an order through the C API. Copy borrowed fields before the next read and handle live data arriving ahead of its receipt. Use a C11 compiler.
+
+~~~sh
+./examples/run c orders
+~~~
+
+Sample output with abbreviated keys and frames on a fresh broker
+
+~~~text
+Snapshot {"op":"ROWS",…}
+Live {"op":"UPSERT",…,"offset":"2",…}
+ACK 2
+~~~
+
+[`examples/c/orders.c`](https://volts.ethantaubman.com/#examples/c-orders)
+
+~~~c
+#include "volts.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+static int read_frame(volts_session *session, volts_frame *frame) {
+    time_t deadline = time(NULL) + 10;
+    while (time(NULL) < deadline) {
+        int result = volts_session_next(session, frame);
+        if (result < 0) {
+            fprintf(stderr, "%s\n", volts_last_error());
+            return 0;
+        }
+        if (!result) break;
+        if (!strcmp(frame->op, "HEARTBEAT")) continue;
+        if (!strcmp(frame->op, "ERROR") || !strcmp(frame->op, "END") || !strcmp(frame->op, "GAP")) {
+            fprintf(stderr, "%s\n", frame->json);
+            return 0;
+        }
+        return 1;
+    }
+    fprintf(stderr, "Read timed out\n");
+    return 0;
+}
+
+static int orders(volts_session *session) {
+    struct timespec now;
+    timespec_get(&now, TIME_UTC);
+    char key[80], filter[128];
+    snprintf(key, sizeof key, "C-%ld-%ld-%ld", (long)getpid(), (long)now.tv_sec, now.tv_nsec);
+    snprintf(filter, sizeof filter, "/key = '%s'", key);
+
+    const char *initial = "{\"symbol\":\"VOD.L\",\"region\":\"EMEA\",\"status\":\"WORKING\",\"filled\":\"0\"}";
+    const char *update = "{\"symbol\":\"VOD.L\",\"region\":\"EMEA\",\"status\":\"WORKING\",\"filled\":\"25\"}";
+    volts_frame frame;
+    if (volts_session_publish(session, "seed", "orders", key, initial) < 0) goto failed;
+    if (!read_frame(session, &frame)) return 1;
+    if (strcmp(frame.op, "ACK") || strcmp(frame.rid, "seed") || strcmp(frame.level, "APPLIED")) {
+        fprintf(stderr, "Unexpected seed reply: %s\n", frame.json);
+        return 1;
+    }
+
+    if (volts_session_subscribe(session, "sub", "working", "orders", filter) < 0) goto failed;
+    int rows = 0, complete = 0;
+    for (int i = 0; i < 32 && !complete; ++i) {
+        if (!read_frame(session, &frame)) return 1;
+        if (strcmp(frame.sid, "working")) continue;
+        if (!strcmp(frame.op, "ROWS")) {
+            printf("Snapshot %s\n", frame.json);
+            rows = 1;
+        }
+        complete = !strcmp(frame.op, "SNAPSHOT_END");
+    }
+    if (!rows || !complete) {
+        fprintf(stderr, "Missing snapshot row or boundary\n");
+        return 1;
+    }
+
+    if (volts_session_publish(session, "fill", "orders", key, update) < 0) goto failed;
+    // The live event can precede its ACK. Copy borrowed offsets before reading again.
+    char ack[32] = "", live[32] = "";
+    for (int i = 0; i < 32 && (!*ack || !*live); ++i) {
+        if (!read_frame(session, &frame)) return 1;
+        if (!strcmp(frame.op, "ACK") && !strcmp(frame.rid, "fill") && !strcmp(frame.level, "APPLIED"))
+            snprintf(ack, sizeof ack, "%s", frame.offset);
+        if (!strcmp(frame.op, "UPSERT") && !strcmp(frame.sid, "working") && !strcmp(frame.key, key)) {
+            snprintf(live, sizeof live, "%s", frame.offset);
+            printf("Live %s\n", frame.json);
+        }
+    }
+    if (!*ack || strcmp(ack, live)) {
+        fprintf(stderr, "Missing or mismatched ACK and live event\n");
+        return 1;
+    }
+    printf("ACK %s\n", ack);
+    return 0;
+failed:
+    fprintf(stderr, "%s\n", volts_last_error());
+    return 1;
+}
+
+int main(void) {
+    const char *url = getenv("VOLTS_WS_URL");
+    volts_session *session = volts_session_open(url ? url : "ws://127.0.0.1:9000/v1/ws", NULL, 5000);
+    if (!session) {
+        fprintf(stderr, "%s\n", volts_last_error());
+        return 1;
+    }
+    int status = orders(session);
+    volts_session_close(session);
+    return status;
+}
+~~~
+
+### C · Publish a quote
+
+Publish a quote and check the broker’s acknowledgement for the request ID, receipt level and offset. Use a C11 compiler.
+
+~~~sh
+./examples/run c publish
+~~~
+
+Sample output with abbreviated keys and frames on a fresh broker
+
+~~~text
+Quote C-… applied at 1
+~~~
+
+[`examples/c/publish.c`](https://volts.ethantaubman.com/#examples/c-publish)
+
+~~~c
+#include "volts.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+static int read_frame(volts_session *session, volts_frame *frame) {
+    for (int i = 0; i < 8; ++i) {
+        int result = volts_session_next(session, frame);
+        if (result < 0) {
+            fprintf(stderr, "%s\n", volts_last_error());
+            return 0;
+        }
+        if (!result) break;
+        if (!strcmp(frame->op, "HEARTBEAT")) continue;
+        puts(frame->json);
+        return strcmp(frame->op, "ERROR") && strcmp(frame->op, "END") && strcmp(frame->op, "GAP");
+    }
+    fprintf(stderr, "Read timed out\n");
+    return 0;
+}
+
+static int run(volts_session *session) {
+    struct timespec now;
+    timespec_get(&now, TIME_UTC);
+    char key[80];
+    snprintf(key, sizeof key, "C-%ld-%ld-%ld", (long)getpid(), (long)now.tv_sec, now.tv_nsec);
+    volts_frame frame;
+
+    const char *quote = "{\"symbol\":\"VOD.L\",\"bid\":72.30,\"ask\":72.32}";
+    if (volts_session_publish(session, "quote", "quotes", key, quote) < 0) goto failed;
+    if (!read_frame(session, &frame)) return 1;
+    if (strcmp(frame.op, "ACK") || strcmp(frame.rid, "quote") ||
+        strcmp(frame.level, "APPLIED") || !*frame.offset) return 1;
+    printf("Quote %s applied at %s\n", key, frame.offset);
+    return 0;
+failed:
+    fprintf(stderr, "%s\n", volts_last_error());
+    return 1;
+}
+
+int main(void) {
+    const char *url = getenv("VOLTS_WS_URL");
+    volts_session *session = volts_session_open(url ? url : "ws://127.0.0.1:9000/v1/ws", NULL, 5000);
+    if (!session) {
+        fprintf(stderr, "%s\n", volts_last_error());
+        return 1;
+    }
+    int status = run(session);
+    volts_session_close(session);
+    if (status) fprintf(stderr, "Expected publish result missing\n");
+    return status;
+}
+~~~
+
+### C · Select working orders
+
+Write three orders, then verify that the initial snapshot contains only the two that match the filter. Use a C11 compiler.
+
+~~~sh
+./examples/run c snapshot
+~~~
+
+Sample output with abbreviated keys and frames on a fresh broker
+
+~~~text
+{"op":"ROWS",…}
+{"count":"2","cut":{"0":"3"},"dseq":"3","epoch":1,"op":"SNAPSHOT_END","sid":"desk"}
+~~~
+
+[`examples/c/snapshot.c`](https://volts.ethantaubman.com/#examples/c-snapshot)
+
+~~~c
+#include "volts.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+static int read_frame(volts_session *session, volts_frame *frame) {
+    for (int i = 0; i < 8; ++i) {
+        int result = volts_session_next(session, frame);
+        if (result < 0) {
+            fprintf(stderr, "%s\n", volts_last_error());
+            return 0;
+        }
+        if (!result) break;
+        if (!strcmp(frame->op, "HEARTBEAT")) continue;
+        puts(frame->json);
+        return strcmp(frame->op, "ERROR") && strcmp(frame->op, "END") && strcmp(frame->op, "GAP");
+    }
+    fprintf(stderr, "Read timed out\n");
+    return 0;
+}
+
+static int run(volts_session *session) {
+    struct timespec now;
+    timespec_get(&now, TIME_UTC);
+    char key[80];
+    snprintf(key, sizeof key, "C-%ld-%ld-%ld", (long)getpid(), (long)now.tv_sec, now.tv_nsec);
+    volts_frame frame;
+
+    char keys[3][96], filter[160];
+    const char *ids[] = {"a", "b", "c"};
+    for (int i = 0; i < 3; ++i) {
+        snprintf(keys[i], sizeof keys[i], "%s-%s", key, ids[i]);
+        char order[160];
+        snprintf(order, sizeof order, "{\"desk\":\"%s\",\"status\":\"%s\"}",
+                 key, i == 2 ? "FILLED" : "WORKING");
+        if (volts_session_publish(session, ids[i], "orders", keys[i], order) < 0) goto failed;
+        if (!read_frame(session, &frame) || strcmp(frame.op, "ACK") ||
+            strcmp(frame.rid, ids[i]) || strcmp(frame.level, "APPLIED")) return 1;
+    }
+
+    snprintf(filter, sizeof filter, "/desk = '%s' AND /status = 'WORKING'", key);
+    if (volts_session_subscribe(session, "watch", "desk", "orders", filter) < 0) goto failed;
+    int a = 0, b = 0;
+    for (int i = 0; i < 16; ++i) {
+        if (!read_frame(session, &frame) || strcmp(frame.sid, "desk")) return 1;
+        if (!strcmp(frame.op, "ROWS")) {
+            // These unique strings occur only in the two matching rows.
+            if (strstr(frame.json, keys[0])) a = 1;
+            if (strstr(frame.json, keys[1])) b = 1;
+            if (strstr(frame.json, keys[2])) return 1;
+        }
+        if (!strcmp(frame.op, "SNAPSHOT_END")) return !(a && b);
+    }
+    return 1;
+failed:
+    fprintf(stderr, "%s\n", volts_last_error());
+    return 1;
+}
+
+int main(void) {
+    const char *url = getenv("VOLTS_WS_URL");
+    volts_session *session = volts_session_open(url ? url : "ws://127.0.0.1:9000/v1/ws", NULL, 5000);
+    if (!session) {
+        fprintf(stderr, "%s\n", volts_last_error());
+        return 1;
+    }
+    int status = run(session);
+    volts_session_close(session);
+    if (status) fprintf(stderr, "Expected snapshot result missing\n");
+    return status;
+}
+~~~
+
+### C · Watch a filter exit
+
+Fill a working order. Match the final write to the REMOVE event that takes it out of the subscriber’s view. Use a C11 compiler.
+
+~~~sh
+./examples/run c filter-exit
+~~~
+
+Sample output with abbreviated keys and frames on a fresh broker
+
+~~~text
+{"op":"REMOVE","sid":"working","epoch":1,"dseq":"4","p":0,"offset":"2","key":"C-…","reason":"FILTER_EXIT"}
+~~~
+
+[`examples/c/filter-exit.c`](https://volts.ethantaubman.com/#examples/c-filter-exit)
+
+~~~c
+#include "volts.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+static int read_frame(volts_session *session, volts_frame *frame) {
+    for (int i = 0; i < 8; ++i) {
+        int result = volts_session_next(session, frame);
+        if (result < 0) {
+            fprintf(stderr, "%s\n", volts_last_error());
+            return 0;
+        }
+        if (!result) break;
+        if (!strcmp(frame->op, "HEARTBEAT")) continue;
+        puts(frame->json);
+        return strcmp(frame->op, "ERROR") && strcmp(frame->op, "END") && strcmp(frame->op, "GAP");
+    }
+    fprintf(stderr, "Read timed out\n");
+    return 0;
+}
+
+static int run(volts_session *session) {
+    struct timespec now;
+    timespec_get(&now, TIME_UTC);
+    char key[80];
+    snprintf(key, sizeof key, "C-%ld-%ld-%ld", (long)getpid(), (long)now.tv_sec, now.tv_nsec);
+    volts_frame frame;
+
+    if (volts_session_publish(session, "seed", "orders", key, "{\"status\":\"WORKING\"}") < 0)
+        goto failed;
+    if (!read_frame(session, &frame) || strcmp(frame.op, "ACK") ||
+        strcmp(frame.rid, "seed") || strcmp(frame.level, "APPLIED") || !*frame.offset) return 1;
+
+    char filter[160];
+    snprintf(filter, sizeof filter, "/key = '%s' AND /status = 'WORKING'", key);
+    if (volts_session_subscribe(session, "watch", "working", "orders", filter) < 0) goto failed;
+    int seen = 0;
+    for (int i = 0; i < 16; ++i) {
+        if (!read_frame(session, &frame) || strcmp(frame.sid, "working")) return 1;
+        if (!strcmp(frame.op, "ROWS") && strstr(frame.json, key)) seen = 1;
+        if (!strcmp(frame.op, "SNAPSHOT_END")) break;
+    }
+    if (!seen || strcmp(frame.op, "SNAPSHOT_END")) return 1;
+
+    if (volts_session_publish(session, "fill", "orders", key, "{\"status\":\"FILLED\"}") < 0)
+        goto failed;
+    // Delivery can precede the ACK. Copy borrowed offsets before the next read.
+    char ack[32] = "", removed[32] = "";
+    for (int i = 0; i < 2; ++i) {
+        if (!read_frame(session, &frame)) return 1;
+        if (!strcmp(frame.op, "ACK") && !strcmp(frame.rid, "fill") && !strcmp(frame.level, "APPLIED"))
+            snprintf(ack, sizeof ack, "%s", frame.offset);
+        if (!strcmp(frame.op, "REMOVE") && !strcmp(frame.sid, "working") &&
+            !strcmp(frame.key, key) && strstr(frame.json, "FILTER_EXIT"))
+            snprintf(removed, sizeof removed, "%s", frame.offset);
+    }
+    return !*ack || strcmp(ack, removed) != 0;
+failed:
+    fprintf(stderr, "%s\n", volts_last_error());
+    return 1;
+}
+
+int main(void) {
+    const char *url = getenv("VOLTS_WS_URL");
+    volts_session *session = volts_session_open(url ? url : "ws://127.0.0.1:9000/v1/ws", NULL, 5000);
+    if (!session) {
+        fprintf(stderr, "%s\n", volts_last_error());
+        return 1;
+    }
+    int status = run(session);
+    volts_session_close(session);
+    if (status) fprintf(stderr, "Expected filter-exit result missing\n");
+    return status;
+}
+~~~
+
+### C · Resume from a bookmark
+
+Save an offset, publish a change and start a reader after the saved position. Check that it recovers the missed change. Use a C11 compiler.
+
+~~~sh
+./examples/run c replay
+~~~
+
+Sample output with abbreviated keys and frames on a fresh broker
+
+~~~text
+{"op":"REPLAY_BEGIN",…}
+{"op":"UPSERT",…,"offset":"2",…}
+{"count":"1","dseq":"3","epoch":1,"op":"REPLAY_END","sid":"catchup","through":{"0":"2"}}
+~~~
+
+[`examples/c/replay.c`](https://volts.ethantaubman.com/#examples/c-replay)
+
+~~~c
+#include "volts.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+static int read_frame(volts_session *session, volts_frame *frame) {
+    for (int i = 0; i < 8; ++i) {
+        int result = volts_session_next(session, frame);
+        if (result < 0) {
+            fprintf(stderr, "%s\n", volts_last_error());
+            return 0;
+        }
+        if (!result) break;
+        if (!strcmp(frame->op, "HEARTBEAT")) continue;
+        puts(frame->json);
+        return strcmp(frame->op, "ERROR") && strcmp(frame->op, "END") && strcmp(frame->op, "GAP");
+    }
+    fprintf(stderr, "Read timed out\n");
+    return 0;
+}
+
+static int run(volts_session *session) {
+    struct timespec now;
+    timespec_get(&now, TIME_UTC);
+    char key[80];
+    snprintf(key, sizeof key, "C-%ld-%ld-%ld", (long)getpid(), (long)now.tv_sec, now.tv_nsec);
+    volts_frame frame;
+
+    if (volts_session_publish(session, "seed", "orders", key, "{\"status\":\"WORKING\"}") < 0)
+        goto failed;
+    if (!read_frame(session, &frame) || strcmp(frame.op, "ACK") ||
+        strcmp(frame.rid, "seed") || strcmp(frame.level, "APPLIED") || !*frame.offset) return 1;
+    // The publisher knows the initial row. Save its offset before reading again.
+    char saved[32], missed[32], command[320];
+    snprintf(saved, sizeof saved, "%s", frame.offset);
+
+    if (volts_session_publish(session, "edit", "orders", key, "{\"filled\":\"25\"}") < 0)
+        goto failed;
+    if (!read_frame(session, &frame) || strcmp(frame.op, "ACK") ||
+        strcmp(frame.rid, "edit") || strcmp(frame.level, "APPLIED") || !*frame.offset) return 1;
+    snprintf(missed, sizeof missed, "%s", frame.offset);
+
+    // Only insert the generated key and decimal offset into this command.
+    snprintf(command, sizeof command,
+             "{\"op\":\"SUBSCRIBE\",\"rid\":\"restore\",\"sid\":\"catchup\",\"topic\":\"orders\","
+             "\"where\":\"/key = '%s'\",\"bookmark\":{\"0\":\"%s\"}}", key, saved);
+    if (volts_session_send(session, command) < 0) goto failed;
+    int began = 0, updates = 0;
+    for (int i = 0; i < 16; ++i) {
+        if (!read_frame(session, &frame) || strcmp(frame.sid, "catchup")) return 1;
+        if (!strcmp(frame.op, "REPLAY_BEGIN")) began = 1;
+        if (!strcmp(frame.op, "UPSERT")) {
+            if (!began || strcmp(frame.key, key) || strcmp(frame.offset, missed)) return 1;
+            ++updates;
+        }
+        if (!strcmp(frame.op, "REPLAY_END")) return updates != 1;
+    }
+    return 1;
+failed:
+    fprintf(stderr, "%s\n", volts_last_error());
+    return 1;
+}
+
+int main(void) {
+    const char *url = getenv("VOLTS_WS_URL");
+    volts_session *session = volts_session_open(url ? url : "ws://127.0.0.1:9000/v1/ws", NULL, 5000);
+    if (!session) {
+        fprintf(stderr, "%s\n", volts_last_error());
+        return 1;
+    }
+    int status = run(session);
+    volts_session_close(session);
+    if (status) fprintf(stderr, "Expected replay result missing\n");
+    return status;
+}
+~~~
+
+### C++ · Follow an order
+
+Keep the snapshot and live frames in owning C++ objects. Check the update before the session goes out of scope. Use a C++17 compiler.
+
+~~~sh
+./examples/run cpp orders
+~~~
+
+Sample output with abbreviated keys and frames on a fresh broker
+
+~~~text
+Snapshot {"op":"ROWS",…}
+Live {"op":"UPSERT",…,"offset":"2",…}
+ACK 2
+~~~
+
+[`examples/cpp/orders.cpp`](https://volts.ethantaubman.com/#examples/cpp-orders)
+
+~~~cpp
+#include "volts.hpp"
+
+#include <chrono>
+#include <cstdlib>
+#include <iostream>
+#include <unistd.h>
+
+int main() try {
+    const auto url = std::getenv("VOLTS_WS_URL");
+    volts::Session session(url ? url : "ws://127.0.0.1:9000/v1/ws");
+    const auto now = std::chrono::system_clock::now().time_since_epoch().count();
+    const auto key = "CPP-" + std::to_string(getpid()) + "-" + std::to_string(now);
+    const auto read = [&] {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (std::chrono::steady_clock::now() < deadline) {
+            auto frame = session.next();
+            if (!frame) break;
+            if (frame->op == "HEARTBEAT") continue;
+            if (frame->op == "ERROR" || frame->op == "END" || frame->op == "GAP")
+                throw std::runtime_error(frame->json);
+            return *frame;
+        }
+        throw std::runtime_error("Read timed out");
+    };
+
+    session.publish("seed", "orders", key,
+                    R"({"symbol":"VOD.L","region":"EMEA","status":"WORKING","filled":"0"})");
+    auto seed = read();
+    if (seed.op != "ACK" || seed.rid != "seed" || seed.level != "APPLIED")
+        throw std::runtime_error("Unexpected seed reply: " + seed.json);
+
+    session.subscribe("sub", "working", "orders", "/key = '" + key + "'");
+    bool rows = false, complete = false;
+    for (int i = 0; i < 32 && !complete; ++i) {
+        auto frame = read();
+        if (frame.sid != "working") continue;
+        if (frame.op == "ROWS") {
+            std::cout << "Snapshot " << frame.json << '\n';
+            rows = true;
+        }
+        complete = frame.op == "SNAPSHOT_END";
+    }
+    if (!rows || !complete) throw std::runtime_error("Missing snapshot row or boundary");
+
+    session.publish("fill", "orders", key,
+                    R"({"symbol":"VOD.L","region":"EMEA","status":"WORKING","filled":"25"})");
+    // The live event can precede its ACK.
+    std::string ack, live;
+    for (int i = 0; i < 32 && (ack.empty() || live.empty()); ++i) {
+        auto frame = read();
+        if (frame.op == "ACK" && frame.rid == "fill" && frame.level == "APPLIED")
+            ack = frame.offset;
+        if (frame.op == "UPSERT" && frame.sid == "working" && frame.key == key) {
+            live = frame.offset;
+            std::cout << "Live " << frame.json << '\n';
+        }
+    }
+    if (ack.empty() || live != ack) throw std::runtime_error("Missing or mismatched ACK and live event");
+    std::cout << "ACK " << ack << '\n';
+    return 0;
+} catch (const std::exception& error) {
+    std::cerr << error.what() << '\n';
+    return 1;
+}
+~~~
+
+### C++ · Publish a quote
+
+Publish a quote and check the broker’s acknowledgement for the request ID, receipt level and offset. Use a C++17 compiler.
+
+~~~sh
+./examples/run cpp publish
+~~~
+
+Sample output with abbreviated keys and frames on a fresh broker
+
+~~~text
+Quote CPP-… applied at 1
+~~~
+
+[`examples/cpp/publish.cpp`](https://volts.ethantaubman.com/#examples/cpp-publish)
+
+~~~cpp
+#include "volts.hpp"
+
+#include <chrono>
+#include <cstdlib>
+#include <iostream>
+#include <unistd.h>
+
+int main() try {
+    const auto url = std::getenv("VOLTS_WS_URL");
+    volts::Session session(url ? url : "ws://127.0.0.1:9000/v1/ws");
+    const auto now = std::chrono::system_clock::now().time_since_epoch().count();
+    const auto key = "CPP-" + std::to_string(getpid()) + "-" + std::to_string(now);
+    const auto read = [&] {
+        for (int i = 0; i < 8; ++i) {
+            auto frame = session.next();
+            if (!frame) break;
+            if (frame->op == "HEARTBEAT") continue;
+            if (frame->op == "ERROR" || frame->op == "GAP" || frame->op == "END")
+                throw std::runtime_error(frame->json);
+            std::cout << frame->json << '\n';
+            return *frame;
+        }
+        throw std::runtime_error("Read timed out");
+    };
+
+    session.publish("quote", "quotes", key, R"({"symbol":"VOD.L","bid":72.30,"ask":72.32})");
+    auto ack = read();
+    if (ack.op != "ACK" || ack.rid != "quote" || ack.level != "APPLIED" || ack.offset.empty())
+        throw std::runtime_error("Missing quote receipt");
+    std::cout << "Quote " << key << " applied at " << ack.offset << '\n';
+} catch (const std::exception& error) {
+    std::cerr << error.what() << '\n';
+    return 1;
+}
+~~~
+
+### C++ · Select working orders
+
+Write three orders, then verify that the initial snapshot contains only the two that match the filter. Use a C++17 compiler.
+
+~~~sh
+./examples/run cpp snapshot
+~~~
+
+Sample output with abbreviated keys and frames on a fresh broker
+
+~~~text
+{"op":"ROWS",…}
+{"count":"2","cut":{"0":"3"},"dseq":"3","epoch":1,"op":"SNAPSHOT_END","sid":"desk"}
+~~~
+
+[`examples/cpp/snapshot.cpp`](https://volts.ethantaubman.com/#examples/cpp-snapshot)
+
+~~~cpp
+#include "volts.hpp"
+
+#include <chrono>
+#include <cstdlib>
+#include <iostream>
+#include <unistd.h>
+
+int main() try {
+    const auto url = std::getenv("VOLTS_WS_URL");
+    volts::Session session(url ? url : "ws://127.0.0.1:9000/v1/ws");
+    const auto now = std::chrono::system_clock::now().time_since_epoch().count();
+    const auto key = "CPP-" + std::to_string(getpid()) + "-" + std::to_string(now);
+    const auto read = [&] {
+        for (int i = 0; i < 8; ++i) {
+            auto frame = session.next();
+            if (!frame) break;
+            if (frame->op == "HEARTBEAT") continue;
+            if (frame->op == "ERROR" || frame->op == "GAP" || frame->op == "END")
+                throw std::runtime_error(frame->json);
+            std::cout << frame->json << '\n';
+            return *frame;
+        }
+        throw std::runtime_error("Read timed out");
+    };
+
+    for (std::string id : {"a", "b", "c"}) {
+        std::string status = id == "c" ? "FILLED" : "WORKING";
+        auto order = "{\"desk\":\"" + key + "\",\"status\":\"" + status + "\"}";
+        session.publish(id, "orders", key + "-" + id, order);
+        auto ack = read();
+        if (ack.op != "ACK" || ack.rid != id || ack.level != "APPLIED")
+            throw std::runtime_error("Missing order receipt");
+    }
+
+    session.subscribe("watch", "desk", "orders", "/desk = '" + key + "' AND /status = 'WORKING'");
+    bool a = false, b = false;
+    for (int i = 0; i < 16; ++i) {
+        auto frame = read();
+        if (frame.sid != "desk") throw std::runtime_error("Unexpected subscription");
+        if (frame.op == "ROWS") {
+            // These unique strings occur only in the two matching rows.
+            a |= frame.json.find(key + "-a") != std::string::npos;
+            b |= frame.json.find(key + "-b") != std::string::npos;
+            if (frame.json.find(key + "-c") != std::string::npos)
+                throw std::runtime_error("Filled order passed the filter");
+        }
+        if (frame.op == "SNAPSHOT_END" && a && b) return 0;
+    }
+    throw std::runtime_error("Missing working orders or snapshot end");
+} catch (const std::exception& error) {
+    std::cerr << error.what() << '\n';
+    return 1;
+}
+~~~
+
+### C++ · Watch a filter exit
+
+Fill a working order. Match the final write to the REMOVE event that takes it out of the subscriber’s view. Use a C++17 compiler.
+
+~~~sh
+./examples/run cpp filter-exit
+~~~
+
+Sample output with abbreviated keys and frames on a fresh broker
+
+~~~text
+{"op":"REMOVE","sid":"working","epoch":1,"dseq":"4","p":0,"offset":"2","key":"CPP-…","reason":"FILTER_EXIT"}
+~~~
+
+[`examples/cpp/filter-exit.cpp`](https://volts.ethantaubman.com/#examples/cpp-filter-exit)
+
+~~~cpp
+#include "volts.hpp"
+
+#include <chrono>
+#include <cstdlib>
+#include <iostream>
+#include <unistd.h>
+
+int main() try {
+    const auto url = std::getenv("VOLTS_WS_URL");
+    volts::Session session(url ? url : "ws://127.0.0.1:9000/v1/ws");
+    const auto now = std::chrono::system_clock::now().time_since_epoch().count();
+    const auto key = "CPP-" + std::to_string(getpid()) + "-" + std::to_string(now);
+    const auto read = [&] {
+        for (int i = 0; i < 8; ++i) {
+            auto frame = session.next();
+            if (!frame) break;
+            if (frame->op == "HEARTBEAT") continue;
+            if (frame->op == "ERROR" || frame->op == "GAP" || frame->op == "END")
+                throw std::runtime_error(frame->json);
+            std::cout << frame->json << '\n';
+            return *frame;
+        }
+        throw std::runtime_error("Read timed out");
+    };
+
+    session.publish("seed", "orders", key, R"({"status":"WORKING"})");
+    auto seed = read();
+    if (seed.op != "ACK" || seed.rid != "seed" || seed.level != "APPLIED" || seed.offset.empty())
+        throw std::runtime_error("Missing seed receipt");
+
+    session.subscribe("watch", "working", "orders", "/key = '" + key + "' AND /status = 'WORKING'");
+    bool seen = false, complete = false;
+    for (int i = 0; i < 16 && !complete; ++i) {
+        auto frame = read();
+        if (frame.sid != "working") throw std::runtime_error("Unexpected subscription");
+        if (frame.op == "ROWS" && frame.json.find(key) != std::string::npos) seen = true;
+        complete = frame.op == "SNAPSHOT_END";
+    }
+    if (!seen || !complete) throw std::runtime_error("Missing working order");
+
+    session.publish("fill", "orders", key, R"({"status":"FILLED"})");
+    // Delivery can precede the ACK.
+    std::string ack, removed;
+    for (int i = 0; i < 2; ++i) {
+        auto frame = read();
+        if (frame.op == "ACK" && frame.rid == "fill" && frame.level == "APPLIED")
+            ack = frame.offset;
+        if (frame.op == "REMOVE" && frame.sid == "working" && frame.key == key &&
+            frame.json.find("FILTER_EXIT") != std::string::npos)
+            removed = frame.offset;
+    }
+    if (ack.empty() || removed != ack) throw std::runtime_error("Unmatched filter exit");
+} catch (const std::exception& error) {
+    std::cerr << error.what() << '\n';
+    return 1;
+}
+~~~
+
+### C++ · Resume from a bookmark
+
+Save an offset, publish a change and start a reader after the saved position. Check that it recovers the missed change. Use a C++17 compiler.
+
+~~~sh
+./examples/run cpp replay
+~~~
+
+Sample output with abbreviated keys and frames on a fresh broker
+
+~~~text
+{"op":"REPLAY_BEGIN",…}
+{"op":"UPSERT",…,"offset":"2",…}
+{"count":"1","dseq":"3","epoch":1,"op":"REPLAY_END","sid":"catchup","through":{"0":"2"}}
+~~~
+
+[`examples/cpp/replay.cpp`](https://volts.ethantaubman.com/#examples/cpp-replay)
+
+~~~cpp
+#include "volts.hpp"
+
+#include <chrono>
+#include <cstdlib>
+#include <iostream>
+#include <unistd.h>
+
+int main() try {
+    const auto url = std::getenv("VOLTS_WS_URL");
+    volts::Session session(url ? url : "ws://127.0.0.1:9000/v1/ws");
+    const auto now = std::chrono::system_clock::now().time_since_epoch().count();
+    const auto key = "CPP-" + std::to_string(getpid()) + "-" + std::to_string(now);
+    const auto read = [&] {
+        for (int i = 0; i < 8; ++i) {
+            auto frame = session.next();
+            if (!frame) break;
+            if (frame->op == "HEARTBEAT") continue;
+            if (frame->op == "ERROR" || frame->op == "GAP" || frame->op == "END")
+                throw std::runtime_error(frame->json);
+            std::cout << frame->json << '\n';
+            return *frame;
+        }
+        throw std::runtime_error("Read timed out");
+    };
+
+    session.publish("seed", "orders", key, R"({"status":"WORKING"})");
+    auto seed = read();
+    if (seed.op != "ACK" || seed.rid != "seed" || seed.level != "APPLIED" || seed.offset.empty())
+        throw std::runtime_error("Missing seed receipt");
+
+    // The publisher knows the initial row. Recover only the later edit.
+    session.publish("edit", "orders", key, R"({"filled":"25"})");
+    auto edit = read();
+    if (edit.op != "ACK" || edit.rid != "edit" || edit.level != "APPLIED" || edit.offset.empty())
+        throw std::runtime_error("Missing edit receipt");
+
+    // Only insert the generated key and decimal offset into this command.
+    session.send(R"({"op":"SUBSCRIBE","rid":"restore","sid":"catchup","topic":"orders",)"
+                 R"("where":"/key = ')" + key + R"('","bookmark":{"0":")" + seed.offset + R"("}})");
+    bool began = false;
+    int updates = 0;
+    for (int i = 0; i < 16; ++i) {
+        auto frame = read();
+        if (frame.sid != "catchup") throw std::runtime_error("Unexpected subscription");
+        if (frame.op == "REPLAY_BEGIN") began = true;
+        if (frame.op == "UPSERT") {
+            if (!began || frame.key != key || frame.offset != edit.offset)
+                throw std::runtime_error("Unexpected update");
+            ++updates;
+        }
+        if (frame.op == "REPLAY_END" && updates == 1) return 0;
+    }
+    throw std::runtime_error("Expected one replayed update");
+} catch (const std::exception& error) {
+    std::cerr << error.what() << '\n';
+    return 1;
+}
+~~~
+
+### Java · Follow an order
+
+Read a filtered snapshot and a partial fill over one WebSocket session. Bound the wait for each phase. Use JDK 17 or later, curl and sha256sum or shasum.
+
+~~~sh
+./examples/run java orders
+~~~
+
+Sample output with abbreviated keys and frames on a fresh broker
+
+~~~text
+Snapshot JAVA-… working
+Live JAVA-… fill 25 ACK 2
+~~~
+
+[`examples/java/FirstOrder.java`](https://volts.ethantaubman.com/#examples/java-orders)
+
+~~~java
+import java.net.URI;
+import java.time.Duration;
+import java.util.Map;
+import java.util.UUID;
+import volts.client.VoltsSession;
+
+public final class FirstOrder {
+    private static Map<String, String> order(String filled) {
+        return Map.of("symbol", "VOD.L", "region", "EMEA", "status", "WORKING", "filled", filled);
+    }
+
+    public static void main(String[] args) throws Exception {
+        var uri = URI.create(System.getenv().getOrDefault("VOLTS_WS_URL", "ws://127.0.0.1:9000/v1/ws"));
+        var key = "JAVA-" + UUID.randomUUID();
+        var sid = "orders-" + key;
+        var timeout = Duration.ofSeconds(10);
+
+        try (var session = VoltsSession.connect(uri, timeout)) {
+            var seed = session.publish("orders", key, order("0"));
+            var subscription = session.subscribe(sid, "orders", "/key = '" + key + "'");
+            long deadline = System.nanoTime() + timeout.toNanos();
+            int rows = 0;
+            while (true) {
+                var frame = session.receive(Duration.ofNanos(deadline - System.nanoTime()));
+                if (!subscription.get("sid").equals(frame.get("sid"))) continue;
+                var op = frame.get("op").getAsString();
+                if ("GAP".equals(op) || "END".equals(op)) throw new IllegalStateException(frame.toString());
+                if ("SNAPSHOT_END".equals(op)) break;
+                if ("ROWS".equals(op)) {
+                    for (var item : frame.getAsJsonArray("rows")) {
+                        var row = item.getAsJsonObject();
+                        if (!key.equals(row.get("key").getAsString())
+                                || !seed.get("offset").equals(row.get("version"))) {
+                            throw new IllegalStateException("Unexpected snapshot row " + row);
+                        }
+                        rows++;
+                    }
+                }
+            }
+            if (rows != 1) throw new IllegalStateException("Expected one snapshot row, got " + rows);
+            System.out.println("Snapshot " + key + " working");
+
+            var ack = session.publish("orders", key, order("25"));
+            deadline = System.nanoTime() + timeout.toNanos();
+            while (true) {
+                var frame = session.receive(Duration.ofNanos(deadline - System.nanoTime()));
+                if (!subscription.get("sid").equals(frame.get("sid"))) continue;
+                var op = frame.get("op").getAsString();
+                if ("GAP".equals(op) || "END".equals(op)) throw new IllegalStateException(frame.toString());
+                if (!"UPSERT".equals(op)) continue;
+                if (!key.equals(frame.get("key").getAsString())
+                        || !ack.get("offset").equals(frame.get("version"))
+                        || !"25".equals(frame.getAsJsonObject("data").get("filled").getAsString())) {
+                    throw new IllegalStateException("Unexpected live order " + frame);
+                }
+                System.out.println("Live " + key + " fill 25 ACK " + ack.get("offset").getAsString());
+                break;
+            }
+            session.unsubscribe(sid, subscription.get("epoch").getAsInt());
+        }
+    }
+}
+~~~
+
+### Java · Publish a quote
+
+Send two prices for the same key. Compare their receipt offsets to see which write came later. Use JDK 17 or later, curl and sha256sum or shasum.
+
+~~~sh
+./examples/run java publish
+~~~
+
+Sample output with abbreviated keys and frames on a fresh broker
+
+~~~text
+VOD.L-… bid 7120 -> 7125, ACK offsets 1 -> 2
+~~~
+
+[`examples/java/PublishQuote.java`](https://volts.ethantaubman.com/#examples/java-publish)
+
+~~~java
+import java.net.URI;
+import java.time.Duration;
+import java.util.Map;
+import java.util.UUID;
+import volts.client.VoltsSession;
+
+public final class PublishQuote {
+    public static void main(String[] args) throws Exception {
+        var uri = URI.create(System.getenv().getOrDefault("VOLTS_WS_URL", "ws://127.0.0.1:9000/v1/ws"));
+        var timeout = Duration.ofSeconds(10);
+        try (var session = VoltsSession.connect(uri, timeout)) {
+            var key = "VOD.L-" + UUID.randomUUID();
+            var first = session.publish("quotes", key, Map.of("symbol", "VOD.L", "bid", 7120));
+            var next = session.publish("quotes", key, Map.of("symbol", "VOD.L", "bid", 7125));
+
+            // Other publishers may commit between these two writes.
+            var before = first.get("offset").getAsBigInteger();
+            var after = next.get("offset").getAsBigInteger();
+            if (after.compareTo(before) <= 0) throw new IllegalStateException("Offset did not advance");
+            System.out.println(key + " bid 7120 -> 7125, ACK offsets " + before + " -> " + after);
+        }
+    }
+}
+~~~
+
+### Java · Select working orders
+
+Write three orders, then verify that the initial snapshot contains only the two that match the filter. Use JDK 17 or later, curl and sha256sum or shasum.
+
+~~~sh
+./examples/run java snapshot
+~~~
+
+Sample output with abbreviated keys and frames on a fresh broker
+
+~~~text
+Working order …-1
+Working order …-3
+~~~
+
+[`examples/java/SelectOrders.java`](https://volts.ethantaubman.com/#examples/java-snapshot)
+
+~~~java
+import java.net.URI;
+import java.time.Duration;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.UUID;
+import volts.client.VoltsSession;
+
+public final class SelectOrders {
+    public static void main(String[] args) throws Exception {
+        var uri = URI.create(System.getenv().getOrDefault("VOLTS_WS_URL", "ws://127.0.0.1:9000/v1/ws"));
+        var timeout = Duration.ofSeconds(10);
+        try (var session = VoltsSession.connect(uri, timeout)) {
+            var batch = UUID.randomUUID().toString();
+            var expected = new HashSet<String>();
+            for (int i = 1; i <= 3; i++) {
+                var key = batch + "-" + i;
+                var status = i == 2 ? "FILLED" : "WORKING";
+                session.publish("orders", key, Map.of("batch", batch, "status", status));
+                if (status.equals("WORKING")) expected.add(key);
+            }
+
+            var where = "/batch = '" + batch + "' AND /status = 'WORKING'";
+            var sub = session.subscribe("desk", "orders", where);
+            long deadline = System.nanoTime() + timeout.toNanos();
+            while (true) {
+                var frame = session.receive(Duration.ofNanos(deadline - System.nanoTime()));
+                if (!sub.get("sid").equals(frame.get("sid"))) continue;
+                var op = frame.get("op").getAsString();
+                if (op.equals("GAP") || op.equals("END")) throw new IllegalStateException(frame.toString());
+                if (op.equals("SNAPSHOT_END")) break;
+                if (!op.equals("ROWS")) continue;
+                for (var row : frame.getAsJsonArray("rows")) {
+                    var key = row.getAsJsonObject().get("key").getAsString();
+                    if (!expected.remove(key)) throw new IllegalStateException("Unexpected key " + key);
+                    System.out.println("Working order " + key);
+                }
+            }
+            if (!expected.isEmpty()) throw new IllegalStateException("Missing orders " + expected);
+        }
+    }
+}
+~~~
+
+### Java · Watch a filter exit
+
+Fill a working order. Match the final write to the REMOVE event that takes it out of the subscriber’s view. Use JDK 17 or later, curl and sha256sum or shasum.
+
+~~~sh
+./examples/run java filter-exit
+~~~
+
+Sample output with abbreviated keys and frames on a fresh broker
+
+~~~text
+JAVA-… filled, removed from the working orders view
+~~~
+
+[`examples/java/FilterExit.java`](https://volts.ethantaubman.com/#examples/java-filter-exit)
+
+~~~java
+import java.net.URI;
+import java.time.Duration;
+import java.util.Map;
+import java.util.UUID;
+import volts.client.VoltsSession;
+
+public final class FilterExit {
+    public static void main(String[] args) throws Exception {
+        var uri = URI.create(System.getenv().getOrDefault("VOLTS_WS_URL", "ws://127.0.0.1:9000/v1/ws"));
+        var timeout = Duration.ofSeconds(10);
+        try (var session = VoltsSession.connect(uri, timeout)) {
+            var key = "JAVA-" + UUID.randomUUID();
+            var where = "/key = '" + key + "' AND /status = 'WORKING'";
+            var sub = session.subscribe("open", "orders", where);
+            var entry = session.publish("orders", key, Map.of("status", "WORKING"));
+            boolean visible = false;
+            long deadline = System.nanoTime() + timeout.toNanos();
+            while (true) {
+                var frame = session.receive(Duration.ofNanos(deadline - System.nanoTime()));
+                if (!sub.get("sid").equals(frame.get("sid"))) continue;
+                var op = frame.get("op").getAsString();
+                if (op.equals("GAP") || op.equals("END")) throw new IllegalStateException(frame.toString());
+                if (!op.equals("UPSERT") && !op.equals("REMOVE")) continue;
+                if (!key.equals(frame.get("key").getAsString())) throw new IllegalStateException(frame.toString());
+                if (!visible && op.equals("UPSERT") && entry.get("offset").equals(frame.get("version"))) {
+                    visible = true;
+                    session.publish("orders", key, Map.of("status", "FILLED"));
+                } else if (visible && op.equals("REMOVE") && frame.get("reason").getAsString().equals("FILTER_EXIT")) {
+                    System.out.println(key + " filled, removed from the working orders view");
+                    break;
+                } else {
+                    throw new IllegalStateException(frame.toString());
+                }
+            }
+        }
+    }
+}
+~~~
+
+### Java · Stop one subscription
+
+Subscribe twice. End one subscription, then verify that the other still receives the next change. Use JDK 17 or later, curl and sha256sum or shasum.
+
+~~~sh
+./examples/run java unsubscribe
+~~~
+
+Sample output with abbreviated keys and frames on a fresh broker
+
+~~~text
+Panel stopped, audit received JAVA-…
+~~~
+
+[`examples/java/Unsubscribe.java`](https://volts.ethantaubman.com/#examples/java-unsubscribe)
+
+~~~java
+import java.net.URI;
+import java.time.Duration;
+import java.util.Map;
+import java.util.UUID;
+import volts.client.VoltsSession;
+
+public final class Unsubscribe {
+    public static void main(String[] args) throws Exception {
+        var uri = URI.create(System.getenv().getOrDefault("VOLTS_WS_URL", "ws://127.0.0.1:9000/v1/ws"));
+        var timeout = Duration.ofSeconds(10);
+        try (var session = VoltsSession.connect(uri, timeout)) {
+            var key = "JAVA-" + UUID.randomUUID();
+            var where = "/key = '" + key + "'";
+            var panel = session.subscribe("panel", "orders", where);
+            session.subscribe("audit", "orders", where);
+
+            // Stop only the panel, using the epoch returned in ACCEPTED.
+            session.unsubscribe("panel", panel.get("epoch").getAsInt());
+            var ack = session.publish("orders", key, Map.of("status", "WORKING"));
+            long deadline = System.nanoTime() + timeout.toNanos();
+            while (true) {
+                var frame = session.receive(Duration.ofNanos(deadline - System.nanoTime()));
+                var op = frame.get("op").getAsString();
+                if (op.equals("GAP")) throw new IllegalStateException(frame.toString());
+                if (!op.equals("UPSERT")) continue;
+                if (!"audit".equals(frame.get("sid").getAsString())
+                        || !key.equals(frame.get("key").getAsString())
+                        || !ack.get("offset").equals(frame.get("version"))) {
+                    throw new IllegalStateException(frame.toString());
+                }
+                System.out.println("Panel stopped, audit received " + key);
+                break;
+            }
+        }
+    }
+}
+~~~
+
+### C# · Follow an order
+
+Use one cancellation token to bound a snapshot, a publish and the matching live delivery. Use the .NET 8 SDK.
+
+~~~sh
+./examples/run csharp orders
+~~~
+
+Sample output with abbreviated keys and frames on a fresh broker
+
+~~~text
+Snapshot CS-… working
+Live CS-… fill 25 ACK 2
+~~~
+
+[`examples/csharp/Program.cs`](https://volts.ethantaubman.com/#examples/csharp-orders)
+
+~~~csharp
+using Volts;
+
+static object Order(string filled) => new { symbol = "VOD.L", region = "EMEA", status = "WORKING", filled };
+
+var uri = new Uri(Environment.GetEnvironmentVariable("VOLTS_WS_URL") ?? "ws://127.0.0.1:9000/v1/ws");
+var key = $"CS-{Guid.NewGuid()}";
+var sid = $"orders-{key}";
+using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+var token = deadline.Token;
+using var session = await VoltsSession.ConnectAsync(uri, TimeSpan.FromSeconds(10), cancellationToken: token);
+var seed = await session.PublishAsync("orders", key, Order("0"), token);
+var subscription = await session.SubscribeAsync(sid, "orders", $"/key = '{key}'", token);
+int rows = 0;
+while (true)
+{
+    var frame = await session.ReceiveAsync(token);
+    if (!frame.TryGetProperty("sid", out var id) || id.GetString() != sid) continue;
+    var op = frame.GetProperty("op").GetString();
+    if (op is "GAP" or "END") throw new InvalidDataException(frame.ToString());
+    if (op == "SNAPSHOT_END") break;
+    if (op != "ROWS") continue;
+    foreach (var row in frame.GetProperty("rows").EnumerateArray())
+    {
+        if (row.GetProperty("key").GetString() != key
+            || row.GetProperty("version").GetString() != seed.GetProperty("offset").GetString())
+            throw new InvalidDataException($"Unexpected snapshot row {row}");
+        rows++;
+    }
+}
+if (rows != 1) throw new InvalidDataException($"Expected one snapshot row, got {rows}");
+Console.WriteLine($"Snapshot {key} working");
+
+var ack = await session.PublishAsync("orders", key, Order("25"), token);
+var offset = ack.GetProperty("offset").GetString();
+while (true)
+{
+    var frame = await session.ReceiveAsync(token);
+    if (!frame.TryGetProperty("sid", out var id) || id.GetString() != sid) continue;
+    var op = frame.GetProperty("op").GetString();
+    if (op is "GAP" or "END") throw new InvalidDataException(frame.ToString());
+    if (op != "UPSERT") continue;
+    if (frame.GetProperty("key").GetString() != key
+        || frame.GetProperty("version").GetString() != offset
+        || frame.GetProperty("data").GetProperty("filled").ToString() != "25")
+        throw new InvalidDataException($"Unexpected live order {frame}");
+    Console.WriteLine($"Live {key} fill 25 ACK {offset}");
+    break;
+}
+await session.UnsubscribeAsync(sid, subscription.GetProperty("epoch").GetUInt32(), token);
+~~~
+
+### C# · Publish a quote
+
+Send two prices for the same key. Compare their receipt offsets to see which write came later. Use the .NET 8 SDK.
+
+~~~sh
+./examples/run csharp publish
+~~~
+
+Sample output with abbreviated keys and frames on a fresh broker
+
+~~~text
+VOD.L-… bid 7120 -> 7125, ACK offsets 1 -> 2
+~~~
+
+[`examples/csharp/PublishQuote.cs`](https://volts.ethantaubman.com/#examples/csharp-publish)
+
+~~~csharp
+using Volts;
+
+var uri = new Uri(Environment.GetEnvironmentVariable("VOLTS_WS_URL") ?? "ws://127.0.0.1:9000/v1/ws");
+using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+var token = deadline.Token;
+using var session = await VoltsSession.ConnectAsync(uri, TimeSpan.FromSeconds(10), cancellationToken: token);
+var key = $"VOD.L-{Guid.NewGuid()}";
+var first = await session.PublishAsync("quotes", key, new { symbol = "VOD.L", bid = 7120 }, token);
+var next = await session.PublishAsync("quotes", key, new { symbol = "VOD.L", bid = 7125 }, token);
+
+// Other publishers may commit between these two writes.
+var before = ulong.Parse(first.GetProperty("offset").GetString()!);
+var after = ulong.Parse(next.GetProperty("offset").GetString()!);
+if (after <= before) throw new InvalidDataException("Offset did not advance");
+Console.WriteLine($"{key} bid 7120 -> 7125, ACK offsets {before} -> {after}");
+~~~
+
+### C# · Select working orders
+
+Write three orders, then verify that the initial snapshot contains only the two that match the filter. Use the .NET 8 SDK.
+
+~~~sh
+./examples/run csharp snapshot
+~~~
+
+Sample output with abbreviated keys and frames on a fresh broker
+
+~~~text
+Working order …-1
+Working order …-3
+~~~
+
+[`examples/csharp/SelectOrders.cs`](https://volts.ethantaubman.com/#examples/csharp-snapshot)
+
+~~~csharp
+using Volts;
+
+var uri = new Uri(Environment.GetEnvironmentVariable("VOLTS_WS_URL") ?? "ws://127.0.0.1:9000/v1/ws");
+using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+var token = deadline.Token;
+using var session = await VoltsSession.ConnectAsync(uri, TimeSpan.FromSeconds(10), cancellationToken: token);
+var batch = Guid.NewGuid().ToString();
+var expected = new HashSet<string>();
+for (int i = 1; i <= 3; i++)
+{
+    var key = $"{batch}-{i}";
+    var status = i == 2 ? "FILLED" : "WORKING";
+    await session.PublishAsync("orders", key, new { batch, status }, token);
+    if (status == "WORKING") expected.Add(key);
+}
+
+var where = $"/batch = '{batch}' AND /status = 'WORKING'";
+await session.SubscribeAsync("desk", "orders", where, token);
+while (true)
+{
+    var frame = await session.ReceiveAsync(token);
+    if (!frame.TryGetProperty("sid", out var sid) || sid.GetString() != "desk") continue;
+    var op = frame.GetProperty("op").GetString();
+    if (op is "GAP" or "END") throw new InvalidDataException(frame.ToString());
+    if (op == "SNAPSHOT_END") break;
+    if (op != "ROWS") continue;
+    foreach (var row in frame.GetProperty("rows").EnumerateArray())
+    {
+        var key = row.GetProperty("key").GetString()!;
+        if (!expected.Remove(key)) throw new InvalidDataException($"Unexpected key {key}");
+        Console.WriteLine($"Working order {key}");
+    }
+}
+if (expected.Count != 0) throw new InvalidDataException($"Missing orders {string.Join(", ", expected)}");
+~~~
+
+### C# · Watch a filter exit
+
+Fill a working order. Match the final write to the REMOVE event that takes it out of the subscriber’s view. Use the .NET 8 SDK.
+
+~~~sh
+./examples/run csharp filter-exit
+~~~
+
+Sample output with abbreviated keys and frames on a fresh broker
+
+~~~text
+CS-… filled, removed from the working orders view
+~~~
+
+[`examples/csharp/FilterExit.cs`](https://volts.ethantaubman.com/#examples/csharp-filter-exit)
+
+~~~csharp
+using Volts;
+
+var uri = new Uri(Environment.GetEnvironmentVariable("VOLTS_WS_URL") ?? "ws://127.0.0.1:9000/v1/ws");
+using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+var token = deadline.Token;
+using var session = await VoltsSession.ConnectAsync(uri, TimeSpan.FromSeconds(10), cancellationToken: token);
+var key = $"CS-{Guid.NewGuid()}";
+var where = $"/key = '{key}' AND /status = 'WORKING'";
+await session.SubscribeAsync("open", "orders", where, token);
+var entry = await session.PublishAsync("orders", key, new { status = "WORKING" }, token);
+bool visible = false;
+while (true)
+{
+    var frame = await session.ReceiveAsync(token);
+    if (!frame.TryGetProperty("sid", out var sid) || sid.GetString() != "open") continue;
+    var op = frame.GetProperty("op").GetString();
+    if (op is "GAP" or "END") throw new InvalidDataException(frame.ToString());
+    if (op is not ("UPSERT" or "REMOVE")) continue;
+    if (frame.GetProperty("key").GetString() != key) throw new InvalidDataException(frame.ToString());
+    if (!visible && op == "UPSERT" && frame.GetProperty("version").GetString() == entry.GetProperty("offset").GetString())
+    {
+        visible = true;
+        await session.PublishAsync("orders", key, new { status = "FILLED" }, token);
+    }
+    else if (visible && op == "REMOVE" && frame.GetProperty("reason").GetString() == "FILTER_EXIT")
+    {
+        Console.WriteLine($"{key} filled, removed from the working orders view");
+        break;
+    }
+    else throw new InvalidDataException(frame.ToString());
+}
+~~~
+
+### C# · Stop one subscription
+
+Subscribe twice. End one subscription, then verify that the other still receives the next change. Use the .NET 8 SDK.
+
+~~~sh
+./examples/run csharp unsubscribe
+~~~
+
+Sample output with abbreviated keys and frames on a fresh broker
+
+~~~text
+Panel stopped, audit received CS-…
+~~~
+
+[`examples/csharp/Unsubscribe.cs`](https://volts.ethantaubman.com/#examples/csharp-unsubscribe)
+
+~~~csharp
+using Volts;
+
+var uri = new Uri(Environment.GetEnvironmentVariable("VOLTS_WS_URL") ?? "ws://127.0.0.1:9000/v1/ws");
+using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+var token = deadline.Token;
+using var session = await VoltsSession.ConnectAsync(uri, TimeSpan.FromSeconds(10), cancellationToken: token);
+var key = $"CS-{Guid.NewGuid()}";
+var where = $"/key = '{key}'";
+var panel = await session.SubscribeAsync("panel", "orders", where, token);
+await session.SubscribeAsync("audit", "orders", where, token);
+
+// Stop only the panel, using the epoch returned in ACCEPTED.
+await session.UnsubscribeAsync("panel", panel.GetProperty("epoch").GetUInt32(), token);
+var ack = await session.PublishAsync("orders", key, new { status = "WORKING" }, token);
+while (true)
+{
+    var frame = await session.ReceiveAsync(token);
+    var op = frame.GetProperty("op").GetString();
+    if (op == "GAP") throw new InvalidDataException(frame.ToString());
+    if (op != "UPSERT") continue;
+    if (frame.GetProperty("sid").GetString() != "audit"
+        || frame.GetProperty("key").GetString() != key
+        || frame.GetProperty("version").GetString() != ack.GetProperty("offset").GetString())
+        throw new InvalidDataException(frame.ToString());
+    Console.WriteLine($"Panel stopped, audit received {key}");
+    break;
+}
+~~~
+
+### JavaScript · Follow a complete fill
+
+Follow one order from a snapshot through a partial fill and a filter exit, then unsubscribe using the raw JSON protocol. Use Node.js 24. No packages are needed.
+
+~~~sh
+./examples/run javascript orders
+~~~
+
+Sample output with abbreviated keys and frames on a fresh broker
+
+~~~text
+Snapshot JS-… working
+Live JS-… fill 54000 ACK 2
+Left the working set FILTER_EXIT
+Unsubscribed. The filled order remains on the topic.
+~~~
+
+[`examples/javascript/first-order.mjs`](https://volts.ethantaubman.com/#examples/javascript-orders)
+
+~~~javascript
+// Node.js 24+ with no packages. Use a disposable development broker.
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { on, once } from "node:events";
+
+const topic = "orders";
+const key = `JS-${randomUUID()}`;
+const sid = `working-${key}`;
+const url = process.env.VOLTS_WS_URL ?? "ws://127.0.0.1:9000/v1/ws";
+const ws = new WebSocket(url, "flux.json.v1");
+const closed = new AbortController();
+const signal = AbortSignal.any([closed.signal, AbortSignal.timeout(15_000)]);
+ws.onerror = () => closed.abort(new Error("WebSocket failed. Check the broker URL."));
+ws.onclose = (event) => closed.abort(new Error(`WebSocket closed ${event.code}`));
+
+// Keep a single inbox. The live change can arrive before the write ACK.
+const inbox = on(ws, "message", { signal });
+let nextSequence = 1n;
+async function request(frame, ...required) {
+  ws.send(JSON.stringify(frame));
+  const received = {};
+  while (required.some((op) => !received[op])) {
+    const { value: [event] } = await inbox.next();
+    const msg = JSON.parse(event.data);
+    if (msg.op === "ERROR" || msg.op === "GAP") throw new Error(JSON.stringify(msg));
+    if (msg.sid === sid && msg.dseq != null) {
+      assert.equal(BigInt(msg.dseq), nextSequence++, "delivery gap");
+    }
+    const reply = ["WELCOME", "ACK", "ACCEPTED"].includes(msg.op);
+    if (reply ? msg.rid === frame.rid : msg.sid === sid) received[msg.op] = msg;
+  }
+  return received;
+}
+
+async function publish(rid, status, filled, ...deliveries) {
+  const messages = await request({
+    op: "PUBLISH", rid, topic, key,
+    data: { symbol: "VOD.L", region: "EMEA", status, filled, qty: 120000 },
+  }, "ACK", ...deliveries);
+  assert.equal(messages.ACK.level, "APPLIED");
+  return messages;
+}
+
+try {
+  await once(ws, "open", { signal });
+  const { WELCOME } = await request({
+    op: "HELLO", rid: "hello", versions: [1], client: "javascript-orders",
+  }, "WELCOME");
+  assert.equal(WELCOME.version, 1);
+
+  const seed = await publish("seed", "WORKING", 0);
+  // The filter selects one key. A general subscriber must collect all ROWS batches.
+  const { ACCEPTED, ROWS, SNAPSHOT_END } = await request({
+    op: "SUBSCRIBE", rid: "watch", sid, topic, mode: "snapshot_live",
+    where: `/key = '${key}' AND /status = 'WORKING'`,
+  }, "ACCEPTED", "SNAPSHOT_BEGIN", "ROWS", "SNAPSHOT_END");
+  assert.equal(String(SNAPSHOT_END.count), "1");
+  assert.equal(ROWS.rows[0].key, key);
+  assert.equal(ROWS.rows[0].version, seed.ACK.offset);
+  console.log("Snapshot", key, "working");
+
+  const { UPSERT, ACK } = await publish("partial", "WORKING", 54000, "UPSERT");
+  assert.equal(UPSERT.key, key);
+  assert.equal(UPSERT.version, ACK.offset);
+  assert.equal(String(UPSERT.data.filled), "54000");
+  console.log("Live", key, "fill", UPSERT.data.filled, "ACK", ACK.offset);
+
+  const { REMOVE } = await publish("finish", "FILLED", 120000, "REMOVE");
+  assert.equal(REMOVE.key, key);
+  assert.equal(REMOVE.reason, "FILTER_EXIT");
+  console.log("Left the working set", REMOVE.reason);
+
+  await request({
+    op: "UNSUBSCRIBE", rid: "stop", sid, epoch: ACCEPTED.epoch,
+  }, "END", "ACK");
+  console.log("Unsubscribed. The filled order remains on the topic.");
+} catch (error) {
+  throw signal.reason ?? error;
+} finally {
+  await inbox.return();
+  ws.close();
+}
+~~~
+
+<!-- END EXAMPLES -->
+
+Run `./examples/run --list` for the full catalog. See [client capabilities](https://volts.ethantaubman.com/#sdks) or [follow the JSON exchange](https://volts.ethantaubman.com/#first-order).
+
+---
+
 *Developers* · [Open this chapter on the site](https://volts.ethantaubman.com/#typescript)
 
 ## Build a TypeScript subscriber
@@ -1735,124 +4057,57 @@ Use the local TypeScript client to publish one synthetic order, take a filtered 
 
 ### Build the checkout
 
-Start in the repository root with an isolated development broker on `127.0.0.1:9000` and Node.js 24. This example uses the runtime's global `WebSocket` and built-in TypeScript support. The package is private in this checkout. Build it locally to generate `dist/index.js` and the declarations.
-
-*Shell*
+From the repository root, run the [order program](https://volts.ethantaubman.com/#examples/typescript-orders) with Node.js 24, npm and the [broker build tools](https://volts.ethantaubman.com/#quickstart). The script builds the local SDK, type-checks the program and runs it against a temporary broker.
 
 ~~~sh
-cd clients/typescript
-npm ci
-npm run build
-node -p "typeof WebSocket"
+./examples/run typescript
 ~~~
 
-The last command should print `function`. Keep the terminal in `clients/typescript`. The example imports the compiled files directly so it works without registry publication.
+To work on the SDK itself, build the ES module and declaration files, then run the tests.
+
+~~~sh
+npm ci --prefix clients/typescript
+npm --prefix clients/typescript run build
+npm --prefix clients/typescript test
+~~~
+
+In your own application, install the built directory with `npm install /path/to/volts/clients/typescript`. Use the absolute path to your checkout. Import the session and reducer from `@volts/client`.
 
 ### Take a snapshot and observe a change
 
-Save the following as `orders.ts` alongside `package.json`. Each run creates a fresh key on the disposable `orders` topic. A filter keeps the example separate from other regions. The subscriber starts **after** the first write, so only the snapshot can supply the initial row.
-
-*TypeScript*
+In [orders.mts](https://volts.ethantaubman.com/#examples/typescript-orders), the client registers a handler that passes frames for one subscription into a `VersionedSnapshotEpoch`. Publishing the seed first puts an order in the snapshot. Wait for both the subscription acceptance and the end of the snapshot.
 
 ~~~ts
-import { VoltsSession, VersionedSnapshotEpoch } from "./dist/index.js";
-import type { WireMessage } from "./dist/index.js";
-
-const topic = "orders";
-const key = "TS-" + crypto.randomUUID();
-const sid = "book-" + key;
-const session = new VoltsSession({
-  url: "ws://127.0.0.1:9000/v1/ws",
-  hello: { rid: "hello", client: "guide-ts" }
-});
-
-const snapshot = Promise.withResolvers<void>();
-const changed = Promise.withResolvers<void>();
-const failure = Promise.withResolvers<never>();
-const fail = (reason: string) => failure.reject(new Error(reason));
-const deadline = setTimeout(() => fail("No complete result in 15 s"), 15000);
-const view = new VersionedSnapshotEpoch({
-  onRepair: request => fail("Repair needed " + JSON.stringify(request))
-});
-
-function expectOp(m: WireMessage, op: string) {
-  if (m.op !== op) throw new Error(JSON.stringify(m));
-}
-
-async function publish(rid: string, filled: string) {
-  const reply = await session.send({
-    op: "PUBLISH", rid, topic, key,
-    data: { region: "EMEA", status: "WORKING", filled }
-  });
-  expectOp(reply, "ACK");
-  if (reply.level !== "APPLIED") throw new Error(JSON.stringify(reply));
-  console.log(rid, reply.offset, reply.achieved);
-}
-
-async function run() {
-  expectOp(await session.open(), "WELCOME");
-  session.onData(m => {
-    if (m.op === "ERROR") return fail(JSON.stringify(m));
-    if (m.sid !== sid) return;
-    if (m.op === "END" || m.op === "GAP") return fail(m.op);
-    view.apply(m);
-    const filled = view.rows.get(key)?.data.filled;
-    if (m.op === "SNAPSHOT_END" && view.isComplete()) {
-      if (filled !== "0") return fail("Initial row missing or changed");
-      console.log("snapshot", key, filled);
-      snapshot.resolve();
-    }
-    if (m.op === "UPSERT" && m.key === key && filled === "25") {
-      console.log("live", key, filled);
-      changed.resolve();
-    }
-  });
-  await publish("seed", "0");
-  const accepted = await session.send({
-    op: "SUBSCRIBE", rid: "read", sid, topic,
-    mode: "snapshot_live", where: "/region = 'EMEA'",
-    slowClient: { policy: "disconnect", backlog: 1024 }
-  });
-  expectOp(accepted, "ACCEPTED");
-  await snapshot.promise;
-  await Promise.all([publish("update", "25"), changed.promise]);
-}
-
-try {
-  await Promise.race([run(), failure.promise]);
-} catch (error) {
-  console.error(error);
-  process.exitCode = 1;
-} finally {
-  clearTimeout(deadline);
-  session.close();
-}
+const [, accepted] = await Promise.all([
+  delivery("SNAPSHOT_END"), session.subscribe(sid, topic, `/key = '${key}'`),
+]);
+assert.ok(view.isComplete());
+assert.equal(view.rows.get(key)?.version, seed.offset);
 ~~~
 
-*Shell*
+The client then registers a wait for `UPSERT` before publishing a partial fill. Look for `Snapshot` and `Live` lines with the same key. The fill moves from `0` to `25`, and the new version equals the second receipt’s offset.
 
-~~~sh
-node_modules/.bin/tsc --noEmit --strict --target ES2022 --module NodeNext --lib ES2024,DOM --skipLibCheck orders.ts
-node orders.ts
-~~~
-
-Expect a `seed` receipt, a `snapshot` line ending in `0`, an `update` receipt and a `live` line ending in `25`. The last two can arrive in either order. Compare the keys on both lines. Offsets depend on the other writes in the topic.
+Try the [filtered snapshot](https://volts.ethantaubman.com/#examples/typescript-snapshot) with three orders, then [finish a working order](https://volts.ethantaubman.com/#examples/typescript-filter-exit) to see why the reducer removes it.
 
 ### Keep replies and deliveries separate
 
-| API | What it gives you | Application responsibility |
-| --- | --- | --- |
-| `new VoltsSession(options)` | Starts creating the socket | Call `open()` immediately and once. The helper installs the open listener inside that call. |
-| `open()` | First correlated HELLO reply | Check for `WELCOME`. A broker error can resolve the promise. |
-| `send(object)` | First reply matching the supplied `rid` | Allocate a unique string ID for each pending request. Without one the method resolves with `UNKNOWN`. |
-| `onData(handler)` | Message listener | Filter by `sid` and operation. A correlated reply can also reach this listener after the pending entry is removed. |
-| `close()` | Initiates socket close | Use a deadline, clean up timers and construct a new session on reconnect. |
+| Call | What to expect |
+| --- | --- |
+| `new VoltsSession(options)` | Stores configuration. Set `hello.token` over a secure connection for a protected broker. |
+| `open()` | Opens the socket and validates a version 1 `WELCOME`. |
+| `publish`, `subscribe`, `unsubscribe` | These helpers supply request IDs and reject unexpected replies with `VoltsError`. Save the accepted epoch for unsubscribe. |
+| `send(frame)` | With a request ID, resolves on the matching reply, including `ERROR`. Use a distinct string ID and inspect the operation. |
+| `onData(handler)` | Sees every frame, including control replies. Filter on `sid` and operation. The returned function detaches the listener. |
+| `waitFor(predicate)` | Matches a future frame. Start the wait before issuing the command. |
+| `close()` | Rejects outstanding waits and closes the connection. Use a new session to reconnect. |
+
+Set `timeoutMs` to change the default ten-second timeout. A timeout can leave the result of a write unknown.
 
 ### Build a long-lived view
 
-Use one reducer per subscription. `SnapshotEpoch` stages full rows until the matching end marker. `VersionedSnapshotEpoch` also watches delivery sequence, key versions and delta bases. The repair callback describes work for the application. In this example a repair request ends the run. In a long-lived dashboard, mark the affected state stale and rebuild it from a new snapshot when no key repair path is available.
+Use one reducer per subscription. `SnapshotEpoch` stages full rows until the end marker. `VersionedSnapshotEpoch` also checks delivery sequence, key versions and delta bases. Handle `onRepair` and check `isPaused(key)` and `needsResync()` before presenting rows as current. When a key cannot be repaired, take a fresh snapshot.
 
-The SDK's typed `data` map assumes string values. Check the actual document before using numeric or nested fields. Keep offsets as decimal strings or convert with `asBigInt`. The session helper exposes neither automatic reconnection nor a token option in `HelloOptions`. Use a client that can supply the required credentials for protected deployments.
+Keep offsets as decimal strings or convert them to `BigInt`. Validate numeric or nested fields at runtime because the typed row map assumes strings. After disconnecting, open a new session and [resume from a saved position](https://volts.ethantaubman.com/#examples/typescript-replay) or rebuild the view.
 
 ---
 
@@ -1864,69 +4119,36 @@ Use `volts_client::failover` to open a JSON session, publish an order and match 
 
 ### Choose the starting point
 
-`FailoverClient` follows a leader and sends subscriptions using bookmarks. `Start::Now` requests changes after the current head. `Start::After(n)` asks for changes after offset `n`. Zero starts at the oldest retained entry. Neither choice supplies a complete initial image of a topic whose earlier changes have expired. For a current image first, use a snapshot subscription through the JSON interface.
+The typed `FailoverClient` uses bookmarks. `Start::Now` follows new changes. `Start::After(n)` replays retained changes strictly after offset `n` and continues live. Zero starts at the oldest retained entry. To read the current document for every matching key, use a [JSON snapshot subscription](https://volts.ethantaubman.com/#examples/javascript-orders).
 
-Run the following commands from the repository root. The Rust client is a workspace crate. The example uses its existing dependencies, including Tokio and `serde_json`.
-
-*Shell*
+From the repository root, try the live subscription and then [recover a missed change](https://volts.ethantaubman.com/#examples/rust-replay) on a new session.
 
 ~~~sh
-cargo test --locked -p volts-client
-mkdir -p crates/volts-client/examples
+./examples/run rust
+./examples/run rust replay
 ~~~
 
 ### Run one round trip
 
-Save as `crates/volts-client/examples/guide_roundtrip.rs`. Use a quiet local development broker. The example creates a new synthetic row on `orders` and leaves it there for inspection.
-
-*Rust*
+The [first order program](https://volts.ethantaubman.com/#examples/rust-orders) connects to the temporary broker, subscribes to future EMEA orders and publishes one document. It uses the client’s producer ID to generate a fresh key.
 
 ~~~rust
-use std::time::Duration;
-use serde_json::json;
-use volts_client::failover::{Event, FailoverClient, FailoverConfig, Start};
-
-#[tokio::main(flavor = "current_thread")]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let config = FailoverConfig::new(["ws://127.0.0.1:9000/v1/ws"]);
-    let mut client = FailoverClient::connect(config).await?;
-    println!("leader={} epoch={}", client.leader(), client.epoch());
-
-    let key = format!("RS-{}", client.producer_id());
-    let sid = format!("guide-{}", client.producer_id());
-    client.subscribe(&sid, "orders", None, Start::Now).await?;
-    let ack = client.publish(
-        "orders", &key,
-        json!({"region":"EMEA", "status":"WORKING", "filled":"25"})
-    ).await?;
-    println!("offset={} achieved={}", ack.offset, ack.achieved);
-
-    for _ in 0..100 {
-        match client.next_event(Duration::from_secs(3)).await? {
-            Some(Event::Upsert { sid: stream, key: k, offset, data })
-                if stream == sid && k == key && offset == ack.offset => {
-                    println!("matched {k} at {offset} {data}");
-                    return Ok(());
-                }
-            Some(Event::Diverged { .. }) => return Err("rebuild state".into()),
-            Some(Event::Revoked { .. }) => return Err("access revoked".into()),
-            Some(other) => eprintln!("other event {other:?}"),
-            None => break,
-        }
-    }
-    Err("matching event was not observed".into())
-}
+client
+    .subscribe("live", "orders", Some("/region = 'EMEA'"), Start::Now)
+    .await?;
 ~~~
 
-*Shell*
+The program waits for the publish receipt and then reads subscription events with `next_event`. Look for `ACK` and `UPSERT` with the same key and offset. The client checks the order contents as well.
+
+For a longer session on a [broker you started](https://volts.ethantaubman.com/#quickstart), use the language script. It reads `VOLTS_WS_URL` and leaves that broker running.
 
 ~~~sh
-cargo run --locked -p volts-client --example guide_roundtrip
+VOLTS_WS_URL=ws://127.0.0.1:9000/v1/ws ./examples/rust/run.sh
 ~~~
 
-A successful run prints a leader, an offset and a `matched` line containing the same offset. An acknowledged write and a delivered event are separate observations. If only the receipt appears, inspect the subscription, the key and other topic traffic before publishing again.
-
 ### Control outstanding writes
+
+Run the [pipeline example](https://volts.ethantaubman.com/#examples/rust-pipeline) with `./examples/run rust pipeline`. It sends three orders before collecting the receipts. Each sequence identifies the symbol whose write completed.
 
 Use `publish` or `delete` for one answer at a time. For a burst, `submit` and `submit_delete` return producer sequence numbers. Keep the mapping from sequence to application item. Drive `next_outcome` while submitting and continue until every accepted sequence has an outcome. A zero-duration poll returns only ready results. A timed poll can return `None` while writes are still pending.
 
@@ -2121,10 +4343,10 @@ Start a second terminal in the same directory. Use Node.js 24 and npm. The packa
 
 ~~~sh
 cd clients/typescript
-npm install
+npm ci
 npm run build
 cd ../../apps/console
-npm install
+npm ci
 npm run dev
 ~~~
 
@@ -2143,7 +4365,7 @@ curl -fsS http://127.0.0.1:8080/admin/v1/topics
 
 Compare the [received frame](https://volts.ethantaubman.com/#screens/screens-stream) with the [current record](https://volts.ethantaubman.com/#screens/screens-state) in the illustrated walkthrough.
 
-1. Choose **orders** in the top **Topic** selector. Open **Topics & SOW**. The initial subscription requests `snapshot_live` and filters for `/region = 'EMEA' AND /status = 'WORKING'`.
+1. Choose **orders** in the top **Topic** selector. Open **Topics & SOW**. The initial subscription requests `snapshot_live` and filters for `/status = 'WORKING'`.
 2. On this disposable broker only, choose **Publish test** once. This writes a real record on the active topic with a key beginning `test-`, region `EMEA`, status `WORKING`, desk `desk-ui` and a filled quantity of zero.
 3. Click that key in the current state grid. The inspector shows a row assembled from the browser's keyed state. Record the full key.
 4. Open **Live Stream & SOW**. Enter the key in the stream filter. Select the matching update to inspect the received frame. Compare the operation, key and payload with the grid entry. Use **Copy JSON** while the intended message is displayed. Incoming events can replace the inspector contents.
@@ -2173,10 +4395,10 @@ The request returns at most 25 matching records. Start with an empty broker for 
 
 ### Pause without losing your place
 
-| Control | What continues | What you miss |
+| Control | What continues | What you see |
 | --- | --- | --- |
-| **Pause tape** | Grid updates and the WebSocket continue | New frames do not enter the tape during the pause. **Resume tape** resumes collection. |
-| Top **Pause** or Space | The connection and background worker remain active. Admin polling continues. | The foreground grid and tape skip incoming updates. Resume, then reconnect for a fresh snapshot before trusting the grid. |
+| **Pause tape** | Grid updates and the WebSocket continue | The display freezes while the buffer keeps collecting frames. **Resume tape** shows the most recent entries still in the buffer. |
+| Top **Pause** or Space | The connection and background worker remain active. Admin polling continues. | The grid and tape freeze. The client still applies snapshots and updates. Resume to see current rows. If you also paused the tape separately, resume it too. |
 | **Inspector** | Shows or hides the detail drawer | Closing the drawer does not pin the selected payload. Copy the JSON to retain a sample. |
 
 The tape holds up to 400 entries and renders the newest 120 matching rows. The grid renders up to 800 keys. A missing item from either display warrants a check against the broker.
@@ -2191,7 +4413,7 @@ In another terminal at the repository root, run a short synthetic workload again
 cargo run --locked -p volts-sim --bin volts-sim -- stream --url ws://127.0.0.1:9000/v1/ws --rate 100 --events 1500
 ~~~
 
-Look for changing keys and counts in **Overview**. Filtered delivery, repeated keys and deletions can all make the grid size differ from the publication count. **Demo & Load** shows the latest broker metrics. Start the producer separately.
+Look for changing keys and counts in **Overview**. Filtered delivery, repeated keys and deletions can all make the grid size differ from the publication count. **Demo & Load** shows broker metrics. For a short test on a disposable broker, choose **Send demo burst**. It sends 40 updates across 16 keys on the active topic.
 
 ### Choose the right panel
 
@@ -2244,7 +4466,7 @@ Open **Live Stream & SOW**, choose the top **Pause** and select an update. The d
 
 [Screenshot 02 / 08: Live Stream & SOW](https://volts.ethantaubman.com/images/console/volts-stream.png). Inspect a delivered update. The paused stream shows an UPSERT with its delivery sequence, version and payload in the inspector.
 
-Use Copy JSON for a single frame. Events arriving during the top pause are skipped by the foreground grid. Resume and reconnect for a fresh snapshot.
+Use Copy JSON for a single frame. The client keeps updating its keyed state during the pause. Resume to see the latest rows.
 
 ### Topics & SOW
 
@@ -2526,7 +4748,7 @@ cargo run --locked -p volts-broker --bin volts-broker --release -- \
   --auth-file "$VOLTS_AUTH_FILE"
 ~~~
 
-Set the three file variables and export `VOLTS_ADMIN_TOKEN_FILE` in the broker environment first. Connect the client over `wss://` using a host covered by the certificate. The admin listener still uses HTTP. Keep it private.
+Set the three file variables and export `VOLTS_ADMIN_TOKEN_FILE` in the broker environment first. Connect the client over `wss://` using a host covered by the certificate. The admin listener still uses HTTP. Keep it private. A blank token after trimming disables the bearer check. Verify that an unauthenticated request to `/admin/v1/auth` returns HTTP 401.
 
 The session file seeds identities on a fresh start. Persisted `auth_state.json` takes precedence on restart with a data directory. Reconcile any principal or revocation changes before reloading the file. The default polling interval is two seconds. `VOLTS_RELOAD_POLL_MS=0` disables polling. The TLS handshake, header read and `HELLO` waits each default to five seconds, controlled by `VOLTS_TLS_HANDSHAKE_TIMEOUT_MS`, `VOLTS_HEADER_READ_TIMEOUT_MS` and `VOLTS_HELLO_TIMEOUT_SECS` respectively.
 
@@ -2676,7 +4898,7 @@ The write-ahead log (WAL) records topic changes. A checkpoint captures state at 
 | `ACK.duplicate=true` | The producer retry refers to a previous application. Reconcile its original offset. |
 | `checkpointOffset` | A snapshot covers the partition through this offset. Later commits depend on the log. |
 
-An applied mutation can still be waiting for local sync. A local durable receipt says nothing by itself about the follower's progress. Keep topic, generation, producer identity, producer sequence and offset with the business operation. Preserve wire offsets as decimal strings in clients that cannot represent every 64-bit integer exactly.
+The optional `receipt` field does not force the broker to wait for a sync. An applied mutation can still be waiting for local sync. A local durable receipt says nothing by itself about the follower's progress. Keep topic, generation, producer identity, producer sequence and offset with the business operation. Preserve wire offsets as decimal strings in clients that cannot represent every 64-bit integer exactly.
 
 ### Exercise a durable restart
 
@@ -3342,6 +5564,14 @@ Open both files with your downstream reader. Check for 100 distinct `order_key` 
 
 ### Run targeted checks
 
+For a single client, start with the [SDK examples](https://volts.ethantaubman.com/#examples). With all toolchains installed, run the complete example catalog and the SDK test suites. Add `COVERAGE=1` for reports with the tools listed in `docs/operations/qualification.md`.
+
+~~~sh
+./scripts/test-sdks.sh
+~~~
+
+The [native conformance gate](https://volts.ethantaubman.com/#sdks/sdks-run-the-native-conformance-gate) checks a separate binary fixture. A passing fixture alone does not exercise live subscriptions.
+
 *Shell*
 
 ~~~sh
@@ -3365,7 +5595,7 @@ For automated runs, capture the exit status, source revision, test names, number
 
 ## About this guide
 
-A field guide to VOLTS JSON v1 for application developers and broker operators.
+A field guide to Volts JSON v1 for application developers and broker operators.
 
 ### How to use the guide
 
@@ -3375,15 +5605,15 @@ The [system map](https://volts.ethantaubman.com/#architecture), [message lab](ht
 
 ### Version and verification
 
-Examples follow the JSON v1 implementation at build `fc9e6caf`. Check your broker’s startup settings and negotiated session fields if you run another build. The `flux` wire prefix is intentional.
+Use the guide from the same checkout as your broker. Run `git rev-parse HEAD` to identify it. The WebSocket subprotocol is `flux.json.v1`. The binary fixture uses `flux.bin.v1`.
 
-Node.js, TypeScript and Rust examples completed a round trip against a local development broker built with Rust 1.88. A separate WebSocket fixture tested reordered delivery and an injected sequence gap. The binary inspection exercise used a reconstructed test frame.
+The [SDK examples](https://volts.ethantaubman.com/#examples) come from the programs under `examples/`. Run `./scripts/test-sdks.sh` to exercise all seven SDKs and the JavaScript walkthrough against temporary brokers. Run `node scripts/sync-examples.mjs --check` to compare those files with the examples in this guide and its Markdown export.
 
 The [benchmark results](https://volts.ethantaubman.com/#performance) come from separate archived release measurements on 23 December 2026 at build `f320d36d`. The diagrams explain implementation behaviour. Test failover, durability and operating limits on the intended deployment.
 
 ### Typography and credits
 
-The guide uses the VOLTS artwork, Space Grotesk, Inter and DM Mono.
+The guide uses the Volts artwork, Space Grotesk, Inter and DM Mono.
 
 **DM Mono · SIL Open Font License**
 

@@ -1,16 +1,18 @@
 # Volts for C++
 
-The [C++17 wrapper](volts.hpp) manages the lifetime of a blocking [C session](../c/README.md). On Linux with Rust, Cargo and a C++17 compiler, run the [orders example](../../examples/cpp/orders.cpp) against a temporary broker from the repository root.
+The [C++17 wrapper](volts.hpp) manages the lifetime of a blocking [C session](../c/README.md). Run the [order example](../../examples/cpp/orders.cpp) from the repository root with a C++17 compiler and the [local broker build tools](../../examples/README.md).
 
 ```sh
 ./examples/run cpp
 ```
 
-For an existing development broker, run `VOLTS_WS_URL=ws://127.0.0.1:9000/v1/ws ./examples/cpp/run.sh`. This writes an order and a fill to `orders`, then verifies the snapshot and the live event against the publish acknowledgement.
+Look for `Snapshot`, `Live` and `ACK`. The program creates an order, reads its snapshot and checks that the fill and its acknowledgement have the same offset. [Explore the C++ examples](../../examples/README.md#cpp) to update a quote, select rows, observe a filter exit or replay from a bookmark.
+
+The launcher uses a temporary broker. To write to `orders` on an existing development broker, run `VOLTS_WS_URL=ws://127.0.0.1:9000/v1/ws ./examples/cpp/run.sh`.
 
 ## Link a program
 
-Include `volts.hpp` and make `volts.h` available alongside it. Link the matching Rust shared library and keep it available at runtime. With Cargo's default output directory, compile the example directly with
+Include `volts.hpp` and make `volts.h` available alongside it. Link the matching Rust shared library and keep it available at runtime. Set `CXX` to choose a compiler for the launcher. To compile the example directly using Cargo's default output directory, run these commands.
 
 ```sh
 cargo build --locked --release -p volts-ffi
@@ -26,10 +28,16 @@ Construct a move-only `volts::Session(url, timeout_ms, token)` to complete the o
 |---|---|
 | `welcome()` | Return the handshake JSON with the session ID and negotiated limits. |
 | `subscribe(rid, sid, topic, filter)` | Send a snapshot-and-live request. Omit the filter to select all keys. Collect `ROWS` for the subscription through `SNAPSHOT_END`. |
-| `publish(rid, topic, key, data_json)` | Send an upsert with a JSON object. Check the matching `ACK` and its level. |
+| `publish(rid, topic, key, data_json)` | Send an upsert with a JSON object. Match `ACK` or `ERROR` by request ID. |
 | `send(frame_json)` | Send another JSON command. |
 | `next()` | Return an owning `std::optional<volts::Frame>`. An empty result means the read timed out. |
 
-A frame owns `op`, `rid`, `sid`, `key`, `level`, `offset` and the complete JSON string in `json`. Use distinct request IDs. Reads include heartbeats and broker `ERROR` frames. The matching `UPSERT` may arrive before its `ACK`. Local failures throw exceptions. After a gap or disconnect, open a new session and take a fresh snapshot. Writes are never retried automatically, and an absent ACK leaves the outcome uncertain.
+Each `Frame` owns its `op`, `rid`, `sid`, `key`, `level`, `offset` and complete JSON string (`json`). You can keep frames across reads. Parse `json` for the document and the [achieved receipt level](../../docs/RECEIPT_LEVELS.md). The `level` field carries the legacy level.
+
+## Handle interleaved frames and failures
+
+- A successful send writes to the socket. Use distinct request IDs and keep reading for the broker's reply. The matching `UPSERT` can arrive before the `ACK`. Route deliveries by `sid` and handle heartbeats separately.
+- `next()` returns broker `ERROR` frames as ordinary frames. Local failures throw `std::runtime_error`. An embedded NUL in an input string throws `std::invalid_argument`.
+- A read timeout leaves the session open. A missing `ACK` leaves the write outcome uncertain. The wrapper never retries writes automatically. After a gap or disconnect, open a new session and take a fresh snapshot.
 
 The [native test suite](../c/README.md#native-test-suite) checks the C++ wrapper against scripted WebSocket messages, timeouts, malformed payloads and exact-size buffers.

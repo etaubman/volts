@@ -2,12 +2,10 @@
 
 ## Supported upgrade
 
-1. Quiesce clients (drain WebSocket sessions).
-2. Stop `volts-broker` on each node (`SIGTERM`).
-3. Replace binaries with the R4 bundle from `cargo run --locked -p volts-xtask --release -- r4-release-bundle`.
-4. Verify cluster metadata parses and migrates V1→V2 if present:
-   `cargo run --locked -p volts-xtask --release -- verify --id V24`
-5. Start brokers and confirm `/metrics` `recovery_status=clean`.
+1. Record the current binary or image digest, configuration, generation and per-topic offsets. Retain a way to launch the exact current release.
+2. Run `cargo run --locked -p volts-xtask --release -- verify --id V24` for the upgrade fixtures. Rehearse the actual change on an isolated [backup copy](recovery.md#backup-and-restore), including metadata migration where applicable.
+3. Pause publishers, drain sessions, stop the broker and take a final cold backup. Preserve that backup before starting the candidate on a separate copy.
+4. Check `/startupz` for the expected generation and durability. Confirm `/readyz`, per-topic recovery, offsets, permissions and a representative snapshot. Verify writer ownership and replica health before routing traffic.
 
 ## Downgrade
 
@@ -20,24 +18,20 @@
 # CI-scale (default in GitHub Actions)
 cargo run --locked -p volts-xtask --release -- verify --id P07
 
-# Operator 72 h profile (time-compressed harness unless VOLTS_SOAK_FULL=1)
+# Simulate 72 hours of workload in the harness
 VOLTS_SOAK_HOURS=72 cargo run --locked -p volts-xtask --release -- verify --id P07
 ```
 
 ## Disaster recovery rehearsal
 
-Included in `V24`: independent archive restore on a clean volume. For production:
-
-1. Copy verified backup tree (`docs/runbooks/recovery.md`).
-2. Start on clean host with matching generation.
-3. Compare `state_digest` to backup manifest.
+Time a restore onto an empty volume with the original release and configuration. Compare recovered offsets, rows and digests against the recorded backup point. The [recovery runbook](recovery.md) covers the independent checks.
 
 ## Rollback procedure
 
-1. Stop traffic and brokers.
-2. Restore prior image digests from `target/release-bundle/manifest.json` (previous release artifact).
-3. Restore partition directory from last checkpoint before upgrade.
-4. Run `verify --id V17` and `verify --id V24` on staging before re-admitting traffic.
+1. Pause clients and stop the candidate. Preserve its state and logs.
+2. Identify writes accepted since the backup. Plan how to reconcile them before reverting.
+3. Restore the old binary, configuration and complete pre-upgrade backup onto a fresh volume. Keep other writers fenced.
+4. Repeat the startup checks above. Resume writes only after resolving any differences.
 
 ## Evidence paths
 

@@ -42,15 +42,24 @@ try {
   await page.goto(base);
   const chapters = await page.locator("nav a[data-nav]").evaluateAll((links) =>
     links.map((a) => a.dataset.nav));
-  assert.equal(chapters.length, 32);
-  const brokenLinks = await page.locator('a[href^="#"]').evaluateAll((links) =>
-    links.map((link) => link.hash).filter((hash) => {
+  assert.equal(chapters.length, 33);
+  assert.deepEqual(await page.evaluate(() => Object.keys(window.VOLTS_CONTENT.pages)), chapters);
+  const index = await readFile(new URL("llms.txt", root), "utf8");
+  const full = await readFile(new URL("llms-full.txt", root), "utf8");
+  const hashes = (s) => Array.from(s.matchAll(/\]\(https:\/\/volts\.ethantaubman\.com\/(#[^)]+)\)/g), m => m[1]);
+  const expected = chapters.map(name => "#" + name);
+  assert.deepEqual(hashes(index), expected);
+  assert.deepEqual(hashes(full).slice(0, expected.length), expected);
+  const leads = await page.locator(".page .lead").allTextContents();
+  for (const lead of leads) assert.ok(index.includes(lead), "Stale chapter description: " + lead);
+  const brokenLinks = await page.locator('a[href^="#"]').evaluateAll((links, exported) =>
+    links.map((link) => link.hash).concat(exported).filter((hash) => {
       // Print-only links point straight to a section ID. On screen the router uses #chapter/section.
       const [name, section] = hash.slice(1).split("/");
       if (!section && document.getElementById(name)) return false;
       const chapter = document.getElementById("page-" + (name === "sources" ? "about" : name));
       return !chapter || (section && !chapter.contains(document.getElementById(section)));
-    }));
+    }), hashes(full));
   assert.deepEqual(brokenLinks, []);
 
   async function openChapter(name) {
@@ -79,6 +88,44 @@ try {
   await page.keyboard.press("Control+k");
   await page.locator("#find").waitFor();
   await page.keyboard.press("Escape");
+
+  const catalog = JSON.parse(await readFile(new URL("../examples/catalog.json", root), "utf8"));
+  const active = page.locator(".recipe:visible");
+  let programs = 0;
+  for (const language of catalog) {
+    for (const task of language.recipes) {
+      const hash = `#examples/${language.id}-${task.id}`;
+      await page.goto(base + hash);
+      await page.locator(`.recipe.is-current > h2#${language.id}-${task.id}`).waitFor();
+      assert.equal(await active.count(), 1);
+      assert.equal(await page.innerText(".languages [aria-current]"), language.label);
+      assert.equal(await page.innerText(".tasks [aria-current]"), task.title);
+      const source = new URL(`../examples/${language.id}/${task.file}`, root);
+      assert.deepEqual(await active.locator("pre code").allTextContents(), [
+        `./examples/run ${language.id} ${task.id}`,
+        (await readFile(source, "utf8")).trimEnd(),
+      ]);
+      assert.equal(await active.locator(".example-output pre").textContent(), task.output);
+      programs++;
+    }
+  }
+  await openChapter("examples");
+  await page.click('.tasks a[href="#examples/rust-replay"]');
+  await page.click('.languages a[href="#examples/cpp-replay"]');
+  await page.waitForURL(base + "#examples/cpp-replay");
+  await page.click('.languages a[href="#examples/java-orders"]');
+  await page.goBack();
+  await page.locator(".recipe.is-current #cpp-replay").waitFor();
+  await page.click("#search");
+  await page.fill("#q", "python filter exit");
+  await page.click('#results a[href="#examples/python-filter-exit"]');
+  await page.locator(".recipe.is-current #python-filter-exit").waitFor();
+  await active.locator(".example-output summary").click();
+  assert.match(await active.locator(".example-output pre").innerText(), /FILTER_EXIT/);
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await active.locator("button.copy").first().click();
+  await page.waitForFunction(async () =>
+    await navigator.clipboard.readText() === "./examples/run python filter-exit");
 
   await openChapter("lab");
   await page.click(".lab-next");
@@ -127,6 +174,12 @@ try {
   await page.locator("#page-quickstart").waitFor();
   assert.equal(await page.getAttribute(".mobilemenu", "aria-expanded"), "false");
   assert.equal(await page.getAttribute("nav a[aria-current=page]", "data-nav"), "quickstart");
+  await openChapter("examples");
+  await page.click('.languages a[href="#examples/csharp-orders"]');
+  await page.click('.tasks a[href="#examples/csharp-unsubscribe"]');
+  await page.locator(".recipe.is-current #csharp-unsubscribe").waitFor();
+  await active.locator(".example-output summary").click();
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   assert.deepEqual(await page.context().cookies(), []);
   assert.deepEqual(await page.evaluate(() => Object.keys(localStorage)), ["volts-guide-appearance"]);
   for (const resource of ["llms.txt", "llms-full.txt", "data/sweep_steps.csv"]) {
@@ -135,7 +188,7 @@ try {
     assert.equal(value, expected);
   }
   assert.deepEqual(errors, []);
-  console.log(`Verified ${chapters.length} guide pages, mobile navigation, search, filters, theme, message lab, screenshots and local downloads.`);
+  console.log(`Verified ${chapters.length} guide pages, ${programs} example sources and commands, mobile navigation, search, filters, theme, message lab, screenshots and local downloads.`);
 } finally {
   await browser.close();
 }

@@ -1,9 +1,9 @@
 # Qualification & benchmarking
 
-Run the numbered release checks through **`volts-xtask`** from the repository root.
+Run the numbered release checks through **`volts-xtask`** from the repository root. Replace `V01` with the ID of the check you need.
 
 ```bash
-cargo run --locked -p volts-xtask --release -- verify --id <GATE_ID>
+cargo run --locked -p volts-xtask --release -- verify --id V01
 ```
 
 Unsupported IDs exit nonzero with a fail-closed message. Evidence artifacts land in `target/evidence/<GATE_ID>/` when the gate writes them.
@@ -18,7 +18,7 @@ cargo test --workspace --locked
 (cd apps/console && npm ci && npm run typecheck && npm run coverage && npm run build)
 ```
 
-The [example guide](../../examples/README.md) lists the toolchains for the live SDK tests. The first run downloads dependencies. The separate `R6_SDK` check exercises the golden binary fixture. Its optional language checks can be skipped when a compiler is missing.
+The [example guide](../../examples/README.md) lists the toolchains for the live SDK tests. Check the [website and Markdown exports](../website.md#check-the-site) whenever an example changes. The first run downloads dependencies. The separate `R6_SDK` check exercises the golden binary fixture. Its optional language checks can be skipped when a compiler is missing.
 
 ## Coverage
 
@@ -78,7 +78,7 @@ rejected, duplicate, unknown or unacknowledged. Each subscriber's expected effec
 `UPSERT` while a row matches, one `REMOVE` when it leaves the filter) are built from the
 applied offsets and compared with what its socket delivered: missing, duplicate, unexpected
 and out-of-order effects, a document that differs from the published one, `dseq` gaps, a missing
-barrier, and any `ERROR` fail the gate with one line per subscriber. CI runs the gate on every VOLTS change.
+barrier, and any `ERROR` fail the gate with one line per subscriber. CI runs the gate on every Volts change.
 
 ### `DESKTOP_ACCEPT` scale knobs
 
@@ -92,9 +92,9 @@ barrier, and any `ERROR` fail the gate with one line per subscriber. CI runs the
 VOLTS_FULL=1 cargo run --locked -p volts-xtask --release -- verify --id DESKTOP_ACCEPT
 ```
 
-Report only rates printed by the gate on **your** machine—do not cite fabricated benchmarks.
+Report the measured rate alongside the machine, workload, broker revision and profile. The table lists pass thresholds.
 
-## Operator-facing gates (requested for R6 polish)
+## Operator checks
 
 ```bash
 cargo run --locked -p volts-xtask --release -- verify --id U05
@@ -106,7 +106,7 @@ cargo run --locked -p volts-xtask --release -- verify --id P07
 - **`U05`** — console / UI qualification (R1 evidence family).
 - **`U06`** — hardened deployment & recovery drills (F9).
 - **`U08`** — independent parity rerun (R5).
-- **`P07`** — upgrade / soak / trace audit (`volts-qualify`).
+- **`P07`** — [simulated soak duration](../LIMITATIONS.md), upgrade and trace audit (`volts-qualify`).
 
 ## Release evidence bundles
 

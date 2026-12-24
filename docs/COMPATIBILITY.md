@@ -1,51 +1,63 @@
 # Volts compatibility matrix (R4 / F11.2)
 
-This table records supported upgrade paths, wire negotiation, and deployment profiles qualified through `V24`, `X13`, and `X14`.
+Use this matrix to plan a client change, storage migration or deployment rehearsal. Each check covers a specific implementation or fixture. See [known limitations](LIMITATIONS.md) for what still needs verification on your hosts.
 
 ## On-disk storage (R2 format)
 
 | From | To | Status | Evidence |
 |---|---|---|---|
-| `format_version` 1 | 1 | Supported in-place reopen | `cargo run --locked -p volts-xtask --release -- verify --id V24` |
-| `format_version` 2+ | 1 | **Refused** (unsafe downgrade) | `volts-storage::format::downgrade_allowed` |
+| `format_version` 1 | 1 | Reopen an existing partition and compare its state digest. | [V24 upgrade rehearsal](../crates/volts-qualify/src/upgrade.rs) |
+| `format_version` 2+ | 1 | Refuse the downgrade. Restore a backup from the target version. | [Storage format and downgrade check](../crates/volts-storage/src/format.rs) |
+
+Both the current and previous storage format constants are 1. The reopen check covers that single format. Test the candidate binary on a separate copy of your own data before switching writers. Keep the original backup for [rollback](runbooks/upgrade-rollback.md).
 
 ## Cluster metadata
 
-| From | To | Status | Notes |
-|---|---|---|---|
-| V1 (`metadata_version: 1`) | V2 | Supported migration | `volts-cluster::metadata::migrate_v1_to_v2` |
-| V2 | V1 | **Refused** | Replay from backup; do not downgrade metadata in place |
+The [cluster library](../crates/volts-cluster/src/metadata.rs) versions its metadata independently of the partition format. These migrations apply to the cluster model. The broker's file-based leadership harness uses [separate state](architecture/core-engine.md#cluster--raft-volts-raft-volts-cluster).
+
+| From | To | Procedure |
+|---|---|---|
+| V1 (`metadata_version: 1`) | V2 | Use `migrate_v1_to_v2` and check voters, cluster epoch and partition generations. |
+| V2 | V1 | In-place downgrade is unsupported. Restore a compatible backup. |
 
 ## Wire protocol (JSON WebSocket)
 
-| Subprotocol | Version | Ordering modes | Compatibility profile |
-|---|---|---|---|
-| `flux.json.v1` | 1 | `per-key`, `per-partition`, `global-sequenced` | `volts-v1` |
-| `flux.json.v1` | 1 | `per-key`, `per-partition` | `basic-v1` |
+Connect to `/v1/ws` with `flux.json.v1` and include version 1 in `HELLO.versions`. The [live server](../crates/volts-broker/src/server.rs) returns `UNSUPPORTED_VERSION` if that version is missing. It echoes the requested capabilities in `WELCOME`. An echoed value alone gives no guarantee that the broker implements a requested feature. Test the operation you plan to use with a [live client](../examples/README.md).
 
-Negotiation is fail-closed: unsupported capabilities, ordering modes, or profile combinations return `UNSUPPORTED` (see `volts-protocol::profiles::negotiate`).
+The separate [protocol profile library](../crates/volts-protocol/src/profiles.rs) checks version, compatibility, ordering and filter capabilities through `negotiate`. The table describes that library's contract.
+
+| Profile | Wire version | Ordering modes | Scope |
+|---|---|---|---|
+| `volts-v1` | 1 | `per-key`, `per-partition`, `global-sequenced` | Durable topics, ordered groups, basic filters plus `is-null` and `in-set` |
+| `basic-v1` | 1 | `per-key`, `per-partition` | Volatile topics with `eq`, `and`, `or` and `not` filters |
 
 ## Multi-site profiles (X13)
 
-| Profile | Write authority | Async replication | Qualified |
-|---|---|---|---|
-| Standalone | Single node | N/A | R1–R3 gates |
-| Active-passive | Primary only | Sync bookmark optional | V23 |
-| Async geographic lab | Primary + promoted secondary | WAN bridge with bookmark lag | `verify --id X13` |
+| Configuration | Write authority | How to assess it |
+|---|---|---|
+| Standalone broker | One node | Test volatile or durable [restart behavior](runbooks/recovery.md) against your selected storage mode. |
+| Primary and replicas | Primary only, until promotion | Inspect per-topic lag and [replica confirmations](RECEIPT_LEVELS.md#replication). Fence the old writer before routing traffic to the new one. |
+| Asynchronous geographic lab | Primary, then promoted secondary | [X13](../crates/volts-cluster/src/multisite.rs) simulates a WAN interruption, backlog and promotion. Use its unreplicated ranges to understand possible loss. |
+
+The broker ships logs with `--replicate-from`. For sync-ack, upgrade durable replicas before the primary so they advertise their storage capability. [V23](../crates/volts-cluster/src/gates.rs) separately exercises a simulated cluster with injected faults. Rehearse [multi-site recovery](runbooks/multi-site-dr.md) with the intended network and storage.
 
 ## Ordering profiles (X14)
 
-| Mode | Use | Strong sequencer required |
+| Mode | Scope in the model | Strong sequencer required |
 |---|---|---|
-| `per-key` | Key-local order | No |
-| `per-partition` | Partition order (default) | No |
-| `global-sequenced` | Cross-partition strong groups | Yes |
+| `per-key` | One key | No |
+| `per-partition` | One partition, the profile library's default | No |
+| `global-sequenced` | Strong groups across partitions | Yes |
+
+[X14](../crates/volts-model/src/ordering.rs) tests the ordering model. On a live JSON subscription, track [delivery sequence and commit offsets](protocol.md#identifiers-and-ordering) in their own scopes. Separate subscriptions can interleave on one socket.
 
 ## Container images
 
-| Image | Binaries | Manifest |
-|---|---|---|
-| `volts-broker` | `volts-broker` | `deploy/Dockerfile` |
-| `volts-cli` | `volts-cli` | bundled in release SBOM |
+The [Dockerfile](../deploy/Dockerfile) packages `volts-broker` and `volts-cli` in one image with the broker as the entrypoint. The release command below builds the binaries and generates a CycloneDX software bill of materials (SBOM) and a manifest. It replaces the existing `target/release-bundle/` directory.
 
-Build evidence: `cargo run --locked -p volts-xtask --release -- r4-release-bundle`.
+```sh
+cargo run --locked -p volts-xtask --release -- verify --id V24
+cargo run --locked -p volts-xtask --release -- r4-release-bundle
+```
+
+Inspect `target/evidence/V24/manifest.json` for the rehearsal result. The [bundle manifest](../xtask/src/release.rs) contains binary and lockfile digests plus the SBOM component count. Record the deployed image digest separately. Run the [qualification checks](operations/qualification.md) independently of packaging.

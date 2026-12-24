@@ -1,10 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+case "${1:-orders}" in
+  orders|publish|snapshot|unsubscribe) name=${1:-orders} ;;
+  filter-exit) name=filter_exit ;;
+  *) echo "Choose orders, publish, snapshot, filter-exit or unsubscribe" >&2; exit 2 ;;
+esac
 venv=target/examples/python
 export PIP_CACHE_DIR="${PIP_CACHE_DIR:-$PWD/target/examples/pip-cache}"
 if [[ ! -x "$venv/bin/python" ]]; then
   python3 -m venv "$venv"
 fi
 "$venv/bin/python" -m pip install -q --disable-pip-version-check ./clients/python
-exec "$venv/bin/python" examples/python/orders.py
+exec "$venv/bin/python" examples/python/"$name".py

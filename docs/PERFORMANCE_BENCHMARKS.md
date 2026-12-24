@@ -1,6 +1,8 @@
 # Performance and benchmark methodology
 
-Volts treats performance evidence as **measured gates**, not marketing numbers. Run benchmarks on hardware you control; cite only values your gate run printed.
+Choose a workload that matches the question you need to answer. For end-to-end delivery, count both applied writes and the frames each subscriber actually received. For a routing change, compare the indexed and baseline paths on the same input.
+
+The [published benchmark plots](https://volts.ethantaubman.com/#performance) use an [archived sweep](../website/data/sweep_steps.csv). The thresholds below are pass criteria. Record your own results alongside the Git revision, hardware, workload, durability mode and subscriber count.
 
 ## Suites overview
 
@@ -13,13 +15,13 @@ Volts treats performance evidence as **measured gates**, not marketing numbers. 
 | Wave 9 hot-path budgets | `W9_HOTPATH` | In-workspace micro-benches: codec, router, fan-out coalesce, agent dispatch ([`WAVE9_LATENCY_BUDGETS.md`](WAVE9_LATENCY_BUDGETS.md)) |
 | Broker comparisons | `C05` | Requires measurements from the reference broker for comparative ratios |
 
-Entry point:
+Run one in-process workload from the repository root.
 
 ```bash
 cargo run --locked -p volts-xtask --release -- verify --id B01
 ```
 
-Evidence directories: `target/evidence/<GATE_ID>/` when the gate writes artifacts.
+Checks that write evidence store it under `target/evidence/<GATE_ID>/`.
 
 ## Latency and before/after comparisons
 
@@ -40,11 +42,11 @@ A percentile is reported only when the samples can tell it from the maximum: p50
 p90 10, p99 100 and p99.9 1,000. Otherwise the output reads `insufficient samples (n=…)` and the
 JSON holds `null`. The `xtask` gates follow the same rule.
 
-To compare two builds, run the same harness against both and check the second run against the first:
+To compare two builds, set `OLD_BROKER` to the previous executable’s path. Use the same harness for both runs.
 
 ```bash
 cargo build --release --locked -p volts-broker --bins --examples
-target/release/volts_stress_bench --broker <old volts-broker> --scenarios 'ramp*' --json before.json
+target/release/volts_stress_bench --broker "${OLD_BROKER:?Set OLD_BROKER to the previous executable}" --scenarios 'ramp*' --json before.json
 target/release/volts_stress_bench --scenarios 'ramp*' --json after.json --json-diff before.json
 ```
 
@@ -74,7 +76,7 @@ Implemented in `volts-model::bench` and invoked from `xtask` `f5_gates`.
 | B07 | Snapshot delivery | snapshot characterize |
 | B08 | Conflation | conflation characterize |
 
-Run all characterize gates:
+Run the eight workloads together.
 
 ```bash
 for id in B01 B02 B03 B04 B05 B06 B07 B08; do
@@ -100,7 +102,7 @@ Multi-subscriber WebSocket harness: three subscribers (`orders`, `trades`, filte
 VOLTS_FULL=1 cargo run --locked -p volts-xtask --release -- verify --id DESKTOP_ACCEPT
 ```
 
-The gate prints the **actual** rate; use that number in reports.
+Use the rate printed by the gate in reports.
 
 ## R6_TAIL (p50 / p99 / tail)
 
@@ -120,13 +122,13 @@ cargo run --locked -p volts-xtask --release -- verify --id R6_TAIL
 
 Topology logged via `volts_instrument::discover_topology` at broker boot — record CPU/NUMA context beside evidence.
 
-## Soak and chaos (stability, not peak RPS)
+## Stability and fault recovery
 
 | Gate | Purpose |
 |---|---|
 | `R6_SOAK` | RSS stability; every attempted publish must commit |
 | `R6_CHAOS` | Multi-process fault injection and rolling restart; records every broker exit |
-| `P07` | Upgrade / soak / trace audit (`VOLTS_SOAK_HOURS`, optional `VOLTS_SOAK_FULL=1`) |
+| `P07` | Upgrade and trace checks with a [simulated soak](LIMITATIONS.md). `VOLTS_SOAK_HOURS` uses virtual time, even with `VOLTS_SOAK_FULL=1`. |
 
 See [`SOAK-AND-CHAOS.md`](SOAK-AND-CHAOS.md).
 
@@ -134,7 +136,7 @@ See [`SOAK-AND-CHAOS.md`](SOAK-AND-CHAOS.md).
 
 Use `volts_stress_bench` to exercise high availability and replication with different write-ahead log settings. Run `B01`–`B08` separately to measure the in-process engine.
 
-## Measurement pitfalls (avoid bogus numbers)
+## Keep measurements comparable
 
 1. **Cold vs warm JVM/OS** — First run after boot can skew; warm up with discarded iterations when hand-rolling microbenches.
 2. **CI vs laptop** — Always label `VOLTS_CI` / `GITHUB_ACTIONS` / `VOLTS_FULL` in evidence.

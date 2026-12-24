@@ -80,6 +80,11 @@ window.VOLTS_CONTENT = {
       "subscriber",
       "Choose a client"
     ],
+    "examples": [
+      "Developers",
+      "subscriber",
+      "SDK examples"
+    ],
     "typescript": [
       "Developers",
       "subscriber",

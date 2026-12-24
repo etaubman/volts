@@ -18,25 +18,26 @@ cargo run --locked -p volts-broker -- \
   --profile dev
 ```
 
-Optional durability:
+For a durable local instance, stop the first broker and use a private directory. Reuse that directory on restart.
 
 ```bash
-mkdir -p /var/lib/volts/data
+DATA=$(mktemp -d)
+printf 'Data directory %s\n' "$DATA"
 cargo run --locked -p volts-broker -- \
-  --data-dir /var/lib/volts/data \
+  --data-dir "$DATA" \
   --profile dev
 ```
 
 ## Runtime profiles
 
-CLI flag `--profile` selects `RuntimeProfile`:
+Choose a policy with `--profile`.
 
 | Profile | CLI value | Behavior |
 |---|---|---|
-| Dev | `dev` | Local CORS for console (`127.0.0.1:8080`), anonymous ingress allowed, TLS off |
+| Dev | `dev` | Wildcard CORS, anonymous ingress allowed, TLS off by default |
 | Production hardened | `prod` or `hardened` | Restricted CORS and hardened policy defaults. Configure TLS and authentication separately |
 
-Configuration struct: `volts_policy::RuntimeProfileConfig` (`dev_defaults()` / `prod_defaults()`). Validation runs at broker startup via `BrokerConfig::validate_profile()`.
+The broker validates the selected [policy defaults](../../crates/volts-policy/src/profile.rs) at startup.
 
 ### TLS
 
@@ -44,15 +45,15 @@ The production policy describes the intended deployment. Configure the actual cl
 
 ### Auth / RBAC
 
-Policy state is served at `GET /admin/v1/policy` (revision + epoch). Ingress frames carry policy epoch from `WELCOME`; mismatches yield structured `ERROR` codes from `spec/v1/errors.json`. Detailed policy crates: `crates/volts-policy`.
+Load principals with `--auth-file`. Use a separate `VOLTS_ADMIN_TOKEN_FILE` to protect administrative and replication routes. Check `GET /admin/v1/policy` and verify permissions with real client requests.
 
 ### CORS
 
-Dev allows `*` and local console origins. Prod allows an explicit origin list only (`https://console.local` placeholder—replace with your console URL).
+The production profile lists `https://console.local`. The CLI has no origin-list option. Restrict access and enforce the intended origins at your ingress, including WebSocket upgrades.
 
 ### Container image
 
-`deploy/Dockerfile` + `deploy/container-manifest.json` describe the R4 broker image (`volts-broker`, default port 8080 in manifest—map to your `ws_bind` / `admin_bind` in orchestration).
+The [release image](../../deploy/Dockerfile) starts `volts-broker --profile prod --ws-bind 0.0.0.0:8080`. Mount credentials and set [listener security](../SECURITY_AND_AUTH.md) before publishing ports. In the separate [development Compose stack](../OPERATOR_RUNBOOK.md#docker-compose-broker--sim--console), port 8080 serves the console.
 
 ## Operations Console (dev proxy)
 
@@ -63,11 +64,7 @@ Dev allows `*` and local console origins. Prod allows an explicit origin list on
 
 Vite proxies `/v1/ws`, `/admin`, `/metrics`, `/healthz`, `/readyz`, `/stats` to `127.0.0.1:9000` / `9100` (see `apps/console/vite.config.ts`).
 
-Optional env overrides (`apps/console/src/config.ts`):
-
-- `VITE_BROKER_WS` — WebSocket URL
-- `VITE_BROKER_ADMIN` — admin API prefix (default `""` uses proxied `/admin`)
-- `VITE_BROKER_METRICS` — metrics path (default `/metrics`)
+See [the console guide](../console.md#configuration) for client-side URL overrides.
 
 ## Embedded static UI
 
@@ -75,15 +72,9 @@ Set `BrokerConfig.static_ui_dir` to a built `apps/console/dist` directory to ser
 
 ## Cluster
 
-```bash
-cargo run --locked -p volts-broker -- \
-  --data-dir /var/lib/volts/node1 \
-  --cluster-dir /var/lib/volts/cluster \
-  --cluster-node-id 1 \
-  --profile prod
-```
+`--cluster-dir` and `--cluster-node-id` select a shared-directory coordination harness. Each durable node needs a distinct data directory. The harness uses `leader.lock` and `leader.json` for leadership. It does not copy records between nodes.
 
-See [runbooks: failover](runbooks.md#raft-failover-and-quorum-recovery) and [multi-site DR](../runbooks/multi-site-dr.md).
+For streaming replication, use a separate durable replica with `--replicate-from ws://127.0.0.1:9100` pointing at the primary admin listener. Give the replica its own ports on a shared host. Use a protected network path and matching admin credentials. See [promotion and recovery](../runbooks/multi-site-dr.md).
 
 ## Environment hooks
 

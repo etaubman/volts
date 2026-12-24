@@ -6,33 +6,60 @@ use anyhow::{bail, ensure, Context, Result};
 use tokio::{net::TcpListener, process::Command};
 use volts_broker::{BrokerConfig, BrokerRuntime};
 
-const EXAMPLES: &[&str] = &[
-    "rust",
-    "javascript",
-    "typescript",
-    "python",
-    "c",
-    "cpp",
-    "java",
-    "csharp",
-];
+#[derive(serde::Deserialize)]
+struct Language {
+    id: String,
+    recipes: Vec<Recipe>,
+}
+
+#[derive(serde::Deserialize)]
+struct Recipe {
+    id: String,
+    title: String,
+}
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
+    let catalog: Vec<Language> =
+        serde_json::from_str(include_str!("../../../examples/catalog.json"))?;
     let args: Vec<_> = std::env::args().skip(1).collect();
-    match args.as_slice() {
-        [arg] if arg == "all" => {
-            for example in EXAMPLES {
-                run(example).await?;
+    let (requested, task) = match args.as_slice() {
+        [arg] if arg == "--list" => {
+            for language in catalog {
+                for recipe in language.recipes {
+                    println!(
+                        "./examples/run {} {}  —  {}",
+                        language.id, recipe.id, recipe.title
+                    );
+                }
+            }
+            return Ok(());
+        }
+        [language] if language == "all" => ("all", "all"),
+        [language] => (language.as_str(), "orders"),
+        [language, task] => (language.as_str(), task.as_str()),
+        _ => bail!("usage: ./examples/run <language|all> [example|all] or --list"),
+    };
+    let mut matched = false;
+    for language in catalog {
+        if requested != "all" && requested != language.id {
+            continue;
+        }
+        for recipe in language.recipes {
+            if task == "all" || task == recipe.id {
+                matched = true;
+                run(&language.id, &recipe.id).await?;
             }
         }
-        [arg] if EXAMPLES.contains(&arg.as_str()) => run(arg).await?,
-        _ => bail!("usage: ./examples/run <{}|all>", EXAMPLES.join("|")),
     }
+    ensure!(
+        matched,
+        "unknown example {requested} {task}. Run ./examples/run --list"
+    );
     Ok(())
 }
 
-async fn run(example: &str) -> Result<()> {
+async fn run(example: &str, task: &str) -> Result<()> {
     // Keep the OS-assigned port bound from discovery through the last frame.
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let addr = listener.local_addr()?;
@@ -42,10 +69,11 @@ async fn run(example: &str) -> Result<()> {
     })?;
     let state = broker.app_state(Arc::new(AtomicBool::new(true)), None);
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    println!("Running {example} on {addr}");
+    println!("Running {example} {task} on {addr}");
     let mut child = Command::new("bash")
         .current_dir(root)
         .arg(format!("examples/{example}/run.sh"))
+        .arg(task)
         .env("VOLTS_WS_URL", format!("ws://{addr}/v1/ws"))
         .kill_on_drop(true)
         .spawn()
@@ -57,7 +85,7 @@ async fn run(example: &str) -> Result<()> {
         }
         result = child.wait() => {
             let status = result?;
-            ensure!(status.success(), "{example} failed ({status})");
+            ensure!(status.success(), "{example} {task} failed ({status})");
         }
     }
     Ok(())

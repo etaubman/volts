@@ -1,41 +1,56 @@
 # Volts for C#
 
-Run the [order example](../../examples/csharp/Program.cs) with a temporary broker from the repository root.
+Use a single asynchronous session to publish and consume JSON with .NET 8. Run the [order example](../../examples/csharp/Program.cs) from the repository root with the .NET 8 SDK and the [local broker build tools](../../examples/README.md).
 
 ```sh
 ./examples/run csharp
 ```
 
-The example publishes a working order, reads its filtered snapshot, publishes a fill and compares the delivered version to the publisher's ACK. To use an existing development broker, run `VOLTS_WS_URL=ws://127.0.0.1:9000/v1/ws ./examples/csharp/run.sh`. This writes to the `orders` topic.
+Look for `Snapshot` and `Live` with the same key. The example reads a working order, then checks that a fill of `25` arrives at the acknowledged offset. [Explore the C# examples](../../examples/README.md#csharp) to update a quote, select rows, observe a filter exit or stop one of two subscriptions.
+
+The launcher uses a temporary broker. To write to `orders` on an existing development broker, run `VOLTS_WS_URL=ws://127.0.0.1:9000/v1/ws ./examples/csharp/run.sh`.
 
 ## Build and use
 
-Install the .NET 8 SDK. The client uses `ClientWebSocket` and `System.Text.Json` from the .NET runtime. No external NuGet packages are needed.
+The client uses `ClientWebSocket` and `System.Text.Json` from the .NET runtime. No external NuGet packages are needed.
 
 ```sh
 dotnet build clients/csharp/Volts/Volts.csproj
 ./clients/csharp/test.sh
 ```
 
-Add a project reference to [Volts.csproj](Volts/Volts.csproj) as in the [example project](../../examples/csharp/FirstOrder.csproj). Await each operation before starting the next on the same session.
+Add a reference to [Volts.csproj](Volts/Volts.csproj) as in the [example project](../../examples/csharp/FirstOrder.csproj). For a console app next to this checkout, run `dotnet add ../MyApp/MyApp.csproj reference clients/csharp/Volts/Volts.csproj`.
+
+With a development broker listening on port 9000, put this code in `Program.cs` and run `dotnet run` from the app directory. Await each operation before starting the next on the same session.
 
 ```csharp
+using System;
 using Volts;
 
 var uri = new Uri("ws://127.0.0.1:9000/v1/ws");
 using var session = await VoltsSession.ConnectAsync(uri, TimeSpan.FromSeconds(10));
-var ack = await session.PublishAsync("orders", "order-42",
+var key = $"CS-{Guid.NewGuid()}";
+var ack = await session.PublishAsync("orders", key,
     new { region = "EMEA", status = "WORKING", filled = "0" });
-Console.WriteLine(ack.GetProperty("offset"));
+Console.WriteLine($"{key} {ack.GetProperty("offset")} {ack.GetProperty("achieved")}");
 ```
+
+The output shows the new key, its commit offset and the [achieved receipt level](../../docs/RECEIPT_LEVELS.md).
 
 ## Session behaviour
 
-- Supply an optional `token` argument to `ConnectAsync` for HELLO authentication. Use `wss://` for credentials. Inspect `Welcome` for the session ID and limits.
-- `SubscribeAsync(sid, topic, where)` returns the matching ACCEPTED frame. Choose a unique subscription ID. Omit `where` for an unfiltered subscription. Keep the epoch for `UnsubscribeAsync(sid, epoch)`.
-- `ReceiveAsync()` returns one `JsonElement`. Route frames by `sid`, collect all ROWS batches through SNAPSHOT_END and then handle UPSERT and REMOVE. Pass a shared cancellation token to bound the duration of a loop.
-- `PublishAsync(topic, key, data)` serialises the document using the supplied property names and waits for the matching ACK. The session retains interleaved frames in arrival order up to 1,024 messages or 4 MiB. Drain them with `ReceiveAsync()`.
-- On broker ERROR inspect `BrokerException.Frame`. A broker error, inbox overflow, transport failure or in-flight cancellation closes the session. Timeouts raise `OperationCanceledException`. A timed-out write may already have succeeded. The SDK does not retry. Open a fresh session and take a new snapshot on disconnect or a gap in `dseq`.
+Pass `token:` to `ConnectAsync` for `HELLO` authentication. Use `wss://` for credentials. Inspect `Welcome` for the session ID and limits.
+
+1. Call `SubscribeAsync(sid, topic, where)` with a unique subscription ID. Omit `where` for an unfiltered subscription. Save `accepted.GetProperty("epoch").GetUInt32()` from the returned `ACCEPTED` frame.
+2. Route each `JsonElement` from `ReceiveAsync()` by `sid`. Collect all `ROWS` batches through `SNAPSHOT_END`, then apply `UPSERT` and `REMOVE` by key. Pass a shared cancellation token to bound the whole loop.
+3. Call `PublishAsync(topic, key, data)` with the complete document. The SDK preserves the supplied property names and waits for the matching `ACK`. If a delivery arrives first, `ReceiveAsync()` returns it from the queue.
+4. Stop the subscription with `UnsubscribeAsync(sid, epoch)`. Other subscriptions on the same session stay active.
+
+## Handle failures
+
+Drain the inbox regularly. It holds up to 1,024 interleaved messages or 4 MiB. Overflow, a broker `ERROR`, transport failure or in-flight cancellation closes the session. Inspect `BrokerException.Frame` for a refusal. A timeout raises `OperationCanceledException`.
+
+The SDK never retries writes automatically. Reconcile a timed-out write before resending it. After a disconnect or a gap in `dseq`, open a new session and take a fresh snapshot.
 
 ## Tests and coverage
 

@@ -1,17 +1,17 @@
-# VOLTS · User guide
+# Volts · User guide
 
-> Explore VOLTS messaging, topic architecture, snapshots, filtered subscriptions, measured performance, operations and recovery. Start a broker, publish an order and watch the matching records change in real time.
+> Run Volts SDK examples, explore snapshots and live updates in the message lab, and learn how to operate a broker and recover a subscription. Volts is a Rust messaging and live state engine. Get the latest document for each key, then follow changes on the same subscription.
 
-This is the user guide for VOLTS, published at https://volts.ethantaubman.com/. The full guide text, converted to Markdown (all 31 chapters plus the overview, including code examples, tables and the benchmark data), is at https://volts.ethantaubman.com/llms-full.txt.
+This is the user guide for Volts, published at https://volts.ethantaubman.com/. The full guide text, converted to Markdown (all 32 chapters plus the overview, including code examples, tables and the benchmark data), is at https://volts.ethantaubman.com/llms-full.txt.
 
 ## Full guide
 
-- [VOLTS User Guide, full text (Markdown)](https://volts.ethantaubman.com/llms-full.txt): the complete guide in one plain-text file
+- [Volts User Guide, full text (Markdown)](https://volts.ethantaubman.com/llms-full.txt): the complete guide in one plain-text file
 - [Benchmark data (CSV)](https://volts.ethantaubman.com/data/sweep_steps.csv): the per-step results behind the Performance benchmarks chapter
 
 ## Overview
 
-- [Overview](https://volts.ethantaubman.com/#home): From snapshot to stream. Start a broker, publish an order and watch the matching records change in real time.
+- [Overview](https://volts.ethantaubman.com/#home): From snapshot to stream. Volts is a Rust messaging and live state engine. Get the latest document for each key, then follow changes on the same subscription.
 
 ## Get started
 
@@ -22,8 +22,8 @@ This is the user guide for VOLTS, published at https://volts.ethantaubman.com/. 
 
 ## Architecture
 
-- [System overview](https://volts.ethantaubman.com/#architecture): VOLTS keeps the latest document for each key and sends changes to interested readers. A new reader can start with the current state and stay up to date on the same subscription.
-- [Inside a publish](https://volts.ethantaubman.com/#write-path): Follow an order from the publisher’s socket to a committed change. See where VOLTS checks the write, how competing updates are ordered and what the receipt proves.
+- [System overview](https://volts.ethantaubman.com/#architecture): Volts keeps the latest document for each key and sends changes to interested readers. A new reader can start with the current state and stay up to date on the same subscription.
+- [Inside a publish](https://volts.ethantaubman.com/#write-path): Follow an order from the publisher’s socket to a committed change. See where Volts checks the write, how competing updates are ordered and what the receipt proves.
 - [Snapshots and fan-out](https://volts.ethantaubman.com/#read-path): The broker preserves a snapshot at a chosen position while publishers keep writing. It holds newer changes until the starting image is complete.
 - [Storage and failover](https://volts.ethantaubman.com/#recovery): A restart, a subscriber reconnect and a change of primary solve three different problems. Each needs a different record of where processing stopped.
 
@@ -39,6 +39,7 @@ This is the user guide for VOLTS, published at https://volts.ethantaubman.com/. 
 ## Developers
 
 - [Choose a client](https://volts.ethantaubman.com/#sdks): Match the code in your checkout to the job you need it to perform, from a live order subscription to a binary fixture check.
+- [SDK examples](https://volts.ethantaubman.com/#examples): Choose a language and a task. Each program runs against a fresh broker and checks what it receives.
 - [TypeScript](https://volts.ethantaubman.com/#typescript): Use the local TypeScript client to publish one synthetic order, take a filtered snapshot and prove that the same order changes in the live stream.
 - [Rust](https://volts.ethantaubman.com/#rust): Use volts_client::failover to open a JSON session, publish an order and match the resulting event to the committed offset.
 - [Binary frames](https://volts.ethantaubman.com/#binary): Check a decoder against a known Volts frame before using it in a transport adapter.
@@ -60,4 +61,4 @@ This is the user guide for VOLTS, published at https://volts.ethantaubman.com/. 
 - [HTTP endpoints](https://volts.ethantaubman.com/#http): Look up the broker's 37 admin-listener routes and the separate client WebSocket upgrade, including the reads that can open a topic or advance a sampling interval.
 - [Error codes](https://volts.ethantaubman.com/#errors): Decide whether a failure affected the connection, a single write or the subscriber’s local copy before choosing a recovery action.
 - [Tools and verification](https://volts.ethantaubman.com/#tools): Use reproducible fixtures to check your code, then test a real subscriber against an isolated development broker.
-- [About this guide](https://volts.ethantaubman.com/#about): A field guide to VOLTS JSON v1 for application developers and broker operators.
+- [About this guide](https://volts.ethantaubman.com/#about): A field guide to Volts JSON v1 for application developers and broker operators.

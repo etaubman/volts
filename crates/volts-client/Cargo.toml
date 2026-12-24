@@ -16,3 +16,19 @@ futures-util = { version = "=0.3.31", default-features = false, features = ["sin
 [[example]]
 name = "first-order"
 path = "../../examples/rust/first_order.rs"
+
+[[example]]
+name = "publish"
+path = "../../examples/rust/publish.rs"
+
+[[example]]
+name = "pipeline"
+path = "../../examples/rust/pipeline.rs"
+
+[[example]]
+name = "filter-exit"
+path = "../../examples/rust/filter_exit.rs"
+
+[[example]]
+name = "replay"
+path = "../../examples/rust/replay.rs"

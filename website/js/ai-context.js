@@ -1,13 +1,13 @@
-// "Use with AI": lets a visitor hand the VOLTS User Guide to an AI assistant.
-// Serves the dialog opened by the header button and the hero link.
+// "Use with AI": lets a visitor hand the Volts User Guide to an AI assistant.
+// Serves the dialog opened by the header button.
 // Everything is same-origin, so the site's CSP stays unchanged.
 (() => {
   'use strict';
   const BASE = 'https://volts.ethantaubman.com/';
   const FULL = BASE + 'llms-full.txt';
   const INDEX = BASE + 'llms.txt';
-  const PROMPT = 'Read the VOLTS User Guide at ' + FULL + ' (a Markdown export of ' + BASE + '). ' +
-    'Use it as your reference for VOLTS, including its commands, message formats, configuration and operations guidance. ' +
+  const PROMPT = 'Read the Volts User Guide at ' + FULL + ' (a Markdown export of ' + BASE + '). ' +
+    'Use it as your reference for Volts, including its commands, message formats, configuration and operations guidance. ' +
     'Then help me get started: ask what I want to build or operate, and base your steps, commands and examples on the guide.';
 
   const dialog = document.getElementById('ai-dialog');
