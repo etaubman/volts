@@ -80,15 +80,16 @@ impl<T> BoundedBurstQueue<T> {
     }
 }
 
-/// Run a sustained burst and return the maximum depth observed by `push`.
+/// Return the peak depth of an initially empty queue offered a burst without draining.
 pub fn verify_bounded_burst<F>(burst_len: usize, mut push: F) -> usize
 where
     F: FnMut(usize) -> BurstOffer,
 {
-    let mut max = 0usize;
+    let mut depth = 0usize;
     for i in 0..burst_len {
-        let _ = push(i);
-        max = max.max(i);
+        if push(i) == BurstOffer::Accepted {
+            depth += 1;
+        }
     }
-    max
+    depth
 }

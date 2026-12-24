@@ -142,3 +142,35 @@ pub fn digest_rows(rows: &[TradeRow]) -> String {
     }
     hex::encode(h.finalize())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn protobuf_preserves_all_live_fields_including_optional_zero_prices() {
+        let order = |key: &str, deleted| TradeOrder {
+            order_key: key.into(),
+            desk: "東京".into(),
+            currency: "JPY".into(),
+            instrument_id: "I-3".into(),
+            quantity: i64::MIN,
+            deleted,
+        };
+        let orders = BTreeMap::from([
+            ("B".into(), order("B", false)),
+            ("A".into(), order("A", false)),
+            ("C".into(), order("C", true)),
+        ]);
+        let mut rows = rows_from_orders(&orders);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].order_key, "A");
+        assert_eq!(rows[1].order_key, "B");
+        assert!(rows[0].security_price.is_none());
+        rows[1].security_price = Some(0);
+        assert_eq!(protobuf_roundtrip(&rows).unwrap(), rows);
+        let digest = digest_rows(&rows);
+        rows.reverse();
+        assert_ne!(digest_rows(&rows), digest);
+    }
+}

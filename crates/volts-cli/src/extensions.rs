@@ -89,3 +89,53 @@ impl Default for ExtensionRegistry {
         Self::new()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn weighted_average_uses_wide_intermediates_and_requires_nonzero_weight() {
+        let registry = ExtensionRegistry::default();
+        assert_eq!(registry.weighted_average(&[]), None);
+        assert_eq!(registry.weighted_average(&[(1, 7), (-1, 8)]), None);
+        assert_eq!(registry.weighted_average(&[(3, 4), (1, 8)]), Some(5));
+        assert_eq!(registry.weighted_average(&[(2, i64::MAX)]), Some(i64::MAX));
+    }
+
+    #[test]
+    fn reconciliation_detects_late_quantity_and_count_changes() {
+        let registry = ExtensionRegistry::new();
+        let initial = GroupAgg {
+            count: 2,
+            sum_qty: 7,
+            ..Default::default()
+        };
+        assert!(registry.reconcile_agg(&initial, &initial));
+        assert!(!registry.reconcile_agg(
+            &initial,
+            &GroupAgg {
+                count: 3,
+                ..initial
+            }
+        ));
+        assert!(!registry.reconcile_agg(
+            &initial,
+            &GroupAgg {
+                sum_qty: 8,
+                ..initial
+            }
+        ));
+    }
+
+    #[test]
+    #[should_panic(expected = "extension instruction budget exceeded")]
+    fn extensions_share_one_cumulative_budget() {
+        let registry = ExtensionRegistry {
+            instruction_cap: 3,
+            ..Default::default()
+        };
+        assert_eq!(registry.apply_distinct_count(&[2, 2, 9]), 2);
+        registry.weighted_average(&[(1, 10)]);
+    }
+}

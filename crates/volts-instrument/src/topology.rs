@@ -183,3 +183,31 @@ pub fn verify_x02() -> anyhow::Result<()> {
     println!("X02 PASS status={}", topo.status);
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cpu_ranges_support_sparse_masks_and_ignore_invalid_entries() {
+        assert_eq!(
+            parse_cpu_list(" 1-3, 9, 14-15, x, 8-6, 1-y"),
+            [1, 2, 3, 9, 14, 15]
+        );
+        assert!(parse_cpu_list("").is_empty());
+        assert!(try_pin_to_cpu(u32::MAX).is_err());
+    }
+
+    #[test]
+    fn histogram_sorts_unsorted_input_and_reports_all_tail_ranks() {
+        assert_eq!(LatencyHistogram::from_samples(vec![]).max_ns, 0);
+        let h = LatencyHistogram::from_samples((0..10_000).rev().collect());
+        assert_eq!(
+            (h.samples, h.p50_ns, h.p99_ns, h.p999_ns, h.p9999_ns, h.max_ns),
+            (10_000, 5000, 9900, 9990, 9999, 9999)
+        );
+        let measured = simulate_b01_microbench(10);
+        assert_eq!(measured.samples, 10);
+        assert!(measured.p50_ns <= measured.max_ns);
+    }
+}

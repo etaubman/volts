@@ -193,13 +193,17 @@ impl FastRoute {
 }
 
 pub fn verify_x01() -> anyhow::Result<()> {
+    verify_route(100_000, 10_000_000)
+}
+
+fn verify_route(warmup: u64, events: u64) -> anyhow::Result<()> {
     let mut route = FastRoute::new(4096);
-    for warm in 0..100_000u64 {
+    for warm in 0..warmup {
         let msg = FixedSchemaMessage::encode(warm % 4096);
         let _ = route.route_one(&msg);
     }
     let baseline_alloc = route.stats().snapshot().allocations;
-    for i in 100_000..10_100_000u64 {
+    for i in warmup..warmup + events {
         let msg = FixedSchemaMessage::encode(i % 4096);
         route
             .route_one(&msg)
@@ -216,11 +220,11 @@ pub fn verify_x01() -> anyhow::Result<()> {
 
     // 32-recipient cohort over stable keys (reference delivery).
     let mut fanout = FastRoute::new(512);
-    for warm in 0..100_000u64 {
+    for warm in 0..warmup {
         let _ = fanout.route_one(&FixedSchemaMessage::encode(warm % 32));
     }
     let base = fanout.stats().snapshot().allocations;
-    for i in 100_000..10_100_000u64 {
+    for i in warmup..warmup + events {
         fanout
             .route_one(&FixedSchemaMessage::encode(i % 32))
             .map_err(|_| anyhow::anyhow!("X01 fanout failed"))?;
@@ -243,4 +247,36 @@ pub fn verify_x01() -> anyhow::Result<()> {
 
     println!("X01 PASS");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn warm_route_reuses_slots_and_recovers_from_exhaustion() {
+        verify_route(4096, 4097).unwrap();
+        let mut route = FastRoute::new(1);
+        let msg = FixedSchemaMessage::encode(u64::MAX);
+        assert_eq!(route.route_one(&msg).unwrap(), u64::MAX);
+        assert!(route.route_one(&FixedSchemaMessage::encode(0)).is_err());
+        assert_eq!(route.pool_stats(), (1, 1, 1));
+        route.recycle_slots();
+        assert_eq!(route.route_one(&FixedSchemaMessage::encode(0)).unwrap(), 0);
+        assert_eq!(route.stats().snapshot().pool_hits, 2);
+    }
+
+    #[test]
+    fn recycled_blocks_are_zeroed_and_resized_to_the_destination_pool() {
+        let mut source = PayloadPool::new(3, 1);
+        let mut dest = PayloadPool::new(4, 1);
+        let saved = dest.acquire().unwrap();
+        let mut block = source.acquire().unwrap();
+        block.as_mut_slice().fill(42);
+        dest.release(block);
+        dest.release(saved);
+        assert_eq!(dest.acquire().unwrap().as_mut_slice(), &[0; 4]);
+        assert!(dest.acquire().is_err());
+        assert_eq!(dest.stats(), (2, 1, 1));
+    }
 }

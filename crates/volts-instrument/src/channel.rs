@@ -70,6 +70,13 @@ impl<T, const N: usize> SpscRing<T, N> {
     }
 }
 
+impl<T, const N: usize> Drop for SpscRing<T, N> {
+    fn drop(&mut self) {
+        // MaybeUninit cannot drop the occupied slots for us.
+        while self.pop().is_some() {}
+    }
+}
+
 fn supported_capacity(n: usize) -> bool {
     n == 1 || n == 2 || n == 3 || n.is_power_of_two()
 }
@@ -124,6 +131,10 @@ fn exercise_spsc<const N: usize>() -> anyhow::Result<()> {
 }
 
 pub fn verify_x03() -> anyhow::Result<()> {
+    verify_channels(10_000_000)
+}
+
+fn verify_channels(events: u64) -> anyhow::Result<()> {
     exercise_spsc::<1>().map_err(|_| anyhow::anyhow!("X03 spsc 1"))?;
     exercise_spsc::<2>().map_err(|_| anyhow::anyhow!("X03 spsc 2"))?;
     exercise_spsc::<3>().map_err(|_| anyhow::anyhow!("X03 spsc 3"))?;
@@ -150,7 +161,7 @@ pub fn verify_x03() -> anyhow::Result<()> {
 
     let ring = SpscRing::<u64, 1024>::try_new().map_err(|_| anyhow::anyhow!("X03 ring"))?;
     let mut sum = 0u64;
-    for i in 0..10_000_000u64 {
+    for i in 0..events {
         while ring.push(i).is_err() {
             if let Some(v) = ring.pop() {
                 sum = sum.wrapping_add(v);
@@ -162,22 +173,75 @@ pub fn verify_x03() -> anyhow::Result<()> {
         popped += 1;
         sum = sum.wrapping_add(v);
     }
+    if sum != events * (events - 1) / 2 {
+        anyhow::bail!("X03 FAIL: spsc sum mismatch");
+    }
     if popped == 0 {
         anyhow::bail!("X03 FAIL: spsc popped zero");
     }
 
     let mpsc = MpscBounded::<u64>::new(1024).map_err(|_| anyhow::anyhow!("X03 mpsc"))?;
-    for i in 0..10_000_000u64 {
+    for i in 0..events {
         while mpsc.try_send(i).is_err() {
             let _ = mpsc.recv();
         }
     }
     while mpsc.recv().is_some() {}
     let returned = mpsc.returned.load(Ordering::Acquire) as u64;
-    if returned != 10_000_000 {
+    if returned != events {
         anyhow::bail!("X03 FAIL: credit mismatch returned={returned}");
     }
 
     println!("X03 PASS spsc={popped} mpsc={returned}");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    #[test]
+    fn gate_exercises_wraparound_and_returns_every_credit() {
+        verify_channels(4097).unwrap();
+    }
+
+    #[test]
+    fn spsc_preserves_order_and_releases_queued_values_when_dropped() {
+        assert!(SpscRing::<u8, 0>::try_new().is_err());
+        let sentinel = Arc::new(7);
+        let ring = SpscRing::<_, 3>::try_new().unwrap();
+        assert!(ring.is_empty());
+        for value in 1..=3 {
+            ring.push(Arc::new(value)).unwrap();
+        }
+        assert_eq!(ring.len(), 3);
+        let refused = ring.push(sentinel.clone()).unwrap_err();
+        assert_eq!(ring.pop().as_deref(), Some(&1));
+        ring.push(refused).unwrap();
+        assert_eq!(ring.pop().as_deref(), Some(&2));
+        assert_eq!(ring.pop().as_deref(), Some(&3));
+        assert_eq!(ring.len(), 1);
+        drop(ring);
+        assert_eq!(Arc::strong_count(&sentinel), 1);
+    }
+
+    #[test]
+    fn concurrent_producers_do_not_overspend_or_leak_credits() {
+        assert!(MpscBounded::<u8>::new(7).is_err());
+        let queue = MpscBounded::new(8).unwrap();
+        std::thread::scope(|scope| {
+            for i in 0..8 {
+                let q = &queue;
+                scope.spawn(move || q.try_send(i).unwrap());
+            }
+        });
+        assert_eq!(queue.try_send(9), Err(9));
+        assert_eq!(queue.credits.load(Ordering::Acquire), 0);
+        let mut items: Vec<_> = std::iter::from_fn(|| queue.recv()).collect();
+        items.sort_unstable();
+        assert_eq!(items, (0..8).collect::<Vec<_>>());
+        assert_eq!(queue.credits.load(Ordering::Acquire), 8);
+        assert_eq!(queue.returned.load(Ordering::Acquire), 8);
+    }
 }

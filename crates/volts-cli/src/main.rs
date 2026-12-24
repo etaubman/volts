@@ -26,7 +26,14 @@ enum Cmd {
     },
     Query {
         sql: String,
-        #[arg(long, default_value = "true")]
+        #[arg(
+            long,
+            action = clap::ArgAction::Set,
+            default_value_t = true,
+            num_args = 0..=1,
+            require_equals = true,
+            default_missing_value = "true"
+        )]
         authorized: bool,
     },
     Export {
