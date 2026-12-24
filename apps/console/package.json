@@ -8,13 +8,15 @@
     "build": "tsc -p tsconfig.json && vite build",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
-    "preview": "vite preview --host 127.0.0.1 --port 8080"
+    "preview": "vite preview --host 127.0.0.1 --port 8080",
+    "coverage": "vitest run --coverage"
   },
   "dependencies": {
     "@volts/client": "file:../../clients/typescript"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",
+    "@vitest/coverage-v8": "2.1.8",
     "happy-dom": "15.11.7",
     "playwright": "^1.49.1",
     "typescript": "5.7.2",

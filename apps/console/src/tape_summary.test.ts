@@ -40,3 +40,14 @@ describe("tape_summary", () => {
     expect(html).not.toContain("<script");
   });
 });
+it("bounds error details and handles frames without a request id", () => {
+  expect(tapeFrameIdentity({ sid: "worker" }, 4)).toBe("worker");
+  expect(tapeFrameIdentity({ dseq: 0 }, 4)).toBe("dseq:0");
+  expect(tapeFrameIdentity({ code: "ERR" }, 4)).toBe("ERR");
+  expect(tapeFrameIdentity({}, 4)).toBe("t:4");
+  const detail = { message: "x".repeat(90) };
+  const summary = summarizeWireMessage({ op: "ERROR", retryable: true, details: detail });
+  expect(summary).toBe("ERROR · retryable · " + JSON.stringify(detail).slice(0, 61) + "…");
+  expect(summarizeWireMessage({ op: "ERROR", details: "details" })).toBe("ERROR · details");
+  expect(tapePayloadCellHtml("ERROR", "<script>")).not.toContain("<script>");
+});

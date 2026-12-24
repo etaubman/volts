@@ -73,6 +73,7 @@ import {
   chartCalloutsHtml,
   chartStats,
   drawMetricsChart,
+  hoverAt,
   pickHoverIndex,
   type ChartHover,
 } from "./metrics_chart.js";
@@ -244,6 +245,7 @@ export function bootConsole(): void {
   function resetBrokerState(clearEndpointDisplay = false): void {
     sqlAbort?.abort();
     sqlAbort = null;
+    sqlCancelBtn.disabled = true;
     if (reconnectTimer) {
       clearTimeout(reconnectTimer);
       reconnectTimer = null;
@@ -266,6 +268,11 @@ export function bootConsole(): void {
     topicDrops.clear();
     tapeBuffer.clear();
     tapeFrozen = null;
+    livePaused = tapePaused = false;
+    tapePauseBtn.disabled = false;
+    tapeResumeBtn.disabled = true;
+    applyPauseToggleButton(livePauseToggle, false);
+    syncPanelLiveBadges();
     throughputSamples.length = 0;
     latencyP50Samples.length = 0;
     latencyP99Samples.length = 0;
@@ -297,9 +304,11 @@ export function bootConsole(): void {
 
   const uiFlush = new BatchedFlush(() => {
     paintTape();
-    paintGrid();
+    if (!livePaused) {
+      paintGrid();
+      paintKpis();
+    }
     paintTopicsTable();
-    paintKpis();
     paintAnalytics();
     paintTopbarTelemetry();
     paintBrokerHealth();
@@ -1025,9 +1034,7 @@ export function bootConsole(): void {
 
   function handleMessage(msg: WireMessage): void {
     worker.postMessage({ type: "wire", payload: msg });
-    if (livePaused) {
-      return;
-    }
+    // Pausing freezes the display. Keep consuming snapshot boundaries and updates.
     sow.apply(msg);
     ingestTradeFromMessage(msg);
     lastMsgCount += 1;
@@ -1038,17 +1045,15 @@ export function bootConsole(): void {
     }
 
     const op = String(msg.op);
-    if (!tapePaused) {
-      const row: TapeRow = {
-        t: Date.now(),
-        op,
-        topic: msgTopic,
-        key: String(msg.key ?? "").trim(),
-        summary: summarizeWireMessage(msg),
-        raw: msg,
-      };
-      tapeBuffer.push(row);
-    }
+    tapeBuffer.push({
+      t: Date.now(),
+      op,
+      topic: msgTopic,
+      key: String(msg.key ?? "").trim(),
+      summary: summarizeWireMessage(msg),
+      raw: msg,
+    });
+    if (livePaused) return;
 
     if (["UPSERT", "REMOVE", "ROWS", "PROGRESS", "PUBLISH", "DELTA", "OOF"].includes(op)) {
       setInspector(msg);
@@ -1436,7 +1441,8 @@ export function bootConsole(): void {
 
   async function runSql(explain: boolean): Promise<void> {
     sqlAbort?.abort();
-    sqlAbort = new AbortController();
+    const request = new AbortController();
+    sqlAbort = request;
     sqlCancelBtn.disabled = false;
     const sql = sqlInput.value.trim();
     const started = performance.now();
@@ -1445,9 +1451,10 @@ export function bootConsole(): void {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ sql, explain, topic: activeTopic }),
-        signal: sqlAbort.signal,
+        signal: request.signal,
       });
       const body = (await readJsonResponse(res)) as Record<string, unknown>;
+      if (request.signal.aborted) return;
       if (body.error) {
         sqlOutEl.textContent = String(body.error);
         sqlPlanEl.textContent = "";
@@ -1490,11 +1497,14 @@ export function bootConsole(): void {
         sqlHistory.lastChild?.remove();
       }
     } catch (e) {
-      if ((e as Error).name !== "AbortError") {
+      if (!request.signal.aborted && (e as Error).name !== "AbortError") {
         sqlOutEl.textContent = String(e);
       }
     } finally {
-      sqlCancelBtn.disabled = true;
+      if (sqlAbort === request) {
+        sqlAbort = null;
+        sqlCancelBtn.disabled = true;
+      }
     }
   }
 
@@ -1677,10 +1687,12 @@ export function bootConsole(): void {
     livePaused = !livePaused;
     applyPauseToggleButton(livePauseToggle, livePaused);
     if (livePaused) {
+      tapeFrozen ??= tapeBuffer.snapshot();
       liveIndicator.textContent = "PAUSED";
       liveIndicator.classList.remove("live");
       liveIndicator.classList.add("paused");
     } else {
+      if (!tapePaused) tapeFrozen = null;
       liveIndicator.textContent = "LIVE";
       liveIndicator.classList.add("live");
       liveIndicator.classList.remove("paused");
@@ -1773,14 +1785,14 @@ export function bootConsole(): void {
 
   tapePauseBtn.addEventListener("click", () => {
     tapePaused = true;
-    tapeFrozen = tapeBuffer.snapshot();
+    tapeFrozen ??= tapeBuffer.snapshot();
     tapePauseBtn.disabled = true;
     tapeResumeBtn.disabled = false;
     syncPanelLiveBadges();
   });
   tapeResumeBtn.addEventListener("click", () => {
     tapePaused = false;
-    tapeFrozen = null;
+    if (!livePaused) tapeFrozen = null;
     tapePauseBtn.disabled = false;
     tapeResumeBtn.disabled = true;
     paintTape();
@@ -2077,12 +2089,11 @@ export function bootConsole(): void {
       chartHover = null;
     } else {
       const abs = len - win + rel;
-      chartHover = {
-        index: abs,
-        throughput: throughputSamples[abs] ?? 0,
-        p50: latencyP50Samples[abs] ?? 0,
-        p99: latencyP99Samples[abs] ?? 0,
-      };
+      chartHover = hoverAt({
+        throughput: throughputSamples,
+        latencyP50: latencyP50Samples,
+        latencyP99: latencyP99Samples,
+      }, abs);
       const padL = 36;
       const plotW = rect.width - padL - 8;
       const x = padL + (rel / Math.max(win - 1, 1)) * plotW;

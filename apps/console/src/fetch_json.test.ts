@@ -39,3 +39,9 @@ describe("readJsonResponse", () => {
     ).rejects.toThrow(/Expected JSON/);
   });
 });
+it("includes a bounded diagnostic for malformed JSON", async () => {
+  const invalid = '{"key":' + "x".repeat(500) + "private-tail";
+  const result = readJsonResponse(mockResponse({ contentType: "application/json" }, invalid));
+  await expect(result).rejects.toThrow(/Invalid JSON.*body: \{"key":/);
+  await expect(result).rejects.not.toThrow("private-tail");
+});

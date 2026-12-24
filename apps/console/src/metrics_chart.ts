@@ -33,7 +33,7 @@ export function pickHoverIndex(
   const pad = 36;
   const plotW = rect.width - pad - 8;
   const x = clientX - rect.left - pad;
-  if (x < 0 || x > plotW) {
+  if (plotW <= 0 || x < 0 || x > plotW) {
     return null;
   }
   const idx = Math.round((x / plotW) * (sampleCount - 1));
@@ -54,8 +54,8 @@ export function hoverAt(series: ChartSeries, index: number): ChartHover {
   return {
     index: i,
     throughput: tp[i] ?? 0,
-    p50: series.latencyP50[i] ?? 0,
-    p99: series.latencyP99[i] ?? 0,
+    p50: series.latencyP50[series.latencyP50.length - len + index] ?? 0,
+    p99: series.latencyP99[series.latencyP99.length - len + index] ?? 0,
   };
 }
 
@@ -191,8 +191,9 @@ export function drawMetricsChart(
   ctx.lineWidth = 1.25;
   ctx.stroke();
 
-  if (hover && hover.index >= tp.length - n) {
-    const rel = hover.index - (tp.length - n);
+  const first = series.throughput.length - n;
+  if (hover && hover.index >= first && hover.index < first + n) {
+    const rel = hover.index - first;
     const hx = xAt(rel);
     ctx.strokeStyle = muted;
     ctx.lineWidth = 1;

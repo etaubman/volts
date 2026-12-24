@@ -53,8 +53,8 @@ Command palette actions (see `apps/console/src/app.ts`):
 
 ## Live stream controls
 
-- **Pause / Resume (live)** — stops applying inbound messages to KPIs/grid while keeping the socket open.
-- **Tape pause / resume** — freezes the visible tape buffer independently.
+- **Pause / Resume (live)** — freezes the live display while the client continues to process snapshots and changes. Resume shows the latest state.
+- **Tape pause / resume** — freezes the visible tape independently. New frames continue to enter the bounded buffer.
 - **Inspector pause** — freezes detailed message JSON in the inspector drawer.
 - **Filter expression** — client-side tape filter (does not change server subscription filter).
 - **Hide PROGRESS** — toggles PROGRESS rows in the tape.
