@@ -39,7 +39,7 @@ This is the user guide for Volts, published at https://volts.ethantaubman.com/. 
 ## Developers
 
 - [Choose a client](https://volts.ethantaubman.com/#sdks): Match the code in your checkout to the job you need it to perform, from a live order subscription to a binary fixture check.
-- [SDK examples](https://volts.ethantaubman.com/#examples): Choose a language and a task. Each program runs against a fresh broker and checks what it receives.
+- [SDK examples](https://volts.ethantaubman.com/#examples): Choose a language and a task. Each program runs against a fresh broker and checks what it receives. Direct links open Rust, TypeScript, Python, C, C++, Java, C# and JavaScript.
 - [TypeScript](https://volts.ethantaubman.com/#typescript): Use the local TypeScript client to publish one synthetic order, take a filtered snapshot and prove that the same order changes in the live stream.
 - [Rust](https://volts.ethantaubman.com/#rust): Use volts_client::failover to open a JSON session, publish an order and match the resulting event to the committed offset.
 - [Binary frames](https://volts.ethantaubman.com/#binary): Check a decoder against a known Volts frame before using it in a transport adapter.

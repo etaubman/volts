@@ -12,7 +12,7 @@ Open [the guide](http://127.0.0.1:8081/), [try the message lab](http://127.0.0.1
 
 ## Update an SDK example
 
-1. Edit the program under [examples](../examples/README.md). For a new task, add an entry to [catalog.json](../examples/catalog.json) and a matching case to the language's `run.sh`. Keep `orders` first. The [broker launcher](../crates/volts-broker/examples/sdk.rs) reads the same catalog.
+1. Edit the program under [examples](../examples/README.md). For a new task, add an entry to [catalog.json](../examples/catalog.json) and a matching case to the language's `run.sh`. Keep `orders` first. Give each recipe two to four walkthrough notes. The [broker launcher](../crates/volts-broker/examples/sdk.rs) reads the same catalog.
 2. Run the task on a fresh broker. Check the assertions and update the sample output in the catalog. Abbreviate variable keys and long frames with `…`.
 3. Run the generator with Node.js 24. Commit the updated [example index](../examples/README.md), [HTML guide](../website/index.html) and [full Markdown guide](../website/llms-full.txt) with the source.
 

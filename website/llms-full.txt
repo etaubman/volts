@@ -1644,7 +1644,7 @@ Expected markers are `java_wire_conformance_ok` and `csharp_wire_conformance_ok`
 
 ## SDK examples
 
-Choose a language and a task. Each program runs against a fresh broker and checks what it receives.
+Choose a language and a task. Each program runs against a fresh broker and checks what it receives. Direct links open Rust, TypeScript, Python, C, C++, Java, C# and JavaScript.
 
 Run the command from the root of the Volts checkout on Linux with Bash, Rustup and a C compiler. The first run downloads dependencies. The launcher picks a free loopback port and stops the broker on exit.
 
@@ -1653,6 +1653,10 @@ Run the command from the root of the Volts checkout on Linux with Bash, Rustup a
 ### Rust · Follow an order
 
 Subscribe from the current head. Match the order key, document and offset in the live update to the acknowledged write. Rustup selects the pinned toolchain.
+
+- Connect with volts_client::failover and subscribe from Start::Now so the reader begins at the current head.
+- Publish one EMEA order, then wait for the matching UPSERT on the same subscription.
+- The live key, document and offset must equal the APPLIED receipt.
 
 ~~~sh
 ./examples/run rust orders
@@ -1665,7 +1669,7 @@ ACK rust-… at 1 (APPLIED)
 UPSERT rust-… at 1 {"filled":"0","orderId":"rust-…","quantity":10,"region":"EMEA","status":"WORKING"}
 ~~~
 
-[`examples/rust/first_order.rs`](https://volts.ethantaubman.com/#examples/rust-orders)
+[`examples/rust/first_order.rs`](https://volts.ethantaubman.com/#examples/rust-orders) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/rust/first_order.rs)
 
 ~~~rust
 //! Subscribe from the current head, then correlate a write with its live update.
@@ -1722,6 +1726,10 @@ async fn first_order() -> Result<(), Box<dyn Error>> {
 
 Send two prices for the same key. Compare their receipt offsets to see which write came later. Rustup selects the pinned toolchain.
 
+- Replace the quote at one stable key so later writes overwrite the same record.
+- Compare the two APPLIED receipt offsets to see which price the broker committed last.
+- The failover client reports the committed offset with each publish result.
+
 ~~~sh
 ./examples/run rust publish
 ~~~
@@ -1733,7 +1741,7 @@ VOD.L-… bid 7230 at offset 1 (APPLIED)
 VOD.L-… bid 7235 at offset 2 (APPLIED)
 ~~~
 
-[`examples/rust/publish.rs`](https://volts.ethantaubman.com/#examples/rust-publish)
+[`examples/rust/publish.rs`](https://volts.ethantaubman.com/#examples/rust-publish) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/rust/publish.rs)
 
 ~~~rust
 //! Replace a quote at a stable key and compare the two publish receipts.
@@ -1770,6 +1778,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
 Submit three orders before awaiting their receipts. Map each result back to the right symbol by its producer sequence. Rustup selects the pinned toolchain.
 
+- Submit three publishes before awaiting any receipt so writes stay in flight together.
+- Match each result to its symbol through the producer sequence, not arrival order.
+- The broker still assigns a strictly increasing offset to each accepted write.
+
 ~~~sh
 ./examples/run rust pipeline
 ~~~
@@ -1782,7 +1794,7 @@ AZN.L sequence 2 reached offset 2
 SHEL.L sequence 3 reached offset 3
 ~~~
 
-[`examples/rust/pipeline.rs`](https://volts.ethantaubman.com/#examples/rust-pipeline)
+[`examples/rust/pipeline.rs`](https://volts.ethantaubman.com/#examples/rust-pipeline) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/rust/pipeline.rs)
 
 ~~~rust
 //! Submit a bounded group of writes and reconcile each result with its input.
@@ -1833,6 +1845,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
 Fill a working order. Match the final write to the REMOVE event that takes it out of the subscriber’s view. Rustup selects the pinned toolchain.
 
+- Subscribe to working orders, then fill the watched key so it leaves the filter.
+- The subscriber receives REMOVE with reason FILTER_EXIT for that key.
+- The filled order remains on the topic; only the filtered view drops it.
+
 ~~~sh
 ./examples/run rust filter-exit
 ~~~
@@ -1844,7 +1860,7 @@ Visible order-…
 FILTER_EXIT order-… remains on the topic
 ~~~
 
-[`examples/rust/filter_exit.rs`](https://volts.ethantaubman.com/#examples/rust-filter-exit)
+[`examples/rust/filter_exit.rs`](https://volts.ethantaubman.com/#examples/rust-filter-exit) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/rust/filter_exit.rs)
 
 ~~~rust
 //! Watch one working order enter a view, then leave when it fills.
@@ -1899,6 +1915,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
 Save an offset, publish a change and start a reader after the saved position. Check that it recovers the missed change. Rustup selects the pinned toolchain.
 
+- Save the last processed offset as a bookmark after the first observed change.
+- Publish another change, then start a reader after that saved position.
+- Replay recovers the missed update without skipping the stored offset.
+
 ~~~sh
 ./examples/run rust replay
 ~~~
@@ -1909,7 +1929,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 Resumed after 1, recovered order-… at 2
 ~~~
 
-[`examples/rust/replay.rs`](https://volts.ethantaubman.com/#examples/rust-replay)
+[`examples/rust/replay.rs`](https://volts.ethantaubman.com/#examples/rust-replay) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/rust/replay.rs)
 
 ~~~rust
 //! Open a new session and recover a change published after a saved offset.
@@ -1965,6 +1985,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
 Build a versioned view from a snapshot. Apply a partial fill and compare the resulting row version to the receipt. Use Node.js 24 and npm.
 
+- Attach the data handler before subscribing so the snapshot and live fill cannot race the listener.
+- VersionedSnapshotEpoch builds the local row from SNAPSHOT frames, then applies the UPSERT.
+- The live row version must match the publish receipt offset.
+
 ~~~sh
 ./examples/run typescript orders
 ~~~
@@ -1976,7 +2000,7 @@ Snapshot TS-… fill 0
 Live TS-… fill 25 ACK 2
 ~~~
 
-[`examples/typescript/orders.mts`](https://volts.ethantaubman.com/#examples/typescript-orders)
+[`examples/typescript/orders.mts`](https://volts.ethantaubman.com/#examples/typescript-orders) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/typescript/orders.mts)
 
 ~~~typescript
 import assert from "node:assert/strict";
@@ -2042,6 +2066,10 @@ try {
 
 Send two prices for the same key. Compare their receipt offsets to see which write came later. Use Node.js 24 and npm.
 
+- Publish two prices for the same quote key on one VoltsSession.
+- Each APPLIED receipt carries the committed offset for that write.
+- The later offset is the current quote; earlier receipts stay comparable.
+
 ~~~sh
 ./examples/run typescript publish
 ~~~
@@ -2053,7 +2081,7 @@ VOD.L-… bid 7230 at offset 1 APPLIED
 VOD.L-… bid 7235 at offset 2 APPLIED
 ~~~
 
-[`examples/typescript/publish.mts`](https://volts.ethantaubman.com/#examples/typescript-publish)
+[`examples/typescript/publish.mts`](https://volts.ethantaubman.com/#examples/typescript-publish) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/typescript/publish.mts)
 
 ~~~typescript
 // Replace a quote at a stable key and compare the two publish receipts.
@@ -2089,6 +2117,10 @@ try {
 
 Write three orders, then verify that the initial snapshot contains only the two that match the filter. Use Node.js 24 and npm.
 
+- Write three orders, then subscribe with a WORKING filter for that batch.
+- Collect every ROWS frame until SNAPSHOT_END before reading the view.
+- The snapshot contains only the two working orders; the filled order stays out.
+
 ~~~sh
 ./examples/run typescript snapshot
 ~~~
@@ -2099,7 +2131,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 Working orders: AIR.PA VOD.L
 ~~~
 
-[`examples/typescript/snapshot.mts`](https://volts.ethantaubman.com/#examples/typescript-snapshot)
+[`examples/typescript/snapshot.mts`](https://volts.ethantaubman.com/#examples/typescript-snapshot) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/typescript/snapshot.mts)
 
 ~~~typescript
 // Select the two working orders from a batch of three.
@@ -2146,6 +2178,10 @@ try {
 
 Fill a working order. Match the final write to the REMOVE event that takes it out of the subscriber’s view. Use Node.js 24 and npm.
 
+- Watch one working order, then publish the fill that takes it out of the filter.
+- The same subscription delivers REMOVE with FILTER_EXIT for that key.
+- The record remains on the topic after it leaves the working view.
+
 ~~~sh
 ./examples/run typescript filter-exit
 ~~~
@@ -2156,7 +2192,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 TS-… left the working set FILTER_EXIT
 ~~~
 
-[`examples/typescript/filter_exit.mts`](https://volts.ethantaubman.com/#examples/typescript-filter-exit)
+[`examples/typescript/filter_exit.mts`](https://volts.ethantaubman.com/#examples/typescript-filter-exit) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/typescript/filter_exit.mts)
 
 ~~~typescript
 // Observe a filled order leaving the working set.
@@ -2207,6 +2243,10 @@ try {
 
 Save an offset, publish a change and start a reader after the saved position. Check that it recovers the missed change. Use Node.js 24 and npm.
 
+- Record the offset of the last applied change as a bookmark.
+- Publish a later change, then resume a reader after the saved offset.
+- Replay delivers the missed update and stops at the requested through position.
+
 ~~~sh
 ./examples/run typescript replay
 ~~~
@@ -2217,7 +2257,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 Resumed after 1 recovered TS-… at 2
 ~~~
 
-[`examples/typescript/replay.mts`](https://volts.ethantaubman.com/#examples/typescript-replay)
+[`examples/typescript/replay.mts`](https://volts.ethantaubman.com/#examples/typescript-replay) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/typescript/replay.mts)
 
 ~~~typescript
 // Open a new session and recover a change published after a saved offset.
@@ -2272,6 +2312,10 @@ try {
 
 Await the initial order, then consume a partial fill from the asynchronous event stream. Use Python 3.11 or later with venv and pip.
 
+- Use VoltsSession as an async context manager against the JSON WebSocket.
+- subscribe_sow collects the filtered snapshot in memory before live reads.
+- The next UPSERT fill and version must match the second publish receipt.
+
 ~~~sh
 ./examples/run python orders
 ~~~
@@ -2283,7 +2327,7 @@ Snapshot PY-… 0
 Live PY-… fill 25 ACK 2
 ~~~
 
-[`examples/python/orders.py`](https://volts.ethantaubman.com/#examples/python-orders)
+[`examples/python/orders.py`](https://volts.ethantaubman.com/#examples/python-orders) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/python/orders.py)
 
 ~~~python
 """Observe a seeded order in a snapshot and its next fill in the live feed."""
@@ -2336,6 +2380,10 @@ if __name__ == "__main__":
 
 Send two prices for the same key. Compare their receipt offsets to see which write came later. Use Python 3.11 or later with venv and pip.
 
+- Publish two quotes for one key through the Python session helper.
+- Each receipt reports APPLIED and the committed offset.
+- Compare those offsets to see which price landed later.
+
 ~~~sh
 ./examples/run python publish
 ~~~
@@ -2347,7 +2395,7 @@ VOD.L-… bid 7230 at offset 1 APPLIED
 VOD.L-… bid 7235 at offset 2 APPLIED
 ~~~
 
-[`examples/python/publish.py`](https://volts.ethantaubman.com/#examples/python-publish)
+[`examples/python/publish.py`](https://volts.ethantaubman.com/#examples/python-publish) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/python/publish.py)
 
 ~~~python
 """Replace a quote at a stable key and compare the two publish receipts."""
@@ -2383,6 +2431,10 @@ if __name__ == "__main__":
 
 Write three orders, then verify that the initial snapshot contains only the two that match the filter. Use Python 3.11 or later with venv and pip.
 
+- Seed three orders, then request a snapshot filtered to WORKING rows.
+- The helper returns the matching snapshot rows after the image completes.
+- Only the two working orders appear; the filled order is excluded.
+
 ~~~sh
 ./examples/run python snapshot
 ~~~
@@ -2393,7 +2445,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 Working orders: AIR.PA VOD.L
 ~~~
 
-[`examples/python/snapshot.py`](https://volts.ethantaubman.com/#examples/python-snapshot)
+[`examples/python/snapshot.py`](https://volts.ethantaubman.com/#examples/python-snapshot) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/python/snapshot.py)
 
 ~~~python
 """Select the two working orders from a batch of three."""
@@ -2433,6 +2485,10 @@ if __name__ == "__main__":
 
 Fill a working order. Match the final write to the REMOVE event that takes it out of the subscriber’s view. Use Python 3.11 or later with venv and pip.
 
+- Keep a filtered subscription open while the watched order is filled.
+- The live stream reports that the key left the working set with FILTER_EXIT.
+- The filled order remains stored on the topic.
+
 ~~~sh
 ./examples/run python filter-exit
 ~~~
@@ -2443,7 +2499,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 PY-… left the working set FILTER_EXIT
 ~~~
 
-[`examples/python/filter_exit.py`](https://volts.ethantaubman.com/#examples/python-filter-exit)
+[`examples/python/filter_exit.py`](https://volts.ethantaubman.com/#examples/python-filter-exit) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/python/filter_exit.py)
 
 ~~~python
 """Observe a filled order leaving the working set."""
@@ -2488,6 +2544,10 @@ if __name__ == "__main__":
 
 Subscribe twice. End one subscription, then verify that the other still receives the next change. Use Python 3.11 or later with venv and pip.
 
+- Open two subscriptions on the same session: a panel view and an audit view.
+- Unsubscribe the panel, then publish another change.
+- The remaining audit subscription still receives the fill.
+
 ~~~sh
 ./examples/run python unsubscribe
 ~~~
@@ -2499,7 +2559,7 @@ Panel closed
 Audit received PY-… fill 25
 ~~~
 
-[`examples/python/unsubscribe.py`](https://volts.ethantaubman.com/#examples/python-unsubscribe)
+[`examples/python/unsubscribe.py`](https://volts.ethantaubman.com/#examples/python-unsubscribe) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/python/unsubscribe.py)
 
 ~~~python
 """Stop one subscription while another keeps receiving fills."""
@@ -2551,6 +2611,10 @@ if __name__ == "__main__":
 
 Read an order through the C API. Copy borrowed fields before the next read and handle live data arriving ahead of its receipt. Use a C11 compiler.
 
+- Drive the native session with volts_session_publish and volts_session_next.
+- Copy borrowed frame fields before the next read overwrites them.
+- A live UPSERT can arrive before its ACK; match both to the same offset.
+
 ~~~sh
 ./examples/run c orders
 ~~~
@@ -2563,7 +2627,7 @@ Live {"op":"UPSERT",…,"offset":"2",…}
 ACK 2
 ~~~
 
-[`examples/c/orders.c`](https://volts.ethantaubman.com/#examples/c-orders)
+[`examples/c/orders.c`](https://volts.ethantaubman.com/#examples/c-orders) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/c/orders.c)
 
 ~~~c
 #include "volts.h"
@@ -2667,6 +2731,10 @@ int main(void) {
 
 Publish a quote and check the broker’s acknowledgement for the request ID, receipt level and offset. Use a C11 compiler.
 
+- Publish one quote and wait for the ACK that echoes the request ID.
+- Check the receipt level is APPLIED and capture the committed offset.
+- The C API reports errors through volts_last_error when a call fails.
+
 ~~~sh
 ./examples/run c publish
 ~~~
@@ -2677,7 +2745,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 Quote C-… applied at 1
 ~~~
 
-[`examples/c/publish.c`](https://volts.ethantaubman.com/#examples/c-publish)
+[`examples/c/publish.c`](https://volts.ethantaubman.com/#examples/c-publish) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/c/publish.c)
 
 ~~~c
 #include "volts.h"
@@ -2741,6 +2809,10 @@ int main(void) {
 
 Write three orders, then verify that the initial snapshot contains only the two that match the filter. Use a C11 compiler.
 
+- Write three orders, then subscribe with a WORKING filter.
+- Read ROWS frames until SNAPSHOT_END for that subscription ID.
+- The snapshot count is 2; the filled order is absent from the image.
+
 ~~~sh
 ./examples/run c snapshot
 ~~~
@@ -2752,7 +2824,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 {"count":"2","cut":{"0":"3"},"dseq":"3","epoch":1,"op":"SNAPSHOT_END","sid":"desk"}
 ~~~
 
-[`examples/c/snapshot.c`](https://volts.ethantaubman.com/#examples/c-snapshot)
+[`examples/c/snapshot.c`](https://volts.ethantaubman.com/#examples/c-snapshot) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/c/snapshot.c)
 
 ~~~c
 #include "volts.h"
@@ -2835,6 +2907,10 @@ int main(void) {
 
 Fill a working order. Match the final write to the REMOVE event that takes it out of the subscriber’s view. Use a C11 compiler.
 
+- Subscribe to working orders and fill the watched key.
+- The next matching frame is REMOVE with reason FILTER_EXIT.
+- Copy the JSON payload before requesting the following frame.
+
 ~~~sh
 ./examples/run c filter-exit
 ~~~
@@ -2845,7 +2921,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 {"op":"REMOVE","sid":"working","epoch":1,"dseq":"4","p":0,"offset":"2","key":"C-…","reason":"FILTER_EXIT"}
 ~~~
 
-[`examples/c/filter-exit.c`](https://volts.ethantaubman.com/#examples/c-filter-exit)
+[`examples/c/filter-exit.c`](https://volts.ethantaubman.com/#examples/c-filter-exit) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/c/filter-exit.c)
 
 ~~~c
 #include "volts.h"
@@ -2931,6 +3007,10 @@ int main(void) {
 
 Save an offset, publish a change and start a reader after the saved position. Check that it recovers the missed change. Use a C11 compiler.
 
+- Save an offset, publish a later change, then subscribe after the bookmark.
+- The session emits REPLAY_BEGIN, the missed UPSERT, then REPLAY_END.
+- The recovered offset is the change that arrived after the saved position.
+
 ~~~sh
 ./examples/run c replay
 ~~~
@@ -2943,7 +3023,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 {"count":"1","dseq":"3","epoch":1,"op":"REPLAY_END","sid":"catchup","through":{"0":"2"}}
 ~~~
 
-[`examples/c/replay.c`](https://volts.ethantaubman.com/#examples/c-replay)
+[`examples/c/replay.c`](https://volts.ethantaubman.com/#examples/c-replay) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/c/replay.c)
 
 ~~~c
 #include "volts.h"
@@ -3030,6 +3110,10 @@ int main(void) {
 
 Keep the snapshot and live frames in owning C++ objects. Check the update before the session goes out of scope. Use a C++17 compiler.
 
+- volts::Session owns the connection and releases it when the object leaves scope.
+- Keep snapshot and live frames in owning C++ objects before the next read.
+- Check the live update against the publish receipt before the session ends.
+
 ~~~sh
 ./examples/run cpp orders
 ~~~
@@ -3042,7 +3126,7 @@ Live {"op":"UPSERT",…,"offset":"2",…}
 ACK 2
 ~~~
 
-[`examples/cpp/orders.cpp`](https://volts.ethantaubman.com/#examples/cpp-orders)
+[`examples/cpp/orders.cpp`](https://volts.ethantaubman.com/#examples/cpp-orders) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/cpp/orders.cpp)
 
 ~~~cpp
 #include "volts.hpp"
@@ -3115,6 +3199,10 @@ int main() try {
 
 Publish a quote and check the broker’s acknowledgement for the request ID, receipt level and offset. Use a C++17 compiler.
 
+- Publish one quote through the C++17 wrapper around the native session.
+- Confirm the ACK request ID, APPLIED level and committed offset.
+- Owning frame strings remain valid after the next read.
+
 ~~~sh
 ./examples/run cpp publish
 ~~~
@@ -3125,7 +3213,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 Quote CPP-… applied at 1
 ~~~
 
-[`examples/cpp/publish.cpp`](https://volts.ethantaubman.com/#examples/cpp-publish)
+[`examples/cpp/publish.cpp`](https://volts.ethantaubman.com/#examples/cpp-publish) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/cpp/publish.cpp)
 
 ~~~cpp
 #include "volts.hpp"
@@ -3168,6 +3256,10 @@ int main() try {
 
 Write three orders, then verify that the initial snapshot contains only the two that match the filter. Use a C++17 compiler.
 
+- Seed three orders and subscribe with a WORKING filter.
+- Read ROWS until SNAPSHOT_END on the desk subscription.
+- The completed image contains only the two working orders.
+
 ~~~sh
 ./examples/run cpp snapshot
 ~~~
@@ -3179,7 +3271,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 {"count":"2","cut":{"0":"3"},"dseq":"3","epoch":1,"op":"SNAPSHOT_END","sid":"desk"}
 ~~~
 
-[`examples/cpp/snapshot.cpp`](https://volts.ethantaubman.com/#examples/cpp-snapshot)
+[`examples/cpp/snapshot.cpp`](https://volts.ethantaubman.com/#examples/cpp-snapshot) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/cpp/snapshot.cpp)
 
 ~~~cpp
 #include "volts.hpp"
@@ -3241,6 +3333,10 @@ int main() try {
 
 Fill a working order. Match the final write to the REMOVE event that takes it out of the subscriber’s view. Use a C++17 compiler.
 
+- Watch a working order, then publish the fill that breaks the filter.
+- The wrapper surfaces REMOVE with FILTER_EXIT for that key.
+- The filled record stays on the topic after it leaves the view.
+
 ~~~sh
 ./examples/run cpp filter-exit
 ~~~
@@ -3251,7 +3347,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 {"op":"REMOVE","sid":"working","epoch":1,"dseq":"4","p":0,"offset":"2","key":"CPP-…","reason":"FILTER_EXIT"}
 ~~~
 
-[`examples/cpp/filter-exit.cpp`](https://volts.ethantaubman.com/#examples/cpp-filter-exit)
+[`examples/cpp/filter-exit.cpp`](https://volts.ethantaubman.com/#examples/cpp-filter-exit) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/cpp/filter-exit.cpp)
 
 ~~~cpp
 #include "volts.hpp"
@@ -3316,6 +3412,10 @@ int main() try {
 
 Save an offset, publish a change and start a reader after the saved position. Check that it recovers the missed change. Use a C++17 compiler.
 
+- Bookmark an offset, publish a missed change, then resume after the bookmark.
+- Replay delivers REPLAY_BEGIN, the missed UPSERT and REPLAY_END.
+- The recovered row is the change committed after the saved position.
+
 ~~~sh
 ./examples/run cpp replay
 ~~~
@@ -3328,7 +3428,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 {"count":"1","dseq":"3","epoch":1,"op":"REPLAY_END","sid":"catchup","through":{"0":"2"}}
 ~~~
 
-[`examples/cpp/replay.cpp`](https://volts.ethantaubman.com/#examples/cpp-replay)
+[`examples/cpp/replay.cpp`](https://volts.ethantaubman.com/#examples/cpp-replay) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/cpp/replay.cpp)
 
 ~~~cpp
 #include "volts.hpp"
@@ -3394,6 +3494,10 @@ int main() try {
 
 Read a filtered snapshot and a partial fill over one WebSocket session. Bound the wait for each phase. Use JDK 17 or later, curl and sha256sum or shasum.
 
+- Connect VoltsSession with a deadline, then publish and subscribe on one session.
+- Use one caller for receive and bound each wait with the remaining timeout.
+- The snapshot row version and later fill must match the publish receipts.
+
 ~~~sh
 ./examples/run java orders
 ~~~
@@ -3405,7 +3509,7 @@ Snapshot JAVA-… working
 Live JAVA-… fill 25 ACK 2
 ~~~
 
-[`examples/java/FirstOrder.java`](https://volts.ethantaubman.com/#examples/java-orders)
+[`examples/java/FirstOrder.java`](https://volts.ethantaubman.com/#examples/java-orders) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/java/FirstOrder.java)
 
 ~~~java
 import java.net.URI;
@@ -3476,6 +3580,10 @@ public final class FirstOrder {
 
 Send two prices for the same key. Compare their receipt offsets to see which write came later. Use JDK 17 or later, curl and sha256sum or shasum.
 
+- Publish two quotes for the same key on one Java session.
+- Each receipt reports the committed ACK offset.
+- The later offset is the current price for that key.
+
 ~~~sh
 ./examples/run java publish
 ~~~
@@ -3486,7 +3594,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 VOD.L-… bid 7120 -> 7125, ACK offsets 1 -> 2
 ~~~
 
-[`examples/java/PublishQuote.java`](https://volts.ethantaubman.com/#examples/java-publish)
+[`examples/java/PublishQuote.java`](https://volts.ethantaubman.com/#examples/java-publish) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/java/PublishQuote.java)
 
 ~~~java
 import java.net.URI;
@@ -3518,6 +3626,10 @@ public final class PublishQuote {
 
 Write three orders, then verify that the initial snapshot contains only the two that match the filter. Use JDK 17 or later, curl and sha256sum or shasum.
 
+- Write three orders and subscribe with a WORKING filter.
+- Read until SNAPSHOT_END before treating the image as complete.
+- Only the two working keys appear in the snapshot output.
+
 ~~~sh
 ./examples/run java snapshot
 ~~~
@@ -3529,7 +3641,7 @@ Working order …-1
 Working order …-3
 ~~~
 
-[`examples/java/SelectOrders.java`](https://volts.ethantaubman.com/#examples/java-snapshot)
+[`examples/java/SelectOrders.java`](https://volts.ethantaubman.com/#examples/java-snapshot) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/java/SelectOrders.java)
 
 ~~~java
 import java.net.URI;
@@ -3579,6 +3691,10 @@ public final class SelectOrders {
 
 Fill a working order. Match the final write to the REMOVE event that takes it out of the subscriber’s view. Use JDK 17 or later, curl and sha256sum or shasum.
 
+- Subscribe to working orders and fill the watched key.
+- The session reports that the key was removed from the working view.
+- The filled order remains on the topic after FILTER_EXIT.
+
 ~~~sh
 ./examples/run java filter-exit
 ~~~
@@ -3589,7 +3705,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 JAVA-… filled, removed from the working orders view
 ~~~
 
-[`examples/java/FilterExit.java`](https://volts.ethantaubman.com/#examples/java-filter-exit)
+[`examples/java/FilterExit.java`](https://volts.ethantaubman.com/#examples/java-filter-exit) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/java/FilterExit.java)
 
 ~~~java
 import java.net.URI;
@@ -3635,6 +3751,10 @@ public final class FilterExit {
 
 Subscribe twice. End one subscription, then verify that the other still receives the next change. Use JDK 17 or later, curl and sha256sum or shasum.
 
+- Open a panel subscription and an audit subscription on one session.
+- Unsubscribe the panel, then publish another change.
+- The audit subscription still receives the fill.
+
 ~~~sh
 ./examples/run java unsubscribe
 ~~~
@@ -3645,7 +3765,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 Panel stopped, audit received JAVA-…
 ~~~
 
-[`examples/java/Unsubscribe.java`](https://volts.ethantaubman.com/#examples/java-unsubscribe)
+[`examples/java/Unsubscribe.java`](https://volts.ethantaubman.com/#examples/java-unsubscribe) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/java/Unsubscribe.java)
 
 ~~~java
 import java.net.URI;
@@ -3690,6 +3810,10 @@ public final class Unsubscribe {
 
 Use one cancellation token to bound a snapshot, a publish and the matching live delivery. Use the .NET 8 SDK.
 
+- Connect with VoltsSession.ConnectAsync and one cancellation token for the whole exchange.
+- Await publish, snapshot and the matching live delivery in order.
+- The live fill and ACK offset must agree before the token expires.
+
 ~~~sh
 ./examples/run csharp orders
 ~~~
@@ -3701,7 +3825,7 @@ Snapshot CS-… working
 Live CS-… fill 25 ACK 2
 ~~~
 
-[`examples/csharp/Program.cs`](https://volts.ethantaubman.com/#examples/csharp-orders)
+[`examples/csharp/Program.cs`](https://volts.ethantaubman.com/#examples/csharp-orders) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/csharp/Program.cs)
 
 ~~~csharp
 using Volts;
@@ -3759,6 +3883,10 @@ await session.UnsubscribeAsync(sid, subscription.GetProperty("epoch").GetUInt32(
 
 Send two prices for the same key. Compare their receipt offsets to see which write came later. Use the .NET 8 SDK.
 
+- Publish two quotes for one key with the same cancellation token.
+- Each PublishAsync result carries the committed ACK offset.
+- Compare the two offsets to see which write landed later.
+
 ~~~sh
 ./examples/run csharp publish
 ~~~
@@ -3769,7 +3897,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 VOD.L-… bid 7120 -> 7125, ACK offsets 1 -> 2
 ~~~
 
-[`examples/csharp/PublishQuote.cs`](https://volts.ethantaubman.com/#examples/csharp-publish)
+[`examples/csharp/PublishQuote.cs`](https://volts.ethantaubman.com/#examples/csharp-publish) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/csharp/PublishQuote.cs)
 
 ~~~csharp
 using Volts;
@@ -3793,6 +3921,10 @@ Console.WriteLine($"{key} bid 7120 -> 7125, ACK offsets {before} -> {after}");
 
 Write three orders, then verify that the initial snapshot contains only the two that match the filter. Use the .NET 8 SDK.
 
+- Write three orders, then subscribe with a WORKING filter.
+- Receive frames until SNAPSHOT_END for that subscription.
+- Only the two working orders are printed from the snapshot.
+
 ~~~sh
 ./examples/run csharp snapshot
 ~~~
@@ -3804,7 +3936,7 @@ Working order …-1
 Working order …-3
 ~~~
 
-[`examples/csharp/SelectOrders.cs`](https://volts.ethantaubman.com/#examples/csharp-snapshot)
+[`examples/csharp/SelectOrders.cs`](https://volts.ethantaubman.com/#examples/csharp-snapshot) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/csharp/SelectOrders.cs)
 
 ~~~csharp
 using Volts;
@@ -3847,6 +3979,10 @@ if (expected.Count != 0) throw new InvalidDataException($"Missing orders {string
 
 Fill a working order. Match the final write to the REMOVE event that takes it out of the subscriber’s view. Use the .NET 8 SDK.
 
+- Watch a working order and publish the fill that leaves the filter.
+- The live stream reports that the key left the working orders view.
+- The filled record remains on the topic.
+
 ~~~sh
 ./examples/run csharp filter-exit
 ~~~
@@ -3857,7 +3993,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 CS-… filled, removed from the working orders view
 ~~~
 
-[`examples/csharp/FilterExit.cs`](https://volts.ethantaubman.com/#examples/csharp-filter-exit)
+[`examples/csharp/FilterExit.cs`](https://volts.ethantaubman.com/#examples/csharp-filter-exit) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/csharp/FilterExit.cs)
 
 ~~~csharp
 using Volts;
@@ -3897,6 +4033,10 @@ while (true)
 
 Subscribe twice. End one subscription, then verify that the other still receives the next change. Use the .NET 8 SDK.
 
+- Subscribe twice, then stop the panel subscription.
+- Publish another change after the panel is closed.
+- The audit subscription still receives the fill.
+
 ~~~sh
 ./examples/run csharp unsubscribe
 ~~~
@@ -3907,7 +4047,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 Panel stopped, audit received CS-…
 ~~~
 
-[`examples/csharp/Unsubscribe.cs`](https://volts.ethantaubman.com/#examples/csharp-unsubscribe)
+[`examples/csharp/Unsubscribe.cs`](https://volts.ethantaubman.com/#examples/csharp-unsubscribe) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/csharp/Unsubscribe.cs)
 
 ~~~csharp
 using Volts;
@@ -3943,6 +4083,10 @@ while (true)
 
 Follow one order from a snapshot through a partial fill and a filter exit, then unsubscribe using the raw JSON protocol. Use Node.js 24. No packages are needed.
 
+- Open a flux.json.v1 WebSocket with the Node.js standard API and no packages.
+- Keep one inbox so a live UPSERT can arrive before its publish ACK.
+- Follow snapshot, partial fill, FILTER_EXIT and unsubscribe; the filled order stays on the topic.
+
 ~~~sh
 ./examples/run javascript orders
 ~~~
@@ -3956,7 +4100,7 @@ Left the working set FILTER_EXIT
 Unsubscribed. The filled order remains on the topic.
 ~~~
 
-[`examples/javascript/first-order.mjs`](https://volts.ethantaubman.com/#examples/javascript-orders)
+[`examples/javascript/first-order.mjs`](https://volts.ethantaubman.com/#examples/javascript-orders) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/javascript/first-order.mjs)
 
 ~~~javascript
 // Node.js 24+ with no packages. Use a disposable development broker.

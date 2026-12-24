@@ -116,6 +116,15 @@ try {
         (await readFile(source, "utf8")).trimEnd(),
       ]);
       assert.equal(await active.locator(".example-output pre").textContent(), task.output);
+      assert.equal(await active.locator(".example-output").evaluate((el) => el.open), true);
+      const notes = await active.locator(".example-notes li").count();
+      assert.ok(notes >= 2 && notes <= 4);
+      const github = active.locator("a.source-link");
+      assert.equal(await github.getAttribute("href"),
+        `https://github.com/etaubman/volts/blob/main/examples/${language.id}/${task.file}`);
+      assert.equal(await github.getAttribute("rel"), "noopener noreferrer");
+      assert.equal(await github.getAttribute("target"), "_blank");
+      assert.ok(await active.locator("pre code span").count() > 0);
       programs++;
     }
   }
@@ -130,12 +139,30 @@ try {
   await page.fill("#q", "python filter exit");
   await page.click('#results a[href="#examples/python-filter-exit"]');
   await page.locator(".recipe.is-current #python-filter-exit").waitFor();
-  await active.locator(".example-output summary").click();
+  assert.equal(await active.locator(".example-output").evaluate((el) => el.open), true);
   assert.match(await active.locator(".example-output pre").innerText(), /FILTER_EXIT/);
+  await active.locator(".example-output summary").click();
+  assert.equal(await active.locator(".example-output").evaluate((el) => el.open), false);
+  await active.locator(".example-output summary").click();
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await active.locator("button.copy").first().click();
   await page.waitForFunction(async () =>
     await navigator.clipboard.readText() === "./examples/run python filter-exit");
+  const pythonSource = (await readFile(new URL("../examples/python/filter_exit.py", root), "utf8")).trimEnd();
+  await active.locator("button.copy").nth(1).click();
+  await page.waitForFunction(async (expected) =>
+    await navigator.clipboard.readText() === expected, pythonSource);
+  await page.goto(base + "#examples/rust-orders");
+  await page.locator(".recipe.is-current #rust-orders").waitFor();
+  const rustBox = page.locator(".recipe.is-current .codebox").nth(1);
+  assert.ok(await rustBox.evaluate((el) => el.classList.contains("is-collapsed")));
+  await rustBox.locator("button.expand").click();
+  assert.equal(await rustBox.evaluate((el) => el.classList.contains("is-collapsed")), false);
+  await page.click('.nav-examples a[href="#examples/javascript-orders"]');
+  await page.locator(".recipe.is-current #javascript-orders").waitFor();
+  await page.goto(base + "#sdks");
+  await page.click('.sdk-index a[href="#examples/csharp-orders"]');
+  await page.locator(".recipe.is-current #csharp-orders").waitFor();
 
   await openChapter("lab");
   await page.click(".lab-next");
@@ -188,7 +215,8 @@ try {
   await page.click('.languages a[href="#examples/csharp-orders"]');
   await page.click('.tasks a[href="#examples/csharp-unsubscribe"]');
   await page.locator(".recipe.is-current #csharp-unsubscribe").waitFor();
-  await active.locator(".example-output summary").click();
+  assert.equal(await active.locator(".example-output").evaluate((el) => el.open), true);
+  assert.match(await active.locator(".example-output pre").innerText(), /Panel stopped/);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   assert.deepEqual(await page.context().cookies(), []);
   assert.deepEqual(await page.evaluate(() => Object.keys(localStorage)), ["volts-guide-appearance"]);

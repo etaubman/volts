@@ -6,9 +6,15 @@ const root = new URL("../", import.meta.url);
 const read = (path) => readFile(new URL(path, root), "utf8");
 const catalog = JSON.parse(await read("examples/catalog.json"));
 const site = "https://volts.ethantaubman.com/";
+const github = "https://github.com/etaubman/volts/blob/main/";
 const html = (s) => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;")
   .replaceAll(">", "&gt;").replaceAll('"', "&quot;");
-const code = (label, text) => `<div class="codebox"><div><span>${html(label)}</span><button class="copy">Copy</button></div><pre tabindex="0"><code>${html(text)}</code></pre></div>`;
+const code = (label, text, path) => {
+  const source = path
+    ? `<span class="codebox-actions"><a class="source-link" href="${github}${path}" target="_blank" rel="noopener noreferrer">View on GitHub</a><button class="copy" type="button">Copy</button></span>`
+    : `<button class="copy" type="button">Copy</button>`;
+  return `<div class="codebox"><div><span>${html(label)}</span>${source}</div><pre tabindex="0"><code>${html(text)}</code></pre></div>`;
+};
 const link = (lang) => `[${lang.label}](#${lang.id})`;
 const languages = new Set();
 const examples = new Set();
@@ -30,8 +36,9 @@ for (const { id, label, tools, recipes } of catalog) {
   const outputs = [];
   const rows = ["| Source | Run from the repository root | What to check |", "|---|---|---|"];
   for (const recipe of recipes) {
-    const { file, title, check, output } = recipe;
+    const { file, title, check, output, notes } = recipe;
     assert(output && !output.includes("~~~"), file);
+    assert(Array.isArray(notes) && notes.length >= 2 && notes.length <= 4, file);
     const name = `${id}-${recipe.id}`;
     assert.match(recipe.id, /^[a-z]+(?:-[a-z]+)*$/);
     assert.match(file, /^[\w-]+\.[\w]+$/);
@@ -43,18 +50,22 @@ for (const { id, label, tools, recipes } of catalog) {
     const source = (await read(path)).trimEnd();
     const cmd = `./examples/run ${id} ${recipe.id}`;
     const hash = "#examples/" + name;
+    const walkthrough = notes.map((note) => `<li>${html(note)}</li>`).join("");
     rows.push(`| [${title}](${id}/${file}) | \`${cmd}\` | ${check} |`);
     outputs.push(`$ ${cmd}\n${output}`);
     guide.push(`<section class="recipe" data-language="${id}" data-label="${html(label)}" data-tools="${html(tools)}" data-task="${recipe.id}" data-title="${html(title)}">
 <h2 id="${name}">${html(label)} · ${html(title)}<a class="anchor" href="${hash}" aria-label="Link to this example">#</a></h2>
 <p>${html(check)}</p>
+<ul class="example-notes">${walkthrough}</ul>
 ${code("Run from the repository root", cmd)}
-<details class="example-output"><summary>Sample output</summary><pre tabindex="0">${html(output)}</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
-${code(path, source)}
+<details class="example-output" open><summary>Sample output</summary><pre tabindex="0">${html(output)}</pre><p>Keys and long frames are abbreviated. Offsets assume a fresh broker.</p></details>
+${code(path, source, path)}
 </section>`);
     markdown.push(`### ${label} · ${title}
 
 ${check} ${tools}
+
+${notes.map((note) => `- ${note}`).join("\n")}
 
 ~~~sh
 ${cmd}
@@ -66,7 +77,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 ${output}
 ~~~
 
-[\`${path}\`](${site}${hash})
+[\`${path}\`](${site}${hash}) · [View on GitHub](${github}${path})
 
 ~~~${id}
 ${source}
