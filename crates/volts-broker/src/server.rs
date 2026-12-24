@@ -479,14 +479,26 @@ impl BrokerRuntime {
     }
 
     pub async fn run_ws(&self, state: AppState) -> anyhow::Result<()> {
+        let listener = tokio::net::TcpListener::bind(self.config.ws_bind).await?;
+        self.run_ws_on(listener, state).await
+    }
+
+    /// Serve an already bound socket, e.g. an ephemeral loopback port for an embedded broker.
+    pub async fn run_ws_on(
+        &self,
+        listener: tokio::net::TcpListener,
+        state: AppState,
+    ) -> anyhow::Result<()> {
         self.ensure_wal_group_commit_flusher();
         self.ensure_checkpoint_scheduler();
         self.ensure_engine_ticker();
         self.ensure_reloader();
         let app = ws_router(state);
         let scheme = if self.tls.is_some() { "wss" } else { "ws" };
-        info!("websocket listening on {scheme}://{}", self.config.ws_bind);
-        let listener = tokio::net::TcpListener::bind(self.config.ws_bind).await?;
+        info!(
+            "websocket listening on {scheme}://{}",
+            listener.local_addr()?
+        );
         crate::transport::serve(
             listener,
             app,

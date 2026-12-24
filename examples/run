@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# The Rust launcher owns the listening socket and exits with the example.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+exec cargo run --locked --quiet -p volts-broker --example sdk -- "$@"
