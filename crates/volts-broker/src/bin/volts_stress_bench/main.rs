@@ -1,9 +1,9 @@
-//! reference-broker-parity stress benchmark for the VOLTS broker (wire-level, `flux.json.v1`).
+//! Stress benchmark for the Volts broker over `flux.json.v1`.
 //!
 //! ```bash
 //! cargo build --release -p volts-broker --bins
-//! cargo run --release -p volts-broker --bin volts_stress_bench -- --markdown /tmp/reference.md
-//! # Quick smoke (seconds, not minutes):
+//! cargo run --release -p volts-broker --bin volts_stress_bench -- --markdown target/stress.md
+//! # Quick smoke test
 //! cargo run --release -p volts-broker --bin volts_stress_bench -- --quick
 //! ```
 //!
@@ -49,7 +49,7 @@ mod suite;
 use load::{publish_all, run_load, run_plan, LatSink, LoadCfg, Loaded};
 use manifest::{audit_rows, BodyFn, Manifest, Plan, Sow, Verdict};
 use publisher::{now_ns, run_publishers, PubCfg, PubResult};
-use scoreboard::{analyze_ramp, percentiles, rank, Pct, RampConfigResult, RampStep, Tolerance};
+use scoreboard::{analyze_ramp, percentiles, rank, LoadStep, Pct, RampConfigResult, Tolerance};
 
 /// Plain TCP or TLS client stream, boxed so one WebSocket type serves both.
 trait Io: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send {}
@@ -60,10 +60,7 @@ type WsWrite = SplitSink<Ws, Message>;
 type WsRead = SplitStream<Ws>;
 
 #[derive(Parser, Debug, Clone)]
-#[command(
-    name = "volts_stress_bench",
-    about = "VOLTS reference-broker-parity stress benchmark"
-)]
+#[command(name = "volts_stress_bench", about = "Volts broker stress benchmark")]
 struct Cli {
     /// Path to the `volts-broker` binary (default: sibling of this executable).
     #[arg(long)]
@@ -789,7 +786,7 @@ async fn run_ramp(
                     audit_failures.push(format!("ramp step {step_id}: subscribers {why}"));
                 }
                 let mut send_lag = res.send_lag_ns.clone();
-                let step = RampStep {
+                let step = LoadStep {
                     offered: if rate == 0 {
                         "max".into()
                     } else {

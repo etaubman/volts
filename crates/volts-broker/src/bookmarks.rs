@@ -28,7 +28,7 @@ pub enum BookmarkSpec {
 impl BookmarkSpec {
     /// Accepts everything [`Bookmark::parse`] does, plus `"MOST_RECENT"` / `"RECENT"`,
     /// `"TS:<time>"`, `{"timestamp": "<time>"}` and `{"timestampNs": <ns>}`, where `<time>`
-    /// is RFC 3339 (`2026-12-21T20:00:00.5Z`) or reference-broker-style (`20261221T200000.5Z`).
+    /// is RFC 3339 (`2026-12-21T20:00:00.5Z`) or compact ISO 8601 (`20261221T200000.5Z`).
     pub fn parse(v: &Value) -> Result<Self, String> {
         if let Value::String(s) = v {
             let s = s.trim();
@@ -453,7 +453,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn timestamps_parse_in_rfc3339_and_reference_forms() {
+    fn parses_rfc3339_and_compact_iso8601() {
         let want = 1_798_101_600_500_000_000; // 2026-12-24T08:40:00.5Z
         assert_eq!(parse_timestamp("2026-12-24T08:40:00.5Z"), Ok(want));
         assert_eq!(parse_timestamp("20261224T084000.500000Z"), Ok(want));

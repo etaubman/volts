@@ -13,13 +13,13 @@ The repository owner named the product **Volts**.
 
 - Use **Volts** as the public product name.
 - Use `volts`, `volts-*` crate names, and `volts-xtask` for workspace tooling in this repository.
-- Preserve the requirements document verbatim; treat every occurrence of "Flux" / `flux-*` in that document as referring to **Volts** until a separate documentation revision is ratified.
+- Retain the draft’s working name. Treat “Flux” and `flux-*` in the requirements as references to **Volts**. See [ADR 0006](0006-standalone-tree.md) for the standalone revision.
 - Wire subprotocol and external compatibility strings remain documented as `flux.json.v1` in `spec/v1/` where they mirror the frozen requirements text; new native identifiers use `volts` prefixes.
 
 ## Consequences
 
 - CI and developer commands use `cargo run -p volts-xtask` rather than `flux-xtask`.
-- Parity and schema paths use `volts` branding in generated reports while linking to unchanged reference broker reference material.
+- Generated reports use `volts` identifiers for the project and refer to any comparison target as the reference broker.
 
 ## Alternatives
 

@@ -86,7 +86,7 @@ Provide versioned configuration, schema validation, dry-run diff, effective conf
 
 ## X08 — Durable scheduling and priority queues
 
-**Base §11.** Implement scheduled enqueue with an absolute UTC eligibility timestamp, priority bands, deterministic tie-breaking by original offset, per-queue fairness settings and dead-letter redrive. Persist schedule, attempts, deduplication identity and policy revision. Do not compare absolute timestamps using monotonic clock values. Recheck eligibility after a clock change or failover. Reuse lease fencing.
+**Base §11.** Implement scheduled enqueue with an absolute UTC eligibility timestamp, priority bands, deterministic tie-breaking by original offset, per-queue fairness settings and dead-letter redrive. Persist schedule, attempts, deduplication identity and policy revision. Use a wall clock to compare absolute UTC times. Recheck eligibility after a clock change or failover. Reuse lease fencing.
 
 **Pass.** With a fake clock schedule 10,000 items across four priority bands. No early delivery, exact FIFO within equal priority and eligibility, and no duplicate active lease. In weighted mode use weights 8:4:2:1, continuously backlogged queues and 1,500 equal-cost claims. Expect 800/400/200/100 claims at cycle boundaries. Crash immediately before eligibility and immediately after claim. Replay the accepted ledger and rerun V21.
 
@@ -124,13 +124,13 @@ Provide versioned configuration, schema validation, dry-run diff, effective conf
 
 **Base §§4, 15, 24.** Implement explicit partition, topic and ordered-group modes. For a strong group, assign the order through one authoritative sequencer, record terminal commit or abort outcomes, track contiguous processed watermarks and release the next eligible result only after preceding positions are resolved. Account for filtered messages and idle partitions. Reject unsupported group combinations before acceptance. Preserve ordering when switching between replay and live.
 
-**Pass.** Four concurrent producers, eight partitions, three topics, one million writes, two full subscribers, one filtered subscriber and a forced leader failure. Full subscribers and replay must agree exactly on the ordered group. Filtered output must be the matching subsequence. Measure p99 head-of-line delay versus partition mode. Loss of sequencing authority must halt strong progress explicitly. Record reference broker availability differences separately in C01. A quorum profile alone cannot satisfy a leaderless multi-writer availability case.
+**Pass.** Four concurrent producers, eight partitions, three topics, one million writes, two full subscribers, one filtered subscriber and a forced leader failure. Full subscribers and replay must agree exactly on the ordered group. Filtered output must be the matching subsequence. Measure p99 head-of-line delay versus partition mode. Loss of sequencing authority must halt strong progress explicitly. Record differences in availability between the two brokers separately in C01. A quorum profile alone cannot satisfy a leaderless multi-writer availability case.
 
 ## X15 — Qualification and release accounting
 
-**Base §24.** Expand C01 with every X case, link it to the corresponding capability or label it a Flux-only extension with an independent oracle. For each shared behavior run the same logical trace against the pinned authorized reference broker build. Include the exact reference configuration, observable differences and unresolved items. Retain the original C05 strict non-regression rule and G04–G06 improvement targets. Distinguish the 5% engineering margin from an at-least-as-fast claim.
+**Base §24.** Expand C01 with every X case, link it to the corresponding capability or label it a Flux-only extension with an independent oracle. For each shared behavior run the same logical trace against the pinned, authorized reference build. Include the exact reference configuration, observable differences and unresolved items. Retain the original C05 strict non-regression rule and G04–G06 improvement targets. Distinguish the 5% engineering margin from an at-least-as-fast claim.
 
-**Pass.** Regenerate the report from raw artifacts on a clean host. Remove a required X case, corrupt one histogram, disable the reference adapter and substitute an outdated broker build in separate trials. Each trial must invalidate the relevant claim. The standalone broker, local UI and demo must remain usable offline even when comparison is unavailable. Missing reference broker evidence blocks R5.
+**Pass.** Regenerate the report from raw artifacts on a clean host. Remove a required X case, corrupt one histogram, disable the reference adapter and substitute an outdated broker build in separate trials. Each trial must invalidate the relevant claim. The standalone broker, local UI and demo must remain usable offline even when comparison is unavailable. Missing reference evidence blocks R5.
 
 ## Required handoff after each implementation batch
 

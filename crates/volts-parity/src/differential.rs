@@ -1,4 +1,4 @@
-//! C02 differential harness: Volts vs independent oracle (reference broker hook explicit when configured).
+//! C02 differential harness: Volts vs independent oracle (reference hook explicit when configured).
 
 use std::fs;
 use std::path::Path;
@@ -64,11 +64,11 @@ pub fn run_differential_suite() -> Result<DifferentialReport> {
         });
     }
 
-    // External reference broker hook must not fabricate results when unattached.
+    // External reference hook must not fabricate results when unattached.
     let external_label = match external.attach_status() {
         AdapterAttach::ExternalUnattached => {
             if external.run_scenario(&scenarios[0]).is_ok() {
-                bail!("C02 FAIL: external reference broker adapter produced data while unattached");
+                bail!("C02 FAIL: external reference adapter produced data while unattached");
             }
             "EXTERNAL_UNATTACHED"
         }

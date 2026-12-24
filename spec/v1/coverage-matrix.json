@@ -5,7 +5,7 @@
     "reference_build": "UNKNOWN",
     "attach_status": "EXTERNAL_UNATTACHED",
     "reference_endpoint_env": "REFERENCE_ENDPOINT",
-    "notes": "No licensed reference broker binary in CI. Rows marked BLOCKED_REFERENCE await an authorized external runner; oracle-verified rows use volts-model."
+    "notes": "CI checks Volts against volts-model. Rows marked BLOCKED_REFERENCE need an external reference runner."
   },
   "gaps": [
     {
@@ -198,7 +198,7 @@
       "verification_gates": ["V23", "X13", "X14"],
       "oracle": "volts-cluster",
       "reference_verdict": "ORACLE_VERIFIED",
-      "divergence": "Leaderless partition availability differs from reference broker; recorded in COMPATIBILITY.md"
+      "divergence": "See COMPATIBILITY.md for availability during leaderless partitions"
     },
     {
       "id": "C01-OPS-001",
@@ -248,7 +248,7 @@
       "verification_gates": ["B01", "B02", "B03", "B04", "B05", "B06", "B07", "B08"],
       "oracle": "volts-model",
       "reference_verdict": "ORACLE_VERIFIED",
-      "divergence": "No head-to-head reference broker numbers without EXTERNAL endpoint"
+      "divergence": "Comparative results require an external endpoint"
     },
     {
       "id": "C01-PERF-001",
@@ -258,7 +258,7 @@
       "verification_gates": ["C04", "C05"],
       "oracle": "volts-parity",
       "reference_verdict": "ORACLE_VERIFIED",
-      "divergence": "Comparative reference broker claims fail-closed in C05"
+      "divergence": "C05 rejects comparative claims without measurements"
     }
   ]
 }

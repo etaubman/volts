@@ -1,4 +1,4 @@
-//! C04 reproducible performance laboratory (oracle-backed; no fabricated reference broker numbers).
+//! C04 reproducible performance laboratory (oracle-backed; local measurements only).
 
 use std::fs;
 use std::path::Path;
@@ -85,7 +85,9 @@ pub fn run_perf_lab() -> Result<PerfLabReport> {
         payload_bytes,
         trials_data: trial_data,
         aggregate_throughput_per_sec: aggregate,
-        notes: "No reference broker comparative throughput; reference endpoint EXTERNAL_UNATTACHED.".into(),
+        notes:
+            "No comparative throughput available. The reference endpoint is EXTERNAL_UNATTACHED."
+                .into(),
     })
 }
 

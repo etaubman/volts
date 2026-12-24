@@ -17,6 +17,7 @@ pub enum OrderingProfile {
 #[serde(rename_all = "kebab-case")]
 pub enum CompatibilityProfile {
     VoltsV1,
+    /// Per-key or per-partition delivery with basic filters and volatile topics.
     BasicV1,
 }
 
@@ -152,4 +153,22 @@ pub fn negotiate(
         compatibility,
         ordering,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn basic_v1_negotiates_its_documented_wire_name() {
+        let request: NegotiationRequest = serde_json::from_str(
+            r#"{"client_versions":[1],"capabilities":["eq"],"compatibility":"basic-v1"}"#,
+        )
+        .unwrap();
+        let result = negotiate(CompatibilityProfile::BasicV1, &request).unwrap();
+        assert_eq!(
+            serde_json::to_value(result).unwrap()["compatibility"],
+            "basic-v1"
+        );
+    }
 }

@@ -17,7 +17,7 @@ use crate::manifest::{BodyFn, Submitted};
 use crate::{find_u64, spawn_reader, ws_connect};
 
 /// Wall-clock nanoseconds that never step: one wall-clock reading at start plus a monotonic
-/// clock since. All stamps of a run come from this process, so differences are exact.
+/// clock since. Every clock reading for a run comes from the same process.
 pub(crate) fn now_ns() -> u64 {
     static BASE: LazyLock<(u64, Instant)> = LazyLock::new(|| {
         let wall = std::time::SystemTime::now()
@@ -148,7 +148,7 @@ fn spawn_pacer(rate: f64, start: Instant, stop: Arc<AtomicBool>, tick: Arc<Notif
 async fn run_publisher(url: String, cfg: PubCfg, reply_wait: Duration) -> PubResult {
     let (mut write, read) = ws_connect(&url, "stress-bench-pub").await;
     let replies = Arc::new(Replies::default());
-    let stamps: Arc<Vec<AtomicU64>> = Arc::new(if cfg.track_ack {
+    let arrival_ns: Arc<Vec<AtomicU64>> = Arc::new(if cfg.track_ack {
         (0..ACK_RING).map(|_| AtomicU64::new(0)).collect()
     } else {
         Vec::new()
@@ -156,7 +156,7 @@ async fn run_publisher(url: String, cfg: PubCfg, reply_wait: Duration) -> PubRes
     let start = Instant::now();
     let start_ns = now_ns();
     let reader = {
-        let (replies, stamps, track) = (replies.clone(), stamps.clone(), cfg.track_ack);
+        let (replies, arrival_ns, track) = (replies.clone(), arrival_ns.clone(), cfg.track_ack);
         let on_close = replies.clone();
         let inner = spawn_reader(read, move |t| {
             let applied = t.contains("\"op\":\"ACK\"") && t.contains("APPLIED");
@@ -165,7 +165,7 @@ async fn run_publisher(url: String, cfg: PubCfg, reply_wait: Duration) -> PubRes
                     .last_ack_ns
                     .store(start.elapsed().as_nanos() as u64, Ordering::Relaxed);
                 if let Some(n) = track.then(|| find_u64(t, "\"rid\":")).flatten() {
-                    let stamp = stamps[(n as usize) % ACK_RING].load(Ordering::Relaxed);
+                    let stamp = arrival_ns[(n as usize) % ACK_RING].load(Ordering::Relaxed);
                     let d = now_ns().saturating_sub(stamp);
                     let mut g = replies.latency.lock().expect("ack latency");
                     g.0.push(d.min(u32::MAX as u64) as u32);
@@ -243,7 +243,7 @@ async fn run_publisher(url: String, cfg: PubCfg, reply_wait: Duration) -> PubRes
             };
             let (key, data) = (cfg.body)(n, stamp);
             if cfg.track_ack {
-                stamps[(n as usize) % ACK_RING].store(stamp, Ordering::Relaxed);
+                arrival_ns[(n as usize) % ACK_RING].store(stamp, Ordering::Relaxed);
             }
             let frame = format!(
                 "{{\"op\":\"PUBLISH\",\"rid\":\"{n}\",\"topic\":\"{}\",\"key\":\"{key}\",\"data\":{data}}}",
@@ -417,7 +417,7 @@ mod tests {
     }
 
     #[test]
-    fn stamps_never_go_backwards() {
+    fn clock_never_goes_backwards() {
         let mut last = now_ns();
         for _ in 0..10_000 {
             let t = now_ns();

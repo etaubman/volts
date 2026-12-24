@@ -359,7 +359,7 @@ fn timestamp_bookmarks_use_primary_commit_times_on_a_late_replica_after_failover
         );
     });
 
-    // Restarted, the promoted replica resolves timestamps from its WAL.
+    // After restart, the promoted replica resolves time-based bookmarks from its WAL.
     drop(replica);
     let replica = Broker::spawn(rdir.path(), 37706, 37806, &[]);
     rt.block_on(async {

@@ -16,4 +16,4 @@
 | [Upgrade / rollback](../runbooks/upgrade-rollback.md) | R4 qualification packaging |
 | [Multi-site DR](../runbooks/multi-site-dr.md) | X13 drills |
 
-Native qualification never fabricates reference broker measurements. External reference broker comparison status is **`EXTERNAL_UNATTACHED`** unless you attach a licensed reference binary and set `REFERENCE_ENDPOINT` (see [reference broker coverage matrix](../COVERAGE-MATRIX.md)).
+Native checks use the independent oracle. The [coverage matrix](../COVERAGE-MATRIX.md) records **`EXTERNAL_UNATTACHED`** when no reference broker is attached.

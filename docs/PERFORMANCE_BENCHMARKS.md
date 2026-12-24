@@ -11,7 +11,7 @@ Volts treats performance evidence as **measured gates**, not marketing numbers. 
 | Tail latency | `R6_TAIL` | Subscription index vs naive scan; p50–p99.99 delivery latency |
 | Native perf lab | `C04` (parity) | Oracle lab scenarios (`volts-parity`) |
 | Wave 9 hot-path budgets | `W9_HOTPATH` | In-workspace micro-benches: codec, router, fan-out coalesce, agent dispatch ([`WAVE9_LATENCY_BUDGETS.md`](WAVE9_LATENCY_BUDGETS.md)) |
-| reference broker comparative | `C05` | Rejects head-to-head ratios without attached reference broker reference |
+| Broker comparisons | `C05` | Requires measurements from the reference broker for comparative ratios |
 
 Entry point:
 
@@ -130,9 +130,9 @@ Topology logged via `volts_instrument::discover_topology` at broker boot — rec
 
 See [`SOAK-AND-CHAOS.md`](SOAK-AND-CHAOS.md).
 
-## reference broker bench driver (optional)
+## Stress benchmark (optional)
 
-`volts_stress_bench` binary supports HA and replication scenarios with env-tuned WAL (used in tests). Not a substitute for `B01`–`B08`; use for integration-style replication characterize.
+Use `volts_stress_bench` to exercise high availability and replication with different write-ahead log settings. Run `B01`–`B08` separately to measure the in-process engine.
 
 ## Measurement pitfalls (avoid bogus numbers)
 
@@ -142,7 +142,7 @@ See [`SOAK-AND-CHAOS.md`](SOAK-AND-CHAOS.md).
 4. **Concurrent admin traffic** — Heavy `/admin/v1/sql` during throughput tests depresses ACK rates.
 5. **Disk sync mode** — `VOLTS_WAL_SYNC_MODE` changes durable latency; note mode in startup diagnostics.
 6. **Memory profile** — `desktop-8g` vs CI defaults changes queue depths and retention (`VoltsMemoryProfile`).
-7. **Do not cite reference broker ratios** without `C05` evidence and attached reference install (`EXTERNAL_UNATTACHED` otherwise).
+7. **Comparative ratios** require an attached reference broker and `C05` evidence.
 
 ## Reproduce before/after a change
 

@@ -11,3 +11,7 @@ The base of the standalone update is the `control-plane/volts` tree at `3ca8e944
 - Use `volts-broker` as the default executable for the broker package and retain the `voltsd` alias. The CLI uses ports 9000 and 9100 even with `--demo`. Specify different addresses explicitly.
 - Keep the [protocol reference](../protocol.md) and [wire examples](../wire-examples.md) in files with distinct names so case-insensitive filesystems can check out both.
 - Build clients from the checkout. The [SDK checks](../../scripts/test-sdks.sh) exercise live sessions separately from the release fixture checks. The [license decision](0002-license-unresolved.md) remains open.
+
+## Reference terminology
+
+The standalone edition of [Draft 1.1](../REQUIREMENTS.md) uses a generic reference broker for comparative qualification. This updates the F0 verbatim handoff recorded in [ADR 0003](0003-requirements-flux-alias.md). The release gates, measurement rules, and working name Flux remain in place. The [coverage matrix](../COVERAGE-MATRIX.md) distinguishes results from the native oracle and from an independent broker.

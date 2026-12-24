@@ -1,4 +1,4 @@
-//! On-demand SOW equality indexes (reference-broker-style memo indexes).
+//! On-demand equality indexes for SOW queries.
 //!
 //! A field that snapshot filters on a large topic keep asking for is indexed in slices
 //! between live writes: each slice takes the next keys in order, and a commit updates the

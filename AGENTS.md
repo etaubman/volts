@@ -2,7 +2,7 @@
 
 ## Product
 
-**Volts** — standalone Rust messaging and live state engine (open reference broker alternative). Requirements: [`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md) (draft name "Flux"; see [ADR 0001](docs/decisions/0001-project-naming-volts.md)). Engineering Addendum 01: [`docs/ADDENDUM-01.md`](docs/ADDENDUM-01.md) (X01–X15, apply alongside the requirements).
+**Volts** — standalone Rust messaging and live state engine. Requirements: [`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md) (draft name "Flux"; see [ADR 0001](docs/decisions/0001-project-naming-volts.md)). Engineering Addendum 01: [`docs/ADDENDUM-01.md`](docs/ADDENDUM-01.md) (X01–X15, apply alongside the requirements).
 
 ## Scope by release
 
@@ -34,7 +34,7 @@
 | `crates/volts-cli` | Developer CLI and analytical exports (X10) |
 | `crates/volts-policy` | Identity, authorization policy, audit, runtime profiles (F9) |
 | `crates/volts-wasm` | Sandboxed WASM transform isolation (X11) |
-| `crates/volts-parity` | reference parity matrix, differential harness, perf lab, C01–C05 |
+| `crates/volts-parity` | Coverage matrix, differential harness, performance lab, C01–C05 |
 | `tools/sim` | Deterministic synthetic event generator |
 | `clients/` | TypeScript, Python, C, C++, Java and C# SDKs |
 | `crates/volts-ffi` | Shared library for C and C++ |

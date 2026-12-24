@@ -56,7 +56,7 @@ pub fn verify_c01() -> Result<()> {
     let matrix = load_coverage_matrix()?;
     let md =
         fs::read_to_string(MATRIX_MD_PATH).with_context(|| format!("read {MATRIX_MD_PATH}"))?;
-    if !md.contains("COVERAGE-MATRIX") {
+    if !md.starts_with("# Coverage matrix") {
         bail!("C01 FAIL: {MATRIX_MD_PATH} missing header marker");
     }
     if matrix.rows.is_empty() {
@@ -81,7 +81,7 @@ pub fn verify_c01() -> Result<()> {
         }
     }
     if matrix.reference.attach_status != "EXTERNAL_UNATTACHED" {
-        bail!("C01 FAIL: reference attach must be EXTERNAL_UNATTACHED without licensed reference broker");
+        bail!("C01 FAIL: reference attach must be EXTERNAL_UNATTACHED without an external runner");
     }
     let caps = Path::new("spec/parity/capabilities.yaml");
     if !caps.exists() {

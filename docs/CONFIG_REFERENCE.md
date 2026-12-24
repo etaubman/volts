@@ -106,7 +106,7 @@ All settings for `volts-broker` (also `voltsd` entrypoint). Sources: CLI (`main.
 | `VOLTS_FAILPOINT` | Storage fault injection (tests) |
 | `VOLTS_FORCE_SHM_ONLY` | SHM transport tests |
 | `VOLTS_TRANSPORT` | `tcp` to disable SHM |
-| `REFERENCE_ENDPOINT` | Optional parity reference |
+| `REFERENCE_ENDPOINT` | Optional endpoint for comparison with a reference broker |
 
 ### Docker compose (`docker-compose.yml`)
 

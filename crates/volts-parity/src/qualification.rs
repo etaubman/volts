@@ -172,13 +172,16 @@ fn parse_traceability_row(line: &str) -> Option<(String, String)> {
 
 fn render_markdown(ledger: &QualificationLedger) -> Result<String> {
     let mut out = String::from("# Qualification accounting (X15)\n\n");
-    out.push_str(&format!("- reference broker attach: `{}`\n", ledger.reference_attach));
+    out.push_str(&format!(
+        "- Reference attach: `{}`\n",
+        ledger.reference_attach
+    ));
     out.push_str(&format!(
         "- Traceability SHA-256: `{}`\n",
         ledger.traceability_sha256
     ));
     out.push_str(&format!("- Note: {}\n\n", ledger.ci_scale_note));
-    out.push_str("| Gate | Status | Evidence | reference broker |\n|---|---|---|---|\n");
+    out.push_str("| Gate | Status | Evidence | Reference |\n|---|---|---|---|\n");
     for (id, g) in &ledger.gates {
         if id.starts_with('G') || id.starts_with('C') || id.starts_with('U') || id.starts_with('X')
         {

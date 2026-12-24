@@ -5,7 +5,7 @@
 
 ## Context
 
-`docs/REQUIREMENTS.md` is committed verbatim from Draft 1.1 and uses Flux / `flux-*` identifiers throughout.
+The original F0 handoff used Draft 1.1 verbatim. The [standalone revision](0006-standalone-tree.md) retains the Flux and `flux-*` identifiers in the requirements.
 
 ## Decision
 

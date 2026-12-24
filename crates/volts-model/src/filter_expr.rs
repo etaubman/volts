@@ -33,7 +33,7 @@ pub enum Expr {
         path: Vec<String>,
         not: bool,
     },
-    /// `LIKE` on a string field: reference broker regex, or an anchored SQL pattern (see [`LikePattern`]).
+    /// `LIKE` on a string field uses a regex or an anchored SQL pattern (see [`LikePattern`]).
     Like {
         path: Vec<String>,
         pattern: LikePattern,

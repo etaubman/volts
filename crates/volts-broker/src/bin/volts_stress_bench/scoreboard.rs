@@ -9,15 +9,14 @@ use serde_json::Value;
 use crate::suite::CaseResult;
 
 /// Version 4 leaves out (`null`) percentiles that the sample count does not support.
-/// Version 3 stamps fixed-rate messages with their intended arrival (see
-/// [`crate::publisher`]); version 2 stamped them when they were sent.
+/// Version 3 records the intended arrival of each fixed-rate message (see
+/// [`crate::publisher`]). Version 2 recorded the send time.
 pub(crate) const SCHEMA: &str = "volts-stress-bench/v4";
-/// Schemas whose fixed-rate latency starts at the send.
-const SEND_STAMPED: [Option<&str>; 3] = [
-    None,
-    Some("volts-stress-bench/v1"),
-    Some("volts-stress-bench/v2"),
-];
+
+/// Early reports used different benchmark names. The version determines the timing rule.
+fn latency_starts_at_send(schema: Option<&str>) -> bool {
+    schema.is_none_or(|name| name.ends_with("-bench/v1") || name.ends_with("-bench/v2"))
+}
 
 /// Latency percentiles, `None` where [`rank`] finds too few samples. Reports before version 2
 /// used the camel-case names.
@@ -129,7 +128,7 @@ pub(crate) fn worst_reader(readers: impl IntoIterator<Item = Pct>) -> Pct {
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Default, serde::Serialize)]
-pub(crate) struct RampStep {
+pub(crate) struct LoadStep {
     pub offered: String,
     pub offered_rate: f64,
     pub intended: u64,
@@ -158,7 +157,7 @@ pub(crate) struct RampStep {
     pub mismatched: u64,
 }
 
-impl RampStep {
+impl LoadStep {
     fn lossless(&self) -> bool {
         self.drops == 0
             && self.errors == 0
@@ -179,7 +178,7 @@ impl RampStep {
 pub(crate) struct RampConfigResult {
     pub mode: String,
     pub subscribers: usize,
-    pub steps: Vec<RampStep>,
+    pub steps: Vec<LoadStep>,
     pub healthy_1ms: Option<f64>,
     pub healthy_5ms: Option<f64>,
     pub knee: Option<String>,
@@ -191,14 +190,14 @@ pub(crate) struct RampConfigResult {
 }
 
 /// The fixed-rate step with the highest offered rate that qualifies at `limit_ms`.
-fn operating_point(steps: &[RampStep], limit_ms: f64) -> Option<&RampStep> {
+fn operating_point(steps: &[LoadStep], limit_ms: f64) -> Option<&LoadStep> {
     steps
         .iter()
         .filter(|s| s.offered_rate > 0.0 && s.qualifies(limit_ms))
         .max_by(|a, b| a.offered_rate.total_cmp(&b.offered_rate))
 }
 
-pub(crate) fn analyze_ramp(mode: &str, subs: usize, steps: Vec<RampStep>) -> RampConfigResult {
+pub(crate) fn analyze_ramp(mode: &str, subs: usize, steps: Vec<LoadStep>) -> RampConfigResult {
     let mut knee = None;
     for w in steps.windows(2) {
         let (a, b) = (&w[0], &w[1]);
@@ -520,7 +519,7 @@ pub(crate) fn compare(
     ));
     let schema = |v: &Value| v.get("schema").and_then(Value::as_str).map(str::to_string);
     if schema(baseline) != schema(current) {
-        let note = if SEND_STAMPED.contains(&schema(baseline).as_deref()) {
+        let note = if latency_starts_at_send(schema(baseline).as_deref()) {
             " Since v3, fixed-rate latency starts at the intended arrival instead of the send, so this run's numbers include send delay the baseline left out."
         } else {
             ""
@@ -593,6 +592,14 @@ mod tests {
             TOLERANCE,
         );
         assert!(c.unwrap().passed());
+    }
+
+    #[test]
+    fn baseline_timing_follows_report_version() {
+        assert!(latency_starts_at_send(Some("volts-stress-bench/v1")));
+        assert!(latency_starts_at_send(Some("legacy-bench/v2")));
+        assert!(!latency_starts_at_send(Some("legacy-bench/v3")));
+        assert!(!latency_starts_at_send(Some(SCHEMA)));
     }
 
     #[test]
@@ -671,8 +678,8 @@ mod tests {
         assert!(c.markdown.contains("NOT COMPARABLE"));
     }
 
-    fn step(offered: f64, achieved: f64, p99_ms: f64) -> RampStep {
-        RampStep {
+    fn step(offered: f64, achieved: f64, p99_ms: f64) -> LoadStep {
+        LoadStep {
             offered: if offered > 0.0 {
                 offered.to_string()
             } else {
@@ -728,10 +735,10 @@ mod tests {
         let good = step(1_000.0, 1_000.0, 0.4);
         assert!(good.qualifies(1.0));
         for spoil in [
-            |s: &mut RampStep| s.drops = 1,
-            |s: &mut RampStep| s.duplicates = 1,
-            |s: &mut RampStep| s.mismatched = 1,
-            |s: &mut RampStep| s.latency.p99_ms = None,
+            |s: &mut LoadStep| s.drops = 1,
+            |s: &mut LoadStep| s.duplicates = 1,
+            |s: &mut LoadStep| s.mismatched = 1,
+            |s: &mut LoadStep| s.latency.p99_ms = None,
         ] {
             let mut bad = good.clone();
             spoil(&mut bad);

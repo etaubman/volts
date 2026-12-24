@@ -1,4 +1,4 @@
-//! Unified `ParityAdapter` implementations for Volts, oracle, and external reference broker hook.
+//! Unified `ParityAdapter` implementations for Volts, oracle, and external reference hook.
 
 use std::env;
 
@@ -9,13 +9,13 @@ use volts_model::{Filter, OwnerStore, PartitionOracle};
 
 use crate::scenarios::Scenario;
 
-/// How an adapter is attached to a backend. External reference broker stays explicitly unattached in CI.
+/// How an adapter is attached to a backend. CI runs without a reference broker.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum AdapterAttach {
     /// Adapter is live and may produce observations.
     Attached,
-    /// No authorized reference broker endpoint; never fabricate reference observations.
+    /// No reference endpoint is available. Only report actual observations.
     ExternalUnattached,
 }
 
@@ -135,7 +135,7 @@ impl ParityAdapter for ReferenceOracleAdapter {
     }
 }
 
-/// Configurable external reference broker TCP hook. Returns `ExternalUnattached` when `REFERENCE_ENDPOINT` is unset.
+/// Configurable external reference TCP hook. Returns `ExternalUnattached` when `REFERENCE_ENDPOINT` is unset.
 pub struct ExternalReferenceAdapter {
     endpoint: Option<String>,
 }
@@ -148,7 +148,7 @@ impl Default for ExternalReferenceAdapter {
 
 impl ExternalReferenceAdapter {
     pub fn from_env() -> Self {
-        let endpoint = env::var("REFERENCE_ENDPOINT")
+        let endpoint = env::var(Self::HOOK_ENV)
             .ok()
             .filter(|s| !s.trim().is_empty());
         Self { endpoint }
@@ -175,16 +175,16 @@ impl ParityAdapter for ExternalReferenceAdapter {
     fn run_scenario(&mut self, _scenario: &Scenario) -> Result<CanonicalTrace> {
         match &self.endpoint {
             None => bail!(
-                "EXTERNAL_UNATTACHED: set {} to run reference broker scenarios",
+                "EXTERNAL_UNATTACHED: set {} to configure the external reference endpoint",
                 Self::HOOK_ENV
             ),
             Some(ep) => {
-                // Real hook only: attempt a TCP connect sanity check, never synthesize traces.
+                // Validate the configured address. Only an external runner can supply traces.
                 let _addr = ep
                     .parse::<std::net::SocketAddr>()
-                    .with_context(|| format!("invalid REFERENCE_ENDPOINT {ep}"))?;
+                    .with_context(|| format!("invalid {} {ep}", Self::HOOK_ENV))?;
                 bail!(
-                    "reference broker adapter hook configured ({ep}) but licensed client runner is EXTERNAL_UNATTACHED in this repository; supply a licensed runner out-of-band"
+                    "EXTERNAL_UNATTACHED: the reference endpoint ({ep}) requires a separate runner"
                 )
             }
         }

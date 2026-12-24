@@ -4,8 +4,8 @@
 
 - Status: **PASS**
 - Oracle-verified Volts parity: **true**
-- Full reference parity claim: **false** (blocked without licensed reference runs)
-- External reference broker attach: `EXTERNAL_UNATTACHED`
+- Full reference parity claim: **false** (blocked without external reference runs)
+- External reference attach: `EXTERNAL_UNATTACHED`
 
 ## Coverage accounting
 
@@ -13,13 +13,13 @@
 |---|---|
 | Matrix rows | 21 |
 | Oracle-verified rows | 18 |
-| reference-broker-blocked / unknown rows | 3 |
+| Blocked or unknown rows | 3 |
 | Closed gaps (G01–G06) | 6 |
 | C02 scenarios matched | 5 / 5 |
 
 ## Decision
 
-ORACLE_VERIFIED_VOLTS: differential C02 matches independent oracle; external reference broker comparison remains EXTERNAL_UNATTACHED — full reference parity claim blocked.
+ORACLE_VERIFIED_VOLTS: C02 matches the independent oracle. The external reference remains EXTERNAL_UNATTACHED, so full parity is unverified.
 
 ## Evidence
 

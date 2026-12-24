@@ -1,4 +1,4 @@
-//! C03 functional parity release decision (oracle-verified vs external reference broker).
+//! C03 functional parity release decision (oracle-verified vs external reference).
 
 use std::fs;
 use std::path::Path;
@@ -6,7 +6,7 @@ use std::path::Path;
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::coverage::{load_coverage_matrix, CoverageRow};
+use crate::coverage::{load_coverage_matrix, CoverageRow, MATRIX_PATH};
 use crate::differential::run_differential_suite;
 
 pub const DECISION_MD: &str = "docs/PARITY-DECISION.md";
@@ -54,7 +54,7 @@ pub fn generate_parity_decision() -> Result<ParityDecision> {
 
     let full_reference = false;
     let decision = if oracle_ok {
-        "ORACLE_VERIFIED_VOLTS: differential C02 matches independent oracle; external reference broker comparison remains EXTERNAL_UNATTACHED — full reference parity claim blocked.".into()
+        "ORACLE_VERIFIED_VOLTS: C02 matches the independent oracle. The external reference remains EXTERNAL_UNATTACHED, so full parity is unverified.".into()
     } else {
         "FAIL: differential mismatch between Volts and oracle.".into()
     };
@@ -98,7 +98,7 @@ fn classify_row(
 pub fn verify_c03() -> Result<()> {
     let decision = generate_parity_decision()?;
     if decision.full_reference_parity_claim {
-        bail!("C03 FAIL: full reference parity claim without licensed reference evidence");
+        bail!("C03 FAIL: full reference parity claim without external reference evidence");
     }
     if decision.external_reference_attach != "EXTERNAL_UNATTACHED" {
         bail!(
@@ -121,12 +121,12 @@ pub fn verify_c03() -> Result<()> {
         "# PARITY-DECISION (C03)\n\n\
 ## Verdict\n\n- Status: **{}**\n\
 - Oracle-verified Volts parity: **{}**\n\
-- Full reference parity claim: **{}** (blocked without licensed reference runs)\n\
-- External reference broker attach: `{}`\n\n\
+- Full reference parity claim: **{}** (blocked without external reference runs)\n\
+- External reference attach: `{}`\n\n\
 ## Coverage accounting\n\n| Metric | Count |\n|---|---|\n\
-| Matrix rows | {} |\n| Oracle-verified rows | {} |\n| reference-broker-blocked / unknown rows | {} |\n| Closed gaps (G01–G06) | {} |\n| C02 scenarios matched | {} / {} |\n\n\
+| Matrix rows | {} |\n| Oracle-verified rows | {} |\n| Blocked or unknown rows | {} |\n| Closed gaps (G01–G06) | {} |\n| C02 scenarios matched | {} / {} |\n\n\
 ## Decision\n\n{}\n\n\
-## Evidence\n\n- Matrix: `spec/v1/coverage-matrix.json`\n\
+## Evidence\n\n- Matrix: `{MATRIX_PATH}`\n\
 - Differential: `target/evidence/C02/manifest.json`\n\
 - This manifest: `{MANIFEST_PATH}`\n",
         decision.status,

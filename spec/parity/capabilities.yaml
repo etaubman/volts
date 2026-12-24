@@ -1,15 +1,15 @@
-# C01 provisional capability inventory (F0). The reference broker reference not bundled.
+# C01 provisional capability inventory (F0). The external reference broker is optional.
 version: 0.1
 reference:
   reference_build: UNKNOWN
   status: BLOCKED
-  notes: "No authorized reference broker installation in CI; rows default to native-oracle-only."
+  notes: "CI uses the local oracle by default."
 
 families:
   - id: C01-CONN-001
     family: Connections and framing
     title: WebSocket JSON subprotocol negotiation
-    authoritative_url: https://example.invalid/reference-broker-docs
+    authoritative_url: ../v1/wire-conformance.md
     version: UNKNOWN
     fixture: fixtures/wire/hello-accepted.jsonl
     observable: Client receives WELCOME with limits after HELLO
@@ -25,7 +25,7 @@ families:
   - id: C01-SOW-001
     family: SOW
     title: Filtered snapshot + live handoff (working orders)
-    authoritative_url: https://example.invalid/reference-broker-docs
+    authoritative_url: ../../docs/wire-examples.md
     version: UNKNOWN
     fixture: fixtures/hand-worked/f0-accepted.jsonl
     observable: Snapshot rows and OOF removes match filter semantics
@@ -41,7 +41,7 @@ families:
   - id: C01-SOW-002
     family: SOW
     title: Out-of-focus FILTER_EXIT vs DELETE
-    authoritative_url: https://example.invalid/reference-broker-docs
+    authoritative_url: ../../docs/wire-examples.md
     version: UNKNOWN
     fixture: fixtures/hand-worked/f0-accepted.jsonl
     observable: Distinct removal reasons on filtered subscription
@@ -57,7 +57,7 @@ families:
   - id: C01-DEL-001
     family: Delivery
     title: Resume cursor idempotency at same offset
-    authoritative_url: https://example.invalid/reference-broker-docs
+    authoritative_url: ../../docs/protocol.md
     version: UNKNOWN
     fixture: fixtures/hand-worked/f0-accepted.jsonl
     observable: Duplicate apply at committed offset has no second effect
@@ -73,7 +73,7 @@ families:
   - id: C01-GEN-001
     family: Publish and subscribe
     title: Deterministic synthetic workload (V02)
-    authoritative_url: https://example.invalid/reference-broker-docs
+    authoritative_url: ../../tools/sim/src/generator.rs
     version: N/A
     fixture: null
     observable: Canonical digest stable per seed for 1M logical records

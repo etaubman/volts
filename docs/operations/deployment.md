@@ -91,4 +91,4 @@ See [runbooks: failover](runbooks.md#raft-failover-and-quorum-recovery) and [mul
 |---|---|
 | `VOLTS_DISK_PRESSURE=1` | Simulates disk pressure fencing |
 | `RUST_LOG` | Tracing filter (default includes `volts_broker=info`) |
-| `REFERENCE_ENDPOINT` | Optional external reference broker hook for parity jobs (not set in CI) |
+| `REFERENCE_ENDPOINT` | Optional reference broker for comparison jobs (unset in CI) |

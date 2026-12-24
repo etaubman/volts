@@ -5,7 +5,7 @@ Draft 1.1 · 20 December 2026 · Engineering handoff · Working product name
 
 ## 1. Mandate and reading guide
 
-Build a standalone, open-source Rust alternative to commercial messaging brokers. Deliver the broker, SDKs, first-party operations UI, self-contained seeded demo, conformance suite, differential reference broker adapter and reproducible performance laboratory in one independent repository. No trader desktop, external application, external database, sibling checkout or licensed service may be needed to build, run, test native behavior or demonstrate Flux. Only the separate side-by-side qualification job requires access to an authorized reference reference broker installation.
+Build a standalone, open-source Rust messaging and live state engine. Deliver the broker, SDKs, first-party operations UI, self-contained seeded demo, conformance suite, adapter for differential tests against a reference broker and reproducible performance laboratory in one independent repository. No trader desktop, external application, external database, sibling checkout or licensed service may be needed to build, run, test native behavior or demonstrate Flux. Only the separate side-by-side qualification job requires access to an authorized reference broker.
 
 Start with [the release contract](#2-release-contract), [the transaction path](#4-transaction-path), [the protocol](#6-wire-contract), [the verification matrix](#16-verification-matrix) and [the implementation plan](#19-implementation-plan). The [first assignment](#21-first-assignment) can be pasted into a coding agent.
 
@@ -18,9 +18,9 @@ Start with [the release contract](#2-release-contract), [the transaction path](#
 | R2 · durable single node | Journal, restart, indexed queries, deltas, conflation, versioned history, binary transport and operational controls | Distributed correctness |
 | R3 · analytics and service operation | Incremental views, queues, policy enforcement, hardened deployment and recovery drills | Multi-node failover |
 | R4 · replicated service | Consensus, failover, migration and native qualification | Automatic production approval |
-| R5 · comparative release | Reproducible reference parity matrix, gap closures, head-to-head evidence and independent rerun | Unmeasured configurations or versions |
+| R5 · comparative release | Reproducible coverage matrix, gap closures, head-to-head evidence and independent rerun | Unmeasured configurations or versions |
 
-R4 is the native engineering milestone. R5 is the mandatory comparative release. See [standalone delivery](#23-standalone-product-and-seeded-demo) and [parity qualification](#24-reference-parity-and-improvement-program) before starting F0. Functional parity means matching observable behavior under a named version and configuration. No drop-in wire compatibility is presumed. Record every unsupported surface. No external trading connectivity or real data.
+R4 is the native engineering milestone. R5 is the mandatory comparative release. See [standalone delivery](#23-standalone-product-and-seeded-demo) and [parity qualification](#24-comparative-qualification-and-improvement-program) before starting F0. Functional parity means matching observable behavior under a named version and configuration. No drop-in wire compatibility is presumed. Record every unsupported surface. No external trading connectivity or real data.
 
 ## 2. Release contract
 
@@ -30,7 +30,7 @@ R4 is the native engineering milestone. R5 is the mandatory comparative release.
 |---|---|---|
 | APP-01 | Use stable Rust for the engine, fully open-source runtime components and a host browser. Run every demo service in Docker Compose. | Clean-machine test V01 and dependency inventory |
 | APP-02 | Sustain at least 10,000 unique logical events/s at backend publication and UI application over the same continuous interval. Zero valid steady-state loss. | P01, including independent identity reconciliation |
-| APP-03 | Support filtered topics, gapless current state plus live updates, bounded replay, timestamps, sequence numbers, reconnect, explicit gaps and stale status. | V04–V10 |
+| APP-03 | Support filtered topics, gapless current state plus live updates, bounded replay, event times, sequence numbers, reconnect, explicit gaps and stale status. | V04–V10 |
 | APP-04 | Feed actual server messages into a dockable diagnostic inspector, separate from the business tape. Keep analytics running during pause. | V11–V12 |
 | APP-05 | Ship an independent operations UI served by the broker and an interactive demo powered by the actual broker. | U01–U08 and P01 |
 | APP-06 | Own a dedicated private GitHub repository, lockfiles, images, CI, docs, releases and versioned interfaces. No parent workspace required. | V01, U01 and clean-room build |
@@ -167,7 +167,7 @@ Reject unsupported combinations before admission. The authoritative final receip
 ### Type and update rules
 
 - Schema-optional JSON still requires a declared key and type for indexed fields. Typed topics declare field IDs, required flags, scale, max length, nullability and schema revision. Reject duplicate JSON property names, invalid UTF-8, non-finite numbers, unknown required extensions and arithmetic overflow.
-- Use signed 64-bit scaled integers for price and quantity with checked 128-bit products and sums. Declare currency, scale and rounding in schema. Use integer nanoseconds UTC for event and ingest times and monotonic clocks for local elapsed time. Wire JSON represents 64-bit counters, scaled values and timestamps as canonical decimal strings. SDK exposes bigint or decimal, never lossy JS numbers.
+- Use signed 64-bit scaled integers for price and quantity with checked 128-bit products and sums. Declare currency, scale and rounding in schema. Use integer nanoseconds UTC for event and ingest times and monotonic clocks for local elapsed time. Wire JSON represents 64-bit counters, scaled values and UTC times as canonical decimal strings. SDK exposes bigint or decimal, never lossy JS numbers.
 - Replace discards omitted optional fields. Patch applies explicit SET, UNSET and checked INCREMENT operations in order to a copy, validates the entire result and commits once. SET null differs from UNSET. Replace arrays as a unit initially. Patch of an absent row fails. Compare-and-set version zero means create only. Delete of absent row returns unchanged without emitting an offset.
 - Use the committed partition offset of the latest mutation as the record version. Delete and reinsert cannot repeat an old version. Expirations enqueue a conditional tombstone carrying the scheduled version. A later replace invalidates the old timer. Log expiration as a committed event. Replay uses recorded transitions, never the replay machine's current clock.
 - Persist schema IDs with history. Allow additive nullable fields by default. Reject reused field IDs, incompatible type changes, key changes and scale changes without an explicit new generation and migration. Retain old decoders until all dependent snapshots and logs have expired.
@@ -317,7 +317,7 @@ Default R1 snapshot limits are 30 s, 64 MiB per tail and 256 MiB of pinned histo
 ### Replay contract
 
 - A resume cursor is the last **applied inclusive** offset per partition. Replay starts exclusively after the cursor. Track a fingerprint of filter, projection, policy, delivery mode and schema. Reject incompatible resumes. A disconnected client without its matching materialized dataset must take a fresh snapshot. Store dataset and cursor atomically if persisted in the browser.
-- Translate time requests to a half-open ingest interval [start, end). Use sparse indexes to seek conservatively and filter exact timestamps. Source event time can regress. Preserve committed order. Support zero-delay catch-up, real-time and positive speed factors. Seek invalidates previous buffered output.
+- Translate time requests to a half-open ingest interval [start, end). Use sparse indexes to seek conservatively and filter by exact ingest time. Source event time can regress. Preserve committed order. Support zero-delay catch-up, real-time and positive speed factors. Seek invalidates previous buffered output.
 - Retain normalized old and new images or reconstruct a baseline from a checkpoint plus mutations. Re-evaluating only the new image loses removals. On replay enforce current access rights. Never replay historical permissions to restore revoked access.
 - At resume start capture high-water H, register tail H+1, replay through H and drain as for snapshot. A resume from 40 with earliest retained event 41 is valid. With earliest 42, offset 41 is unavailable. Return CURSOR_EXPIRED identifying the interval. A future cursor fails CURSOR_AHEAD.
 - R1 uses an in-memory per-partition ring bounded by age and bytes, whichever is reached first. R2 uses retained WAL segments. When an event stream has a gap, show incomplete windows until repaired or until a complete new window is available. Preserve an audit of the gap.
@@ -626,7 +626,7 @@ These are aspirational, independent experiments. Publish a measured ceiling with
 
 Additional independent objectives are 10k then 100k connections, 100k then 1M subscriptions, and 10M then 100M resident state rows on appropriately sized machines. Simple route processing targets are p99 ≤50 µs then ≤10 µs and p99.9 ≤200 µs then ≤50 µs at 50% of measured sustainable capacity. Measure from admission after complete frame to output enqueue, including internal queue wait. Exclude network and synchronous durability only in the explicitly volatile experiment.
 
-The reference broker comparisons use the mandatory independent qualification harness in section 24. Native CI and the demo must remain usable without reference broker. Missing comparative evidence blocks R5.
+Comparisons require the independent qualification harness in section 24. Native CI and the demo must remain usable without a reference broker. Missing comparative evidence blocks R5.
 
 ## 18. Engineering workflow and evidence
 
@@ -671,7 +671,7 @@ Property tests use stored failing seeds and minimized traces. Model-check owners
 
 Every public command and option needs a success, invalid-input, authorization and relevant interruption test. Every state transition needs a positive and forbidden edge case. Require 100% traceability from mandatory requirements to executed tests at release, at least 90% line coverage for native Rust and TypeScript domain logic separately and at least 95% for sequencing, deduplication, recovery and authorization. Report exclusions and generated code separately. Mutation-test the transition table, parser limits, retention comparisons, acknowledgment levels and policy decisions. At least 90% of non-equivalent mutants must be killed and all surviving critical mutants reviewed. Coverage alone never satisfies a behavioral gate.
 
-The mandatory native test set must run from the standalone checkout without reference broker. Keep PR checks fast, run seeded differential and fault suites nightly, and require the complete release matrix including browser, security, restore, soak and live reference evidence on the release candidate. Quarantined or flaky mandatory checks block qualification. Record every supported OS, CPU architecture, browser, transport and storage profile. Do not claim an untested configuration.
+The mandatory native test set must run from the standalone checkout without a reference broker. Keep PR checks fast, run seeded differential and fault suites nightly, and require the complete release matrix including browser, security, restore, soak and live reference evidence on the release candidate. Quarantined or flaky mandatory checks block qualification. Record every supported OS, CPU architecture, browser, transport and storage profile. Do not claim an untested configuration.
 
 ## 19. Implementation plan
 
@@ -691,7 +691,7 @@ Use dependency gates as the scheduling authority. The 18-month outline is a plan
 | F9 | Months 10–12 | F8 | Durable queues, hardened service and operational console | V21–V22, earlier gates under restricted identities, R3 |
 | F10 | Months 13–15 | F9 | Consensus and online migration | V23, fault report, recovery drill |
 | F11 | Months 16–18 | F10 | Upgrade, packaging and native qualification | V24, P07, U01–U07, native suite, R4 |
-| F12 | Evidence-driven, starts with F0 inventory | F11 for final sign-off | reference broker qualification and remediation | C01–C07, G01–G06, U08, R5 |
+| F12 | Evidence-driven, starts with F0 inventory | F11 for final sign-off | Comparative qualification and remediation | C01–C07, G01–G06, U08, R5 |
 
 ### Ticket breakdown
 
@@ -768,7 +768,7 @@ Each ticket ends in a runnable artifact or test. Within a phase execute in numbe
 
 ### Beyond the baseline
 
-Java, Python and C++ SDKs must reuse the same wire suite before being described as supported. Shared memory requires bounded ownership and peer-death recovery. Embedded use must preserve the same state semantics. Protobuf, Arrow delivery, object archives, geographic federation and sandboxed WASM functions each require an ADR, threat review as applicable, resource caps and independent conformance. Do not place extensions on the R1 critical path. Any feature present in the reference broker reference inventory remains mandatory for the corresponding R5 parity claim, regardless of earlier staging.
+Java, Python and C++ SDKs must reuse the same wire suite before being described as supported. Shared memory requires bounded ownership and peer-death recovery. Embedded use must preserve the same state semantics. Protobuf, Arrow delivery, object archives, geographic federation and sandboxed WASM functions each require an ADR, threat review as applicable, resource caps and independent conformance. Do not place extensions on the R1 critical path. Any feature present in the reference inventory remains mandatory for the corresponding R5 parity claim, regardless of earlier staging.
 
 ## 20. Release checklist and incident drills
 
@@ -809,17 +809,13 @@ Expected final visible map contains only A with filled 25. The snapshot contains
 
 ## 22. Design references
 
-The independent protocol and numerical budgets above are project proposals. The following vendor references explain the semantics that motivated comparable capabilities. They do not define Flux wire compatibility.
+The protocol and numerical budgets above are project proposals. Use the following references to review the implementation and test its behavior.
 
-- State of the World
-- Atomic query and subscribe
-- Out-of-focus notifications
-- Conflated subscriptions
-- Message ordering
-- Transaction log and bookmarks
-- Aggregation
-- Replication
-- Measuring performance
+- [State of the world, subscriptions and filtered delivery](wire-examples.md#sow-topic-model)
+- [Ordering and compatibility profiles](COMPATIBILITY.md#ordering-profiles-x14)
+- [Transaction log and bookmarks](protocol.md#bookmarks)
+- [Replication and fencing](protocol.md#leadership-fencing-and-sync-ack)
+- [Performance measurement](PERFORMANCE_BENCHMARKS.md)
 - [Tokio bounded channels](https://docs.rs/tokio/latest/tokio/sync/mpsc/fn.channel.html)
 
 ## 23. Standalone product and seeded demo
@@ -835,7 +831,7 @@ flux-server serve --config ./flux.toml
 docker compose --profile demo up --build --wait
 ```
 
-The binary's demo mode hosts same-origin UI assets and starts a supervised generator connected through the ordinary published interface. It must work without Docker, Node.js, Git, reference broker or any companion project installed. The Compose profile runs equivalent components inside Docker using the same scenario manifest. Do not start two generators. Serve mode must never seed or mutate data by default. Demo files live beneath a marked demo-only directory. Reset refuses symlinks, non-demo storage, active production paths or unrecognized ownership. A demo reset creates a new isolated generation. Production assets cannot expose demo control routes.
+The binary's demo mode hosts same-origin UI assets and starts a supervised generator connected through the ordinary published interface. It must work without Docker, Node.js, Git, a reference broker or any companion project installed. The Compose profile runs equivalent components inside Docker using the same scenario manifest. Do not start two generators. Serve mode must never seed or mutate data by default. Demo files live beneath a marked demo-only directory. Reset refuses symlinks, non-demo storage, active production paths or unrecognized ownership. A demo reset creates a new isolated generation. Production assets cannot expose demo control routes.
 
 ### Scenario manifests
 
@@ -868,7 +864,7 @@ Design an original dense operations console. Use a persistent environment/namesp
 | History | Seek, step, change speed, compare two cuts, export a reproducible replay request. Label gaps and unavailable historical fields. |
 | Views and queues | Build preview plans, validate budgets, inspect lineage, lag, leases, retry history and dead letters. Separate browse from claim. |
 | Cluster and recovery | Inspect partition leadership, quorum, replicas, sync positions, checkpoint integrity and recovery runbook. |
-| Demo and verification | Launch scenarios, inspect deterministic checks, compare run manifests, display native and reference broker results separately, export machine-readable findings. Never display invented green passes. |
+| Demo and verification | Launch scenarios, inspect deterministic checks, compare run manifests, display native and reference results separately, export machine-readable findings. Never display invented green passes. |
 
 ### UI qualification
 
@@ -883,13 +879,13 @@ Design an original dense operations console. Use a persistent environment/namesp
 | U07 | R4 | Complete isolated failure lab, verify minority fencing and unchanged non-demo volumes. Confirm serve mode exposes zero demo mutation routes. |
 | U08 | R5 | Load passing, failing, missing-reference and stale-version reports. All status counts and evidence links agree with the signed or checksummed source manifest. |
 
-## 24. reference parity and improvement program
+## 24. Comparative qualification and improvement program
 
-**Comparative qualification is mandatory for a parity release.** Absence of reference broker can never produce a pass. Maintain a fully open-source native toolchain. The reference runner consumes an authorized, separately provisioned reference broker installation on an isolated network. Never bundle vendor binaries or credentials. A pre-recorded trace may catch regressions but cannot substitute for a fresh reference run at release.
+**Comparative qualification is mandatory for a parity release.** Missing reference data blocks a pass. Maintain a fully open-source native toolchain. Run the comparison against an authorized, separately provisioned reference broker on an isolated network. Never bundle reference binaries or credentials. A pre-recorded trace may catch regressions but cannot substitute for a fresh reference run at release.
 
 ### C01 — reference inventory and coverage
 
-Before optimization, pin an actual reference broker build, client versions, configuration files, enabled modules, host, OS, storage, topology and benchmark harness revision. Record hashes, test date and reference links. If no installation is present produce a provisional documentation inventory with UNKNOWN behavior and BLOCKED qualification. Refresh on every reference change. Do not silently shrink the denominator.
+Before optimization, pin the reference broker build, client versions, configuration files, enabled modules, host, OS, storage, topology and benchmark harness revision. Record hashes, test date and reference links. If no installation is present produce a provisional documentation inventory with UNKNOWN behavior and BLOCKED qualification. Refresh on every reference change. Do not silently shrink the denominator.
 
 One row per observable behavior, including defaults, limits, invalid combinations, command flags, supported message types, client-facing errors, restart and failure paths. Store as `spec/parity/capabilities.yaml`. Each row needs stable ID, authoritative URL and section, version, preconditions, fixture, observable contract, normalization rule, implementation status, oracle, tests, benchmark, owner, gap ticket, evidence and verdict. Generate Markdown and JSON scorecards. Independently review the inventory against the full user guide, command reference, monitoring guide, client APIs and release notes for the selected release.
 
@@ -899,20 +895,20 @@ One row per observable behavior, including defaults, limits, invalid combination
 | Publish and subscribe | Literal and regex topics, wildcards where supported, filters, correlation, acknowledgments, ordering, unsubscribe, many-to-many fan-out |
 | Payloads | JSON, FIX, NVFIX, XML, BSON, BFlat, MessagePack, binary, configured Protobuf and all other enabled formats. Verify documented restrictions per codec. |
 | SOW | Key extraction, composite keys, replacement, absent rows, patch/null behavior, deletes, expiration, historical cuts, sorting, pagination, current-plus-live |
-| Delivery | Full versus delta publishers/subscribers, OOF reasons, per-subscription and shared conflation, timestamps, slow consumers, select lists |
+| Delivery | Full versus delta publishers/subscribers, OOF reasons, per-subscription and shared conflation, event times, slow consumers, select lists |
 | Journal | Bookmark positions, persistence, pause/resume, filtered replay, requested durability, loss of retention, restart and publisher retries |
 | Analytics | Configured views, field projection, multi-topic joins, grouping, expression functions, ad hoc subscriptions and unsupported combinations |
 | Queues | Filters, leases, priorities where supported, acknowledgment, redelivery, expiry, browse, restart and failure ownership |
 | HA | Per-instance and per-publisher ordering, replication filters, reconnect, replicated acknowledgments, partitions and recovery |
 | Operational surface | Configuration, monitoring, reporting, data access control, backup/restore, upgrades, extensions and published SDK behaviors |
 
-An abstract adapter can demonstrate semantic equivalence but cannot establish wire, source, operational or SDK drop-in compatibility. Score these axes separately. Any unsupported required behavior blocks the relevant full claim. In particular, leaderless writes during partitions and quorum fencing offer different availability. Provide an independently tested optional compatible availability mode or mark the difference unresolved. Stronger consistency cannot silently replace a required availability behavior. The same rule applies to reference broker delta-publish handling of absent records and nulls, global instance ordering and format support. Keep a strict native contract and explicit compatibility profiles where semantics differ.
+An abstract adapter can demonstrate semantic equivalence but cannot establish wire, source, operational or SDK drop-in compatibility. Score these axes separately. Any unsupported required behavior blocks the relevant full claim. In particular, leaderless writes during partitions and quorum fencing offer different availability. Provide an independently tested optional compatible availability mode or mark the difference unresolved. Stronger consistency cannot silently replace a required availability behavior. Apply this rule to how each broker handles absent records and nulls in delta publishes, global instance ordering and format support. Keep a strict native contract and explicit compatibility profiles where semantics differ.
 
 ### C02 — differential harness
 
-Define a vendor-neutral scenario format with setup, commands, synchronization barriers, timeouts, failure injections, assertions, cleanup and capability IDs. Implement Flux, reference broker and independent oracle adapters. Use vendor-supported public clients for reference observations. Persist raw inputs, outputs and timestamps before canonicalization. Each adapter translates syntax and protocol framing only. A client-side filter, synthesized OOF, client-side join or extra replay engine must be identified as emulation and cannot earn native parity.
+Define a vendor-neutral scenario format with setup, commands, synchronization barriers, timeouts, failure injections, assertions, cleanup and capability IDs. Implement adapters for Flux, the reference broker and the independent oracle. Use supported public clients for reference observations. Persist raw inputs and outputs with their original time values before canonicalization. Each adapter translates syntax and protocol framing only. A client-side filter, synthesized OOF, client-side join or extra replay engine must be identified as emulation and cannot earn native parity.
 
-Map generated IDs by first occurrence, compare decimals at exact declared scale, timestamps within a preregistered tolerance only for real-time timers, and errors by observable category. Compare ordered events as sequences, unordered snapshots as keyed multisets and independent partitions as partial orders. Never sort away an ordering failure or discard duplicate deliveries. Require both end-state and intermediate trace correctness. A three-way disagreement becomes a reproducer with the shortest failing input, raw traces, affected release and explanation. A shared bug in both brokers cannot override the independent invariant.
+Map generated IDs by first occurrence, compare decimals at exact declared scale and classify errors by observable category. Compare time values exactly. Allow a preregistered tolerance only for real-time timers. Compare ordered events as sequences, unordered snapshots as keyed multisets and independent partitions as partial orders. Never sort away an ordering failure or discard duplicate deliveries. Require both end-state and intermediate trace correctness. A three-way disagreement becomes a reproducer with the shortest failing input, raw traces, affected release and explanation. A shared bug in both brokers cannot override the independent invariant.
 
 ### C03 — functional release decision
 
@@ -930,22 +926,22 @@ Determine sustainable throughput by increasing offered load geometrically to fai
 
 Use at least ten paired runs per qualification cell with randomized alternating product order and retained raw histograms. Bootstrap paired log ratios by run with at least 10,000 resamples and a recorded seed. Use simultaneous one-sided 95% bounds with a predeclared multiplicity correction across primary endpoints. Increase repetitions under a preregistered plan if intervals are too wide. Do not discard unfavorable valid runs.
 
-- Express higher-is-better ratios as Flux / reference broker. Express lower-is-better ratios as reference broker / Flux. Handle zero-valued failure counts by exact absolute gates.
+- Express higher-is-better ratios as Flux / reference. Express lower-is-better ratios as reference / Flux. Handle zero-valued failure counts by exact absolute gates.
 - Proposed engineering equivalence margin is 5%. For every mandatory cell require a lower bound ≥0.95 for sustainable throughput, p99, p99.9, CPU cost, resident memory at matched state and recovery time where applicable. Also require all absolute gates. Label the result “within 5%” with raw deltas. A strict “at least as fast” claim requires a lower bound ≥1.00. A material improvement requires ≥1.10.
 - Report regression, inconclusive, unsupported and blocked distinctly. No averaging a slow workload away. If the reference lacks a feature, measure the Flux extension against its declared oracle and budget separately. Never assign an infinite speedup.
 - A claim of better overall performance requires strict non-regression on every mandatory performance cell and material improvement on at least one predeclared application workload. Otherwise report only the achieved scope. Preserve the full comparison table.
 
 ### C06 — close functional and performance gaps
 
-The first three items below are documented capability boundaries to verify against the selected version. The remaining items are performance risks to investigate. They are not claims of an observed reference broker defect.
+Verify G01–G03 against the selected reference version. Measure the risks in G04–G06 before drawing conclusions about performance.
 
 | ID | Motivation | Required implementation and proof |
 |---|---|---|
-| G01 | reference broker transaction log scope excludes certain generated outputs. | Opt-in durable derived streams for views and OOF. Store revision, source cursor vector, reason and policy-safe identity. Crash during a 100k-transition trace and recover exactly the authorized output sequence. Include revision changes. |
-| G02 | Aggregated subscriptions restrict bookmark replay. | Checkpoint accumulator state and input cuts with a stable plan hash. Resume a grouped sum after 10,000 missed changes with corrections and deletes. Match uninterrupted output at every committed result revision. |
-| G03 | The same reference limits ad hoc aggregation to one source topic. | Provide session-scoped multi-source plans without server restart. Create, update and release a three-source join and grouped projection. Match full recomputation over 100k mutations and reclaim pins within one second of cancellation. |
+| G01 | Check which generated outputs the transaction log retains. | Opt-in durable derived streams for views and OOF. Store revision, source cursor vector, reason and policy-safe identity. Crash during a 100k-transition trace and recover exactly the authorized output sequence. Include revision changes. |
+| G02 | Check whether aggregated subscriptions can resume from a bookmark. | Checkpoint accumulator state and input cuts with a stable plan hash. Resume a grouped sum after 10,000 missed changes with corrections and deletes. Match uninterrupted output at every committed result revision. |
+| G03 | Check whether ad hoc aggregation can combine multiple source topics. | Provide session-scoped multi-source plans without server restart. Create, update and release a three-source join and grouped projection. Match full recomputation over 100k mutations and reclaim pins within one second of cancellation. |
 | G04 | Nested delta processing can increase parsing and serialization cost. | Benchmark 4 KiB and 64 KiB objects, depth 8, two changes per update. Cache decoded fields and serialize once per compatible projection. Target ≥10% CPU cost improvement versus reference at equal output and no p99 regression. |
-| G05 | Highly selective overlapping subscriptions may repeat work. | 100k subscriptions, 1% match and 80% shared predicates. Compare full scan, indexed implementation and actual reference broker. Target ≥10% sustainable throughput gain with exact membership and no p99 regression. |
+| G05 | Highly selective overlapping subscriptions may repeat work. | 100k subscriptions, 1% match and 80% shared predicates. Compare the full scan, the indexed implementation and the reference broker. Target ≥10% sustainable throughput gain with exact membership and no p99 regression. |
 | G06 | Snapshot/replay contention and slow clients can increase live tail latency. | Run ten concurrent snapshots, one replay and one stalled subscriber alongside healthy peers. Measure healthy p99.9, recovery and memory. Target ≥10% latency improvement with unchanged delivery guarantees and no unbounded backlog. |
 
 For G01–G03 persist the plan version and source offset vector in the same recoverable transaction as derived outputs or use an idempotent output key based on plan, source cut and row ordinal. Never expose partial group revisions after a crash. Enforce current entitlements on historical output. Report incremental bytes per event, CPU, lag and replay amplification with each extension enabled and disabled. Require P01 with the new capabilities disabled and a separate 10,000/s stream with the selected extension enabled, zero lost events and derived lag p99 ≤500 ms.
@@ -964,7 +960,7 @@ cargo run --locked -p flux-xtask -- parity verify --evidence ./artifacts/qualifi
 cargo run --locked -p flux-xtask -- parity report --formats json,markdown,html
 ```
 
-The local reference config is ignored by Git. Store a redacted reproducible counterpart. Exit 0 only for complete pass, 1 for failed assertions, 2 for missing prerequisites or inconclusive results, 3 for invalid evidence. Test the verifier by removing a row, altering one trace byte, replacing a reference version, inserting a duplicate and simulating a missing reference broker installation. Every mutation must prevent a passing report.
+The local reference config is ignored by Git. Store a redacted reproducible counterpart. Exit 0 only for complete pass, 1 for failed assertions, 2 for missing prerequisites or inconclusive results, 3 for invalid evidence. Test the verifier by removing a row, altering one trace byte, replacing a reference version, inserting a duplicate and simulating an unavailable reference broker. Every mutation must prevent a passing report.
 
 Require another clean host or independent reviewer to regenerate the verdict from raw evidence and rerun all mandatory comparisons against the pinned reference. Include configuration hashes, per-case status, threshold, interval, sample counts, failures, known exclusions and a machine-readable diff to the prior release in the UI. Disable unqualified marketing language. A fully tested release means every declared gate has recent passing evidence on that exact build. It cannot establish absence of all possible defects.
 

@@ -76,7 +76,7 @@ VOLTS_FULL=1 cargo run --locked -p volts-xtask --release -- verify --id DESKTOP_
 | Missing OOF events | Filter tightened on live row | Expected; verify with `filter_exit_emits_oof` tests |
 | SQL Studio errors | `/admin/v1/sql` response body | Only read-only SQL; check explain plan panel |
 | Queue backlog | `/admin/v1/queues` | Inspect DLQ; scale consumers |
-| Parity panel empty | Evidence dirs | Run `verify --id C01` / R5 gates; reference broker stays `EXTERNAL_UNATTACHED` without reference |
+| Parity panel empty | Evidence dirs | Run `verify --id C01` and the R5 gates. Expect `EXTERNAL_UNATTACHED` without a reference broker. |
 
 ## Upgrade / rollback
 

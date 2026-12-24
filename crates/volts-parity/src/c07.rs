@@ -6,6 +6,7 @@ use std::path::Path;
 use anyhow::{bail, Context, Result};
 use sha2::{Digest, Sha256};
 
+use crate::adapter::ExternalReferenceAdapter;
 use crate::coverage::{load_coverage_matrix, MATRIX_PATH};
 use crate::g_gates::verify_c06;
 use crate::{verify_c01, verify_c02, verify_c03, verify_c04, verify_c05};
@@ -92,7 +93,7 @@ fn verify_matrix_gaps_closed() -> Result<()> {
 
 fn tamper_fail_closed_checks() -> Result<()> {
     let matrix = load_coverage_matrix()?;
-    let attach = if std::env::var("REFERENCE_ENDPOINT").is_ok() {
+    let attach = if std::env::var(ExternalReferenceAdapter::HOOK_ENV).is_ok() {
         &matrix.reference.attach_status
     } else if matrix.reference.attach_status != "EXTERNAL_UNATTACHED" {
         bail!("C07 FAIL: REFERENCE_ENDPOINT unset but attach is not EXTERNAL_UNATTACHED");

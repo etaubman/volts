@@ -53,7 +53,7 @@ pub struct SowDiffEntry {
     pub after_summary: Option<String>,
 }
 
-/// Diff keyed mutations recorded with wall-clock timestamps (collected off the hot path).
+/// Diff keyed mutations by wall-clock time, recorded off the hot path.
 pub fn diff_time_slice(
     now_ms: u64,
     topic_filter: Option<&str>,

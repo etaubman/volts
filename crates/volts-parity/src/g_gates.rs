@@ -1,4 +1,4 @@
-//! G01–G06 gap verification gates (oracle-backed; reference broker comparative external).
+//! G01–G06 gap verification gates (oracle-backed; external comparisons require a reference broker).
 
 use std::fs;
 use std::path::Path;

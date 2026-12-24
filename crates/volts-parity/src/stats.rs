@@ -1,4 +1,4 @@
-//! C05 statistical claim rules — fail-closed on comparative reference broker claims without evidence.
+//! C05 statistical claim rules — fail-closed on comparative claims without evidence.
 
 use std::fs;
 use std::path::Path;
@@ -61,7 +61,11 @@ pub fn validate_claims(
     let paired = paired_self_consistency(paired_volts, seed);
     let status = if validations.iter().all(|v| v.verdict != "REJECTED_INVALID")
         && paired.pass
-        && rejected == claims.iter().filter(|c| c.reference_metric.is_none()).count()
+        && rejected
+            == claims
+                .iter()
+                .filter(|c| c.reference_metric.is_none())
+                .count()
     {
         "PASS"
     } else if validations.iter().any(|v| v.verdict == "REJECTED_INVALID") {
@@ -87,7 +91,7 @@ fn validate_one_claim(claim: &ClaimRequest) -> ClaimValidation {
         return ClaimValidation {
             cell_id: claim.cell_id.clone(),
             verdict: "REJECTED_BLOCKED_REFERENCE",
-            reason: "Comparative reference broker claim without measured reference broker evidence (EXTERNAL_UNATTACHED)"
+            reason: "Comparative claim lacks measured reference results (EXTERNAL_UNATTACHED)"
                 .into(),
             lower_bound_ratio: None,
         };
@@ -116,7 +120,7 @@ fn validate_one_claim(claim: &ClaimRequest) -> ClaimValidation {
     ClaimValidation {
         cell_id: claim.cell_id.clone(),
         verdict: "ORACLE_ONLY",
-        reason: "No comparative reference broker metric requested".into(),
+        reason: "No reference metric requested".into(),
         lower_bound_ratio: None,
     }
 }
@@ -183,7 +187,7 @@ pub fn verify_c05() -> Result<()> {
 
     let report = validate_claims(&claims, 0xC05_C01F_2026, &throughputs);
     if report.comparative_reference_claims_rejected < 1 {
-        bail!("C05 FAIL: expected blocked comparative reference broker claim rejection");
+        bail!("C05 FAIL: expected blocked comparative claim rejection");
     }
     if !report.paired_self_consistency.pass {
         bail!("C05 FAIL: paired self-consistency below engineering margin");

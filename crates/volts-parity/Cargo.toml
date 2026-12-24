@@ -3,7 +3,7 @@ name = "volts-parity"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "reference parity differential harness, coverage matrix, perf lab, and statistical gates (C01–C05)"
+description = "Broker comparison harness, coverage matrix, perf lab, and statistical gates (C01–C05)"
 publish = false
 
 [dependencies]

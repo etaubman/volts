@@ -2,7 +2,7 @@
 
 ## Reference oracle (`volts-model`)
 
-`volts-model` is a deterministic, sequential reference for keyed SOW mutations, filter evaluation, delivery modes (snapshot+live, delta, OOF/filter-exit), conflation, bookmarks, and gaps. Conformance tests and `volts-xtask verify` gates compare broker behavior to this oracle—never to an external reference broker binary unless explicitly attached.
+`volts-model` is a deterministic, sequential reference for keyed SOW mutations, filter evaluation, delivery modes (snapshot+live, delta, OOF/filter-exit), conflation, bookmarks, and gaps. Conformance tests and `volts-xtask verify` compare broker behavior with this oracle. An external comparison requires a separately configured reference broker.
 
 ## Broker pipeline (`volts-broker`)
 

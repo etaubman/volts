@@ -90,16 +90,16 @@ cargo run --locked -p volts-xtask --release -- r5-evidence
 cargo run --locked -p volts-xtask --release -- r4-release-bundle
 ```
 
-## reference broker comparative work
+## Comparison with a reference broker
 
-| Gate | Native | External reference broker |
+| Gate | Native | Reference broker |
 |---|---|---|
 | `C01` | Capability matrix fail-closed report | `EXTERNAL_UNATTACHED` unless reference attached |
 | `C02`–`C07` | Oracle / lab evidence | No fabricated head-to-head ratios |
 
 ```bash
 cargo run --locked -p volts-xtask -- parity report --formats json,markdown
-# Optional, with licensed reference broker installed:
+# Optional inventory for a separately configured reference broker
 cargo run --locked -p volts-xtask -- parity inventory --reference ./private/reference.toml
 ```
 
@@ -113,19 +113,19 @@ cargo run --locked -p volts-xtask -- fixtures digest
 
 Requirement → test mapping: [`docs/traceability.csv`](../traceability.csv).
 
-## Feature matrix vs reference broker (summary)
+## Feature coverage
 
-| Area | Volts (native gates) | reference broker comparative |
+| Area | Volts (native gates) | Evidence |
 |---|---|---|
-| SOW + filters + OOF | `V06`–`V10`, `C02` | Oracle-verified; external run `EXTERNAL_UNATTACHED` |
+| SOW + filters + OOF | `V06`–`V10`, `C02` | Oracle-verified. Reference broker `EXTERNAL_UNATTACHED`. |
 | Durable journal / recovery | `V17`–`V19`, `P05` | Oracle-verified |
 | Views / joins / SQL admin | `V20`–`V22`, `U06` | Oracle-verified |
 | Queues / policy | `V21`–`V22`, `X08` | Oracle-verified |
 | HA / consensus | `V23`, `X13`–`X14` | Oracle-verified |
-| Console + qualification | `U05`, `R6_*`, `P07`, `V24` | Native; reference broker SDK parity blocked without reference |
-| Comparative perf ratios | `C04` lab | `C05` rejects claims without measured reference broker |
+| Console + qualification | `U05`, `R6_*`, `P07`, `V24` | SDK comparison requires a reference broker |
+| Comparative perf ratios | `C04` lab | `C05` requires measured reference results |
 
-Full matrix: [`docs/COVERAGE-MATRIX.md`](../COVERAGE-MATRIX.md) · [`spec/v1/coverage-matrix.json`](../../spec/v1/coverage-matrix.json)
+See the [full coverage matrix](../COVERAGE-MATRIX.md) or its [JSON source](../../spec/v1/coverage-matrix.json).
 
 ## Release roadmap
 
@@ -136,5 +136,5 @@ Full matrix: [`docs/COVERAGE-MATRIX.md`](../COVERAGE-MATRIX.md) · [`spec/v1/cov
 | **R2** | Durable journal, binary transport | `V13`–`V19`, `P04`–`P05` |
 | **R3** | Views, queues, policy, SQL admin | `V20`–`V22`, `P06`, `U06` |
 | **R4** | Raft, qualification packaging | `V23`–`V24`, `P07`, `U07` |
-| **R5** | reference parity matrix & gap closure | `C01`–`C07`, `G01`–`G06`, `U08` |
+| **R5** | Coverage matrix and gap closure | `C01`–`C07`, `G01`–`G06`, `U08` |
 | **R6** | Production hardening, console completion, tail/chaos/soak/SDK gates | `R6_E2E`, `R6_TAIL`, `R6_CHAOS`, `R6_SOAK`, `R6_SDK`, `DESKTOP_ACCEPT` |

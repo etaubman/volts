@@ -1,4 +1,4 @@
-//! X15 release qualification accounting (oracle-only batch; reference broker comparative blocked).
+//! X15 release qualification accounting (oracle-only batch; external comparison blocked).
 
 use anyhow::{bail, Result};
 
@@ -10,7 +10,7 @@ pub fn verify_x15() -> Result<()> {
     let matrix = load_coverage_matrix()?;
     if matrix.reference.attach_status != "EXTERNAL_UNATTACHED" {
         bail!(
-            "X15 FAIL: unexpected reference broker attach {}",
+            "X15 FAIL: unexpected reference attach {}",
             matrix.reference.attach_status
         );
     }
@@ -34,9 +34,9 @@ pub fn verify_x15() -> Result<()> {
         &[1.0, 1.0, 1.0],
     );
     if blocked.comparative_reference_claims_rejected != 1 {
-        bail!("X15 FAIL: fail-closed reference broker claim rule not enforced");
+        bail!("X15 FAIL: fail-closed comparative claim rule not enforced");
     }
     verify_qualification_ledger()?;
-    println!("X15 PASS qualification accounting (oracle-verified; reference broker comparative blocked)");
+    println!("X15 PASS qualification accounting (oracle-verified; external comparison blocked)");
     Ok(())
 }

@@ -3,7 +3,8 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use serde::Serialize;
-use volts_parity::{load_coverage_matrix, MATRIX_PATH};
+use volts_parity::coverage::MATRIX_MD_PATH;
+use volts_parity::{load_coverage_matrix, ExternalReferenceAdapter, MATRIX_PATH};
 
 #[derive(Debug, Serialize)]
 struct InventoryReport {
@@ -44,11 +45,10 @@ pub fn inventory(reference_path: &str) -> Result<()> {
             "ORACLE_VERIFIED_INVENTORY"
         },
         notes: if reference_present {
-            "Reference manifest found; reference broker qualification still requires licensed installation."
-                .into()
+            "Reference manifest found. Qualification still requires an external runner.".into()
         } else {
             format!(
-                "No reference broker reference at {reference_path}; matrix documents EXTERNAL_UNATTACHED rows."
+                "No reference manifest at {reference_path}. See the matrix for EXTERNAL_UNATTACHED rows."
             )
         },
     };
@@ -82,7 +82,7 @@ pub fn report(formats: &[String]) -> Result<()> {
         .iter()
         .filter(|r| r.reference_verdict == "BLOCKED_REFERENCE")
         .count();
-    let reference_available = std::env::var("REFERENCE_ENDPOINT")
+    let reference_available = std::env::var(ExternalReferenceAdapter::HOOK_ENV)
         .ok()
         .filter(|s| !s.is_empty())
         .is_some();
@@ -106,10 +106,10 @@ pub fn report(formats: &[String]) -> Result<()> {
         match fmt.as_str() {
             "json" => println!("{}", serde_json::to_string_pretty(&report)?),
             "markdown" => {
-                let md = fs::read_to_string("docs/COVERAGE-MATRIX.md")
+                let md = fs::read_to_string(MATRIX_MD_PATH)
                     .unwrap_or_else(|_| "# COVERAGE-MATRIX\n".into());
                 println!(
-                    "# C01 fail-closed comparison report\n\n- Verdict: {}\n- Matrix rows: {}\n- Oracle verified: {}\n- reference broker blocked rows: {}\n- External attach: {}\n- reference broker endpoint set: {}\n\n---\n\n{}",
+                    "# C01 fail-closed comparison report\n\n- Verdict: {}\n- Matrix rows: {}\n- Oracle verified: {}\n- Rows awaiting reference results: {}\n- External attach: {}\n- Reference endpoint set: {}\n\n---\n\n{}",
                     report.verdict,
                     report.rows_total,
                     report.rows_oracle_verified,

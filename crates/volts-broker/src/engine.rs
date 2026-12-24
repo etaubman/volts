@@ -532,7 +532,7 @@ pub struct PreparedWrite {
 }
 
 impl PreparedWrite {
-    /// `expiration` is the per-message SOW expiration (reference broker `expiration`).
+    /// `expiration` is the per-message SOW expiration.
     pub fn publish(
         key: String,
         data: Option<Value>,

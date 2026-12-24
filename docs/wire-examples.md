@@ -113,7 +113,7 @@ A **topic** is a partitioned stream of keyed documents. The broker maintains a *
 | OOF (`FILTER_EXIT`) | Row removed from a live subscription because it no longer matches the filter |
 | Expire / Evict | Row removed by TTL or key-cap policy (`volts-model`) |
 
-Keyed mutations flow: `PUBLISH` → engine → SOW row update → fan-out to matching subscriptions. Conformance tests compare broker output to `volts-model` (not to external reference broker unless parity reference is attached).
+Keyed mutations flow: `PUBLISH` → engine → SOW row update → fan-out to matching subscriptions. Conformance tests compare broker output with `volts-model`.
 
 ### Subscription options
 
@@ -142,7 +142,7 @@ Topics `td.orders`, `td.executions`, `td.control`, and `td.control_ack` are **lo
 | `"NOW"` | No replay (live only) |
 | `"<offset>"` or `{"0":"<offset>"}` | After that commit offset |
 | `"MOST_RECENT"` + `bookmarkName` | Named bookmark offset |
-| `"TS:…"` / RFC 3339 / reference broker time | Commits at or after wall time |
+| `"TS:…"` / RFC 3339 / compact ISO 8601 | Commits at or after wall time |
 
 While replay catches up, live changes queue behind a **catch-up barrier** sized by `VOLTS_SNAPSHOT_CATCHUP_BYTES` (default 64 MiB CI, 512 MiB desktop). Exceeding the barrier or topic memory budget yields retryable `BUSY`. Mid-replay retention loss ends with `CURSOR_EXPIRED`.
 

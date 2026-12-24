@@ -91,7 +91,7 @@ fn advise_one(probe: &SubscriberProbe, publish_rate: f64) -> SlowConsumerAdvisor
             recommendations.push(MitigationRecommendation {
                 action: "capture_trace".into(),
                 rationale:
-                    "Collect delivery metrics and client timestamps to disambiguate burst vs stall."
+                    "Compare delivery metrics with client receive times to distinguish a burst from a stall."
                         .into(),
                 auto_safe: true,
             });

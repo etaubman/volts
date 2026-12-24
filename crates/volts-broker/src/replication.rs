@@ -1,4 +1,4 @@
-//! Primary → replica WAL shipping (reference-broker-style replication) with leader epochs and fencing.
+//! Primary-to-replica WAL shipping with leader epochs and fencing.
 //!
 //! A replica opens one WebSocket to the primary's admin port. The primary announces its
 //! topics; for each, the replica answers with the offset it already holds and the primary

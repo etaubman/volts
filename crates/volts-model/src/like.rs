@@ -1,4 +1,4 @@
-//! `LIKE` patterns: reference broker regular expressions, or anchored SQL wildcards (`%`, `_`).
+//! `LIKE` patterns support regular expressions or anchored SQL wildcards (`%`, `_`).
 
 use std::sync::Arc;
 
@@ -22,7 +22,7 @@ enum Matcher {
 }
 
 impl LikePattern {
-    /// reference broker semantics (unanchored regex) unless the pattern contains `%` and no regex
+    /// Use an unanchored regex unless the pattern contains `%` and no regex
     /// metacharacters, in which case it is an anchored SQL wildcard pattern.
     pub fn new(source: &str) -> Option<Self> {
         if source.contains('%') && !source.contains(REGEX_META) {
@@ -298,7 +298,7 @@ mod tests {
     }
 
     #[test]
-    fn regex_semantics_kept_for_reference_patterns() {
+    fn regex_patterns_match_unanchored_by_default() {
         let p = LikePattern::new("^AA").unwrap();
         assert!(!p.is_sql());
         assert!(m("^AA", "AAPL"));

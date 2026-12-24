@@ -166,9 +166,9 @@ once, and all failures are reported together.
 |---|---|
 | `"EPOCH"`, `"NOW"`, `"<offset>"`, `{"0": "<offset>"}` | From the start / nothing / after the offset |
 | `"MOST_RECENT"` with `bookmarkName` | After the bookmark stored under that name (`EPOCH` when none) |
-| `"TS:<time>"`, `"<reference broker time>"`, `{"timestamp": "<time>"}`, `{"timestampNs": <ns>}` | Every message committed at or after the time |
+| `"TS:<time>"`, `"<compact date and time>"`, `{"timestamp": "<time>"}`, `{"timestampNs": <ns>}` | Every message committed at or after the time |
 
-Times are RFC 3339 (`2026-12-21T20:00:00.5Z`, `±HH:MM` offsets accepted) or reference-broker-style
+Times are RFC 3339 (`2026-12-21T20:00:00.5Z`, `±HH:MM` offsets accepted) or compact ISO 8601
 (`20261221T200000.5Z`), UTC when no zone is given. Inside the in-memory replay window the
 lookup has 1 ms resolution and may include messages from less than 1 ms before the time;
 older times on a durable topic are resolved exactly from the WAL. A time before everything

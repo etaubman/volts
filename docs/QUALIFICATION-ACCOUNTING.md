@@ -1,10 +1,10 @@
 # Qualification accounting (X15)
 
-- reference broker attach: `EXTERNAL_UNATTACHED`
-- Traceability SHA-256: `2517c10b82d6a7657e382c64e2edb4828627c991fc574c846ef116dfd64cc4a3`
+- Reference attach: `EXTERNAL_UNATTACHED`
+- Traceability SHA-256: `ca492eaa71d63dee143855f80a4123c575c91ac2a1b7a82527a35fd40e89cf57`
 - Note: CI runs reduced-scale G01–G06 workloads; full-scale requires VOLTS_FULL=1
 
-| Gate | Status | Evidence | reference broker |
+| Gate | Status | Evidence | Reference |
 |---|---|---|---|
 | C01 | PASS | target/evidence/C01/manifest.json | EXTERNAL_UNATTACHED |
 | C02 | PASS | target/evidence/C02/manifest.json | EXTERNAL_UNATTACHED |

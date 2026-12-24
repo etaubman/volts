@@ -57,7 +57,7 @@ impl TransportCounters {
 struct Loaded {
     config: Arc<ServerConfig>,
     cert_sha256: String,
-    stamps: (Option<SystemTime>, Option<SystemTime>),
+    modification_times: (Option<SystemTime>, Option<SystemTime>),
 }
 
 /// The live TLS server configuration. A reload builds a new configuration from the files
@@ -76,7 +76,7 @@ impl TlsReloader {
     pub fn load(files: TlsFiles) -> Result<Self, String> {
         let loaded = build(&files)?;
         Ok(Self {
-            attempted: Mutex::new(loaded.stamps),
+            attempted: Mutex::new(loaded.modification_times),
             files,
             current: RwLock::new(loaded),
             reloads: AtomicU64::new(0),
@@ -115,7 +115,7 @@ impl TlsReloader {
 
     /// Reload when either file's modification time changed since the last attempt.
     pub fn reload_if_changed(&self) -> Option<Result<Value, String>> {
-        let now = stamps(&self.files);
+        let now = modification_times(&self.files);
         {
             let mut attempted = self.attempted.lock();
             if *attempted == now {
@@ -139,14 +139,14 @@ impl TlsReloader {
     }
 }
 
-fn stamps(files: &TlsFiles) -> (Option<SystemTime>, Option<SystemTime>) {
+fn modification_times(files: &TlsFiles) -> (Option<SystemTime>, Option<SystemTime>) {
     let m = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
     (m(&files.cert_path), m(&files.key_path))
 }
 
 /// Errors name the file and what was wrong, never its contents.
 fn build(files: &TlsFiles) -> Result<Loaded, String> {
-    let stamps = stamps(files);
+    let modification_times = modification_times(files);
     let certs: Vec<CertificateDer<'static>> = CertificateDer::pem_file_iter(&files.cert_path)
         .map_err(|_| format!("{}: unreadable certificate file", files.cert_path.display()))?
         .collect::<Result<_, _>>()
@@ -178,7 +178,7 @@ fn build(files: &TlsFiles) -> Result<Loaded, String> {
     Ok(Loaded {
         config: Arc::new(config),
         cert_sha256: hex::encode(Sha256::digest(certs[0].as_ref())),
-        stamps,
+        modification_times,
     })
 }
 

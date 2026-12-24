@@ -3128,7 +3128,7 @@ impl SubscribeExtras {
         .with_conflation(v)
     }
 
-    /// `conflationMs` (or `conflation_ms`, or reference-broker-style `conflation: "50ms"`),
+    /// `conflationMs` (also `conflation_ms` or `conflation: "50ms"`),
     /// `conflationKey` (`"/symbol"` or `["/venue", "/symbol"]`) and `conflationMaxKeys`.
     fn with_conflation(mut self, v: &Value) -> Self {
         let window = ["conflationMs", "conflation_ms", "conflation"]
