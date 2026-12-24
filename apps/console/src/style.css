@@ -271,8 +271,19 @@ body {
   --nav-glyph: url("/icons/snapshot.svg");
 }
 
-.app-shell.sidebar-collapsed .nav-item::before {
+.sidebar-collapsed .nav-label,
+.sidebar-collapsed .nav-item > span {
   display: none;
+}
+
+.sidebar-collapsed .nav-item {
+  justify-content: center;
+  min-height: 36px;
+  padding-inline: 0 2px; /* Balance the active border. */
+}
+
+.sidebar-collapsed .nav-item:focus-visible {
+  outline-offset: -2px;
 }
 
 .nav-item:hover {

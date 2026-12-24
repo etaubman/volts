@@ -68,44 +68,42 @@
         <nav class="nav-groups">
           <div class="nav-group">
             <div class="nav-label">Monitor</div>
-            <button type="button" class="nav-item active" data-panel="panel-overview" data-icon="health">Overview</button>
-            <button type="button" class="nav-item" data-panel="panel-live" data-icon="live-stream">
-              Live Stream &amp; SOW
-            </button>
-            <button type="button" class="nav-item" data-panel="panel-broker" data-icon="broker">Broker Health</button>
-            <button type="button" class="nav-item" data-panel="panel-metrics" data-icon="metrics">
-              Metrics &amp; Telemetry
-            </button>
+            <button type="button" class="nav-item active" data-panel="panel-overview" data-icon="health"><span>Overview</span></button>
+            <button type="button" class="nav-item" data-panel="panel-live" data-icon="live-stream"><span>Live Stream &amp; SOW</span></button>
+            <button type="button" class="nav-item" data-panel="panel-broker" data-icon="broker"><span>Broker Health</span></button>
+            <button type="button" class="nav-item" data-panel="panel-metrics" data-icon="metrics"><span>Metrics &amp; Telemetry</span></button>
           </div>
           <div class="nav-group">
             <div class="nav-label">Data &amp; Queries</div>
-            <button type="button" class="nav-item" data-panel="panel-sow" data-icon="topics">Topics &amp; SOW</button>
-            <button type="button" class="nav-item" data-panel="panel-subscribers" data-icon="subscriber">
-              Subscribers
-            </button>
-            <button type="button" class="nav-item" data-panel="panel-joins" data-icon="database">Views &amp; Joins</button>
-            <button type="button" class="nav-item" data-panel="panel-sql" data-icon="terminal">SQL Studio</button>
+            <button type="button" class="nav-item" data-panel="panel-sow" data-icon="topics"><span>Topics &amp; SOW</span></button>
+            <button type="button" class="nav-item" data-panel="panel-subscribers" data-icon="subscriber"><span>Subscribers</span></button>
+            <button type="button" class="nav-item" data-panel="panel-joins" data-icon="database"><span>Views &amp; Joins</span></button>
+            <button type="button" class="nav-item" data-panel="panel-sql" data-icon="terminal"><span>SQL Studio</span></button>
           </div>
           <div class="nav-group">
             <div class="nav-label">Operations</div>
-            <button type="button" class="nav-item" data-panel="panel-queues" data-icon="queue">Queues &amp; DLQ</button>
-            <button type="button" class="nav-item" data-panel="panel-demo" data-icon="replay">Demo &amp; Load</button>
+            <button type="button" class="nav-item" data-panel="panel-queues" data-icon="queue"><span>Queues &amp; DLQ</span></button>
+            <button type="button" class="nav-item" data-panel="panel-demo" data-icon="replay"><span>Demo &amp; Load</span></button>
           </div>
           <div class="nav-group">
             <div class="nav-label">Governance</div>
-            <button type="button" class="nav-item" data-panel="panel-policy" data-icon="settings">Auth &amp; Policy</button>
-            <button type="button" class="nav-item" data-panel="panel-diagnostics" data-icon="inspect">
-              Diagnostics
-            </button>
+            <button type="button" class="nav-item" data-panel="panel-policy" data-icon="settings"><span>Auth &amp; Policy</span></button>
+            <button type="button" class="nav-item" data-panel="panel-diagnostics" data-icon="inspect"><span>Diagnostics</span></button>
           </div>
           <div class="nav-group">
             <div class="nav-label">Verification</div>
-            <button type="button" class="nav-item" data-panel="panel-parity" data-icon="snapshot">
-              Parity &amp; Gate Evidence
-            </button>
+            <button type="button" class="nav-item" data-panel="panel-parity" data-icon="snapshot"><span>Parity &amp; Gate Evidence</span></button>
           </div>
         </nav>
-        <button type="button" id="sidebar-collapse" class="sidebar-collapse" aria-label="Collapse sidebar">
+        <button
+          type="button"
+          id="sidebar-collapse"
+          class="sidebar-collapse"
+          aria-controls="sidebar"
+          aria-expanded="true"
+          aria-label="Collapse sidebar"
+          title="Collapse sidebar"
+        >
           «
         </button>
       </aside>

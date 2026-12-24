@@ -344,6 +344,9 @@ export function bootConsole(): void {
 
   function wireNavigation(): void {
     document.querySelectorAll<HTMLButtonElement>(".nav-item").forEach((btn) => {
+      const label = btn.textContent!.trim();
+      btn.setAttribute("aria-label", label);
+      btn.title = label;
       btn.addEventListener("click", () => {
         const panel = btn.getAttribute("data-panel");
         if (panel) {
@@ -351,8 +354,13 @@ export function bootConsole(): void {
         }
       });
     });
-    document.getElementById("sidebar-collapse")?.addEventListener("click", () => {
-      document.getElementById("app")?.classList.toggle("sidebar-collapsed");
+    const toggle = document.getElementById("sidebar-collapse")!;
+    toggle.addEventListener("click", () => {
+      const collapsed = document.getElementById("app")!.classList.toggle("sidebar-collapsed");
+      toggle.textContent = collapsed ? "»" : "«";
+      toggle.title = collapsed ? "Expand sidebar" : "Collapse sidebar";
+      toggle.setAttribute("aria-label", toggle.title);
+      toggle.setAttribute("aria-expanded", String(!collapsed));
     });
     updateThemeToggleUi();
     themeToggleBtn?.addEventListener("click", () => {
