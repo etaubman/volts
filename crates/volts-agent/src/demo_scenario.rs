@@ -66,7 +66,7 @@ pub struct ScenarioPublish {
     pub draft: AgentPublishDraft,
 }
 
-/// Expand incident steps into publish drafts suitable for VOLTS tooling / demo bridges.
+/// Expand incident steps into publish drafts suitable for Volts tooling / demo bridges.
 pub fn replay_multi_agent_incident(base_ms: u64, correlation_id: &str) -> Vec<ScenarioPublish> {
     let steps = default_multi_agent_incident();
     let mut out = Vec::with_capacity(steps.len() * 2);

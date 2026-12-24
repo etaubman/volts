@@ -1,3 +1,10 @@
+// Process startup for the standalone broker.
+//
+// Resolve deployment settings and acquire the data-directory lock before
+// opening the engine. Both listeners share one runtime and readiness flag.
+// The command-line entry point also coordinates OS shutdown and the final
+// durable checkpoint pass.
+
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
@@ -9,8 +16,9 @@ use volts_broker::{
 use volts_model::VoltsMemoryProfile;
 use volts_policy::RuntimeProfile;
 
-// glibc malloc is ~40% of broker CPU at saturation: fanout frames are allocated on the
-// publishing session's thread and freed on each subscriber's session thread.
+// Fan-out allocates a frame on a publishing worker and can release it on
+// a different subscriber worker. Cross-thread frees are a significant part
+// of the allocator workload under sustained delivery.
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
@@ -111,6 +119,9 @@ async fn main() -> anyhow::Result<()> {
         || std::env::var("VOLTS_DEMO")
             .is_ok_and(|v| matches!(v.trim(), "1" | "true" | "on" | "yes"));
 
+    // The directory lock excludes a second writer during recovery as well
+    // as normal service. The cluster lease below has a different lifetime
+    // and coordinates leadership among nodes with separate data directories.
     let partition_lock = if let Some(ref data_dir) = cli.data_dir {
         Some(acquire_data_dir_lock(data_dir)?)
     } else {
@@ -231,6 +242,9 @@ async fn main() -> anyhow::Result<()> {
             .map(str::to_string)
             .collect();
     }
+    // A profile selects policy defaults. Credentials and listener key
+    // material come from explicit files so startup can report read or parse
+    // failures before exposing the service.
     let auth_file = cli
         .auth_file
         .or_else(|| std::env::var_os("VOLTS_AUTH_FILE").map(Into::into))

@@ -13,7 +13,9 @@ use std::sync::{Arc, LazyLock};
 /// `(n, stamp)` to `(key, document)` for the `n`th message of one publisher connection.
 pub(crate) type BodyFn = Arc<dyn Fn(u64, u64) -> (String, String) + Send + Sync>;
 
-/// A number no other load of this or an earlier process used.
+/// Distinguish successive loads in this process. A clock-based starting
+/// value reduces accidental reuse across runs, but separate processes do
+/// not coordinate their counters.
 fn fresh_epoch() -> u64 {
     static NEXT: LazyLock<AtomicU64> = LazyLock::new(|| {
         let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);

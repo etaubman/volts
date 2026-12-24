@@ -1,3 +1,14 @@
+//! Client and admin listeners for one broker runtime.
+//!
+//! The HTTP handlers operate on shared [`AppState`]. Each upgraded client socket
+//! has one session task that serializes replies, live deliveries and catch-up
+//! frames. The engine owns the subscription cut and the queue of changes after
+//! it. The session owns the progress of the scan and writes frames to the socket.
+//!
+//! Keep the two kinds of batching separate. A session turn bounds work before
+//! yielding to the socket loop. A publish run can span several shorter engine
+//! lock holds, each with its own journal flush and error handling.
+
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -56,6 +67,10 @@ use crate::view_build::activate_live_views;
 use crate::ws_io::{WsOut, WsStream};
 use tokio_tungstenite::tungstenite::{Error as WsError, Message as WsMessage};
 
+/// Shared services and listener-specific state passed to handlers.
+///
+/// Clones share the engines, counters and readiness flag. Construct state through
+/// [`BrokerRuntime::app_state`] so shutdown and credential changes reach the handlers.
 #[derive(Clone)]
 pub struct AppState {
     pub engine: SharedEngine,
@@ -89,6 +104,7 @@ pub struct AppState {
     pub disk_stats: Arc<crate::disk_stats_cache::DiskStatsCache>,
 }
 
+/// Failures while opening configured resources, before either listener binds.
 #[derive(Debug, thiserror::Error)]
 pub enum BrokerInitError {
     #[error("failed to open durable partition lane: {0}")]
@@ -105,6 +121,11 @@ fn std_lock_err<T>(err: std::sync::PoisonError<T>) -> std::io::Error {
     std::io::Error::other(err.to_string())
 }
 
+/// Owner of the topic registry, background services and shutdown signal.
+///
+/// Cloning a handle shares the same engines and data-directory lease. Start the
+/// admin and WebSocket listeners on handles to the same runtime so that probes and
+/// management requests observe the topics used by client sessions.
 #[derive(Clone)]
 pub struct BrokerRuntime {
     pub config: BrokerConfig,
@@ -132,10 +153,19 @@ pub struct BrokerRuntime {
 }
 
 impl BrokerRuntime {
+    /// Open the configured services without acquiring a directory lock.
+    ///
+    /// For a persistent broker, arrange exclusive access first or pass the lease
+    /// to [`Self::new_with_lock`]. Initialization can perform blocking recovery I/O.
     pub fn new(config: BrokerConfig) -> Result<Self, BrokerInitError> {
         Self::new_with_lock(config, None)
     }
 
+    /// Open the default topic and keep an existing directory lease alive.
+    ///
+    /// Pass the file returned by [`crate::acquire_data_dir_lock`] for this data
+    /// directory. The last runtime handle releases its share of the lease. Extra
+    /// topics open on demand through [`TopicRegistry::engine_for`].
     pub fn new_with_lock(
         config: BrokerConfig,
         partition_lock: Option<Arc<std::fs::File>>,
@@ -380,6 +410,9 @@ impl BrokerRuntime {
         Err(std::io::Error::other(failures.join("; ")))
     }
 
+    /// Prepare a handler context. Pass the same `ready` flag to both listeners
+    /// to coordinate startup and draining. Each call allocates its own reader
+    /// isolation limits, while clones of the returned state share those limits.
     pub fn app_state(
         &self,
         ready: Arc<AtomicBool>,
@@ -444,16 +477,23 @@ impl BrokerRuntime {
         });
     }
 
+    /// Notify current shutdown receivers and begin draining the listeners.
+    /// Persist durable state separately with [`Self::persist_for_shutdown`].
     pub fn mark_shutting_down(&self) {
         if self.shutting_down_tx.send(true).is_ok() {
             info!(target: "volts_broker::lifecycle", "shutdown requested; readiness probes will drain");
         }
     }
 
+    /// Watch for a shutdown request, for example to withdraw readiness.
     pub fn shutting_down_receiver(&self) -> watch::Receiver<bool> {
         self.shutting_down_tx.subscribe()
     }
 
+    /// Serve HTTP probes, management routes and the replication upgrade.
+    ///
+    /// This listener also starts the follower task when replication is configured.
+    /// Keep the admin address private. WebSocket TLS applies to the client listener.
     pub async fn run_admin(&self, state: AppState) -> anyhow::Result<()> {
         self.ensure_wal_group_commit_flusher();
         self.ensure_checkpoint_scheduler();
@@ -478,6 +518,8 @@ impl BrokerRuntime {
         Ok(())
     }
 
+    /// Bind the configured client address and serve sessions until shutdown.
+    /// To let the OS choose a port and inspect it first, use [`Self::run_ws_on`].
     pub async fn run_ws(&self, state: AppState) -> anyhow::Result<()> {
         let listener = tokio::net::TcpListener::bind(self.config.ws_bind).await?;
         self.run_ws_on(listener, state).await
@@ -1430,6 +1472,8 @@ async fn commit_run(
             }
         }
         let behind = eng.wal_sync_behind();
+        // Only successes in this hold depend on its buffered append. Keep earlier
+        // holds and individual validation errors intact when reporting a flush failure.
         if let Err(e) = eng.end_wal_batch() {
             for (_, r) in results[first..].iter_mut().filter(|(_, r)| r.is_ok()) {
                 *r = Err(e.clone());
@@ -1437,6 +1481,9 @@ async fn commit_run(
         }
         drop(eng);
         if let Some(lane) = &lane {
+            // A flush may have advanced several offsets together. Recheck the
+            // watermarks outside the engine lock, including for duplicate writes
+            // whose original offset can precede this batch.
             let journal = lane.wal_sync_stats();
             for ack in results[first..]
                 .iter_mut()
@@ -1472,6 +1519,11 @@ enum Flow {
     Close,
 }
 
+/// One owner of the WebSocket and of all subscription IDs on that socket.
+///
+/// A bookmark read may reserve an ID in `preparing_sids` before registration.
+/// Once registered, a scan in `catching_up` holds live changes at the engine.
+/// Other subscriptions on this session continue to make progress meanwhile.
 struct Session {
     state: AppState,
     ws: WsStream,
@@ -1950,6 +2002,8 @@ impl Session {
 
     /// Queue a validated publish; consecutive same-topic publishes from one read burst are
     /// committed under a single write lock by [`Session::flush_publishes`].
+    /// Prepare payloads before acquiring the engine lock. Keep a preparation
+    /// error in its original position so replies still follow the write run.
     async fn queue_publish(&mut self, topic: String, job: PublishJob) {
         if self.run_topic.as_deref() != Some(topic.as_str()) || self.run.len() >= MAX_PUBLISH_RUN {
             self.flush_publishes().await;
@@ -2016,6 +2070,8 @@ impl Session {
     ) {
         let counters = &self.state.counters;
         match (result, unconfirmed) {
+            // The local commit already happened. Report its offset so the caller
+            // can reconcile an uncertain replication outcome before retrying.
             (Ok(ack), Some(why)) if ack.applied_offset().is_some() => {
                 counters.rejected.fetch_add(1, Ordering::Relaxed);
                 counters.transmitted.fetch_add(1, Ordering::Relaxed);

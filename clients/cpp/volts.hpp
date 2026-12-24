@@ -14,11 +14,17 @@
 
 namespace volts {
 
+/// Owning copy of one JSON frame. Strings absent from the wire are empty.
+/// Parse json for the complete document or the achieved durability on an ACK.
 struct Frame {
     std::string op, rid, sid, key, level, offset, json;
 };
 
-// A move-only connection. Returned frames own their fields across subsequent reads.
+/// Move-only, blocking session with one caller at a time. Construction
+/// completes the opening handshake. Destruction closes the native handle.
+///
+/// Local failures throw std::runtime_error. Embedded NUL bytes in input
+/// strings throw std::invalid_argument. Broker refusals arrive via next().
 class Session {
     std::unique_ptr<volts_session, decltype(&volts_session_close)> session_;
 
@@ -34,6 +40,7 @@ class Session {
     }
 
 public:
+    /// The positive timeout applies separately to open and each I/O call.
     explicit Session(const std::string& url, uint32_t timeout_ms = 5000,
                      const std::optional<std::string>& token = std::nullopt)
         : session_(volts_session_open(text(url), token ? text(*token) : nullptr, timeout_ms),
@@ -41,32 +48,41 @@ public:
         if (!session_) throw std::runtime_error(volts_last_error());
     }
 
+    /// Copy the original WELCOME frame, including negotiated limits.
     std::string welcome() const {
         const auto* json = volts_session_welcome(session_.get());
         if (!json) throw std::runtime_error(volts_last_error());
         return json;
     }
 
+    /// Request a snapshot followed by live changes. Match the reply by rid,
+    /// then collect ROWS for sid through its SNAPSHOT_END.
     void subscribe(const std::string& rid, const std::string& sid, const std::string& topic,
                    const std::optional<std::string>& filter = std::nullopt) {
         check(volts_session_subscribe(session_.get(), text(rid), text(sid), text(topic),
                                       filter ? text(*filter) : nullptr));
     }
 
+    /// Send a complete JSON object. Match ACK or ERROR by rid even when
+    /// a subscription receives the change before the command reply.
     void publish(const std::string& rid, const std::string& topic, const std::string& key,
                  const std::string& data_json) {
         check(volts_session_publish(session_.get(), text(rid), text(topic), text(key), text(data_json)));
     }
 
+    /// Write a JSON command. All replies remain available via next().
     void send(const std::string& frame_json) {
         check(volts_session_send(session_.get(), text(frame_json)));
     }
 
+    /// Read in wire order. An idle timeout returns std::nullopt and leaves
+    /// the session open. A pending write may already have committed.
     std::optional<Frame> next() {
         volts_frame frame{};
         auto result = volts_session_next(session_.get(), &frame);
         check(result);
         if (!result) return std::nullopt;
+        // Copy all borrowed strings before the next native read can invalidate them.
         return Frame{frame.op, frame.rid, frame.sid, frame.key, frame.level, frame.offset, frame.json};
     }
 };
@@ -89,6 +105,7 @@ inline std::vector<uint8_t> golden_welcome_frame() {
     return buf;
 }
 
+/// Decode a binary frame and validate the payload's WELCOME operation.
 inline std::string decode_welcome_payload(const std::vector<uint8_t>& frame) {
     // The binary payload is length-delimited, but the JSON validator takes a C string.
     std::string payload(frame.size(), '\0');

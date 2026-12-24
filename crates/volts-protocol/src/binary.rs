@@ -1,6 +1,7 @@
 //! `flux.bin.v1` length-prefixed framing (40-byte header, network order).
 
 pub const BINARY_SUBPROTOCOL: &str = "flux.bin.v1";
+/// Fixed header size in bytes. An additional four-byte extension length is mandatory.
 pub const HEADER_LEN: usize = 40;
 pub const MAJOR_VERSION: u8 = 1;
 
@@ -28,6 +29,9 @@ impl CommandCode {
     }
 }
 
+/// Fields decoded from the first 40 bytes in network byte order. Keep
+/// `source_offset`, `ingest_ns` and `correlation` as full-width integers
+/// across language bindings, even when the payload uses JSON.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FrameHeader {
     pub total_len: u32,
@@ -48,6 +52,9 @@ pub struct DecodedFrame {
     pub payload: Vec<u8>,
 }
 
+/// One extension encoded as a 16-bit type, 16-bit byte length and value.
+/// The encoder permits only one field with the high type bit set in a
+/// frame. The decoder preserves the raw type for the consuming layer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExtensionField {
     pub ty: u16,
@@ -77,6 +84,11 @@ pub enum BinaryError {
     Overflow,
 }
 
+/// Result of inspecting the first frame in a byte stream.
+///
+/// On `Need`, retain the existing prefix and append more data. The byte
+/// count is the additional amount required for the next decoding step.
+/// On `Complete`, consume exactly `frame.header.total_len` bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DecodeOutcome {
     Complete(DecodedFrame),
@@ -84,6 +96,11 @@ pub enum DecodeOutcome {
     Error(BinaryError),
 }
 
+/// Encode one binary frame. Even frames without extensions carry a zero
+/// extension length, so their payload starts at byte 44.
+///
+/// Returns [`BinaryError::Overflow`] if an extension value exceeds the
+/// 16-bit length field or the complete frame exceeds the 32-bit size.
 #[allow(clippy::too_many_arguments)]
 pub fn encode_frame(
     command: CommandCode,
@@ -141,6 +158,22 @@ pub(crate) fn extensions_encoded(extensions: &[ExtensionField]) -> Result<Vec<u8
     Ok(out)
 }
 
+/// Decode the first binary frame and leave trailing bytes to the caller.
+/// The result owns its extension values and payload. This layer checks
+/// structural boundaries, version and command. A protocol consumer still
+/// decides which extension types and payloads it supports.
+///
+/// ```
+/// use volts_protocol::{decode_binary_frame, golden_welcome_frame, DecodeOutcome};
+///
+/// let frame = golden_welcome_frame();
+/// assert!(matches!(decode_binary_frame(&frame[..12]), DecodeOutcome::Need(_)));
+/// let DecodeOutcome::Complete(decoded) = decode_binary_frame(&frame) else {
+///     panic!("expected a complete welcome frame");
+/// };
+/// assert_eq!(decoded.header.total_len as usize, frame.len());
+/// assert_eq!(decoded.header.ingest_ns, 9_007_199_254_740_993);
+/// ```
 pub fn decode_frame(buffer: &[u8]) -> DecodeOutcome {
     if buffer.len() < HEADER_LEN {
         return DecodeOutcome::Need(DecodeNeed::MoreBytes(HEADER_LEN - buffer.len()));
@@ -182,6 +215,8 @@ pub fn decode_frame(buffer: &[u8]) -> DecodeOutcome {
         return DecodeOutcome::Error(BinaryError::InvalidLength);
     }
     let mut extensions = Vec::new();
+    // Each field must fit inside the declared extension block. Checking
+    // only the frame end would let a bad length consume payload bytes.
     let ext_end = pos + ext_total;
     while pos < ext_end {
         if pos + 4 > ext_end {
@@ -205,6 +240,8 @@ pub fn decode_frame(buffer: &[u8]) -> DecodeOutcome {
     })
 }
 
+/// Build the cross-language WELCOME fixture. Its ingest time is one above
+/// 2^53 to expose accidental conversion through floating-point numbers.
 pub fn golden_welcome_frame() -> Vec<u8> {
     let payload = br#"{"op":"WELCOME","version":1,"sessionId":"bin-fixture","limits":{"maxFrameBytes":1048576}}"#;
     encode_frame(

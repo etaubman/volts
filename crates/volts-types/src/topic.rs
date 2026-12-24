@@ -8,7 +8,9 @@ pub enum TopicKind {
     State,
 }
 
-/// Opaque topic identity (fixture-friendly string for F0).
+/// Opaque topic identity serialized as a single string. The constructor
+/// preserves the supplied value verbatim. Name validation and lookup
+/// belong to the topic registry.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct TopicId(pub String);

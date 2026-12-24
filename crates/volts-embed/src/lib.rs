@@ -1,4 +1,25 @@
-//! Embedded Rust application interface — same state machine as the server (X07).
+//! An isolated, in-memory interface to the Volts keyed state model.
+//!
+//! Each [`VoltsEngine`] owns its rows. Two builders using the same topic
+//! name still produce independent state. Calls are synchronous and require
+//! neither a network listener nor a background task.
+//!
+//! ```
+//! use volts_embed::VoltsBuilder;
+//! use volts_model::{Filter, OrderRow};
+//!
+//! let mut engine = VoltsBuilder::default().topic("orders").build();
+//! let version = engine.publish_replace(OrderRow {
+//!     key: "P-1048".into(),
+//!     region: "EMEA".into(),
+//!     status: "WORKING".into(),
+//!     filled: Some(0),
+//! });
+//! let desk = Filter::parse("/region = 'EMEA'").unwrap();
+//! assert_eq!(engine.query_visible(&desk).len(), 1);
+//! assert_eq!(engine.checkpoint()["offset"], version);
+//! engine.drain_and_shutdown().unwrap();
+//! ```
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -29,6 +50,8 @@ impl VoltsBuilder {
         self
     }
 
+    /// Create an empty engine. Empty labels default to `default` for the topic
+    /// and `gen-embed-1` for the generation.
     pub fn build(self) -> VoltsEngine {
         VoltsEngine {
             topic: if self.topic.is_empty() {
@@ -48,6 +71,7 @@ impl VoltsBuilder {
     }
 }
 
+/// One keyed partition and its named filters. Build it with [`VoltsBuilder`].
 pub struct VoltsEngine {
     topic: String,
     generation: String,
@@ -65,20 +89,28 @@ impl VoltsEngine {
         &self.generation
     }
 
+    /// Submit a replacement and return its proposed offset. Supply a nonempty
+    /// key. This convenience path discards validation errors, so the returned
+    /// number alone cannot establish that an invalid row was accepted.
     pub fn publish_replace(&mut self, row: OrderRow) -> u64 {
         let offset = self.state.committed_offset() + 1;
         apply_mutation_to_store(&mut self.state, offset, StateMutation::Replace(row));
         offset
     }
 
+    /// Return owned copies of the currently matching rows.
     pub fn query_visible(&self, filter: &Filter) -> Vec<OrderRow> {
         self.state.visible_rows(filter)
     }
 
+    /// Associate a filter with an ID, replacing any prior entry for that ID.
     pub fn register_filter(&mut self, sid: impl Into<String>, filter: Filter) {
         self.filters.insert(sid.into(), filter);
     }
 
+    /// Preview the changes a mutation would produce against the current state.
+    /// The explicit filter controls the preview. The ID is reserved for callers
+    /// that also register named filters. This call leaves the store untouched.
     pub fn subscribe_transitions(
         &self,
         _sid: &str,
@@ -89,6 +121,8 @@ impl VoltsEngine {
         transitions_for_mutation(&self.state, filter, offset, mutation)
     }
 
+    /// Return the topic, generation, committed offset and state digest.
+    /// This summary supports comparisons and contains no restorable row data.
     pub fn checkpoint(&self) -> Value {
         json!({
             "topic": self.topic,
@@ -98,6 +132,7 @@ impl VoltsEngine {
         })
     }
 
+    /// Consume the engine after the last synchronous operation finishes.
     pub fn drain_and_shutdown(self) -> Result<(), VoltsError> {
         self.shutdown.store(true, Ordering::SeqCst);
         if self.state.committed_offset() == 0 {

@@ -24,7 +24,9 @@ impl Limits {
 
 pub const DEFAULT_LIMITS: Limits = Limits::default_r1();
 
-/// Admission credit before allocating large buffers.
+/// Per-session limits for decoding and admission. JSON framing checks
+/// frame bytes and bracket depth here. The session must separately apply
+/// payload, subscription and batch limits at the relevant command.
 #[derive(Debug, Clone, Copy)]
 pub struct ProtocolLimits {
     pub limits: Limits,
@@ -39,6 +41,8 @@ impl Default for ProtocolLimits {
 }
 
 impl ProtocolLimits {
+    /// Accept a frame exactly at the byte limit. Count the full encoded
+    /// message, including its JSON envelope.
     pub fn check_frame_size(&self, len: usize) -> Result<(), FrameSizeError> {
         if len > self.limits.max_frame_bytes {
             return Err(FrameSizeError::TooLarge);

@@ -4,6 +4,9 @@ use volts_types::{ErrorCode, VoltsError};
 
 use crate::limits::ProtocolLimits;
 
+/// Typed fields used by the common command handlers. A session may handle
+/// additional operations and inspect fields such as bookmarks or tokens
+/// directly on the original JSON object before consuming it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum Command {
@@ -99,6 +102,9 @@ pub enum FrameError {
     UnsupportedOp,
 }
 
+/// Validate one complete JSON message up to the operation name. A valid
+/// result can contain a session-specific operation outside [`Command`].
+/// The frame budget applies to the original bytes, including whitespace.
 pub fn decode_frame(limits: &ProtocolLimits, bytes: &[u8]) -> Result<Value, FrameError> {
     limits
         .check_frame_size(bytes.len())
@@ -150,7 +156,8 @@ pub struct PublishFrame {
     pub producer_seq: Option<u64>,
     #[serde(default)]
     pub expiration: Option<Value>,
-    /// Requested durability receipt (`RECEIVED`…`DURABLE`); optional.
+    /// Producer's requested receipt. Parsing this string provides no
+    /// storage guarantee. The publish reply reports achieved progress.
     #[serde(default)]
     pub receipt: Option<String>,
 }
@@ -168,6 +175,8 @@ pub enum Decoded {
 /// duplicate key) is decoded as JSON, so it is answered exactly as before.
 pub fn decode_message(limits: &ProtocolLimits, text: &str) -> Result<Decoded, FrameError> {
     check_text(limits, text)?;
+    // The substring is only a cheap hint. A document can contain the word
+    // PUBLISH in its data, and an escaped operation can miss this fast path.
     if text.contains("\"PUBLISH\"") {
         if let Ok(p) = serde_json::from_str::<PublishFrame>(text) {
             if p.op == "PUBLISH" {
@@ -186,11 +195,14 @@ pub fn encode_frame(value: &Value) -> Result<String, VoltsError> {
     })
 }
 
+/// Parse a borrowed frame by cloning its JSON tree. Unknown operations and
+/// invalid field shapes both map to [`FrameError::UnsupportedOp`].
 pub fn parse_command(value: &Value) -> Result<Command, FrameError> {
     serde_json::from_value(value.clone()).map_err(|_| FrameError::UnsupportedOp)
 }
 
-/// Like [`parse_command`] but consumes the frame, so large `data` payloads are moved, not cloned.
+/// Decimal strings preserve the full producer sequence for clients whose
+/// native JSON numbers cannot represent every unsigned 64-bit value.
 fn seq_from_number_or_string<'de, D>(d: D) -> Result<Option<u64>, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -211,12 +223,15 @@ where
     }
 }
 
+/// Consume a decoded frame, moving large data values into [`Command`].
+/// Read session-specific fields that the enum omits before calling this.
 pub fn parse_command_owned(value: Value) -> Result<Command, FrameError> {
     serde_json::from_value(value).map_err(|_| FrameError::UnsupportedOp)
 }
 
-/// Bracket depth, counting brackets inside strings too. Scans bytes: UTF-8 multi-byte
-/// sequences never contain ASCII bytes, so the result equals a scan over `char`s.
+/// Count ASCII brackets before allocating a JSON tree. Brackets inside
+/// strings also affect this heuristic. Serde remains responsible for
+/// validating the actual JSON syntax.
 fn nesting_depth(text: &str) -> usize {
     let mut depth = 0usize;
     let mut max = 0usize;

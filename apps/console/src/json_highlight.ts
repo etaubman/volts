@@ -1,5 +1,10 @@
 import { escapeHtml } from "./cluster_health.js";
 
+/**
+ * Highlight serialized inspector data while preserving its original spacing
+ * and escapes. Broker strings can contain markup, so escape each token
+ * before surrounding it with a trusted span. CSS supplies the theme colors.
+ */
 export function highlightJson(json: string, theme: "light" | "dark"): string {
   let out = "";
   let i = 0;

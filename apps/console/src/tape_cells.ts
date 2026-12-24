@@ -10,6 +10,11 @@ export type TapePaintRow = {
   raw: { offset?: unknown; dseq?: unknown };
 };
 
+/**
+ * Show a subscription sequence when the frame lacks a partition offset.
+ * This column mixes two numbering systems. Read the raw offset field when
+ * saving a replay position.
+ */
 export function tapeOffset(raw: TapePaintRow["raw"]): string {
   const v = raw.offset ?? raw.dseq;
   if (v === undefined || v === null || v === "") {

@@ -25,6 +25,9 @@ pub(crate) struct LaneCheckpointState {
     pub last_error: Option<String>,
 }
 
+/// Persistence resources for a single topic. The partition serializes
+/// journal updates. A separate checkpoint shadow advances from journal
+/// entries so checkpoint encoding does not have to borrow the live store.
 pub struct DurableLane {
     pub partition_dir: PathBuf,
     pub partition: Mutex<DurablePartition>,
@@ -101,6 +104,9 @@ impl WalSyncQueue {
 }
 
 impl DurableLane {
+    /// Recover the partition under `data_dir` or create an empty one. This
+    /// performs filesystem I/O. Open a cold lane outside any topic-directory
+    /// lock so unrelated lookups can continue.
     pub fn open(
         data_dir: &std::path::Path,
         generation: &str,
@@ -291,6 +297,7 @@ impl DurableLane {
         }
     }
 
+    /// Read the journal watermarks used to determine a write’s achieved receipt level.
     pub fn wal_sync_stats(&self) -> volts_storage::journal::WalSyncStats {
         crate::sync::lock_unpoisoned(&self.partition).wal_sync_stats()
     }

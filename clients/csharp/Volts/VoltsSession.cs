@@ -3,7 +3,14 @@ using System.Text.Json;
 
 namespace Volts;
 
-/// <summary>A single-caller flux.json.v1 session. Await each operation before starting the next.</summary>
+/// <summary>A single-caller Volts JSON WebSocket session.</summary>
+/// <remarks>
+/// Await each call before starting the next. Commands read their own replies
+/// and queue interleaved events for <see cref="ReceiveAsync"/>. Use a
+/// <c>using</c> declaration to dispose of the session when finished.
+/// A broker error, transport failure, inbox overflow or cancellation during
+/// I/O closes the session. Reconnect and rebuild affected views.
+/// </remarks>
 public sealed class VoltsSession : IDisposable
 {
     private const string Protocol = "flux.json.v1";
@@ -25,6 +32,11 @@ public sealed class VoltsSession : IDisposable
     }
 
     /// <summary>Negotiate the subprotocol and complete HELLO before returning.</summary>
+    /// <remarks>
+    /// Connection setup and HELLO share one timeout. Each later operation
+    /// receives a fresh timeout. Supply a shared cancellation token to bound
+    /// a sequence of calls. Use a secure WebSocket for credentials.
+    /// </remarks>
     public static async Task<VoltsSession> ConnectAsync(Uri uri, TimeSpan timeout,
         string? token = null, CancellationToken cancellationToken = default)
     {
@@ -55,7 +67,12 @@ public sealed class VoltsSession : IDisposable
         }
     }
 
-    /// <summary>Return ACCEPTED. Read the snapshot and subsequent updates with ReceiveAsync.</summary>
+    /// <summary>Start a snapshot and live feed, returning the ACCEPTED frame.</summary>
+    /// <remarks>
+    /// Choose a distinct subscription ID. A null filter matches all rows.
+    /// Keep the returned epoch for <see cref="UnsubscribeAsync"/>. Collect ROWS
+    /// through SNAPSHOT_END for this ID before exposing the initial view.
+    /// </remarks>
     public Task<JsonElement> SubscribeAsync(string sid, string topic, string? where = null,
         CancellationToken cancellationToken = default)
     {
@@ -67,6 +84,11 @@ public sealed class VoltsSession : IDisposable
         return RequestAsync(request, "ACCEPTED", cancellationToken);
     }
 
+    /// <summary>Publish a full document and wait for the matching ACK.</summary>
+    /// <remarks>
+    /// The offset identifies the commit and <c>achieved</c> reports durability.
+    /// A timed-out write may have committed. Reconcile its outcome before retrying.
+    /// </remarks>
     public Task<JsonElement> PublishAsync(string topic, string key, object data,
         CancellationToken cancellationToken = default) =>
         RequestAsync(new()
@@ -74,12 +96,19 @@ public sealed class VoltsSession : IDisposable
             ["op"] = "PUBLISH", ["topic"] = topic, ["key"] = key, ["data"] = data
         }, "ACK", cancellationToken);
 
+    /// <summary>Stop one subscription generation and return its ACK.</summary>
+    /// <remarks>Earlier deliveries and END may still be queued for this ID.</remarks>
     public Task<JsonElement> UnsubscribeAsync(string sid, uint epoch,
         CancellationToken cancellationToken = default) =>
         RequestAsync(new() { ["op"] = "UNSUBSCRIBE", ["sid"] = sid, ["epoch"] = epoch },
             "ACK", cancellationToken);
 
     /// <summary>Read the oldest frame, including updates that arrived before a request's ACK.</summary>
+    /// <remarks>
+    /// Cancellation before entry leaves queued frames in place. Cancellation
+    /// during a read closes the session because a partial message may already
+    /// have been consumed.
+    /// </remarks>
     public async Task<JsonElement> ReceiveAsync(CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
@@ -107,6 +136,8 @@ public sealed class VoltsSession : IDisposable
         ObjectDisposedException.ThrowIf(disposed, this);
         cancellationToken.ThrowIfCancellationRequested();
         using var deadline = Deadline(cancellationToken);
+        // The deadline covers the send and the full reply search. A busy
+        // subscription must never keep an unanswered command alive indefinitely.
         string rid = (++sequence).ToString(System.Globalization.CultureInfo.InvariantCulture);
         request["rid"] = rid;
         var wire = JsonSerializer.SerializeToUtf8Bytes(request);
@@ -120,6 +151,8 @@ public sealed class VoltsSession : IDisposable
                 var frame = Parse(data);
                 if (frame.TryGetProperty("rid", out var id) && id.GetString() == rid
                     && frame.GetProperty("op").GetString() == expected) return frame;
+                // Bound both the number of small messages and the bytes held
+                // by large ones. A dropped delivery would invalidate the view.
                 if (pending.Count >= 1024 || pendingBytes + data.Length > 4 * 1024 * 1024)
                     throw new IOException("Volts inbox full, resubscribe for a fresh snapshot");
                 pending.Enqueue(data);
@@ -151,6 +184,7 @@ public sealed class VoltsSession : IDisposable
                 throw new EndOfStreamException($"WebSocket closed ({socket.CloseStatus})");
             if (part.MessageType != WebSocketMessageType.Text)
                 throw new InvalidDataException("Expected a text message");
+            // Apply the limit to the assembled payload across all fragments.
             if (message.Length + part.Count > 1_048_576)
                 throw new InvalidDataException("Volts message exceeds size limit");
             message.Write(buffer, 0, part.Count);
@@ -168,6 +202,7 @@ public sealed class VoltsSession : IDisposable
         return frame;
     }
 
+    /// <summary>Release the underlying socket. Repeated calls are harmless.</summary>
     public void Dispose()
     {
         if (!disposed)
@@ -178,8 +213,10 @@ public sealed class VoltsSession : IDisposable
     }
 }
 
+/// <summary>The broker returned an ERROR while the session was reading.</summary>
 public sealed class BrokerException(JsonElement frame)
     : IOException($"Broker error {(frame.TryGetProperty("code", out var code) ? code.ToString() : "unknown")}")
 {
+    /// <summary>The refusal, including the broker code and request context.</summary>
     public JsonElement Frame { get; } = frame;
 }

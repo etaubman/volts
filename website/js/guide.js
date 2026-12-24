@@ -3,6 +3,8 @@
   const $ = (s, el = document) => el.querySelector(s),
     all = (s, el = document) => Array.from(el.querySelectorAll(s)),
     id = k => document.getElementById(k);
+  // The deferred content script provides the chapter catalogue and filter
+  // data. Chapters already live in the DOM, so routing and search work offline.
   const {
     pages,
     fixture
@@ -21,6 +23,8 @@
     clearTimeout(timer);
     timer = setTimeout(() => id('toast').textContent = '', 2200)
   }
+  // The lab shares this helper with the code blocks. A local preview can
+  // lack clipboard access, so keep a manual copy path and restore focus.
   async function copy(s) {
     try {
       await navigator.clipboard.writeText(s)
@@ -67,6 +71,11 @@
     st = id('fg-status'),
     min = id('fg-min');
 
+  /**
+   * Generate the request and preview the same conditions over the local
+   * fixture. Keep the expression and row comparisons in sync when adding a
+   * control. Clearing all conditions should omit the optional where field.
+   */
   function predicate() {
     const expr = [reg.value && "/region = '" + reg.value + "'", st.value && "/status = '" + st.value + "'", +min.value > 0 && '/filled >= ' + min.value].filter(Boolean).join(' AND ');
     id('fg-expr').textContent = expr || 'All records · where omitted';
@@ -135,6 +144,8 @@
     toc = [],
     queued = false;
 
+  // Coalesce scroll events into one layout read per animation frame. At the
+  // bottom, a short final section may never reach the active heading line.
   function spy() {
     if (!toc.length || queued) return;
     queued = true;
@@ -151,12 +162,15 @@
     passive: true
   });
 
-  // All programs are local to the guide. A shareable link selects both dimensions.
+  // Each recipe heading has a stable fragment that selects a language and
+  // task together. The first recipe in each language is its fallback.
   const recipes = all('#page-examples .recipe');
 
   function showExample(fragment) {
     const active = recipes.find(r => $('h2', r).id === fragment) || recipes[0];
     const { language, task, tools } = active.dataset;
+    // Preserve the current task across languages when the target SDK offers
+    // it. Updating a Map entry keeps the language picker in document order.
     const choices = new Map();
     for (const recipe of recipes) {
       recipe.classList.toggle('is-current', recipe === active);
@@ -178,6 +192,11 @@
     document.title = active.dataset.label + ' · ' + active.dataset.title + ' · Volts';
   }
 
+  /**
+   * Resolve #chapter or #chapter/heading against the current document.
+   * Reveal the containing chapter before measuring or focusing its target.
+   * Initial layout and font adjustments should leave keyboard focus alone.
+   */
   function route(first = false) {
     let [k, fragment] = location.hash.slice(1).split('/');
     if (k === 'main') {
@@ -221,6 +240,8 @@
     const a = e.target.closest('a[href^="#"]');
     if (!a || e.ctrlKey || e.metaKey) return;
     toggleMenu(false);
+    // A repeated link has no hashchange event. Treat it as an explicit
+    // request to return to the same heading after the reader has scrolled.
     if (a.hash === location.hash) {
       e.preventDefault();
       route()
@@ -232,6 +253,9 @@
     printer = id('printer'),
     entries = [];
 
+  // Build once on first search. A heading owns its following siblings up to
+  // the next heading. For examples, index the task and prose before the code
+  // so repeated SDK boilerplate cannot dominate the search results.
   function index() {
     for (const [k, [group, symbol, label]] of Object.entries(pages)) {
       const page = id('page-' + k);
@@ -283,6 +307,8 @@
         pos = s ? low.indexOf(s) : -1,
         start = pos < 50 ? 0 : pos - 45;
       const b = r.body.slice(start, start + 155);
+      // Find matches in plain text. Escaping first would shift the offsets
+      // for characters such as ampersands and split the highlighted word.
       let bit = escape(b);
       if (pos >= 0) bit = escape(b.slice(0, pos - start)) + '<mark>' + escape(b.slice(pos - start, pos - start + s.length)) + '</mark>' + escape(b.slice(pos - start + s.length));
       return '<a class="result" href="' + r.hash + '"><small>' + escape(r.group) + '</small><b>' + escape(r.title) + '</b><span>' + (start ? '…' : '') + bit + '</span></a>'
@@ -342,6 +368,8 @@
   all('.print-current').forEach(b => b.onclick = () => print(false));
   window.addEventListener('afterprint', () => document.body.classList.remove('entire'));
   route(true);
+  // A font swap can reflow earlier paragraphs. Realign deep links once the
+  // final line heights are known, using the hash that is current at that time.
   document.fonts.ready.then(() => {
     if (location.hash.includes('/')) route(true)
   });

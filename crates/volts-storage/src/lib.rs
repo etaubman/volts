@@ -1,10 +1,18 @@
-//! Durable partition format: WAL journal, checkpoints, recovery, replay, and work queues (R2+).
+//! A partition's write-ahead log (WAL), checkpoints and replay readers.
 //!
-//! Gate entry points live in [`gates`] (`verify_v17`–`verify_v19`, `verify_p05`, `verify_v21`, `verify_x06`, `verify_x08`).
-//! Binary layout constants: [`format::FORMAT_VERSION`].
+//! Start with [`DurablePartition::open`]. Recovery restores the newest readable
+//! checkpoint, replays later records and reopens the active segment for append.
+//! Check the partition's recovery status before serving the recovered rows.
 //!
-//! [`gates`]: crate::gates
-//! [`format::FORMAT_VERSION`]: crate::format::FORMAT_VERSION
+//! Choose a reader according to what the caller needs to establish.
+//!
+//! - [`journal::replay_dir_visit`] rebuilds state and reports gaps and damage.
+//! - [`journal::scan_entries_after`] reads a bounded range, for example to
+//!   advance a checkpoint shadow while the live writer continues.
+//! - [`journal::WalTailer`] keeps a byte position across polls and rotations.
+//!
+//! [`format`](mod@format) defines the on-disk bytes. [`gates`] exercises recovery, replay
+//! and queue behavior under controlled failures.
 
 #![forbid(unsafe_code)]
 

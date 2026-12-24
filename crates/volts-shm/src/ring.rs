@@ -1,4 +1,10 @@
-//! Cache-line aligned shared-memory ring (X12).
+//! Single-producer, single-consumer ring over a Linux memory-backed file.
+//!
+//! Both endpoints must agree on capacity and coordinate generation changes.
+//! The mapping starts with a reserved header area followed by fixed-size
+//! slots. Each slot has a little-endian length, four reserved bytes and up
+//! to [`MAX_FRAME`] payload bytes. The sequence counters publish ownership
+//! of slots between the two endpoints.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -18,6 +24,8 @@ struct RingHeader {
     _pad: [u8; CACHE_LINE - 24],
 }
 
+/// One mapping and its owned file descriptor. Keep the file at a fixed
+/// length for the lifetime of every mapping and use one writer and one reader.
 pub struct ShmRing {
     mmap: MmapMut,
     capacity: usize,
@@ -34,6 +42,7 @@ pub enum RingError {
 }
 
 impl ShmRing {
+    /// Create an empty ring in generation one. Capacity counts whole frames.
     pub fn create(capacity_frames: usize) -> std::io::Result<Self> {
         let frame_stride = MAX_FRAME + 8;
         let data_size = capacity_frames * frame_stride;
@@ -57,6 +66,10 @@ impl ShmRing {
         Ok(ring)
     }
 
+    /// Take ownership of an open, writable descriptor for an existing ring.
+    /// Pass a separately owned descriptor for each mapping. For a local peer,
+    /// duplicate the descriptor returned by [`Self::fd`] before handing it over.
+    /// The caller must supply the original capacity and a valid backing file.
     pub fn from_fd(fd: i32, capacity_frames: usize) -> std::io::Result<Self> {
         let frame_stride = MAX_FRAME + 8;
         let total = HEADER_SIZE + capacity_frames * frame_stride;
@@ -70,6 +83,7 @@ impl ShmRing {
         })
     }
 
+    /// Borrow the descriptor number. The ring closes it on drop.
     pub fn fd(&self) -> i32 {
         self.fd
     }
@@ -78,6 +92,8 @@ impl ShmRing {
         self.header().generation.load(Ordering::Acquire)
     }
 
+    /// Discard unread frames and restart the sequences at zero. Quiesce both
+    /// peers first because the generation and counters are separate atomic stores.
     pub fn bump_generation(&mut self) {
         self.header_mut().generation.fetch_add(1, Ordering::AcqRel);
         self.header_mut().producer_seq.store(0, Ordering::Release);
@@ -97,6 +113,8 @@ impl ShmRing {
         HEADER_SIZE + (slot as usize % self.capacity) * frame_stride
     }
 
+    /// Write one frame and return its one-based sequence. A saturated ring
+    /// leaves all unread frames in place so the producer can retry.
     pub fn push(&mut self, expected_generation: u64, payload: &[u8]) -> Result<u64, RingError> {
         if payload.len() > MAX_FRAME {
             return Err(RingError::InvalidLength);
@@ -116,10 +134,14 @@ impl ShmRing {
         dst[4..8].copy_from_slice(&0u32.to_le_bytes());
         dst[8..8 + payload.len()].copy_from_slice(payload);
         let seq = prod + 1;
+        // Publish only after the length and payload are complete. The reader
+        // acquires this counter before inspecting the slot.
         self.header_mut().producer_seq.store(seq, Ordering::Release);
         Ok(seq)
     }
 
+    /// Copy the oldest published frame. An invalid length leaves the read
+    /// position unchanged so the peer can stop and reestablish the ring.
     pub fn pop(&mut self, expected_generation: u64) -> Result<Vec<u8>, RingError> {
         let gen = self.generation();
         if gen != expected_generation {
@@ -138,6 +160,8 @@ impl ShmRing {
         }
         let mut out = vec![0u8; len];
         out.copy_from_slice(&src[8..8 + len]);
+        // Release the slot only after the copy. The producer may overwrite it
+        // as soon as it observes the advanced consumer sequence.
         self.header_mut()
             .consumer_seq
             .store(cons + 1, Ordering::Release);

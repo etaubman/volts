@@ -7,6 +7,8 @@ use volts_types::VoltsError;
 use crate::image::{digest_groups, GroupImage, CHUNK_GROUPS};
 use crate::record::{GroupAgg, GroupKey, TradeOrder};
 
+/// Track multiplicity as well as order. Retracting one of two equal minima
+/// must leave the other value available as the group minimum.
 #[derive(Debug, Default)]
 pub struct CountedValues {
     values: BTreeMap<i64, u64>,
@@ -41,6 +43,9 @@ struct GroupState {
     minmax: CountedValues,
 }
 
+/// Per-desk and currency totals with the last contribution of every order.
+/// Keeping the contribution lets a replacement move an order between groups
+/// without rescanning unrelated orders.
 #[derive(Debug, Default)]
 pub struct GroupedView {
     groups: BTreeMap<GroupKey, GroupState>,
@@ -56,6 +61,8 @@ impl GroupedView {
         self.source_watermark
     }
 
+    /// Last cut the owner has marked complete. A dependent join may still be
+    /// processing rows through the newer [`Self::source_watermark`].
     pub fn completed_watermark(&self) -> u64 {
         self.completed_watermark
     }
@@ -73,6 +80,8 @@ impl GroupedView {
         self.completed_watermark = w;
     }
 
+    /// Retract the previous quantity before applying the new one. For a delete
+    /// the stored contribution supplies both the old group and the quantity.
     pub fn apply_order(&mut self, offset: u64, order: &TradeOrder) -> Result<(), VoltsError> {
         self.source_watermark = offset;
         if let Some((old_key, old_qty)) = self.per_order.remove(&order.order_key) {

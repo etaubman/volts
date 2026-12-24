@@ -1,4 +1,8 @@
-//! Checkpoint serialize, validate, atomic install.
+//! Checkpoint files, their publication order and the partition manifest.
+//!
+//! Recovery discovers snapshots by final filename and descending cut.
+//! A crash between installing a snapshot and refreshing the manifest can
+//! therefore leave a recoverable snapshot newer than the manifest.
 
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
@@ -15,6 +19,8 @@ use crate::format::{
 use crate::journal::JournalError;
 use crate::producer::{ProducerKey, ProducerLedger};
 
+/// State captured at one inclusive cut. The next WAL record needed for
+/// state recovery has an offset greater than `cut_offset`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SnapshotBody {
     pub cut_offset: u64,
@@ -36,6 +42,9 @@ struct SnapshotBodyRef<'a> {
     extras: Option<&'a RowExtras>,
 }
 
+/// Install a snapshot without row extras. Keep the WAL needed to rebuild
+/// documents and expiration deadlines, or provide those fields explicitly
+/// through [`write_checkpoint_with_high_water`].
 pub fn write_checkpoint(
     dir: &Path,
     store: &OwnerStore,
@@ -45,7 +54,10 @@ pub fn write_checkpoint(
     write_checkpoint_with_high_water(dir, store, &ledger.export_high_water(), None, cut)
 }
 
-/// Like [`write_checkpoint`] with the ledger's producer high-water marks already exported.
+/// Install state and producer progress captured at the same `cut`.
+/// The caller must serialize writers for this cut because they share a
+/// temporary pathname. A failure after rename can leave the final file
+/// visible. Recovery validates candidates before using them.
 pub fn write_checkpoint_with_high_water(
     dir: &Path,
     store: &OwnerStore,
@@ -97,6 +109,8 @@ pub fn write_checkpoint_with_high_water(
     file.write_all(&(payload.len() as u64).to_le_bytes())?;
     file.write_all(&payload)?;
     file.write_all(&footer_buf)?;
+    // Flush the contents while the name still excludes this file from
+    // recovery. After rename, sync the directory entry where supported.
     file.sync_all()?;
     check(FailPoint::AfterCheckpoint)?;
     check(FailPoint::BeforeCheckpointRename)?;
@@ -106,7 +120,8 @@ pub fn write_checkpoint_with_high_water(
     Ok(final_path)
 }
 
-/// Remove older `checkpoint-*.snap` files, keeping the `retain` newest by cut offset.
+/// Keep the newest `retain` snapshots by cut offset. Zero disables pruning.
+/// Selection uses filenames alone, so verify the replacement before pruning.
 pub fn prune_checkpoints(dir: &Path, retain: usize) -> Result<(), JournalError> {
     if retain == 0 {
         return Ok(());
@@ -149,6 +164,9 @@ fn checkpoint_offset_from_name(name: &str) -> Option<u64> {
         .and_then(|s| s.parse().ok())
 }
 
+/// Decode one candidate and verify its magic, format version, footer CRC,
+/// cut and row count. The CRC covers the serialized footer with its checksum
+/// field zeroed. This reader does not recompute the store digest.
 pub fn load_checkpoint(path: &Path) -> Result<SnapshotBody, JournalError> {
     let mut file = File::open(path)?;
     let mut magic = [0u8; 4];
@@ -192,6 +210,8 @@ pub fn load_checkpoint(path: &Path) -> Result<SnapshotBody, JournalError> {
     Ok(body)
 }
 
+/// Return the highest cut named on disk. Use [`load_checkpoint`] to validate
+/// it, or iterate [`checkpoints_newest_first`] to try older candidates.
 pub fn newest_checkpoint(dir: &Path) -> Option<PathBuf> {
     checkpoints_newest_first(dir)
         .into_iter()
@@ -230,8 +250,8 @@ pub fn write_manifest(dir: &Path, manifest: &Manifest) -> Result<(), JournalErro
     Ok(())
 }
 
-/// Make a rename in `dir` durable. Directories cannot be opened for flushing on Windows,
-/// where the rename itself is the barrier.
+/// Flush a directory after a rename on Unix. Other targets skip this step
+/// and rely on the filesystem's rename semantics.
 pub fn sync_dir(dir: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     File::open(dir)?.sync_all()?;

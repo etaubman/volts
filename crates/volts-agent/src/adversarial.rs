@@ -1,7 +1,8 @@
 //! Adversarial prompt and payload hardening for agent / copilot publish paths.
 //!
-//! Rejects control-plane escalation, oversized bodies, and injection patterns before
-//! untrusted agent content reaches the broker hot path.
+//! The broker calls these checks on selected publish paths. Marker matching
+//! is a heuristic. Treat accepted text as untrusted data and authorize any
+//! resulting action independently of the text that requested it.
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -148,7 +149,8 @@ pub fn is_escalation_topic(topic: &str) -> bool {
     })
 }
 
-/// Strip disallowed ASCII control chars except tab/newline/carriage-return.
+/// Enforce the UTF-8 byte limit before removing control characters. Preserve
+/// tabs and line breaks, then screen the cleaned text for known markers.
 pub fn sanitize_text_field(input: &str, max_bytes: usize) -> Result<String, AdversarialError> {
     if input.len() > max_bytes {
         return Err(AdversarialError::CopilotTextTooLarge {

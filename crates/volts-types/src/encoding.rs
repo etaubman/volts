@@ -22,7 +22,22 @@ pub enum KeyEncodingError {
     InvalidUtf8,
 }
 
-/// Encode ordered key components into canonical bytes.
+/// Encode each component as a one-byte tag, a big-endian four-byte length
+/// and the original payload bytes. Lengths preserve boundaries even when
+/// text contains separators or a component is empty.
+///
+/// Supply the intended integer representation and valid UTF-8 text. This
+/// function copies payloads verbatim. The 256-byte limit includes five
+/// bytes of framing per component.
+///
+/// ```
+/// use volts_types::{decode_key, encode_key, KeyComponent::Utf8Text};
+///
+/// let key = encode_key(&[(&Utf8Text, b"orders"), (&Utf8Text, b"P-1048")])?;
+/// let parts = decode_key(&key)?;
+/// assert_eq!(parts[1].1, b"P-1048");
+/// # Ok::<(), volts_types::KeyEncodingError>(())
+/// ```
 pub fn encode_key(components: &[(&KeyComponent, &[u8])]) -> Result<Vec<u8>, KeyEncodingError> {
     let mut out = Vec::new();
     for (tag, payload) in components {
@@ -37,7 +52,9 @@ pub fn encode_key(components: &[(&KeyComponent, &[u8])]) -> Result<Vec<u8>, KeyE
     Ok(out)
 }
 
-/// Decode canonical bytes back into tagged components.
+/// Recover ordered, owned components and validate UTF-8 text. Integer
+/// payloads stay in byte form. Unknown tags and truncated component
+/// boundaries both return [`KeyEncodingError::InvalidTag`].
 pub fn decode_key(bytes: &[u8]) -> Result<Vec<(KeyComponent, Vec<u8>)>, KeyEncodingError> {
     if bytes.len() > MAX_KEY_BYTES {
         return Err(KeyEncodingError::TooLong);

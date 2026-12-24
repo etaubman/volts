@@ -9,7 +9,12 @@ const CACHE_PAD: usize = 64;
 #[derive(Debug, Clone, Copy)]
 pub struct ChannelError;
 
-/// Bounded single-producer single-consumer ring (capacity must be 1,2,3 or power of two >= 4).
+/// Bounded ring for one producer and one consumer. Capacities 1, 2, 3 and
+/// powers of two are supported.
+///
+/// Only one thread may call `push` at a time and only one may call `pop`.
+/// The counters publish completed operations but do not reserve a slot for
+/// competing callers. Use [`MpscBounded`] for multiple producers.
 pub struct SpscRing<T, const N: usize> {
     buffer: [UnsafeCell<MaybeUninit<T>>; N],
     head: AtomicUsize,
@@ -43,6 +48,7 @@ impl<T, const N: usize> SpscRing<T, N> {
         unsafe {
             (*self.buffer[idx].get()).write(value);
         }
+        // Publish the initialized slot to the consumer’s acquire load of tail.
         self.tail.store(tail.wrapping_add(1), Ordering::Release);
         Ok(())
     }
@@ -55,10 +61,13 @@ impl<T, const N: usize> SpscRing<T, N> {
         }
         let idx = head % N;
         let value = unsafe { (*self.buffer[idx].get()).assume_init_read() };
+        // The producer may reuse this slot once it observes the new head.
         self.head.store(head.wrapping_add(1), Ordering::Release);
         Some(value)
     }
 
+    /// Sample the two counters independently. During concurrent activity this
+    /// is an observation for diagnostics, never a reservation of available space.
     pub fn len(&self) -> usize {
         self.tail
             .load(Ordering::Acquire)
@@ -81,6 +90,9 @@ fn supported_capacity(n: usize) -> bool {
     n == 1 || n == 2 || n == 3 || n.is_power_of_two()
 }
 
+/// Mutex-protected queue with one credit per free slot. Queue operations
+/// check capacity under the lock so competing senders cannot spend one credit
+/// twice.
 #[derive(Debug)]
 pub struct MpscBounded<T> {
     inner: std::sync::Mutex<std::collections::VecDeque<T>>,

@@ -5,8 +5,12 @@ export type PatchedRow = {
 };
 
 /**
- * Incrementally update a tbody: reuse rows by data-key, patch cell HTML only when changed,
- * preserve order, trim excess rows. Use event delegation on tbody for row clicks.
+ * Reconcile a table body by stable, nonempty keys. Keep keys unique within a
+ * paint and the column layout stable across paints. Rows move in place, so
+ * delegate clicks to the table body and look up the current data by key.
+ *
+ * Each cell is assigned to innerHTML. Escape values from the broker before
+ * combining them with presentation markup.
  */
 export function patchTableBody(tbody: HTMLTableSectionElement, rows: PatchedRow[]): void {
   const byKey = new Map<string, HTMLTableRowElement>();
@@ -21,6 +25,8 @@ export function patchTableBody(tbody: HTMLTableSectionElement, rows: PatchedRow[
   }
 
   const used = new Set<string>();
+  // Rows before ref already match the requested order. Moving the next row
+  // here preserves its DOM identity across sort and filter changes.
   let ref: ChildNode | null = tbody.firstChild;
 
   for (const row of rows) {

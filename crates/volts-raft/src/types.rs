@@ -37,6 +37,9 @@ pub struct RequestVoteResponse {
     pub vote_granted: bool,
 }
 
+/// One replication probe. `prev_log_index` and `prev_log_term` identify
+/// the prefix the follower must already have or install. An empty suffix
+/// serves as a heartbeat. `leader_commit` can extend beyond this message.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppendEntries {
     pub term: Term,
@@ -49,6 +52,8 @@ pub struct AppendEntries {
     pub snapshot_digest: Option<String>,
 }
 
+/// On success, `match_index` is the last index this request verified.
+/// On failure the field is a hint and must never count toward a majority.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppendEntriesResponse {
     pub term: Term,
@@ -56,6 +61,8 @@ pub struct AppendEntriesResponse {
     pub match_index: u64,
 }
 
+/// A proposal fenced by the client's last observed leadership. Keep the
+/// payload stable across retries of the same client and idempotency key.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ClientWrite {
     pub client_id: String,

@@ -1,4 +1,9 @@
-//! Append-only segment writer with group commit batching.
+//! Append-only WAL segments and readers for recovery, range scans and live tailing.
+//!
+//! A segment starts with a 48-byte [`SegmentHeader`]. Each following record
+//! has its own length and checksum. Readers can encounter an incomplete record
+//! while the writer is appending. Only recovery with exclusive ownership may
+//! truncate the active segment.
 
 use std::collections::BTreeSet;
 use std::fs::{File, OpenOptions};
@@ -30,6 +35,12 @@ pub enum JournalError {
     Other(String),
 }
 
+/// Single writer for a partition directory.
+///
+/// Appending, writing buffered bytes to the file and syncing the file are
+/// separate steps. Inspect [`Self::sync_stats`] when reporting progress.
+/// Drop attempts a buffered write and discards errors. Call [`Self::sync`]
+/// explicitly when the caller needs to observe a final flush failure.
 pub struct JournalWriter {
     dir: PathBuf,
     generation: [u8; 16],
@@ -139,6 +150,12 @@ impl JournalWriter {
         self.background_sync = on;
     }
 
+    /// Open the newest segment for append, repairing an incomplete tail.
+    ///
+    /// Supply the last recovered offset as `start_offset`. A new segment
+    /// starts one offset later. An existing segment is scanned to establish
+    /// its own append position. This call can truncate files, so exclude
+    /// other writers and run the recovery scan first for diagnostics.
     pub fn open_or_create(
         dir: impl AsRef<Path>,
         generation: [u8; 16],
@@ -228,7 +245,9 @@ impl JournalWriter {
         Ok(())
     }
 
-    /// Write buffered records with a single `write` (no fsync).
+    /// Submit all buffered records to the file without requesting a sync.
+    /// A failed write may have transferred a prefix. The writer fences itself
+    /// because retrying the whole buffer could repeat bytes inside a record.
     pub fn write_buffered(&mut self) -> Result<(), JournalError> {
         if let Some(why) = &self.poisoned {
             return Err(JournalError::Other(format!("journal poisoned: {why}")));
@@ -251,6 +270,9 @@ impl JournalWriter {
         self.buffer.len()
     }
 
+    /// Append an entry at its caller-assigned offset. In deferred mode a
+    /// successful append can leave the entire record in memory. Use
+    /// [`Self::write_buffered`] before another reader needs to see it.
     pub fn append_entry(&mut self, entry: &JournalEntry) -> Result<(), JournalError> {
         self.append_with(entry.offset, |out| serde_json::to_writer(out, entry))
     }
@@ -265,6 +287,8 @@ impl JournalWriter {
             return Err(JournalError::Other(format!("journal poisoned: {why}")));
         }
         check(FailPoint::BeforeAppend)?;
+        // Reserve the length in place. A failed encoder can roll back to
+        // this boundary without discarding earlier records in the batch.
         let start = self.buffer.len();
         self.buffer.extend_from_slice(&[0u8; 4]);
         if let Err(e) = encode(&mut self.buffer) {
@@ -304,6 +328,8 @@ impl JournalWriter {
         Ok(())
     }
 
+    /// Drain buffered bytes and sync retired segments before the active file.
+    /// Return an error on the first failure so the owner can stop publishing.
     pub fn sync(&mut self) -> Result<(), JournalError> {
         self.write_buffered()?;
         check(FailPoint::BeforeSync)?;
@@ -360,6 +386,8 @@ impl JournalWriter {
         match result {
             Ok(()) => {
                 self.background_syncs += 1;
+                // An inline sync can overtake a queued background job.
+                // A late completion must never move the durable offset back.
                 self.synced_offset = self.synced_offset.max(through);
             }
             Err(e) => {
@@ -448,6 +476,8 @@ impl JournalWriter {
             .create_new(true)
             .write(true)
             .open(&self.segment_path)?;
+        // Rotation only changes the destination of future appends. In
+        // background mode the next sync still owes the old segment's bytes.
         let old = std::mem::replace(&mut self.file, next);
         if self.background_sync {
             self.retired.push(old);
@@ -608,6 +638,8 @@ impl Drop for JournalWriter {
     }
 }
 
+/// Apply a recorded state transition if the store can prepare it. Rejected
+/// and no-op records leave the store's committed offset unchanged.
 pub fn apply_entry_to_store(store: &mut OwnerStore, entry: &JournalEntry) {
     match &entry.outcome {
         JournalOutcome::Applied { .. } => {
@@ -619,6 +651,12 @@ pub fn apply_entry_to_store(store: &mut OwnerStore, entry: &JournalEntry) {
     }
 }
 
+/// Replay records strictly after the cut represented by `store`.
+///
+/// A successful scan can still report a missing range or checksum failure
+/// in [`ReplayStats`]. The store is mutated during the scan and can contain
+/// entries from later segments after a gap. Inspect the report before
+/// making the reconstructed state visible.
 pub fn replay_dir(
     dir: &Path,
     store: &mut OwnerStore,
@@ -630,8 +668,9 @@ pub fn replay_dir(
 /// [`replay_dir`], also handing each replayed entry to `visit` after it is applied, with
 /// its payload as the journaled JSON text (the entry's own `payload` is left `None`).
 ///
-/// Every record of every segment has its checksum verified. Records at or below
-/// `min_offset_exclusive`, which a checkpoint already covers, are not decoded further.
+/// Check the frame checksum before using the offset to skip a record
+/// covered by a checkpoint. The visitor also sees no-op records, so check
+/// [`JournalEntry::outcome`] before treating a record as a new revision.
 pub fn replay_dir_visit(
     dir: &Path,
     store: &mut OwnerStore,
@@ -673,6 +712,8 @@ pub fn replay_dir_visit(
                             off += 4 + len + 4;
                             continue;
                         }
+                        // The cut is already covered. Keep the first hole
+                        // even if a later segment reaches the expected head.
                         if entry.offset > reached + 1 {
                             stats.missing_after.get_or_insert(reached);
                         }
@@ -813,8 +854,14 @@ pub(crate) fn take_number<'a>(bytes: &'a [u8], prefix: &[u8]) -> Option<(u64, &'
     Some((number, &rest[end..]))
 }
 
-/// Stream committed journal entries with `after < offset <= through`, in offset order.
-/// `visit` returns `false` to stop early. Readers do not take the writer lock.
+/// Scan records with `after < offset <= through` without taking the writer lock.
+///
+/// The returned offset is the furthest record offered to `visit`, including
+/// the record for which it returned `false`, or `after` if none was offered.
+/// A partial or damaged frame can end a scan early. Compaction can also
+/// remove segments while the scan runs. A caller needing a complete range
+/// must check continuity and the final offset. Look at each record's
+/// outcome because a no-op can share an offset with a later applied write.
 pub fn scan_entries_after(
     dir: &Path,
     after: u64,
@@ -972,6 +1019,9 @@ pub struct WalTailer {
 }
 
 impl WalTailer {
+    /// Start after the last applied offset held by the consumer. The first
+    /// poll resolves the segment so retention can move between construction
+    /// and the first read.
     pub fn new(dir: impl Into<PathBuf>, after: u64) -> Self {
         Self {
             dir: dir.into(),
@@ -986,8 +1036,10 @@ impl WalTailer {
         self.last
     }
 
-    /// Up to `max` applied entries after [`Self::last_offset`]; empty when caught up.
-    /// Cheap when idle: one stat for the next segment and one read of the current tail.
+    /// Return up to `max` applied entries after [`Self::last_offset`].
+    /// An empty batch is a reason to poll again. It can also mean the reader
+    /// reached its byte budget while skipping older records. On [`WalGap`],
+    /// restore the missing history or restart from a newer snapshot.
     pub fn poll(&mut self, max: usize) -> Result<Vec<JournalEntry>, WalGap> {
         let mut out = Vec::new();
         self.advance(4 << 20, |last, payload| {
@@ -1125,6 +1177,9 @@ impl WalTailer {
                 }
                 break;
             }
+            // Advance past complete, consumed records only. A partial
+            // frame or a visitor with no room must see the same prefix on
+            // the next poll, even if the writer has rotated by then.
             self.pos += off as u64;
             if full || off < buf.len() || partial || !has_next {
                 return Ok(());
@@ -1144,6 +1199,9 @@ enum Next {
     Full,
 }
 
+/// Observations from a recovery scan. The last decoded offset can lie
+/// beyond a gap and can refer to a no-op. Use the store's committed offset
+/// for its applied position and check these flags separately.
 #[derive(Debug, Default, Clone)]
 pub struct ReplayStats {
     pub entries: u64,

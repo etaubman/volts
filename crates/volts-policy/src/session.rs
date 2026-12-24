@@ -32,6 +32,9 @@ impl SessionRegistry {
         self.sessions.get(id)
     }
 
+    /// Mark sessions from earlier epochs and count only newly invalidated
+    /// entries. Repeating the same barrier is safe. The caller owns the
+    /// corresponding connections and must stop any outstanding deliveries.
     pub fn invalidate_below_epoch(&mut self, barrier: AuthEpoch) -> usize {
         let mut n = 0;
         for s in self.sessions.values_mut() {

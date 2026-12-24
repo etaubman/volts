@@ -55,6 +55,11 @@ function num(v: unknown): number | undefined {
   return Number.isFinite(n) ? n : undefined;
 }
 
+/**
+ * Derive a display warning from the latest admin sample. Prior drops remain
+ * visible after the queue drains. The 75% threshold is local to the console
+ * and has no effect on the broker's configured overflow policy.
+ */
 export function subscriberStateKind(row: SubscriberRow): "healthy" | "degraded" | "slow" {
   if (row.disconnected || row.dropped > 0) {
     return "slow";

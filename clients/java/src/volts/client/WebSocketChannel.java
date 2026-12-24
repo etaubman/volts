@@ -10,7 +10,11 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
-/** One message of demand at a time. The JDK may split a text message over many callbacks. */
+/**
+ * Bridge JDK callbacks to the blocking reader. Demand is per callback, so
+ * fragmented messages require additional requests as each part arrives.
+ * After a complete message, only the reader grants demand for the next one.
+ */
 final class WebSocketChannel implements WebSocket.Listener, VoltsSession.Channel {
     private record Input(String text, IOException failure) {}
     // Leave a second slot for a terminal error following the last complete message.
@@ -19,6 +23,7 @@ final class WebSocketChannel implements WebSocket.Listener, VoltsSession.Channel
     WebSocket socket;
 
     @Override public CompletionStage<?> onText(WebSocket ws, CharSequence text, boolean last) {
+        // Apply the UTF-16 size limit to the assembled message, including earlier parts.
         if (text.length() > 1_048_576 - fragments.length()) {
             onError(ws, new IOException("Volts message exceeds size limit"));
         } else {

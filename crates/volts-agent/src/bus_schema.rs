@@ -108,7 +108,7 @@ pub struct SowKeyConvention {
     pub prefix: String,
     pub agent_id: String,
     pub suffix: String,
-    /// Optional VOLTS SOW topic this agent action targets (e.g. `orders`, `risk`).
+    /// Optional Volts SOW topic this agent action targets (e.g. `orders`, `risk`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target_sow_topic: Option<String>,
 }

@@ -3,6 +3,7 @@
 use serde_json::{json, Value};
 use volts_storage::ReceiptLevel;
 
+/// Outcome of the mutation, independent of how far the journal has synced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AckLevel {
     /// Committed at the ack's offset.
@@ -23,6 +24,9 @@ impl AckLevel {
     }
 }
 
+/// Receipt for one write. Check `level` before interpreting `offset` as a
+/// commit, then use `achieved` to decide if the local persistence requirement
+/// has been met. Subscriber delivery has a separate lifecycle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Ack {
     pub level: AckLevel,
@@ -51,10 +55,13 @@ impl Ack {
         }
     }
 
+    /// Return the commit offset for a new write or a recognized retry.
+    /// A failed condition can carry a nonzero topic head without applying a write.
     pub fn applied_offset(&self) -> Option<u64> {
         (self.level == AckLevel::Applied).then_some(self.offset)
     }
 
+    /// Encode offsets as decimal strings to preserve all 64 bits in JSON clients.
     pub fn to_value(self, rid: &str) -> Value {
         let mut v = json!({
             "op": "ACK",

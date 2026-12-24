@@ -18,6 +18,11 @@ export interface LinkHealth {
 const FEED_STALE_MS = 3_500;
 const LINK_SUSPECT_MS = 6_500;
 
+/**
+ * Evaluate elapsed time using a common millisecond clock. Missing progress
+ * marks the feed stale. A missing heartbeat takes priority and signals a gap.
+ * Recovery requires an explicit state transition from the caller.
+ */
 export function evaluateHealth(
   nowMs: number,
   health: LinkHealth,

@@ -1,4 +1,10 @@
-//! R5 comparative parity: differential harness (C02), decision (C03), perf lab (C04), stats (C05).
+//! Compare deterministic scenario observations and record gaps in evidence.
+//!
+//! [`run_differential_suite`] compares locally generated traces. The external
+//! adapter records whether an endpoint was configured. An external runner
+//! still has to produce the measurements needed for comparative claims.
+//! Inspect the individual verdicts in [`ClaimValidationReport`] before
+//! quoting a result.
 
 pub mod adapter;
 pub mod c07;

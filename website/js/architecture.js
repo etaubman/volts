@@ -1,5 +1,8 @@
 (() => {
   const all = sel => Array.from(document.querySelectorAll(sel));
+  // Match controls to panels by document order. When editing the diagram,
+  // move a component and its detail together. The trace below uses the same
+  // ordering convention for its clickable points and explanations.
   const nodes = all('[data-component]');
   const panels = all('[data-detail]');
   nodes.forEach((node, index) => node.addEventListener('click', () => {

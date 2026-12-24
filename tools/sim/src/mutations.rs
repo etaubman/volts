@@ -15,7 +15,9 @@ pub(crate) fn state_mutations(mut seed: u64) -> impl Iterator<Item = StateMutati
     })
 }
 
-/// Nth mutation for `seed` without materializing the full sequence.
+/// Return the zero-based mutation at `index`. This uses constant space
+/// but advances the generator from the beginning on each call. For a
+/// contiguous range, use [`generate_state_mutations`] once instead.
 pub fn generate_state_mutation_at(seed: u64, index: usize) -> StateMutation {
     let mut state = seed;
     for _ in 0..=index {

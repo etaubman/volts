@@ -1,5 +1,9 @@
 use crate::types::{Command, LogEntry, Term};
 
+/// A contiguous sequence of entries with absolute, one-based log indices.
+/// After snapshot installation the first retained entry marks the cut.
+/// Its original index and term let a follower match the next append even
+/// though the preceding entries have been discarded.
 #[derive(Debug, Clone, Default)]
 pub struct RaftLog {
     entries: Vec<LogEntry>,
@@ -15,6 +19,8 @@ impl RaftLog {
         self.entries.last().map(|e| e.term).unwrap_or(0)
     }
 
+    /// Term zero at index zero is the implicit predecessor of a new log.
+    /// Other indices outside the retained range have no known term.
     pub fn term_at(&self, index: u64) -> Option<Term> {
         if index == 0 {
             return Some(0);
@@ -24,6 +30,8 @@ impl RaftLog {
         self.entries.get(usize::try_from(pos).ok()?).map(|e| e.term)
     }
 
+    /// Assign consecutive indices after the current tail. The returned
+    /// proposals still need replication before they can be committed.
     pub fn append(&mut self, term: Term, cmds: Vec<Command>) -> Vec<LogEntry> {
         let mut out = Vec::with_capacity(cmds.len());
         for cmd in cmds {
@@ -39,6 +47,8 @@ impl RaftLog {
         out
     }
 
+    /// Discard the entry at `from_index` and every later entry. The node
+    /// must check the commit boundary before truncating a conflicting suffix.
     pub fn truncate_suffix(&mut self, from_index: u64) {
         let keep = self.entries.partition_point(|e| e.index < from_index);
         self.entries.truncate(keep);
@@ -47,11 +57,16 @@ impl RaftLog {
         }
     }
 
+    /// Clone retained entries starting at the inclusive absolute index.
+    /// A start before the retained range includes the snapshot marker.
     pub fn entries_from(&self, start: u64) -> Vec<LogEntry> {
         let pos = self.entries.partition_point(|e| e.index < start);
         self.entries[pos..].to_vec()
     }
 
+    /// Visit all retained entries through the inclusive upper bound.
+    /// This log stores no application cursor. A caller invoking the method
+    /// repeatedly must skip previously applied entries itself.
     pub fn committed_apply<F>(&self, up_to: u64, mut apply: F)
     where
         F: FnMut(&LogEntry),
@@ -63,6 +78,9 @@ impl RaftLog {
         }
     }
 
+    /// Replace the entire log with a no-op marker at the snapshot cut.
+    /// A cut of zero resets the log to empty. The caller installs the
+    /// matching application state and updates its commit position.
     pub fn install_snapshot_truncate(
         &mut self,
         last_included_index: u64,

@@ -1,4 +1,13 @@
-//! Volts cluster coordination, fault harness, and V23 gates (F10).
+//! In-process fault scenarios and versioned cluster metadata for Volts.
+//!
+//! [`ClusterSim`] drives three Raft models against a seeded message queue
+//! and temporary partition directories. [`verify_v23`] checks fault and
+//! membership scenarios. [`verify_x13`] runs a separate two-site model
+//! with virtual time and an asynchronous backlog.
+//!
+//! These gates test the models. Broker log shipping, leadership fencing,
+//! process recovery and deployment-specific failover need their own
+//! integration checks.
 
 pub mod fault;
 pub mod gates;

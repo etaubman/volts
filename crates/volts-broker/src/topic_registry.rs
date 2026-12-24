@@ -130,11 +130,12 @@ impl TopicRegistry {
         &self.default_topic
     }
 
-    // lock order: never hold one engine `RwLock` guard while `.await`ing another engine.
+    /// Return the eagerly opened engine used for an omitted or empty topic name.
     pub fn default_engine(&self) -> SharedEngine {
         self.default_engine.clone()
     }
 
+    /// List open topics in name order. Unopened directories on disk are omitted.
     pub async fn list_topics(&self) -> Vec<String> {
         let mut names = vec![self.default_topic.clone()];
         names.extend(self.extra.list_topic_names());
@@ -143,7 +144,9 @@ impl TopicRegistry {
         names
     }
 
-    // lock order: callers must release any engine guard before locking engines from this list.
+    /// Collect handles to the currently open engines. The handles do not freeze
+    /// topic state. Release each engine guard before awaiting the next lock to
+    /// avoid a cycle between concurrent multi-topic operations.
     pub async fn all_engines(&self) -> Vec<SharedEngine> {
         let mut engines = vec![self.default_engine.clone()];
         engines.extend(self.extra.all_engines());

@@ -30,7 +30,15 @@ class _Snapshot:
 
 
 class VoltsSession:
-    """One reader routes request replies, snapshot batches and live deliveries."""
+    """An asynchronous Volts session for one connection on one event loop.
+
+    Prefer `async with VoltsSession(url) as session`. A background reader
+    routes concurrent commands by request ID and snapshots by subscription ID.
+    Use one consumer for live deliveries across all subscriptions.
+
+    The timeout applies to opening and to each request. Bound live reads
+    separately with `asyncio.timeout`. Use a secure WebSocket for credentials.
+    """
 
     def __init__(
         self, url: str, *, client: str = "python-sdk", timeout: float = 10,
@@ -56,6 +64,10 @@ class VoltsSession:
         await self.close()
 
     async def open(self, rid: str = "hello-1") -> Frame:
+        """Open the socket and return the v1 WELCOME with negotiated limits.
+
+        Create a new session for each connection, including after a disconnect.
+        """
         if self._reader is not None:
             raise RuntimeError("create a new VoltsSession for each connection")
         self._ws = await websockets.connect(
@@ -93,6 +105,8 @@ class VoltsSession:
             for future in self._pending.values():
                 if not future.done():
                     future.set_exception(error)
+            # Deliver earlier events before surfacing the terminal condition.
+            # The reserved queue slot makes shutdown independent of consumers.
             self._events.put_nowait(None)
             await self._ws.close()
 
@@ -104,6 +118,8 @@ class VoltsSession:
             if op == "ERROR":
                 pending.set_exception(VoltsError(msg))
             elif op == "ACCEPTED" and snapshot and snapshot.result is pending:
+                # ACCEPTED binds the subscription generation. The waiting
+                # coroutine needs all rows, so resolve it only at SNAPSHOT_END.
                 snapshot.epoch = msg["epoch"]
             else:
                 pending.set_result(msg)
@@ -149,6 +165,8 @@ class VoltsSession:
             if sid in self._snapshots:
                 raise ValueError("snapshot already in progress")
             self._snapshots[sid] = _Snapshot(future)
+        # Register both routes before yielding to send. A fast peer may finish
+        # the whole snapshot before the sending coroutine runs again.
         self._pending[rid] = future
         try:
             async with asyncio.timeout(self._timeout):
@@ -167,7 +185,12 @@ class VoltsSession:
         self, sid: str, topic: str = "orders", *, where: str | None = None,
         rid: str | None = None,
     ) -> list[Frame]:
-        """Return snapshot rows at SNAPSHOT_END and keep the subscription live."""
+        """Collect matching rows in memory and leave the subscription live.
+
+        Use a distinct `sid` for each active subscription. Return the row list
+        at SNAPSHOT_END, including an empty list if no rows match. Live changes
+        can already be queued when this call returns. Read them with `receive`.
+        """
         frame = {
             "op": "SUBSCRIBE", "rid": uuid4().hex if rid is None else rid, "sid": sid,
             "topic": topic, "mode": "snapshot_live",
@@ -177,7 +200,11 @@ class VoltsSession:
         return await self._request(frame, "SNAPSHOT_END")
 
     async def unsubscribe(self, sid: str) -> Frame:
-        """End this snapshot subscription and return the request ACK."""
+        """Stop a completed snapshot's live feed and return the request ACK.
+
+        The reader routes END through the event queue. The request uses the
+        epoch saved by `subscribe_sow` so it targets that subscription generation.
+        """
         if sid not in self._epochs:
             raise ValueError("unknown subscription")
         ack = await self._request({
@@ -190,14 +217,24 @@ class VoltsSession:
     async def publish(
         self, key: str, data: Frame, *, topic: str = "orders", rid: str | None = None,
     ) -> Frame:
-        """Wait for this write's ACK, retaining any earlier live deliveries."""
+        """Publish a full document and return its matching ACK.
+
+        The ACK includes the commit offset and achieved durability. A live
+        event may reach the queue first. A timeout leaves the write outcome
+        uncertain. If supplied, `rid` must be nonempty and unique while pending.
+        """
         return await self._request({
             "op": "PUBLISH", "rid": uuid4().hex if rid is None else rid, "topic": topic,
             "key": key, "data": data,
         }, "ACK")
 
     async def receive(self) -> Frame:
-        """Return the next unsolicited frame, waiting until data or disconnect."""
+        """Read the oldest unsolicited frame across all subscriptions.
+
+        Route by `sid` and `op`. If the 1,024-event queue overflows, the reader
+        closes the socket. After draining earlier frames this method raises
+        `BufferError`. Reconnect and take a fresh snapshot to restore the view.
+        """
         if self._reader is None:
             raise ConnectionError("Volts session is not open")
         msg = await self._events.get()
@@ -209,6 +246,11 @@ class VoltsSession:
         return msg
 
     async def on_data(self, handler: Callable[[Frame], None]) -> None:
+        """Consume events with a synchronous callback, skipping ACK and PONG.
+
+        This shares the queue used by `receive`. Keep callbacks brief so the
+        reader can make progress. Handler exceptions propagate to the caller.
+        """
         while True:
             try:
                 msg = await self.receive()
@@ -220,6 +262,7 @@ class VoltsSession:
                 handler(msg)
 
     async def close(self) -> None:
+        """Close the socket and wait for the reader to settle pending requests."""
         if self._ws is not None:
             await self._ws.close()
         if self._reader is not None:

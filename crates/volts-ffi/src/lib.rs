@@ -1,4 +1,8 @@
 //! C ABI for blocking WebSocket sessions and binary frame decoding.
+//!
+//! Session handles own their strings. The codec functions instead copy bytes
+//! into caller-provided buffers. Read [`volts_last_error`] on the calling
+//! thread immediately after a failure. Successful calls preserve the last error.
 
 #![allow(clippy::manual_c_str_literals)]
 
@@ -37,7 +41,12 @@ pub extern "C" fn volts_last_error() -> *const c_char {
     LAST_ERROR.with_borrow(|message| message.as_ref().map_or(ptr::null(), |s| s.as_ptr()))
 }
 
-/// Decode a `flux.bin.v1` frame. Returns payload length or negative error code.
+/// Decode a `flux.bin.v1` frame and return its payload length in bytes.
+///
+/// The payload is length-delimited. No trailing NUL is written. A null
+/// destination skips the copy but must still declare sufficient capacity.
+/// Returns `-1` for null input, `-2` for insufficient capacity, `-3` for an
+/// incomplete frame and `-4` for a decoding error.
 ///
 /// # Safety
 /// Non-null `data` must point to `len` valid bytes. Non-null `out_payload`
@@ -82,7 +91,8 @@ pub unsafe extern "C" fn volts_decode_frame(
     }
 }
 
-/// Write golden welcome frame into `out` if capacity suffices. Returns frame length or negative error.
+/// Copy the binary `WELCOME` fixture and return its frame length.
+/// Capacity is checked even for a null output. Insufficient space returns `-2`.
 ///
 /// # Safety
 /// `out` must point to `out_cap` writable bytes when non-null.
@@ -101,7 +111,10 @@ pub unsafe extern "C" fn volts_golden_welcome_frame(out: *mut u8, out_cap: usize
     frame.len() as isize
 }
 
-/// Validate UTF-8 JSON payload starts with WELCOME op. Returns 0 on success.
+/// Check the `op` field of a UTF-8 JSON document. Returns zero for `WELCOME`.
+///
+/// Callers converting a decoded binary payload must reject embedded NUL
+/// bytes and append a terminator before passing the resulting C string.
 ///
 /// # Safety
 /// Non-null `payload` must point to a readable, NUL-terminated byte string.

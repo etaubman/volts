@@ -121,10 +121,14 @@ impl BrokerConfig {
         }
     }
 
+    /// Check the selected policy settings. Opening the actual TLS files,
+    /// principal store and durable partition happens separately at startup.
     pub fn validate_profile(&self) -> Result<(), Vec<String>> {
         self.runtime.validate()
     }
 
+    /// Select runtime defaults. Supply listener credentials separately and
+    /// apply explicit capacity overrides after choosing the profile.
     pub fn with_profile(mut self, profile: RuntimeProfile) -> Self {
         let dev_profile = profile == RuntimeProfile::Dev;
         self.runtime = match profile {
@@ -141,6 +145,8 @@ impl BrokerConfig {
         self
     }
 
+    /// Set retention, key count and queue capacity together. This overwrites
+    /// earlier values for those three limits.
     pub fn apply_memory_profile(mut self, memory: VoltsMemoryProfile) -> Self {
         self.memory = memory;
         self.volatile_retention_entries = memory.volatile_retention_entries;

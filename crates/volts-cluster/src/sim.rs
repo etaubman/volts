@@ -29,6 +29,9 @@ pub struct ClusterNode {
     pub snapshot_install_interrupted: bool,
 }
 
+/// Driver for a simulated election and replication run. Each node owns
+/// a temporary storage fixture and a separate in-memory Raft log. The
+/// network carries proposals containing state digests between models.
 pub struct ClusterSim {
     pub metadata: ClusterMetadata,
     pub nodes: HashMap<u32, ClusterNode>,
@@ -85,6 +88,8 @@ impl ClusterSim {
         })
     }
 
+    /// Find a node that currently considers itself leader. This local
+    /// role check alone establishes neither reachability nor a majority.
     pub fn leader_id(&self) -> Option<u32> {
         self.nodes
             .values()
@@ -92,6 +97,9 @@ impl ClusterSim {
             .map(|n| n.raft.id)
     }
 
+    /// Advance node timers, dispatch one network step and sample each
+    /// node's uncommitted suffix length. The lag sample compares a node's
+    /// own last index with its commit index.
     pub fn tick_cluster(&mut self) {
         for id in self.nodes.keys().copied().collect::<Vec<_>>() {
             let actions = {
@@ -131,6 +139,9 @@ impl ClusterSim {
         self.handle_local_vote(from, term);
     }
 
+    // The election shortcut asks voters directly in addition to sending
+    // simulated messages. A link partition affects queued traffic, but
+    // cannot suppress these synchronous calls.
     fn handle_local_vote(&mut self, candidate: u32, term: u64) {
         let cand_last_index = self.nodes.get(&candidate).unwrap().raft.log.last_index();
         let cand_last_term = self.nodes.get(&candidate).unwrap().raft.log.last_term();
@@ -200,6 +211,12 @@ impl ClusterSim {
         }
     }
 
+    /// Write a row to a local partition fixture, then propose its digest
+    /// through Raft. A local write can therefore precede a rejected proposal.
+    ///
+    /// Return `None` if no leader was found. Otherwise the returned response
+    /// reflects the initial proposal, before the four network steps below.
+    /// Inspect node commit positions to observe subsequent progress.
     pub fn client_write_on_leader(
         &mut self,
         row: OrderRow,
@@ -259,6 +276,8 @@ impl ClusterSim {
         }
     }
 
+    /// Resume the existing in-memory node after a simulated crash. Its log
+    /// stays in the model throughout this operation.
     pub fn restart_node(&mut self, id: u32) {
         self.net.crash_node(id, false);
         if let Some(n) = self.nodes.get_mut(&id) {
@@ -267,6 +286,9 @@ impl ClusterSim {
         }
     }
 
+    /// Return a digest shared by a strict majority of configured voters
+    /// at their latest application point. Nodes without a digest contribute
+    /// no vote but still count toward the required majority.
     pub fn majority_committed_digest(&self) -> Option<String> {
         let mut counts: HashMap<String, usize> = HashMap::new();
         let voters = match &self.metadata {
@@ -284,6 +306,8 @@ impl ClusterSim {
             .map(|(d, _)| d)
     }
 
+    /// Count digest entries accumulated by the selected node. Compare
+    /// samples before and after isolation to measure changes during a fault.
     pub fn minority_authoritative_writes(&self, minority: u32) -> usize {
         self.nodes
             .get(&minority)
@@ -297,6 +321,8 @@ impl ClusterSim {
         }
     }
 
+    /// Stage the expanded voter set in V2 metadata. The simulated nodes
+    /// continue using their current voters until [`Self::complete_membership_joint`].
     pub fn begin_membership_joint(&mut self, add: u32) {
         if let ClusterMetadata::V2(ref mut m) = self.metadata {
             let mut joint = m.voters.clone();
@@ -342,6 +368,8 @@ impl ClusterSim {
         }
     }
 
+    /// Clear the simulated interruption and copy the leader's latest digest
+    /// when available. Actual checkpoint transfer is outside this model.
     pub fn resume_snapshot_install(&mut self, node: u32) {
         let leader_digest = self.leader_id().and_then(|leader| {
             self.nodes

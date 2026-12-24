@@ -12,6 +12,12 @@ pub struct ProducerOutcome {
     pub duplicate_of: Option<u64>,
 }
 
+/// In-memory outcomes for partition-owned writes. The FIFO drives eviction
+/// and the index supports exact retry lookups. High-water entries use a
+/// sequence of zero to identify a producer session and partition.
+///
+/// The broker tracks its own client retries in [`crate::extras::ProducerWindow`]
+/// when the partition runs in journal-only mode.
 #[derive(Debug, Clone)]
 pub struct ProducerLedger {
     max_entries: usize,
@@ -43,6 +49,8 @@ impl ProducerLedger {
         }
     }
 
+    /// Identify a serialized mutation for exact-key retry comparisons.
+    /// Optional delivered documents and expiration data are outside this digest.
     pub fn digest_mutation(mutation: &StateMutation) -> String {
         let bytes = serde_json::to_vec(mutation).unwrap_or_default();
         hex::encode(Sha256::digest(bytes))
@@ -80,6 +88,8 @@ impl ProducerLedger {
             .collect()
     }
 
+    /// Record a new outcome after lookup. The byte budget estimates the
+    /// cost of retained outcomes and excludes the per-session high-water map.
     pub fn record(&mut self, key: ProducerKey, outcome: ProducerOutcome) {
         let size = key.producer_id.len() + outcome.digest.len() + 32;
         let lane = ProducerKey {

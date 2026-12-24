@@ -1,4 +1,4 @@
-/** Fixed-capacity FIFO buffer; drops oldest entries on overflow. */
+/** Fixed-capacity FIFO that drops its oldest entries on overflow. */
 export class RingBuffer<T> {
   private readonly cap: number;
   private items: T[] = [];
@@ -26,6 +26,10 @@ export class RingBuffer<T> {
     this.items = [];
   }
 
+  /**
+   * Copy membership and order so eviction can continue during display pause.
+   * The items are shared with the live buffer. Treat them as immutable.
+   */
   snapshot(): T[] {
     return this.toArray();
   }

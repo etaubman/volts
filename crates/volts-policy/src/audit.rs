@@ -20,6 +20,9 @@ pub struct AuditLog {
 }
 
 impl AuditLog {
+    /// Append an event to the in-memory chain. Supply safe metadata only.
+    /// The detail substitution covers the literal substring `secret` and leaves
+    /// other fields intact. Omit bearer values and raw request bodies.
     pub fn append(
         &mut self,
         epoch: u64,
@@ -81,6 +84,9 @@ impl AuditLog {
         self.entries.is_empty()
     }
 
+    /// Rebuild the log from entries that verify against the last accepted
+    /// hash. Invalid entries are skipped. Compare the restored length with
+    /// the supplied count when recovery requires a complete history.
     pub fn restore(entries: Vec<AuditEntry>) -> Self {
         let mut log = Self::default();
         for e in entries {

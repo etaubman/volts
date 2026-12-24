@@ -4,7 +4,9 @@ use crate::binary::{
     extensions_encoded, BinaryError, CommandCode, ExtensionField, HEADER_LEN, MAJOR_VERSION,
 };
 
-/// Reusable output buffer for length-prefixed frames (avoids per-message `Vec` allocation).
+/// Reusable destination for encoded frames. Each successful call replaces
+/// the previous bytes while retaining capacity for the next frame. The
+/// extensions are encoded separately before resizing the destination.
 #[derive(Debug, Default)]
 pub struct ReusableFrameBuffer {
     inner: Vec<u8>,
@@ -80,7 +82,16 @@ pub struct BorrowedFrame<'a> {
     pub payload: &'a [u8],
 }
 
-/// Fast parse when the caller already holds a full frame in a reusable buffer.
+/// Borrow a payload from an already framed buffer. This path skips the
+/// extension block by length and passes the command byte through unchanged.
+/// Use [`crate::decode_binary_frame`] to validate a new stream or inspect
+/// individual extension boundaries.
+///
+/// # Panics
+///
+/// The caller must supply the four-byte extension length after the fixed
+/// header. A buffer of 40 to 43 bytes can panic if it passes the initial
+/// checks. Keep at least 44 bytes available before calling this function.
 pub fn parse_borrowed(buffer: &[u8]) -> Result<BorrowedFrame<'_>, BinaryError> {
     if buffer.len() < HEADER_LEN {
         return Err(BinaryError::TooShort);

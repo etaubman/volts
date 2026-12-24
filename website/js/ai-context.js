@@ -1,6 +1,6 @@
-// "Use with AI": lets a visitor hand the Volts User Guide to an AI assistant.
-// Serves the dialog opened by the header button.
-// Everything is same-origin, so the site's CSP stays unchanged.
+// The dialog copies text for the visitor to share. Fetch the export relative
+// to this deployment so local previews use the matching guide. The prompt
+// and share link use the public URL so they work outside the preview.
 (() => {
   'use strict';
   const BASE = 'https://volts.ethantaubman.com/';
@@ -48,6 +48,8 @@
     }
   }
 
+  // Opening the dialog starts the download. A click during that download
+  // shares its promise. Clear a failed attempt so the next click can retry.
   function loadGuide() {
     if (guideText !== null) return Promise.resolve(guideText);
     if (!guidePromise) {
@@ -61,6 +63,8 @@
 
   function showSize(t) {
     const kb = new Blob([t]).size / 1024;
+    // The character count gives a rough context estimate. Actual token
+    // counts vary with the model and with the amount of code in the guide.
     const tokens = Math.round(t.length / 4 / 1000);
     sizeNote.textContent = 'Full guide: ' + Math.round(kb) + ' KB of Markdown, roughly ' + tokens + 'k tokens.';
   }
@@ -90,7 +94,8 @@
     if (opener && opener.focus) opener.focus({ preventScroll: true });
   });
 
-  // Backdrop click closes the dialog.
+  // Clicks on empty dialog padding and the backdrop both target the dialog.
+  // Use its bounds to distinguish them.
   dialog.addEventListener('click', (e) => {
     if (e.target !== dialog) return;
     const r = dialog.getBoundingClientRect();
@@ -119,8 +124,8 @@
     btn.disabled = true;
     try {
       const t = await loadGuide();
-      // Clipboard write must follow the click closely; Safari can drop it after an await,
-      // so fall back to selecting nothing and reporting the failure.
+      // A slow download can outlast browser permission for this gesture.
+      // Report success only after one of the clipboard methods succeeds.
       const ok = await copyText(t);
       flash(btn, ok ? 'Copied!' : 'Copy failed');
       say(ok ? 'Full guide copied as Markdown.' : 'Copy failed. Open llms-full.txt and copy it from there.');

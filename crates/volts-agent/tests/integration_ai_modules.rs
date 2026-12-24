@@ -1,4 +1,4 @@
-//! Integration coverage across AI-native VOLTS modules.
+//! Integration coverage across AI-native Volts modules.
 
 use volts_agent::{
     advise_slow_consumers, build_query_snapshot, diff_time_slice, explain_broker_health,

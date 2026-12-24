@@ -59,6 +59,11 @@ function formatFreshness(ts: number | null | undefined): string {
   return `${Math.floor(ageSec / 60)}m ago`;
 }
 
+/**
+ * Present connectivity from this browser's perspective. When available,
+ * live path checks take precedence over cached leader or role data.
+ * Confirm writer ownership separately before routing any publications.
+ */
 export function clusterTopologyFromInputs(input: ClusterTopologyInputs): ClusterTopologyVm {
   const { clusterRaw, wsUrl, metrics, monitor, paths } = input;
   const disabled =
@@ -107,6 +112,8 @@ export function clusterTopologyFromInputs(input: ClusterTopologyInputs): Cluster
 
   const committed = num(metrics?.committed);
   const transmitted = num(metrics?.transmitted);
+  // One commit can fan out to multiple deliveries. A negative difference
+  // is possible, so use queue depth to assess backlog.
   const delta =
     committed !== null && transmitted !== null ? committed - transmitted : null;
 

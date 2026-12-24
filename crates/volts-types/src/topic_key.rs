@@ -1,11 +1,11 @@
-//! Pre-parsed topic names for fast routing (Wave 9).
-//!
-//! [`TopicKey`] interns the topic string once and keeps a stable hash for sharded maps.
+//! Topic names shared across routing decisions. Clones share the name's
+//! allocation and reuse the cached hash. Persist the name when a topic
+//! must survive a restart because the hasher can change across Rust releases.
 
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-/// Interned topic identifier used on the publish/subscribe hot path.
+/// A shared topic name and its precomputed routing hash.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TopicKey {
     name: Arc<str>,
@@ -23,7 +23,9 @@ impl TopicKey {
         &self.name
     }
 
-    /// Shard selector in `0..shard_count` (power-of-two shard counts recommended).
+    /// Select a shard in `0..shard_count` using the low bits of the hash.
+    /// The count must be a nonzero power of two. Other counts leave shards
+    /// unreachable and trip the assertion in debug builds.
     pub fn shard_index(&self, shard_count: usize) -> usize {
         debug_assert!(shard_count.is_power_of_two());
         (self.route_hash as usize) & (shard_count - 1)

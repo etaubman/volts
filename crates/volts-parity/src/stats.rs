@@ -44,6 +44,9 @@ pub struct PairedSelfCheck {
     pub pass: bool,
 }
 
+/// Evaluate each cell separately from the paired self-consistency check.
+/// A report can pass while correctly rejecting a comparison that lacks
+/// reference data. Consumers should inspect the requested cell’s verdict.
 pub fn validate_claims(
     claims: &[ClaimRequest],
     seed: u64,

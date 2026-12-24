@@ -1,6 +1,9 @@
 (() => {
   const $ = s => document.querySelector(s),
     all = s => [...document.querySelectorAll(s)];
+  // data-col indexes each measurement's data-values. Column zero is a rate,
+  // column one is reserved for delivered throughput, and the remaining
+  // columns are latency percentiles. Each selection gets its own scale.
   for (const button of all('.buttonset button')) button.onclick = () => {
     const k = +button.dataset.col,
       rows = all('.measure'),
@@ -48,6 +51,9 @@
   zoom.onclick = () => fit(!stage.classList.contains('actual'));
   target.onclick = e => {
     if (stage.classList.contains('actual')) return fit();
+    // Convert the click to source pixels before changing the layout. The
+    // fitted image can have empty space on either axis, so remove the
+    // centered margins before reversing the scale and centering the scroll.
     const r = target.getBoundingClientRect(),
       f = Math.min(r.width / 1920, r.height / 1280);
     const u = (e.clientX - r.left - (r.width - 1920 * f) / 2) / f,
@@ -55,6 +61,8 @@
     fit(true);
     stage.scrollTo(u - stage.clientWidth / 2, v - stage.clientHeight / 2);
   };
+  // Arrow navigation belongs to the open viewer. Keep the document's search
+  // shortcuts from opening a second modal on top of it.
   modal.addEventListener('keydown', e => {
     if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
       e.preventDefault();

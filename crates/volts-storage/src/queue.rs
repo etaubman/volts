@@ -69,6 +69,9 @@ impl DurableQueue {
         });
     }
 
+    /// Claim up to `limit` unacknowledged items eligible at `now_ns`. Lower
+    /// numeric priorities are considered first. Return the resulting lease
+    /// tokens to the consumer so it can identify this particular delivery.
     pub fn claim_eligible(
         &mut self,
         consumer: &str,
@@ -77,6 +80,9 @@ impl DurableQueue {
         limit: usize,
     ) -> Vec<Lease> {
         let mut out = Vec::new();
+        // Priority comes before eligibility in the heap. A scheduled or
+        // leased item at the head must not hide a ready item further down.
+        // Reinsert skipped candidates only after this claim pass finishes.
         let mut temp = Vec::new();
         while out.len() < limit {
             let Some(top) = self.backlog.pop() else {

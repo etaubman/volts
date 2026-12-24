@@ -5,6 +5,8 @@ use volts_model::{
 };
 use volts_sim::{canonical_logical_digest, generate_logical_records, golden_rows, SynthConfig};
 
+/// Dispatch an exact gate ID. Keep unknown IDs on the error path so a typo
+/// in a workflow cannot produce a successful run without executing a check.
 pub fn run(id: &str) -> Result<()> {
     if let Some(rest) = id.strip_prefix('X') {
         if rest.len() == 2 && rest.chars().all(|c| c.is_ascii_digit()) {

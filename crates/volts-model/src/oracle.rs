@@ -7,6 +7,9 @@ use crate::filter::Filter;
 use crate::record::{OrderRow, StateMutation};
 use crate::store::{transitions_for_mutation as store_trans, OwnerStore};
 
+/// Preview changes to a single filtered view using the pre-write state.
+/// Invalid and ineffective mutations both yield an empty list here. Use
+/// [`PartitionOracle::commit`] when validation errors must reach the caller.
 pub fn transitions_for_mutation(
     state: &OracleState,
     filter: &Filter,
@@ -21,6 +24,8 @@ pub fn transitions_for_mutation(
     store_trans(state.inner(), filter, offset, &prepared)
 }
 
+/// Apply an already ordered mutation to the store alone. Callers supply
+/// the offset and must collect any transitions before replacing the old row.
 pub fn apply_mutation_to_store(state: &mut OracleState, offset: u64, mutation: StateMutation) {
     if let Some(prepared) = state.inner_mut().try_prepare(&mutation).ok().flatten() {
         state.inner_mut().apply_prepared(offset, prepared);
@@ -150,6 +155,11 @@ impl PartitionOracle {
         out
     }
 
+    /// Accept the next contiguous offset and return changes visible to this filter.
+    ///
+    /// An already applied offset is idempotent. A gap is an error. An empty
+    /// result can also mean the write changed a row outside this view, so use
+    /// the state’s committed offset to track progress.
     pub fn commit(
         &mut self,
         offset: u64,
@@ -179,11 +189,14 @@ impl PartitionOracle {
         let Some(prepared) = self.state.inner().try_prepare(&mutation)? else {
             return Ok(vec![]);
         };
+        // Evaluate membership before overwriting the old row. A transition
+        // from matching to nonmatching needs that row to emit a filter exit.
         let transitions = transitions_for_mutation(&self.state, &self.filter, offset, &mutation);
         self.state.inner_mut().apply_prepared(offset, prepared);
         Ok(transitions)
     }
 
+    /// Simulate rejection for conformance traces without consuming an offset.
     pub fn reject_without_advance(
         &mut self,
         mutation: &StateMutation,
@@ -228,12 +241,18 @@ pub struct ReplayResult {
 }
 
 impl PartitionOracle {
+    /// Materialize the current view in key order. The supplied cut labels
+    /// these rows. Pass the current committed offset, since this method does
+    /// not reconstruct historical state.
     pub fn snapshot_visible_at_current(&self, cut_offset: u64) -> SnapshotResult {
         let mut rows: Vec<_> = self.materialized_visible().into_values().collect();
         rows.sort_by(|a, b| a.key.cmp(&b.key));
         SnapshotResult { cut_offset, rows }
     }
 
+    /// Replay a fixture after `applied_offset` into this oracle’s existing state.
+    /// Seed the oracle through that offset first. This helper collects successful
+    /// transitions only. Call [`Self::commit`] directly to inspect rejected entries.
     pub fn replay_from(
         &mut self,
         applied_offset: u64,

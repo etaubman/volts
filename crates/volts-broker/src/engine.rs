@@ -47,7 +47,7 @@ use volts_storage::ReceiptLevel;
 
 /// Per-topic ceiling; per-session limits are enforced by the protocol layer.
 pub const MAX_TOPIC_SUBSCRIPTIONS: usize = 100_000;
-/// Rows per SOW `ROWS` frame (keeps frames well under the 1 MiB client limit).
+/// Row-count ceiling for one snapshot frame. A separate byte budget can end it earlier.
 pub const SNAPSHOT_CHUNK_ROWS: usize = 1_000;
 /// Document bytes after which a `ROWS` frame is sent short of its row limit. The row that
 /// crosses it is the frame's last, so one oversized row travels in a frame of its own size.
@@ -111,6 +111,17 @@ impl ConflationOptions {
     }
 }
 
+/// Starting position for an exclusive replay range. A retained history can
+/// begin after offset one, so a replay alone may omit unchanged keys.
+///
+/// ```
+/// use volts_broker::Bookmark;
+/// use serde_json::json;
+///
+/// let saved = Bookmark::parse(&json!({"0": "42"})).unwrap();
+/// assert_eq!(saved.after_offset(50), 42);
+/// assert_eq!(Bookmark::Now.after_offset(50), 50);
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Bookmark {
     /// Replay the full retained history.
@@ -149,6 +160,9 @@ impl Bookmark {
         }
     }
 
+    /// Resolve the exclusive lower bound against a topic head. Future offsets
+    /// clamp to the head. Use [`Engine::bookmark_after`] to account for retention
+    /// when resolving [`Self::Epoch`].
     pub fn after_offset(self, committed: u64) -> u64 {
         match self {
             Bookmark::Epoch => 0,
@@ -158,6 +172,10 @@ impl Bookmark {
     }
 }
 
+/// Select initial state, live delivery and behavior under backpressure.
+///
+/// The default streams a snapshot followed by individual changes. Supplying
+/// a bookmark selects replay, even when the snapshot flag is still set.
 #[derive(Debug, Clone)]
 pub struct SubscribeOptions {
     pub delivery: DeliveryMode,
@@ -240,6 +258,7 @@ pub struct ReplayCursor {
 }
 
 impl ReplayCursor {
+    /// Begin scanning strictly after the last offset already consumed.
     pub fn starting_at(after: u64) -> Self {
         Self {
             through: after,
@@ -247,14 +266,18 @@ impl ReplayCursor {
         }
     }
 
+    /// Last offset examined. Filtered-out entries can advance this position
+    /// without producing any frames.
     pub fn through(&self) -> u64 {
         self.through
     }
 
+    /// Number of buffered replay items still awaiting delivery.
     pub fn len(&self) -> usize {
         self.items.len()
     }
 
+    /// Whether the current buffer is empty. A later page can still yield matches.
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
     }
@@ -634,6 +657,7 @@ pub enum PendingFrame {
 }
 
 impl PendingFrame {
+    /// Encode a detached frame after releasing the topic lock.
     pub fn render(self) -> OutFrame {
         match self {
             PendingFrame::Ready(f) => f,
@@ -784,6 +808,7 @@ enum ScanKind {
 }
 
 impl SnapshotScan {
+    /// Return whether this scan walks the replay log.
     pub fn is_replay(&self) -> bool {
         matches!(self.kind, ScanKind::Replay { .. })
     }
@@ -1006,6 +1031,16 @@ struct SubSlot {
     snapshot: Option<SnapshotProgress>,
 }
 
+/// Single-writer state for one topic.
+///
+/// The committed offset orders writes across all keys. Each subscription has
+/// its own delivery sequence that advances only for its frames. Index lookups
+/// narrow the candidate set, then filter evaluation determines whether a key
+/// entered, stayed in or left a subscriber’s result set.
+///
+/// For large initial reads, call [`Self::subscribe_begin`] under the write lock
+/// and drive the returned [`SnapshotScan`] in steps. Release the lock between
+/// steps and before rendering frames or waiting for network I/O.
 pub struct Engine {
     pub state: OracleState,
     pub generation: String,
@@ -1614,10 +1649,13 @@ impl Engine {
         self.router.indexed_len()
     }
 
+    /// Attach a JSON sink, or save it until `sid` is registered. To install the
+    /// sink at the same cut as a snapshot, pass it directly to [`Self::subscribe`].
     pub fn register_delivery(&mut self, sid: &str, tx: mpsc::Sender<Value>) {
         self.attach_sink(sid, DeliverySink::Json(tx));
     }
 
+    /// Attach a sink for pre-encoded wire frames using the same ID rules as [`Self::register_delivery`].
     pub fn register_wire_delivery(&mut self, sid: &str, tx: mpsc::Sender<OutFrame>) {
         self.attach_sink(sid, DeliverySink::Wire(tx));
     }
@@ -1635,6 +1673,8 @@ impl Engine {
         }
     }
 
+    /// Invalidate scans, subscribers and volatile replay history for a generation
+    /// change. This leaves the underlying keyed store in place.
     pub fn bump_generation(&mut self, new_generation: String) {
         self.state_epoch += 1;
         self.generation = new_generation;
@@ -1665,6 +1705,8 @@ impl Engine {
         self.unsubscribe(sid, epoch).ok().flatten().is_some()
     }
 
+    /// Detach the sink while leaving a registered subscription in the router.
+    /// Use [`Self::abandon_subscription`] to tear it down when a session closes.
     pub fn unregister_delivery(&mut self, sid: &str) {
         self.pending_sinks.remove(sid);
         if let Some(i) = self.slot_by_sid.get(sid).copied() {
@@ -1674,6 +1716,7 @@ impl Engine {
         }
     }
 
+    /// Latest commit on this topic, including changes hidden by a subscriber’s filter.
     pub fn committed_offset(&self) -> u64 {
         self.state.committed_offset()
     }
@@ -2536,6 +2579,10 @@ impl Engine {
         slot.slow.drain(&mut slot.outbound, &self.topic_name, sink);
     }
 
+    /// Remove a matching subscription and return its terminal `END` frame.
+    ///
+    /// An unknown ID returns `Ok(None)`. A stale epoch is an error and leaves
+    /// the current subscription and its delivery sink untouched.
     pub fn unsubscribe(&mut self, sid: &str, epoch: u32) -> Result<Option<Value>, VoltsError> {
         let Some(idx) = self.slot_by_sid.get(sid).copied() else {
             self.pending_sinks.remove(sid);
@@ -2578,6 +2625,9 @@ impl Engine {
         self.publish_with_expiration(key, data, delete, expected_version, rid, None, None)
     }
 
+    /// Publish with optional time-to-live and retry identity. Keep the producer
+    /// ID and sequence stable across retries. The request ID correlates only the
+    /// reply on this connection.
     #[allow(clippy::too_many_arguments)]
     pub fn publish_with_expiration(
         &mut self,

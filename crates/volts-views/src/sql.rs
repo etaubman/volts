@@ -12,6 +12,9 @@ use crate::join::scan_join;
 use crate::record::{SecurityRef, TradeOrder};
 use volts_types::{ErrorCode, VoltsError};
 
+/// Limits for a snapshot query. The byte check covers the encoded result
+/// maps. Intermediate joins, group maps and snapshot storage can use
+/// additional memory.
 #[derive(Debug, Clone, Copy)]
 pub struct QueryBudget {
     pub max_rows: usize,
@@ -49,6 +52,9 @@ pub enum SqlStmt {
     SelectCount,
 }
 
+/// Recognize the supported query shapes using case-insensitive keywords.
+/// A plain `SELECT` takes the same path as `SELECT COUNT`. The recognizer
+/// does not validate a general SQL grammar or authorize data access.
 pub fn parse_sql(input: &str) -> Result<SqlStmt, VoltsError> {
     let s = input.trim();
     let upper = s.to_ascii_uppercase();
@@ -111,6 +117,8 @@ pub struct SqlRow {
     pub values: BTreeMap<String, serde_json::Value>,
 }
 
+/// Owned inputs at a caller-selected cut. The caller is responsible for
+/// selecting permitted records and setting `authorized` before execution.
 pub struct SnapshotReader {
     pub orders: BTreeMap<String, TradeOrder>,
     pub securities: BTreeMap<String, SecurityRef>,
@@ -118,6 +126,10 @@ pub struct SnapshotReader {
     pub cut_offset: u64,
 }
 
+/// Execute against the supplied snapshot. Include this query in
+/// `active_queries` when checking the concurrency ceiling. Cancellation
+/// and time limits are cooperative checks while emitting result rows.
+/// The synchronous source scans can finish before the next check.
 pub fn execute(
     snap: &SnapshotReader,
     stmt: &SqlStmt,

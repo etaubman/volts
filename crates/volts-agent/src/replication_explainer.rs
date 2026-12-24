@@ -1,4 +1,7 @@
-//! Structured HA replication and failover explanations for trader-facing AI agents.
+//! Explain a caller-provided replication sample for incident triage.
+//!
+//! Check the active broker's current role, offsets and fencing state before
+//! acting. A report cannot establish exclusive writer ownership or promote a node.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;

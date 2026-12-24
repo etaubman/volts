@@ -70,6 +70,9 @@ pub fn expected_effects<'a>(
         .filter(|p| p.topic == sub.topic)
         .filter_map(|p| applied.get(&p.rid).map(|&o| (o, p)))
         .collect();
+    // Request order and receipt arrival order can both differ from commit
+    // order. Only the assigned topic offsets tell us which version of a key
+    // was visible when a later publish changed its filter membership.
     on_topic.sort_by_key(|(o, _)| *o);
     let mut in_view = BTreeSet::new();
     let mut out = Vec::new();

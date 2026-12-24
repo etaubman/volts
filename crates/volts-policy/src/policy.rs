@@ -74,6 +74,8 @@ impl PolicyStore {
         &self.bundle
     }
 
+    /// Install a bundle only if both the revision and the authorization
+    /// epoch advance. A rejected reload leaves the old barrier in effect.
     pub fn reload(&mut self, next: PolicyBundle) -> Result<(), String> {
         if next.revision <= self.bundle.revision {
             return Err(format!(
@@ -121,6 +123,9 @@ impl PolicyStore {
         }
     }
 
+    /// Apply tenant visibility to an already authorized order read.
+    /// Evaluate the row predicate on the original fields before masking
+    /// region, status and filled quantity in the returned copy.
     pub fn redact_row(&self, principal: &Principal, row: &OrderRow) -> Option<OrderRow> {
         let tp = self.bundle.tenants.get(&principal.tenant)?;
         if !self.row_allowed(tp, row) {

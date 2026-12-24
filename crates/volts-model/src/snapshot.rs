@@ -5,7 +5,11 @@ use crate::oracle::{AppliedTransition, MaterializedRow};
 use crate::record::StateMutation;
 use crate::store::{transitions_for_mutation, OwnerStore, PreparedMutation};
 
-/// Atomic snapshot + tail handoff (partition 0).
+/// Reference model for handing a reader from snapshot to live delivery.
+///
+/// A clone fixes the row image at `cut` while the owner continues to commit.
+/// Save the computed transitions for later writes, since re-evaluating their
+/// keys against the final store would lose intermediate filter exits.
 #[derive(Debug)]
 pub struct SnapshotHandoff {
     pub cut: u64,
@@ -105,10 +109,14 @@ impl SnapshotReplayer {
         }
     }
 
+    /// Pin a new cut. Opening again replaces any unfinished handoff.
     pub fn open_snapshot(&mut self) {
         self.handoff = Some(SnapshotHandoff::begin(&self.store, &self.filter));
     }
 
+    /// Return the transitions computed for this write. While a snapshot is
+    /// open, the handoff buffers a copy. A simulated subscriber should apply
+    /// that copy at close and avoid counting the immediate result twice.
     pub fn commit(&mut self, offset: u64, mutation: StateMutation) -> Vec<AppliedTransition> {
         if self.store.has_applied_offset(offset) {
             return vec![];
@@ -136,6 +144,7 @@ impl SnapshotReplayer {
         transitions
     }
 
+    /// Take the buffered tail once. `None` means no snapshot was open.
     pub fn close_snapshot(&mut self) -> Option<Vec<AppliedTransition>> {
         let mut h = self.handoff.take()?;
         Some(h.complete_and_drain(&self.filter))

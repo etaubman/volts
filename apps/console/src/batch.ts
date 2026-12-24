@@ -1,4 +1,8 @@
-/** Coalesce DOM-bound work to at most ~10 Hz with rAF scheduling. */
+/**
+ * Coalesce paint requests while frames continue to update the underlying model.
+ * The callback reads the latest state when it runs. The default interval
+ * targets ten scheduled paints per second, subject to browser scheduling.
+ */
 export class BatchedFlush {
   private pending = false;
   private lastFlush = 0;
@@ -26,6 +30,7 @@ export class BatchedFlush {
     });
   }
 
+  /** Paint immediately. A previously scheduled frame or timer may still run. */
   flushNow(): void {
     this.pending = false;
     this.lastFlush = performance.now();

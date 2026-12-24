@@ -84,6 +84,12 @@ function flattenMetrics(
   return out;
 }
 
+/**
+ * Flatten nested metrics into searchable paths. Preserve arrays such as
+ * replica lists in a single cell so changing membership leaves paths stable.
+ * Category and unit labels are display heuristics. Use the broker schema
+ * when deciding whether a value is cumulative or can decrease.
+ */
 export function metricRowsFromSnapshot(snapshot: Record<string, unknown>): MetricRow[] {
   return flattenMetrics(snapshot).sort((a, b) => a.name.localeCompare(b.name));
 }

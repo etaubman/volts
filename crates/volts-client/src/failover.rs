@@ -1,32 +1,29 @@
-//! Failover-aware VOLTS session over WebSocket JSON.
+//! One JSON WebSocket session that follows the Volts leader.
 //!
-//! [`FailoverClient`] keeps one session on the broker that currently takes writes:
+//! [`FailoverClient`] tries a broker's `leaderWs` hint before configured
+//! endpoints on the next round of discovery. Each `HELLO` carries the highest
+//! leader epoch observed so far. Only a primary can complete discovery.
 //!
-//! - `NOT_LEADER` (from a replica, a fenced former primary, or a broker behind the newest
-//!   leader epoch this client has seen) is followed to its `leaderWs` hint, then to the
-//!   configured endpoints, until a primary answers or `failover_timeout` passes.
-//! - On disconnect the client fails over the same way and re-subscribes every subscription
-//!   with a bookmark at the last offset it delivered, dropping anything at or below that
-//!   offset, so subscribers see no gaps and no duplicates.
-//! - `HELLO` carries the highest leader epoch seen, so a stale primary that has not yet been
-//!   fenced cannot take this client back.
+//! # Resuming subscriptions
 //!
-//! Every publish carries this client's producer id and a per-publish sequence
-//! (`producerId`, `producerSeq`), unchanged when it is retried. A publish whose
-//! acknowledgement was lost with the connection (even after the broker committed it) is sent
-//! again to the new leader, which acknowledges the original offset instead of applying it a
-//! second time when it already holds that write (same broker, or a replica it reached), so
-//! each logical publish is applied once. With asynchronous replication the new leader may
-//! lack writes the old one acknowledged; it then applies the retry fresh, and a subscription
-//! that already delivered the lost writes reports [`Event::Diverged`] and continues on the
-//! new leader's history.
+//! After a disconnect or `NOT_LEADER`, the client restores subscriptions
+//! before retrying writes. Each bookmark covers the changes already queued
+//! for that subscription. The queue survives reconnection, so replay skips
+//! offsets at or below the bookmark. If a new leader resumes from an earlier
+//! position, [`Event::Diverged`] marks the change of history. Rebuild any
+//! application state that depended on the discarded suffix.
 //!
-//! [`FailoverClient::publish`] waits for each acknowledgement. [`FailoverClient::submit`]
-//! pipelines instead: up to [`FailoverConfig::max_outstanding`] writes (and
-//! [`FailoverConfig::max_outstanding_bytes`]) are in flight at once, a full window waits for
-//! returned credit, and every submitted write ends as exactly one [`WriteOutcome`]. After a
-//! failover the unanswered ones are sent again in their original order under their original
-//! sequence.
+//! # Retrying writes
+//!
+//! [`FailoverClient::publish`] waits for one receipt. To pipeline writes,
+//! pair [`FailoverClient::submit`] with [`FailoverClient::next_outcome`].
+//! The client retries unanswered writes in sequence order with their original
+//! `producerId` and `producerSeq`. A broker that still remembers the sequence
+//! can return its original offset. A promoted replica missing that write can
+//! apply it for the first time on its own history.
+//!
+//! Creating another client assigns a new producer ID. Before issuing a fresh
+//! write after a lost receipt, reconcile the original outcome.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
@@ -45,7 +42,9 @@ type Ws = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
 /// Publisher acknowledgment: logical offset and achieved durability.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PublishAck {
+    /// Commit position on this topic, also carried by the resulting change.
     pub offset: u64,
+    /// Durability reported by the broker. Older replies default to `APPLIED`.
     pub achieved: String,
 }
 
@@ -74,6 +73,8 @@ pub struct FailoverConfig {
 }
 
 impl FailoverConfig {
+    /// Start with a 15-second discovery budget and 5-second request timeout.
+    /// The write window defaults to 256 requests and 4 MiB of encoded data.
     pub fn new(endpoints: impl IntoIterator<Item = impl Into<String>>) -> Self {
         Self {
             endpoints: endpoints.into_iter().map(Into::into).collect(),
@@ -87,19 +88,23 @@ impl FailoverConfig {
         }
     }
 
+    /// Supply a credential for every handshake, including broker redirects.
+    /// Only use trusted brokers and secure the transport carrying the token.
     pub fn with_token(mut self, token: impl Into<String>) -> Self {
         self.token = Some(token.into());
         self
     }
 }
 
+/// Errors surfaced by session operations. A missing receipt alone cannot
+/// establish whether a broker committed the write.
 #[derive(Debug)]
 pub enum ClientError {
     /// No broker accepted this client as leader within `failover_timeout`.
     NoLeader(String),
     /// The request was refused (an `ERROR` frame or a locally detected duplicate ID).
     Rejected(Value),
-    /// The leader did not answer within `request_timeout`.
+    /// A request deadline elapsed before an answer arrived.
     Timeout(&'static str),
     /// Authentication failed or was revoked (`AUTH_FAILED`, `AUTH_REVOKED`,
     /// `NOT_ENTITLED`); failing over cannot help, so the client stops retrying.
@@ -126,19 +131,23 @@ impl std::error::Error for ClientError {}
 /// A delivered change, or a change of leader.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
+    /// A matching document. Replace the current value for this key.
     Upsert {
         sid: String,
         key: String,
         offset: u64,
         data: Value,
     },
+    /// Remove the key from this subscription's view. A `FILTER_EXIT` leaves
+    /// the document on the topic for subscribers whose filters still match.
     Remove {
         sid: String,
         key: String,
         offset: u64,
         reason: String,
     },
-    /// Now connected to `leader`; every subscription resumed after its last delivered offset.
+    /// Discovery finished and the client retried its pending writes. A
+    /// subscription refused during restoration is no longer active.
     FailedOver { leader: String, epoch: u64 },
     /// The new leader's history ends at `resumed_after`, before offsets this subscription
     /// already delivered (up to `delivered`); delivery continues from the new history.
@@ -187,7 +196,7 @@ pub enum Start {
 struct Subscription {
     topic: String,
     filter: Option<String>,
-    /// Last offset delivered; `None` until a `Start::Now` subscription learns the head.
+    /// Inclusive bookmark. A `Start::Now` subscription learns it at replay start.
     after: Option<u64>,
 }
 
@@ -251,6 +260,12 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Conn<S> {
 /// The connection was lost or the broker stopped leading; `Some` names the next leader.
 struct Lost(Option<String>);
 
+/// A single producer and its subscriptions, driven by the caller.
+///
+/// Awaiting an operation advances the session. A call waiting for a receipt
+/// can also queue subscriber events, and a call reading events can settle
+/// pending writes. Drain both queues when publishing and subscribing together.
+/// Dropping this value discards local bookmarks and pending outcomes.
 pub struct FailoverClient {
     config: FailoverConfig,
     ws: Option<Conn>,
@@ -292,7 +307,10 @@ fn new_producer_id() -> String {
 }
 
 impl FailoverClient {
-    /// Connect to whichever configured broker currently leads.
+    /// Search for a primary and establish a new producer identity.
+    ///
+    /// An authentication refusal ends discovery immediately. Otherwise the
+    /// search shares one [`FailoverConfig::failover_timeout`] across attempts.
     pub async fn connect(config: FailoverConfig) -> Result<Self, ClientError> {
         let mut client = Self {
             config,
@@ -329,12 +347,20 @@ impl FailoverClient {
         &self.producer_id
     }
 
-    /// Last offset delivered on `sid`.
+    /// Current resume position for `sid`, including events waiting in the queue.
+    ///
+    /// This can advance before [`Self::next_event`] returns a change. Persist
+    /// the event's own offset after processing it to checkpoint application
+    /// progress. An unknown subscription or a pending `NOW` start returns `None`.
     pub fn delivered(&self, sid: &str) -> Option<u64> {
         self.subs.get(sid).and_then(|s| s.after)
     }
 
-    /// Subscribe to `topic` (optionally filtered) and keep the subscription across failovers.
+    /// Start a filtered or unfiltered change stream and restore it on failover.
+    ///
+    /// Each active subscription needs a distinct `sid`. Success means the
+    /// broker accepted the request. Read replayed and live changes through
+    /// [`Self::next_event`]. [`Start::After`] excludes the supplied offset.
     pub async fn subscribe(
         &mut self,
         sid: &str,
@@ -402,7 +428,10 @@ impl FailoverClient {
         self.answer(seq).await
     }
 
-    /// Next event, waiting at most `wait`; reconnects to the leader as needed.
+    /// Return the next queued event or wait for a new one.
+    ///
+    /// An idle wait returns `Ok(None)`. If the connection fails during the
+    /// wait, leader discovery uses its own timeout and can outlast `wait`.
     pub async fn next_event(&mut self, wait: Duration) -> Result<Option<Event>, ClientError> {
         let deadline = Instant::now() + wait;
         loop {
@@ -416,12 +445,12 @@ impl FailoverClient {
         }
     }
 
-    /// Send an upsert of `data` at `key` without waiting for its answer; returns its
-    /// sequence, which [`next_outcome`](Self::next_outcome) reports exactly once. Waits only
-    /// while the window is full.
+    /// Queue an upsert and return its producer sequence.
     ///
-    /// Writes are applied in submission order. A refused one does not hold back the ones
-    /// after it.
+    /// Keep the sequence until [`Self::next_outcome`] yields its result. A
+    /// full write window waits for credit. If uncollected events or outcomes
+    /// block submission, [`ClientError::Backlogged`] leaves this write unsent.
+    /// A refused write does not prevent later writes from being applied.
     pub async fn submit(
         &mut self,
         topic: &str,
@@ -438,9 +467,12 @@ impl FailoverClient {
             .await
     }
 
-    /// Next answered write, waiting at most `wait` (zero: only what has arrived); `None` when nothing is outstanding or
-    /// the wait is over. On an error the unanswered writes stay outstanding and the next
-    /// call tries again.
+    /// Collect a completed write, including a broker refusal in [`WriteOutcome::result`].
+    ///
+    /// `Ok(None)` means there is no outstanding work or the wait elapsed.
+    /// A zero wait polls immediately available frames. Reconnection has its
+    /// own timeout. On a session error, unanswered writes remain available
+    /// for retry until [`Self::abandon_outstanding`] or client drop.
     pub async fn next_outcome(
         &mut self,
         wait: Duration,
@@ -461,7 +493,8 @@ impl FailoverClient {
         }
     }
 
-    /// Writes sent and not answered.
+    /// Count unanswered writes. This excludes completed outcomes still waiting
+    /// for [`Self::next_outcome`], so track submitted sequences until collected.
     pub fn outstanding(&self) -> usize {
         self.outstanding.len()
     }
@@ -481,6 +514,8 @@ impl FailoverClient {
     }
 
     fn window_has_room(&self, bytes: usize) -> bool {
+        // An oversized write can make progress alone. Applying the byte
+        // limit to an empty window would leave it waiting for nonexistent credit.
         self.outstanding.is_empty()
             || (self.outstanding.len() < self.config.max_outstanding
                 && self.outstanding_bytes + bytes <= self.config.max_outstanding_bytes)
@@ -612,7 +647,8 @@ impl FailoverClient {
         Ok(())
     }
 
-    /// `Ok(Err(frame))`: the broker refused the subscription.
+    // A refusal (Err(Ok(frame))) affects one subscription. A lost connection
+    // (Err(Err(lost))) requires restoring the entire session.
     async fn send_subscribe(&mut self, sid: &str) -> Result<(), Result<Value, Lost>> {
         let rid = self.rid();
         let Some(sub) = self.subs.get(sid) else {
@@ -719,6 +755,8 @@ impl FailoverClient {
         let Some(sub) = self.subs.get_mut(sid) else {
             return;
         };
+        // An event stays queued across failover. Advance the bookmark when
+        // enqueueing so a replay cannot add the same event a second time.
         if sub.after.is_some_and(|a| offset <= a) {
             return;
         }
@@ -755,6 +793,8 @@ impl FailoverClient {
             return;
         };
         match sub.after {
+            // Offsets beyond this point may be reused by the new leader.
+            // Lower the duplicate cutoff before its first change arrives.
             Some(delivered) if from < delivered => {
                 sub.after = Some(from);
                 self.events.push_back(Event::Diverged {
@@ -830,6 +870,8 @@ impl FailoverClient {
                     Ok(ws) => {
                         self.ws = Some(Conn::new(ws));
                         self.leader = url;
+                        // Restore readers first. A retried write can create a
+                        // live change on a replica that never saw the original.
                         let mut resumed = self.resubscribe(initial.as_deref_mut()).await;
                         if resumed.is_ok() {
                             resumed = self.resend().await;

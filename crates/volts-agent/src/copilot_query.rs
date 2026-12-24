@@ -1,4 +1,4 @@
-//! Copilot query DSL and filter presets over VOLTS SOW rows (Wave 7).
+//! Copilot query DSL and filter presets over Volts SOW rows (Wave 7).
 
 use serde::{Deserialize, Serialize};
 

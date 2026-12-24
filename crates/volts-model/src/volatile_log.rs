@@ -27,8 +27,9 @@ const ENTRY_OVERHEAD_BYTES: usize = 192;
 /// In-memory ring bounded by entry count, and optionally by bytes, with an explicit
 /// retention floor.
 ///
-/// Append and eviction are O(1) (each append evicts at most the entries its own size
-/// displaces); offsets are contiguous so lookups by offset are O(1).
+/// Append committed entries in contiguous offset order so an offset maps
+/// directly to a position. One large append may displace several old entries.
+/// Each entry is removed at most once, giving amortized constant-time eviction.
 #[derive(Debug, Clone, Default)]
 pub struct VolatilePartitionLog {
     entries: ChunkedDeque<RetainedEntry>,
@@ -179,7 +180,8 @@ impl VolatilePartitionLog {
         Some(e)
     }
 
-    /// Test helper: set retention floor without evicting (simulates byte/age eviction).
+    /// Simulate a retention advance by discarding entries strictly below `floor`.
+    /// Lowering the floor later cannot recover discarded entries.
     pub fn set_retention_floor(&mut self, floor: u64) {
         self.retention_floor = floor;
         while self.entries.front().is_some_and(|e| e.offset < floor) {
@@ -203,7 +205,10 @@ impl VolatilePartitionLog {
             .filter(move |e| e.offset > cursor)
     }
 
-    /// Replay mutations with offsets strictly greater than `cursor` (inclusive applied cursor).
+    /// Copy the interval `(cursor, need_through]`. The caller has already applied
+    /// the entry at `cursor`. A cursor immediately before the retention floor
+    /// is therefore still valid. Older positions need another replay source
+    /// or a fresh snapshot.
     pub fn replay_after(
         &self,
         cursor: u64,

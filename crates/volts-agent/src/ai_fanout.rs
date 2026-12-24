@@ -30,11 +30,11 @@ impl AiSlowClientPolicy {
     }
 }
 
-/// Lane classification for publish-side scheduling (AI telemetry never shares critical queues).
+/// Classify traffic so a scheduler can separate critical and telemetry queues.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AiFanoutLane {
-    /// Orders, executions, control — never delayed by AI work.
+    /// Orders, executions and control traffic.
     CoreTrading,
     /// Quotes: latest-by-key coalesce.
     MarketQuotes,
@@ -59,7 +59,7 @@ pub fn classify_fanout_lane(topic: &str) -> AiFanoutLane {
     }
 }
 
-/// Default slow-consumer policy for AI telemetry: conflate by key, never stall publishers.
+/// Request bounded conflation by key for slow telemetry subscribers.
 pub fn default_ai_telemetry_slow_policy() -> AiSlowClientPolicy {
     AiSlowClientPolicy::new(AiSlowAction::Conflate, DEFAULT_AI_TELEMETRY_CONFLATE_KEYS)
 }

@@ -1,4 +1,10 @@
-//! Durable partition: journal barrier before state publication.
+//! Recovery and checkpoint coordination for one durable partition.
+//!
+//! In the default mode the partition owns the store and journals mutations
+//! before applying them. In journal-only mode the broker owns the store and
+//! supplies prepared changes in offset order. Both modes can defer file
+//! writes and syncs, so a committed offset alone says little about what
+//! will survive a crash.
 
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -17,6 +23,8 @@ use crate::format::{
 use crate::journal::{apply_entry_to_store, replay_dir_visit, scan_entries_after, JournalWriter};
 use crate::producer::{ProducerKey, ProducerLedger, ProducerLookup, ProducerOutcome};
 
+/// Local progress in increasing order. [`Self::satisfies`] relies on this
+/// declaration order. Replica confirmation is tracked separately.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ReceiptLevel {
     Received,
@@ -35,6 +43,8 @@ impl ReceiptLevel {
         }
     }
 
+    /// Normalize wire spellings, including historical aliases. Parsing a
+    /// replica-related alias here does not establish a replication guarantee.
     pub fn parse_wire(s: &str) -> Option<Self> {
         match s.trim().to_ascii_uppercase().as_str() {
             "RECEIVED" => Some(Self::Received),
@@ -49,7 +59,11 @@ impl ReceiptLevel {
         achieved >= required
     }
 
-    /// Best durability guaranteed for `offset` given current WAL sync progress.
+    /// Classify an offset using the synced and appended positions.
+    ///
+    /// In deferred mode an append can still reside in the process buffer.
+    /// Before reporting `WRITTEN` externally, drain that buffer successfully
+    /// and check `written_through`. Only `synced_through` establishes a sync.
     pub fn for_wal_offset(stats: &crate::journal::WalSyncStats, offset: u64) -> Self {
         if stats.synced_through >= offset {
             Self::Durable
@@ -84,6 +98,11 @@ pub struct LatestCheckpoint {
     pub file_name: String,
 }
 
+/// A single writer's recovered state, producer ledger and WAL.
+///
+/// Use [`Self::committed_offset`] for progress in either ownership mode.
+/// After [`Self::enter_journal_only`], the authoritative rows are held by
+/// the caller and checkpoint work must use a shadow store.
 pub struct DurablePartition {
     pub dir: PathBuf,
     pub generation: [u8; 16],
@@ -121,6 +140,16 @@ pub struct WriteAck {
 }
 
 impl DurablePartition {
+    /// Recover a partition from the newest usable checkpoint and WAL suffix.
+    ///
+    /// Hold exclusive ownership of the directory before calling this method.
+    /// Startup removes abandoned temporary files and may repair a torn end.
+    /// Keep the supplied generation consistent with the directory's history.
+    ///
+    /// Inspect `recovery_status` even on success. A quarantined record or
+    /// missing range requires investigation before this state can serve as
+    /// the basis for new writes. Retrieve broker documents and deadlines
+    /// separately with [`Self::take_recovered_extras`].
     pub fn open(dir: impl Into<PathBuf>, generation: [u8; 16]) -> Result<Self, DurableError> {
         let dir = dir.into();
         std::fs::create_dir_all(&dir)?;
@@ -156,6 +185,9 @@ impl DurablePartition {
                 Err(_) => recovery_status = "checkpoint_invalid".into(),
             }
         }
+        // A legacy checkpoint can restore the rows without the documents
+        // and deadlines. Rebuild those through the same cut before moving
+        // all three forward together in the replay visitor.
         let mut extras = match extras {
             Some(x) => x,
             None => rebuild_extras(&dir, &checkpoints, cut)?,
@@ -329,6 +361,9 @@ impl DurablePartition {
         Ok(())
     }
 
+    /// Publish a manifest for the partition-owned store. Journal-only
+    /// checkpoints instead build the manifest from the written shadow's
+    /// digest and cut in [`Self::install_checkpoint`].
     pub fn persist_manifest(&self) -> Result<(), DurableError> {
         let manifest = Manifest {
             format_version: crate::format::FORMAT_VERSION,
@@ -349,6 +384,12 @@ impl DurablePartition {
         Ok(())
     }
 
+    /// Journal a mutation using the partition-owned store. The producer ID,
+    /// session epoch, partition and sequence identify an attempt. Retrying
+    /// an identical cached mutation returns its original offset.
+    ///
+    /// A successful call can precede a group sync. Call [`Self::flush_wal`]
+    /// when the next operation requires stable local storage.
     pub fn durable_write(
         &mut self,
         mutation: StateMutation,
@@ -470,6 +511,9 @@ impl DurablePartition {
             prev_version: extras.prev_version,
             expire_at_ns: extras.expire_at_ns,
         };
+        // If the process stops after append and before publication, recovery
+        // can still replay a complete record. A lost reply is ambiguous to
+        // the producer. Only an applied outcome advances the live store.
         self.journal.append_entry(&entry)?;
         check(FailPoint::BeforePublish)?;
         if let JournalOutcome::Applied { .. } = &outcome {
@@ -491,11 +535,10 @@ impl DurablePartition {
         })
     }
 
-    /// Journal-only counterpart of [`DurablePartition::durable_write_entry`]: the caller has
-    /// already prepared `mutation` against its own store and will apply it at `offset`
-    /// (the next offset), so the entry is written as `Applied` without a second prepare and
-    /// apply here. The entry bytes, producer ledger and failpoints match the full path; the
-    /// ledger lookup is skipped because callers use fresh, increasing sequences.
+    /// Append a mutation prepared by the external store owner at its next
+    /// offset. The caller supplies fresh increasing producer sequences and
+    /// handles duplicate detection. This path records an applied outcome
+    /// and tracks producer progress without keeping a second live store.
     #[allow(clippy::too_many_arguments)]
     pub fn append_applied(
         &mut self,
@@ -632,7 +675,8 @@ impl DurablePartition {
         hw
     }
 
-    /// Write a full SOW checkpoint, prune older snapshots, and refresh the manifest without scanning the directory.
+    /// Snapshot the partition-owned store, prune older cuts and refresh
+    /// the manifest. Set `retain` to zero to keep every installed cut.
     pub fn checkpoint(&mut self, retain: usize) -> Result<u64, DurableError> {
         if self.journal_only {
             return Err(journal_only_error(
@@ -714,6 +758,8 @@ impl DurablePartition {
             manifest: None,
             compact: None,
         };
+        // Workers can finish out of order. A late older result must not
+        // roll the manifest back or schedule cleanup against a stale cut.
         if self
             .latest_checkpoint
             .as_ref()
@@ -736,6 +782,8 @@ impl DurablePartition {
             segments: self.journal.segment_refs(),
             state_digest: written.digest,
         });
+        // Without the documents and deadlines in a snapshot, a restart
+        // may need records older than the snapshot's own cut.
         if written.has_extras && self.wal_retain_entries > 0 {
             cleanup.compact = Some(CompactPlan {
                 active: self.journal.active_segment_path().to_path_buf(),
@@ -785,6 +833,9 @@ impl CheckpointCleanup {
         write_manifest(&self.dir, &manifest)?;
         if let Some(plan) = self.compact {
             if let Some(oldest_cut) = checkpoints_newest_first(&self.dir).last().map(|c| c.0) {
+                // Recovery from the oldest fallback and readers within
+                // the replay horizon each impose a lower bound on history.
+                // Delete only the prefix that both allow us to discard.
                 crate::journal::compact_sealed_segments(
                     &self.dir,
                     &plan.active,
@@ -920,6 +971,9 @@ pub fn shadow_checkpoint_job(
     })
 }
 
+/// File published by a checkpoint worker. Pass this back to the partition
+/// owner to update its latest cut and schedule cleanup under the current
+/// retention policy.
 pub struct WrittenCheckpoint {
     pub cut: u64,
     pub file_name: String,
@@ -929,6 +983,9 @@ pub struct WrittenCheckpoint {
 }
 
 impl CheckpointJob {
+    /// Serialize and rename the captured state without holding the writer
+    /// lock. The owner still needs to call [`DurablePartition::install_checkpoint`]
+    /// or [`DurablePartition::finish_checkpoint`] to update its bookkeeping.
     pub fn write(&self) -> Result<WrittenCheckpoint, DurableError> {
         let path = write_checkpoint_with_high_water(
             &self.dir,

@@ -19,6 +19,9 @@ struct FanOut {
     after: Option<String>,
 }
 
+/// Left join keyed by order ID. The reverse index maps each security to
+/// its dependent orders, in key order so a suspended pass can resume without
+/// holding a reference into a collection that other commits may change.
 #[derive(Debug)]
 pub struct JoinEngine {
     orders: BTreeMap<String, TradeOrder>,
@@ -52,6 +55,7 @@ impl JoinEngine {
         }
     }
 
+    /// Latest source offset admitted, including queued reference changes.
     pub fn source_watermark(&self) -> u64 {
         self.source_watermark
     }
@@ -67,6 +71,7 @@ impl JoinEngine {
         self.published_watermark = cut;
     }
 
+    /// Whether any reference change still has a pending fan-out pass.
     pub fn is_stale(&self) -> bool {
         !self.fan_out.is_empty()
     }
@@ -123,8 +128,9 @@ impl JoinEngine {
         }
     }
 
-    /// Rejoin up to `max_orders` orders of changed securities; returns those whose row
-    /// changed.
+    /// Visit up to `max_orders` dependent orders and return the keys whose
+    /// projected rows changed. A zero budget still visits up to one order.
+    /// Check [`Self::is_stale`] even when the result is empty.
     pub fn fan_out(&mut self, max_orders: usize) -> Vec<String> {
         let mut changed = Vec::new();
         let mut left = max_orders.max(1);
@@ -132,6 +138,9 @@ impl JoinEngine {
             let Some(mut pass) = self.fan_out.pop_front() else {
                 break;
             };
+            // Before the first row, several edits can share a single pass over
+            // the latest security. Once scanning starts, a later edit must also
+            // revisit rows behind this cursor, so it needs a fresh pass.
             if pass.after.is_none() {
                 self.waiting.remove(&pass.instrument);
             }
@@ -166,6 +175,8 @@ impl JoinEngine {
                 self.fan_out.push_front(pass);
                 break;
             }
+            // The next outstanding change is the first cut we cannot yet
+            // publish. With no pending work, both watermarks can coincide.
             let through = match self.fan_out.front() {
                 Some(next) => next.cut.saturating_sub(1),
                 None => self.source_watermark,

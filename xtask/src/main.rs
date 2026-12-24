@@ -1,3 +1,9 @@
+//! Repository verification and evidence commands.
+//!
+//! Run from the checkout root so fixture paths and evidence directories
+//! resolve consistently. The `verify` dispatcher maps one identifier to a
+//! check. Release commands group checks and package their results.
+
 mod c_gates;
 mod desktop_accept;
 mod f10_gates;

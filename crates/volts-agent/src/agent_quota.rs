@@ -47,6 +47,9 @@ struct AgentWindow {
     circuit_open: bool,
 }
 
+/// Process-local accounting keyed by trimmed agent ID. Validate identity
+/// before admission because an empty ID skips accounting. Commands and
+/// publishes have separate counters and share one circuit per agent.
 #[derive(Debug)]
 pub struct AgentQuotaRegistry {
     cfg: AgentQuotaConfig,
@@ -133,6 +136,8 @@ impl AgentQuotaRegistry {
         self.check(agent_id, true)
     }
 
+    /// Report recorded state without advancing windows. An open circuit
+    /// remains visible until the next admission check resets its window.
     pub fn snapshot(&self) -> QuotaSnapshot {
         let map = self.agents.lock().expect("quota map");
         QuotaSnapshot {
@@ -153,7 +158,7 @@ pub struct QuotaSnapshot {
     pub open_circuits: usize,
 }
 
-/// Destructive admin actions require two distinct approver tokens within TTL.
+/// Administrative actions that an application can put behind dual control.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DestructiveAdminAction {
@@ -164,6 +169,9 @@ pub enum DestructiveAdminAction {
     DemoReset,
 }
 
+/// Track a pair of approver identifiers for one action. Supply authenticated
+/// identities and keep bearer tokens out of these serialized fields. The
+/// caller authorizes both approvers and decides when to execute the action.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DualControlTicket {
@@ -217,6 +225,9 @@ impl DualControlTicket {
         Ok(self)
     }
 
+    /// Check elapsed time and presence of a second approval. Distinctness
+    /// is checked by [`Self::confirm`]. Use tickets created through that flow
+    /// and verify their origin before accepting externally supplied data.
     pub fn validate(&self) -> Result<(), DualControlError> {
         let now = AgentQuotaRegistry::now_ms();
         if now.saturating_sub(self.issued_at_ms) as u64 > self.ttl_ms {

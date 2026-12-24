@@ -15,6 +15,7 @@ use volts_views::TradeOrder;
 
 use crate::pb::TradeRow;
 
+/// Project active orders in key order. Security prices require a separate join.
 pub fn rows_from_orders(orders: &BTreeMap<String, TradeOrder>) -> Vec<TradeRow> {
     orders
         .values()
@@ -30,6 +31,8 @@ pub fn rows_from_orders(orders: &BTreeMap<String, TradeOrder>) -> Vec<TradeRow> 
         .collect()
 }
 
+/// Encode and decode each row separately. The per-row buffer supplies
+/// message boundaries without a length prefix on a shared stream.
 pub fn protobuf_roundtrip(rows: &[TradeRow]) -> anyhow::Result<Vec<TradeRow>> {
     let mut out = Vec::new();
     for row in rows {
@@ -40,6 +43,9 @@ pub fn protobuf_roundtrip(rows: &[TradeRow]) -> anyhow::Result<Vec<TradeRow>> {
     Ok(out)
 }
 
+/// Replace `path` with a two-column Arrow IPC file and read it back.
+/// Only the order key and quantity participate in this interchange check.
+/// Other fields of the returned rows are empty.
 pub fn arrow_ipc_roundtrip(rows: &[TradeRow], path: &Path) -> anyhow::Result<Vec<TradeRow>> {
     let schema = Schema::new(vec![
         Field::new("order_key", DataType::Utf8, false),
@@ -86,6 +92,9 @@ pub fn arrow_ipc_roundtrip(rows: &[TradeRow], path: &Path) -> anyhow::Result<Vec
     Ok(out)
 }
 
+/// Write and reopen the same key and quantity projection as
+/// [`arrow_ipc_roundtrip`]. Closing the writer emits the Parquet footer
+/// the reader uses to discover the file’s row groups.
 pub fn parquet_roundtrip(rows: &[TradeRow], path: &Path) -> anyhow::Result<Vec<TradeRow>> {
     let schema = Schema::new(vec![
         Field::new("order_key", DataType::Utf8, false),

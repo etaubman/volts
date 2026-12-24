@@ -23,12 +23,20 @@ interface Waiter {
   reject: (error: Error) => void;
 }
 
+/** An unexpected command reply. The original frame includes the broker's error code. */
 export class VoltsError extends Error {
   constructor(readonly frame: WireMessage) {
     super(`Unexpected reply: ${frame.code ?? frame.op}`);
   }
 }
 
+/**
+ * One JSON WebSocket connection. Create a fresh instance when reconnecting.
+ *
+ * Request IDs route replies independently of the delivery observers. Register
+ * a wait or handler before sending the triggering command. A live change can
+ * arrive before the matching publish acknowledgement.
+ */
 export class VoltsSession {
   private ws?: WebSocket;
   private nextId = 0;
@@ -41,6 +49,7 @@ export class VoltsSession {
     this.timeoutMs = options.timeoutMs ?? 10_000;
   }
 
+  /** Negotiate version 1 and return WELCOME with the session limits. */
   async open(): Promise<WireMessage> {
     if (this.ws) throw new Error("Create a new VoltsSession for each connection");
     const { url, hello } = this.options;
@@ -55,6 +64,8 @@ export class VoltsSession {
         ws.close();
         return;
       }
+      // These routes deliberately overlap. A frame can settle a command,
+      // satisfy multiple waits and still be visible to every observer.
       if (frame.rid) this.pending.get(frame.rid)?.resolve(frame);
       for (const [matches, waiter] of this.deliveries) {
         try {
@@ -83,16 +94,24 @@ export class VoltsSession {
     }
   }
 
-  /** Publish a full document and wait for its ACK. */
+  /**
+   * Publish a complete document. The ACK carries the offset and achieved
+   * durability. A timeout leaves the outcome uncertain. Reconcile before retrying.
+   */
   publish(topic: string, key: string, data: Record<string, unknown>): Promise<WireMessage> {
     return this.command({ op: "PUBLISH", topic, key, data }, "ACK");
   }
 
-  /** Start a snapshot and live subscription. Deliveries follow ACCEPTED. */
+  /**
+   * Return ACCEPTED for a snapshot and live subscription. Keep its epoch to
+   * unsubscribe. Route all ROWS batches by sid and wait for SNAPSHOT_END
+   * before reading the complete view.
+   */
   subscribe(sid: string, topic: string, where?: string): Promise<WireMessage> {
     return this.command({ op: "SUBSCRIBE", sid, topic, where, mode: "snapshot_live" }, "ACCEPTED");
   }
 
+  /** Stop this subscription generation. Observers also see its END frame. */
   unsubscribe(sid: string, epoch: number): Promise<WireMessage> {
     return this.command({ op: "UNSUBSCRIBE", sid, epoch }, "ACK");
   }
@@ -103,7 +122,11 @@ export class VoltsSession {
     return reply;
   }
 
-  /** Resolve with the first correlated reply, including a broker ERROR. */
+  /**
+   * Resolve with the first correlated reply, including a broker ERROR.
+   * Use a distinct string rid. Without one, the call resolves immediately
+   * with UNKNOWN once the socket accepts the outgoing frame.
+   */
   send(payload: Record<string, unknown>): Promise<WireMessage> {
     return this.request(payload, false);
   }
@@ -159,12 +182,18 @@ export class VoltsSession {
         resolve: (msg) => { cleanup(); resolve(msg); },
         reject: (error) => { cleanup(); reject(error); },
       };
+      // Install the waiter before starting I/O. All completion paths share
+      // cleanup so a timed-out request cannot retain its callback or timer.
       registry.set(key, waiter);
       start?.(waiter);
     });
   }
 
-  /** Observe all frames, including request replies. The returned function removes the handler. */
+  /**
+   * Observe all frames synchronously, including request replies. Keep handlers
+   * brief and treat the shared frame as read-only. Call the returned function
+   * to detach this observer.
+   */
   onData(handler: Handler): () => void {
     this.handlers.add(handler);
     return () => this.handlers.delete(handler);

@@ -64,6 +64,8 @@ impl OwnerStore {
         self.versions.get(key).copied()
     }
 
+    /// Test for a previously applied offset. With history disabled the owner
+    /// relies on contiguous commits, including after a checkpoint restore.
     pub fn has_applied_offset(&self, offset: u64) -> bool {
         if self.history_off {
             return offset != 0 && offset <= self.committed_offset;
@@ -159,7 +161,9 @@ impl OwnerStore {
         hex::encode(hasher.finalize())
     }
 
-    /// Prepare commit; returns `None` when the mutation is rejected or is a no-op (no offset).
+    /// Check conditions and resolve changes against the current row without
+    /// advancing the partition. `Ok(None)` consumes no offset. Apply a prepared
+    /// result against this same state, before accepting another mutation.
     pub fn try_prepare(
         &self,
         mutation: &StateMutation,
@@ -264,6 +268,9 @@ impl OwnerStore {
         }
     }
 
+    /// Install a validated change at the supplied offset. The owner is
+    /// responsible for assigning the next offset and excluding concurrent
+    /// writers between [`Self::try_prepare`] and this call.
     pub fn apply_prepared(&mut self, offset: u64, prepared: PreparedMutation) -> EventRecord {
         match prepared {
             PreparedMutation::Replace(row) => {
@@ -559,6 +566,10 @@ pub fn digest_state(
     hex::encode(hasher.finalize())
 }
 
+/// Derive the change for a single subscriber while the previous row is
+/// still present. A delete or expiry only removes a row the filter could
+/// see. A replacement can remove a row from the view even as the store
+/// keeps its new version.
 pub fn transitions_for_mutation(
     state: &OwnerStore,
     filter: &Filter,

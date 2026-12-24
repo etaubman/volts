@@ -19,10 +19,14 @@ use crate::set_error;
 type Socket = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
+/// Opaque handle allocated by [`volts_session_open`] and consumed by
+/// [`volts_session_close`]. Its current-thread runtime advances during calls.
 pub struct Session {
     socket: Socket,
     runtime: Runtime,
     wait: Duration,
+    // Keep the handshake separate from the per-read storage. Its address
+    // remains valid even when a later frame replaces every field below.
     welcome: CString,
     strings: Vec<CString>,
 }
@@ -39,6 +43,8 @@ pub struct Frame {
     json: *const c_char,
 }
 
+// Translate Rust errors and unwinding panics into the ABI's failure value.
+// The thread-local error slot outlives the failing call.
 fn ffi<T>(failure: T, call: impl FnOnce() -> Result<T>) -> T {
     match catch_unwind(AssertUnwindSafe(call)) {
         Ok(Ok(result)) => return result,
@@ -100,6 +106,9 @@ async fn connect(url: &str, token: Option<&str>) -> Result<(Socket, CString)> {
     Ok((socket, CString::new(welcome)?))
 }
 
+/// Connect and complete protocol negotiation within one timeout budget.
+/// Returns a new handle on success or a null pointer on failure.
+///
 /// # Safety
 /// URL and optional token must be readable NUL-terminated strings.
 #[no_mangle]
@@ -142,6 +151,8 @@ pub unsafe extern "C" fn volts_session_open(
     })
 }
 
+/// Borrow the original `WELCOME` JSON, including the negotiated limits.
+///
 /// # Safety
 /// A non-null session must be live. The returned string is borrowed until close.
 #[no_mangle]
@@ -152,6 +163,8 @@ pub unsafe extern "C" fn volts_session_welcome(session: *const Session) -> *cons
     })
 }
 
+/// Release all session storage even if the closing handshake times out.
+///
 /// # Safety
 /// The session must be live, exclusively held and closed exactly once. NULL is valid.
 #[no_mangle]
@@ -184,6 +197,9 @@ unsafe fn send(session: *mut Session, frame: String) -> Result<i32> {
     Ok(0)
 }
 
+/// Send a JSON command. Zero means the socket write completed. Read replies
+/// separately with [`volts_session_next`], correlating by request ID.
+///
 /// # Safety
 /// Non-null arguments must be an exclusive open session and a NUL-terminated JSON command.
 #[no_mangle]
@@ -191,6 +207,9 @@ pub unsafe extern "C" fn volts_session_send(session: *mut Session, frame: *const
     ffi(-1, || unsafe { send(session, text(frame)?.to_owned()) })
 }
 
+/// Request current rows and live updates. Collect every `ROWS` frame for
+/// `sid` through `SNAPSHOT_END` before exposing the initial view.
+///
 /// # Safety
 /// Supply an exclusive open session and NUL-terminated strings. Filter may be NULL.
 #[no_mangle]
@@ -213,6 +232,9 @@ pub unsafe extern "C" fn volts_session_subscribe(
     })
 }
 
+/// Send a full JSON object for `key`. The corresponding `UPSERT` may reach
+/// this session before the broker acknowledges the write.
+///
 /// # Safety
 /// Supply an exclusive open session and NUL-terminated strings.
 #[no_mangle]
@@ -235,6 +257,10 @@ pub unsafe extern "C" fn volts_session_publish(
     })
 }
 
+/// Read one JSON frame, including broker errors and heartbeats. Only a
+/// return value of one initializes `out`. Zero indicates an idle timeout
+/// and a negative result indicates a local failure.
+///
 /// # Safety
 /// Non-null arguments must be an exclusive open session and a writable frame. All returned strings
 /// are borrowed until the next read on this session or session close.
@@ -252,6 +278,9 @@ pub unsafe extern "C" fn volts_session_next(session: *mut Session, out: *mut Fra
             return Ok(0);
         };
         let (raw, value) = result?;
+        // Each CString owns a separate allocation. Growing the vector moves
+        // the owners while the pointers handed to C keep their addresses.
+        // Build every field before publishing the frame to the caller.
         session.strings.clear();
         let mut store = |s: CString| {
             let ptr = s.as_ptr();

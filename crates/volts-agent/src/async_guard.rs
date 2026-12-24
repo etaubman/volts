@@ -1,4 +1,8 @@
-//! Bounded async task spawning with explicit cancel safety (no leaked tasks on rapid reconnect).
+//! Track asynchronous work and race a future against shutdown and timeout.
+//!
+//! The caller owns task handles and concurrency limits. Dropping a Tokio
+//! join handle detaches its task, so retain handles across reconnects when
+//! shutdown must wait for prior work to finish.
 
 use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -36,6 +40,9 @@ impl AsyncTaskRegistry {
         self.timeouts.fetch_add(1, Ordering::Relaxed);
     }
 
+    /// Count starts without a recorded normal return. This includes active
+    /// work and tasks that panicked or were aborted. Sample after draining
+    /// the workload when investigating an unexpected increase.
     pub fn leaked_estimate(&self) -> u64 {
         let s = self.spawned.load(Ordering::Relaxed);
         let c = self.completed.load(Ordering::Relaxed);
@@ -74,7 +81,12 @@ pub struct AsyncTaskSnapshot {
     pub leaked_estimate: u64,
 }
 
-/// Run `fut` until `dur` elapses; signals shutdown via `cancel` when dropped.
+/// Race the future against a watch notification and a deadline. Any change
+/// or sender closure ends the wait successfully. A true watch value records
+/// cancellation. Only a timeout returns an error.
+///
+/// Losing the race drops the supplied future. Choose work that can safely
+/// stop at an await point and handle separately spawned tasks explicitly.
 pub async fn run_with_cancel<F>(
     dur: Duration,
     mut cancel: watch::Receiver<bool>,

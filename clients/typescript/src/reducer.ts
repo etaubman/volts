@@ -8,6 +8,11 @@ export interface ReducerStats {
   sdkApplied: bigint;
 }
 
+/**
+ * Route frames to per-subscription views and count distinct positions.
+ * Duplicate tracking spans the lifetime of the store. Create a fresh store
+ * when beginning a new history that may reuse offsets.
+ */
 export class AuthoritativeStore {
   private readonly snapshots = new Map<string, SnapshotEpoch>();
   private readonly stats: ReducerStats = {
@@ -47,6 +52,7 @@ export class AuthoritativeStore {
     }
   }
 
+  /** Borrow live counters. Treat the nested set as read-only too. */
   getStats(): Readonly<ReducerStats> {
     return this.stats;
   }

@@ -1,4 +1,7 @@
-//! Recovery diagnostics and corruption injection helpers.
+//! Recovery diagnostics and corruption injection for isolated test copies.
+//!
+//! The injection helpers modify segment files in place. Keep them away
+//! from active partitions and the original backup.
 
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -17,6 +20,10 @@ pub struct RecoveryReport {
     pub quarantined: bool,
 }
 
+/// Summarize a journal replay after `min_off` into an empty store. This
+/// diagnostic skips checkpoints and folds scan errors into default stats,
+/// so `ok` alone cannot certify a recoverable directory. For normal startup,
+/// use [`crate::DurablePartition::open`] and inspect its recovery status.
 pub fn recover_partition(dir: &Path, min_off: u64) -> RecoveryReport {
     let mut store = OwnerStore::default();
     let stats = replay_dir(dir, &mut store, min_off)

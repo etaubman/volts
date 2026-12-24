@@ -10,6 +10,8 @@ pub enum RaftRole {
     Leader,
 }
 
+/// Work for the driver after a local transition. The node itself neither
+/// sends messages nor writes files.
 #[derive(Debug, Clone)]
 pub enum NodeAction {
     BroadcastAppend,
@@ -17,6 +19,10 @@ pub enum NodeAction {
     Persist,
 }
 
+/// State of one simulated voter. A leader tracks two positions per peer.
+/// `next_index` is the next proposal to send and can retreat after a failed
+/// probe. `match_index` is the prefix the peer has confirmed in this term.
+/// Only the confirmed positions participate in the commit calculation.
 #[derive(Debug)]
 pub struct RaftNode {
     pub id: NodeId,
@@ -73,6 +79,9 @@ impl RaftNode {
         &self.voters
     }
 
+    /// Replace the active voter set chosen by the driver. Discard progress
+    /// for removed voters and step down if this node or its known leader
+    /// has left. Joint membership metadata lives in the cluster harness.
     pub fn set_voters(&mut self, voters: Vec<NodeId>) {
         self.voters = voters;
         self.next_index.retain(|id, _| self.voters.contains(id));
@@ -84,6 +93,9 @@ impl RaftNode {
         }
     }
 
+    /// Advance one logical clock tick. Leaders request an append every
+    /// two ticks. A follower or candidate campaigns after five ticks
+    /// without an election reset. The driver chooses the wall-clock rate.
     pub fn tick(&mut self) -> Vec<NodeAction> {
         if self.crashed || self.paused || !self.voters.contains(&self.id) {
             return Vec::new();
@@ -120,6 +132,9 @@ impl RaftNode {
         self.election_ticks = 0;
     }
 
+    /// Install a leadership decision made by the election driver. Reset
+    /// peer progress and propose a no-op in the new term so a majority
+    /// can commit the inherited prefix even when clients are idle.
     pub fn become_leader(&mut self) {
         if !self.voters.contains(&self.id) {
             return;
@@ -153,6 +168,8 @@ impl RaftNode {
         if req.term > self.current_term {
             self.step_down(req.term);
         }
+        // Compare the tail term before the index. A longer log ending
+        // in an older term can still be missing the candidate's prefix.
         let log_ok = req.last_log_term > self.log.last_term()
             || (req.last_log_term == self.log.last_term()
                 && req.last_log_index >= self.log.last_index());
@@ -171,6 +188,9 @@ impl RaftNode {
         }
     }
 
+    /// React to a vote in the candidate's current term. The response
+    /// carries no voter ID. This model uses a synthetic tally after a
+    /// grant, so it cannot count distinct remote votes on this path.
     pub fn handle_request_vote_response(
         &mut self,
         resp: RequestVoteResponse,
@@ -194,7 +214,8 @@ impl RaftNode {
     }
 
     fn count_votes_granted(&self) -> usize {
-        // Simplified: candidate always votes for self when granted path reached via tally simulation
+        // The seeded scenarios count the candidate and voters of the
+        // same ID parity. This is a harness convention only.
         let mut count = 1usize;
         for &v in &self.voters {
             if v != self.id && v % 2 == self.id % 2 {
@@ -208,6 +229,10 @@ impl RaftNode {
         votes * 2 > self.voters.len()
     }
 
+    /// Match the predecessor, replace a conflicting uncommitted suffix and
+    /// apply entries through the smaller of the leader's commit index and
+    /// the prefix established by this request. A snapshot digest can bridge
+    /// a missing predecessor only at a newer, leader-committed cut.
     pub fn handle_append_entries(&mut self, ae: AppendEntries) -> AppendEntriesResponse {
         if self.crashed || ae.term < self.current_term || !self.voters.contains(&ae.leader_id) {
             return AppendEntriesResponse {
@@ -259,10 +284,14 @@ impl RaftNode {
             }
             if entry.index <= self.log.last_index() {
                 self.log.truncate_suffix(entry.index);
+                // A retry must never resolve to an index whose original
+                // proposal has just been replaced by another leader.
                 self.idempotency.retain(|_, idx| *idx < entry.index);
             }
             self.log.append(entry.term, vec![entry.command]);
         }
+        // An empty heartbeat confirms just its predecessor. The follower
+        // may have a longer local suffix belonging to a different leader.
         let commit = ae.leader_commit.min(matched);
         if commit > self.commit_index {
             self.commit_index = commit;
@@ -275,6 +304,9 @@ impl RaftNode {
         }
     }
 
+    /// Advance confirmed progress monotonically within a term. A delayed
+    /// rejection may move the next probe backward, but never behind the
+    /// first index still unconfirmed by that peer.
     pub fn handle_append_response(&mut self, from: NodeId, resp: AppendEntriesResponse) {
         if self.crashed || !self.voters.contains(&from) {
             return;
@@ -318,6 +350,8 @@ impl RaftNode {
         let Some(&majority_idx) = match_indices.get(self.voters.len() / 2) else {
             return;
         };
+        // A majority count can directly commit only this term's entries.
+        // Older entries become committed with the current-term prefix.
         if self.log.term_at(majority_idx) == Some(self.current_term)
             && majority_idx > self.commit_index
         {
@@ -343,6 +377,14 @@ impl RaftNode {
         }
     }
 
+    /// Propose a write against the exact term and leader epoch observed
+    /// by the client. [`ClientRedirect::Ok`] requires a committed index.
+    ///
+    /// A multi-voter leader can return [`ClientRedirect::NotLeader`] with
+    /// its own ID while the proposal awaits replication. Drive replication
+    /// and retry with the same client ID, key and payload. The local retry
+    /// map compares the identity pair only and is cleared for a replaced
+    /// suffix. It provides no cross-leader outcome ledger.
     pub fn client_write(&mut self, req: ClientWrite) -> ClientRedirect {
         if self.crashed {
             return ClientRedirect::NotLeader {
@@ -414,6 +456,9 @@ impl RaftNode {
         }
     }
 
+    /// Construct a suffix for a peer's next probe. When the peer needs
+    /// compacted entries, use the snapshot boundary as predecessor and
+    /// attach the last available digest at or before that boundary.
     pub fn build_append(&self, peer: NodeId) -> AppendEntries {
         let mut prev_idx = self
             .next_index
@@ -451,6 +496,8 @@ impl RaftNode {
         }
     }
 
+    /// Stop leading or campaigning. Preserve the vote when following a
+    /// leader in the same term so another candidate cannot get a second vote.
     pub fn step_down(&mut self, term: Term) {
         if term > self.current_term {
             self.current_term = term;
@@ -465,6 +512,8 @@ impl RaftNode {
         majority_ids.contains(&self.id)
     }
 
+    /// Application digests in apply order. No-ops and commands without
+    /// a JSON digest advance the log without adding an element here.
     pub fn committed_digest_chain(&self) -> &[String] {
         &self.applied_digests
     }

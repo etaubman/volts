@@ -76,6 +76,9 @@ impl WorkQueue {
         self.inner.enqueue(item);
     }
 
+    /// Expire overdue leases before claiming eligible items for a live
+    /// consumer. All lease operations must share a nanosecond clock. Each
+    /// delivery increments the item's attempt count, including redeliveries.
     pub fn receive(&mut self, consumer: &str, epoch: u64, now_ns: u64, limit: usize) -> Vec<Lease> {
         if self.dead_consumers.contains(consumer) {
             return Vec::new();
@@ -94,6 +97,9 @@ impl WorkQueue {
         leases
     }
 
+    /// Extend a matching held lease from `now_ns`. Expiration is processed
+    /// separately, so remove overdue leases before checking renewals when
+    /// enforcing a strict deadline.
     pub fn renew_lease(&mut self, consumer: &str, item_id: &str, nonce: u64, now_ns: u64) -> bool {
         let held = self
             .inner
@@ -110,6 +116,9 @@ impl WorkQueue {
         true
     }
 
+    /// Settle the lease identified by consumer, item and nonce. An exact
+    /// retry of an accepted token succeeds idempotently. A stale nonce
+    /// cannot acknowledge an item now held under a different lease.
     pub fn ack(&mut self, consumer: &str, item_id: &str, nonce: u64) -> AckOutcome {
         let token = format!("{item_id}:{consumer}:{nonce}");
         if self.ack_tokens.contains(&token) {

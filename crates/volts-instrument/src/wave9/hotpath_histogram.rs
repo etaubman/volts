@@ -1,4 +1,4 @@
-//! Deterministic p50–p99–p99.9 telemetry on VOLTS hot-path stages (Wave 9).
+//! Deterministic p50–p99–p99.9 telemetry on Volts hot-path stages (Wave 9).
 
 use serde::Serialize;
 use std::time::{Duration, Instant};

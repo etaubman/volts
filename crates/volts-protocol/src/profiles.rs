@@ -1,4 +1,7 @@
-//! Ordering and wire compatibility profiles (Addendum X14).
+//! Capability and ordering negotiation for the X14 profile model.
+//!
+//! The live JSON handshake checks wire version separately. An echoed
+//! capability list in WELCOME does not imply this negotiation ran.
 
 use serde::{Deserialize, Serialize};
 use volts_types::VoltsError;
@@ -114,6 +117,11 @@ impl From<NegotiationError> for VoltsError {
 }
 
 /// Server-side fail-closed negotiation (X14).
+/// Choose the first common version in client preference order. The
+/// requested profile must match the server exactly. A missing profile
+/// selects [`CompatibilityProfile::VoltsV1`] and omitted ordering selects
+/// [`OrderingProfile::PerPartition`]. Every requested filter capability
+/// must appear in the chosen matrix.
 pub fn negotiate(
     server_profile: CompatibilityProfile,
     req: &NegotiationRequest,

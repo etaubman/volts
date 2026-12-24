@@ -71,6 +71,9 @@ pub fn service_snapshot_path(data_dir: &Path) -> PathBuf {
     data_dir.join("service_snapshot.json")
 }
 
+/// Load the service metadata for a data directory. A missing, unreadable or
+/// malformed file falls back to the seed state. Topic rows and replay history
+/// are recovered independently from the partition.
 pub fn load_service_snapshot(data_dir: &Path) -> ServiceSnapshot {
     let path = service_snapshot_path(data_dir);
     if path.exists() {
@@ -83,6 +86,9 @@ pub fn load_service_snapshot(data_dir: &Path) -> ServiceSnapshot {
     ServiceSnapshot::default_seed()
 }
 
+/// Write a sibling temporary file and rename it into place. Serialize writers
+/// to the same path because they share that temporary name. This method does
+/// not issue an explicit disk sync.
 pub fn persist_service_snapshot(path: &Path, snap: &ServiceSnapshot) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;

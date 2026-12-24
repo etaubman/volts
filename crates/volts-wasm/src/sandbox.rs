@@ -4,9 +4,14 @@ use wasmtime::{Config, Engine, Linker, Module, Store, StoreLimits, StoreLimitsBu
 
 #[derive(Debug, Clone)]
 pub struct SandboxConfig {
+    /// Maximum size of each guest linear memory, in bytes.
     pub max_memory_bytes: usize,
+    /// Maximum number of bytes in the decimal result, including a minus sign.
     pub max_output_bytes: usize,
+    /// Wasmtime instruction budget shared by initialization and execution.
     pub fuel: u64,
+    /// Reserved for host scheduling. The synchronous execution path enforces
+    /// fuel and does not interrupt a running guest at this deadline.
     pub wall_timeout: Duration,
 }
 
@@ -36,6 +41,7 @@ struct Ctx {
     limits: StoreLimits,
 }
 
+/// Reusable compiler configuration. Guest instances are local to one call.
 pub struct TransformSandbox {
     engine: Engine,
     config: SandboxConfig,
@@ -49,6 +55,9 @@ impl TransformSandbox {
         Ok(Self { engine, config })
     }
 
+    /// Compile, instantiate and invoke the typed `transform` export. The
+    /// limiter and fuel budget are installed before instantiation because a
+    /// module’s start function can allocate memory and execute instructions.
     pub fn run_transform(&self, wasm: &[u8], input: i32) -> Result<i32, SandboxError> {
         let module =
             Module::new(&self.engine, wasm).map_err(|e| SandboxError::Compile(e.to_string()))?;
@@ -88,6 +97,8 @@ impl TransformSandbox {
         }
     }
 
+    /// Probe instantiation with no host imports. This runs any start function
+    /// but skips the export signature and output checks in [`Self::run_transform`].
     pub fn try_link(&self, wasm: &[u8]) -> Result<(), SandboxError> {
         let module =
             Module::new(&self.engine, wasm).map_err(|e| SandboxError::Compile(e.to_string()))?;

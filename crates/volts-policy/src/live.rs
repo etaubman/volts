@@ -1,12 +1,11 @@
 //! Live identity and entitlement state for connected sessions.
 //!
-//! Principals carry roles and topic grants (`"orders"`, `"fx.*"`, or `"*"`) and
-//! authenticate with bearer tokens, held only as SHA-256 fingerprints. Every change
-//! (upsert, or revoking a token, a principal, a role or a topic grant) advances the
-//! revision; brokers re-check every live session and subscription against the new state
-//! instead of waiting for a reconnect, so a revocation also ends access that was already
-//! granted. Authorization is always evaluated against the current state, never a cached
-//! grant.
+//! [`LiveAuth::authenticate`] binds an identity to a token fingerprint.
+//! [`LiveAuth::authorize`] checks that binding, the requested action and the
+//! topic against current state. When a revision changes, the broker must
+//! recheck active subscriptions and close sessions whose credentials were
+//! revoked. [`Denial::ends_session`] distinguishes loss of identity from
+//! loss of a particular permission.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -15,7 +14,11 @@ use sha2::{Digest, Sha256};
 
 use crate::principal::{Action, Role};
 
-/// A principal as configured (auth file or admin API).
+/// A principal supplied through an auth file or admin operation.
+///
+/// The input can hold cleartext tokens. Debug output masks them and
+/// serialization omits them, so serializing a specification cannot back up
+/// its credentials. Persist the resulting [`LiveAuth`] state instead.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PrincipalSpec {
@@ -69,7 +72,9 @@ pub fn parse_auth_file(bytes: &[u8]) -> Result<Vec<PrincipalSpec>, String> {
         })
 }
 
-/// One change that narrows access.
+/// One change that narrows access. A token revocation can carry a raw secret.
+/// Debug output masks it, but serialization preserves the request. Record
+/// only safe metadata when auditing a change.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Revocation {
@@ -165,7 +170,8 @@ impl Denial {
     }
 }
 
-/// What an authenticated session holds: who it is and with which token.
+/// The binding returned by [`LiveAuth::authenticate`]. Keep it internal to
+/// the authenticated session. Debug output includes the token fingerprint.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Credential {
     pub principal: String,
@@ -253,11 +259,13 @@ impl LiveAuth {
         Ok(auth)
     }
 
-    /// Make the file-managed principals match `specs` (an auth file reload), as one
-    /// revision. Tokens a listed principal no longer has, and principals the file no
-    /// longer lists, are revoked; everything else, including every session on a token
-    /// still listed, is untouched. Revocations made through the admin API stick: a
-    /// revoked token or principal is not restored by listing it again.
+    /// Reconcile file-managed identities as one change. A failed validation
+    /// leaves state intact and an identical reload preserves the revision.
+    ///
+    /// The file replaces roles and topic grants, so update it alongside
+    /// administrative changes. Revoked principals and tokens stay revoked.
+    /// Removing a listed token or omitting a previously managed principal
+    /// revokes it. Explicit [`Self::upsert`] can restore access.
     pub fn sync_principals(&mut self, specs: Vec<PrincipalSpec>) -> Result<u64, String> {
         let mut next = self.clone();
         let mut listed = BTreeSet::new();
@@ -366,7 +374,8 @@ impl LiveAuth {
         }
     }
 
-    /// Whether `cred` may perform `action` on `topic` now.
+    /// Require both a role permitting the action and a matching topic grant.
+    /// Even an admin role needs a topic grant in this credential model.
     pub fn authorize(&self, cred: &Credential, action: Action, topic: &str) -> Result<(), Denial> {
         self.check(cred)?;
         let p = &self.principals[&cred.principal];
@@ -379,9 +388,9 @@ impl LiveAuth {
         Ok(())
     }
 
-    /// Add or replace a principal (replacing narrows or widens it, and restores a revoked
-    /// one). Tokens listed are added; tokens the principal held before are kept unless
-    /// revoked. Returns the new revision.
+    /// Replace grants and reactivate the principal. Supplied tokens become
+    /// active, including previously revoked tokens. Existing active tokens
+    /// remain valid, so retire old credentials explicitly with [`Self::revoke`].
     pub fn upsert(&mut self, spec: PrincipalSpec) -> Result<u64, String> {
         if spec.id.is_empty() {
             return Err("principal id is empty".into());

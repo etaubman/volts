@@ -1,15 +1,17 @@
-//! AI-native VOLTS helpers: Agent-Bus schema, SOW introspection, diagnostics, and guardrails.
+//! Topic contracts, publish checks and diagnostics for Volts agent traffic.
 //!
-//! Wave 6 adds live cross-stack AI wiring: topic contracts, SOW snapshot/delta helpers,
-//! bounded AI telemetry fan-out policies, query slices, provenance, offline replay, and metrics.
+//! * [`bus_schema`] and [`live_ai_topics`] define shared envelopes and topic names.
+//! * [`guardrail`], [`adversarial`] and [`agent_quota`] provide checks used by
+//!   the broker's agent publish gate. The broker separately authenticates
+//!   sessions and decides which actions and topics each principal may use.
+//! * [`sow_introspection`] and [`copilot_read_model`] summarize supplied state.
+//!   Apply access rules before passing records into these helpers.
+//! * [`offline_replay`] and [`demo_scenario`] generate synthetic events for
+//!   repeatable exercises. Use broker offsets and stored records when
+//!   investigating a real incident.
 //!
-//! Wave 7 adds multi-agent collaboration channels, copilot read-model aggregations, QoS lanes,
-//! activity feed topics, query presets, demo incident replay, and Backend Monitor payloads.
-//!
-//! Wave 8 adds adversarial input hardening, agent quotas, SOW catch-up invariants, and safety telemetry.
-//!
-//! These modules are designed for off-hot-path use by the AI Agent Fleet and Trader Desktop.
-//! Broker integration calls into this crate from dedicated hooks; core market publishers are unaffected.
+//! Classifiers and diagnostic reports describe suggested actions. Queue
+//! management, replication and administrative changes belong to the caller.
 
 pub mod activity_feed;
 pub mod adversarial;

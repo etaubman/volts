@@ -58,6 +58,11 @@ export function summarizeWireMessage(msg: SummarizableWire): string {
   return "";
 }
 
+/**
+ * Prefer a business key for data and use protocol identifiers for control
+ * frames. The two tape views use the same fallback order for inspector
+ * lookup. These labels can repeat and carry no deduplication guarantee.
+ */
 export function tapeFrameIdentity(msg: SummarizableWire, fallbackT: number): string {
   const key = msg.key != null ? String(msg.key).trim() : "";
   if (key) {

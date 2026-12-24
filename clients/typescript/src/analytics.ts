@@ -14,6 +14,11 @@ export interface WindowStats {
   vwapMilli?: bigint;
 }
 
+/**
+ * Aggregate positive trades for one symbol in the interval (-windowSecs, 0].
+ * The first eligible trade per source sequence wins. The weighted price uses
+ * integer division after multiplying by 10,000 and is absent for zero volume.
+ */
 export function windowStats(
   events: readonly TradeEvent[],
   symbol: string,

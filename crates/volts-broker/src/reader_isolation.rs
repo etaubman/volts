@@ -9,6 +9,9 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 pub const MAX_CONCURRENT_REPLAYS: usize = 8;
 pub const REPLAY_PERMIT_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// Separate admission limits for expensive reads and bookmark replay.
+/// Clones share capacity. A long replay holds its permit across pages
+/// without taking slots away from ordinary heavy reads.
 #[derive(Debug, Clone)]
 pub struct ReaderIsolation {
     heavy_budget: Arc<Semaphore>,
@@ -70,6 +73,8 @@ impl ReaderIsolation {
         self.replays_shed.load(Ordering::Relaxed) as u64
     }
 
+    /// Run the future only if a permit is immediately available. An overloaded
+    /// reader returns an error without polling `work` or adding it to a backlog.
     pub async fn try_run_heavy<F, T>(&self, work: F) -> Result<T, ()>
     where
         F: std::future::Future<Output = T>,

@@ -135,7 +135,9 @@ impl ParityAdapter for ReferenceOracleAdapter {
     }
 }
 
-/// Configurable external reference TCP hook. Returns `ExternalUnattached` when `REFERENCE_ENDPOINT` is unset.
+/// Configuration hook for an external runner. Here `Attached` means an
+/// endpoint was supplied. Running a scenario only validates the address
+/// and returns an error until a separate runner supplies a trace.
 pub struct ExternalReferenceAdapter {
     endpoint: Option<String>,
 }

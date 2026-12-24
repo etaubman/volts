@@ -1,7 +1,7 @@
 //! Priority / QoS lanes for multi-agent traffic (Wave 7).
 //!
-//! High-priority risk and triage alerts preempt background analytics without
-//! starving core market-data topics (`td.*`).
+//! These helpers order candidate topics and supply lag budgets. The
+//! scheduler chooses when to serve each lane and how to prevent starvation.
 
 use serde::{Deserialize, Serialize};
 
@@ -53,7 +53,7 @@ impl LaneLagBudget {
     }
 }
 
-/// Classify a VOLTS topic into a QoS lane (deterministic).
+/// Classify a Volts topic into a QoS lane (deterministic).
 pub fn lane_for_topic(topic: &str) -> QosLane {
     if topic.starts_with("td.") {
         return QosLane::Critical;

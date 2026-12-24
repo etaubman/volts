@@ -1,10 +1,17 @@
-//! Identity, authorization policy, runtime profiles, audit, and TLS listener validation (F9).
+//! Session credentials, tenant policies and runtime configuration for Volts.
 //!
-//! Session principals load from JSON auth files via [`parse_auth_file`]. Production hardening
-//! is expressed through [`RuntimeProfileConfig`] (`dev_defaults` vs `prod_defaults`).
+//! Use [`parse_auth_file`] to read principal specifications. [`LiveAuth`] exchanges
+//! a session token for a [`Credential`] and checks the current roles and topic
+//! grants on each authorization call. The broker owns session teardown and
+//! persistence when the identity revision changes.
 //!
-//! [`parse_auth_file`]: crate::live::parse_auth_file
-//! [`RuntimeProfileConfig`]: crate::profile::RuntimeProfileConfig
+//! [`PolicyStore`] models tenant rules and an epoch barrier. Its epoch and the
+//! live credential revision advance independently. [`SessionRegistry`] records
+//! which sessions have crossed that barrier.
+//!
+//! [`RuntimeProfileConfig`] validates policy settings. The application must
+//! configure the actual TLS listener, WebSocket credentials and admin bearer
+//! token separately. Keep raw credentials out of [`AuditLog`].
 
 #![forbid(unsafe_code)]
 

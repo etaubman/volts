@@ -48,7 +48,7 @@ pub struct HealthReport {
     pub summary: String,
 }
 
-/// When AI copilot telemetry drops frames but core trading slow signals stay quiet, isolation is working.
+/// Flag a sample where copilot drops occur without reported trading pressure.
 pub fn copilot_isolation_finding(
     ai_slow_drops: u64,
     core_slow_disconnects: u64,
@@ -66,7 +66,7 @@ pub fn copilot_isolation_finding(
     }
 }
 
-/// Inspect queues, slow consumers, and memory signals; emit plain-English root causes.
+/// Suggest causes from one sample. Compare successive readings before acting on counters.
 pub fn explain_broker_health(input: &BrokerHealthInput) -> HealthReport {
     let mut findings = Vec::new();
 

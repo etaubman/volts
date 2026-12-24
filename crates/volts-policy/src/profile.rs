@@ -35,6 +35,8 @@ impl RuntimeProfileConfig {
         }
     }
 
+    /// Construct the production policy with example certificate paths and
+    /// a placeholder console origin. Supply deployment values before use.
     pub fn prod_defaults() -> Self {
         Self {
             profile: RuntimeProfile::ProdHardened,
@@ -46,6 +48,8 @@ impl RuntimeProfileConfig {
         }
     }
 
+    /// Report inconsistent policy settings in one pass. Validation reads no
+    /// files and opens no sockets. Test the deployed listener separately.
     pub fn validate(&self) -> Result<(), Vec<String>> {
         let mut errs = Vec::new();
         if self.profile == RuntimeProfile::ProdHardened {

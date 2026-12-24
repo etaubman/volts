@@ -20,6 +20,9 @@ fn write_evidence(body: serde_json::Value) -> Result<()> {
     Ok(())
 }
 
+/// Exercise tenant and epoch rules with local fixtures and write V22 evidence.
+/// Verify deployed authentication, TLS negotiation and revocation over live
+/// connections separately.
 pub fn verify_v22() -> Result<()> {
     let mut tenants = BTreeMap::new();
     tenants.insert(

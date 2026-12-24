@@ -30,6 +30,10 @@ pub enum ErrorCode {
     Unsupported,
 }
 
+/// A machine-readable code, diagnostic message and retry hint. Branch on
+/// [`Self::code`] and use [`Self::message`] for diagnostics. A retryable
+/// failure can follow a committed write, so preserve the original producer
+/// identity and sequence when retrying a publish.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum VoltsError {
     #[error("{code:?}: {message}")]

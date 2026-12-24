@@ -1,4 +1,6 @@
-//! P07 long-run / CI-scale soak harness.
+//! P07 exercises a deterministic workload, durable checkpoint recovery
+//! and a WebSocket reconnect. The workload advances virtual time without
+//! sleeping for each simulated second.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -26,6 +28,8 @@ fn soak_hours() -> f64 {
         .unwrap_or(if ci_mode() { 0.002 } else { 0.01 })
 }
 
+/// Convert the requested hours to workload iterations. Full mode removes
+/// the cap on virtual duration. It does not introduce a wall-clock delay.
 fn virtual_seconds(hours: f64) -> u64 {
     let requested = (hours * 3600.0).ceil() as u64;
     if std::env::var("VOLTS_SOAK_FULL").ok().as_deref() == Some("1") {
@@ -61,6 +65,8 @@ fn median_u64(values: &[u64]) -> u64 {
     sorted[sorted.len() / 2]
 }
 
+/// Compare the median resident set in each half to suppress isolated spikes.
+/// A ratio of 100 means no measured growth or too little data to compare.
 fn rss_growth_ratio_pct(samples: &[u64]) -> u64 {
     if samples.len() < 2 {
         return 100;

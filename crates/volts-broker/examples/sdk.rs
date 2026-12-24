@@ -6,6 +6,9 @@ use anyhow::{bail, ensure, Context, Result};
 use tokio::{net::TcpListener, process::Command};
 use volts_broker::{BrokerConfig, BrokerRuntime};
 
+/// Read only the dispatch fields of the same catalog used to generate the
+/// guide. Keeping script names in the catalog also keeps user-supplied text
+/// out of the executable path.
 #[derive(serde::Deserialize)]
 struct Language {
     id: String,
@@ -40,6 +43,8 @@ async fn main() -> Result<()> {
         [language, task] => (language.as_str(), task.as_str()),
         _ => bail!("usage: ./examples/run <language|all> [example|all] or --list"),
     };
+    // A task can span several clients, for example `all replay`. Skip clients
+    // without that task, but fail if the selection would run no examples.
     let mut matched = false;
     for language in catalog {
         if requested != "all" && requested != language.id {
@@ -78,6 +83,9 @@ async fn run(example: &str, task: &str) -> Result<()> {
         .kill_on_drop(true)
         .spawn()
         .context("starting example with Bash")?;
+    // Drive the broker on this task until the client exits. Conversely, if
+    // the listener stops first, dropping the child requests its termination.
+    // This keeps a failed example from leaving a server on the chosen port.
     tokio::select! {
         result = broker.run_ws_on(listener, state) => {
             result?;

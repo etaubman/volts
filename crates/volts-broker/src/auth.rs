@@ -1,16 +1,15 @@
 //! Live session authentication and revocation.
 //!
-//! Auth is off until principals are configured (`--auth-file`, or the first
-//! `POST /admin/v1/auth/principals`); from then on every session authenticates in `HELLO`
-//! with a bearer `token`. Publishes and subscribes are authorized against the current
-//! [`LiveAuth`] state on every request. An admin change (upsert or revocation) is
-//! persisted (`auth_state.json`, fsynced) before it takes effect, then pushed to every live
-//! session: a session whose credential no longer authenticates is closed with
-//! `AUTH_REVOKED`; otherwise each subscription it may no longer read is abandoned in its
-//! engine, its queued frames are dropped, and the subscriber gets `AUTH_REVOKED` for that
-//! `sid`. The admin call returns once every session has applied the change (bounded wait,
-//! reported as `sessionsPending`), so nothing a revoked grant covers is delivered or
-//! accepted after it returns. Auth state is per broker: it is not replicated.
+//! The first configured principal set enables bearer authentication in
+//! `HELLO`. Every publish and subscription checks the current [`LiveAuth`]
+//! policy. Each broker owns its own policy and revocations.
+//!
+//! [`AuthHub::change`] persists the candidate revision when a data directory
+//! is configured, publishes it to the sessions and waits up to [`ENFORCE_WAIT`].
+//! A session closes if its credential is invalid. If only a topic grant was
+//! removed, it drops the affected subscription and reports `AUTH_REVOKED`.
+//! Check `enforced` and `sessionsPending` in the response. A revision can be
+//! active for new requests while some sessions still need to process it.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -42,7 +41,8 @@ impl std::fmt::Debug for AdminToken {
 }
 
 impl AdminToken {
-    /// `None` for an empty token.
+    /// Trim surrounding whitespace. A blank value yields `None`, which leaves
+    /// the admin routes open if used directly as the configured token.
     pub fn new(token: &str) -> Option<Self> {
         let token = token.trim();
         (!token.is_empty()).then(|| Self {
@@ -65,6 +65,7 @@ impl AdminToken {
             == 0
     }
 
+    /// Construct an outbound bearer header. Its value contains the secret.
     pub fn authorization(&self) -> String {
         format!("Bearer {}", self.token)
     }
@@ -90,6 +91,9 @@ impl SessionAuth {
     }
 }
 
+/// Broker-local credentials and the progress of live sessions through policy
+/// revisions. The watch channel carries the latest revision. Each session
+/// reports how far it has enforced the policy via [`Self::applied`].
 pub struct AuthHub {
     live: RwLock<LiveAuth>,
     required: AtomicBool,
@@ -244,6 +248,8 @@ impl AuthHub {
         live.authorize(cred.ok_or(Denial::MissingToken)?, action, topic)
     }
 
+    /// Register before processing the handshake so policy changes cannot pass
+    /// unobserved during authentication. Pair this with [`Self::unregister`] on exit.
     pub fn register(&self, session_id: &str) -> (Arc<SessionAuth>, watch::Receiver<u64>) {
         let rx = self.revision.subscribe();
         let slot = Arc::new(SessionAuth::default());
@@ -273,8 +279,9 @@ impl AuthHub {
         }
     }
 
-    /// Apply an admin change: persist, publish the new revision, and wait until every
-    /// live session has enforced it.
+    /// Serialize policy edits and publish a revision only after any required
+    /// persistence succeeds. A timeout waiting for sessions leaves the new
+    /// revision active and returns the outstanding count in `sessionsPending`.
     pub async fn change(
         &self,
         action: &str,
@@ -305,6 +312,9 @@ impl AuthHub {
         let started = tokio::time::Instant::now();
         let deadline = started + ENFORCE_WAIT;
         let (checked, pending) = loop {
+            // Register before counting. Otherwise the last session could
+            // report progress between the count and the start of the wait,
+            // leaving the administrator blocked until the deadline.
             let notified = self.enforced.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();

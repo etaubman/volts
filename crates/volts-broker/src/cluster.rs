@@ -1,4 +1,8 @@
-//! File-lock cluster leadership for multi-process chaos/failover harnesses (R6.2).
+//! Local leadership election for processes sharing a filesystem.
+//!
+//! The exclusive lock is the authority to lead. `leader.json` is a discovery
+//! hint and can survive a crashed owner. The separate partition lock protects
+//! a single data directory. Neither file transfers journal data between nodes.
 
 use std::fs::{File, OpenOptions};
 use std::net::SocketAddr;
@@ -8,6 +12,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+
+/// Last published addresses of the elected process.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LeaderRecord {
     pub node_id: u32,
@@ -58,6 +64,7 @@ impl ClusterLeadership {
         self.inner.is_leader.load(Ordering::Relaxed)
     }
 
+    /// Return the last observed client URL. Reconnects must tolerate a stale record.
     pub fn leader_ws_url(&self) -> Option<String> {
         let guard = self.inner.known_leader.read();
         guard.as_ref().map(|r| format!("ws://{}/v1/ws", r.ws_bind))
@@ -72,6 +79,9 @@ impl ClusterLeadership {
         })
     }
 
+    /// Start polling for the lease or another process’s address. The lease
+    /// belongs to the shared leadership handle, so stopping the polling task
+    /// alone does not relinquish a lock held by other clones.
     pub fn spawn_election_loop(&self) -> tokio::task::JoinHandle<()> {
         let this = self.clone();
         tokio::spawn(async move {
@@ -138,6 +148,9 @@ fn read_leader_record(path: &Path) -> std::io::Result<LeaderRecord> {
     serde_json::from_slice(&data).map_err(std::io::Error::other)
 }
 
+/// Acquire exclusive ownership of the partition for the lifetime of the file.
+/// Keep it open through recovery and shutdown persistence. A stale lock file on
+/// disk is harmless because ownership follows the open handle.
 pub fn acquire_data_dir_lock(data_dir: &Path) -> std::io::Result<File> {
     let _ = std::fs::create_dir_all(data_dir);
     let path = data_dir.join("partition.lock");

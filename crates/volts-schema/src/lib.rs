@@ -1,4 +1,8 @@
-//! Deterministic JSON-schema driven type generation (Rust + TypeScript).
+//! Generate Rust, TypeScript and C declarations from the trade order schema.
+//!
+//! All emitters consume the same ordered [`RecordSchema`]. Keep field order
+//! stable across generators because it determines the C layout as well as
+//! the text used for fixture comparisons.
 
 mod gates;
 
@@ -22,6 +26,9 @@ pub struct RecordSchema {
     pub fields: Vec<FieldSpec>,
 }
 
+/// Read the repository’s trade order fixture and normalize its supported
+/// field types. Quantities stay strings in both languages to preserve the
+/// wire representation across JavaScript and Rust.
 pub fn load_trade_order_schema(root: &Path) -> anyhow::Result<RecordSchema> {
     let path = root.join("spec/v1/trade-order.schema.json");
     let raw = std::fs::read_to_string(&path)?;
@@ -62,6 +69,7 @@ pub fn load_trade_order_schema(root: &Path) -> anyhow::Result<RecordSchema> {
             optional,
         });
     }
+    // Schema object member order must not affect the generated ABI.
     fields.sort_by(|a, b| a.json_name.cmp(&b.json_name));
     Ok(RecordSchema {
         title: v
@@ -107,6 +115,7 @@ pub fn generate_typescript(schema: &RecordSchema) -> String {
     out
 }
 
+/// Emit the C layout consumed by the Python fixture, with one byte per boolean.
 pub fn generate_ffi_h(schema: &RecordSchema) -> String {
     let mut out = String::from("/* @generated — C ABI contract for Python ctypes */\n");
     out.push_str("#pragma once\n#include <stdint.h>\n\n");
@@ -134,6 +143,8 @@ pub fn digest_strings(parts: &[&str]) -> String {
     hex::encode(h.finalize())
 }
 
+/// Hash sorted paths along with their file contents. Use the same path
+/// base across runs so moving a checkout does not change the input names.
 pub fn digest_artifacts(paths: &[PathBuf]) -> anyhow::Result<String> {
     let mut paths_sorted = paths.to_vec();
     paths_sorted.sort();

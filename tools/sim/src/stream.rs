@@ -32,6 +32,9 @@ impl Default for StreamConfig {
     }
 }
 
+/// Send a seeded sequence over one JSON session with one publish in flight.
+/// The configured rate controls the delay after each reply. Network and
+/// broker latency add to that interval, so this is a paced demonstration.
 pub async fn run_stream(cfg: StreamConfig) -> Result<()> {
     let mut request = cfg
         .url
@@ -66,6 +69,9 @@ pub async fn run_stream(cfg: StreamConfig) -> Result<()> {
     Ok(())
 }
 
+/// Skip transport control traffic while waiting for the one outstanding
+/// request. A different request ID signals a protocol mismatch here because
+/// this publisher never pipelines writes.
 async fn read_reply(
     ws: &mut (impl futures_util::Stream<Item = Result<Message, WsError>> + Unpin),
     expected: &str,

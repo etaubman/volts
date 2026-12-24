@@ -1,10 +1,26 @@
-//! Frozen v1 JSON-over-WebSocket limits and parsing (see `spec/v1/`).
+//! Volts v1 JSON messages and binary framing. The wire contracts live in `spec/v1/`.
 //!
-//! ## Wave 8 safety invariants
+//! A live JSON WebSocket session uses [`SUBPROTOCOL`] at [`WS_PATH`]. For one
+//! complete text message, [`decode_frame`] checks the frame size, UTF-8,
+//! bracket depth and a string `op`. [`parse_command_owned`] then decodes the
+//! fields of a supported command. Session policy, payload size and batch
+//! admission belong to the caller. [`decode_message`] combines the common
+//! publish path with a fallback to the same JSON representation.
 //!
-//! - Decoders must never panic on arbitrary bytes; oversize frames fail closed.
-//! - Nesting depth and payload caps are enforced before JSON allocation (`ProtocolLimits`).
-//! - Fuzz-style tests live in the `wave8_fuzz` module (compiled under `cfg(test)`).
+//! ```
+//! use volts_protocol::{decode_frame, parse_command_owned, Command, ProtocolLimits};
+//!
+//! let bytes = br#"{"op":"PING","rid":"health"}"#;
+//! let frame = decode_frame(&ProtocolLimits::default(), bytes)?;
+//! let command = parse_command_owned(frame)?;
+//! assert!(matches!(command, Command::Ping { rid } if rid == "health"));
+//! # Ok::<(), volts_protocol::FrameError>(())
+//! ```
+//!
+//! For binary data, [`decode_binary_frame`] distinguishes an incomplete
+//! prefix from a malformed frame. Its length field includes the header,
+//! extension block and payload. Apply a transport budget before buffering
+//! a peer's declared length.
 
 mod binary;
 mod limits;
@@ -31,5 +47,7 @@ pub use profiles::{
     NegotiationResult, OrderingProfile,
 };
 
+/// Frozen JSON WebSocket subprotocol offered during the HTTP upgrade.
 pub const SUBPROTOCOL: &str = "flux.json.v1";
+/// Client WebSocket endpoint on the broker's data listener.
 pub const WS_PATH: &str = "/v1/ws";

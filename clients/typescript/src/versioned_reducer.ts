@@ -110,6 +110,7 @@ export class VersionedSnapshotEpoch extends SnapshotEpoch {
     super.applyCurrent(msg);
   }
 
+  /** A paused key needs a fresh image before later deltas can be trusted. */
   isPaused(key: string): boolean {
     return this.paused.has(key);
   }
@@ -182,6 +183,8 @@ export class VersionedSnapshotEpoch extends SnapshotEpoch {
       return true;
     }
     if (op === "REMOVE") {
+      // Keep the removal version even after deleting the row. A replay of
+      // an older image must never bring the removed key back into the view.
       this.rows.delete(key);
       if (version !== undefined) {
         this.versions.set(key, version);
@@ -231,6 +234,8 @@ export class VersionedSnapshotEpoch extends SnapshotEpoch {
       }
     }
     this.paused.delete(key);
+    // Replay the held changes against the repaired image in delivery order.
+    // The usual version check skips any already covered by the repair.
     const queue = this.release(key);
     for (let i = 0; i < queue.length; i += 1) {
       if (!this.applyToKey(key, queue[i].msg)) {

@@ -1,4 +1,8 @@
-//! Local Unix-socket peer authentication for SHM handoff (X12).
+//! Deterministic peer fixture for the shared-memory handoff checks (X12).
+//!
+//! This helper derives the same test token from the same seed and principal
+//! length. It performs no peer credential verification. A live transport
+//! must establish identity before passing a shared-memory descriptor.
 
 use std::os::unix::net::UnixStream;
 

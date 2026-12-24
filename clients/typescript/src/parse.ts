@@ -1,5 +1,6 @@
 import type { WireMessage } from "./types.js";
 
+/** Check the JSON envelope. Callers validate operation-specific fields and documents. */
 export function parseFrame(line: string): WireMessage {
   const value = JSON.parse(line) as WireMessage;
   if (typeof value?.op !== "string" || !value.op) {

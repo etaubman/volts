@@ -26,6 +26,11 @@ export type OverviewTapeRow = {
   preview: string;
 };
 
+/**
+ * Combine the broker's counts with traffic seen by this console. A newly
+ * observed topic can appear on the socket before the next monitor response.
+ * Zero counts for such a topic are placeholders until discovery catches up.
+ */
 export function mergeOverviewTopics(
   monitorTopics: { topic: string; sowRecords: number; subscriptions: number }[],
   topicMsgCounts: Map<string, number>,
@@ -127,6 +132,7 @@ export function buildOverviewTapeRows(
       r.t,
     );
     const rowKey = tapeRowKey(r.t, r.op, identity);
+    // Keep this display fallback aligned with the live tape's tapeOffset.
     const offset = r.raw.offset ?? r.raw.dseq ?? "—";
     const displayKey = r.key || identity;
     const preview = r.summary || "—";

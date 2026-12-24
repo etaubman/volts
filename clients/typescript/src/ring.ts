@@ -1,5 +1,6 @@
 import type { WireRow } from "./types.js";
 
+/** Bounded history of matching rows, oldest first. Rows are stored by reference. */
 export class InspectorRing {
   private inner: WireRow[] = [];
   private frozen: WireRow[] | null = null;
@@ -20,6 +21,7 @@ export class InspectorRing {
     }
   }
 
+  /** Capture a shallow copy of the first count rows while live ingestion continues. */
   freeze(count: number): void {
     this.frozen = this.inner.slice(0, count);
   }

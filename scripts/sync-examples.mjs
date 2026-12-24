@@ -20,6 +20,8 @@ for (const { id, label, tools, recipes } of catalog) {
   assert.match(id, /^[a-z]+$/);
   assert(!languages.has(id) && id !== "all", id);
   languages.add(id);
+  // The launcher defaults to orders. The guide uses the first program
+  // as a fallback when a language lacks the selected task.
   assert.equal(recipes[0].id, "orders");
   const sdk = id === "rust" ? "crates/volts-client" : "clients/" + id;
   const docs = id === "javascript" ? "[Wire protocol](../docs/protocol.md)" : `[${label} SDK](../${sdk}/README.md)`;
@@ -36,6 +38,8 @@ for (const { id, label, tools, recipes } of catalog) {
     assert(!examples.has(name) && recipe.id !== "all", name);
     examples.add(name);
     const path = `examples/${id}/${file}`;
+    // Keep one source string for both exports. Escape it only at the HTML
+    // boundary so copying from the guide preserves the original operators.
     const source = (await read(path)).trimEnd();
     const cmd = `./examples/run ${id} ${recipe.id}`;
     const hash = "#examples/" + name;
@@ -81,6 +85,8 @@ ${outputs.join("\n\n")}
 </details>`);
 }
 
+// Only the marked ranges belong to this generator. Surrounding chapter
+// text, cross-links and navigation are maintained by the guide authors.
 for (const [path, blocks] of [
   ["examples/README.md", repo],
   ["website/index.html", guide],

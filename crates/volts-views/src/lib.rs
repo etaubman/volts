@@ -1,4 +1,14 @@
-//! Incremental views, joins and bounded SQL (F8).
+//! Derived rows over an order stream and a security reference stream.
+//!
+//! [`LiveViewStack`] updates a [`GroupedView`] and a [`JoinEngine`] together.
+//! An order update touches a bounded set of output keys. A security update
+//! can affect every order for that instrument, so callers can spread the
+//! rejoin over several calls to [`LiveViewStack::fan_out_securities`].
+//!
+//! A reader that needs a consistent cut should use the published watermark.
+//! The source watermark can advance before all dependent rows are current.
+//! [`scan_aggregate`] and [`scan_join`] recompute the result from a snapshot
+//! for comparison with the incremental state.
 
 mod aggregate;
 mod gaps;

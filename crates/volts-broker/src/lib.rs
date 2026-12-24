@@ -1,10 +1,24 @@
-//! Volts broker library: WebSocket ingress, SOW engine, admin HTTP, optional durability, and demo cold-start.
+//! Volts serves keyed documents and live changes over a JSON WebSocket session.
 //!
-//! Primary types: [`BrokerConfig`], [`BrokerRuntime`], [`TopicRegistry`], [`Engine`].
-//! Operator demo profile: [`demo`] (`--demo` / `VOLTS_DEMO=1`).
-//! Wave 10 health probes: `/healthz`, `/livez`, `/readyz`, `/startupz`; Backend Monitor: `/admin/v1/monitor`.
+//! # Following a write
 //!
-//! Protocol and SOW semantics: `docs/wire-examples.md` in the repository tree.
+//! 1. [`server`] authenticates the session and groups consecutive writes to the same
+//!    topic. A request ID identifies the reply on this connection.
+//! 2. [`TopicRegistry`] resolves the topic. Each [`Engine`] serializes mutations,
+//!    assigns offsets and evaluates subscriptions against the old and new rows.
+//! 3. [`ack::Ack`] reports the write outcome and the local persistence level. A
+//!    subscriber receives its own sequenced change through a [`DeliverySink`].
+//!    A client using both paths can observe either frame first.
+//!
+//! # Hosting a broker
+//!
+//! [`BrokerConfig::default`] selects a volatile development broker. Construct a
+//! [`BrokerRuntime`], create handler state with [`BrokerRuntime::app_state`] and
+//! start the client and admin listeners separately. For a durable instance, see
+//! [`acquire_data_dir_lock`] and [`BrokerRuntime::new_with_lock`].
+//!
+//! The repository's `docs/wire-examples.md` follows one order from its snapshot
+//! through a filter exit. The [`demo`] module supplies the optional seeded data.
 
 pub mod ack;
 pub mod ack_stream;

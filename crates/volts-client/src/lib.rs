@@ -1,5 +1,8 @@
-//! Rust wire client — binary frame decode and golden parity (F5.2), plus a failover-aware
-//! WebSocket session ([`failover::FailoverClient`]).
+//! Volts client for Rust.
+//!
+//! Use [`failover::FailoverClient`] for a JSON WebSocket session with bookmark
+//! replay and publisher receipts. The binary codec exports work independently
+//! on byte buffers and require neither a connection nor a Tokio runtime.
 
 pub mod failover;
 
@@ -10,7 +13,11 @@ pub use volts_protocol::{
     DecodeOutcome, FrameHeader, HEADER_LEN,
 };
 
-/// Decode the golden binary welcome payload bundled with the crate (parity gate `V15`).
+/// Decode the bundled binary `WELCOME` fixture into a JSON document.
+///
+/// This exercises the same frame decoder used for external buffers. For a
+/// stream, call [`decode_binary_frame`] directly so [`DecodeOutcome::Need`]
+/// can tell the caller when to supply more bytes.
 ///
 /// # Examples
 ///

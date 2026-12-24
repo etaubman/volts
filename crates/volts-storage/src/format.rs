@@ -20,6 +20,9 @@ pub fn crc32c(data: &[u8]) -> u32 {
     crc32c::crc32c(data)
 }
 
+/// Frame one payload with a little-endian 32-bit byte count and CRC32C.
+/// The checksum covers only the payload. The caller must keep the payload
+/// length within the range of the length field.
 pub fn wrap_record(payload: &[u8]) -> Vec<u8> {
     let crc = crc32c(payload);
     let mut out = Vec::with_capacity(4 + payload.len() + 4);
@@ -29,6 +32,9 @@ pub fn wrap_record(payload: &[u8]) -> Vec<u8> {
     out
 }
 
+/// Borrow the first complete, checksummed payload. Trailing bytes may
+/// belong to the next record. Advance by the payload length plus eight
+/// bytes for the length and checksum fields.
 pub fn unwrap_record(frame: &[u8]) -> Result<&[u8], FormatError> {
     if frame.len() < 8 {
         return Err(FormatError::Truncated);
@@ -71,6 +77,8 @@ pub struct SegmentHeader {
 }
 
 impl SegmentHeader {
+    /// Produce the 48-byte header. Compute the CRC with the final four
+    /// bytes zeroed, regardless of the value held in `header_crc`.
     pub fn encode(&self) -> Vec<u8> {
         let mut body = Vec::new();
         body.extend_from_slice(&self.magic);
@@ -87,6 +95,9 @@ impl SegmentHeader {
         out
     }
 
+    /// Verify the first 48 bytes, including the header checksum. Compare
+    /// the returned generation and partition with the expected identity
+    /// when deciding whether this segment belongs to a particular history.
     pub fn decode(buf: &[u8]) -> Result<Self, FormatError> {
         if buf.len() < 44 {
             return Err(FormatError::Truncated);
@@ -124,6 +135,11 @@ impl SegmentHeader {
     }
 }
 
+/// One journaled decision. Recovery applies only [`JournalOutcome::Applied`].
+///
+/// Keep `offset` and `ingest_ns` first in the compact JSON representation.
+/// Range scans and time lookups can then inspect the prefix without parsing
+/// the document. Mirror changes in [`EntryHead`] and [`JournalEntryRaw`].
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct JournalEntry {
     pub offset: u64,
@@ -241,8 +257,12 @@ pub struct EntryHead<'a> {
 }
 
 impl JournalEntryRef<'_> {
+    /// Append one JSON object to an existing record buffer. On failure the
+    /// caller must discard any bytes written since the start of this entry.
     pub fn encode_into(&self, out: &mut Vec<u8>) -> serde_json::Result<()> {
         serde_json::to_writer(&mut *out, &self.head)?;
+        // EntryHead always encodes as a nonempty object. Reopen it at the
+        // final brace so an already checked document can be copied verbatim.
         out.pop();
         if let Some(doc) = self.payload {
             out.extend_from_slice(b",\"payload\":");

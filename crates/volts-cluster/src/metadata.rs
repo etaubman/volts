@@ -81,6 +81,9 @@ impl ClusterMetadata {
     }
 }
 
+/// Preserve the voter set, epoch and partition generations while adding
+/// empty joint-membership and migration state. Persistence of the returned
+/// metadata is the caller's responsibility.
 pub fn migrate_v1_to_v2(v1: ClusterMetadataV1) -> ClusterMetadataV2 {
     ClusterMetadataV2 {
         metadata_version: METADATA_VERSION_V2,
@@ -92,6 +95,10 @@ pub fn migrate_v1_to_v2(v1: ClusterMetadataV1) -> ClusterMetadataV2 {
     }
 }
 
+/// Select a schema using the numeric version before deserializing. The
+/// untagged V1 shape can otherwise accept V2 data while dropping its new
+/// fields. Versions other than one are parsed with the V2 schema, so a
+/// caller enforcing a supported-version policy must check the result.
 pub fn parse_metadata(bytes: &[u8]) -> Result<ClusterMetadata, serde_json::Error> {
     let v: serde_json::Value = serde_json::from_slice(bytes)?;
     let version = v

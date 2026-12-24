@@ -1,4 +1,7 @@
-//! Durable replay controls: seek, speed, pause, step, synchronized cut.
+//! Playback controls over an in-memory copy of a store's retained events.
+//!
+//! Use [`crate::journal::scan_entries_after`] for historical WAL payloads
+//! or [`crate::DurablePartition::open`] to recover a writer.
 
 use std::collections::BTreeMap;
 
@@ -6,6 +9,9 @@ use volts_model::{EventRecord, OwnerStore};
 
 use crate::journal::replay_dir;
 
+/// Last emitted position and playback controls for one reader. An offset
+/// of zero starts before the first event. A pending step allows one batch
+/// through while paused and leaves the pause setting in effect.
 #[derive(Debug, Clone)]
 pub struct ReplayCursor {
     pub offset: u64,
@@ -40,6 +46,9 @@ pub struct TimestampedEvent {
 }
 
 impl ReplayEngine {
+    /// Copy retained events in their existing order. When an offset has
+    /// no ingest time in the supplied map, use the offset as a synthetic
+    /// time. Preserve time order if the reader will seek by time.
     pub fn load_from_store(store: &OwnerStore, ingest_map: &BTreeMap<u64, u64>) -> Self {
         let events = store
             .event_log
@@ -53,6 +62,9 @@ impl ReplayEngine {
         Self { events }
     }
 
+    /// Position just before the first event at or after `target_ns`.
+    /// Return the preceding offset, or zero at the start. Binary search
+    /// requires nondecreasing ingest times, including synthetic values.
     pub fn seek_timestamp(&self, cursor: &mut ReplayCursor, target_ns: u64) -> u64 {
         let pos = self.events.partition_point(|e| e.ingest_ns < target_ns);
         if pos == 0 {
@@ -66,6 +78,10 @@ impl ReplayEngine {
         ev.offset
     }
 
+    /// Read after the cursor using a positive batch size and a monotonic
+    /// nanosecond clock. The pacing check compares scaled elapsed time with
+    /// one millisecond. A pending step bypasses both pacing and pause.
+    /// Keep `last_emit_ns` with the cursor across calls.
     pub fn next_batch(
         &mut self,
         cursor: &mut ReplayCursor,
@@ -97,6 +113,10 @@ impl ReplayEngine {
         out
     }
 
+    /// Reconstruct a model view through the inclusive cut. Replace events
+    /// here refer to keys, so their values come from the current store or
+    /// a fallback row. For exact historical values, replay original journal
+    /// entries against a checkpoint at or before the cut.
     pub fn state_at_cut(store: &OwnerStore, cut: u64) -> OwnerStore {
         let mut replay = OwnerStore::default();
         for ev in &store.event_log {
@@ -139,6 +159,8 @@ fn event_to_mutation(store: &OwnerStore, ev: &EventRecord) -> volts_model::State
     }
 }
 
+/// Map partition zero to the largest offset at or before the supplied
+/// ingest time. Zero denotes an empty prefix.
 pub fn synchronized_cut(events: &[TimestampedEvent], ingest_ns: u64) -> BTreeMap<u32, u64> {
     let mut out = BTreeMap::new();
     let off = events
@@ -151,6 +173,9 @@ pub fn synchronized_cut(events: &[TimestampedEvent], ingest_ns: u64) -> BTreeMap
     out
 }
 
+/// Best-effort replay after `min_off` into an empty model store. This
+/// helper discards scan errors. Use [`crate::journal::replay_dir`] when
+/// the caller must check for missing or damaged records.
 pub fn rebuild_engine_at_path(dir: &std::path::Path, min_off: u64) -> OwnerStore {
     let mut store = OwnerStore::default();
     replay_dir(dir, &mut store, min_off).ok();

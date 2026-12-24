@@ -55,6 +55,9 @@ impl WanBridge {
         }
     }
 
+    /// Advance one virtual millisecond. At each round-trip boundary an
+    /// intact link transfers up to `batch` pending events in FIFO order.
+    /// A broken link advances time while retaining the backlog.
     pub fn tick(&mut self, batch: usize) {
         self.virtual_ms += 1;
         if self.broken {
@@ -110,10 +113,16 @@ impl MultiSiteProfile {
         }
     }
 
+    /// Refresh site B's materialized history from events already delivered
+    /// by the bridge. Pending events remain outside this copy.
     pub fn sync_replica(&mut self) {
         self.site_b.events = self.bridge.replicated.clone();
     }
 
+    /// Fence A, grant B write authority and report the first and last
+    /// pending event IDs. When the backlog is empty, both endpoints equal
+    /// the confirmed offset. Check the pending count to distinguish that
+    /// sentinel from a single event at risk. This call never drains the link.
     pub fn force_promotion(&mut self) -> (u64, u64) {
         let start = self
             .bridge

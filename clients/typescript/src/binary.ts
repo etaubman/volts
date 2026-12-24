@@ -28,6 +28,11 @@ function readU64(be: DataView, offset: number): bigint {
   return be.getBigUint64(offset, false);
 }
 
+/**
+ * Decode the first frame from a possibly larger receive buffer. On success,
+ * advance by consumed bytes. A need result reports the additional bytes
+ * required for the current header or body. Keep the partial input for retry.
+ */
 export function decodeBinaryFrame(buffer: Uint8Array): DecodeResult {
   if (buffer.length < HEADER_LEN) {
     return { kind: "need", bytes: HEADER_LEN - buffer.length };
@@ -61,6 +66,7 @@ export function decodeBinaryFrame(buffer: Uint8Array): DecodeResult {
   }
   const extTotal = readU32(view, pos);
   pos += 4;
+  // Limit extensions to this frame even when the buffer contains the next one.
   if (pos + extTotal > totalLen) {
     return { kind: "error", code: "INVALID_LENGTH" };
   }

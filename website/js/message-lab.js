@@ -8,6 +8,11 @@
     epoch = 1;
   const caption = ['Connect', 'Publish', 'Subscribe', 'Snapshot', 'Partial fill', 'Final fill'];
 
+  /**
+   * Build a deterministic teaching trace for one key on one partition.
+   * Stages group related messages for display. A live client must correlate
+   * replies by rid and deliveries by sid even when an update beats its ACK.
+   */
   function trace(working, delta) {
     const cut = {
       '0': '1'
@@ -43,6 +48,8 @@
       epoch,
       dseq
     });
+    // Every publish in this trace changes the same key. Only here can prev
+    // be computed by subtraction. A real stream can interleave other keys.
     const change = (dseq, offset, n) => ({
       ...frame('UPSERT', dseq),
       p: 0,
@@ -177,6 +184,8 @@
     choose('direction').textContent = (outgoing ? 'Client → broker' : 'Broker → client') +
       (f.op === 'WELCOME' ? '   ·   Abbreviated metadata' : f.dseq ? '   ·   dseq ' + f.dseq : '   ·   rid ' + f.rid);
     const code = choose('code');
+    // Only the fixed trace above reaches this HTML formatter. Copy the raw
+    // frame separately so syntax highlighting never enters the JSON.
     const compact = JSON.stringify(f, null, 2).replace(/\[\s+(\d+)\s+\]/g, '[$1]').replace(/\{\s+"0": "1"\s+\}/g, '{"0": "1"}');
     code.innerHTML = compact.replace(/"([^"]+)"(\s*:)?/g, (m, word, colon) => colon ? m : `<span>"${word}"</span>`)
       .replace(/,\n  (?="(?:rid|epoch|dseq|sid|p|offset|version|prev|key|topic|delta|generation|mode|partitions|level|achieved|heartbeatSecs|role|count|cut|client|versions|sessionId)")/g, ', ')
@@ -184,6 +193,11 @@
     code.scrollTop = 0;
   }
 
+  /**
+   * Rebuild both views through the end of the selected stage. Replaying the
+   * short prefix makes backward steps and filter changes deterministic.
+   * Selecting a frame within a stage changes only the inspector.
+   */
   function draw() {
     const series = trace(working, delta),
       frames = series[step];
@@ -197,6 +211,8 @@
           orderId: key
         }
       };
+      // This stage contains one ROWS frame followed by SNAPSHOT_END. No
+      // intermediate render can expose a partially staged snapshot.
       if (m.op === 'ROWS') client = m.rows[0];
       if (m.op === 'UPSERT') client = {
         key,
@@ -206,6 +222,7 @@
           ...m.data
         } : m.data
       };
+      // FILTER_EXIT changes membership while the broker retains the fill.
       if (m.op === 'REMOVE') client = null;
     }
     const change = step === 4 ? '+54,000' : step === 5 ? '+66,000' : '';

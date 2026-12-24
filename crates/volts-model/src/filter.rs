@@ -10,6 +10,18 @@ use crate::filter_expr::{
 };
 use crate::record::OrderRow;
 
+/// A parsed subscription predicate. Reuse a filter across rows so supported
+/// expressions can share the compiled plan. Only a true result includes a
+/// row in the view. A missing field can leave an expression unknown.
+///
+/// ```
+/// use serde_json::json;
+/// use volts_model::Filter;
+///
+/// let filter = Filter::parse("/region = 'EMEA' AND /status = 'WORKING'").unwrap();
+/// assert!(filter.matches_value(&json!({"region": "EMEA", "status": "WORKING"})));
+/// assert!(!filter.matches_value(&json!({"region": "EMEA"})));
+/// ```
 #[derive(Debug, Clone)]
 pub struct Filter {
     expr: Option<Expr>,
@@ -36,6 +48,8 @@ pub enum FilterError {
 }
 
 impl Filter {
+    /// Parse a nonempty predicate. Use [`Self::match_all`] when the client
+    /// omits the filter entirely.
     pub fn parse(expr: &str) -> Result<Self, FilterError> {
         let trimmed = expr.trim();
         if trimmed.is_empty() {
@@ -103,6 +117,8 @@ impl Filter {
         self.expr.as_ref()
     }
 
+    /// Evaluate the typed order fields alone. Use [`Self::matches_doc`] for
+    /// predicates that also read fields from the original JSON document.
     pub fn matches(&self, row: &OrderRow) -> bool {
         self.evaluate_src(&RowDoc { row, doc: None }).is_true()
     }
@@ -166,6 +182,9 @@ impl Filter {
     /// Every top-level conjunct `path = 'lit'` / `path IN ('a', ...)`, in filter order.
     /// The filter can only be true where all of them hold.
     pub fn equality_hints(&self) -> Vec<EqualityHint> {
+        // Only descend through conjunctions. In `region = A OR desk = B`,
+        // the desk alone can make a row visible. Routing only to the region
+        // bucket would lose that update.
         fn walk(expr: &Expr, out: &mut Vec<EqualityHint>) {
             match expr {
                 Expr::And(a, b) => {

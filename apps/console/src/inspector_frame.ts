@@ -14,6 +14,11 @@ export type FrameMeta = {
   retryable?: string;
 };
 
+/**
+ * Keep offsets, sequence numbers and versions as decimal strings. They
+ * describe different positions and can exceed JavaScript's safe integer range.
+ * Synthetic rows from the admin panels may carry only an operation and key.
+ */
 export function frameMetaFromWire(msg: Record<string, unknown>): FrameMeta {
   return {
     op: msg.op != null ? String(msg.op) : undefined,

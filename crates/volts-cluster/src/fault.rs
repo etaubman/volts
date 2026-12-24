@@ -41,6 +41,9 @@ pub enum FaultOp {
     Delay,
 }
 
+/// Faults for one directed link. Drop, reorder and duplicate use disjoint
+/// ranges of one random draw. Supply nonnegative probabilities whose sum
+/// is at most one. Fixed delay also applies to surviving reordered packets.
 #[derive(Debug, Clone, Default)]
 pub struct LinkFaultConfig {
     pub drop_prob: f64,
@@ -57,6 +60,9 @@ pub struct SimEnvelope<M> {
     pub msg: M,
 }
 
+/// A virtual network scheduled in integer ticks. A seed reproduces the
+/// sequence of fault decisions for the same ordered sequence of sends.
+/// Delivery order for messages due at the same tick follows enqueue order.
 #[derive(Debug)]
 pub struct SimNetwork<M: Clone> {
     pub tick: u64,
@@ -102,6 +108,8 @@ impl<M: Clone> SimNetwork<M> {
         self.links.insert((from, to), cfg);
     }
 
+    /// Block or restore both directions. Existing queued messages remain
+    /// pending until their due tick, when connectivity is checked again.
     pub fn partition(&mut self, from: u32, to: u32, blocked: bool) {
         self.partitioned.insert((from, to), blocked);
         self.partitioned.insert((to, from), blocked);
@@ -125,6 +133,8 @@ impl<M: Clone> SimNetwork<M> {
         self.crashed_nodes.insert(id, crashed);
     }
 
+    /// Schedule a message at least one tick ahead. Paused, crashed or
+    /// partitioned endpoints suppress new sends before the fault draw.
     pub fn send(&mut self, from: u32, to: u32, msg: M) {
         if self.paused_nodes.get(&from).copied().unwrap_or(false)
             || self.paused_nodes.get(&to).copied().unwrap_or(false)
@@ -169,6 +179,9 @@ impl<M: Clone> SimNetwork<M> {
         });
     }
 
+    /// Advance time and drain due messages as `(from, to, message)`.
+    /// Partitions discard due messages. A pause or crash suppresses future
+    /// sends but does not cancel messages already in the queue.
     pub fn step(&mut self) -> Vec<(u32, u32, M)> {
         self.tick += 1;
         let mut ready: Vec<SimEnvelope<M>> = Vec::new();

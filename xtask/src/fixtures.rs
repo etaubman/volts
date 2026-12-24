@@ -13,6 +13,9 @@ pub fn write_golden_welcome_fixture() -> Result<()> {
     Ok(())
 }
 
+/// Print a deterministic manifest of JSONL traces, ordered by relative path.
+/// Hash the bytes as checked in, including line endings. The binary welcome
+/// fixture is generated and verified separately.
 pub fn digest_all() -> Result<()> {
     let root = Path::new("fixtures");
     if !root.exists() {

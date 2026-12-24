@@ -171,8 +171,9 @@ impl WsOut {
         self.classes.clone()
     }
 
-    /// Write everything buffered to `w`, then reset the buffer (keeping a bounded
-    /// capacity). The caller flushes `w`.
+    /// Write the batch and clear it on both success and I/O error. The
+    /// caller flushes `w`. An error can follow a partial write, so continuing
+    /// the session or retrying the entire batch risks corrupting framing.
     pub async fn write_to<W: AsyncWrite + Unpin>(&mut self, w: &mut W) -> std::io::Result<()> {
         let result = self.write_all(w).await;
         self.stats.copied_bytes += self.buf.len() as u64;
@@ -209,7 +210,9 @@ impl WsOut {
     }
 
     async fn write_all<W: AsyncWrite + Unpin>(&mut self, w: &mut W) -> std::io::Result<()> {
-        // The first byte not written yet.
+        // A short vectored write may stop inside a header or a shared body.
+        // Track the part and the byte within it so rebuilding the slice list
+        // never resends a prefix that the socket already accepted.
         let (mut at, mut off) = (0usize, 0usize);
         loop {
             let mut slices = [IoSlice::new(&[]); MAX_IOVECS];

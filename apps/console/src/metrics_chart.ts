@@ -1,3 +1,4 @@
+/** Oldest sample first. Throughput counts browser frames per tick. Latencies use microseconds. */
 export type ChartSeries = {
   throughput: number[];
   latencyP50: number[];
@@ -22,6 +23,11 @@ export function chartStats(samples: number[]): { current: number; avg: number; m
   return { current, avg, max };
 }
 
+/**
+ * Map a pointer coordinate to an index in the visible window. Both the
+ * pointer and plot insets use CSS pixels, even on a high-density canvas.
+ * Keep the insets in sync with drawMetricsChart.
+ */
 export function pickHoverIndex(
   clientX: number,
   rect: DOMRect,
@@ -40,6 +46,11 @@ export function pickHoverIndex(
   return Math.max(0, Math.min(sampleCount - 1, idx));
 }
 
+/**
+ * Look up an index in the shared tail of all three histories. A browser
+ * sample and a broker poll can arrive independently, so align by recency.
+ * The returned index addresses the full throughput history.
+ */
 export function hoverAt(series: ChartSeries, index: number): ChartHover {
   if (index < 0) {
     return null;
@@ -104,6 +115,8 @@ export function drawMetricsChart(
     return;
   }
 
+  // Each axis uses the same visible sample range. Scale the two latency
+  // percentiles together so their vertical separation remains meaningful.
   const maxTp = Math.max(...tp.slice(-n), 1);
   const maxLat = Math.max(...p99.slice(-n), ...p50.slice(-n), 1);
 

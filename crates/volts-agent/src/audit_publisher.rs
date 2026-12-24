@@ -1,4 +1,4 @@
-//! Deterministic append-only audit records on `agent.audit`.
+//! Construct linked audit envelopes for publication on `agent.audit`.
 
 use crate::bus_schema::{AgentEnvelope, AgentHeaders, AgentMessageKind, SowKeyConvention};
 use serde::{Deserialize, Serialize};
@@ -37,7 +37,10 @@ impl AgentAuditPublisher {
         Self::default()
     }
 
-    /// Append an audit record and return the wire envelope for `agent.audit`.
+    /// Advance the local sequence and return the next envelope. Redact
+    /// sensitive fields before supplying summaries. The caller publishes
+    /// the envelope and should retain it for retries, since calling this
+    /// method again advances the sequence even if the first send failed.
     #[allow(clippy::too_many_arguments)]
     pub fn record(
         &mut self,

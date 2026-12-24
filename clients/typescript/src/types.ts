@@ -17,14 +17,20 @@ export type WireOp =
   | "PROGRESS"
   | "END";
 
-/** Achieved durability on publisher `ACK` frames (`RECEIVED` … `DURABLE`). */
+/** Durability levels reported in publisher acknowledgements. */
 export type ReceiptAchieved = "RECEIVED" | "APPLIED" | "WRITTEN" | "DURABLE";
 
+/**
+ * Shared envelope for commands, replies and subscription events. Narrow by op
+ * before reading optional fields. Preserve string offsets or convert to bigint
+ * so large commit positions retain full precision.
+ */
 export interface WireMessage {
   op: WireOp | string;
   rid?: string;
-  /** Achieved durability on `ACK` (W13-08). */
+  /** Durability actually reached by the acknowledged write. */
   achieved?: ReceiptAchieved | string;
+  /** Legacy receipt label. Use achieved when deciding whether a write is durable. */
   level?: ReceiptAchieved | string;
   sid?: string;
   epoch?: number;

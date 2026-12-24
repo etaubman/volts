@@ -56,7 +56,9 @@ pub enum GuardrailError {
     InvalidJson,
 }
 
-/// Validate a draft publish before the broker accepts it (fail-closed).
+/// Check required identifiers, key structure, JSON syntax, size and topic
+/// eligibility. Treat `allow_trading_topics` as a trusted caller decision.
+/// The draft's agent ID alone cannot establish the identity of the sender.
 pub fn validate_agent_publish(
     draft: &AgentPublishDraft,
     config: &GuardrailConfig,

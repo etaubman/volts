@@ -42,11 +42,11 @@
 //! after a persisted fence from a leader, history adopted from a primary, or an operator
 //! promotion with an explicit `epoch` above every epoch the cluster has used.
 //!
-//! **Acknowledgement.** By default replication is asynchronous: an acknowledged publish
-//! can be lost if the primary fails before a replica receives it (see `lagEntries`). With
-//! `--replication-sync-ack`, the primary asks replicas to confirm each applied batch
-//! (`REPL_ACK`) and acknowledges a durable publish only once a replica has applied and
-//! journaled its offset; otherwise the publisher gets `REPLICATION_TIMEOUT`.
+//! **Acknowledgement.** Asynchronous replication can lose acknowledged writes if
+//! the primary fails before shipping them. With `--replication-sync-ack`, a
+//! journaled publish waits for one eligible replica to report at least `WRITTEN`
+//! at its offset. The replica may still need to sync the file. A publisher that
+//! receives `REPLICATION_TIMEOUT` must reconcile a write already applied locally.
 //!
 //! **Bookmarks.** Only the leader accepts `BOOKMARK_ACK`. Once it sent the entries they cover,
 //! the primary sends its whole named-bookmark set (`REPL_BOOKMARKS`) and from then on what
@@ -1174,7 +1174,9 @@ impl ReplicationState {
         self.confirm_stream(replica_id, AckStream::data_topic(topic), offset, level);
     }
 
-    /// Wait until a quorum-eligible replica confirms `offset` on `topic` at `required` (sync-ack).
+    /// In synchronous mode, wait for one eligible replica to confirm the
+    /// requested level through `offset`. With synchronous confirmation disabled,
+    /// this returns immediately and conveys no evidence of remote progress.
     pub async fn await_replicated(
         &self,
         topic: &str,
@@ -1232,7 +1234,9 @@ impl ReplicationState {
         });
     }
 
-    /// Data and bookmark watermarks must come from the same eligible replica.
+    /// Wait for one eligible replica to cover both the data and the bookmark.
+    /// Combining the best position from two replicas could acknowledge a
+    /// cursor on a node that has yet to receive the records it covers.
     pub async fn await_coherent_bookmark(
         &self,
         topic: &str,

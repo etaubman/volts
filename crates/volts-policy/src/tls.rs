@@ -26,6 +26,8 @@ impl TlsListenerConfig {
         }
     }
 
+    /// Check path presence and the accepted protocol names. The transport
+    /// must load and pair the PEM files and implement client authentication.
     pub fn validate(&self) -> Result<(), String> {
         if self.cert_pem_path.is_empty() || self.key_pem_path.is_empty() {
             return Err("tls cert and key paths required".into());

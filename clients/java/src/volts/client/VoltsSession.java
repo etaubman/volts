@@ -16,7 +16,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeoutException;
 
-/** A single-caller, blocking flux.json.v1 session. Close after use or on failure. */
+/**
+ * A blocking Volts JSON session for one caller at a time. Use try-with-resources.
+ * Commands read their own replies and queue interleaved deliveries for
+ * {@link #receive()}. Drain those events between requests.
+ *
+ * <p>A broker error, transport failure, inbox overflow or in-flight timeout
+ * closes the session. Open a fresh connection and rebuild affected views.
+ * A timed-out write may already have committed.
+ */
 public final class VoltsSession implements AutoCloseable {
     private static final Gson JSON = new GsonBuilder().serializeNulls()
             .setStrictness(Strictness.STRICT).create();
@@ -41,12 +49,17 @@ public final class VoltsSession implements AutoCloseable {
         this.timeout = timeout;
     }
 
+    /** Open an anonymous session and validate the negotiated version. */
     public static VoltsSession connect(URI uri, Duration timeout)
             throws IOException, InterruptedException, TimeoutException {
         return connect(uri, timeout, null);
     }
 
-    /** Negotiate the WebSocket subprotocol and complete HELLO before returning. */
+    /**
+     * Negotiate the WebSocket subprotocol and complete HELLO before returning.
+     * Pass a null token for anonymous access. Use a secure WebSocket for credentials.
+     * Connection setup and each command have separate timeout budgets.
+     */
     public static VoltsSession connect(URI uri, Duration timeout, String token)
             throws IOException, InterruptedException, TimeoutException {
         var listener = new WebSocketChannel();
@@ -56,6 +69,7 @@ public final class VoltsSession implements AutoCloseable {
         try {
             socket = WebSocketChannel.await(opening, System.nanoTime() + timeout.toNanos());
         } catch (TimeoutException | InterruptedException e) {
+            // The future can still create a live socket after the caller leaves.
             opening.thenAccept(WebSocket::abort);
             throw e;
         }
@@ -81,7 +95,12 @@ public final class VoltsSession implements AutoCloseable {
         return welcome.deepCopy();
     }
 
-    /** Return ACCEPTED. Read the snapshot and subsequent updates with receive(). */
+    /**
+     * Start a snapshot followed by live changes. Choose a unique {@code sid}
+     * and pass a null filter to match every row. Keep the {@code epoch} from
+     * ACCEPTED for {@link #unsubscribe(String, int)}. Collect every ROWS batch
+     * for this subscription through SNAPSHOT_END using {@link #receive()}.
+     */
     public JsonObject subscribe(String sid, String topic, String where)
             throws IOException, InterruptedException, TimeoutException {
         var request = command("SUBSCRIBE", "topic", topic);
@@ -91,6 +110,11 @@ public final class VoltsSession implements AutoCloseable {
         return request(request, "ACCEPTED");
     }
 
+    /**
+     * Serialize a full document with Gson and wait for its ACK. The response's
+     * {@code offset} identifies the commit and {@code achieved} reports durability.
+     * Earlier deliveries remain queued for the next receive.
+     */
     public JsonObject publish(String topic, String key, Object data)
             throws IOException, InterruptedException, TimeoutException {
         var request = command("PUBLISH", "topic", topic);
@@ -99,6 +123,7 @@ public final class VoltsSession implements AutoCloseable {
         return request(request, "ACK");
     }
 
+    /** Stop one subscription generation. Its END can still be waiting in the inbox. */
     public JsonObject unsubscribe(String sid, int epoch)
             throws IOException, InterruptedException, TimeoutException {
         var request = command("UNSUBSCRIBE", "sid", sid);
@@ -106,11 +131,16 @@ public final class VoltsSession implements AutoCloseable {
         return request(request, "ACK");
     }
 
+    /** Read the oldest queued frame or wait up to the configured timeout. */
     public JsonObject receive() throws IOException, InterruptedException, TimeoutException {
         return receive(timeout);
     }
 
-    /** Read the oldest frame, including updates that arrived before a request's ACK. */
+    /**
+     * Read one frame using a positive wait duration. In a multi-frame loop,
+     * pass the remaining time to enforce a shared deadline. An expired budget
+     * fails before consuming a queued frame.
+     */
     public JsonObject receive(Duration wait) throws IOException, InterruptedException, TimeoutException {
         ensureOpen();
         if (wait.isNegative() || wait.isZero()) throw new TimeoutException("Deadline elapsed");
@@ -134,6 +164,7 @@ public final class VoltsSession implements AutoCloseable {
     private JsonObject request(JsonObject request, String expected)
             throws IOException, InterruptedException, TimeoutException {
         ensureOpen();
+        // Unrelated deliveries must never extend this command's deadline.
         long deadline = System.nanoTime() + timeout.toNanos();
         request.addProperty("rid", Long.toString(++sequence));
         try {
@@ -143,6 +174,8 @@ public final class VoltsSession implements AutoCloseable {
                 JsonObject frame = parse(text);
                 if (request.get("rid").equals(frame.get("rid"))
                         && expected.equals(frame.get("op").getAsString())) return frame;
+                // Keep wire order across requests. Discarding an event here
+                // would leave the subscriber with an incomplete view.
                 if (pending.size() >= 1024 || pendingChars + text.length() > 4 * 1024 * 1024) {
                     throw new IOException("Volts inbox full, resubscribe for a fresh snapshot");
                 }
@@ -170,6 +203,7 @@ public final class VoltsSession implements AutoCloseable {
         return frame;
     }
 
+    /** A broker ERROR. Inspect {@link #frame} for the code and request context. */
     public static final class BrokerException extends IOException {
         private static final long serialVersionUID = 1L;
         public final JsonObject frame;

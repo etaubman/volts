@@ -95,6 +95,14 @@ type TapeRow = {
   raw: WireMessage;
 };
 
+/**
+ * Bind the page once, after the console markup is available. Event handlers,
+ * polling timers and the store worker live for the lifetime of the document.
+ * Socket sessions can change many times within that lifetime.
+ *
+ * The socket feeds the live grid and event tape. HTTP requests sample broker
+ * state independently, so a panel refresh can lag a frame already on screen.
+ */
 export function bootConsole(): void {
   const statusEl = document.getElementById("status")!;
   const tapeBody = document.querySelector("#tape") as HTMLTableSectionElement;
@@ -183,6 +191,8 @@ export function bootConsole(): void {
   const metricsFilter = document.getElementById("metrics-filter") as HTMLInputElement;
   const envPill = document.getElementById("env-pill")!;
 
+  // The grid reads the local SnapshotEpoch synchronously. The worker runs a
+  // separate SDK reducer and sends progress back after processing each frame.
   const worker = new StoreWorker();
   let sow = new SnapshotEpoch();
   let session: VoltsSession | undefined;
@@ -242,6 +252,8 @@ export function bootConsole(): void {
     };
   }
 
+  // Switching endpoints invalidates pending queries and polls as well as the
+  // socket. Give subsequent polls a fresh signal and reset the chart samples.
   function resetBrokerState(clearEndpointDisplay = false): void {
     sqlAbort?.abort();
     sqlAbort = null;
@@ -302,6 +314,8 @@ export function bootConsole(): void {
     }
   };
 
+  // Both tapes share the inspector lookup. Paint the filtered live tape first
+  // to rebuild the map, then add the overview's independent, unfiltered slice.
   const uiFlush = new BatchedFlush(() => {
     paintTape();
     if (!livePaused) {
@@ -634,6 +648,8 @@ export function bootConsole(): void {
     return hay.toLowerCase().includes(q.toLowerCase());
   }
 
+  // Search the retained frames before limiting DOM rows. A match can be
+  // older than the newest 120 events, even while the display is paused.
   function paintTape(): void {
     wireTapeDelegation();
     const rows = tapeFrozen ?? tapeBuffer.toArray();
@@ -1034,7 +1050,8 @@ export function bootConsole(): void {
 
   function handleMessage(msg: WireMessage): void {
     worker.postMessage({ type: "wire", payload: msg });
-    // Pausing freezes the display. Keep consuming snapshot boundaries and updates.
+    // Apply every frame before honoring display pause. ROWS stays staged until
+    // SNAPSHOT_END swaps the grid, even when the pause spans that boundary.
     sow.apply(msg);
     ingestTradeFromMessage(msg);
     lastMsgCount += 1;
@@ -1188,6 +1205,8 @@ export function bootConsole(): void {
     );
   }
 
+  // Polls share a cancellation signal. An abort during an endpoint change is
+  // expected and carries no information about the health of the new endpoint.
   function adminFetchInit(): RequestInit {
     return adminFetchAbort ? { signal: adminFetchAbort.signal } : {};
   }
@@ -1439,6 +1458,9 @@ export function bootConsole(): void {
     updateSqlEditorStatus();
   }
 
+  // A new run supersedes the old one. Abort can race with reading the body,
+  // so check the signal after parsing and let only the current request release
+  // the Cancel button in finally.
   async function runSql(explain: boolean): Promise<void> {
     sqlAbort?.abort();
     const request = new AbortController();
@@ -1553,7 +1575,9 @@ export function bootConsole(): void {
         capabilities: ["snapshot", "progress", "resume"],
       },
     });
-    // A topic change can start a new connection before the old close event arrives.
+    // Assign the replacement before calling close. The old session may still
+    // finish opening, deliver queued frames or fire a late close. All three
+    // paths check ownership before touching the display or scheduling a retry.
     session = current;
     previous?.close();
     wsLinkState = "connecting";
@@ -1572,12 +1596,14 @@ export function bootConsole(): void {
       statusEl.textContent = `connected · ${latencyMs}ms`;
       statusEl.classList.add("ok");
       paintClusterTopology();
+      // Register the reader before SUBSCRIBE so an immediate snapshot can
+      // deliver its opening boundary as soon as the request reaches the broker.
       current.onData((msg: WireMessage) => {
         if (session !== current) return;
         try {
           handleMessage(msg);
         } catch {
-          /* malformed/partial — skip frame */
+          // Keep the socket reader active if processing a single frame fails.
         }
       });
       onSessionClose(current, () => {
@@ -1602,6 +1628,9 @@ export function bootConsole(): void {
     }
   }
 
+  // send() resolves on the first correlated reply, including ERROR. Only a
+  // subsequent SNAPSHOT_END makes the new grid visible. Reusing this sid on
+  // an active session can produce a duplicate subscription error.
   async function resubscribe(): Promise<void> {
     if (!session) {
       return;
@@ -1683,6 +1712,8 @@ export function bootConsole(): void {
   wireCommandPalette();
   wireMetricCategoryChips();
 
+  // Both pause controls share the first frozen tape. Release it only when
+  // both controls have resumed, regardless of the order of the clicks.
   function toggleLivePause(): void {
     livePaused = !livePaused;
     applyPauseToggleButton(livePauseToggle, livePaused);
@@ -1707,6 +1738,8 @@ export function bootConsole(): void {
   applyPauseToggleButton(livePauseToggle, livePaused);
   livePauseToggle.addEventListener("click", () => toggleLivePause());
 
+  // The saved preset selects a WebSocket only. Admin and metrics keep their
+  // configured HTTP routes, which may be served through the local proxy.
   function wireEndpoints(): void {
     const presets: { id: string; label: string; url: string }[] = [
       { id: "origin", label: "Same-origin proxy", url: brokerConfig.wsUrl },
@@ -2151,6 +2184,9 @@ export function bootConsole(): void {
     });
   }
 
+  // Sample browser deliveries before zeroing this interval's counters. A
+  // sample includes control frames and reflects the browser timer cadence.
+  // Broker latency samples arrive separately when monitor requests complete.
   setInterval(() => {
     throughputSamples.push(lastMsgCount);
     if (throughputSamples.length > 120) {
@@ -2169,6 +2205,8 @@ export function bootConsole(): void {
 
   adminFetchAbort = new AbortController();
   syncPanelLiveBadges();
+  // Choose the seeded or default topic before the first subscription. If
+  // discovery fails, loadTopics falls back to orders so the socket can proceed.
   void loadTopics().then(() => connect());
   void refreshMetrics();
   void refreshAdminPanels();

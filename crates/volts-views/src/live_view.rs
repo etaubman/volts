@@ -73,6 +73,8 @@ impl Versions {
             let Some((v, k)) = self.tombstones.pop_front() else {
                 break;
             };
+            // The key may have been recreated since deletion. An old tombstone
+            // must never discard a newer version’s protection against stale data.
             if self.applied.get(&k) == Some(&v) {
                 self.applied.remove(&k);
             }
@@ -86,6 +88,8 @@ impl Versions {
     }
 }
 
+/// Coordinated aggregate and join state. Order and security versions are
+/// tracked independently because the same key can occur on both inputs.
 #[derive(Debug, Default)]
 pub struct LiveViewStack {
     pub join: JoinEngine,
@@ -106,6 +110,9 @@ impl LiveViewStack {
         views
     }
 
+    /// Set the number of deletion records retained per input, with a minimum
+    /// of one. Once a deletion ages out, stale updates need to be excluded by
+    /// the source’s replay boundary.
     pub fn with_tombstone_cap(mut self, cap: usize) -> Self {
         self.order_versions.cap = cap.max(1);
         self.security_versions.cap = cap.max(1);
@@ -173,6 +180,9 @@ impl LiveViewStack {
             changes.stale = true;
             return Ok(changes);
         }
+        // A desk or currency change affects two output rows. Capture the
+        // previous group before replacing its contribution. The set also
+        // collapses both references when only the quantity changes.
         if let Some(old) = self.grouped.group_of(&order.order_key) {
             changes.groups.insert(old.clone());
         }
@@ -241,6 +251,8 @@ impl LiveViewStack {
         }
     }
 
+    /// Start an empty candidate aggregate at the given cut. Replaying its
+    /// input leaves the currently published aggregate available to readers.
     pub fn start_shadow_rebuild(&mut self, pin_cut: u64) {
         self.shadow_grouped = Some(GroupedView::default());
         if let Some(shadow) = self.shadow_grouped.as_mut() {
@@ -265,6 +277,8 @@ impl LiveViewStack {
         view_checksum(cut, &self.grouped.digest())
     }
 
+    /// Compare both aggregate digests under the same cut label. Callers must
+    /// bring both views to that position before making the comparison.
     pub fn shadow_matches_live_at_cut(&self, cut: u64) -> bool {
         let Some(shadow) = &self.shadow_grouped else {
             return false;
@@ -272,6 +286,9 @@ impl LiveViewStack {
         view_checksum(cut, &shadow.digest()) == self.checksum_at_cut(cut)
     }
 
+    /// Install the candidate aggregate if one exists. The caller decides when
+    /// to switch and must check [`Self::shadow_matches_live_at_cut`] first if
+    /// equivalence is required. The join state is unaffected.
     pub fn switch_subscribers(&mut self) -> bool {
         let Some(shadow) = self.shadow_grouped.take() else {
             return false;

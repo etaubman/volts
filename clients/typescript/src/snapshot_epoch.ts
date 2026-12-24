@@ -1,6 +1,10 @@
 import type { WireMessage, WireRow } from "./types.js";
 
-/** Tracks SDK snapshot epochs and atomically exposes the completed row set. */
+/**
+ * Assemble one subscription's snapshot without exposing partial batches.
+ * Route frames by sid before calling apply. During a replacement snapshot,
+ * rows still refers to the last published view and isComplete returns false.
+ */
 export class SnapshotEpoch {
   private epoch = 0;
   private cut: Record<string, string> = {};
@@ -64,6 +68,7 @@ export class SnapshotEpoch {
     }
   }
 
+  /** Borrow the live map. A completed replacement snapshot swaps in a new map. */
   get rows(): Map<string, WireRow> {
     return this.live;
   }
@@ -72,6 +77,7 @@ export class SnapshotEpoch {
     return this.complete;
   }
 
+  /** Copy the partition positions announced at the latest SNAPSHOT_BEGIN. */
   snapshotCut(): Record<string, string> {
     return { ...this.cut };
   }

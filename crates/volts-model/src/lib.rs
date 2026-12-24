@@ -1,4 +1,39 @@
-//! Pure sequential oracle: maps, filters, snapshot/resume, idempotency.
+//! Sequential model of keyed state and subscriber-visible changes.
+//!
+//! [`OwnerStore`] holds the latest row and version per key. A write advances
+//! the partition offset once, even if the row matches several subscribers.
+//! [`PartitionOracle`] describes what one filtered subscriber should observe.
+//! Use it to compare a delivery trace with a deterministic execution.
+//!
+//! # Following one order
+//!
+//! The second write takes the order out of the working set. It remains in
+//! the underlying store, so a reader with a different filter can still see it.
+//!
+//! ```
+//! use volts_model::{AppliedTransition, Filter, OrderRow, PartitionOracle,
+//!                   RemovalReason, StateMutation};
+//!
+//! let working = Filter::parse("/status = 'WORKING'").unwrap();
+//! let mut partition = PartitionOracle::new(working);
+//! let order = |status: &str| StateMutation::Replace(OrderRow {
+//!     key: "P-1048".into(),
+//!     region: "EMEA".into(),
+//!     status: status.into(),
+//!     filled: None,
+//! });
+//! partition.commit(1, order("WORKING")).unwrap();
+//! let changes = partition.commit(2, order("FILLED")).unwrap();
+//! assert!(matches!(changes.as_slice(), [
+//!     AppliedTransition::Remove { reason: RemovalReason::FilterExit, .. }
+//! ]));
+//! assert!(partition.materialized_visible().is_empty());
+//! assert_eq!(partition.state().row("P-1048").unwrap().status, "FILLED");
+//! ```
+//!
+//! To exercise a reader that starts during a write stream, use
+//! [`SnapshotHandoff`] to capture a cut and buffer later transitions. For
+//! recovery from an existing cursor, use [`VolatilePartitionLog::replay_after`].
 
 mod analytics;
 mod apply;
