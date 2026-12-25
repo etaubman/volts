@@ -6,20 +6,27 @@ use sha2::{Digest, Sha256};
 use volts_model::StateMutation;
 
 #[cfg(test)]
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::cell::Cell;
 
 #[cfg(test)]
-static DIGEST_MUTATION_CALLS: AtomicU64 = AtomicU64::new(0);
+thread_local! {
+    static DIGEST_MUTATION_CALLS: Cell<u64> = const { Cell::new(0) };
+}
 
-/// Test hook: how many times [`ProducerLedger::digest_mutation`] ran in this crate.
+/// Test hook: how many times [`ProducerLedger::digest_mutation`] ran on this test thread.
 #[cfg(test)]
 pub fn test_digest_mutation_calls() -> u64 {
-    DIGEST_MUTATION_CALLS.load(Ordering::Relaxed)
+    DIGEST_MUTATION_CALLS.with(|c| c.get())
 }
 
 #[cfg(test)]
 pub fn test_reset_digest_mutation_calls() {
-    DIGEST_MUTATION_CALLS.store(0, Ordering::Relaxed);
+    DIGEST_MUTATION_CALLS.with(|c| c.set(0));
+}
+
+#[cfg(test)]
+fn record_digest_mutation_call() {
+    DIGEST_MUTATION_CALLS.with(|c| c.set(c.get().saturating_add(1)));
 }
 
 /// Immutable producer retry fingerprint for a [`StateMutation`], computed before the topic lock.
@@ -88,7 +95,7 @@ impl ProducerLedger {
     /// Optional delivered documents and expiration data are outside this digest.
     pub fn digest_mutation(mutation: &StateMutation) -> String {
         #[cfg(test)]
-        DIGEST_MUTATION_CALLS.fetch_add(1, Ordering::Relaxed);
+        record_digest_mutation_call();
         let bytes = serde_json::to_vec(mutation).unwrap_or_default();
         hex::encode(Sha256::digest(bytes))
     }
