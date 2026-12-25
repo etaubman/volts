@@ -46,6 +46,7 @@ mod metrics;
 pub mod metrics_scrape;
 pub mod monitor_snapshot;
 mod persist;
+mod principal;
 mod projection;
 mod reader_isolation;
 pub mod replica_lag;
