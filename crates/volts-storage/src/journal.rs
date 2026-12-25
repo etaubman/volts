@@ -1440,12 +1440,15 @@ impl WalTailer {
         let head =
             format!(r#"{{"op":"REPL_ENTRIES","topic":{topic_json},"epoch":{epoch},"entries":["#);
         let head_len = head.len();
-        out.push_str(&head);
-        let taken = self.poll_text(max_entries, max_bytes.saturating_sub(head_len + 2), out)?;
+        let mut entries = String::new();
+        let taken =
+            self.poll_text(max_entries, max_bytes.saturating_sub(head_len + 2), &mut entries)?;
         if taken == 0 {
-            out.clear();
             return Ok(0);
         }
+        out.reserve(head_len + entries.len() + 2);
+        out.push_str(&head);
+        out.push_str(&entries);
         out.push_str("]}");
         Ok(taken as u64)
     }
@@ -1491,9 +1494,9 @@ impl WalTailer {
             if file.seek(SeekFrom::Start(self.pos)).is_err() {
                 return Ok(());
             }
-            let mut buf = std::mem::take(&mut self.pending);
-            if buf.is_empty() && (&mut file).take(read_bytes).read_to_end(&mut buf).is_err() {
-                self.pending = buf;
+            self.pending.clear();
+            let mut buf = Vec::new();
+            if (&mut file).take(read_bytes).read_to_end(&mut buf).is_err() {
                 return Ok(());
             }
             let partial = buf.len() as u64 == read_bytes;
@@ -1504,15 +1507,6 @@ impl WalTailer {
                     let len = u32::from_le_bytes(buf[off..off + 4].try_into().unwrap()) as usize;
                     let end = off + 4 + len + 4;
                     if end > buf.len() {
-                        if off == 0 && !full && buf.len() as u64 == read_bytes {
-                            if file.read_to_end(&mut buf).is_err() {
-                                self.pending = buf;
-                                return Ok(());
-                            }
-                            if buf.len() as u64 > read_bytes {
-                                continue;
-                            }
-                        }
                         break;
                     }
                     let Ok(payload) = unwrap_record(&buf[off..end]) else {
@@ -1528,9 +1522,9 @@ impl WalTailer {
                     }
                     off = end;
                 }
+                // A frame larger than what was read: read the rest of the segment once.
                 if off == 0 && !full && buf.len() as u64 == read_bytes {
                     if file.read_to_end(&mut buf).is_err() {
-                        self.pending = buf;
                         return Ok(());
                     }
                     if buf.len() as u64 > read_bytes {
@@ -1539,20 +1533,12 @@ impl WalTailer {
                 }
                 break;
             }
-            if off > 0 {
-                self.pos += off as u64;
-                if off < buf.len() {
-                    self.pending = buf.split_off(off);
-                } else {
-                    self.pending.clear();
-                }
-            } else {
-                self.pending = buf;
-            }
-            if full || !self.pending.is_empty() || partial || !has_next {
+            // Advance past complete, consumed records only. A partial frame or a
+            // visitor with no room must see the same prefix on the next poll.
+            self.pos += off as u64;
+            if full || off < buf.len() || partial || !has_next {
                 return Ok(());
             }
-            self.pending.clear();
             self.segment = next;
             self.pos = 48;
         }
