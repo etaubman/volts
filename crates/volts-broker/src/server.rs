@@ -2265,28 +2265,60 @@ impl Session {
                 }
             }
         }
-        let applied = results
-            .iter()
-            .filter_map(|(_, r)| r.as_ref().ok()?.applied_offset())
-            .max();
-        let unconfirmed = match applied {
-            Some(offset) if replicated => self.await_replicated(&topic, offset).await,
-            _ => None,
-        };
         let mut committed = false;
         let mut transmitted = 0u64;
         let mut rejected = 0u64;
-        for (rid, r) in results.drain(..) {
-            committed |= r.is_ok();
-            self.feed_write_result_counted(
-                &rid,
-                r,
-                unconfirmed.as_deref(),
-                &mut transmitted,
-                &mut rejected,
-            )
-            .await;
-            self.pipeline.mark(PublishPipelineStage::AckWrite);
+        if replicated {
+            let repl = self.state.replication.clone();
+            let stream = crate::ack_stream::AckStream::data_topic(topic.as_ref());
+            repl.notify_appended();
+            let mut pending_sync: Vec<(String, u64, Result<Ack, VoltsError>)> = Vec::new();
+            for (rid, r) in results.drain(..) {
+                committed |= r.is_ok();
+                if r.as_ref().ok().and_then(|a| a.applied_offset()).is_some() {
+                    let offset = r.as_ref().ok().and_then(|a| a.applied_offset()).unwrap();
+                    pending_sync.push((rid, offset, r));
+                } else {
+                    self.feed_write_result_counted(&rid, r, None, &mut transmitted, &mut rejected)
+                        .await;
+                    self.pipeline.mark(PublishPipelineStage::AckWrite);
+                }
+            }
+            pending_sync.sort_by_key(|(_, offset, _)| *offset);
+            while pending_sync.first().is_some_and(|(_, off, ok)| {
+                ok.is_ok() && repl.any_replica_confirms(&stream, *off, ReceiptLevel::Written)
+            }) {
+                let (rid, _, r) = pending_sync.remove(0);
+                self.feed_write_result_counted(&rid, r, None, &mut transmitted, &mut rejected)
+                    .await;
+                self.pipeline.mark(PublishPipelineStage::AckWrite);
+            }
+            if !pending_sync.is_empty() {
+                let max_offset = pending_sync
+                    .iter()
+                    .filter_map(|(_, off, ok)| ok.is_ok().then_some(*off))
+                    .max()
+                    .unwrap_or(0);
+                let unconfirmed = self.await_replicated(&topic, max_offset).await;
+                for (rid, _, r) in pending_sync.drain(..) {
+                    self.feed_write_result_counted(
+                        &rid,
+                        r,
+                        unconfirmed.as_deref(),
+                        &mut transmitted,
+                        &mut rejected,
+                    )
+                    .await;
+                    self.pipeline.mark(PublishPipelineStage::AckWrite);
+                }
+            }
+        } else {
+            for (rid, r) in results.drain(..) {
+                committed |= r.is_ok();
+                self.feed_write_result_counted(&rid, r, None, &mut transmitted, &mut rejected)
+                    .await;
+                self.pipeline.mark(PublishPipelineStage::AckWrite);
+            }
         }
         let counters = &self.state.counters;
         if transmitted > 0 {

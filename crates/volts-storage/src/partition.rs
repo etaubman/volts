@@ -1187,6 +1187,28 @@ mod tests {
     }
 
     #[test]
+    fn wal_tailer_builds_repl_envelope_and_resumes_live_tail() {
+        let dir = TempDir::new().expect("tmpdir");
+        let gen = generation_from_str("repl-env");
+        let mut part = DurablePartition::open(dir.path(), gen).expect("open");
+        write_rows(&mut part, 0..3);
+        let mut tail = crate::journal::WalTailer::new(dir.path(), 0);
+        let mut msg = String::new();
+        let n = tail
+            .poll_repl_envelope("orders", 1, 8, 1 << 20, &mut msg)
+            .expect("poll");
+        assert_eq!(n, 3);
+        assert!(msg.starts_with("{\"op\":\"REPL_ENTRIES\""));
+        write_rows(&mut part, 3..5);
+        msg.clear();
+        let n2 = tail
+            .poll_repl_envelope("orders", 1, 8, 1 << 20, &mut msg)
+            .expect("poll2");
+        assert_eq!(n2, 2);
+        assert_eq!(tail.last_offset(), 5);
+    }
+
+    #[test]
     fn wal_tailer_follows_rotation_and_reports_gaps() {
         let dir = TempDir::new().expect("tmpdir");
         let gen = generation_from_str("tail");
