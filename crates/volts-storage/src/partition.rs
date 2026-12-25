@@ -352,6 +352,11 @@ impl DurablePartition {
         self.journal.sync_behind()
     }
 
+    /// Whether a background sync job could be claimed now (without claiming it).
+    pub fn wal_idle_sync_due(&self, max_wait: std::time::Duration) -> bool {
+        self.journal.idle_sync_due(max_wait)
+    }
+
     pub fn wal_sync_stats(&self) -> crate::journal::WalSyncStats {
         self.journal.sync_stats()
     }
@@ -579,6 +584,36 @@ impl DurablePartition {
         ingest_ns: u64,
         event_ns: u64,
     ) -> Result<WriteAck, DurableError> {
+        self.append_applied_journal(
+            offset,
+            mutation,
+            extras,
+            producer_id,
+            session_epoch,
+            sequence,
+            ingest_ns,
+            event_ns,
+        )?;
+        Ok(WriteAck {
+            offset,
+            level: ReceiptLevel::for_wal_offset(&self.wal_sync_stats(), offset),
+        })
+    }
+
+    /// Journal-only append without building a [`WriteAck`]. Callers that compute receipt
+    /// level separately (the broker inside a WAL batch) should use this path.
+    #[allow(clippy::too_many_arguments)]
+    pub fn append_applied_journal(
+        &mut self,
+        offset: u64,
+        mutation: &StateMutation,
+        extras: &EntryExtras,
+        producer_id: &str,
+        session_epoch: u64,
+        sequence: u64,
+        ingest_ns: u64,
+        event_ns: u64,
+    ) -> Result<(), DurableError> {
         if !self.journal_only {
             return Err(journal_only_error(
                 "append_applied requires journal-only mode",
@@ -651,10 +686,7 @@ impl DurablePartition {
                 ));
             }
         }
-        Ok(WriteAck {
-            offset,
-            level: ReceiptLevel::for_wal_offset(&self.wal_sync_stats(), offset),
-        })
+        Ok(())
     }
 
     /// Hold appended entries in memory until [`DurablePartition::write_buffered`] so a run
