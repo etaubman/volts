@@ -13,6 +13,8 @@ use std::collections::HashMap;
 
 use volts_model::{FieldRef, FieldSource, Filter};
 
+use crate::doc::IndexTouch;
+
 #[derive(Debug, Default)]
 struct FieldIndex {
     path: Vec<String>,
@@ -288,14 +290,31 @@ impl SubscriptionRouter {
         &mut self,
         before: Option<&impl FieldSource>,
         after: Option<&impl FieldSource>,
+        touch: IndexTouch<'_>,
         out: &mut Vec<usize>,
     ) {
         out.clear();
         out.extend_from_slice(&self.scan);
         self.calls += 1;
+        let amendment =
+            matches!(touch, IndexTouch::Amend(_)) && before.is_some() && after.is_some();
         for idx in &self.fields {
-            let was = before.and_then(|d| str_at(d, &idx.path));
+            let only_after_bucket = amendment && !touch.touches_path(&idx.path);
             let is = after.and_then(|d| str_at(d, &idx.path));
+            if only_after_bucket {
+                if let Some(v) = is {
+                    for &id in idx.buckets.get(v).into_iter().flatten() {
+                        if let Some(p) = &mut self.predicates[id] {
+                            if p.seen != self.calls {
+                                p.seen = self.calls;
+                                out.push(id);
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
+            let was = before.and_then(|d| str_at(d, &idx.path));
             let moved = if was == is { None } else { was };
             for v in [is, moved].into_iter().flatten() {
                 for &id in idx.buckets.get(v).into_iter().flatten() {
@@ -322,6 +341,16 @@ mod tests {
         before: Option<&Value>,
         after: Option<&Value>,
     ) -> Vec<usize> {
+        routed_slots(r, before, after, IndexTouch::All, false)
+    }
+
+    fn routed_slots(
+        r: &mut SubscriptionRouter,
+        before: Option<&Value>,
+        after: Option<&Value>,
+        touch: IndexTouch<'_>,
+        skip_inactive_predicates: bool,
+    ) -> Vec<usize> {
         let row = OrderRow {
             key: "k".into(),
             ..OrderRow::default()
@@ -335,8 +364,34 @@ mod tests {
             doc: Some(doc),
         });
         let mut ids = Vec::new();
-        r.candidates(before.as_ref(), after.as_ref(), &mut ids);
-        let mut out: Vec<usize> = ids.iter().flat_map(|id| r.predicate_slots(*id)).collect();
+        r.candidates(before.as_ref(), after.as_ref(), touch, &mut ids);
+        let mut out = Vec::new();
+        for id in ids {
+            let filter = r.predicate_filter(id);
+            let was = before.as_ref().is_some_and(|d| filter.matches_source(d));
+            let is = after.as_ref().is_some_and(|d| filter.matches_source(d));
+            if skip_inactive_predicates && !was && !is {
+                continue;
+            }
+            out.extend(r.predicate_slots(id));
+        }
+        out.sort_unstable();
+        out
+    }
+
+    fn oracle_slots(
+        live: &std::collections::HashMap<usize, &Filter>,
+        before: Option<&Value>,
+        after: Option<&Value>,
+    ) -> Vec<usize> {
+        let mut out = Vec::new();
+        for (&slot, filter) in live {
+            let was = before.is_some_and(|d| filter.matches_value(d));
+            let is = after.is_some_and(|d| filter.matches_value(d));
+            if was || is {
+                out.push(slot);
+            }
+        }
         out.sort_unstable();
         out
     }
@@ -364,7 +419,13 @@ mod tests {
             &[("qty".into(), Some(json!(1)))].into_iter().collect()
         ));
         let mut ids = Vec::new();
-        r.candidates(Some(&before), Some(&after), &mut ids);
+        let changed = [("qty".into(), Some(json!(9)))].into_iter().collect();
+        r.candidates(
+            Some(&before),
+            Some(&after),
+            IndexTouch::Amend(&changed),
+            &mut ids,
+        );
         assert_eq!(ids.len(), 1);
     }
 
@@ -437,7 +498,7 @@ mod tests {
             doc: Some(&doc),
         };
         let mut ids = Vec::new();
-        r.candidates(None::<&RowDoc<'_>>, Some(&after), &mut ids);
+        r.candidates(None::<&RowDoc<'_>>, Some(&after), IndexTouch::All, &mut ids);
         assert_eq!(ids.len(), 1);
         let survivors: Vec<_> = r.predicate_slots(ids[0]).collect();
         let want: Vec<_> = (1..256).step_by(2).collect();
@@ -467,9 +528,64 @@ mod tests {
             row: &row,
             doc: Some(&doc),
         };
-        r.candidates(None::<&RowDoc<'_>>, Some(&after), &mut ids);
+        r.candidates(None::<&RowDoc<'_>>, Some(&after), IndexTouch::All, &mut ids);
         assert_eq!(ids.len(), 1);
         assert_eq!(r.predicate_slots(ids[0]).collect::<Vec<_>>(), vec![0]);
+    }
+
+    #[test]
+    fn inactive_shared_predicate_skips_slot_scan() {
+        for n in [1usize, 100, 20_000] {
+            let filter = Filter::parse("/desk = 'A'").unwrap();
+            let mut r = SubscriptionRouter::default();
+            for slot in 0..n {
+                r.insert(slot, &filter);
+            }
+            let miss = json!({"desk": "Z"});
+            let hit = json!({"desk": "A"});
+            let routed_inactive = routed_slots(&mut r, None, Some(&miss), IndexTouch::All, true);
+            assert!(routed_inactive.is_empty(), "n={n}");
+            let mut live = std::collections::HashMap::new();
+            for slot in 0..n {
+                live.insert(slot, &filter);
+            }
+            assert_eq!(routed_inactive, oracle_slots(&live, None, Some(&miss)));
+            let routed_hit = routed_slots(&mut r, None, Some(&hit), IndexTouch::All, true);
+            assert_eq!(routed_hit.len(), n);
+            let removed = routed_slots(&mut r, Some(&hit), Some(&miss), IndexTouch::All, true);
+            assert_eq!(removed.len(), n);
+            assert_eq!(removed, oracle_slots(&live, Some(&hit), Some(&miss)));
+        }
+    }
+
+    #[test]
+    fn amendment_routing_matches_oracle_with_many_slots() {
+        let filter = Filter::parse("/venue = 'X' AND /tag = 'a'").unwrap();
+        for n in [1usize, 100, 20_000] {
+            let mut r = SubscriptionRouter::default();
+            for slot in 0..n {
+                r.insert(slot, &filter);
+            }
+            let before_doc = json!({"venue": "X", "tag": "a", "qty": 1});
+            let after_doc = json!({"venue": "X", "tag": "a", "qty": 9});
+            let changed = [("qty".into(), Some(json!(9)))].into_iter().collect();
+            let routed = routed_slots(
+                &mut r,
+                Some(&before_doc),
+                Some(&after_doc),
+                IndexTouch::Amend(&changed),
+                true,
+            );
+            assert_eq!(routed.len(), n, "n={n}");
+            let mut live = std::collections::HashMap::new();
+            for slot in 0..n {
+                live.insert(slot, &filter);
+            }
+            assert_eq!(
+                routed,
+                oracle_slots(&live, Some(&before_doc), Some(&after_doc))
+            );
+        }
     }
 
     #[test]
