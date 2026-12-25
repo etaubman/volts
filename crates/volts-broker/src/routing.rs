@@ -342,6 +342,47 @@ mod tests {
     }
 
     #[test]
+    fn amendment_unchanged_deps_see_candidate_once() {
+        let mut r = SubscriptionRouter::default();
+        let f = Filter::parse("/venue = 'X' AND /tag = 'a'").unwrap();
+        r.insert(0, &f);
+        let row = OrderRow {
+            key: "k".into(),
+            ..OrderRow::default()
+        };
+        let before_doc = json!({"venue": "X", "tag": "a", "qty": 1});
+        let after_doc = json!({"venue": "X", "tag": "a", "qty": 9});
+        let before = RowDoc {
+            row: &row,
+            doc: Some(&before_doc),
+        };
+        let after = RowDoc {
+            row: &row,
+            doc: Some(&after_doc),
+        };
+        assert!(f.amendment_dependencies_unchanged(
+            &[("qty".into(), Some(json!(1)))].into_iter().collect()
+        ));
+        let mut ids = Vec::new();
+        r.candidates(Some(&before), Some(&after), &mut ids);
+        assert_eq!(ids.len(), 1);
+    }
+
+    #[test]
+    fn same_field_or_routes_like_in() {
+        let mut r = SubscriptionRouter::default();
+        r.insert(
+            0,
+            &Filter::parse("/desk = 'A' OR /desk = 'B' OR /desk = 'C'").unwrap(),
+        );
+        assert_eq!(r.field_count(), 1);
+        let doc = json!({"desk": "B"});
+        assert_eq!(slots(&mut r, None, Some(&doc)), vec![0]);
+        let other = json!({"desk": "Z"});
+        assert!(slots(&mut r, None, Some(&other)).is_empty());
+    }
+
+    #[test]
     fn buckets_route_only_matching_values() {
         let mut r = SubscriptionRouter::default();
         r.insert(0, &Filter::parse("/desk = 'EMEA'").unwrap());

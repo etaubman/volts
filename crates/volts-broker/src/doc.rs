@@ -127,7 +127,37 @@ pub(crate) enum Prior {
     },
 }
 
+/// Which document members changed on the last write (E10).
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum IndexTouch<'a> {
+    All,
+    Amend(&'a Replaced),
+}
+
+impl<'a> IndexTouch<'a> {
+    pub fn from_prior(prior: &'a Prior) -> Self {
+        match prior {
+            Prior::Amended { replaced, .. } => Self::Amend(replaced),
+            _ => Self::All,
+        }
+    }
+
+    pub fn touches_path(self, path: &[String]) -> bool {
+        match self {
+            Self::All => true,
+            Self::Amend(map) => path.first().is_none_or(|p| map.contains_key(p)),
+        }
+    }
+}
+
 impl Prior {
+    pub(crate) fn amended_keys(&self) -> Option<&Replaced> {
+        match self {
+            Prior::Amended { replaced, .. } => Some(replaced),
+            _ => None,
+        }
+    }
+
     /// The previous version for filters. `new` is the version that replaced it.
     pub fn image<'a>(&'a self, row: &'a OrderRow, new: Option<&'a StoredDoc>) -> PriorImage<'a> {
         let (doc, replaced) = match self {

@@ -5,8 +5,10 @@ use volts_instrument::{ExpressionEngine, FilterEvaluator, PortableFilterScan, Tr
 use std::sync::Arc;
 
 use crate::compiled::CompiledPlan;
+use crate::filter_cache::cached_artifacts;
 use crate::filter_expr::{
     eval_expr_src, json_field, parse_expr, CmpOp, Expr, FieldRef, FieldSource, Literal, ParseError,
+    MAX_IN_VALUES,
 };
 use crate::record::OrderRow;
 
@@ -55,8 +57,8 @@ impl Filter {
         if trimmed.is_empty() {
             return Err(FilterError::Empty);
         }
-        if let Ok(ast) = parse_expr(trimmed) {
-            return Ok(Self::from_ast(ast, trimmed));
+        if parse_expr(trimmed).is_ok() {
+            return Ok(Self::from_cached(trimmed, cached_artifacts(trimmed)?));
         }
         // Legacy AND-equality chain (`/region = 'EMEA' AND /status = 'WORKING'`).
         Self::parse_legacy_and(trimmed)
@@ -79,6 +81,18 @@ impl Filter {
         let joined = parts.join(" AND ");
         let ast = parse_expr(&joined).map_err(|_| FilterError::Unsupported)?;
         Ok(Self::from_ast(ast, trimmed))
+    }
+
+    fn from_cached(
+        source: &str,
+        artifacts: std::sync::Arc<crate::filter_cache::CachedArtifacts>,
+    ) -> Self {
+        Self {
+            expr: Some(artifacts.ast.clone()),
+            source: source.to_string(),
+            match_all: false,
+            plan: artifacts.plan.clone(),
+        }
     }
 
     fn from_ast(ast: Expr, source: &str) -> Self {
@@ -191,30 +205,11 @@ impl Filter {
                     walk(a, out);
                     walk(b, out);
                 }
-                Expr::Compare {
-                    path,
-                    op: CmpOp::Eq,
-                    literal: Literal::Str(s),
-                } => out.push(EqualityHint {
-                    path: path.clone(),
-                    values: vec![s.clone()],
-                }),
-                Expr::In { path, values } => {
-                    let strs: Option<Vec<String>> = values
-                        .iter()
-                        .map(|v| match v {
-                            Literal::Str(s) => Some(s.clone()),
-                            _ => None,
-                        })
-                        .collect();
-                    if let Some(values) = strs {
-                        out.push(EqualityHint {
-                            path: path.clone(),
-                            values,
-                        });
+                leaf => {
+                    if let Some(h) = conjunct_equality_hint(leaf) {
+                        out.push(h);
                     }
                 }
-                _ => {}
             }
         }
         let mut out = Vec::new();
@@ -222,6 +217,125 @@ impl Filter {
             walk(expr, &mut out);
         }
         out
+    }
+
+    /// Field paths this filter may read when compiled; empty when interpreted only.
+    pub fn field_dependencies(&self) -> &[Vec<String>] {
+        static EMPTY: &[Vec<String>] = &[];
+        self.plan
+            .as_ref()
+            .map(|p| p.field_dependencies.as_slice())
+            .unwrap_or(EMPTY)
+    }
+
+    /// Whether every dependency sits outside `changed` top-level amendment keys (E09).
+    pub fn amendment_dependencies_unchanged(
+        &self,
+        changed: &std::collections::BTreeMap<String, Option<Value>>,
+    ) -> bool {
+        if self.match_all {
+            return true;
+        }
+        for path in self.field_dependencies() {
+            if path.is_empty() {
+                return false;
+            }
+            if changed.contains_key(&path[0]) {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+fn conjunct_equality_hint(expr: &Expr) -> Option<EqualityHint> {
+    match expr {
+        Expr::Compare {
+            path,
+            op: CmpOp::Eq,
+            literal: Literal::Str(s),
+        } => Some(EqualityHint {
+            path: path.clone(),
+            values: vec![s.clone()],
+        }),
+        Expr::In { path, values } => {
+            let strs: Option<Vec<String>> = values
+                .iter()
+                .map(|v| match v {
+                    Literal::Str(s) => Some(s.clone()),
+                    _ => None,
+                })
+                .collect();
+            strs.map(|values| EqualityHint {
+                path: path.clone(),
+                values,
+            })
+        }
+        other => same_field_disjunction(other),
+    }
+}
+
+/// Recognize `a = 'x' OR a = 'y' OR a IN (...)` on one string field (E28).
+fn same_field_disjunction(expr: &Expr) -> Option<EqualityHint> {
+    let mut path: Option<Vec<String>> = None;
+    let mut values: Vec<String> = Vec::new();
+    if !collect_or_leaves(expr, &mut path, &mut values) {
+        return None;
+    }
+    if values.is_empty() || values.len() > MAX_IN_VALUES {
+        return None;
+    }
+    values.sort_unstable();
+    values.dedup();
+    Some(EqualityHint {
+        path: path?,
+        values,
+    })
+}
+
+fn collect_or_leaves(
+    expr: &Expr,
+    path: &mut Option<Vec<String>>,
+    values: &mut Vec<String>,
+) -> bool {
+    match expr {
+        Expr::Or(l, r) => collect_or_leaves(l, path, values) && collect_or_leaves(r, path, values),
+        Expr::Compare {
+            path: p,
+            op: CmpOp::Eq,
+            literal: Literal::Str(s),
+        } => {
+            merge_or_path(path, p) && {
+                values.push(s.clone());
+                true
+            }
+        }
+        Expr::In {
+            path: p,
+            values: vs,
+        } => {
+            if !merge_or_path(path, p) {
+                return false;
+            }
+            for v in vs {
+                match v {
+                    Literal::Str(s) => values.push(s.clone()),
+                    _ => return false,
+                }
+            }
+            true
+        }
+        _ => false,
+    }
+}
+
+fn merge_or_path(path: &mut Option<Vec<String>>, p: &[String]) -> bool {
+    match path {
+        None => {
+            *path = Some(p.to_vec());
+            true
+        }
+        Some(existing) => existing == p,
     }
 }
 
@@ -385,7 +499,14 @@ pub(crate) mod tests {
         )
         .unwrap();
         let paths: Vec<_> = f.equality_hints().into_iter().map(|h| h.path).collect();
-        assert_eq!(paths, [vec!["venue".to_string()], vec!["sym".to_string()]]);
+        assert_eq!(
+            paths,
+            [
+                vec!["venue".to_string()],
+                vec!["sym".to_string()],
+                vec!["desk".to_string()]
+            ]
+        );
         assert_eq!(f.equality_hint().unwrap().path, vec!["sym".to_string()]);
         let tie = Filter::parse("/a = 'x' AND /b = 'y'").unwrap();
         assert_eq!(tie.equality_hint().unwrap().path, vec!["a".to_string()]);
@@ -393,6 +514,10 @@ pub(crate) mod tests {
             .unwrap()
             .equality_hints()
             .is_empty());
+        let or_same = Filter::parse("/desk = 'A' OR /desk = 'B' OR /desk = 'C'").unwrap();
+        let hint = or_same.equality_hint().unwrap();
+        assert_eq!(hint.path, vec!["desk"]);
+        assert_eq!(hint.values, vec!["A", "B", "C"]);
     }
 
     #[test]

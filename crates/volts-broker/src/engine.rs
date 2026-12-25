@@ -2351,6 +2351,7 @@ impl Engine {
         if !self.sow_index.is_building() {
             return;
         }
+        self.sow_index.decay_reject_cooldowns();
         let store = self.state.inner();
         let after = match self.sow_index.build_after() {
             Some(k) => std::ops::Bound::Excluded(k),
@@ -2366,8 +2367,10 @@ impl Engine {
             let doc = payloads.get(k).map(|d| d.value.as_ref());
             (k.as_str(), RowDoc { row, doc })
         });
-        self.sow_index
-            .build_slice(rows, last, INDEXED_SNAPSHOT_MAX_KEYS);
+        let budget = Some(Instant::now() + std::time::Duration::from_millis(2));
+        let _ = self
+            .sow_index
+            .build_slice(rows, last, INDEXED_SNAPSHOT_MAX_KEYS, budget);
     }
 
     /// Advance a full-scan SOW snapshot by up to `max_keys` keys in key order, returning
@@ -3209,6 +3212,7 @@ impl Engine {
         );
 
         if self.sow_index.is_live() {
+            let touch = crate::doc::IndexTouch::from_prior(&prior);
             match &prepared {
                 PreparedMutation::Replace(row) => self.sow_index.update(
                     &key,
@@ -3216,6 +3220,7 @@ impl Engine {
                         row,
                         doc: new_doc.as_ref().map(|d| d.value.as_ref()),
                     }),
+                    touch,
                 ),
                 _ => self.sow_index.remove(&key),
             }
@@ -3321,10 +3326,16 @@ impl Engine {
         let mut delivery = Delivery::new(&self.topic_name, &self.counters);
         // Subscriptions with one filter share its evaluation.
         let router = &self.router;
+        let amended = prior.amended_keys();
         let matched = cands.iter().flat_map(|&id| {
             let filter = router.predicate_filter(id);
-            let was = before.as_ref().is_some_and(|d| filter.matches_source(d));
+            let reuse = amended.is_some_and(|m| filter.amendment_dependencies_unchanged(m));
             let is = after.as_ref().is_some_and(|d| filter.matches_source(d));
+            let was = if reuse {
+                is
+            } else {
+                before.as_ref().is_some_and(|d| filter.matches_source(d))
+            };
             let active = was || is;
             router
                 .predicate_slots(id)
