@@ -262,8 +262,10 @@ async fn ws_bookmark_resume_async(cursor: u64) -> Result<()> {
             break;
         }
     }
-    drop(write);
+    let _ = write.close().await;
     drop(read);
+    // Let the broker run connection teardown before reusing the same sid.
+    tokio::time::sleep(Duration::from_millis(250)).await;
 
     let (ws2, _) = connect_async(&url).await?;
     let (mut write2, mut read2) = ws2.split();
@@ -295,8 +297,10 @@ async fn ws_bookmark_resume_async(cursor: u64) -> Result<()> {
             Ok(None) | Ok(Some(Err(_))) => break,
             Ok(Some(Ok(msg))) => {
                 let text = msg.into_text().ok().unwrap_or_default();
-                if text.contains("duplicate sid") {
-                    bail!("P07 FAIL: stale sid blocked reconnect subscribe");
+                if text.contains("duplicate sid")
+                    || (text.contains("BAD_SCHEMA") && text.contains("\"rid\":\"s2\""))
+                {
+                    bail!("P07 FAIL: stale sid blocked reconnect subscribe: {text}");
                 }
                 if text.contains("\"op\":\"ERROR\"") {
                     bail!("P07 FAIL: reconnect subscribe failed: {text}");

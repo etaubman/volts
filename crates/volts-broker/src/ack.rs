@@ -76,6 +76,14 @@ impl Ack {
         v
     }
 
+    /// Request ids that can be embedded without JSON escaping (typical publish `rid`s).
+    pub(crate) fn rid_fits_unescaped(rid: &str) -> bool {
+        !rid.is_empty()
+            && rid
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    }
+
     /// Append the `ACK` frame for request `rid`: the bytes of [`Self::to_value`] encoded.
     pub(crate) fn write_json(self, rid: &str, out: &mut Vec<u8>) {
         out.extend_from_slice(b"{\"achieved\":\"");
@@ -89,7 +97,13 @@ impl Ack {
         out.extend_from_slice(b"\",\"offset\":\"");
         out.extend_from_slice(itoa::Buffer::new().format(self.offset).as_bytes());
         out.extend_from_slice(b"\",\"op\":\"ACK\",\"rid\":");
-        let _ = serde_json::to_writer(&mut *out, rid);
+        if Self::rid_fits_unescaped(rid) {
+            out.push(b'"');
+            out.extend_from_slice(rid.as_bytes());
+            out.push(b'"');
+        } else {
+            let _ = serde_json::to_writer(&mut *out, rid);
+        }
         out.push(b'}');
     }
 }

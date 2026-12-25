@@ -239,7 +239,7 @@ struct ReplayItem {
 #[derive(Debug, Clone)]
 struct PendingExit {
     item: usize,
-    key: String,
+    key: Arc<str>,
     offset: u64,
     prev_version: u64,
 }
@@ -247,6 +247,19 @@ struct PendingExit {
 /// Replay frames read from the WAL at a time, so a long replay does not have to fit in
 /// memory.
 const REPLAY_PAGE_BYTES: usize = 16 << 20;
+/// Bound one WAL replay page by journal work as well as buffered output bytes.
+const REPLAY_PAGE_RECORDS: usize = 512 * 1024;
+const REPLAY_PAGE_SOURCE_BYTES: usize = 128 * 1024 * 1024;
+const REPLAY_PAGE_PENDING_EXITS: usize = 64 * 1024;
+const REPLAY_PAGE_DEADLINE: Duration = Duration::from_millis(25);
+
+fn replay_page_deadline() -> Duration {
+    if cfg!(test) {
+        Duration::from_secs(30)
+    } else {
+        REPLAY_PAGE_DEADLINE
+    }
+}
 
 /// Replay progress carried from an out-of-lock WAL scan into [`Engine::subscribe`].
 #[derive(Debug, Default)]
@@ -256,7 +269,7 @@ pub struct ReplayCursor {
     bytes: usize,
     through: u64,
     /// Filter membership of keys touched in the replay window.
-    held: HashMap<String, bool>,
+    held: HashMap<Arc<str>, bool>,
     pending: Vec<PendingExit>,
     /// A page has been read, so running past retention is no longer the bookmark's fault.
     resumed: bool,
@@ -292,6 +305,22 @@ impl ReplayCursor {
         self.items.push_back(ReplayItem { kind });
     }
 
+    /// Update membership for `key`, allocating storage only on first touch.
+    fn set_held(&mut self, key: &str, held: bool) -> Option<bool> {
+        use std::collections::hash_map::Entry;
+        match self.held.entry(Arc::from(key)) {
+            Entry::Vacant(e) => {
+                e.insert(held);
+                None
+            }
+            Entry::Occupied(mut e) => {
+                let prev = *e.get();
+                *e.get_mut() = held;
+                Some(prev)
+            }
+        }
+    }
+
     fn offer(
         &mut self,
         filter: &Filter,
@@ -306,7 +335,7 @@ impl ReplayCursor {
         };
         let key_json = json_string(key);
         if mutation.is_removal() {
-            let held = match self.held.insert(key.to_string(), false) {
+            let held = match self.set_held(key, false) {
                 Some(held) => held,
                 // A removal journals the removed document, which is the key's state at
                 // the bookmark; without one, err toward a REMOVE (a no-op for the client).
@@ -351,7 +380,7 @@ impl ReplayCursor {
             },
         };
         if filter.matches_doc(row, doc) {
-            self.held.insert(key.to_string(), true);
+            self.set_held(key, true);
             let body = match (payload, doc) {
                 (Some(t), _) => upsert_body_raw(offset, &key_json, t, false),
                 (_, Some(doc)) => upsert_body(offset, &key_json, doc, false),
@@ -360,7 +389,7 @@ impl ReplayCursor {
             self.push(ReplayKind::Upsert(body));
             return;
         }
-        match self.held.insert(key.to_string(), false) {
+        match self.set_held(key, false) {
             Some(true) => self.push(ReplayKind::Remove(remove_body(
                 offset,
                 &key_json,
@@ -371,7 +400,7 @@ impl ReplayCursor {
                 if let Some(prev_version) = prev_version.filter(|v| *v > 0) {
                     self.pending.push(PendingExit {
                         item: self.items.len(),
-                        key: key.to_string(),
+                        key: Arc::from(key),
                         offset,
                         prev_version,
                     });
@@ -456,21 +485,42 @@ impl ReplayPage {
             &self.dir,
             &self.filter,
             self.through,
-            self.max_bytes,
+            ReplayPageLimits::from_output_bytes(self.max_bytes),
             &mut self.cursor,
         )?;
         Ok(self.cursor)
     }
 }
 
-/// Scan journal entries after `cursor.through`, up to `through` or until about `max_bytes`
-/// of frames are waiting in `cursor`, then resolve filter exits against the documents the
-/// WAL holds at earlier versions.
+/// Limits how much journal work one replay page may do before yielding progress.
+#[derive(Debug, Clone, Copy)]
+struct ReplayPageLimits {
+    output_bytes: usize,
+    scanned_records: usize,
+    source_bytes: usize,
+    pending_exits: usize,
+    deadline: Duration,
+}
+
+impl ReplayPageLimits {
+    fn from_output_bytes(output_bytes: usize) -> Self {
+        Self {
+            output_bytes,
+            scanned_records: REPLAY_PAGE_RECORDS,
+            source_bytes: REPLAY_PAGE_SOURCE_BYTES,
+            pending_exits: REPLAY_PAGE_PENDING_EXITS,
+            deadline: replay_page_deadline(),
+        }
+    }
+}
+
+/// Scan journal entries after `cursor.through`, up to `through` or until a page budget is
+/// met, then resolve filter exits against the documents the WAL holds at earlier versions.
 fn replay_page(
     dir: &Path,
     filter: &Filter,
     through: u64,
-    max_bytes: usize,
+    limits: ReplayPageLimits,
     cursor: &mut ReplayCursor,
 ) -> Result<(), VoltsError> {
     let after = cursor.through;
@@ -497,28 +547,46 @@ fn replay_page(
     if let Some(e) = compacted_past() {
         return Err(e);
     }
-    let mut full = false;
-    volts_storage::journal::scan_entries_after_text(dir, after, through, |entry, doc| {
-        if matches!(
-            entry.outcome,
-            volts_storage::format::JournalOutcome::Applied { .. }
-        ) {
-            cursor.offer(
-                filter,
-                entry.offset,
-                &entry.mutation,
-                doc,
-                entry.prev_version,
-            );
-            full = cursor.bytes >= max_bytes;
-        }
-        !full
-    })
+    let started = Instant::now();
+    let mut scanned = 0usize;
+    let mut source_bytes = 0usize;
+    let mut budget_hit = false;
+    let page_done =
+        |cursor: &ReplayCursor, scanned: usize, source_bytes: usize, started: Instant| {
+            cursor.bytes >= limits.output_bytes
+                || scanned >= limits.scanned_records
+                || source_bytes >= limits.source_bytes
+                || cursor.pending.len() >= limits.pending_exits
+                || started.elapsed() >= limits.deadline
+        };
+    volts_storage::journal::scan_entries_after_text(
+        dir,
+        after,
+        through,
+        |entry, doc, frame_bytes| {
+            if matches!(
+                entry.outcome,
+                volts_storage::format::JournalOutcome::Applied { .. }
+            ) {
+                scanned += 1;
+                source_bytes += frame_bytes;
+                cursor.offer(
+                    filter,
+                    entry.offset,
+                    &entry.mutation,
+                    doc,
+                    entry.prev_version,
+                );
+                budget_hit = page_done(cursor, scanned, source_bytes, started);
+            }
+            !budget_hit
+        },
+    )
     .map_err(wal_err)?;
     if let Some(e) = compacted_past() {
         return Err(e);
     }
-    if !full && cursor.through < through {
+    if !budget_hit && cursor.through < through {
         return Err(expired(format!(
             "journal ends at {} before {through}",
             cursor.through
@@ -2130,7 +2198,13 @@ impl Engine {
                     });
                 };
                 let through = self.replay_wal_end(&cursor, cut);
-                replay_page(&dir, &filter, through, self.replay_page_bytes, &mut cursor)?;
+                replay_page(
+                    &dir,
+                    &filter,
+                    through,
+                    ReplayPageLimits::from_output_bytes(self.replay_page_bytes),
+                    &mut cursor,
+                )?;
             }
             frames.push(PendingFrame::Ready(OutFrame::from_value(&json!({
                 "op": "REPLAY_BEGIN",
@@ -2653,7 +2727,13 @@ impl Engine {
                     if !frames.is_empty() {
                         break false;
                     }
-                    replay_page(dir, &slot.filter, wal_end, self.replay_page_bytes, cursor)?;
+                    replay_page(
+                        dir,
+                        &slot.filter,
+                        wal_end,
+                        ReplayPageLimits::from_output_bytes(self.replay_page_bytes),
+                        cursor,
+                    )?;
                     continue;
                 }
                 slot.dseq = dseq;
@@ -5141,6 +5221,57 @@ mod tests {
             })
             .collect();
         assert_eq!(ops, EXITS);
+    }
+
+    #[test]
+    fn replay_page_stops_on_record_budget_before_a_sparse_match() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let mut eng = engine(10);
+        eng.attach_durable(DurableLane::open(tmp.path(), "g", 1 << 20).unwrap());
+        for i in 0..250 {
+            put(
+                &mut eng,
+                &format!("n{i}"),
+                json!({"status": "WORKING", "i": i}),
+                None,
+            );
+        }
+        put(&mut eng, "hit", json!({"status": "SPECIAL"}), None);
+        for i in 250..4_000 {
+            put(
+                &mut eng,
+                &format!("m{i}"),
+                json!({"status": "WORKING", "i": i}),
+                None,
+            );
+        }
+        let cut = eng.state.committed_offset();
+        let filter = Filter::parse("/status = 'SPECIAL'").unwrap();
+        let mut cursor = ReplayCursor::starting_at(0);
+        let limits = ReplayPageLimits {
+            output_bytes: usize::MAX,
+            scanned_records: 200,
+            source_bytes: usize::MAX,
+            pending_exits: usize::MAX,
+            deadline: Duration::from_secs(30),
+        };
+        let dir = eng.wal_dir().unwrap();
+        replay_page(&dir, &filter, cut, limits, &mut cursor).unwrap();
+        assert!(cursor.is_empty(), "no match in first budget window");
+        assert!(
+            cursor.through() > 0 && cursor.through() < cut,
+            "{}",
+            cursor.through()
+        );
+        replay_page(
+            &dir,
+            &filter,
+            cut,
+            ReplayPageLimits::from_output_bytes(usize::MAX),
+            &mut cursor,
+        )
+        .unwrap();
+        assert!(!cursor.is_empty());
     }
 
     #[test]
