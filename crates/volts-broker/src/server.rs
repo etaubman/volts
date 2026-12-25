@@ -1372,6 +1372,7 @@ async fn run_console_sql(sql: &str, engine: &SharedEngine, explain: bool) -> Res
         "plan": plan,
         "rows": rows,
         "rowCount": rows.len(),
+        "limit": limit,
     }))
 }
 

@@ -17,4 +17,12 @@ describe("RingBuffer", () => {
     rb.clear();
     expect(rb.length).toBe(0);
   });
+
+  it("exposes newest chronological slice", () => {
+    const rb = new RingBuffer<number>(4);
+    for (let i = 1; i <= 6; i++) {
+      rb.push(i);
+    }
+    expect(rb.newestChronological(3)).toEqual([4, 5, 6]);
+  });
 });
