@@ -3032,7 +3032,14 @@ impl Engine {
             part.trim(floor);
         }
 
-        self.fan_out(offset, &key, &prepared, &prior, new_doc.as_ref());
+        self.fan_out(
+            offset,
+            &key,
+            &prepared,
+            &prior,
+            new_doc.as_ref(),
+            prev_version,
+        );
 
         if self.sow_index.is_live() {
             match &prepared {
@@ -3111,6 +3118,7 @@ impl Engine {
         prepared: &PreparedMutation,
         prior: &Prior,
         new_doc: Option<&StoredDoc>,
+        prev_version: u64,
     ) {
         if self.router.is_empty() {
             return;
@@ -3136,11 +3144,10 @@ impl Engine {
             PreparedMutation::Expire { .. } => RemovalReason::Expire,
             PreparedMutation::Evict { .. } => RemovalReason::Evict,
         };
-        let key_json = json_string(key);
-        let key_arc: Arc<str> = Arc::from(key);
+        let mut quoted_key: Option<String> = None;
+        let mut shared_key: Option<Arc<str>> = None;
         let mut full_body: Option<Arc<str>> = None;
         let mut delta_cache: Option<Option<Arc<str>>> = None;
-        let prev_version = self.state.inner().versions.get(key).copied();
         let mut rm_body: Option<Arc<str>> = None;
         let mut now: Option<Instant> = None;
         let mut cut_image: Option<Option<Preimage>> = None;
@@ -3164,42 +3171,52 @@ impl Engine {
             };
             delivery.eligible += 1;
             let change = if is {
-                let full = || {
-                    let doc = new_doc.map_or("", |d| &d.text);
-                    upsert_body_raw(offset, &key_json, doc, false)
-                };
                 // A delta is only safe where nothing can replace it before delivery: a
                 // subscription holding latest-by-key gets full rows.
                 let delta_ok =
                     was && slot.delta && slot.conflate.is_none() && !slot.slow.holds_latest();
-                let delta = if delta_ok {
-                    delta_cache
-                        .get_or_insert_with(|| {
-                            let fields = prior.delta(new_doc?)?;
-                            let prev = prev_version.unwrap_or(0);
-                            Some(delta_body(offset, &key_json, &fields, prev))
-                        })
-                        .clone()
-                } else {
-                    None
-                };
-                match delta {
-                    Some(body) => ChangeBody {
+                let mut delta_body_cached = None;
+                if delta_ok {
+                    if delta_cache.is_none() {
+                        if let Some(doc) = new_doc {
+                            if let Some(fields) = prior.delta(doc) {
+                                let qk = quoted_key.get_or_insert_with(|| json_string(key));
+                                delta_cache =
+                                    Some(Some(delta_body(offset, qk, &fields, prev_version)));
+                            } else {
+                                delta_cache = Some(None);
+                            }
+                        } else {
+                            delta_cache = Some(None);
+                        }
+                    }
+                    delta_body_cached = delta_cache.as_ref().and_then(|o| o.clone());
+                }
+                if let Some(body) = delta_body_cached {
+                    ChangeBody {
                         offset,
                         upsert: true,
                         delta: true,
                         body,
-                    },
-                    None => ChangeBody {
+                    }
+                } else {
+                    let doc = new_doc.map_or("", |d| &d.text);
+                    let qk = quoted_key.get_or_insert_with(|| json_string(key));
+                    ChangeBody {
                         offset,
                         upsert: true,
                         delta: false,
-                        body: full_body.get_or_insert_with(full).clone(),
-                    },
+                        body: full_body
+                            .get_or_insert_with(|| upsert_body_raw(offset, qk, doc, false))
+                            .clone(),
+                    }
                 }
             } else {
                 let body = rm_body
-                    .get_or_insert_with(|| remove_body(offset, &key_json, reason_str(removal)))
+                    .get_or_insert_with(|| {
+                        let qk = quoted_key.get_or_insert_with(|| json_string(key));
+                        remove_body(offset, qk, reason_str(removal))
+                    })
                     .clone();
                 ChangeBody {
                     offset,
@@ -3208,13 +3225,14 @@ impl Engine {
                     body,
                 }
             };
+            let key_ref = shared_key.get_or_insert_with(|| Arc::from(key)).clone();
             let ckey = slot.conflate.as_ref().and_then(|c| {
                 let doc = if is {
                     after.as_ref().and_then(|d| d.doc)
                 } else {
                     None
                 };
-                c.options.key_for(&key_arc, doc, is)
+                c.options.key_for(&key_ref, doc, is)
             });
             if let Some(progress) = slot.snapshot.as_mut() {
                 if progress.overrun.is_some() {
@@ -3226,7 +3244,7 @@ impl Engine {
                         before.as_ref().map(|b| Preimage {
                             row: b.base.row.clone(),
                             doc: prior.stored(new_doc),
-                            version: self.state.inner().versions.get(key).copied().unwrap_or(0),
+                            version: prev_version,
                         })
                     });
                     bytes += preimage_bytes(key, image.as_ref());
@@ -3239,8 +3257,8 @@ impl Engine {
                 let waiting = match slot.conflate.as_mut() {
                     Some(conf) => {
                         let t = *now.get_or_insert_with(Instant::now);
-                        let ckey = ckey.as_ref().unwrap_or(&key_arc);
-                        if let Some(old) = conf.hold(ckey, &key_arc, change, t) {
+                        let ckey = ckey.as_ref().unwrap_or(&key_ref);
+                        if let Some(old) = conf.hold(ckey, &key_ref, change, t) {
                             let freed = held_change_bytes(key, &old).min(progress.reserved);
                             progress.reserved -= freed;
                             slot.slow.release(freed);
@@ -3249,7 +3267,7 @@ impl Engine {
                     }
                     None => {
                         progress.held.push_back(HeldChange {
-                            key: key_arc.clone(),
+                            key: key_ref.clone(),
                             change,
                         });
                         progress.held.len()
@@ -3270,7 +3288,7 @@ impl Engine {
             }
             emit_change(
                 slot,
-                &key_arc,
+                &key_ref,
                 ckey.as_ref(),
                 change,
                 &mut now,

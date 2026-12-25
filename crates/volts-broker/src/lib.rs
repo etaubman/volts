@@ -57,6 +57,7 @@ pub mod startup_banner;
 pub mod startup_diag;
 mod subscriber_delivery;
 mod sync;
+mod topic_commit;
 mod topic_registry;
 pub mod transport;
 mod view_build;
