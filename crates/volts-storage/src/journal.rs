@@ -1441,8 +1441,11 @@ impl WalTailer {
             format!(r#"{{"op":"REPL_ENTRIES","topic":{topic_json},"epoch":{epoch},"entries":["#);
         let head_len = head.len();
         let mut entries = String::new();
-        let taken =
-            self.poll_text(max_entries, max_bytes.saturating_sub(head_len + 2), &mut entries)?;
+        let taken = self.poll_text(
+            max_entries,
+            max_bytes.saturating_sub(head_len + 2),
+            &mut entries,
+        )?;
         if taken == 0 {
             return Ok(0);
         }
