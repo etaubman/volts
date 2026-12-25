@@ -1112,6 +1112,8 @@ pub struct Engine {
     next_scan_id: u64,
     /// Recent client producer writes, so a retried publish is acknowledged, not reapplied.
     producers: ProducerWindow,
+    /// Reused `client/…` journal producer id string for the active client producer.
+    client_producer_id: String,
     /// Live changes and saved cut images one stepped snapshot may hold before it fails.
     snapshot_held_limit: usize,
     /// Bytes of live changes one snapshot or replay may hold, and then queue as its
@@ -1219,6 +1221,7 @@ impl Engine {
             state_epoch: 0,
             next_scan_id: 0,
             producers: ProducerWindow::default(),
+            client_producer_id: String::new(),
             snapshot_held_limit: DEFAULT_SNAPSHOT_HELD_LIMIT,
             snapshot_held_bytes: volts_model::DEFAULT_SNAPSHOT_CATCHUP_BYTES,
             hold_budget: Arc::new(HoldBudget::default()),
@@ -1503,6 +1506,19 @@ impl Engine {
 
     pub fn durable_lane(&self) -> Option<&Arc<DurableLane>> {
         self.durable.as_ref()
+    }
+
+    fn journal_client_producer_id(&mut self, client_id: &str) -> &str {
+        let prefix_len = CLIENT_PRODUCER_PREFIX.len();
+        let matches = self.client_producer_id.len() == prefix_len + client_id.len()
+            && self.client_producer_id.starts_with(CLIENT_PRODUCER_PREFIX)
+            && self.client_producer_id[prefix_len..] == *client_id;
+        if !matches {
+            self.client_producer_id.clear();
+            self.client_producer_id.push_str(CLIENT_PRODUCER_PREFIX);
+            self.client_producer_id.push_str(client_id);
+        }
+        &self.client_producer_id
     }
 
     /// How durable the commit at `offset` is by now. Inside a journal batch nothing counts
@@ -2078,9 +2094,18 @@ impl Engine {
             let mut count = 0;
             if opts.snapshot {
                 let mut rows = SnapshotRows::new(sid_json.clone(), epoch);
-                for (key, row) in self.view_snapshot(is_join_view(&sid)) {
-                    if rows.push(key, cut, row) {
-                        frames.push(rows.take_chunk(&mut dseq));
+                let join = is_join_view(&sid);
+                if join {
+                    for (k, row) in self.live_views.join.joined().iter() {
+                        if rows.push(k.clone(), cut, RowData::Joined(row.clone())) {
+                            frames.push(rows.take_chunk(&mut dseq));
+                        }
+                    }
+                } else {
+                    for (g, a) in self.live_views.grouped.groups_in_order() {
+                        if rows.push(group_row_key(g), cut, RowData::Group(g.clone(), a)) {
+                            frames.push(rows.take_chunk(&mut dseq));
+                        }
                     }
                 }
                 count = rows.finish(&mut frames, &mut dseq);
@@ -3045,18 +3070,16 @@ impl Engine {
 
         let now = DurableLane::now_ns();
         let committed_at = commit_ns.unwrap_or(now);
-        if let Some(lane) = &self.durable {
-            let (producer_id, seq) = match producer {
-                Some((id, seq)) => (
-                    std::borrow::Cow::Owned(format!("{CLIENT_PRODUCER_PREFIX}{id}")),
-                    seq,
-                ),
-                None => (
-                    std::borrow::Cow::Borrowed("broker"),
-                    lane.producer_seq.fetch_add(1, Ordering::Relaxed),
-                ),
-            };
+        if let Some(lane) = self.durable.clone() {
             let floor = self.volatile_log.retention_floor();
+            let seq = match producer {
+                Some((_, seq)) => seq,
+                None => lane.producer_seq.fetch_add(1, Ordering::Relaxed),
+            };
+            let producer_id = match producer {
+                Some((id, _)) => self.journal_client_producer_id(id),
+                None => "broker",
+            };
             let mut part = crate::sync::lock_unpoisoned(&lane.partition);
             let extras = EntryExtras {
                 payload: None,
@@ -3067,18 +3090,16 @@ impl Engine {
                     .filter(|_| !removed)
                     .map(|ttl| now.saturating_add(ttl.as_nanos() as u64)),
             };
-            let mut written = part
-                .append_applied_ref(
-                    offset,
-                    &mutation,
-                    &extras,
-                    &producer_id,
-                    1,
-                    seq,
-                    committed_at,
-                    committed_at,
-                )
-                .map(drop);
+            let mut written = part.append_applied_journal(
+                offset,
+                &mutation,
+                &extras,
+                producer_id,
+                1,
+                seq,
+                committed_at,
+                committed_at,
+            );
             if written.is_ok() && !self.wal_batch {
                 written = part.write_buffered();
                 if written.is_ok() {
@@ -3097,7 +3118,14 @@ impl Engine {
             part.trim(floor);
         }
 
-        self.fan_out(offset, &key, &prepared, &prior, new_doc.as_ref());
+        self.fan_out(
+            offset,
+            &key,
+            &prepared,
+            &prior,
+            new_doc.as_ref(),
+            prev_version,
+        );
 
         if self.sow_index.is_live() {
             match &prepared {
@@ -3176,6 +3204,7 @@ impl Engine {
         prepared: &PreparedMutation,
         prior: &Prior,
         new_doc: Option<&StoredDoc>,
+        prev_version: u64,
     ) {
         if self.router.is_empty() {
             return;
@@ -3201,11 +3230,10 @@ impl Engine {
             PreparedMutation::Expire { .. } => RemovalReason::Expire,
             PreparedMutation::Evict { .. } => RemovalReason::Evict,
         };
-        let key_json = json_string(key);
-        let key_arc: Arc<str> = Arc::from(key);
+        let mut quoted_key: Option<String> = None;
+        let mut shared_key: Option<Arc<str>> = None;
         let mut full_body: Option<Arc<str>> = None;
         let mut delta_cache: Option<Option<Arc<str>>> = None;
-        let prev_version = self.state.inner().versions.get(key).copied();
         let mut rm_body: Option<Arc<str>> = None;
         let mut now: Option<Instant> = None;
         let mut cut_image: Option<Option<Preimage>> = None;
@@ -3229,61 +3257,69 @@ impl Engine {
             };
             delivery.eligible += 1;
             let change = if is {
-                let full_unprojected = || {
-                    let doc = new_doc.map_or("", |d| &d.text);
-                    upsert_body_raw(offset, &key_json, doc, false)
-                };
                 // A delta is only safe where nothing can replace it before delivery: a
                 // subscription holding latest-by-key gets full rows.
                 let delta_ok =
                     was && slot.delta && slot.conflate.is_none() && !slot.slow.holds_latest();
-                let prev = prev_version.unwrap_or(0);
-                let delta = if delta_ok {
-                    new_doc.and_then(|new| {
+                let mut delta_body_cached = None;
+                if delta_ok {
+                    if let Some(doc) = new_doc {
+                        let qk = quoted_key.get_or_insert_with(|| json_string(key));
                         if slot.select.is_some() {
-                            delta_body_for_subscription(
+                            delta_body_cached = delta_body_for_subscription(
                                 offset,
-                                &key_json,
+                                qk,
                                 prior,
-                                new,
-                                prev,
+                                doc,
+                                prev_version,
                                 slot.select.as_ref(),
-                            )
-                        } else {
-                            delta_cache
-                                .get_or_insert_with(|| {
-                                    delta_body_for_subscription(
-                                        offset, &key_json, prior, new, prev, None,
-                                    )
-                                })
-                                .clone()
+                            );
+                        } else if delta_cache.is_none() {
+                            delta_cache = Some(delta_body_for_subscription(
+                                offset,
+                                qk,
+                                prior,
+                                doc,
+                                prev_version,
+                                None,
+                            ));
                         }
-                    })
-                } else {
-                    None
-                };
-                match delta {
-                    Some(body) => ChangeBody {
+                        if delta_body_cached.is_none() && slot.select.is_none() {
+                            delta_body_cached =
+                                delta_cache.as_ref().and_then(|cached| cached.clone());
+                        }
+                    }
+                }
+                if let Some(body) = delta_body_cached {
+                    ChangeBody {
                         offset,
                         upsert: true,
                         delta: true,
                         body,
-                    },
-                    None => ChangeBody {
+                    }
+                } else {
+                    let doc = new_doc.map_or("", |d| &d.text);
+                    let qk = quoted_key.get_or_insert_with(|| json_string(key));
+                    ChangeBody {
                         offset,
                         upsert: true,
                         delta: false,
                         body: if let Some(sel) = &slot.select {
                             let doc = new_doc.expect("upsert change");
-                            upsert_body_raw(offset, &key_json, &sel.project_text(doc), false)
+                            upsert_body_raw(offset, qk, &sel.project_text(doc), false)
                         } else {
-                            full_body.get_or_insert_with(full_unprojected).clone()
+                            full_body
+                                .get_or_insert_with(|| upsert_body_raw(offset, qk, doc, false))
+                                .clone()
                         },
-                    },
+                    }
                 }
             } else {
                 let body = rm_body
-                    .get_or_insert_with(|| remove_body(offset, &key_json, reason_str(removal)))
+                    .get_or_insert_with(|| {
+                        let qk = quoted_key.get_or_insert_with(|| json_string(key));
+                        remove_body(offset, qk, reason_str(removal))
+                    })
                     .clone();
                 ChangeBody {
                     offset,
@@ -3292,13 +3328,14 @@ impl Engine {
                     body,
                 }
             };
+            let key_ref = shared_key.get_or_insert_with(|| Arc::from(key)).clone();
             let ckey = slot.conflate.as_ref().and_then(|c| {
                 let doc = if is {
                     after.as_ref().and_then(|d| d.doc)
                 } else {
                     None
                 };
-                c.options.key_for(&key_arc, doc, is)
+                c.options.key_for(&key_ref, doc, is)
             });
             if let Some(progress) = slot.snapshot.as_mut() {
                 if progress.overrun.is_some() {
@@ -3310,7 +3347,7 @@ impl Engine {
                         before.as_ref().map(|b| Preimage {
                             row: b.base.row.clone(),
                             doc: prior.stored(new_doc),
-                            version: self.state.inner().versions.get(key).copied().unwrap_or(0),
+                            version: prev_version,
                         })
                     });
                     bytes += preimage_bytes(key, image.as_ref());
@@ -3323,8 +3360,8 @@ impl Engine {
                 let waiting = match slot.conflate.as_mut() {
                     Some(conf) => {
                         let t = *now.get_or_insert_with(Instant::now);
-                        let ckey = ckey.as_ref().unwrap_or(&key_arc);
-                        if let Some(old) = conf.hold(ckey, &key_arc, change, t) {
+                        let ckey = ckey.as_ref().unwrap_or(&key_ref);
+                        if let Some(old) = conf.hold(ckey, &key_ref, change, t) {
                             let freed = held_change_bytes(key, &old).min(progress.reserved);
                             progress.reserved -= freed;
                             slot.slow.release(freed);
@@ -3333,7 +3370,7 @@ impl Engine {
                     }
                     None => {
                         progress.held.push_back(HeldChange {
-                            key: key_arc.clone(),
+                            key: key_ref.clone(),
                             change,
                         });
                         progress.held.len()
@@ -3354,7 +3391,7 @@ impl Engine {
             }
             emit_change(
                 slot,
-                &key_arc,
+                &key_ref,
                 ckey.as_ref(),
                 change,
                 &mut now,
@@ -3498,9 +3535,8 @@ impl Engine {
         } else {
             self.live_views
                 .grouped
-                .group_aggs()
-                .into_iter()
-                .map(|(g, a)| (group_row_key(&g), RowData::Group(g, a)))
+                .groups_in_order()
+                .map(|(g, a)| (group_row_key(g), RowData::Group(g.clone(), a)))
                 .collect()
         }
     }

@@ -3,6 +3,7 @@ use serde_json::Value;
 use volts_types::{ErrorCode, VoltsError};
 
 use crate::limits::ProtocolLimits;
+use crate::scan::ingress_scan;
 
 /// Typed fields used by the common command handlers. A session may handle
 /// additional operations and inspect fields such as bookmarks or tokens
@@ -120,7 +121,7 @@ fn check_text(limits: &ProtocolLimits, text: &str) -> Result<(), FrameError> {
     limits
         .check_frame_size(text.len())
         .map_err(|_| FrameError::TooLarge)?;
-    if nesting_depth(text) > limits.limits.max_nesting {
+    if ingress_scan(text).max_depth > limits.limits.max_nesting {
         return Err(FrameError::TooLarge);
     }
     Ok(())
@@ -176,10 +177,16 @@ pub enum Decoded {
 /// tagged-enum pass. A `PUBLISH` the typed read refuses (a missing or mistyped field, a
 /// duplicate key) is decoded as JSON, so it is answered exactly as before.
 pub fn decode_message(limits: &ProtocolLimits, text: &str) -> Result<Decoded, FrameError> {
-    check_text(limits, text)?;
-    // The substring is only a cheap hint. A document can contain the word
+    limits
+        .check_frame_size(text.len())
+        .map_err(|_| FrameError::TooLarge)?;
+    let scan = ingress_scan(text);
+    if scan.max_depth > limits.limits.max_nesting {
+        return Err(FrameError::TooLarge);
+    }
+    // The literal is only a cheap hint. A document can contain the word
     // PUBLISH in its data, and an escaped operation can miss this fast path.
-    if text.contains("\"PUBLISH\"") {
+    if scan.publish_literal {
         if let Ok(p) = serde_json::from_str::<PublishFrame>(text) {
             if p.op == "PUBLISH" {
                 return Ok(Decoded::Publish(Box::new(p)));
@@ -242,27 +249,6 @@ where
 /// Read session-specific fields that the enum omits before calling this.
 pub fn parse_command_owned(value: Value) -> Result<Command, FrameError> {
     serde_json::from_value(value).map_err(|_| FrameError::UnsupportedOp)
-}
-
-/// Count ASCII brackets before allocating a JSON tree. Brackets inside
-/// strings also affect this heuristic. Serde remains responsible for
-/// validating the actual JSON syntax.
-fn nesting_depth(text: &str) -> usize {
-    let mut depth = 0usize;
-    let mut max = 0usize;
-    for b in text.bytes() {
-        match b {
-            b'{' | b'[' => {
-                depth += 1;
-                max = max.max(depth);
-            }
-            b'}' | b']' => {
-                depth = depth.saturating_sub(1);
-            }
-            _ => {}
-        }
-    }
-    max
 }
 
 #[cfg(test)]

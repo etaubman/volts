@@ -1,6 +1,7 @@
 //! Incremental GROUP BY aggregates with exact retractions.
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
 use volts_types::VoltsError;
 
@@ -53,7 +54,7 @@ pub struct GroupedView {
     source_watermark: u64,
     completed_watermark: u64,
     /// Follows `groups` from the first [`GroupedView::image`] on.
-    image: Option<GroupImage>,
+    image: Option<Arc<GroupImage>>,
 }
 
 impl GroupedView {
@@ -85,9 +86,25 @@ impl GroupedView {
     pub fn apply_order(&mut self, offset: u64, order: &TradeOrder) -> Result<(), VoltsError> {
         self.source_watermark = offset;
         if let Some((old_key, old_qty)) = self.per_order.remove(&order.order_key) {
+            if order.deleted {
+                return self.retract_contribution(&old_key, old_qty);
+            }
+            let key = GroupKey {
+                desk: order.desk.clone(),
+                currency: order.currency.clone(),
+            };
+            if old_key == key && old_qty == order.quantity {
+                self.per_order
+                    .insert(order.order_key.clone(), (key, order.quantity));
+                return Ok(());
+            }
+            if old_key == key {
+                self.per_order
+                    .insert(order.order_key.clone(), (key.clone(), order.quantity));
+                return self.replace_qty(&key, old_qty, order.quantity);
+            }
             self.retract_contribution(&old_key, old_qty)?;
-        }
-        if order.deleted {
+        } else if order.deleted {
             return Ok(());
         }
         let key = GroupKey {
@@ -109,8 +126,29 @@ impl GroupedView {
         st.minmax.add(qty);
         st.agg.min_qty = st.minmax.min();
         st.agg.max_qty = st.minmax.max();
-        if let Some(image) = &mut self.image {
-            image.set(key, Some(st.agg));
+        if let Some(image) = self.image.as_mut() {
+            Arc::make_mut(image).set(key, Some(st.agg));
+        }
+        Ok(())
+    }
+
+    fn replace_qty(
+        &mut self,
+        key: &GroupKey,
+        old_qty: i64,
+        new_qty: i64,
+    ) -> Result<(), VoltsError> {
+        let Some(st) = self.groups.get_mut(key) else {
+            return Ok(());
+        };
+        st.minmax.remove(old_qty);
+        st.minmax.add(new_qty);
+        let delta = volts_model::checked_add_i64(new_qty, -old_qty)?;
+        st.agg.sum_qty = volts_model::checked_add_i64(st.agg.sum_qty, delta)?;
+        st.agg.min_qty = st.minmax.min();
+        st.agg.max_qty = st.minmax.max();
+        if let Some(image) = self.image.as_mut() {
+            Arc::make_mut(image).set(key, Some(st.agg));
         }
         Ok(())
     }
@@ -125,8 +163,8 @@ impl GroupedView {
             if agg.is_none() {
                 self.groups.remove(key);
             }
-            if let Some(image) = &mut self.image {
-                image.set(key, agg);
+            if let Some(image) = self.image.as_mut() {
+                Arc::make_mut(image).set(key, agg);
             }
         }
         Ok(())
@@ -147,6 +185,11 @@ impl GroupedView {
             .collect()
     }
 
+    /// Groups in key order without cloning the map.
+    pub fn groups_in_order(&self) -> impl Iterator<Item = (&GroupKey, GroupAgg)> + '_ {
+        self.groups.iter().map(|(k, st)| (k, st.agg))
+    }
+
     pub fn digest(&self) -> String {
         digest_groups(self.groups.iter().map(|(k, st)| (k, &st.agg)))
     }
@@ -157,10 +200,12 @@ impl GroupedView {
     }
 
     /// The groups as they are now, to digest later.
-    pub fn image(&mut self) -> GroupImage {
+    pub fn image(&mut self) -> Arc<GroupImage> {
         self.image
             .get_or_insert_with(|| {
-                GroupImage::new(self.groups.iter().map(|(k, st)| (k.clone(), st.agg)))
+                Arc::new(GroupImage::new(
+                    self.groups.iter().map(|(k, st)| (k.clone(), st.agg)),
+                ))
             })
             .clone()
     }
@@ -200,4 +245,43 @@ pub fn scan_aggregate(orders: &BTreeMap<String, TradeOrder>) -> BTreeMap<GroupKe
         agg.max_qty = mm.max();
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn order(key: &str, desk: &str, qty: i64) -> TradeOrder {
+        TradeOrder {
+            order_key: key.into(),
+            desk: desk.into(),
+            currency: "USD".into(),
+            instrument_id: "I1".into(),
+            quantity: qty,
+            deleted: false,
+        }
+    }
+
+    #[test]
+    fn projection_preserving_updates_skip_aggregate_work() {
+        let mut view = GroupedView::default();
+        view.apply_order(1, &order("o1", "A", 10)).unwrap();
+        let before = view.digest();
+        view.apply_order(2, &order("o1", "A", 10)).unwrap();
+        assert_eq!(view.digest(), before);
+        assert_eq!(view.group_of("o1").unwrap().desk, "A");
+        view.apply_order(3, &order("o1", "A", 12)).unwrap();
+        assert_eq!(
+            view.group(&GroupKey {
+                desk: "A".into(),
+                currency: "USD".into(),
+            })
+            .unwrap()
+            .sum_qty,
+            12
+        );
+        let mut orders = BTreeMap::new();
+        orders.insert("o1".into(), order("o1", "A", 12));
+        assert_eq!(view.group_aggs(), scan_aggregate(&orders));
+    }
 }

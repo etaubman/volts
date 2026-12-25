@@ -19,7 +19,6 @@ pub(crate) const VECTORED_BODY_BYTES: usize = 16 * 1024;
 #[derive(Debug, Clone)]
 pub struct OutFrame {
     repr: Repr,
-    upsert_key: Option<Arc<str>>,
     /// SOW key of a keyed change (UPSERT or REMOVE), for latest-by-key slow-client holds.
     change_key: Option<Arc<str>>,
     /// Commit offset of a change frame (`0`: not a change), for resume cursors.
@@ -52,12 +51,12 @@ const CHECKSUM_HEX: usize = 64;
 #[derive(Debug)]
 pub(crate) struct LazyChecksum {
     cut: u64,
-    image: Mutex<Option<GroupImage>>,
+    image: Mutex<Option<Arc<GroupImage>>>,
     text: OnceLock<String>,
 }
 
 impl LazyChecksum {
-    pub fn new(cut: u64, image: GroupImage) -> Self {
+    pub fn new(cut: u64, image: Arc<GroupImage>) -> Self {
         Self {
             cut,
             image: Mutex::new(Some(image)),
@@ -115,7 +114,6 @@ impl OutFrame {
     pub fn from_text(text: String) -> Self {
         Self {
             repr: Repr::Text(text),
-            upsert_key: None,
             change_key: None,
             offset: 0,
             delta: false,
@@ -142,7 +140,6 @@ impl OutFrame {
                 dseq,
                 body,
             },
-            upsert_key: None,
             change_key: None,
             offset: 0,
             delta: false,
@@ -177,7 +174,6 @@ impl OutFrame {
         key: Arc<str>,
     ) -> Self {
         let mut f = Self::spliced("UPSERT", sid_json, epoch, dseq, body);
-        f.upsert_key = Some(key.clone());
         f.change_key = Some(key);
         f
     }
@@ -261,7 +257,10 @@ impl OutFrame {
 
     /// Key of an UPSERT frame (used for latest-by-key coalescing).
     pub fn upsert_key(&self) -> Option<&Arc<str>> {
-        self.upsert_key.as_ref()
+        match &self.repr {
+            Repr::Spliced { op, .. } if *op == "UPSERT" => self.change_key.as_ref(),
+            _ => None,
+        }
     }
 
     pub fn to_value(&self) -> Value {
