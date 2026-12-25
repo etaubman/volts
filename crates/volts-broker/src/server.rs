@@ -63,7 +63,7 @@ use crate::reader_isolation::ReaderIsolation;
 use crate::replication::ReplicationState;
 use crate::service_state::ServiceState;
 use crate::subscriber_delivery::{
-    is_protected_topic, DeliverySink, SlowClientKick, SlowClientPolicy,
+    is_protected_topic, DeliverySink, Kicked, SlowClientKick, SlowClientPolicy,
 };
 use crate::topic_commit::TopicCommitLanes;
 use crate::topic_registry::TopicRegistry;
@@ -319,25 +319,7 @@ impl BrokerRuntime {
         if self.ticker_started.swap(true, Ordering::SeqCst) {
             return;
         }
-        let topics = self.topics.clone();
-        tokio::spawn(async move {
-            let mut interval = tokio::time::interval(Duration::from_millis(5));
-            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            // One task per topic with work, so a topic that is busy or has much to do does
-            // not make the others late.
-            let mut ticking: HashMap<usize, tokio::task::JoinHandle<()>> = HashMap::new();
-            loop {
-                interval.tick().await;
-                ticking.retain(|_, task| !task.is_finished());
-                for engine in topics.all_engines().await {
-                    let id = Arc::as_ptr(&engine) as usize;
-                    let idle = engine.try_read().is_ok_and(|e| !e.needs_tick());
-                    if !idle && !ticking.contains_key(&id) {
-                        ticking.insert(id, tokio::spawn(tick_engine(engine)));
-                    }
-                }
-            }
-        });
+        crate::engine_ticker::spawn(self.topics.clone());
     }
 
     fn ensure_wal_group_commit_flusher(&self) {
@@ -1403,6 +1385,12 @@ const MAX_WRITE_BATCH: usize = 1024;
 const MEMORY_REPLAY_STEP_KEYS: usize = 16_384;
 /// Delivery bytes gathered into one socket flush.
 const MAX_WRITE_BATCH_BYTES: usize = 256 * 1024;
+/// Slow-client close: bounded drain per session turn (count, bytes and time).
+const SLOW_CLOSE_DRAIN_FRAMES: usize = 256;
+const SLOW_CLOSE_DRAIN_BYTES: usize = 256 * 1024;
+const SLOW_CLOSE_DRAIN_TIME: Duration = Duration::from_millis(2);
+/// Critical bandwidth reserved while draining before a slow disconnect completes.
+const SLOW_CLOSE_CRITICAL_BYTES: usize = 64 * 1024;
 /// One inbound turn ends at the first of these limits; the session then writes its replies
 /// and looks at its live queues, heartbeat and revocations before it reads more.
 const MAX_TURN_OPS: usize = 256;
@@ -1416,16 +1404,6 @@ const SNAPSHOT_SCAN_STEP_KEYS: usize = 2_048;
 
 /// Buffered subscribe output (replay frames) written before more is rendered.
 const SEND_PENDING_FLUSH_BYTES: usize = 256 * 1024;
-
-/// Do `engine`'s due timer work, letting its other users in between bounded steps.
-async fn tick_engine(engine: SharedEngine) {
-    if !engine.read().await.needs_tick() {
-        return;
-    }
-    while engine.write().await.tick(std::time::Instant::now()) {
-        tokio::task::yield_now().await;
-    }
-}
 
 fn multi_thread_runtime() -> bool {
     matches!(
@@ -1629,9 +1607,15 @@ struct Session {
     /// Registered subscriptions whose snapshot or replay is still being sent, one step per
     /// turn in rotation.
     catching_up: VecDeque<CatchUp>,
+    slow_close: Option<SlowClose>,
 }
 
 /// A validated `SUBSCRIBE`.
+/// Bounded drain of live frames after a slow-client kick.
+struct SlowClose {
+    kicked: Vec<Kicked>,
+}
+
 struct Subscribe {
     rid: String,
     sid: String,
@@ -1740,6 +1724,7 @@ pub(crate) async fn handle_socket(ws: WsStream, state: AppState) {
         preparing: tokio::task::JoinSet::new(),
         preparing_sids: HashSet::new(),
         catching_up: VecDeque::new(),
+        slow_close: None,
     };
     let slow_kick = s.slow_kick.clone();
 
@@ -1779,26 +1764,14 @@ pub(crate) async fn handle_socket(ws: WsStream, state: AppState) {
                 }
             }
             _ = slow_kick.notify.notified() => {
-                // Frames already queued are part of what the cursor confirms: write them,
-                // then the break, so the client resumes exactly after the last one.
-                while let Some(frame) = s.delivery_rx.try_recv() {
-                    s.out.push(frame);
-                }
-                for kicked in slow_kick.take() {
-                    let err = json!({"op":"ERROR","sid":kicked.sid,"code":"SLOW_CLIENT",
-                        "retryable":true,"cursor":{"0":kicked.cursor.to_string()},
-                        "message":"subscriber fell behind its slow-client limit; disconnected; resubscribe with bookmark = cursor"});
-                    s.feed_value(&err).await;
-                }
-                s.close(1008).await;
-                break;
+                s.begin_slow_close(slow_kick.take());
             }
             _ = heartbeat.tick(), if s.active => {
                 let hb = json!({"op":"HEARTBEAT","sessionId": s.session_id, "generation": s.state.generation});
                 s.feed_value(&hb).await;
                 s.flush().await;
             }
-            frame = s.delivery_rx.recv() => {
+            frame = s.delivery_rx.recv(), if s.slow_close.is_none() => {
                 let Some(frame) = frame else { break };
                 if !s.active { continue; }
                 s.deliver(frame).await;
@@ -1828,6 +1801,9 @@ pub(crate) async fn handle_socket(ws: WsStream, state: AppState) {
         if s.broken {
             break;
         }
+        if let Flow::Close = s.advance_slow_close().await {
+            break;
+        }
     }
 
     cleanup_connection_subscriptions(&s.state, &s.my_sids, &s.sid_topics).await;
@@ -1840,12 +1816,89 @@ struct DeliveryRx {
     normal: tokio::sync::mpsc::Receiver<OutFrame>,
 }
 
+#[derive(Clone, Copy)]
+struct DrainBudget {
+    max_frames: usize,
+    max_bytes: usize,
+    critical_reserve: usize,
+}
+
+struct DrainSlice {
+    frames: usize,
+    bytes: usize,
+    critical_bytes: usize,
+}
+
 impl DeliveryRx {
+    fn queued_len(&self) -> usize {
+        self.critical.len() + self.normal.len()
+    }
+
     fn try_recv(&mut self) -> Option<OutFrame> {
         self.critical
             .try_recv()
             .or_else(|_| self.normal.try_recv())
             .ok()
+    }
+
+    fn byte_room(budget: &DrainBudget, slice: &DrainSlice) -> usize {
+        if slice.frames == 0 {
+            budget.max_bytes
+        } else {
+            budget.max_bytes.saturating_sub(slice.bytes)
+        }
+    }
+
+    fn take_frame(
+        frame: Result<OutFrame, tokio::sync::mpsc::error::TryRecvError>,
+        budget: &DrainBudget,
+        slice: &DrainSlice,
+    ) -> Option<OutFrame> {
+        let frame = frame.ok()?;
+        let len = frame.len();
+        let room = Self::byte_room(budget, slice);
+        if slice.frames > 0 && len > room {
+            return None;
+        }
+        Some(frame)
+    }
+
+    fn push_drained(out: &mut WsOut, slice: &mut DrainSlice, frame: OutFrame, critical: bool) {
+        let len = frame.len();
+        if critical {
+            slice.critical_bytes += len;
+        }
+        slice.bytes += len;
+        slice.frames += 1;
+        out.push(frame);
+    }
+
+    /// Move up to `budget` frames into `out`, critical first with reserved bandwidth.
+    fn drain_into(&mut self, out: &mut WsOut, budget: DrainBudget) -> DrainSlice {
+        let mut slice = DrainSlice {
+            frames: 0,
+            bytes: 0,
+            critical_bytes: 0,
+        };
+        while slice.frames < budget.max_frames {
+            let Some(frame) = Self::take_frame(self.critical.try_recv(), &budget, &slice) else {
+                break;
+            };
+            Self::push_drained(out, &mut slice, frame, true);
+        }
+        while slice.frames < budget.max_frames {
+            let Some(frame) = Self::take_frame(self.normal.try_recv(), &budget, &slice) else {
+                break;
+            };
+            Self::push_drained(out, &mut slice, frame, false);
+        }
+        while slice.critical_bytes < budget.critical_reserve && slice.frames < budget.max_frames {
+            let Some(frame) = Self::take_frame(self.critical.try_recv(), &budget, &slice) else {
+                break;
+            };
+            Self::push_drained(out, &mut slice, frame, true);
+        }
+        slice
     }
 
     /// The next frame, critical first; `None` once both queues are closed.
@@ -2026,6 +2079,55 @@ impl Session {
         }
     }
 
+    fn begin_slow_close(&mut self, kicked: Vec<Kicked>) {
+        if kicked.is_empty() {
+            return;
+        }
+        self.slow_close = Some(SlowClose { kicked });
+    }
+
+    async fn advance_slow_close(&mut self) -> Flow {
+        if self.slow_close.is_none() {
+            return Flow::Continue;
+        }
+        let budget = DrainBudget {
+            max_frames: SLOW_CLOSE_DRAIN_FRAMES,
+            max_bytes: SLOW_CLOSE_DRAIN_BYTES,
+            critical_reserve: SLOW_CLOSE_CRITICAL_BYTES,
+        };
+        let slice_started = Instant::now();
+        let mut moved = 0u64;
+        while slice_started.elapsed() < SLOW_CLOSE_DRAIN_TIME {
+            let slice = self.delivery_rx.drain_into(&mut self.out, budget);
+            if slice.frames == 0 {
+                break;
+            }
+            moved += slice.frames as u64;
+        }
+        if moved > 0 || !self.out.is_empty() {
+            self.state
+                .counters
+                .transmitted
+                .fetch_add(moved, Ordering::Relaxed);
+            self.flush().await;
+        }
+        if self.broken {
+            return Flow::Close;
+        }
+        if self.delivery_rx.queued_len() > 0 || !self.out.is_empty() {
+            return Flow::Continue;
+        }
+        let kicked = self.slow_close.take().expect("slow close").kicked;
+        for kicked in kicked {
+            let err = json!({"op":"ERROR","sid":kicked.sid,"code":"SLOW_CLIENT",
+                "retryable":true,"cursor":{"0":kicked.cursor.to_string()},
+                "message":"subscriber fell behind its slow-client limit; disconnected; resubscribe with bookmark = cursor"});
+            self.feed_value(&err).await;
+        }
+        self.close(1008).await;
+        Flow::Close
+    }
+
     async fn flush(&mut self) {
         if self.broken {
             return;
@@ -2067,7 +2169,7 @@ impl Session {
     /// Write the protected-topic frames that are ready, between steps of longer work.
     async fn deliver_critical(&mut self) {
         let mut n = 0u64;
-        while (n as usize) < MAX_WRITE_BATCH {
+        while (n as usize) < MAX_WRITE_BATCH && self.out.buffered_bytes() < MAX_WRITE_BATCH_BYTES {
             let Ok(frame) = self.delivery_rx.critical.try_recv() else {
                 break;
             };
@@ -3929,6 +4031,34 @@ mod tests {
             scrape_parks_without_blocking(&state, extra, admin_stats(State(state.clone()), query))
                 .await;
         assert_eq!(stats["topics"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn slow_close_drain_respects_frame_and_byte_bounds() {
+        let (crit_tx, rx_crit) = tokio::sync::mpsc::channel(8);
+        let (norm_tx, rx_norm) = tokio::sync::mpsc::channel(8);
+        let mut rx = DeliveryRx {
+            critical: rx_crit,
+            normal: rx_norm,
+        };
+        crit_tx
+            .try_send(OutFrame::from_text("a".repeat(32_768)))
+            .unwrap();
+        norm_tx
+            .try_send(OutFrame::from_text("b".repeat(32_768)))
+            .unwrap();
+        let mut out = WsOut::default();
+        let slice = rx.drain_into(
+            &mut out,
+            DrainBudget {
+                max_frames: 1,
+                max_bytes: 40_000,
+                critical_reserve: 64 * 1024,
+            },
+        );
+        assert_eq!(slice.frames, 1);
+        assert!(slice.critical_bytes > 0);
+        assert_eq!(rx.queued_len(), 1);
     }
 
     #[tokio::test]

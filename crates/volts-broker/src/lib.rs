@@ -38,6 +38,7 @@ mod doc;
 mod durable_lane;
 mod durable_service;
 mod engine;
+mod engine_ticker;
 pub mod fastpath;
 mod frame;
 pub mod join_feed;
