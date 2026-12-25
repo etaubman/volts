@@ -8,7 +8,7 @@ use std::collections::{BinaryHeap, HashMap};
 use std::io;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
@@ -20,8 +20,10 @@ use crate::checkpoint_policy::{
     checkpoint_due, maybe_checkpoint_lane, CheckpointPolicy, CheckpointWhen,
 };
 use crate::durable_lane::{DurableLane, WalSyncQueue};
-use crate::durable_service::{persist_service_snapshot, service_snapshot_path};
-use crate::engine::SharedEngine;
+use crate::durable_service::{
+    persist_service_snapshot, service_snapshot_path, ServiceRevisionVector,
+};
+use crate::engine::{Engine, SharedEngine};
 use crate::metrics::Counters;
 use crate::server::AppState;
 
@@ -301,27 +303,58 @@ pub(crate) async fn checkpoint_for_shutdown(
 /// Coalescing window for the service snapshot after commits.
 pub const PERSIST_DEBOUNCE: Duration = Duration::from_millis(250);
 
+/// Tracks the last revision vector that reached disk (S24).
+#[derive(Debug, Default)]
+pub struct ServicePersistTracker {
+    last_saved: Mutex<Option<ServiceRevisionVector>>,
+}
+
+impl ServicePersistTracker {
+    pub fn record_saved(&self, rev: ServiceRevisionVector) {
+        *crate::sync::lock_unpoisoned(&self.last_saved) = Some(rev);
+    }
+
+    pub fn last_saved(&self) -> Option<ServiceRevisionVector> {
+        crate::sync::lock_unpoisoned(&self.last_saved).clone()
+    }
+}
+
 /// Saves the service snapshot in one background task, at most every [`PERSIST_DEBOUNCE`].
-#[derive(Default)]
 pub struct PersistScheduler {
     started: AtomicBool,
     notify: Notify,
+    pub tracker: Arc<ServicePersistTracker>,
+}
+
+impl Default for PersistScheduler {
+    fn default() -> Self {
+        Self::new(Arc::new(ServicePersistTracker::default()))
+    }
 }
 
 impl PersistScheduler {
+    pub fn new(tracker: Arc<ServicePersistTracker>) -> Self {
+        Self {
+            started: AtomicBool::new(false),
+            notify: Notify::new(),
+            tracker,
+        }
+    }
+
     pub fn request(&self, state: &AppState) {
         if state.data_dir.is_none() {
             return;
         }
         if !self.started.swap(true, Ordering::AcqRel) {
             let st = state.clone();
+            let tracker = self.tracker.clone();
             tokio::spawn(async move {
                 let sched = st.persist.clone();
                 let mut failing = false;
                 loop {
                     sched.notify.notified().await;
                     tokio::time::sleep(PERSIST_DEBOUNCE).await;
-                    let saved = persist_app_state(&st, &st.topics.default_engine()).await;
+                    let saved = persist_app_state(&st, &st.topics.default_engine(), &tracker).await;
                     if let (Err(e), false) = (&saved, failing) {
                         error!(error = %e, "saving the service state failed");
                     }
@@ -333,27 +366,81 @@ impl PersistScheduler {
     }
 }
 
-async fn persist_app_state(state: &AppState, engine: &SharedEngine) -> io::Result<()> {
+pub(crate) async fn capture_service_revision(
+    state: &AppState,
+    engine: &SharedEngine,
+) -> ServiceRevisionVector {
+    let eng = engine.read().await;
+    let cut = eng.committed_offset();
+    let checksum = eng.restore_live_views_checksum(cut);
+    if eng.durable_lane().is_some() {
+        let mut d = crate::sync::lock_unpoisoned(&state.service.derived);
+        d.source_cursor = cut;
+        d.published_watermark = eng.live_views.join.published_watermark();
+        d.plan_revision = crate::sync::lock_unpoisoned(&state.service.policy).revision();
+    }
+    state.service.revision_vector(&checksum, cut)
+}
+
+async fn persist_app_state(
+    state: &AppState,
+    engine: &SharedEngine,
+    tracker: &ServicePersistTracker,
+) -> io::Result<()> {
     let Some(ref data_dir) = state.data_dir else {
         return Ok(());
     };
-    let checksum = {
-        let eng = engine.read().await;
-        let cut = eng.committed_offset();
-        let checksum = eng.restore_live_views_checksum(cut);
-        if eng.durable_lane().is_some() {
-            let mut d = crate::sync::lock_unpoisoned(&state.service.derived);
-            d.source_cursor = cut;
-            d.published_watermark = eng.live_views.join.published_watermark();
-            d.plan_revision = crate::sync::lock_unpoisoned(&state.service.policy).revision();
+    const MAX_CAPTURE_RETRIES: usize = 8;
+    for _ in 0..MAX_CAPTURE_RETRIES {
+        let rev_before = capture_service_revision(state, engine).await;
+        if tracker.last_saved().as_ref() == Some(&rev_before) {
+            state
+                .counters
+                .service_snapshot_skipped
+                .fetch_add(1, Ordering::Relaxed);
+            return Ok(());
         }
-        checksum
-    };
-    let snap = state.service.to_snapshot(&checksum);
-    let path = service_snapshot_path(data_dir);
-    tokio::task::spawn_blocking(move || persist_service_snapshot(&path, &snap))
-        .await
-        .map_err(io::Error::other)?
+        let checksum = rev_before.live_views_checksum.clone();
+        let snap = state.service.to_snapshot(&checksum);
+        let rev_after = capture_service_revision(state, engine).await;
+        if rev_before != rev_after {
+            continue;
+        }
+        let path = service_snapshot_path(data_dir);
+        tokio::task::spawn_blocking(move || persist_service_snapshot(&path, &snap))
+            .await
+            .map_err(io::Error::other)??;
+        tracker.record_saved(rev_before);
+        return Ok(());
+    }
+    Err(io::Error::other(
+        "service snapshot revision advanced during capture; retry on next debounce",
+    ))
+}
+
+/// Blocking save used at shutdown with the same revision-vector skip as the background task.
+pub fn save_service_state_if_changed(
+    service: &crate::service_state::ServiceState,
+    engine: &Engine,
+    data_dir: &std::path::Path,
+    tracker: &ServicePersistTracker,
+) -> io::Result<bool> {
+    let cut = engine.committed_offset();
+    let checksum = engine.restore_live_views_checksum(cut);
+    if engine.durable_lane().is_some() {
+        let mut d = crate::sync::lock_unpoisoned(&service.derived);
+        d.source_cursor = cut;
+        d.published_watermark = engine.live_views.join.published_watermark();
+        d.plan_revision = crate::sync::lock_unpoisoned(&service.policy).revision();
+    }
+    let rev = service.revision_vector(&checksum, cut);
+    if tracker.last_saved().as_ref() == Some(&rev) {
+        return Ok(false);
+    }
+    let snap = service.to_snapshot(&checksum);
+    persist_service_snapshot(&service_snapshot_path(data_dir), &snap)?;
+    tracker.record_saved(rev);
+    Ok(true)
 }
 
 pub(crate) type SharedPersist = Arc<PersistScheduler>;
@@ -439,6 +526,30 @@ mod tests {
         write(&mut good_topic, 1);
         until("the next one", || written() == 3).await;
         assert_eq!(good.uncheckpointed_entries(), 0);
+    }
+
+    #[test]
+    fn unchanged_service_revision_skips_a_second_snapshot_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let tracker = ServicePersistTracker::default();
+        let service = crate::service_state::ServiceState::default();
+        let counters = Arc::new(Counters::default());
+        let engine = Engine::new(
+            "g".into(),
+            "orders".into(),
+            "t".into(),
+            counters,
+            1024,
+            16,
+            64,
+        );
+        assert!(save_service_state_if_changed(&service, &engine, dir.path(), &tracker).unwrap());
+        assert!(tracker.last_saved().is_some());
+        let path = service_snapshot_path(dir.path());
+        let first_mtime = std::fs::metadata(&path).unwrap().modified().unwrap();
+        assert!(!save_service_state_if_changed(&service, &engine, dir.path(), &tracker).unwrap());
+        let second_mtime = std::fs::metadata(&path).unwrap().modified().unwrap();
+        assert_eq!(first_mtime, second_mtime);
     }
 
     #[tokio::test]

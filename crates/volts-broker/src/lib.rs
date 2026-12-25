@@ -63,6 +63,7 @@ mod topic_commit;
 mod topic_registry;
 pub mod transport;
 mod view_build;
+mod view_filter;
 pub mod wal_lane;
 mod wal_sync;
 pub mod ws_io;

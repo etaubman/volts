@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use crate::aggregate::scan_aggregate;
+use crate::aggregate::scan_aggregate_sum_count;
 use crate::join::scan_join;
 use crate::record::{SecurityRef, TradeOrder};
 use volts_types::{ErrorCode, VoltsError};
@@ -164,7 +164,7 @@ pub fn execute(
             group_by_desk,
             group_by_currency,
         } => {
-            let groups = scan_aggregate(&snap.orders);
+            let groups = scan_aggregate_sum_count(&snap.orders);
             for (k, agg) in groups {
                 if cancel.load(Ordering::Relaxed) {
                     return Err(VoltsError::Coded {
@@ -255,4 +255,58 @@ fn check_budget(
         });
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+    use std::sync::atomic::AtomicBool;
+    use std::sync::Arc;
+
+    fn order(key: &str, desk: &str, qty: i64) -> TradeOrder {
+        TradeOrder {
+            order_key: key.into(),
+            desk: desk.into(),
+            currency: "USD".into(),
+            instrument_id: "I1".into(),
+            quantity: qty,
+            deleted: false,
+        }
+    }
+
+    #[test]
+    fn grouped_sum_sql_uses_single_pass_accumulator() {
+        let mut orders = BTreeMap::new();
+        for i in 0..1_000 {
+            orders.insert(
+                format!("o{i}"),
+                order(&format!("o{i}"), &format!("d{}", i % 10), 1),
+            );
+        }
+        let snap = SnapshotReader {
+            orders,
+            securities: BTreeMap::new(),
+            authorized: true,
+            cut_offset: 1,
+        };
+        let stmt = SqlStmt::SelectGroupSum {
+            group_by_desk: true,
+            group_by_currency: true,
+        };
+        let rows = execute(
+            &snap,
+            &stmt,
+            QueryBudget::default(),
+            Arc::new(AtomicBool::new(false)),
+            0,
+        )
+        .unwrap();
+        assert_eq!(rows.len(), 10);
+        let sums: i64 = rows
+            .iter()
+            .map(|r| r.values["sum_qty"].as_i64().unwrap())
+            .sum();
+        assert_eq!(sums, 1_000);
+    }
 }

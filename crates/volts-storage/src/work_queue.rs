@@ -1,6 +1,7 @@
 //! Durable work-queue service (F9 / V21): leases, visibility, retries, DLQ, idempotent acks.
 
-use std::collections::{HashMap, HashSet};
+use std::cmp::Ordering;
+use std::collections::{BinaryHeap, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -50,6 +51,27 @@ impl Default for WorkQueueConfig {
     }
 }
 
+#[derive(Debug, Eq, PartialEq)]
+struct ExpiryEntry {
+    expiry_ns: u64,
+    item_id: String,
+}
+
+impl Ord for ExpiryEntry {
+    fn cmp(&self, other: &Self) -> Ordering {
+        other
+            .expiry_ns
+            .cmp(&self.expiry_ns)
+            .then_with(|| other.item_id.cmp(&self.item_id))
+    }
+}
+
+impl PartialOrd for ExpiryEntry {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
 #[derive(Debug)]
 pub struct WorkQueue {
     inner: DurableQueue,
@@ -58,6 +80,8 @@ pub struct WorkQueue {
     item_attempts: HashMap<String, u32>,
     ack_tokens: HashSet<String>,
     lease_expiry: HashMap<String, u64>,
+    expiry_heap: BinaryHeap<ExpiryEntry>,
+    leases_by_consumer: HashMap<String, HashSet<String>>,
     dead_consumers: HashSet<String>,
     stats: WorkQueueStats,
 }
@@ -71,8 +95,54 @@ impl WorkQueue {
             item_attempts: HashMap::new(),
             ack_tokens: HashSet::new(),
             lease_expiry: HashMap::new(),
+            expiry_heap: BinaryHeap::new(),
+            leases_by_consumer: HashMap::new(),
             dead_consumers: HashSet::new(),
             stats: WorkQueueStats::default(),
+        }
+    }
+
+    fn schedule_expiry(&mut self, item_id: &str, expiry_ns: u64) {
+        self.lease_expiry.insert(item_id.to_string(), expiry_ns);
+        self.expiry_heap.push(ExpiryEntry {
+            expiry_ns,
+            item_id: item_id.to_string(),
+        });
+    }
+
+    fn track_consumer_lease(&mut self, consumer: &str, item_id: &str) {
+        self.leases_by_consumer
+            .entry(consumer.to_string())
+            .or_default()
+            .insert(item_id.to_string());
+    }
+
+    fn untrack_consumer_lease(&mut self, consumer: &str, item_id: &str) {
+        if let Some(set) = self.leases_by_consumer.get_mut(consumer) {
+            set.remove(item_id);
+            if set.is_empty() {
+                self.leases_by_consumer.remove(consumer);
+            }
+        }
+    }
+
+    fn clear_lease_tracking(&mut self, consumer: &str, item_id: &str) {
+        self.lease_expiry.remove(item_id);
+        self.untrack_consumer_lease(consumer, item_id);
+    }
+
+    fn rebuild_lease_indexes(&mut self) {
+        self.expiry_heap.clear();
+        self.leases_by_consumer.clear();
+        let leases: Vec<_> = self.inner.leases.clone();
+        for lease in leases {
+            self.track_consumer_lease(&lease.consumer, &lease.item_id);
+            if let Some(&exp) = self.lease_expiry.get(&lease.item_id) {
+                self.expiry_heap.push(ExpiryEntry {
+                    expiry_ns: exp,
+                    item_id: lease.item_id.clone(),
+                });
+            }
         }
     }
 
@@ -92,10 +162,8 @@ impl WorkQueue {
         self.expire_leases(now_ns);
         let leases = self.inner.claim_eligible(consumer, epoch, now_ns, limit);
         for l in &leases {
-            self.lease_expiry.insert(
-                l.item_id.clone(),
-                now_ns + self.config.visibility_timeout_ns,
-            );
+            self.schedule_expiry(&l.item_id, now_ns + self.config.visibility_timeout_ns);
+            self.track_consumer_lease(consumer, &l.item_id);
             self.stats.delivered += 1;
             let a = self.item_attempts.entry(l.item_id.clone()).or_insert(0);
             *a += 1;
@@ -107,18 +175,10 @@ impl WorkQueue {
     /// separately, so remove overdue leases before checking renewals when
     /// enforcing a strict deadline.
     pub fn renew_lease(&mut self, consumer: &str, item_id: &str, nonce: u64, now_ns: u64) -> bool {
-        let held = self
-            .inner
-            .leases
-            .iter()
-            .any(|l| l.item_id == item_id && l.consumer == consumer && l.nonce == nonce);
-        if !held {
+        if !self.inner.find_lease(item_id, consumer, nonce) {
             return false;
         }
-        self.lease_expiry.insert(
-            item_id.to_string(),
-            now_ns + self.config.visibility_timeout_ns,
-        );
+        self.schedule_expiry(item_id, now_ns + self.config.visibility_timeout_ns);
         true
     }
 
@@ -134,23 +194,17 @@ impl WorkQueue {
             self.stats.stale_acks += 1;
             return AckOutcome::StaleRejected;
         }
+        self.clear_lease_tracking(consumer, item_id);
         self.ack_tokens.insert(token);
-        self.lease_expiry.remove(item_id);
         self.stats.acked += 1;
         AckOutcome::Accepted
     }
 
     pub fn nack(&mut self, consumer: &str, item_id: &str, nonce: u64, now_ns: u64) -> bool {
-        let idx = self
-            .inner
-            .leases
-            .iter()
-            .position(|l| l.item_id == item_id && l.consumer == consumer && l.nonce == nonce);
-        let Some(i) = idx else {
+        let Some(lease) = self.inner.release_lease(item_id, consumer, nonce) else {
             return false;
         };
-        self.inner.leases.remove(i);
-        self.lease_expiry.remove(item_id);
+        self.clear_lease_tracking(consumer, item_id);
         self.stats.nacked += 1;
         let attempts = *self.item_attempts.get(item_id).unwrap_or(&0);
         if attempts >= self.config.max_attempts {
@@ -158,6 +212,7 @@ impl WorkQueue {
         } else if let Some(item) = self.requeue_item(item_id, now_ns) {
             self.inner.enqueue(item);
         }
+        let _ = lease;
         true
     }
 
@@ -194,46 +249,51 @@ impl WorkQueue {
     }
 
     pub fn expire_leases(&mut self, now_ns: u64) {
-        let expired: Vec<_> = self
-            .lease_expiry
-            .iter()
-            .filter(|(_, exp)| **exp <= now_ns)
-            .map(|(id, _)| id.clone())
-            .collect();
-        for item_id in expired {
-            if let Some(i) = self.inner.leases.iter().position(|l| l.item_id == item_id) {
-                let lease = self.inner.leases.remove(i);
-                self.lease_expiry.remove(&item_id);
-                let attempts = *self.item_attempts.get(&item_id).unwrap_or(&0);
-                if attempts >= self.config.max_attempts {
-                    self.route_dlq(&item_id);
-                } else if let Some(item) = self.requeue_item(&item_id, now_ns) {
-                    self.inner.enqueue(item);
-                }
-                let _ = lease;
+        while let Some(top) = self.expiry_heap.peek() {
+            if top.expiry_ns > now_ns {
+                break;
+            }
+            let entry = self.expiry_heap.pop().unwrap();
+            let Some(&current) = self.lease_expiry.get(&entry.item_id) else {
+                continue;
+            };
+            if current != entry.expiry_ns {
+                continue;
+            }
+            let Some(lease) = self.inner.take_lease_for_item(&entry.item_id) else {
+                self.lease_expiry.remove(&entry.item_id);
+                continue;
+            };
+            self.clear_lease_tracking(&lease.consumer, &entry.item_id);
+            let attempts = *self.item_attempts.get(&entry.item_id).unwrap_or(&0);
+            if attempts >= self.config.max_attempts {
+                self.route_dlq(&entry.item_id);
+            } else if let Some(item) = self.requeue_item(&entry.item_id, now_ns) {
+                self.inner.enqueue(item);
             }
         }
     }
 
     pub fn kill_consumer(&mut self, consumer: &str, now_ns: u64) {
         self.dead_consumers.insert(consumer.to_string());
-        let held: Vec<_> = self
-            .inner
-            .leases
-            .iter()
-            .filter(|l| l.consumer == consumer)
+        let held: Vec<String> = self
+            .leases_by_consumer
+            .get(consumer)
             .cloned()
+            .unwrap_or_default()
+            .into_iter()
             .collect();
-        for l in held {
-            if let Some(i) = self.inner.leases.iter().position(|x| {
-                x.item_id == l.item_id && x.consumer == l.consumer && x.nonce == l.nonce
-            }) {
-                self.inner.leases.remove(i);
-            }
-            self.lease_expiry.remove(&l.item_id);
-            if let Some(item) = self.requeue_item(&l.item_id, now_ns) {
+        for item_id in held {
+            let Some(lease) = self.inner.take_lease_for_item(&item_id) else {
+                self.lease_expiry.remove(&item_id);
+                self.untrack_consumer_lease(consumer, &item_id);
+                continue;
+            };
+            self.clear_lease_tracking(consumer, &item_id);
+            if let Some(item) = self.requeue_item(&item_id, now_ns) {
                 self.inner.enqueue(item);
             }
+            let _ = lease;
         }
     }
 
@@ -264,20 +324,24 @@ impl WorkQueue {
 
     pub fn restore(snap: WorkQueueSnapshot, config: WorkQueueConfig) -> Self {
         let mut inner = DurableQueue::default();
-        inner.leases = snap.leases;
+        inner.restore_leases(snap.leases);
         inner.acknowledged = snap.acknowledged;
         inner.ledger_accepted = snap.ledger_accepted;
         inner.restore_backlog(snap.pending);
-        Self {
+        let mut q = Self {
             inner,
             config,
             dlq: snap.dlq,
             item_attempts: snap.attempts,
             ack_tokens: snap.ack_tokens,
             lease_expiry: snap.lease_expiry,
+            expiry_heap: BinaryHeap::new(),
+            leases_by_consumer: HashMap::new(),
             dead_consumers: snap.dead_consumers,
             stats: snap.stats,
-        }
+        };
+        q.rebuild_lease_indexes();
+        q
     }
 
     pub fn stats(&self) -> &WorkQueueStats {
@@ -304,4 +368,59 @@ pub enum AckOutcome {
     Accepted,
     DuplicateOk,
     StaleRejected,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::queue::QueueItem;
+
+    fn item(id: &str) -> QueueItem {
+        QueueItem {
+            id: id.into(),
+            queue: "q".into(),
+            priority: 0,
+            enqueue_offset: 1,
+            eligible_at_ns: 0,
+            payload_digest: id.into(),
+            attempts: 0,
+        }
+    }
+
+    fn cfg() -> WorkQueueConfig {
+        WorkQueueConfig {
+            visibility_timeout_ns: 10,
+            max_attempts: 2,
+            dlq_name: "dlq".into(),
+        }
+    }
+
+    #[test]
+    fn mass_expiry_and_consumer_kill_use_indexes() {
+        let mut q = WorkQueue::new(cfg());
+        for i in 0..500u32 {
+            q.enqueue(item(&format!("job-{i}")));
+        }
+        for i in 0..100u32 {
+            let c = format!("c-{i}");
+            q.receive(&c, 1, 1, 5);
+        }
+        assert_eq!(q.inner.leases.len(), 500);
+        q.kill_consumer("c-0", 2);
+        assert!(q.inner.leases.len() < 500);
+        q.expire_leases(100);
+        assert!(q.inner.leases.len() < 500);
+    }
+
+    #[test]
+    fn restore_rebuilds_expiry_heap() {
+        let mut q = WorkQueue::new(cfg());
+        q.enqueue(item("x"));
+        let lease = q.receive("a", 1, 5, 1).remove(0);
+        let snap = q.snapshot();
+        let mut r = WorkQueue::restore(snap, cfg());
+        r.expire_leases(20);
+        assert_eq!(r.stats().acked, 0);
+        assert_eq!(r.ack("a", "x", lease.nonce), AckOutcome::StaleRejected);
+    }
 }

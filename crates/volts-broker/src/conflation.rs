@@ -14,7 +14,7 @@ use crate::frame::ChangeBody;
 #[derive(Debug)]
 struct Conflated {
     /// Conflation key.
-    ckey: Arc<str>,
+    _ckey: Arc<str>,
     key: Arc<str>,
     change: ChangeBody,
 }
@@ -29,12 +29,12 @@ pub(crate) struct Conflator {
     pub early_flushes: u64,
     /// When the open window got its first change.
     opened: Option<Instant>,
-    by_offset: BTreeMap<u64, Conflated>,
-    newest: HashMap<Arc<str>, u64>,
-    /// Changes up to this offset belong to the closed window.
+    /// Closed window, drained oldest first.
+    draining: BTreeMap<u64, Conflated>,
+    /// Open window: one live change per conflation key.
+    active: HashMap<Arc<str>, Conflated>,
+    /// Changes up to this offset belong to the closed window being drained.
     closed_through: u64,
-    /// Keys in the open window.
-    open_keys: usize,
 }
 
 impl Conflator {
@@ -45,16 +45,20 @@ impl Conflator {
             collapsed: 0,
             early_flushes: 0,
             opened: None,
-            by_offset: BTreeMap::new(),
-            newest: HashMap::new(),
+            draining: BTreeMap::new(),
+            active: HashMap::new(),
             closed_through: 0,
-            open_keys: 0,
         }
     }
 
     /// Changes waiting to be sent.
     pub fn len(&self) -> usize {
-        self.by_offset.len()
+        self.draining.len() + self.active.len()
+    }
+
+    /// Distinct keys in the open window.
+    fn open_keys(&self) -> usize {
+        self.active.len()
     }
 
     /// Add the change to `key` committed last; returns the change it replaced.
@@ -66,34 +70,29 @@ impl Conflator {
         now: Instant,
     ) -> Option<ChangeBody> {
         self.opened.get_or_insert(now);
-        let offset = change.offset;
         let held = Conflated {
-            ckey: ckey.clone(),
+            _ckey: ckey.clone(),
             key: key.clone(),
             change,
         };
-        self.by_offset.insert(offset, held);
-        match self.newest.insert(ckey.clone(), offset) {
-            Some(old) if old > self.closed_through => {
+        match self.active.insert(ckey.clone(), held) {
+            Some(old) => {
                 self.collapsed += 1;
-                self.by_offset.remove(&old).map(|c| c.change)
+                Some(old.change)
             }
-            _ => {
-                self.open_keys += 1;
-                None
-            }
+            None => None,
         }
     }
 
     /// Whether a closed window is still being sent.
     pub fn is_closed(&self) -> bool {
-        let first = self.by_offset.first_key_value();
+        let first = self.draining.first_key_value();
         first.is_some_and(|(offset, _)| *offset <= self.closed_through)
     }
 
     /// When the open window closes if nothing else ends it first.
     pub(crate) fn window_closes_at(&self) -> Option<Instant> {
-        if self.is_closed() || self.open_keys == 0 {
+        if self.is_closed() || self.open_keys() == 0 {
             return None;
         }
         self.opened.map(|t| t + self.window)
@@ -105,29 +104,38 @@ impl Conflator {
         if self.is_closed() {
             return true;
         }
-        let full = self.open_keys >= self.options.max_keys;
+        let full = self.open_keys() >= self.options.max_keys;
         let due = |t: Instant| now.saturating_duration_since(t) >= self.window;
-        if self.open_keys == 0 || !(full || self.opened.is_some_and(due)) {
+        if self.open_keys() == 0 || !(full || self.opened.is_some_and(due)) {
             return false;
         }
         self.early_flushes += u64::from(full);
-        self.closed_through = self.by_offset.last_key_value().map_or(0, |(o, _)| *o);
+        self.closed_through = self
+            .active
+            .values()
+            .map(|c| c.change.offset)
+            .max()
+            .unwrap_or(self.closed_through);
+        for (_, held) in self.active.drain() {
+            self.draining.insert(held.change.offset, held);
+        }
         self.opened = None;
-        self.open_keys = 0;
         true
     }
 
     /// The closed window's next change, oldest first.
     pub fn next(&mut self) -> Option<(Arc<str>, ChangeBody)> {
-        let first = self.by_offset.first_entry()?;
+        let first = self.draining.first_entry()?;
         if *first.key() > self.closed_through {
             return None;
         }
-        let (offset, held) = first.remove_entry();
-        if self.newest.get(&held.ckey) == Some(&offset) {
-            self.newest.remove(&held.ckey);
-        }
+        let (_, held) = first.remove_entry();
         Some((held.key, held.change))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn newest_len(&self) -> usize {
+        self.active.len()
     }
 }
 
@@ -175,7 +183,7 @@ mod tests {
         while c.poll(t0 + window) {
             sent.extend(c.next().map(|(k, ch)| (k.to_string(), ch.offset)));
         }
-        assert_eq!((c.len(), c.newest.len()), (0, 0));
+        assert_eq!((c.len(), c.newest_len()), (0, 0));
         assert_eq!(sent.len() as u64 + c.collapsed, offset);
         assert_eq!(sent.last().unwrap(), &("k20".to_string(), offset));
     }
@@ -198,5 +206,20 @@ mod tests {
         assert_eq!(c.next().unwrap().1.offset, 2);
         assert_eq!(c.next().unwrap().1.offset, 3);
         assert!(c.next().is_none() && !c.poll(now));
+    }
+
+    #[test]
+    fn replacement_in_active_window_is_constant_time() {
+        let now = Instant::now();
+        let mut c = Conflator::new(Duration::from_secs(60), ConflationOptions::default());
+        let key: Arc<str> = Arc::from("k");
+        for off in 1..=10_000 {
+            let old = c.hold(&key, &key, change(off), now);
+            if off > 1 {
+                assert_eq!(old.unwrap().offset, off - 1);
+            }
+        }
+        assert_eq!(c.collapsed, 9_999);
+        assert_eq!(c.open_keys(), 1);
     }
 }
