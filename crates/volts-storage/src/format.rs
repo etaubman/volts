@@ -328,6 +328,9 @@ pub struct SnapshotFooter {
     pub cut_offset: u64,
     pub row_count: u64,
     pub digest: String,
+    /// CRC32C of the on-disk JSON body bytes. Zero in older snapshots (not verified).
+    #[serde(default)]
+    pub body_crc: u32,
     pub footer_crc: u32,
 }
 

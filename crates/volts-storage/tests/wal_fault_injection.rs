@@ -487,7 +487,8 @@ fn records_a_checkpoint_covers_are_still_checksummed_but_not_decoded() {
         volts_storage::journal::replay_dir_visit(dir.path(), &mut store, cut, |entry, _| {
             visited.push(entry.offset)
         })
-        .unwrap();
+        .unwrap()
+        .stats;
     assert_eq!(visited, (cut + 1..=off).collect::<Vec<_>>());
     assert!(!stats.torn_tail && !stats.quarantined && stats.missing_after.is_none());
     assert_eq!(store.state_digest(), digest);

@@ -142,10 +142,8 @@ impl DurableLane {
         }
         let last_offset = partition.latest_checkpoint().map(|c| c.offset).unwrap_or(0);
         let written = AtomicU64::new(partition.committed_offset());
-        let shadow = Some(ShadowState {
-            store: partition.store.clone_without_history(),
-            extras: partition.recovered_extras().cloned(),
-        });
+        // Shadow is rebuilt from checkpoint + WAL on first checkpoint (S09).
+        let shadow = None;
         Ok(Arc::new(Self {
             partition_dir: part_dir,
             partition: Mutex::new(partition),

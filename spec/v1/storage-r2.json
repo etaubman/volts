@@ -29,7 +29,7 @@
   },
   "snapshot": {
     "bodyEncoding": "json",
-    "footerFields": ["cut_offset", "row_count", "digest", "footer_crc"]
+    "footerFields": ["cut_offset", "row_count", "digest", "body_crc", "footer_crc"]
   },
   "manifest": "manifest.json",
   "goldenVectors": [
