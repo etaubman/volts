@@ -425,6 +425,11 @@
                 <button id="sql-export-csv" type="button" class="btn-sm">CSV</button>
                 <button id="sql-export-json" type="button" class="btn-sm">JSON</button>
               </span>
+              <span class="sql-page-nav">
+                <button id="sql-page-prev" type="button" class="btn-sm" disabled aria-label="Previous SQL page">Prev</button>
+                <span id="sql-page-status" class="sql-stat muted">rows —</span>
+                <button id="sql-page-next" type="button" class="btn-sm" disabled aria-label="Next SQL page">Next</button>
+              </span>
             </div>
             <div id="sql-plan" class="plan-tree mono-block hidden" hidden></div>
             <pre id="sql-output" class="sql-status mono-block"></pre>
