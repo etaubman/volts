@@ -7,7 +7,7 @@
 use std::cell::RefCell;
 use std::collections::{hash_map::Entry, BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -29,8 +29,8 @@ use crate::conflation::Conflator;
 use crate::doc::{self, apply_row_fields, Prior, StoredDoc};
 use crate::durable_lane::DurableLane;
 use crate::frame::{
-    delta_body_raw, json_string, remove_body, splice, upsert_body, upsert_body_raw, ChangeBody,
-    LazyChecksum, OutFrame,
+    delta_body_raw, json_string, remove_body, shared_u64_digits, splice, upsert_body,
+    upsert_body_raw, ChangeBody, LazyChecksum, OutFrame,
 };
 use crate::join_feed::{FeedCursor, FeedDelta, JoinFeed};
 use crate::metrics::Counters;
@@ -42,6 +42,7 @@ use crate::subscriber_delivery::{
     SlowClientKick, SlowClientPolicy, SlowClientState, SlowOutcome, SubscriberOutbound,
 };
 use crate::view_build::{RightSide, ViewBuild};
+use crate::view_filter;
 use volts_storage::extras::{ProducerCheck, ProducerWindow, RowExtras, CLIENT_PRODUCER_PREFIX};
 use volts_storage::format::{EncodedJson, EntryExtras, JournalEntry, JournalOutcome};
 use volts_storage::partition::ShadowState;
@@ -65,6 +66,8 @@ const JOIN_FEED_STEP: usize = 1_024;
 const EVICTION_ORDER_KEYS_PER_COMMIT: usize = 16;
 /// Orders rejoined after a security changed, by one commit and by one tick.
 const JOIN_ORDERS_PER_COMMIT: usize = 256;
+/// Security fan-out passes started per commit besides the row budget.
+const JOIN_PASSES_PER_COMMIT: usize = 32;
 const JOIN_ORDERS_PER_TICK: usize = 4_096;
 /// SOW keys added to an unfinished memo index per tick.
 const INDEX_BUILD_SLICE_KEYS: usize = 1_024;
@@ -84,6 +87,8 @@ pub struct ConflationOptions {
     pub key_paths: Option<Vec<String>>,
     /// Distinct keys held in one window; reaching it flushes the window early.
     pub max_keys: usize,
+    /// Interned path list for sharing conflation keys across subscribers.
+    pub(crate) paths_id: u32,
 }
 
 impl Default for ConflationOptions {
@@ -91,11 +96,38 @@ impl Default for ConflationOptions {
         Self {
             key_paths: None,
             max_keys: DEFAULT_CONFLATION_MAX_KEYS,
+            paths_id: 0,
         }
     }
 }
 
+static PATH_INTERN: std::sync::LazyLock<std::sync::Mutex<HashMap<Vec<String>, u32>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
+static NEXT_PATH_ID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+
+fn intern_conflation_paths(paths: &Option<Vec<String>>) -> u32 {
+    let Some(paths) = paths else {
+        return 0;
+    };
+    let mut guard = crate::sync::lock_unpoisoned(&*PATH_INTERN);
+    if let Some(&id) = guard.get(paths) {
+        return id;
+    }
+    let id = NEXT_PATH_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    guard.insert(paths.clone(), id);
+    id
+}
+
+thread_local! {
+    static CONFLATION_KEY_SCRATCH: RefCell<String> = const { RefCell::new(String::new()) };
+}
+
 impl ConflationOptions {
+    pub(crate) fn prepare(mut self) -> Self {
+        self.paths_id = intern_conflation_paths(&self.key_paths);
+        self
+    }
+
     /// Conflation key of a change to `key` whose document is `doc`.
     fn key_for(&self, key: &Arc<str>, doc: Option<&Value>, upsert: bool) -> Option<Arc<str>> {
         let paths = self.key_paths.as_ref()?;
@@ -103,17 +135,23 @@ impl ConflationOptions {
             return Some(Arc::from(format!("\u{0}{key}")));
         }
         let doc = doc?;
-        let mut out = String::new();
-        for (i, path) in paths.iter().enumerate() {
-            if i > 0 {
-                out.push('\u{1f}');
+        CONFLATION_KEY_SCRATCH.with(|cell| {
+            let mut out = cell.borrow_mut();
+            out.clear();
+            for (i, path) in paths.iter().enumerate() {
+                if i > 0 {
+                    out.push('\u{1f}');
+                }
+                match doc.pointer(path)? {
+                    Value::String(v) => out.push_str(v),
+                    other => {
+                        use std::fmt::Write;
+                        write!(out, "{other}").ok()?;
+                    }
+                }
             }
-            match doc.pointer(path)? {
-                Value::String(v) => out.push_str(v),
-                other => out.push_str(&other.to_string()),
-            }
-        }
-        Some(Arc::from(out))
+            Some(Arc::from(out.as_str()))
+        })
     }
 }
 
@@ -1244,6 +1282,7 @@ pub struct Engine {
     delivery_capacity: usize,
     quote_ring_capacity: usize,
     slots: Vec<Option<SubSlot>>,
+    live_subscriptions: AtomicUsize,
     free_slots: Vec<usize>,
     slot_by_sid: HashMap<String, usize>,
     view_slots: Vec<usize>,
@@ -1371,6 +1410,7 @@ impl Engine {
             delivery_capacity,
             quote_ring_capacity,
             slots: Vec::new(),
+            live_subscriptions: AtomicUsize::new(0),
             free_slots: Vec::new(),
             slot_by_sid: HashMap::new(),
             view_slots: Vec::new(),
@@ -1536,7 +1576,10 @@ impl Engine {
                 }
             }
         }
-        changes.merge(self.live_views.fan_out_securities(max_orders));
+        changes.merge(
+            self.live_views
+                .fan_out_securities(max_orders, JOIN_PASSES_PER_COMMIT),
+        );
         changes
     }
 
@@ -1760,7 +1803,22 @@ impl Engine {
     }
 
     pub fn active_subscription_count(&self) -> usize {
-        self.slots.iter().flatten().count()
+        self.live_subscriptions.load(Ordering::Acquire)
+    }
+
+    /// Reconcile the cached live count with a full slot scan (R17 background check).
+    pub fn reconcile_live_subscription_count(&self) -> usize {
+        let scanned = self.slots.iter().flatten().count();
+        self.live_subscriptions.store(scanned, Ordering::Release);
+        scanned
+    }
+
+    fn note_subscription_added(&self) {
+        self.live_subscriptions.fetch_add(1, Ordering::AcqRel);
+    }
+
+    fn note_subscription_removed(&self) {
+        self.live_subscriptions.fetch_sub(1, Ordering::AcqRel);
     }
 
     pub fn durable_lane(&self) -> Option<&Arc<DurableLane>> {
@@ -2018,6 +2076,7 @@ impl Engine {
         self.generation = new_generation;
         self.volatile_log = self.fresh_volatile_log();
         self.slots.clear();
+        self.live_subscriptions.store(0, Ordering::Release);
         self.free_slots.clear();
         self.slot_by_sid.clear();
         self.view_slots.clear();
@@ -2356,6 +2415,35 @@ impl Engine {
 
         let is_view = sid.starts_with("view:");
         if is_view {
+            if opts.bookmark.is_some() {
+                return Err(VoltsError::Coded {
+                    code: ErrorCode::BadSchema,
+                    message: "view subscriptions cannot use bookmarks".into(),
+                    retryable: false,
+                });
+            }
+            if opts.delta {
+                return Err(VoltsError::Coded {
+                    code: ErrorCode::BadSchema,
+                    message: "view subscriptions do not support delta delivery".into(),
+                    retryable: false,
+                });
+            }
+            if opts.select.is_some() {
+                return Err(VoltsError::Coded {
+                    code: ErrorCode::BadSchema,
+                    message: "view subscriptions do not support field selection".into(),
+                    retryable: false,
+                });
+            }
+            if matches!(opts.delivery, DeliveryMode::LatestOnly { .. }) {
+                return Err(VoltsError::Coded {
+                    code: ErrorCode::BadSchema,
+                    message: "view subscriptions cannot be conflated".into(),
+                    retryable: false,
+                });
+            }
+            view_filter::validate_view_filter(&sid, &filter)?;
             // A view's rows are taken under the topic lock at the cut, so the deltas that
             // follow start exactly after it; they are encoded once the lock is released.
             self.activate_live_views();
@@ -2375,12 +2463,20 @@ impl Engine {
                 let join = is_join_view(&sid);
                 if join {
                     for (k, row) in self.live_views.join.joined().iter() {
+                        let doc = joined_row_doc(row);
+                        if !view_filter::view_row_matches(&filter, &doc) {
+                            continue;
+                        }
                         if rows.push(Arc::from(k.as_str()), cut, RowData::Joined(row.clone())) {
                             frames.push(rows.take_chunk(&mut dseq));
                         }
                     }
                 } else {
                     for (g, a) in self.live_views.grouped.groups_in_order() {
+                        let doc = group_row_doc(g, &a);
+                        if !view_filter::view_row_matches(&filter, &doc) {
+                            continue;
+                        }
                         if rows.push(
                             Arc::from(group_row_key(g)),
                             cut,
@@ -2476,7 +2572,8 @@ impl Engine {
                 let options = ConflationOptions {
                     max_keys: opts.conflation.max_keys.max(1),
                     ..opts.conflation.clone()
-                };
+                }
+                .prepare();
                 let window = Duration::from_millis(flush_ms.max(1));
                 Some(Conflator::new(window, options))
             }
@@ -2541,6 +2638,7 @@ impl Engine {
         }
         self.slots[idx] = Some(slot);
         self.slot_by_sid.insert(sid, idx);
+        self.note_subscription_added();
         self.counters
             .eligible
             .fetch_add(frames.len() as u64, Ordering::Relaxed);
@@ -3040,6 +3138,7 @@ impl Engine {
             }
         }
         self.free_slots.push(idx);
+        self.note_subscription_removed();
         self.pending_sinks.remove(sid);
         Ok(Some(json!({
             "op": "END",
@@ -3556,6 +3655,7 @@ impl Engine {
         let mut now: Option<Instant> = None;
         let mut cut_image: Option<SharedPreimage> = None;
         let mut delivery = Delivery::new(&self.topic_name, &self.counters);
+        let mut conflation_keys: HashMap<(u32, bool, Arc<str>), Arc<str>> = HashMap::new();
         // Subscriptions with one filter share its evaluation.
         let router = &self.router;
         let amended = prior.amended_keys();
@@ -3658,7 +3758,13 @@ impl Engine {
                 } else {
                     None
                 };
-                c.options.key_for(&key_ref, doc, is)
+                let cache_key = (c.options.paths_id, is, key_ref.clone());
+                if let Some(hit) = conflation_keys.get(&cache_key) {
+                    return Some(hit.clone());
+                }
+                let computed = c.options.key_for(&key_ref, doc, is)?;
+                conflation_keys.insert(cache_key, computed.clone());
+                Some(computed)
             });
             if let Some(progress) = slot.snapshot.as_mut() {
                 if progress.overrun.is_some() {
@@ -3750,9 +3856,9 @@ impl Engine {
             return;
         }
         let join_wm = self.live_views.join.published_watermark();
+        let offset_digits = shared_u64_digits(offset);
+        let watermark_digits = shared_u64_digits(join_wm);
         let mut grouped_sum: Option<Arc<LazyChecksum>> = None;
-        let mut join_bodies: Option<Vec<ViewDelta>> = None;
-        let mut group_bodies: Option<Vec<ViewDelta>> = None;
         let mut delivery = Delivery::new(&self.topic_name, &self.counters);
         for &idx in &self.view_slots {
             let Some(slot) = self.slots.get_mut(idx).and_then(|s| s.as_mut()) else {
@@ -3762,54 +3868,58 @@ impl Engine {
             if !join && !committed && changes.groups.is_empty() {
                 continue;
             }
-            let bodies = if join {
-                join_bodies.get_or_insert_with(|| {
-                    let rows = self.live_views.join.joined();
-                    changes
-                        .joined
-                        .iter()
-                        .map(|k| {
-                            view_delta(offset, k.clone(), rows.get(k).map(|r| joined_row_doc(r)))
-                        })
-                        .collect()
-                })
+            let marker = if join {
+                for k in &changes.joined {
+                    let doc = self
+                        .live_views
+                        .join
+                        .joined()
+                        .get(k)
+                        .map(|r| joined_row_doc(r));
+                    match &doc {
+                        Some(d) if !view_filter::view_row_matches(&slot.filter, d) => continue,
+                        _ => {}
+                    }
+                    let (upsert, key, body) = view_delta(offset, k.clone(), doc);
+                    let change = ChangeBody {
+                        offset,
+                        upsert,
+                        delta: false,
+                        body,
+                    };
+                    let frame = change_frame(slot, slot.dseq, change, key);
+                    slot.dseq += 1;
+                    deliver(slot, frame, &mut delivery);
+                }
+                OutFrame::view_join_marker(
+                    slot.sid_json.clone(),
+                    slot.epoch,
+                    slot.dseq,
+                    offset_digits.clone(),
+                    watermark_digits.clone(),
+                )
             } else {
-                group_bodies.get_or_insert_with(|| {
-                    let grouped = &self.live_views.grouped;
-                    changes
-                        .groups
-                        .iter()
-                        .map(|g| {
-                            view_delta(
-                                offset,
-                                group_row_key(g),
-                                grouped.group(g).map(|a| group_row_doc(g, &a)),
-                            )
-                        })
-                        .collect()
-                })
-            };
-            for (upsert, key, body) in bodies.iter() {
-                let change = ChangeBody {
-                    offset,
-                    upsert: *upsert,
-                    delta: false,
-                    body: body.clone(),
-                };
-                let frame = change_frame(slot, slot.dseq, change, key.clone());
-                slot.dseq += 1;
-                deliver(slot, frame, &mut delivery);
-            }
-            let frame = if join {
-                OutFrame::from_value(&json!({
-                    "op": "VIEW_JOIN",
-                    "sid": slot.sid,
-                    "epoch": slot.epoch,
-                    "dseq": slot.dseq.to_string(),
-                    "watermark": join_wm.to_string(),
-                    "offset": offset.to_string(),
-                }))
-            } else {
+                for g in &changes.groups {
+                    let doc = self
+                        .live_views
+                        .grouped
+                        .group(g)
+                        .map(|a| group_row_doc(g, &a));
+                    match &doc {
+                        Some(d) if !view_filter::view_row_matches(&slot.filter, d) => continue,
+                        _ => {}
+                    }
+                    let (upsert, key, body) = view_delta(offset, group_row_key(g), doc);
+                    let change = ChangeBody {
+                        offset,
+                        upsert,
+                        delta: false,
+                        body,
+                    };
+                    let frame = change_frame(slot, slot.dseq, change, key);
+                    slot.dseq += 1;
+                    deliver(slot, frame, &mut delivery);
+                }
                 let sum = grouped_sum.get_or_insert_with(|| {
                     let sum = if self.live_views.grouped.is_small() {
                         self.live_views.grouped.drop_image();
@@ -3819,19 +3929,16 @@ impl Engine {
                     };
                     Arc::new(sum)
                 });
-                OutFrame::checksummed(
+                OutFrame::view_grouped_marker(
                     sum.clone(),
-                    &json!({
-                        "op": "VIEW_GROUPED",
-                        "sid": slot.sid,
-                        "epoch": slot.epoch,
-                        "dseq": slot.dseq.to_string(),
-                        "offset": offset.to_string(),
-                    }),
+                    slot.sid_json.clone(),
+                    slot.epoch,
+                    slot.dseq,
+                    offset_digits.clone(),
                 )
             };
             slot.dseq += 1;
-            deliver(slot, frame, &mut delivery);
+            deliver(slot, marker, &mut delivery);
         }
     }
 
@@ -4191,6 +4298,42 @@ mod tests {
     }
 
     #[test]
+    fn grouped_view_subscription_honors_output_filters() {
+        let mut eng = engine(1_000);
+        let doc = |desk: &str| json!({"desk": desk, "currency": "USD", "instrument_id": "I1", "quantity": 10});
+        eng.publish("o-lon".into(), Some(doc("LON")), false, None, "p")
+            .unwrap();
+        eng.publish("o-nyc".into(), Some(doc("NYC")), false, None, "p")
+            .unwrap();
+        let filter = Filter::parse("/desk = 'NYC'").unwrap();
+        let frames = eng
+            .subscribe(
+                "view:grouped".into(),
+                filter,
+                SubscribeOptions::default(),
+                "r",
+                None,
+                None,
+            )
+            .unwrap();
+        let rows: Vec<Value> = frames
+            .into_iter()
+            .filter_map(|f| {
+                let v = f.render().to_value();
+                match v["op"].as_str() {
+                    Some("ROWS") => v["rows"].as_array().cloned(),
+                    _ => None,
+                }
+            })
+            .flatten()
+            .map(|r| r["data"].clone())
+            .collect();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["desk"], "NYC");
+        assert!(!rows.iter().any(|d| d["desk"] == "LON"));
+    }
+
+    #[test]
     fn live_views_stay_inactive_until_used_and_rebuild_to_the_eager_result() {
         let publish_all = |eng: &mut Engine| {
             for i in 0..200u64 {
@@ -4294,10 +4437,9 @@ mod tests {
         orders
             .publish("o00001".into(), Some(order(9)), false, None, "p")
             .unwrap();
-        let value = last.to_value();
-        assert_eq!(value["checksum"], json!(sum));
         let text = last.clone().into_text();
-        assert_eq!(text, serde_json::to_string(&value).unwrap());
+        let value: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(value["checksum"], json!(sum));
         assert_eq!(text.len(), last.len());
         assert_eq!(last.sid().as_deref(), Some("view:grouped"));
 

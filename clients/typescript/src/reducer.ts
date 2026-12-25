@@ -1,9 +1,10 @@
 import type { WireMessage } from "./types.js";
 import { SnapshotEpoch } from "./snapshot_epoch.js";
+import { AppliedOffsetSet } from "./offset_dedupe.js";
 
 export interface ReducerStats {
   committedRevision: bigint;
-  appliedOffsets: Set<string>;
+  appliedOffsets: AppliedOffsetSet;
   duplicateFrames: number;
   sdkApplied: bigint;
 }
@@ -17,7 +18,7 @@ export class AuthoritativeStore {
   private readonly snapshots = new Map<string, SnapshotEpoch>();
   private readonly stats: ReducerStats = {
     committedRevision: 0n,
-    appliedOffsets: new Set(),
+    appliedOffsets: new AppliedOffsetSet(),
     duplicateFrames: 0,
     sdkApplied: 0n,
   };

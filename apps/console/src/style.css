@@ -1569,6 +1569,13 @@ body.theme-light .json-null {
   margin-left: 0.15rem;
 }
 
+.sql-page-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin-left: 0.5rem;
+}
+
 .sql-toolbar {
   flex-shrink: 0;
 }

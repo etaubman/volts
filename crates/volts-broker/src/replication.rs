@@ -2055,18 +2055,18 @@ struct HeldBookmarks {
 impl HeldBookmarks {
     fn new(update: BookmarkUpdate, streams: &[TopicStream], generation: &str) -> Self {
         let mut after = BTreeMap::new();
-        for s in streams {
-            let stored = update
-                .topics
-                .get(&s.topic)
-                .into_iter()
-                .flat_map(|b| b.values());
-            let newest = stored
+        let streams: BTreeMap<_, _> = streams.iter().map(|s| (&s.topic, s)).collect();
+        for (topic, bookmarks) in &update.topics {
+            let newest = bookmarks
+                .values()
                 .filter(|b| b.generation == generation)
                 .map(|b| b.offset)
                 .max();
-            if let Some(newest) = newest {
-                after.insert(s.topic.clone(), newest.min(s.head()));
+            let Some(newest) = newest else {
+                continue;
+            };
+            if let Some(s) = streams.get(topic) {
+                after.insert(topic.clone(), newest.min(s.head()));
             }
         }
         Self { update, after }

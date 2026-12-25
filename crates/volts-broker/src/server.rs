@@ -48,9 +48,7 @@ use crate::admin_read::read_rows;
 use crate::checkpoint_policy::{maybe_checkpoint_lane, CheckpointWhen};
 use crate::config::BrokerConfig;
 use crate::durable_lane::DurableLane;
-use crate::durable_service::{
-    load_service_snapshot, persist_service_snapshot, service_snapshot_path,
-};
+use crate::durable_service::load_service_snapshot;
 use crate::engine::{
     Bookmark, ConflationOptions, Engine, PendingFrame, PreparedWrite, ReplayCursor, SharedEngine,
     SnapshotScan, SubscribeOptions,
@@ -94,6 +92,8 @@ pub struct AppState {
     pub disk_pressure: Arc<AtomicBool>,
     pub checkpoint_policy: crate::checkpoint_policy::CheckpointPolicy,
     pub(crate) persist: SharedPersist,
+    /// Effective per-session delivery queue capacity for new connections (R07).
+    pub delivery_queue_capacity: usize,
     pub replication: Arc<ReplicationState>,
     /// Slow-consumer policy for subscriptions that do not choose one.
     pub slow_client: SlowClientPolicy,
@@ -124,10 +124,6 @@ pub enum BrokerInitError {
     Tls(String),
 }
 
-fn std_lock_err<T>(err: std::sync::PoisonError<T>) -> std::io::Error {
-    std::io::Error::other(err.to_string())
-}
-
 /// Owner of the topic registry, background services and shutdown signal.
 ///
 /// Cloning a handle shares the same engines and data-directory lease. Start the
@@ -154,6 +150,7 @@ pub struct BrokerRuntime {
     pub auth: Arc<AuthHub>,
     pub tls: Option<Arc<TlsReloader>>,
     pub transport: Arc<TransportCounters>,
+    transport_admission: Arc<crate::transport::TransportAdmission>,
     pub safety: Arc<crate::safety_gate::SafetyGate>,
     disk_stats: Arc<crate::disk_stats_cache::DiskStatsCache>,
     reloader_started: Arc<AtomicBool>,
@@ -206,8 +203,16 @@ impl BrokerRuntime {
         engine.set_snapshot_held_bytes(config.memory.snapshot_catchup_bytes);
         let (shutting_down_tx, _shutting_down_rx) = watch::channel(false);
         let mut default_lane = None;
+        let service_persist = Arc::new(crate::persist::ServicePersistTracker::default());
+        let loaded_snap = config
+            .data_dir
+            .as_ref()
+            .map(|data_dir| load_service_snapshot(data_dir));
+        if let Some(ref snap) = loaded_snap {
+            service_persist.record_saved(snap.revision_vector());
+        }
         let service = if let Some(ref data_dir) = config.data_dir {
-            let snap = load_service_snapshot(data_dir);
+            let snap = loaded_snap.expect("data_dir implies loaded snapshot");
             let lane = DurableLane::open_with_retention(
                 data_dir,
                 &config.generation,
@@ -281,9 +286,13 @@ impl BrokerRuntime {
         replication.set_admin_token(config.admin_token.clone());
         let safety = Arc::new(crate::safety_gate::SafetyGate::new());
         let disk_stats = crate::disk_stats_cache::DiskStatsCache::new();
+        let persist = Arc::new(crate::persist::PersistScheduler::new(
+            service_persist.clone(),
+        ));
         Ok(Self {
             tls,
             transport: Arc::new(TransportCounters::default()),
+            transport_admission: Arc::new(crate::transport::TransportAdmission::default()),
             safety,
             disk_stats,
             reloader_started: Arc::new(AtomicBool::new(false)),
@@ -298,7 +307,7 @@ impl BrokerRuntime {
             checkpoints_started: Arc::new(AtomicBool::new(false)),
             ticker_started: Arc::new(AtomicBool::new(false)),
             follower_started: Arc::new(AtomicBool::new(false)),
-            persist: SharedPersist::default(),
+            persist,
             replication,
             bookmarks,
             auth,
@@ -368,16 +377,13 @@ impl BrokerRuntime {
         let Some(ref data_dir) = self.config.data_dir else {
             return Ok(());
         };
-        let cut = engine.committed_offset();
-        let checksum = engine.restore_live_views_checksum(cut);
-        let snap = self.service.to_snapshot(&checksum);
-        if engine.durable_lane().is_some() {
-            let mut d = self.service.derived.lock().map_err(std_lock_err)?;
-            d.source_cursor = cut;
-            d.published_watermark = engine.live_views.join.published_watermark();
-            d.plan_revision = self.service.policy.lock().map_err(std_lock_err)?.revision();
-        }
-        persist_service_snapshot(&service_snapshot_path(data_dir), &snap)
+        crate::persist::save_service_state_if_changed(
+            &self.service,
+            engine,
+            data_dir,
+            &self.persist.tracker,
+        )?;
+        Ok(())
     }
 
     /// Flush every open topic, checkpoint those with entries no checkpoint covers and save
@@ -424,6 +430,7 @@ impl BrokerRuntime {
             disk_pressure: self.config.disk_pressure.clone(),
             checkpoint_policy: self.config.checkpoint_policy.clone(),
             persist: self.persist.clone(),
+            delivery_queue_capacity: self.config.delivery_queue_capacity.max(1),
             replication: self.replication.clone(),
             slow_client: self.config.slow_client,
             bookmarks: self.bookmarks.clone(),
@@ -538,6 +545,7 @@ impl BrokerRuntime {
             self.tls.clone(),
             self.config.transport_timeouts,
             self.transport.clone(),
+            self.transport_admission.clone(),
             shutdown_signal(self.shutting_down_tx.subscribe()),
         )
         .await?;
@@ -718,7 +726,8 @@ async fn admin_tls_reload(State(state): State<AppState>) -> (StatusCode, Json<Va
 
 /// Re-read the auth file and enforce it on live sessions before replying.
 async fn admin_auth_reload(State(state): State<AppState>) -> (StatusCode, Json<Value>) {
-    auth_change_reply(state.auth.reload_file().await)
+    let result = state.auth.reload_file().await;
+    auth_change_reply(&state, result)
 }
 
 fn ws_router(state: AppState) -> Router {
@@ -958,6 +967,7 @@ async fn admin_diagnostics(State(state): State<AppState>) -> Json<Value> {
         "runtimeProfile": format!("{:?}", state.runtime_profile),
         "runtimeOk": runtime_ok,
         "tlsRequired": state.runtime_profile == volts_policy::RuntimeProfile::ProdHardened,
+        "serviceSnapshotSkipped": state.counters.service_snapshot_skipped.load(Ordering::Relaxed),
         "wave10BackendMonitor": serde_json::to_value(&monitor).unwrap_or(json!({})),
     }))
 }
@@ -1053,14 +1063,13 @@ async fn admin_auth_upsert(
         Err(rejected) => return rejected,
     };
     let detail = json!({"principal": spec.id, "roles": spec.roles, "topics": spec.topics});
-    auth_change_reply(
-        state
-            .auth
-            .change("auth.principal_upserted", detail, move |live| {
-                live.upsert(spec)
-            })
-            .await,
-    )
+    let result = state
+        .auth
+        .change("auth.principal_upserted", detail, move |live| {
+            live.upsert(spec)
+        })
+        .await;
+    auth_change_reply(&state, result)
 }
 
 /// Revoke a token, a principal, a role or a topic grant; enforced on live sessions
@@ -1083,17 +1092,19 @@ async fn admin_auth_revoke(
             .or_else(|| token_sha256.clone())}),
         other => serde_json::to_value(other).unwrap_or_default(),
     };
-    auth_change_reply(
-        state
-            .auth
-            .change("auth.revoked", detail, move |live| live.revoke(&change))
-            .await,
-    )
+    let result = state
+        .auth
+        .change("auth.revoked", detail, move |live| live.revoke(&change))
+        .await;
+    auth_change_reply(&state, result)
 }
 
-fn auth_change_reply(result: Result<Value, String>) -> (StatusCode, Json<Value>) {
+fn auth_change_reply(state: &AppState, result: Result<Value, String>) -> (StatusCode, Json<Value>) {
     match result {
-        Ok(v) => (StatusCode::OK, Json(v)),
+        Ok(v) => {
+            spawn_persist_app_state(state);
+            (StatusCode::OK, Json(v))
+        }
         Err(e) => (StatusCode::BAD_REQUEST, Json(json!({"error": e}))),
     }
 }
@@ -1372,6 +1383,7 @@ async fn run_console_sql(sql: &str, engine: &SharedEngine, explain: bool) -> Res
         "plan": plan,
         "rows": rows,
         "rowCount": rows.len(),
+        "limit": limit,
     }))
 }
 
@@ -1608,6 +1620,8 @@ struct Session {
     /// turn in rotation.
     catching_up: VecDeque<CatchUp>,
     slow_close: Option<SlowClose>,
+    /// Cached HEARTBEAT frame bytes (R08).
+    heartbeat_frame: Option<OutFrame>,
 }
 
 /// Bounded drain of live frames after a slow-client kick.
@@ -1681,11 +1695,15 @@ async fn next_catch_up(queue: &mut VecDeque<CatchUp>) {
     .await
 }
 
+fn heartbeat_jitter(session_id: &str) -> Duration {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    session_id.hash(&mut hasher);
+    Duration::from_millis(hasher.finish() % 500)
+}
+
 pub(crate) async fn handle_socket(ws: WsStream, state: AppState) {
-    let queue_cap = {
-        let eng = state.engine.read().await;
-        eng.channel_capacity().max(1)
-    };
+    let queue_cap = state.delivery_queue_capacity;
     let (delivery_tx, normal_rx) = tokio::sync::mpsc::channel::<OutFrame>(queue_cap);
     let (critical_tx, critical_rx) = tokio::sync::mpsc::channel::<OutFrame>(queue_cap);
     let delivery_rx = DeliveryRx {
@@ -1725,10 +1743,13 @@ pub(crate) async fn handle_socket(ws: WsStream, state: AppState) {
         preparing_sids: HashSet::new(),
         catching_up: VecDeque::new(),
         slow_close: None,
+        heartbeat_frame: None,
     };
     let slow_kick = s.slow_kick.clone();
 
-    let mut heartbeat = tokio::time::interval(tokio::time::Duration::from_secs(2));
+    let heartbeat_period = Duration::from_secs(2);
+    let heartbeat_start = Instant::now() + heartbeat_jitter(&s.session_id);
+    let mut heartbeat = tokio::time::interval_at(heartbeat_start, heartbeat_period);
     heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut fenced = s.state.replication.subscribe_fence();
 
@@ -1767,9 +1788,14 @@ pub(crate) async fn handle_socket(ws: WsStream, state: AppState) {
                 s.begin_slow_close(slow_kick.take()).await;
             }
             _ = heartbeat.tick(), if s.active => {
-                let hb = json!({"op":"HEARTBEAT","sessionId": s.session_id, "generation": s.state.generation});
-                s.feed_value(&hb).await;
-                s.flush().await;
+                if s.heartbeat_frame.is_none() {
+                    let hb = json!({"op":"HEARTBEAT","sessionId": s.session_id, "generation": s.state.generation});
+                    s.heartbeat_frame = Some(OutFrame::from_value(&hb));
+                }
+                if let Some(ref hb) = s.heartbeat_frame {
+                    s.out.push(hb.clone());
+                    s.flush().await;
+                }
             }
             frame = s.delivery_rx.recv(), if s.slow_close.is_none() => {
                 let Some(frame) = frame else { break };
@@ -2768,6 +2794,8 @@ impl Session {
                 });
                 self.feed_value(&welcome).await;
                 self.active = true;
+                let hb = json!({"op":"HEARTBEAT","sessionId": self.session_id, "generation": self.state.generation});
+                self.heartbeat_frame = Some(OutFrame::from_value(&hb));
                 self.state
                     .counters
                     .transmitted

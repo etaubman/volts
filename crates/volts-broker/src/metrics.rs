@@ -30,6 +30,8 @@ pub struct Counters {
     /// Checkpoints the background scheduler took.
     pub checkpoints: AtomicU64,
     pub checkpoint_failures: AtomicU64,
+    /// Service snapshots skipped because the revision vector matched the last save (S24).
+    pub service_snapshot_skipped: AtomicU64,
     pub egress: EgressCounters,
     pub ai_topics: AiTopicCounters,
     /// Application frames refused after a close frame was queued on the session egress.
@@ -216,6 +218,7 @@ impl Default for Counters {
             wal: WalSyncCounters::default(),
             checkpoints: AtomicU64::new(0),
             checkpoint_failures: AtomicU64::new(0),
+            service_snapshot_skipped: AtomicU64::new(0),
             egress: EgressCounters::default(),
             ai_topics: AiTopicCounters::default(),
             egress_after_close_refused: AtomicU64::new(0),

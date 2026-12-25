@@ -129,7 +129,12 @@ describe("Operations Console", () => {
       data: { region: "APAC", price: "17", quantity: 10, desk: "<b>demo</b>" } };
     peer.receive(update);
     await tick();
-    expect(posted).toHaveBeenCalledWith({ type: "wire", payload: update });
+    expect(posted).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "wire_batch",
+        payloads: expect.arrayContaining([update]),
+      }),
+    );
     expect(text("#sow-grid")).toContain("<b>demo</b>");
     expect(el("#sow-grid").querySelector("b")).toBeNull();
     el("#sow-grid tbody td").click();
