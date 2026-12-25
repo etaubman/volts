@@ -144,12 +144,19 @@ impl WsOut {
             return;
         }
         if Ack::rid_fits_unescaped(rid) {
-            let body_start = self.buf.len();
+            let body_len = ack.plain_json_len(rid);
+            let hdr_len = if body_len < 126 {
+                2
+            } else if body_len <= u16::MAX as usize {
+                4
+            } else {
+                10
+            };
+            self.buf.reserve(hdr_len + body_len);
+            ws_header(&mut self.buf, OPCODE_TEXT, body_len);
+            let start = self.buf.len();
             ack.write_json(rid, &mut self.buf);
-            let body_len = self.buf.len() - body_start;
-            let mut hdr = Vec::new();
-            ws_header(&mut hdr, OPCODE_TEXT, body_len);
-            self.buf.splice(body_start..body_start, hdr);
+            debug_assert_eq!(self.buf.len() - start, body_len);
             return;
         }
         self.scratch.clear();
@@ -576,5 +583,113 @@ mod tests {
         out.push_text("{\"op\":\"LATE\"}".into());
         assert_eq!(out.refused_after_close, 1);
         assert_eq!(out.frame_count(), 1);
+    }
+
+    #[test]
+    fn ack_frames_match_serde_at_ws_length_boundaries() {
+        use crate::ack::{Ack, AckLevel};
+        use volts_storage::ReceiptLevel;
+
+        fn rid_sized_for_payload(ack: Ack, target_body: usize) -> String {
+            let unit = ack.plain_json_len("a");
+            let rid_len = target_body + 1 - unit;
+            assert!(
+                rid_len >= 1,
+                "target {target_body} too small for ack {ack:?}"
+            );
+            let rid: String = "a".repeat(rid_len);
+            assert!(Ack::rid_fits_unescaped(&rid));
+            assert_eq!(ack.plain_json_len(&rid), target_body, "rid_len {rid_len}");
+            rid
+        }
+
+        fn ws_header_len(payload: usize) -> usize {
+            let mut h = Vec::new();
+            ws_header(&mut h, OPCODE_TEXT, payload);
+            h.len()
+        }
+
+        fn payload_from_frame(frame: &[u8]) -> &[u8] {
+            let hlen = ws_header_len(if frame[1] < 126 {
+                usize::from(frame[1])
+            } else if frame[1] == 126 {
+                u16::from_be_bytes([frame[2], frame[3]]) as usize
+            } else {
+                u64::from_be_bytes([
+                    frame[2], frame[3], frame[4], frame[5], frame[6], frame[7], frame[8], frame[9],
+                ]) as usize
+            });
+            assert_eq!(
+                frame.len(),
+                hlen + if frame[1] < 126 {
+                    usize::from(frame[1])
+                } else if frame[1] == 126 {
+                    u16::from_be_bytes([frame[2], frame[3]]) as usize
+                } else {
+                    u64::from_be_bytes([
+                        frame[2], frame[3], frame[4], frame[5], frame[6], frame[7], frame[8],
+                        frame[9],
+                    ]) as usize
+                }
+            );
+            &frame[hlen..]
+        }
+
+        const BOUNDARIES: [usize; 4] = [125, 126, 65535, 65536];
+        let levels = [AckLevel::Applied, AckLevel::Rejected, AckLevel::Unchanged];
+        let achieved = [
+            ReceiptLevel::Received,
+            ReceiptLevel::Applied,
+            ReceiptLevel::Written,
+            ReceiptLevel::Durable,
+        ];
+
+        for &target in &BOUNDARIES {
+            for &level in &levels {
+                for &ach in &achieved {
+                    for duplicate in [false, true] {
+                        let ack = if duplicate {
+                            Ack::duplicate_of(42, ach)
+                        } else {
+                            Ack::new(level, 42, ach)
+                        };
+                        let rid = rid_sized_for_payload(ack, target);
+                        let mut out = WsOut::default();
+                        out.push_ack(&rid, ack);
+                        assert_eq!(out.scratch.len(), 0);
+                        let mut frame = Vec::new();
+                        ws_header(&mut frame, OPCODE_TEXT, target);
+                        ack.write_json(&rid, &mut frame);
+                        assert_eq!(out.buf, frame, "target {target} ack {ack:?}");
+                        let body = payload_from_frame(&out.buf);
+                        let expect = serde_json::to_vec(&ack.to_value(&rid)).unwrap();
+                        assert_eq!(body, expect.as_slice(), "target {target} ack {ack:?}");
+                        assert_eq!(ws_header_len(target) + target, out.buf.len());
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn escaped_ack_rid_uses_scratch_not_splice() {
+        use crate::ack::{Ack, AckLevel};
+        use volts_storage::ReceiptLevel;
+
+        let rid = "needs\"quote";
+        assert!(!Ack::rid_fits_unescaped(rid));
+        let ack = Ack::new(AckLevel::Applied, 7, ReceiptLevel::Written);
+        let mut out = WsOut::default();
+        out.push_ack(rid, ack);
+        let mut expect = Vec::new();
+        let body_len = {
+            let mut body = Vec::new();
+            ack.write_json(rid, &mut body);
+            ws_header(&mut expect, OPCODE_TEXT, body.len());
+            expect.extend_from_slice(&body);
+            body.len()
+        };
+        assert_eq!(out.buf, expect);
+        assert_eq!(out.scratch.len(), body_len);
     }
 }
