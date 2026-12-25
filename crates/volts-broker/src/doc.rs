@@ -204,6 +204,11 @@ impl Prior {
         Ok(())
     }
 
+    /// Document at the snapshot cut (the state before this commit).
+    pub(crate) fn at_cut(&self, new: Option<&StoredDoc>) -> Option<StoredDoc> {
+        self.stored(new)
+    }
+
     /// A copy of the previous version.
     pub fn stored(&self, new: Option<&StoredDoc>) -> Option<StoredDoc> {
         match self {
