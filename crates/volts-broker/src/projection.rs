@@ -164,8 +164,7 @@ mod tests {
     #[test]
     #[ignore]
     fn projection_bytes() {
-        let sel =
-            FieldSelect::negotiate(&["symbol".into(), "quantity".into()], true).unwrap();
+        let sel = FieldSelect::negotiate(&["symbol".into(), "quantity".into()], true).unwrap();
         let full = json!({
             "orderId": "K1",
             "symbol": "AAA",
@@ -173,7 +172,9 @@ mod tests {
             "notes": "x".repeat(4096),
         });
         let full_bytes = serde_json::to_string(&full).unwrap().len();
-        let cut_bytes = serde_json::to_string(&sel.project_value(&full)).unwrap().len();
+        let cut_bytes = serde_json::to_string(&sel.project_value(&full))
+            .unwrap()
+            .len();
         println!("field_select: full {full_bytes} bytes, projected {cut_bytes} bytes");
         assert!(cut_bytes < full_bytes / 10);
     }
