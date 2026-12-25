@@ -6,6 +6,111 @@ use serde_json::{Map, Value};
 
 use crate::doc::{Prior, StoredDoc};
 
+/// Interned top-level field sequence for one negotiated `select`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct ShapeId(u32);
+
+impl ShapeId {
+    pub(crate) const NONE: Self = Self(u32::MAX);
+}
+
+#[derive(Default)]
+pub(crate) struct ShapeRegistry {
+    by_keys: std::collections::HashMap<Arc<[String]>, ShapeId>,
+    next: u32,
+}
+
+impl ShapeRegistry {
+    pub(crate) fn intern(&mut self, select: &FieldSelect) -> ShapeId {
+        let key: Arc<[String]> = Arc::from(select.field_keys());
+        if let Some(&id) = self.by_keys.get(&key) {
+            return id;
+        }
+        let id = ShapeId(self.next);
+        self.next += 1;
+        self.by_keys.insert(key, id);
+        id
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum EncodeKind {
+    Full,
+    Delta,
+}
+
+/// Per-mutation reuse of encoded projected bodies (full upsert or delta).
+#[derive(Default)]
+pub(crate) struct ShapeEncodeCache {
+    entries: Vec<(ShapeId, EncodeKind, Arc<str>)>,
+    bytes: usize,
+}
+
+const CACHE_MAX_ENTRIES: usize = 16;
+const CACHE_MAX_BYTES: usize = 64 * 1024;
+
+impl ShapeEncodeCache {
+    pub(crate) fn get(&self, shape: ShapeId, delta: bool) -> Option<Arc<str>> {
+        let kind = if delta {
+            EncodeKind::Delta
+        } else {
+            EncodeKind::Full
+        };
+        self.entries
+            .iter()
+            .find(|(s, k, _)| *s == shape && *k == kind)
+            .map(|(_, _, b)| b.clone())
+    }
+
+    pub(crate) fn put(&mut self, shape: ShapeId, delta: bool, body: Arc<str>) {
+        let kind = if delta {
+            EncodeKind::Delta
+        } else {
+            EncodeKind::Full
+        };
+        if let Some(slot) = self
+            .entries
+            .iter_mut()
+            .find(|(s, k, _)| *s == shape && *k == kind)
+        {
+            self.bytes = self.bytes.saturating_sub(slot.2.len());
+            slot.2 = body;
+            self.bytes += slot.2.len();
+            return;
+        }
+        let len = body.len();
+        while self.entries.len() >= CACHE_MAX_ENTRIES
+            || self.bytes.saturating_add(len) > CACHE_MAX_BYTES
+        {
+            if self.pop_oldest().is_none() {
+                break;
+            }
+        }
+        if self.entries.len() < CACHE_MAX_ENTRIES && self.bytes + len <= CACHE_MAX_BYTES {
+            self.bytes += len;
+            self.entries.push((shape, kind, body));
+        }
+    }
+
+    fn pop_oldest(&mut self) -> Option<()> {
+        if self.entries.is_empty() {
+            return None;
+        }
+        let removed = self.entries.remove(0);
+        self.bytes = self.bytes.saturating_sub(removed.2.len());
+        Some(())
+    }
+}
+
+#[cfg(test)]
+pub(crate) static PROJECTION_BODY_ENCODES: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(test)]
+pub(crate) fn reset_projection_encode_count() -> usize {
+    PROJECTION_BODY_ENCODES.swap(0, std::sync::atomic::Ordering::Relaxed)
+}
+
 const ORDER_ID: &str = "orderId";
 
 /// Accepted top-level fields for one subscription, in wire order for echoes.
@@ -55,6 +160,11 @@ impl FieldSelect {
         &self.echo
     }
 
+    /// Field keys in wire projection order (includes `orderId` when negotiated).
+    pub(crate) fn field_keys(&self) -> &[String] {
+        &self.keys
+    }
+
     pub fn includes(&self, key: &str) -> bool {
         key == ORDER_ID || self.keys.iter().any(|k| k == key)
     }
@@ -78,6 +188,8 @@ impl FieldSelect {
     }
 
     pub fn project_text(&self, doc: &StoredDoc) -> Arc<str> {
+        #[cfg(test)]
+        PROJECTION_BODY_ENCODES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let projected = self.project_value(&doc.value);
         serde_json::to_string(&projected)
             .unwrap_or_else(|_| "{}".into())
@@ -86,6 +198,8 @@ impl FieldSelect {
 
     /// Changed fields for a delta, honoring projection and `orderId` semantics.
     pub fn write_delta(&self, prior: &Prior, new: &StoredDoc, out: &mut Vec<u8>) -> bool {
+        #[cfg(test)]
+        PROJECTION_BODY_ENCODES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         prior.write_delta_json(new, Some(self), out).is_ok()
     }
 }
@@ -141,6 +255,62 @@ mod tests {
     #[test]
     fn strict_rejects_nested_paths() {
         assert!(FieldSelect::negotiate(&["/a/b".into()], true).is_err());
+    }
+
+    #[test]
+    fn shape_encode_cache_reuses_per_shape() {
+        reset_projection_encode_count();
+        let mut registry = ShapeRegistry::default();
+        let sel_a = FieldSelect::negotiate(&["/symbol".into(), "/quantity".into()], true).unwrap();
+        let sel_b = FieldSelect::negotiate(&["/symbol".into()], true).unwrap();
+        let shape_a = registry.intern(&sel_a);
+        let shape_b = registry.intern(&sel_b);
+        assert_ne!(shape_a, shape_b);
+        assert_eq!(registry.intern(&sel_a), shape_a);
+
+        let row = volts_model::OrderRow {
+            key: "k".into(),
+            ..Default::default()
+        };
+        let (doc_v1, _) = crate::doc::merge(
+            "k",
+            &row,
+            None,
+            Some(json!({
+                "orderId": "k",
+                "symbol": "AAA",
+                "quantity": 10,
+                "notes": "x",
+            })),
+        );
+        let (doc_v2, prior) =
+            crate::doc::merge("k", &row, Some(doc_v1), Some(json!({"quantity": 11})));
+        let mut cache = ShapeEncodeCache::default();
+        let full = cache.get(shape_a, false).unwrap_or_else(|| {
+            let body = sel_a.project_text(&doc_v2);
+            cache.put(shape_a, false, body.clone());
+            body
+        });
+        for _ in 0..128 {
+            let hit = cache.get(shape_a, false).expect("cached full body");
+            assert!(Arc::ptr_eq(&hit, &full));
+        }
+        assert_eq!(reset_projection_encode_count(), 1);
+        reset_projection_encode_count();
+
+        let mut data = Vec::new();
+        let delta = cache.get(shape_a, true).unwrap_or_else(|| {
+            assert!(sel_a.write_delta(&prior, &doc_v2, &mut data));
+            let body: Arc<str> = String::from_utf8(data).unwrap().into();
+            cache.put(shape_a, true, body.clone());
+            body
+        });
+        for _ in 0..64 {
+            let hit = cache.get(shape_a, true).expect("cached delta");
+            assert!(Arc::ptr_eq(&hit, &delta));
+        }
+        assert_eq!(reset_projection_encode_count(), 1);
+        let _ = shape_b;
     }
 
     #[test]

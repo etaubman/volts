@@ -85,7 +85,12 @@ pub fn bench_subscription_router_candidates(iterations: u64) -> HotPathBenchRow 
     let start = Instant::now();
     for _ in 0..iterations {
         let t0 = Instant::now();
-        router.candidates(Some(&before), Some(&after), &mut slots);
+        router.candidates(
+            Some(&before),
+            Some(&after),
+            crate::doc::IndexTouch::All,
+            &mut slots,
+        );
         black_box(slots.len());
         samples.push(t0.elapsed().as_nanos() as u64);
     }

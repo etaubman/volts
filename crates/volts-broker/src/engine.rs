@@ -26,7 +26,7 @@ use crate::ack::{Ack, AckLevel};
 use crate::ai_wiring::{note_ai_publish, note_ai_slow_drop, slow_client_for_topic};
 use crate::bookmarks::CommitTimes;
 use crate::conflation::Conflator;
-use crate::doc::{self, apply_row_fields, Prior, StoredDoc};
+use crate::doc::{self, apply_row_fields, IndexTouch, Prior, StoredDoc};
 use crate::durable_lane::DurableLane;
 use crate::frame::{
     delta_body_raw, json_string, remove_body, shared_u64_digits, splice, upsert_body,
@@ -34,7 +34,9 @@ use crate::frame::{
 };
 use crate::join_feed::{FeedCursor, FeedDelta, JoinFeed};
 use crate::metrics::Counters;
-use crate::projection::{rewrite_upsert_data, FieldSelect};
+use crate::projection::{
+    rewrite_upsert_data, FieldSelect, ShapeEncodeCache, ShapeId, ShapeRegistry,
+};
 use crate::routing::SubscriptionRouter;
 use crate::sow_index::{SowIndexes, MEMO_INDEX_MIN_ROWS};
 use crate::subscriber_delivery::{
@@ -1253,6 +1255,7 @@ struct SubSlot {
     is_view: bool,
     delta: bool,
     select: Option<FieldSelect>,
+    select_shape: ShapeId,
     conflate: Option<Conflator>,
     sink: Option<DeliverySink>,
     outbound: SubscriberOutbound,
@@ -1306,6 +1309,7 @@ pub struct Engine {
     /// commits skip them and their checksum is empty.
     views_active: bool,
     router: SubscriptionRouter,
+    shape_registry: ShapeRegistry,
     candidates: Vec<usize>,
     durable: Option<Arc<DurableLane>>,
     replay_page_bytes: usize,
@@ -1427,6 +1431,7 @@ impl Engine {
             view_build: None,
             views_active: false,
             router: SubscriptionRouter::default(),
+            shape_registry: ShapeRegistry::default(),
             candidates: Vec::new(),
             durable: None,
             replay_page_bytes: REPLAY_PAGE_BYTES,
@@ -2610,6 +2615,11 @@ impl Engine {
         .with_catchup_limit(self.snapshot_held_bytes);
         slow.set_delivered_through(cut);
         let sink = sink.or_else(|| self.pending_sinks.remove(&sid));
+        let select_shape = opts
+            .select
+            .as_ref()
+            .map(|s| self.shape_registry.intern(s))
+            .unwrap_or(ShapeId::NONE);
         let slot = SubSlot {
             sid: sid.clone(),
             delivery_sid,
@@ -2620,6 +2630,7 @@ impl Engine {
             is_view,
             delta: opts.delta,
             select: opts.select.clone(),
+            select_shape,
             conflate,
             sink,
             outbound: SubscriberOutbound::new(self.quote_ring_capacity),
@@ -3663,8 +3674,12 @@ impl Engine {
             _ => None,
         };
         let mut cands = std::mem::take(&mut self.candidates);
-        self.router
-            .candidates(before.as_ref(), after.as_ref(), &mut cands);
+        self.router.candidates(
+            before.as_ref(),
+            after.as_ref(),
+            IndexTouch::from_prior(prior),
+            &mut cands,
+        );
         if cands.is_empty() {
             self.candidates = cands;
             return;
@@ -3678,6 +3693,7 @@ impl Engine {
         let mut quoted_key: Option<String> = None;
         let mut full_body: Option<Arc<str>> = None;
         let mut delta_cache: Option<Option<Arc<str>>> = None;
+        let mut shape_cache = ShapeEncodeCache::default();
         let mut rm_body: Option<Arc<str>> = None;
         let mut now: Option<Instant> = None;
         let mut cut_image: Option<SharedPreimage> = None;
@@ -3686,7 +3702,8 @@ impl Engine {
         // Subscriptions with one filter share its evaluation.
         let router = &self.router;
         let amended = prior.amended_keys();
-        let matched = cands.iter().flat_map(|&id| {
+        let mut work: Vec<(usize, bool, bool)> = Vec::new();
+        for &id in &cands {
             let filter = router.predicate_filter(id);
             let reuse = amended.is_some_and(|m| filter.amendment_dependencies_unchanged(m));
             let is = after.as_ref().is_some_and(|d| filter.matches_source(d));
@@ -3695,14 +3712,15 @@ impl Engine {
             } else {
                 before.as_ref().is_some_and(|d| filter.matches_source(d))
             };
-            let active = was || is;
-            router
-                .predicate_slots(id)
-                .filter(move |_| active)
-                .map(move |idx| (idx, was, is))
-        });
+            if !was && !is {
+                continue;
+            }
+            for idx in router.predicate_slots(id) {
+                work.push((idx, was, is));
+            }
+        }
 
-        for (idx, was, is) in matched {
+        for (idx, was, is) in work {
             let Some(slot) = self.slots.get_mut(idx).and_then(|s| s.as_mut()) else {
                 continue;
             };
@@ -3716,15 +3734,22 @@ impl Engine {
                 if delta_ok {
                     if let Some(doc) = new_doc {
                         let qk = quoted_key.get_or_insert_with(|| json_string(key));
-                        if slot.select.is_some() {
-                            delta_body_cached = delta_body_for_subscription(
-                                offset,
-                                qk,
-                                prior,
-                                doc,
-                                prev_version,
-                                slot.select.as_ref(),
-                            );
+                        if let Some(sel) = &slot.select {
+                            let shape = slot.select_shape;
+                            delta_body_cached = shape_cache.get(shape, true).or_else(|| {
+                                let body = delta_body_for_subscription(
+                                    offset,
+                                    qk,
+                                    prior,
+                                    doc,
+                                    prev_version,
+                                    Some(sel),
+                                );
+                                if let Some(ref b) = body {
+                                    shape_cache.put(shape, true, b.clone());
+                                }
+                                body
+                            });
                         } else if delta_cache.is_none() {
                             delta_cache = Some(delta_body_for_subscription(
                                 offset,
@@ -3757,7 +3782,13 @@ impl Engine {
                         delta: false,
                         body: if let Some(sel) = &slot.select {
                             let doc = new_doc.expect("upsert change");
-                            upsert_body_raw(offset, qk, &sel.project_text(doc), false)
+                            let shape = slot.select_shape;
+                            shape_cache.get(shape, false).unwrap_or_else(|| {
+                                let projected = sel.project_text(doc);
+                                let body = upsert_body_raw(offset, qk, &projected, false);
+                                shape_cache.put(shape, false, body.clone());
+                                body
+                            })
                         } else {
                             full_body
                                 .get_or_insert_with(|| upsert_body_raw(offset, qk, doc, false))
@@ -4878,6 +4909,102 @@ mod tests {
             })
             .collect();
         assert_eq!(ops, vec!["UPSERT:b", "REMOVE:b"]);
+    }
+
+    #[test]
+    fn projected_bodies_encode_once_per_shared_shape() {
+        use crate::projection::reset_projection_encode_count;
+
+        let doc = |n: i64| {
+            json!({
+                "orderId": "k",
+                "symbol": "AAA",
+                "quantity": n,
+                "px": 10,
+                "venue": "XNAS",
+                "notes": "x".repeat(64),
+            })
+        };
+        for n in [1usize, 10, 100, 1_000] {
+            reset_projection_encode_count();
+            let mut eng = engine(20_000);
+            let select =
+                FieldSelect::negotiate(&["/symbol".into(), "/quantity".into()], true).unwrap();
+            let mut receivers = Vec::new();
+            for i in 0..n {
+                let (tx, rx) = mpsc::channel(32);
+                eng.subscribe(
+                    format!("shared-{i}"),
+                    Filter::match_all(),
+                    SubscribeOptions {
+                        snapshot: false,
+                        select: Some(select.clone()),
+                        ..SubscribeOptions::default()
+                    },
+                    "r",
+                    Some(DeliverySink::Wire(tx)),
+                    None,
+                )
+                .unwrap();
+                receivers.push(rx);
+            }
+            eng.publish("k".into(), Some(doc(1)), false, None, "1")
+                .unwrap();
+            let encodes = reset_projection_encode_count();
+            assert!(
+                encodes <= 1,
+                "shared shape: n={n} expected <=1 body encode, got {encodes}"
+            );
+            for mut rx in receivers {
+                let frame = drain(&mut rx)
+                    .into_iter()
+                    .find(|f| f["op"] == "UPSERT")
+                    .expect("upsert");
+                let data = &frame["data"];
+                assert_eq!(data["symbol"], "AAA");
+                assert_eq!(data["quantity"], 1);
+                assert!(data.get("notes").is_none());
+            }
+
+            reset_projection_encode_count();
+            let mut eng = engine(20_000);
+            let shapes = ["/symbol", "/quantity", "/px", "/venue"];
+            let mut unique_rx = Vec::new();
+            for i in 0..n {
+                let (tx, rx) = mpsc::channel(32);
+                let path = shapes[i % shapes.len()];
+                let sel = FieldSelect::negotiate(&[path.into()], true).unwrap();
+                eng.subscribe(
+                    format!("uniq-{i}"),
+                    Filter::match_all(),
+                    SubscribeOptions {
+                        snapshot: false,
+                        select: Some(sel),
+                        ..SubscribeOptions::default()
+                    },
+                    "r",
+                    Some(DeliverySink::Wire(tx)),
+                    None,
+                )
+                .unwrap();
+                unique_rx.push(rx);
+            }
+            eng.publish("k".into(), Some(doc(2)), false, None, "2")
+                .unwrap();
+            let unique_encodes = reset_projection_encode_count();
+            let unique_shapes = n.min(shapes.len());
+            assert!(
+                unique_encodes <= unique_shapes,
+                "n={n} expected <={unique_shapes} encodes, got {unique_encodes}"
+            );
+            for mut rx in unique_rx {
+                let frame = drain(&mut rx)
+                    .into_iter()
+                    .find(|f| f["op"] == "UPSERT")
+                    .expect("upsert");
+                assert!(frame["data"].get("orderId").is_some());
+            }
+        }
     }
 
     #[test]
