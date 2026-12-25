@@ -387,6 +387,7 @@ pub(crate) fn held_change_bytes(key: &str, change: &ChangeBody) -> usize {
 pub(crate) struct CatchupSegment {
     pub changes: VecDeque<HeldChange>,
     pub sid_json: Arc<str>,
+    pub delivery_sid: Arc<str>,
     pub epoch: u32,
     /// `dseq` of the first change.
     pub dseq: u64,
@@ -618,6 +619,7 @@ impl SlowClientState {
             let CatchupSegment {
                 changes,
                 sid_json,
+                delivery_sid: _,
                 epoch,
                 dseq,
             } = &self.segment;
@@ -625,9 +627,13 @@ impl SlowClientState {
                 break;
             };
             let bytes = held_change_bytes(key, change);
-            let frame = change
-                .clone()
-                .into_frame(sid_json, *epoch, *dseq, key.clone());
+            let frame = change.clone().into_frame(
+                sid_json,
+                &self.segment.delivery_sid,
+                *epoch,
+                *dseq,
+                key.clone(),
+            );
             match self.send(outbound, topic, frame, sink) {
                 Ok(()) => {
                     moved += 1;
@@ -982,11 +988,12 @@ mod tests {
 
     fn keyed(key: &str, n: u64, upsert: bool) -> OutFrame {
         let sid: Arc<str> = Arc::from("\"s\"");
+        let delivery_sid: Arc<str> = Arc::from("s");
         let body: Arc<str> = Arc::from(format!("\"key\":\"{key}\",\"n\":{n}}}"));
         if upsert {
-            OutFrame::upsert(&sid, 1, n, body, Arc::from(key))
+            OutFrame::upsert(&sid, &delivery_sid, 1, n, body, Arc::from(key))
         } else {
-            OutFrame::remove(&sid, 1, n, body, Arc::from(key))
+            OutFrame::remove(&sid, &delivery_sid, 1, n, body, Arc::from(key))
         }
     }
 
@@ -1366,6 +1373,7 @@ mod tests {
         let segment = CatchupSegment {
             changes: held,
             sid_json: Arc::from("\"s\""),
+            delivery_sid: Arc::from("s"),
             epoch: 1,
             dseq: 7,
         };

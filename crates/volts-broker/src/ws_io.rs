@@ -519,6 +519,7 @@ mod tests {
             });
             let body: Arc<str> = "d".repeat(kib * 1024).into();
             let sid: Arc<str> = Arc::from("\"s\"");
+            let delivery_sid: Arc<str> = Arc::from("s");
             let mut row = format!("{kib:>3} KiB bodies:");
             for per_write in [1usize, 8] {
                 for (name, threshold) in [("copied", usize::MAX), ("referenced", 1)] {
@@ -528,7 +529,14 @@ mod tests {
                     let frames = TOTAL / body.len();
                     let started = std::time::Instant::now();
                     for n in 0..frames {
-                        let f = OutFrame::spliced("UPSERT", &sid, 1, n as u64, body.clone());
+                        let f = OutFrame::spliced(
+                            "UPSERT",
+                            &sid,
+                            &delivery_sid,
+                            1,
+                            n as u64,
+                            body.clone(),
+                        );
                         out.push_referencing(f, threshold);
                         if (n + 1) % per_write == 0 {
                             out.write_to(&mut tcp).await.unwrap();
