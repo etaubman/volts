@@ -7,7 +7,7 @@
 use std::cell::RefCell;
 use std::collections::{hash_map::Entry, BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -1282,6 +1282,7 @@ pub struct Engine {
     delivery_capacity: usize,
     quote_ring_capacity: usize,
     slots: Vec<Option<SubSlot>>,
+    live_subscriptions: AtomicUsize,
     free_slots: Vec<usize>,
     slot_by_sid: HashMap<String, usize>,
     view_slots: Vec<usize>,
@@ -1409,6 +1410,7 @@ impl Engine {
             delivery_capacity,
             quote_ring_capacity,
             slots: Vec::new(),
+            live_subscriptions: AtomicUsize::new(0),
             free_slots: Vec::new(),
             slot_by_sid: HashMap::new(),
             view_slots: Vec::new(),
@@ -1801,7 +1803,22 @@ impl Engine {
     }
 
     pub fn active_subscription_count(&self) -> usize {
-        self.slots.iter().flatten().count()
+        self.live_subscriptions.load(Ordering::Acquire)
+    }
+
+    /// Reconcile the cached live count with a full slot scan (R17 background check).
+    pub fn reconcile_live_subscription_count(&self) -> usize {
+        let scanned = self.slots.iter().flatten().count();
+        self.live_subscriptions.store(scanned, Ordering::Release);
+        scanned
+    }
+
+    fn note_subscription_added(&self) {
+        self.live_subscriptions.fetch_add(1, Ordering::AcqRel);
+    }
+
+    fn note_subscription_removed(&self) {
+        self.live_subscriptions.fetch_sub(1, Ordering::AcqRel);
     }
 
     pub fn durable_lane(&self) -> Option<&Arc<DurableLane>> {
@@ -2059,6 +2076,7 @@ impl Engine {
         self.generation = new_generation;
         self.volatile_log = self.fresh_volatile_log();
         self.slots.clear();
+        self.live_subscriptions.store(0, Ordering::Release);
         self.free_slots.clear();
         self.slot_by_sid.clear();
         self.view_slots.clear();
@@ -2620,6 +2638,7 @@ impl Engine {
         }
         self.slots[idx] = Some(slot);
         self.slot_by_sid.insert(sid, idx);
+        self.note_subscription_added();
         self.counters
             .eligible
             .fetch_add(frames.len() as u64, Ordering::Relaxed);
@@ -3119,6 +3138,7 @@ impl Engine {
             }
         }
         self.free_slots.push(idx);
+        self.note_subscription_removed();
         self.pending_sinks.remove(sid);
         Ok(Some(json!({
             "op": "END",
