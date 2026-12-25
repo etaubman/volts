@@ -2072,9 +2072,18 @@ impl Engine {
             let mut count = 0;
             if opts.snapshot {
                 let mut rows = SnapshotRows::new(sid_json.clone(), epoch);
-                for (key, row) in self.view_snapshot(is_join_view(&sid)) {
-                    if rows.push(key, cut, row) {
-                        frames.push(rows.take_chunk(&mut dseq));
+                let join = is_join_view(&sid);
+                if join {
+                    for (k, row) in self.live_views.join.joined().iter() {
+                        if rows.push(k.clone(), cut, RowData::Joined(row.clone())) {
+                            frames.push(rows.take_chunk(&mut dseq));
+                        }
+                    }
+                } else {
+                    for (g, a) in self.live_views.grouped.groups_in_order() {
+                        if rows.push(group_row_key(g), cut, RowData::Group(g.clone(), a)) {
+                            frames.push(rows.take_chunk(&mut dseq));
+                        }
                     }
                 }
                 count = rows.finish(&mut frames, &mut dseq);
@@ -3426,9 +3435,8 @@ impl Engine {
         } else {
             self.live_views
                 .grouped
-                .group_aggs()
-                .into_iter()
-                .map(|(g, a)| (group_row_key(&g), RowData::Group(g, a)))
+                .groups_in_order()
+                .map(|(g, a)| (group_row_key(g), RowData::Group(g.clone(), a)))
                 .collect()
         }
     }
