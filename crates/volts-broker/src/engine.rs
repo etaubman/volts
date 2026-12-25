@@ -3049,6 +3049,7 @@ impl Engine {
             st.shadow = Some(ShadowState {
                 store: store.clone(),
                 extras: Some(extras.clone()),
+                wal_cursor: None,
             });
         }
         self.state_epoch += 1;
