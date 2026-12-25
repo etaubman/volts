@@ -25,7 +25,7 @@ pub mod profile;
 pub mod session;
 pub mod tls;
 
-pub use audit::AuditLog;
+pub use audit::{AuditCut, AuditLog};
 pub use gates::verify_v22;
 pub use live::{
     parse_auth_file, AuthFile, Credential, Denial, LiveAuth, PrincipalSpec, Revocation,
