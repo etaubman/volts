@@ -1,6 +1,9 @@
+import { DeliveryWaitIndex, type DeliveryMatch } from "./delivery_waits.js";
 import { parseFrame } from "./parse.js";
 import type { WireMessage } from "./types.js";
 import { SUBPROTOCOL } from "./types.js";
+
+export type { DeliveryMatch };
 
 export interface HelloOptions {
   rid: string;
@@ -42,6 +45,7 @@ export class VoltsSession {
   private nextId = 0;
   private readonly pending = new Map<string, Waiter>();
   private readonly deliveries = new Map<Match, Waiter>();
+  private readonly structured = new DeliveryWaitIndex();
   private readonly handlers = new Set<Handler>();
   private readonly timeoutMs: number;
 
@@ -67,6 +71,7 @@ export class VoltsSession {
       // These routes deliberately overlap. A frame can settle a command,
       // satisfy multiple waits and still be visible to every observer.
       if (frame.rid) this.pending.get(frame.rid)?.resolve(frame);
+      this.structured.dispatch(frame);
       for (const [matches, waiter] of this.deliveries) {
         try {
           if (matches(frame)) waiter.resolve(frame);
@@ -166,6 +171,32 @@ export class VoltsSession {
     return this.wait(this.deliveries, (msg) => matches(msg), "Timed out waiting for a delivery");
   }
 
+  /**
+   * Wait for the first delivery matching structured fields. Omitted fields match
+   * any value. Prefer this over arbitrary predicates when many waits are active.
+   */
+  waitForDelivery(spec: DeliveryMatch): Promise<WireMessage> {
+    if (this.ws?.readyState !== WebSocket.OPEN) {
+      return Promise.reject(new Error("WebSocket is not open"));
+    }
+    return this.waitStructured(spec, "Timed out waiting for a delivery");
+  }
+
+  private waitStructured(spec: DeliveryMatch, timeout: string): Promise<WireMessage> {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => waiter.reject(new Error(timeout)), this.timeoutMs);
+      const cleanup = () => {
+        clearTimeout(timer);
+      };
+      const waiter = {
+        resolve: (msg: WireMessage) => { cleanup(); resolve(msg); },
+        reject: (error: Error) => { cleanup(); reject(error); },
+        cleanup,
+      };
+      this.structured.register(spec, waiter);
+    });
+  }
+
   private wait<Key>(
     registry: Map<Key, Waiter>,
     key: Key,
@@ -201,6 +232,7 @@ export class VoltsSession {
 
   private fail(error: Error): void {
     for (const waiter of this.pending.values()) waiter.reject(error);
+    this.structured.fail(error);
     for (const waiter of this.deliveries.values()) waiter.reject(error);
   }
 
