@@ -28,11 +28,12 @@ use crate::conflation::Conflator;
 use crate::doc::{self, apply_row_fields, Prior, StoredDoc};
 use crate::durable_lane::DurableLane;
 use crate::frame::{
-    delta_body, json_string, remove_body, splice, upsert_body, upsert_body_raw, ChangeBody,
+    delta_body_raw, json_string, remove_body, splice, upsert_body, upsert_body_raw, ChangeBody,
     LazyChecksum, OutFrame,
 };
 use crate::join_feed::{FeedCursor, FeedDelta, JoinFeed};
 use crate::metrics::Counters;
+use crate::projection::{rewrite_upsert_data, FieldSelect};
 use crate::routing::SubscriptionRouter;
 use crate::sow_index::{SowIndexes, MEMO_INDEX_MIN_ROWS};
 use crate::subscriber_delivery::{
@@ -176,6 +177,7 @@ impl Bookmark {
 ///
 /// The default streams a snapshot followed by individual changes. Supplying
 /// a bookmark selects replay, even when the snapshot flag is still set.
+#[allow(private_interfaces)]
 #[derive(Debug, Clone)]
 pub struct SubscribeOptions {
     pub delivery: DeliveryMode,
@@ -191,6 +193,8 @@ pub struct SubscribeOptions {
     pub slow_client_kick: Option<Arc<SlowClientKick>>,
     /// Conflation key and window bound for `LatestOnly` delivery.
     pub conflation: ConflationOptions,
+    /// Deliver only these top-level document fields (`None`: full rows).
+    pub select: Option<FieldSelect>,
 }
 
 impl Default for SubscribeOptions {
@@ -203,6 +207,7 @@ impl Default for SubscribeOptions {
             slow_client: SlowClientPolicy::default(),
             slow_client_kick: None,
             conflation: ConflationOptions::default(),
+            select: None,
         }
     }
 }
@@ -851,13 +856,14 @@ impl SnapshotRows {
         filter: &Filter,
         store: &volts_model::OwnerStore,
         payloads: &HashMap<String, StoredDoc>,
+        select: Option<&FieldSelect>,
     ) -> bool {
         let doc = payloads.get(key);
         if !filter.matches_doc(row, doc.map(|d| d.value.as_ref())) {
             return false;
         }
         let version = store.versions.get(key).copied().unwrap_or(0);
-        self.add(key, row, doc, version)
+        self.add(key, row, doc, version, select)
     }
 
     /// Add `key` as `row` / `doc` at `version` if it matches.
@@ -868,16 +874,27 @@ impl SnapshotRows {
         doc: Option<&StoredDoc>,
         version: u64,
         filter: &Filter,
+        select: Option<&FieldSelect>,
     ) -> bool {
         if !filter.matches_doc(row, doc.map(|d| d.value.as_ref())) {
             return false;
         }
-        self.add(key, row, doc, version)
+        self.add(key, row, doc, version, select)
     }
 
-    fn add(&mut self, key: &str, row: &OrderRow, doc: Option<&StoredDoc>, version: u64) -> bool {
+    fn add(
+        &mut self,
+        key: &str,
+        row: &OrderRow,
+        doc: Option<&StoredDoc>,
+        version: u64,
+        select: Option<&FieldSelect>,
+    ) -> bool {
         let data = match doc {
-            Some(d) => RowData::Text(d.text.clone()),
+            Some(d) => RowData::Text(match select {
+                None => d.text.clone(),
+                Some(s) => s.project_text(d),
+            }),
             None => RowData::Doc(Arc::new(wire_doc(key, row, None))),
         };
         self.push(key.to_string(), version, data)
@@ -1023,6 +1040,7 @@ struct SubSlot {
     dseq: u64,
     is_view: bool,
     delta: bool,
+    select: Option<FieldSelect>,
     conflate: Option<Conflator>,
     sink: Option<DeliverySink>,
     outbound: SubscriberOutbound,
@@ -2044,7 +2062,7 @@ impl Engine {
         let sid_json: Arc<str> = json_string(&sid).into();
         let cut = self.state.committed_offset();
         let mut dseq = 1u64;
-        let mut frames = vec![PendingFrame::Ready(OutFrame::from_value(&json!({
+        let mut accepted = json!({
             "op": "ACCEPTED",
             "rid": rid,
             "sid": sid,
@@ -2052,7 +2070,11 @@ impl Engine {
             "topicId": self.topic_id,
             "generation": self.generation,
             "partitions": [0]
-        })))];
+        });
+        if let Some(sel) = &opts.select {
+            accepted["select"] = json!(sel.echo_paths());
+        }
+        let mut frames = vec![PendingFrame::Ready(OutFrame::from_value(&accepted))];
 
         let is_view = sid.starts_with("view:");
         if is_view {
@@ -2137,7 +2159,14 @@ impl Engine {
                         let mut rows = SnapshotRows::new(sid_json.clone(), epoch);
                         for key in &keys {
                             if let Some((key, row)) = store.primary.get_key_value(key.as_ref()) {
-                                if rows.offer(key, row, &filter, store, &self.payloads) {
+                                if rows.offer(
+                                    key,
+                                    row,
+                                    &filter,
+                                    store,
+                                    &self.payloads,
+                                    opts.select.as_ref(),
+                                ) {
                                     frames.push(rows.take_chunk(&mut dseq));
                                 }
                             }
@@ -2199,6 +2228,7 @@ impl Engine {
             dseq,
             is_view,
             delta: opts.delta,
+            select: opts.select.clone(),
             conflate,
             sink,
             outbound: SubscriberOutbound::new(self.quote_ring_capacity),
@@ -2419,12 +2449,26 @@ impl Engine {
                 }
                 last = Some(key);
                 image.as_ref().is_some_and(|img| {
-                    rows.offer_image(key, &img.row, img.doc.as_ref(), img.version, &slot.filter)
+                    rows.offer_image(
+                        key,
+                        &img.row,
+                        img.doc.as_ref(),
+                        img.version,
+                        &slot.filter,
+                        slot.select.as_ref(),
+                    )
                 })
             } else {
                 let (key, row) = live.next().expect("peeked");
                 last = Some(key);
-                rows.offer(key, row, &slot.filter, store, &self.payloads)
+                rows.offer(
+                    key,
+                    row,
+                    &slot.filter,
+                    store,
+                    &self.payloads,
+                    slot.select.as_ref(),
+                )
             };
             if full {
                 frames.push(rows.take_chunk(&mut dseq));
@@ -2459,12 +2503,25 @@ impl Engine {
         for key in keys.by_ref().take(max_keys) {
             let full = match progress.preimages.get(key.as_ref()) {
                 Some(image) => image.as_ref().is_some_and(|img| {
-                    rows.offer_image(&key, &img.row, img.doc.as_ref(), img.version, &slot.filter)
+                    rows.offer_image(
+                        &key,
+                        &img.row,
+                        img.doc.as_ref(),
+                        img.version,
+                        &slot.filter,
+                        slot.select.as_ref(),
+                    )
                 }),
-                None => store
-                    .primary
-                    .get(key.as_ref())
-                    .is_some_and(|row| rows.offer(&key, row, &slot.filter, store, &self.payloads)),
+                None => store.primary.get(key.as_ref()).is_some_and(|row| {
+                    rows.offer(
+                        &key,
+                        row,
+                        &slot.filter,
+                        store,
+                        &self.payloads,
+                        slot.select.as_ref(),
+                    )
+                }),
             };
             if full {
                 frames.push(rows.take_chunk(&mut dseq));
@@ -2563,6 +2620,14 @@ impl Engine {
             if !cursor.items.is_empty() {
                 let n = budget.min(cursor.items.len());
                 for (op, body) in cursor.take_frames(n) {
+                    let body = if op == "UPSERT" {
+                        slot.select
+                            .as_ref()
+                            .map(|s| project_upsert_body(&body, s))
+                            .unwrap_or(body)
+                    } else {
+                        body
+                    };
                     frames.push(PendingFrame::Ready(OutFrame::spliced(
                         op,
                         &slot.sid_json,
@@ -3198,20 +3263,32 @@ impl Engine {
                     was && slot.delta && slot.conflate.is_none() && !slot.slow.holds_latest();
                 let mut delta_body_cached = None;
                 if delta_ok {
-                    if delta_cache.is_none() {
-                        if let Some(doc) = new_doc {
-                            if let Some(fields) = prior.delta(doc) {
-                                let qk = quoted_key.get_or_insert_with(|| json_string(key));
-                                delta_cache =
-                                    Some(Some(delta_body(offset, qk, &fields, prev_version)));
-                            } else {
-                                delta_cache = Some(None);
-                            }
-                        } else {
-                            delta_cache = Some(None);
+                    if let Some(doc) = new_doc {
+                        let qk = quoted_key.get_or_insert_with(|| json_string(key));
+                        if slot.select.is_some() {
+                            delta_body_cached = delta_body_for_subscription(
+                                offset,
+                                qk,
+                                prior,
+                                doc,
+                                prev_version,
+                                slot.select.as_ref(),
+                            );
+                        } else if delta_cache.is_none() {
+                            delta_cache = Some(delta_body_for_subscription(
+                                offset,
+                                qk,
+                                prior,
+                                doc,
+                                prev_version,
+                                None,
+                            ));
+                        }
+                        if delta_body_cached.is_none() && slot.select.is_none() {
+                            delta_body_cached =
+                                delta_cache.as_ref().and_then(|cached| cached.clone());
                         }
                     }
-                    delta_body_cached = delta_cache.as_ref().and_then(|o| o.clone());
                 }
                 if let Some(body) = delta_body_cached {
                     ChangeBody {
@@ -3227,9 +3304,14 @@ impl Engine {
                         offset,
                         upsert: true,
                         delta: false,
-                        body: full_body
-                            .get_or_insert_with(|| upsert_body_raw(offset, qk, doc, false))
-                            .clone(),
+                        body: if let Some(sel) = &slot.select {
+                            let doc = new_doc.expect("upsert change");
+                            upsert_body_raw(offset, qk, &sel.project_text(doc), false)
+                        } else {
+                            full_body
+                                .get_or_insert_with(|| upsert_body_raw(offset, qk, doc, false))
+                                .clone()
+                        },
                     }
                 }
             } else {
@@ -3726,11 +3808,43 @@ fn trade_from_publish(key: &str, data: &Value, row: &OrderRow) -> TradeOrder {
     }
 }
 
+fn delta_body_for_subscription(
+    offset: u64,
+    key_json: &str,
+    prior: &Prior,
+    new_doc: &StoredDoc,
+    prev: u64,
+    select: Option<&FieldSelect>,
+) -> Option<Arc<str>> {
+    let mut data = Vec::new();
+    match select {
+        None if prior.write_delta_json(new_doc, None, &mut data).is_ok() => {}
+        Some(sel) if sel.write_delta(prior, new_doc, &mut data) => {}
+        _ => return None,
+    }
+    Some(delta_body_raw(offset, key_json, &data, prev))
+}
+
+fn project_upsert_body(body: &Arc<str>, select: &FieldSelect) -> Arc<str> {
+    let Some(marker) = body.find("\"data\":") else {
+        return body.clone();
+    };
+    let data_start = marker + 7;
+    let data = &body[data_start..body.len().saturating_sub(1)];
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(data) else {
+        return body.clone();
+    };
+    let projected = serde_json::to_string(&select.project_value(&value)).unwrap_or_default();
+    rewrite_upsert_data(body, &projected)
+}
+
 pub type SharedEngine = Arc<tokio::sync::RwLock<Engine>>;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::doc::merge;
+    use serde_json::Map;
 
     fn engine(retention: usize) -> Engine {
         Engine::new(
@@ -4268,6 +4382,86 @@ mod tests {
             })
             .collect();
         assert_eq!(ops, vec!["UPSERT:b", "REMOVE:b"]);
+    }
+
+    #[test]
+    fn field_select_projects_snapshot_and_live_updates() {
+        let mut eng = engine(1000);
+        let (tx, mut rx) = mpsc::channel(64);
+        let accepted = eng
+            .subscribe(
+                "s".into(),
+                Filter::match_all(),
+                SubscribeOptions {
+                    select: Some(
+                        FieldSelect::negotiate(&["/symbol".into(), "/quantity".into()], true)
+                            .unwrap(),
+                    ),
+                    ..SubscribeOptions::default()
+                },
+                "r",
+                Some(DeliverySink::Wire(tx)),
+                None,
+            )
+            .unwrap()
+            .into_iter()
+            .map(|f| f.render().to_value())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            accepted[0]["select"],
+            json!(["/orderId", "/symbol", "/quantity"])
+        );
+        let padding = "x".repeat(4096);
+        eng.publish(
+            "k".into(),
+            Some(json!({
+                "orderId": "k",
+                "symbol": "AAA",
+                "quantity": 10,
+                "notes": padding,
+            })),
+            false,
+            None,
+            "1",
+        )
+        .unwrap();
+        let live = drain(&mut rx)
+            .into_iter()
+            .find(|f| f["op"] == "UPSERT")
+            .unwrap();
+        let data = &live["data"];
+        assert_eq!(data["symbol"], "AAA");
+        assert_eq!(data["quantity"], 10);
+        assert!(data.get("notes").is_none());
+        let bytes = serde_json::to_string(&live).unwrap();
+        assert!(bytes.len() < 300, "projected frame was {bytes}");
+    }
+
+    #[test]
+    fn delta_stream_matches_value_delta_bytes() {
+        let mut base = Map::new();
+        for i in 0..128 {
+            base.insert(format!("f{i:03}"), json!(format!("v{i}")));
+        }
+        base.insert("orderId".into(), json!("K"));
+        base.insert("qty".into(), json!(1));
+        let row = OrderRow {
+            key: "K".into(),
+            region: "EMEA".into(),
+            status: "NEW".into(),
+            filled: Some(0),
+        };
+        let (doc, _) = merge("K", &row, None, Some(Value::Object(base)));
+        let (doc2, prior2) = merge(
+            "K",
+            &row,
+            Some(doc),
+            Some(json!({"f007": "changed", "qty": 2})),
+        );
+        let baseline = serde_json::to_vec(&prior2.delta(&doc2).unwrap()).unwrap();
+        let mut streamed = Vec::new();
+        prior2.write_delta_json(&doc2, None, &mut streamed).unwrap();
+        assert_eq!(streamed, baseline);
     }
 
     #[test]

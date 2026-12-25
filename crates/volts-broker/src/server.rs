@@ -58,6 +58,7 @@ use crate::engine::{
 use crate::frame::OutFrame;
 use crate::metrics::{CounterSnapshot, Counters};
 use crate::persist::SharedPersist;
+use crate::projection::FieldSelect;
 use crate::reader_isolation::ReaderIsolation;
 use crate::replication::ReplicationState;
 use crate::service_state::ServiceState;
@@ -2361,13 +2362,16 @@ impl Session {
                 json!({"op":"ERROR","rid":job.rid,"code":"DISK_PRESSURE","retryable":true}),
             );
         }
-        let blocked = job
-            .data
-            .as_ref()
-            .and_then(|data| self.state.safety.check_document(topic, &job.key, data));
-        match blocked {
-            Some(code) => refuse(json!({"op":"ERROR","rid":job.rid,"code":code,"retryable":false})),
-            None => Ok(()),
+        let prepared = job.data.as_ref().map(|data| {
+            self.state
+                .safety
+                .check_document_prepared(topic, &job.key, data)
+        });
+        match prepared {
+            Some(Err(code)) => {
+                refuse(json!({"op":"ERROR","rid":job.rid,"code":code,"retryable":false}))
+            }
+            Some(Ok(Some(_))) | Some(Ok(None)) | None => Ok(()),
         }
     }
 
@@ -3025,7 +3029,11 @@ impl Session {
             self.feed_value(&err).await;
             return;
         }
-        if let Some(message) = extras.conflation_error.clone() {
+        if let Some(message) = extras
+            .conflation_error
+            .clone()
+            .or(extras.select_error.clone())
+        {
             let err = json!({"op":"ERROR","rid":rid,"code":"BAD_SCHEMA","retryable":false,"message":message});
             self.feed_value(&err).await;
             return;
@@ -3107,6 +3115,7 @@ impl Session {
                 slow_client,
                 slow_client_kick: Some(self.slow_kick.clone()),
                 conflation: extras.conflation.clone(),
+                select: extras.select.clone(),
             },
             protected,
         };
@@ -3388,6 +3397,8 @@ struct SubscribeExtras {
     conflation_error: Option<String>,
     snapshot: bool,
     slow_client: Option<Value>,
+    select: Option<FieldSelect>,
+    select_error: Option<String>,
 }
 
 impl SubscribeExtras {
@@ -3405,8 +3416,47 @@ impl SubscribeExtras {
             conflation_error: None,
             snapshot: v.get("snapshot").and_then(|d| d.as_bool()).unwrap_or(true),
             slow_client: v.get("slowClient").cloned(),
+            select: None,
+            select_error: None,
         }
         .with_conflation(v)
+        .with_select(v)
+    }
+
+    fn with_select(mut self, v: &Value) -> Self {
+        let Some(raw) = v.get("select") else {
+            return self;
+        };
+        let Some(paths) = raw.as_array() else {
+            self.select_error = Some("select must be an array of field paths".into());
+            return self;
+        };
+        let paths: Option<Vec<String>> = paths
+            .iter()
+            .map(|p| {
+                p.as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+            })
+            .collect();
+        let Some(paths) = paths else {
+            self.select_error = Some("select paths must be strings".into());
+            return self;
+        };
+        if paths.is_empty() {
+            self.select_error = Some("select must name at least one field".into());
+            return self;
+        }
+        let strict = v
+            .get("selectStrict")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        match FieldSelect::negotiate(&paths, strict) {
+            Ok(sel) => self.select = Some(sel),
+            Err(e) => self.select_error = Some(e),
+        }
+        self
     }
 
     /// `conflationMs` (also `conflation_ms` or `conflation: "50ms"`),

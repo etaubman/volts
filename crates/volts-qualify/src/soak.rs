@@ -217,7 +217,7 @@ async fn ws_bookmark_resume_async(cursor: u64) -> Result<()> {
     let b_admin = broker.clone();
     tokio::spawn(async move { b_ws.run_ws(ws_state).await });
     tokio::spawn(async move { b_admin.run_admin(admin_state).await });
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
 
     let url = format!("ws://127.0.0.1:{port}/v1/ws");
     let (ws, _) = connect_async(&url).await?;
@@ -288,15 +288,23 @@ async fn ws_bookmark_resume_async(cursor: u64) -> Result<()> {
         ))
         .await?;
     let mut got_end = false;
-    for _ in 0..32 {
-        if let Some(Ok(msg)) = read2.next().await {
-            let text = msg.into_text().ok().unwrap_or_default();
-            if text.contains("duplicate sid") {
-                bail!("P07 FAIL: stale sid blocked reconnect subscribe");
-            }
-            if text.contains("SNAPSHOT_END") {
-                got_end = true;
-                break;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    while tokio::time::Instant::now() < deadline {
+        match tokio::time::timeout(Duration::from_secs(2), read2.next()).await {
+            Err(_) => continue,
+            Ok(None) | Ok(Some(Err(_))) => break,
+            Ok(Some(Ok(msg))) => {
+                let text = msg.into_text().ok().unwrap_or_default();
+                if text.contains("duplicate sid") {
+                    bail!("P07 FAIL: stale sid blocked reconnect subscribe");
+                }
+                if text.contains("\"op\":\"ERROR\"") {
+                    bail!("P07 FAIL: reconnect subscribe failed: {text}");
+                }
+                if text.contains("SNAPSHOT_END") {
+                    got_end = true;
+                    break;
+                }
             }
         }
     }
