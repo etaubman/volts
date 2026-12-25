@@ -96,6 +96,16 @@ impl LazyChecksum {
             view_checksum(self.cut, &image.unwrap_or_default().digest())
         })
     }
+
+    /// Length of the checksum field without materializing a cold lazy checksum.
+    fn text_len(&self) -> usize {
+        self.text.get().map(String::len).unwrap_or(CHECKSUM_HEX)
+    }
+
+    #[cfg(test)]
+    fn is_text_materialized(&self) -> bool {
+        self.text.get().is_some()
+    }
 }
 
 /// One committed change's shared frame body.
@@ -333,22 +343,14 @@ impl OutFrame {
                 epoch,
                 dseq,
                 offset,
-            } => {
-                let mut out = Vec::new();
-                write_view_grouped_marker(&mut out, sum, sid_json, *epoch, *dseq, offset);
-                out.len()
-            }
+            } => view_grouped_marker_len(sum, sid_json, *epoch, *dseq, offset),
             Repr::ViewJoin {
                 sid_json,
                 epoch,
                 dseq,
                 offset,
                 watermark,
-            } => {
-                let mut out = Vec::new();
-                write_view_join_marker(&mut out, sid_json, *epoch, *dseq, offset, watermark);
-                out.len()
-            }
+            } => view_join_marker_len(sid_json, *epoch, *dseq, offset, watermark),
         }
     }
 
@@ -480,10 +482,40 @@ impl OutFrame {
 const CHECKSUM_OPEN: &str = "{\"checksum\":\"";
 const CHECKSUM_CLOSE: &str = "\",";
 
+const VIEW_JOIN_WATERMARK_KEY: &[u8] = b"\"watermark\":\"";
+const VIEW_JOIN_OFFSET_KEY: &[u8] = b"\",\"offset\":\"";
+const VIEW_JOIN_TAIL_CLOSE: &[u8] = b"\"}";
+
+const VIEW_GROUPED_REST_PREFIX: &[u8] = b"\"op\":\"VIEW_GROUPED\",\"sid\":";
+const VIEW_GROUPED_EPOCH_KEY: &[u8] = b",\"epoch\":";
+const VIEW_GROUPED_DSEQ_KEY: &[u8] = b",\"dseq\":\"";
+const VIEW_GROUPED_OFFSET_KEY: &[u8] = b"\",\"offset\":\"";
+const VIEW_GROUPED_REST_CLOSE: &[u8] = b"\"}";
+
+fn write_checksummed_prefix(out: &mut Vec<u8>, sum: &LazyChecksum) {
+    out.extend_from_slice(CHECKSUM_OPEN.as_bytes());
+    out.extend_from_slice(sum.text().as_bytes());
+    out.extend_from_slice(CHECKSUM_CLOSE.as_bytes());
+}
+
 fn write_checksummed(out: &mut Vec<u8>, sum: &LazyChecksum, rest: &str) {
-    for part in [CHECKSUM_OPEN, sum.text(), CHECKSUM_CLOSE, rest] {
-        out.extend_from_slice(part.as_bytes());
-    }
+    write_checksummed_prefix(out, sum);
+    out.extend_from_slice(rest.as_bytes());
+}
+
+fn view_join_marker_len(
+    sid_json: &str,
+    epoch: u32,
+    dseq: u64,
+    offset: &str,
+    watermark: &str,
+) -> usize {
+    head_len("VIEW_JOIN", sid_json, epoch, dseq)
+        + VIEW_JOIN_WATERMARK_KEY.len()
+        + watermark.len()
+        + VIEW_JOIN_OFFSET_KEY.len()
+        + offset.len()
+        + VIEW_JOIN_TAIL_CLOSE.len()
 }
 
 fn write_view_join_marker(
@@ -495,11 +527,54 @@ fn write_view_join_marker(
     watermark: &str,
 ) {
     write_head(out, "VIEW_JOIN", sid_json, epoch, dseq);
-    out.extend_from_slice(b"\"watermark\":\"");
+    out.extend_from_slice(VIEW_JOIN_WATERMARK_KEY);
     out.extend_from_slice(watermark.as_bytes());
-    out.extend_from_slice(b"\",\"offset\":\"");
+    out.extend_from_slice(VIEW_JOIN_OFFSET_KEY);
     out.extend_from_slice(offset.as_bytes());
-    out.extend_from_slice(b"\"}");
+    out.extend_from_slice(VIEW_JOIN_TAIL_CLOSE);
+}
+
+fn view_grouped_marker_rest_len(sid_json: &str, epoch: u32, dseq: u64, offset: &str) -> usize {
+    VIEW_GROUPED_REST_PREFIX.len()
+        + sid_json.len()
+        + VIEW_GROUPED_EPOCH_KEY.len()
+        + itoa::Buffer::new().format(epoch).len()
+        + VIEW_GROUPED_DSEQ_KEY.len()
+        + itoa::Buffer::new().format(dseq).len()
+        + VIEW_GROUPED_OFFSET_KEY.len()
+        + offset.len()
+        + VIEW_GROUPED_REST_CLOSE.len()
+}
+
+fn view_grouped_marker_len(
+    sum: &LazyChecksum,
+    sid_json: &str,
+    epoch: u32,
+    dseq: u64,
+    offset: &str,
+) -> usize {
+    CHECKSUM_OPEN.len()
+        + sum.text_len()
+        + CHECKSUM_CLOSE.len()
+        + view_grouped_marker_rest_len(sid_json, epoch, dseq, offset)
+}
+
+fn write_view_grouped_marker_rest(
+    out: &mut Vec<u8>,
+    sid_json: &str,
+    epoch: u32,
+    dseq: u64,
+    offset: &str,
+) {
+    out.extend_from_slice(VIEW_GROUPED_REST_PREFIX);
+    out.extend_from_slice(sid_json.as_bytes());
+    out.extend_from_slice(VIEW_GROUPED_EPOCH_KEY);
+    out.extend_from_slice(itoa::Buffer::new().format(epoch).as_bytes());
+    out.extend_from_slice(VIEW_GROUPED_DSEQ_KEY);
+    out.extend_from_slice(itoa::Buffer::new().format(dseq).as_bytes());
+    out.extend_from_slice(VIEW_GROUPED_OFFSET_KEY);
+    out.extend_from_slice(offset.as_bytes());
+    out.extend_from_slice(VIEW_GROUPED_REST_CLOSE);
 }
 
 fn write_view_grouped_marker(
@@ -510,18 +585,8 @@ fn write_view_grouped_marker(
     dseq: u64,
     offset: &str,
 ) {
-    let mut rest = Vec::with_capacity(64 + sid_json.len() + offset.len());
-    rest.extend_from_slice(b"\"op\":\"VIEW_GROUPED\",\"sid\":");
-    rest.extend_from_slice(sid_json.as_bytes());
-    rest.extend_from_slice(b",\"epoch\":");
-    rest.extend_from_slice(itoa::Buffer::new().format(epoch).as_bytes());
-    rest.extend_from_slice(b",\"dseq\":\"");
-    rest.extend_from_slice(itoa::Buffer::new().format(dseq).as_bytes());
-    rest.extend_from_slice(b"\",\"offset\":\"");
-    rest.extend_from_slice(offset.as_bytes());
-    rest.extend_from_slice(b"\"}");
-    let rest = std::str::from_utf8(&rest).unwrap_or("\"op\":\"VIEW_GROUPED\"}");
-    write_checksummed(out, sum, rest);
+    write_checksummed_prefix(out, sum);
+    write_view_grouped_marker_rest(out, sid_json, epoch, dseq, offset);
 }
 
 /// JSON digits for a commit offset, shared across subscribers at the same cut.
@@ -761,6 +826,113 @@ mod tests {
         assert_eq!(value["offset"], "42");
         assert_eq!(value["checksum"].as_str().unwrap().len(), 64);
         assert_eq!(serde_json::from_str::<Value>(&text).unwrap(), value);
+    }
+
+    fn render_frame_bytes(frame: &OutFrame) -> Vec<u8> {
+        let mut out = Vec::new();
+        frame.write_json(&mut out);
+        out
+    }
+
+    #[test]
+    fn view_marker_len_matches_rendered_bytes() {
+        let cases = [
+            (
+                "join-escaped",
+                OutFrame::view_join_marker(
+                    json_string(r#"s"ub\line"#).into(),
+                    Arc::from(r#"s"ub\line"#),
+                    3,
+                    99_999,
+                    shared_u64_digits(0),
+                    Arc::from(""),
+                ),
+            ),
+            (
+                "join-unicode",
+                OutFrame::view_join_marker(
+                    json_string("注文🔔").into(),
+                    Arc::from("注文🔔"),
+                    1,
+                    7,
+                    shared_u64_digits(12),
+                    Arc::from("水💧印"),
+                ),
+            ),
+            (
+                "grouped-ready-64",
+                OutFrame::view_grouped_marker(
+                    Arc::new(LazyChecksum::ready("cd".repeat(32))),
+                    json_string("v:g").into(),
+                    Arc::from("v:g"),
+                    2,
+                    1,
+                    shared_u64_digits(5),
+                ),
+            ),
+            (
+                "grouped-ready-empty",
+                OutFrame::view_grouped_marker(
+                    Arc::new(LazyChecksum::ready(String::new())),
+                    json_string("v").into(),
+                    Arc::from("v"),
+                    0,
+                    0,
+                    shared_u64_digits(1),
+                ),
+            ),
+            (
+                "grouped-escaped-sid",
+                OutFrame::view_grouped_marker(
+                    Arc::new(LazyChecksum::ready("ef".repeat(32))),
+                    json_string(r#"a"b"#).into(),
+                    Arc::from(r#"a"b"#),
+                    9,
+                    8_765,
+                    shared_u64_digits(77),
+                ),
+            ),
+        ];
+        for (name, frame) in cases {
+            let rendered = render_frame_bytes(&frame);
+            assert_eq!(frame.len(), rendered.len(), "{name}: len vs render");
+            assert_eq!(frame.len(), frame.len(), "{name}: len idempotent");
+            let again = render_frame_bytes(&frame);
+            assert_eq!(rendered, again, "{name}: stable render");
+            serde_json::from_slice::<Value>(&rendered).unwrap_or_else(|e| panic!("{name}: {e}"));
+        }
+    }
+
+    #[test]
+    fn view_grouped_len_does_not_materialize_cold_checksum() {
+        use std::sync::Arc as StdArc;
+
+        use volts_views::GroupImage;
+
+        let sum = StdArc::new(LazyChecksum::new(42, StdArc::new(GroupImage::default())));
+        assert!(!sum.is_text_materialized());
+        let sid: Arc<str> = json_string("cold").into();
+        let frame = OutFrame::view_grouped_marker(
+            sum.clone(),
+            sid,
+            Arc::from("cold"),
+            1,
+            2,
+            shared_u64_digits(3),
+        );
+        let len_a = frame.len();
+        let len_b = frame.len();
+        assert_eq!(len_a, len_b);
+        assert!(
+            !sum.is_text_materialized(),
+            "repeated len() must not populate cold checksum"
+        );
+        let rendered = render_frame_bytes(&frame);
+        assert_eq!(len_a, rendered.len());
+        assert!(
+            sum.is_text_materialized(),
+            "write_json may materialize checksum"
+        );
     }
 
     #[test]
