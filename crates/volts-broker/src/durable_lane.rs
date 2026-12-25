@@ -281,6 +281,11 @@ impl DurableLane {
         self.sync.progress.notify_waiters();
     }
 
+    /// Notified when WAL sync progress may have advanced (claim, complete, or inline).
+    pub(crate) fn receipt_progress(&self) -> &Notify {
+        &self.sync.progress
+    }
+
     /// Wait, without holding the topic, until this lane can take more writes without an
     /// fsync running under one of them.
     pub(crate) async fn sync_room(&self) {
@@ -306,5 +311,36 @@ impl DurableLane {
     pub fn flush_wal(&self) -> Result<(), volts_storage::partition::DurableError> {
         let mut part = crate::sync::lock_unpoisoned(&self.partition);
         part.flush_wal()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn receipt_progress_notified_on_complete_wal_sync() {
+        let dir = tempfile::tempdir().unwrap();
+        let lane = DurableLane::open(dir.path(), "g", 0).unwrap();
+        let woke = Arc::new(AtomicBool::new(false));
+        let woke_wait = woke.clone();
+        let lane_wait = lane.clone();
+        let waiter = tokio::spawn(async move {
+            let progress = lane_wait.receipt_progress().notified();
+            tokio::pin!(progress);
+            progress.as_mut().enable();
+            progress.await;
+            woke_wait.store(true, Ordering::SeqCst);
+        });
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        assert!(!waiter.is_finished());
+        lane.complete_wal_sync(1, Ok(()));
+        let _ = tokio::time::timeout(Duration::from_secs(2), waiter)
+            .await
+            .expect("progress should wake");
+        assert!(woke.load(Ordering::SeqCst));
     }
 }

@@ -2048,6 +2048,45 @@ fn parse_expiration(v: &Value) -> Option<Duration> {
     (secs > 0.0 && secs.is_finite()).then(|| Duration::from_secs_f64(secs))
 }
 
+/// Sync-ACK publish batch split into replica-confirmed prefix and the remainder.
+pub(crate) struct ReplicaSyncPendingPlan {
+    pub ready: Vec<(String, u64, Result<Ack, VoltsError>)>,
+    pub wait: Vec<(String, u64, Result<Ack, VoltsError>)>,
+    pub max_offset: u64,
+}
+
+/// Stable-sort when needed, then drain a confirmed prefix without shifting the tail.
+pub(crate) fn partition_replica_sync_pending(
+    mut pending_sync: Vec<(String, u64, Result<Ack, VoltsError>)>,
+    stream: &crate::ack_stream::AckStream,
+    repl: &crate::replication::ReplicationState,
+) -> ReplicaSyncPendingPlan {
+    if pending_sync.len() > 1 {
+        let monotone = pending_sync.windows(2).all(|w| w[0].1 <= w[1].1);
+        if !monotone {
+            pending_sync.sort_by_key(|(_, offset, _)| *offset);
+        }
+    }
+    let mut iter = pending_sync.into_iter().peekable();
+    let mut ready = Vec::new();
+    while iter.peek().is_some_and(|(_, off, ok)| {
+        ok.is_ok() && repl.any_replica_confirms(stream, *off, ReceiptLevel::Written)
+    }) {
+        ready.push(iter.next().unwrap());
+    }
+    let wait: Vec<_> = iter.collect();
+    let max_offset = wait
+        .iter()
+        .filter_map(|(_, off, ok)| ok.is_ok().then_some(*off))
+        .max()
+        .unwrap_or(0);
+    ReplicaSyncPendingPlan {
+        ready,
+        wait,
+        max_offset,
+    }
+}
+
 enum LocalReceiptWait {
     Ready(ReceiptLevel),
     Indeterminate { achieved: ReceiptLevel },
@@ -2430,10 +2469,8 @@ impl Session {
             }
         };
         let mut results = std::mem::take(&mut self.run_results);
-        let receipt_floors: Vec<(String, Option<ReceiptLevel>)> = jobs
-            .iter()
-            .map(|j| (j.rid.clone(), j.receipt_floor))
-            .collect();
+        let receipt_floors: Vec<Option<ReceiptLevel>> =
+            jobs.iter().map(|j| j.receipt_floor).collect();
         let results_base = results.len();
         self.pipeline.mark(PublishPipelineStage::OwnerStart);
         let lane = self.state.commit_lanes.lane(topic.as_ref());
@@ -2442,21 +2479,22 @@ impl Session {
         let replicated = durable && self.state.replication.sync_ack().is_some();
         let mut strict_receipt_timeouts: HashMap<String, (u64, ReceiptLevel, ReceiptLevel)> =
             HashMap::new();
-        for (rid, floor) in receipt_floors {
-            let Some((_, result)) = results
-                .get_mut(results_base..)
-                .and_then(|slice| slice.iter_mut().find(|(r, _)| *r == rid))
-            else {
+        for (i, floor) in receipt_floors.into_iter().enumerate() {
+            let Some(required) = floor else {
                 continue;
             };
-            if let (Some(required), Ok(ack)) = (floor, result.as_mut()) {
+            let Some((rid, result)) = results.get_mut(results_base + i) else {
+                continue;
+            };
+            if let Ok(ack) = result.as_mut() {
                 if let Some(offset) = ack.applied_offset() {
                     match self.await_local_receipt(&eng_arc, offset, required).await {
                         LocalReceiptWait::Ready(level) => ack.achieved = level,
                         LocalReceiptWait::Indeterminate { achieved }
                             if !ReceiptLevel::satisfies(achieved, required) =>
                         {
-                            strict_receipt_timeouts.insert(rid, (offset, achieved, required));
+                            strict_receipt_timeouts
+                                .insert(rid.clone(), (offset, achieved, required));
                         }
                         LocalReceiptWait::Indeterminate { achieved } => ack.achieved = achieved,
                     }
@@ -2489,11 +2527,8 @@ impl Session {
                     self.pipeline.mark(PublishPipelineStage::AckWrite);
                 }
             }
-            pending_sync.sort_by_key(|(_, offset, _)| *offset);
-            while pending_sync.first().is_some_and(|(_, off, ok)| {
-                ok.is_ok() && repl.any_replica_confirms(&stream, *off, ReceiptLevel::Written)
-            }) {
-                let (rid, _, r) = pending_sync.remove(0);
+            let plan = partition_replica_sync_pending(pending_sync, &stream, &repl);
+            for (rid, _, r) in plan.ready {
                 self.feed_committed_result(
                     &rid,
                     r,
@@ -2505,14 +2540,11 @@ impl Session {
                 .await;
                 self.pipeline.mark(PublishPipelineStage::AckWrite);
             }
+            let pending_sync = plan.wait;
             if !pending_sync.is_empty() {
-                let max_offset = pending_sync
-                    .iter()
-                    .filter_map(|(_, off, ok)| ok.is_ok().then_some(*off))
-                    .max()
-                    .unwrap_or(0);
+                let max_offset = plan.max_offset;
                 let unconfirmed = self.await_replicated(&topic, max_offset).await;
-                for (rid, _, r) in pending_sync.drain(..) {
+                for (rid, _, r) in pending_sync {
                     self.feed_committed_result(
                         &rid,
                         r,
@@ -2640,19 +2672,26 @@ impl Session {
             return LocalReceiptWait::Ready(ReceiptLevel::Applied);
         };
         let deadline = Instant::now() + Duration::from_secs(30);
+        let mut wake = Instant::now() + Duration::from_millis(50);
         loop {
+            let progress = lane.receipt_progress().notified();
+            tokio::pin!(progress);
+            progress.as_mut().enable();
             let achieved = ReceiptLevel::for_wal_offset(&lane.wal_sync_stats(), offset);
-            if ReceiptLevel::satisfies(achieved, required) {
-                return LocalReceiptWait::Ready(achieved);
-            }
-            if Instant::now() >= deadline {
+            if ReceiptLevel::satisfies(achieved, required) || Instant::now() >= deadline {
+                if ReceiptLevel::satisfies(achieved, required) {
+                    return LocalReceiptWait::Ready(achieved);
+                }
                 return LocalReceiptWait::Indeterminate { achieved };
             }
-            lane.sync_room().await;
-            let frame =
-                tokio::time::timeout(Duration::from_millis(50), self.delivery_rx.recv()).await;
-            if let Ok(Some(frame)) = frame {
-                self.deliver(frame).await;
+            wake = wake.min(deadline);
+            tokio::select! {
+                biased;
+                _ = &mut progress => {}
+                _ = tokio::time::sleep_until(wake) => {
+                    wake = Instant::now() + Duration::from_millis(50);
+                }
+                Some(frame) = self.delivery_rx.recv() => self.deliver(frame).await,
             }
         }
     }
@@ -4457,5 +4496,245 @@ mod tests {
         assert!(state.engine.try_write().is_ok());
         drop(syncing);
         assert_eq!(stats.await["durable"]["recoveryStatus"], "clean");
+    }
+
+    use crate::ack::{Ack, AckLevel};
+    use crate::ack_stream::AckStream;
+    use crate::replication::ReplicationState;
+
+    fn sync_pending_entry(
+        rid: &str,
+        offset: u64,
+        ok: bool,
+    ) -> (String, u64, Result<Ack, VoltsError>) {
+        if ok {
+            (
+                rid.into(),
+                offset,
+                Ok(Ack::new(AckLevel::Applied, offset, ReceiptLevel::Written)),
+            )
+        } else {
+            (
+                rid.into(),
+                offset,
+                Err(VoltsError::Coded {
+                    code: ErrorCode::BadSchema,
+                    message: "fail".into(),
+                    retryable: false,
+                }),
+            )
+        }
+    }
+
+    fn repl_primary() -> ReplicationState {
+        ReplicationState::new(None, None, "ws://c".into(), "ws://a".into(), None)
+    }
+
+    fn legacy_partition(
+        mut pending: Vec<(String, u64, Result<Ack, VoltsError>)>,
+        stream: &AckStream,
+        repl: &ReplicationState,
+    ) -> ReplicaSyncPendingPlan {
+        pending.sort_by_key(|(_, offset, _)| *offset);
+        let mut ready = Vec::new();
+        while pending.first().is_some_and(|(_, off, ok)| {
+            ok.is_ok() && repl.any_replica_confirms(stream, *off, ReceiptLevel::Written)
+        }) {
+            ready.push(pending.remove(0));
+        }
+        let max_offset = pending
+            .iter()
+            .filter_map(|(_, off, ok)| ok.is_ok().then_some(*off))
+            .max()
+            .unwrap_or(0);
+        ReplicaSyncPendingPlan {
+            ready,
+            wait: pending,
+            max_offset,
+        }
+    }
+
+    #[test]
+    fn partition_replica_sync_pending_matches_legacy() {
+        let repl = repl_primary();
+        let replica = repl.register_replica();
+        repl.confirm(replica, "orders", 32, ReceiptLevel::Written);
+        let stream = AckStream::data_topic("orders");
+        for len in [0usize, 1, 8, 32, 64] {
+            let mut batch = Vec::new();
+            for i in 0..len {
+                batch.push(sync_pending_entry(&format!("r{i}"), (i as u64) + 1, true));
+            }
+            let legacy = legacy_partition(batch.clone(), &stream, &repl);
+            let plan = partition_replica_sync_pending(batch, &stream, &repl);
+            assert_eq!(legacy.ready.len(), plan.ready.len(), "len={len} ready");
+            assert_eq!(legacy.wait.len(), plan.wait.len(), "len={len} wait");
+            assert_eq!(legacy.max_offset, plan.max_offset, "len={len} max");
+            for (a, b) in legacy.ready.iter().zip(&plan.ready) {
+                assert_eq!(a.0, b.0);
+                assert_eq!(a.1, b.1);
+            }
+        }
+    }
+
+    #[test]
+    fn partition_replica_sync_pending_half_ready_batch() {
+        let repl = repl_primary();
+        let replica = repl.register_replica();
+        repl.confirm(replica, "t", 4, ReceiptLevel::Written);
+        let stream = AckStream::data_topic("t");
+        let batch = vec![
+            sync_pending_entry("a", 1, true),
+            sync_pending_entry("b", 2, true),
+            sync_pending_entry("c", 5, true),
+            sync_pending_entry("d", 6, true),
+        ];
+        let plan = partition_replica_sync_pending(batch, &stream, &repl);
+        assert_eq!(plan.ready.len(), 2);
+        assert_eq!(plan.wait.len(), 2);
+        assert_eq!(plan.max_offset, 6);
+        assert_eq!(plan.ready[0].0, "a");
+        assert_eq!(plan.ready[1].0, "b");
+    }
+
+    #[test]
+    fn partition_replica_sync_pending_preserves_error_ordering() {
+        let repl = repl_primary();
+        let replica = repl.register_replica();
+        repl.confirm(replica, "t", 10, ReceiptLevel::Written);
+        let stream = AckStream::data_topic("t");
+        let batch = vec![
+            sync_pending_entry("ok", 3, true),
+            sync_pending_entry("bad", 3, false),
+            sync_pending_entry("late", 9, true),
+        ];
+        let plan = partition_replica_sync_pending(batch, &stream, &repl);
+        assert_eq!(plan.ready.len(), 1);
+        assert_eq!(plan.ready[0].0, "ok");
+        assert_eq!(plan.wait.len(), 2);
+        assert_eq!(plan.wait[0].0, "bad");
+        assert_eq!(plan.wait[1].0, "late");
+    }
+
+    #[test]
+    fn partition_replica_sync_pending_skips_sort_when_monotone() {
+        let repl = repl_primary();
+        let stream = AckStream::data_topic("t");
+        let batch = vec![
+            sync_pending_entry("x", 1, true),
+            sync_pending_entry("y", 2, false),
+            sync_pending_entry("z", 3, true),
+        ];
+        let plan = partition_replica_sync_pending(batch, &stream, &repl);
+        assert_eq!(plan.wait.len(), 3);
+        assert_eq!(
+            plan.wait
+                .iter()
+                .map(|(r, _, _)| r.as_str())
+                .collect::<Vec<_>>(),
+            ["x", "y", "z"]
+        );
+    }
+
+    async fn wait_for_wal_receipt(
+        lane: Arc<DurableLane>,
+        offset: u64,
+        required: ReceiptLevel,
+    ) -> ReceiptLevel {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut wake = Instant::now() + Duration::from_millis(50);
+        loop {
+            let progress = lane.receipt_progress().notified();
+            tokio::pin!(progress);
+            progress.as_mut().enable();
+            let achieved = ReceiptLevel::for_wal_offset(&lane.wal_sync_stats(), offset);
+            if ReceiptLevel::satisfies(achieved, required) || Instant::now() >= deadline {
+                return achieved;
+            }
+            wake = wake.min(deadline);
+            tokio::select! {
+                biased;
+                _ = &mut progress => {}
+                _ = tokio::time::sleep_until(wake) => {
+                    wake = Instant::now() + Duration::from_millis(50);
+                }
+            }
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn strict_local_receipt_wakes_on_wal_sync_without_subscribers() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = state(BrokerConfig {
+            data_dir: Some(dir.path().to_path_buf()),
+            ..BrokerConfig::default()
+        });
+        let eng = state.topics.engine_for(Some("strict")).await.unwrap();
+        let lane = eng.read().await.durable_lane().unwrap().clone();
+        let mut run = vec![queued("k0".into(), 32)];
+        let mut results = Vec::new();
+        let durable = commit_run(&eng, &mut run, &mut results).await;
+        assert!(durable);
+        let offset = results[0].1.as_ref().unwrap().offset;
+        let lane_wait = lane.clone();
+        let waiter = tokio::spawn(async move {
+            wait_for_wal_receipt(lane_wait, offset, ReceiptLevel::Durable).await
+        });
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert!(!waiter.is_finished());
+        lane.flush_wal().unwrap();
+        let achieved = tokio::time::timeout(Duration::from_secs(5), waiter)
+            .await
+            .expect("wal sync should wake wait")
+            .unwrap();
+        assert!(
+            ReceiptLevel::satisfies(achieved, ReceiptLevel::Durable),
+            "{achieved:?}"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn strict_local_receipt_barrier_orders_outstanding_waits() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = state(BrokerConfig {
+            data_dir: Some(dir.path().to_path_buf()),
+            ..BrokerConfig::default()
+        });
+        let eng = state.topics.engine_for(Some("barrier")).await.unwrap();
+        let lane = eng.read().await.durable_lane().unwrap().clone();
+        for count in [1usize, 16, 64] {
+            let mut run: Vec<_> = (0..count)
+                .map(|i| queued(format!("k{count}-{i}"), 16))
+                .collect();
+            let mut results = Vec::new();
+            commit_run(&eng, &mut run, &mut results).await;
+            let offsets: Vec<u64> = results
+                .iter()
+                .map(|(_, r)| r.as_ref().unwrap().offset)
+                .collect();
+            let barrier = Arc::new(tokio::sync::Barrier::new(count + 1));
+            let mut handles = Vec::new();
+            for offset in &offsets {
+                let lane = lane.clone();
+                let barrier = barrier.clone();
+                let offset = *offset;
+                handles.push(tokio::spawn(async move {
+                    barrier.wait().await;
+                    wait_for_wal_receipt(lane, offset, ReceiptLevel::Durable).await
+                }));
+            }
+            barrier.wait().await;
+            lane.flush_wal().unwrap();
+            let mut achieved = Vec::new();
+            for h in handles {
+                achieved.push(h.await.unwrap());
+            }
+            for level in achieved {
+                assert!(
+                    ReceiptLevel::satisfies(level, ReceiptLevel::Durable),
+                    "count={count} {level:?}"
+                );
+            }
+        }
     }
 }

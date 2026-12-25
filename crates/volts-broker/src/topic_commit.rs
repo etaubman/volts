@@ -128,9 +128,16 @@ impl TopicCommitLane {
         let durable = commit_run(engine, &mut combined, &mut results).await;
         debug_assert!(combined.is_empty(), "commit_run drains the queue");
 
-        for span in spans {
-            let slice = results[span.start..span.end].to_vec();
-            let _ = span.reply.send((slice, durable));
+        if spans.len() == 1 {
+            let span = spans.into_iter().next().expect("one span");
+            debug_assert_eq!(results.len(), span.end - span.start);
+            let _ = span.reply.send((results, durable));
+        } else {
+            for span in spans {
+                let len = span.end - span.start;
+                let slice = results.drain(..len).collect::<Vec<_>>();
+                let _ = span.reply.send((slice, durable));
+            }
         }
         {
             let mut guard = lane.inner.lock();
@@ -185,6 +192,7 @@ impl TopicCommitLanes {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashSet;
     use std::sync::atomic::AtomicBool;
     use std::sync::Arc;
 
@@ -267,6 +275,83 @@ mod tests {
             .last_batch_sessions
             .load(std::sync::atomic::Ordering::Relaxed);
         assert!((1..=MAX_COMBINED_SESSIONS).contains(&width));
+    }
+
+    fn mk_results(rids: &[&str]) -> Vec<crate::server::WriteResult> {
+        use crate::ack::{Ack, AckLevel};
+        use volts_storage::ReceiptLevel;
+        rids.iter()
+            .enumerate()
+            .map(|(i, rid)| {
+                (
+                    (*rid).to_string(),
+                    Ok(Ack::new(
+                        AckLevel::Applied,
+                        (i as u64) + 1,
+                        ReceiptLevel::Written,
+                    )),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn distribute_fused_results_preserves_span_order() {
+        let mut results = mk_results(&["a0", "a1", "b0", "c0", "c1", "c2"]);
+        let mut sessions = Vec::new();
+        for (len, label) in [(2usize, "s0"), (1, "s1"), (3, "s2")] {
+            let slice = results.drain(..len).collect::<Vec<_>>();
+            let rids: Vec<String> = slice.into_iter().map(|(r, _)| r).collect();
+            sessions.push((label, rids));
+        }
+        assert!(results.is_empty());
+        assert_eq!(sessions[0].1, ["a0", "a1"]);
+        assert_eq!(sessions[1].1, ["b0"]);
+        assert_eq!(sessions[2].1, ["c0", "c1", "c2"]);
+    }
+
+    #[test]
+    fn distribute_fused_results_run_sizes() {
+        for run in [1usize, 8, 64] {
+            let rids: Vec<String> = (0..run).map(|i| format!("r{i}")).collect();
+            let refs: Vec<&str> = rids.iter().map(String::as_str).collect();
+            let mut results = mk_results(&refs);
+            let slice = results.drain(..run).collect::<Vec<_>>();
+            assert_eq!(slice.len(), run);
+            assert!(results.is_empty());
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn fused_publishers_receive_disjoint_result_sets() {
+        let state = BrokerRuntime::new(BrokerConfig::default())
+            .unwrap()
+            .app_state(Arc::new(AtomicBool::new(true)), None);
+        let engine = state.topics.engine_for(Some("fuse")).await.unwrap();
+        let lane = Arc::new(TopicCommitLane::new());
+        let barrier = Arc::new(Barrier::new(16));
+        let mut handles = Vec::new();
+        for i in 0..16u8 {
+            let engine = engine.clone();
+            let lane = lane.clone();
+            let barrier = barrier.clone();
+            handles.push(tokio::spawn(async move {
+                barrier.wait().await;
+                let rid = format!("pub{i}");
+                let (results, _) = lane
+                    .commit(&engine, vec![queued(&rid, &format!("k{i}"))])
+                    .await;
+                (rid, results)
+            }));
+        }
+        let mut seen = HashSet::new();
+        for h in handles {
+            let (rid, results) = h.await.unwrap();
+            assert_eq!(results.len(), 1);
+            assert_eq!(results[0].0, rid);
+            assert!(seen.insert(results[0].0.clone()));
+        }
+        assert_eq!(seen.len(), 16);
     }
 
     #[tokio::test]
