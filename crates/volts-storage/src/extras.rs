@@ -38,6 +38,12 @@ pub enum ProducerCheck {
     OutcomeUnknown,
 }
 
+#[derive(Debug, Clone, Default)]
+struct ProducerState {
+    high_water: u64,
+    by_seq: HashMap<u64, (u64, String, String)>,
+}
+
 /// Bounded window of the last [`PRODUCER_WINDOW`] client producer writes plus each
 /// producer's high-water sequence, so a retried publish is recognized after a lost
 /// acknowledgement, a restart, a checkpoint, or a failover to a replica.
@@ -45,8 +51,7 @@ pub enum ProducerCheck {
 #[serde(from = "ProducerWindowWire", into = "ProducerWindowWire")]
 pub struct ProducerWindow {
     writes: VecDeque<ProducedWrite>,
-    high_water: BTreeMap<String, u64>,
-    index: HashMap<(String, u64), (u64, String, String)>,
+    producers: HashMap<String, ProducerState>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -57,22 +62,39 @@ struct ProducerWindowWire {
     high_water: BTreeMap<String, u64>,
 }
 
+fn rebuild_producers(
+    writes: &VecDeque<ProducedWrite>,
+    high_water: &BTreeMap<String, u64>,
+) -> HashMap<String, ProducerState> {
+    let mut producers = HashMap::new();
+    for p in writes {
+        let state: &mut ProducerState = producers.entry(p.producer.clone()).or_default();
+        state.high_water = state.high_water.max(p.seq);
+        state
+            .by_seq
+            .insert(p.seq, (p.offset, p.key.clone(), p.digest.clone()));
+    }
+    for (producer, hw) in high_water {
+        let state = producers.entry(producer.clone()).or_default();
+        state.high_water = state.high_water.max(*hw);
+    }
+    producers
+}
+
+fn high_water_map(producers: &HashMap<String, ProducerState>) -> BTreeMap<String, u64> {
+    producers
+        .iter()
+        .filter(|(_, s)| s.high_water > 0)
+        .map(|(p, s)| (p.clone(), s.high_water))
+        .collect()
+}
+
 impl From<ProducerWindowWire> for ProducerWindow {
     fn from(w: ProducerWindowWire) -> Self {
-        let index = w
-            .writes
-            .iter()
-            .map(|p| {
-                (
-                    (p.producer.clone(), p.seq),
-                    (p.offset, p.key.clone(), p.digest.clone()),
-                )
-            })
-            .collect();
+        let producers = rebuild_producers(&w.writes, &w.high_water);
         Self {
             writes: w.writes,
-            high_water: w.high_water,
-            index,
+            producers,
         }
     }
 }
@@ -81,20 +103,21 @@ impl From<ProducerWindow> for ProducerWindowWire {
     fn from(w: ProducerWindow) -> Self {
         Self {
             writes: w.writes,
-            high_water: w.high_water,
+            high_water: high_water_map(&w.producers),
         }
     }
 }
 
 impl PartialEq for ProducerWindow {
     fn eq(&self, other: &Self) -> bool {
-        self.writes == other.writes && self.high_water == other.high_water
+        self.writes == other.writes
+            && high_water_map(&self.producers) == high_water_map(&other.producers)
     }
 }
 
 impl ProducerWindow {
     pub fn is_empty(&self) -> bool {
-        self.writes.is_empty() && self.high_water.is_empty()
+        self.writes.is_empty() && self.producers.is_empty()
     }
 
     pub fn len(&self) -> usize {
@@ -102,7 +125,10 @@ impl ProducerWindow {
     }
 
     pub fn check(&self, producer: &str, seq: u64, key: &str, digest: &str) -> ProducerCheck {
-        if let Some((offset, k, d)) = self.index.get(&(producer.to_string(), seq)) {
+        let Some(state) = self.producers.get(producer) else {
+            return ProducerCheck::New;
+        };
+        if let Some((offset, k, d)) = state.by_seq.get(&seq) {
             let same = k == key && (d.is_empty() || digest.is_empty() || d == digest);
             return if same {
                 ProducerCheck::Duplicate(*offset)
@@ -110,36 +136,47 @@ impl ProducerWindow {
                 ProducerCheck::Conflict(*offset)
             };
         }
-        if self.high_water.get(producer).is_some_and(|hw| seq <= *hw) {
+        if seq <= state.high_water {
             return ProducerCheck::OutcomeUnknown;
         }
         ProducerCheck::New
     }
 
     pub fn record(&mut self, producer: &str, seq: u64, offset: u64, key: &str, digest: &str) {
-        let hw = self.high_water.entry(producer.to_string()).or_insert(0);
-        *hw = (*hw).max(seq);
-        let digest = digest.to_string();
-        self.index.insert(
-            (producer.to_string(), seq),
-            (offset, key.to_string(), digest.clone()),
-        );
+        use std::collections::hash_map::Entry;
+
+        let digest_owned = digest.to_string();
+        let key_owned = key.to_string();
+        let producer_label = match self.producers.entry(producer.to_string()) {
+            Entry::Vacant(slot) => {
+                let owned = producer.to_string();
+                slot.insert(ProducerState::default());
+                owned
+            }
+            Entry::Occupied(e) => e.key().clone(),
+        };
+        let state = self.producers.get_mut(&producer_label).unwrap();
+        state.high_water = state.high_water.max(seq);
+        state
+            .by_seq
+            .insert(seq, (offset, key_owned.clone(), digest_owned.clone()));
         self.writes.push_back(ProducedWrite {
-            producer: producer.to_string(),
+            producer: producer_label,
             seq,
             offset,
-            key: key.to_string(),
-            digest,
+            key: key_owned,
+            digest: digest_owned,
         });
         while self.writes.len() > PRODUCER_WINDOW {
             if let Some(old) = self.writes.pop_front() {
-                let id = (old.producer, old.seq);
-                if self
-                    .index
-                    .get(&id)
-                    .is_some_and(|(o, _, _)| *o == old.offset)
-                {
-                    self.index.remove(&id);
+                if let Some(state) = self.producers.get_mut(&old.producer) {
+                    if state
+                        .by_seq
+                        .get(&old.seq)
+                        .is_some_and(|(o, _, _)| *o == old.offset)
+                    {
+                        state.by_seq.remove(&old.seq);
+                    }
                 }
             }
         }
@@ -322,5 +359,16 @@ mod tests {
             w.check("p", PRODUCER_WINDOW as u64 + 10, "k", digest),
             ProducerCheck::Duplicate(PRODUCER_WINDOW as u64 + 10)
         );
+    }
+
+    #[test]
+    fn producer_lookup_uses_borrowed_id_for_checks() {
+        let mut w = ProducerWindow::default();
+        w.record("long-producer-id", 1, 10, "k", "d");
+        assert_eq!(
+            w.check("long-producer-id", 1, "k", "d"),
+            ProducerCheck::Duplicate(10)
+        );
+        assert_eq!(w.check("long-producer-id", 2, "k", "d"), ProducerCheck::New);
     }
 }
