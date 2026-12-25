@@ -6,6 +6,7 @@ use std::sync::Arc;
 use volts_policy::Action;
 
 use crate::engine::SharedEngine;
+use crate::topic_commit::TopicCommitLane;
 
 /// Cap on cached positive `(action, topic)` grants per session.
 pub const GRANT_CACHE_LIMIT: usize = 128;
@@ -69,9 +70,11 @@ impl PositiveGrantCache {
     }
 }
 
-/// Cached topic engine for consecutive publishes on one resolved topic key.
+/// Cached publish handles for consecutive writes on one resolved topic key.
 #[derive(Clone)]
 pub struct PublishHotCache {
     pub topic: Arc<str>,
     pub engine: SharedEngine,
+    pub lane: Arc<TopicCommitLane>,
+    pub lane_fence: u64,
 }

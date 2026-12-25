@@ -67,6 +67,8 @@ pub struct TopicCommitLane {
     byte_admit: Arc<Semaphore>,
     worker: Mutex<Option<LaneWorker>>,
     worker_fence: AtomicU64,
+    shutdown: watch::Receiver<bool>,
+    worker_start: tokio::sync::Mutex<()>,
 }
 
 #[allow(dead_code)]
@@ -98,16 +100,22 @@ impl TopicCommitLane {
             .unwrap_or_default()
     }
 
-    fn needs_new_worker(&self, engine: &SharedEngine) -> bool {
+    fn needs_new_worker(&self, engine: &SharedEngine, worker: &Option<LaneWorker>) -> bool {
         let want = Self::engine_generation(engine);
-        let guard = self.worker.lock();
-        match guard.as_ref() {
+        match worker {
             None => true,
             Some(w) => w.join.is_finished() || w.engine_generation != want,
         }
     }
 
-    async fn new_worker(&self, engine: SharedEngine, shutdown: watch::Receiver<bool>) {
+    async fn start_worker_if_needed(&self, engine: SharedEngine, shutdown: watch::Receiver<bool>) {
+        let _lease = self.worker_start.lock().await;
+        {
+            let guard = self.worker.lock();
+            if !self.needs_new_worker(&engine, &guard) {
+                return;
+            }
+        }
         let engine_generation = Self::engine_generation(&engine);
         let _ = self.worker_fence.fetch_add(1, Ordering::AcqRel) + 1;
         let old = self.worker.lock().take();
@@ -131,22 +139,22 @@ impl TopicCommitLane {
         });
     }
 
-    pub(crate) async fn ensure_worker(
-        &self,
-        engine: &SharedEngine,
-        shutdown: watch::Receiver<bool>,
-    ) {
-        if self.needs_new_worker(engine) {
-            self.new_worker(engine.clone(), shutdown).await;
-        }
+    pub(crate) async fn ensure_worker(&self, engine: &SharedEngine) {
+        self.start_worker_if_needed(engine.clone(), self.shutdown.clone())
+            .await;
     }
 
-    pub async fn commit(self: &Arc<Self>, writes: Vec<QueuedWrite>) -> (Vec<WriteResult>, bool) {
+    pub async fn commit(
+        self: &Arc<Self>,
+        engine: &SharedEngine,
+        writes: Vec<QueuedWrite>,
+    ) -> (Vec<WriteResult>, bool) {
+        self.ensure_worker(engine).await;
         let bytes = writes
             .iter()
             .map(|w| w.bytes)
             .sum::<usize>()
-            .clamp(1, MAX_LANE_QUEUED_BYTES);
+            .clamp(1, MAX_HOLD_BYTES);
         let run_permit = self
             .run_admit
             .clone()
@@ -159,28 +167,42 @@ impl TopicCommitLane {
             .acquire_many_owned(bytes as u32)
             .await
             .expect("lane byte admit");
+        let mut enqueued = false;
         let (reply_tx, reply_rx) = oneshot::channel();
-        let msg = CommitMsg {
+        let mut msg = CommitMsg {
             enqueued: Instant::now(),
             writes,
             reply: reply_tx,
             _run: run_permit,
             _bytes: byte_permit,
         };
-        self.stats.queue_depth.fetch_add(1, Ordering::Relaxed);
-        let tx = {
-            let guard = self.worker.lock();
-            guard.as_ref().map(|w| w.tx.clone())
-        };
-        let Some(tx) = tx else {
-            self.stats.queue_depth.fetch_sub(1, Ordering::Relaxed);
-            return (Vec::new(), false);
-        };
-        if tx.send(msg).await.is_err() {
-            self.stats.queue_depth.fetch_sub(1, Ordering::Relaxed);
-            return (Vec::new(), false);
+        for attempt in 0..8 {
+            self.ensure_worker(engine).await;
+            if !enqueued {
+                self.stats.queue_depth.fetch_add(1, Ordering::Relaxed);
+                enqueued = true;
+            }
+            let tx = {
+                let guard = self.worker.lock();
+                guard.as_ref().map(|w| w.tx.clone())
+            };
+            let Some(tx) = tx else {
+                continue;
+            };
+            match tx.send(msg).await {
+                Ok(()) => return reply_rx.await.unwrap_or((Vec::new(), false)),
+                Err(send_err) => {
+                    msg = send_err.0;
+                    if attempt == 7 {
+                        if enqueued {
+                            self.stats.queue_depth.fetch_sub(1, Ordering::Relaxed);
+                        }
+                        return (Vec::new(), false);
+                    }
+                }
+            }
         }
-        reply_rx.await.unwrap_or((Vec::new(), false))
+        (Vec::new(), false)
     }
 }
 
@@ -202,10 +224,29 @@ async fn drain_owner(
             break;
         }
 
-        let age_left = backlog
-            .front()
-            .map(|p| MAX_QUEUE_AGE.saturating_sub(p.enqueued.elapsed()))
-            .filter(|left| *left > Duration::ZERO);
+        tokio::task::yield_now().await;
+        while let Ok(msg) = rx.try_recv() {
+            enqueue_commit(&stats, &mut backlog, msg);
+        }
+
+        while !backlog.is_empty() {
+            let oldest_age = backlog
+                .front()
+                .map(|p| p.enqueued.elapsed())
+                .unwrap_or_default();
+            stats
+                .oldest_queue_age_us
+                .store(oldest_age.as_micros() as u64, Ordering::Relaxed);
+            let batches = take_batches(&mut backlog, oldest_age);
+            if batches.is_empty() {
+                break;
+            }
+            stats
+                .last_batch_sessions
+                .store(batches.len(), Ordering::Relaxed);
+            drain_batches(&engine, batches).await;
+            stats.queue_depth.store(backlog.len(), Ordering::Relaxed);
+        }
 
         tokio::select! {
             changed = shutdown.changed() => {
@@ -215,49 +256,16 @@ async fn drain_owner(
             }
             maybe = rx.recv() => {
                 match maybe {
-                    Some(msg) => {
-                        stats.queue_depth.fetch_sub(1, Ordering::Relaxed);
-                        backlog.push_back(PendingRun {
-                            enqueued: msg.enqueued,
-                            writes: msg.writes,
-                            reply: msg.reply,
-                        });
-                    }
+                    Some(msg) => enqueue_commit(&stats, &mut backlog, msg),
                     None => break,
                 }
             }
-            _ = tokio::time::sleep(age_left.unwrap_or(MAX_QUEUE_AGE)), if age_left.is_some() => {}
         }
-
-        if backlog.is_empty() {
-            continue;
-        }
-        let oldest_age = backlog
-            .front()
-            .map(|p| p.enqueued.elapsed())
-            .unwrap_or_default();
-        stats
-            .oldest_queue_age_us
-            .store(oldest_age.as_micros() as u64, Ordering::Relaxed);
-        let batches = take_batches(&mut backlog, oldest_age);
-        if batches.is_empty() {
-            continue;
-        }
-        stats
-            .last_batch_sessions
-            .store(batches.len(), Ordering::Relaxed);
-        drain_batches(&engine, batches).await;
-        stats.queue_depth.store(backlog.len(), Ordering::Relaxed);
     }
 
     // Shutdown or fence: still answer anything already admitted.
     while let Ok(msg) = rx.try_recv() {
-        stats.queue_depth.fetch_sub(1, Ordering::Relaxed);
-        backlog.push_back(PendingRun {
-            enqueued: msg.enqueued,
-            writes: msg.writes,
-            reply: msg.reply,
-        });
+        enqueue_commit(&stats, &mut backlog, msg);
     }
     while !backlog.is_empty() {
         let oldest_age = backlog
@@ -270,6 +278,15 @@ async fn drain_owner(
         }
         drain_batches(&engine, batches).await;
     }
+}
+
+fn enqueue_commit(stats: &LaneStats, backlog: &mut VecDeque<PendingRun>, msg: CommitMsg) {
+    stats.queue_depth.fetch_sub(1, Ordering::Relaxed);
+    backlog.push_back(PendingRun {
+        enqueued: msg.enqueued,
+        writes: msg.writes,
+        reply: msg.reply,
+    });
 }
 
 async fn drain_batches(engine: &SharedEngine, batches: Vec<PendingRun>) {
@@ -327,7 +344,7 @@ fn take_batches(queue: &mut VecDeque<PendingRun>, oldest_age: Duration) -> Vec<P
     out
 }
 
-fn new_lane() -> Arc<TopicCommitLane> {
+fn new_lane(shutdown: watch::Receiver<bool>) -> Arc<TopicCommitLane> {
     Arc::new(TopicCommitLane {
         stats: Arc::new(LaneStats {
             last_batch_sessions: AtomicUsize::new(0),
@@ -338,6 +355,8 @@ fn new_lane() -> Arc<TopicCommitLane> {
         byte_admit: Arc::new(Semaphore::new(MAX_LANE_QUEUED_BYTES)),
         worker: Mutex::new(None),
         worker_fence: AtomicU64::new(0),
+        shutdown,
+        worker_start: tokio::sync::Mutex::new(()),
     })
 }
 
@@ -372,7 +391,7 @@ impl TopicCommitLanes {
         let lane = {
             let mut guard = self.map.lock();
             if !guard.contains_key(&topic_key) {
-                let lane = new_lane();
+                let lane = new_lane(self.shutdown.clone());
                 guard.insert(
                     topic_key.clone(),
                     HotLane {
@@ -387,7 +406,7 @@ impl TopicCommitLanes {
             }
             hot.lane.clone()
         };
-        lane.ensure_worker(&engine, self.shutdown.clone()).await;
+        lane.ensure_worker(&engine).await;
         lane
     }
 }
@@ -469,6 +488,7 @@ mod tests {
         let barrier = Arc::new(Barrier::new(n));
         let mut handles = Vec::new();
         for i in 0..n {
+            let engine = engine.clone();
             let lane = lane.clone();
             let barrier = barrier.clone();
             handles.push(tokio::spawn(async move {
@@ -481,7 +501,7 @@ mod tests {
                         queued(&format!("r{i}b"), &format!("k{i}b")),
                     ]
                 };
-                lane.commit(writes).await
+                lane.commit(&engine, writes).await
             }));
         }
         let mut offsets = Vec::new();
@@ -540,12 +560,14 @@ mod tests {
         let _ = gate.lock().unwrap().recv();
 
         let lane_c = lane.clone();
-        let waiter = tokio::spawn(async move { lane_c.commit(vec![queued("mid", "kmid")]).await });
+        let eng_c = engine.clone();
+        let waiter =
+            tokio::spawn(async move { lane_c.commit(&eng_c, vec![queued("mid", "kmid")]).await });
         tokio::time::sleep(Duration::from_millis(20)).await;
         waiter.abort();
         drop(blocker);
         tokio::time::sleep(Duration::from_millis(50)).await;
-        let (results, _) = lane.commit(vec![queued("after", "kafter")]).await;
+        let (results, _) = lane.commit(&engine, vec![queued("after", "kafter")]).await;
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].0, "after");
     }
@@ -566,7 +588,7 @@ mod tests {
         let lane2 = lanes.lane_for("promo", engine.clone()).await;
         assert!(lane2.fence() > fence0);
         let (results, _) = lane2
-            .commit(vec![queued("r1", "k1"), queued("r2", "k2")])
+            .commit(&engine, vec![queued("r1", "k1"), queued("r2", "k2")])
             .await;
         assert_eq!(results.len(), 2);
     }
@@ -580,8 +602,9 @@ mod tests {
         let lane = lanes.lane_for("sd", engine.clone()).await;
         let (tx, rx) = oneshot::channel();
         let lane_c = lane.clone();
+        let eng = engine.clone();
         let pending = tokio::spawn(async move {
-            let (results, _) = lane_c.commit(vec![queued("p", "kp")]).await;
+            let (results, _) = lane_c.commit(&eng, vec![queued("p", "kp")]).await;
             let _ = tx.send(results.len());
         });
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -638,12 +661,15 @@ mod tests {
         let barrier = Arc::new(Barrier::new(16));
         let mut handles = Vec::new();
         for i in 0..16u8 {
+            let engine = engine.clone();
             let lane = lane.clone();
             let barrier = barrier.clone();
             handles.push(tokio::spawn(async move {
                 barrier.wait().await;
                 let rid = format!("pub{i}");
-                let (results, _) = lane.commit(vec![queued(&rid, &format!("k{i}"))]).await;
+                let (results, _) = lane
+                    .commit(&engine, vec![queued(&rid, &format!("k{i}"))])
+                    .await;
                 (rid, results)
             }));
         }
@@ -666,7 +692,7 @@ mod tests {
         let engine = state.topics.engine_for(Some("orders")).await.unwrap();
         let lane = lanes.lane_for("orders", engine.clone()).await;
         let (via_lane, _) = lane
-            .commit(vec![queued("a", "k1"), queued("b", "k2")])
+            .commit(&engine, vec![queued("a", "k1"), queued("b", "k2")])
             .await;
         let mut direct_writes = vec![queued("c", "k3"), queued("d", "k4")];
         let mut direct = Vec::new();

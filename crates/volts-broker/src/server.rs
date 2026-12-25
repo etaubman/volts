@@ -64,7 +64,7 @@ use crate::service_state::ServiceState;
 use crate::subscriber_delivery::{
     is_protected_topic, DeliverySink, Kicked, SlowClientKick, SlowClientPolicy,
 };
-use crate::topic_commit::TopicCommitLanes;
+use crate::topic_commit::{TopicCommitLane, TopicCommitLanes};
 use crate::topic_registry::TopicRegistry;
 use crate::transport::{TlsReloader, TransportCounters};
 use crate::view_build::activate_live_views;
@@ -2462,12 +2462,8 @@ impl Session {
             jobs.iter().map(|j| j.receipt_floor).collect();
         let results_base = results.len();
         self.pipeline.mark(PublishPipelineStage::OwnerStart);
-        let lane = self
-            .state
-            .commit_lanes
-            .lane_for(topic.as_ref(), eng_arc.clone())
-            .await;
-        let (run_results, durable) = lane.commit(jobs).await;
+        let lane = self.publish_lane_for(&topic, eng_arc.clone()).await;
+        let (run_results, durable) = lane.commit(&eng_arc, jobs).await;
         results.extend(run_results);
         let replicated = durable && self.state.replication.sync_ack().is_some();
         let mut strict_receipt_timeouts: HashMap<String, (u64, ReceiptLevel, ReceiptLevel)> =
@@ -2723,12 +2719,34 @@ impl Session {
                 return Ok(c.engine.clone());
             }
         }
-        let engine = self.engine(topic.as_ref()).await?;
+        self.engine(topic.as_ref()).await
+    }
+
+    async fn publish_lane_for(
+        &mut self,
+        topic: &Arc<str>,
+        engine: SharedEngine,
+    ) -> Arc<TopicCommitLane> {
+        if let Some(c) = &self.publish_hot {
+            if c.topic.as_ref() == topic.as_ref()
+                && Arc::ptr_eq(&c.engine, &engine)
+                && c.lane.fence() == c.lane_fence
+            {
+                return c.lane.clone();
+            }
+        }
+        let lane = self
+            .state
+            .commit_lanes
+            .lane_for(topic.as_ref(), engine.clone())
+            .await;
         self.publish_hot = Some(PublishHotCache {
             topic: topic.clone(),
-            engine: engine.clone(),
+            engine,
+            lane: lane.clone(),
+            lane_fence: lane.fence(),
         });
-        Ok(engine)
+        lane
     }
 
     /// [`Self::engine`], answering `rid` with the error when the topic will not open.
