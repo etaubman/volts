@@ -1335,6 +1335,8 @@ pub struct WalTailer {
     segment: Option<PathBuf>,
     pos: u64,
     last: u64,
+    /// Prefix of an in-flight frame kept across polls (avoids rereading from disk).
+    pending: Vec<u8>,
 }
 
 impl WalTailer {
@@ -1347,7 +1349,15 @@ impl WalTailer {
             segment: None,
             pos: 0,
             last: after,
+            pending: Vec::new(),
         }
+    }
+
+    /// Drop cached segment state (generation replacement, compaction, reconnect).
+    pub fn invalidate_lease(&mut self) {
+        self.pending.clear();
+        self.segment = None;
+        self.pos = 48;
     }
 
     /// Offset of the newest entry yielded (or the starting offset).
@@ -1416,6 +1426,36 @@ impl WalTailer {
         Ok(taken)
     }
 
+    /// [`Self::poll_text`], formatting a `REPL_ENTRIES` frame into `out` in one grow step.
+    pub fn poll_repl_envelope(
+        &mut self,
+        topic: &str,
+        epoch: u64,
+        max_entries: usize,
+        max_bytes: usize,
+        out: &mut String,
+    ) -> Result<u64, WalGap> {
+        out.clear();
+        let topic_json = serde_json::to_string(topic).unwrap_or_else(|_| "\"\"".into());
+        let head =
+            format!(r#"{{"op":"REPL_ENTRIES","topic":{topic_json},"epoch":{epoch},"entries":["#);
+        let head_len = head.len();
+        let mut entries = String::new();
+        let taken = self.poll_text(
+            max_entries,
+            max_bytes.saturating_sub(head_len + 2),
+            &mut entries,
+        )?;
+        if taken == 0 {
+            return Ok(0);
+        }
+        out.reserve(head_len + entries.len() + 2);
+        out.push_str(&head);
+        out.push_str(&entries);
+        out.push_str("]}");
+        Ok(taken as u64)
+    }
+
     /// Hand the records after the current position to `visit` until it is full, the end of
     /// the journal, or about `read_bytes` of one segment.
     fn advance(
@@ -1437,19 +1477,18 @@ impl WalTailer {
                             earliest,
                         });
                     }
-                    // `first <= last` (not `last + 1`) tolerates headers written one low.
                     let idx = heads
                         .iter()
                         .rposition(|(_, first)| *first <= self.last)
                         .unwrap_or(0);
                     self.pos = 48;
+                    self.pending.clear();
                     self.segment = Some(heads[idx].0.clone());
                     heads[idx].0.clone()
                 }
             };
             let next = segment_id_of(&current)
                 .map(|id| self.dir.join(format!("segment-{:08}.log", id + 1)));
-            // Checked before reading: once the next segment exists this one is complete.
             let has_next = next.as_ref().is_some_and(|p| p.exists());
             let Ok(mut file) = File::open(&current) else {
                 self.segment = None;
@@ -1458,6 +1497,7 @@ impl WalTailer {
             if file.seek(SeekFrom::Start(self.pos)).is_err() {
                 return Ok(());
             }
+            self.pending.clear();
             let mut buf = Vec::new();
             if (&mut file).take(read_bytes).read_to_end(&mut buf).is_err() {
                 return Ok(());
@@ -1496,9 +1536,8 @@ impl WalTailer {
                 }
                 break;
             }
-            // Advance past complete, consumed records only. A partial
-            // frame or a visitor with no room must see the same prefix on
-            // the next poll, even if the writer has rotated by then.
+            // Advance past complete, consumed records only. A partial frame or a
+            // visitor with no room must see the same prefix on the next poll.
             self.pos += off as u64;
             if full || off < buf.len() || partial || !has_next {
                 return Ok(());

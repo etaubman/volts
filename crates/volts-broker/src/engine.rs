@@ -3272,6 +3272,11 @@ impl Engine {
     /// Apply one entry from the primary's journal at the primary's offset. Returns whether
     /// it was applied (`false` for non-applied records and offsets already held).
     pub fn apply_replicated(&mut self, entry: &JournalEntry) -> Result<bool, VoltsError> {
+        self.apply_replicated_owned(entry.clone())
+    }
+
+    /// Apply one journaled entry from the primary, taking ownership of payload and mutation.
+    pub fn apply_replicated_owned(&mut self, entry: JournalEntry) -> Result<bool, VoltsError> {
         if !matches!(entry.outcome, JournalOutcome::Applied { .. }) {
             return Ok(false);
         }
@@ -3289,52 +3294,53 @@ impl Engine {
         let ttl = entry
             .expire_at_ns
             .map(|at| Duration::from_nanos(at.saturating_sub(DurableLane::now_ns())));
-        let data = match entry.mutation {
+        let is_expire = matches!(entry.mutation, StateMutation::Expire { .. });
+        let is_evict = matches!(entry.mutation, StateMutation::Evict { .. });
+        let mutation = entry.mutation;
+        let producer_key = mutation.key().map(|k| k.to_string());
+        let data = match &mutation {
             StateMutation::Delete { .. }
             | StateMutation::DeleteIf { .. }
             | StateMutation::Expire { .. }
             | StateMutation::Evict { .. } => None,
-            _ => entry.payload.clone(),
+            _ => entry.payload,
         };
         let producer = entry
             .producer_id
             .strip_prefix(CLIENT_PRODUCER_PREFIX)
             .map(|id| (id, entry.producer_seq));
-        // The primary's commit time, so timestamp bookmarks resolve the same way on a
-        // promoted replica (including one that caught up long after the writes).
+        let producer_digest = if entry.request_digest.is_empty() {
+            volts_storage::ProducerLedger::digest_mutation(&mutation)
+        } else {
+            entry.request_digest
+        };
+        let ingest_ns = entry.ingest_ns;
+        let offset = entry.offset;
         self.commit_one(
-            entry.offset,
-            entry.mutation.clone(),
+            offset,
+            mutation,
             data,
             ttl,
             producer,
-            Some(entry.ingest_ns).filter(|t| *t > 0),
+            Some(ingest_ns).filter(|t| *t > 0),
         )?;
-        if let (Some((id, seq)), Some(key)) = (producer, entry.mutation.key()) {
-            let digest = if entry.request_digest.is_empty() {
-                volts_storage::ProducerLedger::digest_mutation(&entry.mutation)
-            } else {
-                entry.request_digest.clone()
-            };
-            self.producers.record(id, seq, entry.offset, key, &digest);
+        if let (Some((id, seq)), Some(key)) = (producer, producer_key.as_deref()) {
+            self.producers
+                .record(id, seq, offset, key, &producer_digest);
         }
-        if self.state.committed_offset() != entry.offset {
+        if self.state.committed_offset() != offset {
             return Err(VoltsError::Coded {
                 code: ErrorCode::CorruptLog,
-                message: format!("replica could not apply primary offset {}", entry.offset),
+                message: format!("replica could not apply primary offset {offset}"),
                 retryable: false,
             });
         }
-        match entry.mutation {
-            StateMutation::Expire { .. } => {
-                self.counters.expired.fetch_add(1, Ordering::Relaxed);
-                self.expired += 1;
-            }
-            StateMutation::Evict { .. } => {
-                self.counters.evicted.fetch_add(1, Ordering::Relaxed);
-                self.evicted += 1;
-            }
-            _ => {}
+        if is_expire {
+            self.counters.expired.fetch_add(1, Ordering::Relaxed);
+            self.expired += 1;
+        } else if is_evict {
+            self.counters.evicted.fetch_add(1, Ordering::Relaxed);
+            self.evicted += 1;
         }
         Ok(true)
     }
