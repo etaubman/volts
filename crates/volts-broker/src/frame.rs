@@ -19,6 +19,8 @@ pub(crate) const VECTORED_BODY_BYTES: usize = 16 * 1024;
 #[derive(Debug, Clone)]
 pub struct OutFrame {
     repr: Repr,
+    /// Subscription id when known without materializing the frame body.
+    delivery_sid: Option<Arc<str>>,
     /// SOW key of a keyed change (UPSERT or REMOVE), for latest-by-key slow-client holds.
     change_key: Option<Arc<str>>,
     /// Commit offset of a change frame (`0`: not a change), for resume cursors.
@@ -114,6 +116,7 @@ impl OutFrame {
     pub fn from_text(text: String) -> Self {
         Self {
             repr: Repr::Text(text),
+            delivery_sid: None,
             change_key: None,
             offset: 0,
             delta: false,
@@ -121,7 +124,11 @@ impl OutFrame {
     }
 
     pub fn from_value(value: &Value) -> Self {
-        Self::from_text(serde_json::to_string(value).unwrap_or_else(|_| "{}".into()))
+        let delivery_sid = value.get("sid").and_then(|v| v.as_str()).map(Arc::from);
+        let mut frame =
+            Self::from_text(serde_json::to_string(value).unwrap_or_else(|_| "{}".into()));
+        frame.delivery_sid = delivery_sid;
+        frame
     }
 
     /// `{"op":"<op>","sid":<sid>,"epoch":<e>,"dseq":"<d>",` followed by the shared `body`.
@@ -132,6 +139,7 @@ impl OutFrame {
         dseq: u64,
         body: Arc<str>,
     ) -> Self {
+        let delivery_sid = serde_json::from_str::<String>(sid_json).ok().map(Arc::from);
         Self {
             repr: Repr::Spliced {
                 op,
@@ -140,6 +148,7 @@ impl OutFrame {
                 dseq,
                 body,
             },
+            delivery_sid,
             change_key: None,
             offset: 0,
             delta: false,
@@ -148,11 +157,13 @@ impl OutFrame {
 
     /// The object `rest` with `sum` as its first member, `checksum`.
     pub(crate) fn checksummed(sum: Arc<LazyChecksum>, rest: &Value) -> Self {
+        let sid = rest.get("sid").and_then(|v| v.as_str()).map(Arc::from);
         let mut frame = Self::from_value(rest);
         if let Repr::Text(text) = frame.repr {
             let rest = text.get(1..).unwrap_or("}").to_string();
             frame.repr = Repr::Checksummed { sum, rest };
         }
+        frame.delivery_sid = sid;
         frame
     }
 
@@ -245,14 +256,21 @@ impl OutFrame {
         self.len() == 0
     }
 
+    /// Subscription id without parsing grouped-view checksum bodies.
+    pub fn delivery_sid(&self) -> Option<&str> {
+        self.delivery_sid.as_deref()
+    }
+
     /// The subscription a frame belongs to, if any.
     pub fn sid(&self) -> Option<String> {
-        match &self.repr {
-            Repr::Spliced { sid_json, .. } => serde_json::from_str(sid_json).ok(),
-            Repr::Text(_) | Repr::Checksummed { .. } => {
-                self.to_value().get("sid")?.as_str().map(str::to_string)
-            }
-        }
+        self.delivery_sid()
+            .map(str::to_string)
+            .or_else(|| match &self.repr {
+                Repr::Spliced { sid_json, .. } => serde_json::from_str(sid_json).ok(),
+                Repr::Text(_) | Repr::Checksummed { .. } => {
+                    self.to_value().get("sid")?.as_str().map(str::to_string)
+                }
+            })
     }
 
     /// Key of an UPSERT frame (used for latest-by-key coalescing).
@@ -288,7 +306,7 @@ impl OutFrame {
                 write_head(out, op, sid_json, *epoch, *dseq);
                 out.extend_from_slice(body.as_bytes());
             }
-            Repr::Checksummed { sum, rest } => write_checksummed(out, sum, rest),
+            Repr::Checksummed { sum, rest, .. } => write_checksummed(out, sum, rest),
         }
     }
 
@@ -320,7 +338,7 @@ impl OutFrame {
                     WsChunk::Copied
                 }
             }
-            Repr::Checksummed { sum, rest } => {
+            Repr::Checksummed { sum, rest, .. } => {
                 write_checksummed(out, &sum, &rest);
                 WsChunk::Copied
             }
@@ -493,6 +511,20 @@ mod tests {
         let rm = splice("REMOVE", "\"s\"", 2, 3, &remove_body(8, "\"k\"", "DELETE"));
         let v: Value = serde_json::from_str(&rm).unwrap();
         assert_eq!(v["reason"], "DELETE");
+    }
+
+    #[test]
+    fn checksummed_delivery_sid_without_parsing_checksum_body() {
+        let sum = LazyChecksum::ready("abc".repeat(64));
+        let rest = json!({
+            "op": "VIEW_GROUPED",
+            "sid": "sub-77",
+            "epoch": 1,
+            "dseq": "2",
+            "offset": "9",
+        });
+        let frame = OutFrame::checksummed(Arc::new(sum), &rest);
+        assert_eq!(frame.delivery_sid(), Some("sub-77"));
     }
 
     #[test]

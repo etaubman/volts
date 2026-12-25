@@ -13,6 +13,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -26,6 +27,11 @@ use crate::metrics::Counters;
 use crate::service_state::ServiceState;
 
 const STATE_FILE: &str = "auth_state.json";
+
+struct EnforceWait {
+    revision: u64,
+    remaining: AtomicUsize,
+}
 
 /// Bearer token for the admin listener. Never printed; compared by digest.
 #[derive(Clone)]
@@ -99,6 +105,7 @@ pub struct AuthHub {
     required: AtomicBool,
     revision: watch::Sender<u64>,
     sessions: Mutex<HashMap<String, Arc<SessionAuth>>>,
+    enforce_wait: Mutex<Option<EnforceWait>>,
     enforced: Notify,
     changes: tokio::sync::Mutex<()>,
     path: Option<PathBuf>,
@@ -146,6 +153,7 @@ impl AuthHub {
             revision: watch::channel(live.revision()).0,
             live: RwLock::new(live),
             sessions: Mutex::new(HashMap::new()),
+            enforce_wait: Mutex::new(None),
             enforced: Notify::new(),
             changes: tokio::sync::Mutex::new(()),
             path,
@@ -180,16 +188,18 @@ impl AuthHub {
         let specs = volts_policy::parse_auth_file(&bytes)
             .map_err(|e| format!("{}: {e}", file.display()))?;
         *self.file_stamp.lock() = stamp;
-        let mut probe = self.live.read().clone();
-        let before = probe.revision();
-        if probe.sync_principals(specs.clone())? == before {
-            return Ok(json!({"changed": false, "revision": before}));
+        let base_revision = self.revision();
+        let mut candidate = self.live.read().clone();
+        candidate.sync_principals(specs.clone())?;
+        if candidate == *self.live.read() {
+            return Ok(json!({"changed": false, "revision": base_revision}));
         }
         let ids: Vec<&str> = specs.iter().map(|s| s.id.as_str()).collect();
         let detail = json!({"file": file.display().to_string(), "principals": ids});
+        let staged = candidate;
         let mut out = self
             .change("auth.file_reloaded", detail, move |live| {
-                live.sync_principals(specs)
+                live.apply_staged(base_revision, staged)
             })
             .await?;
         out["changed"] = json!(true);
@@ -261,14 +271,65 @@ impl AuthHub {
     }
 
     pub fn unregister(&self, session_id: &str) {
-        self.sessions.lock().remove(session_id);
+        let slot = self.sessions.lock().remove(session_id);
+        if let Some(slot) = slot {
+            self.release_enforce_slot(&slot);
+        }
         self.enforced.notify_waiters();
     }
 
     /// A session has applied `revision`.
     pub fn applied(&self, slot: &SessionAuth, revision: u64) {
+        let before = slot.seen.load(Ordering::Acquire);
         slot.seen.fetch_max(revision, Ordering::AcqRel);
+        let after = slot.seen.load(Ordering::Acquire);
+        if let Some(wait) = self.enforce_wait.lock().as_ref() {
+            if before < wait.revision && after >= wait.revision {
+                self.decrement_enforce_remaining(wait);
+            }
+        }
         self.enforced.notify_waiters();
+    }
+
+    fn release_enforce_slot(&self, slot: &SessionAuth) {
+        let guard = self.enforce_wait.lock();
+        let Some(wait) = guard.as_ref() else {
+            return;
+        };
+        if slot.seen.load(Ordering::Acquire) < wait.revision {
+            self.decrement_enforce_remaining(wait);
+        }
+    }
+
+    fn decrement_enforce_remaining(&self, wait: &EnforceWait) {
+        if wait.remaining.fetch_sub(1, Ordering::AcqRel) == 1 {
+            self.enforced.notify_waiters();
+        }
+    }
+
+    fn begin_enforce_wait(&self, revision: u64) {
+        let remaining = self
+            .sessions
+            .lock()
+            .values()
+            .filter(|s| s.seen.load(Ordering::Acquire) < revision)
+            .count();
+        *self.enforce_wait.lock() = Some(EnforceWait {
+            revision,
+            remaining: AtomicUsize::new(remaining),
+        });
+    }
+
+    fn pending_enforce(&self) -> usize {
+        self.enforce_wait
+            .lock()
+            .as_ref()
+            .map(|w| w.remaining.load(Ordering::Acquire))
+            .unwrap_or(0)
+    }
+
+    fn finish_enforce_wait(&self) {
+        *self.enforce_wait.lock() = None;
     }
 
     /// Structured audit record plus a log line.
@@ -306,31 +367,22 @@ impl AuthHub {
         self.required.store(next.required(), Ordering::Release);
         *self.live.write() = next;
         auth.revisions.fetch_add(1, Ordering::Relaxed);
+        self.begin_enforce_wait(revision);
         self.revision.send_replace(revision);
         self.audit("admin", action, "auth_revision", &detail);
 
         let started = tokio::time::Instant::now();
         let deadline = started + ENFORCE_WAIT;
-        let (checked, pending) = loop {
-            // Register before counting. Otherwise the last session could
-            // report progress between the count and the start of the wait,
-            // leaving the administrator blocked until the deadline.
+        let checked = self.sessions.lock().len();
+        let mut pending = self.pending_enforce();
+        while pending > 0 && tokio::time::Instant::now() < deadline {
             let notified = self.enforced.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
-            let (checked, pending) = {
-                let sessions = self.sessions.lock();
-                let pending = sessions
-                    .values()
-                    .filter(|s| s.seen.load(Ordering::Acquire) < revision)
-                    .count();
-                (sessions.len(), pending)
-            };
-            if pending == 0 || tokio::time::Instant::now() >= deadline {
-                break (checked, pending);
-            }
             let _ = tokio::time::timeout_at(deadline, notified).await;
-        };
+            pending = self.pending_enforce();
+        }
+        self.finish_enforce_wait();
         Ok(json!({
             "revision": revision,
             "enforced": pending == 0,
@@ -381,4 +433,66 @@ fn persist(path: &Path, live: &LiveAuth) -> std::io::Result<()> {
         std::fs::File::open(dir)?.sync_all()?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    use crate::metrics::Counters;
+    use crate::service_state::ServiceState;
+    use volts_policy::{PrincipalSpec, Role};
+
+    fn hub() -> AuthHub {
+        AuthHub::open(
+            None,
+            Some(vec![PrincipalSpec {
+                id: "desk".into(),
+                tenant: "t".into(),
+                roles: vec![Role::Reader],
+                topics: vec!["*".into()],
+                tokens: vec!["tok".into()],
+                token_sha256: vec![],
+            }]),
+            Arc::new(Counters::default()),
+            Arc::new(ServiceState::default()),
+        )
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn enforce_counter_reports_unapplied_sessions() {
+        let hub = Arc::new(hub());
+        let (_slow, _) = hub.register("slow");
+        let out = hub
+            .change("test", json!({}), |live| {
+                live.revoke(&volts_policy::Revocation::Topic {
+                    principal: "desk".into(),
+                    topic: "secret".into(),
+                })
+            })
+            .await
+            .unwrap();
+        assert_eq!(out["sessionsPending"], 1);
+        assert_eq!(out["enforced"], false);
+    }
+
+    #[tokio::test]
+    async fn unregister_drops_a_pending_enforcement_slot() {
+        let hub = Arc::new(hub());
+        hub.register("gone");
+        hub.unregister("gone");
+        let out = hub
+            .change("test", json!({}), |live| {
+                live.revoke(&volts_policy::Revocation::Topic {
+                    principal: "desk".into(),
+                    topic: "secret".into(),
+                })
+            })
+            .await
+            .unwrap();
+        assert_eq!(out["sessionsPending"], 0);
+        assert_eq!(out["enforced"], true);
+    }
 }

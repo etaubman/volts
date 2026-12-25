@@ -36,7 +36,7 @@ use volts_instrument::{
     record_stage_instant, PipelineSample, PublishPipelineStage, PublishPipelineTelemetry,
 };
 use volts_model::{DeliveryMode, Filter, OrderRow, PatchOp};
-use volts_policy::{Action, Credential, PrincipalSpec, Revocation, RuntimeProfileConfig};
+use volts_policy::{Action, Credential, Denial, PrincipalSpec, Revocation, RuntimeProfileConfig};
 use volts_protocol::{
     decode_message, encode_frame, parse_command_owned, parse_expected_version, Command, Decoded,
     ProtocolLimits, PublishFrame, DEFAULT_LIMITS, WS_PATH,
@@ -888,11 +888,25 @@ async fn admin_policy(State(state): State<AppState>) -> Json<Value> {
 }
 
 async fn admin_audit(State(state): State<AppState>) -> Json<Value> {
-    let log = crate::sync::lock_unpoisoned(&state.service.audit);
-    Json(json!({
-        "entries": log.entries(),
-        "chainValid": log.verify_chain(),
-    }))
+    let cut = {
+        let log = crate::sync::lock_unpoisoned(&state.service.audit);
+        log.cut()
+    };
+    let response = tokio::task::spawn_blocking(move || {
+        let chain_valid = cut.verify_chain();
+        let entries: Vec<Value> = cut
+            .entries()
+            .iter()
+            .filter_map(|e| serde_json::to_value(e).ok())
+            .collect();
+        json!({
+            "entries": entries,
+            "chainValid": chain_valid,
+        })
+    })
+    .await
+    .unwrap_or_else(|_| json!({"entries": [], "chainValid": false}));
+    Json(response)
 }
 
 async fn admin_queues(State(state): State<AppState>) -> Json<Value> {
@@ -1563,6 +1577,23 @@ enum Flow {
     Close,
 }
 
+const GRANT_CACHE_LIMIT: usize = 128;
+
+#[derive(Default)]
+struct PositiveGrantCache {
+    hub_revision: u64,
+    entries: HashSet<(String, Arc<str>)>,
+}
+
+impl PositiveGrantCache {
+    fn reset_if_stale(&mut self, revision: u64) {
+        if self.hub_revision != revision {
+            self.entries.clear();
+            self.hub_revision = revision;
+        }
+    }
+}
+
 /// One owner of the WebSocket and of all subscription IDs on that socket.
 ///
 /// A bookmark read may reserve an ID in `preparing_sids` before registration.
@@ -1597,6 +1628,7 @@ struct Session {
     hello_revision: u64,
     /// Denials already audited (`action:topic`), so a retry loop does not flood the log.
     audited_denials: HashSet<String>,
+    grant_cache: PositiveGrantCache,
     /// `HELLO` capability `strict_receipt`: per-write `receipt` floors are enforced.
     strict_receipt: bool,
     delivery_rx: DeliveryRx,
@@ -1718,6 +1750,7 @@ pub(crate) async fn handle_socket(ws: WsStream, state: AppState) {
         auth_slot,
         hello_revision: 0,
         audited_denials: HashSet::new(),
+        grant_cache: PositiveGrantCache::default(),
         strict_receipt: false,
         delivery_rx,
         turn: Turn::start(),
@@ -1975,10 +2008,21 @@ impl Session {
         }
         let default_topic = self.state.topics.default_topic().to_string();
         let mut revoked = Vec::new();
-        for sid in &self.my_sids {
-            let topic = self.sid_topics.get(sid).unwrap_or(&default_topic);
-            if let Err(denial) = hub.authorize(self.cred.as_ref(), Action::Subscribe, topic) {
-                revoked.push((sid.clone(), topic.clone(), denial));
+        let checks: Vec<(String, String)> = self
+            .my_sids
+            .iter()
+            .map(|sid| {
+                let topic = self
+                    .sid_topics
+                    .get(sid)
+                    .cloned()
+                    .unwrap_or_else(|| default_topic.clone());
+                (sid.clone(), topic)
+            })
+            .collect();
+        for (sid, topic) in checks {
+            if let Err(denial) = self.authorize_entitled(Action::Subscribe, &topic) {
+                revoked.push((sid, topic, denial));
             }
         }
         if !revoked.is_empty() {
@@ -1992,7 +2036,7 @@ impl Session {
             }
             let gone: HashSet<&str> = revoked.iter().map(|(sid, _, _)| sid.as_str()).collect();
             while let Some(frame) = self.delivery_rx.try_recv() {
-                if !frame.sid().is_some_and(|sid| gone.contains(sid.as_str())) {
+                if !frame.delivery_sid().is_some_and(|sid| gone.contains(sid)) {
                     self.out.push(frame);
                 }
             }
@@ -2020,6 +2064,39 @@ impl Session {
         Flow::Continue
     }
 
+    fn authorize_entitled(&mut self, action: Action, topic: &str) -> Result<(), Denial> {
+        let hub = self.state.auth.clone();
+        if !hub.required() {
+            return Ok(());
+        }
+        let topic = if topic.is_empty() {
+            self.state.topics.default_topic().to_string()
+        } else {
+            topic.to_string()
+        };
+        let revision = hub.revision();
+        self.grant_cache.reset_if_stale(revision);
+        let topic_key = self.intern_topic(&topic);
+        let action_key = format!("{action:?}");
+        let cache_hit = self
+            .grant_cache
+            .entries
+            .contains(&(action_key.clone(), topic_key.clone()));
+        if cache_hit {
+            hub.check_session(self.cred.as_ref())?;
+            if hub.revision() == revision {
+                return Ok(());
+            }
+            self.grant_cache.entries.clear();
+        }
+        hub.authorize(self.cred.as_ref(), action, &topic)?;
+        if self.grant_cache.entries.len() >= GRANT_CACHE_LIMIT {
+            self.grant_cache.entries.clear();
+        }
+        self.grant_cache.entries.insert((action_key, topic_key));
+        Ok(())
+    }
+
     /// `Some(error frame)` when this session may not perform `action` on `topic` now.
     fn auth_denial(
         &mut self,
@@ -2033,11 +2110,11 @@ impl Session {
             return None;
         }
         let topic = if topic.is_empty() {
-            self.state.topics.default_topic()
+            self.state.topics.default_topic().to_string()
         } else {
-            topic
+            topic.to_string()
         };
-        let denial = hub.authorize(self.cred.as_ref(), action, topic).err()?;
+        let denial = self.authorize_entitled(action, &topic).err()?;
         let counters = &self.state.counters.auth;
         match action {
             Action::Write => counters.publish_denied.fetch_add(1, Ordering::Relaxed),
@@ -2678,6 +2755,7 @@ impl Session {
                 let hub = self.state.auth.clone();
                 // Read first: any change after this point re-checks the session.
                 self.hello_revision = hub.revision();
+                self.grant_cache = PositiveGrantCache::default();
                 self.strict_receipt = capabilities.iter().any(|c| c == "strict_receipt");
                 if hub.required() {
                     match hub.authenticate(hello_token.as_deref()) {

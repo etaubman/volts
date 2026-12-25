@@ -242,6 +242,14 @@ pub fn token_fingerprint(token: &str) -> String {
     hex::encode(Sha256::digest(token.as_bytes()))
 }
 
+fn index_tokens_by_owner(tokens: &BTreeMap<String, String>) -> BTreeMap<String, BTreeSet<String>> {
+    let mut out: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for (fp, owner) in tokens {
+        out.entry(owner.clone()).or_default().insert(fp.clone());
+    }
+    out
+}
+
 fn topic_matches(grant: &str, topic: &str) -> bool {
     match grant.strip_suffix('*') {
         Some(prefix) => topic.starts_with(prefix),
@@ -268,6 +276,7 @@ impl LiveAuth {
     /// revokes it. Explicit [`Self::upsert`] can restore access.
     pub fn sync_principals(&mut self, specs: Vec<PrincipalSpec>) -> Result<u64, String> {
         let mut next = self.clone();
+        let mut tokens_by_owner = index_tokens_by_owner(&next.tokens);
         let mut listed = BTreeSet::new();
         for spec in specs {
             if !listed.insert(spec.id.clone()) {
@@ -304,15 +313,26 @@ impl LiveAuth {
             if was_revoked {
                 next.principal_mut(&id)?.revoked = true;
             }
-            let dropped: Vec<String> = next
-                .tokens
+            let owned = tokens_by_owner.get(&id).cloned().unwrap_or_default();
+            let dropped: Vec<String> = owned
                 .iter()
-                .filter(|(fp, owner)| **owner == id && !keep.contains(*fp))
-                .map(|(fp, _)| fp.clone())
+                .filter(|fp| !keep.contains(*fp))
+                .cloned()
                 .collect();
-            for fp in dropped {
-                next.tokens.remove(&fp);
-                next.revoked_tokens.insert(fp);
+            for fp in &dropped {
+                next.tokens.remove(fp);
+                next.revoked_tokens.insert(fp.clone());
+            }
+            if let Some(set) = tokens_by_owner.get_mut(&id) {
+                for fp in &dropped {
+                    set.remove(fp);
+                }
+            }
+            for fp in &keep {
+                tokens_by_owner
+                    .entry(id.clone())
+                    .or_default()
+                    .insert(fp.clone());
             }
         }
         for id in next
@@ -459,6 +479,19 @@ impl LiveAuth {
             }
         }
         self.revision += 1;
+        Ok(self.revision)
+    }
+
+    /// Staged reconciliation against `base_revision`. Returns `Err` when live
+    /// state changed before the candidate could be published.
+    pub fn apply_staged(&mut self, base_revision: u64, staged: Self) -> Result<u64, String> {
+        if self.revision != base_revision {
+            return Err("auth state changed concurrently".into());
+        }
+        if self == &staged {
+            return Ok(self.revision);
+        }
+        *self = staged;
         Ok(self.revision)
     }
 
@@ -751,6 +784,54 @@ mod tests {
             })
             .is_err());
         assert!(!auth.describe().to_string().contains("\"t-1\""));
+    }
+
+    #[test]
+    fn sync_many_principals_matches_pairwise_token_drops() {
+        let mut baseline = LiveAuth::default();
+        let mut optimized = LiveAuth::default();
+        let n = 200;
+        let specs: Vec<PrincipalSpec> = (0..n)
+            .map(|i| PrincipalSpec {
+                id: format!("p{i}"),
+                tenant: "t".into(),
+                roles: vec![Role::Reader],
+                topics: vec!["orders.*".into()],
+                tokens: vec![format!("tok-{i}-a"), format!("tok-{i}-b")],
+                token_sha256: vec![],
+            })
+            .collect();
+        baseline.sync_principals(specs.clone()).unwrap();
+        optimized.sync_principals(specs).unwrap();
+        assert_eq!(baseline.describe(), optimized.describe());
+
+        let rotated: Vec<PrincipalSpec> = (0..n)
+            .map(|i| PrincipalSpec {
+                id: format!("p{i}"),
+                tenant: "t".into(),
+                roles: vec![Role::Reader],
+                topics: vec!["orders.*".into()],
+                tokens: vec![format!("tok-{i}-b"), format!("tok-{i}-c")],
+                token_sha256: vec![],
+            })
+            .collect();
+        baseline.sync_principals(rotated.clone()).unwrap();
+        optimized.sync_principals(rotated).unwrap();
+        assert_eq!(baseline.describe(), optimized.describe());
+        assert!(baseline.revoked_tokens.len() >= n);
+    }
+
+    #[test]
+    fn apply_staged_rejects_concurrent_revision() {
+        let mut auth = live();
+        let staged = auth.clone();
+        let base = auth.revision();
+        auth.revoke(&Revocation::Topic {
+            principal: "trader".into(),
+            topic: "fx.*".into(),
+        })
+        .unwrap();
+        assert!(auth.apply_staged(base, staged).is_err());
     }
 
     #[test]
