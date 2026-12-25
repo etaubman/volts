@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use serde_json::Value;
 use tokio::sync::mpsc::{self, error::TrySendError};
@@ -123,6 +124,36 @@ pub const DEFAULT_PROTECTED_BACKLOG: usize = 4_096;
 
 /// Default bound on bytes held behind full session queues, across one topic's subscriptions.
 pub const DEFAULT_TOPIC_HOLD_BYTES: usize = 256 * 1024 * 1024;
+
+/// Frames drained from a slow subscription's backlog during one foreground `offer` call.
+pub const FOREGROUND_DRAIN_FRAMES: usize = 32;
+/// Bytes drained from a slow subscription's backlog during one foreground `offer` call.
+pub const FOREGROUND_DRAIN_BYTES: usize = 32 * 1024;
+
+/// Frame and byte caps for one bounded backlog drain (engine tick or nested offer).
+#[derive(Debug, Clone, Copy)]
+pub struct DrainBudget {
+    pub max_frames: usize,
+    pub max_bytes: usize,
+    pub deadline: Option<Instant>,
+}
+
+impl DrainBudget {
+    pub fn foreground_offer() -> Self {
+        Self {
+            max_frames: FOREGROUND_DRAIN_FRAMES,
+            max_bytes: FOREGROUND_DRAIN_BYTES,
+            deadline: None,
+        }
+    }
+}
+
+/// Work completed by [`SlowClientState::drain_limited`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DrainMoved {
+    pub frames: usize,
+    pub bytes: usize,
+}
 
 impl Default for SlowClientPolicy {
     fn default() -> Self {
@@ -347,6 +378,12 @@ impl LatestByKey {
         self.next += 1;
         self.index.insert(key.clone(), self.next);
         self.order.insert(self.next, (key, frame));
+    }
+
+    fn peek_front(&self) -> Option<(u64, Arc<str>, &OutFrame)> {
+        self.order
+            .first_key_value()
+            .map(|(seq, (key, frame))| (*seq, key.clone(), frame))
     }
 
     fn pop_front(&mut self) -> Option<(u64, Arc<str>, OutFrame)> {
@@ -606,16 +643,32 @@ impl SlowClientState {
         SlowOutcome::Backlogged
     }
 
-    /// Move held messages to the queue while it has room. Returns how many moved.
-    pub fn drain(
+    fn budget_allows(len: usize, moved: &DrainMoved, budget: &DrainBudget) -> bool {
+        if moved.frames >= budget.max_frames {
+            return false;
+        }
+        if budget
+            .deadline
+            .is_some_and(|deadline| Instant::now() >= deadline)
+        {
+            return false;
+        }
+        moved.frames == 0 || len <= budget.max_bytes.saturating_sub(moved.bytes)
+    }
+
+    /// Move held messages to the queue while it has room, up to `budget` and leaving
+    /// `sink_reserve` free slots on `sink` for a frame about to be offered.
+    pub fn drain_limited(
         &mut self,
         outbound: &mut SubscriberOutbound,
         topic: &str,
         sink: &DeliverySink,
-    ) -> usize {
-        let mut moved = 0;
+        budget: DrainBudget,
+        sink_reserve: usize,
+    ) -> DrainMoved {
+        let mut moved = DrainMoved::default();
         // Nothing is taken from its place until the queue can take it.
-        while outbound.has_room(topic, sink) {
+        while outbound.has_room_reserving(topic, sink, sink_reserve) {
             let CatchupSegment {
                 changes,
                 sid_json,
@@ -634,9 +687,14 @@ impl SlowClientState {
                 *dseq,
                 key.clone(),
             );
+            let wire_len = frame.len();
+            if !Self::budget_allows(wire_len, &moved, &budget) {
+                break;
+            }
             match self.send(outbound, topic, frame, sink) {
                 Ok(()) => {
-                    moved += 1;
+                    moved.frames += 1;
+                    moved.bytes += wire_len;
                     self.segment.changes.pop_front();
                     self.segment.dseq += 1;
                     self.catchup_bytes -= bytes.min(self.catchup_bytes);
@@ -649,14 +707,21 @@ impl SlowClientState {
                 }
             }
         }
-        if !self.segment.changes.is_empty() || !outbound.has_room(topic, sink) {
+        if !self.segment.changes.is_empty()
+            || !outbound.has_room_reserving(topic, sink, sink_reserve)
+        {
             return moved;
         }
-        while let Some(frame) = self.catchup.pop_front() {
+        while let Some(frame) = self.catchup.front() {
             let len = frame.len();
+            if !Self::budget_allows(len, &moved, &budget) {
+                break;
+            }
+            let frame = self.catchup.pop_front().expect("front");
             match self.send(outbound, topic, frame, sink) {
                 Ok(()) => {
-                    moved += 1;
+                    moved.frames += 1;
+                    moved.bytes += len;
                     self.catchup_bytes -= len.min(self.catchup_bytes);
                     self.release(len);
                 }
@@ -670,11 +735,16 @@ impl SlowClientState {
                 }
             }
         }
-        while let Some(frame) = self.backlog.pop_front() {
+        while let Some(frame) = self.backlog.front() {
             let len = frame.len();
+            if !Self::budget_allows(len, &moved, &budget) {
+                break;
+            }
+            let frame = self.backlog.pop_front().expect("front");
             match self.send(outbound, topic, frame, sink) {
                 Ok(()) => {
-                    moved += 1;
+                    moved.frames += 1;
+                    moved.bytes += len;
                     self.release(len);
                 }
                 Err(Some(frame)) => {
@@ -687,14 +757,21 @@ impl SlowClientState {
                 }
             }
         }
-        while outbound.has_room(topic, sink) {
-            let Some((seq, key, frame)) = self.latest.pop_front() else {
+        while outbound.has_room_reserving(topic, sink, sink_reserve) {
+            let Some((_, _, frame)) = self.latest.peek_front() else {
                 break;
             };
             let len = frame.len();
+            if !Self::budget_allows(len, &moved, &budget) {
+                break;
+            }
+            let Some((seq, key, frame)) = self.latest.pop_front() else {
+                break;
+            };
             match self.send(outbound, topic, frame, sink) {
                 Ok(()) => {
-                    moved += 1;
+                    moved.frames += 1;
+                    moved.bytes += len;
                     self.release(len);
                 }
                 Err(Some(frame)) => {
@@ -708,6 +785,28 @@ impl SlowClientState {
             }
         }
         moved
+    }
+
+    /// Move held messages to the queue while it has room. Returns how many moved.
+    #[allow(dead_code)]
+    pub fn drain(
+        &mut self,
+        outbound: &mut SubscriberOutbound,
+        topic: &str,
+        sink: &DeliverySink,
+    ) -> usize {
+        self.drain_limited(
+            outbound,
+            topic,
+            sink,
+            DrainBudget {
+                max_frames: usize::MAX,
+                max_bytes: usize::MAX,
+                deadline: None,
+            },
+            0,
+        )
+        .frames
     }
 
     fn synthetic_key(&self) -> Arc<str> {
@@ -727,7 +826,14 @@ impl SlowClientState {
             return SlowOutcome::Closed;
         }
         if self.backlog_len() > 0 {
-            self.drain(outbound, topic, sink);
+            let sink_reserve = usize::from(self.catchup_len() == 0);
+            self.drain_limited(
+                outbound,
+                topic,
+                sink,
+                DrainBudget::foreground_offer(),
+                sink_reserve,
+            );
         }
         if self.catchup_len() > 0 {
             return self.push_catchup(frame);
@@ -842,11 +948,16 @@ impl SubscriberOutbound {
         }
     }
 
-    /// Whether `sink` would take a frame now.
-    fn has_room(&self, topic: &str, sink: &DeliverySink) -> bool {
+    /// Whether `sink` would take a frame now, leaving `reserve` slots unused.
+    pub fn has_room_reserving(&self, topic: &str, sink: &DeliverySink, reserve: usize) -> bool {
         let free = sink.capacity();
         let depth = sink.max_capacity().saturating_sub(free);
-        free > 0 && !(is_quote_topic(topic) && depth >= self.quote_ring_capacity)
+        free > reserve && !(is_quote_topic(topic) && depth >= self.quote_ring_capacity)
+    }
+
+    /// Whether `sink` would take a frame now.
+    fn has_room(&self, topic: &str, sink: &DeliverySink) -> bool {
+        self.has_room_reserving(topic, sink, 0)
     }
 
     /// Place `frame` on `sink` or hand it back (`Err(Some(frame))`) when the queue is full
@@ -964,8 +1075,10 @@ mod tests {
             SlowOutcome::Backlogged
         );
         while got.len() < 5 {
-            got.push(n_of(&rx.try_recv().unwrap()));
             slow.drain(&mut out, "orders", &sink);
+            while let Ok(f) = rx.try_recv() {
+                got.push(n_of(&f));
+            }
         }
         assert_eq!(got, vec![0, 1, 2, 3, 4]);
     }
@@ -1442,5 +1555,146 @@ mod tests {
             SlowOutcome::Disconnected
         );
         assert_eq!(tight.disconnect_cause, Some(DisconnectCause::Catchup));
+    }
+
+    #[test]
+    fn drain_limited_stops_at_frame_and_byte_budgets() {
+        let (tx, _rx) = mpsc::channel(10_000);
+        let sink = DeliverySink::Wire(tx);
+        let mut out = SubscriberOutbound::new(64);
+        let policy = SlowClientPolicy::new(SlowClientAction::DropNewest, Some(20_000));
+        let mut slow = SlowClientState::new(policy, None);
+        for n in 0..5000u64 {
+            let f = frame(n);
+            let len = f.len();
+            assert!(slow.reserve(len));
+            slow.backlog.push_back(f);
+        }
+        assert_eq!(slow.backlog_len(), 5000);
+        let moved = slow.drain_limited(
+            &mut out,
+            "orders",
+            &sink,
+            DrainBudget {
+                max_frames: 4096,
+                max_bytes: usize::MAX,
+                deadline: None,
+            },
+            0,
+        );
+        assert_eq!(moved.frames, 4096);
+        assert_eq!(slow.backlog_len(), 904);
+
+        let large = OutFrame::from_text(format!("{{\"n\":9999,\"pad\":\"{}\"}}", "x".repeat(200)));
+        let one_len = large.len();
+        assert!(one_len > 64);
+        assert!(slow.reserve(one_len));
+        slow.backlog.push_front(large);
+        let moved = slow.drain_limited(
+            &mut out,
+            "orders",
+            &sink,
+            DrainBudget {
+                max_frames: 8,
+                max_bytes: 64,
+                deadline: None,
+            },
+            0,
+        );
+        assert_eq!(moved.frames, 1);
+        assert!(moved.bytes >= one_len);
+    }
+
+    #[test]
+    fn foreground_offer_drain_leaves_a_queue_slot_for_the_incoming_frame() {
+        let (tx, mut rx) = mpsc::channel(3);
+        let sink = DeliverySink::Wire(tx);
+        let mut out = SubscriberOutbound::new(64);
+        let mut slow = SlowClientState::new(
+            SlowClientPolicy::new(SlowClientAction::DropNewest, Some(64)),
+            None,
+        );
+        for n in 0..3u64 {
+            assert_eq!(
+                slow.offer(&mut out, "orders", frame(n), &sink),
+                SlowOutcome::Delivered
+            );
+        }
+        for n in 3..=10u64 {
+            assert_eq!(
+                slow.offer(&mut out, "orders", frame(n), &sink),
+                SlowOutcome::Backlogged
+            );
+        }
+        assert_eq!(rx.len(), 3);
+        assert_eq!(slow.backlog_len(), 8);
+        let _ = rx.try_recv().unwrap();
+        assert_eq!(
+            slow.offer(&mut out, "orders", frame(100), &sink),
+            SlowOutcome::Backlogged
+        );
+        assert_eq!(
+            rx.len(),
+            2,
+            "nested drain must not consume the last free slot"
+        );
+        assert_eq!(slow.backlog_len(), 9);
+    }
+
+    #[test]
+    fn drain_limited_keeps_barrier_order_under_a_byte_cap() {
+        let change = |n: u64| ChangeBody {
+            offset: n,
+            upsert: true,
+            delta: false,
+            body: Arc::from(format!("\"n\":{n}}}")),
+        };
+        let held: VecDeque<HeldChange> = (1..=5u64)
+            .map(|n| HeldChange {
+                key: Arc::from("k"),
+                change: change(n),
+            })
+            .collect();
+        let bytes: usize = held
+            .iter()
+            .map(|h| held_change_bytes(&h.key, &h.change))
+            .sum();
+        let (tx, mut rx) = mpsc::channel(8);
+        let sink = DeliverySink::Wire(tx);
+        let mut out = SubscriberOutbound::new(64);
+        let mut slow = SlowClientState::new(SlowClientPolicy::default(), None);
+        assert!(slow.reserve(bytes));
+        slow.begin_catchup(
+            CatchupSegment {
+                changes: held,
+                sid_json: Arc::from("\"s\""),
+                delivery_sid: Arc::from("s"),
+                epoch: 1,
+                dseq: 1,
+            },
+            bytes,
+        );
+        let per = held_change_bytes("k", &change(1));
+        let mut order = Vec::new();
+        loop {
+            let moved = slow.drain_limited(
+                &mut out,
+                "orders",
+                &sink,
+                DrainBudget {
+                    max_frames: 2,
+                    max_bytes: per * 2,
+                    deadline: None,
+                },
+                0,
+            );
+            while let Ok(f) = rx.try_recv() {
+                order.push(f.offset());
+            }
+            if moved.frames == 0 {
+                break;
+            }
+        }
+        assert_eq!(order, vec![1, 2, 3, 4, 5]);
     }
 }
