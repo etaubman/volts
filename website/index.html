@@ -688,7 +688,7 @@ assert.equal(String(UPSERT.data.filled), "54000");</code></pre></div>
 <span class="w">  </span><span class="nt">"where"</span><span class="p">:</span><span class="s2">"/region = 'EMEA' AND /status = 'WORKING'"</span><span class="p">,</span>
 <span class="w">  </span><span class="nt">"delta"</span><span class="p">:</span><span class="kc">false</span><span class="p">,</span><span class="w"> </span><span class="nt">"slowClient"</span><span class="p">:{</span><span class="nt">"policy"</span><span class="p">:</span><span class="s2">"disconnect"</span><span class="p">,</span><span class="nt">"backlog"</span><span class="p">:</span><span class="mi">4096</span><span class="p">}</span>
 <span class="p">}</span></code></pre></div>
-<p>The wire property for the predicate is <strong><code>where</code></strong>. The broker handler accepts <code>select</code> in the command shape but discards it. Treat every delivered document as potentially complete and project fields in the client. An absent predicate matches all eligible rows.</p>
+<p>The wire property for the predicate is <strong><code>where</code></strong>. Use <code>select</code> with an array of top-level paths (for example <code>/symbol</code> and <code>/quantity</code>) to negotiate field projection; the broker echoes the accepted paths on <code>ACCEPTED</code> and delivers only those fields on snapshot, replay and live updates. An absent predicate matches all eligible rows.</p>
 
 <h2 id="subscriptions-assemble-a-snapshot">Assemble a snapshot<a aria-label="Link to Assemble a snapshot" class="anchor" href="#subscriptions/subscriptions-assemble-a-snapshot">#</a></h2>
 <div class="tablewrap" tabindex="0"><table>

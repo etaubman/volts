@@ -409,9 +409,17 @@ pub(crate) fn upsert_body(offset: u64, key_json: &str, doc: &Value, delta: bool)
 /// Delta UPSERT tail naming the version it applies to:
 /// `"p":0,"offset":"<o>","key":<k>,"version":"<o>","prev":"<p>","delta":true,"data":<fields>}`.
 /// A client whose version of the key is not `prev` must not apply it.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn delta_body(offset: u64, key_json: &str, doc: &Value, prev: u64) -> Arc<str> {
-    let mut buf = upsert_head(offset, key_json, Some(prev), 0);
-    let _ = serde_json::to_writer(&mut buf, doc);
+    let mut data = Vec::new();
+    let _ = serde_json::to_writer(&mut data, doc);
+    delta_body_raw(offset, key_json, &data, prev)
+}
+
+/// [`delta_body`] with `data` already serialized as a JSON object.
+pub(crate) fn delta_body_raw(offset: u64, key_json: &str, data: &[u8], prev: u64) -> Arc<str> {
+    let mut buf = upsert_head(offset, key_json, Some(prev), data.len());
+    buf.extend_from_slice(data);
     buf.push(b'}');
     String::from_utf8(buf)
         .unwrap_or_else(|_| "\"data\":null}".into())
