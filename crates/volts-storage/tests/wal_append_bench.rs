@@ -53,6 +53,7 @@ fn bench_append_iters(batch: usize, rounds: usize) -> f64 {
                 i as u64 + 1,
                 i as u64,
                 i as u64,
+                None,
             )
             .expect("append");
             black_box(offset);
@@ -91,6 +92,7 @@ fn wal_sync_claim_report() {
             i + 1,
             i,
             i,
+            None,
         )
         .unwrap();
     }

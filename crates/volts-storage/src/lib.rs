@@ -38,5 +38,5 @@ pub use gates::{
     verify_p05, verify_v17, verify_v18, verify_v19, verify_v21, verify_x06, verify_x08,
 };
 pub use partition::{DurablePartition, LatestCheckpoint, ReceiptLevel};
-pub use producer::ProducerLedger;
+pub use producer::{PreparedProducerWrite, ProducerLedger};
 pub use work_queue::{AckOutcome, WorkQueue, WorkQueueConfig, WorkQueueStats};

@@ -2243,7 +2243,7 @@ impl Engine {
                 key,
                 scheduled_version: version,
             };
-            let expired = self.commit_mutation(offset, expire, None, None, None);
+            let expired = self.commit_mutation(offset, expire, None, None, None, None);
             if expired.is_ok() && self.state.committed_offset() >= offset {
                 self.counters.expired.fetch_add(1, Ordering::Relaxed);
                 self.expired += 1;
@@ -3193,12 +3193,15 @@ impl Engine {
         producer: Producer<'_>,
     ) -> Result<Ack, VoltsError> {
         let offset = self.state.committed_offset() + 1;
+        let producer_prep =
+            producer.map(|_| volts_storage::PreparedProducerWrite::new(&write.mutation));
         self.commit_mutation(
             offset,
             write.mutation,
             write.data,
             write.expiration,
             producer,
+            producer_prep.as_ref().map(|p| p.digest()),
         )
     }
 
@@ -3209,6 +3212,7 @@ impl Engine {
         data: Option<Value>,
         expiration: Option<Duration>,
         producer: Producer<'_>,
+        precomputed_digest: Option<&str>,
     ) -> Result<Ack, VoltsError> {
         if self.follower {
             return Err(VoltsError::Coded {
@@ -3220,7 +3224,11 @@ impl Engine {
                 retryable: true,
             });
         }
-        let op_digest = volts_storage::ProducerLedger::digest_mutation(&mutation);
+        let op_digest = match (producer, precomputed_digest) {
+            (Some(_), Some(d)) => d.to_string(),
+            (Some(_), None) => volts_storage::ProducerLedger::digest_mutation(&mutation),
+            (None, _) => String::new(),
+        };
         let produced =
             producer.map(|(id, seq)| (id, seq, mutation.key().unwrap_or_default().to_string()));
         if let Some((id, seq, key)) = &produced {
@@ -3253,7 +3261,16 @@ impl Engine {
                 }
             }
         }
-        let ack = self.commit_one(offset, mutation, data, expiration, producer, None)?;
+        let journal_digest = producer.map(|_| op_digest.as_str());
+        let ack = self.commit_one(
+            offset,
+            mutation,
+            data,
+            expiration,
+            producer,
+            None,
+            journal_digest,
+        )?;
         if let Some((id, seq, key)) = produced {
             if self.state.committed_offset() == offset {
                 self.producers.record(id, seq, offset, &key, &op_digest);
@@ -3330,6 +3347,7 @@ impl Engine {
             ttl,
             producer,
             Some(ingest_ns).filter(|t| *t > 0),
+            producer.map(|_| producer_digest.as_str()),
         )?;
         if let (Some((id, seq)), Some(key)) = (producer, producer_key.as_deref()) {
             self.producers
@@ -3410,7 +3428,7 @@ impl Engine {
             let before = self.state.committed_offset();
             let mutation = StateMutation::Evict { key, version };
             if self
-                .commit_one(before + 1, mutation, None, None, None, None)
+                .commit_one(before + 1, mutation, None, None, None, None, None)
                 .is_err()
                 || self.state.committed_offset() == before
             {
@@ -3430,6 +3448,7 @@ impl Engine {
         expiration: Option<Duration>,
         producer: Producer<'_>,
         commit_ns: Option<u64>,
+        journal_request_digest: Option<&str>,
     ) -> Result<Ack, VoltsError> {
         if self.state.has_applied_offset(offset) {
             self.counters.deduplicated.fetch_add(1, Ordering::Relaxed);
@@ -3514,6 +3533,7 @@ impl Engine {
                 seq,
                 committed_at,
                 committed_at,
+                journal_request_digest,
             );
             if written.is_ok() && !self.wal_batch {
                 written = part.write_buffered();
