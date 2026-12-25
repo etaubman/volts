@@ -222,7 +222,7 @@ async fn coalesce_peers(
         while let Ok(msg) = rx.try_recv() {
             enqueue_commit(stats, backlog, msg);
         }
-        if backlog.len() != 1 {
+        if backlog.len() != 1 || rx.len() > 0 {
             return;
         }
         let deadline = backlog.front().expect("one pending run").enqueued + MAX_QUEUE_AGE;
@@ -266,12 +266,17 @@ async fn drain_owner(
             break;
         }
 
-        tokio::task::yield_now().await;
-        while let Ok(msg) = rx.try_recv() {
-            enqueue_commit(&stats, &mut backlog, msg);
+        for _ in 0..3 {
+            tokio::task::yield_now().await;
+            while let Ok(msg) = rx.try_recv() {
+                enqueue_commit(&stats, &mut backlog, msg);
+            }
         }
         if !backlog.is_empty() {
             coalesce_peers(&mut rx, &mut backlog, &stats, &mut shutdown).await;
+            while let Ok(msg) = rx.try_recv() {
+                enqueue_commit(&stats, &mut backlog, msg);
+            }
         }
 
         while !backlog.is_empty() {
@@ -293,17 +298,22 @@ async fn drain_owner(
             stats.queue_depth.store(backlog.len(), Ordering::Relaxed);
         }
 
+        if rx.len() > 0 {
+            continue;
+        }
+
         tokio::select! {
+            biased;
             _ = wake.notified() => {}
-            changed = shutdown.changed() => {
-                if changed.is_ok() && *shutdown.borrow_and_update() {
-                    break;
-                }
-            }
             maybe = rx.recv() => {
                 match maybe {
                     Some(msg) => enqueue_commit(&stats, &mut backlog, msg),
                     None => break,
+                }
+            }
+            changed = shutdown.changed() => {
+                if changed.is_ok() && *shutdown.borrow_and_update() {
+                    break;
                 }
             }
         }
