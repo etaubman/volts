@@ -12,6 +12,7 @@ use crate::prepared::ramp_body;
 use crate::publisher::{
     arrivals, run_publishers, schedule_rate_per_publisher, split_schedule_total, PubCfg, PubResult,
 };
+use crate::publisher_credit::PublisherCredit;
 
 /// Spawn a local WebSocket server that validates PUBLISH frames and replies `APPLIED`.
 pub(crate) async fn spawn_validating_echo() -> String {
@@ -85,6 +86,7 @@ pub(crate) async fn measure_echo(
     publishers: usize,
     secs: f64,
     body: BodyFn,
+    credit: PublisherCredit,
 ) -> PubResult {
     let duration = Duration::from_secs_f64(secs);
     let scheduled_total = arrivals(offered_rate, duration);
@@ -97,9 +99,12 @@ pub(crate) async fn measure_echo(
         rate: Some(rate_each),
         duration,
         total: Some(per_publisher[i]),
-        window: 16_384,
+        window: credit.window_paced,
         body: body.clone(),
         track_ack: true,
+        send_batch_frames: credit.send_batch_frames,
+        send_batch_bytes: credit.send_batch_bytes,
+        send_batch_age: credit.send_batch_age,
     })
     .await;
     debug_assert_eq!(res.intended, scheduled_total);
@@ -111,6 +116,7 @@ pub(crate) async fn calibrate_driver(
     probe_rate: f64,
     publishers: usize,
     factor: f64,
+    credit: PublisherCredit,
 ) -> Result<DriverCalib, String> {
     let url = spawn_validating_echo().await;
     let m = Manifest::new("calib", 1, 0, 1);
@@ -118,7 +124,7 @@ pub(crate) async fn calibrate_driver(
     let target = probe_rate * factor;
     let calib_secs = 1.5;
     let expected = arrivals(target, Duration::from_secs_f64(calib_secs));
-    let res = measure_echo(&url, target, publishers, calib_secs, body).await;
+    let res = measure_echo(&url, target, publishers, calib_secs, body, credit).await;
     if res.intended != expected {
         return Err(format!(
             "driver scheduled {} arrivals, expected {expected} ({publishers} publishers)",
@@ -211,7 +217,7 @@ mod tests {
         let expected = arrivals(offered, Duration::from_secs_f64(secs));
         let m = Manifest::new("calib", 1, 0, 1);
         let body = ramp_body(0, 10_000, m);
-        let res = measure_echo(&url, offered, 4, secs, body).await;
+        let res = measure_echo(&url, offered, 4, secs, body, PublisherCredit::default()).await;
         assert_eq!(res.intended, expected, "{res:?}");
         assert_eq!(res.acked, expected, "{res:?}");
         assert_eq!(res.unsent(), 0);

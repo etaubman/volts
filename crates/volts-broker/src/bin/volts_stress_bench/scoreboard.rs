@@ -13,6 +13,10 @@ use crate::suite::CaseResult;
 /// [`crate::publisher`]). Version 2 recorded the send time.
 pub(crate) const SCHEMA: &str = "volts-stress-bench/v4";
 
+fn pct_unsampled(p: &Pct) -> bool {
+    p.n == 0
+}
+
 /// Early reports used different benchmark names. The version determines the timing rule.
 fn latency_starts_at_send(schema: Option<&str>) -> bool {
     schema.is_none_or(|name| name.ends_with("-bench/v1") || name.ends_with("-bench/v2"))
@@ -145,6 +149,17 @@ pub(crate) struct LoadStep {
     pub worst_reader: Pct,
     /// Intended arrival to submission: how much of `latency` was spent waiting to send.
     pub send_lag: Pct,
+    /// Intended schedule stamp to broker `APPLIED` reply (publisher ack path).
+    #[serde(skip_serializing_if = "pct_unsampled")]
+    pub scheduled_to_ack: Pct,
+    /// Intended schedule stamp to subscriber delivery (e2e across readers).
+    #[serde(skip_serializing_if = "pct_unsampled")]
+    pub scheduled_to_reader: Pct,
+    /// p99.9 of schedule-to-delivery on the slowest reader.
+    pub due_to_reader_p999_ms: Option<f64>,
+    /// Age of the oldest in-flight publisher while the window was saturated.
+    #[serde(skip_serializing_if = "pct_unsampled")]
+    pub window_oldest_age: Pct,
     pub window_blocked_ms: f64,
     pub drops: u64,
     pub broker_rejected: u64,

@@ -28,12 +28,14 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{FutureExt, SinkExt, StreamExt};
 use serde_json::{json, Value};
 use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::sync::Notify;
 use tokio::time::Instant;
 use tokio_tungstenite::{connect_async, tungstenite::Message, MaybeTlsStream, WebSocketStream};
 
@@ -347,6 +349,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Conn<S> {
 }
 
 /// The connection was lost or the broker stopped leading; `Some` names the next leader.
+#[derive(Debug)]
 struct Lost(Option<String>);
 
 /// A single producer and its subscriptions, driven by the caller.
@@ -371,6 +374,8 @@ pub struct FailoverClient {
     outstanding_bytes: usize,
     /// Answered writes nobody collected yet.
     outcomes: VecDeque<WriteOutcome>,
+    /// Woken when unanswered writes shrink and the write window may have room.
+    credit_notify: Arc<Notify>,
     /// A broker refused this client's credential in `HELLO`.
     auth_refused: Option<Value>,
     #[cfg(test)]
@@ -416,6 +421,7 @@ impl FailoverClient {
             outstanding: BTreeMap::new(),
             outstanding_bytes: 0,
             outcomes: VecDeque::new(),
+            credit_notify: Arc::new(Notify::new()),
             auth_refused: None,
             #[cfg(test)]
             answer_searches: 0,
@@ -580,7 +586,7 @@ impl FailoverClient {
                 .await?;
             seqs.push(seq);
         }
-        self.flush_pending_writes(false).await?;
+        self.flush_pending_writes(true).await?;
         Ok(seqs)
     }
 
@@ -601,7 +607,7 @@ impl FailoverClient {
                 .await?;
             seqs.push(seq);
         }
-        self.flush_pending_writes(false).await?;
+        self.flush_pending_writes(true).await?;
         Ok(seqs)
     }
 
@@ -641,7 +647,17 @@ impl FailoverClient {
     /// applied is unknown.
     pub fn abandon_outstanding(&mut self) -> Vec<u64> {
         self.outstanding_bytes = 0;
-        std::mem::take(&mut self.outstanding).into_keys().collect()
+        let seqs = std::mem::take(&mut self.outstanding)
+            .into_keys()
+            .collect::<Vec<_>>();
+        if !seqs.is_empty() {
+            self.credit_notify.notify_waiters();
+        }
+        seqs
+    }
+
+    fn release_write_credit(&mut self) {
+        self.credit_notify.notify_waiters();
     }
 
     fn events_have_room(&self) -> Result<(), ClientError> {
@@ -698,7 +714,14 @@ impl FailoverClient {
                 break;
             }
             let _ = self.flush_ws().await;
-            self.drive(self.config.request_timeout).await?;
+            let credit = self.credit_notify.clone();
+            tokio::select! {
+                biased;
+                _ = credit.notified() => {}
+                r = self.drive(self.config.request_timeout) => {
+                    r?;
+                }
+            }
         }
         self.producer_seq = seq;
         self.outstanding_bytes += frame.len();
@@ -826,6 +849,7 @@ impl FailoverClient {
             return false;
         };
         self.outstanding_bytes -= p.frame.len();
+        self.release_write_credit();
         let offset = frame["offset"].as_str().and_then(|o| o.parse().ok());
         self.outcomes.push_back(WriteOutcome {
             seq,
@@ -1369,6 +1393,7 @@ mod tests {
             outstanding: BTreeMap::new(),
             outstanding_bytes: 0,
             outcomes: VecDeque::new(),
+            credit_notify: Arc::new(Notify::new()),
             auth_refused: None,
             #[cfg(test)]
             answer_searches: 0,
@@ -1796,6 +1821,64 @@ mod tests {
         };
         assert_eq!((offset, data), (9, nested));
         assert_eq!(c.delivered("s"), Some(9));
+    }
+
+    #[tokio::test]
+    async fn submit_many_flushes_immediately_on_the_group_barrier() {
+        let url = broker(vec![Script::Serve], SharedLog::default()).await;
+        let mut c = FailoverClient::connect(FailoverConfig {
+            max_send_batch: 64,
+            max_send_batch_bytes: 1 << 20,
+            ..quick([url])
+        })
+        .await
+        .unwrap();
+        let items: Vec<(String, String, Value)> = (0..4)
+            .map(|i| ("t".into(), format!("k{i}"), json!({"i": i})))
+            .collect();
+        let borrowed: Vec<(&str, &str, Value)> = items
+            .iter()
+            .map(|(t, k, v)| (t.as_str(), k.as_str(), v.clone()))
+            .collect();
+        c.submit_many(borrowed).await.unwrap();
+        let flushes = c.ws.as_ref().map(|conn| conn.flush_count).unwrap_or(0);
+        assert!(
+            flushes >= 1,
+            "barrier flush must hit the wire (got {flushes})"
+        );
+    }
+
+    #[tokio::test]
+    async fn batch_age_forces_a_flush_before_the_frame_count_limit() {
+        let (mut conn, mut peer) = small_pipe().await;
+        conn.note_queued(4);
+        conn.queued_since = Some(Instant::now() - Duration::from_millis(5));
+        assert!(conn.should_flush(100, usize::MAX, Duration::from_millis(2)));
+        let (done, _) = tokio::join!(
+            conn.send("b".into(), 100, usize::MAX, Duration::from_millis(2), false),
+            peer.next()
+        );
+        assert!(done.is_ok());
+        assert_eq!(conn.queued_sends, 0, "stale batch age must flush the sink");
+    }
+
+    #[tokio::test]
+    async fn credit_notify_reopens_the_window_without_waiting_for_a_full_timeout() {
+        let url = broker(vec![Script::AnswerInBatches(1)], SharedLog::default()).await;
+        let mut c = FailoverClient::connect(FailoverConfig {
+            max_outstanding: 2,
+            request_timeout: Duration::from_secs(5),
+            ..quick([url])
+        })
+        .await
+        .unwrap();
+        c.submit("t", "k0", json!({})).await.unwrap();
+        let started = Instant::now();
+        c.submit("t", "k1", json!({})).await.unwrap();
+        assert!(
+            started.elapsed() < Duration::from_millis(500),
+            "credit should return before request_timeout"
+        );
     }
 
     #[tokio::test]

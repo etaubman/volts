@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 use crate::latency::{latency_pct, LogHist};
 use crate::manifest::{Expected, Ledger};
 use crate::publisher::arrivals;
+use crate::publisher_credit::PublisherCredit;
 use crate::scoreboard::show_ms;
 use crate::suite::{CaseResult, Ctx, GroupOutput, FANOUT_SUBS, PAYLOADS};
 use crate::{
@@ -33,6 +34,7 @@ pub(crate) struct StreamCfg {
     pub pad: Arc<str>,
     pub keys: u64,
     pub track_ack: bool,
+    pub credit: PublisherCredit,
 }
 
 impl StreamCfg {
@@ -45,6 +47,7 @@ impl StreamCfg {
             pad: pad_for(280),
             keys: 10_000,
             track_ack: true,
+            credit: PublisherCredit::default(),
         }
     }
 }
@@ -118,9 +121,13 @@ pub(crate) async fn drive(url: &str, pid: u32, subs: &Subs, cfg: &StreamCfg) -> 
         publishers: pubs,
         rate: (cfg.rate > 0.0).then(|| cfg.rate / pubs as f64),
         secs: cfg.secs,
-        window: if cfg.rate > 0.0 { 16_384 } else { 2_048 },
+        window: 0,
         track_ack: cfg.track_ack,
-    };
+        send_batch_frames: cfg.credit.send_batch_frames,
+        send_batch_bytes: cfg.credit.send_batch_bytes,
+        send_batch_age: cfg.credit.send_batch_age,
+    }
+    .with_publisher_credit(cfg.credit, cfg.rate);
     let Loaded {
         res,
         verdict,
@@ -209,7 +216,8 @@ pub(crate) async fn fanout(ctx: &Ctx) -> GroupOutput {
             let data = (mode == "durable").then(|| bench_tmp_dir("fanout"));
             let broker = Broker::spawn(&ctx.exe, &ctx.cli.memory_profile, data, vec![]);
             let rate = base_rate.min(budget / subs as f64).floor();
-            let cfg = StreamCfg::new("bench.fanout", rate, secs);
+            let mut cfg = StreamCfg::new("bench.fanout", rate, secs);
+            cfg.credit = ctx.cli.publisher_credit();
             let s = Subs::connect(&broker.ws_url, &cfg.topic, subs, &Value::Null).await;
             let rej = broker.enqueue_rejected();
             let st = drive(&broker.ws_url, broker.pid(), &s, &cfg).await;
@@ -251,6 +259,7 @@ pub(crate) async fn payload(ctx: &Ctx) -> GroupOutput {
         let broker = Broker::spawn(&ctx.exe, &ctx.cli.memory_profile, None, vec![]);
         let rate = max_rate.min(mb_budget / (bytes * subs) as f64).floor();
         let mut cfg = StreamCfg::new("bench.payload", rate, secs);
+        cfg.credit = ctx.cli.publisher_credit();
         cfg.pad = pad_for(bytes);
         let s = Subs::connect(&broker.ws_url, &cfg.topic, subs, &Value::Null).await;
         let rej = broker.enqueue_rejected();
@@ -306,6 +315,7 @@ pub(crate) async fn isolation(ctx: &Ctx) -> GroupOutput {
         let started = Instant::now();
         let broker = Broker::spawn(&ctx.exe, &ctx.cli.memory_profile, None, vec![]);
         let mut cold = StreamCfg::new("bench.cold", 1_000.0, secs);
+        cold.credit = ctx.cli.publisher_credit();
         cold.publishers = 1;
         let cs = Subs::connect(&broker.ws_url, &cold.topic, 1, &Value::Null).await;
         let hot_subs = if hot {
@@ -313,19 +323,26 @@ pub(crate) async fn isolation(ctx: &Ctx) -> GroupOutput {
         } else {
             None
         };
-        let hot_task = hot.then(|| {
-            let (url, pid) = (broker.ws_url.clone(), broker.pid());
-            let sinks = hot_subs.as_ref().map(|s| s.sinks.clone());
+        let hot_sinks = hot_subs.as_ref().map(|s| s.sinks.clone());
+        let credit = ctx.cli.publisher_credit();
+        let (hot_url, hot_pid) = (broker.ws_url.clone(), broker.pid());
+        let hot_task = hot.then(move || {
+            let (url, pid) = (hot_url, hot_pid);
+            let sinks = hot_sinks.unwrap_or_default();
             tokio::spawn(async move {
                 let cfg = LoadCfg {
                     topic: "bench.hot".into(),
                     publishers: 2,
                     rate: None,
                     secs: secs + 1.0,
-                    window: 2_048,
+                    window: 0,
                     track_ack: false,
-                };
-                run_load(&url, pid, &sinks.unwrap_or_default(), &cfg, |p, m| {
+                    send_batch_frames: 0,
+                    send_batch_bytes: 0,
+                    send_batch_age: Duration::ZERO,
+                }
+                .with_publisher_credit(credit, 0.0);
+                run_load(&url, pid, &sinks, &cfg, |p, m| {
                     stream_body(p, 5_000, pad_for(280), m)
                 })
                 .await
@@ -529,7 +546,8 @@ pub(crate) async fn transport(ctx: &Ctx) -> GroupOutput {
         }
         let started = Instant::now();
         let (broker, _dir) = transport_broker(ctx, tls, token);
-        let cfg = StreamCfg::new("bench.transport", rate, secs);
+        let mut cfg = StreamCfg::new("bench.transport", rate, secs);
+        cfg.credit = ctx.cli.publisher_credit();
         let s = Subs::connect(&broker.ws_url, &cfg.topic, 1, &Value::Null).await;
         let rej = broker.enqueue_rejected();
         let st = drive(&broker.ws_url, broker.pid(), &s, &cfg).await;
@@ -703,6 +721,9 @@ pub(crate) async fn soak(ctx: &Ctx) -> GroupOutput {
                 window: 16_384,
                 body: plan.body(p),
                 track_ack: true,
+                send_batch_frames: 0,
+                send_batch_bytes: 0,
+                send_batch_age: Duration::ZERO,
             })
             .await
         }));

@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use crate::latency::{latency_pct, LatencyAcc};
 use crate::manifest::{BodyFn, Ledger, Manifest, Plan, Verdict};
 use crate::publisher::{arrivals, now_ns, run_publishers, PubCfg, PubResult};
+use crate::publisher_credit::PublisherCredit;
 use crate::scoreboard::{worst_reader, Pct};
 use crate::{cpu_pct, find_u64, proc_sample};
 
@@ -97,6 +98,19 @@ pub(crate) struct LoadCfg {
     pub secs: f64,
     pub window: u64,
     pub track_ack: bool,
+    pub send_batch_frames: usize,
+    pub send_batch_bytes: usize,
+    pub send_batch_age: Duration,
+}
+
+impl LoadCfg {
+    pub fn with_publisher_credit(mut self, credit: PublisherCredit, offered_rate: f64) -> Self {
+        self.window = credit.window_for_offered_rate(offered_rate);
+        self.send_batch_frames = credit.send_batch_frames;
+        self.send_batch_bytes = credit.send_batch_bytes;
+        self.send_batch_age = credit.send_batch_age;
+        self
+    }
 }
 
 #[derive(Debug, Default, Clone)]
@@ -149,6 +163,9 @@ async fn publish(url: &str, cfg: &LoadCfg, plan: &Plan) -> PubResult {
         window: cfg.window,
         body: plan.body(p),
         track_ack: cfg.track_ack,
+        send_batch_frames: cfg.send_batch_frames,
+        send_batch_bytes: cfg.send_batch_bytes,
+        send_batch_age: cfg.send_batch_age,
     })
     .await
 }
@@ -162,6 +179,9 @@ pub(crate) async fn publish_all(url: &str, plan: &Plan) -> PubResult {
         secs: 0.0,
         window: 4_096,
         track_ack: false,
+        send_batch_frames: 0,
+        send_batch_bytes: 0,
+        send_batch_age: Duration::ZERO,
     };
     publish(url, &cfg, plan).await
 }
