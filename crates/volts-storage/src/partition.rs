@@ -464,7 +464,11 @@ impl DurablePartition {
                 "durable_write_entry is unavailable in journal-only mode",
             ));
         }
-        let digest = ProducerLedger::digest_mutation(&mutation);
+        let digest = if producer_id.starts_with(crate::extras::CLIENT_PRODUCER_PREFIX) {
+            ProducerLedger::digest_mutation(&mutation)
+        } else {
+            String::new()
+        };
         let key = ProducerKey {
             producer_id: producer_id.into(),
             session_epoch,
@@ -598,6 +602,7 @@ impl DurablePartition {
             sequence,
             ingest_ns,
             event_ns,
+            None,
         )?;
         Ok(WriteAck {
             offset,
@@ -618,6 +623,7 @@ impl DurablePartition {
         sequence: u64,
         ingest_ns: u64,
         event_ns: u64,
+        precomputed_request_digest: Option<&str>,
     ) -> Result<(), DurableError> {
         if !self.journal_only {
             return Err(journal_only_error(
@@ -648,10 +654,18 @@ impl DurablePartition {
             }
             (None, None, None) => None,
         };
-        let request_digest = if producer_id.starts_with(crate::extras::CLIENT_PRODUCER_PREFIX) {
-            ProducerLedger::digest_mutation(mutation)
+        let computed_digest;
+        let request_digest: &str = if producer_id.starts_with(crate::extras::CLIENT_PRODUCER_PREFIX)
+        {
+            match precomputed_request_digest {
+                Some(d) => d,
+                None => {
+                    computed_digest = ProducerLedger::digest_mutation(mutation);
+                    &computed_digest
+                }
+            }
         } else {
-            String::new()
+            ""
         };
         let entry = JournalEntryRef {
             head: EntryHead {
@@ -660,7 +674,7 @@ impl DurablePartition {
                 event_ns,
                 producer_id,
                 producer_seq: sequence,
-                request_digest: &request_digest,
+                request_digest,
                 mutation,
                 outcome: &JournalOutcome::Applied { row: None },
             },

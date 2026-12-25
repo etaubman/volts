@@ -5,6 +5,41 @@ use std::collections::VecDeque;
 use sha2::{Digest, Sha256};
 use volts_model::StateMutation;
 
+#[cfg(test)]
+use std::sync::atomic::{AtomicU64, Ordering};
+
+#[cfg(test)]
+static DIGEST_MUTATION_CALLS: AtomicU64 = AtomicU64::new(0);
+
+/// Test hook: how many times [`ProducerLedger::digest_mutation`] ran in this crate.
+#[cfg(test)]
+pub fn test_digest_mutation_calls() -> u64 {
+    DIGEST_MUTATION_CALLS.load(Ordering::Relaxed)
+}
+
+#[cfg(test)]
+pub fn test_reset_digest_mutation_calls() {
+    DIGEST_MUTATION_CALLS.store(0, Ordering::Relaxed);
+}
+
+/// Immutable producer retry fingerprint for a [`StateMutation`], computed before the topic lock.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreparedProducerWrite {
+    digest: String,
+}
+
+impl PreparedProducerWrite {
+    pub fn new(mutation: &StateMutation) -> Self {
+        Self {
+            digest: ProducerLedger::digest_mutation(mutation),
+        }
+    }
+
+    pub fn digest(&self) -> &str {
+        &self.digest
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProducerOutcome {
     pub offset: u64,
@@ -52,6 +87,8 @@ impl ProducerLedger {
     /// Identify a serialized mutation for exact-key retry comparisons.
     /// Optional delivered documents and expiration data are outside this digest.
     pub fn digest_mutation(mutation: &StateMutation) -> String {
+        #[cfg(test)]
+        DIGEST_MUTATION_CALLS.fetch_add(1, Ordering::Relaxed);
         let bytes = serde_json::to_vec(mutation).unwrap_or_default();
         hex::encode(Sha256::digest(bytes))
     }
@@ -131,4 +168,160 @@ pub enum ProducerLookup {
     SequenceConflict,
     SequenceGap,
     OutcomeUnknown,
+}
+
+#[cfg(test)]
+mod digest_counter_tests {
+    use super::*;
+    use crate::extras::CLIENT_PRODUCER_PREFIX;
+    use crate::format::EntryExtras;
+    use crate::partition::{generation_from_str, DurablePartition};
+    use tempfile::TempDir;
+    use volts_model::{OrderRow, StateMutation};
+
+    fn replace(key: &str) -> StateMutation {
+        StateMutation::Replace(OrderRow {
+            key: key.into(),
+            region: "EMEA".into(),
+            status: "WORKING".into(),
+            filled: None,
+        })
+    }
+
+    fn journal_append(
+        part: &mut DurablePartition,
+        offset: u64,
+        mutation: &StateMutation,
+        producer_id: &str,
+        seq: u64,
+        prep: Option<&PreparedProducerWrite>,
+    ) {
+        part.append_applied_journal(
+            offset,
+            mutation,
+            &EntryExtras::default(),
+            producer_id,
+            1,
+            seq,
+            offset,
+            offset,
+            prep.map(PreparedProducerWrite::digest),
+        )
+        .expect("append");
+        part.write_buffered().expect("write");
+    }
+
+    #[test]
+    fn digest_calls_match_client_producer_share() {
+        let dir = TempDir::new().expect("tmpdir");
+        let gen = generation_from_str("digest-share");
+        let mut part = DurablePartition::open(dir.path(), gen).expect("open");
+        part.enter_journal_only();
+
+        let scenarios: &[(u32, u64)] = &[(0, 0), (50, 24), (100, 48)];
+        for &(share_pct, expected_digests) in scenarios {
+            test_reset_digest_mutation_calls();
+            let n = 48u64;
+            for i in 0..n {
+                let m = replace(&format!("k{i}-{share_pct}"));
+                let client = share_pct == 100 || (share_pct == 50 && i % 2 == 0);
+                let offset = part.committed_offset() + 1;
+                if client {
+                    let prep = PreparedProducerWrite::new(&m);
+                    let pid = format!("{CLIENT_PRODUCER_PREFIX}p1");
+                    journal_append(&mut part, offset, &m, &pid, offset, Some(&prep));
+                } else {
+                    journal_append(&mut part, offset, &m, "broker", offset, None);
+                }
+            }
+            assert_eq!(
+                test_digest_mutation_calls(),
+                expected_digests,
+                "{share_pct}% client producer share"
+            );
+        }
+    }
+
+    #[test]
+    fn precomputed_digest_avoids_second_hash_under_append() {
+        test_reset_digest_mutation_calls();
+        let dir = TempDir::new().expect("tmpdir");
+        let gen = generation_from_str("no-double");
+        let mut part = DurablePartition::open(dir.path(), gen).expect("open");
+        part.enter_journal_only();
+        let m = replace("only");
+        let prep = PreparedProducerWrite::new(&m);
+        assert_eq!(test_digest_mutation_calls(), 1);
+        journal_append(
+            &mut part,
+            1,
+            &m,
+            &format!("{CLIENT_PRODUCER_PREFIX}p1"),
+            1,
+            Some(&prep),
+        );
+        assert_eq!(test_digest_mutation_calls(), 1, "append must not re-digest");
+    }
+
+    #[test]
+    fn retries_hash_once_per_attempt_not_twice_under_lock() {
+        test_reset_digest_mutation_calls();
+        let dir = TempDir::new().expect("tmpdir");
+        let gen = generation_from_str("retry-digest");
+        let mut part = DurablePartition::open(dir.path(), gen).expect("open");
+        let pid = format!("{CLIENT_PRODUCER_PREFIX}p1");
+        let n = 100u64;
+        let mut mutations = Vec::new();
+        for i in 0..n {
+            let m = replace(&format!("k{i}"));
+            part.durable_write(m.clone(), &pid, 1, i + 1, i, i)
+                .expect("write");
+            mutations.push(m);
+        }
+        assert_eq!(test_digest_mutation_calls(), n);
+        let retries = n / 10;
+        for i in 0..retries {
+            part.durable_write(mutations[i as usize].clone(), &pid, 1, i + 1, i, i)
+                .expect("duplicate write");
+        }
+        assert_eq!(
+            test_digest_mutation_calls(),
+            n + retries,
+            "each retry hashes at most once (no double-digest under the owner lock)"
+        );
+    }
+
+    #[test]
+    fn journal_fingerprints_survive_restart() {
+        use crate::journal::scan_entries_after;
+        let dir = TempDir::new().expect("tmpdir");
+        let gen = generation_from_str("restart-journal");
+        let mut part = DurablePartition::open(dir.path(), gen).expect("open");
+        part.enter_journal_only();
+        let pid = format!("{CLIENT_PRODUCER_PREFIX}writer");
+        let mut expected = Vec::new();
+        for i in 0..20u64 {
+            let m = replace(&format!("k{i}"));
+            let prep = PreparedProducerWrite::new(&m);
+            expected.push((i + 1, prep.digest().to_string()));
+            journal_append(&mut part, i + 1, &m, &pid, i + 1, Some(&prep));
+        }
+        let mut on_disk = Vec::new();
+        scan_entries_after(dir.path(), 0, u64::MAX, |e| {
+            on_disk.push((e.offset, e.request_digest.clone()));
+            true
+        })
+        .expect("scan");
+        assert_eq!(on_disk, expected);
+
+        let reopened = DurablePartition::open(dir.path(), gen).expect("reopen");
+        assert_eq!(reopened.committed_offset(), 20);
+        let mut after = Vec::new();
+        scan_entries_after(dir.path(), 0, u64::MAX, |e| {
+            after.push((e.offset, e.request_digest.clone()));
+            true
+        })
+        .expect("scan2");
+        assert_eq!(after, expected);
+    }
 }
