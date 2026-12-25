@@ -108,6 +108,45 @@ fn catalog_and_invalid_baselines_do_not_launch_a_workload() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("json-diff"));
 }
 
+/// Regression: default four publishers must not serialize topic commit lanes into ~3k/s
+/// stalls (views.join.churn) or bleed prior ramp epochs on the unthrottled max step.
+#[test]
+fn multi_publisher_views_and_ramp_max_are_lossless() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = benchmark()
+        .current_dir(dir.path())
+        .args([
+            "--scenarios",
+            "views.join.churn,ramp.volatile.1sub",
+            "--publishers",
+            "4",
+            "--steps",
+            "10000,0",
+            "--step-secs",
+            "0.5",
+            "--data-root",
+            ".",
+            "--json",
+            "results.json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let report: Value =
+        serde_json::from_slice(&fs::read(dir.path().join("results.json")).unwrap()).unwrap();
+    assert_eq!(report["casesPassed"], report["casesRun"]);
+    for case in report["cases"].as_array().unwrap() {
+        assert_eq!(case["passed"], true);
+        assert_eq!(case["drops"].as_u64().unwrap(), 0);
+        assert_eq!(case["gaps"].as_u64().unwrap_or(0), 0);
+        assert_eq!(case["errors"].as_u64().unwrap(), 0);
+    }
+}
+
 #[test]
 #[ignore = "longer loopback workloads for extended coverage"]
 fn extended_loopback_workloads() {

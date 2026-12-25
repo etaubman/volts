@@ -13,6 +13,9 @@ use crate::server::{commit_run, QueuedWrite, WriteResult, MAX_PUBLISH_RUN};
 
 /// Max publisher sessions fused into one owner drain.
 pub const MAX_COMBINED_SESSIONS: usize = 16;
+/// Total writes fused across sessions in one drain (each session may flush up to
+/// [`MAX_PUBLISH_RUN`]).
+pub const MAX_LANE_OPS: usize = MAX_PUBLISH_RUN * MAX_COMBINED_SESSIONS;
 /// Queue age before a drainer must start even for a narrow combined run.
 pub const MAX_QUEUE_AGE: Duration = Duration::from_micros(200);
 
@@ -69,7 +72,7 @@ impl TopicCommitLane {
             });
             self.queue_depth.store(guard.queue.len(), Ordering::Relaxed);
         }
-        self.notify.notify_one();
+        self.notify.notify_waiters();
         Self::wait_committed(self, engine, rx).await
     }
 
@@ -142,21 +145,21 @@ fn take_batches(queue: &mut VecDeque<PendingRun>, oldest_age: Duration) -> Vec<P
     let mut out = Vec::new();
     let mut ops = 0usize;
     let mut sessions = 0usize;
-    let force = oldest_age >= MAX_QUEUE_AGE;
+    let force = oldest_age >= MAX_QUEUE_AGE || queue.len() > 1;
     while let Some(front) = queue.front() {
         let next = ops + front.writes.len();
-        if sessions > 0
-            && (next > MAX_PUBLISH_RUN
-                || sessions >= MAX_COMBINED_SESSIONS
-                || (!force && next >= MAX_PUBLISH_RUN))
-        {
+        if sessions > 0 && (next > MAX_LANE_OPS || sessions >= MAX_COMBINED_SESSIONS) {
             break;
         }
         let batch = queue.pop_front().unwrap();
         ops += batch.writes.len();
         sessions += 1;
         out.push(batch);
-        if ops >= MAX_PUBLISH_RUN {
+        // A lone young run with room for peers may wait one more batching window.
+        if !force && sessions == 1 && ops < MAX_PUBLISH_RUN {
+            break;
+        }
+        if ops >= MAX_LANE_OPS {
             break;
         }
     }
@@ -200,6 +203,32 @@ mod tests {
             producer: None,
             bytes: 64,
         }
+    }
+
+    fn pending_run(writes: usize) -> PendingRun {
+        let (tx, _rx) = oneshot::channel();
+        PendingRun {
+            enqueued: Instant::now(),
+            writes: (0..writes)
+                .map(|i| queued(&format!("r{i}"), &format!("k{i}")))
+                .collect(),
+            reply: tx,
+        }
+    }
+
+    #[test]
+    fn take_batches_fuses_multiple_full_session_flushes() {
+        let mut queue = VecDeque::new();
+        for _ in 0..4 {
+            queue.push_back(pending_run(MAX_PUBLISH_RUN));
+        }
+        let batches = take_batches(&mut queue, Duration::ZERO);
+        assert_eq!(batches.len(), 4);
+        assert_eq!(
+            batches.iter().map(|b| b.writes.len()).sum::<usize>(),
+            MAX_PUBLISH_RUN * 4
+        );
+        assert!(queue.is_empty());
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
