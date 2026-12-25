@@ -6,10 +6,17 @@
 mod alloc;
 mod channel;
 mod fastpath;
+mod publish_pipeline;
 mod queue;
 mod reference;
 mod topology;
 pub mod wave9;
+
+pub use publish_pipeline::{
+    finish_thread_histograms, pipeline_recording_enabled, record_stage, record_stage_instant,
+    PipelineIdentityRecord, PipelineSample, PipelineTelemetry, PublishPipelineStage,
+    PublishPipelineTelemetry,
+};
 
 pub use alloc::{AllocationSnapshot, AllocationStats};
 pub use channel::{MpscBounded, SpscRing};
