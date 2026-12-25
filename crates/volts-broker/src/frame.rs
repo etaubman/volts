@@ -52,12 +52,12 @@ const CHECKSUM_HEX: usize = 64;
 #[derive(Debug)]
 pub(crate) struct LazyChecksum {
     cut: u64,
-    image: Mutex<Option<GroupImage>>,
+    image: Mutex<Option<Arc<GroupImage>>>,
     text: OnceLock<String>,
 }
 
 impl LazyChecksum {
-    pub fn new(cut: u64, image: GroupImage) -> Self {
+    pub fn new(cut: u64, image: Arc<GroupImage>) -> Self {
         Self {
             cut,
             image: Mutex::new(Some(image)),
