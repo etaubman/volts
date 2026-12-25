@@ -51,6 +51,19 @@ int32_t volts_session_subscribe(volts_session *session, const char *rid, const c
 /** Send an upsert. data_json must be a JSON object. */
 int32_t volts_session_publish(volts_session *session, const char *rid, const char *topic,
                               const char *key, const char *data_json);
+
+typedef struct volts_publish_item {
+    const char *rid;
+    const char *topic;
+    const char *key;
+    const char *data_json;
+} volts_publish_item;
+
+/** Send up to count publishes with one runtime entry. On failure, sent (if non-null)
+ * reports how many writes completed before the error. */
+int32_t volts_session_publish_batch(volts_session *session, const volts_publish_item *items,
+                                    size_t count, size_t *sent);
+
 /** Send another JSON protocol command. */
 int32_t volts_session_send(volts_session *session, const char *frame_json);
 
