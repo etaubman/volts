@@ -237,7 +237,7 @@ mod tests {
         let width = lane
             .last_batch_sessions
             .load(std::sync::atomic::Ordering::Relaxed);
-        assert!(width >= 1 && width <= MAX_COMBINED_SESSIONS);
+        assert!((1..=MAX_COMBINED_SESSIONS).contains(&width));
     }
 
     #[tokio::test]
