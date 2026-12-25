@@ -5039,7 +5039,7 @@ mod tests {
             &mut cursor,
         )
         .unwrap();
-        assert!(cursor.len() >= 1);
+        assert!(!cursor.is_empty());
     }
 
     #[test]
