@@ -20,6 +20,11 @@ struct Frame {
     std::string op, rid, sid, key, level, offset, json;
 };
 
+/// Non-owning view of one frame. Valid only for the duration of a {@link Session::visit} callback.
+struct FrameView {
+    std::string_view op, rid, sid, key, level, offset, json;
+};
+
 /// Move-only, blocking session with one caller at a time. Construction
 /// completes the opening handshake. Destruction closes the native handle.
 ///
@@ -84,6 +89,18 @@ public:
         if (!result) return std::nullopt;
         // Copy all borrowed strings before the next native read can invalidate them.
         return Frame{frame.op, frame.rid, frame.sid, frame.key, frame.level, frame.offset, frame.json};
+    }
+
+    /// Invoke `fn` with a borrowed frame view. Do not retain the views or call read/close
+    /// reentrantly from inside the callback. Returns false on idle timeout.
+    template <class Fn>
+    bool visit(Fn&& fn) {
+        volts_frame frame{};
+        auto result = volts_session_next(session_.get(), &frame);
+        check(result);
+        if (!result) return false;
+        fn(FrameView{frame.op, frame.rid, frame.sid, frame.key, frame.level, frame.offset, frame.json});
+        return true;
     }
 };
 
