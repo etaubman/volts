@@ -222,7 +222,7 @@ async fn coalesce_peers(
         while let Ok(msg) = rx.try_recv() {
             enqueue_commit(stats, backlog, msg);
         }
-        if backlog.len() != 1 || rx.len() > 0 {
+        if backlog.len() != 1 || !rx.is_empty() {
             return;
         }
         let deadline = backlog.front().expect("one pending run").enqueued + MAX_QUEUE_AGE;
@@ -298,7 +298,7 @@ async fn drain_owner(
             stats.queue_depth.store(backlog.len(), Ordering::Relaxed);
         }
 
-        if rx.len() > 0 {
+        if !rx.is_empty() {
             continue;
         }
 
