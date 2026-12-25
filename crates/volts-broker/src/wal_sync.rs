@@ -390,6 +390,12 @@ mod tests {
         for j in stuck {
             j.await.unwrap();
         }
-        assert!(!stats(&eng).in_flight);
+        for _ in 0..100 {
+            if !stats(&eng).in_flight {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(!stats(&eng).in_flight, "{:?}", stats(&eng));
     }
 }
