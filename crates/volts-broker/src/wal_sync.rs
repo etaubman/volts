@@ -75,10 +75,13 @@ impl WalSyncFlusher {
     pub(crate) fn tick(&self, lanes: &[Arc<DurableLane>]) -> Vec<JoinHandle<()>> {
         let mut started = Vec::new();
         for lane in lanes {
-            let (job, stats, owes) = {
-                let mut part = crate::sync::lock_unpoisoned(&lane.partition);
-                let job = part.take_idle_wal_sync(self.max_wait);
-                (job, part.wal_sync_stats(), part.owes_wal_sync())
+            let (stats, owes, due) = {
+                let part = crate::sync::lock_unpoisoned(&lane.partition);
+                (
+                    part.wal_sync_stats(),
+                    part.owes_wal_sync(),
+                    part.wal_idle_sync_due(self.max_wait),
+                )
             };
             let counted = lane
                 .sync
@@ -101,23 +104,38 @@ impl WalSyncFlusher {
             if owes {
                 lane.list_for_sync();
             }
-            let Ok(Some(job)) = job else { continue };
-            lane.sync_claimed();
-            started.push(self.spawn(lane.clone(), job));
+            if !due {
+                continue;
+            }
+            started.push(self.spawn(lane.clone()));
         }
         started
     }
 
-    fn spawn(&self, lane: Arc<DurableLane>, job: SyncJob) -> JoinHandle<()> {
+    fn spawn(&self, lane: Arc<DurableLane>) -> JoinHandle<()> {
         let permits = self.permits.clone();
         let run = self.run.clone();
         let counters = self.counters.clone();
+        let max_wait = self.max_wait;
         tokio::spawn(async move {
-            let Ok(_permit) = permits.acquire_owned().await else {
+            let Ok(permit) = permits.acquire_owned().await else {
                 return;
             };
+            let (job, through) = {
+                let mut part = crate::sync::lock_unpoisoned(&lane.partition);
+                let job = part.take_idle_wal_sync(max_wait);
+                let Ok(Some(job)) = job else {
+                    if part.owes_wal_sync() {
+                        lane.list_for_sync();
+                    }
+                    drop(permit);
+                    return;
+                };
+                let through = job.through;
+                lane.sync_claimed();
+                (job, through)
+            };
             let worker = lane.clone();
-            let through = job.through;
             let result = tokio::task::spawn_blocking(move || {
                 let first = run(&worker, &job);
                 let result = match first {
@@ -138,6 +156,7 @@ impl WalSyncFlusher {
             })
             .await
             .unwrap_or_else(|e| Err(std::io::Error::other(format!("sync worker: {e}"))));
+            drop(permit);
             if let Err(e) = &result {
                 tracing::error!(
                     partition = %lane.partition_dir.display(),

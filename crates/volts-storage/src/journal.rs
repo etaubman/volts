@@ -86,6 +86,15 @@ pub struct JournalWriter {
     inline_syncs: u64,
     background_syncs: u64,
     sync_failures: u64,
+    /// Hidden successor segment (`.log.part`), excluded from discovery until rotation.
+    prepared_successor: Option<PreparedSegment>,
+}
+
+#[derive(Debug)]
+struct PreparedSegment {
+    id: u32,
+    path: PathBuf,
+    file: File,
 }
 
 /// A background fsync handed off by [`JournalWriter::take_idle_sync`]: sync `files` in
@@ -164,6 +173,7 @@ impl JournalWriter {
     ) -> Result<Self, JournalError> {
         std::fs::create_dir_all(&dir)?;
         let dir = dir.as_ref().to_path_buf();
+        remove_stale_segment_parts(&dir);
         // Reopen the newest segment: appending to an older one after rotation would
         // interleave offsets across segments and break ordered replay.
         let segment_id = sorted_segments(&dir)?
@@ -231,6 +241,7 @@ impl JournalWriter {
             inline_syncs: 0,
             background_syncs: 0,
             sync_failures: 0,
+            prepared_successor: None,
         })
     }
 
@@ -322,6 +333,7 @@ impl JournalWriter {
             }
         }
         self.next_offset = offset + 1;
+        self.maybe_prepare_successor()?;
         if self.segment_bytes >= self.max_segment_bytes {
             self.rotate_segment()?;
         }
@@ -361,6 +373,18 @@ impl JournalWriter {
         self.in_flight.is_some()
             || !self.retired.is_empty()
             || self.appended_through() > self.synced_offset
+    }
+
+    /// True when [`Self::take_idle_sync`] could hand out a job (without claiming one).
+    pub fn idle_sync_due(&self, max_wait: Duration) -> bool {
+        if self.in_flight.is_some() || self.poisoned.is_some() {
+            return false;
+        }
+        let due = self.sync_requested
+            || !self.retired.is_empty()
+            || self.last_flush.elapsed() >= max_wait;
+        let owed = self.appended_through() > self.synced_offset || !self.retired.is_empty();
+        due && owed
     }
 
     /// Unsynced bytes are close to where the next append syncs inline. Clears when the
@@ -464,6 +488,28 @@ impl JournalWriter {
         Ok(())
     }
 
+    fn maybe_prepare_successor(&mut self) -> Result<(), JournalError> {
+        if self.prepared_successor.is_some() {
+            return Ok(());
+        }
+        let threshold = self.max_segment_bytes.saturating_mul(9) / 10;
+        if self.segment_bytes < threshold.max(1) {
+            return Ok(());
+        }
+        let next_id = self.segment_id + 1;
+        let path = self.dir.join(format!("segment-{next_id:08}.log.part"));
+        let file = match OpenOptions::new().create_new(true).write(true).open(&path) {
+            Ok(f) => f,
+            Err(_) => return Ok(()),
+        };
+        self.prepared_successor = Some(PreparedSegment {
+            id: next_id,
+            path,
+            file,
+        });
+        Ok(())
+    }
+
     fn rotate_segment(&mut self) -> Result<(), JournalError> {
         self.write_buffered()?;
         check(FailPoint::BeforeSegmentRotate)?;
@@ -472,10 +518,27 @@ impl JournalWriter {
         }
         self.segment_id += 1;
         self.segment_path = self.dir.join(format!("segment-{:08}.log", self.segment_id));
-        let next = OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .open(&self.segment_path)?;
+        let next = match self.prepared_successor.take() {
+            Some(prepared) if prepared.id == self.segment_id => {
+                let PreparedSegment { path, file, .. } = prepared;
+                drop(file);
+                if path != self.segment_path {
+                    std::fs::rename(&path, &self.segment_path)?;
+                }
+                OpenOptions::new().append(true).open(&self.segment_path)?
+            }
+            Some(prepared) => {
+                self.prepared_successor = Some(prepared);
+                OpenOptions::new()
+                    .create_new(true)
+                    .write(true)
+                    .open(&self.segment_path)?
+            }
+            None => OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .open(&self.segment_path)?,
+        };
         // Rotation only changes the destination of future appends. In
         // background mode the next sync still owes the old segment's bytes.
         let old = std::mem::replace(&mut self.file, next);
@@ -497,6 +560,7 @@ impl JournalWriter {
         self.segment_bytes = header.len() as u64;
         self.records_in_segment = 0;
         self.sparse_index.clear();
+        self.prepared_successor = None;
         check(FailPoint::AfterSegmentRotate)?;
         Ok(())
     }
@@ -742,6 +806,19 @@ pub fn replay_dir_visit(
         }
     }
     Ok(stats)
+}
+
+fn remove_stale_segment_parts(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for ent in entries.flatten() {
+        let name = ent.file_name();
+        let name = name.to_string_lossy();
+        if name.ends_with(".log.part") {
+            let _ = std::fs::remove_file(ent.path());
+        }
+    }
 }
 
 pub(crate) fn sorted_segments(dir: &Path) -> Result<Vec<PathBuf>, std::io::Error> {
