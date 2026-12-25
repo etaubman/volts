@@ -216,6 +216,26 @@ impl GroupedView {
     }
 }
 
+/// One-pass grouped sum and count for SQL `SELECT … GROUP BY` shapes that do not
+/// need min/max extrema.
+pub fn scan_aggregate_sum_count(
+    orders: &BTreeMap<String, TradeOrder>,
+) -> BTreeMap<GroupKey, GroupAgg> {
+    let mut out = BTreeMap::new();
+    for o in orders.values() {
+        if o.deleted {
+            continue;
+        }
+        let key = GroupKey {
+            desk: o.desk.clone(),
+            currency: o.currency.clone(),
+        };
+        let entry = out.entry(key).or_insert_with(GroupAgg::default);
+        let _ = entry.add_qty(o.quantity);
+    }
+    out
+}
+
 pub fn scan_aggregate(orders: &BTreeMap<String, TradeOrder>) -> BTreeMap<GroupKey, GroupAgg> {
     let mut out = BTreeMap::new();
     for o in orders.values() {
@@ -250,6 +270,7 @@ pub fn scan_aggregate(orders: &BTreeMap<String, TradeOrder>) -> BTreeMap<GroupKe
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeMap;
 
     fn order(key: &str, desk: &str, qty: i64) -> TradeOrder {
         TradeOrder {
@@ -283,5 +304,24 @@ mod tests {
         let mut orders = BTreeMap::new();
         orders.insert("o1".into(), order("o1", "A", 12));
         assert_eq!(view.group_aggs(), scan_aggregate(&orders));
+    }
+
+    #[test]
+    fn sum_count_scan_matches_aggregate_totals() {
+        let mut orders = BTreeMap::new();
+        for i in 0..200 {
+            orders.insert(
+                format!("o{i}"),
+                order(&format!("o{i}"), &format!("d{}", i % 7), i as i64),
+            );
+        }
+        let full = scan_aggregate(&orders);
+        let fast = scan_aggregate_sum_count(&orders);
+        assert_eq!(full.len(), fast.len());
+        for (k, agg) in &full {
+            let other = &fast[k];
+            assert_eq!(agg.count, other.count);
+            assert_eq!(agg.sum_qty, other.sum_qty);
+        }
     }
 }

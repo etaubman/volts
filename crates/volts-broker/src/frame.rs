@@ -38,9 +38,25 @@ enum Repr {
         body: Arc<str>,
     },
     /// `{"checksum":"<sum>",` followed by `rest`.
+    #[allow(dead_code)]
     Checksummed {
         sum: Arc<LazyChecksum>,
         rest: String,
+    },
+    /// Grouped view marker with shared numeric tails.
+    ViewGrouped {
+        sum: Arc<LazyChecksum>,
+        sid_json: Arc<str>,
+        epoch: u32,
+        dseq: u64,
+        offset: Arc<str>,
+    },
+    ViewJoin {
+        sid_json: Arc<str>,
+        epoch: u32,
+        dseq: u64,
+        offset: Arc<str>,
+        watermark: Arc<str>,
     },
 }
 
@@ -124,6 +140,48 @@ impl OutFrame {
         Self::from_text(serde_json::to_string(value).unwrap_or_else(|_| "{}".into()))
     }
 
+    pub(crate) fn view_join_marker(
+        sid_json: Arc<str>,
+        epoch: u32,
+        dseq: u64,
+        offset: Arc<str>,
+        watermark: Arc<str>,
+    ) -> Self {
+        Self {
+            repr: Repr::ViewJoin {
+                sid_json,
+                epoch,
+                dseq,
+                offset,
+                watermark,
+            },
+            change_key: None,
+            offset: 0,
+            delta: false,
+        }
+    }
+
+    pub(crate) fn view_grouped_marker(
+        sum: Arc<LazyChecksum>,
+        sid_json: Arc<str>,
+        epoch: u32,
+        dseq: u64,
+        offset: Arc<str>,
+    ) -> Self {
+        Self {
+            repr: Repr::ViewGrouped {
+                sum,
+                sid_json,
+                epoch,
+                dseq,
+                offset,
+            },
+            change_key: None,
+            offset: 0,
+            delta: false,
+        }
+    }
+
     /// `{"op":"<op>","sid":<sid>,"epoch":<e>,"dseq":"<d>",` followed by the shared `body`.
     pub(crate) fn spliced(
         op: &'static str,
@@ -147,6 +205,7 @@ impl OutFrame {
     }
 
     /// The object `rest` with `sum` as its first member, `checksum`.
+    #[allow(dead_code)]
     pub(crate) fn checksummed(sum: Arc<LazyChecksum>, rest: &Value) -> Self {
         let mut frame = Self::from_value(rest);
         if let Repr::Text(text) = frame.repr {
@@ -158,7 +217,10 @@ impl OutFrame {
 
     /// Give up what the frame holds beyond its text, before it is kept in a backlog.
     pub(crate) fn settle(&mut self) {
-        if let Repr::Checksummed { .. } = self.repr {
+        if matches!(
+            self.repr,
+            Repr::Checksummed { .. } | Repr::ViewGrouped { .. } | Repr::ViewJoin { .. }
+        ) {
             let mut out = Vec::with_capacity(self.len());
             self.write_json(&mut out);
             self.repr = Repr::Text(String::from_utf8(out).unwrap_or_default());
@@ -217,7 +279,10 @@ impl OutFrame {
     pub fn into_text(self) -> String {
         match self.repr {
             Repr::Text(t) => t,
-            Repr::Spliced { .. } | Repr::Checksummed { .. } => {
+            Repr::Spliced { .. }
+            | Repr::Checksummed { .. }
+            | Repr::ViewGrouped { .. }
+            | Repr::ViewJoin { .. } => {
                 let mut out = Vec::with_capacity(self.len());
                 self.write_json(&mut out);
                 String::from_utf8(out).unwrap_or_default()
@@ -238,6 +303,28 @@ impl OutFrame {
             Repr::Checksummed { rest, .. } => {
                 CHECKSUM_OPEN.len() + CHECKSUM_HEX + CHECKSUM_CLOSE.len() + rest.len()
             }
+            Repr::ViewGrouped {
+                sum,
+                sid_json,
+                epoch,
+                dseq,
+                offset,
+            } => {
+                let mut out = Vec::new();
+                write_view_grouped_marker(&mut out, sum, sid_json, *epoch, *dseq, offset);
+                out.len()
+            }
+            Repr::ViewJoin {
+                sid_json,
+                epoch,
+                dseq,
+                offset,
+                watermark,
+            } => {
+                let mut out = Vec::new();
+                write_view_join_marker(&mut out, sid_json, *epoch, *dseq, offset, watermark);
+                out.len()
+            }
         }
     }
 
@@ -249,6 +336,9 @@ impl OutFrame {
     pub fn sid(&self) -> Option<String> {
         match &self.repr {
             Repr::Spliced { sid_json, .. } => serde_json::from_str(sid_json).ok(),
+            Repr::ViewGrouped { sid_json, .. } | Repr::ViewJoin { sid_json, .. } => {
+                serde_json::from_str(sid_json).ok()
+            }
             Repr::Text(_) | Repr::Checksummed { .. } => {
                 self.to_value().get("sid")?.as_str().map(str::to_string)
             }
@@ -266,7 +356,10 @@ impl OutFrame {
     pub fn to_value(&self) -> Value {
         match &self.repr {
             Repr::Text(t) => serde_json::from_str(t).unwrap_or(Value::Null),
-            Repr::Spliced { .. } | Repr::Checksummed { .. } => {
+            Repr::Spliced { .. }
+            | Repr::Checksummed { .. }
+            | Repr::ViewGrouped { .. }
+            | Repr::ViewJoin { .. } => {
                 let mut out = Vec::with_capacity(self.len());
                 self.write_json(&mut out);
                 serde_json::from_slice(&out).unwrap_or(Value::Null)
@@ -289,6 +382,20 @@ impl OutFrame {
                 out.extend_from_slice(body.as_bytes());
             }
             Repr::Checksummed { sum, rest } => write_checksummed(out, sum, rest),
+            Repr::ViewGrouped {
+                sum,
+                sid_json,
+                epoch,
+                dseq,
+                offset,
+            } => write_view_grouped_marker(out, sum, sid_json, *epoch, *dseq, offset),
+            Repr::ViewJoin {
+                sid_json,
+                epoch,
+                dseq,
+                offset,
+                watermark,
+            } => write_view_join_marker(out, sid_json, *epoch, *dseq, offset, watermark),
         }
     }
 
@@ -324,6 +431,16 @@ impl OutFrame {
                 write_checksummed(out, &sum, &rest);
                 WsChunk::Copied
             }
+            repr @ (Repr::ViewGrouped { .. } | Repr::ViewJoin { .. }) => {
+                let frame = OutFrame {
+                    repr,
+                    change_key: self.change_key,
+                    offset: self.offset,
+                    delta: self.delta,
+                };
+                frame.write_json(out);
+                WsChunk::Copied
+            }
         }
     }
 }
@@ -335,6 +452,49 @@ fn write_checksummed(out: &mut Vec<u8>, sum: &LazyChecksum, rest: &str) {
     for part in [CHECKSUM_OPEN, sum.text(), CHECKSUM_CLOSE, rest] {
         out.extend_from_slice(part.as_bytes());
     }
+}
+
+fn write_view_join_marker(
+    out: &mut Vec<u8>,
+    sid_json: &str,
+    epoch: u32,
+    dseq: u64,
+    offset: &str,
+    watermark: &str,
+) {
+    write_head(out, "VIEW_JOIN", sid_json, epoch, dseq);
+    out.extend_from_slice(b"\"watermark\":\"");
+    out.extend_from_slice(watermark.as_bytes());
+    out.extend_from_slice(b"\",\"offset\":\"");
+    out.extend_from_slice(offset.as_bytes());
+    out.extend_from_slice(b"\"}");
+}
+
+fn write_view_grouped_marker(
+    out: &mut Vec<u8>,
+    sum: &LazyChecksum,
+    sid_json: &str,
+    epoch: u32,
+    dseq: u64,
+    offset: &str,
+) {
+    let mut rest = Vec::with_capacity(64 + sid_json.len() + offset.len());
+    rest.extend_from_slice(b"\"op\":\"VIEW_GROUPED\",\"sid\":");
+    rest.extend_from_slice(sid_json.as_bytes());
+    rest.extend_from_slice(b",\"epoch\":");
+    rest.extend_from_slice(itoa::Buffer::new().format(epoch).as_bytes());
+    rest.extend_from_slice(b",\"dseq\":\"");
+    rest.extend_from_slice(itoa::Buffer::new().format(dseq).as_bytes());
+    rest.extend_from_slice(b"\",\"offset\":\"");
+    rest.extend_from_slice(offset.as_bytes());
+    rest.extend_from_slice(b"\"}");
+    let rest = std::str::from_utf8(&rest).unwrap_or("\"op\":\"VIEW_GROUPED\"}");
+    write_checksummed(out, sum, rest);
+}
+
+/// JSON digits for a commit offset, shared across subscribers at the same cut.
+pub(crate) fn shared_u64_digits(n: u64) -> Arc<str> {
+    Arc::from(itoa::Buffer::new().format(n))
 }
 
 pub const OPCODE_TEXT: u8 = 0x1;
@@ -537,6 +697,21 @@ mod tests {
             n => (n as usize, 2),
         };
         (opcode, buf[at..at + len].to_vec(), at + len)
+    }
+
+    #[test]
+    fn typed_view_grouped_marker_matches_json_value() {
+        let sid: Arc<str> = json_string("view:grouped").into();
+        let sum = Arc::new(LazyChecksum::ready("ab".repeat(32)));
+        let frame = OutFrame::view_grouped_marker(sum, sid, 1, 9, shared_u64_digits(42));
+        let mut raw = Vec::new();
+        frame.clone().write_json(&mut raw);
+        let text = frame.clone().into_text();
+        let value: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(value["op"], "VIEW_GROUPED");
+        assert_eq!(value["offset"], "42");
+        assert_eq!(value["checksum"].as_str().unwrap().len(), 64);
+        assert_eq!(serde_json::from_str::<Value>(&text).unwrap(), value);
     }
 
     #[test]
