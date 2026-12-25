@@ -44,8 +44,15 @@ pub async fn collect_counter_snapshot(state: &AppState) -> CounterSnapshot {
     let mut active_subscribers = 0u64;
     let mut sow_rows = 0u64;
     let mut lanes = Vec::new();
-    for e in state.topics.all_engines().await {
+    let engines = state.topics.all_engines().await;
+    static RECONCILE_TICK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let tick = RECONCILE_TICK.fetch_add(1, Ordering::Relaxed);
+    let reconcile = tick.is_multiple_of(30);
+    for e in &engines {
         let g = e.read().await;
+        if reconcile {
+            g.reconcile_live_subscription_count();
+        }
         active_subscribers += g.active_subscription_count() as u64;
         sow_rows += g.sow_len() as u64;
         lanes.extend(g.durable_lane().cloned());

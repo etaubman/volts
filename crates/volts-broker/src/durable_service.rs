@@ -10,7 +10,17 @@ use volts_storage::work_queue::WorkQueueSnapshot;
 
 use crate::service_state::ServiceState;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Immutable summary of broker service metadata used to skip redundant snapshot writes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServiceRevisionVector {
+    pub policy_revision: u64,
+    pub audit_seq: u64,
+    pub queue_revision: u64,
+    pub derived: DerivedStreamState,
+    pub live_views_checksum: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DerivedStreamState {
     pub plan_revision: u64,
     pub source_cursor: u64,
@@ -37,6 +47,16 @@ pub struct ServiceSnapshot {
 }
 
 impl ServiceSnapshot {
+    pub fn revision_vector(&self) -> ServiceRevisionVector {
+        ServiceRevisionVector {
+            policy_revision: self.policy.revision,
+            audit_seq: self.audit_entries.last().map(|e| e.seq).unwrap_or(0),
+            queue_revision: queue_revision_from_stats(&self.queue.stats, self.queue.dlq.len()),
+            derived: self.derived.clone(),
+            live_views_checksum: self.live_views_checksum.clone(),
+        }
+    }
+
     pub fn default_seed() -> Self {
         let mut tenants = std::collections::BTreeMap::new();
         tenants.insert(
@@ -94,12 +114,64 @@ pub fn persist_service_snapshot(path: &Path, snap: &ServiceSnapshot) -> std::io:
         std::fs::create_dir_all(parent)?;
     }
     let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, serde_json::to_vec_pretty(snap).unwrap())?;
-    std::fs::rename(tmp, path)?;
+    {
+        use std::io::Write;
+        let bytes = serde_json::to_vec_pretty(snap).unwrap();
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(&bytes)?;
+        f.sync_all()?;
+    }
+    std::fs::rename(&tmp, path)?;
+    if let Some(dir) = path.parent() {
+        if let Ok(d) = std::fs::File::open(dir) {
+            let _ = d.sync_all();
+        }
+    }
     Ok(())
 }
 
+fn queue_revision_from_stats(s: &volts_storage::work_queue::WorkQueueStats, dlq_len: usize) -> u64 {
+    let mut rev = s.enqueued;
+    rev = rev
+        .wrapping_mul(1315423911)
+        .wrapping_add(s.delivered)
+        .wrapping_mul(1315423911)
+        .wrapping_add(s.acked)
+        .wrapping_mul(1315423911)
+        .wrapping_add(s.nacked)
+        .wrapping_mul(1315423911)
+        .wrapping_add(s.dead_lettered)
+        .wrapping_mul(1315423911)
+        .wrapping_add(s.stale_acks)
+        .wrapping_mul(1315423911)
+        .wrapping_add(dlq_len as u64);
+    rev
+}
+
+fn queue_revision(q: &volts_storage::WorkQueue) -> u64 {
+    queue_revision_from_stats(q.stats(), q.dlq().len())
+}
+
 impl ServiceState {
+    pub fn revision_vector(
+        &self,
+        live_checksum: &str,
+        source_cursor: u64,
+    ) -> ServiceRevisionVector {
+        let policy = crate::sync::lock_unpoisoned(&self.policy);
+        let audit = crate::sync::lock_unpoisoned(&self.audit);
+        let queue = crate::sync::lock_unpoisoned(&self.queue);
+        let mut derived = crate::sync::lock_unpoisoned(&self.derived).clone();
+        derived.source_cursor = source_cursor;
+        ServiceRevisionVector {
+            policy_revision: policy.revision(),
+            audit_seq: audit.entries().last().map(|e| e.seq).unwrap_or(0),
+            queue_revision: queue_revision(&queue),
+            derived,
+            live_views_checksum: live_checksum.to_string(),
+        }
+    }
+
     pub fn from_snapshot(snap: ServiceSnapshot) -> Self {
         Self {
             policy: std::sync::Mutex::new(PolicyStore::new(snap.policy)),
