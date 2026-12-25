@@ -167,7 +167,8 @@ mod tests {
     #[test]
     fn dispatch_picks_scalar_for_bracket_dense_frames() {
         let nested = {
-            let mut s = String::from(r#"{"op":"PUBLISH","rid":"r","topic":"t","key":"k","data":{"l":[""#);
+            let mut s =
+                String::from(r#"{"op":"PUBLISH","rid":"r","topic":"t","key":"k","data":{"l":[""#);
             for _ in 0..256 {
                 s.push_str(r#"{"c":["#);
             }
