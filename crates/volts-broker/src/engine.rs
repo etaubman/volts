@@ -40,8 +40,8 @@ use crate::projection::{
 use crate::routing::SubscriptionRouter;
 use crate::sow_index::{SowIndexes, MEMO_INDEX_MIN_ROWS};
 use crate::subscriber_delivery::{
-    held_change_bytes, is_protected_topic, CatchupSegment, DeliverySink, HeldChange, HoldBudget,
-    SlowClientKick, SlowClientPolicy, SlowClientState, SlowOutcome, SubscriberOutbound,
+    held_change_bytes, is_protected_topic, CatchupSegment, DeliverySink, DrainBudget, HeldChange,
+    HoldBudget, SlowClientKick, SlowClientPolicy, SlowClientState, SlowOutcome, SubscriberOutbound,
 };
 use crate::view_build::{RightSide, ViewBuild};
 use crate::view_filter;
@@ -872,6 +872,8 @@ fn render_snapshot_rows(
 pub const MAX_EXPIRIES_PER_TICK: usize = 256;
 /// Conflated and backlogged frames sent per [`Engine::tick`], across subscriptions.
 const MAX_FRAMES_PER_TICK: usize = 4_096;
+/// Backlogged wire bytes sent per [`Engine::tick`], across subscriptions.
+const MAX_BACKLOG_DRAIN_BYTES_PER_TICK: usize = 4 * 1024 * 1024;
 /// Conflated frames of one subscription sent per tick, and per commit that reaches it.
 const CONFLATED_PER_TICK: usize = 1_024;
 const CONFLATED_PER_COMMIT: usize = 64;
@@ -2207,24 +2209,40 @@ impl Engine {
     fn drain_subscribers(&mut self, now: Instant) -> bool {
         let topic = self.topic_name.as_str();
         let mut delivery = Delivery::new(topic, &self.counters);
-        let mut left = MAX_FRAMES_PER_TICK;
+        let mut frames_left = MAX_FRAMES_PER_TICK;
+        let mut bytes_left = MAX_BACKLOG_DRAIN_BYTES_PER_TICK;
         let mut more = false;
         let slots = self.slots.len();
         for i in 0..slots {
             let idx = (self.drain_from + i) % slots;
-            if left == 0 {
+            if frames_left == 0 || bytes_left == 0 {
                 self.drain_from = idx;
                 return true;
             }
             let Some(slot) = self.slots[idx].as_mut() else {
                 continue;
             };
-            let sent = flush_conflated(slot, now, CONFLATED_PER_TICK.min(left), &mut delivery);
-            left -= sent;
+            let sent = flush_conflated(
+                slot,
+                now,
+                CONFLATED_PER_TICK.min(frames_left),
+                &mut delivery,
+            );
+            frames_left = frames_left.saturating_sub(sent);
             more |= sent > 0 && slot.conflate.as_ref().is_some_and(|c| c.is_closed());
             if slot.slow.backlog_len() > 0 {
                 if let Some(sink) = slot.sink.as_ref() {
-                    left = left.saturating_sub(slot.slow.drain(&mut slot.outbound, topic, sink));
+                    let budget = DrainBudget {
+                        max_frames: frames_left,
+                        max_bytes: bytes_left,
+                        deadline: None,
+                    };
+                    let moved = slot
+                        .slow
+                        .drain_limited(&mut slot.outbound, topic, sink, budget, 0);
+                    frames_left = frames_left.saturating_sub(moved.frames);
+                    bytes_left = bytes_left.saturating_sub(moved.bytes);
+                    more |= moved.frames > 0 && slot.slow.backlog_len() > 0;
                 }
             }
         }
@@ -3128,7 +3146,13 @@ impl Engine {
         };
         slot.slow.begin_catchup(segment, progress.reserved);
         self.counters.enqueued.fetch_add(n, Ordering::Relaxed);
-        slot.slow.drain(&mut slot.outbound, &self.topic_name, sink);
+        slot.slow.drain_limited(
+            &mut slot.outbound,
+            &self.topic_name,
+            sink,
+            DrainBudget::foreground_offer(),
+            0,
+        );
     }
 
     /// Remove a matching subscription and return its terminal `END` frame.
@@ -5431,6 +5455,78 @@ mod tests {
     }
 
     #[test]
+    fn bounded_per_tick_backlog_drain_does_not_starve_other_subscribers() {
+        use crate::subscriber_delivery::FOREGROUND_DRAIN_FRAMES;
+
+        let mut eng = engine(1_000_000);
+        let (slow_tx, mut slow_rx) = mpsc::channel(1);
+        let (fast_tx, mut fast_rx) = mpsc::channel(8_192);
+        eng.subscribe(
+            "slow".into(),
+            Filter::match_all(),
+            SubscribeOptions {
+                slow_client: SlowClientPolicy::new(
+                    crate::SlowClientAction::DropNewest,
+                    Some(20_000),
+                ),
+                ..SubscribeOptions::default()
+            },
+            "r",
+            Some(DeliverySink::Wire(slow_tx)),
+            None,
+        )
+        .unwrap();
+        eng.subscribe(
+            "fast".into(),
+            Filter::match_all(),
+            SubscribeOptions::default(),
+            "r",
+            Some(DeliverySink::Wire(fast_tx)),
+            None,
+        )
+        .unwrap();
+        const PUBLISHES: u64 = 5_000;
+        for i in 0..PUBLISHES {
+            put(&mut eng, &format!("k{i:05}"), json!({"v": i}), None);
+        }
+        let fast_live = drain(&mut fast_rx).len() as u64;
+        let slow_live = drain(&mut slow_rx).len();
+        assert!(slow_live <= 1);
+        assert_eq!(fast_live, PUBLISHES);
+
+        let slow_before_tick = eng.stats()["subscriptions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["sid"] == "slow")
+            .and_then(|s| s["slowClient"]["backlog"].as_u64())
+            .unwrap_or(0);
+        assert!(slow_before_tick > MAX_FRAMES_PER_TICK as u64);
+
+        eng.tick(Instant::now());
+
+        let slow_tick_frames = drain(&mut slow_rx).len();
+        let _fast_tick_frames = drain(&mut fast_rx).len();
+        assert_eq!(
+            fast_live, PUBLISHES,
+            "fast reader kept up during publishes before the bounded slow drain"
+        );
+        assert!(
+            slow_tick_frames <= MAX_FRAMES_PER_TICK + FOREGROUND_DRAIN_FRAMES,
+            "slow drain bounded in one tick ({slow_tick_frames})"
+        );
+        let slow_backlog = eng.stats()["subscriptions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["sid"] == "slow")
+            .and_then(|s| s["slowClient"]["backlog"].as_u64())
+            .unwrap_or(0);
+        assert!(slow_backlog > 0);
+        assert_eq!(eng.dropped_for("fast"), 0);
+    }
+
+    #[test]
     fn bookmark_replay_from_memory_and_expired_cursor() {
         let mut eng = engine(8);
         for i in 1..=6u64 {
@@ -6464,7 +6560,7 @@ mod tests {
             "l",
         )
         .unwrap();
-        frames.extend(drain(&mut rx));
+        frames.extend(drain_until_idle(&mut eng, "s", &mut rx));
 
         let mut view: std::collections::BTreeMap<String, Value> = Default::default();
         let mut seen_rows = std::collections::BTreeSet::new();

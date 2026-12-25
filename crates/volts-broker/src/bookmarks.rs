@@ -304,10 +304,10 @@ enum BookmarkFailPoint {
     AfterDeltaSync,
 }
 
-static BOOKMARK_FAILPOINT: std::sync::Mutex<Option<BookmarkFailPoint>> =
-    std::sync::Mutex::new(None);
-static BOOKMARK_FAILPOINT_ARMED: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
+thread_local! {
+    static BOOKMARK_FAILPOINT: std::cell::Cell<Option<BookmarkFailPoint>> =
+        const { std::cell::Cell::new(None) };
+}
 
 #[cfg(test)]
 struct BookmarkFailpointGuard {
@@ -317,8 +317,7 @@ struct BookmarkFailpointGuard {
 #[cfg(test)]
 impl BookmarkFailpointGuard {
     fn arm(point: BookmarkFailPoint) -> Self {
-        BOOKMARK_FAILPOINT_ARMED.store(true, std::sync::atomic::Ordering::SeqCst);
-        *BOOKMARK_FAILPOINT.lock().unwrap() = Some(point);
+        BOOKMARK_FAILPOINT.with(|fp| fp.set(Some(point)));
         Self { _private: () }
     }
 }
@@ -326,15 +325,12 @@ impl BookmarkFailpointGuard {
 #[cfg(test)]
 impl Drop for BookmarkFailpointGuard {
     fn drop(&mut self) {
-        *BOOKMARK_FAILPOINT.lock().unwrap() = None;
-        BOOKMARK_FAILPOINT_ARMED.store(false, std::sync::atomic::Ordering::SeqCst);
+        BOOKMARK_FAILPOINT.with(|fp| fp.set(None));
     }
 }
 
 fn bookmark_failpoint(point: BookmarkFailPoint) -> std::io::Result<()> {
-    if BOOKMARK_FAILPOINT_ARMED.load(std::sync::atomic::Ordering::SeqCst)
-        && *BOOKMARK_FAILPOINT.lock().unwrap() == Some(point)
-    {
+    if BOOKMARK_FAILPOINT.with(|fp| fp.get()) == Some(point) {
         return Err(std::io::Error::new(
             std::io::ErrorKind::Interrupted,
             format!("bookmark failpoint {point:?}"),
