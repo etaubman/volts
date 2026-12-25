@@ -46,7 +46,9 @@ export class SnapshotEpoch {
       return;
     }
     if (op === "SNAPSHOT_END" && Number(msg.epoch) === this.epoch) {
-      this.live = new Map(this.staging);
+      const published = this.staging;
+      this.staging = new Map();
+      this.live = published;
       this.complete = true;
       return;
     }
@@ -80,5 +82,10 @@ export class SnapshotEpoch {
   /** Copy the partition positions announced at the latest SNAPSHOT_BEGIN. */
   snapshotCut(): Record<string, string> {
     return { ...this.cut };
+  }
+
+  /** Active snapshot epoch for staging checks in subclasses. */
+  protected snapshotEpoch(): number {
+    return this.epoch;
   }
 }

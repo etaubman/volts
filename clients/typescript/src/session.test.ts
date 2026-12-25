@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { VoltsError, VoltsSession } from "./session.js";
-import { SUBPROTOCOL } from "./types.js";
+import { SUBPROTOCOL, type WireMessage } from "./types.js";
 
 class FakeSocket extends EventTarget {
   static readonly OPEN = 1;
@@ -211,6 +211,30 @@ test("a transport error rejects both requests and delivery waits", async (t) => 
   const item = session.waitFor(() => true);
   ws.dispatchEvent(new Event("error"));
   await Promise.all([assert.rejects(reply, /WebSocket error/), assert.rejects(item, /WebSocket error/)]);
+});
+
+test("structured delivery waits resolve targeted subscriptions in bulk", async (t) => {
+  const { session, ws } = await connect(t);
+  const structured = Array.from({ length: 6 }, (_, i) =>
+    session.waitForDelivery({ sid: `s${i}`, op: "UPSERT" }),
+  );
+  ws.receive({ op: "UPSERT", sid: "s0", key: "K" });
+  assert.equal((await structured[0]).key, "K");
+  ws.receive({ op: "UPSERT", sid: "s5", key: "L" });
+  assert.equal((await structured[5]).key, "L");
+  for (const pending of structured) {
+    void pending.catch(() => {});
+  }
+});
+
+test("structured waits honor epoch wildcards, overlap and timeout cleanup", async (t) => {
+  const { session, ws } = await connect(t);
+  const anyEpoch = session.waitForDelivery({ sid: "book", op: "SNAPSHOT_END" });
+  const exactEpoch = session.waitForDelivery({ sid: "book", epoch: 4, op: "SNAPSHOT_END" });
+  ws.receive({ op: "SNAPSHOT_END", sid: "book", epoch: 4 });
+  assert.equal((await anyEpoch).epoch, 4);
+  assert.equal((await exactEpoch).epoch, 4);
+  await assert.rejects(session.waitForDelivery({ op: "PONG" }), /Timed out/);
 });
 
 test("explicit close rejects work and prevents new delivery waits", async (t) => {
