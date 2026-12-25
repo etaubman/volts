@@ -1094,6 +1094,8 @@ pub struct Engine {
     next_scan_id: u64,
     /// Recent client producer writes, so a retried publish is acknowledged, not reapplied.
     producers: ProducerWindow,
+    /// Reused `client/…` journal producer id string for the active client producer.
+    client_producer_id: String,
     /// Live changes and saved cut images one stepped snapshot may hold before it fails.
     snapshot_held_limit: usize,
     /// Bytes of live changes one snapshot or replay may hold, and then queue as its
@@ -1201,6 +1203,7 @@ impl Engine {
             state_epoch: 0,
             next_scan_id: 0,
             producers: ProducerWindow::default(),
+            client_producer_id: String::new(),
             snapshot_held_limit: DEFAULT_SNAPSHOT_HELD_LIMIT,
             snapshot_held_bytes: volts_model::DEFAULT_SNAPSHOT_CATCHUP_BYTES,
             hold_budget: Arc::new(HoldBudget::default()),
@@ -1485,6 +1488,19 @@ impl Engine {
 
     pub fn durable_lane(&self) -> Option<&Arc<DurableLane>> {
         self.durable.as_ref()
+    }
+
+    fn journal_client_producer_id(&mut self, client_id: &str) -> &str {
+        let prefix_len = CLIENT_PRODUCER_PREFIX.len();
+        let matches = self.client_producer_id.len() == prefix_len + client_id.len()
+            && self.client_producer_id.starts_with(CLIENT_PRODUCER_PREFIX)
+            && self.client_producer_id[prefix_len..] == *client_id;
+        if !matches {
+            self.client_producer_id.clear();
+            self.client_producer_id.push_str(CLIENT_PRODUCER_PREFIX);
+            self.client_producer_id.push_str(client_id);
+        }
+        &self.client_producer_id
     }
 
     /// How durable the commit at `offset` is by now. Inside a journal batch nothing counts
@@ -2980,18 +2996,16 @@ impl Engine {
 
         let now = DurableLane::now_ns();
         let committed_at = commit_ns.unwrap_or(now);
-        if let Some(lane) = &self.durable {
-            let (producer_id, seq) = match producer {
-                Some((id, seq)) => (
-                    std::borrow::Cow::Owned(format!("{CLIENT_PRODUCER_PREFIX}{id}")),
-                    seq,
-                ),
-                None => (
-                    std::borrow::Cow::Borrowed("broker"),
-                    lane.producer_seq.fetch_add(1, Ordering::Relaxed),
-                ),
-            };
+        if let Some(lane) = self.durable.clone() {
             let floor = self.volatile_log.retention_floor();
+            let seq = match producer {
+                Some((_, seq)) => seq,
+                None => lane.producer_seq.fetch_add(1, Ordering::Relaxed),
+            };
+            let producer_id = match producer {
+                Some((id, _)) => self.journal_client_producer_id(id),
+                None => "broker",
+            };
             let mut part = crate::sync::lock_unpoisoned(&lane.partition);
             let extras = EntryExtras {
                 payload: None,
@@ -3002,18 +3016,16 @@ impl Engine {
                     .filter(|_| !removed)
                     .map(|ttl| now.saturating_add(ttl.as_nanos() as u64)),
             };
-            let mut written = part
-                .append_applied_ref(
-                    offset,
-                    &mutation,
-                    &extras,
-                    &producer_id,
-                    1,
-                    seq,
-                    committed_at,
-                    committed_at,
-                )
-                .map(drop);
+            let mut written = part.append_applied_journal(
+                offset,
+                &mutation,
+                &extras,
+                producer_id,
+                1,
+                seq,
+                committed_at,
+                committed_at,
+            );
             if written.is_ok() && !self.wal_batch {
                 written = part.write_buffered();
                 if written.is_ok() {

@@ -242,6 +242,9 @@ impl DurableLane {
     }
 
     pub(crate) fn list_for_sync(self: &Arc<Self>) {
+        if self.sync.queued.load(Ordering::Acquire) {
+            return;
+        }
         if let Some(queue) = self.sync.queue.get() {
             if !self.sync.queued.swap(true, Ordering::SeqCst) {
                 crate::sync::lock_unpoisoned(&queue.dirty).push(Arc::downgrade(self));
