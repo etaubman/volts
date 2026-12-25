@@ -21,7 +21,8 @@ use crate::checkpoint_policy::{
 };
 use crate::durable_lane::{DurableLane, WalSyncQueue};
 use crate::durable_service::{
-    persist_service_snapshot, service_snapshot_path, ServiceRevisionVector,
+    persist_service_snapshot, service_revision_unchanged, service_snapshot_path,
+    ServiceRevisionVector,
 };
 use crate::engine::{Engine, SharedEngine};
 use crate::metrics::Counters;
@@ -393,7 +394,11 @@ async fn persist_app_state(
     const MAX_CAPTURE_RETRIES: usize = 8;
     for _ in 0..MAX_CAPTURE_RETRIES {
         let rev_before = capture_service_revision(state, engine).await;
-        if tracker.last_saved().as_ref() == Some(&rev_before) {
+        if tracker
+            .last_saved()
+            .as_ref()
+            .is_some_and(|saved| service_revision_unchanged(saved, &rev_before))
+        {
             state
                 .counters
                 .service_snapshot_skipped
@@ -403,7 +408,7 @@ async fn persist_app_state(
         let checksum = rev_before.live_views_checksum.clone();
         let snap = state.service.to_snapshot(&checksum);
         let rev_after = capture_service_revision(state, engine).await;
-        if rev_before != rev_after {
+        if !service_revision_unchanged(&rev_before, &rev_after) {
             continue;
         }
         let path = service_snapshot_path(data_dir);
@@ -434,7 +439,11 @@ pub fn save_service_state_if_changed(
         d.plan_revision = crate::sync::lock_unpoisoned(&service.policy).revision();
     }
     let rev = service.revision_vector(&checksum, cut);
-    if tracker.last_saved().as_ref() == Some(&rev) {
+    if tracker
+        .last_saved()
+        .as_ref()
+        .is_some_and(|saved| service_revision_unchanged(saved, &rev))
+    {
         return Ok(false);
     }
     let snap = service.to_snapshot(&checksum);
@@ -526,6 +535,49 @@ mod tests {
         write(&mut good_topic, 1);
         until("the next one", || written() == 3).await;
         assert_eq!(good.uncheckpointed_entries(), 0);
+    }
+
+    #[test]
+    fn lease_renewal_prevents_unchanged_service_snapshot_skip() {
+        let dir = tempfile::tempdir().unwrap();
+        let tracker = ServicePersistTracker::default();
+        let service = crate::service_state::ServiceState::default();
+        let counters = Arc::new(Counters::default());
+        let engine = Engine::new(
+            "g".into(),
+            "orders".into(),
+            "t".into(),
+            counters,
+            1024,
+            16,
+            64,
+        );
+        let lease = {
+            let mut q = crate::sync::lock_unpoisoned(&service.queue);
+            q.enqueue(volts_storage::queue::QueueItem {
+                id: "job".into(),
+                queue: "q".into(),
+                priority: 0,
+                enqueue_offset: 1,
+                eligible_at_ns: 0,
+                payload_digest: "job".into(),
+                attempts: 0,
+            });
+            q.receive("worker", 1, 0, 1).remove(0)
+        };
+        assert!(save_service_state_if_changed(&service, &engine, dir.path(), &tracker).unwrap());
+        assert!(
+            !save_service_state_if_changed(&service, &engine, dir.path(), &tracker).unwrap(),
+            "unchanged queue must skip"
+        );
+        {
+            let mut q = crate::sync::lock_unpoisoned(&service.queue);
+            assert!(q.renew_lease("worker", "job", lease.nonce, 5));
+        }
+        assert!(
+            save_service_state_if_changed(&service, &engine, dir.path(), &tracker).unwrap(),
+            "renewal-only queue change must force another snapshot"
+        );
     }
 
     #[test]

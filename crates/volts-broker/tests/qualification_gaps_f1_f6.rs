@@ -208,3 +208,46 @@ fn f5_queue_recovery_restores_pending_items() {
     assert_eq!(delivered.len(), 3, "eligible backlog must survive restore");
     assert!(restored.reconcile(3));
 }
+
+// --- B2: lease renewal must dirty durable service snapshot skip --------------
+
+#[test]
+fn b2_renewed_lease_deadline_survives_snapshot_round_trip() {
+    let cfg = WorkQueueConfig {
+        visibility_timeout_ns: 10,
+        max_attempts: 2,
+        dlq_name: "dlq".into(),
+    };
+    let mut q = WorkQueue::new(cfg.clone());
+    let item = QueueItem {
+        id: "job".into(),
+        queue: "q".into(),
+        priority: 0,
+        enqueue_offset: 1,
+        eligible_at_ns: 0,
+        payload_digest: "job".into(),
+        attempts: 0,
+    };
+    q.enqueue(item);
+    let lease = q.receive("worker", 1, 0, 1).remove(0);
+    let snap_claimed = q.snapshot();
+    assert!(q.renew_lease("worker", "job", lease.nonce, 5));
+    let snap_renewed = q.snapshot();
+    assert!(
+        snap_renewed.mutation_epoch > snap_claimed.mutation_epoch,
+        "renew must advance mutation_epoch for snapshot skip"
+    );
+    let mut stale = WorkQueue::restore(snap_claimed, cfg.clone());
+    stale.expire_leases(12);
+    assert_eq!(
+        stale.receive("worker", 2, 12, 1).len(),
+        1,
+        "persisting without renewal must allow early redelivery"
+    );
+    let mut fresh = WorkQueue::restore(snap_renewed, cfg);
+    fresh.expire_leases(12);
+    assert!(
+        fresh.receive("worker", 2, 12, 1).is_empty(),
+        "persisted renewal must extend the visibility deadline"
+    );
+}

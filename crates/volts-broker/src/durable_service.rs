@@ -46,12 +46,32 @@ pub struct ServiceSnapshot {
     pub live_views_checksum: String,
 }
 
+/// Whether the queue portion of a revision vector is unchanged (B2: detects epoch rollover).
+pub fn queue_revision_unchanged(saved: u64, current: u64) -> bool {
+    if current < saved {
+        return false;
+    }
+    saved == current
+}
+
+/// Compare revision vectors for skip-eligibility; queue epoch uses checked ordering on rollover.
+pub fn service_revision_unchanged(
+    saved: &ServiceRevisionVector,
+    current: &ServiceRevisionVector,
+) -> bool {
+    queue_revision_unchanged(saved.queue_revision, current.queue_revision)
+        && saved.policy_revision == current.policy_revision
+        && saved.audit_seq == current.audit_seq
+        && saved.derived == current.derived
+        && saved.live_views_checksum == current.live_views_checksum
+}
+
 impl ServiceSnapshot {
     pub fn revision_vector(&self) -> ServiceRevisionVector {
         ServiceRevisionVector {
             policy_revision: self.policy.revision,
             audit_seq: self.audit_entries.last().map(|e| e.seq).unwrap_or(0),
-            queue_revision: queue_revision_from_stats(&self.queue.stats, self.queue.dlq.len()),
+            queue_revision: self.queue.mutation_epoch,
             derived: self.derived.clone(),
             live_views_checksum: self.live_views_checksum.clone(),
         }
@@ -130,26 +150,8 @@ pub fn persist_service_snapshot(path: &Path, snap: &ServiceSnapshot) -> std::io:
     Ok(())
 }
 
-fn queue_revision_from_stats(s: &volts_storage::work_queue::WorkQueueStats, dlq_len: usize) -> u64 {
-    let mut rev = s.enqueued;
-    rev = rev
-        .wrapping_mul(1315423911)
-        .wrapping_add(s.delivered)
-        .wrapping_mul(1315423911)
-        .wrapping_add(s.acked)
-        .wrapping_mul(1315423911)
-        .wrapping_add(s.nacked)
-        .wrapping_mul(1315423911)
-        .wrapping_add(s.dead_lettered)
-        .wrapping_mul(1315423911)
-        .wrapping_add(s.stale_acks)
-        .wrapping_mul(1315423911)
-        .wrapping_add(dlq_len as u64);
-    rev
-}
-
 fn queue_revision(q: &volts_storage::WorkQueue) -> u64 {
-    queue_revision_from_stats(q.stats(), q.dlq().len())
+    q.mutation_epoch()
 }
 
 impl ServiceState {

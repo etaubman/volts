@@ -22,6 +22,9 @@ pub struct WorkQueueSnapshot {
     pub dead_consumers: HashSet<String>,
     pub stats: WorkQueueStats,
     pub ledger_accepted: u64,
+    /// Monotonic counter bumped on every lease/backlog mutation (B2 durable snapshot skip).
+    #[serde(default)]
+    pub mutation_epoch: u64,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -84,6 +87,7 @@ pub struct WorkQueue {
     leases_by_consumer: HashMap<String, HashSet<String>>,
     dead_consumers: HashSet<String>,
     stats: WorkQueueStats,
+    mutation_epoch: u64,
 }
 
 impl WorkQueue {
@@ -99,7 +103,16 @@ impl WorkQueue {
             leases_by_consumer: HashMap::new(),
             dead_consumers: HashSet::new(),
             stats: WorkQueueStats::default(),
+            mutation_epoch: 0,
         }
+    }
+
+    fn bump_mutation_epoch(&mut self) {
+        self.mutation_epoch = self.mutation_epoch.wrapping_add(1);
+    }
+
+    pub fn mutation_epoch(&self) -> u64 {
+        self.mutation_epoch
     }
 
     fn schedule_expiry(&mut self, item_id: &str, expiry_ns: u64) {
@@ -147,6 +160,7 @@ impl WorkQueue {
     }
 
     pub fn enqueue(&mut self, mut item: QueueItem) {
+        self.bump_mutation_epoch();
         item.attempts = *self.item_attempts.get(&item.id).unwrap_or(&0);
         self.stats.enqueued += 1;
         self.inner.enqueue(item);
@@ -161,6 +175,9 @@ impl WorkQueue {
         }
         self.expire_leases(now_ns);
         let leases = self.inner.claim_eligible(consumer, epoch, now_ns, limit);
+        if !leases.is_empty() {
+            self.bump_mutation_epoch();
+        }
         for l in &leases {
             self.schedule_expiry(&l.item_id, now_ns + self.config.visibility_timeout_ns);
             self.track_consumer_lease(consumer, &l.item_id);
@@ -178,6 +195,7 @@ impl WorkQueue {
         if !self.inner.find_lease(item_id, consumer, nonce) {
             return false;
         }
+        self.bump_mutation_epoch();
         self.schedule_expiry(item_id, now_ns + self.config.visibility_timeout_ns);
         true
     }
@@ -194,6 +212,7 @@ impl WorkQueue {
             self.stats.stale_acks += 1;
             return AckOutcome::StaleRejected;
         }
+        self.bump_mutation_epoch();
         self.clear_lease_tracking(consumer, item_id);
         self.ack_tokens.insert(token);
         self.stats.acked += 1;
@@ -204,6 +223,7 @@ impl WorkQueue {
         let Some(lease) = self.inner.release_lease(item_id, consumer, nonce) else {
             return false;
         };
+        self.bump_mutation_epoch();
         self.clear_lease_tracking(consumer, item_id);
         self.stats.nacked += 1;
         let attempts = *self.item_attempts.get(item_id).unwrap_or(&0);
@@ -220,6 +240,7 @@ impl WorkQueue {
         if self.dlq.iter().any(|i| i.id == item_id) {
             return;
         }
+        self.bump_mutation_epoch();
         let mut item = QueueItem {
             id: item_id.to_string(),
             queue: self.config.dlq_name.clone(),
@@ -266,6 +287,7 @@ impl WorkQueue {
             };
             self.clear_lease_tracking(&lease.consumer, &entry.item_id);
             let attempts = *self.item_attempts.get(&entry.item_id).unwrap_or(&0);
+            self.bump_mutation_epoch();
             if attempts >= self.config.max_attempts {
                 self.route_dlq(&entry.item_id);
             } else if let Some(item) = self.requeue_item(&entry.item_id, now_ns) {
@@ -275,6 +297,7 @@ impl WorkQueue {
     }
 
     pub fn kill_consumer(&mut self, consumer: &str, now_ns: u64) {
+        self.bump_mutation_epoch();
         self.dead_consumers.insert(consumer.to_string());
         let held: Vec<String> = self
             .leases_by_consumer
@@ -319,6 +342,7 @@ impl WorkQueue {
             dead_consumers: self.dead_consumers.clone(),
             stats: self.stats.clone(),
             ledger_accepted: self.inner.ledger_accepted,
+            mutation_epoch: self.mutation_epoch,
         }
     }
 
@@ -339,6 +363,7 @@ impl WorkQueue {
             leases_by_consumer: HashMap::new(),
             dead_consumers: snap.dead_consumers,
             stats: snap.stats,
+            mutation_epoch: snap.mutation_epoch,
         };
         q.rebuild_lease_indexes();
         q
@@ -410,6 +435,50 @@ mod tests {
         assert!(q.inner.leases.len() < 500);
         q.expire_leases(100);
         assert!(q.inner.leases.len() < 500);
+    }
+
+    #[test]
+    fn lease_renewal_advances_mutation_epoch() {
+        let mut q = WorkQueue::new(cfg());
+        q.enqueue(item("job"));
+        let epoch0 = q.mutation_epoch();
+        let lease = q.receive("worker", 1, 0, 1).remove(0);
+        assert!(q.mutation_epoch() > epoch0);
+        let epoch_claimed = q.mutation_epoch();
+        assert!(q.renew_lease("worker", "job", lease.nonce, 5));
+        assert!(q.mutation_epoch() > epoch_claimed);
+        let snap = q.snapshot();
+        let restored = WorkQueue::restore(snap, cfg());
+        assert_eq!(restored.mutation_epoch(), q.mutation_epoch());
+    }
+
+    #[test]
+    fn renewed_lease_deadline_survives_snapshot_round_trip() {
+        let mut q = WorkQueue::new(cfg());
+        q.enqueue(item("job"));
+        let lease = q.receive("worker", 1, 0, 1).remove(0);
+        let snap_claimed = q.snapshot();
+        assert!(q.renew_lease("worker", "job", lease.nonce, 5));
+        let snap_renewed = q.snapshot();
+        assert!(
+            snap_renewed.mutation_epoch > snap_claimed.mutation_epoch,
+            "renew must be observable in the snapshot epoch"
+        );
+        let mut stale = WorkQueue::restore(snap_claimed, cfg());
+        stale.expire_leases(12);
+        let stale_redelivery = stale.receive("worker", 2, 12, 1);
+        assert_eq!(
+            stale_redelivery.len(),
+            1,
+            "stale expiry must redeliver after the first deadline"
+        );
+        let mut fresh = WorkQueue::restore(snap_renewed, cfg());
+        fresh.expire_leases(12);
+        let fresh_redelivery = fresh.receive("worker", 2, 12, 1);
+        assert!(
+            fresh_redelivery.is_empty(),
+            "renewed expiry must not redeliver before the extended deadline"
+        );
     }
 
     #[test]
