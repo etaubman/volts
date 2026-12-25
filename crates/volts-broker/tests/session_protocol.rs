@@ -369,7 +369,11 @@ async fn a_request_about_a_subscription_still_replaying_waits_for_it() {
     )
     .await;
     let seen = read_until(&mut ws, |v| v["rid"] == "u").await;
-    assert_eq!(seen.first().unwrap()["op"], "ACCEPTED", "{seen:?}");
+    let first_app = seen
+        .iter()
+        .find(|v| v["op"].as_str() != Some("HEARTBEAT"))
+        .expect("application frame in {seen:?}");
+    assert_eq!(first_app["op"], "ACCEPTED", "{seen:?}");
     assert_eq!(seen.last().unwrap()["op"], "ACK", "{seen:?}");
 }
 
