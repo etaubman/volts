@@ -1,6 +1,7 @@
 //! Deterministic crash injection via `VOLTS_FAILPOINT`.
 
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::RwLock;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FailPoint {
@@ -60,6 +61,7 @@ pub struct FailPointCrash(pub FailPoint);
 
 static FAILPOINT_ARMED: AtomicBool = AtomicBool::new(false);
 static FAILPOINT_NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+static ENV_FAILPOINT: RwLock<Option<Option<String>>> = RwLock::new(None);
 
 pub fn arm_failpoint(name: &str) {
     let _ = FAILPOINT_NAME.set(name.to_string());
@@ -74,16 +76,29 @@ pub fn active_failpoint_from_env() -> Option<String> {
     std::env::var("VOLTS_FAILPOINT").ok()
 }
 
+/// Re-read `VOLTS_FAILPOINT` from the environment (tests that mutate it in-process).
+pub fn reload_env_failpoint() {
+    *ENV_FAILPOINT.write().expect("failpoint env lock") =
+        Some(std::env::var("VOLTS_FAILPOINT").ok());
+}
+
+fn cached_env_failpoint() -> Option<String> {
+    if let Some(inner) = ENV_FAILPOINT.read().expect("failpoint env lock").as_ref() {
+        return inner.clone();
+    }
+    let value = std::env::var("VOLTS_FAILPOINT").ok();
+    *ENV_FAILPOINT.write().expect("failpoint env lock") = Some(value.clone());
+    value
+}
+
 pub fn check(point: FailPoint) -> Result<(), FailPointCrash> {
-    if !FAILPOINT_ARMED.load(Ordering::SeqCst) {
-        if let Ok(env) = std::env::var("VOLTS_FAILPOINT") {
-            if env == point.name() {
-                return Err(FailPointCrash(point));
-            }
+    if FAILPOINT_ARMED.load(Ordering::SeqCst) {
+        if FAILPOINT_NAME.get().is_some_and(|n| n == point.name()) {
+            return Err(FailPointCrash(point));
         }
         return Ok(());
     }
-    if FAILPOINT_NAME.get().is_some_and(|n| n == point.name()) {
+    if cached_env_failpoint().as_deref() == Some(point.name()) {
         return Err(FailPointCrash(point));
     }
     Ok(())
