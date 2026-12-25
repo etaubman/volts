@@ -42,6 +42,7 @@ mod chunked;
 mod compiled;
 mod conflate;
 mod filter;
+mod filter_cache;
 mod filter_expr;
 mod gaps_perf;
 mod gates;
