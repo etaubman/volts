@@ -874,7 +874,7 @@ pub fn scan_entries_after(
         through,
         |_| true,
         decode_entry,
-        |entry, _| visit(entry),
+        |entry, _, _| visit(entry),
     )
 }
 
@@ -895,7 +895,7 @@ pub fn read_entries_at(
         *last,
         wanted,
         decode_entry,
-        |entry, _| {
+        |entry, _, _| {
             if wanted(entry.offset) {
                 visit(entry);
             }
@@ -906,12 +906,13 @@ pub fn read_entries_at(
 }
 
 /// [`scan_entries_after`], with each payload handed over as its journaled JSON text (the
-/// entry's own `payload` is left `None`).
+/// entry's own `payload` is left `None`). The third callback argument is the on-disk frame
+/// size (length prefix, payload and trailer).
 pub fn scan_entries_after_text(
     dir: &Path,
     after: u64,
     through: u64,
-    visit: impl FnMut(JournalEntry, Option<&str>) -> bool,
+    visit: impl FnMut(JournalEntry, Option<&str>, usize) -> bool,
 ) -> Result<u64, JournalError> {
     scan_with(dir, after, through, |_| true, decode_entry_text, visit)
 }
@@ -936,7 +937,7 @@ fn scan_with(
     through: u64,
     wanted: impl Fn(u64) -> bool,
     decode: Decode,
-    mut visit: impl FnMut(JournalEntry, Option<&str>) -> bool,
+    mut visit: impl FnMut(JournalEntry, Option<&str>, usize) -> bool,
 ) -> Result<u64, JournalError> {
     let mut last = after;
     let heads = segment_heads(dir)?;
@@ -993,7 +994,7 @@ fn scan_with(
                 return Ok(last);
             }
             last = last.max(entry.offset);
-            if !visit(entry, doc) {
+            if !visit(entry, doc, frame.len()) {
                 return Ok(last);
             }
         }

@@ -33,6 +33,16 @@ const RETAINED_BUF_BYTES: usize = 64 * 1024;
 const RETAINED_LARGE_SLOTS: usize = 256;
 const RETAINED_CLASS_SLOTS: usize = 4_096;
 
+fn coalescing_buf_retain_capacity(wrote: usize, capacity: usize) -> usize {
+    if capacity <= SHRINK_ABOVE_BYTES {
+        return capacity;
+    }
+    wrote
+        .max(RETAINED_BUF_BYTES)
+        .next_power_of_two()
+        .clamp(RETAINED_BUF_BYTES, SHRINK_ABOVE_BYTES)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FrameClass {
     Control,
@@ -133,6 +143,15 @@ impl WsOut {
         if !self.admit(FrameClass::Application) {
             return;
         }
+        if Ack::rid_fits_unescaped(rid) {
+            let body_start = self.buf.len();
+            ack.write_json(rid, &mut self.buf);
+            let body_len = self.buf.len() - body_start;
+            let mut hdr = Vec::new();
+            ws_header(&mut hdr, OPCODE_TEXT, body_len);
+            self.buf.splice(body_start..body_start, hdr);
+            return;
+        }
         self.scratch.clear();
         ack.write_json(rid, &mut self.scratch);
         ws_header(&mut self.buf, OPCODE_TEXT, self.scratch.len());
@@ -175,6 +194,7 @@ impl WsOut {
     /// caller flushes `w`. An error can follow a partial write, so continuing
     /// the session or retrying the entire batch risks corrupting framing.
     pub async fn write_to<W: AsyncWrite + Unpin>(&mut self, w: &mut W) -> std::io::Result<()> {
+        let wrote = self.buf.len();
         let result = self.write_all(w).await;
         self.stats.copied_bytes += self.buf.len() as u64;
         self.stats.referenced_bytes += self.large_bytes as u64;
@@ -182,8 +202,9 @@ impl WsOut {
         self.large.clear();
         self.large_bytes = 0;
         self.classes.clear();
-        if self.buf.capacity() > SHRINK_ABOVE_BYTES {
-            self.buf.shrink_to(RETAINED_BUF_BYTES);
+        let retain = coalescing_buf_retain_capacity(wrote, self.buf.capacity());
+        if self.buf.capacity() > retain {
+            self.buf.shrink_to(retain);
         }
         if self.large.capacity() > RETAINED_LARGE_SLOTS {
             self.large.shrink_to(RETAINED_LARGE_SLOTS);
@@ -210,6 +231,19 @@ impl WsOut {
     }
 
     async fn write_all<W: AsyncWrite + Unpin>(&mut self, w: &mut W) -> std::io::Result<()> {
+        if self.large.is_empty() {
+            let mut off = 0usize;
+            while off < self.buf.len() {
+                let n = w.write(&self.buf[off..]).await?;
+                self.stats.writes += 1;
+                if n == 0 {
+                    return Err(std::io::ErrorKind::WriteZero.into());
+                }
+                self.stats.short_writes += u64::from(n < self.buf.len() - off);
+                off += n;
+            }
+            return Ok(());
+        }
         // A short vectored write may stop inside a header or a shared body.
         // Track the part and the byte within it so rebuilding the slice list
         // never resends a prefix that the socket already accepted.
@@ -425,13 +459,13 @@ mod tests {
         out.write_to(&mut w).await.unwrap();
         assert_eq!(out.buffered_bytes(), 0);
         assert!(
-            out.capacity_bytes() <= RETAINED_BUF_BYTES,
+            out.capacity_bytes() <= SHRINK_ABOVE_BYTES,
             "{}",
             out.capacity_bytes()
         );
         out.push(row.clone());
         out.write_to(&mut w).await.unwrap();
-        assert!(out.capacity_bytes() <= RETAINED_BUF_BYTES);
+        assert!(out.capacity_bytes() <= SHRINK_ABOVE_BYTES);
     }
 
     #[tokio::test]
@@ -506,6 +540,25 @@ mod tests {
             }
             println!("{row}");
         }
+    }
+
+    #[tokio::test]
+    async fn unescaped_ack_rid_encodes_without_scratch() {
+        use crate::ack::{Ack, AckLevel};
+        use volts_storage::ReceiptLevel;
+
+        let mut out = WsOut::default();
+        out.push_ack(
+            "req-42",
+            Ack::new(AckLevel::Applied, 99, ReceiptLevel::Written),
+        );
+        assert_eq!(out.scratch.len(), 0);
+        let mut w = Trickle {
+            out: Vec::new(),
+            max: usize::MAX,
+        };
+        out.write_to(&mut w).await.unwrap();
+        assert!(w.out.windows(6).any(|s| s == b"req-42"));
     }
 
     #[test]
