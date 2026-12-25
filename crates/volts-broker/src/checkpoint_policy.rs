@@ -3,15 +3,13 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use volts_storage::partition::{
-    rebuild_shadow, shadow_checkpoint_job, CheckpointJob, ShadowCut, ShadowState,
-};
+use volts_storage::partition::{rebuild_shadow, shadow_checkpoint_job, ShadowCut, ShadowState};
 
 use crate::durable_lane::DurableLane;
 
 /// Commit-count triggers never checkpoint more often than this, bounding checkpoint duty
 /// cycle at high publish rates (the journal is the durability barrier, not the checkpoint).
-const MIN_COMMIT_TRIGGERED_SPACING: Duration = Duration::from_secs(2);
+pub(crate) const MIN_COMMIT_TRIGGERED_SPACING: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone)]
 pub struct CheckpointPolicy {
@@ -35,9 +33,8 @@ fn io_err(e: impl std::fmt::Display) -> std::io::Error {
 }
 
 enum Capture {
-    Clone(CheckpointJob),
-    Shadow(ShadowCut, ShadowState),
-    /// Journal-only lane without a shadow: rebuild one from the newest checkpoint.
+    Shadow(ShadowCut, Box<ShadowState>),
+    /// No in-memory shadow: rebuild from the newest checkpoint + WAL tail.
     Rebuild(ShadowCut),
 }
 
@@ -71,8 +68,7 @@ pub(crate) fn checkpoint_due(lane: &DurableLane, policy: &CheckpointPolicy) -> b
 ///
 /// Checkpoints only capture the cut under the partition lock and advance a shadow copy of
 /// the store from the WAL, so publishers are not blocked by store size. A lane without a
-/// shadow rebuilds one from its newest checkpoint (journal-only lanes, whose partition holds
-/// no store) or clones the partition store under the lock. Serialization and fsync always
+/// shadow rebuilds one from its newest checkpoint and WAL tail. Serialization and fsync always
 /// run outside the lock.
 pub fn maybe_checkpoint_lane(
     lane: &Arc<DurableLane>,
@@ -96,10 +92,9 @@ fn checkpoint_lane(
     when: CheckpointWhen,
 ) -> std::io::Result<bool> {
     let started = Instant::now();
-    let waited;
-    let (capture, journal_only) = {
+    let (capture, waited) = {
         let mut part = lane.partition.lock().map_err(io_err)?;
-        waited = started.elapsed();
+        let waited = started.elapsed();
         let committed = part.committed_offset();
         let mut st = lane.checkpoint.lock().map_err(io_err)?;
         let new_commits = committed.saturating_sub(st.last_offset);
@@ -112,15 +107,14 @@ fn checkpoint_lane(
             return Ok(false);
         }
         let capture = match st.shadow.take() {
-            Some(shadow) => Capture::Shadow(part.begin_shadow_checkpoint(), shadow),
-            None if part.is_journal_only() => Capture::Rebuild(part.begin_shadow_checkpoint()),
-            None => Capture::Clone(part.begin_checkpoint()),
+            Some(shadow) => Capture::Shadow(part.begin_shadow_checkpoint(), Box::new(shadow)),
+            None => Capture::Rebuild(part.begin_shadow_checkpoint()),
         };
-        (capture, part.is_journal_only())
+        (capture, waited)
     };
     let held = started.elapsed() - waited;
     let shadow = matches!(capture, Capture::Shadow(..));
-    let rebuild = |lane: &DurableLane| -> std::io::Result<CheckpointJob> {
+    let rebuild = |lane: &DurableLane| -> std::io::Result<volts_storage::partition::CheckpointJob> {
         let cut = lane
             .partition
             .lock()
@@ -130,15 +124,13 @@ fn checkpoint_lane(
         shadow_checkpoint_job(shadow, cut).map_err(io_err)
     };
     let job = match capture {
-        Capture::Clone(job) => job,
         Capture::Rebuild(cut) => {
             let shadow = rebuild_shadow(&lane.partition_dir).map_err(io_err)?;
             shadow_checkpoint_job(shadow, cut).map_err(io_err)?
         }
-        Capture::Shadow(cut, shadow) => match shadow_checkpoint_job(shadow, cut) {
+        Capture::Shadow(cut, shadow) => match shadow_checkpoint_job(*shadow, cut) {
             Ok(job) => job,
-            Err(_) if journal_only => rebuild(lane)?,
-            Err(_) => lane.partition.lock().map_err(io_err)?.begin_checkpoint(),
+            Err(_) => rebuild(lane)?,
         },
     };
     let built = started.elapsed();

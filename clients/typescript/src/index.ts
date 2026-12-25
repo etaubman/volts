@@ -1,6 +1,7 @@
 export * from "./types.js";
 export * from "./parse.js";
 export * from "./session.js";
+export * from "./delivery_waits.js";
 export * from "./snapshot_epoch.js";
 export * from "./binary.js";
 export * from "./reducer.js";

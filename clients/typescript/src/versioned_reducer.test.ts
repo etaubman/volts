@@ -206,3 +206,22 @@ test("the pending byte limit counts the UTF-8 wire size", () => {
   assert.deepEqual(short.repairs.map((r) => r.kind), ["resync"]);
   assert.equal(short.epoch.stats().pendingBytes, 0);
 });
+
+test("snapshot versions stage with duplicate keys and publish without rescanning live", () => {
+  const epoch = new VersionedSnapshotEpoch();
+  let dseq = 0;
+  epoch.apply({ op: "SNAPSHOT_BEGIN", epoch: 1, dseq: String(++dseq), cut: {} });
+  epoch.apply({
+    op: "ROWS",
+    epoch: 1,
+    dseq: String(++dseq),
+    rows: [
+      { key: "A", version: "1", data: {} },
+      { key: "A", version: "2", data: {} },
+    ],
+  });
+  epoch.apply({ op: "SNAPSHOT_END", epoch: 1, dseq: String(++dseq), count: "1" });
+  assert.equal(epoch.rows.get("A")?.version, "2");
+  epoch.apply({ op: "UPSERT", key: "A", version: "3", dseq: String(++dseq), data: {} });
+  assert.equal(epoch.rows.get("A")?.version, "3");
+});

@@ -58,27 +58,29 @@ pub fn spawn(topics: Arc<TopicRegistry>) {
 
             for engine in topics.all_engines().await {
                 let id = Arc::as_ptr(&engine) as usize;
-                let snapshot = {
-                    let eng = engine.read().await;
-                    (
-                        eng.timer_schedule_generation(),
-                        eng.scheduled_tick_at(now),
-                        eng.needs_tick(),
-                    )
+                let Ok(eng) = engine.try_read() else {
+                    // A contended topic may still have timer work; rescan soon instead of
+                    // waiting behind its write lock (session_protocol::a_busy_topic_…).
+                    earliest = Some(earliest.map_or(now, |e: Instant| e.min(now)));
+                    continue;
                 };
-                let (gen, due, needs) = snapshot;
-                let Some(due) = due else { continue };
-                earliest = Some(earliest.map_or(due, |e: Instant| e.min(due)));
-                if due > now {
+                let (gen, due, needs) = (
+                    eng.timer_schedule_generation(),
+                    eng.scheduled_tick_at(now),
+                    eng.needs_tick(),
+                );
+                drop(eng);
+                if let Some(d) = due {
+                    earliest = Some(earliest.map_or(d, |e: Instant| e.min(d)));
+                }
+                if !needs || ticking.contains_key(&id) {
                     continue;
                 }
-                let still_due = engine.read().await.timer_schedule_generation() == gen
-                    && engine
-                        .read()
-                        .await
-                        .scheduled_tick_at(now)
-                        .is_some_and(|d| d <= now);
-                if still_due && !ticking.contains_key(&id) && needs {
+                let Ok(still) = engine.try_read() else {
+                    earliest = Some(earliest.map_or(now, |e: Instant| e.min(now)));
+                    continue;
+                };
+                if still.timer_schedule_generation() == gen && still.needs_tick() {
                     ticking.insert(id, tokio::spawn(tick_engine(engine.clone())));
                 }
             }
@@ -101,6 +103,49 @@ mod tests {
         assert_eq!(wake, now + MAX_ARMED_SLEEP);
         let wake = next_wake_at(now, None, last);
         assert_eq!(wake, now + MAX_ARMED_SLEEP);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn contended_read_does_not_block_other_topics() {
+        let counters = Arc::new(crate::metrics::Counters::default());
+        let default = Arc::new(RwLock::new(crate::engine::Engine::new(
+            "g".into(),
+            "default".into(),
+            "t0".into(),
+            counters.clone(),
+            64,
+            8,
+            16,
+        )));
+        let topics = Arc::new(TopicRegistry::new(
+            "default".into(),
+            "t".into(),
+            "g".into(),
+            counters,
+            64,
+            8,
+            16,
+            64 * 1024,
+            None,
+            default.clone(),
+        ));
+        let other = topics
+            .engine_for(Some("busy"))
+            .await
+            .expect("open secondary topic");
+        let _held = default.write().await;
+        let started = Instant::now();
+        spawn(topics);
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "ticker should not block on the held default topic"
+        );
+        drop(_held);
+        assert!(
+            other.try_read().is_ok(),
+            "secondary topic stayed independently readable"
+        );
     }
 
     #[tokio::test]

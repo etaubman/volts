@@ -171,6 +171,18 @@ impl JournalWriter {
         partition: u32,
         start_offset: u64,
     ) -> Result<Self, JournalError> {
+        Self::open_with_resume(dir, generation, partition, start_offset, None)
+    }
+
+    /// Like [`Self::open_or_create`], reusing a recovery-validated tail when it still
+    /// matches the on-disk segment (full rescan on mismatch).
+    pub fn open_with_resume(
+        dir: impl AsRef<Path>,
+        generation: [u8; 16],
+        partition: u32,
+        start_offset: u64,
+        resume: Option<WalResume>,
+    ) -> Result<Self, JournalError> {
         std::fs::create_dir_all(&dir)?;
         let dir = dir.as_ref().to_path_buf();
         remove_stale_segment_parts(&dir);
@@ -206,6 +218,13 @@ impl JournalWriter {
             };
             file.write_all(&hdr.encode())?;
             file.sync_all()?;
+        } else if resume.as_ref().is_some_and(|r| {
+            r.generation == generation
+                && r.last_offset == start_offset
+                && r.segment_path == segment_path
+                && r.valid_end == len
+        }) {
+            next_offset = start_offset.saturating_add(1);
         } else {
             next_offset = scan_segment_last_offset(&mut file, &segment_path)? + 1;
         }
@@ -726,7 +745,7 @@ pub fn replay_dir(
     store: &mut OwnerStore,
     min_offset_exclusive: u64,
 ) -> Result<ReplayStats, JournalError> {
-    replay_dir_visit(dir, store, min_offset_exclusive, |_, _| {})
+    replay_dir_visit(dir, store, min_offset_exclusive, |_, _| {}).map(|o| o.stats)
 }
 
 /// [`replay_dir`], also handing each replayed entry to `visit` after it is applied, with
@@ -735,16 +754,44 @@ pub fn replay_dir(
 /// Check the frame checksum before using the offset to skip a record
 /// covered by a checkpoint. The visitor also sees no-op records, so check
 /// [`JournalEntry::outcome`] before treating a record as a new revision.
+/// Validated append position on the active segment after recovery replay.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WalResume {
+    pub generation: [u8; 16],
+    pub segment_id: u32,
+    pub segment_path: PathBuf,
+    /// File byte offset after the last valid frame (exclusive end of prefix).
+    pub valid_end: u64,
+    pub last_offset: u64,
+}
+
+/// Byte position in the WAL for resuming a bounded scan (for example shadow checkpoints).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WalScanCursor {
+    pub segment: PathBuf,
+    pub byte_pos: u64,
+    pub last_offset: u64,
+}
+
+/// Replay observations plus a reusable journal tail when recovery completes cleanly.
+#[derive(Debug, Clone)]
+pub struct ReplayOutcome {
+    pub stats: ReplayStats,
+    pub resume: Option<WalResume>,
+}
+
 pub fn replay_dir_visit(
     dir: &Path,
     store: &mut OwnerStore,
     min_offset_exclusive: u64,
     mut visit: impl FnMut(&JournalEntry, Option<&str>),
-) -> Result<ReplayStats, JournalError> {
+) -> Result<ReplayOutcome, JournalError> {
     let mut stats = ReplayStats::default();
     let mut reached = min_offset_exclusive;
     let mut rest = Vec::new();
-    for path in sorted_segments(dir)? {
+    let segments = sorted_segments(dir)?;
+    let mut resume = None;
+    for (idx, path) in segments.iter().enumerate() {
         let mut file = File::open(path)?;
         let mut header_buf = [0u8; 48];
         if file.read_exact(&mut header_buf).is_err() {
@@ -752,13 +799,15 @@ pub fn replay_dir_visit(
         }
         rest.clear();
         file.read_to_end(&mut rest)?;
-        if let Err(e) = SegmentHeader::decode(&header_buf) {
-            // A header torn by an interrupted rotation, before any record followed it.
-            if rest.is_empty() {
-                continue;
+        let hdr = match SegmentHeader::decode(&header_buf) {
+            Ok(h) => h,
+            Err(e) => {
+                if rest.is_empty() {
+                    continue;
+                }
+                return Err(e.into());
             }
-            return Err(e.into());
-        }
+        };
         let mut off = 0usize;
         while off + 8 <= rest.len() {
             let len = u32::from_le_bytes(rest[off..off + 4].try_into().unwrap()) as usize;
@@ -776,8 +825,6 @@ pub fn replay_dir_visit(
                             off += 4 + len + 4;
                             continue;
                         }
-                        // The cut is already covered. Keep the first hole
-                        // even if a later segment reaches the expected head.
                         if entry.offset > reached + 1 {
                             stats.missing_after.get_or_insert(reached);
                         }
@@ -804,8 +851,17 @@ pub fn replay_dir_visit(
             }
             off += 4 + len + 4;
         }
+        if idx + 1 == segments.len() && !stats.quarantined && stats.missing_after.is_none() {
+            resume = Some(WalResume {
+                generation: hdr.generation,
+                segment_id: segment_id_of(path).unwrap_or(0),
+                segment_path: path.clone(),
+                valid_end: 48 + off as u64,
+                last_offset: stats.last_offset.max(min_offset_exclusive),
+            });
+        }
     }
-    Ok(stats)
+    Ok(ReplayOutcome { stats, resume })
 }
 
 fn remove_stale_segment_parts(dir: &Path) {
@@ -943,16 +999,201 @@ pub fn scan_entries_after(
     dir: &Path,
     after: u64,
     through: u64,
-    mut visit: impl FnMut(JournalEntry) -> bool,
+    visit: impl FnMut(JournalEntry) -> bool,
 ) -> Result<u64, JournalError> {
-    scan_with(
-        dir,
-        after,
-        through,
-        |_| true,
-        decode_entry,
-        |entry, _, _| visit(entry),
-    )
+    scan_entries_after_cursor(dir, None, after, through, visit).map(|(last, _)| last)
+}
+
+/// [`scan_entries_after`], updating a byte cursor for the next bounded scan. When the
+/// cursor is still contiguous, scanning resumes at its byte position with chunked reads.
+pub fn scan_entries_after_cursor(
+    dir: &Path,
+    cursor: Option<WalScanCursor>,
+    after: u64,
+    through: u64,
+    visit: impl FnMut(JournalEntry) -> bool,
+) -> Result<(u64, WalScanCursor), JournalError> {
+    let mut visit = visit;
+    if through <= after {
+        let cur = cursor.unwrap_or(WalScanCursor {
+            segment: PathBuf::new(),
+            byte_pos: 48,
+            last_offset: after,
+        });
+        return Ok((after, cur));
+    }
+    let last = if let Some(cur) = cursor.filter(|c| c.last_offset == after && c.segment.is_file()) {
+        match scan_from_wal_cursor(dir, &cur, after, through, &mut visit) {
+            Ok(l) if l >= after => l,
+            _ => scan_with(
+                dir,
+                after,
+                through,
+                |_| true,
+                decode_entry,
+                |entry, _, _| visit(entry),
+            )?,
+        }
+    } else {
+        scan_with(
+            dir,
+            after,
+            through,
+            |_| true,
+            decode_entry,
+            |entry, _, _| visit(entry),
+        )?
+    };
+    let next = scan_cursor_at_offset(dir, after, through, last)?;
+    Ok((last, next))
+}
+
+fn scan_from_wal_cursor(
+    dir: &Path,
+    cursor: &WalScanCursor,
+    after: u64,
+    through: u64,
+    visit: &mut impl FnMut(JournalEntry) -> bool,
+) -> Result<u64, JournalError> {
+    let heads = segment_heads(dir)?;
+    let mut last = after;
+    let mut seen_start = false;
+    for (i, (path, _)) in heads.iter().enumerate() {
+        if !seen_start {
+            if *path != cursor.segment {
+                if heads.get(i + 1).is_some_and(|(_, next)| *next <= after) {
+                    continue;
+                }
+                if path < &cursor.segment {
+                    continue;
+                }
+            }
+            seen_start = true;
+        }
+        if heads.get(i + 1).is_some_and(|(_, next)| *next <= after) {
+            continue;
+        }
+        let mut file = File::open(path)?;
+        let mut header_buf = [0u8; 48];
+        if file.read_exact(&mut header_buf).is_err() {
+            continue;
+        }
+        let hdr = SegmentHeader::decode(&header_buf)?;
+        if hdr.first_offset > through {
+            break;
+        }
+        let start_pos = if *path == cursor.segment {
+            cursor.byte_pos.max(48)
+        } else {
+            48
+        };
+        file.seek(SeekFrom::Start(start_pos))?;
+        const CHUNK: u64 = 256 * 1024;
+        let mut file_pos = start_pos;
+        loop {
+            let mut chunk = vec![0u8; CHUNK as usize];
+            let read = file.read(&mut chunk)?;
+            if read == 0 {
+                break;
+            }
+            chunk.truncate(read);
+            let mut off = 0usize;
+            while off + 8 <= chunk.len() {
+                let len = u32::from_le_bytes(chunk[off..off + 4].try_into().unwrap()) as usize;
+                let end = off + 4 + len + 4;
+                if end > chunk.len() {
+                    return Ok(last);
+                }
+                let frame = &chunk[off..end];
+                off = end;
+                file_pos += frame.len() as u64;
+                let Ok(payload) = unwrap_record(frame) else {
+                    return Ok(last);
+                };
+                if let Some(o) = peek_offset(payload) {
+                    if o <= after {
+                        continue;
+                    }
+                    if o > through {
+                        return Ok(last);
+                    }
+                }
+                let Some((entry, _)) = decode_entry(payload) else {
+                    return Ok(last);
+                };
+                if entry.offset <= after {
+                    continue;
+                }
+                if entry.offset > through {
+                    return Ok(last);
+                }
+                last = last.max(entry.offset);
+                if !visit(entry) {
+                    return Ok(last);
+                }
+            }
+            if read < CHUNK as usize {
+                break;
+            }
+        }
+        let _ = file_pos;
+    }
+    Ok(last)
+}
+
+fn scan_cursor_at_offset(
+    dir: &Path,
+    after: u64,
+    through: u64,
+    last: u64,
+) -> Result<WalScanCursor, JournalError> {
+    let heads = segment_heads(dir)?;
+    for (path, first) in heads.iter().rev() {
+        if *first > through.max(after + 1) {
+            continue;
+        }
+        let mut file = File::open(path)?;
+        let mut header = [0u8; 48];
+        file.read_exact(&mut header)?;
+        let mut rest = Vec::new();
+        file.seek(SeekFrom::Start(48))?;
+        file.read_to_end(&mut rest)?;
+        let mut off = 0usize;
+        let mut cursor_off = 48u64;
+        while off + 8 <= rest.len() {
+            let len = u32::from_le_bytes(rest[off..off + 4].try_into().unwrap()) as usize;
+            let end = off + 4 + len + 4;
+            if end > rest.len() {
+                break;
+            }
+            let Ok(payload) = unwrap_record(&rest[off..end]) else {
+                break;
+            };
+            if let Some(o) = peek_offset(payload) {
+                if o > through.max(last) {
+                    return Ok(WalScanCursor {
+                        segment: path.clone(),
+                        byte_pos: cursor_off,
+                        last_offset: last.max(after),
+                    });
+                }
+                if o > after {
+                    cursor_off = 48 + end as u64;
+                }
+            }
+            off = end;
+        }
+        return Ok(WalScanCursor {
+            segment: path.clone(),
+            byte_pos: cursor_off,
+            last_offset: last.max(after),
+        });
+    }
+    Ok(WalScanCursor {
+        segment: PathBuf::new(),
+        byte_pos: 48,
+        last_offset: last.max(after),
+    })
 }
 
 /// The committed entries at `offsets`, in offset order. The entries between them are not

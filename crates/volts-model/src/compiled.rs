@@ -6,9 +6,9 @@ use serde_json::Value;
 use volts_instrument::{AllocationStats, ExpressionEngine, FilterEvaluator, TriBool};
 
 use crate::filter_expr::{
-    compare_ref_prepared, eval_expr, in_prepared, parse_expr, ArithOp, CmpOp, Expr, FieldRef,
-    FieldSource, Func, LikePattern, Literal, ParseError, PreparedLit, ValueExpr, MAX_AST_NODES,
-    MAX_NESTING,
+    compare_ref_prepared, eval_expr, in_prepared_set, parse_expr, ArithOp, CmpOp, Expr, FieldRef,
+    FieldSource, Func, LikePattern, Literal, ParseError, PreparedInSet, PreparedLit, ValueExpr,
+    MAX_AST_NODES, MAX_NESTING,
 };
 use crate::value::{apply_func, arith, compare_vals, like_val, negate, Val};
 
@@ -79,7 +79,12 @@ pub struct CompiledPlan {
     pub auth_epoch: u64,
     plan_id: u64,
     prepared: Vec<PreparedLit>,
+    #[allow(dead_code)]
     prepared_sets: Vec<Vec<PreparedLit>>,
+    /// Indexed membership tables for homogeneous string `IN` lists (E27).
+    in_sets: Vec<PreparedInSet>,
+    /// Field paths read by this plan (E09).
+    pub field_dependencies: Vec<Vec<String>>,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -205,11 +210,16 @@ impl Lowering {
             .iter()
             .map(|s| s.iter().map(PreparedLit::new).collect())
             .collect();
+        let in_sets = self
+            .sets
+            .iter()
+            .map(|s| PreparedInSet::prepare(s))
+            .collect();
         Ok(CompiledPlan {
             nodes: self.nodes,
             literals: self.literals,
             sets: self.sets,
-            field_paths: self.field_paths,
+            field_paths: self.field_paths.clone(),
             values: self.values,
             patterns: self.patterns,
             root,
@@ -217,6 +227,8 @@ impl Lowering {
             plan_id: h.finish(),
             prepared,
             prepared_sets,
+            in_sets,
+            field_dependencies: self.field_paths,
         })
     }
 
@@ -445,9 +457,9 @@ fn eval_flat<S: FieldSource + ?Sized>(node_id: u16, plan: &CompiledPlan, row: &S
             *op,
             &plan.prepared[*lit_id as usize],
         ),
-        FlatNode::In { field_id, set_id } => in_prepared(
+        FlatNode::In { field_id, set_id } => in_prepared_set(
             row.field(&plan.field_paths[*field_id as usize]),
-            &plan.prepared_sets[*set_id as usize],
+            &plan.in_sets[*set_id as usize],
         ),
         FlatNode::IsNull { field_id, not } => {
             let is_null = matches!(
@@ -554,6 +566,33 @@ mod tests {
     use crate::filter_expr::{eval_expr, eval_expr_src};
     use crate::gates::{generate_v05_expressions, generate_v05_rows};
     use serde_json::json;
+
+    #[test]
+    fn in_list_sorted_matches_reference() {
+        use crate::filter_expr::{eval_expr, parse_expr, IN_SORTED_CROSSOVER};
+        let members: Vec<String> = (0..32).map(|i| format!("'v{i:03}'")).collect();
+        let src = format!("/sym IN ({})", members.join(", "));
+        let ast = parse_expr(&src).unwrap();
+        let compiled = CompiledFilter::from_expr(&ast, 1).unwrap();
+        assert!(matches!(
+            compiled.plan().in_sets[0],
+            crate::filter_expr::PreparedInSet::SortedStr(_)
+        ));
+        let hit = serde_json::json!({"sym": "v031"});
+        let miss = serde_json::json!({"sym": "v999"});
+        assert_eq!(compiled.eval_hot(&hit), eval_expr(&ast, &hit));
+        assert_eq!(compiled.eval_hot(&miss), eval_expr(&ast, &miss));
+        let small: Vec<_> = (0..IN_SORTED_CROSSOVER.saturating_sub(1))
+            .map(|i| format!("'s{i}'"))
+            .collect();
+        let small_src = format!("/x IN ({})", small.join(", "));
+        let small_ast = parse_expr(&small_src).unwrap();
+        let small_c = CompiledFilter::from_expr(&small_ast, 1).unwrap();
+        assert!(matches!(
+            small_c.plan().in_sets[0],
+            crate::filter_expr::PreparedInSet::Mixed(_)
+        ));
+    }
 
     #[test]
     fn missing_field_compare_is_unknown() {

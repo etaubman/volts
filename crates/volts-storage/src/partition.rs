@@ -20,7 +20,10 @@ use crate::failpoint::{check, FailPoint};
 use crate::format::{
     EncodedJson, EntryExtras, EntryHead, JournalEntry, JournalEntryRef, JournalOutcome, Manifest,
 };
-use crate::journal::{apply_entry_to_store, replay_dir_visit, scan_entries_after, JournalWriter};
+use crate::journal::{
+    apply_entry_to_store, replay_dir_visit, scan_entries_after, scan_entries_after_cursor,
+    JournalWriter, WalScanCursor,
+};
 use crate::producer::{ProducerKey, ProducerLedger, ProducerLookup, ProducerOutcome};
 
 /// Local progress in increasing order. [`Self::satisfies`] relies on this
@@ -192,12 +195,13 @@ impl DurablePartition {
             Some(x) => x,
             None => rebuild_extras(&dir, &checkpoints, cut)?,
         };
-        let stats = replay_dir_visit(&dir, &mut store, cut, |entry, doc| {
+        let replayed = replay_dir_visit(&dir, &mut store, cut, |entry, doc| {
             extras.apply_text(entry, doc)
         })?;
+        let stats = replayed.stats;
         // Opened after replay so a segment created here names the true next offset.
         let start = store.committed_offset().max(cut).max(stats.last_offset);
-        let journal = JournalWriter::open_or_create(&dir, generation, 0, start)?;
+        let journal = JournalWriter::open_with_resume(&dir, generation, 0, start, replayed.resume)?;
         if stats.quarantined {
             recovery_status = "quarantined_interior".into();
         } else if let Some(offset) = stats.missing_after {
@@ -256,7 +260,8 @@ impl DurablePartition {
         extras: &RowExtras,
     ) -> Result<(), DurableError> {
         let cut = store.committed_offset();
-        let path = write_checkpoint_with_high_water(&self.dir, store, &[], Some(extras), cut)?;
+        let written = write_checkpoint_with_high_water(&self.dir, store, &[], Some(extras), cut)?;
+        let path = written.path;
         self.journal.restart_at(cut)?;
         let file_name = path
             .file_name()
@@ -768,6 +773,7 @@ impl DurablePartition {
             extras: None,
             high_water: self.ledger.export_high_water(),
             cut: self.store.committed_offset(),
+            wal_cursor: None,
         }
     }
 
@@ -891,6 +897,7 @@ pub struct CheckpointJob {
     extras: Option<RowExtras>,
     high_water: Vec<(ProducerKey, u64)>,
     pub cut: u64,
+    wal_cursor: Option<WalScanCursor>,
 }
 
 /// Newest readable checkpoint in `dir` with its extras filled in (rebuilt from the WAL
@@ -916,10 +923,12 @@ pub fn rebuild_shadow(dir: &Path) -> Result<ShadowState, DurableError> {
         Some(body) => ShadowState {
             store: body.store,
             extras: body.extras,
+            wal_cursor: None,
         },
         None => ShadowState {
             store: OwnerStore::default(),
             extras: Some(RowExtras::default()),
+            wal_cursor: None,
         },
     })
 }
@@ -954,6 +963,7 @@ fn rebuild_extras(
 pub struct ShadowState {
     pub store: OwnerStore,
     pub extras: Option<RowExtras>,
+    pub wal_cursor: Option<WalScanCursor>,
 }
 
 /// Cut metadata for a checkpoint built from a shadow store (see [`shadow_checkpoint_job`]).
@@ -974,22 +984,26 @@ pub fn shadow_checkpoint_job(
     let ShadowState {
         store: mut shadow,
         mut extras,
+        wal_cursor,
     } = shadow;
     // A checkpoint needs rows, versions and extras; replay history comes from the WAL.
     if shadow.keeps_history() {
         shadow.disable_history();
     }
     let from = shadow.committed_offset();
+    let mut next_cursor = wal_cursor;
     if from < cut.cut {
-        scan_entries_after(&cut.dir, from, cut.cut, |entry| {
-            if matches!(entry.outcome, JournalOutcome::Applied { .. }) {
-                apply_entry_to_store(&mut shadow, &entry);
-                if let Some(x) = extras.as_mut() {
-                    x.apply(&entry);
+        let (_, cursor) =
+            scan_entries_after_cursor(&cut.dir, next_cursor.take(), from, cut.cut, |entry| {
+                if matches!(entry.outcome, JournalOutcome::Applied { .. }) {
+                    apply_entry_to_store(&mut shadow, &entry);
+                    if let Some(x) = extras.as_mut() {
+                        x.apply(&entry);
+                    }
                 }
-            }
-            true
-        })?;
+                true
+            })?;
+        next_cursor = Some(cursor);
     }
     shadow.prune_history_before(cut.floor);
     let reached = shadow.committed_offset();
@@ -1005,6 +1019,7 @@ pub fn shadow_checkpoint_job(
         extras,
         high_water: cut.high_water,
         cut: cut.cut,
+        wal_cursor: next_cursor,
     })
 }
 
@@ -1024,21 +1039,22 @@ impl CheckpointJob {
     /// lock. The owner still needs to call [`DurablePartition::install_checkpoint`]
     /// or [`DurablePartition::finish_checkpoint`] to update its bookkeeping.
     pub fn write(&self) -> Result<WrittenCheckpoint, DurableError> {
-        let path = write_checkpoint_with_high_water(
+        let written = write_checkpoint_with_high_water(
             &self.dir,
             &self.store,
             &self.high_water,
             self.extras.as_ref(),
             self.cut,
         )?;
-        let file_name = path
+        let file_name = written
+            .path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| format!("checkpoint-{}.snap", self.cut));
         Ok(WrittenCheckpoint {
             cut: self.cut,
             file_name,
-            digest: self.store.state_digest(),
+            digest: written.digest,
             has_extras: self.extras.is_some(),
         })
     }
@@ -1048,6 +1064,7 @@ impl CheckpointJob {
         ShadowState {
             store: self.store,
             extras: self.extras,
+            wal_cursor: self.wal_cursor,
         }
     }
 }
@@ -1645,6 +1662,35 @@ mod tests {
         cleanup.run().expect("cleanup");
         let reopened = DurablePartition::open(dir.path(), gen).expect("reopen");
         assert_eq!(reopened.state_digest(), part.state_digest());
+    }
+
+    #[test]
+    fn recovery_resume_hands_off_valid_tail_to_journal_open() {
+        let dir = TempDir::new().expect("tmpdir");
+        let gen = generation_from_str("resume");
+        let mut part = DurablePartition::open(dir.path(), gen).expect("open");
+        write_rows(&mut part, 0..40);
+        part.flush_wal().expect("flush");
+        let digest = part.state_digest();
+        drop(part);
+
+        let mut store = OwnerStore::default();
+        let replayed =
+            crate::journal::replay_dir_visit(dir.path(), &mut store, 0, |_, _| {}).expect("replay");
+        let resume = replayed.resume.expect("resume");
+        crate::journal::JournalWriter::open_with_resume(
+            dir.path(),
+            gen,
+            0,
+            store.committed_offset(),
+            Some(resume),
+        )
+        .expect("open_with_resume");
+        let mut part = DurablePartition::open(dir.path(), gen).expect("reopen");
+        assert_eq!(part.state_digest(), digest);
+        assert_eq!(part.committed_offset(), 40);
+        write_rows(&mut part, 40..45);
+        assert_eq!(part.committed_offset(), 45);
     }
 
     #[test]

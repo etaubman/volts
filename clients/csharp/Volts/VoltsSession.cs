@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Net.WebSockets;
 using System.Text.Json;
 
@@ -8,6 +9,7 @@ namespace Volts;
 /// Await each call before starting the next. Commands read their own replies
 /// and queue interleaved events for <see cref="ReceiveAsync"/>. Use a
 /// <c>using</c> declaration to dispose of the session when finished.
+/// For pipelined commands use <see cref="VoltsPipelinedSession"/>.
 /// A broker error, transport failure, inbox overflow or cancellation during
 /// I/O closes the session. Reconnect and rebuild affected views.
 /// </remarks>
@@ -16,7 +18,7 @@ public sealed class VoltsSession : IDisposable
     private const string Protocol = "flux.json.v1";
     private readonly WebSocket socket;
     private readonly TimeSpan timeout;
-    private readonly Queue<byte[]> pending = new();
+    private readonly Queue<(JsonDocument Doc, int Bytes)> pending = new();
     private readonly byte[] buffer = new byte[16 * 1024];
     private int pendingBytes;
     private long sequence;
@@ -32,13 +34,13 @@ public sealed class VoltsSession : IDisposable
     }
 
     /// <summary>Negotiate the subprotocol and complete HELLO before returning.</summary>
-    /// <remarks>
-    /// Connection setup and HELLO share one timeout. Each later operation
-    /// receives a fresh timeout. Supply a shared cancellation token to bound
-    /// a sequence of calls. Use a secure WebSocket for credentials.
-    /// </remarks>
     public static async Task<VoltsSession> ConnectAsync(Uri uri, TimeSpan timeout,
-        string? token = null, CancellationToken cancellationToken = default)
+        string? token = null, CancellationToken cancellationToken = default) =>
+        await ConnectAsync(uri, timeout, token, cancellationToken, 1, 0).ConfigureAwait(false);
+
+    /// <inheritdoc cref="ConnectAsync(Uri, TimeSpan, string?, CancellationToken)"/>
+    internal static async Task<VoltsSession> ConnectAsync(Uri uri, TimeSpan timeout, string? token,
+        CancellationToken cancellationToken, int prefetchMessages, int prefetchChars)
     {
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(timeout, TimeSpan.Zero);
         var ws = new ClientWebSocket();
@@ -67,12 +69,6 @@ public sealed class VoltsSession : IDisposable
         }
     }
 
-    /// <summary>Start a snapshot and live feed, returning the ACCEPTED frame.</summary>
-    /// <remarks>
-    /// Choose a distinct subscription ID. A null filter matches all rows.
-    /// Keep the returned epoch for <see cref="UnsubscribeAsync"/>. Collect ROWS
-    /// through SNAPSHOT_END for this ID before exposing the initial view.
-    /// </remarks>
     public Task<JsonElement> SubscribeAsync(string sid, string topic, string? where = null,
         CancellationToken cancellationToken = default)
     {
@@ -84,11 +80,6 @@ public sealed class VoltsSession : IDisposable
         return RequestAsync(request, "ACCEPTED", cancellationToken);
     }
 
-    /// <summary>Publish a full document and wait for the matching ACK.</summary>
-    /// <remarks>
-    /// The offset identifies the commit and <c>achieved</c> reports durability.
-    /// A timed-out write may have committed. Reconcile its outcome before retrying.
-    /// </remarks>
     public Task<JsonElement> PublishAsync(string topic, string key, object data,
         CancellationToken cancellationToken = default) =>
         RequestAsync(new()
@@ -96,32 +87,33 @@ public sealed class VoltsSession : IDisposable
             ["op"] = "PUBLISH", ["topic"] = topic, ["key"] = key, ["data"] = data
         }, "ACK", cancellationToken);
 
-    /// <summary>Stop one subscription generation and return its ACK.</summary>
-    /// <remarks>Earlier deliveries and END may still be queued for this ID.</remarks>
     public Task<JsonElement> UnsubscribeAsync(string sid, uint epoch,
         CancellationToken cancellationToken = default) =>
         RequestAsync(new() { ["op"] = "UNSUBSCRIBE", ["sid"] = sid, ["epoch"] = epoch },
             "ACK", cancellationToken);
 
-    /// <summary>Read the oldest frame, including updates that arrived before a request's ACK.</summary>
-    /// <remarks>
-    /// Cancellation before entry leaves queued frames in place. Cancellation
-    /// during a read closes the session because a partial message may already
-    /// have been consumed.
-    /// </remarks>
     public async Task<JsonElement> ReceiveAsync(CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         cancellationToken.ThrowIfCancellationRequested();
-        if (pending.TryDequeue(out var data))
+        if (pending.TryDequeue(out var queued))
         {
-            pendingBytes -= data.Length;
-            return Parse(data);
+            pendingBytes -= queued.Bytes;
+            try
+            {
+                var frame = queued.Doc.RootElement.Clone();
+                return ParseFrame(frame);
+            }
+            finally
+            {
+                queued.Doc.Dispose();
+            }
         }
         using var deadline = Deadline(cancellationToken);
         try
         {
-            return Parse(await ReadAsync(deadline.Token).ConfigureAwait(false));
+            var data = await ReadMessageAsync(deadline.Token).ConfigureAwait(false);
+            return ParseMessage(data);
         }
         catch
         {
@@ -136,8 +128,6 @@ public sealed class VoltsSession : IDisposable
         ObjectDisposedException.ThrowIf(disposed, this);
         cancellationToken.ThrowIfCancellationRequested();
         using var deadline = Deadline(cancellationToken);
-        // The deadline covers the send and the full reply search. A busy
-        // subscription must never keep an unanswered command alive indefinitely.
         string rid = (++sequence).ToString(System.Globalization.CultureInfo.InvariantCulture);
         request["rid"] = rid;
         var wire = JsonSerializer.SerializeToUtf8Bytes(request);
@@ -147,16 +137,22 @@ public sealed class VoltsSession : IDisposable
                 .ConfigureAwait(false);
             while (true)
             {
-                var data = await ReadAsync(deadline.Token).ConfigureAwait(false);
-                var frame = Parse(data);
+                var data = await ReadMessageAsync(deadline.Token).ConfigureAwait(false);
+                var doc = JsonDocument.Parse(data);
+                var frame = ParseFrame(doc.RootElement);
                 if (frame.TryGetProperty("rid", out var id) && id.GetString() == rid
-                    && frame.GetProperty("op").GetString() == expected) return frame;
-                // Bound both the number of small messages and the bytes held
-                // by large ones. A dropped delivery would invalidate the view.
+                    && frame.GetProperty("op").GetString() == expected)
+                {
+                    var reply = frame.Clone();
+                    doc.Dispose();
+                    return reply;
+                }
                 if (pending.Count >= 1024 || pendingBytes + data.Length > 4 * 1024 * 1024)
+                {
+                    doc.Dispose();
                     throw new IOException("Volts inbox full, resubscribe for a fresh snapshot");
-                pending.Enqueue(data);
-                pendingBytes += data.Length;
+                }
+                EnqueueDelivery(doc, data.Length);
             }
         }
         catch
@@ -166,6 +162,12 @@ public sealed class VoltsSession : IDisposable
         }
     }
 
+    private void EnqueueDelivery(JsonDocument doc, int bytes)
+    {
+        pending.Enqueue((doc, bytes));
+        pendingBytes += bytes;
+    }
+
     private CancellationTokenSource Deadline(CancellationToken cancellationToken)
     {
         var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -173,9 +175,9 @@ public sealed class VoltsSession : IDisposable
         return deadline;
     }
 
-    private async Task<byte[]> ReadAsync(CancellationToken cancellationToken)
+    private async Task<byte[]> ReadMessageAsync(CancellationToken cancellationToken)
     {
-        using var message = new MemoryStream();
+        var writer = new ArrayBufferWriter<byte>(buffer.Length);
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -184,30 +186,40 @@ public sealed class VoltsSession : IDisposable
                 throw new EndOfStreamException($"WebSocket closed ({socket.CloseStatus})");
             if (part.MessageType != WebSocketMessageType.Text)
                 throw new InvalidDataException("Expected a text message");
-            // Apply the limit to the assembled payload across all fragments.
-            if (message.Length + part.Count > 1_048_576)
+            if (writer.WrittenCount + part.Count > 1_048_576)
                 throw new InvalidDataException("Volts message exceeds size limit");
-            message.Write(buffer, 0, part.Count);
-            if (part.EndOfMessage) return message.ToArray();
+            writer.Write(buffer.AsSpan(0, part.Count));
+            if (part.EndOfMessage) return writer.WrittenMemory.ToArray();
         }
     }
 
-    private static JsonElement Parse(byte[] data)
+    private static JsonElement ParseMessage(byte[] data)
     {
-        var frame = JsonSerializer.Deserialize<JsonElement>(data);
+        using var doc = JsonDocument.Parse(data);
+        var frame = doc.RootElement;
         if (frame.ValueKind != JsonValueKind.Object || !frame.TryGetProperty("op", out var op)
             || op.ValueKind != JsonValueKind.String)
             throw new InvalidDataException("Missing Volts operation");
-        if (op.GetString() == "ERROR") throw new BrokerException(frame);
+        if (op.GetString() == "ERROR") throw new BrokerException(frame.Clone());
+        return frame.Clone();
+    }
+
+    internal static JsonElement ParseFrame(JsonElement frame)
+    {
+        if (frame.ValueKind != JsonValueKind.Object || !frame.TryGetProperty("op", out var op)
+            || op.ValueKind != JsonValueKind.String)
+            throw new InvalidDataException("Missing Volts operation");
+        if (op.GetString() == "ERROR") throw new BrokerException(frame.Clone());
         return frame;
     }
 
-    /// <summary>Release the underlying socket. Repeated calls are harmless.</summary>
     public void Dispose()
     {
         if (!disposed)
         {
             disposed = true;
+            while (pending.TryDequeue(out var queued)) queued.Doc.Dispose();
+            pendingBytes = 0;
             socket.Dispose();
         }
     }

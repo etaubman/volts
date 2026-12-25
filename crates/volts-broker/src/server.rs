@@ -1610,12 +1610,12 @@ struct Session {
     slow_close: Option<SlowClose>,
 }
 
-/// A validated `SUBSCRIBE`.
 /// Bounded drain of live frames after a slow-client kick.
 struct SlowClose {
     kicked: Vec<Kicked>,
 }
 
+/// A validated `SUBSCRIBE`.
 struct Subscribe {
     rid: String,
     sid: String,
@@ -1764,7 +1764,7 @@ pub(crate) async fn handle_socket(ws: WsStream, state: AppState) {
                 }
             }
             _ = slow_kick.notify.notified() => {
-                s.begin_slow_close(slow_kick.take());
+                s.begin_slow_close(slow_kick.take()).await;
             }
             _ = heartbeat.tick(), if s.active => {
                 let hb = json!({"op":"HEARTBEAT","sessionId": s.session_id, "generation": s.state.generation});
@@ -2079,9 +2079,19 @@ impl Session {
         }
     }
 
-    fn begin_slow_close(&mut self, kicked: Vec<Kicked>) {
+    async fn begin_slow_close(&mut self, kicked: Vec<Kicked>) {
         if kicked.is_empty() {
             return;
+        }
+        let kicked_sids: HashSet<&str> = kicked.iter().map(|k| k.sid.as_str()).collect();
+        for sid in kicked_sids {
+            if let Some(topic) = self.sid_topics.get(sid).cloned() {
+                if let Some(eng) = self.state.topics.existing(Some(topic.as_str())) {
+                    eng.write().await.abandon_subscription(sid);
+                }
+            }
+            self.my_sids.remove(sid);
+            self.catching_up.retain(|c| c.sid != sid);
         }
         self.slow_close = Some(SlowClose { kicked });
     }
