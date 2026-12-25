@@ -288,16 +288,14 @@ async fn ws_bookmark_resume_async(cursor: u64) -> Result<()> {
         ))
         .await?;
     let mut got_end = false;
-    for _ in 0..32 {
-        if let Some(Ok(msg)) = read2.next().await {
-            let text = msg.into_text().ok().unwrap_or_default();
-            if text.contains("duplicate sid") {
-                bail!("P07 FAIL: stale sid blocked reconnect subscribe");
-            }
-            if text.contains("SNAPSHOT_END") {
-                got_end = true;
-                break;
-            }
+    while let Some(Ok(msg)) = read2.next().await {
+        let text = msg.into_text().ok().unwrap_or_default();
+        if text.contains("duplicate sid") {
+            bail!("P07 FAIL: stale sid blocked reconnect subscribe");
+        }
+        if text.contains("SNAPSHOT_END") {
+            got_end = true;
+            break;
         }
     }
     if !got_end {
