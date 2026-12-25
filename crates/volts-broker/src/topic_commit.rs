@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
-use tokio::sync::{mpsc, oneshot, watch, OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{mpsc, oneshot, watch, Notify, OwnedSemaphorePermit, Semaphore};
 
 use crate::engine::SharedEngine;
 use crate::server::{commit_run, QueuedWrite, WriteResult, MAX_PUBLISH_RUN};
@@ -69,6 +69,7 @@ pub struct TopicCommitLane {
     worker_fence: AtomicU64,
     shutdown: watch::Receiver<bool>,
     worker_start: tokio::sync::Mutex<()>,
+    wake: Arc<Notify>,
 }
 
 #[allow(dead_code)]
@@ -125,12 +126,14 @@ impl TopicCommitLane {
         }
         let (tx, rx) = mpsc::channel(MPSC_CAPACITY);
         let stats = self.stats.clone();
+        let wake = self.wake.clone();
         let join = tokio::spawn(drain_owner(
             rx,
             engine,
             engine_generation.clone(),
             stats,
             shutdown,
+            wake,
         ));
         *self.worker.lock() = Some(LaneWorker {
             engine_generation,
@@ -190,7 +193,10 @@ impl TopicCommitLane {
                 continue;
             };
             match tx.send(msg).await {
-                Ok(()) => return reply_rx.await.unwrap_or((Vec::new(), false)),
+                Ok(()) => {
+                    self.wake.notify_one();
+                    return reply_rx.await.unwrap_or((Vec::new(), false));
+                }
                 Err(send_err) => {
                     msg = send_err.0;
                     if attempt == 7 {
@@ -206,12 +212,48 @@ impl TopicCommitLane {
     }
 }
 
+async fn coalesce_peers(
+    rx: &mut mpsc::Receiver<CommitMsg>,
+    backlog: &mut VecDeque<PendingRun>,
+    stats: &LaneStats,
+    shutdown: &mut watch::Receiver<bool>,
+) {
+    loop {
+        while let Ok(msg) = rx.try_recv() {
+            enqueue_commit(stats, backlog, msg);
+        }
+        if backlog.len() != 1 {
+            return;
+        }
+        let deadline = backlog.front().expect("one pending run").enqueued + MAX_QUEUE_AGE;
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left == Duration::ZERO {
+            return;
+        }
+        tokio::select! {
+            changed = shutdown.changed() => {
+                if changed.is_ok() && *shutdown.borrow_and_update() {
+                    return;
+                }
+            }
+            maybe = rx.recv() => {
+                match maybe {
+                    Some(msg) => enqueue_commit(stats, backlog, msg),
+                    None => return,
+                }
+            }
+            _ = tokio::time::sleep(left) => return,
+        }
+    }
+}
+
 async fn drain_owner(
     mut rx: mpsc::Receiver<CommitMsg>,
     engine: SharedEngine,
     started_generation: String,
     stats: Arc<LaneStats>,
     mut shutdown: watch::Receiver<bool>,
+    wake: Arc<Notify>,
 ) {
     let mut backlog: VecDeque<PendingRun> = VecDeque::new();
 
@@ -227,6 +269,9 @@ async fn drain_owner(
         tokio::task::yield_now().await;
         while let Ok(msg) = rx.try_recv() {
             enqueue_commit(&stats, &mut backlog, msg);
+        }
+        if !backlog.is_empty() {
+            coalesce_peers(&mut rx, &mut backlog, &stats, &mut shutdown).await;
         }
 
         while !backlog.is_empty() {
@@ -249,6 +294,7 @@ async fn drain_owner(
         }
 
         tokio::select! {
+            _ = wake.notified() => {}
             changed = shutdown.changed() => {
                 if changed.is_ok() && *shutdown.borrow_and_update() {
                     break;
@@ -357,6 +403,7 @@ fn new_lane(shutdown: watch::Receiver<bool>) -> Arc<TopicCommitLane> {
         worker_fence: AtomicU64::new(0),
         shutdown,
         worker_start: tokio::sync::Mutex::new(()),
+        wake: Arc::new(Notify::new()),
     })
 }
 
