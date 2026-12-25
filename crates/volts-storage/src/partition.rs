@@ -991,7 +991,7 @@ pub fn shadow_checkpoint_job(
         shadow.disable_history();
     }
     let from = shadow.committed_offset();
-    let mut next_cursor = wal_cursor;
+    let mut next_cursor = wal_cursor.filter(|c| c.last_offset == from);
     if from < cut.cut {
         let (_, cursor) =
             scan_entries_after_cursor(&cut.dir, next_cursor.take(), from, cut.cut, |entry| {
@@ -1747,5 +1747,195 @@ mod tests {
         let restored = DurablePartition::open(dir.path(), gen).expect("reopen");
         assert_eq!(restored.store.committed_offset(), offset);
         assert_eq!(restored.state_digest(), digest);
+    }
+
+    #[test]
+    fn wal_scan_cursor_agrees_with_full_scan_at_many_chunk_sizes() {
+        let dir = TempDir::new().expect("tmpdir");
+        let gen = generation_from_str("wal-chunk-scan");
+        let mut part = DurablePartition::open(dir.path(), gen).expect("open");
+        write_rows(&mut part, 0..24);
+        part.flush_wal().expect("flush");
+        let through = part.committed_offset();
+        let mut oracle_offsets = Vec::new();
+        crate::journal::scan_entries_after(dir.path(), 0, through, |e| {
+            oracle_offsets.push(e.offset);
+            true
+        })
+        .expect("oracle");
+
+        for chunk in [1_usize, 7, 48, 255, 256, 257, 1024, 256 * 1024] {
+            let mut seen = Vec::new();
+            let (last, cursor) = crate::journal::scan_entries_after_cursor_chunk(
+                dir.path(),
+                None,
+                0,
+                through,
+                chunk,
+                |e| {
+                    seen.push(e.offset);
+                    true
+                },
+            )
+            .expect("chunked");
+            assert_eq!(last, through, "chunk {chunk}");
+            assert_eq!(seen, oracle_offsets, "chunk {chunk}");
+            assert_eq!(
+                cursor.last_offset, through,
+                "cursor last_offset at chunk {chunk}"
+            );
+            assert!(cursor.segment.is_file(), "cursor segment at chunk {chunk}");
+        }
+    }
+
+    #[test]
+    fn wal_scan_reads_frames_larger_than_one_chunk() {
+        let dir = TempDir::new().expect("tmpdir");
+        let gen = generation_from_str("wal-big-frame");
+        let mut part = DurablePartition::open(dir.path(), gen).expect("open");
+        let blob = "x".repeat(300 * 1024);
+        let row = OrderRow {
+            key: "big".into(),
+            region: "EMEA".into(),
+            status: "WORKING".into(),
+            filled: Some(1),
+        };
+        part.durable_write_with_payload(
+            StateMutation::Replace(row),
+            Some(json!({ "blob": blob })),
+            "test",
+            1,
+            1,
+            0,
+            0,
+        )
+        .expect("write");
+        write_rows(&mut part, 1..8);
+        part.flush_wal().expect("flush");
+        let through = part.committed_offset();
+        let (last, _) = crate::journal::scan_entries_after_cursor_chunk(
+            dir.path(),
+            None,
+            0,
+            through,
+            256,
+            |_| true,
+        )
+        .expect("scan");
+        assert_eq!(last, through);
+    }
+
+    #[test]
+    fn wal_scan_visitor_stop_leaves_resumable_cursor() {
+        let dir = TempDir::new().expect("tmpdir");
+        let gen = generation_from_str("wal-stop");
+        let mut part = DurablePartition::open(dir.path(), gen).expect("open");
+        write_rows(&mut part, 0..20);
+        part.flush_wal().expect("flush");
+        let stop_at = 10u64;
+        let (last, cursor) = crate::journal::scan_entries_after_cursor_chunk(
+            dir.path(),
+            None,
+            0,
+            part.committed_offset(),
+            1,
+            |e| e.offset < stop_at,
+        )
+        .expect("first");
+        assert_eq!(
+            last, stop_at,
+            "last includes the record where visit returned false"
+        );
+        assert!(cursor.byte_pos >= 48);
+        let mut tail = Vec::new();
+        let (last2, cursor2) = crate::journal::scan_entries_after_cursor_chunk(
+            dir.path(),
+            None,
+            last - 1,
+            part.committed_offset(),
+            1,
+            |e| {
+                tail.push(e.offset);
+                true
+            },
+        )
+        .expect("resume");
+        assert_eq!(last2, part.committed_offset());
+        assert!(tail.iter().all(|&o| o >= stop_at));
+        assert_eq!(cursor2.last_offset, part.committed_offset());
+    }
+
+    #[test]
+    fn wal_scan_chunked_reads_survive_segment_rotation() {
+        let dir = TempDir::new().expect("tmpdir");
+        let gen = generation_from_str("wal-rotate-scan");
+        let mut part = DurablePartition::open(dir.path(), gen).expect("open");
+        part.set_wal_segment_bytes(512);
+        write_rows(&mut part, 0..40);
+        part.flush_wal().expect("flush");
+        assert!(
+            crate::journal::sorted_segments(dir.path())
+                .expect("segments")
+                .len()
+                > 1,
+            "rotation"
+        );
+        let through = part.committed_offset();
+        let mut oracle = Vec::new();
+        crate::journal::scan_entries_after(dir.path(), 0, through, |e| {
+            oracle.push(e.offset);
+            true
+        })
+        .expect("oracle");
+        let mut chunked = Vec::new();
+        let (last, _) =
+            crate::journal::scan_entries_after_cursor_chunk(dir.path(), None, 0, through, 1, |e| {
+                chunked.push(e.offset);
+                true
+            })
+            .expect("chunked");
+        assert_eq!(last, through);
+        assert_eq!(chunked, oracle);
+    }
+
+    #[test]
+    fn hundred_shadow_checkpoints_keep_wal_cursor_without_gaps() {
+        let dir = TempDir::new().expect("tmpdir");
+        let gen = generation_from_str("wal-100cp");
+        let mut part = DurablePartition::open(dir.path(), gen).expect("open");
+        let mut shadow = rebuild_shadow(dir.path()).expect("shadow");
+        let row = |k: u64| OrderRow {
+            key: format!("k{k}"),
+            region: "EMEA".into(),
+            status: "WORKING".into(),
+            filled: Some(k as i64),
+        };
+        for n in 0..100u64 {
+            for i in 0..5u64 {
+                let off = n * 5 + i;
+                part.durable_write(
+                    StateMutation::Replace(row(off)),
+                    "test",
+                    1,
+                    off + 1,
+                    off,
+                    off,
+                )
+                .expect("write");
+            }
+            let cut = part.begin_shadow_checkpoint();
+            let job = shadow_checkpoint_job(shadow, cut).expect("shadow job");
+            assert_eq!(job.cut, part.committed_offset());
+            assert_eq!(job.store.state_digest(), part.state_digest());
+            shadow = job.into_shadow();
+            assert!(
+                shadow.wal_cursor.is_some(),
+                "checkpoint {n} should carry wal cursor"
+            );
+            assert_eq!(
+                shadow.wal_cursor.as_ref().unwrap().last_offset,
+                shadow.store.committed_offset()
+            );
+        }
     }
 }

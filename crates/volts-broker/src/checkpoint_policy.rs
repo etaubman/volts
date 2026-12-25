@@ -130,7 +130,8 @@ fn checkpoint_lane(
         }
         Capture::Shadow(cut, shadow) => match shadow_checkpoint_job(*shadow, cut) {
             Ok(job) => job,
-            Err(_) => rebuild(lane)?,
+            Err(volts_storage::partition::DurableError::ShadowGap { .. }) => rebuild(lane)?,
+            Err(e) => return Err(io_err(e)),
         },
     };
     let built = started.elapsed();
