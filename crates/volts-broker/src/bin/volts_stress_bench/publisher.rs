@@ -51,6 +51,9 @@ pub(crate) struct PubCfg {
     pub window: u64,
     pub body: BodyFn,
     pub track_ack: bool,
+    pub send_batch_frames: usize,
+    pub send_batch_bytes: usize,
+    pub send_batch_age: Duration,
 }
 
 /// Where every arrival ended up:
@@ -77,6 +80,8 @@ pub(crate) struct PubResult {
     pub send_lag: LatencyAcc,
     /// Time spent with the window full.
     pub blocked: Duration,
+    /// Age of the oldest in-flight message while the window was saturated.
+    pub window_oldest_age: LatencyAcc,
     pub bytes_sent: u64,
     /// Per connection, what the loss gate expects to be delivered.
     pub submitted: Vec<Submitted>,
@@ -99,6 +104,8 @@ impl PubResult {
         self.ack_lat.merge(std::mem::take(&mut r.ack_lat));
         self.send_lag.merge(std::mem::take(&mut r.send_lag));
         self.blocked = self.blocked.max(r.blocked);
+        self.window_oldest_age
+            .merge(std::mem::take(&mut r.window_oldest_age));
         self.bytes_sent += r.bytes_sent;
         self.submitted.extend(r.submitted);
     }
@@ -131,6 +138,7 @@ fn due(rate: f64, elapsed: Duration, total: u64) -> u64 {
 }
 
 const ACK_RING: usize = 1 << 20;
+const SENT_RING: usize = 1 << 16;
 /// Wake-ups come from replies and the pacer; this only bounds the cost of a lost one.
 const WAKE_RECHECK: Duration = Duration::from_millis(50);
 /// How long after the run arrivals that are already due may still be submitted.
@@ -158,6 +166,29 @@ impl Replies {
 
 /// Wakes the publisher when the next arrival is due. The runtime's timer ticks in whole
 /// milliseconds, too coarse to pace tens of thousands of arrivals per second.
+fn record_oldest_queue_age(
+    acc: &mut LatencyAcc,
+    sent: u64,
+    resolved: u64,
+    scheduled: Option<(f64, u64)>,
+    start_ns: u64,
+    sent_ns: &Arc<Vec<AtomicU64>>,
+) {
+    if resolved >= sent {
+        return;
+    }
+    let age_ns = scheduled
+        .map(|(rate, _)| {
+            let intended = start_ns + (resolved as f64 / rate * 1e9) as u64;
+            now_ns().saturating_sub(intended)
+        })
+        .unwrap_or_else(|| {
+            now_ns()
+                .saturating_sub(sent_ns[(resolved as usize) % SENT_RING].load(Ordering::Relaxed))
+        });
+    acc.record(age_ns);
+}
+
 fn spawn_pacer(rate: f64, start: Instant, stop: Arc<AtomicBool>, tick: Arc<Notify>) {
     std::thread::spawn(move || {
         if let Some(cpus) = publisher_cpus() {
@@ -188,6 +219,8 @@ async fn run_publisher(
     } else {
         Vec::new()
     });
+    let sent_ns: Arc<Vec<AtomicU64>> =
+        Arc::new((0..SENT_RING).map(|_| AtomicU64::new(0)).collect());
     let start = Instant::now();
     let start_ns = now_ns();
     let reader = {
@@ -251,6 +284,16 @@ async fn run_publisher(
         let upto = target.min(replies.resolved() + cfg.window);
         if upto <= out.sent {
             let window_full = target > out.sent;
+            if window_full {
+                record_oldest_queue_age(
+                    &mut out.window_oldest_age,
+                    out.sent,
+                    replies.resolved(),
+                    scheduled,
+                    start_ns,
+                    &sent_ns,
+                );
+            }
             let waiting = Instant::now();
             let _ = tokio::time::timeout(WAKE_RECHECK, async {
                 if window_full {
@@ -265,6 +308,9 @@ async fn run_publisher(
             }
             continue;
         }
+        let mut frames_since_flush = 0usize;
+        let mut bytes_since_flush = 0usize;
+        let mut flush_started = Instant::now();
         for n in out.sent..upto {
             let now = now_ns();
             let stamp = match scheduled {
@@ -280,6 +326,7 @@ async fn run_publisher(
             if cfg.track_ack {
                 arrival_ns[(n as usize) % ACK_RING].store(stamp, Ordering::Relaxed);
             }
+            sent_ns[(n as usize) % SENT_RING].store(now, Ordering::Relaxed);
             let frame = frame_buf.publish_json(n, &cfg.topic, &key_buf, &data_buf);
             let len = frame.len() as u64;
             if write.feed(Message::Text(frame.to_string())).await.is_err() {
@@ -288,6 +335,19 @@ async fn run_publisher(
             }
             out.sent = n + 1;
             out.bytes_sent += len;
+            frames_since_flush += 1;
+            bytes_since_flush += len as usize;
+            let batch_full = (cfg.send_batch_frames > 0
+                && frames_since_flush >= cfg.send_batch_frames)
+                || (cfg.send_batch_bytes > 0 && bytes_since_flush >= cfg.send_batch_bytes)
+                || (cfg.send_batch_age > Duration::ZERO
+                    && flush_started.elapsed() >= cfg.send_batch_age);
+            if batch_full {
+                failed |= write.flush().await.is_err();
+                frames_since_flush = 0;
+                bytes_since_flush = 0;
+                flush_started = Instant::now();
+            }
         }
         failed |= write.flush().await.is_err();
     }
@@ -409,6 +469,9 @@ mod tests {
                 data.push('}');
             }),
             track_ack: true,
+            send_batch_frames: 0,
+            send_batch_bytes: 0,
+            send_batch_age: Duration::ZERO,
         }
     }
 
@@ -501,6 +564,9 @@ mod tests {
             window: 16_384,
             body: cfg(None, Some(1), 8).body,
             track_ack: true,
+            send_batch_frames: 0,
+            send_batch_bytes: 0,
+            send_batch_age: Duration::ZERO,
         })
         .await;
         assert_eq!(r.intended, aggregate, "{r:?}");

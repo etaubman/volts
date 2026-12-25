@@ -147,15 +147,20 @@ pub(crate) async fn sow_snapshot(ctx: &Ctx) -> GroupOutput {
             let count = arrivals(churn_rate, Duration::from_secs_f64(secs));
             let plan = Plan::new(topic, 1, count, |_, m| churn_body(rows, m));
             let (sinks, churn_plan) = (live.sinks.clone(), plan.clone());
+            let credit = ctx.cli.publisher_credit();
             let churn = tokio::spawn(async move {
                 let cfg = LoadCfg {
                     topic: topic.into(),
                     publishers: 1,
                     rate: Some(churn_rate),
                     secs,
-                    window: 16_384,
+                    window: 0,
                     track_ack: true,
-                };
+                    send_batch_frames: 0,
+                    send_batch_bytes: 0,
+                    send_batch_age: Duration::ZERO,
+                }
+                .with_publisher_credit(credit, churn_rate);
                 run_plan(&url, pid, &sinks, &cfg, &churn_plan).await
             });
             tokio::time::sleep(Duration::from_millis(500)).await;
@@ -507,6 +512,9 @@ pub(crate) async fn delta(ctx: &Ctx) -> GroupOutput {
             window: 16_384,
             body: plan.body(p),
             track_ack: false,
+            send_batch_frames: 0,
+            send_batch_bytes: 0,
+            send_batch_age: Duration::ZERO,
         })
         .await;
         let deadline = Instant::now() + Duration::from_secs(30);
@@ -582,6 +590,9 @@ pub(crate) async fn oof(ctx: &Ctx) -> GroupOutput {
         duration: Duration::from_secs(3_600),
         total: Some(keys),
         window: 4_096,
+        send_batch_frames: 0,
+        send_batch_bytes: 0,
+        send_batch_age: Duration::ZERO,
         body: Arc::new(move |n, ts, key, data| {
             key.clear();
             key.push('O');
@@ -658,6 +669,9 @@ pub(crate) async fn oof(ctx: &Ctx) -> GroupOutput {
             duration: Duration::from_secs(3_600),
             total: Some(total),
             window: 16_384,
+            send_batch_frames: 0,
+            send_batch_bytes: 0,
+            send_batch_age: Duration::ZERO,
             body: Arc::new(move |n, ts, key, data| {
                 let k = n % keys;
                 let status = if (n / keys) % 2 == 0 {
@@ -833,6 +847,9 @@ pub(crate) async fn views(ctx: &Ctx) -> GroupOutput {
             duration: Duration::from_secs(3_600),
             total: Some(instruments),
             window: 1_024,
+            send_batch_frames: 0,
+            send_batch_bytes: 0,
+            send_batch_age: Duration::ZERO,
             body: Arc::new(move |n, _, key, data| {
                 key.clear();
                 key.push('I');
@@ -851,6 +868,9 @@ pub(crate) async fn views(ctx: &Ctx) -> GroupOutput {
                 duration: Duration::from_secs(3_600),
                 total: Some(total / pubs),
                 window: 4_096,
+                send_batch_frames: 0,
+                send_batch_bytes: 0,
+                send_batch_age: Duration::ZERO,
                 body: Arc::new(move |n, ts, key, data| {
                     let k = p as u64 * kpp + n % kpp;
                     let instr = (k * 7 + n) % instruments;

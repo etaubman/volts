@@ -46,6 +46,7 @@ mod load;
 mod manifest;
 mod prepared;
 mod publisher;
+mod publisher_credit;
 mod scoreboard;
 mod suite;
 
@@ -54,6 +55,7 @@ use load::{publish_all, run_load, run_plan, LatSink, LoadCfg, Loaded};
 use manifest::{audit_rows, Plan, Sow, Verdict};
 pub(crate) use prepared::{ramp_body, replay_body, sow_body, stream_body, VENUES};
 use publisher::{now_ns, run_publishers, set_publisher_cpus, PubCfg, PubResult};
+use publisher_credit::PublisherCredit;
 use scoreboard::{analyze_ramp, rank, LoadStep, Pct, RampConfigResult, Tolerance};
 
 /// Plain TCP or TLS client stream, boxed so one WebSocket type serves both.
@@ -124,6 +126,21 @@ struct Cli {
     /// Concurrent publisher connections.
     #[arg(long, default_value_t = 4)]
     publishers: usize,
+    /// Outstanding replies per publisher when the offered rate is positive (paced steps).
+    #[arg(long, default_value_t = 16_384)]
+    publisher_window_paced: u64,
+    /// Outstanding replies per publisher when the offered rate is unthrottled (`0` in `--steps`).
+    #[arg(long, default_value_t = 2_048)]
+    publisher_window_unthrottled: u64,
+    /// WebSocket frames to queue before flushing the publisher sink (`0` = end of burst only).
+    #[arg(long, default_value_t = 0)]
+    publisher_send_batch_frames: usize,
+    /// Encoded bytes to queue before flushing the publisher sink (`0` = disabled).
+    #[arg(long, default_value_t = 0)]
+    publisher_send_batch_bytes: usize,
+    /// Flush queued publisher frames after this many microseconds (`0` = disabled).
+    #[arg(long, default_value_t = 0)]
+    publisher_send_batch_age_us: u64,
     /// SOW records for the `query` cases.
     #[arg(long, default_value_t = 100_000)]
     sow_records: u64,
@@ -158,6 +175,18 @@ struct Cli {
     /// p99 increases smaller than this many milliseconds are never regressions.
     #[arg(long, default_value_t = 0.05)]
     diff_floor_ms: f64,
+}
+
+impl Cli {
+    pub(crate) fn publisher_credit(&self) -> PublisherCredit {
+        PublisherCredit {
+            window_paced: self.publisher_window_paced,
+            window_unthrottled: self.publisher_window_unthrottled,
+            send_batch_frames: self.publisher_send_batch_frames,
+            send_batch_bytes: self.publisher_send_batch_bytes,
+            send_batch_age: Duration::from_micros(self.publisher_send_batch_age_us),
+        }
+    }
 }
 
 fn parse_list<T: std::str::FromStr>(s: &str) -> Vec<T> {
@@ -755,7 +784,7 @@ async fn run_ramp(
                     .fold(0.0, f64::max);
                 if peak > 0.0 {
                     let pubs = cli.publishers.max(1);
-                    match driver::calibrate_driver(peak, pubs, 2.0).await {
+                    match driver::calibrate_driver(peak, pubs, 2.0, cli.publisher_credit()).await {
                         Ok(c) => eprintln!(
                             "[ramp] driver calibration: {:.0} msg/s offered, {:.0} achieved ({:.1}× headroom), ack p99 {:?}",
                             c.offered_rate, c.achieved_rate, c.headroom_ratio, c.p99_ms
@@ -778,9 +807,13 @@ async fn run_ramp(
                     publishers: pubs,
                     rate: (rate > 0).then(|| rate as f64 / pubs as f64),
                     secs: cli.step_secs,
-                    window: if rate == 0 { 2_048 } else { 16_384 },
+                    window: 0,
                     track_ack: false,
-                };
+                    send_batch_frames: 0,
+                    send_batch_bytes: 0,
+                    send_batch_age: Duration::ZERO,
+                }
+                .with_publisher_credit(cli.publisher_credit(), rate as f64);
                 let Loaded {
                     res,
                     verdict,
@@ -796,6 +829,7 @@ async fn run_ramp(
                     audit_failures.push(format!("ramp step {step_id}: subscribers {why}"));
                 }
                 let send_lag = latency_pct(&res.send_lag);
+                let scheduled_to_ack = latency_pct(&res.ack_lat);
                 let step = LoadStep {
                     offered: if rate == 0 {
                         "max".into()
@@ -814,6 +848,10 @@ async fn run_ramp(
                     latency: e2e,
                     worst_reader,
                     send_lag,
+                    scheduled_to_ack,
+                    scheduled_to_reader: e2e,
+                    due_to_reader_p999_ms: worst_reader.p999_ms,
+                    window_oldest_age: latency_pct(&res.window_oldest_age),
                     window_blocked_ms: res.blocked.as_secs_f64() * 1e3,
                     drops: verdict.missing,
                     broker_rejected: broker.enqueue_rejected().saturating_sub(rejected_before),
@@ -901,9 +939,13 @@ async fn run_slow(cli: &Cli, exe: &Path) -> Vec<(Value, Verdict)> {
             publishers: pubs,
             rate: Some(rate / pubs as f64),
             secs,
-            window: 16_384,
+            window: 0,
             track_ack: true,
-        };
+            send_batch_frames: 0,
+            send_batch_bytes: 0,
+            send_batch_age: Duration::ZERO,
+        }
+        .with_publisher_credit(cli.publisher_credit(), rate);
         let loaded = run_load(&broker.ws_url, broker.pid(), &sinks, &cfg, |p, m| {
             ramp_body(p, 2_500, m)
         })
@@ -1103,9 +1145,13 @@ async fn run_conflation(cli: &Cli, exe: &Path) -> (Value, Verdict) {
         publishers: pubs,
         rate: Some(rate / pubs as f64),
         secs,
-        window: 16_384,
+        window: 0,
         track_ack: false,
-    };
+        send_batch_frames: 0,
+        send_batch_bytes: 0,
+        send_batch_age: Duration::ZERO,
+    }
+    .with_publisher_credit(cli.publisher_credit(), rate);
     let sinks = [every];
     let loaded = run_load(&broker.ws_url, broker.pid(), &sinks, &cfg, |p, m| {
         let last = per_key_last.clone();
@@ -1224,6 +1270,9 @@ async fn run_qos(
         secs: 0.0,
         window: 4_096,
         track_ack: false,
+        send_batch_frames: 0,
+        send_batch_bytes: 0,
+        send_batch_age: Duration::ZERO,
     };
     let plan = Plan::new(topic, pubs, total / pubs as u64, |p, m| {
         let (last, pad) = (per_key_last.clone(), pad.clone());
@@ -1731,6 +1780,9 @@ async fn run_replication_ack_modes(cli: &Cli, exe: &Path, total: u64) -> Value {
             window: 4_096,
             body: paced.body(0),
             track_ack: true,
+            send_batch_frames: 0,
+            send_batch_bytes: 0,
+            send_batch_age: Duration::ZERO,
         })
         .await;
         let ack = latency_pct(&paced.ack_lat);
@@ -1815,6 +1867,7 @@ async fn main() {
         data_root: &root,
         argv: std::env::args().collect(),
     });
+    env["publisherCredit"] = cli.publisher_credit().into_json();
     if broker_cpus().is_some() {
         let probe = Broker::spawn(&exe, &cli.memory_profile, None, vec![]);
         env["pinning"]["brokerCpusEffective"] =
