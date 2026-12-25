@@ -110,11 +110,18 @@ pub(crate) struct ChangeBody {
 
 impl ChangeBody {
     /// The change to `key` as a subscription's frame number `dseq`.
-    pub fn into_frame(self, sid_json: &Arc<str>, epoch: u32, dseq: u64, key: Arc<str>) -> OutFrame {
+    pub fn into_frame(
+        self,
+        sid_json: &Arc<str>,
+        delivery_sid: &Arc<str>,
+        epoch: u32,
+        dseq: u64,
+        key: Arc<str>,
+    ) -> OutFrame {
         let frame = if self.upsert {
-            OutFrame::upsert(sid_json, epoch, dseq, self.body, key)
+            OutFrame::upsert(sid_json, delivery_sid, epoch, dseq, self.body, key)
         } else {
-            OutFrame::remove(sid_json, epoch, dseq, self.body, key)
+            OutFrame::remove(sid_json, delivery_sid, epoch, dseq, self.body, key)
         };
         frame.at_offset(self.offset, self.delta)
     }
@@ -149,14 +156,12 @@ impl OutFrame {
 
     pub(crate) fn view_join_marker(
         sid_json: Arc<str>,
+        delivery_sid: Arc<str>,
         epoch: u32,
         dseq: u64,
         offset: Arc<str>,
         watermark: Arc<str>,
     ) -> Self {
-        let delivery_sid = serde_json::from_str::<String>(&sid_json)
-            .ok()
-            .map(Arc::from);
         Self {
             repr: Repr::ViewJoin {
                 sid_json,
@@ -165,7 +170,7 @@ impl OutFrame {
                 offset,
                 watermark,
             },
-            delivery_sid,
+            delivery_sid: Some(delivery_sid),
             change_key: None,
             offset: 0,
             delta: false,
@@ -175,13 +180,11 @@ impl OutFrame {
     pub(crate) fn view_grouped_marker(
         sum: Arc<LazyChecksum>,
         sid_json: Arc<str>,
+        delivery_sid: Arc<str>,
         epoch: u32,
         dseq: u64,
         offset: Arc<str>,
     ) -> Self {
-        let delivery_sid = serde_json::from_str::<String>(&sid_json)
-            .ok()
-            .map(Arc::from);
         Self {
             repr: Repr::ViewGrouped {
                 sum,
@@ -190,7 +193,7 @@ impl OutFrame {
                 dseq,
                 offset,
             },
-            delivery_sid,
+            delivery_sid: Some(delivery_sid),
             change_key: None,
             offset: 0,
             delta: false,
@@ -201,11 +204,11 @@ impl OutFrame {
     pub(crate) fn spliced(
         op: &'static str,
         sid_json: &Arc<str>,
+        delivery_sid: &Arc<str>,
         epoch: u32,
         dseq: u64,
         body: Arc<str>,
     ) -> Self {
-        let delivery_sid = serde_json::from_str::<String>(sid_json).ok().map(Arc::from);
         Self {
             repr: Repr::Spliced {
                 op,
@@ -214,7 +217,7 @@ impl OutFrame {
                 dseq,
                 body,
             },
-            delivery_sid,
+            delivery_sid: Some(delivery_sid.clone()),
             change_key: None,
             offset: 0,
             delta: false,
@@ -249,12 +252,13 @@ impl OutFrame {
     /// An UPSERT frame keyed by `key` (used for latest-by-key coalescing).
     pub(crate) fn upsert(
         sid_json: &Arc<str>,
+        delivery_sid: &Arc<str>,
         epoch: u32,
         dseq: u64,
         body: Arc<str>,
         key: Arc<str>,
     ) -> Self {
-        let mut f = Self::spliced("UPSERT", sid_json, epoch, dseq, body);
+        let mut f = Self::spliced("UPSERT", sid_json, delivery_sid, epoch, dseq, body);
         f.change_key = Some(key);
         f
     }
@@ -262,12 +266,13 @@ impl OutFrame {
     /// A REMOVE frame for `key`.
     pub(crate) fn remove(
         sid_json: &Arc<str>,
+        delivery_sid: &Arc<str>,
         epoch: u32,
         dseq: u64,
         body: Arc<str>,
         key: Arc<str>,
     ) -> Self {
-        let mut f = Self::spliced("REMOVE", sid_json, epoch, dseq, body);
+        let mut f = Self::spliced("REMOVE", sid_json, delivery_sid, epoch, dseq, body);
         f.change_key = Some(key);
         f
     }
@@ -700,8 +705,9 @@ mod tests {
     fn spliced_frame_shares_its_body_and_renders_like_splice() {
         let sid: Arc<str> = json_string("sub-42").into();
         let body = upsert_body(3, "\"k\"", &json!({"a": 1}), false);
-        let a = OutFrame::upsert(&sid, 1, 12_345, body.clone(), "k".into());
-        let b = OutFrame::spliced("UPSERT", &sid, 1, 12_346, body.clone());
+        let delivery_sid: Arc<str> = Arc::from("sub-42");
+        let a = OutFrame::upsert(&sid, &delivery_sid, 1, 12_345, body.clone(), "k".into());
+        let b = OutFrame::spliced("UPSERT", &sid, &delivery_sid, 1, 12_346, body.clone());
         assert_eq!(Arc::strong_count(&body), 3);
         let expected = splice("UPSERT", &sid, 1, 12_345, &body);
         assert_eq!(a.len(), expected.len());
@@ -744,7 +750,9 @@ mod tests {
     fn typed_view_grouped_marker_matches_json_value() {
         let sid: Arc<str> = json_string("view:grouped").into();
         let sum = Arc::new(LazyChecksum::ready("ab".repeat(32)));
-        let frame = OutFrame::view_grouped_marker(sum, sid, 1, 9, shared_u64_digits(42));
+        let delivery_sid: Arc<str> = Arc::from("view:grouped");
+        let frame =
+            OutFrame::view_grouped_marker(sum, sid, delivery_sid, 1, 9, shared_u64_digits(42));
         let mut raw = Vec::new();
         frame.clone().write_json(&mut raw);
         let text = frame.clone().into_text();
@@ -761,7 +769,8 @@ mod tests {
         for size in [10usize, 125, 126, 200, 65_535, 70_000] {
             let doc = json!({"pad": "x".repeat(size)});
             let body = upsert_body(1, "\"k\"", &doc, false);
-            let frame = OutFrame::upsert(&sid, 1, 1, body.clone(), "k".into());
+            let delivery_sid: Arc<str> = Arc::from("s");
+            let frame = OutFrame::upsert(&sid, &delivery_sid, 1, 1, body.clone(), "k".into());
             let expected = frame.clone().into_text();
             let mut out = Vec::new();
             let chunk = frame.write_ws(&mut out, VECTORED_BODY_BYTES);

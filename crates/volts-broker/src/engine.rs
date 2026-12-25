@@ -101,6 +101,8 @@ impl Default for ConflationOptions {
     }
 }
 
+type ConflationKeyCache = HashMap<(u32, bool, Arc<str>), Arc<str>>;
+
 static PATH_INTERN: std::sync::LazyLock<std::sync::Mutex<HashMap<Vec<String>, u32>>> =
     std::sync::LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
 static NEXT_PATH_ID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
@@ -1243,6 +1245,7 @@ fn make_cut_preimage(
 #[derive(Debug)]
 struct SubSlot {
     sid: String,
+    delivery_sid: Arc<str>,
     sid_json: Arc<str>,
     epoch: u32,
     filter: Filter,
@@ -2396,6 +2399,7 @@ impl Engine {
             });
         }
         let epoch = 1u32;
+        let delivery_sid: Arc<str> = Arc::from(sid.as_str());
         let sid_json: Arc<str> = json_string(&sid).into();
         let cut = self.state.committed_offset();
         let mut dseq = 1u64;
@@ -2608,6 +2612,7 @@ impl Engine {
         let sink = sink.or_else(|| self.pending_sinks.remove(&sid));
         let slot = SubSlot {
             sid: sid.clone(),
+            delivery_sid,
             sid_json,
             epoch,
             filter,
@@ -3024,6 +3029,7 @@ impl Engine {
                     frames.push(PendingFrame::Ready(OutFrame::spliced(
                         op,
                         &slot.sid_json,
+                        &slot.delivery_sid,
                         slot.epoch,
                         dseq,
                         body,
@@ -3105,6 +3111,7 @@ impl Engine {
         let segment = CatchupSegment {
             changes: progress.held,
             sid_json: slot.sid_json.clone(),
+            delivery_sid: slot.delivery_sid.clone(),
             epoch: slot.epoch,
             dseq,
         };
@@ -3655,7 +3662,7 @@ impl Engine {
         let mut now: Option<Instant> = None;
         let mut cut_image: Option<SharedPreimage> = None;
         let mut delivery = Delivery::new(&self.topic_name, &self.counters);
-        let mut conflation_keys: HashMap<(u32, bool, Arc<str>), Arc<str>> = HashMap::new();
+        let mut conflation_keys: Option<ConflationKeyCache> = None;
         // Subscriptions with one filter share its evaluation.
         let router = &self.router;
         let amended = prior.amended_keys();
@@ -3759,11 +3766,12 @@ impl Engine {
                     None
                 };
                 let cache_key = (c.options.paths_id, is, key_ref.clone());
-                if let Some(hit) = conflation_keys.get(&cache_key) {
+                let map = conflation_keys.get_or_insert_with(HashMap::new);
+                if let Some(hit) = map.get(&cache_key) {
                     return Some(hit.clone());
                 }
                 let computed = c.options.key_for(&key_ref, doc, is)?;
-                conflation_keys.insert(cache_key, computed.clone());
+                map.insert(cache_key, computed.clone());
                 Some(computed)
             });
             if let Some(progress) = slot.snapshot.as_mut() {
@@ -3893,6 +3901,7 @@ impl Engine {
                 }
                 OutFrame::view_join_marker(
                     slot.sid_json.clone(),
+                    slot.delivery_sid.clone(),
                     slot.epoch,
                     slot.dseq,
                     offset_digits.clone(),
@@ -3932,6 +3941,7 @@ impl Engine {
                 OutFrame::view_grouped_marker(
                     sum.clone(),
                     slot.sid_json.clone(),
+                    slot.delivery_sid.clone(),
                     slot.epoch,
                     slot.dseq,
                     offset_digits.clone(),
@@ -4044,7 +4054,7 @@ fn emit_change(
 }
 
 fn change_frame(slot: &SubSlot, dseq: u64, change: ChangeBody, key: Arc<str>) -> OutFrame {
-    change.into_frame(&slot.sid_json, slot.epoch, dseq, key)
+    change.into_frame(&slot.sid_json, &slot.delivery_sid, slot.epoch, dseq, key)
 }
 
 /// Frames offered to subscribers for one commit, tick or scan. Counters that only describe
