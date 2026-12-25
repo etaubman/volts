@@ -4,7 +4,8 @@
 //! equality-indexed candidate lookup, and one borrowed filter evaluation (before/after) per
 //! candidate. Frames are pre-serialized text; slow subscribers never block the publisher.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::cell::RefCell;
+use std::collections::{hash_map::Entry, BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -53,6 +54,10 @@ pub const SNAPSHOT_CHUNK_ROWS: usize = 1_000;
 /// Document bytes after which a `ROWS` frame is sent short of its row limit. The row that
 /// crosses it is the frame's last, so one oversized row travels in a frame of its own size.
 pub const SNAPSHOT_CHUNK_BYTES: usize = 512 * 1024;
+/// Largest row-vector capacity kept in the snapshot chunk free list.
+const SNAPSHOT_CHUNK_POOL_MAX_CAP: usize = SNAPSHOT_CHUNK_ROWS + 64;
+/// Snapshot `ROWS` chunk vectors retained for reuse after render or cancel.
+const SNAPSHOT_CHUNK_POOL_MAX_LEN: usize = 16;
 /// Right-side changes read from the join feed at a time.
 const JOIN_FEED_STEP: usize = 1_024;
 /// Keys added to the eviction order by each commit in the last eighth before the key cap.
@@ -717,6 +722,37 @@ impl RowData {
     }
 }
 
+type SnapshotRowChunk = Vec<(Arc<str>, u64, RowData)>;
+
+thread_local! {
+    static SNAPSHOT_ROW_CHUNK_POOL: RefCell<Vec<SnapshotRowChunk>> = const { RefCell::new(Vec::new()) };
+}
+
+fn take_snapshot_row_chunk(capacity_hint: usize) -> SnapshotRowChunk {
+    SNAPSHOT_ROW_CHUNK_POOL.with(|pool| {
+        if let Some(mut chunk) = pool.borrow_mut().pop() {
+            chunk.clear();
+            return chunk;
+        }
+        SnapshotRowChunk::with_capacity(
+            capacity_hint.clamp(SNAPSHOT_CHUNK_ROWS, SNAPSHOT_CHUNK_POOL_MAX_CAP),
+        )
+    })
+}
+
+fn recycle_snapshot_row_chunk(mut chunk: SnapshotRowChunk) {
+    if chunk.capacity() > SNAPSHOT_CHUNK_POOL_MAX_CAP {
+        return;
+    }
+    chunk.clear();
+    SNAPSHOT_ROW_CHUNK_POOL.with(|pool| {
+        let mut pool = pool.borrow_mut();
+        if pool.len() < SNAPSHOT_CHUNK_POOL_MAX_LEN {
+            pool.push(chunk);
+        }
+    });
+}
+
 /// Frames returned from subscribe; `Rows` are rendered by the caller outside the topic lock.
 #[derive(Debug)]
 pub enum PendingFrame {
@@ -725,7 +761,9 @@ pub enum PendingFrame {
         sid_json: Arc<str>,
         epoch: u32,
         dseq: u64,
-        rows: Vec<(String, u64, RowData)>,
+        /// Lower bound on encoded row bytes accumulated while building the chunk.
+        row_bytes_hint: usize,
+        rows: SnapshotRowChunk,
     },
 }
 
@@ -738,48 +776,54 @@ impl PendingFrame {
                 sid_json,
                 epoch,
                 dseq,
+                row_bytes_hint,
                 rows,
-            } => {
-                let size: usize = rows
-                    .iter()
-                    .map(|(key, _, data)| 48 + key.len() + data.size_hint())
-                    .sum();
-                let mut buf: Vec<u8> = Vec::with_capacity(64 + sid_json.len() + size);
-                buf.extend_from_slice(b"{\"op\":\"ROWS\",\"sid\":");
-                buf.extend_from_slice(sid_json.as_bytes());
-                buf.extend_from_slice(b",\"epoch\":");
-                buf.extend_from_slice(itoa::Buffer::new().format(epoch).as_bytes());
-                buf.extend_from_slice(b",\"dseq\":\"");
-                buf.extend_from_slice(itoa::Buffer::new().format(dseq).as_bytes());
-                buf.extend_from_slice(b"\",\"rows\":[");
-                for (i, (key, version, data)) in rows.iter().enumerate() {
-                    if i > 0 {
-                        buf.push(b',');
-                    }
-                    buf.extend_from_slice(b"{\"key\":");
-                    let _ = serde_json::to_writer(&mut buf, key);
-                    buf.extend_from_slice(b",\"version\":\"");
-                    buf.extend_from_slice(itoa::Buffer::new().format(*version).as_bytes());
-                    buf.extend_from_slice(b"\",\"data\":");
-                    match data {
-                        RowData::Text(t) => buf.extend_from_slice(t.as_bytes()),
-                        RowData::Doc(d) => {
-                            let _ = serde_json::to_writer(&mut buf, d.as_ref());
-                        }
-                        RowData::Joined(row) => {
-                            let _ = serde_json::to_writer(&mut buf, &joined_row_doc(row));
-                        }
-                        RowData::Group(key, agg) => {
-                            let _ = serde_json::to_writer(&mut buf, &group_row_doc(key, agg));
-                        }
-                    }
-                    buf.push(b'}');
-                }
-                buf.extend_from_slice(b"]}");
-                OutFrame::from_text(String::from_utf8(buf).unwrap_or_default())
-            }
+            } => render_snapshot_rows(&sid_json, epoch, dseq, row_bytes_hint, rows),
         }
     }
+}
+
+fn render_snapshot_rows(
+    sid_json: &Arc<str>,
+    epoch: u32,
+    dseq: u64,
+    row_bytes_hint: usize,
+    rows: SnapshotRowChunk,
+) -> OutFrame {
+    let mut buf: Vec<u8> = Vec::with_capacity(64 + sid_json.len() + row_bytes_hint);
+    buf.extend_from_slice(b"{\"op\":\"ROWS\",\"sid\":");
+    buf.extend_from_slice(sid_json.as_bytes());
+    buf.extend_from_slice(b",\"epoch\":");
+    buf.extend_from_slice(itoa::Buffer::new().format(epoch).as_bytes());
+    buf.extend_from_slice(b",\"dseq\":\"");
+    buf.extend_from_slice(itoa::Buffer::new().format(dseq).as_bytes());
+    buf.extend_from_slice(b"\",\"rows\":[");
+    for (i, (key, version, data)) in rows.iter().enumerate() {
+        if i > 0 {
+            buf.push(b',');
+        }
+        buf.extend_from_slice(b"{\"key\":");
+        let _ = serde_json::to_writer(&mut buf, key.as_ref());
+        buf.extend_from_slice(b",\"version\":\"");
+        buf.extend_from_slice(itoa::Buffer::new().format(*version).as_bytes());
+        buf.extend_from_slice(b"\",\"data\":");
+        match data {
+            RowData::Text(t) => buf.extend_from_slice(t.as_bytes()),
+            RowData::Doc(d) => {
+                let _ = serde_json::to_writer(&mut buf, d.as_ref());
+            }
+            RowData::Joined(row) => {
+                let _ = serde_json::to_writer(&mut buf, &joined_row_doc(row));
+            }
+            RowData::Group(key, agg) => {
+                let _ = serde_json::to_writer(&mut buf, &group_row_doc(key, agg));
+            }
+        }
+        buf.push(b'}');
+    }
+    buf.extend_from_slice(b"]}");
+    recycle_snapshot_row_chunk(rows);
+    OutFrame::from_text(String::from_utf8(buf).unwrap_or_default())
 }
 
 /// Expirations per [`Engine::tick`]; the rest stay queued for the next one.
@@ -900,7 +944,7 @@ impl SnapshotScan {
 struct SnapshotRows {
     sid_json: Arc<str>,
     epoch: u32,
-    chunk: Vec<(String, u64, RowData)>,
+    chunk: SnapshotRowChunk,
     chunk_bytes: usize,
     count: usize,
 }
@@ -910,7 +954,7 @@ impl SnapshotRows {
         Self {
             sid_json,
             epoch,
-            chunk: Vec::new(),
+            chunk: take_snapshot_row_chunk(SNAPSHOT_CHUNK_ROWS),
             chunk_bytes: 0,
             count: 0,
         }
@@ -919,25 +963,26 @@ impl SnapshotRows {
     /// Add `key` if it matches; returns whether a full chunk is ready.
     fn offer(
         &mut self,
-        key: &str,
+        key: Arc<str>,
         row: &OrderRow,
         filter: &Filter,
         store: &volts_model::OwnerStore,
-        payloads: &HashMap<String, StoredDoc>,
+        payloads: &HashMap<Arc<str>, StoredDoc>,
         select: Option<&FieldSelect>,
     ) -> bool {
-        let doc = payloads.get(key);
+        let key_ref = key.as_ref();
+        let doc = payloads.get(key_ref);
         if !filter.matches_doc(row, doc.map(|d| d.value.as_ref())) {
             return false;
         }
-        let version = store.versions.get(key).copied().unwrap_or(0);
+        let version = store.versions.get(key_ref).copied().unwrap_or(0);
         self.add(key, row, doc, version, select)
     }
 
     /// Add `key` as `row` / `doc` at `version` if it matches.
     fn offer_image(
         &mut self,
-        key: &str,
+        key: Arc<str>,
         row: &OrderRow,
         doc: Option<&StoredDoc>,
         version: u64,
@@ -952,7 +997,7 @@ impl SnapshotRows {
 
     fn add(
         &mut self,
-        key: &str,
+        key: Arc<str>,
         row: &OrderRow,
         doc: Option<&StoredDoc>,
         version: u64,
@@ -963,13 +1008,13 @@ impl SnapshotRows {
                 None => d.text.clone(),
                 Some(s) => s.project_text(d),
             }),
-            None => RowData::Doc(Arc::new(wire_doc(key, row, None))),
+            None => RowData::Doc(Arc::new(wire_doc(key.as_ref(), row, None))),
         };
-        self.push(key.to_string(), version, data)
+        self.push(key, version, data)
     }
 
     /// Add an already-rendered row; returns whether a full chunk is ready.
-    fn push(&mut self, key: String, version: u64, data: RowData) -> bool {
+    fn push(&mut self, key: Arc<str>, version: u64, data: RowData) -> bool {
         self.chunk_bytes += key.len() + data.size_hint();
         self.chunk.push((key, version, data));
         self.count += 1;
@@ -977,11 +1022,17 @@ impl SnapshotRows {
     }
 
     fn take_chunk(&mut self, dseq: &mut u64) -> PendingFrame {
+        let row_bytes_hint = self.chunk_bytes;
+        let rows = std::mem::replace(
+            &mut self.chunk,
+            take_snapshot_row_chunk(SNAPSHOT_CHUNK_ROWS),
+        );
         let frame = PendingFrame::Rows {
             sid_json: self.sid_json.clone(),
             epoch: self.epoch,
             dseq: *dseq,
-            rows: std::mem::take(&mut self.chunk),
+            row_bytes_hint,
+            rows,
         };
         self.chunk_bytes = 0;
         *dseq += 1;
@@ -1024,7 +1075,7 @@ struct SnapshotProgress {
     /// `preimages`.
     reserved: usize,
     /// State at the cut of unscanned keys changed since (`None`: absent at the cut).
-    preimages: BTreeMap<String, Option<Preimage>>,
+    preimages: BTreeMap<Arc<str>, SharedPreimage>,
     /// More accumulated than may be held; the next step fails.
     overrun: Option<Overrun>,
     /// A replay barrier: every key is past the cut, so changes are held without preimages.
@@ -1054,17 +1105,19 @@ impl SnapshotProgress {
     }
 
     /// The scan has read every key up to `key`; returns the bytes its images held.
-    fn pass(&mut self, key: String) -> usize {
-        let mut rest = self.preimages.split_off(key.as_str());
-        let last = rest.remove_entry(key.as_str());
+    fn pass(&mut self, key: Arc<str>) -> usize {
+        let mut rest = self.preimages.split_off(key.as_ref());
+        let last = rest.remove_entry(key.as_ref());
         let read = std::mem::replace(&mut self.preimages, rest);
-        let bytes = read
+        let mut bytes = read
             .iter()
-            .chain(last.iter().map(|(k, image)| (k, image)))
-            .map(|(k, image)| preimage_bytes(k, image.as_ref()))
-            .sum();
+            .map(|(k, image)| preimage_bytes(k.as_ref(), image.as_ref().as_ref()))
+            .sum::<usize>();
+        if let Some((k, image)) = last.as_ref() {
+            bytes += preimage_bytes(k.as_ref(), image.as_ref().as_ref());
+        }
         self.reserved -= bytes;
-        self.cursor = Some(key);
+        self.cursor = Some(key.to_string());
         bytes
     }
 
@@ -1087,16 +1140,31 @@ enum Overrun {
 }
 
 /// A key's row, document and version at a snapshot's cut.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 struct Preimage {
     row: OrderRow,
     doc: Option<StoredDoc>,
     version: u64,
 }
 
+type SharedPreimage = Arc<Option<Preimage>>;
+
 fn preimage_bytes(key: &str, image: Option<&Preimage>) -> usize {
     let doc = image.and_then(|i| i.doc.as_ref());
     std::mem::size_of::<Preimage>() + key.len() + doc.map_or(0, |d| d.text.len())
+}
+
+fn make_cut_preimage(
+    row: &OrderRow,
+    prior: &Prior,
+    new_doc: Option<&StoredDoc>,
+    version: u64,
+) -> Option<Preimage> {
+    Some(Preimage {
+        row: row.clone(),
+        doc: prior.at_cut(new_doc),
+        version,
+    })
 }
 
 #[derive(Debug)]
@@ -1171,7 +1239,9 @@ pub struct Engine {
     /// Commit times over the replay window, for timestamp bookmarks.
     commit_times: CommitTimes,
     /// Latest delivered document per live key, shared with snapshot frames.
-    payloads: HashMap<String, StoredDoc>,
+    payloads: HashMap<Arc<str>, StoredDoc>,
+    /// One canonical `Arc` handle per live SOW key (shared with snapshots and held changes).
+    key_handles: HashMap<Arc<str>, ()>,
     sow_index: SowIndexes,
     expiry: ExpiryTimers,
     /// Bumped whenever the topic state is replaced wholesale (snapshot install, generation
@@ -1284,6 +1354,7 @@ impl Engine {
             wal_behind: false,
             commit_times: CommitTimes::default(),
             payloads: HashMap::new(),
+            key_handles: HashMap::new(),
             sow_index: SowIndexes::default(),
             expiry: ExpiryTimers::default(),
             state_epoch: 0,
@@ -1325,7 +1396,7 @@ impl Engine {
             (
                 store.versions.get(k).copied().unwrap_or(0),
                 k.as_str(),
-                self.payloads.get(k).map(|d| d.value.as_ref()),
+                self.payloads.get(k.as_str()).map(|d| d.value.as_ref()),
             )
         }));
     }
@@ -1443,15 +1514,24 @@ impl Engine {
     /// Rebuild the document cache, live views and pending expirations after restart.
     fn restore_extras(&mut self, extras: RowExtras) {
         self.producers = extras.producers;
-        let store = self.state.inner();
-        for (key, text) in extras.docs {
-            let (Some(_), Ok(doc)) = (store.primary.get(&key), serde_json::from_str(&text)) else {
-                continue;
-            };
-            let doc = StoredDoc::restored(doc, text.into());
-            self.payloads.insert(key, doc);
+        let restored: Vec<(String, StoredDoc)> = {
+            let store = self.state.inner();
+            extras
+                .docs
+                .into_iter()
+                .filter_map(|(key, text)| {
+                    let _row = store.primary.get(&key)?;
+                    let doc: Value = serde_json::from_str(&text).ok()?;
+                    Some((key, StoredDoc::restored(doc, text.into())))
+                })
+                .collect()
+        };
+        for (key, doc) in restored {
+            let handle = self.key_handle(&key);
+            self.payloads.insert(handle, doc);
         }
         let (now, now_ns) = (Instant::now(), DurableLane::now_ns());
+        let store = self.state.inner();
         for (key, at_ns) in extras.expire_at_ns {
             if let Some(&version) = store.versions.get(&key) {
                 let wait = Duration::from_nanos(at_ns.saturating_sub(now_ns));
@@ -1770,7 +1850,7 @@ impl Engine {
             let _ = views.apply_security_versioned(0, version, sec);
         }
         for (version, key, row) in rows {
-            if let Some(doc) = self.payloads.get(key) {
+            if let Some(doc) = self.payloads.get(key.as_str()) {
                 let _ = views.apply_order(version, trade_from_publish(key, &doc.value, row));
             }
         }
@@ -1833,6 +1913,7 @@ impl Engine {
         self.pending_sinks.clear();
         self.router.clear();
         self.payloads.clear();
+        self.key_handles.clear();
         self.sow_index.clear();
         self.expiry.clear();
         self.commit_times.clear();
@@ -1876,6 +1957,23 @@ impl Engine {
     pub(crate) fn stored_doc(&self, key: &str) -> Option<(&Value, &str)> {
         let doc = self.payloads.get(key)?;
         Some((&doc.value, &doc.text))
+    }
+
+    /// Canonical shared handle for a SOW key (one allocation per distinct key).
+    fn key_handle(&mut self, key: &str) -> Arc<str> {
+        match self.key_handles.entry(Arc::from(key)) {
+            Entry::Occupied(e) => e.key().clone(),
+            Entry::Vacant(e) => {
+                let handle: Arc<str> = e.key().clone();
+                e.insert(());
+                handle
+            }
+        }
+    }
+
+    #[cfg(test)]
+    fn key_handle_count(&self) -> usize {
+        self.key_handles.len()
     }
 
     pub fn payload_cache_len(&self) -> usize {
@@ -2165,13 +2263,17 @@ impl Engine {
                 let join = is_join_view(&sid);
                 if join {
                     for (k, row) in self.live_views.join.joined().iter() {
-                        if rows.push(k.clone(), cut, RowData::Joined(row.clone())) {
+                        if rows.push(Arc::from(k.as_str()), cut, RowData::Joined(row.clone())) {
                             frames.push(rows.take_chunk(&mut dseq));
                         }
                     }
                 } else {
                     for (g, a) in self.live_views.grouped.groups_in_order() {
-                        if rows.push(group_row_key(g), cut, RowData::Group(g.clone(), a)) {
+                        if rows.push(
+                            Arc::from(group_row_key(g)),
+                            cut,
+                            RowData::Group(g.clone(), a),
+                        ) {
                             frames.push(rows.take_chunk(&mut dseq));
                         }
                     }
@@ -2233,8 +2335,9 @@ impl Engine {
                         let mut rows = SnapshotRows::new(sid_json.clone(), epoch);
                         for key in &keys {
                             if let Some((key, row)) = store.primary.get_key_value(key.as_ref()) {
+                                let handle = Arc::from(key.as_str());
                                 if rows.offer(
-                                    key,
+                                    handle,
                                     row,
                                     &filter,
                                     store,
@@ -2364,7 +2467,7 @@ impl Engine {
         let last = range.next().is_none();
         let payloads = &self.payloads;
         let rows = rows.into_iter().map(|(k, row)| {
-            let doc = payloads.get(k).map(|d| d.value.as_ref());
+            let doc = payloads.get(k.as_str()).map(|d| d.value.as_ref());
             (k.as_str(), RowDoc { row, doc })
         });
         let budget = Some(Instant::now() + std::time::Duration::from_millis(2));
@@ -2508,7 +2611,7 @@ impl Engine {
             .range::<str, _>((after, std::ops::Bound::Unbounded))
             .peekable();
         let mut visited = 0usize;
-        let mut last: Option<&str> = None;
+        let mut last: Option<Arc<str>> = None;
         while visited < max_keys {
             // Merge the live keys with keys that existed at the cut but changed since;
             // a saved image wins over the live row.
@@ -2516,18 +2619,21 @@ impl Engine {
                 (None, None) => break,
                 (Some(_), None) => false,
                 (None, Some(_)) => true,
-                (Some((lk, _)), Some((sk, _))) => sk.as_str() <= lk.as_str(),
+                (Some((lk, _)), Some((sk, _))) => sk.as_ref() <= lk.as_str(),
             };
             visited += 1;
             let full = if from_saved {
                 let (key, image) = saved.next().expect("peeked");
-                if live.peek().is_some_and(|(lk, _)| *lk == key) {
+                if live
+                    .peek()
+                    .is_some_and(|(lk, _)| lk.as_str() == key.as_ref())
+                {
                     live.next();
                 }
-                last = Some(key);
-                image.as_ref().is_some_and(|img| {
+                last = Some(key.clone());
+                image.as_ref().as_ref().is_some_and(|img| {
                     rows.offer_image(
-                        key,
+                        key.clone(),
                         &img.row,
                         img.doc.as_ref(),
                         img.version,
@@ -2537,9 +2643,10 @@ impl Engine {
                 })
             } else {
                 let (key, row) = live.next().expect("peeked");
-                last = Some(key);
+                let handle: Arc<str> = Arc::from(key.as_str());
+                last = Some(handle.clone());
                 rows.offer(
-                    key,
+                    handle,
                     row,
                     &slot.filter,
                     store,
@@ -2552,7 +2659,6 @@ impl Engine {
             }
         }
         let done = live.peek().is_none() && saved.peek().is_none();
-        let last = last.map(str::to_owned);
         drop(live);
         drop(saved);
         if let Some(k) = last {
@@ -2579,9 +2685,9 @@ impl Engine {
         let mut last = None;
         for key in keys.by_ref().take(max_keys) {
             let full = match progress.preimages.get(key.as_ref()) {
-                Some(image) => image.as_ref().is_some_and(|img| {
+                Some(image) => image.as_ref().as_ref().is_some_and(|img| {
                     rows.offer_image(
-                        &key,
+                        key.clone(),
                         &img.row,
                         img.doc.as_ref(),
                         img.version,
@@ -2591,7 +2697,7 @@ impl Engine {
                 }),
                 None => store.primary.get(key.as_ref()).is_some_and(|row| {
                     rows.offer(
-                        &key,
+                        key.clone(),
                         row,
                         &slot.filter,
                         store,
@@ -2606,7 +2712,7 @@ impl Engine {
             last = Some(key);
         }
         if let Some(k) = last {
-            slot.slow.release(progress.pass(k.to_string()));
+            slot.slow.release(progress.pass(k));
         }
         slot.dseq = dseq;
         (frames, keys.len() == 0)
@@ -3059,6 +3165,7 @@ impl Engine {
         self.state = OracleState::from_store(store);
         self.prepare_evictions();
         self.payloads.clear();
+        self.key_handles.clear();
         self.live_views = LiveViewStack::default();
         self.view_build = None;
         self.sow_index = SowIndexes::default();
@@ -3120,15 +3227,15 @@ impl Engine {
             return Ok(Ack::new(level, committed, ReceiptLevel::Applied));
         };
         let key = match &prepared {
-            PreparedMutation::Replace(row) => row.key.clone(),
+            PreparedMutation::Replace(row) => self.key_handle(&row.key),
             PreparedMutation::Delete { key }
             | PreparedMutation::Expire { key }
-            | PreparedMutation::Evict { key } => key.clone(),
+            | PreparedMutation::Evict { key } => self.key_handle(key),
         };
-        let (doc_key, prev) = self.payloads.remove_entry(&key).unzip();
+        let prev = self.payloads.remove(&key);
         let (new_doc, prior) = match &prepared {
             PreparedMutation::Replace(row) => {
-                let (new, prior) = doc::merge(&key, row, prev, data);
+                let (new, prior) = doc::merge(key.as_ref(), row, prev, data);
                 (Some(new), prior)
             }
             _ => (None, prev.map_or(Prior::Absent, Prior::Whole)),
@@ -3138,7 +3245,7 @@ impl Engine {
                 if self.views_active
                     || self.view_build.as_ref().is_some_and(|b| b.has_passed(&key)) =>
             {
-                Some(trade_from_publish(&key, &d.value, row))
+                Some(trade_from_publish(key.as_ref(), &d.value, row))
             }
             _ => None,
         };
@@ -3195,7 +3302,7 @@ impl Engine {
             if let Err(e) = written {
                 drop(part);
                 if let Some(prev) = prior.restore(new_doc) {
-                    self.payloads.insert(key, prev);
+                    self.payloads.insert(key.clone(), prev);
                 }
                 return Err(durable_write_error(e.to_string()));
             }
@@ -3204,7 +3311,7 @@ impl Engine {
 
         self.fan_out(
             offset,
-            &key,
+            key.as_ref(),
             &prepared,
             &prior,
             new_doc.as_ref(),
@@ -3215,14 +3322,14 @@ impl Engine {
             let touch = crate::doc::IndexTouch::from_prior(&prior);
             match &prepared {
                 PreparedMutation::Replace(row) => self.sow_index.update(
-                    &key,
+                    key.as_ref(),
                     Some(&RowDoc {
                         row,
                         doc: new_doc.as_ref().map(|d| d.value.as_ref()),
                     }),
                     touch,
                 ),
-                _ => self.sow_index.remove(&key),
+                _ => self.sow_index.remove(key.as_ref()),
             }
         }
         self.state.inner_mut().apply_prepared(offset, prepared);
@@ -3245,14 +3352,18 @@ impl Engine {
 
         if self.join_right {
             if let Some(feed) = &self.join_feed {
-                feed.record(offset, &key, new_doc.as_ref().map(|d| d.value.as_ref()));
+                feed.record(
+                    offset,
+                    key.as_ref(),
+                    new_doc.as_ref().map(|d| d.value.as_ref()),
+                );
             }
         }
         if self.views_active {
             let mut changes = self.pull_join_feed(JOIN_ORDERS_PER_COMMIT);
             let applied = match trade {
                 Some(trade) => self.live_views.apply_order_tracked(offset, trade),
-                None if removed => self.live_views.remove_order(offset, &key),
+                None if removed => self.live_views.remove_order(offset, key.as_ref()),
                 None => Ok(ViewChanges::default()),
             };
             if let Ok(c) = applied {
@@ -3260,17 +3371,18 @@ impl Engine {
             }
             self.fan_out_live_views(offset, &changes, true);
         } else if let Some(build) = &mut self.view_build {
-            if (trade.is_some() || removed) && build.has_passed(&key) {
-                build.apply(offset, &key, trade);
+            if (trade.is_some() || removed) && build.has_passed(key.as_ref()) {
+                build.apply(offset, key.as_ref(), trade);
             }
         }
         if let Some(doc) = new_doc {
-            self.payloads
-                .insert(doc_key.unwrap_or_else(|| key.clone()), doc);
+            self.payloads.insert(key.clone(), doc);
+        } else if removed {
+            self.key_handles.remove(&key);
         }
         match expiration {
-            Some(ttl) if !removed => self.expiry.set(&key, Instant::now() + ttl, offset),
-            _ => self.expiry.cancel(&key),
+            Some(ttl) if !removed => self.expiry.set(key.as_ref(), Instant::now() + ttl, offset),
+            _ => self.expiry.cancel(key.as_ref()),
         }
         self.counters.committed.fetch_add(1, Ordering::Relaxed);
         note_ai_publish(
@@ -3295,6 +3407,7 @@ impl Engine {
         if self.router.is_empty() {
             return;
         }
+        let key_ref = self.key_handle(key);
         let before = self.state.row(key).map(|row| prior.image(row, new_doc));
         let after = match prepared {
             PreparedMutation::Replace(row) => Some(RowDoc {
@@ -3317,12 +3430,11 @@ impl Engine {
             PreparedMutation::Evict { .. } => RemovalReason::Evict,
         };
         let mut quoted_key: Option<String> = None;
-        let mut shared_key: Option<Arc<str>> = None;
         let mut full_body: Option<Arc<str>> = None;
         let mut delta_cache: Option<Option<Arc<str>>> = None;
         let mut rm_body: Option<Arc<str>> = None;
         let mut now: Option<Instant> = None;
-        let mut cut_image: Option<Option<Preimage>> = None;
+        let mut cut_image: Option<SharedPreimage> = None;
         let mut delivery = Delivery::new(&self.topic_name, &self.counters);
         // Subscriptions with one filter share its evaluation.
         let router = &self.router;
@@ -3420,7 +3532,6 @@ impl Engine {
                     body,
                 }
             };
-            let key_ref = shared_key.get_or_insert_with(|| Arc::from(key)).clone();
             let ckey = slot.conflate.as_ref().and_then(|c| {
                 let doc = if is {
                     after.as_ref().and_then(|d| d.doc)
@@ -3435,15 +3546,16 @@ impl Engine {
                 }
                 let mut bytes = held_change_bytes(key, &change);
                 if !progress.covers(key) && !progress.preimages.contains_key(key) {
-                    let image = cut_image.get_or_insert_with(|| {
-                        before.as_ref().map(|b| Preimage {
-                            row: b.base.row.clone(),
-                            doc: prior.stored(new_doc),
-                            version: prev_version,
+                    let image = cut_image
+                        .get_or_insert_with(|| {
+                            Arc::new(before.as_ref().map(|b| {
+                                make_cut_preimage(b.base.row, prior, new_doc, prev_version)
+                                    .expect("cut image with row")
+                            }))
                         })
-                    });
-                    bytes += preimage_bytes(key, image.as_ref());
-                    progress.preimages.insert(key.to_string(), image.clone());
+                        .clone();
+                    bytes += preimage_bytes(key, image.as_ref().as_ref());
+                    progress.preimages.insert(key_ref.clone(), image);
                 }
                 let fits = slot.slow.reserve(bytes);
                 if fits {
@@ -4209,7 +4321,7 @@ mod tests {
             .primary
             .iter()
             .filter_map(|(k, row)| {
-                let doc = orders.payloads.get(k)?;
+                let doc = orders.payloads.get(k.as_str())?;
                 Some((k.clone(), trade_from_publish(k, &doc.value, row)))
             })
             .collect();
@@ -4218,9 +4330,9 @@ mod tests {
             .iter()
             .map(|(k, d)| {
                 (
-                    k.clone(),
+                    k.as_ref().to_string(),
                     SecurityRef {
-                        instrument_id: k.clone(),
+                        instrument_id: k.as_ref().into(),
                         symbol: d.value["symbol"].as_str().unwrap_or_default().into(),
                         price: d.value["price"].as_i64().unwrap_or(0),
                         deleted: false,
@@ -5478,7 +5590,7 @@ mod tests {
 
         let mut eng = durable_engine(tmp.path(), 1000, 0);
         assert_eq!(eng.sow_len(), 4);
-        assert_eq!(eng.payloads["cleared"].value["v"], 5);
+        assert_eq!(eng.payloads.get("cleared").unwrap().value["v"], 5);
         let (tx, mut rx) = mpsc::channel(64);
         eng.subscribe(
             "s".into(),
@@ -5545,7 +5657,10 @@ mod tests {
         let mut eng = durable_engine(tmp.path(), 30, 10);
         assert_eq!(eng.sow_len(), 20);
         for k in 0..20u64 {
-            assert_eq!(eng.payloads[&format!("k{k}")].value["i"], 180 + k);
+            assert_eq!(
+                eng.payloads.get(format!("k{k}").as_str()).unwrap().value["i"],
+                180 + k
+            );
         }
         assert_eq!(eng.expiry.len(), 1);
         assert_eq!(eng.expiry.peek().unwrap().2, "k0");
@@ -5612,7 +5727,7 @@ mod tests {
         let mut rows: Vec<(String, Value)> = eng
             .payloads
             .iter()
-            .map(|(k, v)| (k.clone(), (*v.value).clone()))
+            .map(|(k, v)| (k.as_ref().to_string(), (*v.value).clone()))
             .collect();
         rows.sort_by(|a, b| a.0.cmp(&b.0));
         rows
@@ -5964,7 +6079,7 @@ mod tests {
                 .iter()
                 .filter(|(_, d)| symbols.iter().any(|s| d.value["symbol"] == *s))
                 .filter(|(_, d)| venue.is_none_or(|v| d.value["venue"] == v))
-                .map(|(k, _)| k.clone())
+                .map(|(k, _)| k.as_ref().to_string())
                 .collect();
             keys.sort();
             keys
@@ -6225,10 +6340,14 @@ mod tests {
             .primary
             .iter()
             .filter(|(k, row)| {
-                filter.matches_doc(row, eng.payloads.get(*k).map(|d| d.value.as_ref()))
+                filter.matches_doc(row, eng.payloads.get(k.as_str()).map(|d| d.value.as_ref()))
             })
             .map(|(k, _)| {
-                let doc = eng.payloads.get(k).map(|d| (*d.value).clone()).unwrap();
+                let doc = eng
+                    .payloads
+                    .get(k.as_str())
+                    .map(|d| (*d.value).clone())
+                    .unwrap();
                 (k.clone(), (store.versions[k], doc))
             })
             .collect()
@@ -6805,5 +6924,132 @@ mod tests {
             "the subscription is removed"
         );
         assert_eq!(eng.hold_budget().used(), 0);
+    }
+
+    fn snapshot_preimage(eng: &Engine, sid: &str, key: &str) -> Option<SharedPreimage> {
+        let idx = *eng.slot_by_sid.get(sid)?;
+        eng.slots[idx]
+            .as_ref()?
+            .snapshot
+            .as_ref()?
+            .preimages
+            .get(key)
+            .cloned()
+    }
+
+    #[test]
+    fn live_keys_share_one_handle_across_repeated_publishes() {
+        let mut eng = engine(1_000);
+        for i in 0..8u64 {
+            eng.publish("hot".into(), Some(json!({"i": i})), false, None, "p")
+                .unwrap();
+        }
+        assert_eq!(eng.key_handle_count(), 1);
+        assert!(eng.payloads.contains_key("hot"));
+        eng.publish("hot".into(), None, true, None, "d").unwrap();
+        assert!(!eng.payloads.contains_key("hot"));
+        assert_eq!(eng.key_handle_count(), 0);
+    }
+
+    #[test]
+    fn cut_preimages_are_shared_across_overlapping_snapshot_scans() {
+        let mut eng = engine(10_000);
+        for i in 0..200u64 {
+            eng.publish(format!("k{i:03}"), Some(json!({"i": i})), false, None, "p")
+                .unwrap();
+        }
+        let begin = |eng: &mut Engine, sid: &str| {
+            eng.subscribe_begin(
+                sid.into(),
+                Filter::match_all(),
+                SubscribeOptions::default(),
+                "r",
+                None,
+                None,
+            )
+            .unwrap()
+            .1
+            .unwrap()
+        };
+        let mut a = begin(&mut eng, "a");
+        let mut b = begin(&mut eng, "b");
+        eng.snapshot_step(&mut a, 30).unwrap();
+        eng.snapshot_step(&mut b, 30).unwrap();
+        eng.publish(
+            "k150".into(),
+            Some(json!({"i": 9_999})),
+            false,
+            None,
+            "ahead",
+        )
+        .unwrap();
+        let pa = snapshot_preimage(&eng, "a", "k150").expect("scan a cut image");
+        let pb = snapshot_preimage(&eng, "b", "k150").expect("scan b cut image");
+        assert!(Arc::ptr_eq(&pa, &pb), "one shared cut image per mutation");
+        let rendered_a = eng
+            .snapshot_step(&mut a, 500)
+            .unwrap()
+            .0
+            .into_iter()
+            .find_map(|f| match f {
+                PendingFrame::Rows { rows, .. } => {
+                    rows.into_iter().find(|(k, _, _)| k.as_ref() == "k150")
+                }
+                _ => None,
+            })
+            .expect("k150 in scan a");
+        assert_eq!(rendered_a.1, 151, "version at the snapshot cut for k150");
+    }
+
+    #[test]
+    fn detached_snapshot_rows_carry_encode_hints_and_render() {
+        let mut eng = engine(5_000);
+        for i in 0..80u64 {
+            eng.publish(
+                format!("k{i:02}"),
+                Some(json!({"payload": "x".repeat(48)})),
+                false,
+                None,
+                "p",
+            )
+            .unwrap();
+        }
+        let mut scan = eng
+            .subscribe_begin(
+                "s".into(),
+                Filter::match_all(),
+                SubscribeOptions::default(),
+                "r",
+                None,
+                None,
+            )
+            .unwrap()
+            .1
+            .unwrap();
+        let (frames, _) = eng.snapshot_step(&mut scan, 80).unwrap();
+        let mut saw_rows = false;
+        for frame in frames {
+            let PendingFrame::Rows {
+                row_bytes_hint,
+                rows,
+                ..
+            } = frame
+            else {
+                continue;
+            };
+            saw_rows = true;
+            assert!(!rows.is_empty());
+            assert!(row_bytes_hint > 0);
+            let encoded = PendingFrame::Rows {
+                sid_json: Arc::from("\"s\""),
+                epoch: 0,
+                dseq: 1,
+                row_bytes_hint,
+                rows,
+            }
+            .render();
+            assert!(encoded.len() >= 64 + row_bytes_hint);
+        }
+        assert!(saw_rows);
     }
 }
