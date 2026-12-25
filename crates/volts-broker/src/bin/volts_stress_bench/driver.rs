@@ -9,7 +9,9 @@ use tokio_tungstenite::tungstenite::Message;
 
 use crate::manifest::{BodyFn, Manifest};
 use crate::prepared::ramp_body;
-use crate::publisher::{arrivals, run_publishers, PubCfg, PubResult};
+use crate::publisher::{
+    arrivals, run_publishers, schedule_rate_per_publisher, split_schedule_total, PubCfg, PubResult,
+};
 
 /// Spawn a local WebSocket server that validates PUBLISH frames and replies `APPLIED`.
 pub(crate) async fn spawn_validating_echo() -> String {
@@ -84,18 +86,24 @@ pub(crate) async fn measure_echo(
     secs: f64,
     body: BodyFn,
 ) -> PubResult {
-    let total = arrivals(offered_rate, Duration::from_secs_f64(secs));
+    let duration = Duration::from_secs_f64(secs);
+    let scheduled_total = arrivals(offered_rate, duration);
+    let publishers = publishers.max(1);
+    let per_publisher = split_schedule_total(scheduled_total, publishers);
+    let rate_each = schedule_rate_per_publisher(offered_rate, publishers);
     let body = body.clone();
-    run_publishers(url, publishers, move |_| PubCfg {
+    let res = run_publishers(url, publishers, move |i| PubCfg {
         topic: "calib".into(),
-        rate: Some(offered_rate / publishers as f64),
-        duration: Duration::from_secs_f64(secs),
-        total: Some(total),
+        rate: Some(rate_each),
+        duration,
+        total: Some(per_publisher[i]),
         window: 16_384,
         body: body.clone(),
         track_ack: true,
     })
-    .await
+    .await;
+    debug_assert_eq!(res.intended, scheduled_total);
+    res
 }
 
 /// Confirm the driver sustains at least `factor`× `probe_rate` on the echo sink.
@@ -108,7 +116,15 @@ pub(crate) async fn calibrate_driver(
     let m = Manifest::new("calib", 1, 0, 1);
     let body = ramp_body(0, 10_000, m);
     let target = probe_rate * factor;
-    let res = measure_echo(&url, target, publishers, 1.5, body).await;
+    let calib_secs = 1.5;
+    let expected = arrivals(target, Duration::from_secs_f64(calib_secs));
+    let res = measure_echo(&url, target, publishers, calib_secs, body).await;
+    if res.intended != expected {
+        return Err(format!(
+            "driver scheduled {} arrivals, expected {expected} ({publishers} publishers)",
+            res.intended
+        ));
+    }
     if res.unsent() > 0 {
         return Err(format!(
             "driver could not offer {:.0} msg/s: {} unsent arrivals",
@@ -184,7 +200,27 @@ fn pin_to_cpu(_cpu: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::manifest::Manifest;
     use crate::{spawn_reader, ws_connect};
+
+    #[tokio::test]
+    async fn measure_echo_issues_once_across_four_publishers() {
+        let url = spawn_validating_echo().await;
+        let offered = 8_000.0;
+        let secs = 0.4;
+        let expected = arrivals(offered, Duration::from_secs_f64(secs));
+        let m = Manifest::new("calib", 1, 0, 1);
+        let body = ramp_body(0, 10_000, m);
+        let res = measure_echo(&url, offered, 4, secs, body).await;
+        assert_eq!(res.intended, expected, "{res:?}");
+        assert_eq!(res.acked, expected, "{res:?}");
+        assert_eq!(res.unsent(), 0);
+        let elapsed = res.ack_secs;
+        assert!(
+            elapsed >= secs * 0.85 && elapsed <= secs * 1.35,
+            "ack phase {elapsed:.3}s outside tolerance for {secs}s target"
+        );
+    }
 
     #[tokio::test]
     async fn echo_sink_applies_publishs() {

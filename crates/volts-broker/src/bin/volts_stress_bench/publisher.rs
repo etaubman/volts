@@ -10,7 +10,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use futures_util::SinkExt;
-use tokio::sync::Notify;
+use tokio::sync::{Barrier, Notify};
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::latency::LatencyAcc;
@@ -109,6 +109,22 @@ pub(crate) fn arrivals(rate: f64, duration: Duration) -> u64 {
     (duration.as_secs_f64() * rate).ceil() as u64
 }
 
+/// Split one aggregate scheduled arrival count across `publishers` (quotient + remainder).
+pub(crate) fn split_schedule_total(scheduled_total: u64, publishers: usize) -> Vec<u64> {
+    assert!(publishers > 0, "publishers must be positive");
+    let n = publishers as u64;
+    let base = scheduled_total / n;
+    let rem = scheduled_total % n;
+    (0..publishers)
+        .map(|i| base + u64::from((i as u64) < rem))
+        .collect()
+}
+
+/// Per-publisher open-loop rate when `publishers` share aggregate `offered_rate`.
+pub(crate) fn schedule_rate_per_publisher(offered_rate: f64, publishers: usize) -> f64 {
+    offered_rate / publishers.max(1) as f64
+}
+
 /// Arrivals `n` whose intended time `n / rate` has come after `elapsed`, out of `total`.
 fn due(rate: f64, elapsed: Duration, total: u64) -> u64 {
     ((elapsed.as_secs_f64() * rate) as u64 + 1).min(total)
@@ -156,8 +172,16 @@ fn spawn_pacer(rate: f64, start: Instant, stop: Arc<AtomicBool>, tick: Arc<Notif
     });
 }
 
-async fn run_publisher(url: String, cfg: PubCfg, reply_wait: Duration) -> PubResult {
+async fn run_publisher(
+    url: String,
+    cfg: PubCfg,
+    reply_wait: Duration,
+    start_barrier: Option<Arc<Barrier>>,
+) -> PubResult {
     let (mut write, read) = ws_connect(&url, "stress-bench-pub").await;
+    if let Some(barrier) = start_barrier {
+        barrier.wait().await;
+    }
     let replies = Arc::new(Replies::default());
     let arrival_ns: Arc<Vec<AtomicU64>> = Arc::new(if cfg.track_ack {
         (0..ACK_RING).map(|_| AtomicU64::new(0)).collect()
@@ -297,8 +321,17 @@ pub(crate) async fn run_publishers(
     n: usize,
     cfg_for: impl Fn(usize) -> PubCfg,
 ) -> PubResult {
+    let start_barrier = (n > 1).then(|| Arc::new(Barrier::new(n)));
     let handles: Vec<_> = (0..n)
-        .map(|i| tokio::spawn(run_publisher(url.to_string(), cfg_for(i), REPLY_WAIT)))
+        .map(|i| {
+            let barrier = start_barrier.clone();
+            tokio::spawn(run_publisher(
+                url.to_string(),
+                cfg_for(i),
+                REPLY_WAIT,
+                barrier,
+            ))
+        })
         .collect();
     let mut total = PubResult::default();
     for h in handles {
@@ -417,11 +450,104 @@ mod tests {
     async fn a_stalled_broker_cannot_hide_the_arrivals_it_held_up() {
         // Only the first message is ever answered, so the window of 2 stays full.
         let url = scripted_broker(|n| (n == 0).then(applied).flatten(), u64::MAX).await;
-        let r = run_publisher(url, cfg(Some(1_000.0), None, 2), Duration::from_millis(50)).await;
+        let r = run_publisher(
+            url,
+            cfg(Some(1_000.0), None, 2),
+            Duration::from_millis(50),
+            None,
+        )
+        .await;
         assert_eq!(r.intended, 200);
         assert_eq!((r.sent, r.acked, r.unresolved), (3, 1, 2));
         assert_eq!(r.unsent(), 197);
         assert!(r.blocked >= Duration::from_millis(150), "{:?}", r.blocked);
+    }
+
+    #[test]
+    fn split_schedule_total_preserves_aggregate_across_publishers() {
+        for publishers in [1_usize, 4, 16] {
+            for total in [0_u64, 1, 7, 10_003] {
+                let shares = split_schedule_total(total, publishers);
+                assert_eq!(shares.len(), publishers);
+                assert_eq!(shares.iter().sum::<u64>(), total);
+                if total > 0 && publishers > 1 {
+                    let (min, max) = (*shares.iter().min().unwrap(), *shares.iter().max().unwrap());
+                    assert!(max.saturating_sub(min) <= 1);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn schedule_rate_per_publisher_divides_aggregate() {
+        assert!((schedule_rate_per_publisher(12_000.0, 4) - 3_000.0).abs() < f64::EPSILON);
+        assert!((schedule_rate_per_publisher(12_000.0, 1) - 12_000.0).abs() < f64::EPSILON);
+    }
+
+    #[tokio::test]
+    async fn four_publishers_issue_aggregate_total_not_per_publisher_total() {
+        let offered = 800.0;
+        let secs = 0.25;
+        let duration = Duration::from_secs_f64(secs);
+        let aggregate = arrivals(offered, duration);
+        let url = crate::driver::spawn_validating_echo().await;
+        let shares = split_schedule_total(aggregate, 4);
+        let rate_each = schedule_rate_per_publisher(offered, 4);
+        let r = run_publishers(&url, 4, |p| PubCfg {
+            topic: "t".into(),
+            rate: Some(rate_each),
+            duration,
+            total: Some(shares[p]),
+            window: 16_384,
+            body: cfg(None, Some(1), 8).body,
+            track_ack: true,
+        })
+        .await;
+        assert_eq!(r.intended, aggregate, "{r:?}");
+        assert_eq!(r.sent, aggregate);
+        assert_eq!(r.acked, aggregate);
+        assert_eq!(r.unsent(), 0);
+    }
+
+    #[tokio::test]
+    async fn mismatched_ack_rid_does_not_record_latency_samples() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}/v1/ws", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await.unwrap();
+            #[allow(clippy::result_large_err)]
+            let echo_protocol =
+                |req: &tokio_tungstenite::tungstenite::handshake::server::Request,
+                 mut res: tokio_tungstenite::tungstenite::handshake::server::Response| {
+                    if let Some(p) = req.headers().get("Sec-WebSocket-Protocol") {
+                        res.headers_mut()
+                            .insert("Sec-WebSocket-Protocol", p.clone());
+                    }
+                    Ok(res)
+                };
+            let mut ws = tokio_tungstenite::accept_hdr_async(tcp, echo_protocol)
+                .await
+                .unwrap();
+            while let Some(Ok(msg)) = ws.next().await {
+                let Message::Text(t) = msg else { continue };
+                let v: Value = serde_json::from_str(&t).unwrap();
+                if v["op"] == "HELLO" {
+                    ws.send(Message::Text(json!({"op": "WELCOME"}).to_string()))
+                        .await
+                        .unwrap();
+                    continue;
+                }
+                let ack = json!({"op": "ACK", "level": "APPLIED", "rid": "not-the-rid"});
+                ws.send(Message::Text(ack.to_string())).await.unwrap();
+            }
+        });
+        let r = run_publishers(&url, 1, |_| cfg(None, Some(5), 8)).await;
+        assert_eq!((r.sent, r.acked), (5, 5));
+        assert_eq!(
+            r.ack_lat.n(),
+            0,
+            "latency must not attribute mismatched rid"
+        );
     }
 
     #[test]
