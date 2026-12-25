@@ -443,7 +443,11 @@ impl BrokerRuntime {
             safety: self.safety.clone(),
             disk_stats: Arc::clone(&self.disk_stats),
             commit_lanes: Arc::new(TopicCommitLanes::default()),
-            publish_pipeline: Arc::new(PublishPipelineTelemetry::from_env()),
+            publish_pipeline: {
+                let pipeline = Arc::new(PublishPipelineTelemetry::from_env());
+                pipeline.bind_recording_gate();
+                pipeline
+            },
         }
     }
 
@@ -1741,6 +1745,8 @@ pub(crate) async fn handle_socket(ws: WsStream, state: AppState) {
     let delivery_rx = DeliveryRx {
         critical: critical_rx,
         normal: normal_rx,
+        pending_critical: None,
+        pending_normal: None,
     };
     let session_id = format!("sess-{}", Uuid::new_v4());
     let (auth_slot, mut auth_rx) = state.auth.register(&session_id);
@@ -1873,6 +1879,9 @@ pub(crate) async fn handle_socket(ws: WsStream, state: AppState) {
 struct DeliveryRx {
     critical: tokio::sync::mpsc::Receiver<OutFrame>,
     normal: tokio::sync::mpsc::Receiver<OutFrame>,
+    /// Frame received but deferred because the drain slice byte budget was exhausted.
+    pending_critical: Option<OutFrame>,
+    pending_normal: Option<OutFrame>,
 }
 
 #[derive(Clone, Copy)]
@@ -1890,10 +1899,19 @@ struct DrainSlice {
 
 impl DeliveryRx {
     fn queued_len(&self) -> usize {
-        self.critical.len() + self.normal.len()
+        self.critical.len()
+            + self.normal.len()
+            + usize::from(self.pending_critical.is_some())
+            + usize::from(self.pending_normal.is_some())
     }
 
     fn try_recv(&mut self) -> Option<OutFrame> {
+        if let Some(frame) = self.pending_critical.take() {
+            return Some(frame);
+        }
+        if let Some(frame) = self.pending_normal.take() {
+            return Some(frame);
+        }
         self.critical
             .try_recv()
             .or_else(|_| self.normal.try_recv())
@@ -1908,18 +1926,36 @@ impl DeliveryRx {
         }
     }
 
-    fn take_frame(
-        frame: Result<OutFrame, tokio::sync::mpsc::error::TryRecvError>,
-        budget: &DrainBudget,
-        slice: &DrainSlice,
-    ) -> Option<OutFrame> {
-        let frame = frame.ok()?;
+    fn fits_slice(frame: &OutFrame, budget: &DrainBudget, slice: &DrainSlice) -> bool {
         let len = frame.len();
         let room = Self::byte_room(budget, slice);
-        if slice.frames > 0 && len > room {
-            return None;
+        slice.frames == 0 || len <= room
+    }
+
+    fn take_next_frame(
+        pending: &mut Option<OutFrame>,
+        rx: &mut tokio::sync::mpsc::Receiver<OutFrame>,
+    ) -> Option<OutFrame> {
+        if let Some(frame) = pending.take() {
+            return Some(frame);
         }
-        Some(frame)
+        rx.try_recv().ok()
+    }
+
+    fn defer_or_push(
+        pending: &mut Option<OutFrame>,
+        frame: OutFrame,
+        budget: &DrainBudget,
+        slice: &mut DrainSlice,
+        out: &mut WsOut,
+        critical: bool,
+    ) -> bool {
+        if !Self::fits_slice(&frame, budget, slice) {
+            *pending = Some(frame);
+            return false;
+        }
+        Self::push_drained(out, slice, frame, critical);
+        true
     }
 
     fn push_drained(out: &mut WsOut, slice: &mut DrainSlice, frame: OutFrame, critical: bool) {
@@ -1932,6 +1968,24 @@ impl DeliveryRx {
         out.push(frame);
     }
 
+    fn drain_queue(
+        pending: &mut Option<OutFrame>,
+        rx: &mut tokio::sync::mpsc::Receiver<OutFrame>,
+        out: &mut WsOut,
+        budget: &DrainBudget,
+        slice: &mut DrainSlice,
+        critical: bool,
+    ) {
+        while slice.frames < budget.max_frames {
+            let Some(frame) = Self::take_next_frame(pending, rx) else {
+                break;
+            };
+            if !Self::defer_or_push(pending, frame, budget, slice, out, critical) {
+                break;
+            }
+        }
+    }
+
     /// Move up to `budget` frames into `out`, critical first with reserved bandwidth.
     fn drain_into(&mut self, out: &mut WsOut, budget: DrainBudget) -> DrainSlice {
         let mut slice = DrainSlice {
@@ -1939,23 +1993,37 @@ impl DeliveryRx {
             bytes: 0,
             critical_bytes: 0,
         };
-        while slice.frames < budget.max_frames {
-            let Some(frame) = Self::take_frame(self.critical.try_recv(), &budget, &slice) else {
-                break;
-            };
-            Self::push_drained(out, &mut slice, frame, true);
-        }
-        while slice.frames < budget.max_frames {
-            let Some(frame) = Self::take_frame(self.normal.try_recv(), &budget, &slice) else {
-                break;
-            };
-            Self::push_drained(out, &mut slice, frame, false);
-        }
+        Self::drain_queue(
+            &mut self.pending_critical,
+            &mut self.critical,
+            out,
+            &budget,
+            &mut slice,
+            true,
+        );
+        Self::drain_queue(
+            &mut self.pending_normal,
+            &mut self.normal,
+            out,
+            &budget,
+            &mut slice,
+            false,
+        );
         while slice.critical_bytes < budget.critical_reserve && slice.frames < budget.max_frames {
-            let Some(frame) = Self::take_frame(self.critical.try_recv(), &budget, &slice) else {
+            let Some(frame) = Self::take_next_frame(&mut self.pending_critical, &mut self.critical)
+            else {
                 break;
             };
-            Self::push_drained(out, &mut slice, frame, true);
+            if !Self::defer_or_push(
+                &mut self.pending_critical,
+                frame,
+                &budget,
+                &mut slice,
+                out,
+                true,
+            ) {
+                break;
+            }
         }
         slice
     }
@@ -1980,14 +2048,26 @@ fn parse_expiration(v: &Value) -> Option<Duration> {
     (secs > 0.0 && secs.is_finite()).then(|| Duration::from_secs_f64(secs))
 }
 
+enum LocalReceiptWait {
+    Ready(ReceiptLevel),
+    Indeterminate { achieved: ReceiptLevel },
+}
+
 impl Session {
-    fn publish_receipt_floor(&self, receipt: Option<&str>) -> Option<ReceiptLevel> {
+    fn parse_strict_receipt_floor(
+        &self,
+        rid: &str,
+        receipt: Option<&str>,
+    ) -> Result<Option<ReceiptLevel>, Value> {
         if !self.strict_receipt {
-            return None;
+            return Ok(None);
         }
         match receipt.and_then(ReceiptLevel::parse_wire) {
-            Some(ReceiptLevel::Durable) => Some(ReceiptLevel::Durable),
-            _ => None,
+            Some(ReceiptLevel::Durable) => Ok(Some(ReceiptLevel::Durable)),
+            _ => Err(self.bad_schema(
+                rid,
+                "strict_receipt requires receipt:DURABLE on every publish",
+            )),
         }
     }
 
@@ -2350,21 +2430,36 @@ impl Session {
             }
         };
         let mut results = std::mem::take(&mut self.run_results);
-        let receipt_floors: Vec<Option<ReceiptLevel>> =
-            jobs.iter().map(|j| j.receipt_floor).collect();
+        let receipt_floors: Vec<(String, Option<ReceiptLevel>)> = jobs
+            .iter()
+            .map(|j| (j.rid.clone(), j.receipt_floor))
+            .collect();
         let results_base = results.len();
         self.pipeline.mark(PublishPipelineStage::OwnerStart);
         let lane = self.state.commit_lanes.lane(topic.as_ref());
         let (run_results, durable) = lane.commit(&eng_arc, jobs).await;
         results.extend(run_results);
         let replicated = durable && self.state.replication.sync_ack().is_some();
-        for (floor, (_, ack)) in receipt_floors
-            .into_iter()
-            .zip(results[results_base..].iter_mut())
-        {
-            if let (Some(required), Ok(ack)) = (floor, ack) {
+        let mut strict_receipt_timeouts: HashMap<String, (u64, ReceiptLevel, ReceiptLevel)> =
+            HashMap::new();
+        for (rid, floor) in receipt_floors {
+            let Some((_, result)) = results
+                .get_mut(results_base..)
+                .and_then(|slice| slice.iter_mut().find(|(r, _)| *r == rid))
+            else {
+                continue;
+            };
+            if let (Some(required), Ok(ack)) = (floor, result.as_mut()) {
                 if let Some(offset) = ack.applied_offset() {
-                    ack.achieved = self.await_local_receipt(&eng_arc, offset, required).await;
+                    match self.await_local_receipt(&eng_arc, offset, required).await {
+                        LocalReceiptWait::Ready(level) => ack.achieved = level,
+                        LocalReceiptWait::Indeterminate { achieved }
+                            if !ReceiptLevel::satisfies(achieved, required) =>
+                        {
+                            strict_receipt_timeouts.insert(rid, (offset, achieved, required));
+                        }
+                        LocalReceiptWait::Indeterminate { achieved } => ack.achieved = achieved,
+                    }
                 }
             }
         }
@@ -2382,8 +2477,15 @@ impl Session {
                     let offset = r.as_ref().ok().and_then(|a| a.applied_offset()).unwrap();
                     pending_sync.push((rid, offset, r));
                 } else {
-                    self.feed_write_result_counted(&rid, r, None, &mut transmitted, &mut rejected)
-                        .await;
+                    self.feed_committed_result(
+                        &rid,
+                        r,
+                        None,
+                        &strict_receipt_timeouts,
+                        &mut transmitted,
+                        &mut rejected,
+                    )
+                    .await;
                     self.pipeline.mark(PublishPipelineStage::AckWrite);
                 }
             }
@@ -2392,8 +2494,15 @@ impl Session {
                 ok.is_ok() && repl.any_replica_confirms(&stream, *off, ReceiptLevel::Written)
             }) {
                 let (rid, _, r) = pending_sync.remove(0);
-                self.feed_write_result_counted(&rid, r, None, &mut transmitted, &mut rejected)
-                    .await;
+                self.feed_committed_result(
+                    &rid,
+                    r,
+                    None,
+                    &strict_receipt_timeouts,
+                    &mut transmitted,
+                    &mut rejected,
+                )
+                .await;
                 self.pipeline.mark(PublishPipelineStage::AckWrite);
             }
             if !pending_sync.is_empty() {
@@ -2404,10 +2513,11 @@ impl Session {
                     .unwrap_or(0);
                 let unconfirmed = self.await_replicated(&topic, max_offset).await;
                 for (rid, _, r) in pending_sync.drain(..) {
-                    self.feed_write_result_counted(
+                    self.feed_committed_result(
                         &rid,
                         r,
                         unconfirmed.as_deref(),
+                        &strict_receipt_timeouts,
                         &mut transmitted,
                         &mut rejected,
                     )
@@ -2418,8 +2528,15 @@ impl Session {
         } else {
             for (rid, r) in results.drain(..) {
                 committed |= r.is_ok();
-                self.feed_write_result_counted(&rid, r, None, &mut transmitted, &mut rejected)
-                    .await;
+                self.feed_committed_result(
+                    &rid,
+                    r,
+                    None,
+                    &strict_receipt_timeouts,
+                    &mut transmitted,
+                    &mut rejected,
+                )
+                .await;
                 self.pipeline.mark(PublishPipelineStage::AckWrite);
             }
         }
@@ -2462,6 +2579,28 @@ impl Session {
         }
     }
 
+    async fn feed_committed_result(
+        &mut self,
+        rid: &str,
+        result: Result<Ack, VoltsError>,
+        unconfirmed: Option<&str>,
+        strict_receipt_timeouts: &HashMap<String, (u64, ReceiptLevel, ReceiptLevel)>,
+        transmitted: &mut u64,
+        rejected: &mut u64,
+    ) {
+        if let Some((offset, achieved, required)) = strict_receipt_timeouts.get(rid) {
+            *rejected += 1;
+            *transmitted += 1;
+            self.feed_value(&local_receipt_indeterminate(
+                rid, *offset, *achieved, *required,
+            ))
+            .await;
+            return;
+        }
+        self.feed_write_result_counted(rid, result, unconfirmed, transmitted, rejected)
+            .await;
+    }
+
     async fn feed_write_result_counted(
         &mut self,
         rid: &str,
@@ -2496,18 +2635,18 @@ impl Session {
         engine: &SharedEngine,
         offset: u64,
         required: ReceiptLevel,
-    ) -> ReceiptLevel {
+    ) -> LocalReceiptWait {
         let Some(lane) = engine.read().await.durable_lane().cloned() else {
-            return ReceiptLevel::Applied;
+            return LocalReceiptWait::Ready(ReceiptLevel::Applied);
         };
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {
             let achieved = ReceiptLevel::for_wal_offset(&lane.wal_sync_stats(), offset);
             if ReceiptLevel::satisfies(achieved, required) {
-                return achieved;
+                return LocalReceiptWait::Ready(achieved);
             }
             if Instant::now() >= deadline {
-                return achieved;
+                return LocalReceiptWait::Indeterminate { achieved };
             }
             lane.sync_room().await;
             let frame =
@@ -2633,6 +2772,21 @@ impl Session {
         if !self.active {
             return Flow::Close;
         }
+        if job.receipt_floor == Some(ReceiptLevel::Durable) {
+            let Some(eng_arc) = self.engine_or_reply(&topic, &job.rid).await else {
+                return Flow::Continue;
+            };
+            if eng_arc.read().await.durable_lane().is_none() {
+                self.flush_publishes().await;
+                self.state.counters.rejected.fetch_add(1, Ordering::Relaxed);
+                self.feed_value(&json!({
+                    "op":"ERROR","rid":job.rid,"code":"UNSUPPORTED","retryable":false,
+                    "message":"strict receipt DURABLE requires journal-backed storage on this topic"
+                }))
+                .await;
+                return Flow::Continue;
+            }
+        }
         self.pipeline.mark(PublishPipelineStage::Authorization);
         match self.admit_write(&topic, &mut job, producer_id, producer_seq) {
             Ok(()) => self.queue_publish(topic, job).await,
@@ -2696,6 +2850,15 @@ impl Session {
                         return Flow::Continue;
                     }
                 };
+                let receipt_floor = match self.parse_strict_receipt_floor(&rid, receipt.as_deref())
+                {
+                    Ok(f) => f,
+                    Err(err) => {
+                        self.flush_publishes().await;
+                        self.feed_value(&err).await;
+                        return Flow::Continue;
+                    }
+                };
                 let job = PublishJob {
                     rid: rid.clone(),
                     key,
@@ -2703,7 +2866,7 @@ impl Session {
                     delete: delete.unwrap_or(false),
                     expected,
                     expiration,
-                    receipt_floor: self.publish_receipt_floor(receipt.as_deref()),
+                    receipt_floor,
                     producer: None,
                     bytes: frame_bytes,
                 };
@@ -2907,6 +3070,14 @@ impl Session {
                         return Flow::Continue;
                     }
                 };
+                let receipt_floor = match self.parse_strict_receipt_floor(&rid, receipt.as_deref())
+                {
+                    Ok(f) => f,
+                    Err(err) => {
+                        self.feed_value(&err).await;
+                        return Flow::Continue;
+                    }
+                };
                 let job = PublishJob {
                     rid,
                     key,
@@ -2914,7 +3085,7 @@ impl Session {
                     delete: delete.unwrap_or(false),
                     expected,
                     expiration,
-                    receipt_floor: self.publish_receipt_floor(receipt.as_deref()),
+                    receipt_floor,
                     producer: None,
                     bytes: frame_bytes,
                 };
@@ -3145,6 +3316,15 @@ impl Session {
                             continue;
                         }
                     };
+                    let receipt_floor =
+                        match self.parse_strict_receipt_floor(&rid, receipt.as_deref()) {
+                            Ok(f) => f,
+                            Err(err) => {
+                                self.flush_publishes().await;
+                                self.feed_value(&err).await;
+                                continue;
+                            }
+                        };
                     let job = PublishJob {
                         rid,
                         key,
@@ -3152,7 +3332,7 @@ impl Session {
                         delete: delete.unwrap_or(false),
                         expected,
                         expiration,
-                        receipt_floor: self.publish_receipt_floor(receipt.as_deref()),
+                        receipt_floor,
                         producer: None,
                         bytes: entry_bytes,
                     };
@@ -3928,6 +4108,26 @@ fn replication_timeout(rid: &str, offset: u64, why: &str) -> Value {
     })
 }
 
+/// Strict receipt wait ended without reaching the negotiated floor; the write may still land.
+fn local_receipt_indeterminate(
+    rid: &str,
+    offset: u64,
+    achieved: ReceiptLevel,
+    required: ReceiptLevel,
+) -> Value {
+    json!({
+        "op": "ERROR",
+        "rid": rid,
+        "code": "OUTCOME_UNKNOWN",
+        "retryable": true,
+        "offset": offset.to_string(),
+        "achieved": achieved.wire_name(),
+        "required": required.wire_name(),
+        "message": "local receipt wait ended before the required level was confirmed; \
+            reconcile with producer identity before resubmitting",
+    })
+}
+
 fn error_frame(rid: &str, code: ErrorCode, retryable: bool) -> Value {
     json!({
         "op": "ERROR",
@@ -4188,6 +4388,8 @@ mod tests {
         let mut rx = DeliveryRx {
             critical: rx_crit,
             normal: rx_norm,
+            pending_critical: None,
+            pending_normal: None,
         };
         crit_tx
             .try_send(OutFrame::from_text("a".repeat(32_768)))
@@ -4207,6 +4409,37 @@ mod tests {
         assert_eq!(slice.frames, 1);
         assert!(slice.critical_bytes > 0);
         assert_eq!(rx.queued_len(), 1);
+    }
+
+    #[test]
+    fn slow_close_retains_oversized_second_frame_across_drain_slices() {
+        let (_crit_tx, rx_crit) = tokio::sync::mpsc::channel(4);
+        let (norm_tx, rx_norm) = tokio::sync::mpsc::channel(4);
+        let mut rx = DeliveryRx {
+            critical: rx_crit,
+            normal: rx_norm,
+            pending_critical: None,
+            pending_normal: None,
+        };
+        let budget = DrainBudget {
+            max_frames: 256,
+            max_bytes: 256 * 1024,
+            critical_reserve: 64 * 1024,
+        };
+        norm_tx
+            .try_send(OutFrame::from_text("a".repeat(200 * 1024)))
+            .unwrap();
+        norm_tx
+            .try_send(OutFrame::from_text("b".repeat(100 * 1024)))
+            .unwrap();
+        let mut out = WsOut::default();
+        let slice = rx.drain_into(&mut out, budget);
+        assert_eq!(slice.frames, 1);
+        assert_eq!(rx.queued_len(), 1);
+        let mut out2 = WsOut::default();
+        let slice2 = rx.drain_into(&mut out2, budget);
+        assert_eq!(slice2.frames, 1);
+        assert_eq!(rx.queued_len(), 0);
     }
 
     #[tokio::test]

@@ -6,6 +6,8 @@
 
 use serde::Serialize;
 use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use crate::topology::LatencyHistogram;
@@ -57,18 +59,79 @@ pub struct PipelineIdentityRecord {
     pub stage_us: Vec<(PublishPipelineStage, u64)>,
 }
 
-#[derive(Debug, Default)]
+/// Fixed-range stage histogram (64 exponentially spaced latency buckets).
+#[derive(Debug)]
 struct StageHist {
-    ns: Vec<u64>,
+    buckets: [u64; 64],
+    overflow: u64,
+    samples: u64,
+    max_ns: u64,
+}
+
+impl Default for StageHist {
+    fn default() -> Self {
+        Self {
+            buckets: [0; 64],
+            overflow: 0,
+            samples: 0,
+            max_ns: 0,
+        }
+    }
+}
+
+fn stage_bucket_ns(index: usize) -> u64 {
+    // 1 µs .. ~18 s in doubling steps (upper bound of each bucket).
+    let shift = index.min(63) as u32;
+    1_000u64.saturating_mul(1u64 << shift)
+}
+
+fn stage_bucket_index(ns: u64) -> usize {
+    if ns <= 1_000 {
+        return 0;
+    }
+    let us = (ns / 1_000).max(1);
+    let idx = 63usize.saturating_sub(us.leading_zeros() as usize);
+    idx.min(63)
 }
 
 impl StageHist {
     fn record(&mut self, d: std::time::Duration) {
-        self.ns.push(d.as_nanos() as u64);
+        let ns = d.as_nanos() as u64;
+        self.samples += 1;
+        self.max_ns = self.max_ns.max(ns);
+        let idx = stage_bucket_index(ns);
+        if idx == 63 && ns > stage_bucket_ns(63) {
+            self.overflow += 1;
+        } else {
+            self.buckets[idx] += 1;
+        }
     }
 
     fn snapshot(&mut self) -> LatencyHistogram {
-        LatencyHistogram::from_samples(std::mem::take(&mut self.ns))
+        if self.samples == 0 {
+            return LatencyHistogram::default();
+        }
+        let mut expanded = Vec::new();
+        for (i, &count) in self.buckets.iter().enumerate() {
+            if count == 0 {
+                continue;
+            }
+            let sample_ns = stage_bucket_ns(i);
+            let take = count.min(256) as usize;
+            expanded.extend(std::iter::repeat_n(sample_ns, take));
+        }
+        if self.overflow > 0 {
+            let take = self.overflow.min(256) as usize;
+            expanded.extend(std::iter::repeat_n(self.max_ns, take));
+        }
+        let mut hist = LatencyHistogram::from_samples(expanded);
+        hist.samples = self.samples;
+        hist.max_ns = self.max_ns;
+        self.buckets = [0; 64];
+        self.overflow = 0;
+        self.samples = 0;
+        self.max_ns = 0;
+        hist
     }
 }
 
@@ -128,10 +191,14 @@ pub struct PipelineTelemetry {
 #[derive(Debug)]
 pub struct PublishPipelineTelemetry {
     sample_mask: u64,
+    recording_enabled: bool,
     counter: std::sync::atomic::AtomicU64,
-    ledger: std::sync::Mutex<Vec<PipelineIdentityRecord>>,
+    ledger: std::sync::Mutex<VecDeque<PipelineIdentityRecord>>,
     ledger_cap: usize,
 }
+
+/// Recording gate installed once at broker construction (no env reads on the commit path).
+static PIPELINE_RECORDING: AtomicBool = AtomicBool::new(false);
 
 impl Default for PublishPipelineTelemetry {
     fn default() -> Self {
@@ -150,16 +217,23 @@ impl PublishPipelineTelemetry {
     }
 
     pub fn with_sample_every(sample_every: u64, ledger_cap: usize) -> Self {
+        let recording_enabled = sample_every > 0;
         Self {
             sample_mask: sample_every,
+            recording_enabled,
             counter: std::sync::atomic::AtomicU64::new(0),
-            ledger: std::sync::Mutex::new(Vec::new()),
+            ledger: std::sync::Mutex::new(VecDeque::new()),
             ledger_cap: ledger_cap.max(1),
         }
     }
 
+    /// Snap the process-wide recording gate from this telemetry (call at broker startup).
+    pub fn bind_recording_gate(&self) {
+        PIPELINE_RECORDING.store(self.recording_enabled, Ordering::Relaxed);
+    }
+
     pub fn enabled(&self) -> bool {
-        self.sample_mask > 0
+        self.recording_enabled
     }
 
     /// Whether this publish should be traced (deterministic; safe under concurrent publishers).
@@ -176,13 +250,17 @@ impl PublishPipelineTelemetry {
     pub fn push_ledger(&self, record: PipelineIdentityRecord) {
         let mut ledger = self.ledger.lock().unwrap_or_else(|e| e.into_inner());
         if ledger.len() >= self.ledger_cap {
-            ledger.remove(0);
+            ledger.pop_front();
         }
-        ledger.push(record);
+        ledger.push_back(record);
     }
 
     pub fn take_ledger(&self) -> Vec<PipelineIdentityRecord> {
-        std::mem::take(&mut *self.ledger.lock().unwrap_or_else(|e| e.into_inner()))
+        self.ledger
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .drain(..)
+            .collect()
     }
 }
 
@@ -191,6 +269,9 @@ thread_local! {
 }
 
 pub fn record_stage(stage: PublishPipelineStage, d: std::time::Duration) {
+    if !PIPELINE_RECORDING.load(Ordering::Relaxed) {
+        return;
+    }
     PIPELINE_TLS.with(|h| h.borrow_mut().record(stage, d));
 }
 
@@ -203,11 +284,7 @@ pub fn finish_thread_histograms() -> PipelineTelemetry {
 }
 
 pub fn pipeline_recording_enabled() -> bool {
-    std::env::var("VOLTS_PUBLISH_PIPELINE_SAMPLE")
-        .ok()
-        .and_then(|v| v.parse::<u64>().ok())
-        .unwrap_or(0)
-        > 0
+    PIPELINE_RECORDING.load(Ordering::Relaxed)
 }
 
 /// Marks on one sampled publish; cheap no-op when `active` is false.
@@ -281,6 +358,7 @@ impl PipelineSample {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
 
     #[test]
     fn sampling_is_deterministic_by_counter() {
@@ -296,5 +374,25 @@ mod tests {
         for stage in PublishPipelineStage::ALL {
             let _ = stage_index(stage);
         }
+    }
+
+    #[test]
+    fn stage_hist_bounds_bucket_storage() {
+        let mut hist = StageHist::default();
+        for _ in 0..100_000 {
+            hist.record(Duration::from_micros(42));
+        }
+        assert_eq!(hist.samples, 100_000);
+        let snap = hist.snapshot();
+        assert_eq!(snap.samples, 100_000);
+    }
+
+    #[test]
+    fn recording_gate_ignores_late_env_changes() {
+        let telem = PublishPipelineTelemetry::with_sample_every(0, 4);
+        telem.bind_recording_gate();
+        std::env::set_var("VOLTS_PUBLISH_PIPELINE_SAMPLE", "1");
+        assert!(!pipeline_recording_enabled());
+        std::env::remove_var("VOLTS_PUBLISH_PIPELINE_SAMPLE");
     }
 }

@@ -8,6 +8,7 @@ use volts_instrument::{
 fn pipeline_sample_records_stage_gaps() {
     std::env::set_var("VOLTS_PUBLISH_PIPELINE_SAMPLE", "1");
     let telem = PublishPipelineTelemetry::from_env();
+    telem.bind_recording_gate();
     let mut sample =
         PipelineSample::begin("r1".into(), "orders".into(), Some("p1".into()), Some(1));
     sample.mark(PublishPipelineStage::FrameReceived);
