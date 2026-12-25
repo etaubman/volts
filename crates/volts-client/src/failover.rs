@@ -70,6 +70,14 @@ pub struct FailoverConfig {
     /// Most undelivered [`Event`]s held before writes are refused with
     /// [`ClientError::Backlogged`].
     pub max_events: usize,
+    /// WebSocket text frames to queue before flushing the sink (1 flushes every send).
+    pub max_send_batch: usize,
+    /// Encoded bytes to queue before flushing the sink.
+    pub max_send_batch_bytes: usize,
+    /// Oldest queued frame age that forces a flush.
+    pub max_send_batch_age: Duration,
+    /// Concurrent in-flight `SUBSCRIBE` frames during leader recovery (`1` is serial).
+    pub subscribe_pipeline: usize,
 }
 
 impl FailoverConfig {
@@ -85,6 +93,10 @@ impl FailoverConfig {
             max_outstanding: 256,
             max_outstanding_bytes: 4 << 20,
             max_events: 65_536,
+            max_send_batch: 8,
+            max_send_batch_bytes: 64 << 10,
+            max_send_batch_age: Duration::from_millis(2),
+            subscribe_pipeline: 8,
         }
     }
 
@@ -212,6 +224,11 @@ struct Conn<S = MaybeTlsStream<tokio::net::TcpStream>> {
     read: SplitStream<WebSocketStream<S>>,
     /// Text frames read while a send was blocked.
     inbox: VecDeque<String>,
+    queued_sends: usize,
+    queued_bytes: usize,
+    queued_since: Option<Instant>,
+    #[cfg(test)]
+    flush_count: u64,
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin> Conn<S> {
@@ -221,18 +238,90 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Conn<S> {
             write,
             read,
             inbox: VecDeque::new(),
+            queued_sends: 0,
+            queued_bytes: 0,
+            queued_since: None,
+            #[cfg(test)]
+            flush_count: 0,
         }
     }
 
-    /// Send `text`, reading meanwhile: a broker blocked on writing to this client would
-    /// otherwise never get around to reading from it.
-    async fn send(&mut self, text: String) -> Result<(), Lost> {
+    fn should_flush(&self, max_frames: usize, max_bytes: usize, max_age: Duration) -> bool {
+        self.queued_sends == 0
+            || self.queued_sends >= max_frames
+            || self.queued_bytes >= max_bytes
+            || self.queued_since.is_some_and(|t| t.elapsed() >= max_age)
+    }
+
+    fn note_queued(&mut self, bytes: usize) {
+        self.queued_sends += 1;
+        self.queued_bytes += bytes;
+        if self.queued_since.is_none() {
+            self.queued_since = Some(Instant::now());
+        }
+    }
+
+    fn clear_queued(&mut self) {
+        self.queued_sends = 0;
+        self.queued_bytes = 0;
+        self.queued_since = None;
+    }
+
+    /// Flush the sink while polling reads (cancel-safe with respect to queued frames).
+    async fn flush_sink(&mut self) -> Result<(), Lost> {
+        if self.queued_sends == 0 {
+            return Ok(());
+        }
+        let flush = self.write.flush();
+        tokio::pin!(flush);
+        loop {
+            tokio::select! {
+                biased;
+                flushed = &mut flush => {
+                    flushed.map_err(|_| Lost(None))?;
+                    self.clear_queued();
+                    #[cfg(test)]
+                    {
+                        self.flush_count += 1;
+                    }
+                    return Ok(());
+                }
+                msg = self.read.next() => match msg {
+                    Some(Ok(Message::Text(t))) => self.inbox.push_back(t),
+                    Some(Ok(Message::Close(_)) | Err(_)) | None => return Err(Lost(None)),
+                    Some(Ok(_)) => {}
+                },
+            }
+        }
+    }
+
+    /// Queue `text` on the sink, flushing per batch limits or when `force_flush` is set.
+    /// Reading proceeds in parallel so a blocked broker write cannot starve ingress.
+    async fn send(
+        &mut self,
+        text: String,
+        max_frames: usize,
+        max_bytes: usize,
+        max_age: Duration,
+        force_flush: bool,
+    ) -> Result<(), Lost> {
+        let frame_len = text.len();
+        if force_flush && self.queued_sends > 0 {
+            self.flush_sink().await?;
+        }
         let send = self.write.send(Message::Text(text));
         tokio::pin!(send);
         loop {
             tokio::select! {
                 biased;
-                sent = &mut send => return sent.map_err(|_| Lost(None)),
+                sent = &mut send => {
+                    sent.map_err(|_| Lost(None))?;
+                    self.note_queued(frame_len);
+                    if force_flush || self.should_flush(max_frames, max_bytes, max_age) {
+                        self.flush_sink().await?;
+                    }
+                    return Ok(());
+                }
                 msg = self.read.next() => match msg {
                     Some(Ok(Message::Text(t))) => self.inbox.push_back(t),
                     Some(Ok(Message::Close(_)) | Err(_)) | None => return Err(Lost(None)),
@@ -284,6 +373,8 @@ pub struct FailoverClient {
     outcomes: VecDeque<WriteOutcome>,
     /// A broker refused this client's credential in `HELLO`.
     auth_refused: Option<Value>,
+    #[cfg(test)]
+    answer_searches: u64,
 }
 
 fn is_auth_error(frame: &Value) -> bool {
@@ -326,6 +417,8 @@ impl FailoverClient {
             outstanding_bytes: 0,
             outcomes: VecDeque::new(),
             auth_refused: None,
+            #[cfg(test)]
+            answer_searches: 0,
         };
         client.find_leader(None, None).await?;
         client.events.clear();
@@ -467,6 +560,51 @@ impl FailoverClient {
             .await
     }
 
+    /// Queue many upserts or deletes, sharing one flush group. Each item reserves its own
+    /// producer sequence before any wire I/O. Sequences already returned remain outstanding
+    /// if a later item errors. Flushes once at the end of the group (and before waiting for
+    /// write-window credit between items).
+    pub async fn submit_many(
+        &mut self,
+        items: impl IntoIterator<Item = (impl AsRef<str>, impl AsRef<str>, Value)>,
+    ) -> Result<Vec<u64>, ClientError> {
+        let mut seqs = Vec::new();
+        for (topic, key, data) in items {
+            let seq = self
+                .reserve_write(json!({
+                    "op": "PUBLISH",
+                    "topic": topic.as_ref(),
+                    "key": key.as_ref(),
+                    "data": data,
+                }))
+                .await?;
+            seqs.push(seq);
+        }
+        self.flush_pending_writes(false).await?;
+        Ok(seqs)
+    }
+
+    /// Like [`submit_many`](Self::submit_many) but each triple uses `delete: true` instead of `data`.
+    pub async fn submit_many_delete(
+        &mut self,
+        items: impl IntoIterator<Item = (impl AsRef<str>, impl AsRef<str>)>,
+    ) -> Result<Vec<u64>, ClientError> {
+        let mut seqs = Vec::new();
+        for (topic, key) in items {
+            let seq = self
+                .reserve_write(json!({
+                    "op": "PUBLISH",
+                    "topic": topic.as_ref(),
+                    "key": key.as_ref(),
+                    "delete": true,
+                }))
+                .await?;
+            seqs.push(seq);
+        }
+        self.flush_pending_writes(false).await?;
+        Ok(seqs)
+    }
+
     /// Collect a completed write, including a broker refusal in [`WriteOutcome::result`].
     ///
     /// `Ok(None)` means there is no outstanding work or the wait elapsed.
@@ -521,8 +659,31 @@ impl FailoverClient {
                 && self.outstanding_bytes + bytes <= self.config.max_outstanding_bytes)
     }
 
-    /// Reserve credit for one logical write, then send it under this client's next sequence.
-    async fn send_write(&mut self, mut frame: Value) -> Result<u64, ClientError> {
+    fn send_batch_limits(&self) -> (usize, usize, Duration) {
+        (
+            self.config.max_send_batch.max(1),
+            self.config.max_send_batch_bytes.max(1),
+            self.config.max_send_batch_age,
+        )
+    }
+
+    async fn ws_send(&mut self, text: String, force_flush: bool) -> Result<(), Lost> {
+        let (frames, bytes, age) = self.send_batch_limits();
+        match self.ws.as_mut() {
+            Some(conn) => conn.send(text, frames, bytes, age, force_flush).await,
+            None => Err(Lost(None)),
+        }
+    }
+
+    async fn flush_ws(&mut self) -> Result<(), Lost> {
+        match self.ws.as_mut() {
+            Some(conn) => conn.flush_sink().await,
+            None => Ok(()),
+        }
+    }
+
+    /// Reserve credit for one logical write under this client's next sequence.
+    async fn reserve_write(&mut self, mut frame: Value) -> Result<u64, ClientError> {
         let seq = self.producer_seq + 1;
         frame["rid"] = json!(write_rid(seq));
         frame["producerId"] = json!(self.producer_id);
@@ -536,6 +697,7 @@ impl FailoverClient {
             if self.window_has_room(frame.len()) {
                 break;
             }
+            let _ = self.flush_ws().await;
             self.drive(self.config.request_timeout).await?;
         }
         self.producer_seq = seq;
@@ -544,39 +706,86 @@ impl FailoverClient {
         self.outstanding.insert(
             seq,
             Pending {
-                frame: frame.clone(),
+                frame,
                 submitted: now,
                 sent: now,
                 attempts: 0,
             },
         );
-        // From here on the write is outstanding: a lost connection is retried by whoever
-        // drives the session next, not reported as a failure of this call.
-        if let Some(conn) = self.ws.as_mut() {
-            match conn.send(frame).await {
-                Ok(()) => {
-                    if let Some(p) = self.outstanding.get_mut(&seq) {
-                        p.attempts = 1;
-                    }
-                }
-                Err(_) => self.ws = None,
-            }
+        Ok(seq)
+    }
+
+    /// Send a reserved write to the current leader when connected.
+    async fn transmit_reserved(&mut self, seq: u64, force_flush: bool) -> Result<(), ClientError> {
+        let Some(p) = self.outstanding.get(&seq) else {
+            return Ok(());
+        };
+        if p.attempts > 0 {
+            return Ok(());
         }
+        let frame = p.frame.clone();
+        match self.ws_send(frame, force_flush).await {
+            Ok(()) => {
+                if let Some(p) = self.outstanding.get_mut(&seq) {
+                    p.attempts = 1;
+                    p.sent = Instant::now();
+                }
+            }
+            Err(_) => self.ws = None,
+        }
+        Ok(())
+    }
+
+    /// Transmit every reserved write that has not left the client yet, then flush.
+    async fn flush_pending_writes(&mut self, force_flush: bool) -> Result<(), ClientError> {
+        let seqs: Vec<u64> = self
+            .outstanding
+            .iter()
+            .filter(|(_, p)| p.attempts == 0)
+            .map(|(s, _)| *s)
+            .collect();
+        for seq in seqs {
+            self.transmit_reserved(seq, false).await?;
+        }
+        let _ = self.flush_ws().await;
+        if force_flush {
+            let _ = self.flush_ws().await;
+        }
+        Ok(())
+    }
+
+    /// Reserve credit for one logical write, then send it under this client's next sequence.
+    async fn send_write(&mut self, frame: Value) -> Result<u64, ClientError> {
+        let seq = self.reserve_write(frame).await?;
+        self.transmit_reserved(seq, false).await?;
         Ok(seq)
     }
 
     /// Wait for the answer to `seq`; other outcomes stay queued. Giving up abandons it.
     async fn answer(&mut self, seq: u64) -> Result<PublishAck, ClientError> {
         loop {
+            if let Some(back) = self.outcomes.back() {
+                if back.seq == seq {
+                    return self.outcomes.pop_back().expect("back").result;
+                }
+            }
+            if self.outstanding.contains_key(&seq) {
+                if let Err(e) = self.drive(self.config.request_timeout).await {
+                    if let Some(p) = self.outstanding.remove(&seq) {
+                        self.outstanding_bytes -= p.frame.len();
+                    }
+                    return Err(e);
+                }
+                continue;
+            }
+            #[cfg(test)]
+            {
+                self.answer_searches += 1;
+            }
             if let Some(at) = self.outcomes.iter().position(|o| o.seq == seq) {
                 return self.outcomes.remove(at).expect("position").result;
             }
-            if let Err(e) = self.drive(self.config.request_timeout).await {
-                if let Some(p) = self.outstanding.remove(&seq) {
-                    self.outstanding_bytes -= p.frame.len();
-                }
-                return Err(e);
-            }
+            self.drive(self.config.request_timeout).await?;
         }
     }
 
@@ -597,7 +806,7 @@ impl FailoverClient {
             tokio::time::timeout_at(wake, self.recv()).await.ok()
         };
         let lost = match received {
-            Some(Ok(frame)) => self.unsolicited(&frame),
+            Some(Ok(frame)) => self.unsolicited(frame),
             Some(Err(lost)) => Some(lost),
             None if expires.is_some_and(|e| e <= Instant::now()) => Some(Lost(None)),
             None => return Ok(false),
@@ -638,22 +847,23 @@ impl FailoverClient {
 
     /// Send every unanswered write to the leader just found, oldest first.
     async fn resend(&mut self) -> Result<(), Lost> {
-        let conn = self.ws.as_mut().ok_or(Lost(None))?;
-        for p in self.outstanding.values_mut() {
+        let seqs: Vec<u64> = self.outstanding.keys().copied().collect();
+        for seq in seqs {
+            let Some(p) = self.outstanding.get_mut(&seq) else {
+                continue;
+            };
             p.sent = Instant::now();
             p.attempts += 1;
-            conn.send(p.frame.clone()).await?;
+            let frame = p.frame.clone();
+            self.ws_send(frame, false).await?;
         }
-        Ok(())
+        self.flush_ws().await
     }
 
     // A refusal (Err(Ok(frame))) affects one subscription. A lost connection
     // (Err(Err(lost))) requires restoring the entire session.
-    async fn send_subscribe(&mut self, sid: &str) -> Result<(), Result<Value, Lost>> {
-        let rid = self.rid();
-        let Some(sub) = self.subs.get(sid) else {
-            return Ok(());
-        };
+    fn subscribe_frame(&self, sid: &str, rid: &str) -> Option<Value> {
+        let sub = self.subs.get(sid)?;
         let mut frame = json!({
             "op": "SUBSCRIBE",
             "rid": rid,
@@ -664,6 +874,31 @@ impl FailoverClient {
         if let Some(f) = &sub.filter {
             frame["where"] = json!(f);
         }
+        Some(frame)
+    }
+
+    fn handle_subscribe_refusal(
+        &mut self,
+        sid: String,
+        err: Value,
+        initial: Option<&mut InitialSubscription<'_>>,
+    ) {
+        self.subs.remove(&sid);
+        if let Some(request) = initial.filter(|r| r.sid == sid.as_str()) {
+            request.refusal = Some(err);
+        } else if is_auth_error(&err) {
+            self.events.push_back(Event::Revoked {
+                sid,
+                reason: err["reason"].as_str().unwrap_or_default().to_string(),
+            });
+        }
+    }
+
+    async fn send_subscribe(&mut self, sid: &str) -> Result<(), Result<Value, Lost>> {
+        let rid = self.rid();
+        let Some(frame) = self.subscribe_frame(sid, &rid) else {
+            return Ok(());
+        };
         let reply = self.request(&frame, &rid).await.map_err(Err)?;
         if reply["op"] == "ACCEPTED" {
             Ok(())
@@ -675,10 +910,41 @@ impl FailoverClient {
         }
     }
 
+    async fn wait_subscribe_reply(
+        &mut self,
+        inflight: &mut VecDeque<(String, String)>,
+        initial: Option<&mut InitialSubscription<'_>>,
+    ) -> Result<(), Lost> {
+        let deadline = Instant::now() + self.config.request_timeout;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let frame = match tokio::time::timeout(left, self.recv()).await {
+                Ok(r) => r?,
+                Err(_) => return Err(Lost(None)),
+            };
+            if let Some(rid) = frame["rid"].as_str() {
+                if let Some(idx) = inflight.iter().position(|(r, _)| r == rid) {
+                    let (_, sid) = inflight.remove(idx).unwrap();
+                    if frame["op"] == "ACCEPTED" {
+                        return Ok(());
+                    }
+                    if frame["code"] == "NOT_LEADER" {
+                        self.note_epoch(&frame);
+                        return Err(Lost(hint(&frame)));
+                    }
+                    self.handle_subscribe_refusal(sid, frame, initial);
+                    return Ok(());
+                }
+            }
+            if let Some(lost) = self.unsolicited(frame) {
+                return Err(lost);
+            }
+        }
+    }
+
     /// Send `frame` and wait for the reply carrying `rid`, queueing events seen meanwhile.
     async fn request(&mut self, frame: &Value, rid: &str) -> Result<Value, Lost> {
-        let conn = self.ws.as_mut().ok_or(Lost(None))?;
-        conn.send(frame.to_string()).await?;
+        self.ws_send(frame.to_string(), true).await?;
         let deadline = Instant::now() + self.config.request_timeout;
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
@@ -689,7 +955,7 @@ impl FailoverClient {
             if frame["rid"].as_str() == Some(rid) {
                 return Ok(frame);
             }
-            if let Some(lost) = self.unsolicited(&frame) {
+            if let Some(lost) = self.unsolicited(frame) {
                 return Err(lost);
             }
         }
@@ -712,19 +978,19 @@ impl FailoverClient {
     }
 
     /// Apply a frame nobody is waiting for; `Some` when it says this broker stopped leading.
-    fn unsolicited(&mut self, frame: &Value) -> Option<Lost> {
+    fn unsolicited(&mut self, frame: Value) -> Option<Lost> {
         match frame["op"].as_str() {
             Some("UPSERT") | Some("REMOVE") => self.deliver(frame),
-            Some("REPLAY_BEGIN") => self.replay_begins(frame),
+            Some("REPLAY_BEGIN") => self.replay_begins(&frame),
             Some("ACK") => {
-                self.settle(frame);
+                self.settle(&frame);
             }
             Some("ERROR") if frame["code"] == "NOT_LEADER" => {
-                self.note_epoch(frame);
+                self.note_epoch(&frame);
                 self.ws = None;
-                return Some(Lost(hint(frame)));
+                return Some(Lost(hint(&frame)));
             }
-            Some("ERROR") if self.settle(frame) => {}
+            Some("ERROR") if self.settle(&frame) => {}
             Some("ERROR") if frame["code"] == "AUTH_REVOKED" => match frame["sid"].as_str() {
                 Some(sid) => {
                     if self.subs.remove(sid).is_some() {
@@ -745,7 +1011,7 @@ impl FailoverClient {
         None
     }
 
-    fn deliver(&mut self, frame: &Value) {
+    fn deliver(&mut self, mut frame: Value) {
         let Some(sid) = frame["sid"].as_str() else {
             return;
         };
@@ -761,22 +1027,29 @@ impl FailoverClient {
             return;
         }
         sub.after = Some(offset);
+        let sid = sid.to_string();
         let key = frame["key"].as_str().unwrap_or_default().to_string();
-        self.events.push_back(if frame["op"] == "UPSERT" {
-            Event::Upsert {
-                sid: sid.to_string(),
+        let op = frame["op"].as_str();
+        if op == Some("UPSERT") {
+            let data = if frame.get("data").is_some() {
+                frame["data"].take()
+            } else {
+                Value::Null
+            };
+            self.events.push_back(Event::Upsert {
+                sid,
                 key,
                 offset,
-                data: frame["data"].clone(),
-            }
-        } else {
-            Event::Remove {
-                sid: sid.to_string(),
+                data,
+            });
+        } else if op == Some("REMOVE") {
+            self.events.push_back(Event::Remove {
+                sid,
                 key,
                 offset,
                 reason: frame["reason"].as_str().unwrap_or_default().to_string(),
-            }
-        });
+            });
+        }
     }
 
     fn replay_begins(&mut self, frame: &Value) {
@@ -949,24 +1222,37 @@ impl FailoverClient {
         mut initial: Option<&mut InitialSubscription<'_>>,
     ) -> Result<(), Lost> {
         let sids: Vec<String> = self.subs.keys().cloned().collect();
-        for sid in sids {
-            match self.send_subscribe(&sid).await {
-                Ok(()) => {}
-                Err(Err(lost)) => return Err(lost),
-                // Refused after failover (e.g. the bookmark aged out): the subscription ends.
-                Err(Ok(err)) => {
-                    self.subs.remove(&sid);
-                    if let Some(request) = initial.as_deref_mut().filter(|r| r.sid == sid) {
-                        request.refusal = Some(err);
-                    } else if is_auth_error(&err) {
-                        self.events.push_back(Event::Revoked {
-                            sid,
-                            reason: err["reason"].as_str().unwrap_or_default().to_string(),
-                        });
+        let width = self.config.subscribe_pipeline.max(1);
+        if width == 1 {
+            for sid in sids {
+                match self.send_subscribe(&sid).await {
+                    Ok(()) => {}
+                    Err(Err(lost)) => return Err(lost),
+                    Err(Ok(err)) => {
+                        self.handle_subscribe_refusal(sid, err, initial.as_deref_mut());
                     }
                 }
             }
+            return Ok(());
         }
+        let mut inflight: VecDeque<(String, String)> = VecDeque::new();
+        for sid in sids {
+            while inflight.len() >= width {
+                self.wait_subscribe_reply(&mut inflight, initial.as_deref_mut())
+                    .await?;
+            }
+            let rid = self.rid();
+            let Some(frame) = self.subscribe_frame(&sid, &rid) else {
+                continue;
+            };
+            self.ws_send(frame.to_string(), false).await?;
+            inflight.push_back((rid, sid));
+        }
+        while !inflight.is_empty() {
+            self.wait_subscribe_reply(&mut inflight, initial.as_deref_mut())
+                .await?;
+        }
+        let _ = self.flush_ws().await;
         Ok(())
     }
 }
@@ -1014,7 +1300,13 @@ mod tests {
         peer.send(Message::Pong(vec![])).await.unwrap();
         peer.send(Message::Text("second".into())).await.unwrap();
         {
-            let send = conn.send(payload.clone());
+            let send = conn.send(
+                payload.clone(),
+                1,
+                usize::MAX,
+                Duration::from_secs(60),
+                true,
+            );
             tokio::pin!(send);
             assert!(send.as_mut().now_or_never().is_none());
             let (sent, read) = tokio::time::timeout(Duration::from_secs(2), async {
@@ -1041,9 +1333,18 @@ mod tests {
     async fn a_peer_close_interrupts_a_blocked_write() {
         let (mut conn, mut peer) = small_pipe().await;
         peer.close(None).await.unwrap();
-        let sent = tokio::time::timeout(Duration::from_secs(2), conn.send("x".repeat(1024)))
-            .await
-            .expect("did not notice peer close");
+        let sent = tokio::time::timeout(
+            Duration::from_secs(2),
+            conn.send(
+                "x".repeat(1024),
+                1,
+                usize::MAX,
+                Duration::from_secs(60),
+                true,
+            ),
+        )
+        .await
+        .expect("did not notice peer close");
         assert!(sent.is_err());
     }
 
@@ -1069,6 +1370,8 @@ mod tests {
             outstanding_bytes: 0,
             outcomes: VecDeque::new(),
             auth_refused: None,
+            #[cfg(test)]
+            answer_searches: 0,
         }
     }
 
@@ -1077,7 +1380,7 @@ mod tests {
         let mut c = client();
         let sub_revoked = json!({"op": "ERROR", "sid": "s", "code": "AUTH_REVOKED",
             "reason": "topic_not_entitled"});
-        assert!(c.unsolicited(&sub_revoked).is_none());
+        assert!(c.unsolicited(sub_revoked).is_none());
         assert_eq!(
             c.events.pop_front(),
             Some(Event::Revoked {
@@ -1086,13 +1389,13 @@ mod tests {
             })
         );
         assert_eq!(c.delivered("s"), None, "not resubscribed after a failover");
-        assert!(c.unsolicited(&upsert(9)).is_none());
+        assert!(c.unsolicited(upsert(9)).is_none());
         assert!(c.events.is_empty());
 
         let session_revoked = json!({"op": "ERROR", "code": "AUTH_REVOKED",
             "reason": "token_revoked"});
-        assert!(c.unsolicited(&session_revoked).is_some());
         assert!(is_auth_error(&session_revoked));
+        assert!(c.unsolicited(session_revoked).is_some());
         assert!(!is_auth_error(&json!({"code": "NOT_LEADER"})));
     }
 
@@ -1104,7 +1407,7 @@ mod tests {
     fn replayed_offsets_at_or_below_the_bookmark_are_dropped() {
         let mut c = client();
         for o in [4, 5, 6, 6, 7] {
-            assert!(c.unsolicited(&upsert(o)).is_none());
+            assert!(c.unsolicited(upsert(o)).is_none());
         }
         let offsets: Vec<u64> = c
             .events
@@ -1121,7 +1424,7 @@ mod tests {
     #[test]
     fn shorter_leader_history_is_reported_and_followed() {
         let mut c = client();
-        c.unsolicited(&json!({"op": "REPLAY_BEGIN", "sid": "s", "from": {"0": "3"}}));
+        c.unsolicited(json!({"op": "REPLAY_BEGIN", "sid": "s", "from": {"0": "3"}}));
         assert_eq!(
             c.events.pop_front(),
             Some(Event::Diverged {
@@ -1130,7 +1433,7 @@ mod tests {
                 resumed_after: 3
             })
         );
-        c.unsolicited(&upsert(4));
+        c.unsolicited(upsert(4));
         assert_eq!(c.delivered("s"), Some(4));
     }
 
@@ -1160,7 +1463,7 @@ mod tests {
     fn not_leader_carries_the_hint_and_epoch() {
         let mut c = client();
         let lost = c
-            .unsolicited(&json!({"op": "ERROR", "rid": "0", "code": "NOT_LEADER", "leaderWs": "ws://b", "epoch": 3}))
+            .unsolicited(json!({"op": "ERROR", "rid": "0", "code": "NOT_LEADER", "leaderWs": "ws://b", "epoch": 3}))
             .expect("lost");
         assert_eq!(lost.0.as_deref(), Some("ws://b"));
         assert_eq!(c.epoch(), 3);
@@ -1474,5 +1777,108 @@ mod tests {
             .is_none());
         assert!(c.publish("t", "K", json!({})).await.is_err());
         assert_eq!(c.outstanding(), 0, "a failed publish is not sent later");
+    }
+
+    #[test]
+    fn deliver_moves_nested_data_into_events() {
+        let mut c = client();
+        let nested = json!({"blob": "x".repeat(4096), "child": {"n": 1}});
+        let frame = json!({
+            "op": "UPSERT",
+            "sid": "s",
+            "offset": "9",
+            "key": "k",
+            "data": nested.clone(),
+        });
+        c.unsolicited(frame);
+        let Event::Upsert { data, offset, .. } = c.events.pop_front().expect("upsert") else {
+            panic!("expected upsert");
+        };
+        assert_eq!((offset, data), (9, nested));
+        assert_eq!(c.delivered("s"), Some(9));
+    }
+
+    #[tokio::test]
+    async fn submit_many_batches_wire_flushes_and_settles_every_sequence() {
+        let url = broker(vec![Script::Serve], SharedLog::default()).await;
+        let mut c = FailoverClient::connect(FailoverConfig {
+            max_send_batch: 32,
+            max_send_batch_bytes: 512 << 10,
+            ..quick([url])
+        })
+        .await
+        .unwrap();
+        let items: Vec<(String, String, Value)> = (0..32)
+            .map(|i| ("t".into(), format!("k{i}"), json!({"i": i})))
+            .collect();
+        let borrowed: Vec<(&str, &str, Value)> = items
+            .iter()
+            .map(|(t, k, v)| (t.as_str(), k.as_str(), v.clone()))
+            .collect();
+        let seqs = c.submit_many(borrowed).await.unwrap();
+        assert_eq!(seqs, (1..=32).collect::<Vec<_>>());
+        let done = collect(&mut c).await;
+        assert_eq!(done.len(), 32);
+        assert_eq!(
+            done.iter().map(|o| o.seq).collect::<Vec<_>>(),
+            (1..=32).collect::<Vec<_>>()
+        );
+        let flushes = c.ws.as_ref().map(|conn| conn.flush_count).unwrap_or(0);
+        assert!(
+            flushes <= 2,
+            "expected one group flush (got {flushes}) for 32 batched frames"
+        );
+    }
+
+    #[tokio::test]
+    async fn publish_does_not_rescan_completed_outcomes_while_write_is_outstanding() {
+        let url = broker(vec![Script::Serve], SharedLog::default()).await;
+        let mut c = FailoverClient::connect(quick([url])).await.unwrap();
+        for i in 0..64 {
+            c.submit("t", "k", json!({"i": i})).await.unwrap();
+        }
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while c.outcomes.len() < 64 && Instant::now() < deadline {
+            let _ = c.next_event(Duration::from_millis(10)).await.unwrap();
+        }
+        assert_eq!(c.outcomes.len(), 64, "completed writes await collection");
+        c.answer_searches = 0;
+        c.publish("t", "final", json!({})).await.unwrap();
+        assert_eq!(
+            c.answer_searches, 0,
+            "outstanding writes must not scan older outcomes"
+        );
+    }
+
+    #[tokio::test]
+    async fn failover_restores_many_subscriptions_with_pipeline_enabled() {
+        let log = SharedLog::default();
+        let url = broker(vec![Script::Serve, Script::Serve], log).await;
+        let mut c = FailoverClient::connect(FailoverConfig {
+            subscribe_pipeline: 16,
+            ..quick([url.clone()])
+        })
+        .await
+        .unwrap();
+        for i in 0..16 {
+            c.subscribe(&format!("s{i}"), "orders", None, Start::After(0))
+                .await
+                .unwrap();
+        }
+        let seq = c.submit("t", "k", json!({})).await.unwrap();
+        c.ws = None;
+        c.find_leader(Some(url), None).await.unwrap();
+        let outcome = c
+            .next_outcome(Duration::from_secs(5))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(outcome.seq, seq);
+        assert!(outcome.result.is_ok());
+        assert_eq!(
+            c.subs.len(),
+            16,
+            "every subscription restores after pipeline"
+        );
     }
 }
