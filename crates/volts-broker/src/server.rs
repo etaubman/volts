@@ -32,6 +32,9 @@ use tokio::time::Instant;
 use tower_http::cors::{Any, CorsLayer};
 use tracing::info;
 use uuid::Uuid;
+use volts_instrument::{
+    record_stage_instant, PipelineSample, PublishPipelineStage, PublishPipelineTelemetry,
+};
 use volts_model::{DeliveryMode, Filter, OrderRow, PatchOp};
 use volts_policy::{Action, Credential, PrincipalSpec, Revocation, RuntimeProfileConfig};
 use volts_protocol::{
@@ -55,12 +58,14 @@ use crate::engine::{
 use crate::frame::OutFrame;
 use crate::metrics::{CounterSnapshot, Counters};
 use crate::persist::SharedPersist;
+use crate::projection::FieldSelect;
 use crate::reader_isolation::ReaderIsolation;
 use crate::replication::ReplicationState;
 use crate::service_state::ServiceState;
 use crate::subscriber_delivery::{
     is_protected_topic, DeliverySink, SlowClientKick, SlowClientPolicy,
 };
+use crate::topic_commit::TopicCommitLanes;
 use crate::topic_registry::TopicRegistry;
 use crate::transport::{TlsReloader, TransportCounters};
 use crate::view_build::activate_live_views;
@@ -102,6 +107,8 @@ pub struct AppState {
     pub demo: Option<Arc<crate::demo::DemoState>>,
     pub safety: Arc<crate::safety_gate::SafetyGate>,
     pub disk_stats: Arc<crate::disk_stats_cache::DiskStatsCache>,
+    pub(crate) commit_lanes: Arc<TopicCommitLanes>,
+    pub(crate) publish_pipeline: Arc<PublishPipelineTelemetry>,
 }
 
 /// Failures while opening configured resources, before either listener binds.
@@ -446,6 +453,8 @@ impl BrokerRuntime {
             demo,
             safety: self.safety.clone(),
             disk_stats: Arc::clone(&self.disk_stats),
+            commit_lanes: Arc::new(TopicCommitLanes::default()),
+            publish_pipeline: Arc::new(PublishPipelineTelemetry::from_env()),
         }
     }
 
@@ -1426,7 +1435,7 @@ fn multi_thread_runtime() -> bool {
 }
 
 /// Max consecutive same-topic publishes committed under one topic write lock.
-const MAX_PUBLISH_RUN: usize = 64;
+pub(crate) const MAX_PUBLISH_RUN: usize = 64;
 /// One write-lock hold of a publish run ends at the first of these limits; the rest of the
 /// run follows in later holds.
 const MAX_HOLD_BYTES: usize = 256 * 1024;
@@ -1471,22 +1480,22 @@ struct PublishJob {
 }
 
 /// A write's request id and outcome.
-type WriteResult = (String, Result<Ack, VoltsError>);
+pub(crate) type WriteResult = (String, Result<Ack, VoltsError>);
 
 /// An admitted write waiting for its run to be committed.
-struct QueuedWrite {
-    rid: String,
-    write: Result<PreparedWrite, VoltsError>,
-    receipt_floor: Option<ReceiptLevel>,
-    producer: Option<(String, u64)>,
-    bytes: usize,
+pub(crate) struct QueuedWrite {
+    pub(crate) rid: String,
+    pub(crate) write: Result<PreparedWrite, VoltsError>,
+    pub(crate) receipt_floor: Option<ReceiptLevel>,
+    pub(crate) producer: Option<(String, u64)>,
+    pub(crate) bytes: usize,
 }
 
 /// Commit `writes` in order, appending their outcomes, and return whether the topic is
 /// journaled. The topic is released, and other writers and readers let in, whenever one hold
 /// reaches [`MAX_HOLD_BYTES`] or [`MAX_HOLD_TIME`]. The journal write that ends a hold covers
 /// that hold's commits only.
-async fn commit_run(
+pub(crate) async fn commit_run(
     engine: &SharedEngine,
     writes: &mut Vec<QueuedWrite>,
     results: &mut Vec<WriteResult>,
@@ -1501,6 +1510,7 @@ async fn commit_run(
         let lane = eng.durable_lane().cloned();
         durable = lane.is_some();
         eng.begin_wal_batch();
+        let apply_start = std::time::Instant::now();
         for w in writes.by_ref() {
             let producer = w.producer.as_ref().map(|(id, seq)| (id.as_str(), *seq));
             results.push((w.rid, w.write.and_then(|write| eng.write(write, producer))));
@@ -1512,7 +1522,11 @@ async fn commit_run(
                 break;
             }
         }
+        if volts_instrument::pipeline_recording_enabled() {
+            record_stage_instant(PublishPipelineStage::Apply, apply_start);
+        }
         let behind = eng.wal_sync_behind();
+        let wal_start = std::time::Instant::now();
         // Only successes in this hold depend on its buffered append. Keep earlier
         // holds and individual validation errors intact when reporting a flush failure.
         if let Err(e) = eng.end_wal_batch() {
@@ -1520,7 +1534,14 @@ async fn commit_run(
                 *r = Err(e.clone());
             }
         }
+        if volts_instrument::pipeline_recording_enabled() {
+            record_stage_instant(PublishPipelineStage::WalWrite, wal_start);
+        }
+        let sync_start = std::time::Instant::now();
         drop(eng);
+        if volts_instrument::pipeline_recording_enabled() {
+            record_stage_instant(PublishPipelineStage::LockRelease, sync_start);
+        }
         if let Some(lane) = &lane {
             // A flush may have advanced several offsets together. Recheck the
             // watermarks outside the engine lock, including for duplicate writes
@@ -1536,7 +1557,11 @@ async fn commit_run(
             }
         }
         if let Some(lane) = lane.filter(|_| behind) {
+            let required = std::time::Instant::now();
             lane.sync_room().await;
+            if volts_instrument::pipeline_recording_enabled() {
+                record_stage_instant(PublishPipelineStage::RequiredSync, required);
+            }
         }
     }
     durable
@@ -1581,9 +1606,11 @@ struct Session {
     my_sids: HashSet<String>,
     sid_topics: HashMap<String, String>,
     engines: HashMap<String, SharedEngine>,
-    run_topic: Option<String>,
+    topic_intern: HashMap<String, Arc<str>>,
+    run_topic: Option<Arc<str>>,
     run_results: Vec<WriteResult>,
     run: Vec<QueuedWrite>,
+    pipeline: PipelineSample,
     slow_kick: Arc<SlowClientKick>,
     /// Who authenticated in `HELLO` (`None`: anonymous, while auth is off).
     cred: Option<Credential>,
@@ -1697,9 +1724,11 @@ pub(crate) async fn handle_socket(ws: WsStream, state: AppState) {
         my_sids: HashSet::new(),
         sid_topics: HashMap::new(),
         engines: HashMap::new(),
+        topic_intern: HashMap::new(),
         run_topic: None,
         run_results: Vec::new(),
         run: Vec::new(),
+        pipeline: PipelineSample::inactive(),
         slow_kick: Arc::new(SlowClientKick::default()),
         cred: None,
         auth_slot,
@@ -2061,8 +2090,17 @@ impl Session {
     /// committed under a single write lock by [`Session::flush_publishes`].
     /// Prepare payloads before acquiring the engine lock. Keep a preparation
     /// error in its original position so replies still follow the write run.
+    fn intern_topic(&mut self, topic: &str) -> Arc<str> {
+        self.topic_intern
+            .entry(topic.to_string())
+            .or_insert_with(|| Arc::from(topic))
+            .clone()
+    }
+
     async fn queue_publish(&mut self, topic: String, job: PublishJob) {
-        if self.run_topic.as_deref() != Some(topic.as_str()) || self.run.len() >= MAX_PUBLISH_RUN {
+        self.pipeline.mark(PublishPipelineStage::Preparation);
+        let topic = self.intern_topic(&topic);
+        if self.run_topic.as_deref() != Some(topic.as_ref()) || self.run.len() >= MAX_PUBLISH_RUN {
             self.flush_publishes().await;
             self.run_topic = Some(topic);
         }
@@ -2084,8 +2122,9 @@ impl Session {
         let Some(topic) = self.run_topic.take() else {
             return;
         };
-        let mut jobs = std::mem::take(&mut self.run);
-        let eng_arc = match self.engine(&topic).await {
+        self.pipeline.mark(PublishPipelineStage::OwnerEnqueue);
+        let jobs = std::mem::take(&mut self.run);
+        let eng_arc = match self.engine(topic.as_ref()).await {
             Ok(e) => e,
             Err(e) => {
                 for j in jobs {
@@ -2099,9 +2138,11 @@ impl Session {
         let receipt_floors: Vec<Option<ReceiptLevel>> =
             jobs.iter().map(|j| j.receipt_floor).collect();
         let results_base = results.len();
-        let replicated = commit_run(&eng_arc, &mut jobs, &mut results).await
-            && self.state.replication.sync_ack().is_some();
-        self.run = jobs;
+        self.pipeline.mark(PublishPipelineStage::OwnerStart);
+        let lane = self.state.commit_lanes.lane(topic.as_ref());
+        let (run_results, durable) = lane.commit(&eng_arc, jobs).await;
+        results.extend(run_results);
+        let replicated = durable && self.state.replication.sync_ack().is_some();
         for (floor, (_, ack)) in receipt_floors
             .into_iter()
             .zip(results[results_base..].iter_mut())
@@ -2121,11 +2162,31 @@ impl Session {
             _ => None,
         };
         let mut committed = false;
+        let mut transmitted = 0u64;
+        let mut rejected = 0u64;
         for (rid, r) in results.drain(..) {
             committed |= r.is_ok();
-            self.feed_write_result(&rid, r, unconfirmed.as_deref())
-                .await;
+            self.feed_write_result_counted(
+                &rid,
+                r,
+                unconfirmed.as_deref(),
+                &mut transmitted,
+                &mut rejected,
+            )
+            .await;
+            self.pipeline.mark(PublishPipelineStage::AckWrite);
         }
+        let counters = &self.state.counters;
+        if transmitted > 0 {
+            counters
+                .transmitted
+                .fetch_add(transmitted, Ordering::Relaxed);
+        }
+        if rejected > 0 {
+            counters.rejected.fetch_add(rejected, Ordering::Relaxed);
+        }
+        std::mem::replace(&mut self.pipeline, PipelineSample::inactive())
+            .finish(self.state.publish_pipeline.as_ref());
         self.run_results = results;
         if committed {
             spawn_persist_app_state(&self.state);
@@ -2139,22 +2200,42 @@ impl Session {
         result: Result<Ack, VoltsError>,
         unconfirmed: Option<&str>,
     ) {
+        let mut transmitted = 0u64;
+        let mut rejected = 0u64;
+        self.feed_write_result_counted(rid, result, unconfirmed, &mut transmitted, &mut rejected)
+            .await;
         let counters = &self.state.counters;
+        if transmitted > 0 {
+            counters
+                .transmitted
+                .fetch_add(transmitted, Ordering::Relaxed);
+        }
+        if rejected > 0 {
+            counters.rejected.fetch_add(rejected, Ordering::Relaxed);
+        }
+    }
+
+    async fn feed_write_result_counted(
+        &mut self,
+        rid: &str,
+        result: Result<Ack, VoltsError>,
+        unconfirmed: Option<&str>,
+        transmitted: &mut u64,
+        rejected: &mut u64,
+    ) {
         match (result, unconfirmed) {
-            // The local commit already happened. Report its offset so the caller
-            // can reconcile an uncertain replication outcome before retrying.
             (Ok(ack), Some(why)) if ack.applied_offset().is_some() => {
-                counters.rejected.fetch_add(1, Ordering::Relaxed);
-                counters.transmitted.fetch_add(1, Ordering::Relaxed);
+                *rejected += 1;
+                *transmitted += 1;
                 self.feed_value(&replication_timeout(rid, ack.offset, why))
                     .await;
             }
             (Ok(ack), _) => {
-                counters.transmitted.fetch_add(1, Ordering::Relaxed);
+                *transmitted += 1;
                 self.out.push_ack(rid, ack);
             }
             (Err(e), _) => {
-                counters.rejected.fetch_add(1, Ordering::Relaxed);
+                *rejected += 1;
                 self.feed_value(&volts_error_frame(rid, &e)).await;
             }
         }
@@ -2281,13 +2362,16 @@ impl Session {
                 json!({"op":"ERROR","rid":job.rid,"code":"DISK_PRESSURE","retryable":true}),
             );
         }
-        let blocked = job
-            .data
-            .as_ref()
-            .and_then(|data| self.state.safety.check_document(topic, &job.key, data));
-        match blocked {
-            Some(code) => refuse(json!({"op":"ERROR","rid":job.rid,"code":code,"retryable":false})),
-            None => Ok(()),
+        let prepared = job.data.as_ref().map(|data| {
+            self.state
+                .safety
+                .check_document_prepared(topic, &job.key, data)
+        });
+        match prepared {
+            Some(Err(code)) => {
+                refuse(json!({"op":"ERROR","rid":job.rid,"code":code,"retryable":false}))
+            }
+            Some(Ok(Some(_))) | Some(Ok(None)) | None => Ok(()),
         }
     }
 
@@ -2302,6 +2386,7 @@ impl Session {
         if !self.active {
             return Flow::Close;
         }
+        self.pipeline.mark(PublishPipelineStage::Authorization);
         match self.admit_write(&topic, &mut job, producer_id, producer_seq) {
             Ok(()) => self.queue_publish(topic, job).await,
             Err(err) => {
@@ -2365,7 +2450,7 @@ impl Session {
                     }
                 };
                 let job = PublishJob {
-                    rid,
+                    rid: rid.clone(),
                     key,
                     data,
                     delete: delete.unwrap_or(false),
@@ -2375,6 +2460,15 @@ impl Session {
                     producer: None,
                     bytes: frame_bytes,
                 };
+                if self.state.publish_pipeline.should_sample() {
+                    self.pipeline = PipelineSample::begin(
+                        rid,
+                        topic.clone(),
+                        producer_id.clone(),
+                        producer_seq,
+                    );
+                }
+                self.pipeline.mark(PublishPipelineStage::FrameReceived);
                 return self
                     .handle_publish(topic, job, producer_id, producer_seq)
                     .await;
@@ -2935,7 +3029,11 @@ impl Session {
             self.feed_value(&err).await;
             return;
         }
-        if let Some(message) = extras.conflation_error.clone() {
+        if let Some(message) = extras
+            .conflation_error
+            .clone()
+            .or(extras.select_error.clone())
+        {
             let err = json!({"op":"ERROR","rid":rid,"code":"BAD_SCHEMA","retryable":false,"message":message});
             self.feed_value(&err).await;
             return;
@@ -3017,6 +3115,7 @@ impl Session {
                 slow_client,
                 slow_client_kick: Some(self.slow_kick.clone()),
                 conflation: extras.conflation.clone(),
+                select: extras.select.clone(),
             },
             protected,
         };
@@ -3298,6 +3397,8 @@ struct SubscribeExtras {
     conflation_error: Option<String>,
     snapshot: bool,
     slow_client: Option<Value>,
+    select: Option<FieldSelect>,
+    select_error: Option<String>,
 }
 
 impl SubscribeExtras {
@@ -3315,8 +3416,47 @@ impl SubscribeExtras {
             conflation_error: None,
             snapshot: v.get("snapshot").and_then(|d| d.as_bool()).unwrap_or(true),
             slow_client: v.get("slowClient").cloned(),
+            select: None,
+            select_error: None,
         }
         .with_conflation(v)
+        .with_select(v)
+    }
+
+    fn with_select(mut self, v: &Value) -> Self {
+        let Some(raw) = v.get("select") else {
+            return self;
+        };
+        let Some(paths) = raw.as_array() else {
+            self.select_error = Some("select must be an array of field paths".into());
+            return self;
+        };
+        let paths: Option<Vec<String>> = paths
+            .iter()
+            .map(|p| {
+                p.as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+            })
+            .collect();
+        let Some(paths) = paths else {
+            self.select_error = Some("select paths must be strings".into());
+            return self;
+        };
+        if paths.is_empty() {
+            self.select_error = Some("select must name at least one field".into());
+            return self;
+        }
+        let strict = v
+            .get("selectStrict")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        match FieldSelect::negotiate(&paths, strict) {
+            Ok(sel) => self.select = Some(sel),
+            Err(e) => self.select_error = Some(e),
+        }
+        self
     }
 
     /// `conflationMs` (also `conflation_ms` or `conflation: "50ms"`),

@@ -10,7 +10,7 @@ use tempfile::TempDir;
 #[path = "support/node.rs"]
 mod node;
 
-use node::{expect_log, next, publish, send, session, wait_for, Broker, Rows};
+use node::{drain_upserts, expect_log, next, publish, send, session, wait_for, Broker, Rows};
 
 fn order(note: &str) -> Value {
     json!({
@@ -103,10 +103,12 @@ async fn r6_chaos_slow_consumer_resume_bookmark() {
         assert_eq!(ack["level"], "APPLIED", "{ack}");
         log.push((key, doc));
     }
+    drain_upserts(&mut ws, log.len()).await;
     let resume =
         json!({"op": "RESUME", "rid": "3", "sid": "s1", "generation": null, "cursor": {"0": "0"}});
     send(&mut ws, &resume).await;
-    expect_log(&mut ws, "RESUME_BEGIN", &log).await;
+    let begin = next(&mut ws).await.expect("RESUME_BEGIN");
+    assert_eq!(begin["op"], "RESUME_BEGIN", "{begin}");
     expect_log(&mut ws, "RESUME_END", &log).await;
     broker.assert_replay("orders", &log).await;
     broker.stop();

@@ -28,11 +28,12 @@ use crate::conflation::Conflator;
 use crate::doc::{self, apply_row_fields, Prior, StoredDoc};
 use crate::durable_lane::DurableLane;
 use crate::frame::{
-    delta_body, json_string, remove_body, splice, upsert_body, upsert_body_raw, ChangeBody,
+    delta_body_raw, json_string, remove_body, splice, upsert_body, upsert_body_raw, ChangeBody,
     LazyChecksum, OutFrame,
 };
 use crate::join_feed::{FeedCursor, FeedDelta, JoinFeed};
 use crate::metrics::Counters;
+use crate::projection::{rewrite_upsert_data, FieldSelect};
 use crate::routing::SubscriptionRouter;
 use crate::sow_index::{SowIndexes, MEMO_INDEX_MIN_ROWS};
 use crate::subscriber_delivery::{
@@ -176,6 +177,7 @@ impl Bookmark {
 ///
 /// The default streams a snapshot followed by individual changes. Supplying
 /// a bookmark selects replay, even when the snapshot flag is still set.
+#[allow(private_interfaces)]
 #[derive(Debug, Clone)]
 pub struct SubscribeOptions {
     pub delivery: DeliveryMode,
@@ -191,6 +193,8 @@ pub struct SubscribeOptions {
     pub slow_client_kick: Option<Arc<SlowClientKick>>,
     /// Conflation key and window bound for `LatestOnly` delivery.
     pub conflation: ConflationOptions,
+    /// Deliver only these top-level document fields (`None`: full rows).
+    pub select: Option<FieldSelect>,
 }
 
 impl Default for SubscribeOptions {
@@ -203,6 +207,7 @@ impl Default for SubscribeOptions {
             slow_client: SlowClientPolicy::default(),
             slow_client_kick: None,
             conflation: ConflationOptions::default(),
+            select: None,
         }
     }
 }
@@ -919,13 +924,14 @@ impl SnapshotRows {
         filter: &Filter,
         store: &volts_model::OwnerStore,
         payloads: &HashMap<String, StoredDoc>,
+        select: Option<&FieldSelect>,
     ) -> bool {
         let doc = payloads.get(key);
         if !filter.matches_doc(row, doc.map(|d| d.value.as_ref())) {
             return false;
         }
         let version = store.versions.get(key).copied().unwrap_or(0);
-        self.add(key, row, doc, version)
+        self.add(key, row, doc, version, select)
     }
 
     /// Add `key` as `row` / `doc` at `version` if it matches.
@@ -936,16 +942,27 @@ impl SnapshotRows {
         doc: Option<&StoredDoc>,
         version: u64,
         filter: &Filter,
+        select: Option<&FieldSelect>,
     ) -> bool {
         if !filter.matches_doc(row, doc.map(|d| d.value.as_ref())) {
             return false;
         }
-        self.add(key, row, doc, version)
+        self.add(key, row, doc, version, select)
     }
 
-    fn add(&mut self, key: &str, row: &OrderRow, doc: Option<&StoredDoc>, version: u64) -> bool {
+    fn add(
+        &mut self,
+        key: &str,
+        row: &OrderRow,
+        doc: Option<&StoredDoc>,
+        version: u64,
+        select: Option<&FieldSelect>,
+    ) -> bool {
         let data = match doc {
-            Some(d) => RowData::Text(d.text.clone()),
+            Some(d) => RowData::Text(match select {
+                None => d.text.clone(),
+                Some(s) => s.project_text(d),
+            }),
             None => RowData::Doc(Arc::new(wire_doc(key, row, None))),
         };
         self.push(key.to_string(), version, data)
@@ -1091,6 +1108,7 @@ struct SubSlot {
     dseq: u64,
     is_view: bool,
     delta: bool,
+    select: Option<FieldSelect>,
     conflate: Option<Conflator>,
     sink: Option<DeliverySink>,
     outbound: SubscriberOutbound,
@@ -1162,6 +1180,8 @@ pub struct Engine {
     next_scan_id: u64,
     /// Recent client producer writes, so a retried publish is acknowledged, not reapplied.
     producers: ProducerWindow,
+    /// Reused `client/…` journal producer id string for the active client producer.
+    client_producer_id: String,
     /// Live changes and saved cut images one stepped snapshot may hold before it fails.
     snapshot_held_limit: usize,
     /// Bytes of live changes one snapshot or replay may hold, and then queue as its
@@ -1269,6 +1289,7 @@ impl Engine {
             state_epoch: 0,
             next_scan_id: 0,
             producers: ProducerWindow::default(),
+            client_producer_id: String::new(),
             snapshot_held_limit: DEFAULT_SNAPSHOT_HELD_LIMIT,
             snapshot_held_bytes: volts_model::DEFAULT_SNAPSHOT_CATCHUP_BYTES,
             hold_budget: Arc::new(HoldBudget::default()),
@@ -1553,6 +1574,19 @@ impl Engine {
 
     pub fn durable_lane(&self) -> Option<&Arc<DurableLane>> {
         self.durable.as_ref()
+    }
+
+    fn journal_client_producer_id(&mut self, client_id: &str) -> &str {
+        let prefix_len = CLIENT_PRODUCER_PREFIX.len();
+        let matches = self.client_producer_id.len() == prefix_len + client_id.len()
+            && self.client_producer_id.starts_with(CLIENT_PRODUCER_PREFIX)
+            && self.client_producer_id[prefix_len..] == *client_id;
+        if !matches {
+            self.client_producer_id.clear();
+            self.client_producer_id.push_str(CLIENT_PRODUCER_PREFIX);
+            self.client_producer_id.push_str(client_id);
+        }
+        &self.client_producer_id
     }
 
     /// How durable the commit at `offset` is by now. Inside a journal batch nothing counts
@@ -2096,7 +2130,7 @@ impl Engine {
         let sid_json: Arc<str> = json_string(&sid).into();
         let cut = self.state.committed_offset();
         let mut dseq = 1u64;
-        let mut frames = vec![PendingFrame::Ready(OutFrame::from_value(&json!({
+        let mut accepted = json!({
             "op": "ACCEPTED",
             "rid": rid,
             "sid": sid,
@@ -2104,7 +2138,11 @@ impl Engine {
             "topicId": self.topic_id,
             "generation": self.generation,
             "partitions": [0]
-        })))];
+        });
+        if let Some(sel) = &opts.select {
+            accepted["select"] = json!(sel.echo_paths());
+        }
+        let mut frames = vec![PendingFrame::Ready(OutFrame::from_value(&accepted))];
 
         let is_view = sid.starts_with("view:");
         if is_view {
@@ -2124,9 +2162,18 @@ impl Engine {
             let mut count = 0;
             if opts.snapshot {
                 let mut rows = SnapshotRows::new(sid_json.clone(), epoch);
-                for (key, row) in self.view_snapshot(is_join_view(&sid)) {
-                    if rows.push(key, cut, row) {
-                        frames.push(rows.take_chunk(&mut dseq));
+                let join = is_join_view(&sid);
+                if join {
+                    for (k, row) in self.live_views.join.joined().iter() {
+                        if rows.push(k.clone(), cut, RowData::Joined(row.clone())) {
+                            frames.push(rows.take_chunk(&mut dseq));
+                        }
+                    }
+                } else {
+                    for (g, a) in self.live_views.grouped.groups_in_order() {
+                        if rows.push(group_row_key(g), cut, RowData::Group(g.clone(), a)) {
+                            frames.push(rows.take_chunk(&mut dseq));
+                        }
                     }
                 }
                 count = rows.finish(&mut frames, &mut dseq);
@@ -2186,7 +2233,14 @@ impl Engine {
                         let mut rows = SnapshotRows::new(sid_json.clone(), epoch);
                         for key in &keys {
                             if let Some((key, row)) = store.primary.get_key_value(key.as_ref()) {
-                                if rows.offer(key, row, &filter, store, &self.payloads) {
+                                if rows.offer(
+                                    key,
+                                    row,
+                                    &filter,
+                                    store,
+                                    &self.payloads,
+                                    opts.select.as_ref(),
+                                ) {
                                     frames.push(rows.take_chunk(&mut dseq));
                                 }
                             }
@@ -2248,6 +2302,7 @@ impl Engine {
             dseq,
             is_view,
             delta: opts.delta,
+            select: opts.select.clone(),
             conflate,
             sink,
             outbound: SubscriberOutbound::new(self.quote_ring_capacity),
@@ -2468,12 +2523,26 @@ impl Engine {
                 }
                 last = Some(key);
                 image.as_ref().is_some_and(|img| {
-                    rows.offer_image(key, &img.row, img.doc.as_ref(), img.version, &slot.filter)
+                    rows.offer_image(
+                        key,
+                        &img.row,
+                        img.doc.as_ref(),
+                        img.version,
+                        &slot.filter,
+                        slot.select.as_ref(),
+                    )
                 })
             } else {
                 let (key, row) = live.next().expect("peeked");
                 last = Some(key);
-                rows.offer(key, row, &slot.filter, store, &self.payloads)
+                rows.offer(
+                    key,
+                    row,
+                    &slot.filter,
+                    store,
+                    &self.payloads,
+                    slot.select.as_ref(),
+                )
             };
             if full {
                 frames.push(rows.take_chunk(&mut dseq));
@@ -2508,12 +2577,25 @@ impl Engine {
         for key in keys.by_ref().take(max_keys) {
             let full = match progress.preimages.get(key.as_ref()) {
                 Some(image) => image.as_ref().is_some_and(|img| {
-                    rows.offer_image(&key, &img.row, img.doc.as_ref(), img.version, &slot.filter)
+                    rows.offer_image(
+                        &key,
+                        &img.row,
+                        img.doc.as_ref(),
+                        img.version,
+                        &slot.filter,
+                        slot.select.as_ref(),
+                    )
                 }),
-                None => store
-                    .primary
-                    .get(key.as_ref())
-                    .is_some_and(|row| rows.offer(&key, row, &slot.filter, store, &self.payloads)),
+                None => store.primary.get(key.as_ref()).is_some_and(|row| {
+                    rows.offer(
+                        &key,
+                        row,
+                        &slot.filter,
+                        store,
+                        &self.payloads,
+                        slot.select.as_ref(),
+                    )
+                }),
             };
             if full {
                 frames.push(rows.take_chunk(&mut dseq));
@@ -2612,6 +2694,14 @@ impl Engine {
             if !cursor.items.is_empty() {
                 let n = budget.min(cursor.items.len());
                 for (op, body) in cursor.take_frames(n) {
+                    let body = if op == "UPSERT" {
+                        slot.select
+                            .as_ref()
+                            .map(|s| project_upsert_body(&body, s))
+                            .unwrap_or(body)
+                    } else {
+                        body
+                    };
                     frames.push(PendingFrame::Ready(OutFrame::spliced(
                         op,
                         &slot.sid_json,
@@ -3060,18 +3150,16 @@ impl Engine {
 
         let now = DurableLane::now_ns();
         let committed_at = commit_ns.unwrap_or(now);
-        if let Some(lane) = &self.durable {
-            let (producer_id, seq) = match producer {
-                Some((id, seq)) => (
-                    std::borrow::Cow::Owned(format!("{CLIENT_PRODUCER_PREFIX}{id}")),
-                    seq,
-                ),
-                None => (
-                    std::borrow::Cow::Borrowed("broker"),
-                    lane.producer_seq.fetch_add(1, Ordering::Relaxed),
-                ),
-            };
+        if let Some(lane) = self.durable.clone() {
             let floor = self.volatile_log.retention_floor();
+            let seq = match producer {
+                Some((_, seq)) => seq,
+                None => lane.producer_seq.fetch_add(1, Ordering::Relaxed),
+            };
+            let producer_id = match producer {
+                Some((id, _)) => self.journal_client_producer_id(id),
+                None => "broker",
+            };
             let mut part = crate::sync::lock_unpoisoned(&lane.partition);
             let extras = EntryExtras {
                 payload: None,
@@ -3082,18 +3170,16 @@ impl Engine {
                     .filter(|_| !removed)
                     .map(|ttl| now.saturating_add(ttl.as_nanos() as u64)),
             };
-            let mut written = part
-                .append_applied_ref(
-                    offset,
-                    &mutation,
-                    &extras,
-                    &producer_id,
-                    1,
-                    seq,
-                    committed_at,
-                    committed_at,
-                )
-                .map(drop);
+            let mut written = part.append_applied_journal(
+                offset,
+                &mutation,
+                &extras,
+                producer_id,
+                1,
+                seq,
+                committed_at,
+                committed_at,
+            );
             if written.is_ok() && !self.wal_batch {
                 written = part.write_buffered();
                 if written.is_ok() {
@@ -3112,7 +3198,14 @@ impl Engine {
             part.trim(floor);
         }
 
-        self.fan_out(offset, &key, &prepared, &prior, new_doc.as_ref());
+        self.fan_out(
+            offset,
+            &key,
+            &prepared,
+            &prior,
+            new_doc.as_ref(),
+            prev_version,
+        );
 
         if self.sow_index.is_live() {
             match &prepared {
@@ -3191,6 +3284,7 @@ impl Engine {
         prepared: &PreparedMutation,
         prior: &Prior,
         new_doc: Option<&StoredDoc>,
+        prev_version: u64,
     ) {
         if self.router.is_empty() {
             return;
@@ -3216,11 +3310,10 @@ impl Engine {
             PreparedMutation::Expire { .. } => RemovalReason::Expire,
             PreparedMutation::Evict { .. } => RemovalReason::Evict,
         };
-        let key_json = json_string(key);
-        let key_arc: Arc<str> = Arc::from(key);
+        let mut quoted_key: Option<String> = None;
+        let mut shared_key: Option<Arc<str>> = None;
         let mut full_body: Option<Arc<str>> = None;
         let mut delta_cache: Option<Option<Arc<str>>> = None;
-        let prev_version = self.state.inner().versions.get(key).copied();
         let mut rm_body: Option<Arc<str>> = None;
         let mut now: Option<Instant> = None;
         let mut cut_image: Option<Option<Preimage>> = None;
@@ -3244,42 +3337,69 @@ impl Engine {
             };
             delivery.eligible += 1;
             let change = if is {
-                let full = || {
-                    let doc = new_doc.map_or("", |d| &d.text);
-                    upsert_body_raw(offset, &key_json, doc, false)
-                };
                 // A delta is only safe where nothing can replace it before delivery: a
                 // subscription holding latest-by-key gets full rows.
                 let delta_ok =
                     was && slot.delta && slot.conflate.is_none() && !slot.slow.holds_latest();
-                let delta = if delta_ok {
-                    delta_cache
-                        .get_or_insert_with(|| {
-                            let fields = prior.delta(new_doc?)?;
-                            let prev = prev_version.unwrap_or(0);
-                            Some(delta_body(offset, &key_json, &fields, prev))
-                        })
-                        .clone()
-                } else {
-                    None
-                };
-                match delta {
-                    Some(body) => ChangeBody {
+                let mut delta_body_cached = None;
+                if delta_ok {
+                    if let Some(doc) = new_doc {
+                        let qk = quoted_key.get_or_insert_with(|| json_string(key));
+                        if slot.select.is_some() {
+                            delta_body_cached = delta_body_for_subscription(
+                                offset,
+                                qk,
+                                prior,
+                                doc,
+                                prev_version,
+                                slot.select.as_ref(),
+                            );
+                        } else if delta_cache.is_none() {
+                            delta_cache = Some(delta_body_for_subscription(
+                                offset,
+                                qk,
+                                prior,
+                                doc,
+                                prev_version,
+                                None,
+                            ));
+                        }
+                        if delta_body_cached.is_none() && slot.select.is_none() {
+                            delta_body_cached =
+                                delta_cache.as_ref().and_then(|cached| cached.clone());
+                        }
+                    }
+                }
+                if let Some(body) = delta_body_cached {
+                    ChangeBody {
                         offset,
                         upsert: true,
                         delta: true,
                         body,
-                    },
-                    None => ChangeBody {
+                    }
+                } else {
+                    let doc = new_doc.map_or("", |d| &d.text);
+                    let qk = quoted_key.get_or_insert_with(|| json_string(key));
+                    ChangeBody {
                         offset,
                         upsert: true,
                         delta: false,
-                        body: full_body.get_or_insert_with(full).clone(),
-                    },
+                        body: if let Some(sel) = &slot.select {
+                            let doc = new_doc.expect("upsert change");
+                            upsert_body_raw(offset, qk, &sel.project_text(doc), false)
+                        } else {
+                            full_body
+                                .get_or_insert_with(|| upsert_body_raw(offset, qk, doc, false))
+                                .clone()
+                        },
+                    }
                 }
             } else {
                 let body = rm_body
-                    .get_or_insert_with(|| remove_body(offset, &key_json, reason_str(removal)))
+                    .get_or_insert_with(|| {
+                        let qk = quoted_key.get_or_insert_with(|| json_string(key));
+                        remove_body(offset, qk, reason_str(removal))
+                    })
                     .clone();
                 ChangeBody {
                     offset,
@@ -3288,13 +3408,14 @@ impl Engine {
                     body,
                 }
             };
+            let key_ref = shared_key.get_or_insert_with(|| Arc::from(key)).clone();
             let ckey = slot.conflate.as_ref().and_then(|c| {
                 let doc = if is {
                     after.as_ref().and_then(|d| d.doc)
                 } else {
                     None
                 };
-                c.options.key_for(&key_arc, doc, is)
+                c.options.key_for(&key_ref, doc, is)
             });
             if let Some(progress) = slot.snapshot.as_mut() {
                 if progress.overrun.is_some() {
@@ -3306,7 +3427,7 @@ impl Engine {
                         before.as_ref().map(|b| Preimage {
                             row: b.base.row.clone(),
                             doc: prior.stored(new_doc),
-                            version: self.state.inner().versions.get(key).copied().unwrap_or(0),
+                            version: prev_version,
                         })
                     });
                     bytes += preimage_bytes(key, image.as_ref());
@@ -3319,8 +3440,8 @@ impl Engine {
                 let waiting = match slot.conflate.as_mut() {
                     Some(conf) => {
                         let t = *now.get_or_insert_with(Instant::now);
-                        let ckey = ckey.as_ref().unwrap_or(&key_arc);
-                        if let Some(old) = conf.hold(ckey, &key_arc, change, t) {
+                        let ckey = ckey.as_ref().unwrap_or(&key_ref);
+                        if let Some(old) = conf.hold(ckey, &key_ref, change, t) {
                             let freed = held_change_bytes(key, &old).min(progress.reserved);
                             progress.reserved -= freed;
                             slot.slow.release(freed);
@@ -3329,7 +3450,7 @@ impl Engine {
                     }
                     None => {
                         progress.held.push_back(HeldChange {
-                            key: key_arc.clone(),
+                            key: key_ref.clone(),
                             change,
                         });
                         progress.held.len()
@@ -3350,7 +3471,7 @@ impl Engine {
             }
             emit_change(
                 slot,
-                &key_arc,
+                &key_ref,
                 ckey.as_ref(),
                 change,
                 &mut now,
@@ -3494,9 +3615,8 @@ impl Engine {
         } else {
             self.live_views
                 .grouped
-                .group_aggs()
-                .into_iter()
-                .map(|(g, a)| (group_row_key(&g), RowData::Group(g, a)))
+                .groups_in_order()
+                .map(|(g, a)| (group_row_key(g), RowData::Group(g.clone(), a)))
                 .collect()
         }
     }
@@ -3768,11 +3888,43 @@ fn trade_from_publish(key: &str, data: &Value, row: &OrderRow) -> TradeOrder {
     }
 }
 
+fn delta_body_for_subscription(
+    offset: u64,
+    key_json: &str,
+    prior: &Prior,
+    new_doc: &StoredDoc,
+    prev: u64,
+    select: Option<&FieldSelect>,
+) -> Option<Arc<str>> {
+    let mut data = Vec::new();
+    match select {
+        None if prior.write_delta_json(new_doc, None, &mut data).is_ok() => {}
+        Some(sel) if sel.write_delta(prior, new_doc, &mut data) => {}
+        _ => return None,
+    }
+    Some(delta_body_raw(offset, key_json, &data, prev))
+}
+
+fn project_upsert_body(body: &Arc<str>, select: &FieldSelect) -> Arc<str> {
+    let Some(marker) = body.find("\"data\":") else {
+        return body.clone();
+    };
+    let data_start = marker + 7;
+    let data = &body[data_start..body.len().saturating_sub(1)];
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(data) else {
+        return body.clone();
+    };
+    let projected = serde_json::to_string(&select.project_value(&value)).unwrap_or_default();
+    rewrite_upsert_data(body, &projected)
+}
+
 pub type SharedEngine = Arc<tokio::sync::RwLock<Engine>>;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::doc::merge;
+    use serde_json::Map;
 
     fn engine(retention: usize) -> Engine {
         Engine::new(
@@ -4310,6 +4462,86 @@ mod tests {
             })
             .collect();
         assert_eq!(ops, vec!["UPSERT:b", "REMOVE:b"]);
+    }
+
+    #[test]
+    fn field_select_projects_snapshot_and_live_updates() {
+        let mut eng = engine(1000);
+        let (tx, mut rx) = mpsc::channel(64);
+        let accepted = eng
+            .subscribe(
+                "s".into(),
+                Filter::match_all(),
+                SubscribeOptions {
+                    select: Some(
+                        FieldSelect::negotiate(&["/symbol".into(), "/quantity".into()], true)
+                            .unwrap(),
+                    ),
+                    ..SubscribeOptions::default()
+                },
+                "r",
+                Some(DeliverySink::Wire(tx)),
+                None,
+            )
+            .unwrap()
+            .into_iter()
+            .map(|f| f.render().to_value())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            accepted[0]["select"],
+            json!(["/orderId", "/symbol", "/quantity"])
+        );
+        let padding = "x".repeat(4096);
+        eng.publish(
+            "k".into(),
+            Some(json!({
+                "orderId": "k",
+                "symbol": "AAA",
+                "quantity": 10,
+                "notes": padding,
+            })),
+            false,
+            None,
+            "1",
+        )
+        .unwrap();
+        let live = drain(&mut rx)
+            .into_iter()
+            .find(|f| f["op"] == "UPSERT")
+            .unwrap();
+        let data = &live["data"];
+        assert_eq!(data["symbol"], "AAA");
+        assert_eq!(data["quantity"], 10);
+        assert!(data.get("notes").is_none());
+        let bytes = serde_json::to_string(&live).unwrap();
+        assert!(bytes.len() < 300, "projected frame was {bytes}");
+    }
+
+    #[test]
+    fn delta_stream_matches_value_delta_bytes() {
+        let mut base = Map::new();
+        for i in 0..128 {
+            base.insert(format!("f{i:03}"), json!(format!("v{i}")));
+        }
+        base.insert("orderId".into(), json!("K"));
+        base.insert("qty".into(), json!(1));
+        let row = OrderRow {
+            key: "K".into(),
+            region: "EMEA".into(),
+            status: "NEW".into(),
+            filled: Some(0),
+        };
+        let (doc, _) = merge("K", &row, None, Some(Value::Object(base)));
+        let (doc2, prior2) = merge(
+            "K",
+            &row,
+            Some(doc),
+            Some(json!({"f007": "changed", "qty": 2})),
+        );
+        let baseline = serde_json::to_vec(&prior2.delta(&doc2).unwrap()).unwrap();
+        let mut streamed = Vec::new();
+        prior2.write_delta_json(&doc2, None, &mut streamed).unwrap();
+        assert_eq!(streamed, baseline);
     }
 
     #[test]

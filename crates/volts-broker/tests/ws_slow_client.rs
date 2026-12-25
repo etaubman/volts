@@ -170,12 +170,7 @@ async fn drop_newest_default_keeps_the_session_and_reports_gaps() {
     let dropped = slow_counter(&rt, |c| &c.dropped_newest);
     assert!(dropped > 0);
     assert_eq!(n + dropped, MESSAGES);
-    let tail_missing = got.upserts.last().map(|u| u.1) != Some(MESSAGES - 1);
-    let has_dseq_gap = got.upserts.windows(2).any(|w| w[1].0 > w[0].0 + 1);
-    assert!(
-        has_dseq_gap || tail_missing,
-        "drops must appear as dseq gaps or a missing final message"
-    );
+    assert_ne!(got.upserts.last().map(|u| u.1), Some(MESSAGES - 1));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

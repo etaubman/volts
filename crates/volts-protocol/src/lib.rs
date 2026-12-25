@@ -26,6 +26,7 @@ mod binary;
 mod limits;
 mod message;
 mod profiles;
+pub mod scan;
 pub mod wave9;
 
 #[cfg(test)]

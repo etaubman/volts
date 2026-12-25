@@ -57,7 +57,7 @@ For retry-safe publishing, supply both `producerId` and `producerSeq` on the fir
 - Start with `mode:"snapshot_live"` and an optional filter such as `"where":"/status = 'WORKING'"`. Use `snapshot:false` for future changes alone, or a [bookmark](#bookmarks) to recover a saved state.
 - Use `delta:true` only with a versioned local map. See [Deltas](#deltas).
 - Use `mode:"latest"` or `mode:"conflated"` for a latest-value display. The default window is 50 ms. `conflationMs`, `conflationKey` and `conflationMaxKeys` configure the window, grouping paths and key bound.
-- Choose a [slow-consumer policy](#slow-consumers) explicitly when gaps matter. The live subscription path accepts `select` but delivers full rows. Project fields in the client.
+- Choose a [slow-consumer policy](#slow-consumers) explicitly when gaps matter. `select` negotiates top-level field projection; the broker echoes accepted paths on `ACCEPTED` and applies them on snapshot, replay and live delivery. Unsupported paths fail when `selectStrict` is true (the default).
 
 ## Leadership, fencing and sync-ack
 
