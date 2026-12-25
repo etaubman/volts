@@ -841,8 +841,15 @@ pub const SOW_HISTORY_PRUNE_BUDGET: usize = 2_048;
 /// replicas alike (replicas keep the primary's deadlines but never fire them).
 #[derive(Debug, Default)]
 struct ExpiryTimers {
-    by_key: HashMap<String, (Instant, u64)>,
-    due: std::collections::BTreeSet<(Instant, u64, String)>,
+    by_key: HashMap<Arc<str>, (Instant, u64)>,
+    due: std::collections::BTreeSet<ExpiryTimer>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct ExpiryTimer {
+    at: Instant,
+    version: u64,
+    key: Arc<str>,
 }
 
 impl ExpiryTimers {
@@ -850,7 +857,6 @@ impl ExpiryTimers {
         self.by_key.len()
     }
 
-    #[cfg(test)]
     fn is_empty(&self) -> bool {
         self.by_key.is_empty()
     }
@@ -860,39 +866,68 @@ impl ExpiryTimers {
         self.due.clear();
     }
 
-    fn set(&mut self, key: &str, at: Instant, version: u64) {
-        if let Some((old_at, old_version)) = self.by_key.insert(key.to_string(), (at, version)) {
-            self.due.remove(&(old_at, old_version, key.to_string()));
+    fn intern_key(&mut self, key: &str) -> Arc<str> {
+        if let Some(entry) = self.by_key.get_key_value(key) {
+            return entry.0.clone();
         }
-        self.due.insert((at, version, key.to_string()));
+        Arc::from(key)
     }
 
-    fn cancel(&mut self, key: &str) {
-        if let Some((at, version)) = self.by_key.remove(key) {
-            self.due.remove(&(at, version, key.to_string()));
+    fn set(&mut self, key: &str, at: Instant, version: u64) -> bool {
+        let key = self.intern_key(key);
+        let changed = if let Some(&(old_at, old_version)) = self.by_key.get(key.as_ref()) {
+            old_at != at || old_version != version
+        } else {
+            true
+        };
+        if let Some((old_at, old_version)) = self.by_key.insert(key.clone(), (at, version)) {
+            self.due.remove(&ExpiryTimer {
+                at: old_at,
+                version: old_version,
+                key: key.clone(),
+            });
+        }
+        self.due.insert(ExpiryTimer { at, version, key });
+        changed
+    }
+
+    fn cancel(&mut self, key: &str) -> bool {
+        if let Some((k, (at, version))) = self.by_key.remove_entry(key) {
+            self.due.remove(&ExpiryTimer {
+                at,
+                version,
+                key: k,
+            });
+            true
+        } else {
+            false
         }
     }
 
     fn next_due(&self, now: Instant) -> bool {
-        self.due.first().is_some_and(|(at, _, _)| *at <= now)
+        self.due.first().is_some_and(|t| t.at <= now)
+    }
+
+    fn earliest_deadline(&self) -> Option<Instant> {
+        self.due.first().map(|t| t.at)
     }
 
     /// Up to `limit` due `(key, version)` timers, earliest first, removed from the set.
     fn take_due(&mut self, now: Instant, limit: usize) -> Vec<(String, u64)> {
         let mut out = Vec::new();
         while out.len() < limit && self.next_due(now) {
-            let Some((_, version, key)) = self.due.pop_first() else {
+            let Some(entry) = self.due.pop_first() else {
                 break;
             };
-            self.by_key.remove(&key);
-            out.push((key, version));
+            self.by_key.remove(entry.key.as_ref());
+            out.push((entry.key.to_string(), entry.version));
         }
         out
     }
 
     #[cfg(test)]
     fn peek(&self) -> Option<(Instant, u64, &str)> {
-        self.due.first().map(|(at, v, k)| (*at, *v, k.as_str()))
+        self.due.first().map(|t| (t.at, t.version, t.key.as_ref()))
     }
 }
 
@@ -1264,6 +1299,8 @@ pub struct Engine {
     /// This topic is the join's right side: its commits are recorded in `join_feed`.
     join_right: bool,
     join_cursor: FeedCursor,
+    /// Bumped when timer-driven work or its next deadline may have changed.
+    timer_schedule_gen: u64,
 }
 
 /// Client producer identity of a write (`producerId`, `producerSeq`).
@@ -1367,7 +1404,75 @@ impl Engine {
             join_feed: None,
             join_right: false,
             join_cursor: FeedCursor::default(),
+            timer_schedule_gen: 0,
         }
+    }
+
+    fn note_timer_schedule_change(&mut self) {
+        self.timer_schedule_gen = self.timer_schedule_gen.wrapping_add(1);
+    }
+
+    fn expiry_set(&mut self, key: &str, at: Instant, version: u64) {
+        if self.expiry.set(key, at, version) {
+            self.note_timer_schedule_change();
+        }
+    }
+
+    fn expiry_cancel(&mut self, key: &str) {
+        if self.expiry.cancel(key) {
+            self.note_timer_schedule_change();
+        }
+    }
+
+    fn expiry_clear(&mut self) {
+        if !self.expiry.is_empty() {
+            self.expiry.clear();
+            self.note_timer_schedule_change();
+        }
+    }
+
+    /// Generation for the deadline-driven engine ticker; rechecked after arming.
+    pub(crate) fn timer_schedule_generation(&self) -> u64 {
+        self.timer_schedule_gen
+    }
+
+    /// When [`Engine::tick`] next has timer-related work, or `None` when idle.
+    pub(crate) fn scheduled_tick_at(&self, now: Instant) -> Option<Instant> {
+        let mut next = None;
+        let mut note = |t: Instant| {
+            if t <= now {
+                next = Some(now);
+            } else {
+                next = Some(next.map_or(t, |n: Instant| n.min(t)));
+            }
+        };
+        if self.join_feed_pending() || self.sow_index.is_building() {
+            return Some(now);
+        }
+        for slot in self.slots.iter().flatten() {
+            if slot.slow.backlog_len() > 0 {
+                return Some(now);
+            }
+            if slot.snapshot.is_none() {
+                if let Some(c) = slot.conflate.as_ref() {
+                    if c.is_closed() || c.len() > 0 {
+                        return Some(now);
+                    }
+                    if let Some(at) = c.window_closes_at() {
+                        note(at);
+                    }
+                }
+            }
+        }
+        if !self.follower {
+            if self.expiry.next_due(now) {
+                return Some(now);
+            }
+            if let Some(at) = self.expiry.earliest_deadline() {
+                note(at);
+            }
+        }
+        next
     }
 
     /// Attach the shared join right side. The right topic records every commit in the
@@ -1532,11 +1637,17 @@ impl Engine {
         }
         let (now, now_ns) = (Instant::now(), DurableLane::now_ns());
         let store = self.state.inner();
-        for (key, at_ns) in extras.expire_at_ns {
-            if let Some(&version) = store.versions.get(&key) {
+        let restore_expiry: Vec<_> = extras
+            .expire_at_ns
+            .into_iter()
+            .filter_map(|(key, at_ns)| {
+                let version = *store.versions.get(&key)?;
                 let wait = Duration::from_nanos(at_ns.saturating_sub(now_ns));
-                self.expiry.set(&key, now + wait, version);
-            }
+                Some((key, now + wait, version))
+            })
+            .collect();
+        for (key, at, version) in restore_expiry {
+            self.expiry_set(&key, at, version);
         }
         if self.views_active {
             self.rebuild_live_views();
@@ -1915,7 +2026,7 @@ impl Engine {
         self.payloads.clear();
         self.key_handles.clear();
         self.sow_index.clear();
-        self.expiry.clear();
+        self.expiry_clear();
         self.commit_times.clear();
     }
 
@@ -2059,6 +2170,7 @@ impl Engine {
         if due.is_empty() {
             return;
         }
+        self.note_timer_schedule_change();
         self.begin_wal_batch();
         for (key, version) in due {
             if self.state.version_of(&key) != Some(version) {
@@ -3169,7 +3281,7 @@ impl Engine {
         self.live_views = LiveViewStack::default();
         self.view_build = None;
         self.sow_index = SowIndexes::default();
-        self.expiry.clear();
+        self.expiry_clear();
         self.volatile_log = self.fresh_volatile_log();
         self.restore_extras(extras);
         Ok(())
@@ -3381,8 +3493,10 @@ impl Engine {
             self.key_handles.remove(&key);
         }
         match expiration {
-            Some(ttl) if !removed => self.expiry.set(key.as_ref(), Instant::now() + ttl, offset),
-            _ => self.expiry.cancel(key.as_ref()),
+            Some(ttl) if !removed => {
+                self.expiry_set(key.as_ref(), Instant::now() + ttl, offset);
+            }
+            _ => self.expiry_cancel(key.as_ref()),
         }
         self.counters.committed.fetch_add(1, Ordering::Relaxed);
         note_ai_publish(
@@ -5159,6 +5273,37 @@ mod tests {
         assert!(replica.state.row("kept").is_some(), "no stale removal");
         assert_eq!(replica.expiry.len(), 4);
         assert_eq!(replica.stats()["pendingExpirations"], 4);
+    }
+
+    #[test]
+    fn expiry_ttl_refresh_reuses_key_storage_and_keeps_one_timer() {
+        let mut eng = engine(1000);
+        let ms = |n| Some(Duration::from_millis(n));
+        put(&mut eng, "busy", json!({}), ms(50));
+        let key_ptr = eng.expiry.peek().map(|(_, _, k)| k as *const str);
+        put(&mut eng, "busy", json!({"n": 1}), ms(40));
+        put(&mut eng, "busy", json!({"n": 2}), ms(30));
+        assert_eq!(eng.expiry.len(), 1);
+        assert!(
+            eng.expiry
+                .peek()
+                .is_some_and(|(_, _, k)| Some(k as *const str) == key_ptr),
+            "refresh should reuse the interned key"
+        );
+        put(&mut eng, "other", json!({}), ms(10));
+        assert_eq!(eng.expiry.len(), 2);
+        eng.publish("busy".into(), None, true, None, "d").unwrap();
+        assert_eq!(eng.expiry.len(), 1);
+        let soon = Instant::now() + Duration::from_millis(15);
+        assert!(eng.scheduled_tick_at(Instant::now()).unwrap() <= soon);
+        assert!(eng.scheduled_tick_at(soon).unwrap() <= soon);
+    }
+
+    #[test]
+    fn scheduled_tick_idle_when_no_timers_or_conflation() {
+        let eng = engine(1000);
+        assert!(eng.scheduled_tick_at(Instant::now()).is_none());
+        assert!(!eng.needs_tick());
     }
 
     #[test]

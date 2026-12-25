@@ -91,6 +91,14 @@ impl Conflator {
         first.is_some_and(|(offset, _)| *offset <= self.closed_through)
     }
 
+    /// When the open window closes if nothing else ends it first.
+    pub(crate) fn window_closes_at(&self) -> Option<Instant> {
+        if self.is_closed() || self.open_keys == 0 {
+            return None;
+        }
+        self.opened.map(|t| t + self.window)
+    }
+
     /// Whether there is something to send at `now`; closes the window when it is due or
     /// full and the previous one has been sent.
     pub fn poll(&mut self, now: Instant) -> bool {
