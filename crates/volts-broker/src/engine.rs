@@ -55,7 +55,6 @@ use crate::subscriber_schedule::{slot_drain_runnable, slot_tick_work, Subscriber
 use crate::view_build::{RightSide, ViewBuild};
 mod direct_range_replay;
 mod memory_replay;
-mod range_index;
 mod replay_config;
 mod replay_reference;
 mod replay_trace;
@@ -66,7 +65,6 @@ use memory_replay::{
     subscription_memory_replay_fast, MemoryReplayOp, ReplayMembership, MEMORY_REPLAY_CHUNK_BYTES,
     MEMORY_REPLAY_SCAN_CHUNK,
 };
-use range_index::MemoryRangeIndex;
 use replay_config::direct_range_replay_enabled;
 use volts_storage::extras::{ProducerCheck, ProducerWindow, RowExtras, CLIENT_PRODUCER_PREFIX};
 use volts_storage::format::{EncodedJson, EntryExtras, JournalEntry, JournalOutcome};
@@ -1632,8 +1630,6 @@ pub struct Engine {
     view_row_preimages: HashMap<Arc<str>, Option<Value>>,
     shared_fanout: SharedOrderedFanout,
     subscriber_schedule: SubscriberSchedule,
-    /// Pre-built session-independent replay bodies for match-all fast replay (#171).
-    memory_range_index: MemoryRangeIndex,
 }
 
 fn shared_delivery_foreground() -> Option<DrainBudget> {
@@ -1752,7 +1748,6 @@ impl Engine {
             view_row_preimages: HashMap::new(),
             shared_fanout: SharedOrderedFanout::default(),
             subscriber_schedule: SubscriberSchedule::default(),
-            memory_range_index: MemoryRangeIndex::default(),
         }
     }
 
@@ -2435,7 +2430,6 @@ impl Engine {
         self.state_epoch += 1;
         self.generation = new_generation;
         self.volatile_log = self.fresh_volatile_log();
-        self.memory_range_index.clear();
         self.slots.clear();
         self.live_subscriptions.store(0, Ordering::Release);
         self.free_slots.clear();
@@ -3695,7 +3689,6 @@ impl Engine {
                 let scan_cap = 1.max(budget.min(MEMORY_REPLAY_SCAN_CHUNK));
                 let used_direct = direct_range_replay_enabled()
                     && capture_direct_chunk(
-                        &self.memory_range_index,
                         log,
                         &mut cursor.membership,
                         cursor.through,
@@ -4137,7 +4130,6 @@ impl Engine {
         self.sow_index = SowIndexes::default();
         self.expiry_clear();
         self.volatile_log = self.fresh_volatile_log();
-        self.memory_range_index.clear();
         self.restore_extras(extras);
         Ok(())
     }
@@ -4329,13 +4321,6 @@ impl Engine {
             .saturating_add(key.len() as u64);
         self.volatile_log
             .append_with_payload(offset, mutation, entry_text, prev_version);
-        if direct_range_replay_enabled() {
-            if let Some(entry) = self.volatile_log.get(offset) {
-                self.memory_range_index.ingest_retained(entry);
-            }
-            self.memory_range_index
-                .trim_to_floor(self.volatile_log.retention_floor());
-        }
         self.apply_retention_bounds();
         let window_start = self.volatile_log.earliest_retained().unwrap_or(offset);
         self.commit_times.record(committed_at, offset, window_start);

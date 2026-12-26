@@ -21,10 +21,9 @@ impl PreparedDocument {
         Ok(Self { text })
     }
 
-    /// Encode `value` once and verify the result is a single JSON value.
+    /// Encode `value` once. Output is valid JSON by construction (no re-parse on the hot path).
     pub fn from_value(value: &Value, specialized: bool) -> serde_json::Result<Self> {
         let text = encode_compact_json(value, specialized)?;
-        serde_json::from_str::<&serde_json::value::RawValue>(&text)?;
         Ok(Self { text: text.into() })
     }
 
