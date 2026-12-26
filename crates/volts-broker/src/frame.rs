@@ -12,9 +12,14 @@ use std::sync::{Arc, Mutex, OnceLock};
 use serde_json::Value;
 use volts_views::{view_checksum, GroupImage};
 
-/// Bodies at least this large are written from the shared buffer with a vectored write
-/// instead of being copied into the session's coalescing buffer.
+/// Legacy fixed body-reference threshold used by unit tests and backwards-compatible paths.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) const VECTORED_BODY_BYTES: usize = 16 * 1024;
+
+/// Body-reference sweep points for per-transport egress (issue D6).
+pub(crate) const BODY_REF_4K: usize = 4 * 1024;
+pub(crate) const BODY_REF_16K: usize = 16 * 1024;
+pub(crate) const BODY_REF_64K: usize = 64 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct OutFrame {
