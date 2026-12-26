@@ -9,13 +9,14 @@ use crate::chunked::ChunkedDeque;
 use crate::filter::Filter;
 use crate::oracle::{AppliedTransition, RemovalReason};
 use crate::patch::apply_patch_ops;
+use crate::primary_table::PrimaryTable;
 use crate::record::{OrderRow, StateMutation};
 
 /// Authoritative keyed partition state (single owner, partition 0).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct OwnerStore {
     pub committed_offset: u64,
-    pub primary: BTreeMap<String, OrderRow>,
+    pub primary: PrimaryTable,
     pub versions: BTreeMap<String, u64>,
     pub applied_offsets: BTreeMap<u64, ()>,
     /// Pending expirations: key -> scheduled version (stale timers invalidated on replace).
@@ -118,7 +119,7 @@ impl OwnerStore {
     ) -> Option<String> {
         use std::ops::Bound;
         let after = after.map_or(Bound::Unbounded, Bound::Excluded);
-        let mut last: Option<&String> = None;
+        let mut last: Option<String> = None;
         for (n, (key, row)) in self
             .primary
             .range::<str, _>((after, Bound::Unbounded))
@@ -128,12 +129,12 @@ impl OwnerStore {
                 return None;
             }
             if n == max_keys.max(1) {
-                return last.cloned();
+                return last;
             }
             if filter.matches(row) {
                 out.push(row.clone());
             }
-            last = Some(key);
+            last = Some(key.clone());
         }
         None
     }
@@ -142,7 +143,8 @@ impl OwnerStore {
         // `primary` iterates in key order.
         let rows: Vec<_> = self
             .primary
-            .values()
+            .iter()
+            .map(|(_, r)| r)
             .filter(|r| filter.matches(r))
             .cloned()
             .collect();
@@ -563,7 +565,7 @@ impl OwnerStore {
         self.by_version = self
             .versions
             .iter()
-            .filter(|(k, _)| self.primary.contains_key(*k))
+            .filter(|(k, _)| self.primary.contains_key(k))
             .map(|(k, v)| (*v, k.clone()))
             .collect();
         self.by_version_kept = VersionIndex::Complete;
@@ -630,12 +632,9 @@ fn prepare_patch(
     Ok(Some(PreparedMutation::Replace(next)))
 }
 
-pub fn digest_state(
-    primary: &BTreeMap<String, OrderRow>,
-    versions: &BTreeMap<String, u64>,
-) -> String {
+pub fn digest_state(primary: &PrimaryTable, versions: &BTreeMap<String, u64>) -> String {
     let mut hasher = Sha256::new();
-    for (k, row) in primary {
+    for (k, row) in primary.iter() {
         hasher.update(k.as_bytes());
         hasher.update(row.key.as_bytes());
         hasher.update(row.region.as_bytes());

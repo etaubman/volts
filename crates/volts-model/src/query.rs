@@ -212,7 +212,7 @@ impl IndexedStore {
 
     fn reindex_key_field_prefixes(&mut self) {
         self.prefix.clear();
-        for (key, row) in &self.inner.primary {
+        for (key, row) in self.inner.primary.iter() {
             for prefix_len in 1..=row.region.len().min(8) {
                 if let Some(p) = row.region.get(..prefix_len) {
                     self.prefix
@@ -355,7 +355,7 @@ impl IndexedStore {
 
     pub fn scan_candidates(&self, filter: &Filter) -> BTreeSet<String> {
         let mut out = BTreeSet::new();
-        for row in self.inner.primary.values() {
+        for (_, row) in self.inner.primary.iter() {
             if filter.matches(row) {
                 out.insert(row.key.clone());
             }
