@@ -16,6 +16,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use serde_json::Value;
 use volts_views::{view_checksum, GroupImage};
 
+use crate::wire_pool;
+
 /// Legacy fixed body-reference threshold used by unit tests and backwards-compatible paths.
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) const VECTORED_BODY_BYTES: usize = 16 * 1024;
@@ -860,9 +862,7 @@ pub(crate) fn upsert_body(offset: u64, key_json: &str, doc: &Value, delta: bool)
     let mut buf = upsert_head(offset, key_json, delta.then_some(0), 0);
     let _ = serde_json::to_writer(&mut buf, doc);
     buf.push(b'}');
-    String::from_utf8(buf)
-        .unwrap_or_else(|_| "\"data\":null}".into())
-        .into()
+    wire_pool::freeze_utf8(buf, "\"data\":null}")
 }
 
 /// Delta UPSERT tail naming the version it applies to:
@@ -880,9 +880,7 @@ pub(crate) fn delta_body_raw(offset: u64, key_json: &str, data: &[u8], prev: u64
     let mut buf = upsert_head(offset, key_json, Some(prev), data.len());
     buf.extend_from_slice(data);
     buf.push(b'}');
-    String::from_utf8(buf)
-        .unwrap_or_else(|_| "\"data\":null}".into())
-        .into()
+    wire_pool::freeze_utf8(buf, "\"data\":null}")
 }
 
 /// [`upsert_body`] for a document already serialized as compact JSON.
@@ -895,14 +893,12 @@ pub(crate) fn upsert_body_raw(
     let mut buf = upsert_head(offset, key_json, delta.then_some(0), doc_json.len());
     buf.extend_from_slice(doc_json.as_bytes());
     buf.push(b'}');
-    String::from_utf8(buf)
-        .unwrap_or_else(|_| "\"data\":null}".into())
-        .into()
+    wire_pool::freeze_utf8(buf, "\"data\":null}")
 }
 
 /// `prev`: `Some` for a delta; a non-zero value names the version the delta applies to.
 fn upsert_head(offset: u64, key_json: &str, prev: Option<u64>, extra: usize) -> Vec<u8> {
-    let mut buf: Vec<u8> = Vec::with_capacity(96 + key_json.len() + extra);
+    let mut buf: Vec<u8> = wire_pool::acquire(96 + key_json.len() + extra);
     let mut off = itoa::Buffer::new();
     let off = off.format(offset);
     buf.extend_from_slice(b"\"p\":0,\"offset\":\"");
@@ -924,7 +920,9 @@ fn upsert_head(offset: u64, key_json: &str, prev: Option<u64>, extra: usize) -> 
 }
 
 pub(crate) fn remove_body(offset: u64, key_json: &str, reason: &str) -> Arc<str> {
-    let mut s = String::with_capacity(64 + key_json.len());
+    let cap = 64 + key_json.len() + reason.len();
+    let buf = wire_pool::acquire(cap);
+    let mut s = String::from_utf8(buf).expect("pooled scratch is empty utf-8");
     s.push_str("\"p\":0,\"offset\":\"");
     push_u64(&mut s, offset);
     s.push_str("\",\"key\":");
@@ -932,7 +930,7 @@ pub(crate) fn remove_body(offset: u64, key_json: &str, reason: &str) -> Arc<str>
     s.push_str(",\"reason\":\"");
     s.push_str(reason);
     s.push_str("\"}");
-    s.into()
+    wire_pool::freeze_utf8(s.into_bytes(), "\"reason\":\"error\"}")
 }
 
 #[cfg(test)]
@@ -1327,5 +1325,41 @@ mod tests {
             OutFrame::from_text(text.clone()).write_ws(&mut out, VECTORED_BODY_BYTES),
             WsChunk::Owned(t) if t == text
         ));
+    }
+
+    #[test]
+    fn wire_body_pool_preserves_frame_bytes() {
+        use crate::wire_pool;
+
+        fn build_bodies() -> [Arc<str>; 3] {
+            [
+                upsert_body(42, "\"k\"", &json!({"z": 1}), false),
+                delta_body_raw(9, "\"k\"", br#"{"px":2}"#, 7),
+                remove_body(5, "\"k\"", "FILTER_EXIT"),
+            ]
+        }
+
+        wire_pool::set_pool_enabled_for_test(Some(true));
+        wire_pool::reset_for_test();
+        let pooled = build_bodies();
+
+        wire_pool::set_pool_enabled_for_test(Some(false));
+        wire_pool::reset_for_test();
+        let direct = build_bodies();
+
+        for (i, name) in ["upsert", "delta", "remove"].iter().enumerate() {
+            assert_eq!(&*pooled[i], &*direct[i], "{name}: body parity");
+            let sid: Arc<str> = json_string("s").into();
+            let delivery: Arc<str> = Arc::from("s");
+            let wire = SubscriptionWireIdentity::intern(&sid, &delivery, 1);
+            let frame_pool = OutFrame::upsert_wire(&wire, 3, pooled[i].clone(), "k".into());
+            let frame_direct = OutFrame::upsert_wire(&wire, 3, direct[i].clone(), "k".into());
+            assert_eq!(
+                frame_pool.into_text(),
+                frame_direct.into_text(),
+                "{name}: frame"
+            );
+        }
+        wire_pool::reset_for_test();
     }
 }

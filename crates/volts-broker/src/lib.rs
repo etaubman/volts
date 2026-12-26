@@ -71,6 +71,7 @@ mod view_build;
 mod view_filter;
 pub mod wal_lane;
 mod wal_sync;
+mod wire_pool;
 mod ws_inbound;
 pub mod ws_io;
 pub use ws_inbound::decode_inbound_message;
