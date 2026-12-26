@@ -157,6 +157,7 @@ impl SessionWireRing {
 
     fn close(&self) {
         self.closed.store(true, Ordering::Release);
+        self.wake.notify_one();
         self.wake.notify_waiters();
     }
 
@@ -219,6 +220,14 @@ impl WireHandoffProducer {
     }
 }
 
+impl Drop for WireHandoffProducer {
+    fn drop(&mut self) {
+        if let Self::Ring(ring) = self {
+            ring.close();
+        }
+    }
+}
+
 /// Consumer end of a session wire lane (MPSC channel or single-owner ring).
 #[derive(Debug)]
 pub(crate) enum WireQueueHandoffRx {
@@ -269,6 +278,14 @@ impl WireQueueHandoffRx {
                 Self::Ring(ring) => ring.wake(),
             };
             wake.notified().await;
+        }
+    }
+}
+
+impl Drop for WireQueueHandoffRx {
+    fn drop(&mut self) {
+        if let Self::Ring(ring) = self {
+            ring.close();
         }
     }
 }
@@ -2835,6 +2852,29 @@ mod tests {
             }
             assert_eq!(order, vec!['1', '2', '3']);
         });
+    }
+
+    #[tokio::test]
+    async fn session_ring_drop_lane_wakes_awaiting_recv_item() {
+        std::env::set_var("VOLTS_SESSION_RING_HANDOFF", "1");
+        let (lane, mut rx) = WireQueueLane::pair(4, DEFAULT_TOPIC_HOLD_BYTES);
+        let waiter = tokio::spawn(async move { rx.recv_item().await });
+        drop(lane);
+        let got = tokio::time::timeout(std::time::Duration::from_secs(1), waiter)
+            .await
+            .expect("recv_item must not hang after producer drop")
+            .expect("join");
+        assert!(got.is_none());
+        std::env::remove_var("VOLTS_SESSION_RING_HANDOFF");
+    }
+
+    #[test]
+    fn session_ring_drop_rx_closes_lane_handoff() {
+        std::env::set_var("VOLTS_SESSION_RING_HANDOFF", "1");
+        let (lane, rx) = WireQueueLane::pair(4, DEFAULT_TOPIC_HOLD_BYTES);
+        drop(rx);
+        assert!(lane.is_handoff_closed());
+        std::env::remove_var("VOLTS_SESSION_RING_HANDOFF");
     }
 
     #[test]
