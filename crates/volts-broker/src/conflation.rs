@@ -10,6 +10,9 @@ use std::time::{Duration, Instant};
 
 use crate::engine::ConflationOptions;
 use crate::frame::ChangeBody;
+use crate::runtime_tuning::{
+    bounded_conflation_close, bounded_conflation_min_keys, conflation_close_slice,
+};
 
 #[derive(Debug)]
 struct Conflated {
@@ -33,6 +36,10 @@ pub(crate) struct Conflator {
     draining: BTreeMap<u64, Conflated>,
     /// Open window: one live change per conflation key.
     active: HashMap<Arc<str>, Conflated>,
+    /// Latest offset per key in the open window (bounded close path).
+    active_order: BTreeMap<u64, Arc<str>>,
+    /// Incremental close from `active` into `draining` is in progress.
+    close_in_progress: bool,
     /// Changes up to this offset belong to the closed window being drained.
     closed_through: u64,
 }
@@ -47,6 +54,8 @@ impl Conflator {
             opened: None,
             draining: BTreeMap::new(),
             active: HashMap::new(),
+            active_order: BTreeMap::new(),
+            close_in_progress: false,
             closed_through: 0,
         }
     }
@@ -57,8 +66,28 @@ impl Conflator {
     }
 
     /// Distinct keys in the open window.
-    fn open_keys(&self) -> usize {
+    pub(crate) fn open_keys(&self) -> usize {
         self.active.len()
+    }
+
+    pub(crate) fn is_close_in_progress(&self) -> bool {
+        self.close_in_progress
+    }
+
+    pub(crate) fn has_sendable(&self) -> bool {
+        self.is_closed()
+    }
+
+    fn maintain_active_order(&mut self, ckey: &Arc<str>, offset: u64, replaced: Option<u64>) {
+        if !bounded_conflation_close() {
+            return;
+        }
+        if let Some(old_off) = replaced {
+            if self.active_order.get(&old_off).is_some_and(|k| k == ckey) {
+                self.active_order.remove(&old_off);
+            }
+        }
+        self.active_order.insert(offset, ckey.clone());
     }
 
     /// Add the change to `key` committed last; returns the change it replaced.
@@ -70,6 +99,7 @@ impl Conflator {
         now: Instant,
     ) -> Option<ChangeBody> {
         self.opened.get_or_insert(now);
+        let offset = change.offset;
         let held = Conflated {
             _ckey: ckey.clone(),
             key: key.clone(),
@@ -78,9 +108,13 @@ impl Conflator {
         match self.active.insert(ckey.clone(), held) {
             Some(old) => {
                 self.collapsed += 1;
+                self.maintain_active_order(ckey, offset, Some(old.change.offset));
                 Some(old.change)
             }
-            None => None,
+            None => {
+                self.maintain_active_order(ckey, offset, None);
+                None
+            }
         }
     }
 
@@ -92,10 +126,61 @@ impl Conflator {
 
     /// When the open window closes if nothing else ends it first.
     pub(crate) fn window_closes_at(&self) -> Option<Instant> {
-        if self.is_closed() || self.open_keys() == 0 {
+        if self.is_closed() || self.close_in_progress || self.open_keys() == 0 {
             return None;
         }
         self.opened.map(|t| t + self.window)
+    }
+
+    fn use_incremental_close(&self) -> bool {
+        bounded_conflation_close() && self.open_keys() >= bounded_conflation_min_keys()
+    }
+
+    fn begin_window_close(&mut self, full: bool) {
+        self.early_flushes += u64::from(full);
+        self.closed_through = self
+            .active
+            .values()
+            .map(|c| c.change.offset)
+            .max()
+            .unwrap_or(self.closed_through);
+        if self.use_incremental_close() {
+            self.close_in_progress = true;
+            self.opened = None;
+        } else {
+            for (_, held) in self.active.drain() {
+                self.draining.insert(held.change.offset, held);
+            }
+            self.active_order.clear();
+            self.opened = None;
+        }
+    }
+
+    fn advance_incremental_close(&mut self) -> bool {
+        let slice = conflation_close_slice();
+        let mut moved = 0usize;
+        while moved < slice {
+            let Some((&off, ckey)) = self.active_order.first_key_value() else {
+                self.close_in_progress = false;
+                self.active.clear();
+                return self.is_closed();
+            };
+            if off > self.closed_through {
+                self.close_in_progress = false;
+                break;
+            }
+            let ckey = ckey.clone();
+            self.active_order.remove(&off);
+            if let Some(held) = self.active.remove(&ckey) {
+                self.draining.insert(off, held);
+                moved += 1;
+            }
+        }
+        if self.active_order.is_empty() {
+            self.close_in_progress = false;
+            self.active.clear();
+        }
+        self.is_closed() || self.close_in_progress
     }
 
     /// Whether there is something to send at `now`; closes the window when it is due or
@@ -104,23 +189,20 @@ impl Conflator {
         if self.is_closed() {
             return true;
         }
+        if self.close_in_progress {
+            return self.advance_incremental_close();
+        }
         let full = self.open_keys() >= self.options.max_keys;
         let due = |t: Instant| now.saturating_duration_since(t) >= self.window;
         if self.open_keys() == 0 || !(full || self.opened.is_some_and(due)) {
             return false;
         }
-        self.early_flushes += u64::from(full);
-        self.closed_through = self
-            .active
-            .values()
-            .map(|c| c.change.offset)
-            .max()
-            .unwrap_or(self.closed_through);
-        for (_, held) in self.active.drain() {
-            self.draining.insert(held.change.offset, held);
+        self.begin_window_close(full);
+        if self.close_in_progress {
+            self.advance_incremental_close()
+        } else {
+            true
         }
-        self.opened = None;
-        true
     }
 
     /// The closed window's next change, oldest first.
@@ -221,5 +303,70 @@ mod tests {
         }
         assert_eq!(c.collapsed, 9_999);
         assert_eq!(c.open_keys(), 1);
+    }
+
+    fn drain_window(c: &mut Conflator, now: Instant) -> Vec<u64> {
+        let mut out = Vec::new();
+        while c.poll(now) {
+            while let Some((_, ch)) = c.next() {
+                out.push(ch.offset);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn bounded_close_matches_whole_window_for_many_keys() {
+        std::env::set_var("VOLTS_BOUNDED_CONFLATION_CLOSE", "1");
+        std::env::set_var("VOLTS_BOUNDED_CONFLATION_MIN_KEYS", "64");
+        std::env::set_var("VOLTS_CONFLATION_CLOSE_SLICE", "128");
+        for &keys in &[64usize, 4_096, 16_384] {
+            let now = Instant::now();
+            let window = Duration::from_millis(1);
+            let options = ConflationOptions {
+                max_keys: keys.saturating_mul(2),
+                ..ConflationOptions::default()
+            };
+            let mut bounded = Conflator::new(window, options.clone());
+            let mut legacy = Conflator::new(window, options);
+            for i in 0..keys as u64 {
+                let key: Arc<str> = Arc::from(format!("k{i}"));
+                let ch = change(i + 1);
+                bounded.hold(&key, &key, ch.clone(), now);
+                legacy.hold(&key, &key, ch, now);
+            }
+            std::env::set_var("VOLTS_BOUNDED_CONFLATION_CLOSE", "0");
+            let legacy_offsets = drain_window(&mut legacy, now + window);
+            std::env::set_var("VOLTS_BOUNDED_CONFLATION_CLOSE", "1");
+            let bounded_offsets = drain_window(&mut bounded, now + window);
+            assert_eq!(bounded_offsets, legacy_offsets, "keys={keys}");
+            assert!(bounded_offsets.windows(2).all(|w| w[0] < w[1]));
+        }
+        std::env::remove_var("VOLTS_BOUNDED_CONFLATION_CLOSE");
+        std::env::remove_var("VOLTS_BOUNDED_CONFLATION_MIN_KEYS");
+        std::env::remove_var("VOLTS_CONFLATION_CLOSE_SLICE");
+    }
+
+    #[test]
+    fn bounded_close_repeated_keys_collapses_like_legacy() {
+        std::env::set_var("VOLTS_BOUNDED_CONFLATION_CLOSE", "1");
+        std::env::set_var("VOLTS_BOUNDED_CONFLATION_MIN_KEYS", "8");
+        let now = Instant::now();
+        let window = Duration::from_millis(1);
+        let options = ConflationOptions {
+            max_keys: 10_000,
+            ..ConflationOptions::default()
+        };
+        let mut c = Conflator::new(window, options);
+        for round in 0..200 {
+            for slot in 0..16usize {
+                let key: Arc<str> = Arc::from(format!("k{slot}"));
+                c.hold(&key, &key, change(round * 16 + slot as u64 + 1), now);
+            }
+        }
+        let sent = drain_window(&mut c, now + window);
+        assert_eq!(sent.len(), 16);
+        std::env::remove_var("VOLTS_BOUNDED_CONFLATION_CLOSE");
+        std::env::remove_var("VOLTS_BOUNDED_CONFLATION_MIN_KEYS");
     }
 }

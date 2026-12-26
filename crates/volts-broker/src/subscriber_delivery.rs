@@ -90,6 +90,8 @@ pub(crate) struct WireQueueLane {
     legacy_only: AtomicBool,
     bytes_queued: AtomicUsize,
     max_bytes: usize,
+    /// Bumped when consumer progress may have opened send room (issue #129).
+    writable_gen: AtomicU64,
 }
 
 #[derive(Debug, Default)]
@@ -121,6 +123,7 @@ impl WireQueueLane {
             legacy_only: AtomicBool::new(false),
             bytes_queued: AtomicUsize::new(0),
             max_bytes: max_bytes.max(SESSION_BATCH_BYTE_TARGET),
+            writable_gen: AtomicU64::new(0),
         });
         (lane, rx)
     }
@@ -225,6 +228,7 @@ impl WireQueueLane {
         self.bytes_queued.fetch_add(bytes, Ordering::AcqRel);
         match self.tx.try_send(item) {
             Ok(()) => {
+                self.writable_gen.fetch_add(1, Ordering::Release);
                 if let Some(s) = stats.as_deref_mut() {
                     match logical {
                         1 => {
@@ -385,10 +389,15 @@ impl WireQueueLane {
     pub(crate) fn note_consumer_frames(&self, n: usize, bytes: usize) {
         if n > 0 {
             self.logical_queued.fetch_sub(n, Ordering::AcqRel);
+            self.writable_gen.fetch_add(1, Ordering::Release);
         }
         if bytes > 0 {
             self.bytes_queued.fetch_sub(bytes, Ordering::AcqRel);
         }
+    }
+
+    pub(crate) fn writable_generation(&self) -> u64 {
+        self.writable_gen.load(Ordering::Acquire)
     }
 }
 
@@ -570,6 +579,14 @@ impl DeliverySink {
         }
     }
 
+    pub(crate) fn capacity_generation(&self) -> u64 {
+        match self {
+            DeliverySink::Wire(tx) => tx.max_capacity().saturating_sub(tx.capacity()) as u64,
+            DeliverySink::WireQueue(lane) => lane.writable_generation(),
+            DeliverySink::Json(tx) => tx.max_capacity().saturating_sub(tx.capacity()) as u64,
+        }
+    }
+
     fn try_send(&self, frame: OutFrame) -> Result<(), TrySendError<OutFrame>> {
         match self {
             DeliverySink::Wire(tx) => tx.try_send(frame),
@@ -663,7 +680,7 @@ pub const FOREGROUND_DRAIN_FRAMES: usize = 32;
 pub const FOREGROUND_DRAIN_BYTES: usize = 32 * 1024;
 
 /// Frame and byte caps for one bounded backlog drain (engine tick or nested offer).
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DrainBudget {
     pub max_frames: usize,
     pub max_bytes: usize,
@@ -677,6 +694,19 @@ impl DrainBudget {
             max_bytes: FOREGROUND_DRAIN_BYTES,
             deadline: None,
         }
+    }
+
+    pub(crate) fn spend(&mut self, moved: DrainMoved) {
+        self.max_frames = self.max_frames.saturating_sub(moved.frames);
+        self.max_bytes = self.max_bytes.saturating_sub(moved.bytes);
+    }
+
+    pub(crate) fn exhausted(&self) -> bool {
+        self.max_frames == 0
+            || self.max_bytes == 0
+            || self
+                .deadline
+                .is_some_and(|deadline| Instant::now() >= deadline)
     }
 }
 
@@ -1351,19 +1381,29 @@ impl SlowClientState {
         topic: &str,
         frame: OutFrame,
         sink: &DeliverySink,
+        shared_budget: Option<&mut DrainBudget>,
     ) -> SlowOutcome {
         if self.disconnected {
             return SlowOutcome::Closed;
         }
         if self.backlog_len() > 0 {
             let sink_reserve = usize::from(self.catchup_len() == 0);
-            self.drain_limited(
-                outbound,
-                topic,
-                sink,
-                DrainBudget::foreground_offer(),
-                sink_reserve,
-            );
+            let budget = match shared_budget.as_deref() {
+                None => DrainBudget::foreground_offer(),
+                Some(b) if b.exhausted() => DrainBudget {
+                    max_frames: 0,
+                    max_bytes: 0,
+                    deadline: b.deadline,
+                },
+                Some(b) => *b,
+            };
+            let spend_shared = matches!(shared_budget.as_deref(), Some(b) if !b.exhausted());
+            let moved = self.drain_limited(outbound, topic, sink, budget, sink_reserve);
+            if spend_shared {
+                if let Some(b) = shared_budget {
+                    b.spend(moved);
+                }
+            }
         }
         if self.catchup_len() > 0 {
             return self.push_catchup(frame);
@@ -1536,7 +1576,7 @@ mod tests {
         let mut out = SubscriberOutbound::new(64);
         let mut slow = SlowClientState::new(policy, None);
         let outcomes = (0..offered)
-            .map(|n| slow.offer(&mut out, "orders", frame(n), &sink))
+            .map(|n| slow.offer(&mut out, "orders", frame(n), &sink, None))
             .collect();
         let mut got = Vec::new();
         loop {
@@ -1576,7 +1616,7 @@ mod tests {
         let policy = SlowClientPolicy::new(SlowClientAction::Disconnect, Some(2));
         let mut slow = SlowClientState::new(policy, Some(kick.clone()));
         let outcomes: Vec<_> = (0..5)
-            .map(|n| slow.offer(&mut out, "orders", frame(n), &sink))
+            .map(|n| slow.offer(&mut out, "orders", frame(n), &sink, None))
             .collect();
         assert_eq!(
             outcomes,
@@ -1602,11 +1642,11 @@ mod tests {
             None,
         );
         for n in 0..4 {
-            slow.offer(&mut out, "orders", frame(n), &sink);
+            slow.offer(&mut out, "orders", frame(n), &sink, None);
         }
         let mut got = vec![n_of(&rx.try_recv().unwrap())];
         assert_eq!(
-            slow.offer(&mut out, "orders", frame(4), &sink),
+            slow.offer(&mut out, "orders", frame(4), &sink, None),
             SlowOutcome::Backlogged
         );
         while got.len() < 5 {
@@ -1684,7 +1724,9 @@ mod tests {
         let outcomes: Vec<_> = changes
             .iter()
             .enumerate()
-            .map(|(n, (k, up))| slow.offer(&mut out, "orders", keyed(k, n as u64, *up), &sink))
+            .map(|(n, (k, up))| {
+                slow.offer(&mut out, "orders", keyed(k, n as u64, *up), &sink, None)
+            })
             .collect();
         assert_eq!(outcomes[0], SlowOutcome::Delivered);
         assert_eq!(outcomes[2], SlowOutcome::Backlogged);
@@ -1730,7 +1772,7 @@ mod tests {
         );
         let mut outcomes = Vec::new();
         for (n, k) in ["a", "b", "c", "b", "d"].iter().enumerate() {
-            outcomes.push(slow.offer(&mut out, "orders", keyed(k, n as u64, true), &sink));
+            outcomes.push(slow.offer(&mut out, "orders", keyed(k, n as u64, true), &sink, None));
         }
         assert_eq!(
             outcomes,
@@ -1773,14 +1815,15 @@ mod tests {
         let mut fast_out = SubscriberOutbound::new(64);
         for n in 0..100u64 {
             for (sink, _, state, out) in slow_subs.iter_mut() {
-                state.offer(out, "orders", keyed(&format!("k{n}"), n, true), sink);
+                state.offer(out, "orders", keyed(&format!("k{n}"), n, true), sink, None);
             }
             assert_eq!(
                 fast.offer(
                     &mut fast_out,
                     "orders",
                     keyed(&format!("k{n}"), n, true),
-                    &fast_sink
+                    &fast_sink,
+                    None,
                 ),
                 SlowOutcome::Delivered
             );
@@ -1835,13 +1878,13 @@ mod tests {
             for k in 0..300u64 {
                 n += 1;
                 let key = format!("q{k}");
-                slow.offer(&mut out, "td.quotes", quote(&key, n, true), &sink);
+                slow.offer(&mut out, "td.quotes", quote(&key, n, true), &sink, None);
                 book.insert(key, n);
             }
         }
         n += 1;
         assert_eq!(
-            slow.offer(&mut out, "td.quotes", quote("q7", n, false), &sink),
+            slow.offer(&mut out, "td.quotes", quote("q7", n, false), &sink, None),
             SlowOutcome::Coalesced
         );
         book.remove("q7");
@@ -1893,6 +1936,7 @@ mod tests {
                     "td.quotes",
                     quote(&format!("k{n}"), n + 1, true),
                     &sink,
+                    None,
                 )
             })
             .collect();
@@ -1915,6 +1959,7 @@ mod tests {
                     "td.quotes",
                     quote(&format!("k{n}"), n + 1, true),
                     &sink,
+                    None,
                 )
             })
             .collect();
@@ -1934,14 +1979,14 @@ mod tests {
             SlowClientPolicy::new(SlowClientAction::Conflate, None),
             None,
         );
-        slow.offer(&mut out, "orders", quote("a", 1, true), &sink);
+        slow.offer(&mut out, "orders", quote("a", 1, true), &sink, None);
         assert_eq!(
-            slow.offer(&mut out, "orders", quote("a", 2, true), &sink),
+            slow.offer(&mut out, "orders", quote("a", 2, true), &sink, None),
             SlowOutcome::Backlogged
         );
         let delta = keyed("a", 3, true).at_offset(3, true);
         assert_eq!(
-            slow.offer(&mut out, "orders", delta, &sink),
+            slow.offer(&mut out, "orders", delta, &sink, None),
             SlowOutcome::Disconnected
         );
         assert_eq!(slow.disconnect_cause, Some(DisconnectCause::DeltaResync));
@@ -1982,7 +2027,7 @@ mod tests {
         );
         slow.set_delivered_through(10);
         let outcomes: Vec<_> = (11..=16u64)
-            .map(|n| slow.offer(&mut out, "td.orders", quote("o", n, true), &sink))
+            .map(|n| slow.offer(&mut out, "td.orders", quote("o", n, true), &sink, None))
             .collect();
         assert_eq!(outcomes[4], SlowOutcome::Disconnected);
         // 11 and 12 reached the queue; 13 and 14 were backlogged and discarded.
@@ -2029,7 +2074,7 @@ mod tests {
         slow.drain(&mut out, "orders", &sink);
         // Live frames under drop_newest still wait behind the barrier instead of dropping.
         assert_eq!(
-            slow.offer(&mut out, "orders", live, &sink),
+            slow.offer(&mut out, "orders", live, &sink, None),
             SlowOutcome::Backlogged
         );
         assert_eq!(slow.catchup_len(), 7);
@@ -2055,7 +2100,7 @@ mod tests {
         assert_eq!(budget.used(), 0);
         // Once drained, live frames take the normal path again.
         assert_eq!(
-            slow.offer(&mut out, "orders", quote("k", 112, true), &sink),
+            slow.offer(&mut out, "orders", quote("k", 112, true), &sink, None),
             SlowOutcome::Delivered
         );
 
@@ -2078,15 +2123,15 @@ mod tests {
         let (tx, _rx) = mpsc::channel(1);
         let full = DeliverySink::Wire(tx);
         assert_eq!(
-            tight.offer(&mut out, "orders", quote("k", 103, true), &full),
+            tight.offer(&mut out, "orders", quote("k", 103, true), &full, None),
             SlowOutcome::Backlogged
         );
         assert_eq!(
-            tight.offer(&mut out, "orders", quote("k", 104, true), &full),
+            tight.offer(&mut out, "orders", quote("k", 104, true), &full, None),
             SlowOutcome::Backlogged
         );
         assert_eq!(
-            tight.offer(&mut out, "orders", quote("k", 105, true), &full),
+            tight.offer(&mut out, "orders", quote("k", 105, true), &full, None),
             SlowOutcome::Disconnected
         );
         assert_eq!(tight.disconnect_cause, Some(DisconnectCause::Catchup));
@@ -2151,13 +2196,13 @@ mod tests {
         );
         for n in 0..3u64 {
             assert_eq!(
-                slow.offer(&mut out, "orders", frame(n), &sink),
+                slow.offer(&mut out, "orders", frame(n), &sink, None),
                 SlowOutcome::Delivered
             );
         }
         for n in 3..=10u64 {
             assert_eq!(
-                slow.offer(&mut out, "orders", frame(n), &sink),
+                slow.offer(&mut out, "orders", frame(n), &sink, None),
                 SlowOutcome::Backlogged
             );
         }
@@ -2165,7 +2210,7 @@ mod tests {
         assert_eq!(slow.backlog_len(), 8);
         let _ = rx.try_recv().unwrap();
         assert_eq!(
-            slow.offer(&mut out, "orders", frame(100), &sink),
+            slow.offer(&mut out, "orders", frame(100), &sink, None),
             SlowOutcome::Backlogged
         );
         assert_eq!(
@@ -2184,7 +2229,13 @@ mod tests {
         let mut slow = SlowClientState::new(SlowClientPolicy::default(), None);
         for n in 0..8u64 {
             assert_eq!(
-                slow.offer(&mut out, "orders", keyed(&format!("k{n}"), n, true), &sink),
+                slow.offer(
+                    &mut out,
+                    "orders",
+                    keyed(&format!("k{n}"), n, true),
+                    &sink,
+                    None
+                ),
                 SlowOutcome::Delivered
             );
         }
@@ -2211,7 +2262,13 @@ mod tests {
         let mut out = SubscriberOutbound::new(64);
         let mut slow = SlowClientState::new(SlowClientPolicy::default(), None);
         for n in 0..3u64 {
-            slow.offer(&mut out, "orders", keyed(&format!("k{n}"), n, true), &sink);
+            slow.offer(
+                &mut out,
+                "orders",
+                keyed(&format!("k{n}"), n, true),
+                &sink,
+                None,
+            );
         }
         lane.fence_legacy_only();
         sink.flush_wire_queue();
@@ -2243,7 +2300,7 @@ mod tests {
             None,
         );
         let outcomes: Vec<_> = (0..5)
-            .map(|n| slow.offer(&mut out, "orders", frame(n), &sink))
+            .map(|n| slow.offer(&mut out, "orders", frame(n), &sink, None))
             .collect();
         assert_eq!(outcomes[0], SlowOutcome::Delivered);
         assert_eq!(outcomes[1], SlowOutcome::Delivered);
@@ -2316,7 +2373,13 @@ mod tests {
         let mut slow = SlowClientState::new(SlowClientPolicy::default(), None);
         for n in 0..count {
             assert_eq!(
-                slow.offer(&mut out, "orders", keyed(&format!("k{n}"), n, true), &sink,),
+                slow.offer(
+                    &mut out,
+                    "orders",
+                    keyed(&format!("k{n}"), n, true),
+                    &sink,
+                    None
+                ),
                 SlowOutcome::Delivered
             );
         }

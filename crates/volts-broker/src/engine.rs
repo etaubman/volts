@@ -39,6 +39,9 @@ use crate::projection::{
     rewrite_upsert_data, FieldSelect, ShapeEncodeCache, ShapeId, ShapeRegistry,
 };
 use crate::routing::SubscriptionRouter;
+use crate::runtime_tuning::{
+    foreground_hold_budget, ready_only_scheduling, shared_foreground_budget,
+};
 use crate::shared_ordered_fanout::{
     fanout_mode, policy_is_non_lossy, FanoutMode, SharedChangeEntry, SharedOrderedFanout,
 };
@@ -47,6 +50,7 @@ use crate::subscriber_delivery::{
     held_change_bytes, is_protected_topic, CatchupSegment, DeliverySink, DrainBudget, HeldChange,
     HoldBudget, SlowClientKick, SlowClientPolicy, SlowClientState, SlowOutcome, SubscriberOutbound,
 };
+use crate::subscriber_schedule::{slot_drain_runnable, slot_tick_work, SubscriberSchedule};
 use crate::view_build::{RightSide, ViewBuild};
 mod memory_replay;
 use crate::view_filter;
@@ -1595,6 +1599,15 @@ pub struct Engine {
     /// Row docs for view keys before the live view apply at the current cut.
     view_row_preimages: HashMap<Arc<str>, Option<Value>>,
     shared_fanout: SharedOrderedFanout,
+    subscriber_schedule: SubscriberSchedule,
+}
+
+fn shared_delivery_foreground() -> Option<DrainBudget> {
+    if shared_foreground_budget() {
+        Some(foreground_hold_budget())
+    } else {
+        None
+    }
 }
 
 /// Client producer identity of a write (`producerId`, `producerSeq`).
@@ -1704,6 +1717,7 @@ impl Engine {
             timer_schedule_gen: 0,
             view_row_preimages: HashMap::new(),
             shared_fanout: SharedOrderedFanout::default(),
+            subscriber_schedule: SubscriberSchedule::default(),
         }
     }
 
@@ -1748,17 +1762,46 @@ impl Engine {
         if self.join_feed_pending() || self.sow_index.is_building() {
             return Some(now);
         }
-        for slot in self.slots.iter().flatten() {
-            if slot.slow.backlog_len() > 0 {
-                return Some(now);
-            }
-            if slot.snapshot.is_none() {
-                if let Some(c) = slot.conflate.as_ref() {
-                    if c.is_closed() || c.len() > 0 {
-                        return Some(now);
+        let topic = self.topic_name.as_str();
+        if ready_only_scheduling() {
+            for slot in self.slots.iter().flatten() {
+                if slot_drain_runnable(
+                    slot.snapshot.is_some(),
+                    slot.sink.as_ref(),
+                    &slot.outbound,
+                    topic,
+                    slot.conflate.as_ref(),
+                    slot.slow.backlog_len(),
+                ) {
+                    return Some(now);
+                }
+                if slot.snapshot.is_none() {
+                    if let Some(c) = slot.conflate.as_ref() {
+                        if c.is_close_in_progress() {
+                            return Some(now);
+                        }
+                        if let Some(at) = c.window_closes_at() {
+                            note(at);
+                        }
                     }
-                    if let Some(at) = c.window_closes_at() {
-                        note(at);
+                }
+            }
+            if let Some(at) = self.subscriber_schedule.earliest_timed() {
+                note(at);
+            }
+        } else {
+            for slot in self.slots.iter().flatten() {
+                if slot.slow.backlog_len() > 0 {
+                    return Some(now);
+                }
+                if slot.snapshot.is_none() {
+                    if let Some(c) = slot.conflate.as_ref() {
+                        if c.is_closed() || c.len() > 0 {
+                            return Some(now);
+                        }
+                        if let Some(at) = c.window_closes_at() {
+                            note(at);
+                        }
                     }
                 }
             }
@@ -2492,13 +2535,33 @@ impl Engine {
 
     /// Whether [`Engine::tick`] has work (conflation windows, coalesced quotes, expirations).
     pub fn needs_tick(&self) -> bool {
-        self.join_feed_pending()
-            || self.sow_index.is_building()
-            || (!self.follower && self.expiry.next_due(Instant::now()))
-            || self.slots.iter().flatten().any(|s| {
-                s.slow.backlog_len() > 0
-                    || (s.snapshot.is_none() && s.conflate.as_ref().is_some_and(|c| c.len() > 0))
-            })
+        let now = Instant::now();
+        if self.join_feed_pending() || self.sow_index.is_building() {
+            return true;
+        }
+        if !self.follower && self.expiry.next_due(now) {
+            return true;
+        }
+        if ready_only_scheduling() {
+            return self.slots.iter().any(|slot| {
+                let Some(s) = slot.as_ref() else {
+                    return false;
+                };
+                slot_tick_work(
+                    s.snapshot.is_some(),
+                    s.sink.as_ref(),
+                    &s.outbound,
+                    self.topic_name.as_str(),
+                    s.conflate.as_ref(),
+                    s.slow.backlog_len(),
+                    now,
+                ) || (s.snapshot.is_none() && s.conflate.as_ref().is_some_and(|c| c.len() > 0))
+            });
+        }
+        self.slots.iter().flatten().any(|s| {
+            s.slow.backlog_len() > 0
+                || (s.snapshot.is_none() && s.conflate.as_ref().is_some_and(|c| c.len() > 0))
+        })
     }
 
     fn join_feed_pending(&self) -> bool {
@@ -2529,20 +2592,87 @@ impl Engine {
     /// subscription the last call stopped at. `true` when some are left that could go now.
     fn drain_subscribers(&mut self, now: Instant) -> bool {
         let topic = self.topic_name.as_str();
-        let mut delivery = Delivery::new(topic, &self.counters, None);
+        let mut delivery = Delivery::new(topic, &self.counters, None, None);
         let mut frames_left = MAX_FRAMES_PER_TICK;
         let mut bytes_left = MAX_BACKLOG_DRAIN_BYTES_PER_TICK;
         let mut more = false;
         let slots = self.slots.len();
-        for i in 0..slots {
-            let idx = (self.drain_from + i) % slots;
+        self.subscriber_schedule.ensure_blocked_gens(slots);
+
+        if ready_only_scheduling() {
+            let topic_name = self.topic_name.clone();
+            self.subscriber_schedule.rebuild_ready(slots, |idx| {
+                self.slots
+                    .get(idx)
+                    .and_then(|s| s.as_ref())
+                    .is_some_and(|s| {
+                        slot_tick_work(
+                            s.snapshot.is_some(),
+                            s.sink.as_ref(),
+                            &s.outbound,
+                            topic_name.as_str(),
+                            s.conflate.as_ref(),
+                            s.slow.backlog_len(),
+                            now,
+                        )
+                    })
+            });
+            for idx in 0..slots {
+                if let (Some(slot), Some(sink)) = (
+                    self.slots.get(idx).and_then(|s| s.as_ref()),
+                    self.slots
+                        .get(idx)
+                        .and_then(|s| s.as_ref())
+                        .and_then(|s| s.sink.as_ref()),
+                ) {
+                    if self.subscriber_schedule.refresh_capacity_blocked(
+                        idx,
+                        sink,
+                        &slot.outbound,
+                        topic,
+                    ) {
+                        more = true;
+                    }
+                }
+            }
+        }
+
+        let mut visits = 0usize;
+        while visits < slots {
+            visits += 1;
+            let idx = if ready_only_scheduling() {
+                match self.subscriber_schedule.pop_ready() {
+                    Some(i) => i,
+                    None => break,
+                }
+            } else {
+                let i = (self.drain_from + visits - 1) % slots.max(1);
+                if visits == 1 {
+                    self.drain_from = i;
+                }
+                i
+            };
             if frames_left == 0 || bytes_left == 0 {
+                self.subscriber_schedule.requeue_ready(idx);
                 self.drain_from = idx;
                 return true;
             }
             let Some(slot) = self.slots[idx].as_mut() else {
                 continue;
             };
+            let sink_full = slot
+                .sink
+                .as_ref()
+                .is_some_and(|sink| !slot.outbound.has_room_reserving(topic, sink, 0));
+            if sink_full {
+                if let Some(sink) = slot.sink.as_ref() {
+                    self.subscriber_schedule
+                        .note_capacity_blocked(idx, sink, slots);
+                }
+                more |= slot.slow.backlog_len() > 0
+                    || slot.conflate.as_ref().is_some_and(|c| c.has_sendable());
+                continue;
+            }
             let sent = flush_conflated(
                 slot,
                 now,
@@ -2564,7 +2694,30 @@ impl Engine {
                     frames_left = frames_left.saturating_sub(moved.frames);
                     bytes_left = bytes_left.saturating_sub(moved.bytes);
                     more |= moved.frames > 0 && slot.slow.backlog_len() > 0;
+                    if moved.frames == 0 && slot.slow.backlog_len() > 0 {
+                        self.subscriber_schedule
+                            .note_capacity_blocked(idx, sink, slots);
+                    }
                 }
+            }
+            let still = slot_tick_work(
+                slot.snapshot.is_some(),
+                slot.sink.as_ref(),
+                &slot.outbound,
+                topic,
+                slot.conflate.as_ref(),
+                slot.slow.backlog_len(),
+                now,
+            );
+            if still {
+                self.subscriber_schedule.requeue_ready(idx);
+                more = true;
+            } else if slot
+                .conflate
+                .as_ref()
+                .is_some_and(|c| c.len() > 0 || c.is_close_in_progress())
+            {
+                more = true;
             }
         }
         more
@@ -3609,6 +3762,7 @@ impl Engine {
                 self.router.remove(idx);
             }
         }
+        self.subscriber_schedule.clear_slot(idx);
         self.free_slots.push(idx);
         self.note_subscription_removed();
         self.pending_sinks.remove(sid);
@@ -4191,7 +4345,8 @@ impl Engine {
         } else {
             None
         };
-        let mut delivery = Delivery::new(&topic_name, &counters, hold_ref);
+        let fg = shared_delivery_foreground();
+        let mut delivery = Delivery::new(&topic_name, &counters, hold_ref, fg);
         let mut conflation_keys: Option<ConflationKeyCache> = None;
         // Subscriptions with one filter share its evaluation.
         let router = &self.router;
@@ -4246,7 +4401,11 @@ impl Engine {
         self.candidates = cands;
         self.shared_fanout.seal_open_block(false);
         self.flush_all_shared_fanout(&mut delivery);
+        let tick_more = delivery.tick_continuation;
         drop(delivery);
+        if tick_more {
+            self.note_timer_schedule_change();
+        }
         if self.wal_batch {
             crate::subscriber_delivery::WireQueueLane::merge_touch_lanes(
                 &mut self.hold_wire_lanes,
@@ -4503,7 +4662,8 @@ impl Engine {
         } else {
             None
         };
-        let mut delivery = Delivery::new(&self.topic_name, &self.counters, hold_ref);
+        let fg = shared_delivery_foreground();
+        let mut delivery = Delivery::new(&self.topic_name, &self.counters, hold_ref, fg);
         for &idx in &self.view_slots {
             let Some(slot) = self.slots.get_mut(idx).and_then(|s| s.as_mut()) else {
                 continue;
@@ -4584,7 +4744,11 @@ impl Engine {
             slot.dseq += 1;
             deliver(slot, marker, &mut delivery);
         }
+        let tick_more = delivery.tick_continuation;
         drop(delivery);
+        if tick_more {
+            self.note_timer_schedule_change();
+        }
         if self.wal_batch {
             crate::subscriber_delivery::WireQueueLane::merge_touch_lanes(
                 &mut self.hold_wire_lanes,
@@ -5087,6 +5251,9 @@ struct Delivery<'a> {
     wire_flush: Vec<Arc<crate::subscriber_delivery::WireQueueLane>>,
     /// When set, defer a forced lane seal until the owner hold ends (WAL batch).
     hold_wire_lanes: Option<&'a mut Vec<Arc<crate::subscriber_delivery::WireQueueLane>>>,
+    /// Shared old-work budget for one owner hold (issue #129).
+    foreground: Option<DrainBudget>,
+    tick_continuation: bool,
 }
 
 impl<'a> Delivery<'a> {
@@ -5094,6 +5261,7 @@ impl<'a> Delivery<'a> {
         topic: &'a str,
         counters: &'a Counters,
         hold_wire_lanes: Option<&'a mut Vec<Arc<crate::subscriber_delivery::WireQueueLane>>>,
+        foreground: Option<DrainBudget>,
     ) -> Self {
         Self {
             topic,
@@ -5103,6 +5271,8 @@ impl<'a> Delivery<'a> {
             depth: None,
             wire_flush: Vec::new(),
             hold_wire_lanes,
+            foreground,
+            tick_continuation: false,
         }
     }
 
@@ -5146,7 +5316,13 @@ fn deliver(slot: &mut SubSlot, frame: OutFrame, delivery: &mut Delivery<'_>) {
     delivery.depth = delivery.depth.max(Some(depth));
     let (topic, counters) = (delivery.topic, delivery.counters);
     let slow = &counters.slow_clients;
-    match slot.slow.offer(&mut slot.outbound, topic, frame, sink) {
+    match slot.slow.offer(
+        &mut slot.outbound,
+        topic,
+        frame,
+        sink,
+        delivery.foreground.as_mut(),
+    ) {
         SlowOutcome::Delivered => delivery.enqueued += 1,
         SlowOutcome::Backlogged => {
             delivery.enqueued += 1;
@@ -5180,6 +5356,11 @@ fn deliver(slot: &mut SubSlot, frame: OutFrame, delivery: &mut Delivery<'_>) {
         }
         SlowOutcome::Closed => {}
     }
+    if let Some(b) = delivery.foreground.as_ref() {
+        if b.exhausted() {
+            delivery.tick_continuation = true;
+        }
+    }
 }
 
 /// Send up to `max` changes of a conflation window that is due or full; returns how many.
@@ -5196,6 +5377,19 @@ fn flush_conflated(
     }
     let mut sent = 0;
     while sent < max {
+        if delivery.foreground.as_ref().is_some_and(|b| b.exhausted()) {
+            delivery.tick_continuation = true;
+            break;
+        }
+        let frame_cap = delivery
+            .foreground
+            .as_ref()
+            .map(|b| b.max_frames)
+            .unwrap_or(max);
+        if sent >= max.min(frame_cap) {
+            delivery.tick_continuation = true;
+            break;
+        }
         let Some((key, change)) = slot.conflate.as_mut().and_then(Conflator::next) else {
             break;
         };
@@ -5204,6 +5398,13 @@ fn flush_conflated(
         let frame = change_frame(slot, dseq, change, key);
         deliver(slot, frame, delivery);
         sent += 1;
+    }
+    if slot
+        .conflate
+        .as_ref()
+        .is_some_and(|c| c.is_closed() || c.is_close_in_progress())
+    {
+        delivery.tick_continuation |= slot.conflate.as_ref().is_some_and(|c| c.has_sendable());
     }
     sent
 }
@@ -7252,6 +7453,132 @@ mod tests {
         let eng = engine(1000);
         assert!(eng.scheduled_tick_at(Instant::now()).is_none());
         assert!(!eng.needs_tick());
+    }
+
+    #[test]
+    fn ready_only_idle_when_backlog_cannot_drain_yet() {
+        std::env::set_var("VOLTS_READY_ONLY_SCHEDULING", "1");
+        let mut eng = engine(10_000);
+        let (tx, mut rx) = mpsc::channel(1);
+        eng.subscribe(
+            "s".into(),
+            Filter::match_all(),
+            SubscribeOptions {
+                slow_client: SlowClientPolicy::new(
+                    crate::SlowClientAction::DropNewest,
+                    Some(5_000),
+                ),
+                ..SubscribeOptions::default()
+            },
+            "r",
+            Some(DeliverySink::Wire(tx)),
+            None,
+        )
+        .unwrap();
+        drain(&mut rx);
+        for i in 0..500u64 {
+            put(&mut eng, &format!("k{i:04}"), json!({"v": i}), None);
+        }
+        let backlog = eng.stats()["subscriptions"]
+            .as_array()
+            .unwrap()
+            .first()
+            .and_then(|s| s["slowClient"]["backlog"].as_u64())
+            .unwrap_or(0);
+        assert!(backlog > 100);
+        assert!(
+            !eng.needs_tick(),
+            "backlog behind a full sink is not runnable yet"
+        );
+        assert!(
+            eng.scheduled_tick_at(Instant::now()).is_none(),
+            "no timed work on a plain subscription"
+        );
+        while rx.try_recv().is_ok() {}
+        eng.tick(Instant::now());
+        assert!(drain(&mut rx).len() <= MAX_FRAMES_PER_TICK);
+        std::env::remove_var("VOLTS_READY_ONLY_SCHEDULING");
+    }
+
+    #[test]
+    fn shared_foreground_budget_caps_backlog_drain_per_commit() {
+        std::env::set_var("VOLTS_SHARED_FOREGROUND_BUDGET", "1");
+        std::env::set_var("VOLTS_FOREGROUND_HOLD_FRAMES", "8");
+        std::env::set_var("VOLTS_FOREGROUND_HOLD_BYTES", "65536");
+        let mut eng = engine(50_000);
+        let (tx, mut rx) = mpsc::channel(1);
+        eng.subscribe(
+            "s".into(),
+            Filter::match_all(),
+            SubscribeOptions {
+                slow_client: SlowClientPolicy::new(
+                    crate::SlowClientAction::DropNewest,
+                    Some(20_000),
+                ),
+                ..SubscribeOptions::default()
+            },
+            "r",
+            Some(DeliverySink::Wire(tx)),
+            None,
+        )
+        .unwrap();
+        drain(&mut rx);
+        for i in 0..80u64 {
+            put(&mut eng, &format!("k{i:04}"), json!({"v": i}), None);
+        }
+        let _held = rx.try_recv().ok();
+        let backlog = eng.stats()["subscriptions"]
+            .as_array()
+            .unwrap()
+            .first()
+            .and_then(|s| s["slowClient"]["backlog"].as_u64())
+            .unwrap_or(0);
+        assert!(backlog > 20, "{backlog}");
+        let n_before = drain(&mut rx).len();
+        put(&mut eng, "k9999", json!({"v": 9999}), None);
+        let n_after = drain(&mut rx).len();
+        assert!(
+            n_after.saturating_sub(n_before) <= 9,
+            "one commit should move at most budget+live: before={n_before} after={n_after}"
+        );
+        std::env::remove_var("VOLTS_SHARED_FOREGROUND_BUDGET");
+        std::env::remove_var("VOLTS_FOREGROUND_HOLD_FRAMES");
+        std::env::remove_var("VOLTS_FOREGROUND_HOLD_BYTES");
+    }
+
+    #[test]
+    fn capacity_wake_unblocks_ready_drain_after_reader_progress() {
+        std::env::set_var("VOLTS_READY_ONLY_SCHEDULING", "1");
+        let mut eng = engine(10_000);
+        let (tx, mut rx) = mpsc::channel(2);
+        eng.subscribe(
+            "s".into(),
+            Filter::match_all(),
+            SubscribeOptions {
+                slow_client: SlowClientPolicy::new(
+                    crate::SlowClientAction::DropNewest,
+                    Some(5_000),
+                ),
+                ..SubscribeOptions::default()
+            },
+            "r",
+            Some(DeliverySink::Wire(tx)),
+            None,
+        )
+        .unwrap();
+        drain(&mut rx);
+        for i in 0..50u64 {
+            put(&mut eng, &format!("k{i:04}"), json!({"v": i}), None);
+        }
+        assert!(!eng.needs_tick());
+        assert_eq!(rx.try_recv().ok().map(|_| 1).unwrap_or(0), 1);
+        eng.tick(Instant::now());
+        let after = drain(&mut rx).len();
+        assert!(
+            after > 0,
+            "capacity wake should drain after the reader frees a slot"
+        );
+        std::env::remove_var("VOLTS_READY_ONLY_SCHEDULING");
     }
 
     #[test]
