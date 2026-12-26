@@ -1929,13 +1929,14 @@ impl DeliveryRx {
         if let Some(frame) = self.pending_normal.take() {
             return Some(frame);
         }
-        if let Some(frame) = self.batch.try_recv() {
+        if let Ok(frame) = self.critical.try_recv() {
             return Some(frame);
         }
-        self.critical
-            .try_recv()
-            .or_else(|_| self.normal.try_recv())
-            .ok()
+        // Legacy wire path leads the batch lane so snapshot-to-live promotion keeps FIFO order.
+        if let Ok(frame) = self.normal.try_recv() {
+            return Some(frame);
+        }
+        self.batch.try_recv()
     }
 
     fn byte_room(budget: &DrainBudget, slice: &DrainSlice) -> usize {
@@ -2021,6 +2022,14 @@ impl DeliveryRx {
             true,
         );
         if self.batch.is_active() {
+            Self::drain_queue(
+                &mut self.pending_normal,
+                &mut self.normal,
+                out,
+                &budget,
+                &mut slice,
+                false,
+            );
             while slice.frames < budget.max_frames {
                 let Some(frame) = WireQueueBatchRx::take_deferred_or_recv(
                     &mut self.pending_normal,
@@ -2274,8 +2283,9 @@ impl Session {
             .clone();
         {
             let mut guard = eng.write().await;
-            guard.replace_delivery_sink(sid, DeliverySink::WireQueue(lane));
+            guard.replace_delivery_sink(sid, DeliverySink::WireQueue(lane.clone()));
         }
+        lane.flush_staged(true);
         if let Some(batch) = &mut self.batch_handoff {
             batch.promoted = true;
         }
@@ -2604,6 +2614,17 @@ impl Session {
             .fetch_add(n, Ordering::Relaxed);
         self.flush().await;
         self.maybe_promote_pending_batch().await;
+        if self
+            .batch_handoff
+            .as_ref()
+            .is_some_and(|batch| batch.promoted)
+        {
+            self.batch_handoff
+                .as_ref()
+                .expect("batch handoff")
+                .lane
+                .flush_staged(true);
+        }
     }
 
     /// Write the protected-topic frames that are ready, between steps of longer work.
