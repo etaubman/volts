@@ -16,6 +16,40 @@ pub(crate) const SESSION_BATCH_FRAME_TARGET: usize = 8;
 pub(crate) const SESSION_BATCH_BYTE_TARGET: usize = 16 * 1024;
 pub(crate) const SESSION_BATCH_AGE_GUARD: std::time::Duration = std::time::Duration::from_micros(8);
 
+/// Whether a live subscription may use the session batch lane after snapshot catch-up.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn session_batch_slot_ready(
+    topic: &str,
+    generation: &str,
+    is_view: bool,
+    delta: bool,
+    has_select: bool,
+    has_conflate: bool,
+    snapshot_active: bool,
+    slow: &SlowClientState,
+    filter_match_all: bool,
+) -> bool {
+    if !session_batch_handoff_enabled() {
+        return false;
+    }
+    if is_protected_topic(topic) || is_quote_topic(topic) {
+        return false;
+    }
+    if generation.is_empty() {
+        return false;
+    }
+    if is_view || delta || has_select || has_conflate || snapshot_active {
+        return false;
+    }
+    if !filter_match_all {
+        return false;
+    }
+    if slow.catchup_len() > 0 || slow.backlog_len() > 0 || slow.disconnected {
+        return false;
+    }
+    slow.policy.action == SlowClientAction::Disconnect && slow.policy.backlog > 0
+}
+
 fn session_batch_handoff_enabled() -> bool {
     match std::env::var("VOLTS_SESSION_BATCH_HANDOFF")
         .ok()
@@ -294,6 +328,21 @@ impl WireQueueLane {
     pub(crate) fn flush_staged(&self, force: bool) {
         let mut stats = None;
         let _ = self.drain_staging(force, &mut stats);
+    }
+
+    /// Seal every staged frame on each lane (end of an owner write-lock hold).
+    pub(crate) fn flush_hold_lanes(lanes: &[Arc<Self>]) {
+        for lane in lanes {
+            lane.flush_staged(true);
+        }
+    }
+
+    pub(crate) fn merge_touch_lanes(target: &mut Vec<Arc<Self>>, touched: &[Arc<Self>]) {
+        for lane in touched {
+            if !target.iter().any(|l| Arc::ptr_eq(l, lane)) {
+                target.push(lane.clone());
+            }
+        }
     }
 
     pub(crate) fn stage(
@@ -2340,6 +2389,32 @@ mod tests {
         while batch.try_recv().is_some() {}
         assert_eq!(lane.logical_depth(), 0);
         assert_eq!(batch.pending_len(), 0);
+    }
+
+    #[test]
+    fn flush_hold_lanes_seals_every_touched_lane() {
+        let (lane_a, mut rx_a) = WireQueueLane::pair(64, DEFAULT_TOPIC_HOLD_BYTES);
+        let (lane_b, mut rx_b) = WireQueueLane::pair(64, DEFAULT_TOPIC_HOLD_BYTES);
+        for n in 0..4u64 {
+            lane_a
+                .stage(keyed(&format!("a{n}"), n, true), &mut None)
+                .unwrap();
+            lane_b
+                .stage(keyed(&format!("b{n}"), n, true), &mut None)
+                .unwrap();
+        }
+        let mut touched = Vec::new();
+        WireQueueLane::merge_touch_lanes(&mut touched, &[lane_a.clone(), lane_b.clone()]);
+        assert_eq!(touched.len(), 2);
+        WireQueueLane::flush_hold_lanes(&touched);
+        let a_frames: usize = std::iter::from_fn(|| rx_a.try_recv().ok())
+            .map(|i| i.logical_frames())
+            .sum();
+        let b_frames: usize = std::iter::from_fn(|| rx_b.try_recv().ok())
+            .map(|i| i.logical_frames())
+            .sum();
+        assert_eq!(a_frames, 4);
+        assert_eq!(b_frames, 4);
     }
 
     #[test]
