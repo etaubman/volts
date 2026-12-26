@@ -64,7 +64,7 @@ use crate::service_state::ServiceState;
 use crate::subscriber_delivery::{
     is_protected_topic, DeliverySink, Kicked, SlowClientKick, SlowClientPolicy,
 };
-use crate::topic_commit::{TopicCommitLane, TopicCommitLanes};
+use crate::topic_commit::{OutcomeUnknown, TopicCommitLane, TopicCommitLanes};
 use crate::topic_registry::TopicRegistry;
 use crate::transport::{TlsReloader, TransportCounters};
 use crate::view_build::activate_live_views;
@@ -443,7 +443,7 @@ impl BrokerRuntime {
             demo,
             safety: self.safety.clone(),
             disk_stats: Arc::clone(&self.disk_stats),
-            commit_lanes: Arc::new(TopicCommitLanes::new(self.shutting_down_tx.subscribe())),
+            commit_lanes: Arc::new(TopicCommitLanes::default()),
             publish_pipeline: {
                 let pipeline = Arc::new(PublishPipelineTelemetry::from_env());
                 pipeline.bind_recording_gate();
@@ -1151,6 +1151,7 @@ async fn admin_stats(State(state): State<AppState>, Query(q): Query<TopicQuery>)
             "backlog": state.slow_client.backlog,
         },
         "topics": topics,
+        "commitLanes": state.commit_lanes.stats(q.topic.as_deref().filter(|t| !t.is_empty())),
     }))
 }
 
@@ -1615,7 +1616,7 @@ struct Session {
     my_sids: HashSet<String>,
     sid_topics: HashMap<String, String>,
     engines: HashMap<String, SharedEngine>,
-    topic_intern: HashMap<String, Arc<str>>,
+    topic_intern: HashSet<Arc<str>>,
     run_topic: Option<Arc<str>>,
     run_results: Vec<WriteResult>,
     run: Vec<QueuedWrite>,
@@ -1749,7 +1750,7 @@ pub(crate) async fn handle_socket(ws: WsStream, state: AppState) {
         my_sids: HashSet::new(),
         sid_topics: HashMap::new(),
         engines: HashMap::new(),
-        topic_intern: HashMap::new(),
+        topic_intern: HashSet::new(),
         run_topic: None,
         run_results: Vec::new(),
         run: Vec::new(),
@@ -2152,7 +2153,8 @@ impl Session {
             })
             .collect();
         for (sid, topic) in checks {
-            if let Err(denial) = self.authorize_entitled(Action::Subscribe, &topic) {
+            let topic_key = self.resolve_topic(&topic);
+            if let Err(denial) = self.authorize_entitled(Action::Subscribe, &topic_key) {
                 revoked.push((sid, topic, denial));
             }
         }
@@ -2195,40 +2197,37 @@ impl Session {
         Flow::Continue
     }
 
-    fn resolve_publish_topic(&mut self, topic: &str) -> Arc<str> {
-        let resolved = if topic.is_empty() {
-            self.state.topics.default_topic().to_string()
+    /// The session's shared copy of a topic name, the default topic's when `topic` is empty.
+    fn resolve_topic(&mut self, topic: &str) -> Arc<str> {
+        let name = if topic.is_empty() {
+            self.state.topics.default_topic()
         } else {
-            topic.to_string()
+            topic
         };
-        self.intern_topic(&resolved)
+        if let Some(known) = self.topic_intern.get(name) {
+            return known.clone();
+        }
+        let name: Arc<str> = Arc::from(name);
+        self.topic_intern.insert(name.clone());
+        name
     }
 
-    fn authorize_entitled(&mut self, action: Action, topic: &str) -> Result<(), Denial> {
-        let topic_key = self.resolve_publish_topic(topic);
-        self.authorize_entitled_key(action, &topic_key)
-    }
-
-    fn authorize_entitled_key(
-        &mut self,
-        action: Action,
-        topic_key: &Arc<str>,
-    ) -> Result<(), Denial> {
+    fn authorize_entitled(&mut self, action: Action, topic: &Arc<str>) -> Result<(), Denial> {
         let hub = self.state.auth.clone();
         if !hub.required() {
             return Ok(());
         }
         let revision = hub.revision();
         self.grant_cache.reset_if_stale(revision);
-        if self.grant_cache.contains(action, topic_key) {
+        if self.grant_cache.contains(action, topic) {
             hub.check_session(self.cred.as_ref())?;
             if hub.revision() == revision {
                 return Ok(());
             }
             self.grant_cache.clear_entries();
         }
-        hub.authorize(self.cred.as_ref(), action, topic_key.as_ref())?;
-        self.grant_cache.insert_positive(action, topic_key.clone());
+        hub.authorize(self.cred.as_ref(), action, topic)?;
+        self.grant_cache.insert_positive(action, topic.clone());
         Ok(())
     }
 
@@ -2244,8 +2243,8 @@ impl Session {
         if !hub.required() {
             return None;
         }
-        let topic_key = self.resolve_publish_topic(topic);
-        let denial = self.authorize_entitled_key(action, &topic_key).err()?;
+        let topic = self.resolve_topic(topic);
+        let denial = self.authorize_entitled(action, &topic).err()?;
         let counters = &self.state.counters.auth;
         match action {
             Action::Write => counters.publish_denied.fetch_add(1, Ordering::Relaxed),
@@ -2256,10 +2255,7 @@ impl Session {
         } else {
             "NOT_ENTITLED"
         };
-        if self
-            .audited_denials
-            .insert(format!("{action:?}:{}", topic_key.as_ref()))
-        {
+        if self.audited_denials.insert(format!("{action:?}:{topic}")) {
             let actor = self
                 .cred
                 .as_ref()
@@ -2268,12 +2264,12 @@ impl Session {
                 actor,
                 "auth.denied",
                 denial.reason(),
-                &json!({"sessionId": self.session_id, "action": action, "topic": topic_key.as_ref(),
+                &json!({"sessionId": self.session_id, "action": action, "topic": &*topic,
                     "code": code}),
             );
         }
         let mut err = json!({"op":"ERROR","rid":rid,"code":code,"retryable":false,
-            "reason":denial.reason(),"message":denial.message(),"topic":topic_key.as_ref()});
+            "reason":denial.reason(),"message":denial.message(),"topic":&*topic});
         if let Some(sid) = sid {
             err["sid"] = json!(sid);
         }
@@ -2413,16 +2409,8 @@ impl Session {
     /// committed under a single write lock by [`Session::flush_publishes`].
     /// Prepare payloads before acquiring the engine lock. Keep a preparation
     /// error in its original position so replies still follow the write run.
-    fn intern_topic(&mut self, topic: &str) -> Arc<str> {
-        self.topic_intern
-            .entry(topic.to_string())
-            .or_insert_with(|| Arc::from(topic))
-            .clone()
-    }
-
-    async fn queue_publish(&mut self, topic: String, job: PublishJob) {
+    async fn queue_publish(&mut self, topic: Arc<str>, job: PublishJob) {
         self.pipeline.mark(PublishPipelineStage::Preparation);
-        let topic = self.intern_topic(&topic);
         if self.run_topic.as_deref() != Some(topic.as_ref()) || self.run.len() >= MAX_PUBLISH_RUN {
             self.flush_publishes().await;
             self.run_topic = Some(topic);
@@ -2447,8 +2435,8 @@ impl Session {
         };
         self.pipeline.mark(PublishPipelineStage::OwnerEnqueue);
         let jobs = std::mem::take(&mut self.run);
-        let eng_arc = match self.engine_for_publish(&topic).await {
-            Ok(e) => e,
+        let (eng_arc, lane) = match self.publish_route(&topic).await {
+            Ok(route) => route,
             Err(e) => {
                 for j in jobs {
                     self.state.counters.rejected.fetch_add(1, Ordering::Relaxed);
@@ -2462,8 +2450,16 @@ impl Session {
             jobs.iter().map(|j| j.receipt_floor).collect();
         let results_base = results.len();
         self.pipeline.mark(PublishPipelineStage::OwnerStart);
-        let lane = self.publish_lane_for(&topic, eng_arc.clone()).await;
-        let (run_results, durable) = lane.commit(&eng_arc, jobs).await;
+        let (run_results, durable) = match lane.commit(&eng_arc, jobs).await {
+            Ok(committed) => committed,
+            Err(OutcomeUnknown) => {
+                // Closing without replies is how a client learns that a write may or may not
+                // have been applied.
+                self.run_results = results;
+                self.broken = true;
+                return;
+            }
+        };
         results.extend(run_results);
         let replicated = durable && self.state.replication.sync_ack().is_some();
         let mut strict_receipt_timeouts: HashMap<String, (u64, ReceiptLevel, ReceiptLevel)> =
@@ -2713,40 +2709,24 @@ impl Session {
         Ok(e)
     }
 
-    async fn engine_for_publish(&mut self, topic: &Arc<str>) -> Result<SharedEngine, VoltsError> {
-        if let Some(c) = &self.publish_hot {
-            if c.topic.as_ref() == topic.as_ref() {
-                return Ok(c.engine.clone());
-            }
-        }
-        self.engine(topic.as_ref()).await
-    }
-
-    async fn publish_lane_for(
+    /// Where publishes to `topic` go. The handles carry no authority and stay valid for the
+    /// session: a topic keeps its engine and lane for the broker's lifetime, and the engine
+    /// checks its own generation and leadership under its lock.
+    async fn publish_route(
         &mut self,
         topic: &Arc<str>,
-        engine: SharedEngine,
-    ) -> Arc<TopicCommitLane> {
-        if let Some(c) = &self.publish_hot {
-            if c.topic.as_ref() == topic.as_ref()
-                && Arc::ptr_eq(&c.engine, &engine)
-                && c.lane.fence() == c.lane_fence
-            {
-                return c.lane.clone();
-            }
+    ) -> Result<(SharedEngine, Arc<TopicCommitLane>), VoltsError> {
+        if let Some(c) = self.publish_hot.as_ref().filter(|c| c.topic == *topic) {
+            return Ok((c.engine.clone(), c.lane.clone()));
         }
-        let lane = self
-            .state
-            .commit_lanes
-            .lane_for(topic.as_ref(), engine.clone())
-            .await;
+        let engine = self.engine(topic).await?;
+        let lane = self.state.commit_lanes.lane(topic);
         self.publish_hot = Some(PublishHotCache {
             topic: topic.clone(),
-            engine,
+            engine: engine.clone(),
             lane: lane.clone(),
-            lane_fence: lane.fence(),
         });
-        lane
+        Ok((engine, lane))
     }
 
     /// [`Self::engine`], answering `rid` with the error when the topic will not open.
@@ -2836,6 +2816,7 @@ impl Session {
         if !self.active {
             return Flow::Close;
         }
+        let topic = self.resolve_topic(&topic);
         if job.receipt_floor == Some(ReceiptLevel::Durable) {
             let Some(eng_arc) = self.engine_or_reply(&topic, &job.rid).await else {
                 return Flow::Continue;
@@ -3041,7 +3022,6 @@ impl Session {
                 // Read first: any change after this point re-checks the session.
                 self.hello_revision = hub.revision();
                 self.grant_cache = PositiveGrantCache::default();
-                self.publish_hot = None;
                 self.strict_receipt = capabilities.iter().any(|c| c == "strict_receipt");
                 if hub.required() {
                     match hub.authenticate(hello_token.as_deref()) {
