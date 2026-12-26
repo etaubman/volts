@@ -1522,6 +1522,7 @@ fn scan_wal_buffer(
                 });
             }
             if o <= after {
+                *byte_pos = frame_start + frame_len as u64;
                 continue;
             }
         }
@@ -1536,6 +1537,7 @@ fn scan_wal_buffer(
             });
         };
         if entry.offset <= after {
+            *byte_pos = frame_start + frame_len as u64;
             continue;
         }
         if entry.offset > through {
@@ -2093,6 +2095,50 @@ mod wal_rotation {
         wal.configure_group_commit(max_segment);
         wal.set_async_successor_prepare(true);
         wal
+    }
+
+    #[test]
+    fn wal_scan_cursor_resumes_across_rotations_without_duplicates() {
+        let dir = TempDir::new().unwrap();
+        let mut wal = open_wal(dir.path(), 900);
+        let n = 800u64;
+        for offset in 1..=n {
+            wal.append_entry(&entry(offset)).unwrap();
+            wal.sync().unwrap();
+        }
+        let segments = sorted_segments(dir.path()).unwrap();
+        assert!(
+            segments.len() >= 2,
+            "expected multiple segments, got {}",
+            segments.len()
+        );
+        let mut seen = std::collections::BTreeSet::new();
+        let mut cursor = None;
+        let mut after = 0u64;
+        let page = 40usize;
+        while after < n {
+            let through = after.saturating_add(page as u64).min(n);
+            let (last, next) = scan_entries_after_cursor_chunk(
+                dir.path(),
+                cursor.take(),
+                after,
+                through,
+                512,
+                |e| {
+                    assert!(seen.insert(e.offset), "duplicate offset {}", e.offset);
+                    true
+                },
+            )
+            .unwrap();
+            assert!(last >= after);
+            after = last;
+            cursor = Some(next);
+            if last >= n {
+                break;
+            }
+        }
+        assert_eq!(seen.len(), n as usize);
+        assert_eq!(*seen.iter().next_back().unwrap(), n);
     }
 
     #[test]

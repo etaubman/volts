@@ -5,7 +5,7 @@
 //! candidate. Frames are pre-serialized text; slow subscribers never block the publisher.
 
 use std::cell::RefCell;
-use std::collections::{hash_map::Entry, BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -1683,7 +1683,9 @@ impl Engine {
                     let joined = |views: &LiveViewStack| {
                         views.join.joined().keys().cloned().collect::<Vec<_>>()
                     };
-                    self.remember_all_joined_view_rows();
+                    if self.live_view_subscribers_need_row_preimages() {
+                        self.remember_all_joined_view_rows();
+                    }
                     changes.joined.extend(joined(&self.live_views));
                     self.rebuild_views_with(rows);
                     changes.joined.extend(joined(&self.live_views));
@@ -1697,7 +1699,7 @@ impl Engine {
                 }
             }
         }
-        if self.live_views.join.is_stale() {
+        if self.live_views.join.is_stale() && self.live_view_subscribers_need_row_preimages() {
             self.remember_all_joined_view_rows();
         }
         changes.merge(
@@ -2255,14 +2257,12 @@ impl Engine {
 
     /// Canonical shared handle for a SOW key (one allocation per distinct key).
     fn key_handle(&mut self, key: &str) -> Arc<str> {
-        match self.key_handles.entry(Arc::from(key)) {
-            Entry::Occupied(e) => e.key().clone(),
-            Entry::Vacant(e) => {
-                let handle: Arc<str> = e.key().clone();
-                e.insert(());
-                handle
-            }
+        if let Some(handle) = self.key_handles.get_key_value(key) {
+            return handle.0.clone();
         }
+        let handle: Arc<str> = Arc::from(key);
+        self.key_handles.insert(handle.clone(), ());
+        handle
     }
 
     #[cfg(test)]
@@ -3717,7 +3717,7 @@ impl Engine {
 
         self.fan_out(
             offset,
-            key.as_ref(),
+            &key,
             &prepared,
             &prior,
             new_doc.as_ref(),
@@ -3812,7 +3812,7 @@ impl Engine {
     fn fan_out(
         &mut self,
         offset: u64,
-        key: &str,
+        key: &Arc<str>,
         prepared: &PreparedMutation,
         prior: &Prior,
         new_doc: Option<&StoredDoc>,
@@ -3821,8 +3821,9 @@ impl Engine {
         if self.router.is_empty() {
             return;
         }
-        let key_ref = self.key_handle(key);
-        let before = self.state.row(key).map(|row| prior.image(row, new_doc));
+        let key_ref = key.clone();
+        let key_str = key.as_ref();
+        let before = self.state.row(key_str).map(|row| prior.image(row, new_doc));
         let after = match prepared {
             PreparedMutation::Replace(row) => Some(RowDoc {
                 row,
@@ -3859,7 +3860,6 @@ impl Engine {
         // Subscriptions with one filter share its evaluation.
         let router = &self.router;
         let amended = prior.amended_keys();
-        let mut work: Vec<(usize, bool, bool)> = Vec::new();
         for &id in &cands {
             let filter = router.predicate_filter(id);
             let reuse = amended.is_some_and(|m| filter.amendment_dependencies_unchanged(m));
@@ -3873,178 +3873,217 @@ impl Engine {
                 continue;
             }
             for idx in router.predicate_slots(id) {
-                work.push((idx, was, is));
+                let Some(slot) = self.slots.get_mut(idx).and_then(|s| s.as_mut()) else {
+                    continue;
+                };
+                Self::deliver_fanout_slot(
+                    slot,
+                    offset,
+                    key_str,
+                    &key_ref,
+                    was,
+                    is,
+                    prepared,
+                    prior,
+                    new_doc,
+                    after.as_ref(),
+                    prev_version,
+                    removal,
+                    &mut quoted_key,
+                    &mut full_body,
+                    &mut delta_cache,
+                    &mut shape_cache,
+                    &mut rm_body,
+                    &mut now,
+                    &mut cut_image,
+                    &before,
+                    &mut conflation_keys,
+                    &mut delivery,
+                    self.snapshot_held_limit,
+                    self.snapshot_held_bytes,
+                );
             }
         }
+        self.candidates = cands;
+    }
 
-        for (idx, was, is) in work {
-            let Some(slot) = self.slots.get_mut(idx).and_then(|s| s.as_mut()) else {
-                continue;
-            };
-            delivery.eligible += 1;
-            let change = if is {
-                // A delta is only safe where nothing can replace it before delivery: a
-                // subscription holding latest-by-key gets full rows.
-                let delta_ok =
-                    was && slot.delta && slot.conflate.is_none() && !slot.slow.holds_latest();
-                let mut delta_body_cached = None;
-                if delta_ok {
-                    if let Some(doc) = new_doc {
-                        let qk = quoted_key.get_or_insert_with(|| json_string(key));
-                        if let Some(sel) = &slot.select {
-                            let shape = slot.select_shape;
-                            delta_body_cached = shape_cache.get(shape, true).or_else(|| {
-                                let body = delta_body_for_subscription(
-                                    offset,
-                                    qk,
-                                    prior,
-                                    doc,
-                                    prev_version,
-                                    Some(sel),
-                                );
-                                if let Some(ref b) = body {
-                                    shape_cache.put(shape, true, b.clone());
-                                }
-                                body
-                            });
-                        } else if delta_cache.is_none() {
-                            delta_cache = Some(delta_body_for_subscription(
+    #[allow(clippy::too_many_arguments)]
+    fn deliver_fanout_slot(
+        slot: &mut SubSlot,
+        offset: u64,
+        key: &str,
+        key_ref: &Arc<str>,
+        was: bool,
+        is: bool,
+        _prepared: &PreparedMutation,
+        prior: &Prior,
+        new_doc: Option<&StoredDoc>,
+        after: Option<&RowDoc<'_>>,
+        prev_version: u64,
+        removal: RemovalReason,
+        quoted_key: &mut Option<String>,
+        full_body: &mut Option<Arc<str>>,
+        delta_cache: &mut Option<Option<Arc<str>>>,
+        shape_cache: &mut ShapeEncodeCache,
+        rm_body: &mut Option<Arc<str>>,
+        now: &mut Option<Instant>,
+        cut_image: &mut Option<SharedPreimage>,
+        before: &Option<crate::doc::PriorImage<'_>>,
+        conflation_keys: &mut Option<ConflationKeyCache>,
+        delivery: &mut Delivery<'_>,
+        snapshot_held_limit: usize,
+        snapshot_held_bytes: usize,
+    ) {
+        delivery.eligible += 1;
+        let change = if is {
+            // A delta is only safe where nothing can replace it before delivery: a
+            // subscription holding latest-by-key gets full rows.
+            let delta_ok =
+                was && slot.delta && slot.conflate.is_none() && !slot.slow.holds_latest();
+            let mut delta_body_cached = None;
+            if delta_ok {
+                if let Some(doc) = new_doc {
+                    let qk = quoted_key.get_or_insert_with(|| json_string(key));
+                    if let Some(sel) = &slot.select {
+                        let shape = slot.select_shape;
+                        delta_body_cached = shape_cache.get(shape, true).or_else(|| {
+                            let body = delta_body_for_subscription(
                                 offset,
                                 qk,
                                 prior,
                                 doc,
                                 prev_version,
-                                None,
-                            ));
-                        }
-                        if delta_body_cached.is_none() && slot.select.is_none() {
-                            delta_body_cached =
-                                delta_cache.as_ref().and_then(|cached| cached.clone());
-                        }
+                                Some(sel),
+                            );
+                            if let Some(ref b) = body {
+                                shape_cache.put(shape, true, b.clone());
+                            }
+                            body
+                        });
+                    } else if delta_cache.is_none() {
+                        *delta_cache = Some(delta_body_for_subscription(
+                            offset,
+                            qk,
+                            prior,
+                            doc,
+                            prev_version,
+                            None,
+                        ));
+                    }
+                    if delta_body_cached.is_none() && slot.select.is_none() {
+                        delta_body_cached = delta_cache.as_ref().and_then(|cached| cached.clone());
                     }
                 }
-                if let Some(body) = delta_body_cached {
-                    ChangeBody {
-                        offset,
-                        upsert: true,
-                        delta: true,
-                        body,
-                    }
-                } else {
-                    let doc = new_doc.map_or("", |d| &d.text);
-                    let qk = quoted_key.get_or_insert_with(|| json_string(key));
-                    ChangeBody {
-                        offset,
-                        upsert: true,
-                        delta: false,
-                        body: if let Some(sel) = &slot.select {
-                            let doc = new_doc.expect("upsert change");
-                            let shape = slot.select_shape;
-                            shape_cache.get(shape, false).unwrap_or_else(|| {
-                                let projected = sel.project_text(doc);
-                                let body = upsert_body_raw(offset, qk, &projected, false);
-                                shape_cache.put(shape, false, body.clone());
-                                body
-                            })
-                        } else {
-                            full_body
-                                .get_or_insert_with(|| upsert_body_raw(offset, qk, doc, false))
-                                .clone()
-                        },
-                    }
-                }
-            } else {
-                let body = rm_body
-                    .get_or_insert_with(|| {
-                        let qk = quoted_key.get_or_insert_with(|| json_string(key));
-                        remove_body(offset, qk, reason_str(removal))
-                    })
-                    .clone();
+            }
+            if let Some(body) = delta_body_cached {
                 ChangeBody {
                     offset,
-                    upsert: false,
-                    delta: false,
+                    upsert: true,
+                    delta: true,
                     body,
                 }
-            };
-            let ckey = slot.conflate.as_ref().and_then(|c| {
-                let doc = if is {
-                    after.as_ref().and_then(|d| d.doc)
-                } else {
-                    None
-                };
-                let cache_key = (c.options.paths_id, is, key_ref.clone());
-                let map = conflation_keys.get_or_insert_with(HashMap::new);
-                if let Some(hit) = map.get(&cache_key) {
-                    return Some(hit.clone());
-                }
-                let computed = c.options.key_for(&key_ref, doc, is)?;
-                map.insert(cache_key, computed.clone());
-                Some(computed)
-            });
-            if let Some(progress) = slot.snapshot.as_mut() {
-                if progress.overrun.is_some() {
-                    continue;
-                }
-                let mut bytes = held_change_bytes(key, &change);
-                if !progress.covers(key) && !progress.preimages.contains_key(key) {
-                    let image = cut_image
-                        .get_or_insert_with(|| {
-                            Arc::new(before.as_ref().map(|b| {
-                                make_cut_preimage(b.base.row, prior, new_doc, prev_version)
-                                    .expect("cut image with row")
-                            }))
+            } else {
+                let doc = new_doc.map_or("", |d| &d.text);
+                let qk = quoted_key.get_or_insert_with(|| json_string(key));
+                ChangeBody {
+                    offset,
+                    upsert: true,
+                    delta: false,
+                    body: if let Some(sel) = &slot.select {
+                        let doc = new_doc.expect("upsert change");
+                        let shape = slot.select_shape;
+                        shape_cache.get(shape, false).unwrap_or_else(|| {
+                            let projected = sel.project_text(doc);
+                            let body = upsert_body_raw(offset, qk, &projected, false);
+                            shape_cache.put(shape, false, body.clone());
+                            body
                         })
-                        .clone();
-                    bytes += preimage_bytes(key, image.as_ref().as_ref());
-                    progress.preimages.insert(key_ref.clone(), image);
+                    } else {
+                        full_body
+                            .get_or_insert_with(|| upsert_body_raw(offset, qk, doc, false))
+                            .clone()
+                    },
                 }
-                let fits = slot.slow.reserve(bytes);
-                if fits {
-                    progress.reserved += bytes;
-                }
-                let waiting = match slot.conflate.as_mut() {
-                    Some(conf) => {
-                        let t = *now.get_or_insert_with(Instant::now);
-                        let ckey = ckey.as_ref().unwrap_or(&key_ref);
-                        if let Some(old) = conf.hold(ckey, &key_ref, change, t) {
-                            let freed = held_change_bytes(key, &old).min(progress.reserved);
-                            progress.reserved -= freed;
-                            slot.slow.release(freed);
-                        }
-                        conf.len()
-                    }
-                    None => {
-                        progress.held.push_back(HeldChange {
-                            key: key_ref.clone(),
-                            change,
-                        });
-                        progress.held.len()
-                    }
-                };
-                let limit = self.snapshot_held_bytes;
-                let overrun = if waiting + progress.preimages.len() > self.snapshot_held_limit {
-                    Some(Overrun::Changes)
-                } else if !fits || (limit > 0 && progress.reserved > limit) {
-                    Some(Overrun::Bytes)
-                } else {
-                    None
-                };
-                if let Some(cause) = overrun {
-                    slot.slow.release(progress.abandon(cause));
-                }
-                continue;
             }
-            emit_change(
-                slot,
-                &key_ref,
-                ckey.as_ref(),
-                change,
-                &mut now,
-                &mut delivery,
-            );
+        } else {
+            let body = rm_body
+                .get_or_insert_with(|| {
+                    let qk = quoted_key.get_or_insert_with(|| json_string(key));
+                    remove_body(offset, qk, reason_str(removal))
+                })
+                .clone();
+            ChangeBody {
+                offset,
+                upsert: false,
+                delta: false,
+                body,
+            }
+        };
+        let ckey = slot.conflate.as_ref().and_then(|c| {
+            let doc = if is { after.and_then(|d| d.doc) } else { None };
+            let cache_key = (c.options.paths_id, is, key_ref.clone());
+            let map = conflation_keys.get_or_insert_with(HashMap::new);
+            if let Some(hit) = map.get(&cache_key) {
+                return Some(hit.clone());
+            }
+            let computed = c.options.key_for(key_ref, doc, is)?;
+            map.insert(cache_key, computed.clone());
+            Some(computed)
+        });
+        if let Some(progress) = slot.snapshot.as_mut() {
+            if progress.overrun.is_some() {
+                return;
+            }
+            let mut bytes = held_change_bytes(key, &change);
+            if !progress.covers(key) && !progress.preimages.contains_key(key) {
+                let image = cut_image
+                    .get_or_insert_with(|| {
+                        Arc::new(before.as_ref().map(|b| {
+                            make_cut_preimage(b.base.row, prior, new_doc, prev_version)
+                                .expect("cut image with row")
+                        }))
+                    })
+                    .clone();
+                bytes += preimage_bytes(key, image.as_ref().as_ref());
+                progress.preimages.insert(key_ref.clone(), image);
+            }
+            let fits = slot.slow.reserve(bytes);
+            if fits {
+                progress.reserved += bytes;
+            }
+            let waiting = match slot.conflate.as_mut() {
+                Some(conf) => {
+                    let t = *now.get_or_insert_with(Instant::now);
+                    let ckey = ckey.as_ref().unwrap_or(key_ref);
+                    if let Some(old) = conf.hold(ckey, key_ref, change, t) {
+                        let freed = held_change_bytes(key, &old).min(progress.reserved);
+                        progress.reserved -= freed;
+                        slot.slow.release(freed);
+                    }
+                    conf.len()
+                }
+                None => {
+                    progress.held.push_back(HeldChange {
+                        key: key_ref.clone(),
+                        change,
+                    });
+                    progress.held.len()
+                }
+            };
+            let overrun = if waiting + progress.preimages.len() > snapshot_held_limit {
+                Some(Overrun::Changes)
+            } else if !fits || (snapshot_held_bytes > 0 && progress.reserved > snapshot_held_bytes)
+            {
+                Some(Overrun::Bytes)
+            } else {
+                None
+            };
+            if let Some(cause) = overrun {
+                slot.slow.release(progress.abandon(cause));
+            }
+            return;
         }
-        self.candidates = cands;
+        emit_change(slot, key_ref, ckey.as_ref(), change, now, delivery);
     }
 
     fn apply_retention_bounds(&mut self) {
@@ -4159,6 +4198,17 @@ impl Engine {
             slot.dseq += 1;
             deliver(slot, marker, &mut delivery);
         }
+    }
+
+    /// Row preimages are needed only when a live view subscriber applies a filter
+    /// predicate (FILTER_EXIT correctness); unfiltered subscribers compare new docs alone.
+    fn live_view_subscribers_need_row_preimages(&self) -> bool {
+        self.view_slots.iter().any(|&idx| {
+            self.slots
+                .get(idx)
+                .and_then(|s| s.as_ref())
+                .is_some_and(|slot| !slot.filter.is_match_all())
+        })
     }
 
     fn remember_view_row(&mut self, key: Arc<str>, doc: Option<Value>) {
@@ -8153,6 +8203,99 @@ mod tests {
         eng.publish("hot".into(), None, true, None, "d").unwrap();
         assert!(!eng.payloads.contains_key("hot"));
         assert_eq!(eng.key_handle_count(), 0);
+    }
+
+    #[test]
+    fn wire_frames_reuse_hot_key_until_removal() {
+        let mut eng = engine(1_000);
+        let filter = Filter::parse("/desk = 'A'").unwrap();
+        let (tx, mut rx) = mpsc::channel(256);
+        eng.subscribe(
+            "s".into(),
+            filter,
+            SubscribeOptions::default(),
+            "r",
+            Some(DeliverySink::Wire(tx)),
+            None,
+        )
+        .unwrap();
+        drain(&mut rx);
+        for _ in 0..6 {
+            put(&mut eng, "hot", json!({"desk": "A"}), None);
+        }
+        assert_eq!(eng.key_handle_count(), 1);
+        let upserts: Vec<_> = drain(&mut rx)
+            .into_iter()
+            .filter(|f| f["op"] == "UPSERT")
+            .collect();
+        assert_eq!(upserts.len(), 6);
+        assert!(upserts.iter().all(|f| f["key"] == "hot"));
+        eng.publish("hot".into(), None, true, None, "d").unwrap();
+        assert_eq!(eng.key_handle_count(), 0);
+        assert!(drain(&mut rx)
+            .iter()
+            .any(|f| f["op"] == "REMOVE" && f["key"] == "hot"));
+    }
+
+    #[test]
+    fn live_shared_filter_keeps_survivor_order_through_slot_reuse() {
+        let filter = Filter::parse("/desk = 'A'").unwrap();
+        let mut eng = engine(512);
+        let mut rx = Vec::new();
+        let mut epochs = Vec::new();
+        for i in 0..4u32 {
+            let (tx, r) = mpsc::channel(256);
+            eng.subscribe(
+                format!("s{i}"),
+                filter.clone(),
+                SubscribeOptions::default(),
+                "r",
+                Some(DeliverySink::Wire(tx)),
+                None,
+            )
+            .unwrap();
+            epochs.push(1);
+            rx.push(r);
+        }
+        for r in &mut rx {
+            drain(r);
+        }
+        eng.unsubscribe("s0", epochs[0]).unwrap();
+        eng.unsubscribe("s2", epochs[2]).unwrap();
+        let recv_sids = |rx: &mut [mpsc::Receiver<OutFrame>], expected: &[&str]| {
+            let mut got = Vec::new();
+            for (i, r) in rx.iter_mut().enumerate() {
+                let frames = drain(r);
+                if frames.is_empty() {
+                    continue;
+                }
+                for f in &frames {
+                    if f["op"] == "UPSERT" || f["op"] == "REMOVE" {
+                        got.push(format!("s{i}"));
+                    }
+                }
+            }
+            assert_eq!(got, expected, "delivery order mismatch");
+        };
+        put(&mut eng, "k1", json!({"desk": "A"}), None);
+        recv_sids(&mut rx, &["s1", "s3"]);
+        put(&mut eng, "k1", json!({"desk": "A", "n": 2}), None);
+        recv_sids(&mut rx, &["s1", "s3"]);
+        put(&mut eng, "k1", json!({"desk": "Z"}), None);
+        recv_sids(&mut rx, &["s1", "s3"]);
+        let (tx, r4) = mpsc::channel(256);
+        eng.subscribe(
+            "s4".into(),
+            filter,
+            SubscribeOptions::default(),
+            "r",
+            Some(DeliverySink::Wire(tx)),
+            None,
+        )
+        .unwrap();
+        rx.push(r4);
+        put(&mut eng, "k2", json!({"desk": "A"}), None);
+        recv_sids(&mut rx, &["s1", "s3", "s4"]);
     }
 
     #[test]
