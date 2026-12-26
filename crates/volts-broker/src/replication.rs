@@ -2081,6 +2081,153 @@ impl HeldBookmarks {
     }
 }
 
+/// Per-stream scheduling for pipelined replica WAL reads (S3).
+///
+/// Queue keys are monotonic stream IDs (not vector indices) so compaction cannot enqueue
+/// stale slots. At most one outstanding read per stream via explicit states.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StreamScheduleState {
+    Idle,
+    Queued,
+    Reading,
+}
+
+struct StreamReadScheduler {
+    id_slot: HashMap<u64, usize>,
+    state: HashMap<u64, StreamScheduleState>,
+    ready: VecDeque<u64>,
+}
+
+impl StreamReadScheduler {
+    fn new() -> Self {
+        Self {
+            id_slot: HashMap::new(),
+            state: HashMap::new(),
+            ready: VecDeque::new(),
+        }
+    }
+
+    /// Rebuild the stream-id → slot map after `retain`, topic replacement, or bulk changes.
+    fn rebuild(&mut self, streams: &[TopicStream]) {
+        self.id_slot.clear();
+        for (i, s) in streams.iter().enumerate() {
+            self.id_slot.insert(s.id, i);
+        }
+        self.state.retain(|id, _| self.id_slot.contains_key(id));
+        for &id in self.id_slot.keys() {
+            self.state.entry(id).or_insert(StreamScheduleState::Idle);
+        }
+        self.ready.retain(|id| {
+            self.id_slot.contains_key(id)
+                && self.state.get(id) == Some(&StreamScheduleState::Queued)
+        });
+    }
+
+    /// After `Vec::swap_remove(at)`: update the slot of the element that moved into `at`.
+    fn on_swap_remove(&mut self, streams: &[TopicStream], removed_id: u64, at: usize) {
+        self.id_slot.remove(&removed_id);
+        self.state.remove(&removed_id);
+        self.ready.retain(|id| *id != removed_id);
+        if at < streams.len() {
+            let moved_id = streams[at].id;
+            self.id_slot.insert(moved_id, at);
+        }
+    }
+
+    fn slot(&self, stream_id: u64) -> Option<usize> {
+        self.id_slot.get(&stream_id).copied()
+    }
+
+    fn is_scheduled(&self, stream_id: u64) -> bool {
+        matches!(
+            self.state.get(&stream_id),
+            Some(StreamScheduleState::Queued | StreamScheduleState::Reading)
+        )
+    }
+
+    /// O(1) enqueue when the stream is idle and already has a tail to read from.
+    fn enqueue_if_idle(&mut self, stream_id: u64) {
+        if self.state.get(&stream_id) != Some(&StreamScheduleState::Idle) {
+            return;
+        }
+        self.state.insert(stream_id, StreamScheduleState::Queued);
+        self.ready.push_back(stream_id);
+    }
+
+    /// Drop every queued stream id and rediscover topics with backlog (matches legacy turn scan).
+    fn periodic_rescan(&mut self, streams: &[TopicStream]) {
+        self.ready.clear();
+        for s in streams {
+            if s.tail.is_some() && s.unsent() > 0 {
+                let id = s.id;
+                match self
+                    .state
+                    .get(&id)
+                    .copied()
+                    .unwrap_or(StreamScheduleState::Idle)
+                {
+                    StreamScheduleState::Idle => {
+                        self.state.insert(id, StreamScheduleState::Queued);
+                        self.ready.push_back(id);
+                    }
+                    StreamScheduleState::Queued => self.ready.push_back(id),
+                    StreamScheduleState::Reading => {}
+                }
+            }
+        }
+    }
+
+    fn sync_append_wake(&mut self, streams: &[TopicStream]) {
+        for s in streams {
+            if s.tail.is_some() && s.unsent() > 0 && !self.is_scheduled(s.id) {
+                self.enqueue_if_idle(s.id);
+            }
+        }
+    }
+
+    fn pop_ready(&mut self, streams: &[TopicStream]) -> Option<(u64, usize)> {
+        while let Some(id) = self.ready.pop_front() {
+            let Some(slot) = self.slot(id) else {
+                self.state.remove(&id);
+                continue;
+            };
+            let Some(s) = streams.get(slot) else {
+                self.state.remove(&id);
+                continue;
+            };
+            if s.id != id {
+                self.state.remove(&id);
+                continue;
+            }
+            if self.state.get(&id) != Some(&StreamScheduleState::Queued) {
+                continue;
+            }
+            self.state.insert(id, StreamScheduleState::Reading);
+            return Some((id, slot));
+        }
+        None
+    }
+
+    fn defer_queued(&mut self, stream_id: u64) {
+        if self.state.get(&stream_id) == Some(&StreamScheduleState::Reading) {
+            self.state.insert(stream_id, StreamScheduleState::Queued);
+        }
+        self.ready.push_back(stream_id);
+    }
+
+    fn begin_reading(&mut self, stream_id: u64) {
+        self.state.insert(stream_id, StreamScheduleState::Reading);
+    }
+
+    fn on_read_finished(&mut self, stream_id: u64) {
+        if self.id_slot.contains_key(&stream_id) {
+            self.state.insert(stream_id, StreamScheduleState::Idle);
+        } else {
+            self.state.remove(&stream_id);
+        }
+    }
+}
+
 async fn serve_replica(mut socket: WebSocket, state: AppState) {
     let repl = state.replication.clone();
     let hello = {
@@ -2106,7 +2253,7 @@ async fn serve_replica(mut socket: WebSocket, state: AppState) {
     let mut reads: JoinSet<TopicBatch> = JoinSet::new();
     // Where the search for the next stream to read starts, so each gets its turn.
     let mut turn = 0;
-    let mut ready_slots: VecDeque<usize> = VecDeque::new();
+    let mut schedule = StreamReadScheduler::new();
     // A stream just sent a batch and has another to read.
     let mut more = false;
     let mut announced: Vec<String> = Vec::new();
@@ -2209,16 +2356,19 @@ async fn serve_replica(mut socket: WebSocket, state: AppState) {
                             Ok(Some((lane, tail))) => {
                                 cursor.start(lane, tail.last_offset());
                                 streams.retain(|s| s.topic != topic);
+                                schedule.rebuild(&streams);
                                 let idx = streams.len();
+                                let stream_id = next_stream;
+                                next_stream += 1;
                                 streams.push(TopicStream {
                                     topic,
                                     cursor,
                                     tail: Some(tail),
-                                    id: next_stream,
+                                    id: stream_id,
                                 });
-                                next_stream += 1;
+                                schedule.rebuild(&streams);
                                 if streams[idx].unsent() > 0 {
-                                    ready_slots.push_back(idx);
+                                    schedule.enqueue_if_idle(stream_id);
                                 }
                             }
                             Ok(None) => {}
@@ -2274,50 +2424,47 @@ async fn serve_replica(mut socket: WebSocket, state: AppState) {
         }
         let mut ready: Vec<TopicBatch> = batch.into_iter().collect();
         if turn % 16 == 0 {
-            ready_slots.clear();
-            for (i, s) in streams.iter().enumerate() {
-                if s.tail.is_some() && s.unsent() > 0 {
-                    ready_slots.push_back(i);
-                }
-            }
+            schedule.periodic_rescan(&streams);
         }
         if sync && more {
-            for (i, s) in streams.iter().enumerate() {
-                if s.tail.is_some() && s.unsent() > 0 && !ready_slots.iter().any(|&j| j == i) {
-                    ready_slots.push_back(i);
-                }
-            }
+            schedule.sync_append_wake(&streams);
         }
-        let mut deferred = VecDeque::new();
         while ready.len() < READS_AT_ONCE {
-            let Some(at) = ready_slots.pop_front() else {
+            let Some((stream_id, at)) = schedule.pop_ready(&streams) else {
                 break;
             };
             let s = &mut streams[at];
+            debug_assert_eq!(s.id, stream_id);
             let Some(backlog) = s.cursor.backlog(repl.stall_after) else {
+                schedule.on_read_finished(stream_id);
                 continue;
             };
             if backlog.unsent == 0 || s.tail.is_none() {
+                schedule.on_read_finished(stream_id);
                 continue;
             }
             let plan = backlog.plan();
             if !plan.inline && reads.len() + ready.len() >= READS_AT_ONCE {
-                deferred.push_back(at);
+                schedule.defer_queued(stream_id);
                 continue;
             }
-            let Some(tail) = s.tail.take() else { continue };
+            let Some(tail) = s.tail.take() else {
+                schedule.on_read_finished(stream_id);
+                continue;
+            };
             if plan.inline {
-                ready.push(read_batch(s.id, &s.topic, epoch, tail, plan));
+                schedule.on_read_finished(stream_id);
+                ready.push(read_batch(stream_id, &s.topic, epoch, tail, plan));
             } else {
-                let (id, topic) = (s.id, s.topic.clone());
-                reads.spawn_blocking(move || read_batch(id, &topic, epoch, tail, plan));
+                let topic = s.topic.clone();
+                reads.spawn_blocking(move || read_batch(stream_id, &topic, epoch, tail, plan));
                 turn = at + 1;
             }
         }
-        ready_slots.extend(deferred);
         for i in 0..streams.len() {
             let at = (turn + i) % streams.len();
-            if ready_slots.iter().any(|&j| j == at) {
+            let stream_id = streams[at].id;
+            if schedule.is_scheduled(stream_id) {
                 continue;
             }
             let s = &mut streams[at];
@@ -2331,10 +2478,11 @@ async fn serve_replica(mut socket: WebSocket, state: AppState) {
             let plan = backlog.plan();
             let Some(tail) = s.tail.take() else { continue };
             if plan.inline {
-                ready.push(read_batch(s.id, &s.topic, epoch, tail, plan));
+                ready.push(read_batch(stream_id, &s.topic, epoch, tail, plan));
             } else if reads.len() < READS_AT_ONCE {
-                let (id, topic) = (s.id, s.topic.clone());
-                reads.spawn_blocking(move || read_batch(id, &topic, epoch, tail, plan));
+                let topic = s.topic.clone();
+                schedule.begin_reading(stream_id);
+                reads.spawn_blocking(move || read_batch(stream_id, &topic, epoch, tail, plan));
             } else {
                 s.tail = Some(tail);
             }
@@ -2342,9 +2490,11 @@ async fn serve_replica(mut socket: WebSocket, state: AppState) {
         let mut progressed = false;
         for batch in ready {
             let Some(at) = streams.iter().position(|s| s.id == batch.stream) else {
+                schedule.on_read_finished(batch.stream);
                 continue;
             };
             let s = &mut streams[at];
+            schedule.on_read_finished(batch.stream);
             match batch.message {
                 Ok(message) => {
                     let bytes = message.as_ref().map_or(0, |m| m.len() as u64);
@@ -2358,11 +2508,7 @@ async fn serve_replica(mut socket: WebSocket, state: AppState) {
                         }
                     }
                     if s.unsent() > 0 && s.tail.is_some() {
-                        if let Some(slot) = streams.iter().position(|x| x.id == batch.stream) {
-                            if !ready_slots.iter().any(|&j| j == slot) {
-                                ready_slots.push_back(slot);
-                            }
-                        }
+                        schedule.enqueue_if_idle(batch.stream);
                     }
                 }
                 Err(gap) => {
@@ -2377,9 +2523,14 @@ async fn serve_replica(mut socket: WebSocket, state: AppState) {
                         Ok(Some((lane, tail))) => {
                             s.cursor.start(lane, tail.last_offset());
                             s.tail = Some(tail);
+                            if s.unsent() > 0 {
+                                schedule.enqueue_if_idle(batch.stream);
+                            }
                         }
                         Ok(None) => {
-                            streams.remove(at);
+                            let removed_id = batch.stream;
+                            streams.swap_remove(at);
+                            schedule.on_swap_remove(&streams, removed_id, at);
                         }
                         Err(()) => return,
                     }
@@ -3866,6 +4017,111 @@ mod tests {
                 .await
                 .is_ok()
         );
+    }
+
+    #[cfg(test)]
+    impl StreamReadScheduler {
+        fn test_state(&self, id: u64) -> Option<StreamScheduleState> {
+            self.state.get(&id).copied()
+        }
+
+        fn ready_len(&self) -> usize {
+            self.ready.len()
+        }
+    }
+
+    fn probe_streams(ids: &[u64]) -> Vec<TopicStream> {
+        ids.iter()
+            .map(|&id| TopicStream {
+                topic: format!("t{id}"),
+                cursor: Arc::new(StreamCursor::new(ReplicaProgress::default())),
+                tail: Some(WalTailer::new(std::path::PathBuf::new(), 0)),
+                id,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn stream_scheduler_enqueues_many_streams_without_duplicate_queue_entries() {
+        for &n in &[1usize, 64, 1024, 4096] {
+            let streams = probe_streams(&(0..n as u64).collect::<Vec<_>>());
+            let mut sch = StreamReadScheduler::new();
+            sch.rebuild(&streams);
+            for s in &streams {
+                sch.enqueue_if_idle(s.id);
+            }
+            assert_eq!(sch.ready_len(), n, "one queue entry per stream at n={n}");
+            let mut seen = BTreeSet::new();
+            while let Some((id, slot)) = sch.pop_ready(&streams) {
+                assert!(seen.insert(id), "duplicate dequeue at n={n}");
+                assert_eq!(streams[slot].id, id);
+                sch.on_read_finished(id);
+            }
+            assert_eq!(seen.len(), n, "n={n}");
+        }
+    }
+
+    #[test]
+    fn swap_remove_updates_moved_stream_slot_while_last_stays_queued() {
+        let streams = probe_streams(&[1, 2, 3, 4]);
+        let mut sch = StreamReadScheduler::new();
+        sch.rebuild(&streams);
+        sch.enqueue_if_idle(4);
+        assert_eq!(sch.test_state(4), Some(StreamScheduleState::Queued));
+        let removed = 2u64;
+        let at = 1usize;
+        let mut streams = streams;
+        streams.swap_remove(at);
+        sch.on_swap_remove(&streams, removed, at);
+        assert_eq!(sch.slot(1), Some(0));
+        assert_eq!(
+            sch.slot(4),
+            Some(1),
+            "last stream swapped into removed middle slot"
+        );
+        assert_eq!(sch.slot(3), Some(2));
+        assert_eq!(sch.test_state(2), None);
+        assert_eq!(sch.test_state(4), Some(StreamScheduleState::Queued));
+        let (id, slot) = sch.pop_ready(&streams).expect("stream 4 still queued");
+        assert_eq!((id, slot), (4, 1));
+    }
+
+    #[test]
+    fn stale_read_completion_id_does_not_map_to_replacement_stream() {
+        let old_id = 7u64;
+        let new_id = 8u64;
+        let streams = probe_streams(&[new_id]);
+        let mut sch = StreamReadScheduler::new();
+        sch.rebuild(&streams);
+        sch.begin_reading(old_id);
+        assert!(!streams.iter().any(|s| s.id == old_id));
+        sch.on_read_finished(old_id);
+        assert!(sch.test_state(old_id).is_none());
+        assert_eq!(sch.test_state(new_id), Some(StreamScheduleState::Idle));
+        let sent = 0u64;
+        assert!(
+            streams
+                .iter()
+                .find(|s| s.id == old_id)
+                .is_none_or(|s| s.sent() >= sent),
+            "stale epoch must not advance replacement cursor"
+        );
+    }
+
+    #[test]
+    fn rebuild_drops_stale_ready_ids_after_topic_replacement() {
+        let streams_a = probe_streams(&[10, 11]);
+        let mut sch = StreamReadScheduler::new();
+        sch.rebuild(&streams_a);
+        sch.enqueue_if_idle(10);
+        sch.enqueue_if_idle(11);
+        let streams_b = probe_streams(&[12]);
+        sch.rebuild(&streams_b);
+        assert_eq!(sch.ready_len(), 0);
+        assert!(sch.test_state(10).is_none());
+        sch.enqueue_if_idle(12);
+        let (id, _) = sch.pop_ready(&streams_b).unwrap();
+        assert_eq!(id, 12);
     }
 
     #[test]
