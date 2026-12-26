@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use tokio::sync::Notify;
 use volts_storage::journal::{JournalError, WalReceiptProgress};
@@ -377,11 +377,44 @@ impl DurableLane {
     }
 
     pub fn flush_wal(&self) -> Result<(), volts_storage::partition::DurableError> {
+        self.block_until_background_sync_idle();
         let mut part = crate::sync::lock_unpoisoned(&self.partition);
         let result = part.flush_wal();
         self.publish_receipt_progress(part.wal_receipt_progress().version);
         self.bump_sync_schedule_generation();
         result
+    }
+
+    /// Wait until no background fsync job holds this journal's retired segments.
+    pub(crate) fn block_until_background_sync_idle(&self) {
+        loop {
+            if !crate::sync::lock_unpoisoned(&self.partition)
+                .wal_sync_stats()
+                .in_flight
+            {
+                return;
+            }
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                handle.block_on(self.wait_background_sync_idle());
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    pub(crate) async fn wait_background_sync_idle(&self) {
+        loop {
+            if !crate::sync::lock_unpoisoned(&self.partition)
+                .wal_sync_stats()
+                .in_flight
+            {
+                return;
+            }
+            let notified = self.receipt_progress().notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            notified.await;
+        }
     }
 
     /// Write deferred journal bytes to the WAL file without fsync (W1 install step).

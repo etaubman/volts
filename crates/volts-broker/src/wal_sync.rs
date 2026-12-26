@@ -131,15 +131,28 @@ impl WalSyncFlusher {
             };
             let (job, through) = {
                 let mut part = crate::sync::lock_unpoisoned(&lane.partition);
-                let job = part.take_idle_wal_sync(max_wait);
-                let Ok(Some(job)) = job else {
-                    drop(permit);
-                    return;
-                };
-                let through = job.through;
-                lane.publish_receipt_progress(part.wal_receipt_progress().version);
-                lane.sync_claimed();
-                (job, through)
+                match part.take_idle_wal_sync(max_wait) {
+                    Ok(Some(job)) => {
+                        let through = job.through;
+                        lane.publish_receipt_progress(part.wal_receipt_progress().version);
+                        lane.sync_claimed();
+                        (job, through)
+                    }
+                    Ok(None) => {
+                        drop(permit);
+                        return;
+                    }
+                    Err(e) => {
+                        tracing::warn!(
+                            partition = %lane.partition_dir.display(),
+                            error = %e,
+                            "wal idle sync claim failed; retaining sync obligation"
+                        );
+                        lane.list_for_sync();
+                        drop(permit);
+                        return;
+                    }
+                }
             };
             let worker = lane.clone();
             let result = tokio::task::spawn_blocking(move || {
@@ -380,13 +393,8 @@ mod tests {
             .unwrap();
         }
         let s = stats(&eng);
-        // Inline backstop may drain the lane before the stuck background job makes progress,
-        // especially when the suite runs tests in parallel on a loaded host.
-        assert!(
-            s.in_flight || (s.inline_syncs >= 1 && s.synced_through > 1),
-            "{s:?}"
-        );
-        assert!(s.inline_syncs >= 1 && s.synced_through > 1, "{s:?}");
+        assert!(s.in_flight, "{s:?}");
+        assert_eq!((s.synced_through, s.inline_syncs), (0, 0), "{s:?}");
         flusher.tick(&lanes);
         assert_eq!(
             counters.wal.inline_syncs.load(Ordering::Relaxed),
@@ -403,6 +411,8 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         assert!(!stats(&eng).in_flight, "{:?}", stats(&eng));
+        assert!(stats(&eng).synced_through >= 1, "{:?}", stats(&eng));
+        assert!(stats(&eng).appended_through > 1, "{:?}", stats(&eng));
     }
 
     #[test]
