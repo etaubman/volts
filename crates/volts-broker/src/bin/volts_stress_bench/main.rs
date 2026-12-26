@@ -819,6 +819,7 @@ async fn run_ramp(
                     verdict,
                     e2e,
                     worst_reader,
+                    reader_tails,
                     drain_secs,
                     cpu,
                 } = run_load(&broker.ws_url, broker.pid(), &sinks, &cfg, |p, m| {
@@ -851,6 +852,9 @@ async fn run_ramp(
                     scheduled_to_ack,
                     scheduled_to_reader: e2e,
                     due_to_reader_p999_ms: worst_reader.p999_ms,
+                    max_reader_p999_ms: reader_tails.max_p999_ms,
+                    max_reader_p9999_ms: reader_tails.max_p9999_ms,
+                    min_reader_samples: reader_tails.min_samples,
                     window_oldest_age: latency_pct(&res.window_oldest_age),
                     window_blocked_ms: res.blocked.as_secs_f64() * 1e3,
                     drops: verdict.missing,
