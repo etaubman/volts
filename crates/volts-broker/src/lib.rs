@@ -68,7 +68,9 @@ mod view_build;
 mod view_filter;
 pub mod wal_lane;
 mod wal_sync;
+mod ws_inbound;
 pub mod ws_io;
+pub use ws_inbound::decode_inbound_message;
 
 pub use durable_lane::DurableLane;
 pub use durable_service::{load_service_snapshot, persist_service_snapshot, DerivedStreamState};
