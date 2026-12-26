@@ -903,12 +903,14 @@ pub(crate) fn upsert_body_raw(
 /// `prev`: `Some` for a delta; a non-zero value names the version the delta applies to.
 fn upsert_head(offset: u64, key_json: &str, prev: Option<u64>, extra: usize) -> Vec<u8> {
     let mut buf: Vec<u8> = Vec::with_capacity(96 + key_json.len() + extra);
+    let mut off = itoa::Buffer::new();
+    let off = off.format(offset);
     buf.extend_from_slice(b"\"p\":0,\"offset\":\"");
-    buf.extend_from_slice(itoa::Buffer::new().format(offset).as_bytes());
+    buf.extend_from_slice(off.as_bytes());
     buf.extend_from_slice(b"\",\"key\":");
     buf.extend_from_slice(key_json.as_bytes());
     buf.extend_from_slice(b",\"version\":\"");
-    buf.extend_from_slice(itoa::Buffer::new().format(offset).as_bytes());
+    buf.extend_from_slice(off.as_bytes());
     if let Some(prev) = prev {
         if prev > 0 {
             buf.extend_from_slice(b"\",\"prev\":\"");

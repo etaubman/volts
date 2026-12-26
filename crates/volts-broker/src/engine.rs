@@ -47,7 +47,13 @@ use crate::subscriber_delivery::{
     HoldBudget, SlowClientKick, SlowClientPolicy, SlowClientState, SlowOutcome, SubscriberOutbound,
 };
 use crate::view_build::{RightSide, ViewBuild};
+mod memory_replay;
 use crate::view_filter;
+use memory_replay::{
+    build_memory_replay_frames, capture_memory_chunk, entry_memory_fast_eligible,
+    subscription_memory_replay_fast, MemoryReplayOp, ReplayMembership, MEMORY_REPLAY_CHUNK_BYTES,
+    MEMORY_REPLAY_SCAN_CHUNK,
+};
 use volts_storage::extras::{ProducerCheck, ProducerWindow, RowExtras, CLIENT_PRODUCER_PREFIX};
 use volts_storage::format::{EncodedJson, EntryExtras, JournalEntry, JournalOutcome};
 use volts_storage::partition::ShadowState;
@@ -318,22 +324,31 @@ pub struct ReplayCursor {
     /// Size of the bodies in `items`.
     bytes: usize,
     through: u64,
-    /// Filter membership of keys touched in the replay window.
-    held: HashMap<Arc<str>, bool>,
+    membership: ReplayMembership,
+    /// Bodies for the last captured volatile chunk, built on the next step after scanning.
+    pending_memory_emit: Option<Vec<MemoryReplayOp>>,
     pending: Vec<PendingExit>,
     /// A page has been read, so running past retention is no longer the bookmark's fault.
     resumed: bool,
+    /// Volatile-log capture uses match-all removal tracking and deferred framing.
+    memory_fast: bool,
     /// Resumable physical position in the WAL for the next page (when contiguous).
     pub(crate) wal_scan: Option<volts_storage::journal::WalScanCursor>,
 }
 
 impl ReplayCursor {
     /// Begin scanning strictly after the last offset already consumed.
-    pub fn starting_at(after: u64) -> Self {
+    pub fn starting_at(after: u64, memory_fast: bool) -> Self {
         Self {
             through: after,
+            membership: ReplayMembership::for_subscription(memory_fast),
+            memory_fast,
             ..Default::default()
         }
+    }
+
+    fn memory_fast_active(&self, filter: &Filter, slot_delta: bool, slot_select: bool) -> bool {
+        self.memory_fast && subscription_memory_replay_fast(filter, slot_delta, slot_select)
     }
 
     /// Last offset examined. Filtered-out entries can advance this position
@@ -359,18 +374,7 @@ impl ReplayCursor {
 
     /// Update membership for `key`, allocating storage only on first touch.
     fn set_held(&mut self, key: &str, held: bool) -> Option<bool> {
-        use std::collections::hash_map::Entry;
-        match self.held.entry(Arc::from(key)) {
-            Entry::Vacant(e) => {
-                e.insert(held);
-                None
-            }
-            Entry::Occupied(mut e) => {
-                let prev = *e.get();
-                *e.get_mut() = held;
-                Some(prev)
-            }
-        }
+        self.membership.set_general(key, held)
     }
 
     fn offer(
@@ -387,15 +391,19 @@ impl ReplayCursor {
         };
         let key_json = json_string(key);
         if mutation.is_removal() {
-            let held = match self.set_held(key, false) {
-                Some(held) => held,
-                // A removal journals the removed document, which is the key's state at
-                // the bookmark; without one, err toward a REMOVE (a no-op for the client).
-                None => {
-                    filter.is_match_all()
-                        || payload
-                            .and_then(|t| serde_json::from_str::<Value>(t).ok())
-                            .is_none_or(|doc| doc_matches(filter, key, &doc))
+            let held = if filter.is_match_all() && self.membership.match_all_fast_active() {
+                self.membership.match_all_remove(key)
+            } else {
+                match self.set_held(key, false) {
+                    Some(held) => held,
+                    // A removal journals the removed document, which is the key's state at
+                    // the bookmark; without one, err toward a REMOVE (a no-op for the client).
+                    None => {
+                        filter.is_match_all()
+                            || payload
+                                .and_then(|t| serde_json::from_str::<Value>(t).ok())
+                                .is_none_or(|doc| doc_matches(filter, key, &doc))
+                    }
                 }
             };
             if held {
@@ -432,7 +440,11 @@ impl ReplayCursor {
             },
         };
         if filter.matches_doc(row, doc) {
-            self.set_held(key, true);
+            if filter.is_match_all() && self.membership.match_all_fast_active() {
+                self.membership.match_all_upsert(key);
+            } else {
+                self.set_held(key, true);
+            }
             let body = match (payload, doc) {
                 (Some(t), _) => upsert_body_raw(offset, &key_json, t, false),
                 (_, Some(doc)) => upsert_body(offset, &key_json, doc, false),
@@ -476,21 +488,30 @@ impl ReplayCursor {
         }
     }
 
-    /// The first `n` replay items as `UPSERT`/`REMOVE` bodies, removed from the cursor
-    /// (exits must be resolved first).
-    fn take_frames(&mut self, n: usize) -> Vec<(&'static str, Arc<str>)> {
+    /// Drain `n` input items. An unresolved placeholder consumes budget but emits no frame.
+    fn drain_frames(&mut self, n: usize, mut emit: impl FnMut(&'static str, Arc<str>)) {
         debug_assert!(self.pending.is_empty());
         let n = n.min(self.items.len());
-        let bytes = &mut self.bytes;
-        self.items
-            .drain(..n)
-            .inspect(|item| *bytes -= item.kind.size())
-            .filter_map(|item| match item.kind {
-                ReplayKind::Upsert(body) => Some(("UPSERT", body)),
-                ReplayKind::Remove(body) => Some(("REMOVE", body)),
-                ReplayKind::Unresolved => None,
-            })
-            .collect()
+        for item in self.items.drain(..n) {
+            self.bytes -= item.kind.size();
+            match item.kind {
+                ReplayKind::Upsert(body) => emit("UPSERT", body),
+                ReplayKind::Remove(body) => emit("REMOVE", body),
+                ReplayKind::Unresolved => {}
+            }
+        }
+    }
+
+    #[cfg(test)]
+    fn take_frames(&mut self, n: usize) -> Vec<(&'static str, Arc<str>)> {
+        let mut frames = Vec::new();
+        self.drain_frames(n, |op, body| frames.push((op, body)));
+        frames
+    }
+
+    #[cfg(test)]
+    fn membership_len(&self) -> usize {
+        self.membership.general_len()
     }
 
     /// Replayed `UPSERT`/`REMOVE` bodies in order (resolved exits only).
@@ -2499,7 +2520,9 @@ impl Engine {
             "cursor": { "0": cursor.to_string() },
             "through": { "0": hw.to_string() }
         })];
-        let mut rc = ReplayCursor::starting_at(cursor);
+        let memory_fast =
+            subscription_memory_replay_fast(&slot.filter, slot.delta, slot.select.is_some());
+        let mut rc = ReplayCursor::starting_at(cursor, memory_fast);
         for entry in &replay {
             rc.offer(
                 &slot.filter,
@@ -2700,9 +2723,20 @@ impl Engine {
             frames.push(snapshot_end(&sid, epoch, &mut dseq, cut, count));
         } else if let Some(bookmark) = opts.bookmark {
             let after = self.bookmark_after(bookmark);
+            let memory_fast =
+                subscription_memory_replay_fast(&filter, opts.delta, opts.select.is_some());
             let mut cursor = prefetched
                 .filter(|c| c.through >= after)
-                .unwrap_or_else(|| ReplayCursor::starting_at(after));
+                .unwrap_or_else(|| ReplayCursor::starting_at(after, memory_fast));
+            if memory_fast
+                && cursor.through == after
+                && cursor.is_empty()
+                && !cursor.membership.match_all_fast_active()
+            {
+                cursor = ReplayCursor::starting_at(after, true);
+            } else if !memory_fast || !cursor.membership.match_all_fast_active() {
+                cursor.memory_fast = false;
+            }
             if !cursor.resumed && self.replay_leaves_memory(&cursor, cut) {
                 // Before the subscription is accepted, so a bookmark older than what is
                 // retained is refused outright.
@@ -3205,7 +3239,7 @@ impl Engine {
     /// The first page of a replay after `after`, if the volatile log does not reach back
     /// that far.
     pub fn first_replay_page(&self, after: u64, filter: &Filter) -> Option<ReplayPage> {
-        let cursor = ReplayCursor::starting_at(after);
+        let cursor = ReplayCursor::starting_at(after, filter.is_match_all());
         let cut = self.state.committed_offset();
         if !self.replay_leaves_memory(&cursor, cut) {
             return None;
@@ -3240,34 +3274,60 @@ impl Engine {
         let wal_dir = self.wal_dir();
         let wal_end = self.replay_wal_end(cursor, cut);
         let slot = self.slots[idx].as_mut().expect("checked slot");
+        let filter = slot.filter.clone();
+        let slot_delta = slot.delta;
+        let slot_select = slot.select.clone();
         let log = &self.volatile_log;
         let mut dseq = slot.dseq;
         let mut frames = Vec::new();
         let mut budget = max_items;
+        let mut push_frame = |op: &'static str, body: Arc<str>, frames: &mut Vec<PendingFrame>| {
+            let body = if op == "UPSERT" {
+                slot_select
+                    .as_ref()
+                    .map(|s| project_upsert_body(&body, s))
+                    .unwrap_or(body)
+            } else {
+                body
+            };
+            frames.push(PendingFrame::Ready(OutFrame::spliced_wire(
+                op,
+                slot.wire.clone(),
+                dseq,
+                body,
+            )));
+            dseq += 1;
+            *emitted += 1;
+        };
         let done = loop {
+            if let Some(mut ops) = cursor.pending_memory_emit.take() {
+                let n = budget.min(ops.len());
+                let pending = if n < ops.len() {
+                    let tail = ops.split_off(n);
+                    Some(tail)
+                } else {
+                    None
+                };
+                for (op, body) in build_memory_replay_frames(ops) {
+                    push_frame(op, body, &mut frames);
+                }
+                cursor.pending_memory_emit = pending;
+                budget = budget.saturating_sub(n);
+                if budget == 0 {
+                    break cursor.items.is_empty()
+                        && cursor.pending_memory_emit.is_none()
+                        && cursor.through >= cut;
+                }
+                continue;
+            }
             if !cursor.items.is_empty() {
                 let n = budget.min(cursor.items.len());
-                for (op, body) in cursor.take_frames(n) {
-                    let body = if op == "UPSERT" {
-                        slot.select
-                            .as_ref()
-                            .map(|s| project_upsert_body(&body, s))
-                            .unwrap_or(body)
-                    } else {
-                        body
-                    };
-                    frames.push(PendingFrame::Ready(OutFrame::spliced_wire(
-                        op,
-                        slot.wire.clone(),
-                        dseq,
-                        body,
-                    )));
-                    dseq += 1;
-                    *emitted += 1;
-                }
+                cursor.drain_frames(n, |op, body| push_frame(op, body, &mut frames));
                 budget -= n;
                 if budget == 0 {
-                    break cursor.items.is_empty() && cursor.through >= cut;
+                    break cursor.items.is_empty()
+                        && cursor.pending_memory_emit.is_none()
+                        && cursor.through >= cut;
                 }
                 continue;
             }
@@ -3282,7 +3342,7 @@ impl Engine {
                     }
                     replay_page(
                         dir,
-                        &slot.filter,
+                        &filter,
                         wal_end,
                         ReplayPageLimits::from_output_bytes(self.replay_page_bytes),
                         cursor,
@@ -3299,10 +3359,62 @@ impl Engine {
                     retryable: true,
                 });
             }
+            if cursor.memory_fast_active(&filter, slot_delta, slot_select.is_some()) {
+                let scan_cap = 1.max(budget.min(MEMORY_REPLAY_SCAN_CHUNK));
+                let chunk = capture_memory_chunk(
+                    &mut cursor.membership,
+                    log,
+                    cursor.through,
+                    cut,
+                    scan_cap,
+                    MEMORY_REPLAY_CHUNK_BYTES,
+                );
+                if chunk.scanned == 0 {
+                    let first = log.range_after(cursor.through, cut).next();
+                    if first.is_none() {
+                        cursor.through = cut;
+                        continue;
+                    }
+                    if first.is_some_and(|e| !entry_memory_fast_eligible(e)) {
+                        let mut legacy = 0usize;
+                        for entry in log.range_after(cursor.through, cut).take(budget) {
+                            cursor.offer(
+                                &filter,
+                                entry.offset,
+                                &entry.mutation,
+                                entry.payload.as_deref(),
+                                Some(entry.prev_version),
+                            );
+                            legacy += 1;
+                        }
+                        cursor.resolve(&filter, |v| retained_doc(log, v));
+                        budget = budget.saturating_sub(legacy);
+                        if budget == 0 {
+                            break false;
+                        }
+                        continue;
+                    }
+                }
+                cursor.through = if chunk.scanned > 0 {
+                    chunk.through
+                } else {
+                    cursor.through
+                };
+                budget = budget.saturating_sub(chunk.scanned);
+                if !chunk.ops.is_empty() {
+                    cursor.pending_memory_emit = Some(chunk.ops);
+                }
+                if budget == 0 {
+                    break cursor.items.is_empty()
+                        && cursor.pending_memory_emit.is_none()
+                        && cursor.through >= cut;
+                }
+                continue;
+            }
             let mut taken = 0usize;
             for entry in log.range_after(cursor.through, cut).take(budget) {
                 cursor.offer(
-                    &slot.filter,
+                    &filter,
                     entry.offset,
                     &entry.mutation,
                     entry.payload.as_deref(),
@@ -3310,7 +3422,7 @@ impl Engine {
                 );
                 taken += 1;
             }
-            cursor.resolve(&slot.filter, |v| retained_doc(log, v));
+            cursor.resolve(&filter, |v| retained_doc(log, v));
             budget = budget.saturating_sub(taken);
             if budget == 0 {
                 break false;
@@ -6552,6 +6664,126 @@ mod tests {
     }
 
     #[test]
+    fn replay_hit_and_drain_preserve_membership_budget_and_bytes() {
+        let mut cursor = ReplayCursor::starting_at(9, false);
+        assert_eq!(cursor.set_held("key", true), None);
+        assert_eq!(cursor.set_held("key", false), Some(true));
+        assert_eq!(cursor.set_held("key", true), Some(false));
+        assert_eq!(cursor.membership_len(), 1);
+
+        cursor.push(ReplayKind::Upsert(Arc::from("abc")));
+        cursor.push(ReplayKind::Unresolved);
+        cursor.push(ReplayKind::Remove(Arc::from("xyz123")));
+        assert_eq!(cursor.bytes, 9);
+        cursor.drain_frames(0, |_, _| panic!("zero budget"));
+        let first = cursor.take_frames(2);
+        assert_eq!(first, vec![("UPSERT", Arc::<str>::from("abc"))]);
+        assert_eq!(cursor.len(), 1);
+        assert_eq!(cursor.bytes, 6);
+        let last = cursor.take_frames(usize::MAX);
+        assert_eq!(last, vec![("REMOVE", Arc::<str>::from("xyz123"))]);
+        assert_eq!(cursor.bytes, 0);
+        assert!(cursor.is_empty());
+        assert_eq!(cursor.through(), 9);
+    }
+
+    fn replay_frame_digest(frames: &[Value]) -> Vec<String> {
+        frames
+            .iter()
+            .filter(|f| f["op"] == "UPSERT" || f["op"] == "REMOVE")
+            .map(|f| {
+                let reason = f["reason"]
+                    .as_str()
+                    .map(|r| format!(":{r}"))
+                    .unwrap_or_default();
+                format!(
+                    "{}:{}{}",
+                    f["offset"].as_str().unwrap_or(""),
+                    f["op"].as_str().unwrap(),
+                    f["key"]
+                        .as_str()
+                        .map(|k| format!("{k}{reason}"))
+                        .unwrap_or_default()
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn memory_fast_chunked_replay_matches_full_replay_oracle() {
+        let mut eng = engine(20_000);
+        for i in 0..2_500u64 {
+            let key = format!("k{i:04}");
+            if i % 200 == 0 && i > 0 {
+                eng.publish(key, None, true, None, "d").unwrap();
+            } else {
+                put(&mut eng, &key, json!({"i": i}), None);
+            }
+        }
+        for round in 0..5u64 {
+            let key = format!("re{round}");
+            put(&mut eng, &key, json!({"round": round}), None);
+            eng.publish(key.clone(), None, true, None, "d").unwrap();
+            put(&mut eng, &key, json!({"round": round, "back": true}), None);
+        }
+        let after = eng.committed_offset() - 800;
+        let opts = SubscribeOptions {
+            bookmark: Some(Bookmark::After(after)),
+            ..SubscribeOptions::default()
+        };
+        let whole: Vec<Value> = eng
+            .subscribe(
+                "whole".into(),
+                Filter::match_all(),
+                opts.clone(),
+                "r",
+                None,
+                None,
+            )
+            .unwrap()
+            .into_iter()
+            .map(|f| f.render().to_value())
+            .collect();
+        let (begin, scan) = eng
+            .subscribe_begin("step".into(), Filter::match_all(), opts, "r", None, None)
+            .unwrap();
+        let mut stepped: Vec<Value> = begin.into_iter().map(|f| f.render().to_value()).collect();
+        let mut scan = scan.expect("stepped replay");
+        loop {
+            let (out, done) = eng.snapshot_step(&mut scan, 37).unwrap();
+            stepped.extend(out.into_iter().map(|f| f.render().to_value()));
+            if done {
+                break;
+            }
+        }
+        assert_eq!(replay_frame_digest(&whole), replay_frame_digest(&stepped));
+        assert!(
+            stepped.iter().any(|f| f["op"] == "REPLAY_END"),
+            "stepped replay ends with REPLAY_END"
+        );
+    }
+
+    #[test]
+    fn memory_fast_replay_suppresses_duplicate_removes_until_reinsert() {
+        let mut eng = engine(64);
+        put(&mut eng, "x", json!({"v": 1}), None);
+        let after = eng.committed_offset();
+        eng.publish("x".into(), None, true, None, "d").unwrap();
+        eng.publish("x".into(), None, true, None, "d").unwrap();
+        put(&mut eng, "x", json!({"v": 2}), None);
+        eng.publish("x".into(), None, true, None, "d").unwrap();
+        let ops: Vec<String> = replay_ops(&mut eng, "s", "1 = 1", after);
+        assert_eq!(
+            ops,
+            vec![
+                String::from("REMOVE:x:DELETE"),
+                String::from("UPSERT:x"),
+                String::from("REMOVE:x:DELETE"),
+            ]
+        );
+    }
+
+    #[test]
     fn bookmark_replay_from_memory_and_expired_cursor() {
         let mut eng = engine(8);
         for i in 1..=6u64 {
@@ -6942,7 +7174,7 @@ mod tests {
         }
         let cut = eng.state.committed_offset();
         let filter = Filter::parse("/status = 'SPECIAL'").unwrap();
-        let mut cursor = ReplayCursor::starting_at(0);
+        let mut cursor = ReplayCursor::starting_at(0, false);
         let limits = ReplayPageLimits {
             output_bytes: usize::MAX,
             scanned_records: 200,
@@ -7121,7 +7353,7 @@ mod tests {
         cut: u64,
         limits: ReplayPageLimits,
     ) -> Vec<Arc<str>> {
-        let mut cursor = ReplayCursor::starting_at(0);
+        let mut cursor = ReplayCursor::starting_at(0, false);
         let mut frames = Vec::new();
         while cursor.through() < cut {
             replay_page(dir, filter, cut, limits, &mut cursor).unwrap();
@@ -7153,7 +7385,7 @@ mod tests {
             pending_exits: usize::MAX,
             deadline: Duration::from_secs(30),
         };
-        let mut cursor = ReplayCursor::starting_at(0);
+        let mut cursor = ReplayCursor::starting_at(0, false);
         replay_page(&dir, &filter, cut, limits, &mut cursor).unwrap();
         let hint = cursor
             .wal_scan
@@ -7193,7 +7425,7 @@ mod tests {
             let dir = Arc::clone(&dir);
             let filter = Arc::clone(&filter);
             handles.push(thread::spawn(move || {
-                let mut cursor = ReplayCursor::starting_at(0);
+                let mut cursor = ReplayCursor::starting_at(0, false);
                 let mut frames = 0usize;
                 while cursor.through() < cut {
                     replay_page(
@@ -7209,7 +7441,7 @@ mod tests {
                 frames
             }));
         }
-        let mut oracle = ReplayCursor::starting_at(0);
+        let mut oracle = ReplayCursor::starting_at(0, false);
         replay_page(
             dir.as_path(),
             &filter,
