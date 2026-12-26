@@ -65,6 +65,7 @@ mod subscriber_delivery;
 mod subscriber_schedule;
 mod sync;
 mod topic_commit;
+mod topic_owner;
 mod topic_registry;
 pub mod transport;
 mod view_build;
