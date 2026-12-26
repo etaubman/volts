@@ -23,6 +23,11 @@ struct RuntimeTuning {
     foreground_hold_frames: usize,
     foreground_hold_bytes: usize,
     foreground_hold_deadline_us: Option<u64>,
+    dedicated_topic_owner: bool,
+    topic_owner_pin: bool,
+    topic_owner_turn_max_items: usize,
+    topic_owner_turn_max_bytes: usize,
+    topic_owner_turn_max_hold: Duration,
 }
 
 fn env_truthy_default_true(name: &str) -> bool {
@@ -69,6 +74,23 @@ fn load_runtime_tuning() -> RuntimeTuning {
         foreground_hold_frames: env_usize("VOLTS_FOREGROUND_HOLD_FRAMES", 32),
         foreground_hold_bytes: env_usize("VOLTS_FOREGROUND_HOLD_BYTES", 32 * 1024),
         foreground_hold_deadline_us: env_u64_positive("VOLTS_FOREGROUND_HOLD_DEADLINE_US"),
+        dedicated_topic_owner: env_truthy_default_true("VOLTS_DEDICATED_TOPIC_OWNER"),
+        topic_owner_pin: env_truthy_default_false("VOLTS_TOPIC_OWNER_PIN"),
+        topic_owner_turn_max_items: env_usize("VOLTS_TOPIC_OWNER_TURN_MAX_ITEMS", 16),
+        topic_owner_turn_max_bytes: env_usize("VOLTS_TOPIC_OWNER_TURN_MAX_BYTES", 64 * 1024),
+        topic_owner_turn_max_hold: Duration::from_micros(
+            env_u64_positive("VOLTS_TOPIC_OWNER_TURN_MAX_US").unwrap_or(25),
+        ),
+    }
+}
+
+fn env_truthy_default_false(name: &str) -> bool {
+    match std::env::var(name).ok().as_deref().map(str::trim) {
+        None | Some("") | Some("0") | Some("false") | Some("FALSE") | Some("no") | Some("off") => {
+            false
+        }
+        Some("1") | Some("true") | Some("TRUE") | Some("yes") | Some("on") => true,
+        Some(other) => !other.eq_ignore_ascii_case("false") && other != "0",
     }
 }
 
@@ -128,6 +150,31 @@ pub(crate) fn commit_run_max_hold() -> Duration {
     with_tuning(|t| t.commit_run_max_hold)
 }
 
+/// Dedicated per-topic owner thread with a private single-thread runtime (issue #167; default on).
+pub(crate) fn dedicated_topic_owner_enabled() -> bool {
+    with_tuning(|t| t.dedicated_topic_owner)
+}
+
+/// Pin each new topic-owner thread to an allowed CPU (opt-in).
+pub(crate) fn topic_owner_pin_enabled() -> bool {
+    with_tuning(|t| t.topic_owner_pin)
+}
+
+/// Publisher runs fused per owner recv when the dedicated owner path is active.
+pub(crate) fn topic_owner_turn_max_items() -> usize {
+    with_tuning(|t| t.topic_owner_turn_max_items)
+}
+
+/// Max encoded bytes per topic-lock hold on the dedicated owner path.
+pub(crate) fn topic_owner_turn_max_bytes() -> usize {
+    with_tuning(|t| t.topic_owner_turn_max_bytes)
+}
+
+/// Max topic-lock hold time on the dedicated owner path.
+pub(crate) fn topic_owner_turn_max_hold() -> Duration {
+    with_tuning(|t| t.topic_owner_turn_max_hold)
+}
+
 /// Coalesce contiguous frames already waiting on the session writer before flush (D3).
 pub(crate) fn ws_ready_prefix_batch() -> bool {
     with_tuning(|t| t.ws_ready_prefix_batch)
@@ -178,6 +225,27 @@ mod tests {
         std::env::set_var("VOLTS_PREPARED_DOC", "off");
         assert!(!prepared_doc_enabled());
         std::env::remove_var("VOLTS_PREPARED_DOC");
+    }
+
+    #[test]
+    fn dedicated_topic_owner_defaults_on() {
+        let _guard = TUNING_ENV_LOCK.lock().unwrap();
+        std::env::remove_var("VOLTS_DEDICATED_TOPIC_OWNER");
+        assert!(dedicated_topic_owner_enabled());
+        std::env::set_var("VOLTS_DEDICATED_TOPIC_OWNER", "0");
+        assert!(!dedicated_topic_owner_enabled());
+        std::env::remove_var("VOLTS_DEDICATED_TOPIC_OWNER");
+    }
+
+    #[test]
+    fn topic_owner_turn_tuning_defaults() {
+        let _guard = TUNING_ENV_LOCK.lock().unwrap();
+        std::env::remove_var("VOLTS_TOPIC_OWNER_TURN_MAX_ITEMS");
+        std::env::remove_var("VOLTS_TOPIC_OWNER_TURN_MAX_BYTES");
+        std::env::remove_var("VOLTS_TOPIC_OWNER_TURN_MAX_US");
+        assert_eq!(topic_owner_turn_max_items(), 16);
+        assert_eq!(topic_owner_turn_max_bytes(), 64 * 1024);
+        assert_eq!(topic_owner_turn_max_hold(), Duration::from_micros(25));
     }
 
     #[test]

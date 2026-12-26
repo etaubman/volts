@@ -3291,8 +3291,12 @@ async fn follow_session(socket: ClientWs, state: &AppState) -> Result<(), String
                         break;
                     }
                 }
-                let written = g.end_wal_batch();
+                let install = g.end_wal_batch();
                 applied_all?;
+                let written = match install {
+                    None => Ok(None),
+                    Some(handle) => crate::engine::Engine::finish_wal_install(handle).await,
+                };
                 if written.is_err() {
                     let fence = json!({"op": "REPL_QUORUM_FENCE"});
                     let _ = tx.send(ClientMessage::Text(fence.to_string())).await;

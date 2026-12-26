@@ -21,8 +21,12 @@ use crate::engine::{
     i5_lane_input_may_speculate, i5_prepared_may_speculate, i5_wide_preencode_enabled,
     topic_commit_hold_time, topic_lane_recv_limit, SharedEngine, WIDE_REPLACE_MAX_BYTES,
 };
-use crate::runtime_tuning::{bounded_commit_runs, commit_run_max_items};
+use crate::runtime_tuning::{
+    bounded_commit_runs, commit_run_max_items, dedicated_topic_owner_enabled,
+    topic_owner_turn_max_items,
+};
 use crate::server::{commit_run, QueuedWrite, WriteResult};
+use crate::topic_owner::spawn_topic_owner;
 
 /// Max publisher runs fused into one drain.
 pub const MAX_COMBINED_SESSIONS: usize = 16;
@@ -43,7 +47,7 @@ const PANIC_RID: &str = "panic";
 #[derive(Debug)]
 pub struct OutcomeUnknown;
 
-struct QueuedRun {
+pub(crate) struct QueuedRun {
     submitted: Instant,
     /// Carried per run so that an idle lane does not keep a closed topic's storage alive,
     /// and so that runs for two instances of a topic are never committed as one batch.
@@ -56,7 +60,7 @@ struct QueuedRun {
 }
 
 #[derive(Default)]
-struct LaneStats {
+pub(crate) struct LaneStats {
     last_batch_sessions: std::sync::atomic::AtomicUsize,
     max_fused_runs: std::sync::atomic::AtomicUsize,
     bounded_yields: AtomicU64,
@@ -95,7 +99,11 @@ impl TopicCommitLane {
         let (runs, queue) = mpsc::channel(MAX_LANE_QUEUED_RUNS);
         let stats = Arc::new(LaneStats::default());
         let speculative = Arc::new(Semaphore::new(MAX_LANE_SPECULATIVE_BYTES));
-        tokio::spawn(own_topic(topic.to_string(), queue, stats.clone()));
+        let name = format!("volts-tpc-{topic}");
+        spawn_topic_owner(
+            name,
+            run_topic_owner_loop(topic.to_string(), queue, stats.clone()),
+        );
         Arc::new(Self {
             runs,
             bytes: Arc::new(Semaphore::new(MAX_LANE_QUEUED_BYTES)),
@@ -142,8 +150,15 @@ impl TopicCommitLane {
     }
 
     fn stats_json(&self, topic: &str) -> Value {
+        let owner_turn = if dedicated_topic_owner_enabled() {
+            json!(topic_owner_turn_max_items())
+        } else {
+            Value::Null
+        };
         json!({
             "topic": topic,
+            "dedicatedTopicOwner": dedicated_topic_owner_enabled(),
+            "ownerTurnMaxItems": owner_turn,
             "boundedCommitRuns": bounded_commit_runs(),
             "commitRunMaxItems": if bounded_commit_runs() {
                 commit_run_max_items()
@@ -165,7 +180,11 @@ impl TopicCommitLane {
 }
 
 /// The only consumer of a topic's runs, from the lane's creation to its end.
-async fn own_topic(topic: String, mut queue: mpsc::Receiver<QueuedRun>, stats: Arc<LaneStats>) {
+pub(crate) async fn run_topic_owner_loop(
+    topic: String,
+    mut queue: mpsc::Receiver<QueuedRun>,
+    stats: Arc<LaneStats>,
+) {
     let mut taken = Vec::with_capacity(MAX_COMBINED_SESSIONS);
     let mut failed = false;
     while !failed && queue.recv_many(&mut taken, topic_lane_recv_limit()).await > 0 {
@@ -324,7 +343,10 @@ async fn drain_batch(engine: &SharedEngine, batch: Vec<QueuedRun>, stats: &LaneS
         }
         // The publisher may be gone; its writes are committed all the same.
         let _ = reply.send((results, durable));
-        if bounded_commit_runs() && hold_started.elapsed() >= hold_deadline {
+        if bounded_commit_runs()
+            && !dedicated_topic_owner_enabled()
+            && hold_started.elapsed() >= hold_deadline
+        {
             tokio::task::yield_now().await;
             stats.bounded_yields.fetch_add(1, Ordering::Relaxed);
             hold_started = Instant::now();
@@ -928,6 +950,7 @@ mod tests {
     #[allow(clippy::await_holding_lock)]
     async fn bounded_recv_caps_fused_runs_under_burst() {
         let _guard = crate::runtime_tuning::TUNING_ENV_LOCK.lock().unwrap();
+        std::env::set_var("VOLTS_DEDICATED_TOPIC_OWNER", "0");
         std::env::set_var("VOLTS_BOUNDED_COMMIT_RUNS", "1");
         std::env::set_var("VOLTS_COMMIT_RUN_MAX_ITEMS", "4");
         let state = state();
@@ -954,6 +977,7 @@ mod tests {
             "bounded fusion width"
         );
         assert_eq!(engine.read().await.committed_offset(), 13);
+        std::env::remove_var("VOLTS_DEDICATED_TOPIC_OWNER");
         std::env::remove_var("VOLTS_BOUNDED_COMMIT_RUNS");
         std::env::remove_var("VOLTS_COMMIT_RUN_MAX_ITEMS");
     }
@@ -962,6 +986,7 @@ mod tests {
     #[allow(clippy::await_holding_lock)]
     async fn cold_topic_commits_while_hot_lane_drains_a_burst() {
         let _guard = crate::runtime_tuning::TUNING_ENV_LOCK.lock().unwrap();
+        std::env::set_var("VOLTS_DEDICATED_TOPIC_OWNER", "0");
         std::env::set_var("VOLTS_BOUNDED_COMMIT_RUNS", "1");
         std::env::set_var("VOLTS_COMMIT_RUN_MAX_ITEMS", "2");
         std::env::set_var("VOLTS_COMMIT_RUN_MAX_HOLD_US", "50");
@@ -993,6 +1018,7 @@ mod tests {
         }
         assert_eq!(cold.read().await.committed_offset(), 1);
         assert_eq!(hot.read().await.committed_offset(), 24);
+        std::env::remove_var("VOLTS_DEDICATED_TOPIC_OWNER");
         std::env::remove_var("VOLTS_BOUNDED_COMMIT_RUNS");
         std::env::remove_var("VOLTS_COMMIT_RUN_MAX_ITEMS");
         std::env::remove_var("VOLTS_COMMIT_RUN_MAX_HOLD_US");
@@ -1002,6 +1028,7 @@ mod tests {
     #[allow(clippy::await_holding_lock)]
     async fn bounded_and_legacy_paths_match_offsets_for_same_load() {
         let _guard = crate::runtime_tuning::TUNING_ENV_LOCK.lock().unwrap();
+        std::env::set_var("VOLTS_DEDICATED_TOPIC_OWNER", "0");
         const N: usize = 48;
         async fn run_load(bounded: bool) -> u64 {
             if bounded {
@@ -1039,6 +1066,7 @@ mod tests {
         }
         let legacy = run_load(false).await;
         let bounded = run_load(true).await;
+        std::env::remove_var("VOLTS_DEDICATED_TOPIC_OWNER");
         assert_eq!(legacy, N as u64);
         assert_eq!(bounded, N as u64);
         assert_eq!(legacy, bounded);
@@ -1048,6 +1076,7 @@ mod tests {
     #[allow(clippy::await_holding_lock)]
     async fn durable_bounded_burst_preserves_wal_offsets() {
         let _guard = crate::runtime_tuning::TUNING_ENV_LOCK.lock().unwrap();
+        std::env::set_var("VOLTS_DEDICATED_TOPIC_OWNER", "0");
         std::env::set_var("VOLTS_BOUNDED_COMMIT_RUNS", "1");
         std::env::set_var("VOLTS_COMMIT_RUN_MAX_ITEMS", "2");
         std::env::set_var("VOLTS_COMMIT_RUN_MAX_HOLD_US", "200");
@@ -1087,6 +1116,7 @@ mod tests {
         }
         assert_eq!(offsets, (1..=32).collect::<Vec<_>>());
         assert_eq!(engine.read().await.committed_offset(), 32);
+        std::env::remove_var("VOLTS_DEDICATED_TOPIC_OWNER");
         std::env::remove_var("VOLTS_BOUNDED_COMMIT_RUNS");
         std::env::remove_var("VOLTS_COMMIT_RUN_MAX_ITEMS");
         std::env::remove_var("VOLTS_COMMIT_RUN_MAX_HOLD_US");

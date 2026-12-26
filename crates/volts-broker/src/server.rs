@@ -60,7 +60,10 @@ use crate::principal::{PositiveGrantCache, PublishHotCache};
 use crate::projection::FieldSelect;
 use crate::reader_isolation::ReaderIsolation;
 use crate::replication::ReplicationState;
-use crate::runtime_tuning::ws_ready_prefix_batch;
+use crate::runtime_tuning::{
+    dedicated_topic_owner_enabled, topic_owner_turn_max_bytes, topic_owner_turn_max_items,
+    ws_ready_prefix_batch,
+};
 use crate::service_state::ServiceState;
 use crate::stage_trace::StageTraceHub;
 use crate::subscriber_delivery::{
@@ -343,6 +346,7 @@ impl BrokerRuntime {
         if self.config.data_dir.is_none() {
             return;
         }
+        crate::wal_writer::ensure_started();
         if self.wal_flusher_started.swap(true, Ordering::SeqCst) {
             return;
         }
@@ -1528,6 +1532,17 @@ pub(crate) async fn commit_run(
     while writes.len() > 0 {
         let first = results.len();
         let mut bytes = 0;
+        let mut writes_in_hold = 0usize;
+        let hold_byte_cap = if dedicated_topic_owner_enabled() {
+            topic_owner_turn_max_bytes()
+        } else {
+            MAX_HOLD_BYTES
+        };
+        let hold_write_cap = if dedicated_topic_owner_enabled() {
+            topic_owner_turn_max_items()
+        } else {
+            usize::MAX
+        };
         let mut eng = engine.write().await;
         let started = Instant::now();
         let lane = eng.durable_lane().cloned();
@@ -1539,7 +1554,9 @@ pub(crate) async fn commit_run(
             let producer = w.producer.as_ref().map(|(id, seq)| (id.as_str(), *seq));
             results.push((w.rid, w.write.and_then(|write| eng.write(write, producer))));
             bytes += w.bytes;
-            if bytes >= MAX_HOLD_BYTES
+            writes_in_hold += 1;
+            if bytes >= hold_byte_cap
+                || writes_in_hold >= hold_write_cap
                 || started.elapsed() >= topic_commit_hold_time()
                 || eng.wal_sync_behind()
             {
@@ -1553,15 +1570,18 @@ pub(crate) async fn commit_run(
         let wal_start = std::time::Instant::now();
         // Only successes in this hold depend on its buffered append. Keep earlier
         // holds and individual validation errors intact when reporting a flush failure.
-        let wal_receipt = match eng.end_wal_batch() {
-            Ok(progress) => progress,
-            Err(e) => {
-                for (_, r) in results[first..].iter_mut().filter(|(_, r)| r.is_ok()) {
-                    *r = Err(e.clone());
-                }
-                None
-            }
-        };
+        let install = eng.end_wal_batch();
+        drop(eng);
+        let wal_receipt: Result<Option<volts_storage::journal::WalReceiptProgress>, VoltsError> =
+            match install {
+                None => Ok(None),
+                Some(handle) => Engine::finish_wal_install(handle).await.inspect_err(|e| {
+                    for (_, r) in results[first..].iter_mut().filter(|(_, r)| r.is_ok()) {
+                        *r = Err(e.clone());
+                    }
+                }),
+            };
+        let wal_receipt = wal_receipt.unwrap_or_default();
         if volts_instrument::pipeline_recording_enabled() {
             record_stage_instant(PublishPipelineStage::WalWrite, wal_start);
         }
@@ -1575,7 +1595,6 @@ pub(crate) async fn commit_run(
             }
         }
         let sync_start = std::time::Instant::now();
-        drop(eng);
         if volts_instrument::pipeline_recording_enabled() {
             record_stage_instant(PublishPipelineStage::LockRelease, sync_start);
         }

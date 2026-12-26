@@ -383,6 +383,27 @@ impl DurableLane {
         self.bump_sync_schedule_generation();
         result
     }
+
+    /// Write deferred journal bytes to the WAL file without fsync (W1 install step).
+    pub(crate) fn install_buffered_writes(
+        self: &Arc<Self>,
+    ) -> Result<volts_storage::journal::WalReceiptProgress, volts_storage::partition::DurableError>
+    {
+        let mut part = crate::sync::lock_unpoisoned(&self.partition);
+        part.write_buffered()?;
+        self.note_written(&part);
+        let progress = part.wal_receipt_progress();
+        self.publish_receipt_progress(progress.version);
+        self.bump_sync_schedule_generation();
+        self.list_for_sync();
+        self.list_uncheckpointed();
+        Ok(progress)
+    }
+
+    /// Stable lane identity for coalescing install jobs (pointer bits).
+    pub(crate) fn lane_install_id(self: &Arc<Self>) -> u64 {
+        Arc::as_ptr(self) as usize as u64
+    }
 }
 
 /// Clears a lane's queued fsync reservation and re-lists it when still dirty.

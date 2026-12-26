@@ -9,6 +9,7 @@ members = [
     "crates/volts-embed",
     "crates/volts-client",
     "crates/volts-storage",
+    "crates/volts-wal",
     "crates/volts-views",
     "crates/volts-schema",
     "crates/volts-cli",
