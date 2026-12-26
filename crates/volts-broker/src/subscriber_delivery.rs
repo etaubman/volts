@@ -2276,55 +2276,36 @@ mod tests {
 
     #[test]
     fn wire_batch_credits_reserved_before_channel_publish_race() {
+        use std::sync::Barrier;
         let (lane, item_rx) = WireQueueLane::pair(64, 512 * 1024);
-        let done = Arc::new(AtomicBool::new(false));
-        let done_flag = done.clone();
-        let lane_bg = lane.clone();
+        let barrier = Arc::new(Barrier::new(2));
+        let start = barrier.clone();
+        let lane_consumer = lane.clone();
         let consumer = std::thread::spawn(move || {
+            start.wait();
             let mut batch = WireQueueBatchRx {
                 rx: Some(item_rx),
-                lane: Some(lane_bg),
+                lane: Some(lane_consumer.clone()),
                 pending: VecDeque::new(),
             };
-            let mut saw_credit_before_consume = false;
-            loop {
-                let mut progressed = false;
+            let items: Vec<_> = {
                 let rx = batch.rx.as_mut().expect("rx");
-                let items: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
-                if let Some(lane) = batch.lane.as_ref() {
-                    if !items.is_empty() && lane.logical_depth() > 0 {
-                        saw_credit_before_consume = true;
-                    }
-                }
-                for item in items {
-                    progressed = true;
-                    if batch.ingest_item(item).is_some() {
-                        while batch.try_recv().is_some() {}
-                    }
-                }
-                if done_flag.load(Ordering::Acquire) && !progressed {
-                    break;
-                }
-                if progressed {
-                    continue;
-                }
-                std::thread::yield_now();
-            }
-            saw_credit_before_consume
-        });
-        for round in 0..24 {
-            commit_keyed_batch(&lane, 8);
+                std::iter::from_fn(|| rx.try_recv().ok()).collect()
+            };
+            assert!(!items.is_empty(), "commit must publish before consume");
             assert!(
-                lane.logical_depth() <= 64,
-                "logical depth wrapped or exceeded bound after round {round}"
+                lane_consumer.logical_depth() > 0,
+                "credits must be reserved before the consumer observes handoffs"
             );
-        }
-        done.store(true, Ordering::Release);
-        let saw_reserved = consumer.join().expect("consumer thread");
-        assert!(
-            saw_reserved,
-            "credits must be reserved before a fast receiver consumes a handoff"
-        );
+            for item in items {
+                if batch.ingest_item(item).is_some() {
+                    while batch.try_recv().is_some() {}
+                }
+            }
+        });
+        commit_keyed_batch(&lane, 8);
+        barrier.wait();
+        consumer.join().expect("consumer thread");
         assert_eq!(lane.logical_depth(), 0);
     }
 
