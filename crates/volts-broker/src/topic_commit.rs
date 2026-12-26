@@ -26,6 +26,8 @@ pub const MAX_COMBINED_SESSIONS: usize = 16;
 pub const MAX_LANE_QUEUED_RUNS: usize = 64;
 /// Bytes admitted, queued and draining together, before publishers wait to enqueue.
 pub const MAX_LANE_QUEUED_BYTES: usize = 4 * 1024 * 1024;
+/// Speculative wide-replace encode buffers charged across queued runs (I5).
+pub const MAX_LANE_SPECULATIVE_BYTES: usize = 1024 * 1024;
 
 type CommitReply = (Vec<WriteResult>, bool);
 
@@ -60,6 +62,7 @@ pub struct TopicCommitLane {
     runs: mpsc::Sender<QueuedRun>,
     bytes: Arc<Semaphore>,
     stats: Arc<LaneStats>,
+    speculative: Arc<AtomicUsize>,
 }
 
 impl TopicCommitLane {
@@ -67,11 +70,18 @@ impl TopicCommitLane {
     fn spawn(topic: &str) -> Arc<Self> {
         let (runs, queue) = mpsc::channel(MAX_LANE_QUEUED_RUNS);
         let stats = Arc::new(LaneStats::default());
-        tokio::spawn(own_topic(topic.to_string(), queue, stats.clone()));
+        let speculative = Arc::new(AtomicUsize::new(0));
+        tokio::spawn(own_topic(
+            topic.to_string(),
+            queue,
+            stats.clone(),
+            speculative.clone(),
+        ));
         Arc::new(Self {
             runs,
             bytes: Arc::new(Semaphore::new(MAX_LANE_QUEUED_BYTES)),
             stats,
+            speculative,
         })
     }
 
@@ -82,13 +92,15 @@ impl TopicCommitLane {
     pub async fn commit(
         &self,
         engine: &SharedEngine,
-        writes: Vec<QueuedWrite>,
+        mut writes: Vec<QueuedWrite>,
     ) -> Result<CommitReply, OutcomeUnknown> {
         let submitted = Instant::now();
+        let speculative_extra = charge_wide_preencode(&self.speculative, &mut writes);
         let bytes = writes
             .iter()
             .map(|w| w.bytes)
             .sum::<usize>()
+            .saturating_add(speculative_extra)
             .clamp(1, MAX_LANE_QUEUED_BYTES);
         // Bytes first: whoever holds them needs only a queue slot, and the worker frees slots
         // without waiting for bytes, so the two waits cannot deadlock.
@@ -99,7 +111,8 @@ impl TopicCommitLane {
             .await
             .expect("lane byte budget is never closed");
         let Ok(slot) = self.runs.reserve().await else {
-            return Ok(refuse(writes));
+            release_wide_preencode(&self.speculative, &writes);
+            return Ok(refuse(&self.speculative, writes));
         };
         let (reply, committed) = oneshot::channel();
         slot.send(QueuedRun {
@@ -125,14 +138,19 @@ impl TopicCommitLane {
 }
 
 /// The only consumer of a topic's runs, from the lane's creation to its end.
-async fn own_topic(topic: String, mut queue: mpsc::Receiver<QueuedRun>, stats: Arc<LaneStats>) {
+async fn own_topic(
+    topic: String,
+    mut queue: mpsc::Receiver<QueuedRun>,
+    stats: Arc<LaneStats>,
+    speculative: Arc<AtomicUsize>,
+) {
     let mut taken = Vec::with_capacity(MAX_COMBINED_SESSIONS);
     let mut failed = false;
     while !failed && queue.recv_many(&mut taken, MAX_COMBINED_SESSIONS).await > 0 {
         let mut runs = taken.drain(..).peekable();
         while let Some(first) = runs.next() {
             if failed {
-                let _ = first.reply.send(refuse(first.writes));
+                let _ = first.reply.send(refuse(&speculative, first.writes));
                 continue;
             }
             let engine = first.engine.clone();
@@ -142,7 +160,7 @@ async fn own_topic(topic: String, mut queue: mpsc::Receiver<QueuedRun>, stats: A
             }
             // A panic drops the batch's reply channels, which tells its publishers that the
             // outcome is unknown.
-            failed = AssertUnwindSafe(drain_batch(&engine, batch, &stats))
+            failed = AssertUnwindSafe(drain_batch(&engine, batch, &stats, &speculative))
                 .catch_unwind()
                 .await
                 .is_err();
@@ -157,12 +175,13 @@ async fn own_topic(topic: String, mut queue: mpsc::Receiver<QueuedRun>, stats: A
     tracing::error!(topic, "topic commit worker failed; refusing further writes");
     queue.close();
     while let Some(run) = queue.recv().await {
-        let _ = run.reply.send(refuse(run.writes));
+        let _ = run.reply.send(refuse(&speculative, run.writes));
     }
 }
 
 /// Outcomes for writes a failed lane never started.
-fn refuse(writes: Vec<QueuedWrite>) -> CommitReply {
+fn refuse(speculative: &AtomicUsize, writes: Vec<QueuedWrite>) -> CommitReply {
+    release_wide_preencode(speculative, &writes);
     let refused = writes
         .into_iter()
         .map(|w| {
@@ -177,7 +196,47 @@ fn refuse(writes: Vec<QueuedWrite>) -> CommitReply {
     (refused, false)
 }
 
-async fn drain_batch(engine: &SharedEngine, batch: Vec<QueuedRun>, stats: &LaneStats) {
+fn charge_wide_preencode(speculative: &AtomicUsize, writes: &mut [QueuedWrite]) -> usize {
+    let mut extra = 0usize;
+    for w in &mut *writes {
+        let Ok(prep) = &mut w.write else {
+            continue;
+        };
+        extra = extra.saturating_add(prep.speculate_wide_replace());
+    }
+    if extra == 0 {
+        return 0;
+    }
+    let queued = speculative.load(Ordering::Relaxed);
+    if queued.saturating_add(extra) > MAX_LANE_SPECULATIVE_BYTES {
+        for w in &mut *writes {
+            if let Ok(prep) = &mut w.write {
+                prep.clear_wide_preencode();
+            }
+        }
+        return 0;
+    }
+    speculative.fetch_add(extra, Ordering::Relaxed);
+    extra
+}
+
+fn release_wide_preencode(speculative: &AtomicUsize, writes: &[QueuedWrite]) {
+    let charged: usize = writes
+        .iter()
+        .filter_map(|w| w.write.as_ref().ok())
+        .map(|p| p.wide_preencode_charge())
+        .sum();
+    if charged > 0 {
+        speculative.fetch_sub(charged, Ordering::Relaxed);
+    }
+}
+
+async fn drain_batch(
+    engine: &SharedEngine,
+    batch: Vec<QueuedRun>,
+    stats: &LaneStats,
+    speculative: &AtomicUsize,
+) {
     // Runs arrive in submission order, give or take a wait for admission.
     let oldest = batch.iter().map(|r| r.submitted.elapsed()).max();
     let age_us = oldest.unwrap_or_default().as_micros() as u64;
@@ -193,8 +252,16 @@ async fn drain_batch(engine: &SharedEngine, batch: Vec<QueuedRun>, stats: &LaneS
         waiting.push((run.writes.len(), run.reply, run._bytes));
         writes.append(&mut run.writes);
     }
+    let charged: usize = writes
+        .iter()
+        .filter_map(|w| w.write.as_ref().ok())
+        .map(|p| p.wide_preencode_charge())
+        .sum();
     let mut results = Vec::with_capacity(writes.len());
     let durable = commit_run(engine, &mut writes, &mut results).await;
+    if charged > 0 {
+        speculative.fetch_sub(charged, Ordering::Relaxed);
+    }
     #[cfg(test)]
     assert!(results.iter().all(|(rid, _)| rid != PANIC_RID), "injected");
     let mut results = results.into_iter();
@@ -504,6 +571,43 @@ mod tests {
         })
         .await;
         assert_eq!(engine.read().await.committed_offset(), 2);
+    }
+
+    fn wide_queued(rid: &str, pad_len: usize) -> QueuedWrite {
+        let pad = "q".repeat(pad_len);
+        QueuedWrite {
+            rid: rid.into(),
+            write: PreparedWrite::publish(
+                rid.into(),
+                Some(json!({"touch": 1, "pad": pad})),
+                false,
+                None,
+                None,
+            ),
+            receipt_floor: None,
+            producer: None,
+            bytes: pad_len.saturating_add(128),
+        }
+    }
+
+    #[test]
+    fn speculative_budget_drops_candidates_that_would_exceed_cap() {
+        let spec = AtomicUsize::new(MAX_LANE_SPECULATIVE_BYTES.saturating_sub(400));
+        let mut writes = vec![wide_queued("a", 2048), wide_queued("b", 2048)];
+        let extra = charge_wide_preencode(&spec, &mut writes);
+        assert_eq!(extra, 0);
+        assert_eq!(
+            writes
+                .iter()
+                .filter_map(|w| w.write.as_ref().ok())
+                .map(|p| p.wide_preencode_charge())
+                .sum::<usize>(),
+            0
+        );
+        assert_eq!(
+            spec.load(Ordering::Relaxed),
+            MAX_LANE_SPECULATIVE_BYTES - 400
+        );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
