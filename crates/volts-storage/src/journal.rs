@@ -12,6 +12,12 @@ use std::path::{Path, PathBuf};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+#[cfg(test)]
+use std::sync::atomic::{AtomicU64, Ordering};
+
+#[cfg(test)]
+static TEST_SUCCESSOR_PREPARE_DELAY_MS: AtomicU64 = AtomicU64::new(0);
+
 use serde::Deserialize;
 use serde_json::value::RawValue;
 use volts_model::OwnerStore;
@@ -216,6 +222,11 @@ impl JournalWriter {
     #[cfg(test)]
     pub(crate) fn test_set_segment_bytes(&mut self, bytes: u64) {
         self.segment_bytes = bytes;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_set_successor_prepare_delay_ms(&mut self, ms: u64) {
+        TEST_SUCCESSOR_PREPARE_DELAY_MS.store(ms, Ordering::Relaxed);
     }
 
     /// Open the newest segment for append, repairing an incomplete tail.
@@ -607,15 +618,19 @@ impl JournalWriter {
             Ok(Ok(())) => {
                 self.async_prepare = None;
                 if self.prepared_successor.is_none() {
-                    match OpenOptions::new().write(true).open(&handle.path) {
-                        Ok(file) => {
-                            self.prepared_successor = Some(PreparedSegment {
-                                id: handle.next_id,
-                                path: handle.path,
-                                file,
-                            });
+                    if successor_log_path_from_part(&handle.path).is_some_and(|p| p.is_file()) {
+                        cleanup_unused_successor_part(&handle.path);
+                    } else {
+                        match OpenOptions::new().write(true).open(&handle.path) {
+                            Ok(file) => {
+                                self.prepared_successor = Some(PreparedSegment {
+                                    id: handle.next_id,
+                                    path: handle.path,
+                                    file,
+                                });
+                            }
+                            Err(e) => self.record_prepare_failure(&e),
                         }
-                        Err(e) => self.record_prepare_failure(&e),
                     }
                 }
             }
@@ -643,13 +658,7 @@ impl JournalWriter {
         }
         self.rotation_lane_mut().prepare_attempts += 1;
         let path_worker = path.clone();
-        let join = std::thread::spawn(move || {
-            OpenOptions::new()
-                .create_new(true)
-                .write(true)
-                .open(&path_worker)
-                .map(drop)
-        });
+        let join = std::thread::spawn(move || run_async_successor_prepare(path_worker));
         self.async_prepare = Some(AsyncPrepareHandle {
             next_id,
             path,
@@ -761,10 +770,10 @@ impl JournalWriter {
         let old = std::mem::replace(&mut self.file, next);
         self.prepare_fail_closed = false;
         if let Some(handle) = self.async_prepare.take() {
-            if handle.next_id != self.segment_id + 1 {
-                let _ = handle.join.join();
-            } else if !handle.join.is_finished() {
+            if handle.next_id == self.segment_id + 1 {
                 self.async_prepare = Some(handle);
+            } else {
+                release_async_prepare(handle);
             }
         }
         self.poll_async_prepare();
@@ -926,7 +935,7 @@ impl Drop for JournalWriter {
     fn drop(&mut self) {
         let _ = self.write_buffered();
         if let Some(handle) = self.async_prepare.take() {
-            let _ = handle.join.join();
+            release_async_prepare(handle);
         }
     }
 }
@@ -1092,6 +1101,53 @@ pub fn replay_dir_visit(
         }
     }
     Ok(ReplayOutcome { stats, resume })
+}
+
+fn successor_log_path_from_part(part: &Path) -> Option<PathBuf> {
+    let name = part.file_name()?.to_str()?;
+    let log_name = name.strip_suffix(".part")?;
+    Some(part.with_file_name(log_name))
+}
+
+/// Drop a hidden `.part` sibling when the live `.log` segment already exists.
+fn cleanup_unused_successor_part(part: &Path) {
+    let Some(log_path) = successor_log_path_from_part(part) else {
+        return;
+    };
+    if log_path.is_file() && part.is_file() {
+        let _ = std::fs::remove_file(part);
+    }
+}
+
+fn run_async_successor_prepare(path_worker: PathBuf) -> std::io::Result<()> {
+    #[cfg(test)]
+    {
+        let ms = TEST_SUCCESSOR_PREPARE_DELAY_MS.load(Ordering::Relaxed);
+        if ms > 0 {
+            std::thread::sleep(Duration::from_millis(ms));
+        }
+    }
+    OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(&path_worker)
+        .map(drop)?;
+    cleanup_unused_successor_part(&path_worker);
+    Ok(())
+}
+
+/// Join a stale or abandoned prepare off the append/rotation path; remove an unused `.part`.
+fn release_async_prepare(handle: AsyncPrepareHandle) {
+    let AsyncPrepareHandle { path, join, .. } = handle;
+    if join.is_finished() {
+        let _ = join.join();
+        cleanup_unused_successor_part(&path);
+    } else {
+        std::thread::spawn(move || {
+            let _ = join.join();
+            cleanup_unused_successor_part(&path);
+        });
+    }
 }
 
 fn remove_stale_segment_parts(dir: &Path) {
@@ -2273,6 +2329,55 @@ mod wal_rotation {
         let stats = wal.rotation_stall_stats();
         assert!(stats.inline.prepare_attempts >= 1);
         assert!(stats.inline.async_hits >= 1 || stats.inline.sync_fallbacks >= 1);
+    }
+
+    fn count_log_part_files(dir: &Path) -> usize {
+        std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".log.part"))
+            .count()
+    }
+
+    #[test]
+    fn rapid_rotations_with_slow_prepare_do_not_block_owner() {
+        let dir = TempDir::new().unwrap();
+        let mut wal = open_wal(dir.path(), 400);
+        wal.test_set_successor_prepare_delay_ms(80);
+        let start = Instant::now();
+        let n = 60u64;
+        for offset in 1..=n {
+            wal.append_entry(&entry(offset)).unwrap();
+        }
+        wal.sync().unwrap();
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "owner thread blocked on prepare joins: {:?}",
+            start.elapsed()
+        );
+        let stats = wal.rotation_stall_stats();
+        assert!(
+            stats.inline.sync_fallbacks >= 1,
+            "expected sync fallbacks when prepare lags: {stats:?}"
+        );
+        drop(wal);
+        std::thread::sleep(Duration::from_millis(150));
+        assert_eq!(
+            count_log_part_files(dir.path()),
+            0,
+            "stale .part files leaked"
+        );
+        let mut last = 0u64;
+        scan_entries_after(dir.path(), 0, n, |e| {
+            assert!(e.offset > last);
+            last = e.offset;
+            true
+        })
+        .unwrap();
+        assert_eq!(last, n);
+        let reopened = JournalWriter::open_or_create(dir.path(), [7; 16], 0, n).unwrap();
+        assert_eq!(reopened.sync_stats().appended_through, n);
     }
 
     #[test]
