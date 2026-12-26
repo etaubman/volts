@@ -9,14 +9,23 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use serde_json::{Map, Value};
-use volts_model::{json_field, FieldRef, FieldSource, OrderRow, RowDoc};
+use volts_model::{json_field, FieldRef, FieldSource, OrderRow, PreparedDocument, RowDoc};
 
 use crate::projection::FieldSelect;
+use crate::runtime_tuning::prepared_doc_enabled;
 
 /// Documents whose text is shorter than this are rebuilt rather than amended.
 const AMEND_MIN_BYTES: usize = 1_024;
 
 const ROW_FIELDS: [&str; 4] = ["orderId", "filled", "status", "region"];
+
+fn document_text(value: &Value) -> Arc<str> {
+    PreparedDocument::from_value(value, prepared_doc_enabled())
+        .map(PreparedDocument::into_arc)
+        .unwrap_or_else(|_| {
+            Arc::<str>::from(serde_json::to_string(value).unwrap_or_else(|_| "null".into()))
+        })
+}
 
 /// A key's latest delivered document: parsed (filters, deltas, views) and as the compact
 /// JSON that was journaled and fanned out, which snapshot rows splice instead of
@@ -41,8 +50,12 @@ impl StoredDoc {
     }
 
     fn encode(map: Map<String, Value>) -> Self {
-        let text = serde_json::to_string(&map).unwrap_or_else(|_| "null".into());
-        Self::restored(Value::Object(map), text.into())
+        let value = Arc::new(Value::Object(map));
+        Self {
+            value: Arc::clone(&value),
+            text: document_text(&value),
+            member_ends: None,
+        }
     }
 
     /// Like [`Self::encode`], for a document of about `bytes` that amendments are arriving for.
@@ -440,6 +453,17 @@ mod tests {
         map.extend(data.as_object().cloned().unwrap_or_default());
         apply_row_fields(&mut map, "K", row);
         Value::Object(map)
+    }
+
+    #[test]
+    fn prepared_doc_switch_preserves_wire_text() {
+        let seed = json!({"m": 9, "note": "a\"\\", "u": "\u{e9}"});
+        for flag in ["1", "0"] {
+            std::env::set_var("VOLTS_PREPARED_DOC", flag);
+            let (doc, _) = merge("K", &row("NEW"), None, Some(seed.clone()));
+            assert_eq!(*doc.text, serde_json::to_string(&*doc.value).unwrap());
+        }
+        std::env::remove_var("VOLTS_PREPARED_DOC");
     }
 
     #[test]

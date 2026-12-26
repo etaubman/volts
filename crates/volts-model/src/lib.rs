@@ -55,12 +55,15 @@ mod oracle;
 mod ordering;
 mod partition;
 mod patch;
+mod prepared_doc;
 mod primary_table;
 mod query;
 mod record;
 mod repair;
 mod snapshot;
 mod store;
+#[cfg(test)]
+mod t01_parity;
 #[cfg(test)]
 mod t03_parity;
 #[cfg(test)]
@@ -100,6 +103,10 @@ pub use oracle::{
 pub use ordering::{verify_x14, StrongGroupSequencer};
 pub use partition::PartitionScheduler;
 pub use patch::{apply_patch_ops, PatchOp, RecordPatch};
+pub use prepared_doc::{
+    encode_compact_json, encode_compact_object, encode_reference, is_flat_json_object,
+    PreparedDocument,
+};
 pub use primary_table::PrimaryTable;
 pub use query::{
     verify_v05_indexed, verify_v16, verify_x05, ExplainPlan, IndexedStore, PlanFamily,

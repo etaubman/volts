@@ -4,6 +4,8 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
+use volts_model::encode_compact_json;
+
 use volts_agent::{
     build_safety_telemetry, is_escalation_topic, is_live_ai_topic,
     validate_adversarial_agent_publish, validate_copilot_query_publish,
@@ -64,7 +66,8 @@ impl SafetyGate {
         if !Self::covers(topic, key, agent_id) {
             return Ok(None);
         }
-        let payload_json = serde_json::to_string(data).map_err(|_| "ADVERSARIAL_BLOCKED")?;
+        let payload_json = encode_compact_json(data, crate::runtime_tuning::prepared_doc_enabled())
+            .map_err(|_| "ADVERSARIAL_BLOCKED")?;
         let correlation_id = header_field(data, "correlationId", "correlation_id");
         match self.check_agent_publish(topic, key, &payload_json, agent_id, correlation_id) {
             Some(code) => Err(code),

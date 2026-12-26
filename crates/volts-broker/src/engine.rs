@@ -937,7 +937,10 @@ impl PreparedWrite {
         }
         let mut fields = body.clone();
         apply_row_fields(&mut fields, &row.key, row);
-        let Ok(encoded) = serde_json::to_string(&fields) else {
+        let Ok(encoded) = volts_model::encode_compact_object(
+            &fields,
+            crate::runtime_tuning::prepared_doc_enabled(),
+        ) else {
             return 0;
         };
         if !(WIDE_REPLACE_MIN_BYTES..=WIDE_REPLACE_MAX_BYTES).contains(&encoded.len()) {
