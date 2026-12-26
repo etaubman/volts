@@ -821,6 +821,8 @@ async fn run_ramp(
                     worst_reader,
                     reader_tails,
                     drain_secs,
+                    drain_debt,
+                    actual_duration_secs,
                     cpu,
                 } = run_load(&broker.ws_url, broker.pid(), &sinks, &cfg, |p, m| {
                     ramp_body(p, key_slice, m)
@@ -831,7 +833,7 @@ async fn run_ramp(
                 }
                 let send_lag = latency_pct(&res.send_lag);
                 let scheduled_to_ack = latency_pct(&res.ack_lat);
-                let step = LoadStep {
+                let mut step = LoadStep {
                     offered: if rate == 0 {
                         "max".into()
                     } else {
@@ -865,7 +867,10 @@ async fn run_ramp(
                     gaps: verdict.gaps,
                     duplicates: verdict.duplicates,
                     mismatched: verdict.mismatched(),
+                    drain_debt,
+                    ..Default::default()
                 };
+                step.fill_comparable_fields(subs, drain_secs, actual_duration_secs);
                 eprintln!(
                     "  offered={:>7} in={:>9.0}/s out={:>9.0}/s p50={} p99={} p99.9={} max={:.3} ms drops={} cpu={:.0}% rss={:.0}MB",
                     step.offered, step.achieved_in, step.fanout_out, e2e.p50(), e2e.p99(), e2e.p999(), e2e.max_ms, step.drops, step.cpu_pct, step.rss_mb
@@ -881,7 +886,7 @@ async fn run_ramp(
                 h.abort();
             }
             let mut analyzed = analyze_ramp(mode, subs, results);
-            analyzed.audit_failures = audit_failures;
+            analyzed.audit_failures.extend(audit_failures);
             analyzed.peak_rss_mb = broker.peak_rss_mb();
             out.push(analyzed);
         }

@@ -123,6 +123,10 @@ pub(crate) struct Loaded {
     pub reader_tails: ReaderTails,
     /// From the last reply to the last delivery.
     pub drain_secs: f64,
+    /// Fanout deliveries still missing when publishing/acking finished (`subs * acked - received`).
+    pub drain_debt: u64,
+    /// Wall time until the last publisher ack for this load.
+    pub actual_duration_secs: f64,
     pub cpu: f64,
 }
 
@@ -201,6 +205,9 @@ pub(crate) async fn run_plan(
     let p0 = proc_sample(pid);
     let res = publish(url, cfg, plan).await;
     let replied = Instant::now();
+    let expected_fanout = res.acked as u64 * sinks.len() as u64;
+    let received_at_ack: u64 = sinks.iter().map(|s| s.received()).sum();
+    let drain_debt = expected_fanout.saturating_sub(received_at_ack);
     wait_for_delivery(sinks, res.acked, Duration::from_secs(30)).await;
     let p1 = proc_sample(pid);
     tokio::time::sleep(LINGER).await;
@@ -228,6 +235,8 @@ pub(crate) async fn run_plan(
     out.drain_secs = last_rx.map_or(0.0, |t: Instant| {
         t.saturating_duration_since(replied).as_secs_f64()
     });
+    out.drain_debt = drain_debt;
+    out.actual_duration_secs = res.ack_secs.max(1e-9);
     out.res = res;
     out
 }

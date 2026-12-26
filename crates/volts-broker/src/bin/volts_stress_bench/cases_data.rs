@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 use crate::cases_stream::Subs;
 use crate::latency::{latency_pct, LatencyAcc};
 use crate::manifest::{audit_rows, BodyFn, Ledger, Manifest, Plan, Sow, Verdict};
-use crate::publisher::arrivals;
+use crate::publisher::{arrivals, split_schedule_total};
 use crate::suite::{pct_ms, CaseResult, Ctx, GroupOutput, QUERY_TITLES, SOW_SIZES};
 use crate::{
     cpu_pct, find_after, find_str, find_u64, http_get_json, now_ns, proc_sample, publish_all,
@@ -768,20 +768,45 @@ fn num_after(t: &str, pat: &str) -> Option<f64> {
 
 pub(crate) async fn views(ctx: &Ctx) -> GroupOutput {
     let mut out = GroupOutput::default();
-    let total: u64 = ctx.pick(100_000, 20_000);
-    let orders = 5_000u64;
-    let instruments = 200u64;
-    let pubs = ctx.cli.publishers.max(1) as u64;
-    let kpp = orders / pubs;
-    for (id, view) in [
-        ("views.baseline.no-view", None),
-        ("views.join.churn", Some("view:join")),
-        ("views.grouped.churn", Some("view:grouped")),
-    ] {
+    const ORDERS: u64 = 5_000;
+    const INSTRUMENTS: u64 = 200;
+    let specs: [(&str, Option<&str>, u64); 5] = [
+        ("views.baseline.no-view", None, ctx.pick(100_000, 20_000)),
+        (
+            "views.baseline.no-view.1m",
+            None,
+            1_000_000,
+        ),
+        (
+            "views.baseline.no-view.5m",
+            None,
+            5_000_000,
+        ),
+        ("views.join.churn", Some("view:join"), ctx.pick(100_000, 20_000)),
+        (
+            "views.grouped.churn",
+            Some("view:grouped"),
+            ctx.pick(100_000, 20_000),
+        ),
+    ];
+    for (id, view, total) in specs {
         if !ctx.want(id) {
             continue;
         }
         let started = Instant::now();
+        let orders = ORDERS;
+        let instruments = INSTRUMENTS;
+        let pubs = ctx.cli.publishers.max(1);
+        let order_totals = split_schedule_total(total, pubs);
+        let key_shares = split_schedule_total(orders, pubs);
+        let mut key_offsets = Vec::with_capacity(pubs);
+        let mut koff = 0u64;
+        for &ks in &key_shares {
+            key_offsets.push(koff);
+            koff += ks;
+        }
+        assert_eq!(order_totals.iter().sum::<u64>(), total);
+        assert_eq!(key_shares.iter().sum::<u64>(), orders);
         let broker = Broker::spawn(&ctx.exe, &ctx.cli.memory_profile, None, vec![]);
         // Each key is written by exactly one publisher, so its final value is known.
         let last_qty: Arc<Vec<AtomicU64>> =
@@ -840,12 +865,14 @@ pub(crate) async fn views(ctx: &Ctx) -> GroupOutput {
                 }),
             ));
         }
+        let setup_secs = started.elapsed().as_secs_f64();
         let t0 = Instant::now();
-        let sec_pub = run_publishers(&broker.ws_url, 1, |_| PubCfg {
+        let sec_shares = split_schedule_total(instruments, 1);
+        let sec_pub = run_publishers(&broker.ws_url, 1, |p| PubCfg {
             topic: "securities".into(),
             rate: None,
             duration: Duration::from_secs(3_600),
-            total: Some(instruments),
+            total: Some(sec_shares[p]),
             window: 1_024,
             send_batch_frames: 0,
             send_batch_bytes: 0,
@@ -860,19 +887,22 @@ pub(crate) async fn views(ctx: &Ctx) -> GroupOutput {
             track_ack: false,
         });
         let (lq, li, lt) = (last_qty.clone(), last_instr.clone(), last_ts.clone());
-        let order_pub = run_publishers(&broker.ws_url, pubs as usize, |p| {
+        let order_pub = run_publishers(&broker.ws_url, pubs, |p| {
             let (lq, li, lt) = (lq.clone(), li.clone(), lt.clone());
+            let keys_here = key_shares[p];
+            let k_base = key_offsets[p];
+            let per_pub = order_totals[p];
             PubCfg {
                 topic: "orders".into(),
                 rate: None,
                 duration: Duration::from_secs(3_600),
-                total: Some(total / pubs),
+                total: Some(per_pub),
                 window: 4_096,
                 send_batch_frames: 0,
                 send_batch_bytes: 0,
                 send_batch_age: Duration::ZERO,
                 body: Arc::new(move |n, ts, key, data| {
-                    let k = p as u64 * kpp + n % kpp;
+                    let k = k_base + n % keys_here.max(1);
                     let instr = (k * 7 + n) % instruments;
                     lq[k as usize].store(n, Ordering::Relaxed);
                     li[k as usize].store(instr, Ordering::Relaxed);
@@ -890,12 +920,41 @@ pub(crate) async fn views(ctx: &Ctx) -> GroupOutput {
             }
         });
         let (sres, res) = tokio::join!(sec_pub, order_pub);
+        let active_secs = res.ack_secs.max(1e-9);
+        let sec_active = sres.ack_secs.max(1e-9);
+        let securities_overlap_secs = sec_active.min(active_secs);
+        let drain_secs = (sec_active - active_secs).max(0.0);
+        let order_rate = res.acked as f64 / active_secs;
         let secs = t0.elapsed().as_secs_f64();
         let mut c = CaseResult::new(id, "n/a (commit rate)");
         c.published = res.acked;
         c.ingress_per_sec = res.acked as f64 / secs.max(1e-9);
         c.errors = res.errors + sres.errors;
-        let mut details = json!({"messages": total, "orders": orders, "instruments": instruments, "commitRate": c.ingress_per_sec});
+        c.check(
+            res.acked == total,
+            format!("orders published {} of {total}", res.acked),
+        );
+        c.check(
+            sres.acked == instruments,
+            format!("securities published {} of {instruments}", sres.acked),
+        );
+        let total_wire_bytes = res.bytes_sent + sres.bytes_sent;
+        let mut details = json!({
+            "messages": total,
+            "orders": orders,
+            "instruments": instruments,
+            "commitRate": c.ingress_per_sec,
+            "setupSecs": setup_secs,
+            "securitiesOverlapSecs": securities_overlap_secs,
+            "activeSecs": active_secs,
+            "drainSecs": drain_secs,
+            "actualOrders": res.acked,
+            "actualSecurities": sres.acked,
+            "totalWireBytes": total_wire_bytes,
+            "orderRate": order_rate,
+            "publisherOrderTotals": order_totals,
+            "publisherKeyShares": key_shares,
+        });
         if let Some(sid) = view {
             // Ground truth from the final value of every key.
             let mut want: HashMap<String, (f64, f64)> = HashMap::new();

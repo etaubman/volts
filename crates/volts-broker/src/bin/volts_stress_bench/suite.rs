@@ -189,6 +189,14 @@ pub(crate) const SOW_SIZES: [(&str, u64); 4] = [
 pub(crate) const WAL_SIZES: [(&str, u64); 3] =
     [("10k", 10_000), ("50k", 50_000), ("200k", 200_000)];
 
+/// Large view baseline workloads: listed in the catalog and runnable via an explicit case id
+/// or `views.baseline.no-view.*` prefix. They are omitted from the `views` group and `all`
+/// so default full/quick suites stay bounded.
+pub(crate) const OPT_IN_CASES: [&str; 2] = [
+    "views.baseline.no-view.1m",
+    "views.baseline.no-view.5m",
+];
+
 /// Every case the suite can run. Ids are stable across `--quick` and full runs; quick
 /// runs scale sizes down and report the actual sizes in each case's details.
 pub(crate) fn catalog() -> Vec<CaseDef> {
@@ -299,6 +307,14 @@ pub(crate) fn catalog() -> Vec<CaseDef> {
         (
             "views.baseline.no-view",
             "Order commit rate with no live view (reference)",
+        ),
+        (
+            "views.baseline.no-view.1m",
+            "Order commit rate with no live view, 1M commits (opt-in: not in `all` / `views` group)",
+        ),
+        (
+            "views.baseline.no-view.5m",
+            "Order commit rate with no live view, 5M commits (opt-in: not in `all` / `views` group)",
         ),
         (
             "views.join.churn",
@@ -454,6 +470,10 @@ pub(crate) struct Sel {
     tokens: Vec<String>,
 }
 
+fn opt_in_case(id: &str) -> bool {
+    OPT_IN_CASES.contains(&id)
+}
+
 impl Sel {
     pub fn parse(spec: &str) -> Self {
         let mut tokens = Vec::new();
@@ -476,6 +496,11 @@ impl Sel {
 
     pub fn case(&self, id: &str) -> bool {
         let group = id.split('.').next().unwrap_or(id);
+        if opt_in_case(id) {
+            return self.tokens.iter().any(|t| {
+                t == id || t.strip_suffix('*').is_some_and(|p| id.starts_with(p))
+            });
+        }
         self.tokens.iter().any(|t| {
             t == "all"
                 || t == group
@@ -1179,6 +1204,15 @@ mod tests {
             assert!(GROUPS.contains(&d.group), "{} has unknown group", d.id);
             assert!(d.id.starts_with(&format!("{}.", d.group)), "{}", d.id);
         }
+    }
+
+    #[test]
+    fn opt_in_cases_require_an_explicit_id_or_prefix() {
+        assert!(!Sel::parse("all").case("views.baseline.no-view.1m"));
+        assert!(!Sel::parse("views").case("views.baseline.no-view.5m"));
+        assert!(Sel::parse("views.baseline.no-view.1m").case("views.baseline.no-view.1m"));
+        assert!(Sel::parse("views.baseline.no-view.*").case("views.baseline.no-view.5m"));
+        assert!(Sel::parse("all").case("views.baseline.no-view"));
     }
 
     #[test]
