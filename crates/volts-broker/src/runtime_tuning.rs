@@ -47,6 +47,29 @@ pub(crate) fn conflation_close_slice() -> usize {
         .unwrap_or(1024)
 }
 
+/// Coalesce contiguous frames already waiting on the session writer before flush (D3).
+pub(crate) fn ws_ready_prefix_batch() -> bool {
+    env_truthy_default_true("VOLTS_WS_READY_PREFIX_BATCH")
+}
+
+/// Max logical frames in one ready-prefix coalesce (session writer path).
+pub(crate) fn ws_ready_prefix_max_frames() -> usize {
+    std::env::var("VOLTS_WS_READY_PREFIX_MAX_FRAMES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .filter(|n| *n > 0)
+        .unwrap_or(1024)
+}
+
+/// Max payload bytes in one ready-prefix coalesce (session writer path).
+pub(crate) fn ws_ready_prefix_max_bytes() -> usize {
+    std::env::var("VOLTS_WS_READY_PREFIX_MAX_BYTES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .filter(|n| *n > 0)
+        .unwrap_or(256 * 1024)
+}
+
 /// Foreground drain caps for one owner hold (shared across subscribers when enabled).
 pub(crate) fn foreground_hold_budget() -> DrainBudget {
     let max_frames = std::env::var("VOLTS_FOREGROUND_HOLD_FRAMES")
@@ -68,5 +91,33 @@ pub(crate) fn foreground_hold_budget() -> DrainBudget {
         max_frames,
         max_bytes,
         deadline,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ws_ready_prefix_batch_defaults_on() {
+        std::env::remove_var("VOLTS_WS_READY_PREFIX_BATCH");
+        assert!(ws_ready_prefix_batch());
+        std::env::set_var("VOLTS_WS_READY_PREFIX_BATCH", "0");
+        assert!(!ws_ready_prefix_batch());
+        std::env::remove_var("VOLTS_WS_READY_PREFIX_BATCH");
+    }
+
+    #[test]
+    fn ws_ready_prefix_limits_default_and_override() {
+        std::env::remove_var("VOLTS_WS_READY_PREFIX_MAX_FRAMES");
+        std::env::remove_var("VOLTS_WS_READY_PREFIX_MAX_BYTES");
+        assert_eq!(ws_ready_prefix_max_frames(), 1024);
+        assert_eq!(ws_ready_prefix_max_bytes(), 256 * 1024);
+        std::env::set_var("VOLTS_WS_READY_PREFIX_MAX_FRAMES", "16");
+        std::env::set_var("VOLTS_WS_READY_PREFIX_MAX_BYTES", "4096");
+        assert_eq!(ws_ready_prefix_max_frames(), 16);
+        assert_eq!(ws_ready_prefix_max_bytes(), 4096);
+        std::env::remove_var("VOLTS_WS_READY_PREFIX_MAX_FRAMES");
+        std::env::remove_var("VOLTS_WS_READY_PREFIX_MAX_BYTES");
     }
 }
