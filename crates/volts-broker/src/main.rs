@@ -353,6 +353,7 @@ async fn main() -> anyhow::Result<()> {
     if cli.data_dir.is_some() {
         runtime.persist_for_shutdown().await?;
     }
+    volts_broker::stage_trace::global_log_summary();
     volts_broker::startup_banner::log_shutdown_complete();
     Ok(())
 }

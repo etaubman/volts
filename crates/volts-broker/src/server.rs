@@ -61,6 +61,7 @@ use crate::projection::FieldSelect;
 use crate::reader_isolation::ReaderIsolation;
 use crate::replication::ReplicationState;
 use crate::service_state::ServiceState;
+use crate::stage_trace::StageTraceHub;
 use crate::subscriber_delivery::{
     is_protected_topic, is_quote_topic, DeliverySink, Kicked, SlowClientKick, SlowClientPolicy,
     WireQueueBatchRx, WireQueueLane,
@@ -111,6 +112,7 @@ pub struct AppState {
     pub disk_stats: Arc<crate::disk_stats_cache::DiskStatsCache>,
     pub(crate) commit_lanes: Arc<TopicCommitLanes>,
     pub(crate) publish_pipeline: Arc<PublishPipelineTelemetry>,
+    pub(crate) stage_trace: Arc<StageTraceHub>,
 }
 
 /// Failures while opening configured resources, before either listener binds.
@@ -449,6 +451,16 @@ impl BrokerRuntime {
                 let pipeline = Arc::new(PublishPipelineTelemetry::from_env());
                 pipeline.bind_recording_gate();
                 pipeline
+            },
+            stage_trace: {
+                static TRACE: std::sync::OnceLock<Arc<StageTraceHub>> = std::sync::OnceLock::new();
+                TRACE
+                    .get_or_init(|| {
+                        let trace = Arc::new(StageTraceHub::from_env());
+                        crate::stage_trace::register_global(trace.clone());
+                        trace
+                    })
+                    .clone()
             },
         }
     }
@@ -1153,6 +1165,7 @@ async fn admin_stats(State(state): State<AppState>, Query(q): Query<TopicQuery>)
         },
         "topics": topics,
         "commitLanes": state.commit_lanes.stats(q.topic.as_deref().filter(|t| !t.is_empty())),
+        "matchedStageTrace": state.stage_trace.summary_json(),
     }))
 }
 
@@ -1523,6 +1536,7 @@ pub(crate) async fn commit_run(
         eng.begin_wal_batch();
         let apply_start = std::time::Instant::now();
         for w in writes.by_ref() {
+            crate::stage_trace::g_mark_topic_lock_held(&[w.rid.as_str()]);
             let producer = w.producer.as_ref().map(|(id, seq)| (id.as_str(), *seq));
             results.push((w.rid, w.write.and_then(|write| eng.write(write, producer))));
             bytes += w.bytes;
@@ -1551,6 +1565,15 @@ pub(crate) async fn commit_run(
         };
         if volts_instrument::pipeline_recording_enabled() {
             record_stage_instant(PublishPipelineStage::WalWrite, wal_start);
+        }
+        let hold_rids: Vec<&str> = results[first..].iter().map(|(r, _)| r.as_str()).collect();
+        crate::stage_trace::g_mark_wal_complete(&hold_rids);
+        for (rid, result) in &results[first..] {
+            if let Ok(ack) = result {
+                if let Some(offset) = ack.applied_offset() {
+                    crate::stage_trace::g_bind_committed_offset(rid, offset);
+                }
+            }
         }
         let sync_start = std::time::Instant::now();
         drop(eng);
@@ -2599,15 +2622,23 @@ impl Session {
     }
 
     async fn deliver(&mut self, first: OutFrame) {
+        let mut trace_offsets = Vec::new();
+        if first.offset() > 0 {
+            trace_offsets.push(first.offset());
+        }
         self.out.push(first);
         let mut n = 1u64;
         while (n as usize) < MAX_WRITE_BATCH && self.out.buffered_bytes() < MAX_WRITE_BATCH_BYTES {
             let Some(frame) = self.delivery_rx.try_recv() else {
                 break;
             };
+            if frame.offset() > 0 {
+                trace_offsets.push(frame.offset());
+            }
             self.out.push(frame);
             n += 1;
         }
+        crate::stage_trace::g_note_session_ws_flush(&trace_offsets);
         self.state
             .counters
             .transmitted
@@ -2679,6 +2710,9 @@ impl Session {
         };
         self.pipeline.mark(PublishPipelineStage::OwnerEnqueue);
         let jobs = std::mem::take(&mut self.run);
+        for j in &jobs {
+            crate::stage_trace::mark_lane_enqueued(&self.state.stage_trace, &j.rid);
+        }
         let (eng_arc, lane) = match self.publish_route(&topic).await {
             Ok(route) => route,
             Err(e) => {
@@ -2694,6 +2728,7 @@ impl Session {
             jobs.iter().map(|j| j.receipt_floor).collect();
         let results_base = results.len();
         self.pipeline.mark(PublishPipelineStage::OwnerStart);
+        let topic_name = topic.as_ref().to_string();
         let (run_results, durable) = match lane.commit(&eng_arc, jobs).await {
             Ok(committed) => committed,
             Err(OutcomeUnknown) => {
@@ -2705,6 +2740,18 @@ impl Session {
             }
         };
         results.extend(run_results);
+        for (rid, result) in results[results_base..].iter() {
+            if let Ok(ack) = result {
+                if let Some(offset) = ack.applied_offset() {
+                    crate::stage_trace::finish_publish_commit(
+                        &self.state.stage_trace,
+                        rid,
+                        &topic_name,
+                        offset,
+                    );
+                }
+            }
+        }
         let replicated = durable && self.state.replication.sync_ack().is_some();
         let mut strict_receipt_timeouts: HashMap<String, (u64, ReceiptLevel, ReceiptLevel)> =
             HashMap::new();
@@ -3157,6 +3204,11 @@ impl Session {
                             producer_seq,
                         );
                     }
+                    let _ = crate::stage_trace::try_begin_publish(
+                        &self.state.stage_trace,
+                        &rid,
+                        &topic,
+                    );
                     let job = PublishJob {
                         rid,
                         key,
