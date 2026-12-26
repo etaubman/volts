@@ -1,4 +1,4 @@
-//! Construction-time validation and compact JSON encoding for published documents (T01).
+//! Construction-time validation and compact JSON encoding for published documents (T01, #155).
 //!
 //! Flat top-level objects (scalar values only) use a direct writer that matches
 //! [`serde_json::to_string`] byte-for-byte. Nested or non-object payloads fall back to Serde.
