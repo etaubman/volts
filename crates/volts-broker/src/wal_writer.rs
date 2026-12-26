@@ -57,27 +57,21 @@ impl WalInstallHandle {
         }
     }
 
-    pub(crate) async fn finish(
-        self,
-    ) -> Result<Option<WalReceiptProgress>, VoltsError> {
+    pub(crate) async fn finish(self) -> Result<Option<WalReceiptProgress>, VoltsError> {
         if let Some(wait) = self.wait {
-            Ok(Some(
-                wait.await
-                    .map_err(|_| durable_write_error("wal install dropped".into()))??,
-            ))
+            Ok(Some(wait.await.map_err(|_| {
+                durable_write_error("wal install dropped".into())
+            })??))
         } else {
             Ok(Some(inline_install(&self.lane)?))
         }
     }
 
-    pub(crate) fn finish_blocking(
-        self,
-    ) -> Result<Option<WalReceiptProgress>, VoltsError> {
+    pub(crate) fn finish_blocking(self) -> Result<Option<WalReceiptProgress>, VoltsError> {
         if let Some(wait) = self.wait {
-            Ok(Some(
-                wait.blocking_recv()
-                    .map_err(|_| durable_write_error("wal install dropped".into()))??,
-            ))
+            Ok(Some(wait.blocking_recv().map_err(|_| {
+                durable_write_error("wal install dropped".into())
+            })??))
         } else {
             Ok(Some(inline_install(&self.lane)?))
         }
@@ -123,9 +117,7 @@ impl DedicatedWalWriter {
                 tokio::sync::mpsc::error::TrySendError::Full(r)
                 | tokio::sync::mpsc::error::TrySendError::Closed(r) => r,
             };
-            let _ = returned
-                .reply
-                .send(inline_install(&returned.lane));
+            let _ = returned.reply.send(inline_install(&returned.lane));
         }
         reply_rx
     }
@@ -166,9 +158,7 @@ fn run_install_batch(batch: Vec<InstallReply>) {
     }
 }
 
-fn inline_install(
-    lane: &Arc<DurableLane>,
-) -> Result<WalReceiptProgress, VoltsError> {
+fn inline_install(lane: &Arc<DurableLane>) -> Result<WalReceiptProgress, VoltsError> {
     lane.install_buffered_writes()
         .map_err(|e| durable_write_error(e.to_string()))
 }
@@ -210,7 +200,10 @@ mod tests {
         }
         let handle = queue_install(lane.clone(), 0);
         let progress = handle.finish().await.unwrap().unwrap();
-        assert_eq!(progress.stats.written_through, progress.stats.appended_through);
+        assert_eq!(
+            progress.stats.written_through,
+            progress.stats.appended_through
+        );
         std::env::remove_var("VOLTS_DEDICATED_WAL_WRITER");
     }
 
