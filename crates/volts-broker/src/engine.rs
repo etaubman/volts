@@ -320,6 +320,8 @@ pub struct ReplayCursor {
     pending: Vec<PendingExit>,
     /// A page has been read, so running past retention is no longer the bookmark's fault.
     resumed: bool,
+    /// Resumable physical position in the WAL for the next page (when contiguous).
+    pub(crate) wal_scan: Option<volts_storage::journal::WalScanCursor>,
 }
 
 impl ReplayCursor {
@@ -606,8 +608,10 @@ fn replay_page(
                 || cursor.pending.len() >= limits.pending_exits
                 || started.elapsed() >= limits.deadline
         };
-    volts_storage::journal::scan_entries_after_text(
+    let wal_hint = cursor.wal_scan.take();
+    let (_, wal_scan) = volts_storage::journal::scan_entries_after_text_cursor(
         dir,
+        wal_hint,
         after,
         through,
         |entry, doc, frame_bytes| {
@@ -630,6 +634,9 @@ fn replay_page(
         },
     )
     .map_err(wal_err)?;
+    if wal_scan.segment.is_file() && wal_scan.last_offset == cursor.through {
+        cursor.wal_scan = Some(wal_scan);
+    }
     if let Some(e) = compacted_past() {
         return Err(e);
     }
@@ -6442,6 +6449,152 @@ mod tests {
             assert!(pages > 5, "{pages}");
             assert_eq!(whole, paged, "{filter}");
             apply_replay(&paged);
+        }
+    }
+
+    #[test]
+    fn replay_wal_scan_cursor_matches_full_scan_at_many_selectivities() {
+        let frac = |pct: u64, i: u64| i * 100 % 100 < pct;
+        for pct in [0, 1, 10, 100] {
+            let tmp = tempfile::TempDir::new().unwrap();
+            let mut eng = engine(50);
+            eng.attach_durable(DurableLane::open(tmp.path(), "g", 1 << 20).unwrap());
+            for i in 0..2_000u64 {
+                let key = format!("k{i}");
+                let side = if frac(pct, i) { "MATCH" } else { "SKIP" };
+                put(&mut eng, &key, json!({"side": side}), None);
+            }
+            let cut = eng.state.committed_offset();
+            let filter = Filter::parse("/side = 'MATCH'").unwrap();
+            let dir = eng.wal_dir().unwrap();
+            let whole = replay_frames(
+                &dir,
+                &filter,
+                cut,
+                ReplayPageLimits::from_output_bytes(usize::MAX),
+            );
+            let paged = replay_frames(
+                &dir,
+                &filter,
+                cut,
+                ReplayPageLimits {
+                    output_bytes: 4_096,
+                    scanned_records: 100,
+                    source_bytes: 128 * 1024,
+                    pending_exits: usize::MAX,
+                    deadline: Duration::from_secs(30),
+                },
+            );
+            assert_eq!(paged, whole, "selectivity {pct}%");
+        }
+    }
+
+    fn replay_frames(
+        dir: &std::path::Path,
+        filter: &Filter,
+        cut: u64,
+        limits: ReplayPageLimits,
+    ) -> Vec<Arc<str>> {
+        let mut cursor = ReplayCursor::starting_at(0);
+        let mut frames = Vec::new();
+        while cursor.through() < cut {
+            replay_page(dir, filter, cut, limits, &mut cursor).unwrap();
+            frames.extend(
+                cursor
+                    .take_frames(cursor.len())
+                    .into_iter()
+                    .map(|(_, body)| body),
+            );
+        }
+        frames
+    }
+
+    #[test]
+    fn replay_wal_resume_advances_physical_cursor_across_pages() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let mut eng = engine(100);
+        eng.attach_durable(DurableLane::open(tmp.path(), "g", 1 << 20).unwrap());
+        for i in 0..3_000u64 {
+            put(&mut eng, &format!("n{i}"), json!({"i": i}), None);
+        }
+        let cut = eng.state.committed_offset();
+        let filter = Filter::match_all();
+        let dir = eng.wal_dir().unwrap();
+        let limits = ReplayPageLimits {
+            output_bytes: 8_192,
+            scanned_records: 80,
+            source_bytes: 32 * 1024,
+            pending_exits: usize::MAX,
+            deadline: Duration::from_secs(30),
+        };
+        let mut cursor = ReplayCursor::starting_at(0);
+        replay_page(&dir, &filter, cut, limits, &mut cursor).unwrap();
+        let hint = cursor
+            .wal_scan
+            .as_ref()
+            .expect("resume hint after first replay page");
+        assert!(
+            hint.byte_pos > 48,
+            "physical byte cursor should advance into the segment, got {}",
+            hint.byte_pos
+        );
+        assert_eq!(hint.last_offset, cursor.through());
+        let pos1 = hint.byte_pos;
+        replay_page(&dir, &filter, cut, limits, &mut cursor).unwrap();
+        let pos2 = cursor.wal_scan.as_ref().map(|h| h.byte_pos).unwrap_or(0);
+        assert!(
+            pos2 > pos1,
+            "cursor advances on subsequent pages ({pos2} > {pos1})"
+        );
+    }
+
+    #[test]
+    fn concurrent_replay_readers_match_oracle() {
+        use std::sync::Arc;
+        use std::thread;
+
+        let tmp = tempfile::TempDir::new().unwrap();
+        let mut eng = engine(80);
+        eng.attach_durable(DurableLane::open(tmp.path(), "g", 1 << 20).unwrap());
+        for i in 0..1_500u64 {
+            put(&mut eng, &format!("k{i}"), json!({"v": i}), None);
+        }
+        let cut = eng.state.committed_offset();
+        let dir = Arc::new(eng.wal_dir().unwrap());
+        let filter = Arc::new(Filter::match_all());
+        let mut handles = Vec::new();
+        for _ in 0..16 {
+            let dir = Arc::clone(&dir);
+            let filter = Arc::clone(&filter);
+            handles.push(thread::spawn(move || {
+                let mut cursor = ReplayCursor::starting_at(0);
+                let mut frames = 0usize;
+                while cursor.through() < cut {
+                    replay_page(
+                        &dir,
+                        &filter,
+                        cut,
+                        ReplayPageLimits::from_output_bytes(6_144),
+                        &mut cursor,
+                    )
+                    .unwrap();
+                    frames += cursor.take_frames(cursor.len()).len();
+                }
+                frames
+            }));
+        }
+        let mut oracle = ReplayCursor::starting_at(0);
+        replay_page(
+            dir.as_path(),
+            &filter,
+            cut,
+            ReplayPageLimits::from_output_bytes(usize::MAX),
+            &mut oracle,
+        )
+        .unwrap();
+        let oracle_count = oracle.take_frames(oracle.len()).len();
+        for h in handles {
+            assert_eq!(h.join().unwrap(), oracle_count);
         }
     }
 
