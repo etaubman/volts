@@ -260,25 +260,11 @@ impl JournalEntryRef<'_> {
     /// Append one JSON object to an existing record buffer. On failure the
     /// caller must discard any bytes written since the start of this entry.
     pub fn encode_into(&self, out: &mut Vec<u8>) -> serde_json::Result<()> {
-        serde_json::to_writer(&mut *out, &self.head)?;
-        // EntryHead always encodes as a nonempty object. Reopen it at the
-        // final brace so an already checked document can be copied verbatim.
-        out.pop();
-        if let Some(doc) = self.payload {
-            out.extend_from_slice(b",\"payload\":");
-            out.extend_from_slice(doc.as_str().as_bytes());
-        }
-        for (name, n) in [
-            (",\"prev_version\":", self.prev_version),
-            (",\"expire_at_ns\":", self.expire_at_ns),
-        ] {
-            if let Some(n) = n {
-                out.extend_from_slice(name.as_bytes());
-                serde_json::to_writer(&mut *out, &n)?;
-            }
-        }
-        out.push(b'}');
-        Ok(())
+        crate::journal::encode_wal_entry_ref(
+            self,
+            crate::journal::wal_entry_encoding_from_env(),
+            out,
+        )
     }
 }
 

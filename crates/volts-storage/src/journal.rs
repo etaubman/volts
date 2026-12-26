@@ -24,9 +24,148 @@ use volts_model::OwnerStore;
 
 use crate::failpoint::{check, FailPoint};
 use crate::format::{
-    unwrap_record, FormatError, JournalEntry, JournalEntryRaw, JournalOutcome, SegmentHeader,
-    DEFAULT_GROUP_COMMIT_BYTES, DEFAULT_SEEK_EVERY, FORMAT_VERSION, MAGIC_SEGMENT,
+    unwrap_record, FormatError, JournalEntry, JournalEntryRaw, JournalEntryRef, JournalOutcome,
+    SegmentHeader, DEFAULT_GROUP_COMMIT_BYTES, DEFAULT_SEEK_EVERY, FORMAT_VERSION, MAGIC_SEGMENT,
 };
+use volts_model::StateMutation;
+
+/// How [`encode_wal_entry_ref`] serializes the JSON body of a WAL record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WalEntryEncoding {
+    #[default]
+    Reference,
+    /// Fixed-layout encoder for [`StateMutation::Replace`] with [`JournalOutcome::Applied`]
+    /// and no applied row; falls back to the reference path for all other shapes.
+    Specialized,
+}
+
+/// Resolve `VOLTS_T09` once (`off` or unset = reference, `on` = specialized; malformed = reference).
+pub fn wal_entry_encoding_from_env() -> WalEntryEncoding {
+    use std::sync::OnceLock;
+    static MODE: OnceLock<WalEntryEncoding> = OnceLock::new();
+    *MODE.get_or_init(|| match std::env::var("VOLTS_T09").as_deref() {
+        Ok("on") => WalEntryEncoding::Specialized,
+        Ok("off") | Err(_) => WalEntryEncoding::Reference,
+        _ => WalEntryEncoding::Reference,
+    })
+}
+
+/// Serde-backed reference encoding (oracle for byte identity).
+fn encode_wal_entry_reference(
+    entry: &JournalEntryRef<'_>,
+    out: &mut Vec<u8>,
+) -> serde_json::Result<()> {
+    serde_json::to_writer(&mut *out, &entry.head)?;
+    out.pop();
+    if let Some(doc) = entry.payload {
+        out.extend_from_slice(b",\"payload\":");
+        out.extend_from_slice(doc.as_str().as_bytes());
+    }
+    for (name, n) in [
+        (",\"prev_version\":", entry.prev_version),
+        (",\"expire_at_ns\":", entry.expire_at_ns),
+    ] {
+        if let Some(n) = n {
+            out.extend_from_slice(name.as_bytes());
+            serde_json::to_writer(&mut *out, &n)?;
+        }
+    }
+    out.push(b'}');
+    Ok(())
+}
+
+fn wal_entry_specialized_eligible(entry: &JournalEntryRef<'_>) -> bool {
+    matches!(
+        (entry.head.mutation, entry.head.outcome),
+        (
+            StateMutation::Replace(_),
+            JournalOutcome::Applied { row: None }
+        )
+    )
+}
+
+fn write_json_string_value(out: &mut Vec<u8>, value: &str) -> serde_json::Result<()> {
+    serde_json::to_writer(&mut *out, value)
+}
+
+fn write_json_number_u64(out: &mut Vec<u8>, value: u64) -> serde_json::Result<()> {
+    serde_json::to_writer(&mut *out, &value)
+}
+
+fn write_json_number_i64(out: &mut Vec<u8>, value: i64) -> serde_json::Result<()> {
+    serde_json::to_writer(&mut *out, &value)
+}
+
+/// Fixed-layout encoder for the common replace / applied-without-row record header.
+fn encode_wal_entry_specialized(
+    entry: &JournalEntryRef<'_>,
+    out: &mut Vec<u8>,
+) -> serde_json::Result<()> {
+    let StateMutation::Replace(row) = entry.head.mutation else {
+        debug_assert!(false, "specialized encoder called for ineligible mutation");
+        return entry.encode_into(out);
+    };
+    let JournalOutcome::Applied { row: None } = entry.head.outcome else {
+        debug_assert!(false, "specialized encoder called for ineligible outcome");
+        return entry.encode_into(out);
+    };
+
+    out.push(b'{');
+    out.extend_from_slice(b"\"offset\":");
+    write_json_number_u64(out, entry.head.offset)?;
+    out.extend_from_slice(b",\"ingest_ns\":");
+    write_json_number_u64(out, entry.head.ingest_ns)?;
+    out.extend_from_slice(b",\"event_ns\":");
+    write_json_number_u64(out, entry.head.event_ns)?;
+    out.extend_from_slice(b",\"producer_id\":");
+    write_json_string_value(out, entry.head.producer_id)?;
+    out.extend_from_slice(b",\"producer_seq\":");
+    write_json_number_u64(out, entry.head.producer_seq)?;
+    out.extend_from_slice(b",\"request_digest\":");
+    write_json_string_value(out, entry.head.request_digest)?;
+    out.extend_from_slice(b",\"mutation\":{\"Replace\":{");
+    out.extend_from_slice(b"\"key\":");
+    write_json_string_value(out, &row.key)?;
+    out.extend_from_slice(b",\"region\":");
+    write_json_string_value(out, &row.region)?;
+    out.extend_from_slice(b",\"status\":");
+    write_json_string_value(out, &row.status)?;
+    if let Some(filled) = row.filled {
+        out.extend_from_slice(b",\"filled\":");
+        write_json_number_i64(out, filled)?;
+    }
+    out.extend_from_slice(b"}},\"outcome\":{\"applied\":{\"row\":null}}");
+    if let Some(doc) = entry.payload {
+        out.extend_from_slice(b",\"payload\":");
+        out.extend_from_slice(doc.as_str().as_bytes());
+    }
+    for (name, n) in [
+        (",\"prev_version\":", entry.prev_version),
+        (",\"expire_at_ns\":", entry.expire_at_ns),
+    ] {
+        if let Some(n) = n {
+            out.extend_from_slice(name.as_bytes());
+            write_json_number_u64(out, n)?;
+        }
+    }
+    out.push(b'}');
+    Ok(())
+}
+
+/// Serialize a borrowed journal entry to JSON bytes appended to `out`.
+pub fn encode_wal_entry_ref(
+    entry: &JournalEntryRef<'_>,
+    mode: WalEntryEncoding,
+    out: &mut Vec<u8>,
+) -> serde_json::Result<()> {
+    match mode {
+        WalEntryEncoding::Reference => encode_wal_entry_reference(entry, out),
+        WalEntryEncoding::Specialized if wal_entry_specialized_eligible(entry) => {
+            encode_wal_entry_specialized(entry, out)
+        }
+        WalEntryEncoding::Specialized => encode_wal_entry_reference(entry, out),
+    }
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum JournalError {
@@ -101,6 +240,7 @@ pub struct JournalWriter {
     /// After ENOSPC (or equivalent) on prepare, stop retrying until rotation clears this.
     prepare_fail_closed: bool,
     rotation_stall: WalRotationStallStats,
+    wal_entry_encoding: WalEntryEncoding,
     /// Bumped when synced or written watermarks may have changed; pair with acquire loads.
     progress_version: u64,
 }
@@ -336,7 +476,23 @@ impl JournalWriter {
             prepare_fail_closed: false,
             rotation_stall: WalRotationStallStats::default(),
             progress_version: 1,
+            wal_entry_encoding: wal_entry_encoding_from_env(),
         })
+    }
+
+    /// Select reference (Serde) or specialized header encoding for [`Self::append_borrowed_entry`].
+    pub fn set_wal_entry_encoding(&mut self, mode: WalEntryEncoding) {
+        self.wal_entry_encoding = mode;
+    }
+
+    /// Append a borrowed entry using [`encode_wal_entry_ref`] and this writer's encoding mode.
+    pub fn append_borrowed_entry(
+        &mut self,
+        entry: &JournalEntryRef<'_>,
+    ) -> Result<(), JournalError> {
+        let offset = entry.head.offset;
+        let mode = self.wal_entry_encoding;
+        self.append_with(offset, |out| encode_wal_entry_ref(entry, mode, out))
     }
 
     fn bump_progress(&mut self) {
@@ -2483,6 +2639,397 @@ mod wal_tailer {
         tail.poll_repl_envelope("orders", 7, 8, 1 << 20, &mut msg)
             .expect("same topic");
         assert_eq!(tail.io_stats().opens, 1);
+    }
+}
+
+#[cfg(test)]
+mod wal_entry_encode_tests {
+    use super::*;
+    use crate::format::{EncodedJson, EntryHead};
+    use serde::de::Error as _;
+    use tempfile::TempDir;
+    use volts_model::{OrderRow, StateMutation};
+
+    fn entry_ref<'a>(
+        owned: &'a JournalEntry,
+        payload: Option<&'a EncodedJson>,
+    ) -> JournalEntryRef<'a> {
+        JournalEntryRef {
+            head: EntryHead {
+                offset: owned.offset,
+                ingest_ns: owned.ingest_ns,
+                event_ns: owned.event_ns,
+                producer_id: &owned.producer_id,
+                producer_seq: owned.producer_seq,
+                request_digest: &owned.request_digest,
+                mutation: &owned.mutation,
+                outcome: &owned.outcome,
+            },
+            payload,
+            prev_version: owned.prev_version,
+            expire_at_ns: owned.expire_at_ns,
+        }
+    }
+
+    fn replace_row(key: &str, filled: Option<i64>) -> StateMutation {
+        StateMutation::Replace(OrderRow {
+            key: key.into(),
+            region: "EMEA".into(),
+            status: "WORKING".into(),
+            filled,
+        })
+    }
+
+    fn reference_bytes(entry: &JournalEntryRef<'_>) -> Vec<u8> {
+        let mut out = Vec::new();
+        entry.encode_into(&mut out).unwrap();
+        out
+    }
+
+    fn specialized_bytes(entry: &JournalEntryRef<'_>) -> Vec<u8> {
+        let mut out = Vec::new();
+        encode_wal_entry_ref(entry, WalEntryEncoding::Specialized, &mut out).unwrap();
+        out
+    }
+
+    fn assert_specialized_matches_reference(entry: &JournalEntryRef<'_>) {
+        assert_eq!(
+            specialized_bytes(entry),
+            reference_bytes(entry),
+            "byte mismatch for offset {}",
+            entry.head.offset
+        );
+    }
+
+    #[test]
+    fn t09_canonical_fixture_matches_reference_oracle() {
+        let doc = EncodedJson::already_checked(r#"{"px":125}"#.into());
+        let owned = JournalEntry {
+            offset: 9,
+            ingest_ns: 1,
+            event_ns: 2,
+            producer_id: "broker".into(),
+            producer_seq: 3,
+            request_digest: String::new(),
+            mutation: replace_row("K0", None),
+            outcome: JournalOutcome::Applied { row: None },
+            payload: Some(serde_json::from_str(doc.as_str()).unwrap()),
+            prev_version: Some(0),
+            expire_at_ns: None,
+        };
+        let entry = entry_ref(&owned, Some(&doc));
+        let expected = concat!(
+            r#"{"offset":9,"ingest_ns":1,"event_ns":2,"producer_id":"broker","#,
+            r#""producer_seq":3,"request_digest":"","mutation":{"Replace":{"key":"K0","#,
+            r#""region":"EMEA","status":"WORKING"}},"outcome":{"applied":{"row":null}},"#,
+            r#""payload":{"px":125},"prev_version":0}"#
+        );
+        assert_eq!(specialized_bytes(&entry), expected.as_bytes());
+        assert_specialized_matches_reference(&entry);
+    }
+
+    #[test]
+    fn t09_optional_field_combinations_match_reference() {
+        let doc = EncodedJson::encode(&serde_json::json!({"px": 1.25})).unwrap();
+        for (payload, prev_version, expire_at_ns) in [
+            (Some(&doc), Some(4_u64), Some(5_u64)),
+            (None, Some(4), None),
+            (None, None, Some(5)),
+            (None, None, None),
+            (Some(&doc), None, None),
+            (Some(&doc), Some(0), None),
+            (None, Some(u64::MAX), None),
+            (Some(&doc), None, Some(u64::MAX)),
+        ] {
+            let owned = JournalEntry {
+                offset: 7,
+                ingest_ns: 1,
+                event_ns: 2,
+                producer_id: "broker".into(),
+                producer_seq: 3,
+                request_digest: String::new(),
+                mutation: replace_row("K\"\\/\n", Some(-1)),
+                outcome: JournalOutcome::Applied { row: None },
+                payload: payload.map(|d| serde_json::from_str(d.as_str()).unwrap()),
+                prev_version,
+                expire_at_ns,
+            };
+            let entry = entry_ref(&owned, payload);
+            assert_specialized_matches_reference(&entry);
+            let back: JournalEntry = serde_json::from_slice(&specialized_bytes(&entry)).unwrap();
+            let owned: JournalEntry = serde_json::from_slice(&reference_bytes(&entry)).unwrap();
+            assert_eq!(back, owned);
+        }
+    }
+
+    #[test]
+    fn t09_filled_extremes_and_fallback_shapes() {
+        for filled in [Some(0), Some(-1), Some(i64::MIN), Some(i64::MAX)] {
+            let owned = JournalEntry {
+                offset: 1,
+                ingest_ns: 1,
+                event_ns: 2,
+                producer_id: "broker".into(),
+                producer_seq: 3,
+                request_digest: String::new(),
+                mutation: replace_row("k", filled),
+                outcome: JournalOutcome::Applied { row: None },
+                payload: None,
+                prev_version: None,
+                expire_at_ns: None,
+            };
+            assert_specialized_matches_reference(&entry_ref(&owned, None));
+        }
+        for mutation in [
+            StateMutation::Delete { key: "k".into() },
+            StateMutation::ReplaceIf {
+                row: OrderRow::default(),
+                expected_version: None,
+            },
+        ] {
+            let owned = JournalEntry {
+                offset: 2,
+                ingest_ns: 1,
+                event_ns: 2,
+                producer_id: "p".into(),
+                producer_seq: 1,
+                request_digest: String::new(),
+                mutation,
+                outcome: JournalOutcome::Applied { row: None },
+                payload: None,
+                prev_version: None,
+                expire_at_ns: None,
+            };
+            assert_specialized_matches_reference(&entry_ref(&owned, None));
+        }
+    }
+
+    #[test]
+    fn t09_seeded_records_reference_parity() {
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut next = || {
+            seed ^= seed << 7;
+            seed ^= seed >> 9;
+            seed
+        };
+        for i in 0..5_000 {
+            let use_fallback = i % 5 == 0;
+            let mutation = if use_fallback {
+                StateMutation::Delete {
+                    key: format!("k{i}"),
+                }
+            } else {
+                replace_row(
+                    &format!("key-{i}"),
+                    match next() % 4 {
+                        0 => None,
+                        1 => Some(0),
+                        2 => Some(-(next() as i64 % 1000)),
+                        _ => Some(next() as i64 % 10_000),
+                    },
+                )
+            };
+            let outcome = if i % 17 == 0 {
+                JournalOutcome::Rejected { code: "x".into() }
+            } else {
+                JournalOutcome::Applied { row: None }
+            };
+            let doc = if next() % 3 == 0 {
+                Some(
+                    EncodedJson::encode(&serde_json::json!({
+                        "n": next(),
+                        "s": format!("v{}", next() % 7),
+                    }))
+                    .unwrap(),
+                )
+            } else {
+                None
+            };
+            let owned = JournalEntry {
+                offset: i + 10,
+                ingest_ns: 1,
+                event_ns: 2,
+                producer_id: "broker".into(),
+                producer_seq: 3,
+                request_digest: String::new(),
+                mutation,
+                outcome,
+                payload: doc
+                    .as_ref()
+                    .map(|d| serde_json::from_str(d.as_str()).unwrap()),
+                prev_version: (next() % 3 != 1).then_some(next()),
+                expire_at_ns: (next() % 5 == 0).then_some(next()),
+            };
+            assert_specialized_matches_reference(&entry_ref(&owned, doc.as_ref()));
+        }
+    }
+
+    #[test]
+    fn t09_wal_round_trip_and_scanners_match_reference_appends() {
+        let dir = TempDir::new().unwrap();
+        let doc = EncodedJson::encode(&serde_json::json!({"tags": ["a", "b"]})).unwrap();
+
+        let mut ref_wal = JournalWriter::open_or_create(dir.path(), [3; 16], 0, 0).unwrap();
+        ref_wal.set_wal_entry_encoding(WalEntryEncoding::Reference);
+        let mut spec_wal =
+            JournalWriter::open_or_create(dir.path().join("spec"), [3; 16], 0, 0).unwrap();
+        spec_wal.set_wal_entry_encoding(WalEntryEncoding::Specialized);
+
+        for offset in 1..=32 {
+            let mutation = replace_row(&format!("K{offset}"), Some(offset as i64));
+            let entry = JournalEntryRef {
+                head: EntryHead {
+                    offset,
+                    ingest_ns: offset * 10,
+                    event_ns: offset,
+                    producer_id: "broker",
+                    producer_seq: offset,
+                    request_digest: "",
+                    mutation: &mutation,
+                    outcome: &JournalOutcome::Applied { row: None },
+                },
+                payload: (offset % 3 != 0).then_some(&doc),
+                prev_version: (offset % 2 == 0).then_some(offset - 1),
+                expire_at_ns: None,
+            };
+            ref_wal.append_borrowed_entry(&entry).unwrap();
+            spec_wal.append_borrowed_entry(&entry).unwrap();
+        }
+        ref_wal.sync().unwrap();
+        spec_wal.sync().unwrap();
+
+        let ref_dir = dir.path();
+        let spec_dir = dir.path().join("spec");
+        let mut ref_seen = Vec::new();
+        scan_entries_after(ref_dir, 0, 100, |e| {
+            ref_seen.push((e.offset, e.clone()));
+            true
+        })
+        .unwrap();
+        let mut spec_seen = Vec::new();
+        scan_entries_after(&spec_dir, 0, 100, |e| {
+            spec_seen.push((e.offset, e.clone()));
+            true
+        })
+        .unwrap();
+        assert_eq!(ref_seen, spec_seen);
+
+        let mut text_seen = Vec::new();
+        scan_entries_after_text(&spec_dir, 0, 100, |e, doc, len| {
+            text_seen.push((e.offset, doc.map(str::to_owned), len));
+            true
+        })
+        .unwrap();
+        assert_eq!(text_seen.len(), ref_seen.len());
+    }
+
+    #[test]
+    fn t09_torn_tail_and_recovery_parity_with_reference_wal() {
+        let dir = TempDir::new().unwrap();
+        let mutation = replace_row("K0", None);
+        let entry = JournalEntryRef {
+            head: EntryHead {
+                offset: 1,
+                ingest_ns: 1,
+                event_ns: 1,
+                producer_id: "p",
+                producer_seq: 1,
+                request_digest: "",
+                mutation: &mutation,
+                outcome: &JournalOutcome::Applied { row: None },
+            },
+            payload: None,
+            prev_version: None,
+            expire_at_ns: None,
+        };
+        let mut wal = JournalWriter::open_or_create(dir.path(), [5; 16], 0, 0).unwrap();
+        wal.set_wal_entry_encoding(WalEntryEncoding::Specialized);
+        wal.append_borrowed_entry(&entry).unwrap();
+        wal.sync().unwrap();
+        drop(wal);
+
+        let (last, cursor) = scan_entries_after_cursor(dir.path(), None, 0, 4, |_| true).unwrap();
+        assert_eq!(last, 1);
+        let payload_len = specialized_bytes(&entry).len();
+        for extra in 1..=7 {
+            check_resumed_visitor_torn_tail(dir.path(), &cursor, payload_len + extra);
+        }
+
+        let mut store = OwnerStore::default();
+        let stats = replay_dir(dir.path(), &mut store, 0).unwrap();
+        assert_eq!(stats.entries, 1);
+        assert!(!stats.torn_tail);
+        assert_eq!(stats.last_offset, 1);
+    }
+
+    fn check_resumed_visitor_torn_tail(dir: &Path, cursor: &WalScanCursor, chunk: usize) {
+        let mut seen = Vec::new();
+        let (last, _) =
+            scan_entries_after_cursor_chunk(dir, Some(cursor.clone()), 0, 3, chunk, |e| {
+                seen.push(e.offset);
+                true
+            })
+            .unwrap();
+        assert_eq!(seen, [1]);
+        assert_eq!(last, 1);
+    }
+
+    #[test]
+    fn t09_encode_error_does_not_poison_prior_record() {
+        let dir = TempDir::new().unwrap();
+        let mut wal = JournalWriter::open_or_create(dir.path(), [1; 16], 0, 0).unwrap();
+        wal.set_wal_entry_encoding(WalEntryEncoding::Specialized);
+        let ok = replace_row("a", None);
+        let good = JournalEntryRef {
+            head: EntryHead {
+                offset: 1,
+                ingest_ns: 1,
+                event_ns: 1,
+                producer_id: "p",
+                producer_seq: 1,
+                request_digest: "",
+                mutation: &ok,
+                outcome: &JournalOutcome::Applied { row: None },
+            },
+            payload: None,
+            prev_version: None,
+            expire_at_ns: None,
+        };
+        wal.append_borrowed_entry(&good).unwrap();
+
+        let err = wal
+            .append_with(2, |out| {
+                out.push(b'{');
+                Err(serde_json::Error::custom("stop"))
+            })
+            .unwrap_err();
+        assert!(err.to_string().contains("stop"));
+
+        wal.append_borrowed_entry(&JournalEntryRef {
+            head: EntryHead {
+                offset: 3,
+                ingest_ns: 1,
+                event_ns: 1,
+                producer_id: "p",
+                producer_seq: 3,
+                request_digest: "",
+                mutation: &ok,
+                outcome: &JournalOutcome::Applied { row: None },
+            },
+            payload: None,
+            prev_version: None,
+            expire_at_ns: None,
+        })
+        .unwrap();
+        wal.sync().unwrap();
+
+        let mut offsets = Vec::new();
+        scan_entries_after(dir.path(), 0, 10, |e| {
+            offsets.push(e.offset);
+            true
+        })
+        .unwrap();
+        assert_eq!(offsets, vec![1, 3]);
     }
 }
 
