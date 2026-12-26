@@ -2,8 +2,12 @@ name: ci
 
 on:
   push:
-    branches: [main, "cursor/**"]
+    branches: [main, "release/**"]
   pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -35,8 +39,9 @@ jobs:
       - name: Live SDK examples and client tests
         run: ./scripts/test-sdks.sh
 
-  rust:
+  rust-lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.88.0
@@ -49,14 +54,50 @@ jobs:
         run: cargo fmt --all -- --check
       - name: clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+  rust-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.88.0
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: cargo fetch
+        run: cargo fetch --locked
       - name: test
         run: cargo test --workspace --locked
+
+  verify-v-early:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.88.0
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: cargo fetch
+        run: cargo fetch --locked
       - name: V01 verify
         run: cargo run --locked -p volts-xtask -- verify --id V01
       - name: V02 verify
         run: cargo run --locked -p volts-xtask -- verify --id V02
       - name: V03 verify
         run: cargo run --locked -p volts-xtask -- verify --id V03
+
+  verify-v-mid:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.88.0
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: cargo fetch
+        run: cargo fetch --locked
       - name: V04–V16 verify
         run: |
           cargo run --locked -p volts-xtask --release -- verify --id V04
@@ -72,6 +113,18 @@ jobs:
           cargo run --locked -p volts-xtask --release -- verify --id V14
           cargo run --locked -p volts-xtask --release -- verify --id V15
           cargo run --locked -p volts-xtask --release -- verify --id V16
+
+  verify-x-through-r4:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.88.0
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: cargo fetch
+        run: cargo fetch --locked
       - name: X01–X08 verify
         run: |
           cargo run --locked -p volts-xtask --release -- verify --id X01
@@ -114,6 +167,18 @@ jobs:
           cargo run --locked -p volts-xtask --release -- verify --id V18
           cargo run --locked -p volts-xtask --release -- verify --id V19
           cargo run --locked -p volts-xtask --release -- verify --id P05
+
+  verify-r1-r3:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.88.0
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: cargo fetch
+        run: cargo fetch --locked
       - name: P04 and B01–B08 verify
         run: |
           cargo run --locked -p volts-xtask --release -- verify --id P04
@@ -139,26 +204,18 @@ jobs:
           cargo run --locked -p volts-xtask --release -- verify --id U05
       - name: R1 evidence package
         run: cargo run --locked -p volts-xtask --release -- r1-evidence
-      - uses: actions/setup-node@v4
+
+  verify-r5-r6:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.88.0
         with:
-          node-version: "24"
-      - name: TypeScript SDK
-        run: |
-          cd clients/typescript
-          npm ci
-          npm run coverage
-      - name: Console UI
-        run: |
-          cd apps/console
-          npm ci
-          npm run typecheck
-          npm run coverage
-          npm run build
-      - name: Public guide
-        run: |
-          apps/console/node_modules/.bin/playwright install --with-deps chromium
-          node scripts/sync-examples.mjs --check
-          node scripts/test-website.mjs
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: cargo fetch
+        run: cargo fetch --locked
       - name: fixture digests
         run: cargo run --locked -p volts-xtask -- fixtures digest > fixtures/DIGESTS.sha256
       - name: C01 fail-closed report
@@ -188,3 +245,33 @@ jobs:
           sudo apt-get update && sudo apt-get install -y mono-mcs gcc g++
           cargo run --locked -p volts-xtask --release -- verify --id R6_SDK
           cargo run --locked -p volts-xtask --release -- verify --id DESKTOP_ACCEPT
+
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.88.0
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: TypeScript SDK
+        run: |
+          cd clients/typescript
+          npm ci
+          npm run coverage
+      - name: Console UI
+        run: |
+          cd apps/console
+          npm ci
+          npm run typecheck
+          npm run coverage
+          npm run build
+      - name: Public guide
+        run: |
+          apps/console/node_modules/.bin/playwright install --with-deps chromium
+          node scripts/sync-examples.mjs --check
+          node scripts/test-website.mjs
