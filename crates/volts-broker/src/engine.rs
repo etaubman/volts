@@ -4402,6 +4402,11 @@ impl Engine {
         self.shared_fanout.seal_open_block(false);
         self.flush_all_shared_fanout(&mut delivery);
         let tick_more = delivery.tick_continuation;
+        crate::stage_trace::g_note_fan_out_enqueued(
+            &self.topic_name,
+            offset,
+            delivery.enqueued > 0,
+        );
         drop(delivery);
         if tick_more {
             self.note_timer_schedule_change();

@@ -58,6 +58,7 @@ pub mod server;
 mod service_state;
 mod shared_ordered_fanout;
 mod sow_index;
+pub mod stage_trace;
 pub mod startup_banner;
 pub mod startup_diag;
 mod subscriber_delivery;
