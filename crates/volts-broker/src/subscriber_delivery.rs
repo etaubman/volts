@@ -14,6 +14,7 @@ use tokio::sync::mpsc::{self, error::TrySendError};
 use tokio::sync::Notify;
 
 use crate::frame::{ChangeBody, OutFrame, SubscriptionWireIdentity};
+use crate::shared_ordered_fanout::SharedFanoutRangeItem;
 
 /// Logical frames per handoff batch and byte bound before closing a partial batch.
 pub(crate) const SESSION_BATCH_FRAME_TARGET: usize = 8;
@@ -316,11 +317,13 @@ impl Drop for WireQueueHandoffRx {
     }
 }
 
-/// One item on a session wire lane: a single frame or a committed batch.
+/// One item on a session wire lane: a single frame, a committed batch, or a leased shared
+/// fan-out slice (expanded on the session writer — issue #168 D4).
 #[derive(Debug, Clone)]
 pub(crate) enum WireQueueItem {
     Single(OutFrame),
     Batch(Vec<OutFrame>),
+    SharedRange(SharedFanoutRangeItem),
 }
 
 impl WireQueueItem {
@@ -328,6 +331,24 @@ impl WireQueueItem {
         match self {
             Self::Single(_) => 1,
             Self::Batch(b) => b.len().max(1),
+            Self::SharedRange(r) => r.logical_frames().max(1),
+        }
+    }
+
+    /// Expand to individual frames (tests and legacy-only lanes).
+    pub(crate) fn expand_frames(&self) -> Vec<OutFrame> {
+        match self {
+            Self::Single(f) => vec![f.clone()],
+            Self::Batch(b) => b.clone(),
+            Self::SharedRange(r) => {
+                let mut out = Vec::with_capacity(r.logical_frames());
+                for i in r.start..r.end {
+                    if let Some(frame) = r.frame_at(i) {
+                        out.push(frame);
+                    }
+                }
+                out
+            }
         }
     }
 }
@@ -487,10 +508,27 @@ impl WireQueueLane {
         item: WireQueueItem,
         stats: &mut Option<&mut WireQueueLaneStats>,
     ) -> Result<(), WireQueueItem> {
+        let legacy_only = self.legacy_only.load(Ordering::Acquire);
+        let item = if legacy_only {
+            match item {
+                WireQueueItem::SharedRange(r) => {
+                    let frames = WireQueueItem::SharedRange(r).expand_frames();
+                    if frames.len() == 1 {
+                        WireQueueItem::Single(frames.into_iter().next().expect("one"))
+                    } else {
+                        WireQueueItem::Batch(frames)
+                    }
+                }
+                other => other,
+            }
+        } else {
+            item
+        };
         let logical = item.logical_frames();
         let bytes: usize = match &item {
             WireQueueItem::Single(f) => Self::frame_bytes(f),
             WireQueueItem::Batch(v) => v.iter().map(Self::frame_bytes).sum(),
+            WireQueueItem::SharedRange(r) => r.wire_bytes(),
         };
         if self.handoff.free_physical_slots() == 0 {
             return Err(item);
@@ -603,11 +641,41 @@ impl WireQueueLane {
                             guard.bytes = guard.frames.iter().map(Self::frame_bytes).sum();
                             guard.oldest.get_or_insert_with(Instant::now);
                         }
+                        WireQueueItem::SharedRange(r) => {
+                            let mut v = WireQueueItem::SharedRange(r).expand_frames();
+                            v.append(&mut guard.frames);
+                            guard.frames = v;
+                            guard.bytes = guard.frames.iter().map(Self::frame_bytes).sum();
+                            guard.oldest.get_or_insert_with(Instant::now);
+                        }
                     }
                     self.publish_staged_len(guard.frames.len());
                     return Err(());
                 }
             }
+        }
+    }
+
+    /// Admit a shared fan-out range after sealing staged singles (issue #168 D3).
+    pub(crate) fn admit_shared_range(
+        &self,
+        item: SharedFanoutRangeItem,
+        stats: &mut Option<&mut WireQueueLaneStats>,
+    ) -> Result<(), SharedFanoutRangeItem> {
+        if self.legacy_only.load(Ordering::Acquire) {
+            let frames = WireQueueItem::SharedRange(item.clone()).expand_frames();
+            for frame in frames {
+                if self.stage(frame, stats).is_err() {
+                    return Err(item);
+                }
+            }
+            return Ok(());
+        }
+        self.flush_staged(true);
+        match self.try_commit_item(WireQueueItem::SharedRange(item), stats) {
+            Ok(()) => Ok(()),
+            Err(WireQueueItem::SharedRange(r)) => Err(r),
+            Err(_) => unreachable!("shared range handoff preserves variant"),
         }
     }
 
@@ -694,6 +762,8 @@ pub(crate) struct WireQueueBatchRx {
     pub rx: Option<WireQueueHandoffRx>,
     pub lane: Option<Arc<WireQueueLane>>,
     pub pending: VecDeque<OutFrame>,
+    pending_shared: Option<SharedFanoutRangeItem>,
+    shared_cursor: u16,
 }
 
 impl WireQueueBatchRx {
@@ -739,10 +809,35 @@ impl WireQueueBatchRx {
                 self.pending.extend(v);
                 Some(first)
             }
+            WireQueueItem::SharedRange(r) => {
+                debug_assert!(self.pending_shared.is_none());
+                self.pending_shared = Some(r);
+                self.shared_cursor = self.pending_shared.as_ref().expect("set").start;
+                self.pop_shared_pending()
+            }
         }
     }
 
+    fn pop_shared_pending(&mut self) -> Option<OutFrame> {
+        let range = self.pending_shared.as_ref()?;
+        if self.shared_cursor >= range.end {
+            self.pending_shared = None;
+            return None;
+        }
+        let index = self.shared_cursor;
+        self.shared_cursor += 1;
+        let frame = range.frame_at(index)?;
+        self.release_one(&frame);
+        if self.shared_cursor >= range.end {
+            self.pending_shared = None;
+        }
+        Some(frame)
+    }
+
     fn pop_pending(&mut self) -> Option<OutFrame> {
+        if let Some(frame) = self.pop_shared_pending() {
+            return Some(frame);
+        }
         let frame = self.pending.pop_front()?;
         self.release_one(&frame);
         Some(frame)
@@ -875,6 +970,21 @@ impl DeliverySink {
             DeliverySink::Wire(tx) => tx.max_capacity().saturating_sub(tx.capacity()) as u64,
             DeliverySink::WireQueue(lane) => lane.writable_generation(),
             DeliverySink::Json(tx) => tx.max_capacity().saturating_sub(tx.capacity()) as u64,
+        }
+    }
+
+    pub(crate) fn try_send_shared_range(
+        &self,
+        range: SharedFanoutRangeItem,
+    ) -> Result<(), SharedFanoutRangeItem> {
+        match self {
+            DeliverySink::WireQueue(lane) => {
+                if lane.is_handoff_closed() {
+                    return Err(range);
+                }
+                lane.admit_shared_range(range, &mut None)
+            }
+            _ => Err(range),
         }
     }
 
@@ -2572,6 +2682,7 @@ mod tests {
                         got.push(f.to_value()["n"].as_u64().unwrap());
                     }
                 }
+                WireQueueItem::SharedRange(_) => {}
             }
         }
         assert_eq!(got, vec![0, 1, 2]);
@@ -2690,6 +2801,8 @@ mod tests {
                 rx: Some(item_rx),
                 lane: Some(lane_consumer.clone()),
                 pending: VecDeque::new(),
+                pending_shared: None,
+                shared_cursor: 0,
             };
             let items: Vec<_> = {
                 let rx = batch.rx.as_mut().expect("rx");
@@ -2727,6 +2840,8 @@ mod tests {
             rx: None,
             lane: Some(lane.clone()),
             pending: VecDeque::new(),
+            pending_shared: None,
+            shared_cursor: 0,
         };
         for (idx, item) in queued.into_iter().enumerate() {
             if idx == batch_idx {
@@ -2782,6 +2897,8 @@ mod tests {
                 rx: Some(rx),
                 lane: Some(lane.clone()),
                 pending: VecDeque::new(),
+                pending_shared: None,
+                shared_cursor: 0,
             };
             let mut order = Vec::new();
             while let Some(f) = batch.try_recv() {
@@ -2860,6 +2977,8 @@ mod tests {
                 rx: Some(handoff_rx),
                 lane: Some(lane),
                 pending: VecDeque::new(),
+                pending_shared: None,
+                shared_cursor: 0,
             };
             let mut pending_normal = Some(sized('1', 8));
             let mut order = Vec::new();
@@ -2917,6 +3036,8 @@ mod tests {
                     rx: Some(item_rx),
                     lane: Some(lane_consumer.clone()),
                     pending: VecDeque::new(),
+                    pending_shared: None,
+                    shared_cursor: 0,
                 };
                 let mut logical_sum = 0usize;
                 while logical_sum < 8 {
@@ -2972,6 +3093,8 @@ mod tests {
             rx: Some(WireQueueHandoffRx::Mpsc(item_rx)),
             lane: None,
             pending: VecDeque::new(),
+            pending_shared: None,
+            shared_cursor: 0,
         };
         let mut pending_normal = Some(sized('1', 8));
         let byte_cap = 32usize;

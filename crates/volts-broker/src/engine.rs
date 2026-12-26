@@ -45,7 +45,8 @@ use crate::runtime_tuning::{
     topic_owner_turn_max_hold, topic_owner_turn_max_items,
 };
 use crate::shared_ordered_fanout::{
-    fanout_mode, policy_is_non_lossy, FanoutMode, SharedChangeEntry, SharedOrderedFanout,
+    fanout_mode, policy_is_non_lossy, shared_fanout_range_lease_enabled, FanoutMode,
+    SharedChangeEntry, SharedFanoutRangeItem, SharedOrderedFanout,
 };
 use crate::sow_index::{SowIndexes, MEMO_INDEX_MIN_ROWS};
 use crate::subscriber_delivery::{
@@ -5273,25 +5274,125 @@ fn flush_shared_fanout_slot(
         let Some(range) = fanout.peek_range(idx, wire_gen) else {
             break;
         };
-        let mut batch: Vec<(SharedChangeEntry, u64)> = Vec::new();
-        for i in range.start..range.end {
-            let Some(entry) = fanout.resolve_range_entry(&range, i) else {
-                break;
-            };
-            let dseq = range.base_dseq + (i - range.start) as u64;
-            batch.push((entry, dseq));
+        let span = range.end.saturating_sub(range.start);
+        if span == 0 {
+            fanout.pop_range(idx);
+            continue;
         }
-        let sent = handoff_fanout_batch(fanout, topic_name, idx, slots, &batch, delivery);
+        let sent = if shared_fanout_range_lease_enabled() {
+            handoff_fanout_shared_range(fanout, topic_name, idx, slots, &range, delivery)
+        } else {
+            let mut batch: Vec<(SharedChangeEntry, u64)> = Vec::with_capacity(span as usize);
+            for i in range.start..range.end {
+                let Some(entry) = fanout.resolve_range_entry(&range, i) else {
+                    break;
+                };
+                let dseq = range.base_dseq + (i - range.start) as u64;
+                batch.push((entry, dseq));
+            }
+            handoff_fanout_batch(fanout, topic_name, idx, slots, &batch, delivery)
+        };
         if sent == 0 {
             break;
         }
-        if sent as u16 >= range.end.saturating_sub(range.start) {
+        if sent as u16 >= span {
             fanout.pop_range(idx);
         } else {
             fanout.advance_range(idx, sent as u16);
             break;
         }
     }
+}
+
+fn handoff_fanout_shared_range(
+    fanout: &mut SharedOrderedFanout,
+    topic_name: &str,
+    idx: usize,
+    slots: &mut [Option<SubSlot>],
+    range: &crate::shared_ordered_fanout::FanoutRange,
+    delivery: &mut Delivery<'_>,
+) -> usize {
+    let Some(slot) = slots[idx].as_mut() else {
+        return 0;
+    };
+    let Some(sink) = slot.sink.clone() else {
+        return 0;
+    };
+    if range.wire_gen != slot.wire_gen {
+        slot.fanout_eligible = false;
+        return 0;
+    }
+    if !slot.outbound.has_room_reserving(topic_name, &sink, 0) {
+        return 0;
+    }
+    let Some(block) = fanout.block_for_range(range) else {
+        return handoff_fanout_legacy_slice(fanout, topic_name, idx, slots, range, delivery);
+    };
+    let item = SharedFanoutRangeItem::new(
+        block,
+        range.start,
+        range.end,
+        range.base_dseq,
+        range.wire_gen,
+        slot.wire.clone(),
+    );
+    let logical = item.logical_frames();
+    let lane = match &sink {
+        DeliverySink::WireQueue(lane) => lane.clone(),
+        _ => return handoff_fanout_legacy_slice(fanout, topic_name, idx, slots, range, delivery),
+    };
+    if lane.free_admission_slots(0) < logical {
+        return handoff_fanout_partial_legacy(fanout, topic_name, idx, slots, range, delivery, 0);
+    }
+    delivery.note_sink(&sink);
+    match sink.try_send_shared_range(item) {
+        Ok(()) => {
+            delivery.enqueued += logical as u64;
+            let depth = sink.logical_queue_depth() as u64;
+            delivery.depth = delivery.depth.max(Some(depth));
+            logical
+        }
+        Err(_) => handoff_fanout_partial_legacy(fanout, topic_name, idx, slots, range, delivery, 0),
+    }
+}
+
+fn handoff_fanout_legacy_slice(
+    fanout: &mut SharedOrderedFanout,
+    topic_name: &str,
+    idx: usize,
+    slots: &mut [Option<SubSlot>],
+    range: &crate::shared_ordered_fanout::FanoutRange,
+    delivery: &mut Delivery<'_>,
+) -> usize {
+    let mut batch: Vec<(SharedChangeEntry, u64)> = Vec::new();
+    for i in range.start..range.end {
+        let Some(entry) = fanout.resolve_range_entry(range, i) else {
+            break;
+        };
+        let dseq = range.base_dseq + (i - range.start) as u64;
+        batch.push((entry, dseq));
+    }
+    handoff_fanout_batch(fanout, topic_name, idx, slots, &batch, delivery)
+}
+
+fn handoff_fanout_partial_legacy(
+    fanout: &mut SharedOrderedFanout,
+    topic_name: &str,
+    idx: usize,
+    slots: &mut [Option<SubSlot>],
+    range: &crate::shared_ordered_fanout::FanoutRange,
+    delivery: &mut Delivery<'_>,
+    skip: u16,
+) -> usize {
+    let mut batch: Vec<(SharedChangeEntry, u64)> = Vec::new();
+    for i in range.start.saturating_add(skip)..range.end {
+        let Some(entry) = fanout.resolve_range_entry(range, i) else {
+            break;
+        };
+        let dseq = range.base_dseq + (i - range.start) as u64;
+        batch.push((entry, dseq));
+    }
+    handoff_fanout_batch(fanout, topic_name, idx, slots, &batch, delivery)
 }
 
 fn handoff_fanout_batch(
@@ -5675,10 +5776,7 @@ mod tests {
         DeliverySink::WireQueue(lane.clone()).flush_wire_queue();
         let mut out = Vec::new();
         while let Ok(item) = rx.try_recv() {
-            let frames = match item {
-                crate::subscriber_delivery::WireQueueItem::Single(f) => vec![f],
-                crate::subscriber_delivery::WireQueueItem::Batch(b) => b,
-            };
+            let frames = item.expand_frames();
             for f in frames {
                 let v = f.to_value();
                 if v["op"] == "UPSERT" || v["op"] == "REMOVE" {
@@ -5771,6 +5869,77 @@ mod tests {
     }
 
     #[test]
+    fn shared_fanout_range_lease_matches_legacy_expansion() {
+        std::env::set_var("VOLTS_SHARED_ORDERED_FANOUT", "1");
+        std::env::set_var("VOLTS_SESSION_BATCH_HANDOFF", "1");
+        let (lease_a, lease_b) = {
+            std::env::set_var("VOLTS_SHARED_FANOUT_RANGE_LEASE", "1");
+            let p = run_fanout_pair_range_only();
+            std::env::remove_var("VOLTS_SHARED_FANOUT_RANGE_LEASE");
+            p
+        };
+        let (flat_a, flat_b) = {
+            std::env::set_var("VOLTS_SHARED_FANOUT_RANGE_LEASE", "0");
+            let p = run_fanout_pair_range_only();
+            std::env::remove_var("VOLTS_SHARED_FANOUT_RANGE_LEASE");
+            p
+        };
+        assert_eq!(lease_a, flat_a);
+        assert_eq!(lease_b, flat_b);
+        std::env::remove_var("VOLTS_SHARED_ORDERED_FANOUT");
+        std::env::remove_var("VOLTS_SESSION_BATCH_HANDOFF");
+    }
+
+    fn run_fanout_pair_range_only() -> (Vec<FanoutTuple>, Vec<FanoutTuple>) {
+        let mut eng = engine(4096);
+        let (lane_a, mut rx_a) = crate::subscriber_delivery::WireQueueLane::pair(
+            256,
+            crate::subscriber_delivery::DEFAULT_TOPIC_HOLD_BYTES,
+        );
+        let (lane_b, mut rx_b) = crate::subscriber_delivery::WireQueueLane::pair(
+            256,
+            crate::subscriber_delivery::DEFAULT_TOPIC_HOLD_BYTES,
+        );
+        let opts = SubscribeOptions {
+            snapshot: false,
+            slow_client: SlowClientPolicy::new(SlowClientAction::Disconnect, Some(4096)),
+            ..SubscribeOptions::default()
+        };
+        eng.subscribe(
+            "reader-a".into(),
+            Filter::match_all(),
+            opts.clone(),
+            "r",
+            Some(DeliverySink::WireQueue(lane_a.clone())),
+            None,
+        )
+        .unwrap();
+        eng.subscribe(
+            "reader-b".into(),
+            Filter::match_all(),
+            opts,
+            "r",
+            Some(DeliverySink::WireQueue(lane_b.clone())),
+            None,
+        )
+        .unwrap();
+        for n in 0..(crate::subscriber_delivery::SESSION_BATCH_FRAME_TARGET as u64) * 3 {
+            eng.publish(
+                format!("k{n}"),
+                Some(json!({"n": n, "desk": "A"})),
+                false,
+                None,
+                "p",
+            )
+            .unwrap();
+        }
+        eng.publish("k3".into(), None, true, None, "d").unwrap();
+        let a = fanout_tuples(&drain_wire_lane(&lane_a, &mut rx_a));
+        let b = fanout_tuples(&drain_wire_lane(&lane_b, &mut rx_b));
+        (a, b)
+    }
+
+    #[test]
     fn wal_batch_hold_flushes_wire_lane_before_end() {
         use crate::durable_lane::DurableLane;
         std::env::set_var("VOLTS_SESSION_BATCH_HANDOFF", "1");
@@ -5845,13 +6014,7 @@ mod tests {
         finish_wal_batch(&mut eng);
         lane.flush_staged(true);
         let items: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
-        let batch_sizes: Vec<usize> = items
-            .iter()
-            .map(|i| match i {
-                crate::subscriber_delivery::WireQueueItem::Single(_) => 1,
-                crate::subscriber_delivery::WireQueueItem::Batch(b) => b.len(),
-            })
-            .collect();
+        let batch_sizes: Vec<usize> = items.iter().map(|i| i.logical_frames()).collect();
         assert_eq!(
             batch_sizes.iter().sum::<usize>(),
             16,
@@ -5862,7 +6025,6 @@ mod tests {
 
     #[test]
     fn snapshot_first_subscription_promotes_to_batch_lane_in_order() {
-        use crate::subscriber_delivery::WireQueueItem;
         std::env::set_var("VOLTS_SESSION_BATCH_HANDOFF", "1");
         let mut eng = engine(4096);
         let (lane, mut batch_rx) = crate::subscriber_delivery::WireQueueLane::pair(
@@ -5917,10 +6079,7 @@ mod tests {
         lane.flush_staged(true);
         let mut flat = Vec::new();
         while let Ok(item) = batch_rx.try_recv() {
-            let frames = match item {
-                WireQueueItem::Single(f) => vec![f],
-                WireQueueItem::Batch(b) => b,
-            };
+            let frames = item.expand_frames();
             for f in frames {
                 let v = f.to_value();
                 if v["op"] == "UPSERT" {

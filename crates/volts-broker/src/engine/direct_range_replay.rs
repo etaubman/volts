@@ -1,12 +1,13 @@
 //! Serve replay by scanning the volatile log and framing wire bodies on demand (issue #171).
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use volts_model::VolatilePartitionLog;
 
 use super::memory_replay::{entry_memory_fast_eligible, ReplayMembership};
 use super::replay_trace;
-use crate::frame::{json_string, remove_body, upsert_body_raw};
+use crate::frame::{json_key_cached, remove_body_key, upsert_body_raw_key};
 
 #[derive(Debug, Default)]
 pub(crate) struct DirectReplayChunk {
@@ -27,6 +28,7 @@ pub(crate) fn capture_direct_chunk(
     if max_entries == 0 {
         return Some(DirectReplayChunk::default());
     }
+    let mut key_json: HashMap<Arc<str>, Arc<str>> = HashMap::new();
     let mut chunk = DirectReplayChunk::default();
     for entry in log.range_after(cursor_through, cut) {
         if chunk.scanned >= max_entries {
@@ -43,20 +45,20 @@ pub(crate) fn capture_direct_chunk(
         };
         if entry.mutation.is_removal() {
             if membership.match_all_remove(key) {
-                let key_json = json_string(key);
+                let key_json = json_key_cached(&mut key_json, key);
                 let reason = removal_reason(&entry.mutation);
                 chunk
                     .frames
-                    .push(("REMOVE", remove_body(entry.offset, &key_json, reason)));
+                    .push(("REMOVE", remove_body_key(entry.offset, &key_json, reason)));
             }
             continue;
         }
         membership.match_all_upsert(key);
         let payload = entry.payload.as_deref().expect("eligible replace");
-        let key_json = json_string(key);
+        let key_json = json_key_cached(&mut key_json, key);
         chunk.frames.push((
             "UPSERT",
-            upsert_body_raw(entry.offset, &key_json, payload, false),
+            upsert_body_raw_key(entry.offset, &key_json, payload, false),
         ));
     }
     if chunk.scanned == 0 {
