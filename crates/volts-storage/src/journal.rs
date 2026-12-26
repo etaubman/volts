@@ -771,6 +771,26 @@ pub struct WalScanCursor {
     pub segment: PathBuf,
     pub byte_pos: u64,
     pub last_offset: u64,
+    /// Generation stamped on the segment header when the cursor was written.
+    pub generation: [u8; 16],
+}
+
+fn segment_generation_at(path: &Path) -> Option<[u8; 16]> {
+    let mut file = File::open(path).ok()?;
+    let mut buf = [0u8; 48];
+    file.read_exact(&mut buf).ok()?;
+    SegmentHeader::decode(&buf).ok().map(|h| h.generation)
+}
+
+fn wal_scan_cursor_valid(dir: &Path, cur: &WalScanCursor, after: u64) -> bool {
+    cur.last_offset == after
+        && cur.segment.is_file()
+        && cur.byte_pos >= 48
+        && (cur.generation == [0; 16]
+            || segment_generation_at(&cur.segment).is_some_and(|g| g == cur.generation))
+        && segment_heads(dir)
+            .ok()
+            .is_some_and(|heads| heads.iter().any(|(p, _)| p == &cur.segment))
 }
 
 /// Replay observations plus a reusable journal tail when recovery completes cleanly.
@@ -1053,10 +1073,11 @@ fn scan_entries_after_cursor_chunk_impl(
             segment: PathBuf::new(),
             byte_pos: 48,
             last_offset: after,
+            generation: [0; 16],
         });
         return Ok((after, cur));
     }
-    if let Some(cur) = cursor.filter(|c| c.last_offset == after && c.segment.is_file()) {
+    if let Some(cur) = cursor.filter(|c| wal_scan_cursor_valid(dir, c, after)) {
         let outcome = scan_wal_bounded(
             dir,
             Some(&cur),
@@ -1068,14 +1089,7 @@ fn scan_entries_after_cursor_chunk_impl(
             &mut |entry, _, _| visit(entry),
         )?;
         if outcome.stop != WalScanStop::TornTail {
-            return Ok((
-                outcome.last,
-                WalScanCursor {
-                    segment: outcome.segment,
-                    byte_pos: outcome.byte_pos,
-                    last_offset: outcome.last.max(after),
-                },
-            ));
+            return Ok((outcome.last, wal_cursor_from_outcome(&outcome, after)));
         }
     }
     let outcome = scan_wal_bounded(
@@ -1088,14 +1102,17 @@ fn scan_entries_after_cursor_chunk_impl(
         decode_entry,
         &mut |entry, _, _| visit(entry),
     )?;
-    Ok((
-        outcome.last,
-        WalScanCursor {
-            segment: outcome.segment,
-            byte_pos: outcome.byte_pos,
-            last_offset: outcome.last.max(after),
-        },
-    ))
+    Ok((outcome.last, wal_cursor_from_outcome(&outcome, after)))
+}
+
+fn wal_cursor_from_outcome(outcome: &WalScanOutcome, after: u64) -> WalScanCursor {
+    let generation = segment_generation_at(&outcome.segment).unwrap_or([0; 16]);
+    WalScanCursor {
+        segment: outcome.segment.clone(),
+        byte_pos: outcome.byte_pos,
+        last_offset: outcome.last.max(after),
+        generation,
+    }
 }
 
 /// Why a bounded WAL frame scan stopped.
@@ -1391,7 +1408,87 @@ pub fn scan_entries_after_text(
     through: u64,
     visit: impl FnMut(JournalEntry, Option<&str>, usize) -> bool,
 ) -> Result<u64, JournalError> {
-    scan_with(dir, after, through, |_| true, decode_entry_text, visit)
+    scan_entries_after_text_cursor(dir, None, after, through, visit).map(|(last, _)| last)
+}
+
+/// [`scan_entries_after_text`], updating a byte cursor for the next bounded scan.
+pub fn scan_entries_after_text_cursor(
+    dir: &Path,
+    cursor: Option<WalScanCursor>,
+    after: u64,
+    through: u64,
+    visit: impl FnMut(JournalEntry, Option<&str>, usize) -> bool,
+) -> Result<(u64, WalScanCursor), JournalError> {
+    scan_entries_after_text_cursor_chunk(dir, cursor, after, through, 256 * 1024, visit)
+}
+
+#[cfg(test)]
+pub(crate) fn scan_entries_after_text_cursor_chunk(
+    dir: &Path,
+    cursor: Option<WalScanCursor>,
+    after: u64,
+    through: u64,
+    read_chunk: usize,
+    visit: impl FnMut(JournalEntry, Option<&str>, usize) -> bool,
+) -> Result<(u64, WalScanCursor), JournalError> {
+    scan_entries_after_text_cursor_chunk_impl(dir, cursor, after, through, read_chunk, visit)
+}
+
+#[cfg(not(test))]
+fn scan_entries_after_text_cursor_chunk(
+    dir: &Path,
+    cursor: Option<WalScanCursor>,
+    after: u64,
+    through: u64,
+    read_chunk: usize,
+    visit: impl FnMut(JournalEntry, Option<&str>, usize) -> bool,
+) -> Result<(u64, WalScanCursor), JournalError> {
+    scan_entries_after_text_cursor_chunk_impl(dir, cursor, after, through, read_chunk, visit)
+}
+
+fn scan_entries_after_text_cursor_chunk_impl(
+    dir: &Path,
+    cursor: Option<WalScanCursor>,
+    after: u64,
+    through: u64,
+    read_chunk: usize,
+    mut visit: impl FnMut(JournalEntry, Option<&str>, usize) -> bool,
+) -> Result<(u64, WalScanCursor), JournalError> {
+    if through <= after {
+        let cur = cursor.unwrap_or(WalScanCursor {
+            segment: PathBuf::new(),
+            byte_pos: 48,
+            last_offset: after,
+            generation: [0; 16],
+        });
+        return Ok((after, cur));
+    }
+    if let Some(cur) = cursor.filter(|c| wal_scan_cursor_valid(dir, c, after)) {
+        let outcome = scan_wal_bounded(
+            dir,
+            Some(&cur),
+            after,
+            through,
+            read_chunk,
+            |_| true,
+            decode_entry_text,
+            &mut visit,
+        )?;
+        if outcome.stop != WalScanStop::TornTail {
+            return Ok((outcome.last, wal_cursor_from_outcome(&outcome, after)));
+        }
+    }
+    let outcome = scan_wal_bounded(
+        dir,
+        None,
+        after,
+        through,
+        usize::MAX,
+        |_| true,
+        decode_entry_text,
+        &mut visit,
+    )?;
+    Ok((outcome.last, wal_cursor_from_outcome(&outcome, after)))
 }
 
 type Decode = for<'a> fn(&'a [u8]) -> Option<(JournalEntry, Option<&'a str>)>;
@@ -1446,6 +1543,18 @@ pub struct WalTailer {
     last: u64,
     /// Prefix of an in-flight frame kept across polls (avoids rereading from disk).
     pending: Vec<u8>,
+    scratch: Vec<u8>,
+    file: Option<File>,
+    repl_topic: Option<(String, String)>,
+    #[cfg(test)]
+    io: WalTailerIoStats,
+}
+
+#[cfg(test)]
+#[derive(Debug, Default, Clone, Copy)]
+pub struct WalTailerIoStats {
+    pub opens: u64,
+    pub seeks: u64,
 }
 
 impl WalTailer {
@@ -1459,13 +1568,29 @@ impl WalTailer {
             pos: 0,
             last: after,
             pending: Vec::new(),
+            scratch: Vec::with_capacity(256 * 1024),
+            file: None,
+            repl_topic: None,
+            #[cfg(test)]
+            io: WalTailerIoStats::default(),
         }
+    }
+
+    /// Whether the reader holds a validated on-disk segment lease (no open/seek on next poll).
+    pub fn segment_lease_valid(&self) -> bool {
+        self.segment.is_some() && self.file.is_some()
+    }
+
+    #[cfg(test)]
+    pub fn io_stats(&self) -> WalTailerIoStats {
+        self.io
     }
 
     /// Drop cached segment state (generation replacement, compaction, reconnect).
     pub fn invalidate_lease(&mut self) {
         self.pending.clear();
         self.segment = None;
+        self.file = None;
         self.pos = 48;
     }
 
@@ -1545,73 +1670,159 @@ impl WalTailer {
         out: &mut String,
     ) -> Result<u64, WalGap> {
         out.clear();
-        let topic_json = serde_json::to_string(topic).unwrap_or_else(|_| "\"\"".into());
-        let head =
-            format!(r#"{{"op":"REPL_ENTRIES","topic":{topic_json},"epoch":{epoch},"entries":["#);
-        let head_len = head.len();
-        let mut entries = String::new();
-        let taken = self.poll_text(
-            max_entries,
-            max_bytes.saturating_sub(head_len + 2),
-            &mut entries,
-        )?;
+        let topic_json = self.repl_topic_json(topic);
+        let head_reserve = topic_json.len() + 48;
+        out.reserve(head_reserve + max_bytes);
+        let _ = std::fmt::Write::write_fmt(
+            out,
+            format_args!(
+                r#"{{"op":"REPL_ENTRIES","topic":{topic_json},"epoch":{epoch},"entries":["#
+            ),
+        );
+        let head_len = out.len();
+        let budget = max_bytes.saturating_sub(head_len + 2);
+        let mut taken = 0usize;
+        let read_ahead = max_entries.saturating_mul(512).min(budget).max(64 << 10);
+        self.advance(read_ahead as u64, |last, payload| {
+            if taken >= max_entries
+                || (taken > 0 && out.len() + 1 + payload.len() > head_len + budget)
+            {
+                return Next::Full;
+            }
+            let Ok(text) = std::str::from_utf8(payload) else {
+                return Next::Skipped;
+            };
+            #[derive(Deserialize)]
+            struct Head<'a> {
+                offset: u64,
+                #[serde(borrow)]
+                outcome: &'a RawValue,
+            }
+            match serde_json::from_str::<Head>(text) {
+                Ok(e) if e.offset > last && e.outcome.get().starts_with("{\"applied\"") => {
+                    if taken > 0 {
+                        out.push(',');
+                    }
+                    out.push_str(text);
+                    taken += 1;
+                    Next::Taken(e.offset)
+                }
+                _ => Next::Skipped,
+            }
+        })?;
         if taken == 0 {
+            out.clear();
             return Ok(0);
         }
-        out.reserve(head_len + entries.len() + 2);
-        out.push_str(&head);
-        out.push_str(&entries);
         out.push_str("]}");
         Ok(taken as u64)
     }
 
+    fn repl_topic_json(&mut self, topic: &str) -> &str {
+        if self.repl_topic.as_ref().is_none_or(|(t, _)| t != topic) {
+            let escaped = serde_json::to_string(topic).unwrap_or_else(|_| "\"\"".into());
+            self.repl_topic = Some((topic.to_string(), escaped));
+        }
+        &self.repl_topic.as_ref().unwrap().1
+    }
+
+    fn resolve_segment(&mut self) -> Result<Option<PathBuf>, WalGap> {
+        if let Some(ref path) = self.segment {
+            if path.is_file()
+                && segment_heads(&self.dir)
+                    .unwrap_or_default()
+                    .iter()
+                    .any(|(p, _)| p == path)
+            {
+                return Ok(Some(path.clone()));
+            }
+            self.invalidate_lease();
+        }
+        let heads = segment_heads(&self.dir).unwrap_or_default();
+        let Some(&(_, earliest)) = heads.first() else {
+            return Ok(None);
+        };
+        if earliest > self.last + 1 {
+            return Err(WalGap {
+                needed: self.last + 1,
+                earliest,
+            });
+        }
+        let idx = heads
+            .iter()
+            .rposition(|(_, first)| *first <= self.last)
+            .unwrap_or(0);
+        self.pos = 48;
+        self.pending.clear();
+        let path = heads[idx].0.clone();
+        self.segment = Some(path.clone());
+        Ok(Some(path))
+    }
+
+    fn open_segment(&mut self, path: &Path) -> Result<(), ()> {
+        let needs_open = self
+            .file
+            .as_ref()
+            .is_none_or(|_| self.segment.as_ref() != Some(&path.to_path_buf()));
+        if needs_open {
+            self.file = None;
+            let Ok(file) = File::open(path) else {
+                self.invalidate_lease();
+                return Err(());
+            };
+            #[cfg(test)]
+            {
+                self.io.opens += 1;
+            }
+            self.file = Some(file);
+        }
+        Ok(())
+    }
+
     /// Hand the records after the current position to `visit` until it is full, the end of
-    /// the journal, or about `read_bytes` of one segment.
+    /// the journal, or about `read_bytes` of new I/O on one segment.
     fn advance(
         &mut self,
         read_bytes: u64,
         mut visit: impl FnMut(u64, &[u8]) -> Next,
     ) -> Result<(), WalGap> {
+        let read_bytes = read_bytes.clamp(64 * 1024, 4 << 20);
         for _ in 0..64 {
-            let current = match self.segment.clone() {
-                Some(p) => p,
-                None => {
-                    let heads = segment_heads(&self.dir).unwrap_or_default();
-                    let Some(&(_, earliest)) = heads.first() else {
-                        return Ok(());
-                    };
-                    if earliest > self.last + 1 {
-                        return Err(WalGap {
-                            needed: self.last + 1,
-                            earliest,
-                        });
-                    }
-                    let idx = heads
-                        .iter()
-                        .rposition(|(_, first)| *first <= self.last)
-                        .unwrap_or(0);
-                    self.pos = 48;
-                    self.pending.clear();
-                    self.segment = Some(heads[idx].0.clone());
-                    heads[idx].0.clone()
-                }
+            let Some(current) = self.resolve_segment()? else {
+                return Ok(());
             };
+            if self.open_segment(&current).is_err() {
+                continue;
+            }
             let next = segment_id_of(&current)
                 .map(|id| self.dir.join(format!("segment-{:08}.log", id + 1)));
             let has_next = next.as_ref().is_some_and(|p| p.exists());
-            let Ok(mut file) = File::open(&current) else {
-                self.segment = None;
-                continue;
-            };
-            if file.seek(SeekFrom::Start(self.pos)).is_err() {
-                return Ok(());
+            let file = self.file.as_mut().expect("open_segment");
+            let chunk = usize::try_from(read_bytes).unwrap_or(usize::MAX);
+            if self.scratch.len() < chunk {
+                self.scratch.resize(chunk, 0);
             }
-            self.pending.clear();
-            let mut buf = Vec::new();
-            if (&mut file).take(read_bytes).read_to_end(&mut buf).is_err() {
-                return Ok(());
+            let file_start = self.pos;
+            let mut buf = std::mem::take(&mut self.pending);
+            let mut io_budget = read_bytes.saturating_sub(buf.len() as u64);
+            let mut eof = false;
+            if io_budget > 0 {
+                let read_at = file_start + buf.len() as u64;
+                if file.seek(SeekFrom::Start(read_at)).is_err() {
+                    self.invalidate_lease();
+                    continue;
+                }
+                #[cfg(test)]
+                {
+                    self.io.seeks += 1;
+                }
+                let cap = chunk.min(io_budget as usize);
+                let read = file.read(&mut self.scratch[..cap]).unwrap_or(0);
+                eof = read == 0;
+                io_budget = io_budget.saturating_sub(read as u64);
+                buf.extend_from_slice(&self.scratch[..read]);
             }
-            let partial = buf.len() as u64 == read_bytes;
+            let partial = buf.len() as u64 >= read_bytes || io_budget == 0 && !buf.is_empty();
             let mut off = 0usize;
             let mut full = false;
             loop {
@@ -1634,10 +1845,9 @@ impl WalTailer {
                     }
                     off = end;
                 }
-                // A frame larger than what was read: read the rest of the segment once.
-                if off == 0 && !full && buf.len() as u64 == read_bytes {
+                if off == 0 && !full && partial && !eof {
                     if file.read_to_end(&mut buf).is_err() {
-                        return Ok(());
+                        break;
                     }
                     if buf.len() as u64 > read_bytes {
                         continue;
@@ -1645,14 +1855,17 @@ impl WalTailer {
                 }
                 break;
             }
-            // Advance past complete, consumed records only. A partial frame or a
-            // visitor with no room must see the same prefix on the next poll.
-            self.pos += off as u64;
+            self.pos = file_start + off as u64;
+            if off < buf.len() {
+                self.pending.extend_from_slice(&buf[off..]);
+            }
             if full || off < buf.len() || partial || !has_next {
                 return Ok(());
             }
             self.segment = next;
             self.pos = 48;
+            self.file = None;
+            self.pending.clear();
         }
         Ok(())
     }
@@ -1664,6 +1877,94 @@ enum Next {
     Skipped,
     /// No room: the record is offered again next time.
     Full,
+}
+
+#[cfg(test)]
+mod wal_tailer {
+    use super::*;
+    use crate::partition::{generation_from_str, DurablePartition};
+    use volts_model::{OrderRow, StateMutation};
+
+    use tempfile::TempDir;
+
+    fn write_rows(part: &mut DurablePartition, range: std::ops::Range<u64>) {
+        for i in range {
+            let row = OrderRow {
+                key: format!("k{}", i % 5),
+                region: "EMEA".into(),
+                status: "WORKING".into(),
+                filled: Some(i as i64),
+            };
+            part.durable_write(StateMutation::Replace(row), "test", 1, i + 1, i, i)
+                .expect("write");
+        }
+    }
+
+    #[test]
+    fn wal_tailer_reuses_segment_handle_across_polls() {
+        let dir = TempDir::new().expect("tmpdir");
+        let gen = generation_from_str("tail-reuse");
+        let mut part = DurablePartition::open(dir.path(), gen).expect("open");
+        write_rows(&mut part, 0..8);
+        let mut tail = WalTailer::new(dir.path(), 0);
+        assert!(!tail.segment_lease_valid());
+        let first = tail.poll(3).expect("poll");
+        assert_eq!(first.len(), 3);
+        assert!(tail.segment_lease_valid());
+        let stats_after_first = tail.io_stats();
+        let second = tail.poll(3).expect("poll2");
+        assert_eq!(second.len(), 3);
+        let stats_after_second = tail.io_stats();
+        assert_eq!(
+            stats_after_second.opens, stats_after_first.opens,
+            "segment file stayed open across polls"
+        );
+        assert!(
+            stats_after_second.seeks <= stats_after_first.seeks + 1,
+            "second poll should not reopen from segment start"
+        );
+    }
+
+    #[test]
+    fn wal_tailer_next_full_preserves_partial_frame() {
+        let dir = TempDir::new().expect("tmpdir");
+        let gen = generation_from_str("tail-full");
+        let mut part = DurablePartition::open(dir.path(), gen).expect("open");
+        write_rows(&mut part, 0..20);
+        let mut tail = WalTailer::new(dir.path(), 0);
+        let mut out = String::new();
+        let budget = 1 << 20;
+        let n = tail
+            .poll_repl_envelope("orders", 1, 1, budget, &mut out)
+            .expect("one");
+        assert_eq!(n, 1);
+        let off = tail.last_offset();
+        let mut out2 = String::new();
+        let n2 = tail
+            .poll_repl_envelope("orders", 1, 50, budget, &mut out2)
+            .expect("rest");
+        assert!(n2 >= 1);
+        assert!(tail.last_offset() > off);
+    }
+
+    #[test]
+    fn wal_tailer_baseline_envelope_bytes() {
+        let dir = TempDir::new().expect("tmpdir");
+        let gen = generation_from_str("tail-env");
+        let mut part = DurablePartition::open(dir.path(), gen).expect("open");
+        write_rows(&mut part, 0..4);
+        let mut tail = WalTailer::new(dir.path(), 0);
+        let mut msg = String::new();
+        let n = tail
+            .poll_repl_envelope("orders", 7, 8, 1 << 20, &mut msg)
+            .expect("poll");
+        assert_eq!(n, 4);
+        assert!(msg.starts_with("{\"op\":\"REPL_ENTRIES\",\"topic\":\"orders\""));
+        assert!(msg.ends_with("]}"));
+        tail.poll_repl_envelope("orders", 7, 8, 1 << 20, &mut msg)
+            .expect("same topic");
+        assert_eq!(tail.io_stats().opens, 1);
+    }
 }
 
 /// Observations from a recovery scan. The last decoded offset can lie
