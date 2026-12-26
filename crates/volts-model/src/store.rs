@@ -11,12 +11,16 @@ use crate::oracle::{AppliedTransition, RemovalReason};
 use crate::patch::apply_patch_ops;
 use crate::primary_table::PrimaryTable;
 use crate::record::{OrderRow, StateMutation};
+use crate::typed_slots::{DocumentTable, TypedSlotConfig};
 
 /// Authoritative keyed partition state (single owner, partition 0).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct OwnerStore {
     pub committed_offset: u64,
     pub primary: PrimaryTable,
+    /// Optional flat documents keyed like `primary` (typed slots when enabled).
+    #[serde(default)]
+    pub documents: DocumentTable,
     pub versions: BTreeMap<String, u64>,
     pub applied_offsets: BTreeMap<u64, ()>,
     /// Pending expirations: key -> scheduled version (stale timers invalidated on replace).
@@ -61,6 +65,18 @@ impl OwnerStore {
         self.primary.get(key)
     }
 
+    pub fn document(&self, key: &str) -> Option<&crate::typed_slots::DocStorage> {
+        self.documents.get(key)
+    }
+
+    pub fn upsert_document_for_row(&mut self, row: &OrderRow, doc: serde_json::Value) {
+        self.documents.upsert_value(row.key.clone(), doc);
+    }
+
+    pub fn set_typed_slot_config(&mut self, cfg: TypedSlotConfig) {
+        self.documents.set_config(cfg);
+    }
+
     pub fn version_of(&self, key: &str) -> Option<u64> {
         self.versions.get(key).copied()
     }
@@ -86,6 +102,7 @@ impl OwnerStore {
         Self {
             committed_offset: self.committed_offset,
             primary: self.primary.clone(),
+            documents: self.documents.clone(),
             versions: self.versions.clone(),
             applied_offsets: BTreeMap::new(),
             pending_expire: self.pending_expire.clone(),
@@ -337,7 +354,8 @@ impl OwnerStore {
                 if !self.pending_expire.is_empty() {
                     self.pending_expire.remove(&key);
                 }
-                self.primary.insert(key.clone(), row);
+                self.primary.insert(key.clone(), row.clone());
+                self.documents.upsert_from_sow_row(&row);
                 let old = self.versions.insert(key.clone(), offset);
                 if self.by_version_kept != VersionIndex::No {
                     if let Some(old) = old {
@@ -371,13 +389,15 @@ impl OwnerStore {
             let key = row.key.clone();
             self.versions.insert(key, offset);
         }
-        *slot = row;
+        *slot = row.clone();
+        self.documents.upsert_from_sow_row(&row);
         self.committed_offset = offset;
         Ok(())
     }
 
     fn remove_key(&mut self, offset: u64, kind: EventKind, key: String) -> EventRecord {
         self.pending_expire.remove(&key);
+        self.documents.remove(&key);
         self.primary.remove(&key);
         if let Some(old) = self.versions.remove(&key) {
             if self.by_version_kept != VersionIndex::No {
