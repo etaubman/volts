@@ -673,12 +673,25 @@ fn replay_page(
     Ok(())
 }
 
+/// Payloads smaller than this are merged under the engine lock only (I5).
+pub(crate) const WIDE_REPLACE_MIN_BYTES: usize = 256;
+/// Upper bound for speculative wide full-row encoding (I5).
+pub(crate) const WIDE_REPLACE_MAX_BYTES: usize = 64 * 1024;
+
+/// Normalize+encode done before the topic lock for a wide full-row replacement.
+#[derive(Debug, Clone)]
+pub(crate) struct WideReplaceCandidate {
+    pub(crate) fields: serde_json::Map<String, Value>,
+    pub(crate) doc: StoredDoc,
+}
+
 /// A client write checked and shaped before the topic is locked for it.
 #[derive(Debug)]
 pub struct PreparedWrite {
     mutation: StateMutation,
     data: Option<Value>,
     expiration: Option<Duration>,
+    wide_preencode: Option<WideReplaceCandidate>,
 }
 
 impl PreparedWrite {
@@ -721,6 +734,7 @@ impl PreparedWrite {
             mutation,
             data,
             expiration,
+            wide_preencode: None,
         })
     }
 
@@ -747,8 +761,94 @@ impl PreparedWrite {
             mutation,
             data: None,
             expiration: None,
+            wide_preencode: None,
         }
     }
+
+    /// Speculatively normalize and encode a wide full-row replacement (I5). Patches,
+    /// deletes, and non-object payloads are ignored. Returns charged candidate bytes.
+    pub(crate) fn speculate_wide_replace(&mut self) -> usize {
+        if self.wide_preencode.is_some() {
+            return 0;
+        }
+        let row = match &self.mutation {
+            StateMutation::Replace(row) => row,
+            StateMutation::ReplaceIf { row, .. } => row,
+            _ => return 0,
+        };
+        let Some(Value::Object(body)) = self.data.as_ref() else {
+            return 0;
+        };
+        let mut fields = body.clone();
+        apply_row_fields(&mut fields, &row.key, row);
+        let size = serde_json::to_string(&fields).map(|s| s.len()).unwrap_or(0);
+        if !(WIDE_REPLACE_MIN_BYTES..=WIDE_REPLACE_MAX_BYTES).contains(&size) {
+            return 0;
+        }
+        let doc = encode_row_fields(fields.clone());
+        let charged = doc.text.len();
+        self.wide_preencode = Some(WideReplaceCandidate { fields, doc });
+        charged
+    }
+
+    pub(crate) fn clear_wide_preencode(&mut self) {
+        self.wide_preencode = None;
+    }
+
+    pub(crate) fn wide_preencode_charge(&self) -> usize {
+        self.wide_preencode
+            .as_ref()
+            .map(|c| c.doc.text.len())
+            .unwrap_or(0)
+    }
+
+    fn take_wide_preencode(&mut self) -> Option<WideReplaceCandidate> {
+        self.wide_preencode.take()
+    }
+}
+
+fn encode_row_fields(fields: serde_json::Map<String, Value>) -> StoredDoc {
+    let text = serde_json::to_string(&fields).unwrap_or_else(|_| "null".into());
+    StoredDoc::restored(Value::Object(fields), text.into())
+}
+
+fn full_row_coverage(prev: &StoredDoc, fields: &serde_json::Map<String, Value>) -> bool {
+    prev.value
+        .as_object()
+        .is_none_or(|old| old.keys().all(|k| fields.contains_key(k)))
+}
+
+fn try_consume_wide_replace(
+    row: &OrderRow,
+    prev: Option<StoredDoc>,
+    data: Option<&Value>,
+    candidate: Option<WideReplaceCandidate>,
+) -> Result<(StoredDoc, Prior), Option<StoredDoc>> {
+    let Some(cand) = candidate else {
+        return Err(prev);
+    };
+    let Some(Value::Object(body)) = data else {
+        return Err(prev);
+    };
+    let mut expected = body.clone();
+    apply_row_fields(&mut expected, &row.key, row);
+    if expected != cand.fields {
+        return Err(prev);
+    }
+    let prior = match prev {
+        None => Prior::Absent,
+        Some(p) if full_row_coverage(&p, &cand.fields) => Prior::Whole(p),
+        Some(p) => return Err(Some(p)),
+    };
+    let merged = encode_row_fields(cand.fields);
+    if merged.text != cand.doc.text || merged.value != cand.doc.value {
+        return Err(match prior {
+            Prior::Whole(p) => Some(p),
+            Prior::Absent => None,
+            _ => None,
+        });
+    }
+    Ok((cand.doc, prior))
 }
 
 /// A snapshot row's `data`.
@@ -2280,7 +2380,7 @@ impl Engine {
                 key,
                 scheduled_version: version,
             };
-            let expired = self.commit_mutation(offset, expire, None, None, None, None);
+            let expired = self.commit_mutation(offset, expire, None, None, None, None, None);
             if expired.is_ok() && self.state.committed_offset() >= offset {
                 self.counters.expired.fetch_add(1, Ordering::Relaxed);
                 self.expired += 1;
@@ -3244,6 +3344,8 @@ impl Engine {
         let offset = self.state.committed_offset() + 1;
         let producer_prep =
             producer.map(|_| volts_storage::PreparedProducerWrite::new(&write.mutation));
+        let mut write = write;
+        let wide = write.take_wide_preencode();
         self.commit_mutation(
             offset,
             write.mutation,
@@ -3251,9 +3353,11 @@ impl Engine {
             write.expiration,
             producer,
             producer_prep.as_ref().map(|p| p.digest()),
+            wide,
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn commit_mutation(
         &mut self,
         offset: u64,
@@ -3262,6 +3366,7 @@ impl Engine {
         expiration: Option<Duration>,
         producer: Producer<'_>,
         precomputed_digest: Option<&str>,
+        wide_preencode: Option<WideReplaceCandidate>,
     ) -> Result<Ack, VoltsError> {
         if self.follower {
             return Err(VoltsError::Coded {
@@ -3319,6 +3424,7 @@ impl Engine {
             producer,
             None,
             journal_digest,
+            wide_preencode,
         )?;
         if let Some((id, seq, key)) = produced {
             if self.state.committed_offset() == offset {
@@ -3397,6 +3503,7 @@ impl Engine {
             producer,
             Some(ingest_ns).filter(|t| *t > 0),
             producer.map(|_| producer_digest.as_str()),
+            None,
         )?;
         if let (Some((id, seq)), Some(key)) = (producer, producer_key.as_deref()) {
             self.producers
@@ -3477,7 +3584,7 @@ impl Engine {
             let before = self.state.committed_offset();
             let mutation = StateMutation::Evict { key, version };
             if self
-                .commit_one(before + 1, mutation, None, None, None, None, None)
+                .commit_one(before + 1, mutation, None, None, None, None, None, None)
                 .is_err()
                 || self.state.committed_offset() == before
             {
@@ -3498,6 +3605,7 @@ impl Engine {
         producer: Producer<'_>,
         commit_ns: Option<u64>,
         journal_request_digest: Option<&str>,
+        wide_preencode: Option<WideReplaceCandidate>,
     ) -> Result<Ack, VoltsError> {
         if self.state.has_applied_offset(offset) {
             self.counters.deduplicated.fetch_add(1, Ordering::Relaxed);
@@ -3527,8 +3635,13 @@ impl Engine {
         let prev = self.payloads.remove(&key);
         let (new_doc, prior) = match &prepared {
             PreparedMutation::Replace(row) => {
-                let (new, prior) = doc::merge(key.as_ref(), row, prev, data);
-                (Some(new), prior)
+                match try_consume_wide_replace(row, prev, data.as_ref(), wide_preencode) {
+                    Ok((new, prior)) => (Some(new), prior),
+                    Err(prev) => {
+                        let (new, prior) = doc::merge(key.as_ref(), row, prev, data);
+                        (Some(new), prior)
+                    }
+                }
             }
             _ => (None, prev.map_or(Prior::Absent, Prior::Whole)),
         };
@@ -8142,5 +8255,160 @@ mod tests {
             assert!(encoded.len() >= 64 + row_bytes_hint);
         }
         assert!(saw_rows);
+    }
+
+    fn wal_applied_doc_texts(dir: &std::path::Path) -> Vec<String> {
+        use volts_storage::format::JournalOutcome;
+        let mut texts = Vec::new();
+        volts_storage::journal::scan_entries_after_text(dir, 0, u64::MAX, |entry, doc, _| {
+            if matches!(entry.outcome, JournalOutcome::Applied { .. }) {
+                if let Some(t) = doc {
+                    texts.push(t.to_string());
+                }
+            }
+            true
+        })
+        .unwrap();
+        texts
+    }
+
+    fn wide_publish_map(target_bytes: usize) -> Map<String, Value> {
+        let mut m = Map::new();
+        m.insert("touch".into(), json!(0));
+        let mut lo = 0usize;
+        let mut hi = target_bytes.saturating_add(64);
+        let mut pad;
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            pad = "z".repeat(mid);
+            m.insert("pad".into(), json!(pad));
+            let len = serde_json::to_string(&m).unwrap().len();
+            if len < target_bytes {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        pad = "z".repeat(lo.saturating_sub(1));
+        m.insert("pad".into(), json!(pad));
+        m
+    }
+
+    /// `field_presence_pct`: share of prior document members repeated in the amendment.
+    fn amendment_map(
+        full: &Map<String, Value>,
+        field_presence_pct: u8,
+        seq: u64,
+    ) -> Map<String, Value> {
+        let mut m = Map::new();
+        m.insert("touch".into(), json!(seq));
+        let data_keys: Vec<_> = full
+            .keys()
+            .filter(|k| !matches!(k.as_str(), "orderId" | "filled" | "status" | "region"))
+            .cloned()
+            .collect();
+        let include = (data_keys.len() * field_presence_pct as usize).div_ceil(100);
+        for (i, k) in data_keys.iter().enumerate() {
+            if i < include {
+                m.insert(k.clone(), full[k].clone());
+            }
+        }
+        m
+    }
+
+    fn write_prepared(
+        eng: &mut Engine,
+        key: &str,
+        map: Map<String, Value>,
+        expected: Option<u64>,
+        speculate: bool,
+    ) {
+        let mut prep =
+            PreparedWrite::publish(key.into(), Some(Value::Object(map)), false, expected, None)
+                .unwrap();
+        if speculate {
+            prep.speculate_wide_replace();
+        }
+        eng.write(prep, None).unwrap();
+    }
+
+    fn wide_wal_trace(target: usize, field_presence_pct: u8, speculate: bool) -> Vec<String> {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let mut eng = durable_engine(tmp.path(), 8, 0);
+        let key = "w";
+        let seed = wide_publish_map(target);
+        write_prepared(&mut eng, key, seed.clone(), None, speculate);
+        if field_presence_pct < 100 {
+            let prev = eng
+                .payloads
+                .get(&Arc::from(key))
+                .unwrap()
+                .value
+                .as_object()
+                .unwrap()
+                .clone();
+            let amend = amendment_map(&prev, field_presence_pct, 1);
+            write_prepared(&mut eng, key, amend, None, speculate);
+        }
+        let dir = eng.wal_dir().unwrap();
+        shut_down(eng);
+        wal_applied_doc_texts(&dir)
+    }
+
+    fn assert_wide_wal_parity(target: usize, field_presence_pct: u8) {
+        let baseline = wide_wal_trace(target, field_presence_pct, false);
+        let speculative = wide_wal_trace(target, field_presence_pct, true);
+        assert_eq!(
+            baseline, speculative,
+            "target={target} field_presence_pct={field_presence_pct}"
+        );
+    }
+
+    #[test]
+    fn wide_preencode_wal_bytes_match_baseline_across_sizes_and_sparsity() {
+        for &target in &[256usize, 4 * 1024, 64 * 1024] {
+            for presence in [100u8, 50, 5] {
+                assert_wide_wal_parity(target, presence);
+            }
+        }
+    }
+
+    #[test]
+    fn wide_preencode_stale_version_falls_back_without_extra_wal_rows() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let mut eng = durable_engine(tmp.path(), 4, 0);
+        let key = "k";
+        let seed = wide_publish_map(2 * 1024);
+        write_prepared(&mut eng, key, seed.clone(), None, true);
+        let ver = eng.state.version_of(&Arc::from(key)).unwrap();
+        let mut prep = PreparedWrite::publish(
+            key.into(),
+            Some(Value::Object(wide_publish_map(2 * 1024))),
+            false,
+            Some(ver + 99),
+            None,
+        )
+        .unwrap();
+        prep.speculate_wide_replace();
+        let ack = eng.write(prep, None).unwrap();
+        assert_eq!(ack.level, AckLevel::Rejected);
+        let after_first = eng.payloads.get(&Arc::from(key)).unwrap().text.clone();
+        let dir = eng.wal_dir().unwrap();
+        shut_down(eng);
+        let texts = wal_applied_doc_texts(&dir);
+        assert_eq!(texts.len(), 1);
+        assert_eq!(texts[0], after_first.as_ref());
+    }
+
+    #[test]
+    fn wide_preencode_coverage_mismatch_uses_merge_path() {
+        let target = 4 * 1024;
+        let baseline = wide_wal_trace(target, 5, false);
+        let speculative = wide_wal_trace(target, 5, true);
+        assert_eq!(baseline, speculative);
+        assert!(
+            speculative[1].len() >= WIDE_REPLACE_MIN_BYTES,
+            "sparse amend still produces a wide WAL document"
+        );
     }
 }
