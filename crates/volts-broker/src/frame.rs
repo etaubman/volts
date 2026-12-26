@@ -10,6 +10,9 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
+#[cfg(test)]
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use serde_json::Value;
 use volts_views::{view_checksum, GroupImage};
 
@@ -98,8 +101,21 @@ fn wire_prefix_tail(op: &str, sid_json: &str, epoch: u32) -> Vec<u8> {
     out
 }
 
+#[cfg(test)]
+static WIRE_IDENTITY_INTERN_LOCKS: AtomicUsize = AtomicUsize::new(0);
+
+#[cfg(test)]
+pub(crate) fn reset_wire_identity_intern_locks_for_test() {
+    WIRE_IDENTITY_INTERN_LOCKS.store(0, Ordering::SeqCst);
+}
+
+#[cfg(test)]
+pub(crate) fn wire_identity_intern_locks_for_test() -> usize {
+    WIRE_IDENTITY_INTERN_LOCKS.load(Ordering::SeqCst)
+}
+
 impl SubscriptionWireIdentity {
-    fn new(sid_json: Arc<str>, delivery_sid: Arc<str>, epoch: u32) -> Arc<Self> {
+    pub(crate) fn new(sid_json: Arc<str>, delivery_sid: Arc<str>, epoch: u32) -> Arc<Self> {
         let sid = sid_json.as_ref();
         let upsert_prefix = wire_prefix_tail("UPSERT", sid, epoch);
         let remove_prefix = wire_prefix_tail("REMOVE", sid, epoch);
@@ -117,6 +133,8 @@ impl SubscriptionWireIdentity {
             delivery_ptr: Arc::as_ptr(delivery_sid).cast::<()>() as usize,
             epoch,
         };
+        #[cfg(test)]
+        WIRE_IDENTITY_INTERN_LOCKS.fetch_add(1, Ordering::SeqCst);
         let mut guard = wire_identity_intern()
             .lock()
             .unwrap_or_else(|e| e.into_inner());
@@ -155,6 +173,8 @@ fn wire_identity_intern() -> &'static Mutex<HashMap<WireIdentityKey, Weak<Subscr
 
 /// Drop cached wire identity for a subscription generation after unsubscribe.
 pub(crate) fn retire_subscription_wire_identity(delivery_sid: &str, epoch: u32) {
+    #[cfg(test)]
+    WIRE_IDENTITY_INTERN_LOCKS.fetch_add(1, Ordering::SeqCst);
     let mut guard = wire_identity_intern()
         .lock()
         .unwrap_or_else(|e| e.into_inner());
@@ -240,6 +260,7 @@ pub(crate) struct ChangeBody {
 
 impl ChangeBody {
     /// The change to `key` as a subscription's frame number `dseq`.
+    #[cfg(test)]
     pub fn into_frame(
         self,
         sid_json: &Arc<str>,
@@ -345,6 +366,7 @@ impl OutFrame {
     }
 
     /// `{"op":"<op>","sid":<sid>,"epoch":<e>,"dseq":"<d>",` followed by the shared `body`.
+    #[cfg(test)]
     pub(crate) fn spliced(
         op: &'static str,
         sid_json: &Arc<str>,
@@ -403,6 +425,7 @@ impl OutFrame {
     }
 
     /// An UPSERT frame keyed by `key` (used for latest-by-key coalescing).
+    #[cfg(test)]
     pub(crate) fn upsert(
         sid_json: &Arc<str>,
         delivery_sid: &Arc<str>,
@@ -427,6 +450,7 @@ impl OutFrame {
     }
 
     /// A REMOVE frame for `key`.
+    #[cfg(test)]
     pub(crate) fn remove(
         sid_json: &Arc<str>,
         delivery_sid: &Arc<str>,
@@ -601,13 +625,15 @@ impl OutFrame {
     /// and JSON head go into `out` and the body is returned for the caller to write after
     /// them.
     pub(crate) fn write_ws(self, out: &mut Vec<u8>, reference_from: usize) -> WsChunk {
-        let len = self.len();
-        ws_header(out, OPCODE_TEXT, len);
         match self.repr {
-            Repr::Text(t) if t.len() >= reference_from => WsChunk::Owned(t),
             Repr::Text(t) => {
-                out.extend_from_slice(t.as_bytes());
-                WsChunk::Copied
+                ws_header(out, OPCODE_TEXT, t.len());
+                if t.len() >= reference_from {
+                    WsChunk::Owned(t)
+                } else {
+                    out.extend_from_slice(t.as_bytes());
+                    WsChunk::Copied
+                }
             }
             Repr::Spliced {
                 op,
@@ -615,7 +641,14 @@ impl OutFrame {
                 dseq,
                 body,
             } => {
-                write_spliced_head(out, wire.prefix_for(op), dseq);
+                let prefix = wire.prefix_for(op);
+                let mut buf = itoa::Buffer::new();
+                let digits = buf.format(dseq).as_bytes();
+                let len = prefix.len() + digits.len() + 2 + body.len();
+                ws_header(out, OPCODE_TEXT, len);
+                out.extend_from_slice(prefix);
+                out.extend_from_slice(digits);
+                out.extend_from_slice(b"\",");
                 if body.len() >= reference_from {
                     WsChunk::Shared(body)
                 } else {
@@ -623,11 +656,8 @@ impl OutFrame {
                     WsChunk::Copied
                 }
             }
-            Repr::Checksummed { sum, rest, .. } => {
-                write_checksummed(out, &sum, &rest);
-                WsChunk::Copied
-            }
-            repr @ (Repr::ViewGrouped { .. } | Repr::ViewJoin { .. }) => {
+            repr
+            @ (Repr::Checksummed { .. } | Repr::ViewGrouped { .. } | Repr::ViewJoin { .. }) => {
                 let frame = OutFrame {
                     repr,
                     delivery_sid: self.delivery_sid,
@@ -635,6 +665,7 @@ impl OutFrame {
                     offset: self.offset,
                     delta: self.delta,
                 };
+                ws_header(out, OPCODE_TEXT, frame.len());
                 frame.write_json(out);
                 WsChunk::Copied
             }
@@ -1146,6 +1177,91 @@ mod tests {
             let expected = splice(op, &shared_sid, 1, dseq, "\"n\":1}");
             assert_eq!(frame.len(), expected.len(), "multi {op} {dseq}");
             assert_eq!(frame.into_text(), expected, "multi {op} {dseq}");
+        }
+    }
+
+    #[test]
+    fn live_wire_path_avoids_interner_and_matches_oracle() {
+        reset_wire_identity_intern_locks_for_test();
+        let raw: Arc<str> = Arc::from(r#"s"注文\x"#);
+        let sid: Arc<str> = json_string(&raw).into();
+        let wire = SubscriptionWireIdentity::new(sid.clone(), raw.clone(), 7);
+        let key: Arc<str> = Arc::from("k");
+        for (upsert, dseq, offset) in [(true, 9u64, 3), (false, 10, 11), (true, u64::MAX, 99)] {
+            let body = if upsert {
+                upsert_body(offset, r#""k""#, &serde_json::json!({"n": 1}), true)
+            } else {
+                remove_body(offset, r#""k""#, "DELETE")
+            };
+            let change = ChangeBody {
+                offset,
+                upsert,
+                delta: upsert,
+                body,
+            };
+            let frame = change.clone().into_frame_wire(&wire, dseq, key.clone());
+            let legacy = change.into_frame(&sid, &raw, 7, dseq, key.clone());
+            assert_eq!(frame.len(), legacy.len());
+            assert_eq!(frame.delivery_sid(), Some(raw.as_ref()));
+            assert_eq!(frame.offset(), offset);
+            assert_eq!(frame.is_delta(), upsert);
+            assert_eq!(frame.into_text(), legacy.into_text());
+        }
+        reset_wire_identity_intern_locks_for_test();
+        for (upsert, dseq) in [(true, 1u64), (false, 2)] {
+            let body = if upsert {
+                upsert_body(1, r#""k""#, &serde_json::json!({}), false)
+            } else {
+                remove_body(1, r#""k""#, "X")
+            };
+            let _ = ChangeBody {
+                offset: 1,
+                upsert,
+                delta: false,
+                body,
+            }
+            .into_frame_wire(&wire, dseq, key.clone());
+        }
+        assert_eq!(wire_identity_intern_locks_for_test(), 0);
+    }
+
+    #[test]
+    fn spliced_ws_digits_and_exact_payload_boundaries() {
+        let raw: Arc<str> = Arc::from("A\"\\🦀");
+        let sid: Arc<str> = json_string(&raw).into();
+        for (epoch, dseq) in [(1u32, 9u64), (10, 10), (u32::MAX, u64::MAX)] {
+            let wire = SubscriptionWireIdentity::new(sid.clone(), raw.clone(), epoch);
+            for op in ["UPSERT", "REMOVE"] {
+                let prefix = format!(
+                    "{{\"op\":\"{op}\",\"sid\":{sid},\"epoch\":{epoch},\"dseq\":\"{dseq}\","
+                );
+                for payload_len in [125usize, 126, 65_535, 65_536] {
+                    let empty_tail = "\"value\":\"\"}";
+                    let pad = "a".repeat(payload_len - prefix.len() - empty_tail.len());
+                    let body: Arc<str> = format!("\"value\":\"{pad}\"}}").into();
+                    let expected = format!("{prefix}{body}");
+                    assert_eq!(expected.len(), payload_len);
+                    for cut in [body.len(), body.len() + 1] {
+                        let frame = OutFrame::spliced_wire(op, wire.clone(), dseq, body.clone());
+                        assert_eq!(frame.len(), payload_len);
+                        let mut out = vec![0xaa];
+                        match frame.write_ws(&mut out, cut) {
+                            WsChunk::Shared(b) => {
+                                assert_eq!(cut, body.len());
+                                assert!(Arc::ptr_eq(&b, &body));
+                                out.extend_from_slice(b.as_bytes());
+                            }
+                            WsChunk::Copied => assert!(cut > body.len()),
+                            WsChunk::Owned(_) => panic!("unexpected owned body"),
+                        }
+                        assert_eq!(out[0], 0xaa);
+                        let (opcode, payload, used) = parse_ws(&out[1..]);
+                        assert_eq!(opcode, OPCODE_TEXT);
+                        assert_eq!(used + 1, out.len());
+                        assert_eq!(payload.as_slice(), expected.as_bytes());
+                    }
+                }
+            }
         }
     }
 
