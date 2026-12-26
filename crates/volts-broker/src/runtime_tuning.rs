@@ -79,7 +79,7 @@ static RUNTIME_TUNING: OnceLock<RuntimeTuning> = OnceLock::new();
 fn with_tuning<R>(f: impl FnOnce(&RuntimeTuning) -> R) -> R {
     #[cfg(not(test))]
     {
-        return f(RUNTIME_TUNING.get_or_init(load_runtime_tuning));
+        f(RUNTIME_TUNING.get_or_init(load_runtime_tuning))
     }
     #[cfg(test)]
     {

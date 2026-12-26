@@ -1,12 +1,15 @@
 //! Share immutable ordered change metadata across compatible live wire readers (issue #128).
+//!
+//! Issue #168 (D2–D5): lease-counted shared ranges stay compact through session credit
+//! admission and expand once on the session writer.
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 #[cfg(not(test))]
 use std::sync::OnceLock;
 
-use crate::frame::ChangeBody;
+use crate::frame::{ChangeBody, OutFrame, SubscriptionWireIdentity};
 use crate::subscriber_delivery::{
     is_protected_topic, is_quote_topic, DeliverySink, SlowClientAction, SlowClientPolicy,
     SlowClientState, SESSION_BATCH_FRAME_TARGET,
@@ -50,6 +53,33 @@ pub(crate) fn fanout_mode() -> FanoutMode {
     }
 }
 
+/// End-to-end shared fan-out ranges with session-writer expansion (issue #168 D2–D5).
+fn parse_fanout_range_lease_enabled() -> bool {
+    match std::env::var("VOLTS_SHARED_FANOUT_RANGE_LEASE")
+        .ok()
+        .as_deref()
+        .map(str::trim)
+    {
+        None | Some("") | Some("1") | Some("true") | Some("TRUE") | Some("yes") | Some("on") => {
+            true
+        }
+        Some("0") | Some("false") | Some("FALSE") | Some("no") | Some("off") => false,
+        Some(other) => !other.eq_ignore_ascii_case("false") && other != "0",
+    }
+}
+
+pub(crate) fn shared_fanout_range_lease_enabled() -> bool {
+    #[cfg(not(test))]
+    {
+        static ON: OnceLock<bool> = OnceLock::new();
+        *ON.get_or_init(parse_fanout_range_lease_enabled)
+    }
+    #[cfg(test)]
+    {
+        parse_fanout_range_lease_enabled()
+    }
+}
+
 pub(crate) fn policy_is_non_lossy(policy: SlowClientPolicy) -> bool {
     policy.action == SlowClientAction::Disconnect && policy.backlog > 0
 }
@@ -83,18 +113,110 @@ impl SharedChangeEntry {
             body: self.body.clone(),
         }
     }
+
+    pub(crate) fn to_frame_wire(
+        &self,
+        wire: &Arc<SubscriptionWireIdentity>,
+        dseq: u64,
+    ) -> OutFrame {
+        self.to_change_body()
+            .into_frame_wire(wire, dseq, self.key.clone())
+    }
+
 }
 
+/// Immutable sealed entries shared across subscribers; freed when all range leases drop.
 #[derive(Debug)]
-struct SealedBlock {
-    generation: u64,
-    entries: Arc<Vec<SharedChangeEntry>>,
+pub(crate) struct SharedFanoutBlockInner {
+    pub generation: u64,
+    pub entries: Vec<SharedChangeEntry>,
+    leases: AtomicUsize,
+}
+
+impl SharedFanoutBlockInner {
+    pub(crate) fn entry(&self, idx: u16) -> Option<&SharedChangeEntry> {
+        self.entries.get(idx as usize)
+    }
+
+    pub(crate) fn acquire_lease(&self) {
+        self.leases.fetch_add(1, Ordering::AcqRel);
+    }
+
+    pub(crate) fn release_lease(&self) {
+        self.leases.fetch_sub(1, Ordering::AcqRel);
+    }
+
+    pub(crate) fn outstanding_leases(&self) -> usize {
+        self.leases.load(Ordering::Acquire)
+    }
+}
+
+/// Handoff payload for one subscriber slice of a shared block (D3 credit admission).
+#[derive(Debug, Clone)]
+pub(crate) struct SharedFanoutRangeItem {
+    pub block: Arc<SharedFanoutBlockInner>,
+    pub start: u16,
+    pub end: u16,
+    pub base_dseq: u64,
+    #[allow(dead_code)]
+    pub wire_gen: u64,
+    pub wire: Arc<SubscriptionWireIdentity>,
+}
+
+impl SharedFanoutRangeItem {
+    pub(crate) fn new(
+        block: Arc<SharedFanoutBlockInner>,
+        start: u16,
+        end: u16,
+        base_dseq: u64,
+        wire_gen: u64,
+        wire: Arc<SubscriptionWireIdentity>,
+    ) -> Self {
+        block.acquire_lease();
+        Self {
+            block,
+            start,
+            end,
+            base_dseq,
+            wire_gen,
+            wire,
+        }
+    }
+
+    pub(crate) fn logical_frames(&self) -> usize {
+        usize::from(self.end.saturating_sub(self.start))
+    }
+
+    pub(crate) fn frame_at(&self, index: u16) -> Option<OutFrame> {
+        let entry = self.block.entry(index)?;
+        let dseq = self.base_dseq + (index - self.start) as u64;
+        Some(entry.to_frame_wire(&self.wire, dseq))
+    }
+
+    pub(crate) fn wire_bytes(&self) -> usize {
+        let mut total = 0usize;
+        for i in self.start..self.end {
+            let Some(entry) = self.block.entry(i) else {
+                break;
+            };
+            let dseq = self.base_dseq + (i - self.start) as u64;
+            total += entry.to_frame_wire(&self.wire, dseq).len();
+        }
+        total
+    }
+}
+
+impl Drop for SharedFanoutRangeItem {
+    fn drop(&mut self) {
+        self.block.release_lease();
+    }
 }
 
 /// A slice of a sealed block still to hand off to one reader.
 #[derive(Debug, Clone)]
 pub(crate) struct FanoutRange {
-    pub block_generation: u64,
+    pub block: Option<Arc<SharedFanoutBlockInner>>,
+    pub generation: u64,
     pub start: u16,
     pub end: u16,
     pub base_dseq: u64,
@@ -116,7 +238,7 @@ pub(crate) struct SlotFanoutState {
 pub(crate) struct SharedOrderedFanout {
     pub block_generation: u64,
     pub open: Vec<SharedChangeEntry>,
-    sealed: Vec<SealedBlock>,
+    sealed: Vec<Arc<SharedFanoutBlockInner>>,
     pub slots: HashMap<usize, SlotFanoutState>,
     pub shadow: Vec<ShadowTuple>,
 }
@@ -203,18 +325,22 @@ impl SharedOrderedFanout {
         if !force && self.open.len() < SESSION_BATCH_FRAME_TARGET {
             return;
         }
-        let entries = Arc::new(std::mem::take(&mut self.open));
+        let entries = std::mem::take(&mut self.open);
         let generation = self.block_generation;
-        self.sealed.push(SealedBlock {
+        let block = Arc::new(SharedFanoutBlockInner {
             generation,
             entries,
+            leases: AtomicUsize::new(0),
         });
+        self.sealed.push(block.clone());
+        self.tag_ranges_with_block(generation, &block);
         for st in self.slots.values_mut() {
             if st.open_count == 0 {
                 continue;
             }
             st.queued.push_back(FanoutRange {
-                block_generation: generation,
+                block: Some(block.clone()),
+                generation,
                 start: st.open_start,
                 end: st.open_start.saturating_add(st.open_count),
                 base_dseq: st.open_base_dseq,
@@ -225,9 +351,37 @@ impl SharedOrderedFanout {
         self.trim_sealed();
     }
 
+    fn tag_ranges_with_block(&mut self, generation: u64, block: &Arc<SharedFanoutBlockInner>) {
+        for st in self.slots.values_mut() {
+            for range in &mut st.queued {
+                if range.generation == generation && range.block.is_none() {
+                    range.block = Some(block.clone());
+                }
+            }
+        }
+    }
+
+    fn block_for_generation_readonly(
+        &self,
+        generation: u64,
+    ) -> Option<Arc<SharedFanoutBlockInner>> {
+        self.sealed
+            .iter()
+            .rfind(|b| b.generation == generation)
+            .cloned()
+    }
+
     fn trim_sealed(&mut self) {
-        if self.sealed.len() > 16 {
-            self.sealed.drain(..self.sealed.len() - 16);
+        while self.sealed.len() > 16 {
+            if self
+                .sealed
+                .first()
+                .is_some_and(|b| b.outstanding_leases() == 0)
+            {
+                self.sealed.remove(0);
+            } else {
+                break;
+            }
         }
     }
 
@@ -248,6 +402,12 @@ impl SharedOrderedFanout {
     }
 
     pub fn seal_slot_open(&mut self, idx: usize) {
+        let generation = self.block_generation;
+        let block = if self.open.is_empty() {
+            self.block_for_generation_readonly(generation)
+        } else {
+            None
+        };
         let Some(st) = self.slots.get_mut(&idx) else {
             return;
         };
@@ -255,7 +415,8 @@ impl SharedOrderedFanout {
             return;
         }
         st.queued.push_back(FanoutRange {
-            block_generation: self.block_generation,
+            block,
+            generation,
             start: st.open_start,
             end: st.open_start.saturating_add(st.open_count),
             base_dseq: st.open_base_dseq,
@@ -283,15 +444,33 @@ impl SharedOrderedFanout {
         st.wire_gen = wire_gen;
     }
 
+    fn ensure_sealed_for_generation(&mut self, generation: u64) {
+        if generation == self.block_generation && !self.open.is_empty() {
+            self.seal_open_block(true);
+        }
+    }
+
     pub fn resolve_range_entry(&self, range: &FanoutRange, i: u16) -> Option<SharedChangeEntry> {
-        if range.block_generation == self.block_generation {
+        if let Some(block) = &range.block {
+            return block.entry(i).cloned();
+        }
+        if range.generation == self.block_generation {
             return self.open.get(i as usize).cloned();
         }
-        let block = self
-            .sealed
+        self.sealed
             .iter()
-            .find(|b| b.generation == range.block_generation)?;
-        block.entries.get(i as usize).cloned()
+            .rfind(|b| b.generation == range.generation)?
+            .entry(i)
+            .cloned()
+    }
+
+    pub fn block_for_range(&mut self, range: &FanoutRange) -> Option<Arc<SharedFanoutBlockInner>> {
+        if let Some(block) = &range.block {
+            return Some(block.clone());
+        }
+        self.ensure_sealed_for_generation(range.generation);
+        let block = self.block_for_generation_readonly(range.generation)?;
+        Some(block)
     }
 
     pub fn peek_range(&self, idx: usize, wire_gen: u64) -> Option<FanoutRange> {
@@ -359,5 +538,23 @@ mod tests {
         fanout.seal_open_block(false);
         assert_eq!(fanout.sealed.len(), 1);
         assert!(fanout.open.is_empty());
+    }
+
+    #[test]
+    fn range_lease_drop_releases_block() {
+        let mut fanout = SharedOrderedFanout::default();
+        fanout.push_open_entry(SharedChangeEntry {
+            offset: 1,
+            upsert: true,
+            delta: false,
+            body: Arc::from("\"data\":{}}"),
+            key: Arc::from("k"),
+        });
+        fanout.seal_open_block(true);
+        let block = fanout.sealed[0].clone();
+        block.acquire_lease();
+        assert_eq!(block.outstanding_leases(), 1);
+        block.release_lease();
+        assert_eq!(block.outstanding_leases(), 0);
     }
 }
