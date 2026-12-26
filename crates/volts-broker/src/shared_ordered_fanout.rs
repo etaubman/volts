@@ -122,7 +122,6 @@ impl SharedChangeEntry {
         self.to_change_body()
             .into_frame_wire(wire, dseq, self.key.clone())
     }
-
 }
 
 /// Immutable sealed entries shared across subscribers; freed when all range leases drop.
