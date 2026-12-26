@@ -925,12 +925,11 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    #[allow(clippy::await_holding_lock)]
     async fn bounded_recv_caps_fused_runs_under_burst() {
-        {
-            let _guard = crate::runtime_tuning::TUNING_ENV_LOCK.lock().unwrap();
-            std::env::set_var("VOLTS_BOUNDED_COMMIT_RUNS", "1");
-            std::env::set_var("VOLTS_COMMIT_RUN_MAX_ITEMS", "4");
-        }
+        let _guard = crate::runtime_tuning::TUNING_ENV_LOCK.lock().unwrap();
+        std::env::set_var("VOLTS_BOUNDED_COMMIT_RUNS", "1");
+        std::env::set_var("VOLTS_COMMIT_RUN_MAX_ITEMS", "4");
         let state = state();
         let (engine, lane) = open(&state, "bounded-cap").await;
         let hold = engine.write().await;
@@ -955,21 +954,17 @@ mod tests {
             "bounded fusion width"
         );
         assert_eq!(engine.read().await.committed_offset(), 13);
-        {
-            let _guard = crate::runtime_tuning::TUNING_ENV_LOCK.lock().unwrap();
-            std::env::remove_var("VOLTS_BOUNDED_COMMIT_RUNS");
-            std::env::remove_var("VOLTS_COMMIT_RUN_MAX_ITEMS");
-        }
+        std::env::remove_var("VOLTS_BOUNDED_COMMIT_RUNS");
+        std::env::remove_var("VOLTS_COMMIT_RUN_MAX_ITEMS");
     }
 
     #[tokio::test(flavor = "current_thread")]
+    #[allow(clippy::await_holding_lock)]
     async fn cold_topic_commits_while_hot_lane_drains_a_burst() {
-        {
-            let _guard = crate::runtime_tuning::TUNING_ENV_LOCK.lock().unwrap();
-            std::env::set_var("VOLTS_BOUNDED_COMMIT_RUNS", "1");
-            std::env::set_var("VOLTS_COMMIT_RUN_MAX_ITEMS", "2");
-            std::env::set_var("VOLTS_COMMIT_RUN_MAX_HOLD_US", "50");
-        }
+        let _guard = crate::runtime_tuning::TUNING_ENV_LOCK.lock().unwrap();
+        std::env::set_var("VOLTS_BOUNDED_COMMIT_RUNS", "1");
+        std::env::set_var("VOLTS_COMMIT_RUN_MAX_ITEMS", "2");
+        std::env::set_var("VOLTS_COMMIT_RUN_MAX_HOLD_US", "50");
         let state = state();
         let (hot, hot_lane) = open(&state, "fair-hot").await;
         let (cold, cold_lane) = open(&state, "fair-cold").await;
@@ -998,27 +993,23 @@ mod tests {
         }
         assert_eq!(cold.read().await.committed_offset(), 1);
         assert_eq!(hot.read().await.committed_offset(), 24);
-        {
-            let _guard = crate::runtime_tuning::TUNING_ENV_LOCK.lock().unwrap();
-            std::env::remove_var("VOLTS_BOUNDED_COMMIT_RUNS");
-            std::env::remove_var("VOLTS_COMMIT_RUN_MAX_ITEMS");
-            std::env::remove_var("VOLTS_COMMIT_RUN_MAX_HOLD_US");
-        }
+        std::env::remove_var("VOLTS_BOUNDED_COMMIT_RUNS");
+        std::env::remove_var("VOLTS_COMMIT_RUN_MAX_ITEMS");
+        std::env::remove_var("VOLTS_COMMIT_RUN_MAX_HOLD_US");
     }
 
     #[tokio::test(flavor = "current_thread")]
+    #[allow(clippy::await_holding_lock)]
     async fn bounded_and_legacy_paths_match_offsets_for_same_load() {
+        let _guard = crate::runtime_tuning::TUNING_ENV_LOCK.lock().unwrap();
         const N: usize = 48;
         async fn run_load(bounded: bool) -> u64 {
-            {
-                let _guard = crate::runtime_tuning::TUNING_ENV_LOCK.lock().unwrap();
-                if bounded {
-                    std::env::set_var("VOLTS_BOUNDED_COMMIT_RUNS", "1");
-                    std::env::set_var("VOLTS_COMMIT_RUN_MAX_ITEMS", "3");
-                    std::env::set_var("VOLTS_COMMIT_RUN_MAX_HOLD_US", "100");
-                } else {
-                    std::env::set_var("VOLTS_BOUNDED_COMMIT_RUNS", "0");
-                }
+            if bounded {
+                std::env::set_var("VOLTS_BOUNDED_COMMIT_RUNS", "1");
+                std::env::set_var("VOLTS_COMMIT_RUN_MAX_ITEMS", "3");
+                std::env::set_var("VOLTS_COMMIT_RUN_MAX_HOLD_US", "100");
+            } else {
+                std::env::set_var("VOLTS_BOUNDED_COMMIT_RUNS", "0");
             }
             let state = state();
             let (engine, lane) = open(&state, "offset-parity").await;
@@ -1041,12 +1032,9 @@ mod tests {
                 t.await.unwrap();
             }
             let off = engine.read().await.committed_offset();
-            {
-                let _guard = crate::runtime_tuning::TUNING_ENV_LOCK.lock().unwrap();
-                std::env::remove_var("VOLTS_BOUNDED_COMMIT_RUNS");
-                std::env::remove_var("VOLTS_COMMIT_RUN_MAX_ITEMS");
-                std::env::remove_var("VOLTS_COMMIT_RUN_MAX_HOLD_US");
-            }
+            std::env::remove_var("VOLTS_BOUNDED_COMMIT_RUNS");
+            std::env::remove_var("VOLTS_COMMIT_RUN_MAX_ITEMS");
+            std::env::remove_var("VOLTS_COMMIT_RUN_MAX_HOLD_US");
             off
         }
         let legacy = run_load(false).await;
@@ -1057,13 +1045,12 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    #[allow(clippy::await_holding_lock)]
     async fn durable_bounded_burst_preserves_wal_offsets() {
-        {
-            let _guard = crate::runtime_tuning::TUNING_ENV_LOCK.lock().unwrap();
-            std::env::set_var("VOLTS_BOUNDED_COMMIT_RUNS", "1");
-            std::env::set_var("VOLTS_COMMIT_RUN_MAX_ITEMS", "2");
-            std::env::set_var("VOLTS_COMMIT_RUN_MAX_HOLD_US", "200");
-        }
+        let _guard = crate::runtime_tuning::TUNING_ENV_LOCK.lock().unwrap();
+        std::env::set_var("VOLTS_BOUNDED_COMMIT_RUNS", "1");
+        std::env::set_var("VOLTS_COMMIT_RUN_MAX_ITEMS", "2");
+        std::env::set_var("VOLTS_COMMIT_RUN_MAX_HOLD_US", "200");
         let dir = tempfile::tempdir().unwrap();
         let config = BrokerConfig {
             data_dir: Some(dir.path().to_path_buf()),
@@ -1100,12 +1087,9 @@ mod tests {
         }
         assert_eq!(offsets, (1..=32).collect::<Vec<_>>());
         assert_eq!(engine.read().await.committed_offset(), 32);
-        {
-            let _guard = crate::runtime_tuning::TUNING_ENV_LOCK.lock().unwrap();
-            std::env::remove_var("VOLTS_BOUNDED_COMMIT_RUNS");
-            std::env::remove_var("VOLTS_COMMIT_RUN_MAX_ITEMS");
-            std::env::remove_var("VOLTS_COMMIT_RUN_MAX_HOLD_US");
-        }
+        std::env::remove_var("VOLTS_BOUNDED_COMMIT_RUNS");
+        std::env::remove_var("VOLTS_COMMIT_RUN_MAX_ITEMS");
+        std::env::remove_var("VOLTS_COMMIT_RUN_MAX_HOLD_US");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
