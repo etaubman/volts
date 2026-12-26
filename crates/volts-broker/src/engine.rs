@@ -2245,7 +2245,9 @@ impl Engine {
         handle.finish().await
     }
 
-    pub(crate) fn take_pending_wal_install(&mut self) -> Option<crate::wal_writer::WalInstallHandle> {
+    pub(crate) fn take_pending_wal_install(
+        &mut self,
+    ) -> Option<crate::wal_writer::WalInstallHandle> {
         self.pending_wal_install.take()
     }
 

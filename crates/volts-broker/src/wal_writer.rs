@@ -66,7 +66,6 @@ impl WalInstallHandle {
             Ok(Some(inline_install(&self.lane)?))
         }
     }
-
 }
 
 #[cfg(test)]
