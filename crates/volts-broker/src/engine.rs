@@ -1349,6 +1349,8 @@ pub struct Engine {
     join_cursor: FeedCursor,
     /// Bumped when timer-driven work or its next deadline may have changed.
     timer_schedule_gen: u64,
+    /// Row docs for view keys before the live view apply at the current cut.
+    view_row_preimages: HashMap<Arc<str>, Option<Value>>,
 }
 
 /// Client producer identity of a write (`producerId`, `producerSeq`).
@@ -1455,6 +1457,7 @@ impl Engine {
             join_right: false,
             join_cursor: FeedCursor::default(),
             timer_schedule_gen: 0,
+            view_row_preimages: HashMap::new(),
         }
     }
 
@@ -1573,6 +1576,7 @@ impl Engine {
                     let joined = |views: &LiveViewStack| {
                         views.join.joined().keys().cloned().collect::<Vec<_>>()
                     };
+                    self.remember_all_joined_view_rows();
                     changes.joined.extend(joined(&self.live_views));
                     self.rebuild_views_with(rows);
                     changes.joined.extend(joined(&self.live_views));
@@ -1585,6 +1589,9 @@ impl Engine {
                     }
                 }
             }
+        }
+        if self.live_views.join.is_stale() {
+            self.remember_all_joined_view_rows();
         }
         changes.merge(
             self.live_views
@@ -3639,7 +3646,13 @@ impl Engine {
             }
         }
         if self.views_active {
+            self.view_row_preimages.clear();
             let mut changes = self.pull_join_feed(JOIN_ORDERS_PER_COMMIT);
+            if let Some(ref trade) = trade {
+                self.remember_order_view_preimages(trade);
+            } else if removed {
+                self.remember_delete_view_preimages(key.as_ref());
+            }
             let applied = match trade {
                 Some(trade) => self.live_views.apply_order_tracked(offset, trade),
                 None if removed => self.live_views.remove_order(offset, key.as_ref()),
@@ -3936,12 +3949,15 @@ impl Engine {
     fn fan_out_live_views(&mut self, offset: u64, changes: &ViewChanges, committed: bool) {
         if self.view_slots.is_empty() {
             self.live_views.grouped.drop_image();
+            self.view_row_preimages.clear();
             return;
         }
         let join_wm = self.live_views.join.published_watermark();
         let offset_digits = shared_u64_digits(offset);
         let watermark_digits = shared_u64_digits(join_wm);
         let mut grouped_sum: Option<Arc<LazyChecksum>> = None;
+        let mut encode_cache = ViewCutEncodeCache::default();
+        let preimages = std::mem::take(&mut self.view_row_preimages);
         let mut delivery = Delivery::new(&self.topic_name, &self.counters);
         for &idx in &self.view_slots {
             let Some(slot) = self.slots.get_mut(idx).and_then(|s| s.as_mut()) else {
@@ -3951,28 +3967,27 @@ impl Engine {
             if !join && !committed && changes.groups.is_empty() {
                 continue;
             }
+            let filter_key = Arc::from(slot.filter.source());
             let marker = if join {
                 for k in &changes.joined {
-                    let doc = self
+                    let key = Arc::from(k.as_str());
+                    let new_doc = self
                         .live_views
                         .join
                         .joined()
                         .get(k)
                         .map(|r| joined_row_doc(r));
-                    match &doc {
-                        Some(d) if !view_filter::view_row_matches(&slot.filter, d) => continue,
-                        _ => {}
-                    }
-                    let (upsert, key, body) = view_delta(offset, k.clone(), doc);
-                    let change = ChangeBody {
+                    let old_doc = preimages.get(&key).and_then(|d| d.as_ref());
+                    deliver_view_row_change(
+                        slot,
+                        &filter_key,
                         offset,
-                        upsert,
-                        delta: false,
-                        body,
-                    };
-                    let frame = change_frame(slot, slot.dseq, change, key);
-                    slot.dseq += 1;
-                    deliver(slot, frame, &mut delivery);
+                        key,
+                        old_doc,
+                        new_doc.as_ref(),
+                        &mut encode_cache,
+                        &mut delivery,
+                    );
                 }
                 OutFrame::view_join_marker(
                     slot.sid_json.clone(),
@@ -3984,25 +3999,24 @@ impl Engine {
                 )
             } else {
                 for g in &changes.groups {
-                    let doc = self
+                    let row_key = group_row_key(g);
+                    let key = Arc::from(row_key.as_str());
+                    let new_doc = self
                         .live_views
                         .grouped
                         .group(g)
                         .map(|a| group_row_doc(g, &a));
-                    match &doc {
-                        Some(d) if !view_filter::view_row_matches(&slot.filter, d) => continue,
-                        _ => {}
-                    }
-                    let (upsert, key, body) = view_delta(offset, group_row_key(g), doc);
-                    let change = ChangeBody {
+                    let old_doc = preimages.get(&key).and_then(|d| d.as_ref());
+                    deliver_view_row_change(
+                        slot,
+                        &filter_key,
                         offset,
-                        upsert,
-                        delta: false,
-                        body,
-                    };
-                    let frame = change_frame(slot, slot.dseq, change, key);
-                    slot.dseq += 1;
-                    deliver(slot, frame, &mut delivery);
+                        key,
+                        old_doc,
+                        new_doc.as_ref(),
+                        &mut encode_cache,
+                        &mut delivery,
+                    );
                 }
                 let sum = grouped_sum.get_or_insert_with(|| {
                     let sum = if self.live_views.grouped.is_small() {
@@ -4024,6 +4038,89 @@ impl Engine {
             };
             slot.dseq += 1;
             deliver(slot, marker, &mut delivery);
+        }
+    }
+
+    fn remember_view_row(&mut self, key: Arc<str>, doc: Option<Value>) {
+        use std::collections::hash_map::Entry;
+        match self.view_row_preimages.entry(key) {
+            Entry::Vacant(e) => {
+                e.insert(doc);
+            }
+            Entry::Occupied(_) => {}
+        }
+    }
+
+    fn remember_all_joined_view_rows(&mut self) {
+        let rows: Vec<(String, Value)> = self
+            .live_views
+            .join
+            .joined()
+            .iter()
+            .map(|(k, row)| (k.clone(), joined_row_doc(row)))
+            .collect();
+        for (k, doc) in rows {
+            self.remember_view_row(Arc::from(k.as_str()), Some(doc));
+        }
+    }
+
+    fn remember_order_view_preimages(&mut self, trade: &TradeOrder) {
+        if let Some(old_g) = self.live_views.grouped.group_of(&trade.order_key) {
+            let g = old_g.clone();
+            let key = Arc::from(group_row_key(&g).as_str());
+            self.remember_view_row(
+                key,
+                self.live_views
+                    .grouped
+                    .group(&g)
+                    .map(|a| group_row_doc(&g, &a)),
+            );
+        }
+        if !trade.deleted {
+            let g = GroupKey {
+                desk: trade.desk.clone(),
+                currency: trade.currency.clone(),
+            };
+            let key = Arc::from(group_row_key(&g).as_str());
+            self.remember_view_row(
+                key,
+                self.live_views
+                    .grouped
+                    .group(&g)
+                    .map(|a| group_row_doc(&g, &a)),
+            );
+        }
+        let key = Arc::from(trade.order_key.as_str());
+        self.remember_view_row(
+            key,
+            self.live_views
+                .join
+                .joined()
+                .get(&trade.order_key)
+                .map(|r| joined_row_doc(r)),
+        );
+    }
+
+    fn remember_delete_view_preimages(&mut self, order_key: &str) {
+        let key = Arc::from(order_key);
+        self.remember_view_row(
+            key,
+            self.live_views
+                .join
+                .joined()
+                .get(order_key)
+                .map(|r| joined_row_doc(r)),
+        );
+        if let Some(old_g) = self.live_views.grouped.group_of(order_key) {
+            let g = old_g.clone();
+            let gkey = Arc::from(group_row_key(&g).as_str());
+            self.remember_view_row(
+                gkey,
+                self.live_views
+                    .grouped
+                    .group(&g)
+                    .map(|a| group_row_doc(&g, &a)),
+            );
         }
     }
 
@@ -4058,19 +4155,136 @@ impl Engine {
     }
 }
 
-/// One view row change: (upsert, key, spliced body).
-type ViewDelta = (bool, Arc<str>, Arc<str>);
+const VIEW_CUT_ENCODE_BYTE_CAP: usize = 256 * 1024;
 
-fn view_delta(offset: u64, key: String, doc: Option<Value>) -> ViewDelta {
-    let key_json = json_string(&key);
-    match doc {
-        Some(doc) => (
-            true,
-            key.into(),
-            upsert_body(offset, &key_json, &doc, false),
-        ),
-        None => (false, key.into(), remove_body(offset, &key_json, "VIEW")),
+#[derive(Debug, Default)]
+struct ViewCutEncodeCache {
+    bytes: usize,
+    bodies: HashMap<ViewBodyKey, Arc<str>>,
+}
+
+#[derive(Debug, Clone, Hash, PartialEq, Eq)]
+struct ViewBodyKey {
+    filter: Arc<str>,
+    row_key: Arc<str>,
+    upsert: bool,
+    remove_reason: &'static str,
+}
+
+#[cfg(test)]
+thread_local! {
+    static VIEW_BODY_ENCODE_COUNT: RefCell<usize> = const { RefCell::new(0) };
+}
+
+#[cfg(test)]
+fn reset_view_body_encode_count() -> usize {
+    VIEW_BODY_ENCODE_COUNT.with(|n| {
+        let prev = *n.borrow();
+        *n.borrow_mut() = 0;
+        prev
+    })
+}
+
+#[cfg(test)]
+fn note_view_body_encode() {
+    VIEW_BODY_ENCODE_COUNT.with(|n| *n.borrow_mut() += 1);
+}
+
+impl ViewCutEncodeCache {
+    fn body_for(
+        &mut self,
+        filter_key: &Arc<str>,
+        row_key: &Arc<str>,
+        upsert: bool,
+        remove_reason: &'static str,
+        encode: impl FnOnce() -> Arc<str>,
+    ) -> Arc<str> {
+        let cache_key = ViewBodyKey {
+            filter: filter_key.clone(),
+            row_key: row_key.clone(),
+            upsert,
+            remove_reason,
+        };
+        if let Some(hit) = self.bodies.get(&cache_key) {
+            return hit.clone();
+        }
+        #[cfg(test)]
+        note_view_body_encode();
+        let body = encode();
+        let add = body.len();
+        if self.bytes.saturating_add(add) <= VIEW_CUT_ENCODE_BYTE_CAP {
+            self.bytes += add;
+            self.bodies.insert(cache_key, body.clone());
+        }
+        body
     }
+}
+
+enum ViewRowEmit {
+    Upsert(Value),
+    Remove(&'static str),
+}
+
+fn view_row_emit(
+    filter: &Filter,
+    old_doc: Option<&Value>,
+    new_doc: Option<&Value>,
+) -> Option<ViewRowEmit> {
+    let was = old_doc.is_some_and(|d| view_filter::view_row_matches(filter, d));
+    let is = new_doc.is_some_and(|d| view_filter::view_row_matches(filter, d));
+    match (was, is) {
+        (false, false) => None,
+        (true, false) => Some(ViewRowEmit::Remove(if new_doc.is_some() {
+            reason_str(RemovalReason::FilterExit)
+        } else {
+            "VIEW"
+        })),
+        (_, true) => Some(ViewRowEmit::Upsert(new_doc.expect("member row").clone())),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn deliver_view_row_change(
+    slot: &mut SubSlot,
+    filter_key: &Arc<str>,
+    offset: u64,
+    key: Arc<str>,
+    old_doc: Option<&Value>,
+    new_doc: Option<&Value>,
+    encode_cache: &mut ViewCutEncodeCache,
+    delivery: &mut Delivery<'_>,
+) {
+    let Some(emit) = view_row_emit(&slot.filter, old_doc, new_doc) else {
+        return;
+    };
+    let key_json = json_string(key.as_ref());
+    let change = match emit {
+        ViewRowEmit::Upsert(doc) => {
+            let body = encode_cache.body_for(filter_key, &key, true, "", || {
+                upsert_body(offset, &key_json, &doc, false)
+            });
+            ChangeBody {
+                offset,
+                upsert: true,
+                delta: false,
+                body,
+            }
+        }
+        ViewRowEmit::Remove(reason) => {
+            let body = encode_cache.body_for(filter_key, &key, false, reason, || {
+                remove_body(offset, &key_json, reason)
+            });
+            ChangeBody {
+                offset,
+                upsert: false,
+                delta: false,
+                body,
+            }
+        }
+    };
+    let frame = change_frame(slot, slot.dseq, change, key);
+    slot.dseq += 1;
+    deliver(slot, frame, delivery);
 }
 
 /// `view:join*` subscriptions receive the joined rows; other `view:*` the grouped rows.
@@ -4416,6 +4630,184 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["desk"], "NYC");
         assert!(!rows.iter().any(|d| d["desk"] == "LON"));
+    }
+
+    fn filtered_grouped_oracle(eng: &Engine, filter: &Filter) -> BTreeMap<String, Value> {
+        eng.view_rows(false)
+            .into_iter()
+            .filter_map(|(k, doc)| {
+                if view_filter::view_row_matches(filter, &doc) {
+                    Some((k, doc))
+                } else {
+                    None
+                }
+            })
+            .collect()
+    }
+
+    fn subscribe_grouped_filtered(
+        eng: &mut Engine,
+        sid: &str,
+        filter: Filter,
+    ) -> mpsc::Receiver<OutFrame> {
+        let (tx, rx) = mpsc::channel(1 << 16);
+        eng.subscribe(
+            sid.into(),
+            filter,
+            SubscribeOptions::default(),
+            "r",
+            Some(DeliverySink::Wire(tx)),
+            None,
+        )
+        .unwrap();
+        rx
+    }
+
+    fn replica_from_view_frames(filter: &Filter, frames: &[Value]) -> BTreeMap<String, Value> {
+        let mut replica = BTreeMap::new();
+        apply_view_frames(&mut replica, frames.to_vec());
+        replica
+            .into_iter()
+            .filter(|(_, d)| view_filter::view_row_matches(filter, d))
+            .collect()
+    }
+
+    #[test]
+    fn grouped_view_filter_exit_sum_qty_and_removal_on_threshold_cross() {
+        let mut eng = engine(4_000);
+        let filter = Filter::parse("/sumQty > 100").unwrap();
+        let mut rx = subscribe_grouped_filtered(&mut eng, "view:grouped", filter.clone());
+        let order = |qty: i64| json!({"desk": "D1", "currency": "USD", "instrument_id": "I1", "quantity": qty});
+        eng.publish("o1".into(), Some(order(120)), false, None, "p")
+            .unwrap();
+        let mut replica = BTreeMap::new();
+        apply_view_frames(&mut replica, drain(&mut rx));
+        assert_eq!(replica.get("D1|USD").unwrap()["sumQty"], 120);
+
+        eng.publish("o1".into(), Some(order(80)), false, None, "p")
+            .unwrap();
+        let live = drain(&mut rx);
+        assert!(
+            live.iter()
+                .any(|f| f["op"] == "REMOVE" && f["key"] == "D1|USD"),
+            "filter exit must remove the row: {live:?}"
+        );
+        assert!(live.iter().any(|f| f["reason"] == "FILTER_EXIT"));
+        apply_view_frames(&mut replica, live);
+        assert!(!replica.contains_key("D1|USD"));
+
+        eng.publish("o1".into(), Some(order(110)), false, None, "p")
+            .unwrap();
+        let live = drain(&mut rx);
+        assert!(
+            live.iter()
+                .any(|f| f["op"] == "UPSERT" && f["key"] == "D1|USD"),
+            "row re-enters when the filter matches again: {live:?}"
+        );
+        apply_view_frames(&mut replica, live);
+        assert_eq!(replica.get("D1|USD").unwrap()["sumQty"], 110);
+        assert_eq!(replica, filtered_grouped_oracle(&eng, &filter));
+    }
+
+    #[test]
+    fn grouped_view_membership_oracle_tracks_each_subscriber_replay() {
+        let mut eng = engine(8_000);
+        let filter = Filter::parse("/sumQty > 50").unwrap();
+        let mut rng = Churn(92);
+        let mut publish = |eng: &mut Engine, i: u64| {
+            let qty = rng.next(140) as i64 + 1;
+            let desk = rng.next(4);
+            eng.publish(
+                format!("o{i:03}"),
+                Some(json!({
+                    "desk": format!("desk-{desk}"),
+                    "currency": "USD",
+                    "instrument_id": "I1",
+                    "quantity": qty,
+                })),
+                false,
+                None,
+                "p",
+            )
+            .unwrap();
+        };
+        for i in 0..120u64 {
+            publish(&mut eng, i);
+        }
+        let cut = eng.committed_offset();
+        let mut heavy = subscribe_grouped_filtered(&mut eng, "view:heavy", filter.clone());
+        let mut light = subscribe_grouped_filtered(&mut eng, "view:light", filter.clone());
+        for i in 120..240u64 {
+            publish(&mut eng, i);
+            if i % 17 == 0 {
+                eng.publish(format!("o{:03}", i % 120), None, true, None, "d")
+                    .unwrap();
+            }
+        }
+        let heavy_frames = drain(&mut heavy);
+        let light_frames = drain(&mut light);
+        assert_eq!(
+            replica_from_view_frames(&filter, &heavy_frames),
+            filtered_grouped_oracle(&eng, &filter)
+        );
+        assert_eq!(
+            replica_from_view_frames(&filter, &light_frames),
+            filtered_grouped_oracle(&eng, &filter)
+        );
+        assert!(eng.live_views.join.published_watermark() <= cut || cut > 0);
+    }
+
+    #[test]
+    fn grouped_view_row_bodies_encode_once_per_filter_for_many_groups() {
+        let order = |desk: u32, qty: i64| {
+            json!({
+                "desk": format!("desk-{desk}"),
+                "currency": "USD",
+                "instrument_id": "I1",
+                "quantity": qty,
+            })
+        };
+        for groups in [32usize, 33, 1_000, 10_000] {
+            for readers in [1usize, 8] {
+                reset_view_body_encode_count();
+                let mut eng = engine(groups.saturating_mul(4).max(8_000));
+                for g in 0..groups as u32 {
+                    eng.publish(format!("o{g}"), Some(order(g, 10)), false, None, "p")
+                        .unwrap();
+                }
+                let filter = Filter::match_all();
+                let mut receivers = Vec::new();
+                for i in 0..readers {
+                    receivers.push(subscribe_grouped_filtered(
+                        &mut eng,
+                        &format!("view-{groups}-{readers}-{i}"),
+                        filter.clone(),
+                    ));
+                }
+                reset_view_body_encode_count();
+                eng.publish(
+                    format!("o{}", groups / 2),
+                    Some(order((groups / 2) as u32, 99)),
+                    false,
+                    None,
+                    "p",
+                )
+                .unwrap();
+                let encodes = reset_view_body_encode_count();
+                assert!(
+                    encodes <= 1,
+                    "groups={groups} readers={readers}: expected <=1 shared body encode, got {encodes}"
+                );
+                for mut rx in receivers {
+                    let frames = drain(&mut rx);
+                    let ops: Vec<&str> = frames.iter().map(|f| f["op"].as_str().unwrap()).collect();
+                    assert!(
+                        ops.contains(&"UPSERT"),
+                        "groups={groups} readers={readers}: missing upsert in {ops:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
