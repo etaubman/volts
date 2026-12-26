@@ -55,6 +55,7 @@ mod routing;
 pub mod safety_gate;
 pub mod server;
 mod service_state;
+mod shared_ordered_fanout;
 mod sow_index;
 pub mod startup_banner;
 pub mod startup_diag;
