@@ -38,8 +38,8 @@ use volts_instrument::{
 use volts_model::{DeliveryMode, Filter, OrderRow, PatchOp};
 use volts_policy::{Action, Credential, Denial, PrincipalSpec, Revocation, RuntimeProfileConfig};
 use volts_protocol::{
-    decode_message, encode_frame, parse_command_owned, parse_expected_version, Command, Decoded,
-    ProtocolLimits, PublishFrame, DEFAULT_LIMITS, WS_PATH,
+    encode_frame, parse_command_owned, parse_expected_version, Command, Decoded, ProtocolLimits,
+    PublishFrame, DEFAULT_LIMITS, WS_PATH,
 };
 use volts_types::{ErrorCode, VoltsError};
 
@@ -3001,77 +3001,78 @@ impl Session {
         self.turn.ops += 1;
         let frame_bytes = text.len();
         self.turn.bytes += frame_bytes;
-        let value = match decode_message(&self.state.limits, text.as_str()) {
-            Ok(Decoded::Value(v)) => v,
-            Ok(Decoded::Publish(p)) => {
-                if !self.active && Instant::now() > self.hello_deadline {
-                    let err = json!({"op":"ERROR","code":"AUTH_EXPIRED","retryable":false});
+        let value =
+            match crate::ws_inbound::decode_inbound_message(&self.state.limits, text.as_str()) {
+                Ok(Decoded::Value(v)) => v,
+                Ok(Decoded::Publish(p)) => {
+                    if !self.active && Instant::now() > self.hello_deadline {
+                        let err = json!({"op":"ERROR","code":"AUTH_EXPIRED","retryable":false});
+                        self.feed_value(&err).await;
+                        return Flow::Close;
+                    }
+                    let expiration = p.expiration.as_ref().and_then(parse_expiration);
+                    let PublishFrame {
+                        rid,
+                        topic,
+                        key,
+                        data,
+                        delete,
+                        expected_version,
+                        producer_id,
+                        producer_seq,
+                        receipt,
+                        ..
+                    } = *p;
+                    let expected = match parse_expected_version(expected_version.as_deref()) {
+                        Ok(v) => v,
+                        Err(why) => {
+                            self.flush_publishes().await;
+                            self.feed_value(&self.bad_schema(&rid, why)).await;
+                            return Flow::Continue;
+                        }
+                    };
+                    let receipt_floor =
+                        match self.parse_strict_receipt_floor(&rid, receipt.as_deref()) {
+                            Ok(f) => f,
+                            Err(err) => {
+                                self.flush_publishes().await;
+                                self.feed_value(&err).await;
+                                return Flow::Continue;
+                            }
+                        };
+                    if self.state.publish_pipeline.should_sample() {
+                        self.pipeline = PipelineSample::begin(
+                            rid.clone(),
+                            topic.clone(),
+                            producer_id.clone(),
+                            producer_seq,
+                        );
+                    }
+                    let job = PublishJob {
+                        rid,
+                        key,
+                        data,
+                        delete: delete.unwrap_or(false),
+                        expected,
+                        expiration,
+                        receipt_floor,
+                        producer: None,
+                        bytes: frame_bytes,
+                    };
+                    self.pipeline.mark(PublishPipelineStage::FrameReceived);
+                    return self
+                        .handle_publish(topic, job, producer_id, producer_seq)
+                        .await;
+                }
+                Err(_) => {
+                    self.flush_publishes().await;
+                    self.state.counters.rejected.fetch_add(1, Ordering::Relaxed);
+                    let err = json!({"op":"ERROR","code":"INVALID_FRAME","retryable":false});
                     self.feed_value(&err).await;
+                    self.close(1008).await;
                     return Flow::Close;
                 }
-                let expiration = p.expiration.as_ref().and_then(parse_expiration);
-                let PublishFrame {
-                    rid,
-                    topic,
-                    key,
-                    data,
-                    delete,
-                    expected_version,
-                    producer_id,
-                    producer_seq,
-                    receipt,
-                    ..
-                } = *p;
-                let expected = match parse_expected_version(expected_version.as_deref()) {
-                    Ok(v) => v,
-                    Err(why) => {
-                        self.flush_publishes().await;
-                        self.feed_value(&self.bad_schema(&rid, why)).await;
-                        return Flow::Continue;
-                    }
-                };
-                let receipt_floor = match self.parse_strict_receipt_floor(&rid, receipt.as_deref())
-                {
-                    Ok(f) => f,
-                    Err(err) => {
-                        self.flush_publishes().await;
-                        self.feed_value(&err).await;
-                        return Flow::Continue;
-                    }
-                };
-                if self.state.publish_pipeline.should_sample() {
-                    self.pipeline = PipelineSample::begin(
-                        rid.clone(),
-                        topic.clone(),
-                        producer_id.clone(),
-                        producer_seq,
-                    );
-                }
-                let job = PublishJob {
-                    rid,
-                    key,
-                    data,
-                    delete: delete.unwrap_or(false),
-                    expected,
-                    expiration,
-                    receipt_floor,
-                    producer: None,
-                    bytes: frame_bytes,
-                };
-                self.pipeline.mark(PublishPipelineStage::FrameReceived);
-                return self
-                    .handle_publish(topic, job, producer_id, producer_seq)
-                    .await;
-            }
-            Err(_) => {
-                self.flush_publishes().await;
-                self.state.counters.rejected.fetch_add(1, Ordering::Relaxed);
-                let err = json!({"op":"ERROR","code":"INVALID_FRAME","retryable":false});
-                self.feed_value(&err).await;
-                self.close(1008).await;
-                return Flow::Close;
-            }
-        };
+            };
         if !self.active && Instant::now() > self.hello_deadline {
             let err = json!({"op":"ERROR","code":"AUTH_EXPIRED","retryable":false});
             self.feed_value(&err).await;
