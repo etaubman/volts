@@ -156,12 +156,16 @@ pub(crate) fn release(buf: Vec<u8>) {
     POOL.with(|pool| pool.borrow_mut().release(buf));
 }
 
-/// Build an immutable wire body from UTF-8 bytes in `buf`, recycling scratch on failure paths.
+/// Build an immutable wire body from UTF-8 bytes in `buf`, returning scratch to the pool.
 pub(crate) fn freeze_utf8(buf: Vec<u8>, invalid_tail: &'static str) -> Arc<str> {
-    match String::from_utf8(buf) {
-        Ok(s) => Arc::from(s),
-        Err(err) => {
-            release(err.into_bytes());
+    match std::str::from_utf8(&buf) {
+        Ok(s) => {
+            let out: Arc<str> = Arc::from(s);
+            release(buf);
+            out
+        }
+        Err(_) => {
+            release(buf);
             Arc::from(invalid_tail)
         }
     }
@@ -242,19 +246,34 @@ mod tests {
     #[test]
     fn recycle_returns_unique_scratch_after_drop() {
         with_pool_enabled(|| {
-            let before = stats_for_test().0;
             let mut v = acquire(128);
+            let scratch_cap = v.capacity();
+            let scratch_ptr = v.as_ptr();
             v.extend_from_slice(b"\"n\":1}");
             let live = freeze_utf8(v, "");
             assert_eq!(live.as_bytes(), b"\"n\":1}");
-            drop(live);
-            let after = stats_for_test().0;
-            assert!(after >= before);
+            assert!(
+                stats_for_test().0 >= 1,
+                "freeze_utf8 must return scratch to the pool while the Arc body is independent"
+            );
             let mut again = acquire(128);
+            assert_eq!(
+                stats_for_test().0,
+                0,
+                "acquire should take the only pooled buffer"
+            );
+            assert_eq!(again.capacity(), scratch_cap);
+            assert_eq!(
+                again.as_ptr(),
+                scratch_ptr,
+                "re-acquired scratch should reuse the same backing allocation"
+            );
             assert!(again.is_empty());
             again.extend_from_slice(b"\"n\":2}");
             let next = freeze_utf8(again, "");
             assert_eq!(next.as_bytes(), b"\"n\":2}");
+            drop(live);
+            drop(next);
         });
     }
 
