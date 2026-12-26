@@ -1749,25 +1749,11 @@ pub(crate) async fn handle_socket(ws: WsStream, state: AppState) {
     let queue_cap = state.delivery_queue_capacity;
     let (delivery_tx, normal_rx) = tokio::sync::mpsc::channel::<OutFrame>(queue_cap);
     let (critical_tx, critical_rx) = tokio::sync::mpsc::channel::<OutFrame>(queue_cap);
-    let (batch_handoff, batch_rx, batch_lane) = if WireQueueLane::session_batch_globally_enabled() {
-        let hold_bytes = crate::subscriber_delivery::DEFAULT_TOPIC_HOLD_BYTES;
-        let (lane, rx) = WireQueueLane::pair(queue_cap, hold_bytes);
-        (
-            Some(SessionBatchHandoff {
-                lane: lane.clone(),
-                active: true,
-            }),
-            Some(rx),
-            Some(lane),
-        )
-    } else {
-        (None, None, None)
-    };
     let delivery_rx = DeliveryRx {
         critical: critical_rx,
         normal: normal_rx,
-        batch: batch_rx,
-        batch_lane,
+        batch: None,
+        batch_lane: None,
         batch_pending: VecDeque::new(),
         pending_critical: None,
         pending_normal: None,
@@ -1811,7 +1797,7 @@ pub(crate) async fn handle_socket(ws: WsStream, state: AppState) {
         catching_up: VecDeque::new(),
         slow_close: None,
         heartbeat_frame: None,
-        batch_handoff,
+        batch_handoff: None,
     };
     let slow_kick = s.slow_kick.clone();
 
@@ -2129,6 +2115,9 @@ impl DeliveryRx {
             if let Some(f) = self.batch_pending.pop_front() {
                 return Some(f);
             }
+            if let Some(f) = self.try_recv_batch() {
+                return Some(f);
+            }
             if self.batch.is_some() {
                 let batch = self.batch.as_mut().expect("batch");
                 tokio::select! {
@@ -2236,13 +2225,27 @@ impl Session {
     }
 
     fn batch_sink_eligible(&self, topic: &str) -> bool {
-        if is_protected_topic(topic) || is_quote_topic(topic) {
+        if !WireQueueLane::session_batch_globally_enabled()
+            || is_protected_topic(topic)
+            || is_quote_topic(topic)
+        {
             return false;
         }
         let Some(batch) = &self.batch_handoff else {
             return false;
         };
         batch.active && self.my_sids.is_empty()
+    }
+
+    fn ensure_batch_handoff(&mut self, queue_cap: usize) {
+        if self.batch_handoff.is_some() || !WireQueueLane::session_batch_globally_enabled() {
+            return;
+        }
+        let hold_bytes = crate::subscriber_delivery::DEFAULT_TOPIC_HOLD_BYTES;
+        let (lane, rx) = WireQueueLane::pair(queue_cap, hold_bytes);
+        self.delivery_rx.batch = Some(rx);
+        self.delivery_rx.batch_lane = Some(lane.clone());
+        self.batch_handoff = Some(SessionBatchHandoff { lane, active: true });
     }
 
     async fn demote_batch_handoff(&mut self) {
@@ -3868,6 +3871,15 @@ impl Session {
             self.demote_batch_handoff().await;
         }
         let live_batch_ok = wal.is_none() && !opts.snapshot;
+        if live_batch_ok
+            && self.my_sids.is_empty()
+            && !protected
+            && !is_quote_topic(&topic)
+            && !is_protected_topic(&topic)
+            && WireQueueLane::session_batch_globally_enabled()
+        {
+            self.ensure_batch_handoff(self.state.delivery_queue_capacity);
+        }
         let sink = if protected {
             DeliverySink::Wire(self.critical_tx.clone())
         } else if live_batch_ok && self.batch_sink_eligible(&topic) {
