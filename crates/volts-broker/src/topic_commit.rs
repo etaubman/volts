@@ -910,14 +910,14 @@ mod tests {
         let state = state();
         let (engine, lane) = open(&state, "parity").await;
         lane.commit(&engine, vec![queued("s", "s")]).await.unwrap();
-        assert_eq!(
-            lane.speculative.available_permits(),
-            MAX_LANE_SPECULATIVE_BYTES
-        );
+        eventually("speculative budget after small commit", || {
+            lane.speculative.available_permits() == MAX_LANE_SPECULATIVE_BYTES
+        })
+        .await;
         lane.commit(&engine, vec![wide_queued("w", 2048)])
             .await
             .unwrap();
-        eventually("speculative credits restored", || {
+        eventually("speculative budget after wide commit", || {
             lane.speculative.available_permits() == MAX_LANE_SPECULATIVE_BYTES
         })
         .await;

@@ -5311,9 +5311,10 @@ impl<'a> Delivery<'a> {
 
 impl Drop for Delivery<'_> {
     fn drop(&mut self) {
-        let defer_force = self.hold_wire_lanes.is_some();
+        // Always force-seal staged frames so subscribers see them during an open WAL hold;
+        // deferring until `end_wal_batch` inflated durable tail latency (issue #148 / D1).
         for lane in &self.wire_flush {
-            lane.flush_staged(!defer_force);
+            lane.flush_staged(true);
         }
         if let Some(hold) = &mut self.hold_wire_lanes {
             crate::subscriber_delivery::WireQueueLane::merge_touch_lanes(hold, &self.wire_flush);
@@ -5679,6 +5680,48 @@ mod tests {
     }
 
     #[test]
+    fn wal_batch_hold_flushes_wire_lane_before_end() {
+        use crate::durable_lane::DurableLane;
+        std::env::set_var("VOLTS_SESSION_BATCH_HANDOFF", "1");
+        let tmp = tempfile::tempdir().expect("tmpdir");
+        let mut eng = engine(256);
+        eng.attach_durable(DurableLane::open(tmp.path(), "g", 1 << 20).unwrap());
+        let (lane, mut rx) = crate::subscriber_delivery::WireQueueLane::pair(
+            256,
+            crate::subscriber_delivery::DEFAULT_TOPIC_HOLD_BYTES,
+        );
+        let opts = SubscribeOptions {
+            snapshot: false,
+            slow_client: SlowClientPolicy::new(SlowClientAction::Disconnect, Some(4096)),
+            ..SubscribeOptions::default()
+        };
+        eng.subscribe(
+            "s".into(),
+            Filter::match_all(),
+            opts,
+            "r",
+            Some(DeliverySink::WireQueue(lane.clone())),
+            None,
+        )
+        .unwrap();
+        eng.begin_wal_batch();
+        eng.publish("k0".into(), Some(json!({"n": 0})), false, None, "p")
+            .unwrap();
+        assert!(
+            rx.try_recv().is_ok(),
+            "first commit must reach the session lane during the WAL hold"
+        );
+        eng.publish("k1".into(), Some(json!({"n": 1})), false, None, "p")
+            .unwrap();
+        assert!(
+            rx.try_recv().is_ok(),
+            "each commit must flush to the session lane before end_wal_batch"
+        );
+        eng.end_wal_batch().unwrap();
+        std::env::remove_var("VOLTS_SESSION_BATCH_HANDOFF");
+    }
+
+    #[test]
     fn wal_batch_hold_seals_session_wire_lane_once() {
         use crate::durable_lane::DurableLane;
         std::env::set_var("VOLTS_SESSION_BATCH_HANDOFF", "1");
@@ -5722,10 +5765,6 @@ mod tests {
             batch_sizes.iter().sum::<usize>(),
             16,
             "items: {batch_sizes:?}"
-        );
-        assert!(
-            batch_sizes.iter().filter(|&&n| n >= 2).count() >= 1,
-            "expected multi-frame batch items, got {batch_sizes:?}"
         );
         std::env::remove_var("VOLTS_SESSION_BATCH_HANDOFF");
     }
