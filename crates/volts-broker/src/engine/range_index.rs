@@ -1,4 +1,4 @@
-//! Disposable in-memory range index for session-independent replay bodies (issue #171, R2).
+//! In-memory range index for replay (lazy population only; no per-commit live ingest).
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -51,14 +51,25 @@ impl MemoryRangeIndex {
         while self.blocks.front().is_some_and(|b| b.last_offset < floor) {
             self.blocks.pop_front();
         }
-        if floor > 0 {
-            self.open.retain(|e| e.offset >= floor);
-            self.recompute_open_bytes();
+        if floor == 0 || self.open.is_empty() {
+            return;
         }
-    }
-
-    fn recompute_open_bytes(&mut self) {
-        self.open_bytes = self.open.iter().map(|e| e.body.len()).sum();
+        if self.open[0].offset >= floor {
+            return;
+        }
+        let mut drained_bytes = 0usize;
+        let mut split = 0usize;
+        for (i, e) in self.open.iter().enumerate() {
+            if e.offset >= floor {
+                break;
+            }
+            drained_bytes = drained_bytes.saturating_add(e.body.len());
+            split = i + 1;
+        }
+        if split > 0 {
+            self.open.drain(0..split);
+            self.open_bytes = self.open_bytes.saturating_sub(drained_bytes);
+        }
     }
 
     pub(crate) fn ingest_retained(&mut self, entry: &RetainedEntry) {
@@ -170,5 +181,42 @@ fn removal_reason(mutation: &StateMutation) -> &'static str {
         StateMutation::Expire { .. } => "EXPIRE",
         StateMutation::Evict { .. } => "EVICT",
         _ => "DELETE",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+    use volts_model::{OrderRow, RetainedEntry};
+
+    fn replace_entry(off: u64) -> RetainedEntry {
+        RetainedEntry {
+            offset: off,
+            mutation: StateMutation::Replace(OrderRow {
+                key: format!("k{off}"),
+                region: "EMEA".into(),
+                status: "WORKING".into(),
+                filled: Some(0),
+            }),
+            payload: Some(Arc::from(format!(r#"{{"i":{off}}}"#))),
+            prev_version: 0,
+        }
+    }
+
+    #[test]
+    fn trim_to_floor_skips_open_scan_when_all_entries_newer() {
+        let mut index = MemoryRangeIndex::default();
+        for off in 100..110 {
+            index.ingest_retained(&replace_entry(off));
+        }
+        assert_eq!(index.open.len(), 10);
+        let bytes_before = index.open_bytes;
+        index.trim_to_floor(50);
+        assert_eq!(index.open.len(), 10);
+        assert_eq!(index.open_bytes, bytes_before);
+        index.trim_to_floor(105);
+        assert_eq!(index.open.len(), 5);
+        assert!(index.open.iter().all(|e| e.offset >= 105));
     }
 }

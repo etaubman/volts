@@ -4,6 +4,8 @@
 use std::cell::UnsafeCell;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+#[cfg(not(test))]
+use std::sync::OnceLock;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -52,7 +54,7 @@ pub(crate) fn session_batch_slot_ready(
     slow.policy.action == SlowClientAction::Disconnect && slow.policy.backlog > 0
 }
 
-fn session_batch_handoff_enabled() -> bool {
+fn parse_session_batch_handoff_enabled() -> bool {
     match std::env::var("VOLTS_SESSION_BATCH_HANDOFF")
         .ok()
         .as_deref()
@@ -65,7 +67,7 @@ fn session_batch_handoff_enabled() -> bool {
     }
 }
 
-fn session_ring_handoff_enabled() -> bool {
+fn parse_session_ring_handoff_enabled() -> bool {
     match std::env::var("VOLTS_SESSION_RING_HANDOFF")
         .ok()
         .as_deref()
@@ -75,6 +77,30 @@ fn session_ring_handoff_enabled() -> bool {
         Some("1") | Some("true") | Some("TRUE") | Some("yes") | Some("on") => true,
         Some("0") | Some("false") | Some("FALSE") | Some("no") | Some("off") => false,
         Some(other) => !other.eq_ignore_ascii_case("false") && other != "0",
+    }
+}
+
+fn session_batch_handoff_enabled() -> bool {
+    #[cfg(not(test))]
+    {
+        static ON: OnceLock<bool> = OnceLock::new();
+        *ON.get_or_init(parse_session_batch_handoff_enabled)
+    }
+    #[cfg(test)]
+    {
+        parse_session_batch_handoff_enabled()
+    }
+}
+
+fn session_ring_handoff_enabled() -> bool {
+    #[cfg(not(test))]
+    {
+        static ON: OnceLock<bool> = OnceLock::new();
+        *ON.get_or_init(parse_session_ring_handoff_enabled)
+    }
+    #[cfg(test)]
+    {
+        parse_session_ring_handoff_enabled()
     }
 }
 

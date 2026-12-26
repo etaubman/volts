@@ -309,11 +309,6 @@ async fn drain_batch(engine: &SharedEngine, batch: Vec<QueuedRun>, stats: &LaneS
         let durable = commit_run(engine, &mut writes, &mut results).await;
         #[cfg(test)]
         assert!(results.iter().all(|(rid, _)| rid != PANIC_RID), "injected");
-        if bounded_commit_runs() && hold_started.elapsed() >= hold_deadline {
-            tokio::task::yield_now().await;
-            stats.bounded_yields.fetch_add(1, Ordering::Relaxed);
-            hold_started = Instant::now();
-        }
         if first_reply_in_drain {
             let lead = submitted.elapsed().as_micros() as u64;
             stats.last_first_run_reply_us.store(lead, Ordering::Relaxed);
@@ -329,6 +324,11 @@ async fn drain_batch(engine: &SharedEngine, batch: Vec<QueuedRun>, stats: &LaneS
         }
         // The publisher may be gone; its writes are committed all the same.
         let _ = reply.send((results, durable));
+        if bounded_commit_runs() && hold_started.elapsed() >= hold_deadline {
+            tokio::task::yield_now().await;
+            stats.bounded_yields.fetch_add(1, Ordering::Relaxed);
+            hold_started = Instant::now();
+        }
     }
 }
 

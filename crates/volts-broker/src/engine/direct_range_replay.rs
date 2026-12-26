@@ -1,12 +1,12 @@
-//! Serve replay from pre-built range bodies (issue #171, R3–R4).
+//! Serve replay by scanning the volatile log and framing wire bodies on demand (issue #171).
 
 use std::sync::Arc;
 
 use volts_model::VolatilePartitionLog;
 
 use super::memory_replay::{entry_memory_fast_eligible, ReplayMembership};
-use super::range_index::{IndexedReplayBody, MemoryRangeIndex};
 use super::replay_trace;
+use crate::frame::{json_string, remove_body, upsert_body_raw};
 
 #[derive(Debug, Default)]
 pub(crate) struct DirectReplayChunk {
@@ -15,9 +15,9 @@ pub(crate) struct DirectReplayChunk {
     pub through: u64,
 }
 
-/// Walk the range index with the same membership rules as chunked memory replay.
+/// Walk retained log entries with the same membership rules as chunked memory replay,
+/// building wire frames from stored payloads (no per-commit index).
 pub(crate) fn capture_direct_chunk(
-    index: &MemoryRangeIndex,
     log: &VolatilePartitionLog,
     membership: &mut ReplayMembership,
     cursor_through: u64,
@@ -27,8 +27,39 @@ pub(crate) fn capture_direct_chunk(
     if max_entries == 0 {
         return Some(DirectReplayChunk::default());
     }
-    let bodies = index.range_bodies(cursor_through, cut, max_entries);
-    if bodies.is_empty() {
+    let mut chunk = DirectReplayChunk::default();
+    for entry in log.range_after(cursor_through, cut) {
+        if chunk.scanned >= max_entries {
+            break;
+        }
+        if !entry_memory_fast_eligible(entry) {
+            replay_trace::note_index_miss();
+            return None;
+        }
+        chunk.through = entry.offset;
+        chunk.scanned += 1;
+        let Some(key) = entry.mutation.key() else {
+            continue;
+        };
+        if entry.mutation.is_removal() {
+            if membership.match_all_remove(key) {
+                let key_json = json_string(key);
+                let reason = removal_reason(&entry.mutation);
+                chunk
+                    .frames
+                    .push(("REMOVE", remove_body(entry.offset, &key_json, reason)));
+            }
+            continue;
+        }
+        membership.match_all_upsert(key);
+        let payload = entry.payload.as_deref().expect("eligible replace");
+        let key_json = json_string(key);
+        chunk.frames.push((
+            "UPSERT",
+            upsert_body_raw(entry.offset, &key_json, payload, false),
+        ));
+    }
+    if chunk.scanned == 0 {
         let first = log.range_after(cursor_through, cut).next();
         if first.is_none() {
             return Some(DirectReplayChunk {
@@ -40,39 +71,22 @@ pub(crate) fn capture_direct_chunk(
             replay_trace::note_index_miss();
             return None;
         }
-        replay_trace::note_index_miss();
-        return None;
-    }
-    let mut chunk = DirectReplayChunk::default();
-    for item in bodies {
-        if !entry_coherent(log, item) {
-            replay_trace::note_index_miss();
-            return None;
-        }
-        chunk.through = item.offset;
-        chunk.scanned += 1;
-        if item.is_remove {
-            if membership.match_all_remove(item.key.as_ref()) {
-                chunk.frames.push((item.op, Arc::clone(&item.body)));
-            }
-            continue;
-        }
-        membership.match_all_upsert(item.key.as_ref());
-        chunk.frames.push((item.op, Arc::clone(&item.body)));
     }
     replay_trace::note_index_hit(chunk.frames.len() as u64);
     Some(chunk)
 }
 
-fn entry_coherent(log: &VolatilePartitionLog, indexed: &IndexedReplayBody) -> bool {
-    log.get(indexed.offset).is_some_and(|e| {
-        entry_memory_fast_eligible(e) && e.mutation.key() == Some(indexed.key.as_ref())
-    })
+fn removal_reason(mutation: &volts_model::StateMutation) -> &'static str {
+    match mutation {
+        volts_model::StateMutation::Expire { .. } => "EXPIRE",
+        volts_model::StateMutation::Evict { .. } => "EVICT",
+        _ => "DELETE",
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::memory_replay::ReplayMembership;
+    use super::super::memory_replay::{build_memory_replay_frames, ReplayMembership};
     use super::*;
     use std::sync::Arc;
     use volts_model::{OrderRow, RetainedEntry, StateMutation, VolatilePartitionLog};
@@ -93,9 +107,8 @@ mod tests {
 
     #[test]
     fn direct_chunk_matches_legacy_for_match_all() {
-        use super::super::memory_replay::{build_memory_replay_frames, capture_memory_chunk};
+        use super::super::memory_replay::capture_memory_chunk;
         let mut log = VolatilePartitionLog::with_capacity(64);
-        let mut index = MemoryRangeIndex::default();
         for i in 1..=40u64 {
             let e = replace_entry(i, &format!("k{i}"), &format!(r#"{{"i":{i}}}"#));
             log.append_with_payload(
@@ -104,15 +117,13 @@ mod tests {
                 e.payload.clone(),
                 e.prev_version,
             );
-            index.ingest_retained(&e);
         }
         let after = 10u64;
         let cut = 35u64;
         let mut m1 = ReplayMembership::for_subscription(true);
         let mut m2 = ReplayMembership::for_subscription(true);
         let legacy = capture_memory_chunk(&mut m1, &log, after, cut, 100, 0);
-        let direct =
-            capture_direct_chunk(&index, &log, &mut m2, after, cut, 100).expect("direct coverage");
+        let direct = capture_direct_chunk(&log, &mut m2, after, cut, 100).expect("direct coverage");
         let mut legacy_ops = Vec::new();
         for op in legacy.ops {
             legacy_ops.extend(build_memory_replay_frames([op]));

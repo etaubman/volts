@@ -1,8 +1,29 @@
 //! Independently switchable runtime experiments (issue #129 and related).
 
-use std::time::{Duration, Instant};
+#[cfg(not(test))]
+use std::sync::OnceLock;
+use std::time::Duration;
 
 use crate::subscriber_delivery::DrainBudget;
+
+#[derive(Debug, Clone)]
+struct RuntimeTuning {
+    ready_only_scheduling: bool,
+    shared_foreground_budget: bool,
+    bounded_conflation_close: bool,
+    bounded_conflation_min_keys: usize,
+    conflation_close_slice: usize,
+    bounded_commit_runs: bool,
+    commit_run_max_items: usize,
+    commit_run_max_hold: Duration,
+    ws_ready_prefix_batch: bool,
+    prepared_doc_enabled: bool,
+    ws_ready_prefix_max_frames: usize,
+    ws_ready_prefix_max_bytes: usize,
+    foreground_hold_frames: usize,
+    foreground_hold_bytes: usize,
+    foreground_hold_deadline_us: Option<u64>,
+}
 
 fn env_truthy_default_true(name: &str) -> bool {
     match std::env::var(name).ok().as_deref().map(str::trim) {
@@ -14,113 +35,131 @@ fn env_truthy_default_true(name: &str) -> bool {
     }
 }
 
+fn env_usize(name: &str, default: usize) -> usize {
+    std::env::var(name)
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .filter(|n| *n > 0)
+        .unwrap_or(default)
+}
+
+fn env_u64_positive(name: &str) -> Option<u64> {
+    std::env::var(name)
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .filter(|us| *us > 0)
+}
+
+fn load_runtime_tuning() -> RuntimeTuning {
+    RuntimeTuning {
+        ready_only_scheduling: env_truthy_default_true("VOLTS_READY_ONLY_SCHEDULING"),
+        shared_foreground_budget: env_truthy_default_true("VOLTS_SHARED_FOREGROUND_BUDGET"),
+        bounded_conflation_close: env_truthy_default_true("VOLTS_BOUNDED_CONFLATION_CLOSE"),
+        bounded_conflation_min_keys: env_usize("VOLTS_BOUNDED_CONFLATION_MIN_KEYS", 65_536),
+        conflation_close_slice: env_usize("VOLTS_CONFLATION_CLOSE_SLICE", 1024),
+        bounded_commit_runs: env_truthy_default_true("VOLTS_BOUNDED_COMMIT_RUNS"),
+        commit_run_max_items: env_usize("VOLTS_COMMIT_RUN_MAX_ITEMS", 16),
+        commit_run_max_hold: Duration::from_micros(
+            env_u64_positive("VOLTS_COMMIT_RUN_MAX_HOLD_US").unwrap_or(500),
+        ),
+        ws_ready_prefix_batch: env_truthy_default_true("VOLTS_WS_READY_PREFIX_BATCH"),
+        prepared_doc_enabled: env_truthy_default_true("VOLTS_PREPARED_DOC"),
+        ws_ready_prefix_max_frames: env_usize("VOLTS_WS_READY_PREFIX_MAX_FRAMES", 1024),
+        ws_ready_prefix_max_bytes: env_usize("VOLTS_WS_READY_PREFIX_MAX_BYTES", 256 * 1024),
+        foreground_hold_frames: env_usize("VOLTS_FOREGROUND_HOLD_FRAMES", 32),
+        foreground_hold_bytes: env_usize("VOLTS_FOREGROUND_HOLD_BYTES", 32 * 1024),
+        foreground_hold_deadline_us: env_u64_positive("VOLTS_FOREGROUND_HOLD_DEADLINE_US"),
+    }
+}
+
+#[cfg(not(test))]
+static RUNTIME_TUNING: OnceLock<RuntimeTuning> = OnceLock::new();
+
+#[inline]
+fn with_tuning<R>(f: impl FnOnce(&RuntimeTuning) -> R) -> R {
+    #[cfg(not(test))]
+    {
+        return f(RUNTIME_TUNING.get_or_init(load_runtime_tuning));
+    }
+    #[cfg(test)]
+    {
+        let live = load_runtime_tuning();
+        f(&live)
+    }
+}
+
 /// Schedule only subscriber drains that can make progress (sink has room).
 pub(crate) fn ready_only_scheduling() -> bool {
-    env_truthy_default_true("VOLTS_READY_ONLY_SCHEDULING")
+    with_tuning(|t| t.ready_only_scheduling)
 }
 
 /// One foreground old-work budget per owner hold across subscriptions.
 pub(crate) fn shared_foreground_budget() -> bool {
-    env_truthy_default_true("VOLTS_SHARED_FOREGROUND_BUDGET")
+    with_tuning(|t| t.shared_foreground_budget)
 }
 
 /// Incrementally close large conflation windows instead of sorting the whole map at once.
 pub(crate) fn bounded_conflation_close() -> bool {
-    env_truthy_default_true("VOLTS_BOUNDED_CONFLATION_CLOSE")
+    with_tuning(|t| t.bounded_conflation_close)
 }
 
 /// Distinct keys in the open window before incremental close is used.
 pub(crate) fn bounded_conflation_min_keys() -> usize {
-    std::env::var("VOLTS_BOUNDED_CONFLATION_MIN_KEYS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .filter(|n| *n > 0)
-        .unwrap_or(65_536)
+    with_tuning(|t| t.bounded_conflation_min_keys)
 }
 
 /// Keys moved from active to draining per close step.
 pub(crate) fn conflation_close_slice() -> usize {
-    std::env::var("VOLTS_CONFLATION_CLOSE_SLICE")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .filter(|n| *n > 0)
-        .unwrap_or(1024)
+    with_tuning(|t| t.conflation_close_slice)
 }
 
 /// Cap fused publisher runs per topic-lane drain (issue #151 / C2).
 pub(crate) fn bounded_commit_runs() -> bool {
-    env_truthy_default_true("VOLTS_BOUNDED_COMMIT_RUNS")
+    with_tuning(|t| t.bounded_commit_runs)
 }
 
 /// Publisher runs fused into one `recv_many` when bounded commit runs are enabled.
 pub(crate) fn commit_run_max_items() -> usize {
-    std::env::var("VOLTS_COMMIT_RUN_MAX_ITEMS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .filter(|n| *n > 0)
-        .unwrap_or(16)
+    with_tuning(|t| t.commit_run_max_items)
 }
 
 /// Topic-lock hold time before `commit_run` yields (microseconds).
 pub(crate) fn commit_run_max_hold() -> Duration {
-    let us = std::env::var("VOLTS_COMMIT_RUN_MAX_HOLD_US")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .filter(|us: &u64| *us > 0)
-        .unwrap_or(500);
-    Duration::from_micros(us)
+    with_tuning(|t| t.commit_run_max_hold)
 }
 
 /// Coalesce contiguous frames already waiting on the session writer before flush (D3).
 pub(crate) fn ws_ready_prefix_batch() -> bool {
-    env_truthy_default_true("VOLTS_WS_READY_PREFIX_BATCH")
+    with_tuning(|t| t.ws_ready_prefix_batch)
 }
 
 /// Specialized flat-object document writer on the publish path (T01; default on).
 pub(crate) fn prepared_doc_enabled() -> bool {
-    env_truthy_default_true("VOLTS_PREPARED_DOC")
+    with_tuning(|t| t.prepared_doc_enabled)
 }
 
 /// Max logical frames in one ready-prefix coalesce (session writer path).
 pub(crate) fn ws_ready_prefix_max_frames() -> usize {
-    std::env::var("VOLTS_WS_READY_PREFIX_MAX_FRAMES")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .filter(|n| *n > 0)
-        .unwrap_or(1024)
+    with_tuning(|t| t.ws_ready_prefix_max_frames)
 }
 
 /// Max payload bytes in one ready-prefix coalesce (session writer path).
 pub(crate) fn ws_ready_prefix_max_bytes() -> usize {
-    std::env::var("VOLTS_WS_READY_PREFIX_MAX_BYTES")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .filter(|n| *n > 0)
-        .unwrap_or(256 * 1024)
+    with_tuning(|t| t.ws_ready_prefix_max_bytes)
 }
 
 /// Foreground drain caps for one owner hold (shared across subscribers when enabled).
 pub(crate) fn foreground_hold_budget() -> DrainBudget {
-    let max_frames = std::env::var("VOLTS_FOREGROUND_HOLD_FRAMES")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .filter(|n| *n > 0)
-        .unwrap_or(32);
-    let max_bytes = std::env::var("VOLTS_FOREGROUND_HOLD_BYTES")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .filter(|n| *n > 0)
-        .unwrap_or(32 * 1024);
-    let deadline = std::env::var("VOLTS_FOREGROUND_HOLD_DEADLINE_US")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .filter(|us: &u64| *us > 0)
-        .map(|us| Instant::now() + Duration::from_micros(us));
-    DrainBudget {
-        max_frames,
-        max_bytes,
-        deadline,
-    }
+    with_tuning(|t| {
+        let deadline = t
+            .foreground_hold_deadline_us
+            .map(|us| std::time::Instant::now() + Duration::from_micros(us));
+        DrainBudget {
+            max_frames: t.foreground_hold_frames,
+            max_bytes: t.foreground_hold_bytes,
+            deadline,
+        }
+    })
 }
 
 #[cfg(test)]
