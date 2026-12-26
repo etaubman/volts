@@ -19,8 +19,9 @@ use volts_types::{ErrorCode, VoltsError};
 
 use crate::engine::{
     i5_lane_input_may_speculate, i5_prepared_may_speculate, i5_wide_preencode_enabled,
-    SharedEngine, WIDE_REPLACE_MAX_BYTES,
+    topic_commit_hold_time, topic_lane_recv_limit, SharedEngine, WIDE_REPLACE_MAX_BYTES,
 };
+use crate::runtime_tuning::{bounded_commit_runs, commit_run_max_items};
 use crate::server::{commit_run, QueuedWrite, WriteResult};
 
 /// Max publisher runs fused into one drain.
@@ -57,6 +58,8 @@ struct QueuedRun {
 #[derive(Default)]
 struct LaneStats {
     last_batch_sessions: std::sync::atomic::AtomicUsize,
+    max_fused_runs: std::sync::atomic::AtomicUsize,
+    bounded_yields: AtomicU64,
     last_queue_age_us: AtomicU64,
     max_queue_age_us: AtomicU64,
     /// Admission-to-reply for the first run committed in the last fused drain.
@@ -141,8 +144,15 @@ impl TopicCommitLane {
     fn stats_json(&self, topic: &str) -> Value {
         json!({
             "topic": topic,
+            "boundedCommitRuns": bounded_commit_runs(),
+            "commitRunMaxItems": if bounded_commit_runs() {
+                commit_run_max_items()
+            } else {
+                MAX_COMBINED_SESSIONS
+            },
             "queuedRuns": self.runs.max_capacity() - self.runs.capacity(),
             "lastFusedRuns": self.stats.last_batch_sessions.load(Ordering::Relaxed),
+            "boundedYields": self.stats.bounded_yields.load(Ordering::Relaxed),
             "lastQueueAgeUs": self.stats.last_queue_age_us.load(Ordering::Relaxed),
             "maxQueueAgeUs": self.stats.max_queue_age_us.load(Ordering::Relaxed),
             "lastFirstRunReplyUs": self.stats.last_first_run_reply_us.load(Ordering::Relaxed),
@@ -158,7 +168,7 @@ impl TopicCommitLane {
 async fn own_topic(topic: String, mut queue: mpsc::Receiver<QueuedRun>, stats: Arc<LaneStats>) {
     let mut taken = Vec::with_capacity(MAX_COMBINED_SESSIONS);
     let mut failed = false;
-    while !failed && queue.recv_many(&mut taken, MAX_COMBINED_SESSIONS).await > 0 {
+    while !failed && queue.recv_many(&mut taken, topic_lane_recv_limit()).await > 0 {
         let mut runs = taken.drain(..).peekable();
         while let Some(first) = runs.next() {
             if failed {
@@ -266,6 +276,8 @@ fn charge_wide_preencode(
 }
 
 async fn drain_batch(engine: &SharedEngine, batch: Vec<QueuedRun>, stats: &LaneStats) {
+    let hold_deadline = topic_commit_hold_time();
+    let mut hold_started = Instant::now();
     // Runs arrive in submission order, give or take a wait for admission.
     let oldest = batch.iter().map(|r| r.submitted.elapsed()).max();
     let age_us = oldest.unwrap_or_default().as_micros() as u64;
@@ -274,6 +286,9 @@ async fn drain_batch(engine: &SharedEngine, batch: Vec<QueuedRun>, stats: &LaneS
     stats
         .last_batch_sessions
         .store(batch.len(), Ordering::Relaxed);
+    stats
+        .max_fused_runs
+        .fetch_max(batch.len(), Ordering::Relaxed);
     if batch.len() > 1 {
         stats.multi_run_drains.fetch_add(1, Ordering::Relaxed);
     }
@@ -294,6 +309,11 @@ async fn drain_batch(engine: &SharedEngine, batch: Vec<QueuedRun>, stats: &LaneS
         let durable = commit_run(engine, &mut writes, &mut results).await;
         #[cfg(test)]
         assert!(results.iter().all(|(rid, _)| rid != PANIC_RID), "injected");
+        if bounded_commit_runs() && hold_started.elapsed() >= hold_deadline {
+            tokio::task::yield_now().await;
+            stats.bounded_yields.fetch_add(1, Ordering::Relaxed);
+            hold_started = Instant::now();
+        }
         if first_reply_in_drain {
             let lead = submitted.elapsed().as_micros() as u64;
             stats.last_first_run_reply_us.store(lead, Ordering::Relaxed);
@@ -897,11 +917,175 @@ mod tests {
         lane.commit(&engine, vec![wide_queued("w", 2048)])
             .await
             .unwrap();
-        assert_eq!(
-            lane.speculative.available_permits(),
-            MAX_LANE_SPECULATIVE_BYTES
-        );
+        eventually("speculative credits restored", || {
+            lane.speculative.available_permits() == MAX_LANE_SPECULATIVE_BYTES
+        })
+        .await;
         assert_eq!(engine.read().await.committed_offset(), 2);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn bounded_recv_caps_fused_runs_under_burst() {
+        let _guard = crate::runtime_tuning::TUNING_ENV_LOCK.lock().unwrap();
+        std::env::set_var("VOLTS_BOUNDED_COMMIT_RUNS", "1");
+        std::env::set_var("VOLTS_COMMIT_RUN_MAX_ITEMS", "4");
+        let state = state();
+        let (engine, lane) = open(&state, "bounded-cap").await;
+        let hold = engine.write().await;
+        let commit = |rid: String| {
+            let (engine, lane) = (engine.clone(), lane.clone());
+            tokio::spawn(async move { lane.commit(&engine, vec![queued(&rid, &rid)]).await })
+        };
+        let parked = commit("parked".into());
+        eventually("the worker to park", || {
+            lane.stats.last_batch_sessions.load(Ordering::Relaxed) == 1
+        })
+        .await;
+        let behind: Vec<_> = (0..12).map(|i| commit(format!("b{i}"))).collect();
+        eventually("the batch to queue", || queued_runs(&lane) >= 8).await;
+        drop(hold);
+        parked.await.unwrap().unwrap();
+        for t in behind {
+            t.await.unwrap().unwrap();
+        }
+        assert!(
+            lane.stats.max_fused_runs.load(Ordering::Relaxed) <= 4,
+            "bounded fusion width"
+        );
+        assert_eq!(engine.read().await.committed_offset(), 13);
+        std::env::remove_var("VOLTS_BOUNDED_COMMIT_RUNS");
+        std::env::remove_var("VOLTS_COMMIT_RUN_MAX_ITEMS");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn cold_topic_commits_while_hot_lane_drains_a_burst() {
+        let _guard = crate::runtime_tuning::TUNING_ENV_LOCK.lock().unwrap();
+        std::env::set_var("VOLTS_BOUNDED_COMMIT_RUNS", "1");
+        std::env::set_var("VOLTS_COMMIT_RUN_MAX_ITEMS", "2");
+        std::env::set_var("VOLTS_COMMIT_RUN_MAX_HOLD_US", "50");
+        let state = state();
+        let (hot, hot_lane) = open(&state, "fair-hot").await;
+        let (cold, cold_lane) = open(&state, "fair-cold").await;
+        let hold = hot.write().await;
+        let flood: Vec<_> = (0..24)
+            .map(|i| {
+                let (engine, lane) = (hot.clone(), hot_lane.clone());
+                let rid = format!("h{i}");
+                tokio::spawn(async move { lane.commit(&engine, vec![queued(&rid, &rid)]).await })
+            })
+            .collect();
+        eventually("hot queue to backlog", || queued_runs(&hot_lane) >= 4).await;
+        let cold_done = {
+            let (engine, lane) = (cold.clone(), cold_lane.clone());
+            tokio::spawn(async move { lane.commit(&engine, vec![queued("c0", "c0")]).await })
+        };
+        let cold_reply = tokio::time::timeout(Duration::from_secs(5), cold_done)
+            .await
+            .expect("cold topic should commit while hot is still draining")
+            .unwrap()
+            .unwrap();
+        assert_eq!(cold_reply.0[0].0, "c0");
+        drop(hold);
+        for t in flood {
+            t.await.unwrap().unwrap();
+        }
+        assert_eq!(cold.read().await.committed_offset(), 1);
+        assert_eq!(hot.read().await.committed_offset(), 24);
+        std::env::remove_var("VOLTS_BOUNDED_COMMIT_RUNS");
+        std::env::remove_var("VOLTS_COMMIT_RUN_MAX_ITEMS");
+        std::env::remove_var("VOLTS_COMMIT_RUN_MAX_HOLD_US");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn bounded_and_legacy_paths_match_offsets_for_same_load() {
+        let _guard = crate::runtime_tuning::TUNING_ENV_LOCK.lock().unwrap();
+        const N: usize = 48;
+        async fn run_load(bounded: bool) -> u64 {
+            if bounded {
+                std::env::set_var("VOLTS_BOUNDED_COMMIT_RUNS", "1");
+                std::env::set_var("VOLTS_COMMIT_RUN_MAX_ITEMS", "3");
+                std::env::set_var("VOLTS_COMMIT_RUN_MAX_HOLD_US", "100");
+            } else {
+                std::env::set_var("VOLTS_BOUNDED_COMMIT_RUNS", "0");
+            }
+            let state = state();
+            let (engine, lane) = open(&state, "offset-parity").await;
+            let barrier = Arc::new(Barrier::new(8));
+            let tasks: Vec<_> = (0..8)
+                .map(|p| {
+                    let (engine, lane, barrier) = (engine.clone(), lane.clone(), barrier.clone());
+                    tokio::spawn(async move {
+                        barrier.wait().await;
+                        for n in 0..N / 8 {
+                            let rid = format!("p{p}-{n}");
+                            lane.commit(&engine, vec![queued(&rid, &rid)])
+                                .await
+                                .unwrap();
+                        }
+                    })
+                })
+                .collect();
+            for t in tasks {
+                t.await.unwrap();
+            }
+            let off = engine.read().await.committed_offset();
+            std::env::remove_var("VOLTS_BOUNDED_COMMIT_RUNS");
+            std::env::remove_var("VOLTS_COMMIT_RUN_MAX_ITEMS");
+            std::env::remove_var("VOLTS_COMMIT_RUN_MAX_HOLD_US");
+            off
+        }
+        let legacy = run_load(false).await;
+        let bounded = run_load(true).await;
+        assert_eq!(legacy, N as u64);
+        assert_eq!(bounded, N as u64);
+        assert_eq!(legacy, bounded);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn durable_bounded_burst_preserves_wal_offsets() {
+        let _guard = crate::runtime_tuning::TUNING_ENV_LOCK.lock().unwrap();
+        std::env::set_var("VOLTS_BOUNDED_COMMIT_RUNS", "1");
+        std::env::set_var("VOLTS_COMMIT_RUN_MAX_ITEMS", "2");
+        std::env::set_var("VOLTS_COMMIT_RUN_MAX_HOLD_US", "200");
+        let dir = tempfile::tempdir().unwrap();
+        let config = BrokerConfig {
+            data_dir: Some(dir.path().to_path_buf()),
+            ..BrokerConfig::default()
+        };
+        let state = BrokerRuntime::new(config)
+            .unwrap()
+            .app_state(Arc::new(AtomicBool::new(true)), None);
+        let (engine, lane) = open(&state, "orders-durable").await;
+        let mut offsets = Vec::new();
+        for i in 0..32u64 {
+            let rid = format!("w{i}");
+            let (results, durable) = lane
+                .commit(
+                    &engine,
+                    vec![QueuedWrite {
+                        rid: rid.clone(),
+                        write: PreparedWrite::publish(
+                            rid.clone(),
+                            Some(json!({"i": i})),
+                            false,
+                            None,
+                            None,
+                        ),
+                        receipt_floor: None,
+                        producer: None,
+                        bytes: 96,
+                    }],
+                )
+                .await
+                .unwrap();
+            assert!(durable);
+            offsets.push(results[0].1.as_ref().unwrap().offset);
+        }
+        assert_eq!(offsets, (1..=32).collect::<Vec<_>>());
+        assert_eq!(engine.read().await.committed_offset(), 32);
+        std::env::remove_var("VOLTS_BOUNDED_COMMIT_RUNS");
+        std::env::remove_var("VOLTS_COMMIT_RUN_MAX_ITEMS");
+        std::env::remove_var("VOLTS_COMMIT_RUN_MAX_HOLD_US");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

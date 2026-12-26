@@ -50,8 +50,8 @@ use crate::config::BrokerConfig;
 use crate::durable_lane::DurableLane;
 use crate::durable_service::load_service_snapshot;
 use crate::engine::{
-    Bookmark, ConflationOptions, Engine, PendingFrame, PreparedWrite, ReplayCursor, SharedEngine,
-    SnapshotScan, SubscribeOptions,
+    topic_commit_hold_time, Bookmark, ConflationOptions, Engine, PendingFrame, PreparedWrite,
+    ReplayCursor, SharedEngine, SnapshotScan, SubscribeOptions,
 };
 use crate::frame::{retire_subscription_wire_identity, OutFrame};
 use crate::metrics::{CounterSnapshot, Counters};
@@ -1463,7 +1463,6 @@ pub(crate) const MAX_PUBLISH_RUN: usize = 64;
 /// One write-lock hold of a publish run ends at the first of these limits; the rest of the
 /// run follows in later holds.
 const MAX_HOLD_BYTES: usize = 256 * 1024;
-const MAX_HOLD_TIME: Duration = Duration::from_micros(500);
 
 /// Work done by the current inbound turn.
 struct Turn {
@@ -1517,7 +1516,7 @@ pub(crate) struct QueuedWrite {
 
 /// Commit `writes` in order, appending their outcomes, and return whether the topic is
 /// journaled. The topic is released, and other writers and readers let in, whenever one hold
-/// reaches [`MAX_HOLD_BYTES`] or [`MAX_HOLD_TIME`]. The journal write that ends a hold covers
+/// reaches [`MAX_HOLD_BYTES`] or [`topic_commit_hold_time`]. The journal write that ends a hold covers
 /// that hold's commits only.
 pub(crate) async fn commit_run(
     engine: &SharedEngine,
@@ -1541,7 +1540,7 @@ pub(crate) async fn commit_run(
             results.push((w.rid, w.write.and_then(|write| eng.write(write, producer))));
             bytes += w.bytes;
             if bytes >= MAX_HOLD_BYTES
-                || started.elapsed() >= MAX_HOLD_TIME
+                || started.elapsed() >= topic_commit_hold_time()
                 || eng.wal_sync_behind()
             {
                 break;

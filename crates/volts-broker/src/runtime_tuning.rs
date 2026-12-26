@@ -47,6 +47,30 @@ pub(crate) fn conflation_close_slice() -> usize {
         .unwrap_or(1024)
 }
 
+/// Cap fused publisher runs per topic-lane drain (issue #151 / C2).
+pub(crate) fn bounded_commit_runs() -> bool {
+    env_truthy_default_true("VOLTS_BOUNDED_COMMIT_RUNS")
+}
+
+/// Publisher runs fused into one `recv_many` when bounded commit runs are enabled.
+pub(crate) fn commit_run_max_items() -> usize {
+    std::env::var("VOLTS_COMMIT_RUN_MAX_ITEMS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .filter(|n| *n > 0)
+        .unwrap_or(16)
+}
+
+/// Topic-lock hold time before `commit_run` yields (microseconds).
+pub(crate) fn commit_run_max_hold() -> Duration {
+    let us = std::env::var("VOLTS_COMMIT_RUN_MAX_HOLD_US")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .filter(|us: &u64| *us > 0)
+        .unwrap_or(500);
+    Duration::from_micros(us)
+}
+
 /// Foreground drain caps for one owner hold (shared across subscribers when enabled).
 pub(crate) fn foreground_hold_budget() -> DrainBudget {
     let max_frames = std::env::var("VOLTS_FOREGROUND_HOLD_FRAMES")
@@ -68,5 +92,39 @@ pub(crate) fn foreground_hold_budget() -> DrainBudget {
         max_frames,
         max_bytes,
         deadline,
+    }
+}
+
+#[cfg(test)]
+pub(crate) static TUNING_ENV_LOCK: std::sync::LazyLock<std::sync::Mutex<()>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(()));
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn commit_run_tuning_defaults_match_legacy_lane_width() {
+        let _guard = TUNING_ENV_LOCK.lock().unwrap();
+        std::env::remove_var("VOLTS_BOUNDED_COMMIT_RUNS");
+        std::env::remove_var("VOLTS_COMMIT_RUN_MAX_ITEMS");
+        std::env::remove_var("VOLTS_COMMIT_RUN_MAX_HOLD_US");
+        assert!(bounded_commit_runs());
+        assert_eq!(commit_run_max_items(), 16);
+        assert_eq!(commit_run_max_hold(), Duration::from_micros(500));
+    }
+
+    #[test]
+    fn commit_run_tuning_reads_env_independently() {
+        let _guard = TUNING_ENV_LOCK.lock().unwrap();
+        std::env::set_var("VOLTS_BOUNDED_COMMIT_RUNS", "0");
+        std::env::set_var("VOLTS_COMMIT_RUN_MAX_ITEMS", "7");
+        std::env::set_var("VOLTS_COMMIT_RUN_MAX_HOLD_US", "42");
+        assert!(!bounded_commit_runs());
+        assert_eq!(commit_run_max_items(), 7);
+        assert_eq!(commit_run_max_hold(), Duration::from_micros(42));
+        std::env::remove_var("VOLTS_BOUNDED_COMMIT_RUNS");
+        std::env::remove_var("VOLTS_COMMIT_RUN_MAX_ITEMS");
+        std::env::remove_var("VOLTS_COMMIT_RUN_MAX_HOLD_US");
     }
 }
