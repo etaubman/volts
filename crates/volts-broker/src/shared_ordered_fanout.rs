@@ -3,6 +3,8 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+#[cfg(not(test))]
+use std::sync::OnceLock;
 
 use crate::frame::ChangeBody;
 use crate::subscriber_delivery::{
@@ -17,7 +19,7 @@ pub(crate) enum FanoutMode {
     Shadow,
 }
 
-pub(crate) fn fanout_mode() -> FanoutMode {
+fn parse_fanout_mode() -> FanoutMode {
     match std::env::var("VOLTS_SHARED_ORDERED_FANOUT")
         .ok()
         .as_deref()
@@ -33,6 +35,18 @@ pub(crate) fn fanout_mode() -> FanoutMode {
         Some(other) if other.eq_ignore_ascii_case("false") || other == "0" => FanoutMode::Disabled,
         Some(other) if other.eq_ignore_ascii_case("shadow") => FanoutMode::Shadow,
         Some(_) => FanoutMode::Enabled,
+    }
+}
+
+pub(crate) fn fanout_mode() -> FanoutMode {
+    #[cfg(not(test))]
+    {
+        static MODE: OnceLock<FanoutMode> = OnceLock::new();
+        *MODE.get_or_init(parse_fanout_mode)
+    }
+    #[cfg(test)]
+    {
+        parse_fanout_mode()
     }
 }
 

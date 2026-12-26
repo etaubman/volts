@@ -55,6 +55,8 @@ use crate::subscriber_schedule::{slot_drain_runnable, slot_tick_work, Subscriber
 use crate::view_build::{RightSide, ViewBuild};
 mod direct_range_replay;
 mod memory_replay;
+#[allow(dead_code)]
+mod range_index;
 mod replay_config;
 mod replay_reference;
 mod replay_trace;
@@ -7450,6 +7452,70 @@ mod tests {
         clear_direct_range_replay_test_override();
         assert_eq!(whole, direct_on);
         assert_eq!(whole, direct_off);
+    }
+
+    #[test]
+    fn direct_replay_through_replace_patch_replace_matches_oracle() {
+        use replay_config::{
+            clear_direct_range_replay_test_override, force_direct_range_replay_for_test,
+        };
+        use volts_model::PatchOp;
+
+        let mut eng = engine(64);
+        put(
+            &mut eng,
+            "k",
+            json!({"status": "WORKING", "filled": 1, "region": "EMEA"}),
+            None,
+        );
+        let after = eng.committed_offset();
+        eng.write(
+            PreparedWrite::patch(
+                "k".into(),
+                1,
+                vec![PatchOp::Increment {
+                    field: "filled".into(),
+                    delta: 1,
+                }],
+                None,
+            ),
+            None,
+        )
+        .unwrap();
+        put(
+            &mut eng,
+            "k",
+            json!({"status": "FILLED", "filled": 99, "region": "EMEA"}),
+            None,
+        );
+
+        let whole = {
+            let opts = SubscribeOptions {
+                bookmark: Some(Bookmark::After(after)),
+                ..SubscribeOptions::default()
+            };
+            replay_frame_digest(
+                &eng.subscribe("whole".into(), Filter::match_all(), opts, "r", None, None)
+                    .unwrap()
+                    .into_iter()
+                    .map(|f| f.render().to_value())
+                    .collect::<Vec<_>>(),
+            )
+        };
+        force_direct_range_replay_for_test(true);
+        let direct_on = stepped_replay_digest(&mut eng, "patch-direct-on", after, 1);
+        force_direct_range_replay_for_test(false);
+        let direct_off = stepped_replay_digest(&mut eng, "patch-direct-off", after, 1);
+        clear_direct_range_replay_test_override();
+        assert_eq!(
+            whole, direct_on,
+            "direct replay must not skip PATCH offsets"
+        );
+        assert_eq!(whole, direct_off);
+        assert!(
+            whole.iter().any(|line| line.contains("UPSERT")),
+            "expected upsert frames after PATCH sequence"
+        );
     }
 
     #[test]
