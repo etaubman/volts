@@ -1664,7 +1664,8 @@ struct Session {
 /// Batched delivery on the session's normal lane while exactly one eligible subscription is active.
 struct SessionBatchHandoff {
     lane: Arc<WireQueueLane>,
-    active: bool,
+    /// Live updates are routed through [`Self::lane`] (after snapshot fence promotion).
+    promoted: bool,
 }
 
 /// Bounded drain of live frames after a slow-client kick.
@@ -1928,13 +1929,14 @@ impl DeliveryRx {
         if let Some(frame) = self.pending_normal.take() {
             return Some(frame);
         }
-        if let Some(frame) = self.batch.try_recv() {
+        if let Ok(frame) = self.critical.try_recv() {
             return Some(frame);
         }
-        self.critical
-            .try_recv()
-            .or_else(|_| self.normal.try_recv())
-            .ok()
+        // Legacy wire path leads the batch lane so snapshot-to-live promotion keeps FIFO order.
+        if let Ok(frame) = self.normal.try_recv() {
+            return Some(frame);
+        }
+        self.batch.try_recv()
     }
 
     fn byte_room(budget: &DrainBudget, slice: &DrainSlice) -> usize {
@@ -2020,6 +2022,14 @@ impl DeliveryRx {
             true,
         );
         if self.batch.is_active() {
+            Self::drain_queue(
+                &mut self.pending_normal,
+                &mut self.normal,
+                out,
+                &budget,
+                &mut slice,
+                false,
+            );
             while slice.frames < budget.max_frames {
                 let Some(frame) = WireQueueBatchRx::take_deferred_or_recv(
                     &mut self.pending_normal,
@@ -2189,7 +2199,26 @@ impl Session {
         let Some(batch) = &self.batch_handoff else {
             return false;
         };
-        batch.active && self.my_sids.is_empty()
+        batch.promoted && self.my_sids.is_empty()
+    }
+
+    fn session_batch_lane_candidate(
+        &self,
+        topic: &str,
+        wal: &Option<ReplayCursor>,
+        opts: &SubscribeOptions,
+        protected: bool,
+    ) -> bool {
+        wal.is_none()
+            && opts.bookmark.is_none()
+            && !protected
+            && !is_quote_topic(topic)
+            && !is_protected_topic(topic)
+            && !opts.delta
+            && opts.select.is_none()
+            && matches!(opts.delivery, DeliveryMode::EveryEvent)
+            && WireQueueLane::session_batch_globally_enabled()
+            && self.my_sids.is_empty()
     }
 
     fn ensure_batch_handoff(&mut self, queue_cap: usize) {
@@ -2200,21 +2229,80 @@ impl Session {
         let (lane, rx) = WireQueueLane::pair(queue_cap, hold_bytes);
         self.delivery_rx.batch.rx = Some(rx);
         self.delivery_rx.batch.lane = Some(lane.clone());
-        self.batch_handoff = Some(SessionBatchHandoff { lane, active: true });
+        self.batch_handoff = Some(SessionBatchHandoff {
+            lane,
+            promoted: false,
+        });
+    }
+
+    async fn drain_normal_delivery_fence(&mut self) {
+        while let Ok(frame) = self.delivery_rx.normal.try_recv() {
+            self.out.push(frame);
+        }
+        if !self.out.is_empty() {
+            self.flush().await;
+        }
+    }
+
+    async fn try_promote_batch_subscription(&mut self, sid: &str) {
+        if self.batch_handoff.as_ref().is_none_or(|b| b.promoted) {
+            return;
+        }
+        if self.my_sids.len() != 1 || !self.my_sids.contains(sid) {
+            return;
+        }
+        if self.catching_up.iter().any(|c| c.sid == sid) {
+            return;
+        }
+        let topic = match self.sid_topics.get(sid) {
+            Some(t) => t.clone(),
+            None => return,
+        };
+        if !WireQueueLane::session_batch_globally_enabled()
+            || is_protected_topic(&topic)
+            || is_quote_topic(&topic)
+        {
+            return;
+        }
+        let Some(eng) = self.state.topics.existing(Some(&topic)) else {
+            return;
+        };
+        let ready = {
+            let guard = eng.read().await;
+            guard.subscription_batch_promotion_ready(sid)
+        };
+        if !ready {
+            return;
+        }
+        self.drain_normal_delivery_fence().await;
+        let lane = self
+            .batch_handoff
+            .as_ref()
+            .expect("checked batch handoff")
+            .lane
+            .clone();
+        {
+            let mut guard = eng.write().await;
+            guard.replace_delivery_sink(sid, DeliverySink::WireQueue(lane.clone()));
+        }
+        lane.flush_staged(true);
+        if let Some(batch) = &mut self.batch_handoff {
+            batch.promoted = true;
+        }
     }
 
     async fn demote_batch_handoff(&mut self) {
         let Some(lane) = self
             .batch_handoff
             .as_ref()
-            .filter(|b| b.active)
+            .filter(|b| b.promoted)
             .map(|b| b.lane.clone())
         else {
             return;
         };
         lane.fence_legacy_only();
         if let Some(batch) = &mut self.batch_handoff {
-            batch.active = false;
+            batch.promoted = false;
         }
         let default_topic = self.state.topics.default_topic().to_string();
         for sid in self.my_sids.iter() {
@@ -2501,6 +2589,15 @@ impl Session {
     }
 
     /// Write `first` and the live frames ready behind it, up to one flush.
+    async fn maybe_promote_pending_batch(&mut self) {
+        if self.batch_handoff.as_ref().is_none_or(|b| b.promoted) {
+            return;
+        }
+        for sid in self.my_sids.iter().cloned().collect::<Vec<_>>() {
+            self.try_promote_batch_subscription(&sid).await;
+        }
+    }
+
     async fn deliver(&mut self, first: OutFrame) {
         self.out.push(first);
         let mut n = 1u64;
@@ -2516,6 +2613,18 @@ impl Session {
             .transmitted
             .fetch_add(n, Ordering::Relaxed);
         self.flush().await;
+        self.maybe_promote_pending_batch().await;
+        if self
+            .batch_handoff
+            .as_ref()
+            .is_some_and(|batch| batch.promoted)
+        {
+            self.batch_handoff
+                .as_ref()
+                .expect("batch handoff")
+                .lane
+                .flush_staged(true);
+        }
     }
 
     /// Write the protected-topic frames that are ready, between steps of longer work.
@@ -3825,14 +3934,13 @@ impl Session {
             self.demote_batch_handoff().await;
         }
         let live_batch_ok = wal.is_none() && !opts.snapshot;
-        if live_batch_ok
-            && self.my_sids.is_empty()
-            && !protected
-            && !is_quote_topic(&topic)
-            && !is_protected_topic(&topic)
-            && WireQueueLane::session_batch_globally_enabled()
-        {
+        if self.session_batch_lane_candidate(&topic, &wal, &opts, protected) {
             self.ensure_batch_handoff(self.state.delivery_queue_capacity);
+            if live_batch_ok {
+                if let Some(batch) = &mut self.batch_handoff {
+                    batch.promoted = true;
+                }
+            }
         }
         let sink = if protected {
             DeliverySink::Wire(self.critical_tx.clone())
@@ -3886,7 +3994,10 @@ impl Session {
                 held,
                 frames,
             }),
-            None => log_subscribed(&sid, &topic, frames, held, started),
+            None => {
+                log_subscribed(&sid, &topic, frames, held, started);
+                self.try_promote_batch_subscription(&sid).await;
+            }
         }
     }
 
@@ -3950,6 +4061,7 @@ impl Session {
                 if done {
                     self.flush().await;
                     log_subscribed(&c.sid, &c.topic, c.frames, c.held, c.started);
+                    self.try_promote_batch_subscription(&c.sid).await;
                 } else {
                     self.catching_up.push_back(c);
                 }

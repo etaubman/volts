@@ -1464,6 +1464,8 @@ pub struct Engine {
     replay_page_bytes: usize,
     /// Inside [`Engine::begin_wal_batch`]: journal entries are buffered, not yet written.
     wal_batch: bool,
+    /// Wire batch lanes touched during the open WAL hold (flushed in [`Engine::end_wal_batch`]).
+    hold_wire_lanes: Vec<Arc<crate::subscriber_delivery::WireQueueLane>>,
     /// See [`Engine::wal_sync_behind`].
     wal_behind: bool,
     /// Commit times over the replay window, for timestamp bookmarks.
@@ -1588,6 +1590,7 @@ impl Engine {
             durable: None,
             replay_page_bytes: REPLAY_PAGE_BYTES,
             wal_batch: false,
+            hold_wire_lanes: Vec::new(),
             wal_behind: false,
             commit_times: CommitTimes::default(),
             payloads: HashMap::new(),
@@ -2040,6 +2043,7 @@ impl Engine {
     /// acknowledge any of its commits, before releasing the topic lock.
     pub fn begin_wal_batch(&mut self) {
         self.wal_batch = self.durable.is_some();
+        self.hold_wire_lanes.clear();
         self.wal_behind = false;
     }
 
@@ -2048,9 +2052,12 @@ impl Engine {
     pub fn end_wal_batch(
         &mut self,
     ) -> Result<Option<volts_storage::journal::WalReceiptProgress>, VoltsError> {
-        if !std::mem::take(&mut self.wal_batch) {
+        if !self.wal_batch {
             return Ok(None);
         }
+        crate::subscriber_delivery::WireQueueLane::flush_hold_lanes(&self.hold_wire_lanes);
+        self.hold_wire_lanes.clear();
+        self.wal_batch = false;
         let Some(lane) = &self.durable else {
             return Ok(None);
         };
@@ -2298,14 +2305,52 @@ impl Engine {
 
     /// Swap the live sink for a session subscription (batch promotion/demotion fence).
     pub fn replace_delivery_sink(&mut self, sid: &str, sink: DeliverySink) {
-        if let Some(i) = self.slot_by_sid.get(sid).copied() {
-            if let Some(slot) = self.slots[i].as_mut() {
-                if let Some(old) = slot.sink.take() {
-                    old.flush_wire_queue();
-                }
-                slot.sink = Some(sink);
-            }
+        let Some(i) = self.slot_by_sid.get(sid).copied() else {
+            return;
+        };
+        let Some(slot) = self.slots[i].as_mut() else {
+            return;
+        };
+        if let Some(old) = slot.sink.take() {
+            old.flush_wire_queue();
         }
+        slot.sink = Some(sink);
+        let snapshot_active = slot.snapshot.is_some();
+        slot.fanout_eligible = SharedOrderedFanout::slot_eligible(
+            &self.topic_name,
+            &self.generation,
+            slot.is_view,
+            slot.delta,
+            slot.select.is_some(),
+            slot.conflate.is_some(),
+            snapshot_active,
+            &slot.slow,
+            &slot.sink,
+            slot.filter.is_match_all(),
+        );
+        self.shared_fanout
+            .register_slot(i, slot.wire_gen, slot.fanout_eligible);
+    }
+
+    /// Ready to promote a snapshot-first subscription onto the session batch lane.
+    pub fn subscription_batch_promotion_ready(&self, sid: &str) -> bool {
+        let Some(i) = self.slot_by_sid.get(sid).copied() else {
+            return false;
+        };
+        let Some(slot) = self.slots[i].as_ref() else {
+            return false;
+        };
+        crate::subscriber_delivery::session_batch_slot_ready(
+            &self.topic_name,
+            &self.generation,
+            slot.is_view,
+            slot.delta,
+            slot.select.is_some(),
+            slot.conflate.is_some(),
+            slot.snapshot.is_some(),
+            &slot.slow,
+            slot.filter.is_match_all(),
+        )
     }
 
     /// Latest commit on this topic, including changes hidden by a subscriber’s filter.
@@ -2390,7 +2435,7 @@ impl Engine {
     /// subscription the last call stopped at. `true` when some are left that could go now.
     fn drain_subscribers(&mut self, now: Instant) -> bool {
         let topic = self.topic_name.as_str();
-        let mut delivery = Delivery::new(topic, &self.counters);
+        let mut delivery = Delivery::new(topic, &self.counters, None);
         let mut frames_left = MAX_FRAMES_PER_TICK;
         let mut bytes_left = MAX_BACKLOG_DRAIN_BYTES_PER_TICK;
         let mut more = false;
@@ -3955,7 +4000,13 @@ impl Engine {
         let mut cut_image: Option<SharedPreimage> = None;
         let topic_name = self.topic_name.clone();
         let counters = self.counters.clone();
-        let mut delivery = Delivery::new(&topic_name, &counters);
+        let mut local_hold = Vec::new();
+        let hold_ref = if self.wal_batch {
+            Some(&mut local_hold)
+        } else {
+            None
+        };
+        let mut delivery = Delivery::new(&topic_name, &counters, hold_ref);
         let mut conflation_keys: Option<ConflationKeyCache> = None;
         // Subscriptions with one filter share its evaluation.
         let router = &self.router;
@@ -4010,6 +4061,13 @@ impl Engine {
         self.candidates = cands;
         self.shared_fanout.seal_open_block(false);
         self.flush_all_shared_fanout(&mut delivery);
+        drop(delivery);
+        if self.wal_batch {
+            crate::subscriber_delivery::WireQueueLane::merge_touch_lanes(
+                &mut self.hold_wire_lanes,
+                &local_hold,
+            );
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -4254,7 +4312,13 @@ impl Engine {
         let mut grouped_sum: Option<Arc<LazyChecksum>> = None;
         let mut encode_cache = ViewCutEncodeCache::default();
         let preimages = std::mem::take(&mut self.view_row_preimages);
-        let mut delivery = Delivery::new(&self.topic_name, &self.counters);
+        let mut local_hold = Vec::new();
+        let hold_ref = if self.wal_batch {
+            Some(&mut local_hold)
+        } else {
+            None
+        };
+        let mut delivery = Delivery::new(&self.topic_name, &self.counters, hold_ref);
         for &idx in &self.view_slots {
             let Some(slot) = self.slots.get_mut(idx).and_then(|s| s.as_mut()) else {
                 continue;
@@ -4334,6 +4398,13 @@ impl Engine {
             };
             slot.dseq += 1;
             deliver(slot, marker, &mut delivery);
+        }
+        drop(delivery);
+        if self.wal_batch {
+            crate::subscriber_delivery::WireQueueLane::merge_touch_lanes(
+                &mut self.hold_wire_lanes,
+                &local_hold,
+            );
         }
     }
 
@@ -4829,10 +4900,16 @@ struct Delivery<'a> {
     /// Deepest session queue seen, in frames.
     depth: Option<u64>,
     wire_flush: Vec<Arc<crate::subscriber_delivery::WireQueueLane>>,
+    /// When set, defer a forced lane seal until the owner hold ends (WAL batch).
+    hold_wire_lanes: Option<&'a mut Vec<Arc<crate::subscriber_delivery::WireQueueLane>>>,
 }
 
 impl<'a> Delivery<'a> {
-    fn new(topic: &'a str, counters: &'a Counters) -> Self {
+    fn new(
+        topic: &'a str,
+        counters: &'a Counters,
+        hold_wire_lanes: Option<&'a mut Vec<Arc<crate::subscriber_delivery::WireQueueLane>>>,
+    ) -> Self {
         Self {
             topic,
             counters,
@@ -4840,6 +4917,7 @@ impl<'a> Delivery<'a> {
             enqueued: 0,
             depth: None,
             wire_flush: Vec::new(),
+            hold_wire_lanes,
         }
     }
 
@@ -4854,8 +4932,12 @@ impl<'a> Delivery<'a> {
 
 impl Drop for Delivery<'_> {
     fn drop(&mut self) {
+        let defer_force = self.hold_wire_lanes.is_some();
         for lane in &self.wire_flush {
-            lane.flush_staged(true);
+            lane.flush_staged(!defer_force);
+        }
+        if let Some(hold) = &mut self.hold_wire_lanes {
+            crate::subscriber_delivery::WireQueueLane::merge_touch_lanes(hold, &self.wire_flush);
         }
         let add = |counter: &AtomicU64, n: u64| {
             if n > 0 {
@@ -5184,6 +5266,141 @@ mod tests {
         let (shared_a, shared_b) = run_fanout_pair("1");
         assert_eq!(legacy_a, shared_a);
         assert_eq!(legacy_b, shared_b);
+    }
+
+    #[test]
+    fn wal_batch_hold_seals_session_wire_lane_once() {
+        use crate::durable_lane::DurableLane;
+        std::env::set_var("VOLTS_SESSION_BATCH_HANDOFF", "1");
+        let tmp = tempfile::tempdir().expect("tmpdir");
+        let mut eng = engine(256);
+        eng.attach_durable(DurableLane::open(tmp.path(), "g", 1 << 20).unwrap());
+        let (lane, mut rx) = crate::subscriber_delivery::WireQueueLane::pair(
+            256,
+            crate::subscriber_delivery::DEFAULT_TOPIC_HOLD_BYTES,
+        );
+        let opts = SubscribeOptions {
+            snapshot: false,
+            slow_client: SlowClientPolicy::new(SlowClientAction::Disconnect, Some(4096)),
+            ..SubscribeOptions::default()
+        };
+        eng.subscribe(
+            "s".into(),
+            Filter::match_all(),
+            opts,
+            "r",
+            Some(DeliverySink::WireQueue(lane.clone())),
+            None,
+        )
+        .unwrap();
+        eng.begin_wal_batch();
+        for n in 0..16u64 {
+            eng.publish(format!("k{n}"), Some(json!({"n": n})), false, None, "p")
+                .unwrap();
+        }
+        eng.end_wal_batch().unwrap();
+        lane.flush_staged(true);
+        let items: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+        let batch_sizes: Vec<usize> = items
+            .iter()
+            .map(|i| match i {
+                crate::subscriber_delivery::WireQueueItem::Single(_) => 1,
+                crate::subscriber_delivery::WireQueueItem::Batch(b) => b.len(),
+            })
+            .collect();
+        assert_eq!(
+            batch_sizes.iter().sum::<usize>(),
+            16,
+            "items: {batch_sizes:?}"
+        );
+        assert!(
+            batch_sizes.iter().filter(|&&n| n >= 2).count() >= 1,
+            "expected multi-frame batch items, got {batch_sizes:?}"
+        );
+        std::env::remove_var("VOLTS_SESSION_BATCH_HANDOFF");
+    }
+
+    #[test]
+    fn snapshot_first_subscription_promotes_to_batch_lane_in_order() {
+        use crate::subscriber_delivery::WireQueueItem;
+        std::env::set_var("VOLTS_SESSION_BATCH_HANDOFF", "1");
+        let mut eng = engine(4096);
+        let (lane, mut batch_rx) = crate::subscriber_delivery::WireQueueLane::pair(
+            256,
+            crate::subscriber_delivery::DEFAULT_TOPIC_HOLD_BYTES,
+        );
+        let (wire_tx, mut wire_rx) = mpsc::channel(256);
+        let opts = SubscribeOptions {
+            slow_client: SlowClientPolicy::new(SlowClientAction::Disconnect, Some(4096)),
+            ..SubscribeOptions::default()
+        };
+        for n in 0..4u64 {
+            eng.publish(format!("k{n}"), Some(json!({"n": n})), false, None, "seed")
+                .unwrap();
+        }
+        let (_, mut scan) = eng
+            .subscribe_begin(
+                "reader".into(),
+                Filter::match_all(),
+                opts,
+                "r",
+                Some(DeliverySink::Wire(wire_tx)),
+                None,
+            )
+            .unwrap();
+        let Some(mut scan) = scan.take() else {
+            panic!("expected a stepped snapshot");
+        };
+        loop {
+            let (_, done) = eng.snapshot_step(&mut scan, 10_000).unwrap();
+            if done {
+                break;
+            }
+        }
+        while eng.tick(Instant::now()) {}
+        drain(&mut wire_rx);
+        assert!(
+            eng.subscription_batch_promotion_ready("reader"),
+            "snapshot and catch-up must finish before promotion"
+        );
+        eng.replace_delivery_sink("reader", DeliverySink::WireQueue(lane.clone()));
+        for n in 0..10u64 {
+            eng.publish(
+                format!("live{n}"),
+                Some(json!({"live": n})),
+                false,
+                None,
+                "live",
+            )
+            .unwrap();
+        }
+        lane.flush_staged(true);
+        let mut flat = Vec::new();
+        while let Ok(item) = batch_rx.try_recv() {
+            let frames = match item {
+                WireQueueItem::Single(f) => vec![f],
+                WireQueueItem::Batch(b) => b,
+            };
+            for f in frames {
+                let v = f.to_value();
+                if v["op"] == "UPSERT" {
+                    flat.extend(fanout_tuples(&[v]));
+                }
+            }
+        }
+        assert_eq!(flat.len(), 10);
+        let mut last_dseq = None;
+        for (i, row) in flat.iter().enumerate() {
+            assert_eq!(row.0, "reader");
+            assert_eq!(row.4, "UPSERT");
+            assert!(row.5.contains(&format!("\"live\":{i}")));
+            let dseq = row.2;
+            if let Some(prev) = last_dseq {
+                assert_eq!(dseq, prev + 1, "dseq must stay contiguous after promotion");
+            }
+            last_dseq = Some(dseq);
+        }
+        std::env::remove_var("VOLTS_SESSION_BATCH_HANDOFF");
     }
 
     #[test]
