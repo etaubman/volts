@@ -53,13 +53,21 @@ use crate::subscriber_delivery::{
 };
 use crate::subscriber_schedule::{slot_drain_runnable, slot_tick_work, SubscriberSchedule};
 use crate::view_build::{RightSide, ViewBuild};
+mod direct_range_replay;
 mod memory_replay;
+mod range_index;
+mod replay_config;
+mod replay_reference;
+mod replay_trace;
 use crate::view_filter;
+use direct_range_replay::capture_direct_chunk;
 use memory_replay::{
     build_memory_replay_frames, capture_memory_chunk, entry_memory_fast_eligible,
     subscription_memory_replay_fast, MemoryReplayOp, ReplayMembership, MEMORY_REPLAY_CHUNK_BYTES,
     MEMORY_REPLAY_SCAN_CHUNK,
 };
+use range_index::MemoryRangeIndex;
+use replay_config::direct_range_replay_enabled;
 use volts_storage::extras::{ProducerCheck, ProducerWindow, RowExtras, CLIENT_PRODUCER_PREFIX};
 use volts_storage::format::{EncodedJson, EntryExtras, JournalEntry, JournalOutcome};
 use volts_storage::partition::ShadowState;
@@ -333,6 +341,8 @@ pub struct ReplayCursor {
     membership: ReplayMembership,
     /// Bodies for the last captured volatile chunk, built on the next step after scanning.
     pending_memory_emit: Option<Vec<MemoryReplayOp>>,
+    /// Pre-built wire bodies from the in-memory range index (#171).
+    pending_direct_emit: Option<Vec<(&'static str, Arc<str>)>>,
     pending: Vec<PendingExit>,
     /// A page has been read, so running past retention is no longer the bookmark's fault.
     resumed: bool,
@@ -1622,6 +1632,8 @@ pub struct Engine {
     view_row_preimages: HashMap<Arc<str>, Option<Value>>,
     shared_fanout: SharedOrderedFanout,
     subscriber_schedule: SubscriberSchedule,
+    /// Pre-built session-independent replay bodies for match-all fast replay (#171).
+    memory_range_index: MemoryRangeIndex,
 }
 
 fn shared_delivery_foreground() -> Option<DrainBudget> {
@@ -1740,6 +1752,7 @@ impl Engine {
             view_row_preimages: HashMap::new(),
             shared_fanout: SharedOrderedFanout::default(),
             subscriber_schedule: SubscriberSchedule::default(),
+            memory_range_index: MemoryRangeIndex::default(),
         }
     }
 
@@ -2422,6 +2435,7 @@ impl Engine {
         self.state_epoch += 1;
         self.generation = new_generation;
         self.volatile_log = self.fresh_volatile_log();
+        self.memory_range_index.clear();
         self.slots.clear();
         self.live_subscriptions.store(0, Ordering::Release);
         self.free_slots.clear();
@@ -3593,6 +3607,26 @@ impl Engine {
             *emitted += 1;
         };
         let done = loop {
+            if let Some(mut bodies) = cursor.pending_direct_emit.take() {
+                let n = budget.min(bodies.len());
+                let pending = if n < bodies.len() {
+                    Some(bodies.split_off(n))
+                } else {
+                    None
+                };
+                for (op, body) in bodies {
+                    push_frame(op, body, &mut frames);
+                }
+                cursor.pending_direct_emit = pending;
+                budget = budget.saturating_sub(n);
+                if budget == 0 {
+                    break cursor.items.is_empty()
+                        && cursor.pending_memory_emit.is_none()
+                        && cursor.pending_direct_emit.is_none()
+                        && cursor.through >= cut;
+                }
+                continue;
+            }
             if let Some(mut ops) = cursor.pending_memory_emit.take() {
                 let n = budget.min(ops.len());
                 let pending = if n < ops.len() {
@@ -3609,6 +3643,7 @@ impl Engine {
                 if budget == 0 {
                     break cursor.items.is_empty()
                         && cursor.pending_memory_emit.is_none()
+                        && cursor.pending_direct_emit.is_none()
                         && cursor.through >= cut;
                 }
                 continue;
@@ -3620,6 +3655,7 @@ impl Engine {
                 if budget == 0 {
                     break cursor.items.is_empty()
                         && cursor.pending_memory_emit.is_none()
+                        && cursor.pending_direct_emit.is_none()
                         && cursor.through >= cut;
                 }
                 continue;
@@ -3640,6 +3676,9 @@ impl Engine {
                         ReplayPageLimits::from_output_bytes(self.replay_page_bytes),
                         cursor,
                     )?;
+                    if direct_range_replay_enabled() {
+                        replay_trace::note_wal_bridge_page();
+                    }
                     continue;
                 }
                 slot.dseq = dseq;
@@ -3654,6 +3693,42 @@ impl Engine {
             }
             if cursor.memory_fast_active(&filter, slot_delta, slot_select.is_some()) {
                 let scan_cap = 1.max(budget.min(MEMORY_REPLAY_SCAN_CHUNK));
+                let used_direct = direct_range_replay_enabled()
+                    && capture_direct_chunk(
+                        &self.memory_range_index,
+                        log,
+                        &mut cursor.membership,
+                        cursor.through,
+                        cut,
+                        scan_cap,
+                    )
+                    .map(|chunk| {
+                        cursor.through = if chunk.scanned > 0 {
+                            chunk.through
+                        } else if chunk.through == cut {
+                            cut
+                        } else {
+                            cursor.through
+                        };
+                        budget = budget.saturating_sub(chunk.scanned);
+                        if !chunk.frames.is_empty() {
+                            cursor.pending_direct_emit = Some(chunk.frames);
+                        }
+                        true
+                    })
+                    .unwrap_or(false);
+                if used_direct {
+                    if budget == 0 {
+                        break cursor.items.is_empty()
+                            && cursor.pending_memory_emit.is_none()
+                            && cursor.pending_direct_emit.is_none()
+                            && cursor.through >= cut;
+                    }
+                    continue;
+                }
+                if direct_range_replay_enabled() {
+                    replay_trace::note_legacy_fallback();
+                }
                 let chunk = capture_memory_chunk(
                     &mut cursor.membership,
                     log,
@@ -3700,6 +3775,7 @@ impl Engine {
                 if budget == 0 {
                     break cursor.items.is_empty()
                         && cursor.pending_memory_emit.is_none()
+                        && cursor.pending_direct_emit.is_none()
                         && cursor.through >= cut;
                 }
                 continue;
@@ -4061,6 +4137,7 @@ impl Engine {
         self.sow_index = SowIndexes::default();
         self.expiry_clear();
         self.volatile_log = self.fresh_volatile_log();
+        self.memory_range_index.clear();
         self.restore_extras(extras);
         Ok(())
     }
@@ -4252,6 +4329,13 @@ impl Engine {
             .saturating_add(key.len() as u64);
         self.volatile_log
             .append_with_payload(offset, mutation, entry_text, prev_version);
+        if direct_range_replay_enabled() {
+            if let Some(entry) = self.volatile_log.get(offset) {
+                self.memory_range_index.ingest_retained(entry);
+            }
+            self.memory_range_index
+                .trim_to_floor(self.volatile_log.retention_floor());
+        }
         self.apply_retention_bounds();
         let window_start = self.volatile_log.earliest_retained().unwrap_or(offset);
         self.commit_times.record(committed_at, offset, window_start);
@@ -5582,7 +5666,7 @@ mod tests {
 
     fn drain_wire_lane(
         lane: &std::sync::Arc<crate::subscriber_delivery::WireQueueLane>,
-        rx: &mut mpsc::Receiver<crate::subscriber_delivery::WireQueueItem>,
+        rx: &mut crate::subscriber_delivery::WireQueueHandoffRx,
     ) -> Vec<Value> {
         DeliverySink::WireQueue(lane.clone()).flush_wire_queue();
         let mut out = Vec::new();
@@ -7318,6 +7402,96 @@ mod tests {
             stepped.iter().any(|f| f["op"] == "REPLAY_END"),
             "stepped replay ends with REPLAY_END"
         );
+    }
+
+    fn stepped_replay_digest(eng: &mut Engine, sid: &str, after: u64, step: usize) -> Vec<String> {
+        let opts = SubscribeOptions {
+            bookmark: Some(Bookmark::After(after)),
+            ..SubscribeOptions::default()
+        };
+        let (begin, scan) = eng
+            .subscribe_begin(sid.into(), Filter::match_all(), opts, "r", None, None)
+            .unwrap();
+        let mut stepped: Vec<Value> = begin.into_iter().map(|f| f.render().to_value()).collect();
+        let mut scan = scan.expect("stepped replay");
+        loop {
+            let (out, done) = eng.snapshot_step(&mut scan, step).unwrap();
+            stepped.extend(out.into_iter().map(|f| f.render().to_value()));
+            if done {
+                break;
+            }
+        }
+        replay_frame_digest(&stepped)
+    }
+
+    #[test]
+    fn direct_range_replay_matches_legacy_oracle_with_switch_on_and_off() {
+        use replay_config::{
+            clear_direct_range_replay_test_override, force_direct_range_replay_for_test,
+        };
+        let mut eng = engine(20_000);
+        for i in 0..2_500u64 {
+            let key = format!("k{i:04}");
+            if i % 200 == 0 && i > 0 {
+                eng.publish(key, None, true, None, "d").unwrap();
+            } else {
+                put(&mut eng, &key, json!({"i": i}), None);
+            }
+        }
+        for round in 0..5u64 {
+            let key = format!("re{round}");
+            put(&mut eng, &key, json!({"round": round}), None);
+            eng.publish(key.clone(), None, true, None, "d").unwrap();
+            put(&mut eng, &key, json!({"round": round, "back": true}), None);
+        }
+        let after = eng.committed_offset() - 800;
+        let whole = {
+            let opts = SubscribeOptions {
+                bookmark: Some(Bookmark::After(after)),
+                ..SubscribeOptions::default()
+            };
+            replay_frame_digest(
+                &eng.subscribe("whole".into(), Filter::match_all(), opts, "r", None, None)
+                    .unwrap()
+                    .into_iter()
+                    .map(|f| f.render().to_value())
+                    .collect::<Vec<_>>(),
+            )
+        };
+        force_direct_range_replay_for_test(true);
+        let direct_on = stepped_replay_digest(&mut eng, "step-direct-on", after, 37);
+        force_direct_range_replay_for_test(false);
+        let direct_off = stepped_replay_digest(&mut eng, "step-direct-off", after, 37);
+        clear_direct_range_replay_test_override();
+        assert_eq!(whole, direct_on);
+        assert_eq!(whole, direct_off);
+    }
+
+    #[test]
+    fn wal_backed_replay_matches_direct_and_legacy_paths() {
+        use replay_config::{
+            clear_direct_range_replay_test_override, force_direct_range_replay_for_test,
+        };
+        let tmp = tempfile::TempDir::new().unwrap();
+        let mut eng = engine(48);
+        eng.attach_durable(DurableLane::open(tmp.path(), "g", 1 << 20).unwrap());
+        for i in 0..500u64 {
+            put(&mut eng, &format!("k{i}"), json!({"v": i}), None);
+        }
+        let floor = eng.volatile_log.earliest_retained().unwrap_or(1);
+        assert!(
+            floor > 80,
+            "volatile retention should have evicted early offsets"
+        );
+        let after = floor.saturating_sub(40);
+        let baseline = stepped_replay_digest(&mut eng, "wal-base", after, 23);
+        force_direct_range_replay_for_test(true);
+        let with_index = stepped_replay_digest(&mut eng, "wal-direct", after, 23);
+        force_direct_range_replay_for_test(false);
+        let without_index = stepped_replay_digest(&mut eng, "wal-legacy", after, 23);
+        clear_direct_range_replay_test_override();
+        assert_eq!(baseline, with_index);
+        assert_eq!(baseline, without_index);
     }
 
     #[test]

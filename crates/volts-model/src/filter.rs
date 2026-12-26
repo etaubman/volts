@@ -142,6 +142,16 @@ impl Filter {
         self.evaluate_src(&RowDoc { row, doc }).is_true()
     }
 
+    /// Evaluate SOW fields plus a [`crate::typed_slots::DocStorage`] sidecar.
+    pub fn matches_stored_doc(
+        &self,
+        row: &OrderRow,
+        document: Option<&crate::typed_slots::DocStorage>,
+    ) -> bool {
+        use crate::typed_slots::StoredRowDoc;
+        self.evaluate_src(&StoredRowDoc { row, document }).is_true()
+    }
+
     /// Evaluate against anything fields can be read from.
     pub fn matches_source<S: FieldSource + ?Sized>(&self, source: &S) -> bool {
         self.evaluate_src(source).is_true()
