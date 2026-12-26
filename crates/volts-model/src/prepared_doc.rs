@@ -53,15 +53,24 @@ fn is_scalar(v: &Value) -> bool {
     )
 }
 
+/// Compact JSON encoding for an object map without wrapping it in [`Value::Object`].
+pub fn encode_compact_object(
+    map: &Map<String, Value>,
+    specialized: bool,
+) -> serde_json::Result<String> {
+    if specialized {
+        if let Some(text) = try_encode_flat_object(map) {
+            return Ok(text);
+        }
+    }
+    serde_json::to_string(map)
+}
+
 /// Compact JSON encoding. When `specialized` is true and `value` is a flat object, use the
 /// direct object writer; otherwise delegate to Serde (same as `specialized == false`).
 pub fn encode_compact_json(value: &Value, specialized: bool) -> serde_json::Result<String> {
-    if specialized {
-        if let Value::Object(map) = value {
-            if let Some(text) = try_encode_flat_object(map) {
-                return Ok(text);
-            }
-        }
+    if let Value::Object(map) = value {
+        return encode_compact_object(map, specialized);
     }
     serde_json::to_string(value)
 }
@@ -141,6 +150,16 @@ mod tests {
         assert_eq!(prep.as_str(), reference);
         let prep_off = PreparedDocument::from_value(value, false).unwrap();
         assert_eq!(prep_off.as_str(), reference);
+    }
+
+    #[test]
+    fn encode_compact_object_matches_value_path() {
+        let map = json!({"a": 1, "b": "x"}).as_object().unwrap().clone();
+        for specialized in [false, true] {
+            let via_value = encode_compact_json(&Value::Object(map.clone()), specialized).unwrap();
+            let direct = encode_compact_object(&map, specialized).unwrap();
+            assert_eq!(direct, via_value);
+        }
     }
 
     #[test]

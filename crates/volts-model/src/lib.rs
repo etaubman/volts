@@ -101,7 +101,8 @@ pub use ordering::{verify_x14, StrongGroupSequencer};
 pub use partition::PartitionScheduler;
 pub use patch::{apply_patch_ops, PatchOp, RecordPatch};
 pub use prepared_doc::{
-    encode_compact_json, encode_reference, is_flat_json_object, PreparedDocument,
+    encode_compact_json, encode_compact_object, encode_reference, is_flat_json_object,
+    PreparedDocument,
 };
 pub use primary_table::PrimaryTable;
 pub use query::{

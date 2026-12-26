@@ -927,8 +927,8 @@ impl PreparedWrite {
         }
         let mut fields = body.clone();
         apply_row_fields(&mut fields, &row.key, row);
-        let Ok(encoded) = volts_model::encode_compact_json(
-            &Value::Object(fields.clone()),
+        let Ok(encoded) = volts_model::encode_compact_object(
+            &fields,
             crate::runtime_tuning::prepared_doc_enabled(),
         ) else {
             return 0;
