@@ -1539,11 +1539,15 @@ pub(crate) async fn commit_run(
         let wal_start = std::time::Instant::now();
         // Only successes in this hold depend on its buffered append. Keep earlier
         // holds and individual validation errors intact when reporting a flush failure.
-        if let Err(e) = eng.end_wal_batch() {
-            for (_, r) in results[first..].iter_mut().filter(|(_, r)| r.is_ok()) {
-                *r = Err(e.clone());
+        let wal_receipt = match eng.end_wal_batch() {
+            Ok(progress) => progress,
+            Err(e) => {
+                for (_, r) in results[first..].iter_mut().filter(|(_, r)| r.is_ok()) {
+                    *r = Err(e.clone());
+                }
+                None
             }
-        }
+        };
         if volts_instrument::pipeline_recording_enabled() {
             record_stage_instant(PublishPipelineStage::WalWrite, wal_start);
         }
@@ -1552,10 +1556,18 @@ pub(crate) async fn commit_run(
         if volts_instrument::pipeline_recording_enabled() {
             record_stage_instant(PublishPipelineStage::LockRelease, sync_start);
         }
-        if let Some(lane) = &lane {
-            // A flush may have advanced several offsets together. Recheck the
-            // watermarks outside the engine lock, including for duplicate writes
-            // whose original offset can precede this batch.
+        if let (Some(lane), Some(progress)) = (&lane, wal_receipt) {
+            // A flush may have advanced several offsets together. Classify from the
+            // partition-held snapshot; re-read if a background sync moved watermarks.
+            for ack in results[first..]
+                .iter_mut()
+                .filter_map(|(_, r)| r.as_mut().ok())
+            {
+                if let Some(offset) = ack.applied_offset() {
+                    ack.achieved = lane.receipt_level_for_offset(&progress, offset);
+                }
+            }
+        } else if let Some(lane) = &lane {
             let journal = lane.wal_sync_stats();
             for ack in results[first..]
                 .iter_mut()

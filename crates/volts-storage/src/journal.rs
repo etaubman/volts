@@ -95,6 +95,8 @@ pub struct JournalWriter {
     /// After ENOSPC (or equivalent) on prepare, stop retrying until rotation clears this.
     prepare_fail_closed: bool,
     rotation_stall: WalRotationStallStats,
+    /// Bumped when synced or written watermarks may have changed; pair with acquire loads.
+    progress_version: u64,
 }
 
 #[derive(Debug)]
@@ -145,6 +147,13 @@ impl SyncJob {
         }
         Ok(())
     }
+}
+
+/// Write and sync watermarks captured under the journal writer lock.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WalReceiptProgress {
+    pub stats: WalSyncStats,
+    pub version: u64,
 }
 
 /// One journal's write and sync progress.
@@ -315,7 +324,20 @@ impl JournalWriter {
             async_prepare: None,
             prepare_fail_closed: false,
             rotation_stall: WalRotationStallStats::default(),
+            progress_version: 1,
         })
+    }
+
+    fn bump_progress(&mut self) {
+        self.progress_version = self.progress_version.wrapping_add(1);
+    }
+
+    /// Coherent WAL watermarks for receipt classification while the writer is held.
+    pub fn receipt_progress_snapshot(&self) -> WalReceiptProgress {
+        WalReceiptProgress {
+            stats: self.sync_stats(),
+            version: self.progress_version,
+        }
     }
 
     /// Deferred mode holds appended records in memory until [`Self::write_buffered`] (or a
@@ -346,6 +368,7 @@ impl JournalWriter {
             return Err(e.into());
         }
         self.written_offset = self.buffered_offset;
+        self.bump_progress();
         Ok(())
     }
 
@@ -428,6 +451,7 @@ impl JournalWriter {
         self.pending_since = None;
         self.synced_offset = self.appended_through();
         self.submitted_offset = self.submitted_offset.max(self.synced_offset);
+        self.bump_progress();
         check(FailPoint::AfterSync)?;
         Ok(())
     }
@@ -486,6 +510,7 @@ impl JournalWriter {
                 // An inline sync can overtake a queued background job.
                 // A late completion must never move the durable offset back.
                 self.synced_offset = self.synced_offset.max(through);
+                self.bump_progress();
             }
             Err(e) => {
                 self.sync_failures += 1;
@@ -550,6 +575,7 @@ impl JournalWriter {
         self.pending_bytes = 0;
         self.sync_requested = false;
         self.last_flush = Instant::now();
+        self.bump_progress();
         Ok(Some(SyncJob { files, through }))
     }
 

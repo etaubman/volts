@@ -1967,8 +1967,17 @@ impl Engine {
     /// How durable the commit at `offset` is by now. Inside a journal batch nothing counts
     /// as written yet; whoever ends the batch asks again.
     fn receipt_at(&self, offset: u64) -> ReceiptLevel {
-        match &self.durable {
-            Some(lane) if !self.wal_batch => {
+        self.receipt_at_with_progress(offset, None)
+    }
+
+    fn receipt_at_with_progress(
+        &self,
+        offset: u64,
+        progress: Option<&volts_storage::journal::WalReceiptProgress>,
+    ) -> ReceiptLevel {
+        match (&self.durable, progress) {
+            (Some(lane), Some(p)) if !self.wal_batch => lane.receipt_level_for_offset(p, offset),
+            (Some(lane), None) if !self.wal_batch => {
                 ReceiptLevel::for_wal_offset(&lane.wal_sync_stats(), offset)
             }
             _ => ReceiptLevel::Applied,
@@ -1994,12 +2003,14 @@ impl Engine {
 
     /// Write the batch's journal entries. On failure the lane refuses further writes, and
     /// the batch's commits (already applied in memory) must be reported as failed.
-    pub fn end_wal_batch(&mut self) -> Result<(), VoltsError> {
+    pub fn end_wal_batch(
+        &mut self,
+    ) -> Result<Option<volts_storage::journal::WalReceiptProgress>, VoltsError> {
         if !std::mem::take(&mut self.wal_batch) {
-            return Ok(());
+            return Ok(None);
         }
         let Some(lane) = &self.durable else {
-            return Ok(());
+            return Ok(None);
         };
         let mut part = lane
             .partition
@@ -2008,7 +2019,9 @@ impl Engine {
         part.write_buffered()
             .map_err(|e| durable_write_error(e.to_string()))?;
         lane.note_written(&part);
-        Ok(())
+        let progress = part.wal_receipt_progress();
+        lane.publish_receipt_progress(progress.version);
+        Ok(Some(progress))
     }
 
     /// Whether, as of the last commit, unsynced writes are close to where the next one runs
@@ -3666,6 +3679,7 @@ impl Engine {
 
         let now = DurableLane::now_ns();
         let committed_at = commit_ns.unwrap_or(now);
+        let mut wal_receipt = None;
         if let Some(lane) = self.durable.clone() {
             let floor = self.volatile_log.retention_floor();
             let seq = match producer {
@@ -3711,6 +3725,11 @@ impl Engine {
                     self.payloads.insert(key.clone(), prev);
                 }
                 return Err(durable_write_error(e.to_string()));
+            }
+            let progress = part.wal_receipt_progress();
+            lane.publish_receipt_progress(progress.version);
+            if !self.wal_batch {
+                wal_receipt = Some(progress);
             }
             part.trim(floor);
         }
@@ -3808,7 +3827,11 @@ impl Engine {
             payload_bytes,
             self.sow_len() as u64,
         );
-        Ok(Ack::new(AckLevel::Applied, offset, self.receipt_at(offset)))
+        Ok(Ack::new(
+            AckLevel::Applied,
+            offset,
+            self.receipt_at_with_progress(offset, wal_receipt.as_ref()),
+        ))
     }
 
     fn fan_out(

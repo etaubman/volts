@@ -70,7 +70,7 @@ impl ReceiptLevel {
     pub fn for_wal_offset(stats: &crate::journal::WalSyncStats, offset: u64) -> Self {
         if stats.synced_through >= offset {
             Self::Durable
-        } else if stats.appended_through >= offset {
+        } else if stats.written_through >= offset {
             Self::Written
         } else {
             Self::Applied
@@ -364,6 +364,11 @@ impl DurablePartition {
 
     pub fn wal_sync_stats(&self) -> crate::journal::WalSyncStats {
         self.journal.sync_stats()
+    }
+
+    /// WAL watermarks for classifying receipts while the partition lock is held.
+    pub fn wal_receipt_progress(&self) -> crate::journal::WalReceiptProgress {
+        self.journal.receipt_progress_snapshot()
     }
 
     pub fn flush_wal(&mut self) -> Result<(), DurableError> {
