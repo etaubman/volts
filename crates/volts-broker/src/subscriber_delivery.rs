@@ -56,9 +56,8 @@ fn session_batch_handoff_enabled() -> bool {
         .as_deref()
         .map(str::trim)
     {
-        None | Some("") | Some("1") | Some("true") | Some("TRUE") | Some("yes") | Some("on") => {
-            true
-        }
+        None | Some("") => false,
+        Some("1") | Some("true") | Some("TRUE") | Some("yes") | Some("on") => true,
         Some("0") | Some("false") | Some("FALSE") | Some("no") | Some("off") => false,
         Some(other) => !other.eq_ignore_ascii_case("false") && other != "0",
     }
@@ -2452,6 +2451,15 @@ mod tests {
         while batch.try_recv().is_some() {}
         assert_eq!(lane.logical_depth(), 0);
         assert_eq!(batch.pending_len(), 0);
+    }
+
+    #[test]
+    fn session_batch_handoff_defaults_off() {
+        std::env::remove_var("VOLTS_SESSION_BATCH_HANDOFF");
+        assert!(!WireQueueLane::session_batch_globally_enabled());
+        std::env::set_var("VOLTS_SESSION_BATCH_HANDOFF", "1");
+        assert!(WireQueueLane::session_batch_globally_enabled());
+        std::env::remove_var("VOLTS_SESSION_BATCH_HANDOFF");
     }
 
     #[test]
