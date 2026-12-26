@@ -343,6 +343,7 @@ impl BrokerRuntime {
         if self.config.data_dir.is_none() {
             return;
         }
+        crate::wal_writer::ensure_started();
         if self.wal_flusher_started.swap(true, Ordering::SeqCst) {
             return;
         }
@@ -1553,14 +1554,20 @@ pub(crate) async fn commit_run(
         let wal_start = std::time::Instant::now();
         // Only successes in this hold depend on its buffered append. Keep earlier
         // holds and individual validation errors intact when reporting a flush failure.
-        let wal_receipt = match eng.end_wal_batch() {
-            Ok(progress) => progress,
-            Err(e) => {
+        let install = eng.end_wal_batch();
+        drop(eng);
+        let wal_receipt = match install {
+            None => Ok(None),
+            Some(handle) => Engine::finish_wal_install(handle).await.map_err(|e| {
                 for (_, r) in results[first..].iter_mut().filter(|(_, r)| r.is_ok()) {
                     *r = Err(e.clone());
                 }
-                None
-            }
+                e
+            }),
+        };
+        let wal_receipt = match wal_receipt {
+            Ok(p) => p,
+            Err(_) => None,
         };
         if volts_instrument::pipeline_recording_enabled() {
             record_stage_instant(PublishPipelineStage::WalWrite, wal_start);
@@ -1575,7 +1582,6 @@ pub(crate) async fn commit_run(
             }
         }
         let sync_start = std::time::Instant::now();
-        drop(eng);
         if volts_instrument::pipeline_recording_enabled() {
             record_stage_instant(PublishPipelineStage::LockRelease, sync_start);
         }

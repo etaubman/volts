@@ -16,6 +16,7 @@ pub struct StartupDiagnostics {
     pub hugepages_free: Option<u64>,
     /// Effective durable-lane WAL sync mode (not merely the env request).
     pub wal_sync_mode: &'static str,
+    pub dedicated_wal_writer: bool,
 }
 
 fn read_sysfs_u64(path: &str) -> Option<u64> {
@@ -72,6 +73,7 @@ pub fn collect_startup_diagnostics(has_data_dir: bool) -> StartupDiagnostics {
         hugepages_total: read_sysfs_u64("/proc/sys/vm/nr_hugepages"),
         hugepages_free: read_sysfs_u64("/sys/kernel/mm/hugepages/hugepages-2048kB/free_hugepages"),
         wal_sync_mode: effective_wal_diag(has_data_dir),
+        dedicated_wal_writer: volts_wal::dedicated_wal_writer_enabled(),
     }
 }
 

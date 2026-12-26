@@ -431,7 +431,9 @@ mod tests {
             volts_storage::partition::ReceiptLevel::for_wal_offset(&snap.stats, 1),
             volts_storage::partition::ReceiptLevel::Applied
         );
-        eng.end_wal_batch().unwrap();
+        if let Some(handle) = eng.end_wal_batch() {
+            crate::engine::Engine::finish_wal_install_blocking(handle).unwrap();
+        }
         let written = lane.partition.lock().unwrap().wal_receipt_progress();
         assert_eq!(written.stats.written_through, 1);
         assert_eq!(

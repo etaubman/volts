@@ -1,0 +1,13 @@
+[package]
+name = "volts-wal"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Dedicated WAL install queue and proven-prefix helpers (W1–W5)"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+volts-types = { path = "../volts-types" }
