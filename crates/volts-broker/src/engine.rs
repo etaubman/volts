@@ -30,7 +30,7 @@ use crate::doc::{self, apply_row_fields, IndexTouch, Prior, StoredDoc};
 use crate::durable_lane::DurableLane;
 use crate::frame::{
     delta_body_raw, json_string, remove_body, shared_u64_digits, splice, upsert_body,
-    upsert_body_raw, ChangeBody, LazyChecksum, OutFrame,
+    upsert_body_raw, ChangeBody, LazyChecksum, OutFrame, SubscriptionWireIdentity,
 };
 use crate::join_feed::{FeedCursor, FeedDelta, JoinFeed};
 use crate::metrics::Counters;
@@ -1356,6 +1356,8 @@ fn make_cut_preimage(
 #[derive(Debug)]
 struct SubSlot {
     sid: String,
+    /// Strong wire identity for this subscription generation; queued frames keep their own Arc.
+    wire: Arc<SubscriptionWireIdentity>,
     delivery_sid: Arc<str>,
     sid_json: Arc<str>,
     epoch: u32,
@@ -2754,6 +2756,7 @@ impl Engine {
             .unwrap_or(ShapeId::NONE);
         let slot = SubSlot {
             sid: sid.clone(),
+            wire: SubscriptionWireIdentity::new(sid_json.clone(), delivery_sid.clone(), epoch),
             delivery_sid,
             sid_json,
             epoch,
@@ -3169,11 +3172,9 @@ impl Engine {
                     } else {
                         body
                     };
-                    frames.push(PendingFrame::Ready(OutFrame::spliced(
+                    frames.push(PendingFrame::Ready(OutFrame::spliced_wire(
                         op,
-                        &slot.sid_json,
-                        &slot.delivery_sid,
-                        slot.epoch,
+                        slot.wire.clone(),
                         dseq,
                         body,
                     )));
@@ -4513,7 +4514,7 @@ fn emit_change(
 }
 
 fn change_frame(slot: &SubSlot, dseq: u64, change: ChangeBody, key: Arc<str>) -> OutFrame {
-    change.into_frame(&slot.sid_json, &slot.delivery_sid, slot.epoch, dseq, key)
+    change.into_frame_wire(&slot.wire, dseq, key)
 }
 
 /// Frames offered to subscribers for one commit, tick or scan. Counters that only describe
@@ -8203,6 +8204,103 @@ mod tests {
         eng.publish("hot".into(), None, true, None, "d").unwrap();
         assert!(!eng.payloads.contains_key("hot"));
         assert_eq!(eng.key_handle_count(), 0);
+    }
+
+    #[test]
+    fn live_delivery_skips_wire_identity_interner() {
+        use crate::frame::{
+            reset_wire_identity_intern_locks_for_test, wire_identity_intern_locks_for_test,
+        };
+
+        reset_wire_identity_intern_locks_for_test();
+        let mut eng = engine(512);
+        let filter = Filter::parse("/desk = 'A'").unwrap();
+        let (tx, mut rx) = mpsc::channel(256);
+        eng.subscribe(
+            "s".into(),
+            filter,
+            SubscribeOptions::default(),
+            "r",
+            Some(DeliverySink::Wire(tx)),
+            None,
+        )
+        .unwrap();
+        drain(&mut rx);
+        assert_eq!(wire_identity_intern_locks_for_test(), 0);
+        for n in 0..12u64 {
+            put(&mut eng, "hot", json!({"desk": "A", "n": n}), None);
+        }
+        let upserts = drain(&mut rx)
+            .into_iter()
+            .filter(|f| f["op"] == "UPSERT")
+            .count();
+        assert_eq!(upserts, 12);
+        assert_eq!(
+            wire_identity_intern_locks_for_test(),
+            0,
+            "live UPSERT frames must not take the wire interner"
+        );
+        eng.publish("hot".into(), None, true, None, "d").unwrap();
+        assert!(drain(&mut rx).iter().any(|f| f["op"] == "REMOVE"));
+        assert_eq!(wire_identity_intern_locks_for_test(), 0);
+    }
+
+    #[test]
+    fn slot_wire_survives_reuse_and_matches_legacy_frames() {
+        let mut eng = engine(512);
+        let sid = r#"s"注文\x"#;
+        let open = |eng: &mut Engine| {
+            eng.subscribe(
+                sid.into(),
+                Filter::match_all(),
+                SubscribeOptions::default(),
+                "r",
+                None,
+                None,
+            )
+            .unwrap();
+            eng.slot_by_sid[sid]
+        };
+        let idx = open(&mut eng);
+        let slot = eng.slots[idx].as_ref().unwrap();
+        let first = Arc::downgrade(&slot.wire);
+        let mut pending = Vec::new();
+        for (dseq, upsert) in [(9, true), (10, false), (u64::MAX, true)] {
+            let body = if upsert {
+                upsert_body(7, r#""k""#, &json!({"n": 1}), true)
+            } else {
+                remove_body(7, r#""k""#, "DELETE")
+            };
+            let change = ChangeBody {
+                offset: 7,
+                upsert,
+                delta: upsert,
+                body,
+            };
+            let legacy = change.clone().into_frame(
+                &slot.sid_json,
+                &slot.delivery_sid,
+                slot.epoch,
+                dseq,
+                "k".into(),
+            );
+            let frame = change_frame(slot, dseq, change, "k".into());
+            assert_eq!(frame.delivery_sid(), Some(sid));
+            assert_eq!(frame.change_key(), legacy.change_key());
+            assert_eq!(frame.offset(), legacy.offset());
+            assert_eq!(frame.is_delta(), legacy.is_delta());
+            assert_eq!(frame.len(), legacy.len());
+            pending.push((frame, legacy.into_text()));
+        }
+        assert_eq!(first.strong_count(), 1 + pending.len());
+        assert!(eng.unsubscribe(sid, 1).unwrap().is_some());
+        assert_eq!(open(&mut eng), idx);
+        let next = &eng.slots[idx].as_ref().unwrap().wire;
+        assert!(!Arc::ptr_eq(next, &first.upgrade().unwrap()));
+        for (frame, expected) in pending {
+            assert_eq!(frame.into_text(), expected);
+        }
+        assert!(first.upgrade().is_none());
     }
 
     #[test]
