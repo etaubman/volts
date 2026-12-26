@@ -21,10 +21,9 @@ impl PreparedDocument {
         Ok(Self { text })
     }
 
-    /// Encode `value` once and verify the result is a single JSON value.
+    /// Encode `value` once. Output is valid JSON by construction (no re-parse on the hot path).
     pub fn from_value(value: &Value, specialized: bool) -> serde_json::Result<Self> {
         let text = encode_compact_json(value, specialized)?;
-        serde_json::from_str::<&serde_json::value::RawValue>(&text)?;
         Ok(Self { text: text.into() })
     }
 
@@ -81,13 +80,13 @@ pub fn encode_reference(value: &impl Serialize) -> serde_json::Result<String> {
 }
 
 fn try_encode_flat_object(map: &Map<String, Value>) -> Option<String> {
-    if !map.values().all(is_scalar) {
-        return None;
-    }
-    let mut out = Vec::with_capacity(flat_object_capacity_hint(map));
+    let mut out = Vec::new();
     out.push(b'{');
     let mut first = true;
     for (key, val) in map {
+        if !is_scalar(val) {
+            return None;
+        }
         if !first {
             out.push(b',');
         } else {
@@ -99,33 +98,6 @@ fn try_encode_flat_object(map: &Map<String, Value>) -> Option<String> {
     }
     out.push(b'}');
     String::from_utf8(out).ok()
-}
-
-fn flat_object_capacity_hint(map: &Map<String, Value>) -> usize {
-    let mut bytes = 2usize.saturating_add(map.len().saturating_sub(1));
-    for (k, v) in map {
-        bytes = bytes
-            .saturating_add(4)
-            .saturating_add(k.len())
-            .saturating_add(scalar_hint(v));
-    }
-    bytes
-}
-
-fn scalar_hint(v: &Value) -> usize {
-    match v {
-        Value::Null => 4,
-        Value::Bool(b) => {
-            if *b {
-                4
-            } else {
-                5
-            }
-        }
-        Value::Number(n) => n.to_string().len(),
-        Value::String(s) => s.len().saturating_mul(2).saturating_add(2),
-        _ => 32,
-    }
 }
 
 #[cfg(test)]

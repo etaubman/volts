@@ -60,7 +60,10 @@ use crate::principal::{PositiveGrantCache, PublishHotCache};
 use crate::projection::FieldSelect;
 use crate::reader_isolation::ReaderIsolation;
 use crate::replication::ReplicationState;
-use crate::runtime_tuning::ws_ready_prefix_batch;
+use crate::runtime_tuning::{
+    dedicated_topic_owner_enabled, topic_owner_turn_max_bytes, topic_owner_turn_max_items,
+    ws_ready_prefix_batch,
+};
 use crate::service_state::ServiceState;
 use crate::stage_trace::StageTraceHub;
 use crate::subscriber_delivery::{
@@ -1529,6 +1532,17 @@ pub(crate) async fn commit_run(
     while writes.len() > 0 {
         let first = results.len();
         let mut bytes = 0;
+        let mut writes_in_hold = 0usize;
+        let hold_byte_cap = if dedicated_topic_owner_enabled() {
+            topic_owner_turn_max_bytes()
+        } else {
+            MAX_HOLD_BYTES
+        };
+        let hold_write_cap = if dedicated_topic_owner_enabled() {
+            topic_owner_turn_max_items()
+        } else {
+            usize::MAX
+        };
         let mut eng = engine.write().await;
         let started = Instant::now();
         let lane = eng.durable_lane().cloned();
@@ -1540,7 +1554,9 @@ pub(crate) async fn commit_run(
             let producer = w.producer.as_ref().map(|(id, seq)| (id.as_str(), *seq));
             results.push((w.rid, w.write.and_then(|write| eng.write(write, producer))));
             bytes += w.bytes;
-            if bytes >= MAX_HOLD_BYTES
+            writes_in_hold += 1;
+            if bytes >= hold_byte_cap
+                || writes_in_hold >= hold_write_cap
                 || started.elapsed() >= topic_commit_hold_time()
                 || eng.wal_sync_behind()
             {

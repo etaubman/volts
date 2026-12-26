@@ -40,8 +40,9 @@ use crate::projection::{
 };
 use crate::routing::SubscriptionRouter;
 use crate::runtime_tuning::{
-    bounded_commit_runs, commit_run_max_hold, commit_run_max_items, foreground_hold_budget,
-    ready_only_scheduling, shared_foreground_budget,
+    bounded_commit_runs, commit_run_max_hold, commit_run_max_items, dedicated_topic_owner_enabled,
+    foreground_hold_budget, ready_only_scheduling, shared_foreground_budget,
+    topic_owner_turn_max_hold, topic_owner_turn_max_items,
 };
 use crate::shared_ordered_fanout::{
     fanout_mode, policy_is_non_lossy, FanoutMode, SharedChangeEntry, SharedOrderedFanout,
@@ -55,6 +56,7 @@ use crate::subscriber_schedule::{slot_drain_runnable, slot_tick_work, Subscriber
 use crate::view_build::{RightSide, ViewBuild};
 mod direct_range_replay;
 mod memory_replay;
+#[allow(dead_code)]
 mod range_index;
 mod replay_config;
 mod replay_reference;
@@ -66,7 +68,6 @@ use memory_replay::{
     subscription_memory_replay_fast, MemoryReplayOp, ReplayMembership, MEMORY_REPLAY_CHUNK_BYTES,
     MEMORY_REPLAY_SCAN_CHUNK,
 };
-use range_index::MemoryRangeIndex;
 use replay_config::direct_range_replay_enabled;
 use volts_storage::extras::{ProducerCheck, ProducerWindow, RowExtras, CLIENT_PRODUCER_PREFIX};
 use volts_storage::format::{EncodedJson, EntryExtras, JournalEntry, JournalOutcome};
@@ -737,7 +738,9 @@ pub(crate) fn i5_lane_input_may_speculate(bytes: usize) -> bool {
 
 /// Fused runs per topic-lane recv when bounded commit runs are on (issue #151).
 pub(crate) fn topic_lane_recv_limit() -> usize {
-    if bounded_commit_runs() {
+    if dedicated_topic_owner_enabled() {
+        topic_owner_turn_max_items()
+    } else if bounded_commit_runs() {
         commit_run_max_items()
     } else {
         crate::topic_commit::MAX_COMBINED_SESSIONS
@@ -746,7 +749,9 @@ pub(crate) fn topic_lane_recv_limit() -> usize {
 
 /// Topic-lock hold duration for `commit_run` slices (legacy default 500 µs).
 pub(crate) fn topic_commit_hold_time() -> Duration {
-    if bounded_commit_runs() {
+    if dedicated_topic_owner_enabled() {
+        topic_owner_turn_max_hold()
+    } else if bounded_commit_runs() {
         commit_run_max_hold()
     } else {
         Duration::from_micros(500)
@@ -1634,8 +1639,6 @@ pub struct Engine {
     view_row_preimages: HashMap<Arc<str>, Option<Value>>,
     shared_fanout: SharedOrderedFanout,
     subscriber_schedule: SubscriberSchedule,
-    /// Pre-built session-independent replay bodies for match-all fast replay (#171).
-    memory_range_index: MemoryRangeIndex,
 }
 
 fn shared_delivery_foreground() -> Option<DrainBudget> {
@@ -1755,7 +1758,6 @@ impl Engine {
             view_row_preimages: HashMap::new(),
             shared_fanout: SharedOrderedFanout::default(),
             subscriber_schedule: SubscriberSchedule::default(),
-            memory_range_index: MemoryRangeIndex::default(),
         }
     }
 
@@ -2441,7 +2443,6 @@ impl Engine {
         self.state_epoch += 1;
         self.generation = new_generation;
         self.volatile_log = self.fresh_volatile_log();
-        self.memory_range_index.clear();
         self.slots.clear();
         self.live_subscriptions.store(0, Ordering::Release);
         self.free_slots.clear();
@@ -3701,7 +3702,6 @@ impl Engine {
                 let scan_cap = 1.max(budget.min(MEMORY_REPLAY_SCAN_CHUNK));
                 let used_direct = direct_range_replay_enabled()
                     && capture_direct_chunk(
-                        &self.memory_range_index,
                         log,
                         &mut cursor.membership,
                         cursor.through,
@@ -4143,7 +4143,6 @@ impl Engine {
         self.sow_index = SowIndexes::default();
         self.expiry_clear();
         self.volatile_log = self.fresh_volatile_log();
-        self.memory_range_index.clear();
         self.restore_extras(extras);
         Ok(())
     }
@@ -4335,13 +4334,6 @@ impl Engine {
             .saturating_add(key.len() as u64);
         self.volatile_log
             .append_with_payload(offset, mutation, entry_text, prev_version);
-        if direct_range_replay_enabled() {
-            if let Some(entry) = self.volatile_log.get(offset) {
-                self.memory_range_index.ingest_retained(entry);
-            }
-            self.memory_range_index
-                .trim_to_floor(self.volatile_log.retention_floor());
-        }
         self.apply_retention_bounds();
         let window_start = self.volatile_log.earliest_retained().unwrap_or(offset);
         self.commit_times.record(committed_at, offset, window_start);
@@ -7477,6 +7469,70 @@ mod tests {
         clear_direct_range_replay_test_override();
         assert_eq!(whole, direct_on);
         assert_eq!(whole, direct_off);
+    }
+
+    #[test]
+    fn direct_replay_through_replace_patch_replace_matches_oracle() {
+        use replay_config::{
+            clear_direct_range_replay_test_override, force_direct_range_replay_for_test,
+        };
+        use volts_model::PatchOp;
+
+        let mut eng = engine(64);
+        put(
+            &mut eng,
+            "k",
+            json!({"status": "WORKING", "filled": 1, "region": "EMEA"}),
+            None,
+        );
+        let after = eng.committed_offset();
+        eng.write(
+            PreparedWrite::patch(
+                "k".into(),
+                1,
+                vec![PatchOp::Increment {
+                    field: "filled".into(),
+                    delta: 1,
+                }],
+                None,
+            ),
+            None,
+        )
+        .unwrap();
+        put(
+            &mut eng,
+            "k",
+            json!({"status": "FILLED", "filled": 99, "region": "EMEA"}),
+            None,
+        );
+
+        let whole = {
+            let opts = SubscribeOptions {
+                bookmark: Some(Bookmark::After(after)),
+                ..SubscribeOptions::default()
+            };
+            replay_frame_digest(
+                &eng.subscribe("whole".into(), Filter::match_all(), opts, "r", None, None)
+                    .unwrap()
+                    .into_iter()
+                    .map(|f| f.render().to_value())
+                    .collect::<Vec<_>>(),
+            )
+        };
+        force_direct_range_replay_for_test(true);
+        let direct_on = stepped_replay_digest(&mut eng, "patch-direct-on", after, 1);
+        force_direct_range_replay_for_test(false);
+        let direct_off = stepped_replay_digest(&mut eng, "patch-direct-off", after, 1);
+        clear_direct_range_replay_test_override();
+        assert_eq!(
+            whole, direct_on,
+            "direct replay must not skip PATCH offsets"
+        );
+        assert_eq!(whole, direct_off);
+        assert!(
+            whole.iter().any(|line| line.contains("UPSERT")),
+            "expected upsert frames after PATCH sequence"
+        );
     }
 
     #[test]
