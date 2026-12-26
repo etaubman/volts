@@ -5,7 +5,8 @@
 //! candidate. Frames are pre-serialized text; slow subscribers never block the publisher.
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -47,7 +48,13 @@ use crate::subscriber_delivery::{
     HoldBudget, SlowClientKick, SlowClientPolicy, SlowClientState, SlowOutcome, SubscriberOutbound,
 };
 use crate::view_build::{RightSide, ViewBuild};
+mod memory_replay;
 use crate::view_filter;
+use memory_replay::{
+    build_memory_replay_frames, capture_memory_chunk, entry_memory_fast_eligible,
+    subscription_memory_replay_fast, MemoryReplayOp, ReplayMembership, MEMORY_REPLAY_CHUNK_BYTES,
+    MEMORY_REPLAY_SCAN_CHUNK,
+};
 use volts_storage::extras::{ProducerCheck, ProducerWindow, RowExtras, CLIENT_PRODUCER_PREFIX};
 use volts_storage::format::{EncodedJson, EntryExtras, JournalEntry, JournalOutcome};
 use volts_storage::partition::ShadowState;
@@ -318,22 +325,31 @@ pub struct ReplayCursor {
     /// Size of the bodies in `items`.
     bytes: usize,
     through: u64,
-    /// Filter membership of keys touched in the replay window.
-    held: HashMap<Arc<str>, bool>,
+    membership: ReplayMembership,
+    /// Bodies for the last captured volatile chunk, built on the next step after scanning.
+    pending_memory_emit: Option<Vec<MemoryReplayOp>>,
     pending: Vec<PendingExit>,
     /// A page has been read, so running past retention is no longer the bookmark's fault.
     resumed: bool,
+    /// Volatile-log capture uses match-all removal tracking and deferred framing.
+    memory_fast: bool,
     /// Resumable physical position in the WAL for the next page (when contiguous).
     pub(crate) wal_scan: Option<volts_storage::journal::WalScanCursor>,
 }
 
 impl ReplayCursor {
     /// Begin scanning strictly after the last offset already consumed.
-    pub fn starting_at(after: u64) -> Self {
+    pub fn starting_at(after: u64, memory_fast: bool) -> Self {
         Self {
             through: after,
+            membership: ReplayMembership::for_subscription(memory_fast),
+            memory_fast,
             ..Default::default()
         }
+    }
+
+    fn memory_fast_active(&self, filter: &Filter, slot_delta: bool, slot_select: bool) -> bool {
+        self.memory_fast && subscription_memory_replay_fast(filter, slot_delta, slot_select)
     }
 
     /// Last offset examined. Filtered-out entries can advance this position
@@ -359,18 +375,7 @@ impl ReplayCursor {
 
     /// Update membership for `key`, allocating storage only on first touch.
     fn set_held(&mut self, key: &str, held: bool) -> Option<bool> {
-        use std::collections::hash_map::Entry;
-        match self.held.entry(Arc::from(key)) {
-            Entry::Vacant(e) => {
-                e.insert(held);
-                None
-            }
-            Entry::Occupied(mut e) => {
-                let prev = *e.get();
-                *e.get_mut() = held;
-                Some(prev)
-            }
-        }
+        self.membership.set_general(key, held)
     }
 
     fn offer(
@@ -387,15 +392,19 @@ impl ReplayCursor {
         };
         let key_json = json_string(key);
         if mutation.is_removal() {
-            let held = match self.set_held(key, false) {
-                Some(held) => held,
-                // A removal journals the removed document, which is the key's state at
-                // the bookmark; without one, err toward a REMOVE (a no-op for the client).
-                None => {
-                    filter.is_match_all()
-                        || payload
-                            .and_then(|t| serde_json::from_str::<Value>(t).ok())
-                            .is_none_or(|doc| doc_matches(filter, key, &doc))
+            let held = if filter.is_match_all() && self.membership.match_all_fast_active() {
+                self.membership.match_all_remove(key)
+            } else {
+                match self.set_held(key, false) {
+                    Some(held) => held,
+                    // A removal journals the removed document, which is the key's state at
+                    // the bookmark; without one, err toward a REMOVE (a no-op for the client).
+                    None => {
+                        filter.is_match_all()
+                            || payload
+                                .and_then(|t| serde_json::from_str::<Value>(t).ok())
+                                .is_none_or(|doc| doc_matches(filter, key, &doc))
+                    }
                 }
             };
             if held {
@@ -432,7 +441,11 @@ impl ReplayCursor {
             },
         };
         if filter.matches_doc(row, doc) {
-            self.set_held(key, true);
+            if filter.is_match_all() && self.membership.match_all_fast_active() {
+                self.membership.match_all_upsert(key);
+            } else {
+                self.set_held(key, true);
+            }
             let body = match (payload, doc) {
                 (Some(t), _) => upsert_body_raw(offset, &key_json, t, false),
                 (_, Some(doc)) => upsert_body(offset, &key_json, doc, false),
@@ -476,21 +489,30 @@ impl ReplayCursor {
         }
     }
 
-    /// The first `n` replay items as `UPSERT`/`REMOVE` bodies, removed from the cursor
-    /// (exits must be resolved first).
-    fn take_frames(&mut self, n: usize) -> Vec<(&'static str, Arc<str>)> {
+    /// Drain `n` input items. An unresolved placeholder consumes budget but emits no frame.
+    fn drain_frames(&mut self, n: usize, mut emit: impl FnMut(&'static str, Arc<str>)) {
         debug_assert!(self.pending.is_empty());
         let n = n.min(self.items.len());
-        let bytes = &mut self.bytes;
-        self.items
-            .drain(..n)
-            .inspect(|item| *bytes -= item.kind.size())
-            .filter_map(|item| match item.kind {
-                ReplayKind::Upsert(body) => Some(("UPSERT", body)),
-                ReplayKind::Remove(body) => Some(("REMOVE", body)),
-                ReplayKind::Unresolved => None,
-            })
-            .collect()
+        for item in self.items.drain(..n) {
+            self.bytes -= item.kind.size();
+            match item.kind {
+                ReplayKind::Upsert(body) => emit("UPSERT", body),
+                ReplayKind::Remove(body) => emit("REMOVE", body),
+                ReplayKind::Unresolved => {}
+            }
+        }
+    }
+
+    #[cfg(test)]
+    fn take_frames(&mut self, n: usize) -> Vec<(&'static str, Arc<str>)> {
+        let mut frames = Vec::new();
+        self.drain_frames(n, |op, body| frames.push((op, body)));
+        frames
+    }
+
+    #[cfg(test)]
+    fn membership_len(&self) -> usize {
+        self.membership.general_len()
     }
 
     /// Replayed `UPSERT`/`REMOVE` bodies in order (resolved exits only).
@@ -680,6 +702,8 @@ fn replay_page(
 pub(crate) const WIDE_REPLACE_MIN_BYTES: usize = 256;
 /// Upper bound for speculative wide full-row encoding (I5).
 pub(crate) const WIDE_REPLACE_MAX_BYTES: usize = 64 * 1024;
+/// Admit frame bytes below this to bypass speculative encoding (lab control; not validation).
+pub(crate) const I5_INPUT_SKIP_BYTES: usize = 320;
 
 /// Cheap gate before cloning payload fields for I5 (on by default; see `i5-preencode-ungated`).
 pub(crate) fn i5_small_row_gate_enabled() -> bool {
@@ -691,12 +715,74 @@ pub(crate) fn i5_wide_preencode_enabled() -> bool {
     !cfg!(feature = "i5-preencode-off")
 }
 
-fn wide_row_fields_json_len(key: &str, row: &OrderRow) -> usize {
-    let mut fields = serde_json::Map::new();
-    apply_row_fields(&mut fields, key, row);
-    serde_json::to_string(&fields)
-        .map(|s| s.len())
-        .unwrap_or(WIDE_REPLACE_MIN_BYTES)
+/// O(1) frame-size check before the lane reserves speculative credits (I5).
+pub(crate) fn i5_lane_input_may_speculate(bytes: usize) -> bool {
+    bytes >= I5_INPUT_SKIP_BYTES
+}
+
+fn json_string_encoded_len(s: &str) -> usize {
+    let mut len = 2;
+    for c in s.chars() {
+        len += match c {
+            '"' | '\\' => 2,
+            c if c.is_control() => 6,
+            c => c.len_utf8(),
+        }
+    }
+    len
+}
+
+fn json_value_encoded_len(value: &Value) -> usize {
+    struct Count(usize);
+    impl Write for Count {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0 += buf.len();
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut count = Count(0);
+    let _ = serde_json::to_writer(&mut count, value);
+    count.0
+}
+
+fn merged_row_field_value(
+    key: &str,
+    row: &OrderRow,
+    body: &serde_json::Map<String, Value>,
+    field: &str,
+) -> Value {
+    match field {
+        "orderId" => Value::String(key.to_string()),
+        "filled" => Value::String(row.filled_qty().to_string()),
+        "status" => Value::String(row.status.clone()),
+        "region" => Value::String(row.region.clone()),
+        other => body.get(other).cloned().unwrap_or(Value::Null),
+    }
+}
+
+/// Exact compact JSON length of `body` with authoritative row fields applied (no allocations).
+fn estimated_merged_row_json_len(
+    key: &str,
+    row: &OrderRow,
+    body: &serde_json::Map<String, Value>,
+) -> usize {
+    let mut keys = BTreeSet::new();
+    keys.extend(body.keys().map(|k| k.as_str()));
+    keys.extend(["orderId", "filled", "status", "region"]);
+    let mut len = 2;
+    let mut first = true;
+    for field in keys {
+        if !first {
+            len += 1;
+        }
+        first = false;
+        len += json_string_encoded_len(field) + 1;
+        len += json_value_encoded_len(&merged_row_field_value(key, row, body, field));
+    }
+    len
 }
 
 fn merged_row_below_wide_min(
@@ -704,10 +790,7 @@ fn merged_row_below_wide_min(
     row: &OrderRow,
     body: &serde_json::Map<String, Value>,
 ) -> bool {
-    let body_len = serde_json::to_string(body)
-        .map(|s| s.len())
-        .unwrap_or(WIDE_REPLACE_MIN_BYTES);
-    body_len.saturating_add(wide_row_fields_json_len(key, row)) < WIDE_REPLACE_MIN_BYTES
+    estimated_merged_row_json_len(key, row, body) < WIDE_REPLACE_MIN_BYTES
 }
 
 /// Normalize+encode done before the topic lock for a wide full-row replacement.
@@ -811,16 +894,23 @@ impl PreparedWrite {
         let Some(Value::Object(body)) = self.data.as_ref() else {
             return 0;
         };
-        if i5_small_row_gate_enabled() && merged_row_below_wide_min(&row.key, row, body) {
+        if i5_small_row_gate_enabled() {
+            let est = estimated_merged_row_json_len(&row.key, row, body);
+            if !(WIDE_REPLACE_MIN_BYTES..=WIDE_REPLACE_MAX_BYTES).contains(&est) {
+                return 0;
+            }
+        } else if merged_row_below_wide_min(&row.key, row, body) {
             return 0;
         }
         let mut fields = body.clone();
         apply_row_fields(&mut fields, &row.key, row);
-        let size = serde_json::to_string(&fields).map(|s| s.len()).unwrap_or(0);
-        if !(WIDE_REPLACE_MIN_BYTES..=WIDE_REPLACE_MAX_BYTES).contains(&size) {
+        let Ok(encoded) = serde_json::to_string(&fields) else {
+            return 0;
+        };
+        if !(WIDE_REPLACE_MIN_BYTES..=WIDE_REPLACE_MAX_BYTES).contains(&encoded.len()) {
             return 0;
         }
-        let doc = encode_row_fields(fields.clone());
+        let doc = StoredDoc::restored(Value::Object(fields.clone()), encoded.into());
         let charged = doc.text.len();
         self.wide_preencode = Some(WideReplaceCandidate { fields, doc });
         charged
@@ -840,11 +930,23 @@ impl PreparedWrite {
     fn take_wide_preencode(&mut self) -> Option<WideReplaceCandidate> {
         self.wide_preencode.take()
     }
+
+    pub(crate) fn i5_may_speculate(&self) -> bool {
+        let row = match &self.mutation {
+            StateMutation::Replace(row) => row,
+            StateMutation::ReplaceIf { row, .. } => row,
+            _ => return false,
+        };
+        let Some(Value::Object(body)) = self.data.as_ref() else {
+            return false;
+        };
+        let est = estimated_merged_row_json_len(&row.key, row, body);
+        (WIDE_REPLACE_MIN_BYTES..=WIDE_REPLACE_MAX_BYTES).contains(&est)
+    }
 }
 
-fn encode_row_fields(fields: serde_json::Map<String, Value>) -> StoredDoc {
-    let text = serde_json::to_string(&fields).unwrap_or_else(|_| "null".into());
-    StoredDoc::restored(Value::Object(fields), text.into())
+pub(crate) fn i5_prepared_may_speculate(write: &PreparedWrite) -> bool {
+    write.i5_may_speculate()
 }
 
 fn full_row_coverage(prev: &StoredDoc, fields: &serde_json::Map<String, Value>) -> bool {
@@ -875,14 +977,6 @@ fn try_consume_wide_replace(
         Some(p) if full_row_coverage(&p, &cand.fields) => Prior::Whole(p),
         Some(p) => return Err(Some(p)),
     };
-    let merged = encode_row_fields(cand.fields);
-    if merged.text != cand.doc.text || merged.value != cand.doc.value {
-        return Err(match prior {
-            Prior::Whole(p) => Some(p),
-            Prior::Absent => None,
-            _ => None,
-        });
-    }
     Ok((cand.doc, prior))
 }
 
@@ -1464,6 +1558,8 @@ pub struct Engine {
     replay_page_bytes: usize,
     /// Inside [`Engine::begin_wal_batch`]: journal entries are buffered, not yet written.
     wal_batch: bool,
+    /// Wire batch lanes touched during the open WAL hold (flushed in [`Engine::end_wal_batch`]).
+    hold_wire_lanes: Vec<Arc<crate::subscriber_delivery::WireQueueLane>>,
     /// See [`Engine::wal_sync_behind`].
     wal_behind: bool,
     /// Commit times over the replay window, for timestamp bookmarks.
@@ -1588,6 +1684,7 @@ impl Engine {
             durable: None,
             replay_page_bytes: REPLAY_PAGE_BYTES,
             wal_batch: false,
+            hold_wire_lanes: Vec::new(),
             wal_behind: false,
             commit_times: CommitTimes::default(),
             payloads: HashMap::new(),
@@ -2040,6 +2137,7 @@ impl Engine {
     /// acknowledge any of its commits, before releasing the topic lock.
     pub fn begin_wal_batch(&mut self) {
         self.wal_batch = self.durable.is_some();
+        self.hold_wire_lanes.clear();
         self.wal_behind = false;
     }
 
@@ -2048,9 +2146,12 @@ impl Engine {
     pub fn end_wal_batch(
         &mut self,
     ) -> Result<Option<volts_storage::journal::WalReceiptProgress>, VoltsError> {
-        if !std::mem::take(&mut self.wal_batch) {
+        if !self.wal_batch {
             return Ok(None);
         }
+        crate::subscriber_delivery::WireQueueLane::flush_hold_lanes(&self.hold_wire_lanes);
+        self.hold_wire_lanes.clear();
+        self.wal_batch = false;
         let Some(lane) = &self.durable else {
             return Ok(None);
         };
@@ -2298,14 +2399,52 @@ impl Engine {
 
     /// Swap the live sink for a session subscription (batch promotion/demotion fence).
     pub fn replace_delivery_sink(&mut self, sid: &str, sink: DeliverySink) {
-        if let Some(i) = self.slot_by_sid.get(sid).copied() {
-            if let Some(slot) = self.slots[i].as_mut() {
-                if let Some(old) = slot.sink.take() {
-                    old.flush_wire_queue();
-                }
-                slot.sink = Some(sink);
-            }
+        let Some(i) = self.slot_by_sid.get(sid).copied() else {
+            return;
+        };
+        let Some(slot) = self.slots[i].as_mut() else {
+            return;
+        };
+        if let Some(old) = slot.sink.take() {
+            old.flush_wire_queue();
         }
+        slot.sink = Some(sink);
+        let snapshot_active = slot.snapshot.is_some();
+        slot.fanout_eligible = SharedOrderedFanout::slot_eligible(
+            &self.topic_name,
+            &self.generation,
+            slot.is_view,
+            slot.delta,
+            slot.select.is_some(),
+            slot.conflate.is_some(),
+            snapshot_active,
+            &slot.slow,
+            &slot.sink,
+            slot.filter.is_match_all(),
+        );
+        self.shared_fanout
+            .register_slot(i, slot.wire_gen, slot.fanout_eligible);
+    }
+
+    /// Ready to promote a snapshot-first subscription onto the session batch lane.
+    pub fn subscription_batch_promotion_ready(&self, sid: &str) -> bool {
+        let Some(i) = self.slot_by_sid.get(sid).copied() else {
+            return false;
+        };
+        let Some(slot) = self.slots[i].as_ref() else {
+            return false;
+        };
+        crate::subscriber_delivery::session_batch_slot_ready(
+            &self.topic_name,
+            &self.generation,
+            slot.is_view,
+            slot.delta,
+            slot.select.is_some(),
+            slot.conflate.is_some(),
+            slot.snapshot.is_some(),
+            &slot.slow,
+            slot.filter.is_match_all(),
+        )
     }
 
     /// Latest commit on this topic, including changes hidden by a subscriber’s filter.
@@ -2390,7 +2529,7 @@ impl Engine {
     /// subscription the last call stopped at. `true` when some are left that could go now.
     fn drain_subscribers(&mut self, now: Instant) -> bool {
         let topic = self.topic_name.as_str();
-        let mut delivery = Delivery::new(topic, &self.counters);
+        let mut delivery = Delivery::new(topic, &self.counters, None);
         let mut frames_left = MAX_FRAMES_PER_TICK;
         let mut bytes_left = MAX_BACKLOG_DRAIN_BYTES_PER_TICK;
         let mut more = false;
@@ -2499,7 +2638,9 @@ impl Engine {
             "cursor": { "0": cursor.to_string() },
             "through": { "0": hw.to_string() }
         })];
-        let mut rc = ReplayCursor::starting_at(cursor);
+        let memory_fast =
+            subscription_memory_replay_fast(&slot.filter, slot.delta, slot.select.is_some());
+        let mut rc = ReplayCursor::starting_at(cursor, memory_fast);
         for entry in &replay {
             rc.offer(
                 &slot.filter,
@@ -2700,9 +2841,20 @@ impl Engine {
             frames.push(snapshot_end(&sid, epoch, &mut dseq, cut, count));
         } else if let Some(bookmark) = opts.bookmark {
             let after = self.bookmark_after(bookmark);
+            let memory_fast =
+                subscription_memory_replay_fast(&filter, opts.delta, opts.select.is_some());
             let mut cursor = prefetched
                 .filter(|c| c.through >= after)
-                .unwrap_or_else(|| ReplayCursor::starting_at(after));
+                .unwrap_or_else(|| ReplayCursor::starting_at(after, memory_fast));
+            if memory_fast
+                && cursor.through == after
+                && cursor.is_empty()
+                && !cursor.membership.match_all_fast_active()
+            {
+                cursor = ReplayCursor::starting_at(after, true);
+            } else if !memory_fast || !cursor.membership.match_all_fast_active() {
+                cursor.memory_fast = false;
+            }
             if !cursor.resumed && self.replay_leaves_memory(&cursor, cut) {
                 // Before the subscription is accepted, so a bookmark older than what is
                 // retained is refused outright.
@@ -3205,7 +3357,7 @@ impl Engine {
     /// The first page of a replay after `after`, if the volatile log does not reach back
     /// that far.
     pub fn first_replay_page(&self, after: u64, filter: &Filter) -> Option<ReplayPage> {
-        let cursor = ReplayCursor::starting_at(after);
+        let cursor = ReplayCursor::starting_at(after, filter.is_match_all());
         let cut = self.state.committed_offset();
         if !self.replay_leaves_memory(&cursor, cut) {
             return None;
@@ -3240,34 +3392,60 @@ impl Engine {
         let wal_dir = self.wal_dir();
         let wal_end = self.replay_wal_end(cursor, cut);
         let slot = self.slots[idx].as_mut().expect("checked slot");
+        let filter = slot.filter.clone();
+        let slot_delta = slot.delta;
+        let slot_select = slot.select.clone();
         let log = &self.volatile_log;
         let mut dseq = slot.dseq;
         let mut frames = Vec::new();
         let mut budget = max_items;
+        let mut push_frame = |op: &'static str, body: Arc<str>, frames: &mut Vec<PendingFrame>| {
+            let body = if op == "UPSERT" {
+                slot_select
+                    .as_ref()
+                    .map(|s| project_upsert_body(&body, s))
+                    .unwrap_or(body)
+            } else {
+                body
+            };
+            frames.push(PendingFrame::Ready(OutFrame::spliced_wire(
+                op,
+                slot.wire.clone(),
+                dseq,
+                body,
+            )));
+            dseq += 1;
+            *emitted += 1;
+        };
         let done = loop {
+            if let Some(mut ops) = cursor.pending_memory_emit.take() {
+                let n = budget.min(ops.len());
+                let pending = if n < ops.len() {
+                    let tail = ops.split_off(n);
+                    Some(tail)
+                } else {
+                    None
+                };
+                for (op, body) in build_memory_replay_frames(ops) {
+                    push_frame(op, body, &mut frames);
+                }
+                cursor.pending_memory_emit = pending;
+                budget = budget.saturating_sub(n);
+                if budget == 0 {
+                    break cursor.items.is_empty()
+                        && cursor.pending_memory_emit.is_none()
+                        && cursor.through >= cut;
+                }
+                continue;
+            }
             if !cursor.items.is_empty() {
                 let n = budget.min(cursor.items.len());
-                for (op, body) in cursor.take_frames(n) {
-                    let body = if op == "UPSERT" {
-                        slot.select
-                            .as_ref()
-                            .map(|s| project_upsert_body(&body, s))
-                            .unwrap_or(body)
-                    } else {
-                        body
-                    };
-                    frames.push(PendingFrame::Ready(OutFrame::spliced_wire(
-                        op,
-                        slot.wire.clone(),
-                        dseq,
-                        body,
-                    )));
-                    dseq += 1;
-                    *emitted += 1;
-                }
+                cursor.drain_frames(n, |op, body| push_frame(op, body, &mut frames));
                 budget -= n;
                 if budget == 0 {
-                    break cursor.items.is_empty() && cursor.through >= cut;
+                    break cursor.items.is_empty()
+                        && cursor.pending_memory_emit.is_none()
+                        && cursor.through >= cut;
                 }
                 continue;
             }
@@ -3282,7 +3460,7 @@ impl Engine {
                     }
                     replay_page(
                         dir,
-                        &slot.filter,
+                        &filter,
                         wal_end,
                         ReplayPageLimits::from_output_bytes(self.replay_page_bytes),
                         cursor,
@@ -3299,10 +3477,62 @@ impl Engine {
                     retryable: true,
                 });
             }
+            if cursor.memory_fast_active(&filter, slot_delta, slot_select.is_some()) {
+                let scan_cap = 1.max(budget.min(MEMORY_REPLAY_SCAN_CHUNK));
+                let chunk = capture_memory_chunk(
+                    &mut cursor.membership,
+                    log,
+                    cursor.through,
+                    cut,
+                    scan_cap,
+                    MEMORY_REPLAY_CHUNK_BYTES,
+                );
+                if chunk.scanned == 0 {
+                    let first = log.range_after(cursor.through, cut).next();
+                    if first.is_none() {
+                        cursor.through = cut;
+                        continue;
+                    }
+                    if first.is_some_and(|e| !entry_memory_fast_eligible(e)) {
+                        let mut legacy = 0usize;
+                        for entry in log.range_after(cursor.through, cut).take(budget) {
+                            cursor.offer(
+                                &filter,
+                                entry.offset,
+                                &entry.mutation,
+                                entry.payload.as_deref(),
+                                Some(entry.prev_version),
+                            );
+                            legacy += 1;
+                        }
+                        cursor.resolve(&filter, |v| retained_doc(log, v));
+                        budget = budget.saturating_sub(legacy);
+                        if budget == 0 {
+                            break false;
+                        }
+                        continue;
+                    }
+                }
+                cursor.through = if chunk.scanned > 0 {
+                    chunk.through
+                } else {
+                    cursor.through
+                };
+                budget = budget.saturating_sub(chunk.scanned);
+                if !chunk.ops.is_empty() {
+                    cursor.pending_memory_emit = Some(chunk.ops);
+                }
+                if budget == 0 {
+                    break cursor.items.is_empty()
+                        && cursor.pending_memory_emit.is_none()
+                        && cursor.through >= cut;
+                }
+                continue;
+            }
             let mut taken = 0usize;
             for entry in log.range_after(cursor.through, cut).take(budget) {
                 cursor.offer(
-                    &slot.filter,
+                    &filter,
                     entry.offset,
                     &entry.mutation,
                     entry.payload.as_deref(),
@@ -3310,7 +3540,7 @@ impl Engine {
                 );
                 taken += 1;
             }
-            cursor.resolve(&slot.filter, |v| retained_doc(log, v));
+            cursor.resolve(&filter, |v| retained_doc(log, v));
             budget = budget.saturating_sub(taken);
             if budget == 0 {
                 break false;
@@ -3955,7 +4185,13 @@ impl Engine {
         let mut cut_image: Option<SharedPreimage> = None;
         let topic_name = self.topic_name.clone();
         let counters = self.counters.clone();
-        let mut delivery = Delivery::new(&topic_name, &counters);
+        let mut local_hold = Vec::new();
+        let hold_ref = if self.wal_batch {
+            Some(&mut local_hold)
+        } else {
+            None
+        };
+        let mut delivery = Delivery::new(&topic_name, &counters, hold_ref);
         let mut conflation_keys: Option<ConflationKeyCache> = None;
         // Subscriptions with one filter share its evaluation.
         let router = &self.router;
@@ -4010,6 +4246,13 @@ impl Engine {
         self.candidates = cands;
         self.shared_fanout.seal_open_block(false);
         self.flush_all_shared_fanout(&mut delivery);
+        drop(delivery);
+        if self.wal_batch {
+            crate::subscriber_delivery::WireQueueLane::merge_touch_lanes(
+                &mut self.hold_wire_lanes,
+                &local_hold,
+            );
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -4254,7 +4497,13 @@ impl Engine {
         let mut grouped_sum: Option<Arc<LazyChecksum>> = None;
         let mut encode_cache = ViewCutEncodeCache::default();
         let preimages = std::mem::take(&mut self.view_row_preimages);
-        let mut delivery = Delivery::new(&self.topic_name, &self.counters);
+        let mut local_hold = Vec::new();
+        let hold_ref = if self.wal_batch {
+            Some(&mut local_hold)
+        } else {
+            None
+        };
+        let mut delivery = Delivery::new(&self.topic_name, &self.counters, hold_ref);
         for &idx in &self.view_slots {
             let Some(slot) = self.slots.get_mut(idx).and_then(|s| s.as_mut()) else {
                 continue;
@@ -4334,6 +4583,13 @@ impl Engine {
             };
             slot.dseq += 1;
             deliver(slot, marker, &mut delivery);
+        }
+        drop(delivery);
+        if self.wal_batch {
+            crate::subscriber_delivery::WireQueueLane::merge_touch_lanes(
+                &mut self.hold_wire_lanes,
+                &local_hold,
+            );
         }
     }
 
@@ -4829,10 +5085,16 @@ struct Delivery<'a> {
     /// Deepest session queue seen, in frames.
     depth: Option<u64>,
     wire_flush: Vec<Arc<crate::subscriber_delivery::WireQueueLane>>,
+    /// When set, defer a forced lane seal until the owner hold ends (WAL batch).
+    hold_wire_lanes: Option<&'a mut Vec<Arc<crate::subscriber_delivery::WireQueueLane>>>,
 }
 
 impl<'a> Delivery<'a> {
-    fn new(topic: &'a str, counters: &'a Counters) -> Self {
+    fn new(
+        topic: &'a str,
+        counters: &'a Counters,
+        hold_wire_lanes: Option<&'a mut Vec<Arc<crate::subscriber_delivery::WireQueueLane>>>,
+    ) -> Self {
         Self {
             topic,
             counters,
@@ -4840,6 +5102,7 @@ impl<'a> Delivery<'a> {
             enqueued: 0,
             depth: None,
             wire_flush: Vec::new(),
+            hold_wire_lanes,
         }
     }
 
@@ -4854,8 +5117,12 @@ impl<'a> Delivery<'a> {
 
 impl Drop for Delivery<'_> {
     fn drop(&mut self) {
+        let defer_force = self.hold_wire_lanes.is_some();
         for lane in &self.wire_flush {
-            lane.flush_staged(true);
+            lane.flush_staged(!defer_force);
+        }
+        if let Some(hold) = &mut self.hold_wire_lanes {
+            crate::subscriber_delivery::WireQueueLane::merge_touch_lanes(hold, &self.wire_flush);
         }
         let add = |counter: &AtomicU64, n: u64| {
             if n > 0 {
@@ -5184,6 +5451,141 @@ mod tests {
         let (shared_a, shared_b) = run_fanout_pair("1");
         assert_eq!(legacy_a, shared_a);
         assert_eq!(legacy_b, shared_b);
+    }
+
+    #[test]
+    fn wal_batch_hold_seals_session_wire_lane_once() {
+        use crate::durable_lane::DurableLane;
+        std::env::set_var("VOLTS_SESSION_BATCH_HANDOFF", "1");
+        let tmp = tempfile::tempdir().expect("tmpdir");
+        let mut eng = engine(256);
+        eng.attach_durable(DurableLane::open(tmp.path(), "g", 1 << 20).unwrap());
+        let (lane, mut rx) = crate::subscriber_delivery::WireQueueLane::pair(
+            256,
+            crate::subscriber_delivery::DEFAULT_TOPIC_HOLD_BYTES,
+        );
+        let opts = SubscribeOptions {
+            snapshot: false,
+            slow_client: SlowClientPolicy::new(SlowClientAction::Disconnect, Some(4096)),
+            ..SubscribeOptions::default()
+        };
+        eng.subscribe(
+            "s".into(),
+            Filter::match_all(),
+            opts,
+            "r",
+            Some(DeliverySink::WireQueue(lane.clone())),
+            None,
+        )
+        .unwrap();
+        eng.begin_wal_batch();
+        for n in 0..16u64 {
+            eng.publish(format!("k{n}"), Some(json!({"n": n})), false, None, "p")
+                .unwrap();
+        }
+        eng.end_wal_batch().unwrap();
+        lane.flush_staged(true);
+        let items: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+        let batch_sizes: Vec<usize> = items
+            .iter()
+            .map(|i| match i {
+                crate::subscriber_delivery::WireQueueItem::Single(_) => 1,
+                crate::subscriber_delivery::WireQueueItem::Batch(b) => b.len(),
+            })
+            .collect();
+        assert_eq!(
+            batch_sizes.iter().sum::<usize>(),
+            16,
+            "items: {batch_sizes:?}"
+        );
+        assert!(
+            batch_sizes.iter().filter(|&&n| n >= 2).count() >= 1,
+            "expected multi-frame batch items, got {batch_sizes:?}"
+        );
+        std::env::remove_var("VOLTS_SESSION_BATCH_HANDOFF");
+    }
+
+    #[test]
+    fn snapshot_first_subscription_promotes_to_batch_lane_in_order() {
+        use crate::subscriber_delivery::WireQueueItem;
+        std::env::set_var("VOLTS_SESSION_BATCH_HANDOFF", "1");
+        let mut eng = engine(4096);
+        let (lane, mut batch_rx) = crate::subscriber_delivery::WireQueueLane::pair(
+            256,
+            crate::subscriber_delivery::DEFAULT_TOPIC_HOLD_BYTES,
+        );
+        let (wire_tx, mut wire_rx) = mpsc::channel(256);
+        let opts = SubscribeOptions {
+            slow_client: SlowClientPolicy::new(SlowClientAction::Disconnect, Some(4096)),
+            ..SubscribeOptions::default()
+        };
+        for n in 0..4u64 {
+            eng.publish(format!("k{n}"), Some(json!({"n": n})), false, None, "seed")
+                .unwrap();
+        }
+        let (_, mut scan) = eng
+            .subscribe_begin(
+                "reader".into(),
+                Filter::match_all(),
+                opts,
+                "r",
+                Some(DeliverySink::Wire(wire_tx)),
+                None,
+            )
+            .unwrap();
+        let Some(mut scan) = scan.take() else {
+            panic!("expected a stepped snapshot");
+        };
+        loop {
+            let (_, done) = eng.snapshot_step(&mut scan, 10_000).unwrap();
+            if done {
+                break;
+            }
+        }
+        while eng.tick(Instant::now()) {}
+        drain(&mut wire_rx);
+        assert!(
+            eng.subscription_batch_promotion_ready("reader"),
+            "snapshot and catch-up must finish before promotion"
+        );
+        eng.replace_delivery_sink("reader", DeliverySink::WireQueue(lane.clone()));
+        for n in 0..10u64 {
+            eng.publish(
+                format!("live{n}"),
+                Some(json!({"live": n})),
+                false,
+                None,
+                "live",
+            )
+            .unwrap();
+        }
+        lane.flush_staged(true);
+        let mut flat = Vec::new();
+        while let Ok(item) = batch_rx.try_recv() {
+            let frames = match item {
+                WireQueueItem::Single(f) => vec![f],
+                WireQueueItem::Batch(b) => b,
+            };
+            for f in frames {
+                let v = f.to_value();
+                if v["op"] == "UPSERT" {
+                    flat.extend(fanout_tuples(&[v]));
+                }
+            }
+        }
+        assert_eq!(flat.len(), 10);
+        let mut last_dseq = None;
+        for (i, row) in flat.iter().enumerate() {
+            assert_eq!(row.0, "reader");
+            assert_eq!(row.4, "UPSERT");
+            assert!(row.5.contains(&format!("\"live\":{i}")));
+            let dseq = row.2;
+            if let Some(prev) = last_dseq {
+                assert_eq!(dseq, prev + 1, "dseq must stay contiguous after promotion");
+            }
+            last_dseq = Some(dseq);
+        }
+        std::env::remove_var("VOLTS_SESSION_BATCH_HANDOFF");
     }
 
     #[test]
@@ -6552,6 +6954,126 @@ mod tests {
     }
 
     #[test]
+    fn replay_hit_and_drain_preserve_membership_budget_and_bytes() {
+        let mut cursor = ReplayCursor::starting_at(9, false);
+        assert_eq!(cursor.set_held("key", true), None);
+        assert_eq!(cursor.set_held("key", false), Some(true));
+        assert_eq!(cursor.set_held("key", true), Some(false));
+        assert_eq!(cursor.membership_len(), 1);
+
+        cursor.push(ReplayKind::Upsert(Arc::from("abc")));
+        cursor.push(ReplayKind::Unresolved);
+        cursor.push(ReplayKind::Remove(Arc::from("xyz123")));
+        assert_eq!(cursor.bytes, 9);
+        cursor.drain_frames(0, |_, _| panic!("zero budget"));
+        let first = cursor.take_frames(2);
+        assert_eq!(first, vec![("UPSERT", Arc::<str>::from("abc"))]);
+        assert_eq!(cursor.len(), 1);
+        assert_eq!(cursor.bytes, 6);
+        let last = cursor.take_frames(usize::MAX);
+        assert_eq!(last, vec![("REMOVE", Arc::<str>::from("xyz123"))]);
+        assert_eq!(cursor.bytes, 0);
+        assert!(cursor.is_empty());
+        assert_eq!(cursor.through(), 9);
+    }
+
+    fn replay_frame_digest(frames: &[Value]) -> Vec<String> {
+        frames
+            .iter()
+            .filter(|f| f["op"] == "UPSERT" || f["op"] == "REMOVE")
+            .map(|f| {
+                let reason = f["reason"]
+                    .as_str()
+                    .map(|r| format!(":{r}"))
+                    .unwrap_or_default();
+                format!(
+                    "{}:{}{}",
+                    f["offset"].as_str().unwrap_or(""),
+                    f["op"].as_str().unwrap(),
+                    f["key"]
+                        .as_str()
+                        .map(|k| format!("{k}{reason}"))
+                        .unwrap_or_default()
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn memory_fast_chunked_replay_matches_full_replay_oracle() {
+        let mut eng = engine(20_000);
+        for i in 0..2_500u64 {
+            let key = format!("k{i:04}");
+            if i % 200 == 0 && i > 0 {
+                eng.publish(key, None, true, None, "d").unwrap();
+            } else {
+                put(&mut eng, &key, json!({"i": i}), None);
+            }
+        }
+        for round in 0..5u64 {
+            let key = format!("re{round}");
+            put(&mut eng, &key, json!({"round": round}), None);
+            eng.publish(key.clone(), None, true, None, "d").unwrap();
+            put(&mut eng, &key, json!({"round": round, "back": true}), None);
+        }
+        let after = eng.committed_offset() - 800;
+        let opts = SubscribeOptions {
+            bookmark: Some(Bookmark::After(after)),
+            ..SubscribeOptions::default()
+        };
+        let whole: Vec<Value> = eng
+            .subscribe(
+                "whole".into(),
+                Filter::match_all(),
+                opts.clone(),
+                "r",
+                None,
+                None,
+            )
+            .unwrap()
+            .into_iter()
+            .map(|f| f.render().to_value())
+            .collect();
+        let (begin, scan) = eng
+            .subscribe_begin("step".into(), Filter::match_all(), opts, "r", None, None)
+            .unwrap();
+        let mut stepped: Vec<Value> = begin.into_iter().map(|f| f.render().to_value()).collect();
+        let mut scan = scan.expect("stepped replay");
+        loop {
+            let (out, done) = eng.snapshot_step(&mut scan, 37).unwrap();
+            stepped.extend(out.into_iter().map(|f| f.render().to_value()));
+            if done {
+                break;
+            }
+        }
+        assert_eq!(replay_frame_digest(&whole), replay_frame_digest(&stepped));
+        assert!(
+            stepped.iter().any(|f| f["op"] == "REPLAY_END"),
+            "stepped replay ends with REPLAY_END"
+        );
+    }
+
+    #[test]
+    fn memory_fast_replay_suppresses_duplicate_removes_until_reinsert() {
+        let mut eng = engine(64);
+        put(&mut eng, "x", json!({"v": 1}), None);
+        let after = eng.committed_offset();
+        eng.publish("x".into(), None, true, None, "d").unwrap();
+        eng.publish("x".into(), None, true, None, "d").unwrap();
+        put(&mut eng, "x", json!({"v": 2}), None);
+        eng.publish("x".into(), None, true, None, "d").unwrap();
+        let ops: Vec<String> = replay_ops(&mut eng, "s", "1 = 1", after);
+        assert_eq!(
+            ops,
+            vec![
+                String::from("REMOVE:x:DELETE"),
+                String::from("UPSERT:x"),
+                String::from("REMOVE:x:DELETE"),
+            ]
+        );
+    }
+
+    #[test]
     fn bookmark_replay_from_memory_and_expired_cursor() {
         let mut eng = engine(8);
         for i in 1..=6u64 {
@@ -6942,7 +7464,7 @@ mod tests {
         }
         let cut = eng.state.committed_offset();
         let filter = Filter::parse("/status = 'SPECIAL'").unwrap();
-        let mut cursor = ReplayCursor::starting_at(0);
+        let mut cursor = ReplayCursor::starting_at(0, false);
         let limits = ReplayPageLimits {
             output_bytes: usize::MAX,
             scanned_records: 200,
@@ -7121,7 +7643,7 @@ mod tests {
         cut: u64,
         limits: ReplayPageLimits,
     ) -> Vec<Arc<str>> {
-        let mut cursor = ReplayCursor::starting_at(0);
+        let mut cursor = ReplayCursor::starting_at(0, false);
         let mut frames = Vec::new();
         while cursor.through() < cut {
             replay_page(dir, filter, cut, limits, &mut cursor).unwrap();
@@ -7153,7 +7675,7 @@ mod tests {
             pending_exits: usize::MAX,
             deadline: Duration::from_secs(30),
         };
-        let mut cursor = ReplayCursor::starting_at(0);
+        let mut cursor = ReplayCursor::starting_at(0, false);
         replay_page(&dir, &filter, cut, limits, &mut cursor).unwrap();
         let hint = cursor
             .wal_scan
@@ -7193,7 +7715,7 @@ mod tests {
             let dir = Arc::clone(&dir);
             let filter = Arc::clone(&filter);
             handles.push(thread::spawn(move || {
-                let mut cursor = ReplayCursor::starting_at(0);
+                let mut cursor = ReplayCursor::starting_at(0, false);
                 let mut frames = 0usize;
                 while cursor.through() < cut {
                     replay_page(
@@ -7209,7 +7731,7 @@ mod tests {
                 frames
             }));
         }
-        let mut oracle = ReplayCursor::starting_at(0);
+        let mut oracle = ReplayCursor::starting_at(0, false);
         replay_page(
             dir.as_path(),
             &filter,
@@ -9065,6 +9587,73 @@ mod tests {
             baseline, speculative,
             "target={target} field_presence_pct={field_presence_pct}"
         );
+    }
+
+    fn merged_json_len(key: &str, map: &Map<String, Value>) -> usize {
+        let row = order_from_json(key, &Value::Object(map.clone())).unwrap();
+        let mut merged = map.clone();
+        apply_row_fields(&mut merged, key, &row);
+        serde_json::to_string(&merged).unwrap().len()
+    }
+
+    fn map_for_merged_len(key: &str, min_len: usize) -> Map<String, Value> {
+        let mut pad = 0usize;
+        loop {
+            let mut m = Map::new();
+            m.insert("touch".into(), json!(0));
+            m.insert("pad".into(), json!("z".repeat(pad)));
+            if merged_json_len(key, &m) >= min_len {
+                return m;
+            }
+            pad += 1;
+            assert!(
+                pad <= min_len.saturating_add(8192),
+                "pad search for {min_len}"
+            );
+        }
+    }
+
+    fn wal_for_map(map: Map<String, Value>, speculate: bool) -> Vec<String> {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let mut eng = durable_engine(tmp.path(), 4, 0);
+        write_prepared(&mut eng, "w", map, None, speculate);
+        let dir = eng.wal_dir().unwrap();
+        shut_down(eng);
+        wal_applied_doc_texts(&dir)
+    }
+
+    #[test]
+    fn i5_merged_length_estimate_is_exact() {
+        for target in [64usize, 200, 255, 256, 257, 320, 4096] {
+            let map = map_for_merged_len("e", target);
+            let row = order_from_json("e", &Value::Object(map.clone())).unwrap();
+            let est = estimated_merged_row_json_len("e", &row, &map);
+            assert_eq!(est, merged_json_len("e", &map), "target {target}");
+        }
+    }
+
+    #[test]
+    fn i5_small_row_speculate_skips_without_candidate() {
+        let prep =
+            PreparedWrite::publish("small".into(), Some(json!({"qty": 1})), false, None, None)
+                .unwrap();
+        assert!(!prep.i5_may_speculate());
+        let mut prep = prep;
+        assert_eq!(prep.speculate_wide_replace(), 0);
+        assert_eq!(prep.wide_preencode_charge(), 0);
+    }
+
+    #[test]
+    fn wide_preencode_boundary_merged_sizes_preserve_wal() {
+        let mut last = 0usize;
+        for min in [255usize, 256, 257] {
+            let map = map_for_merged_len("b", min);
+            let merged = merged_json_len("b", &map);
+            assert!(merged >= min, "merged={merged} min={min}");
+            assert!(merged > last, "merged={merged} last={last}");
+            last = merged;
+            assert_eq!(wal_for_map(map.clone(), false), wal_for_map(map, true));
+        }
     }
 
     #[test]
