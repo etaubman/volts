@@ -8,6 +8,7 @@ use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use serial_test::serial;
 use tempfile::TempDir;
 use volts_model::{OrderRow, StateMutation};
 use volts_storage::failpoint::{arm_failpoint, disarm_failpoint, FailPoint};
@@ -17,6 +18,14 @@ use volts_storage::partition::{
 };
 
 const GEN: &str = "wal-faults";
+
+struct DisarmFailpointOnDrop;
+
+impl Drop for DisarmFailpointOnDrop {
+    fn drop(&mut self) {
+        disarm_failpoint();
+    }
+}
 
 fn gen() -> [u8; 16] {
     generation_from_str(GEN)
@@ -110,6 +119,7 @@ fn assert_appends_survive(dir: &Path, recovered: u64) {
 }
 
 #[test]
+#[serial]
 fn torn_final_record_at_every_byte_recovers_the_prefix_and_keeps_appending() {
     let base = TempDir::new().unwrap();
     let mut p = DurablePartition::open(base.path(), gen()).unwrap();
@@ -139,6 +149,7 @@ fn torn_final_record_at_every_byte_recovers_the_prefix_and_keeps_appending() {
 }
 
 #[test]
+#[serial]
 fn zero_filled_tail_is_truncated_instead_of_hiding_later_appends() {
     // Power loss after the file size grew but before the data blocks were written leaves
     // zeros at the tail (also seen with preallocated files).
@@ -158,6 +169,7 @@ fn zero_filled_tail_is_truncated_instead_of_hiding_later_appends() {
 }
 
 #[test]
+#[serial]
 fn garbage_final_record_is_a_torn_tail() {
     let cases: [(&str, Vec<u8>); 3] = [
         ("bad checksum", {
@@ -185,6 +197,7 @@ fn garbage_final_record_is_a_torn_tail() {
 }
 
 #[test]
+#[serial]
 fn interior_corruption_is_never_truncated_away() {
     let dir = TempDir::new().unwrap();
     let mut p = DurablePartition::open(dir.path(), gen()).unwrap();
@@ -234,6 +247,7 @@ fn header_first_offset(path: &Path) -> u64 {
 }
 
 #[test]
+#[serial]
 fn rotation_failpoints_at_each_stage_leave_recoverable_prefix() {
     for fp in [
         FailPoint::BeforeSegmentRotate,
@@ -244,6 +258,7 @@ fn rotation_failpoints_at_each_stage_leave_recoverable_prefix() {
         let off = write(&mut p, 40, 6);
         let digest = p.state_digest();
         arm_failpoint(fp.name());
+        let _disarm = DisarmFailpointOnDrop;
         let _crash = (0..15).find(|_| {
             let next = p.store.committed_offset() + 1;
             p.durable_write(
@@ -256,7 +271,6 @@ fn rotation_failpoints_at_each_stage_leave_recoverable_prefix() {
             )
             .is_err()
         });
-        disarm_failpoint();
         drop(p);
         let reopened = DurablePartition::open(dir.path(), gen()).expect("reopen after failpoint");
         assert!(
@@ -271,6 +285,7 @@ fn rotation_failpoints_at_each_stage_leave_recoverable_prefix() {
 }
 
 #[test]
+#[serial]
 fn interrupted_successor_part_is_replaced_on_rotation() {
     let dir = TempDir::new().unwrap();
     let mut p = small_segments(dir.path());
@@ -297,6 +312,7 @@ fn interrupted_successor_part_is_replaced_on_rotation() {
 }
 
 #[test]
+#[serial]
 fn interrupted_segment_rotation_recovers_and_records_the_true_first_offset() {
     // A rotation that crashed after creating the next segment, before (or while) writing
     // its 48-byte header.
@@ -350,6 +366,7 @@ fn shadow_checkpoint(p: &mut DurablePartition, retain: usize) -> u64 {
 }
 
 #[test]
+#[serial]
 fn interrupted_compaction_and_torn_newest_checkpoint_recover_exactly() {
     let dir = TempDir::new().unwrap();
     let mut p = small_segments(dir.path());
@@ -407,6 +424,7 @@ fn interrupted_compaction_and_torn_newest_checkpoint_recover_exactly() {
 }
 
 #[test]
+#[serial]
 fn checkpoint_with_a_tampered_body_digest_is_not_trusted() {
     let dir = TempDir::new().unwrap();
     let mut p = small_segments(dir.path());
@@ -433,6 +451,7 @@ fn checkpoint_with_a_tampered_body_digest_is_not_trusted() {
 }
 
 #[test]
+#[serial]
 fn checkpoint_with_a_corrupt_footer_is_not_trusted() {
     let dir = TempDir::new().unwrap();
     let mut p = small_segments(dir.path());
@@ -459,6 +478,7 @@ fn checkpoint_with_a_corrupt_footer_is_not_trusted() {
 }
 
 #[test]
+#[serial]
 fn stale_checkpoint_temp_files_are_ignored_and_removed() {
     let dir = TempDir::new().unwrap();
     let mut p = small_segments(dir.path());
@@ -496,6 +516,7 @@ fn replayed_from_start(dir: &Path) -> (u64, String) {
 }
 
 #[test]
+#[serial]
 fn a_checkpoint_and_its_suffix_recover_what_the_whole_wal_holds() {
     let dir = TempDir::new().unwrap();
     let (cut, off, digest) = checkpointed(dir.path());
@@ -521,6 +542,7 @@ fn a_checkpoint_and_its_suffix_recover_what_the_whole_wal_holds() {
 }
 
 #[test]
+#[serial]
 fn records_a_checkpoint_covers_are_still_checksummed_but_not_decoded() {
     let dir = TempDir::new().unwrap();
     let (cut, off, digest) = checkpointed(dir.path());
@@ -559,6 +581,7 @@ fn records_a_checkpoint_covers_are_still_checksummed_but_not_decoded() {
 }
 
 #[test]
+#[serial]
 fn a_missing_segment_is_reported_only_when_the_checkpoint_does_not_cover_it() {
     let dir = TempDir::new().unwrap();
     let (cut, off, digest) = checkpointed(dir.path());
@@ -588,6 +611,7 @@ fn a_missing_segment_is_reported_only_when_the_checkpoint_does_not_cover_it() {
 }
 
 #[test]
+#[serial]
 fn a_rejected_record_sharing_the_cut_offset_stays_behind_the_checkpoint() {
     let dir = TempDir::new().unwrap();
     let mut p = DurablePartition::open(dir.path(), gen()).unwrap();
