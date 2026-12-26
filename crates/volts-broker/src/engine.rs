@@ -4246,6 +4246,11 @@ impl Engine {
         self.candidates = cands;
         self.shared_fanout.seal_open_block(false);
         self.flush_all_shared_fanout(&mut delivery);
+        crate::stage_trace::g_note_fan_out_enqueued(
+            &self.topic_name,
+            offset,
+            delivery.enqueued > 0,
+        );
         drop(delivery);
         if self.wal_batch {
             crate::subscriber_delivery::WireQueueLane::merge_touch_lanes(
