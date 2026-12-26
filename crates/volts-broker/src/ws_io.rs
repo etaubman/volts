@@ -17,7 +17,8 @@ use tokio_tungstenite::WebSocketStream;
 
 use crate::ack::Ack;
 use crate::frame::{
-    ws_header, OutFrame, WsChunk, OPCODE_CLOSE, OPCODE_PONG, OPCODE_TEXT, VECTORED_BODY_BYTES,
+    ws_header, OutFrame, WsChunk, BODY_REF_16K, BODY_REF_4K, BODY_REF_64K, OPCODE_CLOSE,
+    OPCODE_PONG, OPCODE_TEXT,
 };
 use crate::server::AppState;
 
@@ -25,6 +26,44 @@ pub(crate) type WsStream = WebSocketStream<hyper_util::rt::TokioIo<hyper::upgrad
 
 /// Max IO slices handed to one `writev` (well under `IOV_MAX`).
 const MAX_IOVECS: usize = 64;
+
+/// How a session encodes bodies and issues socket writes (D6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct EgressWritePlan {
+    /// Bodies at least this large may be referenced for a separate write after the header.
+    pub body_reference_bytes: usize,
+    /// Whether the writer should batch multiple parts into one `write_vectored` call.
+    pub socket_vectored: bool,
+}
+
+impl EgressWritePlan {
+    /// Select thresholds from transport class and the socket's vectored capability.
+    pub fn for_session(tls: bool, write_vectored: bool) -> Self {
+        match (tls, write_vectored) {
+            (false, true) => Self {
+                body_reference_bytes: BODY_REF_4K,
+                socket_vectored: true,
+            },
+            (false, false) => Self {
+                body_reference_bytes: usize::MAX,
+                socket_vectored: false,
+            },
+            (true, true) => Self {
+                body_reference_bytes: BODY_REF_16K,
+                socket_vectored: false,
+            },
+            (true, false) => Self {
+                body_reference_bytes: BODY_REF_64K,
+                socket_vectored: false,
+            },
+        }
+    }
+}
+
+/// Whether `stream` advertises efficient `write_vectored` support.
+pub(crate) fn socket_write_vectored<S: tokio::io::AsyncWrite + ?Sized>(stream: &S) -> bool {
+    stream.is_write_vectored()
+}
 
 /// After a write, a coalescing buffer that grew past this (a replay or snapshot burst)
 /// is shrunk back to [`RETAINED_BUF_BYTES`], so idle sessions do not pin burst memory.
@@ -65,8 +104,8 @@ impl Large {
 }
 
 /// Outbound frames waiting for the next socket write, strictly in the order pushed.
-#[derive(Default)]
 pub struct WsOut {
+    plan: EgressWritePlan,
     buf: Vec<u8>,
     /// Bodies written after `buf[..pos]`, in order.
     large: Vec<(usize, Large)>,
@@ -80,6 +119,28 @@ pub struct WsOut {
     scratch: Vec<u8>,
     /// Since the last [`WsOut::take_stats`].
     stats: EgressStats,
+}
+
+impl Default for WsOut {
+    fn default() -> Self {
+        Self::with_plan(EgressWritePlan::for_session(false, true))
+    }
+}
+
+impl WsOut {
+    pub(crate) fn with_plan(plan: EgressWritePlan) -> Self {
+        Self {
+            plan,
+            buf: Vec::new(),
+            large: Vec::new(),
+            large_bytes: 0,
+            classes: Vec::new(),
+            close_queued: false,
+            refused_after_close: 0,
+            scratch: Vec::new(),
+            stats: EgressStats::default(),
+        }
+    }
 }
 
 /// How frames reached the socket.
@@ -108,7 +169,7 @@ impl WsOut {
     }
 
     pub fn push(&mut self, frame: OutFrame) {
-        self.push_referencing(frame, VECTORED_BODY_BYTES);
+        self.push_referencing(frame, self.plan.body_reference_bytes);
     }
 
     /// Push a frame, referencing its body if it has at least `threshold` bytes.
@@ -251,46 +312,83 @@ impl WsOut {
             }
             return Ok(());
         }
-        // A short vectored write may stop inside a header or a shared body.
-        // Track the part and the byte within it so rebuilding the slice list
-        // never resends a prefix that the socket already accepted.
+        if self.plan.socket_vectored && w.is_write_vectored() {
+            self.write_interleaved(w, true).await
+        } else {
+            self.write_interleaved(w, false).await
+        }
+    }
+
+    /// Write buffered and referenced parts in order. With `vectored`, batch slices into one
+    /// syscall when possible; otherwise each part uses contiguous `write` calls only.
+    async fn write_interleaved<W: AsyncWrite + Unpin>(
+        &mut self,
+        w: &mut W,
+        vectored: bool,
+    ) -> std::io::Result<()> {
         let (mut at, mut off) = (0usize, 0usize);
         loop {
-            let mut slices = [IoSlice::new(&[]); MAX_IOVECS];
-            let mut used = 0;
-            let mut offered = 0;
-            let mut i = at;
-            while let Some(part) = self.part(i).filter(|_| used < MAX_IOVECS) {
-                let part = if i == at { &part[off..] } else { part };
-                if !part.is_empty() {
-                    slices[used] = IoSlice::new(part);
-                    used += 1;
-                    offered += part.len();
+            if vectored {
+                let mut slices = [IoSlice::new(&[]); MAX_IOVECS];
+                let mut used = 0;
+                let mut offered = 0;
+                let mut i = at;
+                while let Some(part) = self.part(i).filter(|_| used < MAX_IOVECS) {
+                    let part = if i == at { &part[off..] } else { part };
+                    if !part.is_empty() {
+                        slices[used] = IoSlice::new(part);
+                        used += 1;
+                        offered += part.len();
+                    }
+                    i += 1;
                 }
-                i += 1;
-            }
-            if offered == 0 {
-                return Ok(());
-            }
-            let mut n = match &slices[..used] {
-                [one] => w.write(one).await?,
-                many => w.write_vectored(many).await?,
-            };
-            self.stats.writes += 1;
-            self.stats.short_writes += u64::from(n < offered);
-            if n == 0 {
-                return Err(std::io::ErrorKind::WriteZero.into());
-            }
-            while let Some(part) = self.part(at) {
-                let rest = part.len() - off;
-                if n < rest {
-                    off += n;
-                    break;
+                if offered == 0 {
+                    return Ok(());
                 }
-                n -= rest;
-                at += 1;
-                off = 0;
+                let n = match &slices[..used] {
+                    [one] => w.write(one).await?,
+                    many => w.write_vectored(many).await?,
+                };
+                self.stats.writes += 1;
+                self.stats.short_writes += u64::from(n < offered);
+                if n == 0 {
+                    return Err(std::io::ErrorKind::WriteZero.into());
+                }
+                self.advance_parts(n, &mut at, &mut off);
+            } else {
+                let (slice_len, n) = match self.part(at) {
+                    None => return Ok(()),
+                    Some(part) if off >= part.len() => {
+                        at += 1;
+                        off = 0;
+                        continue;
+                    }
+                    Some(part) => {
+                        let slice_len = part.len() - off;
+                        let n = w.write(&part[off..]).await?;
+                        (slice_len, n)
+                    }
+                };
+                self.stats.writes += 1;
+                if n == 0 {
+                    return Err(std::io::ErrorKind::WriteZero.into());
+                }
+                self.stats.short_writes += u64::from(n < slice_len);
+                self.advance_parts(n, &mut at, &mut off);
             }
+        }
+    }
+
+    fn advance_parts(&self, mut n: usize, at: &mut usize, off: &mut usize) {
+        while let Some(part) = self.part(*at) {
+            let rest = part.len() - *off;
+            if n < rest {
+                *off += n;
+                break;
+            }
+            n -= rest;
+            *at += 1;
+            *off = 0;
         }
     }
 }
@@ -409,6 +507,255 @@ mod tests {
         }
     }
 
+    /// Like [`Trickle`] but advertises no `write_vectored` support (plain contiguous sockets).
+    struct TrickleContiguous {
+        inner: Trickle,
+    }
+
+    impl AsyncWrite for TrickleContiguous {
+        fn poll_write(
+            self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+            buf: &[u8],
+        ) -> std::task::Poll<std::io::Result<usize>> {
+            std::pin::Pin::new(&mut self.get_mut().inner).poll_write(cx, buf)
+        }
+
+        fn poll_write_vectored(
+            self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+            bufs: &[IoSlice<'_>],
+        ) -> std::task::Poll<std::io::Result<usize>> {
+            std::pin::Pin::new(&mut self.get_mut().inner).poll_write_vectored(cx, bufs)
+        }
+
+        fn is_write_vectored(&self) -> bool {
+            false
+        }
+
+        fn poll_flush(
+            self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::pin::Pin::new(&mut self.get_mut().inner).poll_flush(cx)
+        }
+
+        fn poll_shutdown(
+            self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::pin::Pin::new(&mut self.get_mut().inner).poll_shutdown(cx)
+        }
+    }
+
+    fn sized_text_frame(payload_kib: usize) -> OutFrame {
+        let pad = "p".repeat(payload_kib * 1024);
+        OutFrame::from_text(format!("{{\"pad\":\"{pad}\"}}"))
+    }
+
+    fn decode_ws_frames(data: &[u8]) -> Vec<Vec<u8>> {
+        let mut frames = Vec::new();
+        let mut off = 0;
+        while off < data.len() {
+            let opcode = data[off] & 0x0f;
+            assert_eq!(opcode, OPCODE_TEXT, "expected text at {off}");
+            let (len, at) = match data[off + 1] & 0x7f {
+                126 => (
+                    u16::from_be_bytes([data[off + 2], data[off + 3]]) as usize,
+                    off + 4,
+                ),
+                127 => (
+                    u64::from_be_bytes(data[off + 2..off + 10].try_into().unwrap()) as usize,
+                    off + 10,
+                ),
+                n => (n as usize, off + 2),
+            };
+            let end = at + len;
+            assert!(end <= data.len());
+            frames.push(data[at..end].to_vec());
+            off = end;
+        }
+        frames
+    }
+
+    #[test]
+    fn egress_write_plan_matches_transport_and_capability() {
+        assert_eq!(
+            EgressWritePlan::for_session(false, true),
+            EgressWritePlan {
+                body_reference_bytes: BODY_REF_4K,
+                socket_vectored: true,
+            }
+        );
+        assert_eq!(
+            EgressWritePlan::for_session(false, false),
+            EgressWritePlan {
+                body_reference_bytes: usize::MAX,
+                socket_vectored: false,
+            }
+        );
+        assert_eq!(
+            EgressWritePlan::for_session(true, true),
+            EgressWritePlan {
+                body_reference_bytes: BODY_REF_16K,
+                socket_vectored: false,
+            }
+        );
+        assert_eq!(
+            EgressWritePlan::for_session(true, false),
+            EgressWritePlan {
+                body_reference_bytes: BODY_REF_64K,
+                socket_vectored: false,
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn non_vectored_socket_uses_contiguous_parts_without_corruption() {
+        let big = sized_text_frame(20);
+        let mut expected = Vec::new();
+        let reference = EgressWritePlan::for_session(false, false).body_reference_bytes;
+        match big.clone().write_ws(&mut expected, reference) {
+            WsChunk::Copied => {}
+            WsChunk::Shared(b) => expected.extend_from_slice(b.as_bytes()),
+            WsChunk::Owned(t) => expected.extend_from_slice(t.as_bytes()),
+        }
+        for max in [1usize, 17, 4096] {
+            let mut out = WsOut::with_plan(EgressWritePlan::for_session(false, false));
+            out.push(big.clone());
+            let mut w = TrickleContiguous {
+                inner: Trickle {
+                    out: Vec::new(),
+                    max,
+                },
+            };
+            out.write_to(&mut w).await.unwrap();
+            assert_eq!(w.inner.out, expected, "max {max}");
+            assert_eq!(out.take_stats().referenced_bytes, 0);
+        }
+    }
+
+    #[derive(Clone)]
+    struct LoopbackTls {
+        acceptor: tokio_rustls::TlsAcceptor,
+        connector: tokio_rustls::TlsConnector,
+    }
+
+    async fn loopback_write_all(
+        tls: Option<LoopbackTls>,
+        plan: EgressWritePlan,
+        sizes_kib: &[usize],
+    ) -> (Vec<u8>, EgressStats) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let sizes: Vec<usize> = sizes_kib.to_vec();
+        let tls_server = tls.clone();
+
+        let server = tokio::spawn(async move {
+            let (mut tcp, _) = listener.accept().await.unwrap();
+            let mut out = WsOut::with_plan(plan);
+            for kib in sizes {
+                out.push(sized_text_frame(kib));
+            }
+            if let Some(tls) = tls_server {
+                let mut tls_stream = tls.acceptor.accept(tcp).await.unwrap();
+                out.write_to(&mut tls_stream).await.unwrap();
+                let _ = tls_stream.shutdown().await;
+            } else {
+                out.write_to(&mut tcp).await.unwrap();
+                let _ = tcp.shutdown().await;
+            }
+            out.take_stats()
+        });
+
+        let mut buf = Vec::new();
+        if let Some(tls) = tls {
+            let tcp = tokio::net::TcpStream::connect(addr).await.unwrap();
+            let name = tokio_rustls::rustls::pki_types::ServerName::try_from("localhost").unwrap();
+            let mut tls_stream = tls.connector.connect(name, tcp).await.unwrap();
+            let _ = tls_stream.read_to_end(&mut buf).await;
+        } else {
+            let mut tcp = tokio::net::TcpStream::connect(addr).await.unwrap();
+            tcp.read_to_end(&mut buf).await.unwrap();
+        }
+        let stats = server.await.unwrap();
+        (buf, stats)
+    }
+
+    fn loopback_tls() -> LoopbackTls {
+        use std::sync::Arc;
+
+        use rustls_pki_types::pem::PemObject;
+        use rustls_pki_types::{CertificateDer, PrivateKeyDer};
+        use tokio_rustls::rustls::{ClientConfig, RootCertStore, ServerConfig};
+        use tokio_rustls::{TlsAcceptor, TlsConnector};
+
+        let ca_key = rcgen::KeyPair::generate().unwrap();
+        let mut ca_params = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
+        ca_params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+        let ca = ca_params.self_signed(&ca_key).unwrap();
+        let leaf_key = rcgen::KeyPair::generate().unwrap();
+        let leaf = rcgen::CertificateParams::new(vec!["localhost".to_string()])
+            .unwrap()
+            .signed_by(&leaf_key, &ca, &ca_key)
+            .unwrap();
+        let pem = leaf.pem();
+        let certs: Vec<CertificateDer<'static>> = CertificateDer::pem_slice_iter(pem.as_bytes())
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let key = PrivateKeyDer::from_pem_slice(leaf_key.serialize_pem().as_bytes()).unwrap();
+        #[allow(deprecated)]
+        let provider = Arc::new(tokio_rustls::rustls::crypto::ring::default_provider());
+        let server = ServerConfig::builder_with_provider(provider.clone())
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(certs, key)
+            .unwrap();
+        let mut roots = RootCertStore::empty();
+        roots.add(ca.der().clone()).unwrap();
+        let client = ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        LoopbackTls {
+            acceptor: TlsAcceptor::from(Arc::new(server)),
+            connector: TlsConnector::from(Arc::new(client)),
+        }
+    }
+
+    #[tokio::test]
+    async fn plain_loopback_egress_frames_1k_4k_16k_64k() {
+        let sizes = [1usize, 4, 16, 64];
+        let plan = EgressWritePlan::for_session(false, true);
+        let (wire, stats) = loopback_write_all(None, plan, &sizes).await;
+        let payloads = decode_ws_frames(&wire);
+        assert_eq!(payloads.len(), sizes.len());
+        for (kib, body) in sizes.into_iter().zip(payloads) {
+            assert_eq!(body.len(), sized_text_frame(kib).len());
+        }
+        assert!(stats.referenced_bytes >= (16 + 64) * 1024);
+        assert!(stats.copied_bytes > 0);
+    }
+
+    #[tokio::test]
+    async fn tls_loopback_egress_frames_1k_4k_16k_64k() {
+        let sizes = [1usize, 4, 16, 64];
+        let plan = EgressWritePlan::for_session(true, true);
+        let (wire, stats) = loopback_write_all(Some(loopback_tls()), plan, &sizes).await;
+        let payloads = decode_ws_frames(&wire);
+        assert_eq!(payloads.len(), sizes.len());
+        for (kib, body) in sizes.into_iter().zip(payloads) {
+            assert_eq!(body.len(), sized_text_frame(kib).len());
+        }
+        assert!(stats.referenced_bytes >= 64 * 1024);
+        assert!(stats.copied_bytes > 0);
+        assert!(!plan.socket_vectored);
+    }
+
     #[tokio::test]
     async fn coalesced_and_vectored_writes_preserve_frame_bytes() {
         let small = OutFrame::from_text("{\"op\":\"A\"}".into());
@@ -417,8 +764,9 @@ mod tests {
             "z".repeat(40_000)
         ));
         let mut expected = Vec::new();
+        let reference = EgressWritePlan::for_session(false, true).body_reference_bytes;
         for f in [&small, &big, &small, &big, &small] {
-            match f.clone().write_ws(&mut expected, VECTORED_BODY_BYTES) {
+            match f.clone().write_ws(&mut expected, reference) {
                 WsChunk::Copied => {}
                 WsChunk::Shared(b) => expected.extend_from_slice(b.as_bytes()),
                 WsChunk::Owned(t) => expected.extend_from_slice(t.as_bytes()),

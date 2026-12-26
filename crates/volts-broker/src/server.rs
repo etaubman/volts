@@ -68,7 +68,7 @@ use crate::topic_commit::{OutcomeUnknown, TopicCommitLane, TopicCommitLanes};
 use crate::topic_registry::TopicRegistry;
 use crate::transport::{TlsReloader, TransportCounters};
 use crate::view_build::activate_live_views;
-use crate::ws_io::{WsOut, WsStream};
+use crate::ws_io::{socket_write_vectored, EgressWritePlan, WsOut, WsStream};
 use tokio_tungstenite::tungstenite::{Error as WsError, Message as WsMessage};
 
 /// Shared services and listener-specific state passed to handlers.
@@ -1737,10 +1737,13 @@ pub(crate) async fn handle_socket(ws: WsStream, state: AppState) {
     let session_id = format!("sess-{}", Uuid::new_v4());
     let (auth_slot, mut auth_rx) = state.auth.register(&session_id);
     let hello_timeout = state.hello_timeout;
+    let tls = state.tls.is_some();
+    let write_vectored = socket_write_vectored(ws.get_ref());
+    let egress_plan = EgressWritePlan::for_session(tls, write_vectored);
     let mut s = Session {
         state,
         ws,
-        out: WsOut::default(),
+        out: WsOut::with_plan(egress_plan),
         broken: false,
         session_id,
         active: false,
