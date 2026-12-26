@@ -3738,7 +3738,9 @@ impl Engine {
                 _ => self.sow_index.remove(key.as_ref()),
             }
         }
-        self.state.inner_mut().apply_prepared(offset, prepared);
+        self.state
+            .inner_mut()
+            .apply_prepared_for_broker_discarding_event(offset, prepared);
         // The order costs every write, so it is built only once evictions are near, and in
         // steps that end well before the first.
         if !self.state.inner().eviction_order_ready() && self.near_key_cap() {
