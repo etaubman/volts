@@ -2103,6 +2103,19 @@ impl DeliveryRx {
     /// The next frame, critical first; `None` once both queues are closed.
     async fn recv(&mut self) -> Option<OutFrame> {
         loop {
+            if let Some(f) = self.pending_critical.take() {
+                return Some(f);
+            }
+            if let Some(f) = self.pending_normal.take() {
+                return Some(f);
+            }
+            if let Ok(f) = self.critical.try_recv() {
+                return Some(f);
+            }
+            // Keep FIFO with `try_recv`: legacy normal leads the batch lane after promotion.
+            if let Ok(f) = self.normal.try_recv() {
+                return Some(f);
+            }
             if let Some(f) = self.batch.try_recv() {
                 return Some(f);
             }
@@ -2111,6 +2124,7 @@ impl DeliveryRx {
                 tokio::select! {
                     biased;
                     Some(f) = self.critical.recv() => return Some(f),
+                    Some(f) = self.normal.recv() => return Some(f),
                     item = batch_rx.recv() => match item {
                         Some(item) => {
                             if let Some(f) = self.batch.ingest_item(item) {
@@ -2122,7 +2136,6 @@ impl DeliveryRx {
                             self.batch.lane = None;
                         }
                     },
-                    Some(f) = self.normal.recv() => return Some(f),
                     else => return None,
                 }
             } else {
