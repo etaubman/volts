@@ -137,6 +137,7 @@ pub(crate) async fn drive(url: &str, pid: u32, subs: &Subs, cfg: &StreamCfg) -> 
         reader_tails,
         drain_secs,
         cpu,
+        ..
     } = run_load(url, pid, &subs.sinks, &load, |p, m| {
         stream_body(p, keys_per_pub, cfg.pad.clone(), m)
     })
