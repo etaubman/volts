@@ -5579,7 +5579,7 @@ mod tests {
 
     fn drain_wire_lane(
         lane: &std::sync::Arc<crate::subscriber_delivery::WireQueueLane>,
-        rx: &mut mpsc::Receiver<crate::subscriber_delivery::WireQueueItem>,
+        rx: &mut crate::subscriber_delivery::WireQueueHandoffRx,
     ) -> Vec<Value> {
         DeliverySink::WireQueue(lane.clone()).flush_wire_queue();
         let mut out = Vec::new();
