@@ -35,6 +35,8 @@ pub(crate) struct Pct {
     pub p99_ms: Option<f64>,
     #[serde(alias = "p999Ms", deserialize_with = "nullable")]
     pub p999_ms: Option<f64>,
+    #[serde(alias = "p9999Ms", default, deserialize_with = "nullable")]
+    pub p9999_ms: Option<f64>,
     #[serde(alias = "maxMs")]
     pub max_ms: f64,
 }
@@ -74,6 +76,7 @@ impl Pct {
             p90_ms: pick(0.90),
             p99_ms: pick(0.99),
             p999_ms: pick(0.999),
+            p9999_ms: pick(0.9999),
             max_ms,
         }
     }
@@ -103,6 +106,7 @@ impl Pct {
             p90_ms: keep(0.90, self.p90_ms),
             p99_ms: keep(0.99, self.p99_ms),
             p999_ms: keep(0.999, self.p999_ms),
+            p9999_ms: keep(0.9999, self.p9999_ms),
             ..self
         }
     }
@@ -126,6 +130,39 @@ pub(crate) fn worst_reader(readers: impl IntoIterator<Item = Pct>) -> Pct {
         .into_iter()
         .max_by(|a, b| a.tail_ms().total_cmp(&b.tail_ms()))
         .unwrap_or_default()
+}
+
+/// Independent maxima of reader tail percentiles; `None` when any reader lacks samples.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct ReaderTails {
+    pub max_p999_ms: Option<f64>,
+    pub max_p9999_ms: Option<f64>,
+    pub min_samples: u64,
+}
+
+fn max_reader_percentile(readers: &[Pct], q: f64, at: impl Fn(&Pct) -> Option<f64>) -> Option<f64> {
+    let mut max = None::<f64>;
+    for r in readers {
+        rank(r.n, q)?;
+        let v = at(r)?;
+        max = Some(max.map_or(v, |m| m.max(v)));
+    }
+    max
+}
+
+/// After readers settle, take the worst p99.9 and p99.99 across readers separately (not
+/// the p99-selected reader's tails). Requires every reader to support the quantile.
+pub(crate) fn reader_tails(readers: impl IntoIterator<Item = Pct>) -> ReaderTails {
+    let readers: Vec<Pct> = readers.into_iter().collect();
+    if readers.is_empty() {
+        return ReaderTails::default();
+    }
+    let min_samples = readers.iter().map(|r| r.n).min().unwrap_or(0);
+    ReaderTails {
+        max_p999_ms: max_reader_percentile(&readers, 0.999, |p| p.p999_ms),
+        max_p9999_ms: max_reader_percentile(&readers, 0.9999, |p| p.p9999_ms),
+        min_samples,
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -155,8 +192,14 @@ pub(crate) struct LoadStep {
     /// Intended schedule stamp to subscriber delivery (e2e across readers).
     #[serde(skip_serializing_if = "pct_unsampled")]
     pub scheduled_to_reader: Pct,
-    /// p99.9 of schedule-to-delivery on the slowest reader.
+    /// p99.9 of schedule-to-delivery on the slowest reader (by p99, see [`worst_reader`]).
     pub due_to_reader_p999_ms: Option<f64>,
+    /// Worst reader p99.9 when every reader has at least 1,000 samples.
+    pub max_reader_p999_ms: Option<f64>,
+    /// Worst reader p99.99 when every reader has at least 10,000 samples.
+    pub max_reader_p9999_ms: Option<f64>,
+    /// Smallest per-reader sample count in the step.
+    pub min_reader_samples: u64,
     /// Age of the oldest in-flight publisher while the window was saturated.
     #[serde(skip_serializing_if = "pct_unsampled")]
     pub window_oldest_age: Pct,
@@ -577,6 +620,7 @@ mod tests {
             p90_ms: Some(0.4),
             p99_ms: Some(p99_ms),
             p999_ms: Some(p99_ms * 2.0),
+            p9999_ms: Some(p99_ms * 2.5),
             max_ms: p99_ms * 3.0,
         };
         c.ingress_per_sec = ingress;
@@ -656,7 +700,13 @@ mod tests {
 
     #[test]
     fn a_percentile_needs_a_sample_beyond_it() {
-        for (q, least) in [(0.5, 3), (0.9, 10), (0.99, 100), (0.999, 1_000)] {
+        for (q, least) in [
+            (0.5, 3),
+            (0.9, 10),
+            (0.99, 100),
+            (0.999, 1_000),
+            (0.9999, 10_000),
+        ] {
             assert_eq!(rank(least - 1, q), None, "p{q} of {}", least - 1);
             let rank = rank(least, q).unwrap();
             assert!(rank + 1 < least, "p{q} of {least} is the maximum");
@@ -767,5 +817,61 @@ mod tests {
         let slow = percentiles(&mut [5_000_000; 100], 5_000_000);
         let fast = percentiles(&mut [100_000; 100], 100_000);
         assert_eq!(worst_reader([fast, slow, fast]).p99_ms, Some(5.0));
+    }
+
+    #[test]
+    fn reader_tails_rank_each_percentile_and_require_every_reader() {
+        use crate::latency::{latency_pct, LatencyAcc};
+
+        const N: u64 = 10_000;
+        let fast_ns = 100_000u64;
+        let mk = |fast_count: u64, tail_ns: u64, tail_count: u64| -> Pct {
+            assert_eq!(fast_count + tail_count, N);
+            let mut acc = LatencyAcc::default();
+            for _ in 0..fast_count {
+                acc.record_exact(fast_ns);
+            }
+            for _ in 0..tail_count {
+                acc.record_exact(tail_ns);
+            }
+            latency_pct(&acc)
+        };
+        // Slowest p99, p99.9 and p99.99 on different readers (histogram bucket lower bounds).
+        let r0 = mk(9_899, 2_048_000, 101);
+        let r1 = mk(9_989, 8_192_000, 11);
+        let r2 = mk(9_998, 16_384_000, 2);
+        assert!((r0.p99_ms.unwrap() - 2.048).abs() < 0.001);
+        assert!((r1.p999_ms.unwrap() - 8.192).abs() < 0.001);
+        assert!((r2.p9999_ms.unwrap() - 16.384).abs() < 0.001);
+        assert_eq!(worst_reader([r0, r1, r2]).p99_ms, r0.p99_ms);
+        let tails = reader_tails([r0, r1, r2]);
+        assert_eq!(tails.min_samples, N);
+        assert_eq!(tails.max_p999_ms, Some(8.192), "{tails:?}");
+        assert_eq!(tails.max_p9999_ms, Some(16.384), "{tails:?}");
+        assert!(
+            worst_reader([r0, r1, r2]).p999_ms.unwrap() < tails.max_p999_ms.unwrap(),
+            "p99-selected reader must not hide a worse p99.9"
+        );
+
+        let mut few = LatencyAcc::default();
+        for _ in 0..999 {
+            few.record_exact(fast_ns);
+        }
+        let tails_short = reader_tails([mk(9_899, 2_048_000, 101), latency_pct(&few)]);
+        assert_eq!(tails_short.max_p999_ms, None);
+        assert_eq!(tails_short.max_p9999_ms, None);
+
+        assert_eq!(reader_tails([]), ReaderTails::default());
+
+        let legacy: Pct = serde_json::from_value(json!({
+            "n": 50_000,
+            "p50_ms": 0.1,
+            "p90_ms": 0.2,
+            "p99_ms": 1.0,
+            "p999_ms": 2.0,
+            "max_ms": 3.0,
+        }))
+        .unwrap();
+        assert_eq!(legacy.p9999_ms, None);
     }
 }

@@ -11,7 +11,7 @@ use crate::latency::{latency_pct, LogHist};
 use crate::manifest::{Expected, Ledger};
 use crate::publisher::arrivals;
 use crate::publisher_credit::PublisherCredit;
-use crate::scoreboard::show_ms;
+use crate::scoreboard::{show_ms, ReaderTails};
 use crate::suite::{CaseResult, Ctx, GroupOutput, FANOUT_SUBS, PAYLOADS};
 use crate::{
     bench_tmp_dir, cpu_pct, now_ns, proc_sample, proc_status_kb, register_endpoint, run_load,
@@ -58,6 +58,7 @@ pub(crate) struct StreamStats {
     pub verdict: Verdict,
     pub e2e: Pct,
     pub worst_reader: Pct,
+    pub reader_tails: ReaderTails,
     pub send_lag: Pct,
     pub ack: Pct,
     pub ingress: f64,
@@ -133,6 +134,7 @@ pub(crate) async fn drive(url: &str, pid: u32, subs: &Subs, cfg: &StreamCfg) -> 
         verdict,
         e2e,
         worst_reader,
+        reader_tails,
         drain_secs,
         cpu,
     } = run_load(url, pid, &subs.sinks, &load, |p, m| {
@@ -143,6 +145,7 @@ pub(crate) async fn drive(url: &str, pid: u32, subs: &Subs, cfg: &StreamCfg) -> 
         cpu,
         e2e,
         worst_reader,
+        reader_tails,
         ..Default::default()
     };
     st.send_lag = latency_pct(&res.send_lag);
@@ -185,6 +188,9 @@ pub(crate) fn fill(c: &mut CaseResult, st: &StreamStats) {
         "sendLag": st.send_lag,
         "windowBlockedMs": r.blocked.as_secs_f64() * 1e3,
         "worstReader": st.worst_reader,
+        "maxReaderP999Ms": st.reader_tails.max_p999_ms,
+        "maxReaderP9999Ms": st.reader_tails.max_p9999_ms,
+        "minReaderSamples": st.reader_tails.min_samples,
     });
 }
 

@@ -9,7 +9,7 @@ use crate::latency::{latency_pct, LatencyAcc};
 use crate::manifest::{BodyFn, Ledger, Manifest, Plan, Verdict};
 use crate::publisher::{arrivals, now_ns, run_publishers, PubCfg, PubResult};
 use crate::publisher_credit::PublisherCredit;
-use crate::scoreboard::{worst_reader, Pct};
+use crate::scoreboard::{reader_tails, worst_reader, Pct, ReaderTails};
 use crate::{cpu_pct, find_u64, proc_sample};
 
 /// Delivery that makes no progress for this long has ended.
@@ -120,6 +120,7 @@ pub(crate) struct Loaded {
     pub verdict: Verdict,
     pub e2e: Pct,
     pub worst_reader: Pct,
+    pub reader_tails: ReaderTails,
     /// From the last reply to the last delivery.
     pub drain_secs: f64,
     pub cpu: f64,
@@ -222,7 +223,8 @@ pub(crate) async fn run_plan(
         last_rx = last_rx.max(a.last_rx);
     }
     out.e2e = latency_pct(&lat);
-    out.worst_reader = worst_reader(readers);
+    out.worst_reader = worst_reader(readers.iter().copied());
+    out.reader_tails = reader_tails(readers);
     out.drain_secs = last_rx.map_or(0.0, |t: Instant| {
         t.saturating_duration_since(replied).as_secs_f64()
     });
