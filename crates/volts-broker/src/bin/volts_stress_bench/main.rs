@@ -47,6 +47,7 @@ mod manifest;
 mod prepared;
 mod publisher;
 mod publisher_credit;
+mod replay_client;
 mod scoreboard;
 mod suite;
 
@@ -56,6 +57,10 @@ use manifest::{audit_rows, Plan, Sow, Verdict};
 pub(crate) use prepared::{ramp_body, replay_body, sow_body, stream_body, VENUES};
 use publisher::{now_ns, run_publishers, set_publisher_cpus, PubCfg, PubResult};
 use publisher_credit::PublisherCredit;
+use replay_client::{
+    boundary_from_subscribe_extra, classify_post_end_frame, classify_subscribe_frame,
+    validate_replay_end, PostEndFrame, ReplayBoundaryKind, SubscribeFrame,
+};
 use scoreboard::{analyze_ramp, rank, LoadStep, Pct, RampConfigResult, Tolerance};
 
 /// Plain TCP or TLS client stream, boxed so one WebSocket type serves both.
@@ -656,6 +661,8 @@ struct SnapshotStats {
     ms: f64,
     cut: u64,
     replay_frames: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    audit_end: Option<String>,
     error: Option<String>,
     /// The `ROWS` frames, to audit once the clock has stopped.
     #[serde(skip)]
@@ -670,8 +677,9 @@ async fn subscribe(
     topic: &str,
     filter: Option<&str>,
     extra: Value,
-    on_frame: &mut (dyn FnMut(&str) + Send),
+    on_frame: &mut (dyn FnMut(String) + Send),
 ) -> SnapshotStats {
+    let boundary = boundary_from_subscribe_extra(&extra);
     let mut sub = json!({"op":"SUBSCRIBE","rid":format!("s-{sid}"),"sid":sid,"topic":topic,"mode":"SOW_AND_DELTAS"});
     if let Some(f) = filter {
         sub["where"] = json!(f);
@@ -687,33 +695,39 @@ async fn subscribe(
         .await
         .expect("subscribe");
     let mut stats = SnapshotStats::default();
+    let end_label = match boundary {
+        ReplayBoundaryKind::Snapshot => "SNAPSHOT_END",
+        ReplayBoundaryKind::Replay => "REPLAY_END",
+    };
     loop {
         let next = tokio::time::timeout(Duration::from_secs(60), read.next()).await;
         let Ok(Some(Ok(msg))) = next else {
-            stats.error = Some("timeout waiting for SNAPSHOT_END".into());
+            stats.error = Some(format!("timeout waiting for {end_label}"));
             break;
         };
         let Message::Text(t) = msg else { continue };
-        if !t.contains(sid) {
-            continue;
-        }
         stats.total_bytes += t.len() as u64;
-        if t.contains("\"op\":\"ROWS\"") {
-            stats.rows_frames += 1;
-            stats.max_frame_bytes = stats.max_frame_bytes.max(t.len() as u64);
-            stats.rows += t.matches("\"version\":").count() as u64;
-            stats.frames.push(t);
-        } else if t.contains("\"op\":\"ERROR\"") {
-            stats.error = Some(t.clone());
-            break;
-        } else if t.contains("SNAPSHOT_END") || t.contains("REPLAY_END") {
-            stats.cut = find_u64(&t, "\"0\":").unwrap_or(0);
-            break;
-        } else {
-            if t.contains("\"op\":\"UPSERT\"") || t.contains("\"op\":\"REMOVE\"") {
-                stats.replay_frames += 1;
+        match classify_subscribe_frame(boundary, sid, t) {
+            SubscribeFrame::Skip | SubscribeFrame::Heartbeat => {}
+            SubscribeFrame::Error(e) => {
+                stats.error = Some(e);
+                break;
             }
-            on_frame(&t);
+            SubscribeFrame::Rows(frame) => {
+                stats.rows_frames += 1;
+                stats.max_frame_bytes = stats.max_frame_bytes.max(frame.len() as u64);
+                stats.rows += frame.matches("\"version\":").count() as u64;
+                stats.frames.push(frame);
+            }
+            SubscribeFrame::ReplayData(frame) => {
+                stats.replay_frames += 1;
+                on_frame(frame);
+            }
+            SubscribeFrame::End { frame, cut } => {
+                stats.cut = cut;
+                stats.audit_end = Some(frame);
+                break;
+            }
         }
     }
     stats.ms = start.elapsed().as_secs_f64() * 1e3;
@@ -1021,58 +1035,24 @@ struct ReplayCheck {
     ms: f64,
     /// SUBSCRIBE -> `REPLAY_END` (excludes the live-tail drain counted in `ms`).
     replay_end_ms: f64,
+    #[serde(rename = "preEndFrames")]
+    pre_end_frames: u64,
+    #[serde(rename = "postEndFrames")]
+    post_end_frames: u64,
+    #[serde(rename = "preEndEgressRate")]
+    pre_end_egress_rate: f64,
     error: Option<String>,
     /// Entries that do not hold what was published at their offset.
     corrupted: u64,
 }
 
-/// Subscribe with `spec` (e.g. `{"bookmark": "EPOCH"}`) and audit the replayed offsets
-/// against `(expected_from, log.len()]`, and each entry's value against `log`, the digest of
-/// what was published at every offset from 1.
-async fn replay_from(
-    url: &str,
-    sid: &str,
-    topic: &str,
-    spec: Value,
+fn finish_replay_check(
+    mut check: ReplayCheck,
+    entries: &[String],
     expected_from: u64,
+    expected_to: u64,
     log: &[u32],
 ) -> ReplayCheck {
-    let expected_to = log.len() as u64;
-    let (mut w, mut r) = ws_connect(url, "stress-bench-replay").await;
-    let mut entries = Vec::new();
-    let start = Instant::now();
-    let snap = subscribe(&mut w, &mut r, sid, topic, None, spec.clone(), &mut |t| {
-        if t.contains("\"op\":\"UPSERT\"") {
-            entries.push(t.to_string());
-        }
-    })
-    .await;
-    let expected = expected_to.saturating_sub(expected_from);
-    let mut check = ReplayCheck {
-        bookmark: spec.to_string(),
-        expected,
-        replay_end_ms: snap.ms,
-        error: snap.error.clone(),
-        ..Default::default()
-    };
-    if snap.rows > 0 && snap.replay_frames == 0 {
-        check.error = Some(format!(
-            "bookmark ignored: broker sent a {}-row SOW snapshot instead of replay",
-            snap.rows
-        ));
-    }
-    // Drain any live tail frames that follow the replay boundary.
-    let deadline = Instant::now() + Duration::from_millis(300);
-    while Instant::now() < deadline {
-        match tokio::time::timeout(Duration::from_millis(100), r.next()).await {
-            Ok(Some(Ok(Message::Text(t)))) if t.contains("\"op\":\"UPSERT\"") => {
-                entries.push(t);
-            }
-            Ok(Some(Ok(_))) => {}
-            _ => break,
-        }
-    }
-    check.ms = start.elapsed().as_secs_f64() * 1e3;
     let offs: Vec<u64> = entries
         .iter()
         .filter_map(|t| find_u64(t, "\"offset\":"))
@@ -1105,6 +1085,98 @@ async fn replay_from(
         check.gaps += expected_to - prev;
     }
     check
+}
+
+/// Subscribe with `spec` (e.g. `{"bookmark": "EPOCH"}`) and audit the replayed offsets
+/// against `(expected_from, log.len()]`, and each entry's value against `log`, the digest of
+/// what was published at every offset from 1.
+async fn replay_from(
+    url: &str,
+    sid: &str,
+    topic: &str,
+    spec: Value,
+    expected_from: u64,
+    log: &[u32],
+) -> ReplayCheck {
+    let expected_to = log.len() as u64;
+    let expected = expected_to.saturating_sub(expected_from);
+    let (mut w, mut r) = ws_connect(url, "stress-bench-replay").await;
+    let mut entries = Vec::with_capacity(expected as usize);
+    let start = Instant::now();
+    let snap = subscribe(
+        &mut w,
+        &mut r,
+        sid,
+        topic,
+        None,
+        spec.clone(),
+        &mut |frame| {
+            entries.push(frame);
+        },
+    )
+    .await;
+    let mut check = ReplayCheck {
+        bookmark: spec.to_string(),
+        expected,
+        replay_end_ms: snap.ms,
+        pre_end_frames: snap.replay_frames,
+        pre_end_egress_rate: snap.replay_frames as f64 / (snap.ms / 1e3).max(1e-9),
+        error: snap.error.clone(),
+        ..Default::default()
+    };
+    if check.error.is_some() {
+        check.ms = start.elapsed().as_secs_f64() * 1e3;
+        return finish_replay_check(check, &entries, expected_from, expected_to, log);
+    }
+    if snap.rows > 0 && snap.replay_frames == 0 {
+        check.error = Some(format!(
+            "bookmark ignored: broker sent a {}-row SOW snapshot instead of replay",
+            snap.rows
+        ));
+    } else if let Some(end) = snap.audit_end.as_deref() {
+        if let Err(e) = validate_replay_end(
+            end,
+            sid,
+            snap.cut,
+            expected,
+            snap.rows_frames,
+            snap.replay_frames,
+            entries.len() as u64,
+        ) {
+            check.error = Some(e);
+        }
+    } else {
+        check.error = Some("replay finished without REPLAY_END".into());
+    }
+    let quiescent = true;
+    let deadline = Instant::now() + Duration::from_millis(300);
+    while Instant::now() < deadline && check.error.is_none() {
+        match tokio::time::timeout(Duration::from_millis(100), r.next()).await {
+            Ok(Some(Ok(Message::Text(t)))) => match classify_post_end_frame(&t, sid) {
+                PostEndFrame::None | PostEndFrame::Heartbeat => {}
+                PostEndFrame::Upsert => {
+                    if quiescent {
+                        check.error = Some(
+                            "unexpected post-REPLAY_END UPSERT/REMOVE (quiescent replay)".into(),
+                        );
+                    } else {
+                        check.post_end_frames += 1;
+                    }
+                }
+                PostEndFrame::Other(detail) => {
+                    if quiescent {
+                        check.error = Some(format!("unexpected post-REPLAY_END frame ({detail})"));
+                    } else {
+                        check.post_end_frames += 1;
+                    }
+                }
+            },
+            Ok(Some(Ok(_))) => {}
+            _ => break,
+        }
+    }
+    check.ms = start.elapsed().as_secs_f64() * 1e3;
+    finish_replay_check(check, &entries, expected_from, expected_to, log)
 }
 
 // ---------------------------------------------------------------------------
