@@ -354,8 +354,7 @@ impl OwnerStore {
                 if !self.pending_expire.is_empty() {
                     self.pending_expire.remove(&key);
                 }
-                self.primary.insert(key.clone(), row.clone());
-                self.documents.upsert_from_sow_row(&row);
+                self.primary.insert(key.clone(), row);
                 let old = self.versions.insert(key.clone(), offset);
                 if self.by_version_kept != VersionIndex::No {
                     if let Some(old) = old {
@@ -389,15 +388,16 @@ impl OwnerStore {
             let key = row.key.clone();
             self.versions.insert(key, offset);
         }
-        *slot = row.clone();
-        self.documents.upsert_from_sow_row(&row);
+        *slot = row;
         self.committed_offset = offset;
         Ok(())
     }
 
     fn remove_key(&mut self, offset: u64, kind: EventKind, key: String) -> EventRecord {
         self.pending_expire.remove(&key);
-        self.documents.remove(&key);
+        if !self.documents.is_empty() {
+            self.documents.remove(&key);
+        }
         self.primary.remove(&key);
         if let Some(old) = self.versions.remove(&key) {
             if self.by_version_kept != VersionIndex::No {
