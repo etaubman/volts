@@ -65,6 +65,7 @@ impl EqualityFieldIndex {
                 self.intern.remove(&old);
             }
         }
+        #[cfg(debug_assertions)]
         debug_assert!(Self::check_invariant(self));
     }
 
