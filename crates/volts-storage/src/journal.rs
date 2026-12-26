@@ -17,6 +17,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 #[cfg(test)]
 static TEST_SUCCESSOR_PREPARE_DELAY_MS: AtomicU64 = AtomicU64::new(0);
+#[cfg(test)]
+static TEST_ACTIVE_FILE_TRY_CLONE_FAILS: AtomicU64 = AtomicU64::new(0);
+#[cfg(test)]
+static TEST_FSYNC_FAIL_REMAINING: AtomicU64 = AtomicU64::new(0);
 
 use serde::Deserialize;
 use serde_json::value::RawValue;
@@ -369,6 +373,21 @@ impl JournalWriter {
         TEST_SUCCESSOR_PREPARE_DELAY_MS.store(ms, Ordering::Relaxed);
     }
 
+    #[cfg(test)]
+    pub(crate) fn test_set_active_file_try_clone_failures(&mut self, n: u64) {
+        TEST_ACTIVE_FILE_TRY_CLONE_FAILS.store(n, Ordering::Relaxed);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_set_fsync_failures(&mut self, n: u64) {
+        TEST_FSYNC_FAIL_REMAINING.store(n, Ordering::Relaxed);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_retired_segment_count(&self) -> usize {
+        self.retired.len()
+    }
+
     /// Open the newest segment for append, repairing an incomplete tail.
     ///
     /// Supply the last recovered offset as `start_offset`. A new segment
@@ -590,6 +609,9 @@ impl JournalWriter {
             self.next_offset = offset + 1;
             if self.background_sync && !self.unsynced_batches(BACKGROUND_SYNC_BACKSTOP) {
                 self.sync_requested = true;
+            } else if self.in_flight.is_some() {
+                // Inline backstop must not overtake a background job holding retired segments.
+                self.sync_requested = true;
             } else {
                 self.inline_syncs += 1;
                 self.sync()?;
@@ -607,20 +629,68 @@ impl JournalWriter {
     /// Return an error on the first failure so the owner can stop publishing.
     pub fn sync(&mut self) -> Result<(), JournalError> {
         self.write_buffered()?;
-        check(FailPoint::BeforeSync)?;
-        for old in self.retired.drain(..) {
-            old.sync_all()?;
+        if self.in_flight.is_some() {
+            return Err(JournalError::Other(
+                "inline wal sync blocked while background job is in flight".into(),
+            ));
         }
-        self.file.sync_all()?;
+        check(FailPoint::BeforeSync)?;
+        let through = self.appended_through();
+        let mut retired = std::mem::take(&mut self.retired);
+        if let Err(e) = Self::fsync_retired_then_active(&retired, &self.file) {
+            self.retired = retired;
+            self.record_inline_sync_failure(&e, through);
+            return Err(e.into());
+        }
+        retired.clear();
         self.pending_bytes = 0;
         self.sync_requested = false;
         self.last_flush = Instant::now();
         self.pending_since = None;
-        self.synced_offset = self.appended_through();
+        self.synced_offset = through;
         self.submitted_offset = self.submitted_offset.max(self.synced_offset);
         self.bump_progress();
         check(FailPoint::AfterSync)?;
         Ok(())
+    }
+
+    fn fsync_file(file: &File) -> std::io::Result<()> {
+        #[cfg(test)]
+        {
+            let remaining = TEST_FSYNC_FAIL_REMAINING.load(Ordering::Relaxed);
+            if remaining > 0 {
+                TEST_FSYNC_FAIL_REMAINING.store(remaining - 1, Ordering::Relaxed);
+                return Err(std::io::Error::other("injected fsync failure"));
+            }
+        }
+        file.sync_all()
+    }
+
+    fn fsync_retired_then_active(retired: &[File], active: &File) -> std::io::Result<()> {
+        for old in retired {
+            Self::fsync_file(old)?;
+        }
+        Self::fsync_file(active)
+    }
+
+    fn try_clone_active_file(&self) -> Result<File, JournalError> {
+        #[cfg(test)]
+        {
+            let remaining = TEST_ACTIVE_FILE_TRY_CLONE_FAILS.load(Ordering::Relaxed);
+            if remaining > 0 {
+                TEST_ACTIVE_FILE_TRY_CLONE_FAILS.store(remaining - 1, Ordering::Relaxed);
+                return Err(JournalError::Io(std::io::Error::other(
+                    "injected active file clone failure",
+                )));
+            }
+        }
+        self.file.try_clone().map_err(JournalError::from)
+    }
+
+    fn record_inline_sync_failure(&mut self, e: &std::io::Error, through: u64) {
+        self.sync_failures += 1;
+        self.poisoned
+            .get_or_insert_with(|| format!("wal fsync through {through} failed: {e}"));
     }
 
     fn unsynced_batches(&self, n: u64) -> bool {
@@ -733,8 +803,9 @@ impl JournalWriter {
         if !due || !owed {
             return Ok(None);
         }
+        let active = self.try_clone_active_file()?;
         let mut files = std::mem::take(&mut self.retired);
-        files.push(self.file.try_clone()?);
+        files.push(active);
         let through = self.appended_through();
         self.in_flight = Some((through, self.pending_since.unwrap_or_else(Instant::now)));
         self.pending_since = None;
@@ -2551,6 +2622,121 @@ mod wal_rotation {
             wal.rotation_stall_stats().inline.prepare_attempts,
             attempts_before
         );
+    }
+}
+
+#[cfg(test)]
+mod wal_sync_safety {
+    use super::*;
+    use tempfile::TempDir;
+    use volts_model::StateMutation;
+
+    fn entry(offset: u64) -> JournalEntry {
+        JournalEntry {
+            offset,
+            ingest_ns: offset,
+            event_ns: 0,
+            producer_id: "p".into(),
+            producer_seq: offset,
+            request_digest: "d".into(),
+            mutation: StateMutation::Delete {
+                key: format!("k{offset}"),
+            },
+            outcome: JournalOutcome::Applied { row: None },
+            payload: None,
+            prev_version: None,
+            expire_at_ns: None,
+        }
+    }
+
+    fn open_bg(dir: &Path, max_segment: u64) -> JournalWriter {
+        let mut wal = JournalWriter::open_or_create(dir, [9; 16], 0, 0).unwrap();
+        wal.set_background_sync(true);
+        wal.set_max_segment_bytes(max_segment);
+        wal.configure_group_commit(max_segment);
+        wal
+    }
+
+    fn rotate_once(wal: &mut JournalWriter) {
+        for offset in 1..=40u64 {
+            wal.append_entry(&entry(offset)).unwrap();
+        }
+    }
+
+    #[test]
+    fn failed_idle_sync_claim_retains_retired_segments_for_retry() {
+        let dir = TempDir::new().unwrap();
+        let mut wal = open_bg(dir.path(), 256);
+        rotate_once(&mut wal);
+        assert!(
+            wal.test_retired_segment_count() >= 1,
+            "rotation should leave a retired segment"
+        );
+        wal.test_set_active_file_try_clone_failures(1);
+        let idle = Duration::ZERO;
+        assert!(matches!(wal.take_idle_sync(idle), Err(JournalError::Io(_))));
+        let retired_after_fail = wal.test_retired_segment_count();
+        assert!(retired_after_fail >= 1);
+        assert!(!wal.sync_stats().in_flight);
+        wal.test_set_active_file_try_clone_failures(0);
+        let job = wal.take_idle_sync(idle).unwrap().expect("retry claim");
+        assert!(job.files.len() > retired_after_fail);
+        job.run().unwrap();
+        wal.complete_sync(job.through, Ok(()));
+        assert_eq!(wal.sync_stats().synced_through, 40);
+    }
+
+    #[test]
+    fn inline_sync_restores_retired_on_fsync_failure_and_fences() {
+        let dir = TempDir::new().unwrap();
+        let mut wal = open_bg(dir.path(), 256);
+        rotate_once(&mut wal);
+        wal.set_background_sync(false);
+        assert!(wal.test_retired_segment_count() >= 1);
+        let synced_before = wal.sync_stats().synced_through;
+        wal.test_set_fsync_failures(1);
+        let err = wal.sync().unwrap_err();
+        assert!(err.to_string().contains("injected fsync"));
+        assert!(wal.test_retired_segment_count() >= 1);
+        assert!(wal.sync_stats().fenced.is_some());
+        assert_eq!(wal.sync_stats().synced_through, synced_before);
+    }
+
+    #[test]
+    fn inline_sync_blocked_while_background_job_is_in_flight() {
+        let dir = TempDir::new().unwrap();
+        let mut wal = open_bg(dir.path(), 4 * 1024);
+        for offset in 1..=3 {
+            wal.append_entry(&entry(offset)).unwrap();
+        }
+        let job = wal.take_idle_sync(Duration::ZERO).unwrap().unwrap();
+        wal.append_entry(&entry(4)).unwrap();
+        assert!(wal.sync().is_err());
+        assert_eq!(wal.sync_stats().synced_through, 0);
+        job.run().unwrap();
+        wal.complete_sync(job.through, Ok(()));
+        wal.sync().unwrap();
+        assert_eq!(wal.sync_stats().synced_through, 4);
+    }
+
+    #[test]
+    fn proven_synced_offset_never_passes_unsynced_retired_while_job_outstanding() {
+        let dir = TempDir::new().unwrap();
+        let mut wal = open_bg(dir.path(), 2_048);
+        for offset in 1..=5 {
+            wal.append_entry(&entry(offset)).unwrap();
+        }
+        let job = wal.take_idle_sync(Duration::ZERO).unwrap().unwrap();
+        let claimed = job.through;
+        wal.append_entry(&entry(6)).unwrap();
+        assert_eq!(wal.sync_stats().synced_through, 0);
+        wal.set_background_sync(false);
+        assert!(wal.sync().is_err());
+        job.run().unwrap();
+        wal.complete_sync(claimed, Ok(()));
+        assert_eq!(wal.sync_stats().synced_through, claimed);
+        wal.sync().unwrap();
+        assert_eq!(wal.sync_stats().synced_through, 6);
     }
 }
 

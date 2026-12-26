@@ -1620,8 +1620,8 @@ pub struct Engine {
     hold_wire_lanes: Vec<Arc<crate::subscriber_delivery::WireQueueLane>>,
     /// See [`Engine::wal_sync_behind`].
     wal_behind: bool,
-    /// WAL install deferred from a sync [`Self::tick`] path (expirations).
-    pending_wal_install: Option<crate::wal_writer::WalInstallHandle>,
+    /// WAL installs deferred from [`Self::tick`] expiry batches (completed in order).
+    pending_wal_installs: Vec<crate::wal_writer::WalInstallHandle>,
     /// Commit times over the replay window, for timestamp bookmarks.
     commit_times: CommitTimes,
     /// Latest delivered document per live key, shared with snapshot frames.
@@ -1755,7 +1755,7 @@ impl Engine {
             wal_batch: false,
             hold_wire_lanes: Vec::new(),
             wal_behind: false,
-            pending_wal_install: None,
+            pending_wal_installs: Vec::new(),
             commit_times: CommitTimes::default(),
             payloads: HashMap::new(),
             key_handles: HashMap::new(),
@@ -2264,10 +2264,8 @@ impl Engine {
         handle.finish().await
     }
 
-    pub(crate) fn take_pending_wal_install(
-        &mut self,
-    ) -> Option<crate::wal_writer::WalInstallHandle> {
-        self.pending_wal_install.take()
+    pub(crate) fn take_pending_wal_installs(&mut self) -> Vec<crate::wal_writer::WalInstallHandle> {
+        std::mem::take(&mut self.pending_wal_installs)
     }
 
     /// Whether, as of the last commit, unsynced writes are close to where the next one runs
@@ -2807,7 +2805,7 @@ impl Engine {
             }
         }
         if let Some(install) = self.end_wal_batch() {
-            self.pending_wal_install = Some(install);
+            self.pending_wal_installs.push(install);
         }
     }
 
@@ -7989,6 +7987,48 @@ mod tests {
             .filter(|f| f["op"] == "REMOVE" && f["reason"] == "EXPIRE")
             .map(|f| f["key"].as_str().unwrap().to_string())
             .collect()
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn consecutive_expiry_ticks_queue_pending_wal_installs() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let mut eng = durable_engine(tmp.path(), 8, 0);
+        let ms = |n: u64| Some(Duration::from_millis(n));
+        put(&mut eng, "a", json!({}), ms(5));
+        put(&mut eng, "b", json!({}), ms(5));
+        std::thread::sleep(Duration::from_millis(8));
+        eng.tick(Instant::now());
+        put(&mut eng, "c", json!({}), ms(5));
+        put(&mut eng, "d", json!({}), ms(5));
+        std::thread::sleep(Duration::from_millis(8));
+        eng.tick(Instant::now());
+        let pending = eng.take_pending_wal_installs();
+        assert_eq!(pending.len(), 2);
+        for handle in pending {
+            Engine::finish_wal_install(handle).await.unwrap();
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn failed_expiry_install_does_not_drop_remaining_handles() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let mut eng = durable_engine(tmp.path(), 8, 0);
+        let ms = |n: u64| Some(Duration::from_millis(n));
+        put(&mut eng, "a", json!({}), ms(5));
+        put(&mut eng, "b", json!({}), ms(5));
+        std::thread::sleep(Duration::from_millis(8));
+        eng.tick(Instant::now());
+        put(&mut eng, "c", json!({}), ms(5));
+        put(&mut eng, "d", json!({}), ms(5));
+        std::thread::sleep(Duration::from_millis(8));
+        eng.tick(Instant::now());
+        let mut pending = eng.take_pending_wal_installs();
+        assert_eq!(pending.len(), 2);
+        if let Some(lane) = eng.durable.clone() {
+            crate::sync::lock_unpoisoned(&lane.partition).fence_wal("injected".into());
+        }
+        assert!(Engine::finish_wal_install(pending.remove(0)).await.is_err());
+        assert_eq!(pending.len(), 1);
     }
 
     #[test]

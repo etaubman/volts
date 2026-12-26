@@ -1595,23 +1595,17 @@ mod tests {
         // A delayed job lets unsynced bytes cross the backstop: the writer syncs inline.
         write_n(&mut part, 5, 40, 1_024);
         let stats = part.wal_sync_stats();
-        assert!(stats.inline_syncs >= 1, "{stats:?}");
-        let inline_through = stats.synced_through;
-        assert!(inline_through > 3, "{stats:?}");
+        assert_eq!(
+            (stats.synced_through, stats.inline_syncs),
+            (0, 0),
+            "inline must not overtake background job holding retired segments"
+        );
         job.run().unwrap();
         part.complete_wal_sync(job.through, Ok(()));
         let stats = part.wal_sync_stats();
-        assert_eq!(
-            stats.synced_through, inline_through,
-            "a late job never moves synced back"
-        );
+        assert_eq!(stats.synced_through, 3);
         assert!(!stats.in_flight);
-        if inline_through < 45 {
-            let rest = part.take_idle_wal_sync(now).unwrap().expect("tail owed");
-            assert_eq!(rest.through, 45);
-            rest.run().unwrap();
-            part.complete_wal_sync(rest.through, Ok(()));
-        }
+        part.flush_wal().unwrap();
         assert_eq!(part.wal_sync_stats().synced_through, 45);
         assert!(
             part.take_idle_wal_sync(now).unwrap().is_none(),

@@ -37,9 +37,9 @@ async fn tick_engine(engine: SharedEngine) {
     }
     let pending = {
         let mut eng = engine.write().await;
-        eng.take_pending_wal_install()
+        eng.take_pending_wal_installs()
     };
-    if let Some(handle) = pending {
+    for handle in pending {
         if let Err(e) = crate::engine::Engine::finish_wal_install(handle).await {
             tracing::error!(error = %e, "deferred wal install after tick failed");
         }
