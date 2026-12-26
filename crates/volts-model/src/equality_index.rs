@@ -34,6 +34,11 @@ impl EqualityFieldIndex {
         arc
     }
 
+    pub fn set_from_document(&mut self, key: &str, doc: Option<&crate::typed_slots::DocStorage>) {
+        let v = crate::typed_slots::equality_string(doc, &self.path);
+        self.set(key, v.as_deref());
+    }
+
     pub fn set(&mut self, key: &str, value: Option<&str>) {
         if let (Some(old), Some(new)) = (self.value_of.get(key), value) {
             if &**old == new {

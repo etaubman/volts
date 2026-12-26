@@ -62,8 +62,11 @@ mod repair;
 mod snapshot;
 mod store;
 #[cfg(test)]
+mod t03_parity;
+#[cfg(test)]
 mod t05_parity;
 mod trace;
+mod typed_slots;
 mod value;
 mod volatile_log;
 
@@ -109,4 +112,8 @@ pub use store::{
     EventRecord, OwnerStore, PreparedMutation,
 };
 pub use trace::{f0_mutations, run_hand_worked_f0_trace};
+pub use typed_slots::{
+    equality_string, ingest_flat_object, DocStorage, DocumentTable, FieldLayout, ShapeRegistry,
+    SlotValue, StoredRowDoc, TypedSlotConfig, TypedSlots,
+};
 pub use volatile_log::{AppliedCursor, RetainedEntry, VolatilePartitionLog};
