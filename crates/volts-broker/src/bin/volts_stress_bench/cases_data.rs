@@ -772,17 +772,13 @@ pub(crate) async fn views(ctx: &Ctx) -> GroupOutput {
     const INSTRUMENTS: u64 = 200;
     let specs: [(&str, Option<&str>, u64); 5] = [
         ("views.baseline.no-view", None, ctx.pick(100_000, 20_000)),
+        ("views.baseline.no-view.1m", None, 1_000_000),
+        ("views.baseline.no-view.5m", None, 5_000_000),
         (
-            "views.baseline.no-view.1m",
-            None,
-            1_000_000,
+            "views.join.churn",
+            Some("view:join"),
+            ctx.pick(100_000, 20_000),
         ),
-        (
-            "views.baseline.no-view.5m",
-            None,
-            5_000_000,
-        ),
-        ("views.join.churn", Some("view:join"), ctx.pick(100_000, 20_000)),
         (
             "views.grouped.churn",
             Some("view:grouped"),

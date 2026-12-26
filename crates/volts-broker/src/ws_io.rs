@@ -106,13 +106,7 @@ pub(crate) fn coalesce_ready_prefix(
                 break;
             };
             let topic = topic_for(&frame);
-            push_with_trace(
-                out,
-                frame,
-                &mut trace_flush_keys,
-                collect,
-                topic.as_deref(),
-            );
+            push_with_trace(out, frame, &mut trace_flush_keys, collect, topic.as_deref());
             frames += 1;
         }
     }
@@ -139,13 +133,7 @@ pub(crate) fn drain_ready_prefix(
             break;
         };
         let topic = topic_for(&frame);
-        push_with_trace(
-            out,
-            frame,
-            &mut trace_flush_keys,
-            collect,
-            topic.as_deref(),
-        );
+        push_with_trace(out, frame, &mut trace_flush_keys, collect, topic.as_deref());
         frames += 1;
     }
     ReadyPrefixCoalesce {

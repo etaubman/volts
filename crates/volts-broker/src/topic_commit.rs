@@ -329,10 +329,7 @@ async fn drain_batch(engine: &SharedEngine, batch: Vec<QueuedRun>, stats: &LaneS
             );
         }
         if let Some(hub) = crate::stage_trace::recording_global() {
-            let tokens: Vec<_> = writes
-                .iter()
-                .filter_map(|w| w.trace_token)
-                .collect();
+            let tokens: Vec<_> = writes.iter().filter_map(|w| w.trace_token).collect();
             crate::stage_trace::mark_lane_dequeued(hub, &tokens);
         }
         let mut results = Vec::with_capacity(writes.len());

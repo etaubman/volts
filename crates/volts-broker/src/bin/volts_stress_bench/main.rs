@@ -872,7 +872,10 @@ async fn run_ramp(
                     drain_debt,
                     valid_samples: tail.valid_samples,
                     over_400us: tail.over_400us,
-                    p99_le_400us_exact: scoreboard::p99_le_400us_exact(tail.valid_samples, tail.over_400us),
+                    p99_le_400us_exact: scoreboard::p99_le_400us_exact(
+                        tail.valid_samples,
+                        tail.over_400us,
+                    ),
                     worst_reader_valid_samples: worst_reader_tail.valid_samples,
                     worst_reader_over_400us: worst_reader_tail.over_400us,
                     worst_reader_p99_le_400us_exact: scoreboard::p99_le_400us_exact(

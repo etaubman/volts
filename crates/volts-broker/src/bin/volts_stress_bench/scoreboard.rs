@@ -389,21 +389,23 @@ pub(crate) fn analyze_ramp(mode: &str, subs: usize, mut steps: Vec<LoadStep>) ->
         }
     }
     let peak_step = peak_lossless_step(&steps);
-    let (winning_step, peak) = peak_step.map(|s| {
-        (
-            Some(s.offered.clone()),
-            Some(RampPeakSummary {
-                winning_step: s.offered.clone(),
-                achieved_ingress_rate: s.achieved_ingress_rate,
-                acked: s.acked,
-                total_fanout_rate: s.total_fanout_rate,
-                drained: s.drained,
-                actual_duration_secs: s.actual_duration_secs,
-                drain_debt: s.drain_debt,
-                drain_secs: s.drain_secs,
-            }),
-        )
-    }).unwrap_or((None, None));
+    let (winning_step, peak) = peak_step
+        .map(|s| {
+            (
+                Some(s.offered.clone()),
+                Some(RampPeakSummary {
+                    winning_step: s.offered.clone(),
+                    achieved_ingress_rate: s.achieved_ingress_rate,
+                    acked: s.acked,
+                    total_fanout_rate: s.total_fanout_rate,
+                    drained: s.drained,
+                    actual_duration_secs: s.actual_duration_secs,
+                    drain_debt: s.drain_debt,
+                    drain_secs: s.drain_secs,
+                }),
+            )
+        })
+        .unwrap_or((None, None));
     let mut knee = None;
     for w in steps.windows(2) {
         let (a, b) = (&w[0], &w[1]);

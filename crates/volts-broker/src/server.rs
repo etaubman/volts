@@ -1599,7 +1599,12 @@ pub(crate) async fn commit_run(
                     crate::stage_trace::mark_wal_complete(hub, token);
                     if let Ok(ack) = result {
                         if let Some(offset) = ack.applied_offset() {
-                            crate::stage_trace::bind_committed_offset(hub, token, &topic_name, offset);
+                            crate::stage_trace::bind_committed_offset(
+                                hub,
+                                token,
+                                &topic_name,
+                                offset,
+                            );
                         }
                     }
                 }
@@ -2810,10 +2815,7 @@ impl Session {
         results.extend(run_results);
         if self.state.stage_trace.enabled() {
             let topic_name = topic.as_ref().to_string();
-            for (token, (_, result)) in trace_tokens
-                .iter()
-                .zip(results[results_base..].iter())
-            {
+            for (token, (_, result)) in trace_tokens.iter().zip(results[results_base..].iter()) {
                 if let (Some(token), Ok(ack)) = (*token, result) {
                     if let Some(offset) = ack.applied_offset() {
                         crate::stage_trace::finish_publish_commit(

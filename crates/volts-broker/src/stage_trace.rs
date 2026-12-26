@@ -382,7 +382,10 @@ pub fn try_begin_publish(
         return None;
     }
     let token = SampleToken { conn_id, ord };
-    let mut active = hub.active_by_token.lock().unwrap_or_else(|e| e.into_inner());
+    let mut active = hub
+        .active_by_token
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     active.insert(token, TraceRecord::new(token, topic.to_string()));
     Some(token)
 }
@@ -392,7 +395,10 @@ pub fn mark_lane_enqueued(hub: &StageTraceHub, token: SampleToken) {
     if !hub.recording_enabled {
         return;
     }
-    let mut active = hub.active_by_token.lock().unwrap_or_else(|e| e.into_inner());
+    let mut active = hub
+        .active_by_token
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     if let Some(t) = active.get_mut(&token) {
         t.touch(Mark::CommitLaneEnqueued);
     }
@@ -403,7 +409,10 @@ pub fn mark_lane_dequeued(hub: &StageTraceHub, tokens: &[SampleToken]) {
     if !hub.recording_enabled {
         return;
     }
-    let mut active = hub.active_by_token.lock().unwrap_or_else(|e| e.into_inner());
+    let mut active = hub
+        .active_by_token
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     for token in tokens {
         if let Some(t) = active.get_mut(token) {
             t.touch(Mark::CommitLaneDequeued);
@@ -416,7 +425,10 @@ pub fn mark_topic_lock_held(hub: &StageTraceHub, token: SampleToken) {
     if !hub.recording_enabled {
         return;
     }
-    let mut active = hub.active_by_token.lock().unwrap_or_else(|e| e.into_inner());
+    let mut active = hub
+        .active_by_token
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     if let Some(t) = active.get_mut(&token) {
         t.touch(Mark::TopicLockHeld);
     }
@@ -427,7 +439,10 @@ pub fn mark_wal_complete(hub: &StageTraceHub, token: SampleToken) {
     if !hub.recording_enabled {
         return;
     }
-    let mut active = hub.active_by_token.lock().unwrap_or_else(|e| e.into_inner());
+    let mut active = hub
+        .active_by_token
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     if let Some(t) = active.get_mut(&token) {
         t.touch(Mark::WalComplete);
     }
@@ -438,7 +453,10 @@ pub fn bind_committed_offset(hub: &StageTraceHub, token: SampleToken, topic: &st
     if !hub.recording_enabled {
         return;
     }
-    let mut active = hub.active_by_token.lock().unwrap_or_else(|e| e.into_inner());
+    let mut active = hub
+        .active_by_token
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let Some(mut record) = active.remove(&token) else {
         return;
     };
@@ -449,8 +467,7 @@ pub fn bind_committed_offset(hub: &StageTraceHub, token: SampleToken, topic: &st
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     if pending.contains_key(&key) {
-        hub.offset_bind_collisions
-            .fetch_add(1, Ordering::Relaxed);
+        hub.offset_bind_collisions.fetch_add(1, Ordering::Relaxed);
         active.insert(token, record);
         return;
     }
@@ -485,7 +502,10 @@ pub fn finish_publish_commit(hub: &StageTraceHub, token: SampleToken, topic: &st
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     let Some(record) = pending.get(&key) else {
-        let mut active = hub.active_by_token.lock().unwrap_or_else(|e| e.into_inner());
+        let mut active = hub
+            .active_by_token
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         if active.remove(&token).is_some() {
             hub.dropped_unmatched.fetch_add(1, Ordering::Relaxed);
         }
