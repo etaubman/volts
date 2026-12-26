@@ -322,8 +322,10 @@ async fn drain_batch(engine: &SharedEngine, batch: Vec<QueuedRun>, stats: &LaneS
         let submitted = run.submitted;
         let reply = run.reply;
         let mut writes = run.writes;
-        let lane_rids: Vec<&str> = writes.iter().map(|w| w.rid.as_str()).collect();
-        crate::stage_trace::g_mark_lane_dequeued(&lane_rids);
+        if let Some(hub) = crate::stage_trace::recording_global() {
+            let lane_rids: Vec<&str> = writes.iter().map(|w| w.rid.as_str()).collect();
+            crate::stage_trace::mark_lane_dequeued(hub, &lane_rids);
+        }
         let mut results = Vec::with_capacity(writes.len());
         let durable = commit_run(engine, &mut writes, &mut results).await;
         #[cfg(test)]

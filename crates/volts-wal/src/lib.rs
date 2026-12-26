@@ -18,18 +18,18 @@ fn read_dedicated_wal_writer_env() -> bool {
         .as_deref()
         .map(str::trim)
     {
-        None | Some("") | Some("1") | Some("true") | Some("TRUE") | Some("yes") | Some("on") => {
-            true
+        None | Some("") | Some("0") | Some("false") | Some("FALSE") | Some("no") | Some("off") => {
+            false
         }
-        Some("0") | Some("false") | Some("FALSE") | Some("no") | Some("off") => false,
-        Some(other) => !other.eq_ignore_ascii_case("false") && other != "0",
+        Some("1") | Some("true") | Some("TRUE") | Some("yes") | Some("on") => true,
+        Some(_) => false,
     }
 }
 
 /// Whether durable commits hand off `write_buffered` to the dedicated WAL writer task.
 ///
-/// Controlled by `VOLTS_DEDICATED_WAL_WRITER` (default **on**). Set to `0` / `off` to run
-/// installs on the topic owner thread (legacy path for A/B benchmarking).
+/// Controlled by `VOLTS_DEDICATED_WAL_WRITER` (default **off**). Set to `1` / `on` to hand off
+/// installs to the dedicated writer task.
 ///
 /// In non-test builds the value is read once and cached (no per-commit `env::var`).
 pub fn dedicated_wal_writer_enabled() -> bool {
@@ -114,11 +114,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn dedicated_writer_defaults_on() {
+    fn dedicated_writer_defaults_off() {
         std::env::remove_var("VOLTS_DEDICATED_WAL_WRITER");
-        assert!(dedicated_wal_writer_enabled());
-        std::env::set_var("VOLTS_DEDICATED_WAL_WRITER", "off");
         assert!(!dedicated_wal_writer_enabled());
+        std::env::set_var("VOLTS_DEDICATED_WAL_WRITER", "1");
+        assert!(dedicated_wal_writer_enabled());
         std::env::remove_var("VOLTS_DEDICATED_WAL_WRITER");
     }
 

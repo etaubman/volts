@@ -845,20 +845,6 @@ pub(crate) fn json_string(s: &str) -> String {
     serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into())
 }
 
-/// Cached JSON string form of `key` for replay paths (issue #168).
-pub(crate) fn json_key_cached(
-    cache: &mut std::collections::HashMap<Arc<str>, Arc<str>>,
-    key: &str,
-) -> Arc<str> {
-    let arc_key: Arc<str> = Arc::from(key);
-    if let Some(hit) = cache.get(&arc_key) {
-        return hit.clone();
-    }
-    let json = Arc::<str>::from(json_string(key));
-    cache.insert(arc_key, json.clone());
-    json
-}
-
 #[allow(dead_code)]
 pub(crate) fn push_u64(out: &mut String, n: u64) {
     out.push_str(itoa::Buffer::new().format(n));
@@ -909,37 +895,6 @@ pub(crate) fn upsert_body_raw(
     buf.extend_from_slice(doc_json.as_bytes());
     buf.push(b'}');
     wire_pool::freeze_utf8(buf, "\"data\":null}")
-}
-
-/// [`upsert_body_raw`] with a cached key tail already in JSON form.
-pub(crate) fn upsert_body_raw_key(
-    offset: u64,
-    key_json: &Arc<str>,
-    doc_json: &str,
-    delta: bool,
-) -> Arc<str> {
-    let mut buf = upsert_head(
-        offset,
-        key_json.as_ref(),
-        delta.then_some(0),
-        doc_json.len(),
-    );
-    buf.extend_from_slice(doc_json.as_bytes());
-    buf.push(b'}');
-    wire_pool::freeze_utf8(buf, "\"data\":null}")
-}
-
-pub(crate) fn remove_body_key(offset: u64, key_json: &Arc<str>, reason: &str) -> Arc<str> {
-    let cap = 64 + key_json.len() + reason.len();
-    let mut buf = wire_pool::acquire(cap);
-    buf.extend_from_slice(b"\"p\":0,\"offset\":\"");
-    buf.extend_from_slice(itoa::Buffer::new().format(offset).as_bytes());
-    buf.extend_from_slice(b"\",\"key\":");
-    buf.extend_from_slice(key_json.as_bytes());
-    buf.extend_from_slice(b",\"reason\":\"");
-    buf.extend_from_slice(reason.as_bytes());
-    buf.extend_from_slice(b"\"}");
-    wire_pool::freeze_utf8(buf, "\"reason\":\"error\"}")
 }
 
 /// `prev`: `Some` for a delta; a non-zero value names the version the delta applies to.

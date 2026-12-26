@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use serde_json::Value;
-use volts_protocol::scan::ingress_scan;
+use volts_protocol::scan::{ingress_scan, IngressScan};
 use volts_protocol::ProtocolLimits;
 use volts_protocol::{decode_message, Decoded, FrameError, PublishFrame};
 
@@ -17,12 +17,17 @@ pub fn decode_inbound_message(limits: &ProtocolLimits, text: &str) -> Result<Dec
     if scan.max_depth > limits.limits.max_nesting {
         return Err(FrameError::TooLarge);
     }
-    if scan.publish_literal {
+    if flat_candidate(scan) {
         if let Some(frame) = try_parse_flat_publish(text) {
             return Ok(Decoded::Publish(Box::new(frame)));
         }
     }
     decode_message(limits, text)
+}
+
+#[inline]
+fn flat_candidate(scan: IngressScan) -> bool {
+    scan.publish_literal && scan.max_depth == 1
 }
 
 /// Hand-rolled parse for a single-level JSON object whose values are JSON scalars
@@ -253,6 +258,54 @@ mod tests {
             (Err(e1), Err(e2)) => assert_eq!(e1, e2),
             (a, b) => panic!("mismatch {a:?} vs {b:?}"),
         }
+    }
+
+    #[test]
+    fn flat_candidate_is_only_a_routing_hint() {
+        let flat = r#"{"op":"PUBLISH","rid":"r","topic":"t","key":"k"}"#;
+        let nested = r#"{"op":"PUBLISH","rid":"r","topic":"t","key":"k","data":{"nested":1}}"#;
+        let flat_scan = ingress_scan(flat);
+        let nested_scan = ingress_scan(nested);
+        assert!(flat_scan.publish_literal);
+        assert_eq!(flat_scan.max_depth, 1);
+        assert!(flat_candidate(flat_scan));
+        assert!(nested_scan.publish_literal);
+        assert!(nested_scan.max_depth > 1);
+        assert!(!flat_candidate(nested_scan));
+    }
+
+    #[test]
+    fn nested_publish_preserves_limits_and_reference() {
+        let limits = ProtocolLimits::default();
+        let samples = [
+            r#"{"op":"PUBLISH","rid":"r","topic":"t","key":"k"}"#,
+            r#"{"op":"PUBLISH","rid":"r","topic":"t","key":"k","data":{"nested":1}}"#,
+            r#"{"op":"PUBLISH","rid":"r","topic":"t","key":"k","data":[1,2]}"#,
+            r#"{"op":"PUBLISH","rid":"r\"x","topic":"t","key":"k"}"#,
+            r#"{"op":"PUBLISH","rid":"r","topic":"t","key":"k","producerSeq":-1}"#,
+            r#"{"op":"PUBLISH","rid":"r","topic":"t","key":"k","key":"dup"}"#,
+            r#"{"op":"PUBLISH","rid":"r"#,
+            r#"{"rid":"PUBLISH"}"#,
+        ];
+        let mut tight = limits;
+        tight.limits.max_frame_bytes = 64;
+        for text in &samples {
+            decoded_eq(
+                &decode_inbound_message(&limits, text),
+                &reference_decode(&limits, text),
+            );
+            if text.len() <= tight.limits.max_frame_bytes {
+                decoded_eq(
+                    &decode_inbound_message(&tight, text),
+                    &reference_decode(&tight, text),
+                );
+            }
+        }
+        let deep = format!("{}{}", "[".repeat(limits.limits.max_nesting + 2), "]");
+        decoded_eq(
+            &decode_inbound_message(&limits, &deep),
+            &reference_decode(&limits, &deep),
+        );
     }
 
     #[test]

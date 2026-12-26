@@ -1527,6 +1527,7 @@ pub(crate) async fn commit_run(
     writes: &mut Vec<QueuedWrite>,
     results: &mut Vec<WriteResult>,
 ) -> bool {
+    let stage_trace = crate::stage_trace::recording_global();
     let mut writes = writes.drain(..);
     let mut durable = false;
     while writes.len() > 0 {
@@ -1550,7 +1551,9 @@ pub(crate) async fn commit_run(
         eng.begin_wal_batch();
         let apply_start = std::time::Instant::now();
         for w in writes.by_ref() {
-            crate::stage_trace::g_mark_topic_lock_held(&[w.rid.as_str()]);
+            if let Some(hub) = stage_trace {
+                crate::stage_trace::mark_topic_lock_held(hub, &[w.rid.as_str()]);
+            }
             let producer = w.producer.as_ref().map(|(id, seq)| (id.as_str(), *seq));
             results.push((w.rid, w.write.and_then(|write| eng.write(write, producer))));
             bytes += w.bytes;
@@ -1585,12 +1588,14 @@ pub(crate) async fn commit_run(
         if volts_instrument::pipeline_recording_enabled() {
             record_stage_instant(PublishPipelineStage::WalWrite, wal_start);
         }
-        let hold_rids: Vec<&str> = results[first..].iter().map(|(r, _)| r.as_str()).collect();
-        crate::stage_trace::g_mark_wal_complete(&hold_rids);
-        for (rid, result) in &results[first..] {
-            if let Ok(ack) = result {
-                if let Some(offset) = ack.applied_offset() {
-                    crate::stage_trace::g_bind_committed_offset(rid, offset);
+        if let Some(hub) = stage_trace {
+            let hold_rids: Vec<&str> = results[first..].iter().map(|(r, _)| r.as_str()).collect();
+            crate::stage_trace::mark_wal_complete(hub, &hold_rids);
+            for (rid, result) in &results[first..] {
+                if let Ok(ack) = result {
+                    if let Some(offset) = ack.applied_offset() {
+                        crate::stage_trace::bind_committed_offset(hub, rid, offset);
+                    }
                 }
             }
         }
@@ -2735,8 +2740,10 @@ impl Session {
         };
         self.pipeline.mark(PublishPipelineStage::OwnerEnqueue);
         let jobs = std::mem::take(&mut self.run);
-        for j in &jobs {
-            crate::stage_trace::mark_lane_enqueued(&self.state.stage_trace, &j.rid);
+        if self.state.stage_trace.enabled() {
+            for j in &jobs {
+                crate::stage_trace::mark_lane_enqueued(&self.state.stage_trace, &j.rid);
+            }
         }
         let (eng_arc, lane) = match self.publish_route(&topic).await {
             Ok(route) => route,
@@ -2753,7 +2760,6 @@ impl Session {
             jobs.iter().map(|j| j.receipt_floor).collect();
         let results_base = results.len();
         self.pipeline.mark(PublishPipelineStage::OwnerStart);
-        let topic_name = topic.as_ref().to_string();
         let (run_results, durable) = match lane.commit(&eng_arc, jobs).await {
             Ok(committed) => committed,
             Err(OutcomeUnknown) => {
@@ -2765,15 +2771,18 @@ impl Session {
             }
         };
         results.extend(run_results);
-        for (rid, result) in results[results_base..].iter() {
-            if let Ok(ack) = result {
-                if let Some(offset) = ack.applied_offset() {
-                    crate::stage_trace::finish_publish_commit(
-                        &self.state.stage_trace,
-                        rid,
-                        &topic_name,
-                        offset,
-                    );
+        if self.state.stage_trace.enabled() {
+            let topic_name = topic.as_ref().to_string();
+            for (rid, result) in results[results_base..].iter() {
+                if let Ok(ack) = result {
+                    if let Some(offset) = ack.applied_offset() {
+                        crate::stage_trace::finish_publish_commit(
+                            &self.state.stage_trace,
+                            rid,
+                            &topic_name,
+                            offset,
+                        );
+                    }
                 }
             }
         }

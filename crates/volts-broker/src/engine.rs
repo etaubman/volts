@@ -403,11 +403,25 @@ impl ReplayCursor {
         payload: Option<&str>,
         prev_version: Option<u64>,
     ) {
-        self.through = self.through.max(offset);
         let Some(key) = mutation.key() else {
             return;
         };
         let key_json = json_string(key);
+        if matches!(
+            mutation,
+            StateMutation::Patch { .. } | StateMutation::PatchIf { .. }
+        ) && filter.is_match_all()
+            && self.membership.match_all_fast_active()
+        {
+            if let Some(t) = payload {
+                self.through = self.through.max(offset);
+                self.membership.match_all_upsert(key);
+                self.push(ReplayKind::Upsert(upsert_body_raw(
+                    offset, &key_json, t, false,
+                )));
+                return;
+            }
+        }
         if mutation.is_removal() {
             let held = if filter.is_match_all() && self.membership.match_all_fast_active() {
                 self.membership.match_all_remove(key)
@@ -432,6 +446,7 @@ impl ReplayCursor {
                 };
                 self.push(ReplayKind::Remove(remove_body(offset, &key_json, reason)));
             }
+            self.through = self.through.max(offset);
             return;
         }
         let is_patch = matches!(
@@ -457,6 +472,7 @@ impl ReplayCursor {
                 None => return,
             },
         };
+        self.through = self.through.max(offset);
         if filter.matches_doc(row, doc) {
             if filter.is_match_all() && self.membership.match_all_fast_active() {
                 self.membership.match_all_upsert(key);
@@ -3717,9 +3733,10 @@ impl Engine {
                         } else {
                             cursor.through
                         };
-                        budget = budget.saturating_sub(chunk.scanned);
                         if !chunk.frames.is_empty() {
                             cursor.pending_direct_emit = Some(chunk.frames);
+                        } else {
+                            budget = budget.saturating_sub(chunk.scanned);
                         }
                         true
                     })
@@ -7692,6 +7709,154 @@ mod tests {
             whole.iter().any(|line| line.contains("UPSERT")),
             "expected upsert frames after PATCH sequence"
         );
+    }
+
+    #[test]
+    fn replay_delete_patch_returns_committed_prefix() {
+        use std::sync::Arc;
+        use volts_model::{OrderRow, PatchOp, RetainedEntry, StateMutation, VolatilePartitionLog};
+
+        fn replace(off: u64, key: &str, filled: i64) -> RetainedEntry {
+            RetainedEntry {
+                offset: off,
+                mutation: StateMutation::Replace(OrderRow {
+                    key: key.into(),
+                    region: "EMEA".into(),
+                    status: "WORKING".into(),
+                    filled: Some(filled),
+                }),
+                payload: Some(Arc::from(format!(
+                    r#"{{"orderId":"{key}","filled":"{filled}","status":"WORKING","region":"EMEA"}}"#
+                ))),
+                prev_version: 0,
+            }
+        }
+
+        let mut log = VolatilePartitionLog::with_capacity(16);
+        for e in [
+            replace(1, "A", 1),
+            replace(2, "B", 1),
+            RetainedEntry {
+                offset: 3,
+                mutation: StateMutation::Delete { key: "A".into() },
+                payload: None,
+                prev_version: 1,
+            },
+            RetainedEntry {
+                offset: 4,
+                mutation: StateMutation::Patch {
+                    key: "B".into(),
+                    base_version: 1,
+                    ops: vec![PatchOp::Increment {
+                        field: "filled".into(),
+                        delta: 1,
+                    }],
+                },
+                payload: None,
+                prev_version: 1,
+            },
+        ] {
+            log.append_with_payload(
+                e.offset,
+                e.mutation.clone(),
+                e.payload.clone(),
+                e.prev_version,
+            );
+        }
+
+        let mut membership = ReplayMembership::for_subscription(true);
+        let chunk =
+            capture_direct_chunk(&log, &mut membership, 2, 4, 2).expect("prefix before patch");
+        assert_eq!(chunk.scanned, 1);
+        assert_eq!(chunk.through, 3);
+        assert_eq!(chunk.frames.len(), 1);
+        assert_eq!(chunk.frames[0].0, "REMOVE");
+        assert!(capture_direct_chunk(&log, &mut membership, 3, 4, 2).is_none());
+        assert!(!membership.match_all_remove("A"));
+        assert!(membership.match_all_remove("B"));
+    }
+
+    #[test]
+    fn replay_delete_patch_preserves_frames_and_end() {
+        use replay_config::{
+            clear_direct_range_replay_test_override, force_direct_range_replay_for_test,
+        };
+        use volts_model::PatchOp;
+
+        let mut eng = engine(64);
+        put(&mut eng, "A", json!({"filled": "1"}), None);
+        put(&mut eng, "B", json!({"filled": "1"}), None);
+        eng.publish("A".into(), None, true, None, "d").unwrap();
+        let b_version = eng.state.version_of(&Arc::from("B")).expect("B version");
+        let ack = eng
+            .write(
+                PreparedWrite::patch(
+                    "B".into(),
+                    b_version,
+                    vec![PatchOp::Increment {
+                        field: "filled".into(),
+                        delta: 1,
+                    }],
+                    None,
+                ),
+                None,
+            )
+            .unwrap();
+        assert_eq!(ack.applied_offset(), Some(4));
+
+        force_direct_range_replay_for_test(true);
+        for step in [1usize, 2, 3, 256] {
+            let opts = SubscribeOptions {
+                bookmark: Some(Bookmark::After(2)),
+                ..SubscribeOptions::default()
+            };
+            let (begin, scan) = eng
+                .subscribe_begin(
+                    format!("s{step}"),
+                    Filter::match_all(),
+                    opts,
+                    "r",
+                    None,
+                    None,
+                )
+                .unwrap();
+            let mut frames: Vec<Value> = begin.into_iter().map(|f| f.render().to_value()).collect();
+            let mut scan = scan.expect("stepped replay");
+            loop {
+                let (out, done) = eng.snapshot_step(&mut scan, step).unwrap();
+                frames.extend(out.into_iter().map(|f| f.render().to_value()));
+                if done {
+                    break;
+                }
+            }
+            assert_eq!(frames.len(), 5, "step {step}");
+            assert_eq!(frames[0]["op"], "ACCEPTED");
+            assert_eq!(frames[1]["op"], "REPLAY_BEGIN");
+            assert_eq!(frames[1]["from"]["0"], "2");
+            assert_eq!(frames[1]["through"]["0"], "4");
+            assert_eq!(frames[2]["op"], "REMOVE");
+            assert_eq!(frames[2]["key"], "A");
+            assert_eq!(frames[2]["offset"], "3");
+            assert_eq!(frames[2]["reason"], "DELETE");
+            assert_eq!(frames[3]["op"], "UPSERT");
+            assert_eq!(frames[3]["key"], "B");
+            assert_eq!(frames[3]["offset"], "4");
+            let filled = &frames[3]["data"]["filled"];
+            assert!(
+                filled.as_str() == Some("2") || filled.as_i64() == Some(2),
+                "unexpected filled {filled:?}"
+            );
+            assert_eq!(frames[4]["op"], "REPLAY_END");
+            assert_eq!(frames[4]["count"], "2");
+            assert_eq!(frames[4]["through"]["0"], "4");
+            let mut dseq = 0u64;
+            for f in frames.iter().skip(1) {
+                let d: u64 = f["dseq"].as_str().unwrap().parse().unwrap();
+                assert_eq!(d, dseq + 1, "step {step}");
+                dseq = d;
+            }
+        }
+        clear_direct_range_replay_test_override();
     }
 
     #[test]
