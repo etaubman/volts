@@ -32,7 +32,7 @@ struct InstallReply {
 
 pub(crate) struct WalInstallHandle {
     lane: Arc<DurableLane>,
-    through: u64,
+    _through: u64,
     wait: Option<oneshot::Receiver<Result<WalReceiptProgress, VoltsError>>>,
 }
 
@@ -40,7 +40,7 @@ impl WalInstallHandle {
     pub(crate) fn new_inline(lane: Arc<DurableLane>) -> Self {
         Self {
             lane,
-            through: 0,
+            _through: 0,
             wait: None,
         }
     }
@@ -52,7 +52,7 @@ impl WalInstallHandle {
     ) -> Self {
         Self {
             lane,
-            through,
+            _through: through,
             wait: Some(wait),
         }
     }
@@ -159,8 +159,10 @@ fn run_install_batch(batch: Vec<InstallReply>) {
 }
 
 fn inline_install(lane: &Arc<DurableLane>) -> Result<WalReceiptProgress, VoltsError> {
-    lane.install_buffered_writes()
-        .map_err(|e| durable_write_error(e.to_string()))
+    lane.install_buffered_writes().map_err(|e| {
+        let msg = e.to_string();
+        durable_write_error(msg)
+    })
 }
 
 fn durable_write_error(message: String) -> VoltsError {

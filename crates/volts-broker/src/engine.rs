@@ -2223,7 +2223,7 @@ impl Engine {
     ///
     /// The topic owner buffers journal entries during the batch; installation
     /// (`write_buffered`) runs on the dedicated writer when enabled, or inline otherwise.
-    pub fn end_wal_batch(&mut self) -> Option<crate::wal_writer::WalInstallHandle> {
+    pub(crate) fn end_wal_batch(&mut self) -> Option<crate::wal_writer::WalInstallHandle> {
         if !self.wal_batch {
             return None;
         }
@@ -2236,13 +2236,13 @@ impl Engine {
     }
 
     /// Complete a WAL install and return receipt progress for the hold.
-    pub async fn finish_wal_install(
+    pub(crate) async fn finish_wal_install(
         handle: crate::wal_writer::WalInstallHandle,
     ) -> Result<Option<volts_storage::journal::WalReceiptProgress>, VoltsError> {
         handle.finish().await
     }
 
-    pub fn finish_wal_install_blocking(
+    pub(crate) fn finish_wal_install_blocking(
         handle: crate::wal_writer::WalInstallHandle,
     ) -> Result<Option<volts_storage::journal::WalReceiptProgress>, VoltsError> {
         handle.finish_blocking()

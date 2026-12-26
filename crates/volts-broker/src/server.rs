@@ -1556,19 +1556,16 @@ pub(crate) async fn commit_run(
         // holds and individual validation errors intact when reporting a flush failure.
         let install = eng.end_wal_batch();
         drop(eng);
-        let wal_receipt = match install {
-            None => Ok(None),
-            Some(handle) => Engine::finish_wal_install(handle).await.map_err(|e| {
-                for (_, r) in results[first..].iter_mut().filter(|(_, r)| r.is_ok()) {
-                    *r = Err(e.clone());
-                }
-                e
-            }),
-        };
-        let wal_receipt = match wal_receipt {
-            Ok(p) => p,
-            Err(_) => None,
-        };
+        let wal_receipt: Result<Option<volts_storage::journal::WalReceiptProgress>, VoltsError> =
+            match install {
+                None => Ok(None),
+                Some(handle) => Engine::finish_wal_install(handle).await.inspect_err(|e| {
+                    for (_, r) in results[first..].iter_mut().filter(|(_, r)| r.is_ok()) {
+                        *r = Err(e.clone());
+                    }
+                }),
+            };
+        let wal_receipt = wal_receipt.unwrap_or_default();
         if volts_instrument::pipeline_recording_enabled() {
             record_stage_instant(PublishPipelineStage::WalWrite, wal_start);
         }
