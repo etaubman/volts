@@ -1298,7 +1298,9 @@ fn scan_entries_after_cursor_chunk_impl(
             decode_entry,
             &mut |entry, _, _| visit(entry),
         )?;
-        if outcome.stop != WalScanStop::TornTail {
+        // The visitor can mutate caller state. Replaying the same prefix after
+        // a torn tail would offer those records twice. Return verified progress.
+        if outcome.stop != WalScanStop::TornTail || outcome.last > after {
             return Ok((outcome.last, wal_cursor_from_outcome(&outcome, after)));
         }
     }
@@ -1581,6 +1583,10 @@ fn scan_wal_buffer(
             });
         }
     }
+    // A short prefix of the next frame belongs to the next read window.
+    if off < buf.len() {
+        return Ok(BufferScan::Partial { consumed: off });
+    }
     Ok(BufferScan::Drained)
 }
 
@@ -1686,7 +1692,9 @@ fn scan_entries_after_text_cursor_chunk_impl(
             decode_entry_text,
             &mut visit,
         )?;
-        if outcome.stop != WalScanStop::TornTail {
+        // The visitor can mutate caller state. Replaying the same prefix after
+        // a torn tail would offer those records twice. Return verified progress.
+        if outcome.stop != WalScanStop::TornTail || outcome.last > after {
             return Ok((outcome.last, wal_cursor_from_outcome(&outcome, after)));
         }
     }
@@ -2121,6 +2129,67 @@ mod wal_rotation {
         wal.configure_group_commit(max_segment);
         wal.set_async_successor_prepare(true);
         wal
+    }
+
+    fn check_resumed_visitors(dir: &Path, chunk: usize, expected: &[u64]) {
+        let (last, cursor) = scan_entries_after_cursor(dir, None, 0, 1, |_| true).unwrap();
+        assert_eq!(last, 1);
+        assert!(wal_scan_cursor_valid(dir, &cursor, 1));
+        let mut seen = Vec::new();
+        let (last, _) =
+            scan_entries_after_cursor_chunk(dir, Some(cursor.clone()), 1, 3, chunk, |e| {
+                seen.push(e.offset);
+                true
+            })
+            .unwrap();
+        assert_eq!(seen.as_slice(), expected, "typed reader chunk {chunk}");
+        assert_eq!(last, *expected.last().unwrap());
+        seen.clear();
+        let (last, _) =
+            scan_entries_after_text_cursor_chunk(dir, Some(cursor), 1, 3, chunk, |e, _, _| {
+                seen.push(e.offset);
+                true
+            })
+            .unwrap();
+        assert_eq!(seen.as_slice(), expected, "text reader chunk {chunk}");
+        assert_eq!(last, *expected.last().unwrap());
+    }
+
+    #[test]
+    fn wal_scan_resumed_split_prefix_keeps_every_byte() {
+        let dir = TempDir::new().unwrap();
+        let mut wal = open_wal(dir.path(), 1 << 20);
+        for offset in 1..=3 {
+            wal.append_entry(&entry(offset)).unwrap();
+        }
+        wal.sync().unwrap();
+        let len = serde_json::to_vec(&entry(2)).unwrap().len() + 8;
+        for prefix in 1..=7 {
+            check_resumed_visitors(dir.path(), len + prefix, &[2, 3]);
+        }
+        for chunk in [1, 7, 8, 17, 256 * 1024] {
+            check_resumed_visitors(dir.path(), chunk, &[2, 3]);
+        }
+    }
+
+    #[test]
+    fn wal_scan_resumed_torn_tail_never_reoffers_a_verified_prefix() {
+        let dir = TempDir::new().unwrap();
+        let mut wal = open_wal(dir.path(), 1 << 20);
+        for offset in 1..=3 {
+            wal.append_entry(&entry(offset)).unwrap();
+        }
+        wal.sync().unwrap();
+        drop(wal);
+        let path = sorted_segments(dir.path()).unwrap().remove(0);
+        let size = std::fs::metadata(&path).unwrap().len();
+        OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(size - 1)
+            .unwrap();
+        check_resumed_visitors(dir.path(), 256 * 1024, &[2]);
     }
 
     #[test]
