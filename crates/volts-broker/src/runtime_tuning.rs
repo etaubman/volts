@@ -52,6 +52,11 @@ pub(crate) fn ws_ready_prefix_batch() -> bool {
     env_truthy_default_true("VOLTS_WS_READY_PREFIX_BATCH")
 }
 
+/// Specialized flat-object document writer on the publish path (T01; default on).
+pub(crate) fn prepared_doc_enabled() -> bool {
+    env_truthy_default_true("VOLTS_PREPARED_DOC")
+}
+
 /// Max logical frames in one ready-prefix coalesce (session writer path).
 pub(crate) fn ws_ready_prefix_max_frames() -> usize {
     std::env::var("VOLTS_WS_READY_PREFIX_MAX_FRAMES")
@@ -97,6 +102,15 @@ pub(crate) fn foreground_hold_budget() -> DrainBudget {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prepared_doc_defaults_on() {
+        std::env::remove_var("VOLTS_PREPARED_DOC");
+        assert!(prepared_doc_enabled());
+        std::env::set_var("VOLTS_PREPARED_DOC", "off");
+        assert!(!prepared_doc_enabled());
+        std::env::remove_var("VOLTS_PREPARED_DOC");
+    }
 
     #[test]
     fn ws_ready_prefix_batch_defaults_on() {
