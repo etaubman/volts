@@ -285,10 +285,46 @@ impl OwnerStore {
     ) -> EventRecord {
         if self.history_off && self.by_version_kept == VersionIndex::No {
             if let PreparedMutation::Replace(row) = prepared {
-                return self.replace_broker_in_place(offset, row);
+                let key = row.key.clone();
+                match self.replace_broker_hot_existing(offset, row) {
+                    Ok(()) => {
+                        return EventRecord {
+                            offset,
+                            kind: EventKind::Replace,
+                            key,
+                        };
+                    }
+                    Err(row) => {
+                        return self
+                            .apply_prepared_reference(offset, PreparedMutation::Replace(row));
+                    }
+                }
             }
         }
         self.apply_prepared_reference(offset, prepared)
+    }
+
+    /// Like [`Self::apply_prepared_for_broker`], but skips constructing an
+    /// [`EventRecord`] on the lean hot-replace path (history off, eviction index
+    /// idle, key already present).
+    pub fn apply_prepared_for_broker_discarding_event(
+        &mut self,
+        offset: u64,
+        prepared: PreparedMutation,
+    ) {
+        if self.history_off && self.by_version_kept == VersionIndex::No {
+            if let PreparedMutation::Replace(row) = prepared {
+                match self.replace_broker_hot_existing(offset, row) {
+                    Ok(()) => return,
+                    Err(row) => {
+                        let _ =
+                            self.apply_prepared_reference(offset, PreparedMutation::Replace(row));
+                        return;
+                    }
+                }
+            }
+        }
+        let _ = self.apply_prepared_reference(offset, prepared);
     }
 
     /// Reference replace / remove path (kept for equivalence checks and fallback).
@@ -315,32 +351,27 @@ impl OwnerStore {
         }
     }
 
-    /// History-off replace without redundant btree key clones when the row key
-    /// already lives in `primary` and `versions` (hot-key updates).
-    fn replace_broker_in_place(&mut self, offset: u64, row: OrderRow) -> EventRecord {
+    /// History-off in-place replace when the key is already in `primary` (single
+    /// btree lookup, no event). Returns `Err(row)` when the key is absent so the
+    /// caller can fall back to the reference path (inserts and index maintenance).
+    fn replace_broker_hot_existing(&mut self, offset: u64, row: OrderRow) -> Result<(), OrderRow> {
         debug_assert!(self.history_off);
         debug_assert_eq!(self.by_version_kept, VersionIndex::No);
-        let key = row.key.clone();
+        let Some(slot) = self.primary.get_mut(&row.key) else {
+            return Err(row);
+        };
         if !self.pending_expire.is_empty() {
-            self.pending_expire.remove(&key);
+            self.pending_expire.remove(&row.key);
         }
-        if self.primary.contains_key(&key) {
-            *self.primary.get_mut(&key).expect("contains_key") = row;
-            if let Some(v) = self.versions.get_mut(&key) {
-                *v = offset;
-            } else {
-                self.versions.insert(key.clone(), offset);
-            }
+        if let Some(v) = self.versions.get_mut(&row.key) {
+            *v = offset;
         } else {
-            self.primary.insert(key.clone(), row);
-            self.versions.insert(key.clone(), offset);
+            let key = row.key.clone();
+            self.versions.insert(key, offset);
         }
+        *slot = row;
         self.committed_offset = offset;
-        EventRecord {
-            offset,
-            kind: EventKind::Replace,
-            key,
-        }
+        Ok(())
     }
 
     fn remove_key(&mut self, offset: u64, kind: EventKind, key: String) -> EventRecord {
@@ -931,6 +962,10 @@ mod broker_inplace_tests {
         store.apply_prepared_for_broker(offset, prepared)
     }
 
+    fn apply_broker_discarding(store: &mut OwnerStore, offset: u64, prepared: PreparedMutation) {
+        store.apply_prepared_for_broker_discarding_event(offset, prepared);
+    }
+
     fn assert_stores_match(fast: &OwnerStore, reference: &OwnerStore, at: u64) {
         assert_eq!(
             fast.state_digest(),
@@ -1083,5 +1118,179 @@ mod broker_inplace_tests {
         }
         assert_stores_match(&fast, &reference, offset);
         assert_eq!(fast.event_digest(), reference.event_digest());
+    }
+
+    #[test]
+    fn broker_discarding_matches_reference_on_randomized_trace() {
+        let mut fast = OwnerStore::default().without_history();
+        let mut reference = OwnerStore::default().without_history();
+        let mut seed = 0x4e9f_u64;
+        let mut offset = 0u64;
+        const OPS: u64 = 50_000;
+        const KEYS: u64 = 400;
+
+        for step in 1..=OPS {
+            seed = splitmix64(seed);
+            let key = format!("K{}", seed % KEYS);
+            let prepared = match seed % 29 {
+                0 => PreparedMutation::Delete { key: key.clone() },
+                1 => {
+                    let scheduled = reference.version_of(&key).unwrap_or(0);
+                    if scheduled > 0
+                        && reference.primary.contains_key(&key)
+                        && reference.versions.get(&key).copied() == Some(scheduled)
+                    {
+                        PreparedMutation::Expire { key: key.clone() }
+                    } else {
+                        continue;
+                    }
+                }
+                2..=5 => {
+                    if !reference.primary.contains_key(&key) {
+                        continue;
+                    }
+                    let live = reference.version_of(&key).unwrap();
+                    let patch = StateMutation::Patch {
+                        key: key.clone(),
+                        base_version: live,
+                        ops: vec![PatchOp::Increment {
+                            field: "filled".into(),
+                            delta: (seed % 7) as i64 + 1,
+                        }],
+                    };
+                    match reference.try_prepare(&patch).unwrap() {
+                        Some(p) => p,
+                        None => continue,
+                    }
+                }
+                _ => PreparedMutation::Replace(row(&key, seed)),
+            };
+
+            if let PreparedMutation::Delete { .. } | PreparedMutation::Expire { .. } = &prepared {
+                if !reference.primary.contains_key(&key) {
+                    continue;
+                }
+            }
+
+            offset += 1;
+            apply_reference(&mut reference, offset, prepared.clone());
+            apply_broker_discarding(&mut fast, offset, prepared);
+
+            if step % 500 == 0 {
+                assert_stores_match(&fast, &reference, offset);
+            }
+        }
+        assert_stores_match(&fast, &reference, offset);
+    }
+
+    #[test]
+    fn broker_discarding_through_eviction_index_build() {
+        let mut fast = OwnerStore::default().without_history();
+        let mut reference = OwnerStore::default().without_history();
+        let mut offset = 0u64;
+        for n in 0..250_u64 {
+            offset += 1;
+            let key = format!("k{:03}", n % 120);
+            let p = PreparedMutation::Replace(row(&key, n));
+            apply_reference(&mut reference, offset, p.clone());
+            apply_broker_discarding(&mut fast, offset, p);
+            if n % 9 == 0 && !fast.eviction_order_ready() {
+                fast.extend_eviction_order(11);
+                reference.extend_eviction_order(11);
+            }
+        }
+        while !fast.eviction_order_ready() {
+            fast.extend_eviction_order(20);
+            reference.extend_eviction_order(20);
+        }
+        assert_stores_match(&fast, &reference, offset);
+        assert_eq!(fast.eviction_victim(40), reference.eviction_victim(40));
+    }
+
+    #[test]
+    fn broker_discarding_insert_then_hot_replace() {
+        let mut fast = OwnerStore::default().without_history();
+        let mut reference = OwnerStore::default().without_history();
+        let key = "brand-new";
+        let mut offset = 0u64;
+        offset += 1;
+        let p = PreparedMutation::Replace(row(key, 1));
+        apply_reference(&mut reference, offset, p.clone());
+        apply_broker_discarding(&mut fast, offset, p);
+        assert_stores_match(&fast, &reference, offset);
+        for round in 2..=5_000u64 {
+            offset += 1;
+            let p = PreparedMutation::Replace(row(key, round));
+            apply_reference(&mut reference, offset, p.clone());
+            apply_broker_discarding(&mut fast, offset, p);
+        }
+        assert_stores_match(&fast, &reference, offset);
+        assert_eq!(reference.version_of(key), Some(offset));
+    }
+
+    #[test]
+    fn broker_discarding_expiration_and_pending_timer_cancel() {
+        let mut fast = OwnerStore::default().without_history();
+        let mut reference = OwnerStore::default().without_history();
+        let key = "ttl-key";
+        let mut offset = 0u64;
+        offset += 1;
+        let p = PreparedMutation::Replace(row(key, 1));
+        apply_reference(&mut reference, offset, p.clone());
+        apply_broker_discarding(&mut fast, offset, p);
+        reference.schedule_expire(key, offset);
+        fast.schedule_expire(key, offset);
+
+        for round in 2..=20u64 {
+            offset += 1;
+            if round == 10 {
+                let exp = PreparedMutation::Expire {
+                    key: key.to_string(),
+                };
+                apply_reference(&mut reference, offset, exp.clone());
+                apply_broker_discarding(&mut fast, offset, exp);
+            } else {
+                let p = PreparedMutation::Replace(row(key, round));
+                apply_reference(&mut reference, offset, p.clone());
+                apply_broker_discarding(&mut fast, offset, p);
+                assert!(!fast.pending_expire.contains_key(key));
+            }
+        }
+        assert_stores_match(&fast, &reference, offset);
+    }
+
+    #[test]
+    fn broker_discarding_overlapping_snapshot_failover() {
+        let mut live = OwnerStore::default().without_history();
+        let mut reference = OwnerStore::default().without_history();
+        let mut offset = 0u64;
+        let mut seed = 0xfa11_u64;
+
+        for step in 1..=8_000_u64 {
+            seed = splitmix64(seed);
+            let key = format!("S{}", seed % 90);
+            offset += 1;
+            let p = if step % 40 == 0 {
+                PreparedMutation::Delete { key: key.clone() }
+            } else {
+                PreparedMutation::Replace(row(&key, seed))
+            };
+            if matches!(p, PreparedMutation::Delete { .. }) && !reference.primary.contains_key(&key)
+            {
+                offset -= 1;
+                continue;
+            }
+            apply_reference(&mut reference, offset, p.clone());
+            apply_broker_discarding(&mut live, offset, p);
+
+            if step % 1_000 == 0 {
+                let checkpoint: OwnerStore =
+                    serde_json::from_str(&serde_json::to_string(&live).unwrap()).unwrap();
+                assert_eq!(checkpoint.state_digest(), live.state_digest());
+                assert_stores_match(&checkpoint, &reference, offset);
+                live = checkpoint;
+            }
+        }
+        assert_stores_match(&live, &reference, offset);
     }
 }
