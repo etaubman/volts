@@ -678,6 +678,35 @@ pub(crate) const WIDE_REPLACE_MIN_BYTES: usize = 256;
 /// Upper bound for speculative wide full-row encoding (I5).
 pub(crate) const WIDE_REPLACE_MAX_BYTES: usize = 64 * 1024;
 
+/// Cheap gate before cloning payload fields for I5 (on by default; see `i5-preencode-ungated`).
+pub(crate) fn i5_small_row_gate_enabled() -> bool {
+    !cfg!(feature = "i5-preencode-ungated")
+}
+
+/// Whether the topic lane may speculatively pre-encode wide replaces (off with `i5-preencode-off`).
+pub(crate) fn i5_wide_preencode_enabled() -> bool {
+    !cfg!(feature = "i5-preencode-off")
+}
+
+fn wide_row_fields_json_len(key: &str, row: &OrderRow) -> usize {
+    let mut fields = serde_json::Map::new();
+    apply_row_fields(&mut fields, key, row);
+    serde_json::to_string(&fields)
+        .map(|s| s.len())
+        .unwrap_or(WIDE_REPLACE_MIN_BYTES)
+}
+
+fn merged_row_below_wide_min(
+    key: &str,
+    row: &OrderRow,
+    body: &serde_json::Map<String, Value>,
+) -> bool {
+    let body_len = serde_json::to_string(body)
+        .map(|s| s.len())
+        .unwrap_or(WIDE_REPLACE_MIN_BYTES);
+    body_len.saturating_add(wide_row_fields_json_len(key, row)) < WIDE_REPLACE_MIN_BYTES
+}
+
 /// Normalize+encode done before the topic lock for a wide full-row replacement.
 #[derive(Debug, Clone)]
 pub(crate) struct WideReplaceCandidate {
@@ -779,6 +808,9 @@ impl PreparedWrite {
         let Some(Value::Object(body)) = self.data.as_ref() else {
             return 0;
         };
+        if i5_small_row_gate_enabled() && merged_row_below_wide_min(&row.key, row, body) {
+            return 0;
+        }
         let mut fields = body.clone();
         apply_row_fields(&mut fields, &row.key, row);
         let size = serde_json::to_string(&fields).map(|s| s.len()).unwrap_or(0);
@@ -8628,6 +8660,27 @@ mod tests {
             baseline, speculative,
             "target={target} field_presence_pct={field_presence_pct}"
         );
+    }
+
+    #[test]
+    fn i5_small_row_gate_skips_candidate_without_changing_wal() {
+        fn small_wal(speculate: bool) -> Vec<String> {
+            let tmp = tempfile::TempDir::new().unwrap();
+            let mut eng = durable_engine(tmp.path(), 4, 0);
+            let key = "small";
+            let data = json!({"qty": 1});
+            let mut prep =
+                PreparedWrite::publish(key.into(), Some(data), false, None, None).unwrap();
+            if speculate {
+                prep.speculate_wide_replace();
+                assert_eq!(prep.wide_preencode_charge(), 0);
+            }
+            eng.write(prep, None).unwrap();
+            let dir = eng.wal_dir().unwrap();
+            shut_down(eng);
+            wal_applied_doc_texts(&dir)
+        }
+        assert_eq!(small_wal(false), small_wal(true));
     }
 
     #[test]

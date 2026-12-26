@@ -19,6 +19,12 @@ path = "src/bin/voltsd.rs"
 name = "volts_stress_bench"
 path = "src/bin/volts_stress_bench/main.rs"
 
+[features]
+# A/B control: disable the cheap small-row gate and use clone-then-size check.
+i5-preencode-ungated = []
+# Experiment control: turn off wide-row pre-encoding entirely (merge path only).
+i5-preencode-off = []
+
 [dependencies]
 volts-types = { path = "../volts-types" }
 volts-instrument = { path = "../volts-instrument" }

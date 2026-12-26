@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 use std::panic::AssertUnwindSafe;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -17,7 +17,7 @@ use serde_json::{json, Value};
 use tokio::sync::{mpsc, oneshot, OwnedSemaphorePermit, Semaphore};
 use volts_types::{ErrorCode, VoltsError};
 
-use crate::engine::SharedEngine;
+use crate::engine::{i5_wide_preencode_enabled, SharedEngine, WIDE_REPLACE_MAX_BYTES};
 use crate::server::{commit_run, QueuedWrite, WriteResult};
 
 /// Max publisher runs fused into one drain.
@@ -47,11 +47,13 @@ struct QueuedRun {
     writes: Vec<QueuedWrite>,
     reply: oneshot::Sender<CommitReply>,
     _bytes: OwnedSemaphorePermit,
+    // Dropped with this run on success, refusal, cancellation or unwind.
+    _speculative: Option<OwnedSemaphorePermit>,
 }
 
 #[derive(Default)]
 struct LaneStats {
-    last_batch_sessions: AtomicUsize,
+    last_batch_sessions: std::sync::atomic::AtomicUsize,
     last_queue_age_us: AtomicU64,
     max_queue_age_us: AtomicU64,
     /// Admission-to-reply for the first run committed in the last fused drain.
@@ -78,7 +80,7 @@ pub struct TopicCommitLane {
     runs: mpsc::Sender<QueuedRun>,
     bytes: Arc<Semaphore>,
     stats: Arc<LaneStats>,
-    speculative: Arc<AtomicUsize>,
+    speculative: Arc<Semaphore>,
 }
 
 impl TopicCommitLane {
@@ -86,13 +88,8 @@ impl TopicCommitLane {
     fn spawn(topic: &str) -> Arc<Self> {
         let (runs, queue) = mpsc::channel(MAX_LANE_QUEUED_RUNS);
         let stats = Arc::new(LaneStats::default());
-        let speculative = Arc::new(AtomicUsize::new(0));
-        tokio::spawn(own_topic(
-            topic.to_string(),
-            queue,
-            stats.clone(),
-            speculative.clone(),
-        ));
+        let speculative = Arc::new(Semaphore::new(MAX_LANE_SPECULATIVE_BYTES));
+        tokio::spawn(own_topic(topic.to_string(), queue, stats.clone()));
         Arc::new(Self {
             runs,
             bytes: Arc::new(Semaphore::new(MAX_LANE_QUEUED_BYTES)),
@@ -111,13 +108,10 @@ impl TopicCommitLane {
         mut writes: Vec<QueuedWrite>,
     ) -> Result<CommitReply, OutcomeUnknown> {
         let submitted = Instant::now();
-        let speculative_extra = charge_wide_preencode(&self.speculative, &mut writes);
-        let bytes = writes
-            .iter()
-            .map(|w| w.bytes)
-            .sum::<usize>()
-            .saturating_add(speculative_extra)
-            .clamp(1, MAX_LANE_QUEUED_BYTES);
+        let base = writes.iter().fold(0usize, |n, w| n.saturating_add(w.bytes));
+        let speculative = charge_wide_preencode(&self.speculative, &mut writes, base);
+        let extra = speculative.as_ref().map_or(0, |p| p.num_permits());
+        let bytes = base.saturating_add(extra).clamp(1, MAX_LANE_QUEUED_BYTES);
         // Bytes first: whoever holds them needs only a queue slot, and the worker frees slots
         // without waiting for bytes, so the two waits cannot deadlock.
         let permit = self
@@ -127,8 +121,7 @@ impl TopicCommitLane {
             .await
             .expect("lane byte budget is never closed");
         let Ok(slot) = self.runs.reserve().await else {
-            release_wide_preencode(&self.speculative, &writes);
-            return Ok(refuse(&self.speculative, writes));
+            return Ok(refuse(writes));
         };
         let (reply, committed) = oneshot::channel();
         slot.send(QueuedRun {
@@ -137,6 +130,7 @@ impl TopicCommitLane {
             writes,
             reply,
             _bytes: permit,
+            _speculative: speculative,
         });
         committed.await.map_err(|_| OutcomeUnknown)
     }
@@ -158,19 +152,14 @@ impl TopicCommitLane {
 }
 
 /// The only consumer of a topic's runs, from the lane's creation to its end.
-async fn own_topic(
-    topic: String,
-    mut queue: mpsc::Receiver<QueuedRun>,
-    stats: Arc<LaneStats>,
-    speculative: Arc<AtomicUsize>,
-) {
+async fn own_topic(topic: String, mut queue: mpsc::Receiver<QueuedRun>, stats: Arc<LaneStats>) {
     let mut taken = Vec::with_capacity(MAX_COMBINED_SESSIONS);
     let mut failed = false;
     while !failed && queue.recv_many(&mut taken, MAX_COMBINED_SESSIONS).await > 0 {
         let mut runs = taken.drain(..).peekable();
         while let Some(first) = runs.next() {
             if failed {
-                let _ = first.reply.send(refuse(&speculative, first.writes));
+                let _ = first.reply.send(refuse(first.writes));
                 continue;
             }
             let engine = first.engine.clone();
@@ -180,7 +169,7 @@ async fn own_topic(
             }
             // A panic drops the batch's reply channels, which tells its publishers that the
             // outcome is unknown.
-            failed = AssertUnwindSafe(drain_batch(&engine, batch, &stats, &speculative))
+            failed = AssertUnwindSafe(drain_batch(&engine, batch, &stats))
                 .catch_unwind()
                 .await
                 .is_err();
@@ -195,13 +184,12 @@ async fn own_topic(
     tracing::error!(topic, "topic commit worker failed; refusing further writes");
     queue.close();
     while let Some(run) = queue.recv().await {
-        let _ = run.reply.send(refuse(&speculative, run.writes));
+        let _ = run.reply.send(refuse(run.writes));
     }
 }
 
 /// Outcomes for writes a failed lane never started.
-fn refuse(speculative: &AtomicUsize, writes: Vec<QueuedWrite>) -> CommitReply {
-    release_wide_preencode(speculative, &writes);
+fn refuse(writes: Vec<QueuedWrite>) -> CommitReply {
     let refused = writes
         .into_iter()
         .map(|w| {
@@ -216,47 +204,50 @@ fn refuse(speculative: &AtomicUsize, writes: Vec<QueuedWrite>) -> CommitReply {
     (refused, false)
 }
 
-fn charge_wide_preencode(speculative: &AtomicUsize, writes: &mut [QueuedWrite]) -> usize {
-    let mut extra = 0usize;
-    for w in &mut *writes {
+/// Reserve encoded text credits before constructing candidates. Track RSS separately.
+/// A reservation miss goes directly to the authoritative merge path.
+fn charge_wide_preencode(
+    budget: &Arc<Semaphore>,
+    writes: &mut [QueuedWrite],
+    base: usize,
+) -> Option<OwnedSemaphorePermit> {
+    if !i5_wide_preencode_enabled() {
+        return None;
+    }
+    // An availability snapshot only trims the request. The try-acquire enforces the cap.
+    let reserve = writes
+        .len()
+        .saturating_mul(WIDE_REPLACE_MAX_BYTES)
+        .min(MAX_LANE_QUEUED_BYTES.saturating_sub(base))
+        .min(budget.available_permits());
+    if reserve < WIDE_REPLACE_MAX_BYTES {
+        return None;
+    }
+    let mut permit = budget.clone().try_acquire_many_owned(reserve as u32).ok()?;
+    let mut extra = 0;
+    for w in writes {
+        if reserve - extra < WIDE_REPLACE_MAX_BYTES {
+            break;
+        }
         let Ok(prep) = &mut w.write else {
             continue;
         };
-        extra = extra.saturating_add(prep.speculate_wide_replace());
+        prep.speculate_wide_replace();
+        let charged = prep.wide_preencode_charge();
+        if charged > WIDE_REPLACE_MAX_BYTES {
+            prep.clear_wide_preencode();
+            continue;
+        }
+        extra += charged;
     }
     if extra == 0 {
-        return 0;
+        return None;
     }
-    let queued = speculative.load(Ordering::Relaxed);
-    if queued.saturating_add(extra) > MAX_LANE_SPECULATIVE_BYTES {
-        for w in &mut *writes {
-            if let Ok(prep) = &mut w.write {
-                prep.clear_wide_preencode();
-            }
-        }
-        return 0;
-    }
-    speculative.fetch_add(extra, Ordering::Relaxed);
-    extra
+    // Return only the exact charge. The unused remainder drops before any await.
+    Some(permit.split(extra).expect("reserved candidate text bytes"))
 }
 
-fn release_wide_preencode(speculative: &AtomicUsize, writes: &[QueuedWrite]) {
-    let charged: usize = writes
-        .iter()
-        .filter_map(|w| w.write.as_ref().ok())
-        .map(|p| p.wide_preencode_charge())
-        .sum();
-    if charged > 0 {
-        speculative.fetch_sub(charged, Ordering::Relaxed);
-    }
-}
-
-async fn drain_batch(
-    engine: &SharedEngine,
-    batch: Vec<QueuedRun>,
-    stats: &LaneStats,
-    speculative: &AtomicUsize,
-) {
+async fn drain_batch(engine: &SharedEngine, batch: Vec<QueuedRun>, stats: &LaneStats) {
     // Runs arrive in submission order, give or take a wait for admission.
     let oldest = batch.iter().map(|r| r.submitted.elapsed()).max();
     let age_us = oldest.unwrap_or_default().as_micros() as u64;
@@ -271,12 +262,6 @@ async fn drain_batch(
 
     let mut first_reply_in_drain = true;
     for run in batch {
-        let charged: usize = run
-            .writes
-            .iter()
-            .filter_map(|w| w.write.as_ref().ok())
-            .map(|p| p.wide_preencode_charge())
-            .sum();
         let sample = run
             .writes
             .first()
@@ -287,9 +272,6 @@ async fn drain_batch(
         let mut writes = run.writes;
         let mut results = Vec::with_capacity(writes.len());
         let durable = commit_run(engine, &mut writes, &mut results).await;
-        if charged > 0 {
-            speculative.fetch_sub(charged, Ordering::Relaxed);
-        }
         #[cfg(test)]
         assert!(results.iter().all(|(rid, _)| rid != PANIC_RID), "injected");
         if first_reply_in_drain {
@@ -711,23 +693,181 @@ mod tests {
     }
 
     #[test]
+    fn i5_gate_controls_candidate_construction() {
+        let budget = Arc::new(Semaphore::new(MAX_LANE_SPECULATIVE_BYTES));
+        let mut writes = vec![wide_queued("g", 2048)];
+        let base = writes[0].bytes;
+        let permit = charge_wide_preencode(&budget, &mut writes, base);
+        assert_eq!(permit.is_some(), i5_wide_preencode_enabled());
+        let extra = permit.as_ref().map_or(0, |p| p.num_permits());
+        assert_eq!(
+            writes[0].write.as_ref().unwrap().wide_preencode_charge(),
+            extra
+        );
+        assert_eq!(
+            budget.available_permits(),
+            MAX_LANE_SPECULATIVE_BYTES - extra
+        );
+        drop((writes, permit));
+        assert_eq!(budget.available_permits(), MAX_LANE_SPECULATIVE_BYTES);
+    }
+
+    #[test]
     fn speculative_budget_drops_candidates_that_would_exceed_cap() {
-        let spec = AtomicUsize::new(MAX_LANE_SPECULATIVE_BYTES.saturating_sub(400));
-        let mut writes = vec![wide_queued("a", 2048), wide_queued("b", 2048)];
-        let extra = charge_wide_preencode(&spec, &mut writes);
-        assert_eq!(extra, 0);
-        assert_eq!(
-            writes
+        for (credits, base) in [
+            (400, 0),
+            (MAX_LANE_SPECULATIVE_BYTES, MAX_LANE_QUEUED_BYTES),
+        ] {
+            let budget = Arc::new(Semaphore::new(credits));
+            let mut writes = vec![wide_queued("a", 2048), wide_queued("b", 2048)];
+            assert!(charge_wide_preencode(&budget, &mut writes, base).is_none());
+            assert!(writes
                 .iter()
-                .filter_map(|w| w.write.as_ref().ok())
-                .map(|p| p.wide_preencode_charge())
-                .sum::<usize>(),
-            0
-        );
+                .all(|w| w.write.as_ref().unwrap().wide_preencode_charge() == 0));
+            assert_eq!(budget.available_permits(), credits);
+        }
+    }
+
+    #[test]
+    fn i5_small_row_charge_skips_wide_preencode() {
+        let budget = Arc::new(Semaphore::new(MAX_LANE_SPECULATIVE_BYTES));
+        let mut writes = vec![queued("small", "small")];
+        let base = writes[0].bytes;
+        assert!(charge_wide_preencode(&budget, &mut writes, base).is_none());
+        assert_eq!(writes[0].write.as_ref().unwrap().wide_preencode_charge(), 0);
+        assert_eq!(budget.available_permits(), MAX_LANE_SPECULATIVE_BYTES);
+    }
+
+    #[test]
+    fn i5_concurrent_candidates_cannot_overbook_the_last_reservation() {
+        if !i5_wide_preencode_enabled() {
+            return;
+        }
+        let budget = Arc::new(Semaphore::new(WIDE_REPLACE_MAX_BYTES));
+        let start = std::sync::Barrier::new(8);
+        let held = std::thread::scope(|scope| {
+            let threads: Vec<_> = (0..8)
+                .map(|_| {
+                    scope.spawn(|| {
+                        let mut writes = vec![wide_queued("a", 2048)];
+                        let base = writes[0].bytes;
+                        start.wait();
+                        let permit = charge_wide_preencode(&budget, &mut writes, base);
+                        (writes, permit)
+                    })
+                })
+                .collect();
+            threads
+                .into_iter()
+                .map(|t| t.join().unwrap())
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(held.iter().filter(|(_, p)| p.is_some()).count(), 1);
+        let charged: usize = held
+            .iter()
+            .map(|(w, _)| w[0].write.as_ref().unwrap().wide_preencode_charge())
+            .sum();
+        assert_eq!(budget.available_permits() + charged, WIDE_REPLACE_MAX_BYTES);
+        drop(held);
+        assert_eq!(budget.available_permits(), WIDE_REPLACE_MAX_BYTES);
+    }
+
+    #[tokio::test]
+    async fn i5_cancel_before_enqueue_and_refuse_after_close_return_once() {
+        if !i5_wide_preencode_enabled() {
+            return;
+        }
+        let state = state();
+        let engine = state.topics.engine_for(Some("i5")).await.unwrap();
+        let (runs, rx) = mpsc::channel(1);
+        let lane = TopicCommitLane {
+            runs,
+            bytes: Arc::new(Semaphore::new(MAX_LANE_QUEUED_BYTES)),
+            stats: Arc::new(LaneStats::default()),
+            speculative: Arc::new(Semaphore::new(MAX_LANE_SPECULATIVE_BYTES)),
+        };
+        for block_bytes in [true, false] {
+            let lock = if block_bytes {
+                Some(
+                    lane.bytes
+                        .try_acquire_many(MAX_LANE_QUEUED_BYTES as u32)
+                        .unwrap(),
+                )
+            } else {
+                None
+            };
+            let slot = if block_bytes {
+                None
+            } else {
+                Some(lane.runs.try_reserve().unwrap())
+            };
+            let mut pending = Box::pin(lane.commit(&engine, vec![wide_queued("a", 2048)]));
+            assert!(pending.as_mut().now_or_never().is_none());
+            assert!(lane.speculative.available_permits() < MAX_LANE_SPECULATIVE_BYTES);
+            drop(pending);
+            drop((lock, slot));
+            assert_eq!(
+                lane.speculative.available_permits(),
+                MAX_LANE_SPECULATIVE_BYTES
+            );
+            assert_eq!(lane.bytes.available_permits(), MAX_LANE_QUEUED_BYTES);
+        }
+        drop(rx);
+        let (rows, _) = lane
+            .commit(&engine, vec![wide_queued("b", 2048)])
+            .await
+            .unwrap();
+        assert_eq!(rows[0].1.as_ref().unwrap_err().code(), ErrorCode::Busy);
         assert_eq!(
-            spec.load(Ordering::Relaxed),
-            MAX_LANE_SPECULATIVE_BYTES - 400
+            lane.speculative.available_permits(),
+            MAX_LANE_SPECULATIVE_BYTES
         );
+        assert_eq!(engine.read().await.committed_offset(), 0);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn i5_queued_owner_survives_publisher_drop_and_worker_unwind() {
+        if !i5_wide_preencode_enabled() {
+            return;
+        }
+        let state = state();
+        let (engine, lane) = open(&state, "i5-panic").await;
+        let hold = engine.write().await;
+        let mut pending = Box::pin(lane.commit(&engine, vec![wide_queued(PANIC_RID, 2048)]));
+        assert!(pending.as_mut().now_or_never().is_none());
+        assert_eq!(queued_runs(&lane), 1);
+        drop(pending);
+        assert!(lane.speculative.available_permits() < MAX_LANE_SPECULATIVE_BYTES);
+        drop(hold);
+        eventually("worker to stop", || lane.runs.is_closed()).await;
+        assert_eq!(
+            lane.speculative.available_permits(),
+            MAX_LANE_SPECULATIVE_BYTES
+        );
+        assert_eq!(lane.bytes.available_permits(), MAX_LANE_QUEUED_BYTES);
+        assert_eq!(engine.read().await.committed_offset(), 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn i5_lane_releases_speculative_budget_after_commit() {
+        if !i5_wide_preencode_enabled() {
+            return;
+        }
+        let state = state();
+        let (engine, lane) = open(&state, "parity").await;
+        lane.commit(&engine, vec![queued("s", "s")]).await.unwrap();
+        assert_eq!(
+            lane.speculative.available_permits(),
+            MAX_LANE_SPECULATIVE_BYTES
+        );
+        lane.commit(&engine, vec![wide_queued("w", 2048)])
+            .await
+            .unwrap();
+        assert_eq!(
+            lane.speculative.available_permits(),
+            MAX_LANE_SPECULATIVE_BYTES
+        );
+        assert_eq!(engine.read().await.committed_offset(), 2);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
