@@ -3295,7 +3295,7 @@ async fn follow_session(socket: ClientWs, state: &AppState) -> Result<(), String
                 applied_all?;
                 let written = match install {
                     None => Ok(None),
-                    Some(handle) => crate::engine::Engine::finish_wal_install_blocking(handle),
+                    Some(handle) => crate::engine::Engine::finish_wal_install(handle).await,
                 };
                 if written.is_err() {
                     let fence = json!({"op": "REPL_QUORUM_FENCE"});

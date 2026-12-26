@@ -1598,6 +1598,8 @@ pub struct Engine {
     hold_wire_lanes: Vec<Arc<crate::subscriber_delivery::WireQueueLane>>,
     /// See [`Engine::wal_sync_behind`].
     wal_behind: bool,
+    /// WAL install deferred from a sync [`Self::tick`] path (expirations).
+    pending_wal_install: Option<crate::wal_writer::WalInstallHandle>,
     /// Commit times over the replay window, for timestamp bookmarks.
     commit_times: CommitTimes,
     /// Latest delivered document per live key, shared with snapshot frames.
@@ -1733,6 +1735,7 @@ impl Engine {
             wal_batch: false,
             hold_wire_lanes: Vec::new(),
             wal_behind: false,
+            pending_wal_install: None,
             commit_times: CommitTimes::default(),
             payloads: HashMap::new(),
             key_handles: HashMap::new(),
@@ -2242,10 +2245,8 @@ impl Engine {
         handle.finish().await
     }
 
-    pub(crate) fn finish_wal_install_blocking(
-        handle: crate::wal_writer::WalInstallHandle,
-    ) -> Result<Option<volts_storage::journal::WalReceiptProgress>, VoltsError> {
-        handle.finish_blocking()
+    pub(crate) fn take_pending_wal_install(&mut self) -> Option<crate::wal_writer::WalInstallHandle> {
+        self.pending_wal_install.take()
     }
 
     /// Whether, as of the last commit, unsynced writes are close to where the next one runs
@@ -2786,9 +2787,7 @@ impl Engine {
             }
         }
         if let Some(install) = self.end_wal_batch() {
-            if let Err(e) = Self::finish_wal_install_blocking(install) {
-                tracing::error!(topic = %self.topic_name, error = %e, "expirations not journaled");
-            }
+            self.pending_wal_install = Some(install);
         }
     }
 
@@ -5663,7 +5662,7 @@ mod tests {
 
     fn finish_wal_batch(eng: &mut Engine) {
         if let Some(handle) = eng.end_wal_batch() {
-            Engine::finish_wal_install_blocking(handle).unwrap();
+            handle.finish_blocking().unwrap();
         }
     }
 

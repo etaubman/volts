@@ -35,6 +35,15 @@ async fn tick_engine(engine: SharedEngine) {
     while engine.write().await.tick(Instant::now()) {
         tokio::task::yield_now().await;
     }
+    let pending = {
+        let mut eng = engine.write().await;
+        eng.take_pending_wal_install()
+    };
+    if let Some(handle) = pending {
+        if let Err(e) = crate::engine::Engine::finish_wal_install(handle).await {
+            tracing::error!(error = %e, "deferred wal install after tick failed");
+        }
+    }
 }
 
 /// Start the single broker-wide deadline ticker.

@@ -67,6 +67,10 @@ impl WalInstallHandle {
         }
     }
 
+}
+
+#[cfg(test)]
+impl WalInstallHandle {
     pub(crate) fn finish_blocking(self) -> Result<Option<WalReceiptProgress>, VoltsError> {
         if let Some(wait) = self.wait {
             Ok(Some(wait.blocking_recv().map_err(|_| {
@@ -95,7 +99,11 @@ impl DedicatedWalWriter {
                 while let Ok(more) = rx.try_recv() {
                     batch.push(more);
                 }
-                run_install_batch(batch);
+                let _ = tokio::task::spawn_blocking(move || {
+                    let progress = install_batch_sync(&batch);
+                    complete_install_batch(batch, progress);
+                })
+                .await;
             }
         });
         Self { tx }
@@ -123,7 +131,9 @@ impl DedicatedWalWriter {
     }
 }
 
-fn run_install_batch(batch: Vec<InstallReply>) {
+fn install_batch_sync(
+    batch: &[InstallReply],
+) -> std::collections::HashMap<u64, Result<WalReceiptProgress, VoltsError>> {
     let targets: Vec<InstallTarget> = batch
         .iter()
         .map(|j| InstallTarget {
@@ -134,7 +144,7 @@ fn run_install_batch(batch: Vec<InstallReply>) {
     let coalesced = coalesce_installs(&targets);
     let mut by_lane: std::collections::HashMap<u64, Arc<DurableLane>> =
         std::collections::HashMap::new();
-    for job in &batch {
+    for job in batch {
         by_lane
             .entry(job.lane.lane_install_id())
             .or_insert_with(|| job.lane.clone());
@@ -148,6 +158,13 @@ fn run_install_batch(batch: Vec<InstallReply>) {
         let result = inline_install(lane);
         progress.insert(target.lane_id, result);
     }
+    progress
+}
+
+fn complete_install_batch(
+    batch: Vec<InstallReply>,
+    progress: std::collections::HashMap<u64, Result<WalReceiptProgress, VoltsError>>,
+) {
     for job in batch {
         let id = job.lane.lane_install_id();
         let result = progress

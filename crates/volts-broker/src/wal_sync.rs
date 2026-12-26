@@ -432,7 +432,7 @@ mod tests {
             volts_storage::partition::ReceiptLevel::Applied
         );
         if let Some(handle) = eng.end_wal_batch() {
-            crate::engine::Engine::finish_wal_install_blocking(handle).unwrap();
+            handle.finish_blocking().unwrap();
         }
         let written = lane.partition.lock().unwrap().wal_receipt_progress();
         assert_eq!(written.stats.written_through, 1);

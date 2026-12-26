@@ -6,12 +6,13 @@
 #![forbid(unsafe_code)]
 
 use std::collections::HashMap;
+#[cfg(not(test))]
+use std::sync::OnceLock;
 
-/// Whether durable commits hand off `write_buffered` to the dedicated WAL writer task.
-///
-/// Controlled by `VOLTS_DEDICATED_WAL_WRITER` (default **on**). Set to `0` / `off` to run
-/// installs on the topic owner thread (legacy path for A/B benchmarking).
-pub fn dedicated_wal_writer_enabled() -> bool {
+#[cfg(not(test))]
+static DEDICATED_WAL_WRITER: OnceLock<bool> = OnceLock::new();
+
+fn read_dedicated_wal_writer_env() -> bool {
     match std::env::var("VOLTS_DEDICATED_WAL_WRITER")
         .ok()
         .as_deref()
@@ -22,6 +23,23 @@ pub fn dedicated_wal_writer_enabled() -> bool {
         }
         Some("0") | Some("false") | Some("FALSE") | Some("no") | Some("off") => false,
         Some(other) => !other.eq_ignore_ascii_case("false") && other != "0",
+    }
+}
+
+/// Whether durable commits hand off `write_buffered` to the dedicated WAL writer task.
+///
+/// Controlled by `VOLTS_DEDICATED_WAL_WRITER` (default **on**). Set to `0` / `off` to run
+/// installs on the topic owner thread (legacy path for A/B benchmarking).
+///
+/// In non-test builds the value is read once and cached (no per-commit `env::var`).
+pub fn dedicated_wal_writer_enabled() -> bool {
+    #[cfg(test)]
+    {
+        read_dedicated_wal_writer_env()
+    }
+    #[cfg(not(test))]
+    {
+        *DEDICATED_WAL_WRITER.get_or_init(read_dedicated_wal_writer_env)
     }
 }
 
