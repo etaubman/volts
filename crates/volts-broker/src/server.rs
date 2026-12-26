@@ -60,6 +60,7 @@ use crate::principal::{PositiveGrantCache, PublishHotCache};
 use crate::projection::FieldSelect;
 use crate::reader_isolation::ReaderIsolation;
 use crate::replication::ReplicationState;
+use crate::runtime_tuning::ws_ready_prefix_batch;
 use crate::service_state::ServiceState;
 use crate::stage_trace::StageTraceHub;
 use crate::subscriber_delivery::{
@@ -70,7 +71,10 @@ use crate::topic_commit::{OutcomeUnknown, TopicCommitLane, TopicCommitLanes};
 use crate::topic_registry::TopicRegistry;
 use crate::transport::{TlsReloader, TransportCounters};
 use crate::view_build::activate_live_views;
-use crate::ws_io::{socket_write_vectored, EgressWritePlan, WsOut, WsStream};
+use crate::ws_io::{
+    coalesce_ready_prefix, drain_ready_prefix, socket_write_vectored, EgressWritePlan,
+    ReadyPrefixBudget, WsOut, WsStream,
+};
 use tokio_tungstenite::tungstenite::{Error as WsError, Message as WsMessage};
 
 /// Shared services and listener-specific state passed to handlers.
@@ -1425,12 +1429,8 @@ fn spawn_persist_app_state(state: &AppState) {
     state.persist.request(state);
 }
 
-/// Max delivery frames coalesced into one socket flush.
-const MAX_WRITE_BATCH: usize = 1024;
 /// In-memory bookmark replay steps (larger than SOW scan steps to cut p99 tail jitter).
 const MEMORY_REPLAY_STEP_KEYS: usize = 16_384;
-/// Delivery bytes gathered into one socket flush.
-const MAX_WRITE_BATCH_BYTES: usize = 256 * 1024;
 /// Slow-client close: bounded drain per session turn (count, bytes and time).
 const SLOW_CLOSE_DRAIN_FRAMES: usize = 256;
 const SLOW_CLOSE_DRAIN_BYTES: usize = 256 * 1024;
@@ -2622,27 +2622,19 @@ impl Session {
     }
 
     async fn deliver(&mut self, first: OutFrame) {
-        let mut trace_offsets = Vec::new();
-        if first.offset() > 0 {
-            trace_offsets.push(first.offset());
-        }
-        self.out.push(first);
-        let mut n = 1u64;
-        while (n as usize) < MAX_WRITE_BATCH && self.out.buffered_bytes() < MAX_WRITE_BATCH_BYTES {
-            let Some(frame) = self.delivery_rx.try_recv() else {
-                break;
-            };
-            if frame.offset() > 0 {
-                trace_offsets.push(frame.offset());
-            }
-            self.out.push(frame);
-            n += 1;
-        }
-        crate::stage_trace::g_note_session_ws_flush(&trace_offsets);
+        let budget = ReadyPrefixBudget::from_runtime();
+        let coalesced = coalesce_ready_prefix(
+            &mut self.out,
+            first,
+            budget,
+            ws_ready_prefix_batch(),
+            || self.delivery_rx.try_recv(),
+        );
+        crate::stage_trace::g_note_session_ws_flush(&coalesced.trace_offsets);
         self.state
             .counters
             .transmitted
-            .fetch_add(n, Ordering::Relaxed);
+            .fetch_add(coalesced.frames, Ordering::Relaxed);
         self.flush().await;
         self.maybe_promote_pending_batch().await;
         if self
@@ -2660,18 +2652,17 @@ impl Session {
 
     /// Write the protected-topic frames that are ready, between steps of longer work.
     async fn deliver_critical(&mut self) {
-        let mut n = 0u64;
-        while (n as usize) < MAX_WRITE_BATCH && self.out.buffered_bytes() < MAX_WRITE_BATCH_BYTES {
-            let Ok(frame) = self.delivery_rx.critical.try_recv() else {
-                break;
-            };
-            self.out.push(frame);
-            n += 1;
+        let budget = ReadyPrefixBudget::from_runtime();
+        let coalesced = drain_ready_prefix(&mut self.out, budget, ws_ready_prefix_batch(), || {
+            self.delivery_rx.critical.try_recv().ok()
+        });
+        if coalesced.frames == 0 {
+            return;
         }
         self.state
             .counters
             .transmitted
-            .fetch_add(n, Ordering::Relaxed);
+            .fetch_add(coalesced.frames, Ordering::Relaxed);
         self.flush().await;
     }
 

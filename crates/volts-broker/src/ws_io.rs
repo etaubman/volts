@@ -37,6 +37,85 @@ pub(crate) struct EgressWritePlan {
     pub socket_vectored: bool,
 }
 
+/// Bounds for coalescing contiguous already-ready frames before one socket write (D3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ReadyPrefixBudget {
+    pub max_frames: usize,
+    pub max_bytes: usize,
+}
+
+impl ReadyPrefixBudget {
+    pub(crate) fn from_runtime() -> Self {
+        Self {
+            max_frames: crate::runtime_tuning::ws_ready_prefix_max_frames(),
+            max_bytes: crate::runtime_tuning::ws_ready_prefix_max_bytes(),
+        }
+    }
+}
+
+/// Outcome of draining a ready-prefix batch into a [`WsOut`] buffer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ReadyPrefixCoalesce {
+    pub frames: u64,
+    pub trace_offsets: Vec<u64>,
+}
+
+fn push_with_trace(out: &mut WsOut, frame: OutFrame, trace_offsets: &mut Vec<u64>) {
+    if frame.offset() > 0 {
+        trace_offsets.push(frame.offset());
+    }
+    out.push(frame);
+}
+
+/// Push `first` and, when `batch` is enabled, every contiguous ready frame up to `budget`.
+pub(crate) fn coalesce_ready_prefix(
+    out: &mut WsOut,
+    first: OutFrame,
+    budget: ReadyPrefixBudget,
+    batch: bool,
+    mut recv_ready: impl FnMut() -> Option<OutFrame>,
+) -> ReadyPrefixCoalesce {
+    let mut trace_offsets = Vec::new();
+    push_with_trace(out, first, &mut trace_offsets);
+    let mut frames = 1u64;
+    if batch {
+        while (frames as usize) < budget.max_frames && out.buffered_bytes() < budget.max_bytes {
+            let Some(frame) = recv_ready() else {
+                break;
+            };
+            push_with_trace(out, frame, &mut trace_offsets);
+            frames += 1;
+        }
+    }
+    ReadyPrefixCoalesce {
+        frames,
+        trace_offsets,
+    }
+}
+
+/// Drain up to `budget` ready frames when no leading frame was received asynchronously.
+pub(crate) fn drain_ready_prefix(
+    out: &mut WsOut,
+    budget: ReadyPrefixBudget,
+    batch: bool,
+    mut recv_ready: impl FnMut() -> Option<OutFrame>,
+) -> ReadyPrefixCoalesce {
+    let mut trace_offsets = Vec::new();
+    let mut frames = 0u64;
+    let frame_cap = if batch { budget.max_frames } else { 1 };
+    while (frames as usize) < frame_cap && out.buffered_bytes() < budget.max_bytes {
+        let Some(frame) = recv_ready() else {
+            break;
+        };
+        push_with_trace(out, frame, &mut trace_offsets);
+        frames += 1;
+    }
+    ReadyPrefixCoalesce {
+        frames,
+        trace_offsets,
+    }
+}
+
 impl EgressWritePlan {
     /// Select thresholds from transport class and the socket's vectored capability.
     pub fn for_session(tls: bool, write_vectored: bool) -> Self {
@@ -577,6 +656,142 @@ mod tests {
             off = end;
         }
         frames
+    }
+
+    #[test]
+    fn ready_prefix_isolated_frame_does_not_drain_followers_when_disabled() {
+        let budget = ReadyPrefixBudget {
+            max_frames: 64,
+            max_bytes: 64 * 1024,
+        };
+        let mut out = WsOut::default();
+        let mut pending = (1..4).map(|i| OutFrame::from_text(format!("{{\"n\":{i}}}")));
+        let coalesced =
+            coalesce_ready_prefix(&mut out, pending.next().unwrap(), budget, false, || {
+                pending.next()
+            });
+        assert_eq!(coalesced.frames, 1);
+        assert_eq!(out.frame_count(), 1);
+        assert_eq!(pending.count(), 2);
+    }
+
+    #[test]
+    fn ready_prefix_burst_coalesces_contiguous_ready_frames() {
+        let budget = ReadyPrefixBudget {
+            max_frames: 8,
+            max_bytes: 256 * 1024,
+        };
+        let mut out = WsOut::default();
+        let frames: Vec<_> = (0..6)
+            .map(|i| OutFrame::from_text(format!("{{\"burst\":{i}}}")))
+            .collect();
+        let mut iter = frames.into_iter();
+        let coalesced =
+            coalesce_ready_prefix(&mut out, iter.next().unwrap(), budget, true, || iter.next());
+        assert_eq!(coalesced.frames, 6);
+        assert_eq!(out.frame_count(), 6);
+    }
+
+    #[test]
+    fn ready_prefix_stops_at_byte_budget() {
+        let budget = ReadyPrefixBudget {
+            max_frames: 1024,
+            max_bytes: 2_004,
+        };
+        let mut out = WsOut::default();
+        let body = "z".repeat(1_000);
+        let frames: Vec<_> = (0..3).map(|_| OutFrame::from_text(body.clone())).collect();
+        let mut iter = frames.into_iter();
+        let coalesced =
+            coalesce_ready_prefix(&mut out, iter.next().unwrap(), budget, true, || iter.next());
+        assert_eq!(coalesced.frames, 2);
+        assert!(
+            out.buffered_bytes() >= budget.max_bytes,
+            "filled at least one full frame under the cap"
+        );
+        assert!(iter.next().is_some(), "remaining frame stays ready");
+    }
+
+    #[test]
+    fn ready_prefix_control_barrier_after_application_batch() {
+        let budget = ReadyPrefixBudget {
+            max_frames: 4,
+            max_bytes: 32 * 1024,
+        };
+        let mut out = WsOut::default();
+        let mut iter = (0..3)
+            .map(|i| OutFrame::from_text(format!("{{\"i\":{i}}}")))
+            .collect::<Vec<_>>()
+            .into_iter();
+        coalesce_ready_prefix(&mut out, iter.next().unwrap(), budget, true, || iter.next());
+        out.push_pong(b"ping");
+        assert_eq!(
+            out.frame_classes(),
+            vec![
+                FrameClass::Application,
+                FrameClass::Application,
+                FrameClass::Application,
+                FrameClass::Control,
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn ready_prefix_coalesced_burst_survives_partial_writes() {
+        let budget = ReadyPrefixBudget {
+            max_frames: 16,
+            max_bytes: 256 * 1024,
+        };
+        let frames: Vec<_> = (0..8)
+            .map(|i| OutFrame::from_text(format!("{{\"p\":{i}}}")))
+            .collect();
+        let mut expected = Vec::new();
+        let reference = EgressWritePlan::for_session(false, true).body_reference_bytes;
+        for f in &frames {
+            match f.clone().write_ws(&mut expected, reference) {
+                WsChunk::Copied => {}
+                WsChunk::Shared(b) => expected.extend_from_slice(b.as_bytes()),
+                WsChunk::Owned(t) => expected.extend_from_slice(t.as_bytes()),
+            }
+        }
+        let mut out = WsOut::default();
+        let mut iter = frames.into_iter();
+        coalesce_ready_prefix(&mut out, iter.next().unwrap(), budget, true, || iter.next());
+        for max in [1usize, 3, 64] {
+            let mut w = Trickle {
+                out: Vec::new(),
+                max,
+            };
+            out.write_to(&mut w).await.unwrap();
+            assert_eq!(w.out, expected, "max {max}");
+            // Rebuild `out` for next partial-write size.
+            let mut iter2 = (0..8)
+                .map(|i| OutFrame::from_text(format!("{{\"p\":{i}}}")))
+                .collect::<Vec<_>>()
+                .into_iter();
+            out = WsOut::default();
+            coalesce_ready_prefix(&mut out, iter2.next().unwrap(), budget, true, || {
+                iter2.next()
+            });
+        }
+    }
+
+    #[test]
+    fn drain_ready_prefix_respects_slow_close_style_single_step_when_disabled() {
+        let budget = ReadyPrefixBudget {
+            max_frames: 256,
+            max_bytes: 256 * 1024,
+        };
+        let mut out = WsOut::default();
+        let mut pending = (0..4)
+            .map(|i| OutFrame::from_text(format!("{{\"d\":{i}}}")))
+            .collect::<Vec<_>>()
+            .into_iter();
+        let slice = drain_ready_prefix(&mut out, budget, false, || pending.next());
+        assert_eq!(slice.frames, 1);
+        let slice2 = drain_ready_prefix(&mut out, budget, false, || pending.next());
+        assert_eq!(slice2.frames, 1);
+        assert_eq!(out.frame_count(), 2);
     }
 
     #[test]
