@@ -40,7 +40,8 @@ use crate::projection::{
 };
 use crate::routing::SubscriptionRouter;
 use crate::runtime_tuning::{
-    foreground_hold_budget, ready_only_scheduling, shared_foreground_budget,
+    bounded_commit_runs, commit_run_max_hold, commit_run_max_items, foreground_hold_budget,
+    ready_only_scheduling, shared_foreground_budget,
 };
 use crate::shared_ordered_fanout::{
     fanout_mode, policy_is_non_lossy, FanoutMode, SharedChangeEntry, SharedOrderedFanout,
@@ -722,6 +723,24 @@ pub(crate) fn i5_wide_preencode_enabled() -> bool {
 /// O(1) frame-size check before the lane reserves speculative credits (I5).
 pub(crate) fn i5_lane_input_may_speculate(bytes: usize) -> bool {
     bytes >= I5_INPUT_SKIP_BYTES
+}
+
+/// Fused runs per topic-lane recv when bounded commit runs are on (issue #151).
+pub(crate) fn topic_lane_recv_limit() -> usize {
+    if bounded_commit_runs() {
+        commit_run_max_items()
+    } else {
+        crate::topic_commit::MAX_COMBINED_SESSIONS
+    }
+}
+
+/// Topic-lock hold duration for `commit_run` slices (legacy default 500 µs).
+pub(crate) fn topic_commit_hold_time() -> Duration {
+    if bounded_commit_runs() {
+        commit_run_max_hold()
+    } else {
+        Duration::from_micros(500)
+    }
 }
 
 fn json_string_encoded_len(s: &str) -> usize {
