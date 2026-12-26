@@ -54,6 +54,22 @@ struct LaneStats {
     last_batch_sessions: AtomicUsize,
     last_queue_age_us: AtomicU64,
     max_queue_age_us: AtomicU64,
+    /// Admission-to-reply for the first run committed in the last fused drain.
+    last_first_run_reply_us: AtomicU64,
+    max_first_run_reply_us: AtomicU64,
+    /// Fused drains that committed more than one publisher run (not one flattened commit).
+    multi_run_drains: AtomicU64,
+    /// ~1/256 runs: queue age at reply send (hashed first request id).
+    last_sampled_reply_us: AtomicU64,
+}
+
+/// Cheap keyed sample for optional reply-stage telemetry (no allocation).
+fn sample_reply_telemetry(rid: &str) -> bool {
+    let mut hash = 0u64;
+    for b in rid.bytes().take(32) {
+        hash = hash.wrapping_mul(0x100000001b3).wrapping_add(b as u64);
+    }
+    hash & 0xFF == 0
 }
 
 /// Handle to one topic's worker. The worker exits once every handle is gone and the runs
@@ -132,6 +148,10 @@ impl TopicCommitLane {
             "lastFusedRuns": self.stats.last_batch_sessions.load(Ordering::Relaxed),
             "lastQueueAgeUs": self.stats.last_queue_age_us.load(Ordering::Relaxed),
             "maxQueueAgeUs": self.stats.max_queue_age_us.load(Ordering::Relaxed),
+            "lastFirstRunReplyUs": self.stats.last_first_run_reply_us.load(Ordering::Relaxed),
+            "maxFirstRunReplyUs": self.stats.max_first_run_reply_us.load(Ordering::Relaxed),
+            "multiRunDrains": self.stats.multi_run_drains.load(Ordering::Relaxed),
+            "lastSampledReplyUs": self.stats.last_sampled_reply_us.load(Ordering::Relaxed),
             "failed": self.runs.is_closed(),
         })
     }
@@ -245,29 +265,48 @@ async fn drain_batch(
     stats
         .last_batch_sessions
         .store(batch.len(), Ordering::Relaxed);
+    if batch.len() > 1 {
+        stats.multi_run_drains.fetch_add(1, Ordering::Relaxed);
+    }
 
-    let mut writes = Vec::with_capacity(batch.iter().map(|r| r.writes.len()).sum());
-    let mut waiting = Vec::with_capacity(batch.len());
-    for mut run in batch {
-        waiting.push((run.writes.len(), run.reply, run._bytes));
-        writes.append(&mut run.writes);
-    }
-    let charged: usize = writes
-        .iter()
-        .filter_map(|w| w.write.as_ref().ok())
-        .map(|p| p.wide_preencode_charge())
-        .sum();
-    let mut results = Vec::with_capacity(writes.len());
-    let durable = commit_run(engine, &mut writes, &mut results).await;
-    if charged > 0 {
-        speculative.fetch_sub(charged, Ordering::Relaxed);
-    }
-    #[cfg(test)]
-    assert!(results.iter().all(|(rid, _)| rid != PANIC_RID), "injected");
-    let mut results = results.into_iter();
-    for (len, reply, _bytes) in waiting {
+    let mut first_reply_in_drain = true;
+    for run in batch {
+        let charged: usize = run
+            .writes
+            .iter()
+            .filter_map(|w| w.write.as_ref().ok())
+            .map(|p| p.wide_preencode_charge())
+            .sum();
+        let sample = run
+            .writes
+            .first()
+            .map(|w| sample_reply_telemetry(&w.rid))
+            .unwrap_or(false);
+        let submitted = run.submitted;
+        let reply = run.reply;
+        let mut writes = run.writes;
+        let mut results = Vec::with_capacity(writes.len());
+        let durable = commit_run(engine, &mut writes, &mut results).await;
+        if charged > 0 {
+            speculative.fetch_sub(charged, Ordering::Relaxed);
+        }
+        #[cfg(test)]
+        assert!(results.iter().all(|(rid, _)| rid != PANIC_RID), "injected");
+        if first_reply_in_drain {
+            let lead = submitted.elapsed().as_micros() as u64;
+            stats.last_first_run_reply_us.store(lead, Ordering::Relaxed);
+            stats
+                .max_first_run_reply_us
+                .fetch_max(lead, Ordering::Relaxed);
+            first_reply_in_drain = false;
+        }
+        if sample {
+            stats
+                .last_sampled_reply_us
+                .store(submitted.elapsed().as_micros() as u64, Ordering::Relaxed);
+        }
         // The publisher may be gone; its writes are committed all the same.
-        let _ = reply.send((results.by_ref().take(len).collect(), durable));
+        let _ = reply.send((results, durable));
     }
 }
 
@@ -450,6 +489,87 @@ mod tests {
             lane.stats.last_batch_sessions.load(Ordering::Relaxed),
             MAX_COMBINED_SESSIONS
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn fused_runs_reply_at_each_run_boundary_not_after_the_whole_fusion() {
+        let state = state();
+        let (engine, lane) = open(&state, "boundaries").await;
+        let hold = engine.write().await;
+        let commit = |rid: &'static str, n: usize| {
+            let (engine, lane) = (engine.clone(), lane.clone());
+            tokio::spawn(async move {
+                let run = (0..n).map(|i| queued(&format!("{rid}-{i}"), rid)).collect();
+                lane.commit(&engine, run).await
+            })
+        };
+        let park = commit("park", 1);
+        eventually("the worker to park", || {
+            lane.stats.last_batch_sessions.load(Ordering::Relaxed) == 1
+        })
+        .await;
+        let fast = commit("fast", 1);
+        let slow = commit("slow", 512);
+        eventually("the fused batch to queue", || queued_runs(&lane) >= 2).await;
+        drop(hold);
+        park.await.unwrap().unwrap();
+        let (fast_done, slow_done) = tokio::join!(fast, slow);
+        let fast_reply = fast_done.unwrap().unwrap();
+        assert_eq!(fast_reply.0.len(), 1);
+        assert_eq!(fast_reply.0[0].0, "fast-0");
+        let slow_reply = slow_done.unwrap().unwrap();
+        assert_eq!(slow_reply.0.len(), 512);
+        assert!(
+            lane.stats.last_first_run_reply_us.load(Ordering::Relaxed) > 0,
+            "first-run reply telemetry recorded"
+        );
+        assert!(lane.stats.multi_run_drains.load(Ordering::Relaxed) >= 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn first_fused_run_replies_before_a_later_heavy_run_finishes() {
+        let state = state();
+        let (engine, lane) = open(&state, "early").await;
+        let hold = engine.write().await;
+        let (early_tx, early_rx) = oneshot::channel::<()>();
+        let engine0 = engine.clone();
+        let lane0 = lane.clone();
+        let park = {
+            let (engine, lane) = (engine.clone(), lane.clone());
+            tokio::spawn(async move {
+                lane.commit(&engine, vec![queued("park", "park")])
+                    .await
+                    .unwrap()
+            })
+        };
+        eventually("the worker to park", || {
+            lane.stats.last_batch_sessions.load(Ordering::Relaxed) == 1
+        })
+        .await;
+        let early = tokio::spawn(async move {
+            let reply = lane0
+                .commit(&engine0, vec![queued("early", "early")])
+                .await
+                .unwrap();
+            let _ = early_tx.send(());
+            reply
+        });
+        let slow_writes: Vec<_> = (0..512)
+            .map(|i| queued(&format!("slow-{i}"), "slow"))
+            .collect();
+        let slow = {
+            let (engine, lane) = (engine.clone(), lane.clone());
+            tokio::spawn(async move { lane.commit(&engine, slow_writes).await.unwrap() })
+        };
+        eventually("both runs to queue", || queued_runs(&lane) >= 2).await;
+        drop(hold);
+        park.await.unwrap();
+        tokio::time::timeout(Duration::from_secs(5), early_rx)
+            .await
+            .expect("early run should reply before slow run times out")
+            .unwrap();
+        assert_eq!(early.await.unwrap().0[0].0, "early");
+        assert_eq!(slow.await.unwrap().0.len(), 512);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
