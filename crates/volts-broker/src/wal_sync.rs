@@ -107,17 +107,25 @@ impl WalSyncFlusher {
             if !due {
                 continue;
             }
-            started.push(self.spawn(lane.clone()));
+            let Some(reservation) = lane.try_reserve_sync_spawn() else {
+                continue;
+            };
+            started.push(self.spawn(lane.clone(), reservation));
         }
         started
     }
 
-    fn spawn(&self, lane: Arc<DurableLane>) -> JoinHandle<()> {
+    fn spawn(
+        &self,
+        lane: Arc<DurableLane>,
+        reservation: crate::durable_lane::SyncSpawnReservation,
+    ) -> JoinHandle<()> {
         let permits = self.permits.clone();
         let run = self.run.clone();
         let counters = self.counters.clone();
         let max_wait = self.max_wait;
         tokio::spawn(async move {
+            let _reservation = reservation;
             let Ok(permit) = permits.acquire_owned().await else {
                 return;
             };
@@ -125,13 +133,11 @@ impl WalSyncFlusher {
                 let mut part = crate::sync::lock_unpoisoned(&lane.partition);
                 let job = part.take_idle_wal_sync(max_wait);
                 let Ok(Some(job)) = job else {
-                    if part.owes_wal_sync() {
-                        lane.list_for_sync();
-                    }
                     drop(permit);
                     return;
                 };
                 let through = job.through;
+                lane.publish_receipt_progress(part.wal_receipt_progress().version);
                 lane.sync_claimed();
                 (job, through)
             };
@@ -397,5 +403,101 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         assert!(!stats(&eng).in_flight, "{:?}", stats(&eng));
+    }
+
+    #[test]
+    fn deferred_append_stays_applied_until_buffer_is_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut eng = new_engine("t");
+        let lane = DurableLane::open(dir.path(), "g", 1 << 20).unwrap();
+        eng.attach_durable(lane.clone());
+        {
+            let mut part = crate::sync::lock_unpoisoned(&lane.partition);
+            part.set_deferred_writes(true).unwrap();
+        }
+        eng.begin_wal_batch();
+        eng.publish("k".into(), Some(serde_json::json!({})), false, None, "r")
+            .unwrap();
+        let snap = eng
+            .durable_lane()
+            .unwrap()
+            .partition
+            .lock()
+            .unwrap()
+            .wal_receipt_progress();
+        assert_eq!(snap.stats.appended_through, 1);
+        assert_eq!(snap.stats.written_through, 0);
+        assert_eq!(
+            volts_storage::partition::ReceiptLevel::for_wal_offset(&snap.stats, 1),
+            volts_storage::partition::ReceiptLevel::Applied
+        );
+        eng.end_wal_batch().unwrap();
+        let written = lane.partition.lock().unwrap().wal_receipt_progress();
+        assert_eq!(written.stats.written_through, 1);
+        assert_eq!(
+            volts_storage::partition::ReceiptLevel::for_wal_offset(&written.stats, 1),
+            volts_storage::partition::ReceiptLevel::Written
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn bounded_spawn_relists_dirty_lane_after_refused_claim() {
+        std::env::set_var("VOLTS_WAL_BOUND_SYNC_SPAWN", "1");
+        let dir = tempfile::tempdir().unwrap();
+        let mut eng = lane_engine(dir.path(), "bound");
+        publish(&mut eng, 1);
+        let lane = lane(&eng);
+        let queue = Arc::new(crate::durable_lane::WalSyncQueue::default());
+        lane.serve_with(queue.clone());
+        let gate = Arc::new(AtomicBool::new(false));
+        let wait = gate.clone();
+        let flusher = WalSyncFlusher::with_runner(
+            Duration::ZERO,
+            2,
+            Arc::new(Counters::default()),
+            Arc::new(move |_, job| {
+                while !wait.load(Ordering::Acquire) {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                job.run()
+            }),
+        );
+        let lanes = [lane.clone()];
+        let first = flusher.tick(&lanes);
+        assert_eq!(first.len(), 1);
+        let second = flusher.tick(&lanes);
+        assert!(second.is_empty(), "one queued waiter per lane");
+        gate.store(true, Ordering::Release);
+        for j in first {
+            j.await.unwrap();
+        }
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while stats(&eng).synced_through < 1 {
+            for j in flusher.tick(&lanes) {
+                j.await.unwrap();
+            }
+            assert!(Instant::now() < deadline, "{:?}", stats(&eng));
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+        std::env::remove_var("VOLTS_WAL_BOUND_SYNC_SPAWN");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn coherent_progress_version_forces_refresh_after_sync() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut eng = lane_engine(dir.path(), "coh");
+        publish(&mut eng, 1);
+        let lane = lane(&eng);
+        let snap = lane.partition.lock().unwrap().wal_receipt_progress();
+        assert!(
+            lane.receipt_level_for_offset(&snap, 1)
+                >= volts_storage::partition::ReceiptLevel::Written
+        );
+        lane.complete_wal_sync(1, Ok(()));
+        assert_ne!(lane.receipt_progress_version(), snap.version);
+        assert_eq!(
+            lane.receipt_level_for_offset(&snap, 1),
+            volts_storage::partition::ReceiptLevel::Durable
+        );
     }
 }

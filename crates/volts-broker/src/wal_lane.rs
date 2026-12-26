@@ -49,6 +49,20 @@ pub fn effective_for_data_dir(data_dir: bool) -> Result<WalSyncMode, String> {
     })
 }
 
+fn env_not_disabled(name: &str) -> bool {
+    !std::env::var(name).is_ok_and(|v| matches!(v.trim(), "0" | "false" | "off" | "no"))
+}
+
+/// Reuse partition-held WAL snapshots when acknowledging writes (issue #126).
+pub fn coherent_receipt_progress_enabled() -> bool {
+    env_not_disabled("VOLTS_WAL_COHERENT_RECEIPTS")
+}
+
+/// At most one background fsync task queued or waiting on a permit per lane (issue #126).
+pub fn bound_sync_spawn_enabled() -> bool {
+    env_not_disabled("VOLTS_WAL_BOUND_SYNC_SPAWN")
+}
+
 /// Inline sync plus sync-ack replication cannot promise replica `DURABLE` receipts.
 pub fn validate_startup_combo(data_dir: bool, replication_sync_ack: bool) -> Result<(), String> {
     let effective = effective_for_data_dir(data_dir)?;

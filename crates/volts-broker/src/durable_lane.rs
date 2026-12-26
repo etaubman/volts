@@ -6,7 +6,8 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Instant;
 
 use tokio::sync::Notify;
-use volts_storage::journal::JournalError;
+use volts_storage::journal::{JournalError, WalReceiptProgress};
+use volts_storage::partition::ReceiptLevel;
 use volts_storage::partition::{generation_from_str, DurablePartition, ShadowState};
 use volts_storage::time_index::SegmentTimes;
 
@@ -62,6 +63,12 @@ pub(crate) struct LaneSync {
     /// What the broker-wide counters already include.
     pub inline_syncs: AtomicU64,
     pub fenced: AtomicBool,
+    /// Acquire-loaded generation paired with [`WalReceiptProgress::version`].
+    receipt_progress_version: AtomicU64,
+    /// A background fsync task is queued or waiting on a permit.
+    sync_spawn_pending: AtomicBool,
+    /// Bumped when sync scheduling state changes; pairs with `sync_spawn_pending`.
+    sync_schedule_generation: AtomicU64,
 }
 
 /// Lanes with writes that are not yet on stable storage, each listed once, so the flusher
@@ -197,6 +204,8 @@ impl DurableLane {
         let requested = {
             let mut part = crate::sync::lock_unpoisoned(&self.partition);
             part.complete_wal_sync(through, result);
+            self.publish_receipt_progress(part.wal_receipt_progress().version);
+            self.bump_sync_schedule_generation();
             part.wal_sync_requested()
         };
         self.sync.progress.notify_waiters();
@@ -308,9 +317,94 @@ impl DurableLane {
         crate::sync::lock_unpoisoned(&self.partition).wal_sync_stats()
     }
 
+    pub(crate) fn publish_receipt_progress(&self, version: u64) {
+        self.sync
+            .receipt_progress_version
+            .store(version, Ordering::Release);
+    }
+
+    pub(crate) fn receipt_progress_version(&self) -> u64 {
+        self.sync.receipt_progress_version.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn receipt_level_for_offset(
+        &self,
+        progress: &WalReceiptProgress,
+        offset: u64,
+    ) -> ReceiptLevel {
+        if crate::wal_lane::coherent_receipt_progress_enabled()
+            && self.receipt_progress_version() == progress.version
+        {
+            ReceiptLevel::for_wal_offset(&progress.stats, offset)
+        } else {
+            ReceiptLevel::for_wal_offset(&self.wal_sync_stats(), offset)
+        }
+    }
+
+    fn bump_sync_schedule_generation(&self) {
+        self.sync
+            .sync_schedule_generation
+            .fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// Reserve a slot for one queued-or-waiting fsync task for this schedule generation.
+    pub(crate) fn try_reserve_sync_spawn(self: &Arc<Self>) -> Option<SyncSpawnReservation> {
+        if !crate::wal_lane::bound_sync_spawn_enabled() {
+            return Some(SyncSpawnReservation::noop());
+        }
+        let generation = self.sync.sync_schedule_generation.load(Ordering::Acquire);
+        if self.sync.sync_spawn_pending.swap(true, Ordering::AcqRel) {
+            return None;
+        }
+        Some(SyncSpawnReservation {
+            lane: Some(Arc::clone(self)),
+            generation,
+        })
+    }
+
+    fn clear_sync_spawn(self: &Arc<Self>, generation: u64) {
+        let current = self.sync.sync_schedule_generation.load(Ordering::Acquire);
+        if current != generation {
+            self.sync.sync_spawn_pending.store(false, Ordering::Release);
+            return;
+        }
+        self.sync.sync_spawn_pending.store(false, Ordering::Release);
+        let owes = crate::sync::lock_unpoisoned(&self.partition).owes_wal_sync();
+        if owes {
+            self.list_for_sync();
+            self.wake_flusher();
+        }
+    }
+
     pub fn flush_wal(&self) -> Result<(), volts_storage::partition::DurableError> {
         let mut part = crate::sync::lock_unpoisoned(&self.partition);
-        part.flush_wal()
+        let result = part.flush_wal();
+        self.publish_receipt_progress(part.wal_receipt_progress().version);
+        self.bump_sync_schedule_generation();
+        result
+    }
+}
+
+/// Clears a lane's queued fsync reservation and re-lists it when still dirty.
+pub(crate) struct SyncSpawnReservation {
+    lane: Option<Arc<DurableLane>>,
+    generation: u64,
+}
+
+impl SyncSpawnReservation {
+    fn noop() -> Self {
+        Self {
+            lane: None,
+            generation: 0,
+        }
+    }
+}
+
+impl Drop for SyncSpawnReservation {
+    fn drop(&mut self) {
+        if let Some(lane) = self.lane.take() {
+            lane.clear_sync_spawn(self.generation);
+        }
     }
 }
 
