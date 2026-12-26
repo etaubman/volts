@@ -845,6 +845,7 @@ pub(crate) fn json_string(s: &str) -> String {
     serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into())
 }
 
+#[allow(dead_code)]
 pub(crate) fn push_u64(out: &mut String, n: u64) {
     out.push_str(itoa::Buffer::new().format(n));
 }
@@ -921,16 +922,15 @@ fn upsert_head(offset: u64, key_json: &str, prev: Option<u64>, extra: usize) -> 
 
 pub(crate) fn remove_body(offset: u64, key_json: &str, reason: &str) -> Arc<str> {
     let cap = 64 + key_json.len() + reason.len();
-    let buf = wire_pool::acquire(cap);
-    let mut s = String::from_utf8(buf).expect("pooled scratch is empty utf-8");
-    s.push_str("\"p\":0,\"offset\":\"");
-    push_u64(&mut s, offset);
-    s.push_str("\",\"key\":");
-    s.push_str(key_json);
-    s.push_str(",\"reason\":\"");
-    s.push_str(reason);
-    s.push_str("\"}");
-    wire_pool::freeze_utf8(s.into_bytes(), "\"reason\":\"error\"}")
+    let mut buf = wire_pool::acquire(cap);
+    buf.extend_from_slice(b"\"p\":0,\"offset\":\"");
+    buf.extend_from_slice(itoa::Buffer::new().format(offset).as_bytes());
+    buf.extend_from_slice(b"\",\"key\":");
+    buf.extend_from_slice(key_json.as_bytes());
+    buf.extend_from_slice(b",\"reason\":\"");
+    buf.extend_from_slice(reason.as_bytes());
+    buf.extend_from_slice(b"\"}");
+    wire_pool::freeze_utf8(buf, "\"reason\":\"error\"}")
 }
 
 #[cfg(test)]
