@@ -35,6 +35,18 @@ impl MatchedStage {
     ];
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SampleToken {
+    pub conn_id: u64,
+    pub ord: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct TraceFlushKey {
+    pub topic: String,
+    pub offset: u64,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Mark {
     PublisherIngress = 0,
@@ -54,6 +66,8 @@ impl Mark {
 
 #[derive(Debug)]
 struct TraceRecord {
+    token: SampleToken,
+    #[allow(dead_code)]
     topic: String,
     marks: [Option<Instant>; Mark::SessionWsFlush as usize + 1],
     offset: Option<u64>,
@@ -61,10 +75,11 @@ struct TraceRecord {
 }
 
 impl TraceRecord {
-    fn new(topic: String) -> Self {
+    fn new(token: SampleToken, topic: String) -> Self {
         let mut marks = [None; Mark::SessionWsFlush as usize + 1];
         marks[Mark::PublisherIngress.index()] = Some(Instant::now());
         Self {
+            token,
             topic,
             marks,
             offset: None,
@@ -189,6 +204,12 @@ pub struct MatchedStageTraceSummary {
     pub per_stage: Vec<StageSummary>,
     pub worst_outlier_stage: MatchedStage,
     pub worst_outlier_ns: u64,
+    #[serde(default)]
+    pub offset_bind_collisions: u64,
+    #[serde(default)]
+    pub unmatched_flushes: u64,
+    #[serde(default)]
+    pub dropped_unmatched: u64,
 }
 
 #[derive(Debug)]
@@ -196,9 +217,12 @@ pub struct StageTraceHub {
     sample_every: u64,
     recording_enabled: bool,
     counter: AtomicU64,
-    active_by_rid: Mutex<HashMap<String, TraceRecord>>,
-    active_by_offset: Mutex<HashMap<(String, u64), TraceRecord>>,
+    active_by_token: Mutex<HashMap<SampleToken, TraceRecord>>,
+    pending_by_offset: Mutex<HashMap<(String, u64), TraceRecord>>,
     aggregate: Mutex<StageHistograms>,
+    offset_bind_collisions: AtomicU64,
+    unmatched_flushes: AtomicU64,
+    dropped_unmatched: AtomicU64,
 }
 
 static GLOBAL: OnceLock<std::sync::Arc<StageTraceHub>> = OnceLock::new();
@@ -247,9 +271,12 @@ impl StageTraceHub {
             sample_every,
             recording_enabled,
             counter: AtomicU64::new(0),
-            active_by_rid: Mutex::new(HashMap::new()),
-            active_by_offset: Mutex::new(HashMap::new()),
+            active_by_token: Mutex::new(HashMap::new()),
+            pending_by_offset: Mutex::new(HashMap::new()),
             aggregate: Mutex::new(StageHistograms::default()),
+            offset_bind_collisions: AtomicU64::new(0),
+            unmatched_flushes: AtomicU64::new(0),
+            dropped_unmatched: AtomicU64::new(0),
         }
     }
 
@@ -293,6 +320,9 @@ impl StageTraceHub {
             per_stage,
             worst_outlier_stage: agg.worst_stage,
             worst_outlier_ns: agg.worst_ns,
+            offset_bind_collisions: self.offset_bind_collisions.load(Ordering::Relaxed),
+            unmatched_flushes: self.unmatched_flushes.load(Ordering::Relaxed),
+            dropped_unmatched: self.dropped_unmatched.load(Ordering::Relaxed),
         }
     }
 
@@ -342,74 +372,89 @@ pub fn register_global(hub: std::sync::Arc<StageTraceHub>) {
 
 /// Begin tracing when this publish is sampled.
 #[inline]
-pub fn try_begin_publish(hub: &StageTraceHub, rid: &str, topic: &str) -> bool {
+pub fn try_begin_publish(
+    hub: &StageTraceHub,
+    conn_id: u64,
+    ord: u64,
+    topic: &str,
+) -> Option<SampleToken> {
     if !hub.recording_enabled || !hub.should_sample() {
-        return false;
+        return None;
     }
-    let mut active = hub.active_by_rid.lock().unwrap_or_else(|e| e.into_inner());
-    active.insert(rid.to_string(), TraceRecord::new(topic.to_string()));
-    true
+    let token = SampleToken { conn_id, ord };
+    let mut active = hub.active_by_token.lock().unwrap_or_else(|e| e.into_inner());
+    active.insert(token, TraceRecord::new(token, topic.to_string()));
+    Some(token)
 }
 
 #[inline]
-pub fn mark_lane_enqueued(hub: &StageTraceHub, rid: &str) {
+pub fn mark_lane_enqueued(hub: &StageTraceHub, token: SampleToken) {
     if !hub.recording_enabled {
         return;
     }
-    let mut active = hub.active_by_rid.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(t) = active.get_mut(rid) {
+    let mut active = hub.active_by_token.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(t) = active.get_mut(&token) {
         t.touch(Mark::CommitLaneEnqueued);
     }
 }
 
 #[inline]
-pub fn mark_lane_dequeued(hub: &StageTraceHub, rids: &[&str]) {
+pub fn mark_lane_dequeued(hub: &StageTraceHub, tokens: &[SampleToken]) {
     if !hub.recording_enabled {
         return;
     }
-    let mut active = hub.active_by_rid.lock().unwrap_or_else(|e| e.into_inner());
-    for rid in rids {
-        if let Some(t) = active.get_mut(*rid) {
+    let mut active = hub.active_by_token.lock().unwrap_or_else(|e| e.into_inner());
+    for token in tokens {
+        if let Some(t) = active.get_mut(token) {
             t.touch(Mark::CommitLaneDequeued);
         }
     }
 }
 
 #[inline]
-pub fn mark_topic_lock_held(hub: &StageTraceHub, rids: &[&str]) {
+pub fn mark_topic_lock_held(hub: &StageTraceHub, token: SampleToken) {
     if !hub.recording_enabled {
         return;
     }
-    let mut active = hub.active_by_rid.lock().unwrap_or_else(|e| e.into_inner());
-    for rid in rids {
-        if let Some(t) = active.get_mut(*rid) {
-            t.touch(Mark::TopicLockHeld);
-        }
+    let mut active = hub.active_by_token.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(t) = active.get_mut(&token) {
+        t.touch(Mark::TopicLockHeld);
     }
 }
 
 #[inline]
-pub fn mark_wal_complete(hub: &StageTraceHub, rids: &[&str]) {
+pub fn mark_wal_complete(hub: &StageTraceHub, token: SampleToken) {
     if !hub.recording_enabled {
         return;
     }
-    let mut active = hub.active_by_rid.lock().unwrap_or_else(|e| e.into_inner());
-    for rid in rids {
-        if let Some(t) = active.get_mut(*rid) {
-            t.touch(Mark::WalComplete);
-        }
+    let mut active = hub.active_by_token.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(t) = active.get_mut(&token) {
+        t.touch(Mark::WalComplete);
     }
 }
 
 #[inline]
-pub fn bind_committed_offset(hub: &StageTraceHub, rid: &str, offset: u64) {
+pub fn bind_committed_offset(hub: &StageTraceHub, token: SampleToken, topic: &str, offset: u64) {
     if !hub.recording_enabled {
         return;
     }
-    let mut active = hub.active_by_rid.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(t) = active.get_mut(rid) {
-        t.offset = Some(offset);
+    let mut active = hub.active_by_token.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(mut record) = active.remove(&token) else {
+        return;
+    };
+    record.offset = Some(offset);
+    let key = (topic.to_string(), offset);
+    let mut pending = hub
+        .pending_by_offset
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if pending.contains_key(&key) {
+        hub.offset_bind_collisions
+            .fetch_add(1, Ordering::Relaxed);
+        active.insert(token, record);
+        return;
     }
+    pending.insert(key, record);
 }
 
 #[inline]
@@ -417,75 +462,74 @@ pub fn note_fan_out_enqueued(hub: &StageTraceHub, topic: &str, offset: u64, enqu
     if !hub.recording_enabled || !enqueued {
         return;
     }
-    let mut active = hub.active_by_rid.lock().unwrap_or_else(|e| e.into_inner());
-    for t in active.values_mut() {
-        if t.topic != topic {
-            continue;
-        }
-        if t.offset.is_none() {
-            t.offset = Some(offset);
-        }
-        if t.offset == Some(offset) && enqueued {
-            t.fan_out_enqueued = true;
-            t.touch(Mark::FanOutEnqueued);
-        }
-    }
     let key = (topic.to_string(), offset);
     let mut pending = hub
-        .active_by_offset
+        .pending_by_offset
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     if let Some(t) = pending.get_mut(&key) {
+        t.fan_out_enqueued = true;
         t.touch(Mark::FanOutEnqueued);
     }
 }
 
-/// After the commit lane returns: move matched traces to await the session flush.
+/// After the commit lane returns: drop sampled traces that never fanned out.
 #[inline]
-pub fn finish_publish_commit(hub: &StageTraceHub, rid: &str, topic: &str, offset: u64) {
+pub fn finish_publish_commit(hub: &StageTraceHub, token: SampleToken, topic: &str, offset: u64) {
     if !hub.recording_enabled {
         return;
     }
-    let mut active = hub.active_by_rid.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(mut record) = active.remove(rid) else {
+    let key = (topic.to_string(), offset);
+    let mut pending = hub
+        .pending_by_offset
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let Some(record) = pending.get(&key) else {
+        let mut active = hub.active_by_token.lock().unwrap_or_else(|e| e.into_inner());
+        if active.remove(&token).is_some() {
+            hub.dropped_unmatched.fetch_add(1, Ordering::Relaxed);
+        }
         return;
     };
-    record.offset = Some(offset);
-    if !record.fan_out_enqueued {
+    if record.token != token {
+        hub.dropped_unmatched.fetch_add(1, Ordering::Relaxed);
         return;
     }
-    hub.active_by_offset
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert((topic.to_string(), offset), record);
+    if !record.fan_out_enqueued {
+        pending.remove(&key);
+        hub.dropped_unmatched.fetch_add(1, Ordering::Relaxed);
+    }
 }
 
 #[inline]
-pub fn note_session_ws_flush(hub: &StageTraceHub, offsets: &[u64]) {
-    if !hub.recording_enabled || offsets.is_empty() {
+pub fn note_session_ws_flush(hub: &StageTraceHub, keys: &[TraceFlushKey]) {
+    if !hub.recording_enabled || keys.is_empty() {
         return;
     }
     let mut pending = hub
-        .active_by_offset
+        .pending_by_offset
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    let mut done = Vec::new();
-    for (key, trace) in pending.iter_mut() {
-        if offsets.contains(&key.1) {
-            trace.touch(Mark::SessionWsFlush);
-            if trace.complete() {
-                done.push(key.clone());
-            }
+    let mut finished = Vec::new();
+    for key in keys {
+        let map_key = (key.topic.clone(), key.offset);
+        let Some(trace) = pending.get_mut(&map_key) else {
+            hub.unmatched_flushes.fetch_add(1, Ordering::Relaxed);
+            continue;
+        };
+        trace.touch(Mark::SessionWsFlush);
+        if trace.complete() {
+            finished.push(map_key);
         }
     }
-    let mut finished = Vec::new();
-    for key in done {
-        if let Some(record) = pending.remove(&key) {
-            finished.push(record);
+    let mut done_records = Vec::new();
+    for map_key in finished {
+        if let Some(record) = pending.remove(&map_key) {
+            done_records.push(record);
         }
     }
     drop(pending);
-    for record in finished {
+    for record in done_records {
         hub.finalize(record);
     }
 }
@@ -540,23 +584,23 @@ macro_rules! with_global {
 
 /// Hot-path hooks used from engine / commit lane without an [`Arc`] handle.
 #[inline]
-pub fn g_mark_lane_dequeued(rids: &[&str]) {
-    with_global!(|hub| mark_lane_dequeued(hub, rids));
+pub fn g_mark_lane_dequeued(tokens: &[SampleToken]) {
+    with_global!(|hub| mark_lane_dequeued(hub, tokens));
 }
 
 #[inline]
-pub fn g_mark_topic_lock_held(rids: &[&str]) {
-    with_global!(|hub| mark_topic_lock_held(hub, rids));
+pub fn g_mark_topic_lock_held(token: SampleToken) {
+    with_global!(|hub| mark_topic_lock_held(hub, token));
 }
 
 #[inline]
-pub fn g_mark_wal_complete(rids: &[&str]) {
-    with_global!(|hub| mark_wal_complete(hub, rids));
+pub fn g_mark_wal_complete(token: SampleToken) {
+    with_global!(|hub| mark_wal_complete(hub, token));
 }
 
 #[inline]
-pub fn g_bind_committed_offset(rid: &str, offset: u64) {
-    with_global!(|hub| bind_committed_offset(hub, rid, offset));
+pub fn g_bind_committed_offset(token: SampleToken, topic: &str, offset: u64) {
+    with_global!(|hub| bind_committed_offset(hub, token, topic, offset));
 }
 
 #[inline]
@@ -565,8 +609,8 @@ pub fn g_note_fan_out_enqueued(topic: &str, offset: u64, enqueued: bool) {
 }
 
 #[inline]
-pub fn g_note_session_ws_flush(offsets: &[u64]) {
-    with_global!(|hub| note_session_ws_flush(hub, offsets));
+pub fn g_note_session_ws_flush(keys: &[TraceFlushKey]) {
+    with_global!(|hub| note_session_ws_flush(hub, keys));
 }
 
 #[cfg(test)]
@@ -575,33 +619,59 @@ mod tests {
     use std::thread;
     use std::time::Duration;
 
+    fn token(conn: u64, ord: u64) -> SampleToken {
+        SampleToken { conn_id: conn, ord }
+    }
+
+    fn drive_full_trace(hub: &StageTraceHub, conn: u64, ord: u64, topic: &str, offset: u64) {
+        let tok = try_begin_publish(hub, conn, ord, topic).expect("sampled");
+        mark_lane_enqueued(hub, tok);
+        mark_lane_dequeued(hub, &[tok]);
+        mark_topic_lock_held(hub, tok);
+        mark_wal_complete(hub, tok);
+        bind_committed_offset(hub, tok, topic, offset);
+        note_fan_out_enqueued(hub, topic, offset, true);
+        finish_publish_commit(hub, tok, topic, offset);
+        note_session_ws_flush(
+            hub,
+            &[TraceFlushKey {
+                topic: topic.into(),
+                offset,
+            }],
+        );
+    }
+
     #[test]
     fn disabled_has_no_recording_overhead_path() {
         let hub = StageTraceHub::with_sample_every(0);
         assert!(!hub.recording_enabled);
-        try_begin_publish(&hub, "r1", "t");
-        mark_lane_enqueued(&hub, "r1");
+        assert!(try_begin_publish(&hub, 1, 1, "t").is_none());
         assert_eq!(hub.summary().traces_completed, 0);
     }
 
     #[test]
     fn monotonic_marks_yield_ordered_stage_durations() {
         let hub = StageTraceHub::with_sample_every(1);
-        let rid = "rid0";
-        try_begin_publish(&hub, rid, "orders");
+        let tok = try_begin_publish(&hub, 1, 1, "orders").expect("sampled");
         thread::sleep(Duration::from_micros(50));
-        mark_lane_enqueued(&hub, rid);
+        mark_lane_enqueued(&hub, tok);
         thread::sleep(Duration::from_micros(50));
-        mark_lane_dequeued(&hub, &[rid]);
+        mark_lane_dequeued(&hub, &[tok]);
         thread::sleep(Duration::from_micros(50));
-        mark_topic_lock_held(&hub, &[rid]);
+        mark_topic_lock_held(&hub, tok);
         thread::sleep(Duration::from_micros(50));
-        mark_wal_complete(&hub, &[rid]);
-        bind_committed_offset(&hub, rid, 7);
+        mark_wal_complete(&hub, tok);
+        bind_committed_offset(&hub, tok, "orders", 7);
         note_fan_out_enqueued(&hub, "orders", 7, true);
-        finish_publish_commit(&hub, rid, "orders", 7);
+        finish_publish_commit(&hub, tok, "orders", 7);
         thread::sleep(Duration::from_micros(50));
-        note_session_ws_flush(&hub, &[7]);
+        note_session_ws_flush(
+            &hub,
+            &[TraceFlushKey {
+                topic: "orders".into(),
+                offset: 7,
+            }],
+        );
         let summary = hub.summary();
         assert_eq!(summary.traces_completed, 1);
         for entry in &summary.per_stage {
@@ -613,7 +683,7 @@ mod tests {
 
     #[test]
     fn mark_instants_are_monotonic() {
-        let mut record = TraceRecord::new("t".into());
+        let mut record = TraceRecord::new(token(1, 1), "t".into());
         record.touch(Mark::CommitLaneEnqueued);
         record.touch(Mark::CommitLaneDequeued);
         record.touch(Mark::TopicLockHeld);
@@ -634,15 +704,7 @@ mod tests {
     fn format_summary_includes_percentiles() {
         let hub = StageTraceHub::with_sample_every(1);
         hub.bind_recording_gate();
-        try_begin_publish(&hub, "r", "t");
-        mark_lane_enqueued(&hub, "r");
-        mark_lane_dequeued(&hub, &["r"]);
-        mark_topic_lock_held(&hub, &["r"]);
-        mark_wal_complete(&hub, &["r"]);
-        bind_committed_offset(&hub, "r", 1);
-        note_fan_out_enqueued(&hub, "t", 1, true);
-        finish_publish_commit(&hub, "r", "t", 1);
-        note_session_ws_flush(&hub, &[1]);
+        drive_full_trace(&hub, 9, 3, "t", 1);
         let text = format_summary_text(&hub.summary());
         assert!(text.contains("p99="));
         assert!(text.contains("worst="));
@@ -652,9 +714,83 @@ mod tests {
     fn unmatched_commit_does_not_count() {
         let hub = StageTraceHub::with_sample_every(1);
         hub.bind_recording_gate();
-        try_begin_publish(&hub, "r", "t");
-        mark_lane_enqueued(&hub, "r");
-        finish_publish_commit(&hub, "r", "t", 1);
+        let tok = try_begin_publish(&hub, 1, 1, "t").expect("sampled");
+        mark_lane_enqueued(&hub, tok);
+        finish_publish_commit(&hub, tok, "t", 1);
         assert_eq!(hub.summary().traces_completed, 0);
+        assert!(hub.summary().dropped_unmatched >= 1);
+    }
+
+    #[test]
+    fn concurrent_publishers_with_identical_rids_stay_distinct() {
+        let hub = StageTraceHub::with_sample_every(1);
+        let t0 = try_begin_publish(&hub, 10, 1, "orders").expect("sampled");
+        let t1 = try_begin_publish(&hub, 20, 1, "orders").expect("sampled");
+        mark_lane_enqueued(&hub, t0);
+        mark_lane_enqueued(&hub, t1);
+        mark_lane_dequeued(&hub, &[t0, t1]);
+        mark_topic_lock_held(&hub, t0);
+        mark_wal_complete(&hub, t0);
+        bind_committed_offset(&hub, t0, "orders", 1);
+        note_fan_out_enqueued(&hub, "orders", 1, true);
+        finish_publish_commit(&hub, t0, "orders", 1);
+        mark_topic_lock_held(&hub, t1);
+        mark_wal_complete(&hub, t1);
+        bind_committed_offset(&hub, t1, "orders", 2);
+        note_fan_out_enqueued(&hub, "orders", 2, true);
+        finish_publish_commit(&hub, t1, "orders", 2);
+        note_session_ws_flush(
+            &hub,
+            &[
+                TraceFlushKey {
+                    topic: "orders".into(),
+                    offset: 1,
+                },
+                TraceFlushKey {
+                    topic: "orders".into(),
+                    offset: 2,
+                },
+            ],
+        );
+        assert_eq!(hub.summary().traces_completed, 2);
+    }
+
+    #[test]
+    fn two_topics_same_offset_flush_match_by_topic() {
+        let hub = StageTraceHub::with_sample_every(1);
+        drive_full_trace(&hub, 1, 1, "topic-a", 1);
+        drive_full_trace(&hub, 1, 2, "topic-b", 1);
+        assert_eq!(hub.summary().traces_completed, 2);
+        assert_eq!(hub.summary().unmatched_flushes, 0);
+    }
+
+    #[test]
+    fn flush_on_wrong_topic_does_not_steal_offset() {
+        let hub = StageTraceHub::with_sample_every(1);
+        let tok = try_begin_publish(&hub, 1, 1, "real").expect("sampled");
+        mark_lane_enqueued(&hub, tok);
+        mark_lane_dequeued(&hub, &[tok]);
+        mark_topic_lock_held(&hub, tok);
+        mark_wal_complete(&hub, tok);
+        bind_committed_offset(&hub, tok, "real", 5);
+        note_fan_out_enqueued(&hub, "real", 5, true);
+        finish_publish_commit(&hub, tok, "real", 5);
+        note_session_ws_flush(
+            &hub,
+            &[TraceFlushKey {
+                topic: "other".into(),
+                offset: 5,
+            }],
+        );
+        assert_eq!(hub.summary().traces_completed, 0);
+        assert!(hub.summary().unmatched_flushes >= 1);
+        note_session_ws_flush(
+            &hub,
+            &[TraceFlushKey {
+                topic: "real".into(),
+                offset: 5,
+            }],
+        );
+        assert_eq!(hub.summary().traces_completed, 1);
     }
 }

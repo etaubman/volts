@@ -88,10 +88,35 @@ impl Default for LogHist {
     }
 }
 
+/// Exact tail counts for the 400 µs SLA (histogram buckets are approximate).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct TailExact {
+    pub valid_samples: u64,
+    pub over_400us: u64,
+}
+
+/// Subscriber delivery latency above this threshold (nanoseconds) counts against p99≤400 µs.
+pub(crate) const TAIL_THRESHOLD_NS: u64 = 400_000;
+
+impl TailExact {
+    pub fn record_sample(&mut self, ns: u64) {
+        self.valid_samples += 1;
+        if ns > TAIL_THRESHOLD_NS {
+            self.over_400us += 1;
+        }
+    }
+
+    pub fn merge(&mut self, other: Self) {
+        self.valid_samples += other.valid_samples;
+        self.over_400us += other.over_400us;
+    }
+}
+
 /// Bounded latency accumulator: histogram plus optional exact ledger for qualification.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct LatencyAcc {
     hist: LogHist,
+    pub tail: TailExact,
     /// Exact samples when capture is on; rejects further capture when full.
     exact: Vec<u64>,
     capture_overload: bool,
@@ -109,6 +134,7 @@ fn capture_enabled() -> bool {
 impl LatencyAcc {
     pub fn record(&mut self, ns: u64) {
         self.hist.record(ns);
+        self.tail.record_sample(ns);
         if capture_enabled() {
             if self.exact.len() < EXACT_CAP {
                 self.exact.push(ns);
@@ -120,6 +146,7 @@ impl LatencyAcc {
 
     pub fn merge(&mut self, mut o: Self) {
         self.hist.merge(&o.hist);
+        self.tail.merge(o.tail);
         if capture_enabled() {
             if self.exact.len() + o.exact.len() <= EXACT_CAP {
                 self.exact.append(&mut o.exact);
@@ -153,6 +180,7 @@ impl LatencyAcc {
     /// For tests: record into histogram and exact ledger always.
     pub fn record_exact(&mut self, ns: u64) {
         self.hist.record(ns);
+        self.tail.record_sample(ns);
         self.exact.push(ns);
     }
 }
