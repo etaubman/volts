@@ -1,7 +1,8 @@
 //! Server-side WebSocket egress: frames are encoded straight into one coalescing buffer per
 //! session and written with as few syscalls as possible. Large bodies (SOW `ROWS` chunks,
 //! big documents) are written from their shared buffers with vectored writes instead of
-//! being copied. Inbound frames are still parsed by tungstenite.
+//! being copied. WebSocket framing is handled by tungstenite; application text
+//! payloads are decoded by [`crate::ws_inbound::decode_inbound_message`].
 
 use std::io::IoSlice;
 use std::sync::Arc;
