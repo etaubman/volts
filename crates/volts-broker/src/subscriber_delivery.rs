@@ -186,10 +186,11 @@ impl WireQueueLane {
         if self.bytes_queued.load(Ordering::Acquire) + bytes > self.max_bytes {
             return Err(item);
         }
+        // Reserve credits before the receiver can observe the item on the channel.
+        self.logical_queued.fetch_add(logical, Ordering::AcqRel);
+        self.bytes_queued.fetch_add(bytes, Ordering::AcqRel);
         match self.tx.try_send(item) {
             Ok(()) => {
-                self.logical_queued.fetch_add(logical, Ordering::Release);
-                self.bytes_queued.fetch_add(bytes, Ordering::Release);
                 if let Some(s) = stats.as_deref_mut() {
                     match logical {
                         1 => {
@@ -205,8 +206,16 @@ impl WireQueueLane {
                 }
                 Ok(())
             }
-            Err(tokio::sync::mpsc::error::TrySendError::Full(item)) => Err(item),
-            Err(tokio::sync::mpsc::error::TrySendError::Closed(item)) => Err(item),
+            Err(tokio::sync::mpsc::error::TrySendError::Full(item)) => {
+                self.logical_queued.fetch_sub(logical, Ordering::AcqRel);
+                self.bytes_queued.fetch_sub(bytes, Ordering::AcqRel);
+                Err(item)
+            }
+            Err(tokio::sync::mpsc::error::TrySendError::Closed(item)) => {
+                self.logical_queued.fetch_sub(logical, Ordering::AcqRel);
+                self.bytes_queued.fetch_sub(bytes, Ordering::AcqRel);
+                Err(item)
+            }
         }
     }
 
@@ -326,11 +335,112 @@ impl WireQueueLane {
 
     pub(crate) fn note_consumer_frames(&self, n: usize, bytes: usize) {
         if n > 0 {
-            self.logical_queued.fetch_sub(n, Ordering::Release);
+            self.logical_queued.fetch_sub(n, Ordering::AcqRel);
         }
         if bytes > 0 {
-            self.bytes_queued.fetch_sub(bytes, Ordering::Release);
+            self.bytes_queued.fetch_sub(bytes, Ordering::AcqRel);
         }
+    }
+}
+
+/// Receiver-side expansion of [`WireQueueItem`] batches with per-frame credit release.
+#[derive(Debug, Default)]
+pub(crate) struct WireQueueBatchRx {
+    pub rx: Option<mpsc::Receiver<WireQueueItem>>,
+    pub lane: Option<Arc<WireQueueLane>>,
+    pub pending: VecDeque<OutFrame>,
+}
+
+impl WireQueueBatchRx {
+    pub(crate) fn is_active(&self) -> bool {
+        self.rx.is_some()
+    }
+
+    pub(crate) fn channel_len(&self) -> usize {
+        self.rx.as_ref().map(|r| r.len()).unwrap_or(0)
+    }
+
+    pub(crate) fn pending_len(&self) -> usize {
+        self.pending.len()
+    }
+
+    fn release_one(&self, frame: &OutFrame) {
+        if let Some(lane) = &self.lane {
+            lane.note_consumer_frames(1, frame.len());
+        }
+    }
+
+    pub(crate) fn ingest_item(&mut self, item: WireQueueItem) -> Option<OutFrame> {
+        match item {
+            WireQueueItem::Single(f) => {
+                self.release_one(&f);
+                Some(f)
+            }
+            WireQueueItem::Batch(mut v) => {
+                if v.is_empty() {
+                    return None;
+                }
+                if v.len() == 1 {
+                    let f = v.pop().expect("one");
+                    self.release_one(&f);
+                    return Some(f);
+                }
+                let first = v.remove(0);
+                self.release_one(&first);
+                self.pending.extend(v);
+                Some(first)
+            }
+        }
+    }
+
+    fn pop_pending(&mut self) -> Option<OutFrame> {
+        let frame = self.pending.pop_front()?;
+        self.release_one(&frame);
+        Some(frame)
+    }
+
+    pub(crate) fn try_recv(&mut self) -> Option<OutFrame> {
+        if let Some(frame) = self.pop_pending() {
+            return Some(frame);
+        }
+        loop {
+            let item = {
+                let rx = self.rx.as_mut()?;
+                rx.try_recv().ok()?
+            };
+            if let Some(frame) = self.ingest_item(item) {
+                return Some(frame);
+            }
+        }
+    }
+
+    /// Take a deferred frame before polling the batch channel (strict FIFO across slow-close).
+    pub(crate) fn take_deferred_or_recv(
+        pending: &mut Option<OutFrame>,
+        batch: &mut Self,
+    ) -> Option<OutFrame> {
+        if let Some(frame) = pending.take() {
+            Some(frame)
+        } else {
+            batch.try_recv()
+        }
+    }
+
+    /// Park `frame` when it does not fit the slice; never overwrites an occupied slot.
+    pub(crate) fn defer_if_no_room(
+        pending: &mut Option<OutFrame>,
+        frame: OutFrame,
+        fits: bool,
+    ) -> bool {
+        if fits {
+            return true;
+        }
+        debug_assert!(
+            pending.is_none(),
+            "caller must drain deferred frames before taking new ones"
+        );
+        *pending = Some(frame);
+        false
     }
 }
 
@@ -2149,5 +2259,166 @@ mod tests {
             }
         }
         assert_eq!(order, vec![1, 2, 3, 4, 5]);
+    }
+
+    fn commit_keyed_batch(lane: &Arc<WireQueueLane>, count: u64) {
+        let sink = DeliverySink::WireQueue(lane.clone());
+        let mut out = SubscriberOutbound::new(64);
+        let mut slow = SlowClientState::new(SlowClientPolicy::default(), None);
+        for n in 0..count {
+            assert_eq!(
+                slow.offer(&mut out, "orders", keyed(&format!("k{n}"), n, true), &sink,),
+                SlowOutcome::Delivered
+            );
+        }
+        sink.flush_wire_queue();
+    }
+
+    #[test]
+    fn wire_batch_credits_reserved_before_channel_publish_race() {
+        let (lane, item_rx) = WireQueueLane::pair(64, 512 * 1024);
+        let done = Arc::new(AtomicBool::new(false));
+        let done_flag = done.clone();
+        let lane_bg = lane.clone();
+        let consumer = std::thread::spawn(move || {
+            let mut batch = WireQueueBatchRx {
+                rx: Some(item_rx),
+                lane: Some(lane_bg),
+                pending: VecDeque::new(),
+            };
+            let mut saw_credit_before_consume = false;
+            loop {
+                let mut progressed = false;
+                let rx = batch.rx.as_mut().expect("rx");
+                let items: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+                if let Some(lane) = batch.lane.as_ref() {
+                    if !items.is_empty() && lane.logical_depth() > 0 {
+                        saw_credit_before_consume = true;
+                    }
+                }
+                for item in items {
+                    progressed = true;
+                    if batch.ingest_item(item).is_some() {
+                        while batch.try_recv().is_some() {}
+                    }
+                }
+                if done_flag.load(Ordering::Acquire) && !progressed {
+                    break;
+                }
+                if progressed {
+                    continue;
+                }
+                std::thread::yield_now();
+            }
+            saw_credit_before_consume
+        });
+        for round in 0..24 {
+            commit_keyed_batch(&lane, 8);
+            assert!(
+                lane.logical_depth() <= 64,
+                "logical depth wrapped or exceeded bound after round {round}"
+            );
+        }
+        done.store(true, Ordering::Release);
+        let saw_reserved = consumer.join().expect("consumer thread");
+        assert!(
+            saw_reserved,
+            "credits must be reserved before a fast receiver consumes a handoff"
+        );
+        assert_eq!(lane.logical_depth(), 0);
+    }
+
+    #[test]
+    fn wire_batch_pending_retains_lane_credits_until_drained() {
+        let (lane, mut rx) = WireQueueLane::pair(8, DEFAULT_TOPIC_HOLD_BYTES);
+        commit_keyed_batch(&lane, 8);
+        let queued: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+        let batch_idx = queued
+            .iter()
+            .position(|i| matches!(i, WireQueueItem::Batch(b) if b.len() >= 2))
+            .expect("expected a multi-frame batch handoff on the lane");
+        let batch_item = queued[batch_idx].clone();
+        let batch_frames = batch_item.logical_frames();
+        let mut batch = WireQueueBatchRx {
+            rx: None,
+            lane: Some(lane.clone()),
+            pending: VecDeque::new(),
+        };
+        for (idx, item) in queued.into_iter().enumerate() {
+            if idx == batch_idx {
+                continue;
+            }
+            if batch.ingest_item(item).is_some() {
+                while batch.try_recv().is_some() {}
+            }
+        }
+        assert_eq!(lane.logical_depth(), batch_frames);
+        assert!(batch.ingest_item(batch_item).is_some());
+        assert_eq!(lane.logical_depth(), batch_frames - 1);
+        assert_eq!(batch.pending_len(), batch_frames - 1);
+        while batch.try_recv().is_some() {}
+        assert_eq!(lane.logical_depth(), 0);
+        assert_eq!(batch.pending_len(), 0);
+    }
+
+    #[test]
+    fn wire_batch_deferred_frame_preempts_batch_recv_and_is_not_overwritten() {
+        let sized =
+            |tag: char, bytes: usize| OutFrame::from_text(format!("{tag}{}", "x".repeat(bytes)));
+        let (tx, item_rx) = mpsc::channel(4);
+        tx.try_send(WireQueueItem::Single(sized('2', 8))).unwrap();
+        tx.try_send(WireQueueItem::Single(sized('3', 8))).unwrap();
+        drop(tx);
+        let mut batch = WireQueueBatchRx {
+            rx: Some(item_rx),
+            lane: None,
+            pending: VecDeque::new(),
+        };
+        let mut pending_normal = Some(sized('1', 8));
+        let byte_cap = 32usize;
+
+        // Slice 1: one frame already in the socket slice; deferred frame does not fit.
+        let slice_f = 1usize;
+        let slice_b = 26usize;
+        let frame =
+            WireQueueBatchRx::take_deferred_or_recv(&mut pending_normal, &mut batch).expect("one");
+        let room = byte_cap.saturating_sub(slice_b);
+        assert!(slice_f > 0 && frame.len() > room);
+        assert!(!WireQueueBatchRx::defer_if_no_room(
+            &mut pending_normal,
+            frame,
+            false,
+        ));
+        assert!(pending_normal.is_some());
+
+        // Slice 2: fresh budget — deferred frame must run before batch items.
+        let mut order = Vec::new();
+        let mut slice_b = 0usize;
+        for _ in 0..3 {
+            let Some(frame) =
+                WireQueueBatchRx::take_deferred_or_recv(&mut pending_normal, &mut batch)
+            else {
+                break;
+            };
+            let byte_len = frame.len();
+            let room = byte_cap.saturating_sub(slice_b);
+            let fits = order.is_empty() || byte_len <= room;
+            if fits {
+                order.push(frame.into_text().chars().next().expect("tag"));
+                slice_b += byte_len;
+            } else {
+                assert!(!WireQueueBatchRx::defer_if_no_room(
+                    &mut pending_normal,
+                    frame,
+                    false,
+                ));
+                break;
+            }
+        }
+        assert_eq!(
+            order,
+            vec!['1', '2', '3'],
+            "strict FIFO: deferred first, then batch queue, no overwrites"
+        );
     }
 }
