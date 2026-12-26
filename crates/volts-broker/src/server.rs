@@ -2120,20 +2120,23 @@ impl DeliveryRx {
                 return Some(f);
             }
             if self.batch.is_active() {
-                let batch_rx = self.batch.rx.as_mut().expect("batch active");
+                let batch = &mut self.batch;
                 tokio::select! {
                     biased;
                     Some(f) = self.critical.recv() => return Some(f),
                     Some(f) = self.normal.recv() => return Some(f),
-                    item = batch_rx.recv() => match item {
+                    item = async {
+                        let rx = batch.rx.as_mut().expect("batch active");
+                        rx.recv_item().await
+                    } => match item {
                         Some(item) => {
-                            if let Some(f) = self.batch.ingest_item(item) {
+                            if let Some(f) = batch.ingest_item(item) {
                                 return Some(f);
                             }
                         }
                         None => {
-                            self.batch.rx = None;
-                            self.batch.lane = None;
+                            batch.rx = None;
+                            batch.lane = None;
                         }
                     },
                     else => return None,
