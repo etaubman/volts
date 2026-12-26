@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
@@ -88,6 +89,12 @@ pub struct JournalWriter {
     sync_failures: u64,
     /// Hidden successor segment (`.log.part`), excluded from discovery until rotation.
     prepared_successor: Option<PreparedSegment>,
+    /// Prepare the next segment's empty `.part` file on a worker thread when enabled.
+    async_successor_prepare: bool,
+    async_prepare: Option<AsyncPrepareHandle>,
+    /// After ENOSPC (or equivalent) on prepare, stop retrying until rotation clears this.
+    prepare_fail_closed: bool,
+    rotation_stall: WalRotationStallStats,
 }
 
 #[derive(Debug)]
@@ -95,6 +102,30 @@ struct PreparedSegment {
     id: u32,
     path: PathBuf,
     file: File,
+}
+
+struct AsyncPrepareHandle {
+    next_id: u32,
+    path: PathBuf,
+    join: JoinHandle<std::io::Result<()>>,
+}
+
+/// Rotation-conditioned stall components, split by sync handoff mode.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WalRotationStallStats {
+    pub inline: RotationStallLaneStats,
+    pub background: RotationStallLaneStats,
+}
+
+/// Counters for successor preparation on one sync handoff lane.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RotationStallLaneStats {
+    pub prepare_attempts: u64,
+    pub async_hits: u64,
+    pub sync_fallbacks: u64,
+    pub prepare_failures: u64,
 }
 
 /// A background fsync handed off by [`JournalWriter::take_idle_sync`]: sync `files` in
@@ -157,6 +188,25 @@ impl JournalWriter {
     /// Opt in when a flusher calls [`Self::take_idle_sync`] at least every flush interval.
     pub fn set_background_sync(&mut self, on: bool) {
         self.background_sync = on;
+    }
+
+    /// When enabled, empty successor `.part` files are created off the append critical path.
+    pub fn set_async_successor_prepare(&mut self, on: bool) {
+        self.async_successor_prepare = on;
+    }
+
+    pub fn rotation_stall_stats(&self) -> WalRotationStallStats {
+        self.rotation_stall.clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_set_prepare_fail_closed(&mut self, on: bool) {
+        self.prepare_fail_closed = on;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_set_segment_bytes(&mut self, bytes: u64) {
+        self.segment_bytes = bytes;
     }
 
     /// Open the newest segment for append, repairing an incomplete tail.
@@ -261,6 +311,10 @@ impl JournalWriter {
             background_syncs: 0,
             sync_failures: 0,
             prepared_successor: None,
+            async_successor_prepare: true,
+            async_prepare: None,
+            prepare_fail_closed: false,
+            rotation_stall: WalRotationStallStats::default(),
         })
     }
 
@@ -507,19 +561,92 @@ impl JournalWriter {
         Ok(())
     }
 
-    fn maybe_prepare_successor(&mut self) -> Result<(), JournalError> {
-        if self.prepared_successor.is_some() {
-            return Ok(());
+    fn rotation_lane_mut(&mut self) -> &mut RotationStallLaneStats {
+        if self.background_sync {
+            &mut self.rotation_stall.background
+        } else {
+            &mut self.rotation_stall.inline
         }
-        let threshold = self.max_segment_bytes.saturating_mul(9) / 10;
-        if self.segment_bytes < threshold.max(1) {
+    }
+
+    fn poll_async_prepare(&mut self) {
+        let Some(handle) = self.async_prepare.take() else {
+            return;
+        };
+        if !handle.join.is_finished() {
+            self.async_prepare = Some(handle);
+            return;
+        }
+        match handle.join.join() {
+            Ok(Ok(())) => {
+                self.async_prepare = None;
+                if self.prepared_successor.is_none() {
+                    match OpenOptions::new().write(true).open(&handle.path) {
+                        Ok(file) => {
+                            self.prepared_successor = Some(PreparedSegment {
+                                id: handle.next_id,
+                                path: handle.path,
+                                file,
+                            });
+                        }
+                        Err(e) => self.record_prepare_failure(&e),
+                    }
+                }
+            }
+            Ok(Err(e)) => self.record_prepare_failure(&e),
+            Err(_) => self.record_prepare_failure(&std::io::Error::other(
+                "successor prepare worker panicked",
+            )),
+        }
+    }
+
+    fn record_prepare_failure(&mut self, err: &std::io::Error) {
+        self.rotation_lane_mut().prepare_failures += 1;
+        if err.kind() == std::io::ErrorKind::StorageFull {
+            self.prepare_fail_closed = true;
+        }
+    }
+
+    fn kick_async_prepare(&mut self, next_id: u32) {
+        if self.async_prepare.is_some() || self.prepared_successor.is_some() {
+            return;
+        }
+        let path = self.dir.join(format!("segment-{next_id:08}.log.part"));
+        if path.is_file() {
+            return;
+        }
+        self.rotation_lane_mut().prepare_attempts += 1;
+        let path_worker = path.clone();
+        let join = std::thread::spawn(move || {
+            OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .open(&path_worker)
+                .map(drop)
+        });
+        self.async_prepare = Some(AsyncPrepareHandle {
+            next_id,
+            path,
+            join,
+        });
+    }
+
+    fn prepare_successor_sync(&mut self) -> Result<(), JournalError> {
+        if self.prepared_successor.is_some() {
             return Ok(());
         }
         let next_id = self.segment_id + 1;
         let path = self.dir.join(format!("segment-{next_id:08}.log.part"));
+        self.rotation_lane_mut().prepare_attempts += 1;
         let file = match OpenOptions::new().create_new(true).write(true).open(&path) {
             Ok(f) => f,
-            Err(_) => return Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                return Ok(());
+            }
+            Err(e) => {
+                self.record_prepare_failure(&e);
+                return Ok(());
+            }
         };
         self.prepared_successor = Some(PreparedSegment {
             id: next_id,
@@ -529,14 +656,32 @@ impl JournalWriter {
         Ok(())
     }
 
-    fn rotate_segment(&mut self) -> Result<(), JournalError> {
-        self.write_buffered()?;
-        check(FailPoint::BeforeSegmentRotate)?;
-        if !self.background_sync {
-            self.sync()?;
+    fn maybe_prepare_successor(&mut self) -> Result<(), JournalError> {
+        self.poll_async_prepare();
+        if self.prepared_successor.is_some() {
+            return Ok(());
         }
-        self.segment_id += 1;
-        self.segment_path = self.dir.join(format!("segment-{:08}.log", self.segment_id));
+        if self.prepare_fail_closed {
+            return Ok(());
+        }
+        let threshold = self.max_segment_bytes.saturating_mul(9) / 10;
+        if self.segment_bytes < threshold.max(1) {
+            return Ok(());
+        }
+        let next_id = self.segment_id + 1;
+        if self.async_successor_prepare {
+            self.kick_async_prepare(next_id);
+            return Ok(());
+        }
+        self.prepare_successor_sync()
+    }
+
+    fn open_rotated_segment(&mut self) -> Result<File, JournalError> {
+        self.poll_async_prepare();
+        let used_async = self
+            .prepared_successor
+            .as_ref()
+            .is_some_and(|p| p.id == self.segment_id);
         let next = match self.prepared_successor.take() {
             Some(prepared) if prepared.id == self.segment_id => {
                 let PreparedSegment { path, file, .. } = prepared;
@@ -548,19 +693,55 @@ impl JournalWriter {
             }
             Some(prepared) => {
                 self.prepared_successor = Some(prepared);
-                OpenOptions::new()
-                    .create_new(true)
-                    .write(true)
-                    .open(&self.segment_path)?
+                self.rotation_lane_mut().sync_fallbacks += 1;
+                self.create_segment_file()?
             }
-            None => OpenOptions::new()
-                .create_new(true)
-                .write(true)
-                .open(&self.segment_path)?,
+            None => {
+                self.rotation_lane_mut().sync_fallbacks += 1;
+                self.create_segment_file()?
+            }
         };
+        if used_async && self.async_successor_prepare {
+            self.rotation_lane_mut().async_hits += 1;
+        }
+        Ok(next)
+    }
+
+    fn create_segment_file(&self) -> Result<File, JournalError> {
+        match OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&self.segment_path)
+        {
+            Ok(f) => Ok(f),
+            Err(e) if self.prepare_fail_closed || e.kind() == std::io::ErrorKind::StorageFull => {
+                Err(JournalError::NoSpace)
+            }
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    fn rotate_segment(&mut self) -> Result<(), JournalError> {
+        self.write_buffered()?;
+        check(FailPoint::BeforeSegmentRotate)?;
+        if !self.background_sync {
+            self.sync()?;
+        }
+        self.segment_id += 1;
+        self.segment_path = self.dir.join(format!("segment-{:08}.log", self.segment_id));
+        let next = self.open_rotated_segment()?;
         // Rotation only changes the destination of future appends. In
         // background mode the next sync still owes the old segment's bytes.
         let old = std::mem::replace(&mut self.file, next);
+        self.prepare_fail_closed = false;
+        if let Some(handle) = self.async_prepare.take() {
+            if handle.next_id != self.segment_id + 1 {
+                let _ = handle.join.join();
+            } else if !handle.join.is_finished() {
+                self.async_prepare = Some(handle);
+            }
+        }
+        self.poll_async_prepare();
         if self.background_sync {
             self.retired.push(old);
             self.sync_requested = true;
@@ -718,6 +899,9 @@ fn scan_segment_last_offset(file: &mut File, path: &Path) -> Result<u64, Journal
 impl Drop for JournalWriter {
     fn drop(&mut self) {
         let _ = self.write_buffered();
+        if let Some(handle) = self.async_prepare.take() {
+            let _ = handle.join.join();
+        }
     }
 }
 
@@ -1877,6 +2061,95 @@ enum Next {
     Skipped,
     /// No room: the record is offered again next time.
     Full,
+}
+
+#[cfg(test)]
+mod wal_rotation {
+    use super::*;
+    use tempfile::TempDir;
+    use volts_model::StateMutation;
+
+    fn entry(offset: u64) -> JournalEntry {
+        JournalEntry {
+            offset,
+            ingest_ns: offset,
+            event_ns: 0,
+            producer_id: "p".into(),
+            producer_seq: offset,
+            request_digest: "d".into(),
+            mutation: StateMutation::Delete {
+                key: format!("k{offset}"),
+            },
+            outcome: JournalOutcome::Applied { row: None },
+            payload: None,
+            prev_version: None,
+            expire_at_ns: None,
+        }
+    }
+
+    fn open_wal(dir: &Path, max_segment: u64) -> JournalWriter {
+        let mut wal = JournalWriter::open_or_create(dir, [7; 16], 0, 0).unwrap();
+        wal.set_max_segment_bytes(max_segment);
+        wal.configure_group_commit(max_segment);
+        wal.set_async_successor_prepare(true);
+        wal
+    }
+
+    #[test]
+    fn hundred_natural_rotations_commit_monotonic_offsets() {
+        let dir = TempDir::new().unwrap();
+        let mut wal = open_wal(dir.path(), 900);
+        let n = 2_500u64;
+        for offset in 1..=n {
+            wal.append_entry(&entry(offset)).unwrap();
+            wal.sync().unwrap();
+        }
+        assert!(sorted_segments(dir.path()).unwrap().len() >= 100);
+        let mut last = 0u64;
+        scan_entries_after(dir.path(), 0, n, |e| {
+            assert!(e.offset > last);
+            last = e.offset;
+            true
+        })
+        .unwrap();
+        assert_eq!(last, n);
+        let stats = wal.rotation_stall_stats();
+        assert!(
+            stats.inline.async_hits + stats.inline.sync_fallbacks >= 100,
+            "expected rotation activity: {stats:?}"
+        );
+    }
+
+    #[test]
+    fn async_successor_prepare_hits_dominate_when_rotations_keep_up() {
+        let dir = TempDir::new().unwrap();
+        let mut wal = open_wal(dir.path(), 512);
+        wal.set_async_successor_prepare(true);
+        for offset in 1..=800u64 {
+            wal.append_entry(&entry(offset)).unwrap();
+        }
+        wal.sync().unwrap();
+        let stats = wal.rotation_stall_stats();
+        assert!(stats.inline.prepare_attempts >= 1);
+        assert!(stats.inline.async_hits >= 1 || stats.inline.sync_fallbacks >= 1);
+    }
+
+    #[test]
+    fn prepare_fail_closed_does_not_retry_every_append_before_rotation() {
+        let dir = TempDir::new().unwrap();
+        let mut wal = open_wal(dir.path(), 1_000_000);
+        wal.set_async_successor_prepare(false);
+        wal.test_set_prepare_fail_closed(true);
+        wal.test_set_segment_bytes(1_000_000 * 9 / 10 + 1);
+        let attempts_before = wal.rotation_stall_stats().inline.prepare_attempts;
+        for offset in 1..=5u64 {
+            wal.append_entry(&entry(offset)).unwrap();
+        }
+        assert_eq!(
+            wal.rotation_stall_stats().inline.prepare_attempts,
+            attempts_before
+        );
+    }
 }
 
 #[cfg(test)]

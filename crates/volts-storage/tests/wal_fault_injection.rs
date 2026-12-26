@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use tempfile::TempDir;
 use volts_model::{OrderRow, StateMutation};
+use volts_storage::failpoint::{arm_failpoint, disarm_failpoint, FailPoint};
 use volts_storage::format::SegmentHeader;
 use volts_storage::partition::{
     generation_from_str, rebuild_shadow, shadow_checkpoint_job, DurablePartition,
@@ -230,6 +231,69 @@ fn header_first_offset(path: &Path) -> u64 {
     SegmentHeader::decode(&bytes[..48])
         .expect("valid header")
         .first_offset
+}
+
+#[test]
+fn rotation_failpoints_at_each_stage_leave_recoverable_prefix() {
+    for fp in [
+        FailPoint::BeforeSegmentRotate,
+        FailPoint::AfterSegmentRotate,
+    ] {
+        let dir = TempDir::new().unwrap();
+        let mut p = small_segments(dir.path());
+        let off = write(&mut p, 40, 6);
+        let digest = p.state_digest();
+        arm_failpoint(fp.name());
+        let _crash = (0..15).find(|_| {
+            let next = p.store.committed_offset() + 1;
+            p.durable_write(
+                row(&format!("fp{next}"), next as i64),
+                "test",
+                1,
+                next,
+                next,
+                next,
+            )
+            .is_err()
+        });
+        disarm_failpoint();
+        drop(p);
+        let reopened = DurablePartition::open(dir.path(), gen()).expect("reopen after failpoint");
+        assert!(
+            reopened.store.committed_offset() >= off,
+            "{fp:?}: prefix must survive"
+        );
+        let recovered = reopened.store.committed_offset();
+        drop(reopened);
+        assert_appends_survive(dir.path(), recovered);
+        let _ = digest;
+    }
+}
+
+#[test]
+fn interrupted_successor_part_is_replaced_on_rotation() {
+    let dir = TempDir::new().unwrap();
+    let mut p = small_segments(dir.path());
+    let off = write(&mut p, 50, 6);
+    let digest = p.state_digest();
+    assert!(segments(dir.path()).len() >= 2);
+    drop(p);
+    let next_id = segments(dir.path()).len() as u32;
+    let part = dir.path().join(format!("segment-{next_id:08}.log.part"));
+    std::fs::write(&part, b"stale-partial").unwrap();
+    let p = DurablePartition::open(dir.path(), gen()).unwrap();
+    assert_eq!(p.store.committed_offset(), off);
+    assert_eq!(p.state_digest(), digest);
+    drop(p);
+    let mut p = DurablePartition::open(dir.path(), gen()).unwrap();
+    let after = write(&mut p, 8, 6);
+    assert!(after > off);
+    drop(p);
+    assert_appends_survive(dir.path(), after);
+    assert!(
+        !part.exists() || part.metadata().map(|m| m.len() > 8).unwrap_or(false),
+        "stale part must not survive as the only successor"
+    );
 }
 
 #[test]
