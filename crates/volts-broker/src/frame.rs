@@ -575,6 +575,15 @@ impl OutFrame {
         }
     }
 
+    /// Whether this frame must end an in-progress session wire batch.
+    pub(crate) fn closes_session_batch(&self) -> bool {
+        match &self.repr {
+            Repr::Spliced { op, .. } => !matches!(*op, "UPSERT" | "REMOVE"),
+            Repr::ViewGrouped { .. } | Repr::ViewJoin { .. } => true,
+            Repr::Text(_) | Repr::Checksummed { .. } => true,
+        }
+    }
+
     pub fn to_value(&self) -> Value {
         match &self.repr {
             Repr::Text(t) => serde_json::from_str(t).unwrap_or(Value::Null),
