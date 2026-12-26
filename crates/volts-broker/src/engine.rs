@@ -9157,7 +9157,10 @@ mod tests {
                 return m;
             }
             pad += 1;
-            assert!(pad <= min_len.saturating_add(8192), "pad search for {min_len}");
+            assert!(
+                pad <= min_len.saturating_add(8192),
+                "pad search for {min_len}"
+            );
         }
     }
 
