@@ -23,6 +23,7 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment != 'self-hosted'
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
@@ -40,7 +41,7 @@ jobs:
         run: ./scripts/test-sdks.sh
 
   rust-lint:
-    runs-on: ubuntu-latest
+    runs-on: ${{ ((github.event_name == 'push' && github.repository == 'etaubman/volts') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == 'etaubman/volts')) && fromJSON('["self-hosted", "linux", "x64", "volts"]') || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -48,6 +49,7 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment != 'self-hosted'
       - name: cargo fetch
         run: cargo fetch --locked
       - name: fmt
@@ -56,7 +58,7 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
   rust-test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ ((github.event_name == 'push' && github.repository == 'etaubman/volts') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == 'etaubman/volts')) && fromJSON('["self-hosted", "linux", "x64", "volts"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -64,13 +66,14 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment != 'self-hosted'
       - name: cargo fetch
         run: cargo fetch --locked
       - name: test
         run: cargo test --workspace --locked
 
   verify-v-early:
-    runs-on: ubuntu-latest
+    runs-on: ${{ ((github.event_name == 'push' && github.repository == 'etaubman/volts') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == 'etaubman/volts')) && fromJSON('["self-hosted", "linux", "x64", "volts"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -78,6 +81,7 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment != 'self-hosted'
       - name: cargo fetch
         run: cargo fetch --locked
       - name: V01 verify
@@ -88,7 +92,7 @@ jobs:
         run: cargo run --locked -p volts-xtask -- verify --id V03
 
   verify-v-mid:
-    runs-on: ubuntu-latest
+    runs-on: ${{ ((github.event_name == 'push' && github.repository == 'etaubman/volts') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == 'etaubman/volts')) && fromJSON('["self-hosted", "linux", "x64", "volts"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -96,6 +100,7 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment != 'self-hosted'
       - name: cargo fetch
         run: cargo fetch --locked
       - name: V04–V16 verify
@@ -115,7 +120,7 @@ jobs:
           cargo run --locked -p volts-xtask --release -- verify --id V16
 
   verify-x-through-r4:
-    runs-on: ubuntu-latest
+    runs-on: ${{ ((github.event_name == 'push' && github.repository == 'etaubman/volts') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == 'etaubman/volts')) && fromJSON('["self-hosted", "linux", "x64", "volts"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -123,6 +128,7 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment != 'self-hosted'
       - name: cargo fetch
         run: cargo fetch --locked
       - name: X01–X08 verify
@@ -169,7 +175,7 @@ jobs:
           cargo run --locked -p volts-xtask --release -- verify --id P05
 
   verify-r1-r3:
-    runs-on: ubuntu-latest
+    runs-on: ${{ ((github.event_name == 'push' && github.repository == 'etaubman/volts') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == 'etaubman/volts')) && fromJSON('["self-hosted", "linux", "x64", "volts"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -177,6 +183,7 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment != 'self-hosted'
       - name: cargo fetch
         run: cargo fetch --locked
       - name: P04 and B01–B08 verify
@@ -205,8 +212,8 @@ jobs:
       - name: R1 evidence package
         run: cargo run --locked -p volts-xtask --release -- r1-evidence
 
-  verify-r5-r6:
-    runs-on: ubuntu-latest
+  verify-r5:
+    runs-on: ${{ ((github.event_name == 'push' && github.repository == 'etaubman/volts') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == 'etaubman/volts')) && fromJSON('["self-hosted", "linux", "x64", "volts"]') || 'ubuntu-latest' }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
@@ -214,6 +221,7 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment != 'self-hosted'
       - name: cargo fetch
         run: cargo fetch --locked
       - name: fixture digests
@@ -234,6 +242,21 @@ jobs:
           cargo run --locked -p volts-xtask --release -- verify --id C07
           cargo run --locked -p volts-xtask --release -- verify --id U08
           cargo run --locked -p volts-xtask --release -- verify --id X15
+
+  verify-r6:
+    runs-on: ${{ ((github.event_name == 'push' && github.repository == 'etaubman/volts') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == 'etaubman/volts')) && fromJSON('["self-hosted", "linux", "x64", "volts"]') || 'ubuntu-latest' }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.88.0
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        if: runner.environment != 'self-hosted'
+      - name: cargo fetch
+        run: cargo fetch --locked
+      - name: fixture digests
+        run: cargo run --locked -p volts-xtask -- fixtures digest > fixtures/DIGESTS.sha256
       - name: R6 broker integration and tail latency gates
         run: |
           cargo run --locked -p volts-xtask --release -- verify --id R6_E2E
@@ -247,7 +270,7 @@ jobs:
           cargo run --locked -p volts-xtask --release -- verify --id DESKTOP_ACCEPT
 
   frontend:
-    runs-on: ubuntu-latest
+    runs-on: ${{ ((github.event_name == 'push' && github.repository == 'etaubman/volts') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == 'etaubman/volts')) && fromJSON('["self-hosted", "linux", "x64", "volts"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -255,6 +278,7 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment != 'self-hosted'
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
