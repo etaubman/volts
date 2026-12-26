@@ -5482,7 +5482,7 @@ When an admin token is configured, `/admin/` and `/replication/` requests requir
 | Method | Path | Effect | Input and result |
 | --- | --- | --- | --- |
 | GET | `/admin/v1/topics` | Read | `topics` lists open engines. `default` identifies the fallback topic. |
-| GET | `/admin/v1/stats` | Read | Optional `topic` query narrows `topics` to an already open engine. Also returns `counters`, `replication` and `slowClientDefault`. |
+| GET | `/admin/v1/stats` | Read | Optional `topic` query narrows `topics` to an already open engine. Also returns `counters`, `replication`, `slowClientDefault` and `commitLanes`. |
 | GET | `/admin/v1/sow` | May open | Optional `topic`, `where` and `limit` query values. Default 500 rows, maximum 10,000. Returns `rows`, `rowCount`, `committedOffset` and `coldTopic`. |
 | GET | `/admin/v1/views` | Activates views | Optional `topic`. Returns `grouped`, `joined`, `joinedRows` and `joinLineage`. At most 2,000 joined rows are included. |
 | POST | `/admin/v1/sql` | Query, may open | Body requires `sql`. Optional `topic` selects the engine and `explain=true` skips the row scan. Accepts the console's SELECT subset. Check `error` even on 200. |

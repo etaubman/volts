@@ -1,207 +1,251 @@
 //! Bounded topic commit owner: combine independent publisher sessions on one hot topic (R03).
+//!
+//! Each topic has one worker task that commits every publish run sent to the topic, in
+//! arrival order. Runs that arrive while the worker is committing are taken together on its
+//! next pass, so load alone decides how many sessions share a drain. There is no batching
+//! timer: a lone publisher never waits for company that may not come.
 
-use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::collections::HashMap;
+use std::panic::AssertUnwindSafe;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
+use futures_util::FutureExt;
 use parking_lot::Mutex;
-use tokio::sync::{oneshot, Notify};
+use serde_json::{json, Value};
+use tokio::sync::{mpsc, oneshot, OwnedSemaphorePermit, Semaphore};
+use volts_types::{ErrorCode, VoltsError};
 
 use crate::engine::SharedEngine;
-use crate::server::{commit_run, QueuedWrite, WriteResult, MAX_PUBLISH_RUN};
+use crate::server::{commit_run, QueuedWrite, WriteResult};
 
-/// Max publisher sessions fused into one owner drain.
+/// Max publisher runs fused into one drain.
 pub const MAX_COMBINED_SESSIONS: usize = 16;
-/// Total writes fused across sessions in one drain (each session may flush up to
-/// [`MAX_PUBLISH_RUN`]).
-pub const MAX_LANE_OPS: usize = MAX_PUBLISH_RUN * MAX_COMBINED_SESSIONS;
-/// Queue age before a drainer must start even for a narrow combined run.
-pub const MAX_QUEUE_AGE: Duration = Duration::from_micros(200);
+/// Runs queued behind the drain in progress before publishers wait to enqueue.
+pub const MAX_LANE_QUEUED_RUNS: usize = 64;
+/// Bytes admitted, queued and draining together, before publishers wait to enqueue.
+pub const MAX_LANE_QUEUED_BYTES: usize = 4 * 1024 * 1024;
 
 type CommitReply = (Vec<WriteResult>, bool);
 
-struct PendingRun {
-    enqueued: Instant,
+/// Tests make the worker panic by committing a write with this request ID.
+#[cfg(test)]
+const PANIC_RID: &str = "panic";
+
+/// The worker failed while it was committing this run: some of its writes may be applied.
+#[derive(Debug)]
+pub struct OutcomeUnknown;
+
+struct QueuedRun {
+    submitted: Instant,
+    /// Carried per run so that an idle lane does not keep a closed topic's storage alive,
+    /// and so that runs for two instances of a topic are never committed as one batch.
+    engine: SharedEngine,
     writes: Vec<QueuedWrite>,
     reply: oneshot::Sender<CommitReply>,
-}
-
-struct CommitSpan {
-    start: usize,
-    end: usize,
-    reply: oneshot::Sender<CommitReply>,
+    _bytes: OwnedSemaphorePermit,
 }
 
 #[derive(Default)]
-struct LaneState {
-    queue: VecDeque<PendingRun>,
-    draining: bool,
+struct LaneStats {
+    last_batch_sessions: AtomicUsize,
+    last_queue_age_us: AtomicU64,
+    max_queue_age_us: AtomicU64,
 }
 
-/// One commit lane per open topic.
+/// Handle to one topic's worker. The worker exits once every handle is gone and the runs
+/// already queued are committed.
 pub struct TopicCommitLane {
-    inner: Mutex<LaneState>,
-    notify: Notify,
-    pub last_batch_sessions: AtomicUsize,
-    pub queue_depth: AtomicUsize,
+    runs: mpsc::Sender<QueuedRun>,
+    bytes: Arc<Semaphore>,
+    stats: Arc<LaneStats>,
 }
 
 impl TopicCommitLane {
-    pub fn new() -> Self {
-        Self {
-            inner: Mutex::new(LaneState::default()),
-            notify: Notify::new(),
-            last_batch_sessions: AtomicUsize::new(0),
-            queue_depth: AtomicUsize::new(0),
-        }
+    /// Start the lane's worker on the current Tokio runtime.
+    fn spawn(topic: &str) -> Arc<Self> {
+        let (runs, queue) = mpsc::channel(MAX_LANE_QUEUED_RUNS);
+        let stats = Arc::new(LaneStats::default());
+        tokio::spawn(own_topic(topic.to_string(), queue, stats.clone()));
+        Arc::new(Self {
+            runs,
+            bytes: Arc::new(Semaphore::new(MAX_LANE_QUEUED_BYTES)),
+            stats,
+        })
     }
 
+    /// Commit `writes` in order; one outcome per write, and whether the topic is journaled.
+    ///
+    /// Waits while the lane is full. Dropping the future before the run is enqueued leaves
+    /// it uncommitted; after that the worker commits it whether or not anyone is waiting.
     pub async fn commit(
-        self: &Arc<Self>,
+        &self,
         engine: &SharedEngine,
         writes: Vec<QueuedWrite>,
-    ) -> (Vec<WriteResult>, bool) {
-        let (tx, rx) = oneshot::channel();
-        {
-            let mut guard = self.inner.lock();
-            guard.queue.push_back(PendingRun {
-                enqueued: Instant::now(),
-                writes,
-                reply: tx,
-            });
-            self.queue_depth.store(guard.queue.len(), Ordering::Relaxed);
-        }
-        self.notify.notify_waiters();
-        Self::wait_committed(self, engine, rx).await
-    }
-
-    async fn wait_committed(
-        lane: &Arc<Self>,
-        engine: &SharedEngine,
-        mut rx: oneshot::Receiver<CommitReply>,
-    ) -> CommitReply {
-        loop {
-            Self::maybe_drain(lane, engine).await;
-            tokio::select! {
-                biased;
-                v = &mut rx => return v.unwrap_or((Vec::new(), false)),
-                _ = lane.notify.notified() => {}
-            }
-        }
-    }
-
-    async fn maybe_drain(lane: &Arc<Self>, engine: &SharedEngine) {
-        let batches = {
-            let mut guard = lane.inner.lock();
-            if guard.draining || guard.queue.is_empty() {
-                return;
-            }
-            let oldest = guard
-                .queue
-                .front()
-                .map(|p| p.enqueued.elapsed())
-                .unwrap_or_default();
-            guard.draining = true;
-            take_batches(&mut guard.queue, oldest)
+    ) -> Result<CommitReply, OutcomeUnknown> {
+        let submitted = Instant::now();
+        let bytes = writes
+            .iter()
+            .map(|w| w.bytes)
+            .sum::<usize>()
+            .clamp(1, MAX_LANE_QUEUED_BYTES);
+        // Bytes first: whoever holds them needs only a queue slot, and the worker frees slots
+        // without waiting for bytes, so the two waits cannot deadlock.
+        let permit = self
+            .bytes
+            .clone()
+            .acquire_many_owned(bytes as u32)
+            .await
+            .expect("lane byte budget is never closed");
+        let Ok(slot) = self.runs.reserve().await else {
+            return Ok(refuse(writes));
         };
-        if batches.is_empty() {
-            lane.inner.lock().draining = false;
-            return;
-        }
-        lane.last_batch_sessions
-            .store(batches.len(), Ordering::Relaxed);
+        let (reply, committed) = oneshot::channel();
+        slot.send(QueuedRun {
+            submitted,
+            engine: engine.clone(),
+            writes,
+            reply,
+            _bytes: permit,
+        });
+        committed.await.map_err(|_| OutcomeUnknown)
+    }
 
-        let mut combined = Vec::new();
-        let mut spans: Vec<CommitSpan> = Vec::with_capacity(batches.len());
-        for batch in batches {
-            let start = combined.len();
-            combined.extend(batch.writes);
-            let end = combined.len();
-            spans.push(CommitSpan {
-                start,
-                end,
-                reply: batch.reply,
-            });
-        }
-        let mut results = Vec::new();
-        let durable = commit_run(engine, &mut combined, &mut results).await;
-        debug_assert!(combined.is_empty(), "commit_run drains the queue");
+    fn stats_json(&self, topic: &str) -> Value {
+        json!({
+            "topic": topic,
+            "queuedRuns": self.runs.max_capacity() - self.runs.capacity(),
+            "lastFusedRuns": self.stats.last_batch_sessions.load(Ordering::Relaxed),
+            "lastQueueAgeUs": self.stats.last_queue_age_us.load(Ordering::Relaxed),
+            "maxQueueAgeUs": self.stats.max_queue_age_us.load(Ordering::Relaxed),
+            "failed": self.runs.is_closed(),
+        })
+    }
+}
 
-        if spans.len() == 1 {
-            let span = spans.into_iter().next().expect("one span");
-            debug_assert_eq!(results.len(), span.end - span.start);
-            let _ = span.reply.send((results, durable));
-        } else {
-            for span in spans {
-                let len = span.end - span.start;
-                let slice = results.drain(..len).collect::<Vec<_>>();
-                let _ = span.reply.send((slice, durable));
+/// The only consumer of a topic's runs, from the lane's creation to its end.
+async fn own_topic(topic: String, mut queue: mpsc::Receiver<QueuedRun>, stats: Arc<LaneStats>) {
+    let mut taken = Vec::with_capacity(MAX_COMBINED_SESSIONS);
+    let mut failed = false;
+    while !failed && queue.recv_many(&mut taken, MAX_COMBINED_SESSIONS).await > 0 {
+        let mut runs = taken.drain(..).peekable();
+        while let Some(first) = runs.next() {
+            if failed {
+                let _ = first.reply.send(refuse(first.writes));
+                continue;
             }
+            let engine = first.engine.clone();
+            let mut batch = vec![first];
+            while let Some(run) = runs.next_if(|r| Arc::ptr_eq(&r.engine, &engine)) {
+                batch.push(run);
+            }
+            // A panic drops the batch's reply channels, which tells its publishers that the
+            // outcome is unknown.
+            failed = AssertUnwindSafe(drain_batch(&engine, batch, &stats))
+                .catch_unwind()
+                .await
+                .is_err();
         }
-        {
-            let mut guard = lane.inner.lock();
-            guard.draining = false;
-            lane.queue_depth.store(guard.queue.len(), Ordering::Relaxed);
-        }
-        lane.notify.notify_waiters();
+    }
+    if !failed {
+        return;
+    }
+    // The panic may have left the topic half-updated: accept no more writes to it. `recv`
+    // returns `None` only after every slot reserved before the close has been used or given
+    // up, so no publisher is left waiting.
+    tracing::error!(topic, "topic commit worker failed; refusing further writes");
+    queue.close();
+    while let Some(run) = queue.recv().await {
+        let _ = run.reply.send(refuse(run.writes));
     }
 }
 
-fn take_batches(queue: &mut VecDeque<PendingRun>, oldest_age: Duration) -> Vec<PendingRun> {
-    let mut out = Vec::new();
-    let mut ops = 0usize;
-    let mut sessions = 0usize;
-    let force = oldest_age >= MAX_QUEUE_AGE || queue.len() > 1;
-    while let Some(front) = queue.front() {
-        let next = ops + front.writes.len();
-        if sessions > 0 && (next > MAX_LANE_OPS || sessions >= MAX_COMBINED_SESSIONS) {
-            break;
-        }
-        let batch = queue.pop_front().unwrap();
-        ops += batch.writes.len();
-        sessions += 1;
-        out.push(batch);
-        // A lone young run with room for peers may wait one more batching window.
-        if !force && sessions == 1 && ops < MAX_PUBLISH_RUN {
-            break;
-        }
-        if ops >= MAX_LANE_OPS {
-            break;
-        }
-    }
-    out
+/// Outcomes for writes a failed lane never started.
+fn refuse(writes: Vec<QueuedWrite>) -> CommitReply {
+    let refused = writes
+        .into_iter()
+        .map(|w| {
+            let err = VoltsError::coded(
+                ErrorCode::Busy,
+                "the topic stopped accepting writes after an internal failure",
+                true,
+            );
+            (w.rid, Err(err))
+        })
+        .collect();
+    (refused, false)
 }
 
-/// Lazily opened commit lanes keyed by topic name.
+async fn drain_batch(engine: &SharedEngine, batch: Vec<QueuedRun>, stats: &LaneStats) {
+    // Runs arrive in submission order, give or take a wait for admission.
+    let oldest = batch.iter().map(|r| r.submitted.elapsed()).max();
+    let age_us = oldest.unwrap_or_default().as_micros() as u64;
+    stats.last_queue_age_us.store(age_us, Ordering::Relaxed);
+    stats.max_queue_age_us.fetch_max(age_us, Ordering::Relaxed);
+    stats
+        .last_batch_sessions
+        .store(batch.len(), Ordering::Relaxed);
+
+    let mut writes = Vec::with_capacity(batch.iter().map(|r| r.writes.len()).sum());
+    let mut waiting = Vec::with_capacity(batch.len());
+    for mut run in batch {
+        waiting.push((run.writes.len(), run.reply, run._bytes));
+        writes.append(&mut run.writes);
+    }
+    let mut results = Vec::with_capacity(writes.len());
+    let durable = commit_run(engine, &mut writes, &mut results).await;
+    #[cfg(test)]
+    assert!(results.iter().all(|(rid, _)| rid != PANIC_RID), "injected");
+    let mut results = results.into_iter();
+    for (len, reply, _bytes) in waiting {
+        // The publisher may be gone; its writes are committed all the same.
+        let _ = reply.send((results.by_ref().take(len).collect(), durable));
+    }
+}
+
+/// Commit lanes keyed by topic name, each opened by the topic's first publish.
 #[derive(Default)]
 pub struct TopicCommitLanes {
-    map: Mutex<HashMap<String, Arc<TopicCommitLane>>>,
+    map: Mutex<HashMap<Arc<str>, Arc<TopicCommitLane>>>,
 }
 
 impl TopicCommitLanes {
-    pub fn lane(&self, topic: &str) -> Arc<TopicCommitLane> {
-        let mut guard = self.map.lock();
-        guard
-            .entry(topic.to_string())
-            .or_insert_with(|| Arc::new(TopicCommitLane::new()))
-            .clone()
+    pub fn lane(&self, topic: &Arc<str>) -> Arc<TopicCommitLane> {
+        let mut map = self.map.lock();
+        if let Some(lane) = map.get(topic) {
+            return lane.clone();
+        }
+        let lane = TopicCommitLane::spawn(topic);
+        map.insert(topic.clone(), lane.clone());
+        lane
+    }
+
+    /// Fusion width and queue age of `topic`'s lane, or of every lane ordered by topic.
+    pub fn stats(&self, topic: Option<&str>) -> Vec<Value> {
+        let mut lanes: Vec<_> = {
+            let map = self.map.lock();
+            map.iter()
+                .filter(|(t, _)| topic.is_none_or(|topic| topic == t.as_ref()))
+                .map(|(t, l)| (t.clone(), l.clone()))
+                .collect()
+        };
+        lanes.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
+        lanes.iter().map(|(t, l)| l.stats_json(t)).collect()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashSet;
     use std::sync::atomic::AtomicBool;
-    use std::sync::Arc;
+    use std::time::Duration;
 
-    use serde_json::json;
     use tokio::sync::Barrier;
 
     use crate::config::BrokerConfig;
     use crate::engine::PreparedWrite;
-    use crate::server::{commit_run, BrokerRuntime, QueuedWrite};
+    use crate::server::{AppState, BrokerRuntime};
 
     fn queued(rid: &str, key: &str) -> QueuedWrite {
         QueuedWrite {
@@ -213,161 +257,291 @@ mod tests {
         }
     }
 
-    fn pending_run(writes: usize) -> PendingRun {
-        let (tx, _rx) = oneshot::channel();
-        PendingRun {
-            enqueued: Instant::now(),
-            writes: (0..writes)
-                .map(|i| queued(&format!("r{i}"), &format!("k{i}")))
-                .collect(),
-            reply: tx,
-        }
-    }
-
-    #[test]
-    fn take_batches_fuses_multiple_full_session_flushes() {
-        let mut queue = VecDeque::new();
-        for _ in 0..4 {
-            queue.push_back(pending_run(MAX_PUBLISH_RUN));
-        }
-        let batches = take_batches(&mut queue, Duration::ZERO);
-        assert_eq!(batches.len(), 4);
-        assert_eq!(
-            batches.iter().map(|b| b.writes.len()).sum::<usize>(),
-            MAX_PUBLISH_RUN * 4
-        );
-        assert!(queue.is_empty());
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn independent_sessions_combine_on_one_topic() {
-        let state = BrokerRuntime::new(BrokerConfig::default())
+    fn state() -> AppState {
+        BrokerRuntime::new(BrokerConfig::default())
             .unwrap()
-            .app_state(Arc::new(AtomicBool::new(true)), None);
-        let engine = state.topics.engine_for(Some("hot")).await.unwrap();
-        let lane = Arc::new(TopicCommitLane::new());
-        let barrier = Arc::new(Barrier::new(4));
-        let mut handles = Vec::new();
-        for i in 0..4u8 {
-            let engine = engine.clone();
-            let lane = lane.clone();
-            let barrier = barrier.clone();
-            handles.push(tokio::spawn(async move {
-                barrier.wait().await;
-                let writes = vec![
-                    queued(&format!("r{i}a"), &format!("k{i}a")),
-                    queued(&format!("r{i}b"), &format!("k{i}b")),
-                ];
-                lane.commit(&engine, writes).await
-            }));
-        }
-        let mut offsets = Vec::new();
-        for h in handles {
-            let (results, _durable) = h.await.unwrap();
-            assert_eq!(results.len(), 2);
-            for (_, ack) in results {
-                offsets.push(ack.as_ref().unwrap().offset);
-            }
-        }
-        offsets.sort_unstable();
-        assert_eq!(offsets, (1..=8).collect::<Vec<_>>());
-        let width = lane
-            .last_batch_sessions
-            .load(std::sync::atomic::Ordering::Relaxed);
-        assert!((1..=MAX_COMBINED_SESSIONS).contains(&width));
+            .app_state(Arc::new(AtomicBool::new(true)), None)
     }
 
-    fn mk_results(rids: &[&str]) -> Vec<crate::server::WriteResult> {
-        use crate::ack::{Ack, AckLevel};
-        use volts_storage::ReceiptLevel;
-        rids.iter()
-            .enumerate()
-            .map(|(i, rid)| {
-                (
-                    (*rid).to_string(),
-                    Ok(Ack::new(
-                        AckLevel::Applied,
-                        (i as u64) + 1,
-                        ReceiptLevel::Written,
-                    )),
-                )
-            })
+    async fn open(state: &AppState, topic: &str) -> (SharedEngine, Arc<TopicCommitLane>) {
+        let engine = state.topics.engine_for(Some(topic)).await.unwrap();
+        (engine, state.commit_lanes.lane(&Arc::from(topic)))
+    }
+
+    /// Poll `ready` until it holds.
+    async fn eventually(what: &str, ready: impl Fn() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !ready() {
+            assert!(Instant::now() < deadline, "timed out: {what}");
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    }
+
+    fn queued_runs(lane: &TopicCommitLane) -> usize {
+        lane.runs.max_capacity() - lane.runs.capacity()
+    }
+
+    fn offsets(reply: &CommitReply) -> Vec<u64> {
+        reply
+            .0
+            .iter()
+            .map(|(_, r)| r.as_ref().unwrap().offset)
             .collect()
     }
 
-    #[test]
-    fn distribute_fused_results_preserves_span_order() {
-        let mut results = mk_results(&["a0", "a1", "b0", "c0", "c1", "c2"]);
-        let mut sessions = Vec::new();
-        for (len, label) in [(2usize, "s0"), (1, "s1"), (3, "s2")] {
-            let slice = results.drain(..len).collect::<Vec<_>>();
-            let rids: Vec<String> = slice.into_iter().map(|(r, _)| r).collect();
-            sessions.push((label, rids));
-        }
-        assert!(results.is_empty());
-        assert_eq!(sessions[0].1, ["a0", "a1"]);
-        assert_eq!(sessions[1].1, ["b0"]);
-        assert_eq!(sessions[2].1, ["c0", "c1", "c2"]);
-    }
-
-    #[test]
-    fn distribute_fused_results_run_sizes() {
-        for run in [1usize, 8, 64] {
-            let rids: Vec<String> = (0..run).map(|i| format!("r{i}")).collect();
-            let refs: Vec<&str> = rids.iter().map(String::as_str).collect();
-            let mut results = mk_results(&refs);
-            let slice = results.drain(..run).collect::<Vec<_>>();
-            assert_eq!(slice.len(), run);
-            assert!(results.is_empty());
-        }
-    }
-
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn fused_publishers_receive_disjoint_result_sets() {
-        let state = BrokerRuntime::new(BrokerConfig::default())
-            .unwrap()
-            .app_state(Arc::new(AtomicBool::new(true)), None);
-        let engine = state.topics.engine_for(Some("fuse")).await.unwrap();
-        let lane = Arc::new(TopicCommitLane::new());
-        let barrier = Arc::new(Barrier::new(16));
-        let mut handles = Vec::new();
-        for i in 0..16u8 {
-            let engine = engine.clone();
-            let lane = lane.clone();
-            let barrier = barrier.clone();
-            handles.push(tokio::spawn(async move {
-                barrier.wait().await;
-                let rid = format!("pub{i}");
-                let (results, _) = lane
-                    .commit(&engine, vec![queued(&rid, &format!("k{i}"))])
-                    .await;
-                (rid, results)
-            }));
+    async fn every_publisher_gets_its_own_results_in_order() {
+        const ROUNDS: usize = 20;
+        for publishers in [1usize, 4, 16, 64] {
+            let state = state();
+            let (engine, lane) = open(&state, "hot").await;
+            let barrier = Arc::new(Barrier::new(publishers));
+            let tasks: Vec<_> = (0..publishers)
+                .map(|p| {
+                    let (engine, lane, barrier) = (engine.clone(), lane.clone(), barrier.clone());
+                    tokio::spawn(async move {
+                        barrier.wait().await;
+                        let mut mine = Vec::new();
+                        for n in 0..ROUNDS {
+                            // Run lengths differ, so a misplaced split would show.
+                            let rids: Vec<String> =
+                                (0..1 + p % 3).map(|w| format!("p{p}-{n}-{w}")).collect();
+                            let run = rids.iter().map(|r| queued(r, r)).collect();
+                            let reply = lane.commit(&engine, run).await.unwrap();
+                            let got: Vec<_> = reply.0.iter().map(|(r, _)| r.clone()).collect();
+                            assert_eq!(got, rids);
+                            mine.extend(offsets(&reply));
+                        }
+                        assert!(mine.is_sorted(), "one publisher's writes stay in order");
+                        mine
+                    })
+                })
+                .collect();
+            let mut all = Vec::new();
+            for t in tasks {
+                all.extend(t.await.unwrap());
+            }
+            all.sort_unstable();
+            let total = all.len() as u64;
+            assert_eq!(all, (1..=total).collect::<Vec<_>>());
         }
-        let mut seen = HashSet::new();
-        for h in handles {
-            let (rid, results) = h.await.unwrap();
-            assert_eq!(results.len(), 1);
-            assert_eq!(results[0].0, rid);
-            assert!(seen.insert(results[0].0.clone()));
-        }
-        assert_eq!(seen.len(), 16);
     }
 
-    #[tokio::test]
-    async fn lane_matches_direct_commit_run() {
-        let state = BrokerRuntime::new(BrokerConfig::default())
-            .unwrap()
-            .app_state(Arc::new(AtomicBool::new(true)), None);
-        let engine = state.topics.engine_for(Some("orders")).await.unwrap();
-        let lane = Arc::new(TopicCommitLane::new());
-        let (via_lane, _) = lane
-            .commit(&engine, vec![queued("a", "k1"), queued("b", "k2")])
-            .await;
-        let mut direct_writes = vec![queued("c", "k3"), queued("d", "k4")];
-        let mut direct = Vec::new();
-        commit_run(&engine, &mut direct_writes, &mut direct).await;
-        assert_eq!(via_lane.len(), 2);
-        assert_eq!(direct.len(), 2);
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn admission_and_drain_width_are_bounded() {
+        const PUBLISHERS: usize = 100;
+        let state = state();
+        let (engine, lane) = open(&state, "hot").await;
+        let hold = engine.write().await;
+        let tasks: Vec<_> = (0..PUBLISHERS)
+            .map(|p| {
+                let (engine, lane) = (engine.clone(), lane.clone());
+                let rid = format!("r{p}");
+                tokio::spawn(async move { lane.commit(&engine, vec![queued(&rid, &rid)]).await })
+            })
+            .collect();
+        eventually("the queue to fill", || {
+            queued_runs(&lane) == MAX_LANE_QUEUED_RUNS
+        })
+        .await;
+        drop(hold);
+        for t in tasks {
+            assert_eq!(t.await.unwrap().unwrap().0.len(), 1);
+        }
+        assert!(lane.stats.last_batch_sessions.load(Ordering::Relaxed) <= MAX_COMBINED_SESSIONS);
+        assert!(lane.stats.max_queue_age_us.load(Ordering::Relaxed) > 0);
+        assert_eq!(engine.read().await.committed_offset(), PUBLISHERS as u64);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn runs_queued_behind_a_drain_are_fused() {
+        let state = state();
+        let (engine, lane) = open(&state, "hot").await;
+        let hold = engine.write().await;
+        let commit = |rid: String| {
+            let (engine, lane) = (engine.clone(), lane.clone());
+            tokio::spawn(async move { lane.commit(&engine, vec![queued(&rid, &rid)]).await })
+        };
+        let parked = commit("parked".into());
+        eventually("the worker to park", || {
+            lane.stats.last_batch_sessions.load(Ordering::Relaxed) == 1
+        })
+        .await;
+        let behind: Vec<_> = (0..MAX_COMBINED_SESSIONS)
+            .map(|i| commit(format!("b{i}")))
+            .collect();
+        eventually("the batch to queue", || {
+            queued_runs(&lane) == MAX_COMBINED_SESSIONS
+        })
+        .await;
+        drop(hold);
+        parked.await.unwrap().unwrap();
+        for t in behind {
+            t.await.unwrap().unwrap();
+        }
+        assert_eq!(
+            lane.stats.last_batch_sessions.load(Ordering::Relaxed),
+            MAX_COMBINED_SESSIONS
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn runs_larger_than_the_byte_budget_still_commit() {
+        let state = state();
+        let (engine, lane) = open(&state, "big").await;
+        let tasks: Vec<_> = (0..8)
+            .map(|p| {
+                let (engine, lane) = (engine.clone(), lane.clone());
+                tokio::spawn(async move {
+                    let mut write = queued(&format!("r{p}"), &format!("k{p}"));
+                    write.bytes = [64, MAX_LANE_QUEUED_BYTES * 2][p % 2];
+                    lane.commit(&engine, vec![write]).await
+                })
+            })
+            .collect();
+        for t in tasks {
+            let reply = tokio::time::timeout(Duration::from_secs(10), t).await;
+            assert_eq!(reply.unwrap().unwrap().unwrap().0.len(), 1);
+        }
+        eventually("the bytes to be returned", || {
+            lane.bytes.available_permits() == MAX_LANE_QUEUED_BYTES
+        })
+        .await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_cancelled_publisher_does_not_cancel_its_enqueued_run() {
+        let state = state();
+        let (engine, lane) = open(&state, "hold").await;
+        let hold = engine.write().await;
+        let commit = |rid: &'static str| {
+            let (engine, lane) = (engine.clone(), lane.clone());
+            tokio::spawn(async move { lane.commit(&engine, vec![queued(rid, rid)]).await })
+        };
+        // One run in the worker's hands, one still queued; both publishers go away.
+        let mid_hold = commit("mid");
+        eventually("the worker to take the first run", || {
+            lane.stats.last_batch_sessions.load(Ordering::Relaxed) == 1
+        })
+        .await;
+        let in_queue = commit("queued");
+        eventually("the second run to queue", || queued_runs(&lane) == 1).await;
+        for t in [mid_hold, in_queue] {
+            t.abort();
+            assert!(t.await.unwrap_err().is_cancelled());
+        }
+        drop(hold);
+        let reply = lane.commit(&engine, vec![queued("after", "after")]).await;
+        assert_eq!(offsets(&reply.unwrap()), [3]);
+        eventually("the bytes to be returned", || {
+            lane.bytes.available_permits() == MAX_LANE_QUEUED_BYTES
+        })
+        .await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn one_worker_serves_a_topic_across_generations_and_instances() {
+        let state = state();
+        let (old, lane) = open(&state, "promo").await;
+        let hold = old.write().await;
+        let commit = |engine: &SharedEngine, rid: &'static str| {
+            let (engine, lane) = (engine.clone(), lane.clone());
+            tokio::spawn(async move { lane.commit(&engine, vec![queued(rid, rid)]).await })
+        };
+        let first = commit(&old, "old-1");
+        eventually("the worker to park", || {
+            lane.stats.last_batch_sessions.load(Ordering::Relaxed) == 1
+        })
+        .await;
+        let second = commit(&old, "old-2");
+        eventually("old-2 to queue", || queued_runs(&lane) == 1).await;
+        let new = self::state()
+            .topics
+            .engine_for(Some("promo"))
+            .await
+            .unwrap();
+        let third = commit(&new, "new-1");
+        eventually("new-1 to queue", || queued_runs(&lane) == 2).await;
+        assert!(!third.is_finished(), "the old instance still owns the lane");
+        let mut hold = hold;
+        hold.bump_generation("g-promoted".into());
+        drop(hold);
+
+        assert_eq!(offsets(&first.await.unwrap().unwrap()), [1]);
+        assert_eq!(offsets(&second.await.unwrap().unwrap()), [2]);
+        assert_eq!(offsets(&third.await.unwrap().unwrap()), [1]);
+        assert_eq!(new.read().await.committed_offset(), 1);
+        assert_eq!(old.read().await.committed_offset(), 2);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn dropping_the_lane_commits_what_is_queued_and_releases_the_engine() {
+        let state = state();
+        let engine = state.topics.engine_for(Some("bye")).await.unwrap();
+        let lanes = TopicCommitLanes::default();
+        let lane = lanes.lane(&Arc::from("bye"));
+        let handles = Arc::strong_count(&engine);
+        let hold = engine.write().await;
+        let tasks: Vec<_> = ["a", "b"]
+            .into_iter()
+            .map(|rid| {
+                let (engine, lane) = (engine.clone(), lane.clone());
+                tokio::spawn(async move { lane.commit(&engine, vec![queued(rid, rid)]).await })
+            })
+            .collect();
+        let stats = lane.stats.clone();
+        eventually("both runs to be enqueued", || {
+            stats.last_batch_sessions.load(Ordering::Relaxed) + queued_runs(&lane) >= 2
+        })
+        .await;
+        for t in &tasks {
+            t.abort();
+        }
+        drop((lane, lanes));
+        drop(hold);
+        eventually("the worker to exit", || {
+            Arc::strong_count(&engine) == handles && Arc::strong_count(&stats) == 1
+        })
+        .await;
+        assert_eq!(engine.read().await.committed_offset(), 2);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_failed_worker_refuses_what_it_never_started() {
+        let state = state();
+        let (engine, lane) = open(&state, "bad").await;
+        let hold = engine.write().await;
+        let commit = |rid: &'static str| {
+            let (engine, lane) = (engine.clone(), lane.clone());
+            tokio::spawn(async move { lane.commit(&engine, vec![queued(rid, rid)]).await })
+        };
+        let started = commit(PANIC_RID);
+        eventually("the worker to park", || {
+            lane.stats.last_batch_sessions.load(Ordering::Relaxed) == 1
+        })
+        .await;
+        // More than one batch, and more than the queue holds.
+        let waiting: Vec<_> = (0..MAX_LANE_QUEUED_RUNS + 8).map(|_| commit("w")).collect();
+        eventually("the queue to fill", || {
+            queued_runs(&lane) == MAX_LANE_QUEUED_RUNS
+        })
+        .await;
+        drop(hold);
+
+        assert!(started.await.unwrap().is_err(), "outcome is unknown");
+        for t in waiting {
+            let reply = tokio::time::timeout(Duration::from_secs(10), t).await;
+            let (results, durable) = reply.unwrap().unwrap().unwrap();
+            assert!(!durable);
+            assert_eq!(results[0].0, "w");
+            assert_eq!(results[0].1.as_ref().unwrap_err().code(), ErrorCode::Busy);
+        }
+        let (late, _) = lane.commit(&engine, vec![queued("l", "l")]).await.unwrap();
+        assert!(late[0].1.is_err());
+        assert_eq!(state.commit_lanes.stats(Some("bad"))[0]["failed"], true);
+        eventually("the bytes to be returned", || {
+            lane.bytes.available_permits() == MAX_LANE_QUEUED_BYTES
+        })
+        .await;
     }
 }
