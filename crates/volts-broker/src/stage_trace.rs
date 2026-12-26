@@ -203,8 +203,13 @@ pub struct StageTraceHub {
 
 static GLOBAL: OnceLock<std::sync::Arc<StageTraceHub>> = OnceLock::new();
 
-fn global() -> Option<std::sync::Arc<StageTraceHub>> {
-    GLOBAL.get().cloned()
+fn global() -> Option<&'static StageTraceHub> {
+    GLOBAL.get().map(std::sync::Arc::as_ref)
+}
+
+#[inline]
+pub(crate) fn recording_global() -> Option<&'static StageTraceHub> {
+    global().filter(|hub| hub.enabled())
 }
 
 impl Default for StageTraceHub {
@@ -527,10 +532,8 @@ pub fn global_log_summary() {
 
 macro_rules! with_global {
     ($body:expr) => {
-        if let Some(hub) = global() {
-            if hub.recording_enabled {
-                $body(&hub);
-            }
+        if let Some(hub) = recording_global() {
+            $body(hub);
         }
     };
 }

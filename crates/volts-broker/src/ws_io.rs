@@ -60,8 +60,13 @@ pub(crate) struct ReadyPrefixCoalesce {
     pub trace_offsets: Vec<u64>,
 }
 
-fn push_with_trace(out: &mut WsOut, frame: OutFrame, trace_offsets: &mut Vec<u64>) {
-    if frame.offset() > 0 {
+fn push_with_trace(
+    out: &mut WsOut,
+    frame: OutFrame,
+    trace_offsets: &mut Vec<u64>,
+    collect_offsets: bool,
+) {
+    if collect_offsets && frame.offset() > 0 {
         trace_offsets.push(frame.offset());
     }
     out.push(frame);
@@ -75,15 +80,16 @@ pub(crate) fn coalesce_ready_prefix(
     batch: bool,
     mut recv_ready: impl FnMut() -> Option<OutFrame>,
 ) -> ReadyPrefixCoalesce {
+    let collect_offsets = crate::stage_trace::recording_global().is_some();
     let mut trace_offsets = Vec::new();
-    push_with_trace(out, first, &mut trace_offsets);
+    push_with_trace(out, first, &mut trace_offsets, collect_offsets);
     let mut frames = 1u64;
     if batch {
         while (frames as usize) < budget.max_frames && out.buffered_bytes() < budget.max_bytes {
             let Some(frame) = recv_ready() else {
                 break;
             };
-            push_with_trace(out, frame, &mut trace_offsets);
+            push_with_trace(out, frame, &mut trace_offsets, collect_offsets);
             frames += 1;
         }
     }
@@ -100,6 +106,7 @@ pub(crate) fn drain_ready_prefix(
     batch: bool,
     mut recv_ready: impl FnMut() -> Option<OutFrame>,
 ) -> ReadyPrefixCoalesce {
+    let collect_offsets = crate::stage_trace::recording_global().is_some();
     let mut trace_offsets = Vec::new();
     let mut frames = 0u64;
     let frame_cap = if batch { budget.max_frames } else { 1 };
@@ -107,7 +114,7 @@ pub(crate) fn drain_ready_prefix(
         let Some(frame) = recv_ready() else {
             break;
         };
-        push_with_trace(out, frame, &mut trace_offsets);
+        push_with_trace(out, frame, &mut trace_offsets, collect_offsets);
         frames += 1;
     }
     ReadyPrefixCoalesce {
@@ -656,6 +663,38 @@ mod tests {
             off = end;
         }
         frames
+    }
+
+    #[test]
+    fn trace_gate_changes_only_offset_collection() {
+        let budget = ReadyPrefixBudget {
+            max_frames: 8,
+            max_bytes: 256 * 1024,
+        };
+        let frames: Vec<_> = (1..=4)
+            .map(|i| OutFrame::from_text(format!(r#"{{"burst":{i}}}"#)).at_offset(i as u64, false))
+            .collect();
+        let encode_wire = |frames: &[OutFrame]| -> Vec<u8> {
+            let mut buf = Vec::new();
+            let reference = EgressWritePlan::for_session(false, true).body_reference_bytes;
+            for f in frames {
+                match f.clone().write_ws(&mut buf, reference) {
+                    WsChunk::Copied => {}
+                    WsChunk::Shared(b) => buf.extend_from_slice(b.as_bytes()),
+                    WsChunk::Owned(t) => buf.extend_from_slice(t.as_bytes()),
+                }
+            }
+            buf
+        };
+        let wire = encode_wire(&frames);
+
+        let mut iter = frames.clone().into_iter();
+        let mut out = WsOut::default();
+        let coalesced =
+            coalesce_ready_prefix(&mut out, iter.next().unwrap(), budget, true, || iter.next());
+        assert_eq!(coalesced.trace_offsets.capacity(), 0);
+        assert!(coalesced.trace_offsets.is_empty());
+        assert_eq!(wire, encode_wire(&frames));
     }
 
     #[test]
