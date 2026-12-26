@@ -25,3 +25,6 @@ hex = { workspace = true }
 crc32c = "0.6"
 clap = { workspace = true }
 tempfile = "3.14"
+
+[dev-dependencies]
+serial_test = "3"
