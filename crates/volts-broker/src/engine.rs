@@ -38,6 +38,9 @@ use crate::projection::{
     rewrite_upsert_data, FieldSelect, ShapeEncodeCache, ShapeId, ShapeRegistry,
 };
 use crate::routing::SubscriptionRouter;
+use crate::shared_ordered_fanout::{
+    fanout_mode, policy_is_non_lossy, FanoutMode, SharedChangeEntry, SharedOrderedFanout,
+};
 use crate::sow_index::{SowIndexes, MEMO_INDEX_MIN_ROWS};
 use crate::subscriber_delivery::{
     held_change_bytes, is_protected_topic, CatchupSegment, DeliverySink, DrainBudget, HeldChange,
@@ -1405,6 +1408,9 @@ struct SubSlot {
     slow: SlowClientState,
     dropped: u64,
     snapshot: Option<SnapshotProgress>,
+    /// Subscription generation token for shared ordered fanout (invalidates queued ranges on reuse).
+    wire_gen: u64,
+    fanout_eligible: bool,
 }
 
 /// Single-writer state for one topic.
@@ -1492,6 +1498,7 @@ pub struct Engine {
     timer_schedule_gen: u64,
     /// Row docs for view keys before the live view apply at the current cut.
     view_row_preimages: HashMap<Arc<str>, Option<Value>>,
+    shared_fanout: SharedOrderedFanout,
 }
 
 /// Client producer identity of a write (`producerId`, `producerSeq`).
@@ -1599,6 +1606,7 @@ impl Engine {
             join_cursor: FeedCursor::default(),
             timer_schedule_gen: 0,
             view_row_preimages: HashMap::new(),
+            shared_fanout: SharedOrderedFanout::default(),
         }
     }
 
@@ -2260,6 +2268,7 @@ impl Engine {
         self.sow_index.clear();
         self.expiry_clear();
         self.commit_times.clear();
+        self.shared_fanout = SharedOrderedFanout::default();
     }
 
     /// Tear down a subscription when its WebSocket session ends (no END frame on wire).
@@ -2811,6 +2820,20 @@ impl Engine {
             .as_ref()
             .map(|s| self.shape_registry.intern(s))
             .unwrap_or(ShapeId::NONE);
+        let wire_gen = SharedOrderedFanout::alloc_wire_gen();
+        let snapshot_active = scan.is_some();
+        let fanout_eligible = SharedOrderedFanout::slot_eligible(
+            &self.topic_name,
+            &self.generation,
+            is_view,
+            opts.delta,
+            opts.select.is_some(),
+            conflate.is_some(),
+            snapshot_active,
+            &slow,
+            &sink,
+            filter.is_match_all(),
+        );
         let slot = SubSlot {
             sid: sid.clone(),
             wire: SubscriptionWireIdentity::new(sid_json.clone(), delivery_sid.clone(), epoch),
@@ -2831,6 +2854,8 @@ impl Engine {
             snapshot: scan
                 .as_ref()
                 .map(|s| SnapshotProgress::new(s.id, matches!(s.kind, ScanKind::Replay { .. }))),
+            wire_gen,
+            fanout_eligible,
         };
         let idx = match self.free_slots.pop() {
             Some(i) => i,
@@ -2845,6 +2870,8 @@ impl Engine {
             self.router.insert(idx, &slot.filter);
         }
         self.slots[idx] = Some(slot);
+        self.shared_fanout
+            .register_slot(idx, wire_gen, fanout_eligible);
         self.slot_by_sid.insert(sid, idx);
         self.note_subscription_added();
         self.counters
@@ -3344,6 +3371,7 @@ impl Engine {
             });
         }
         self.slot_by_sid.remove(sid);
+        self.shared_fanout.invalidate_slot(idx);
         if let Some(slot) = self.slots[idx].take() {
             if slot.is_view {
                 self.view_slots.retain(|v| *v != idx);
@@ -3925,7 +3953,9 @@ impl Engine {
         let mut rm_body: Option<Arc<str>> = None;
         let mut now: Option<Instant> = None;
         let mut cut_image: Option<SharedPreimage> = None;
-        let mut delivery = Delivery::new(&self.topic_name, &self.counters);
+        let topic_name = self.topic_name.clone();
+        let counters = self.counters.clone();
+        let mut delivery = Delivery::new(&topic_name, &counters);
         let mut conflation_keys: Option<ConflationKeyCache> = None;
         // Subscriptions with one filter share its evaluation.
         let router = &self.router;
@@ -3943,11 +3973,14 @@ impl Engine {
                 continue;
             }
             for idx in router.predicate_slots(id) {
-                let Some(slot) = self.slots.get_mut(idx).and_then(|s| s.as_mut()) else {
+                if self.slots.get(idx).and_then(|s| s.as_ref()).is_none() {
                     continue;
-                };
+                }
                 Self::deliver_fanout_slot(
-                    slot,
+                    &mut self.shared_fanout,
+                    &topic_name,
+                    idx,
+                    &mut self.slots,
                     offset,
                     key_str,
                     &key_ref,
@@ -3975,11 +4008,16 @@ impl Engine {
             }
         }
         self.candidates = cands;
+        self.shared_fanout.seal_open_block(false);
+        self.flush_all_shared_fanout(&mut delivery);
     }
 
     #[allow(clippy::too_many_arguments)]
     fn deliver_fanout_slot(
-        slot: &mut SubSlot,
+        fanout: &mut SharedOrderedFanout,
+        topic_name: &str,
+        slot_idx: usize,
+        slots: &mut [Option<SubSlot>],
         offset: u64,
         key: &str,
         key_ref: &Arc<str>,
@@ -4004,6 +4042,9 @@ impl Engine {
         snapshot_held_limit: usize,
         snapshot_held_bytes: usize,
     ) {
+        let Some(slot) = slots[slot_idx].as_mut() else {
+            return;
+        };
         delivery.eligible += 1;
         let change = if is {
             // A delta is only safe where nothing can replace it before delivery: a
@@ -4153,7 +4194,33 @@ impl Engine {
             }
             return;
         }
+        let _ = &slot;
+        if try_emit_shared_change(
+            fanout, topic_name, slot_idx, slots, key_ref, &change, delivery,
+        ) {
+            return;
+        }
+        if fanout_mode() != FanoutMode::Disabled {
+            fanout.bump_block_generation();
+        }
+        let Some(slot) = slots[slot_idx].as_mut() else {
+            return;
+        };
         emit_change(slot, key_ref, ckey.as_ref(), change, now, delivery);
+    }
+
+    fn flush_all_shared_fanout(&mut self, delivery: &mut Delivery<'_>) {
+        let indices: Vec<usize> = self.shared_fanout.slots.keys().copied().collect();
+        let topic = self.topic_name.clone();
+        for idx in indices {
+            flush_shared_fanout_slot(
+                &mut self.shared_fanout,
+                &topic,
+                idx,
+                &mut self.slots,
+                delivery,
+            );
+        }
     }
 
     fn apply_retention_bounds(&mut self) {
@@ -4560,6 +4627,172 @@ fn joined_row_doc(row: &JoinedOrder) -> Value {
     })
 }
 
+fn try_emit_shared_change(
+    fanout: &mut SharedOrderedFanout,
+    topic_name: &str,
+    idx: usize,
+    slots: &mut [Option<SubSlot>],
+    key: &Arc<str>,
+    change: &ChangeBody,
+    delivery: &mut Delivery<'_>,
+) -> bool {
+    let mode = fanout_mode();
+    if mode == FanoutMode::Disabled {
+        return false;
+    }
+    let gate = {
+        let Some(slot) = slots[idx].as_ref() else {
+            return false;
+        };
+        let has_room = slot
+            .sink
+            .as_ref()
+            .is_some_and(|s| slot.outbound.has_room_reserving(topic_name, s, 0));
+        (
+            slot.fanout_eligible,
+            slot.sink.clone(),
+            slot.snapshot.is_some(),
+            slot.conflate.is_some(),
+            slot.select.is_some(),
+            slot.delta,
+            slot.slow.catchup_len(),
+            slot.slow.backlog_len(),
+            slot.slow.policy,
+            slot.wire_gen,
+            slot.dseq,
+            has_room,
+        )
+    };
+    let (
+        eligible,
+        sink,
+        snap,
+        confl,
+        sel,
+        delta,
+        catchup,
+        backlog,
+        policy,
+        wire_gen,
+        dseq,
+        has_room,
+    ) = gate;
+    if !eligible {
+        fanout.bump_block_generation();
+        return false;
+    }
+    let Some(sink) = sink else {
+        return false;
+    };
+    if !matches!(sink, DeliverySink::WireQueue(_))
+        || snap
+        || confl
+        || sel
+        || delta
+        || catchup > 0
+        || backlog > 0
+        || !policy_is_non_lossy(policy)
+    {
+        if let Some(slot) = slots[idx].as_mut() {
+            slot.fanout_eligible = false;
+        }
+        fanout.bump_block_generation();
+        return false;
+    }
+    if !has_room {
+        return false;
+    }
+    if mode == FanoutMode::Shadow {
+        if let Some(slot) = slots[idx].as_ref() {
+            fanout.record_shadow(&slot.sid, wire_gen, slot.epoch, dseq, change);
+        }
+        return false;
+    }
+    if let Some(slot) = slots[idx].as_mut() {
+        slot.dseq += 1;
+    }
+    let entry = SharedChangeEntry::from_change(change, key.clone());
+    let entry_idx = if fanout
+        .open_last_entry()
+        .is_some_and(|e| e.offset == entry.offset && e.key == entry.key)
+    {
+        fanout.open_entry_count().saturating_sub(1)
+    } else {
+        fanout.push_open_entry(entry)
+    };
+    fanout.begin_open_admission(idx, entry_idx, dseq, wire_gen);
+    flush_shared_fanout_slot(fanout, topic_name, idx, slots, delivery);
+    true
+}
+
+fn flush_shared_fanout_slot(
+    fanout: &mut SharedOrderedFanout,
+    topic_name: &str,
+    idx: usize,
+    slots: &mut [Option<SubSlot>],
+    delivery: &mut Delivery<'_>,
+) {
+    let wire_gen = match slots[idx].as_ref() {
+        Some(s) => s.wire_gen,
+        None => {
+            fanout.invalidate_slot(idx);
+            return;
+        }
+    };
+    fanout.seal_slot_open(idx);
+    loop {
+        let Some(range) = fanout.peek_range(idx, wire_gen) else {
+            break;
+        };
+        let mut batch: Vec<(SharedChangeEntry, u64)> = Vec::new();
+        for i in range.start..range.end {
+            let Some(entry) = fanout.resolve_range_entry(&range, i) else {
+                break;
+            };
+            let dseq = range.base_dseq + (i - range.start) as u64;
+            batch.push((entry, dseq));
+        }
+        let sent = handoff_fanout_batch(fanout, topic_name, idx, slots, &batch, delivery);
+        if sent == 0 {
+            break;
+        }
+        if sent as u16 >= range.end.saturating_sub(range.start) {
+            fanout.pop_range(idx);
+        } else {
+            fanout.advance_range(idx, sent as u16);
+            break;
+        }
+    }
+}
+
+fn handoff_fanout_batch(
+    _fanout: &mut SharedOrderedFanout,
+    topic_name: &str,
+    idx: usize,
+    slots: &mut [Option<SubSlot>],
+    batch: &[(SharedChangeEntry, u64)],
+    delivery: &mut Delivery<'_>,
+) -> usize {
+    let Some(slot) = slots[idx].as_mut() else {
+        return 0;
+    };
+    let Some(sink) = slot.sink.clone() else {
+        return 0;
+    };
+    let mut sent = 0;
+    for (entry, dseq) in batch {
+        if !slot.outbound.has_room_reserving(topic_name, &sink, 0) {
+            break;
+        }
+        let frame = entry
+            .to_change_body()
+            .into_frame_wire(&slot.wire, *dseq, entry.key.clone());
+        deliver(slot, frame, delivery);
+        sent += 1;
+    }
+    sent
+}
+
 /// Deliver one change to a live subscription (through its conflation window, if any).
 #[allow(clippy::too_many_arguments)]
 fn emit_change(
@@ -4828,6 +5061,7 @@ pub type SharedEngine = Arc<tokio::sync::RwLock<Engine>>;
 mod tests {
     use super::*;
     use crate::doc::merge;
+    use crate::subscriber_delivery::SlowClientAction;
     use serde_json::Map;
 
     fn engine(retention: usize) -> Engine {
@@ -4848,6 +5082,151 @@ mod tests {
             out.push(f.to_value());
         }
         out
+    }
+
+    fn drain_wire_lane(
+        lane: &std::sync::Arc<crate::subscriber_delivery::WireQueueLane>,
+        rx: &mut mpsc::Receiver<crate::subscriber_delivery::WireQueueItem>,
+    ) -> Vec<Value> {
+        DeliverySink::WireQueue(lane.clone()).flush_wire_queue();
+        let mut out = Vec::new();
+        while let Ok(item) = rx.try_recv() {
+            let frames = match item {
+                crate::subscriber_delivery::WireQueueItem::Single(f) => vec![f],
+                crate::subscriber_delivery::WireQueueItem::Batch(b) => b,
+            };
+            for f in frames {
+                let v = f.to_value();
+                if v["op"] == "UPSERT" || v["op"] == "REMOVE" {
+                    out.push(v);
+                }
+            }
+        }
+        out
+    }
+
+    type FanoutTuple = (String, u32, u64, u64, String, String);
+
+    fn fanout_tuples(frames: &[Value]) -> Vec<FanoutTuple> {
+        frames
+            .iter()
+            .map(|v| {
+                (
+                    v["sid"].as_str().unwrap_or("").to_string(),
+                    v["epoch"].as_u64().unwrap_or(0) as u32,
+                    v["dseq"].as_str().and_then(|s| s.parse().ok()).unwrap_or(0),
+                    v["offset"]["0"]
+                        .as_str()
+                        .and_then(|s| s.parse().ok())
+                        .unwrap_or(0),
+                    v["op"].as_str().unwrap().to_string(),
+                    v.get("data").map(|d| d.to_string()).unwrap_or_default(),
+                )
+            })
+            .collect()
+    }
+
+    fn run_fanout_pair(mode: &str) -> (Vec<FanoutTuple>, Vec<FanoutTuple>) {
+        std::env::set_var("VOLTS_SHARED_ORDERED_FANOUT", mode);
+        std::env::set_var("VOLTS_SESSION_BATCH_HANDOFF", "1");
+        let mut eng = engine(4096);
+        let (lane_a, mut rx_a) = crate::subscriber_delivery::WireQueueLane::pair(
+            256,
+            crate::subscriber_delivery::DEFAULT_TOPIC_HOLD_BYTES,
+        );
+        let (lane_b, mut rx_b) = crate::subscriber_delivery::WireQueueLane::pair(
+            256,
+            crate::subscriber_delivery::DEFAULT_TOPIC_HOLD_BYTES,
+        );
+        let opts = SubscribeOptions {
+            snapshot: false,
+            slow_client: SlowClientPolicy::new(SlowClientAction::Disconnect, Some(4096)),
+            ..SubscribeOptions::default()
+        };
+        eng.subscribe(
+            "reader-a".into(),
+            Filter::match_all(),
+            opts.clone(),
+            "r",
+            Some(DeliverySink::WireQueue(lane_a.clone())),
+            None,
+        )
+        .unwrap();
+        eng.subscribe(
+            "reader-b".into(),
+            Filter::match_all(),
+            opts,
+            "r",
+            Some(DeliverySink::WireQueue(lane_b.clone())),
+            None,
+        )
+        .unwrap();
+        for n in 0..24u64 {
+            eng.publish(
+                format!("k{n}"),
+                Some(json!({"n": n, "desk": "A"})),
+                false,
+                None,
+                "p",
+            )
+            .unwrap();
+        }
+        eng.publish("k3".into(), None, true, None, "d").unwrap();
+        let a = fanout_tuples(&drain_wire_lane(&lane_a, &mut rx_a));
+        let b = fanout_tuples(&drain_wire_lane(&lane_b, &mut rx_b));
+        std::env::remove_var("VOLTS_SHARED_ORDERED_FANOUT");
+        (a, b)
+    }
+
+    #[test]
+    fn shared_ordered_fanout_matches_legacy_byte_for_byte() {
+        let (legacy_a, legacy_b) = run_fanout_pair("0");
+        let (shared_a, shared_b) = run_fanout_pair("1");
+        assert_eq!(legacy_a, shared_a);
+        assert_eq!(legacy_b, shared_b);
+    }
+
+    #[test]
+    fn shared_ordered_fanout_wire_gen_invalidates_sid_reuse() {
+        std::env::set_var("VOLTS_SHARED_ORDERED_FANOUT", "1");
+        let mut eng = engine(1024);
+        let (lane, mut rx) = crate::subscriber_delivery::WireQueueLane::pair(
+            64,
+            crate::subscriber_delivery::DEFAULT_TOPIC_HOLD_BYTES,
+        );
+        let opts = SubscribeOptions {
+            snapshot: false,
+            slow_client: SlowClientPolicy::new(SlowClientAction::Disconnect, Some(512)),
+            ..SubscribeOptions::default()
+        };
+        eng.subscribe(
+            "s".into(),
+            Filter::match_all(),
+            opts.clone(),
+            "r",
+            Some(DeliverySink::WireQueue(lane.clone())),
+            None,
+        )
+        .unwrap();
+        eng.publish("k".into(), Some(json!({"n": 1})), false, None, "p")
+            .unwrap();
+        let _ = drain_wire_lane(&lane, &mut rx);
+        eng.unsubscribe("s", 1).unwrap();
+        eng.subscribe(
+            "s".into(),
+            Filter::match_all(),
+            opts,
+            "r",
+            Some(DeliverySink::WireQueue(lane.clone())),
+            None,
+        )
+        .unwrap();
+        eng.publish("k".into(), Some(json!({"n": 2})), false, None, "p2")
+            .unwrap();
+        let frames = drain_wire_lane(&lane, &mut rx);
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0]["data"]["n"], json!(2));
+        std::env::remove_var("VOLTS_SHARED_ORDERED_FANOUT");
     }
 
     #[test]
