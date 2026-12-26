@@ -17,7 +17,10 @@ use serde_json::{json, Value};
 use tokio::sync::{mpsc, oneshot, OwnedSemaphorePermit, Semaphore};
 use volts_types::{ErrorCode, VoltsError};
 
-use crate::engine::{i5_wide_preencode_enabled, SharedEngine, WIDE_REPLACE_MAX_BYTES};
+use crate::engine::{
+    i5_lane_input_may_speculate, i5_prepared_may_speculate, i5_wide_preencode_enabled,
+    SharedEngine, WIDE_REPLACE_MAX_BYTES,
+};
 use crate::server::{commit_run, QueuedWrite, WriteResult};
 
 /// Max publisher runs fused into one drain.
@@ -214,9 +217,18 @@ fn charge_wide_preencode(
     if !i5_wide_preencode_enabled() {
         return None;
     }
+    let eligible = writes
+        .iter()
+        .filter(|w| {
+            i5_lane_input_may_speculate(w.bytes)
+                && w.write.as_ref().ok().is_some_and(i5_prepared_may_speculate)
+        })
+        .count();
+    if eligible == 0 {
+        return None;
+    }
     // An availability snapshot only trims the request. The try-acquire enforces the cap.
-    let reserve = writes
-        .len()
+    let reserve = eligible
         .saturating_mul(WIDE_REPLACE_MAX_BYTES)
         .min(MAX_LANE_QUEUED_BYTES.saturating_sub(base))
         .min(budget.available_permits());
@@ -229,9 +241,15 @@ fn charge_wide_preencode(
         if reserve - extra < WIDE_REPLACE_MAX_BYTES {
             break;
         }
+        if !i5_lane_input_may_speculate(w.bytes) {
+            continue;
+        }
         let Ok(prep) = &mut w.write else {
             continue;
         };
+        if !i5_prepared_may_speculate(prep) {
+            continue;
+        }
         prep.speculate_wide_replace();
         let charged = prep.wide_preencode_charge();
         if charged > WIDE_REPLACE_MAX_BYTES {
@@ -732,6 +750,20 @@ mod tests {
     fn i5_small_row_charge_skips_wide_preencode() {
         let budget = Arc::new(Semaphore::new(MAX_LANE_SPECULATIVE_BYTES));
         let mut writes = vec![queued("small", "small")];
+        let base = writes[0].bytes;
+        assert!(charge_wide_preencode(&budget, &mut writes, base).is_none());
+        assert_eq!(writes[0].write.as_ref().unwrap().wide_preencode_charge(), 0);
+        assert_eq!(budget.available_permits(), MAX_LANE_SPECULATIVE_BYTES);
+    }
+
+    #[test]
+    fn i5_small_input_frame_skips_before_speculative_encode() {
+        use crate::engine::I5_INPUT_SKIP_BYTES;
+
+        let budget = Arc::new(Semaphore::new(MAX_LANE_SPECULATIVE_BYTES));
+        let mut writes = vec![queued("small", "small")];
+        assert!(writes[0].bytes < I5_INPUT_SKIP_BYTES);
+        assert!(!writes[0].write.as_ref().unwrap().i5_may_speculate());
         let base = writes[0].bytes;
         assert!(charge_wide_preencode(&budget, &mut writes, base).is_none());
         assert_eq!(writes[0].write.as_ref().unwrap().wide_preencode_charge(), 0);
