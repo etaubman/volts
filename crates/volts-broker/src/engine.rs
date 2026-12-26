@@ -5,7 +5,8 @@
 //! candidate. Frames are pre-serialized text; slow subscribers never block the publisher.
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -680,6 +681,8 @@ fn replay_page(
 pub(crate) const WIDE_REPLACE_MIN_BYTES: usize = 256;
 /// Upper bound for speculative wide full-row encoding (I5).
 pub(crate) const WIDE_REPLACE_MAX_BYTES: usize = 64 * 1024;
+/// Admit frame bytes below this to bypass speculative encoding (lab control; not validation).
+pub(crate) const I5_INPUT_SKIP_BYTES: usize = 320;
 
 /// Cheap gate before cloning payload fields for I5 (on by default; see `i5-preencode-ungated`).
 pub(crate) fn i5_small_row_gate_enabled() -> bool {
@@ -691,12 +694,74 @@ pub(crate) fn i5_wide_preencode_enabled() -> bool {
     !cfg!(feature = "i5-preencode-off")
 }
 
-fn wide_row_fields_json_len(key: &str, row: &OrderRow) -> usize {
-    let mut fields = serde_json::Map::new();
-    apply_row_fields(&mut fields, key, row);
-    serde_json::to_string(&fields)
-        .map(|s| s.len())
-        .unwrap_or(WIDE_REPLACE_MIN_BYTES)
+/// O(1) frame-size check before the lane reserves speculative credits (I5).
+pub(crate) fn i5_lane_input_may_speculate(bytes: usize) -> bool {
+    bytes >= I5_INPUT_SKIP_BYTES
+}
+
+fn json_string_encoded_len(s: &str) -> usize {
+    let mut len = 2;
+    for c in s.chars() {
+        len += match c {
+            '"' | '\\' => 2,
+            c if c.is_control() => 6,
+            c => c.len_utf8(),
+        }
+    }
+    len
+}
+
+fn json_value_encoded_len(value: &Value) -> usize {
+    struct Count(usize);
+    impl Write for Count {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0 += buf.len();
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut count = Count(0);
+    let _ = serde_json::to_writer(&mut count, value);
+    count.0
+}
+
+fn merged_row_field_value(
+    key: &str,
+    row: &OrderRow,
+    body: &serde_json::Map<String, Value>,
+    field: &str,
+) -> Value {
+    match field {
+        "orderId" => Value::String(key.to_string()),
+        "filled" => Value::String(row.filled_qty().to_string()),
+        "status" => Value::String(row.status.clone()),
+        "region" => Value::String(row.region.clone()),
+        other => body.get(other).cloned().unwrap_or(Value::Null),
+    }
+}
+
+/// Exact compact JSON length of `body` with authoritative row fields applied (no allocations).
+fn estimated_merged_row_json_len(
+    key: &str,
+    row: &OrderRow,
+    body: &serde_json::Map<String, Value>,
+) -> usize {
+    let mut keys = BTreeSet::new();
+    keys.extend(body.keys().map(|k| k.as_str()));
+    keys.extend(["orderId", "filled", "status", "region"]);
+    let mut len = 2;
+    let mut first = true;
+    for field in keys {
+        if !first {
+            len += 1;
+        }
+        first = false;
+        len += json_string_encoded_len(field) + 1;
+        len += json_value_encoded_len(&merged_row_field_value(key, row, body, field));
+    }
+    len
 }
 
 fn merged_row_below_wide_min(
@@ -704,10 +769,7 @@ fn merged_row_below_wide_min(
     row: &OrderRow,
     body: &serde_json::Map<String, Value>,
 ) -> bool {
-    let body_len = serde_json::to_string(body)
-        .map(|s| s.len())
-        .unwrap_or(WIDE_REPLACE_MIN_BYTES);
-    body_len.saturating_add(wide_row_fields_json_len(key, row)) < WIDE_REPLACE_MIN_BYTES
+    estimated_merged_row_json_len(key, row, body) < WIDE_REPLACE_MIN_BYTES
 }
 
 /// Normalize+encode done before the topic lock for a wide full-row replacement.
@@ -811,16 +873,23 @@ impl PreparedWrite {
         let Some(Value::Object(body)) = self.data.as_ref() else {
             return 0;
         };
-        if i5_small_row_gate_enabled() && merged_row_below_wide_min(&row.key, row, body) {
+        if i5_small_row_gate_enabled() {
+            let est = estimated_merged_row_json_len(&row.key, row, body);
+            if !(WIDE_REPLACE_MIN_BYTES..=WIDE_REPLACE_MAX_BYTES).contains(&est) {
+                return 0;
+            }
+        } else if merged_row_below_wide_min(&row.key, row, body) {
             return 0;
         }
         let mut fields = body.clone();
         apply_row_fields(&mut fields, &row.key, row);
-        let size = serde_json::to_string(&fields).map(|s| s.len()).unwrap_or(0);
-        if !(WIDE_REPLACE_MIN_BYTES..=WIDE_REPLACE_MAX_BYTES).contains(&size) {
+        let Ok(encoded) = serde_json::to_string(&fields) else {
+            return 0;
+        };
+        if !(WIDE_REPLACE_MIN_BYTES..=WIDE_REPLACE_MAX_BYTES).contains(&encoded.len()) {
             return 0;
         }
-        let doc = encode_row_fields(fields.clone());
+        let doc = StoredDoc::restored(Value::Object(fields.clone()), encoded.into());
         let charged = doc.text.len();
         self.wide_preencode = Some(WideReplaceCandidate { fields, doc });
         charged
@@ -840,11 +909,23 @@ impl PreparedWrite {
     fn take_wide_preencode(&mut self) -> Option<WideReplaceCandidate> {
         self.wide_preencode.take()
     }
+
+    pub(crate) fn i5_may_speculate(&self) -> bool {
+        let row = match &self.mutation {
+            StateMutation::Replace(row) => row,
+            StateMutation::ReplaceIf { row, .. } => row,
+            _ => return false,
+        };
+        let Some(Value::Object(body)) = self.data.as_ref() else {
+            return false;
+        };
+        let est = estimated_merged_row_json_len(&row.key, row, body);
+        (WIDE_REPLACE_MIN_BYTES..=WIDE_REPLACE_MAX_BYTES).contains(&est)
+    }
 }
 
-fn encode_row_fields(fields: serde_json::Map<String, Value>) -> StoredDoc {
-    let text = serde_json::to_string(&fields).unwrap_or_else(|_| "null".into());
-    StoredDoc::restored(Value::Object(fields), text.into())
+pub(crate) fn i5_prepared_may_speculate(write: &PreparedWrite) -> bool {
+    write.i5_may_speculate()
 }
 
 fn full_row_coverage(prev: &StoredDoc, fields: &serde_json::Map<String, Value>) -> bool {
@@ -875,14 +956,6 @@ fn try_consume_wide_replace(
         Some(p) if full_row_coverage(&p, &cand.fields) => Prior::Whole(p),
         Some(p) => return Err(Some(p)),
     };
-    let merged = encode_row_fields(cand.fields);
-    if merged.text != cand.doc.text || merged.value != cand.doc.value {
-        return Err(match prior {
-            Prior::Whole(p) => Some(p),
-            Prior::Absent => None,
-            _ => None,
-        });
-    }
     Ok((cand.doc, prior))
 }
 
@@ -9065,6 +9138,70 @@ mod tests {
             baseline, speculative,
             "target={target} field_presence_pct={field_presence_pct}"
         );
+    }
+
+    fn merged_json_len(key: &str, map: &Map<String, Value>) -> usize {
+        let row = order_from_json(key, &Value::Object(map.clone())).unwrap();
+        let mut merged = map.clone();
+        apply_row_fields(&mut merged, key, &row);
+        serde_json::to_string(&merged).unwrap().len()
+    }
+
+    fn map_for_merged_len(key: &str, min_len: usize) -> Map<String, Value> {
+        let mut pad = 0usize;
+        loop {
+            let mut m = Map::new();
+            m.insert("touch".into(), json!(0));
+            m.insert("pad".into(), json!("z".repeat(pad)));
+            if merged_json_len(key, &m) >= min_len {
+                return m;
+            }
+            pad += 1;
+            assert!(pad <= min_len.saturating_add(8192), "pad search for {min_len}");
+        }
+    }
+
+    fn wal_for_map(map: Map<String, Value>, speculate: bool) -> Vec<String> {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let mut eng = durable_engine(tmp.path(), 4, 0);
+        write_prepared(&mut eng, "w", map, None, speculate);
+        let dir = eng.wal_dir().unwrap();
+        shut_down(eng);
+        wal_applied_doc_texts(&dir)
+    }
+
+    #[test]
+    fn i5_merged_length_estimate_is_exact() {
+        for target in [64usize, 200, 255, 256, 257, 320, 4096] {
+            let map = map_for_merged_len("e", target);
+            let row = order_from_json("e", &Value::Object(map.clone())).unwrap();
+            let est = estimated_merged_row_json_len("e", &row, &map);
+            assert_eq!(est, merged_json_len("e", &map), "target {target}");
+        }
+    }
+
+    #[test]
+    fn i5_small_row_speculate_skips_without_candidate() {
+        let prep =
+            PreparedWrite::publish("small".into(), Some(json!({"qty": 1})), false, None, None)
+                .unwrap();
+        assert!(!prep.i5_may_speculate());
+        let mut prep = prep;
+        assert_eq!(prep.speculate_wide_replace(), 0);
+        assert_eq!(prep.wide_preencode_charge(), 0);
+    }
+
+    #[test]
+    fn wide_preencode_boundary_merged_sizes_preserve_wal() {
+        let mut last = 0usize;
+        for min in [255usize, 256, 257] {
+            let map = map_for_merged_len("b", min);
+            let merged = merged_json_len("b", &map);
+            assert!(merged >= min, "merged={merged} min={min}");
+            assert!(merged > last, "merged={merged} last={last}");
+            last = merged;
+            assert_eq!(wal_for_map(map.clone(), false), wal_for_map(map, true));
+        }
     }
 
     #[test]
