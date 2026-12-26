@@ -1603,6 +1603,8 @@ pub struct Engine {
     hold_wire_lanes: Vec<Arc<crate::subscriber_delivery::WireQueueLane>>,
     /// See [`Engine::wal_sync_behind`].
     wal_behind: bool,
+    /// WAL install deferred from a sync [`Self::tick`] path (expirations).
+    pending_wal_install: Option<crate::wal_writer::WalInstallHandle>,
     /// Commit times over the replay window, for timestamp bookmarks.
     commit_times: CommitTimes,
     /// Latest delivered document per live key, shared with snapshot frames.
@@ -1736,6 +1738,7 @@ impl Engine {
             wal_batch: false,
             hold_wire_lanes: Vec::new(),
             wal_behind: false,
+            pending_wal_install: None,
             commit_times: CommitTimes::default(),
             payloads: HashMap::new(),
             key_handles: HashMap::new(),
@@ -2221,30 +2224,33 @@ impl Engine {
         self.wal_behind = false;
     }
 
-    /// Write the batch's journal entries. On failure the lane refuses further writes, and
-    /// the batch's commits (already applied in memory) must be reported as failed.
-    pub fn end_wal_batch(
-        &mut self,
-    ) -> Result<Option<volts_storage::journal::WalReceiptProgress>, VoltsError> {
+    /// Prepare the WAL install for the commits in this batch (prepare/install split W1).
+    ///
+    /// The topic owner buffers journal entries during the batch; installation
+    /// (`write_buffered`) runs on the dedicated writer when enabled, or inline otherwise.
+    pub(crate) fn end_wal_batch(&mut self) -> Option<crate::wal_writer::WalInstallHandle> {
         if !self.wal_batch {
-            return Ok(None);
+            return None;
         }
         crate::subscriber_delivery::WireQueueLane::flush_hold_lanes(&self.hold_wire_lanes);
         self.hold_wire_lanes.clear();
         self.wal_batch = false;
-        let Some(lane) = &self.durable else {
-            return Ok(None);
-        };
-        let mut part = lane
-            .partition
-            .lock()
-            .map_err(|e| durable_write_error(e.to_string()))?;
-        part.write_buffered()
-            .map_err(|e| durable_write_error(e.to_string()))?;
-        lane.note_written(&part);
-        let progress = part.wal_receipt_progress();
-        lane.publish_receipt_progress(progress.version);
-        Ok(Some(progress))
+        let lane = self.durable.clone()?;
+        let through = crate::sync::lock_unpoisoned(&lane.partition).committed_offset();
+        Some(crate::wal_writer::queue_install(lane, through))
+    }
+
+    /// Complete a WAL install and return receipt progress for the hold.
+    pub(crate) async fn finish_wal_install(
+        handle: crate::wal_writer::WalInstallHandle,
+    ) -> Result<Option<volts_storage::journal::WalReceiptProgress>, VoltsError> {
+        handle.finish().await
+    }
+
+    pub(crate) fn take_pending_wal_install(
+        &mut self,
+    ) -> Option<crate::wal_writer::WalInstallHandle> {
+        self.pending_wal_install.take()
     }
 
     /// Whether, as of the last commit, unsynced writes are close to where the next one runs
@@ -2783,8 +2789,8 @@ impl Engine {
                 self.expired += 1;
             }
         }
-        if let Err(e) = self.end_wal_batch() {
-            tracing::error!(topic = %self.topic_name, error = %e, "expirations not journaled");
+        if let Some(install) = self.end_wal_batch() {
+            self.pending_wal_install = Some(install);
         }
     }
 
@@ -5648,6 +5654,12 @@ mod tests {
         )
     }
 
+    fn finish_wal_batch(eng: &mut Engine) {
+        if let Some(handle) = eng.end_wal_batch() {
+            handle.finish_blocking().unwrap();
+        }
+    }
+
     fn drain(rx: &mut mpsc::Receiver<OutFrame>) -> Vec<Value> {
         let mut out = Vec::new();
         while let Ok(f) = rx.try_recv() {
@@ -5796,7 +5808,7 @@ mod tests {
             rx.try_recv().is_ok(),
             "each commit must flush to the session lane before end_wal_batch"
         );
-        eng.end_wal_batch().unwrap();
+        finish_wal_batch(&mut eng);
         std::env::remove_var("VOLTS_SESSION_BATCH_HANDOFF");
     }
 
@@ -5830,7 +5842,7 @@ mod tests {
             eng.publish(format!("k{n}"), Some(json!({"n": n})), false, None, "p")
                 .unwrap();
         }
-        eng.end_wal_batch().unwrap();
+        finish_wal_batch(&mut eng);
         lane.flush_staged(true);
         let items: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
         let batch_sizes: Vec<usize> = items

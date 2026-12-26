@@ -17,6 +17,7 @@ pub struct StartupDiagnostics {
     pub hugepages_free: Option<u64>,
     /// Effective durable-lane WAL sync mode (not merely the env request).
     pub wal_sync_mode: &'static str,
+    pub dedicated_wal_writer: bool,
     pub dedicated_topic_owner: bool,
 }
 
@@ -74,6 +75,7 @@ pub fn collect_startup_diagnostics(has_data_dir: bool) -> StartupDiagnostics {
         hugepages_total: read_sysfs_u64("/proc/sys/vm/nr_hugepages"),
         hugepages_free: read_sysfs_u64("/sys/kernel/mm/hugepages/hugepages-2048kB/free_hugepages"),
         wal_sync_mode: effective_wal_diag(has_data_dir),
+        dedicated_wal_writer: volts_wal::dedicated_wal_writer_enabled(),
         dedicated_topic_owner: dedicated_topic_owner_enabled(),
     }
 }
@@ -96,6 +98,7 @@ pub fn log_startup_diagnostics(diag: &StartupDiagnostics) {
         hugepages_total = ?diag.hugepages_total,
         hugepages_free = ?diag.hugepages_free,
         wal_sync_mode = diag.wal_sync_mode,
+        dedicated_wal_writer = diag.dedicated_wal_writer,
         dedicated_topic_owner = diag.dedicated_topic_owner,
         "volts-broker startup diagnostics"
     );

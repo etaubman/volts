@@ -32,6 +32,7 @@ volts-model = { path = "../volts-model" }
 volts-protocol = { path = "../volts-protocol" }
 volts-policy = { path = "../volts-policy" }
 volts-storage = { path = "../volts-storage" }
+volts-wal = { path = "../volts-wal" }
 volts-views = { path = "../volts-views" }
 volts-agent = { path = "../volts-agent" }
 serde = { workspace = true }
