@@ -188,7 +188,7 @@ pub(crate) fn queue_install(lane: Arc<DurableLane>, through: u64) -> WalInstallH
 mod tests {
     use super::*;
     use tempfile::TempDir;
-    use volts_storage::partition::{DurablePartition, ReceiptLevel};
+    use volts_storage::partition::ReceiptLevel;
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn dedicated_install_moves_written_watermark() {
