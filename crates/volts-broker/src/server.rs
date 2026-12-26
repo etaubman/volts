@@ -62,7 +62,8 @@ use crate::reader_isolation::ReaderIsolation;
 use crate::replication::ReplicationState;
 use crate::service_state::ServiceState;
 use crate::subscriber_delivery::{
-    is_protected_topic, DeliverySink, Kicked, SlowClientKick, SlowClientPolicy,
+    is_protected_topic, is_quote_topic, DeliverySink, Kicked, SlowClientKick, SlowClientPolicy,
+    WireQueueItem, WireQueueLane,
 };
 use crate::topic_commit::{OutcomeUnknown, TopicCommitLane, TopicCommitLanes};
 use crate::topic_registry::TopicRegistry;
@@ -1656,6 +1657,14 @@ struct Session {
     slow_close: Option<SlowClose>,
     /// Cached HEARTBEAT frame bytes (R08).
     heartbeat_frame: Option<OutFrame>,
+    /// Optional batched normal-lane handoff (one FIFO per socket when eligible).
+    batch_handoff: Option<SessionBatchHandoff>,
+}
+
+/// Batched delivery on the session's normal lane while exactly one eligible subscription is active.
+struct SessionBatchHandoff {
+    lane: Arc<WireQueueLane>,
+    active: bool,
 }
 
 /// Bounded drain of live frames after a slow-client kick.
@@ -1740,9 +1749,26 @@ pub(crate) async fn handle_socket(ws: WsStream, state: AppState) {
     let queue_cap = state.delivery_queue_capacity;
     let (delivery_tx, normal_rx) = tokio::sync::mpsc::channel::<OutFrame>(queue_cap);
     let (critical_tx, critical_rx) = tokio::sync::mpsc::channel::<OutFrame>(queue_cap);
+    let (batch_handoff, batch_rx, batch_lane) = if WireQueueLane::session_batch_globally_enabled() {
+        let hold_bytes = crate::subscriber_delivery::DEFAULT_TOPIC_HOLD_BYTES;
+        let (lane, rx) = WireQueueLane::pair(queue_cap, hold_bytes);
+        (
+            Some(SessionBatchHandoff {
+                lane: lane.clone(),
+                active: true,
+            }),
+            Some(rx),
+            Some(lane),
+        )
+    } else {
+        (None, None, None)
+    };
     let delivery_rx = DeliveryRx {
         critical: critical_rx,
         normal: normal_rx,
+        batch: batch_rx,
+        batch_lane,
+        batch_pending: VecDeque::new(),
         pending_critical: None,
         pending_normal: None,
     };
@@ -1785,6 +1811,7 @@ pub(crate) async fn handle_socket(ws: WsStream, state: AppState) {
         catching_up: VecDeque::new(),
         slow_close: None,
         heartbeat_frame: None,
+        batch_handoff,
     };
     let slow_kick = s.slow_kick.clone();
 
@@ -1881,6 +1908,10 @@ pub(crate) async fn handle_socket(ws: WsStream, state: AppState) {
 struct DeliveryRx {
     critical: tokio::sync::mpsc::Receiver<OutFrame>,
     normal: tokio::sync::mpsc::Receiver<OutFrame>,
+    batch: Option<tokio::sync::mpsc::Receiver<WireQueueItem>>,
+    batch_lane: Option<Arc<WireQueueLane>>,
+    /// Frames expanded from the last [`WireQueueItem::Batch`].
+    batch_pending: VecDeque<OutFrame>,
     /// Frame received but deferred because the drain slice byte budget was exhausted.
     pending_critical: Option<OutFrame>,
     pending_normal: Option<OutFrame>,
@@ -1903,8 +1934,49 @@ impl DeliveryRx {
     fn queued_len(&self) -> usize {
         self.critical.len()
             + self.normal.len()
+            + self.batch.as_ref().map(|r| r.len()).unwrap_or(0)
+            + self.batch_pending.len()
             + usize::from(self.pending_critical.is_some())
             + usize::from(self.pending_normal.is_some())
+    }
+
+    fn ingest_batch_item(&mut self, item: WireQueueItem) -> Option<OutFrame> {
+        let (logical, bytes) = match &item {
+            WireQueueItem::Single(f) => (1, f.len()),
+            WireQueueItem::Batch(v) => (v.len(), v.iter().map(OutFrame::len).sum()),
+        };
+        if let Some(lane) = &self.batch_lane {
+            lane.note_consumer_frames(logical, bytes);
+        }
+        match item {
+            WireQueueItem::Single(f) => Some(f),
+            WireQueueItem::Batch(mut v) => {
+                if v.is_empty() {
+                    return None;
+                }
+                if v.len() == 1 {
+                    return v.pop();
+                }
+                let first = v.remove(0);
+                self.batch_pending.extend(v);
+                Some(first)
+            }
+        }
+    }
+
+    fn try_recv_batch(&mut self) -> Option<OutFrame> {
+        if let Some(frame) = self.batch_pending.pop_front() {
+            return Some(frame);
+        }
+        loop {
+            let item = {
+                let rx = self.batch.as_mut()?;
+                rx.try_recv().ok()?
+            };
+            if let Some(frame) = self.ingest_batch_item(item) {
+                return Some(frame);
+            }
+        }
     }
 
     fn try_recv(&mut self) -> Option<OutFrame> {
@@ -1912,6 +1984,9 @@ impl DeliveryRx {
             return Some(frame);
         }
         if let Some(frame) = self.pending_normal.take() {
+            return Some(frame);
+        }
+        if let Some(frame) = self.try_recv_batch() {
             return Some(frame);
         }
         self.critical
@@ -2003,14 +2078,32 @@ impl DeliveryRx {
             &mut slice,
             true,
         );
-        Self::drain_queue(
-            &mut self.pending_normal,
-            &mut self.normal,
-            out,
-            &budget,
-            &mut slice,
-            false,
-        );
+        if self.batch.is_some() {
+            while slice.frames < budget.max_frames {
+                let Some(frame) = self.try_recv_batch() else {
+                    break;
+                };
+                if !Self::defer_or_push(
+                    &mut self.pending_normal,
+                    frame,
+                    &budget,
+                    &mut slice,
+                    out,
+                    false,
+                ) {
+                    break;
+                }
+            }
+        } else {
+            Self::drain_queue(
+                &mut self.pending_normal,
+                &mut self.normal,
+                out,
+                &budget,
+                &mut slice,
+                false,
+            );
+        }
         while slice.critical_bytes < budget.critical_reserve && slice.frames < budget.max_frames {
             let Some(frame) = Self::take_next_frame(&mut self.pending_critical, &mut self.critical)
             else {
@@ -2032,11 +2125,37 @@ impl DeliveryRx {
 
     /// The next frame, critical first; `None` once both queues are closed.
     async fn recv(&mut self) -> Option<OutFrame> {
-        tokio::select! {
-            biased;
-            Some(f) = self.critical.recv() => Some(f),
-            Some(f) = self.normal.recv() => Some(f),
-            else => None,
+        loop {
+            if let Some(f) = self.batch_pending.pop_front() {
+                return Some(f);
+            }
+            if self.batch.is_some() {
+                let batch = self.batch.as_mut().expect("batch");
+                tokio::select! {
+                    biased;
+                    Some(f) = self.critical.recv() => return Some(f),
+                    item = batch.recv() => match item {
+                        Some(item) => {
+                            if let Some(f) = self.ingest_batch_item(item) {
+                                return Some(f);
+                            }
+                        }
+                        None => {
+                            self.batch = None;
+                            self.batch_lane = None;
+                        }
+                    },
+                    Some(f) = self.normal.recv() => return Some(f),
+                    else => return None,
+                }
+            } else {
+                tokio::select! {
+                    biased;
+                    Some(f) = self.critical.recv() => return Some(f),
+                    Some(f) = self.normal.recv() => return Some(f),
+                    else => return None,
+                }
+            }
         }
     }
 }
@@ -2115,6 +2234,50 @@ impl Session {
     fn bad_schema(&self, rid: &str, message: &'static str) -> Value {
         json!({"op":"ERROR","rid":rid,"code":"BAD_SCHEMA","retryable":false,"message":message})
     }
+
+    fn batch_sink_eligible(&self, topic: &str) -> bool {
+        if is_protected_topic(topic) || is_quote_topic(topic) {
+            return false;
+        }
+        let Some(batch) = &self.batch_handoff else {
+            return false;
+        };
+        batch.active && self.my_sids.is_empty()
+    }
+
+    async fn demote_batch_handoff(&mut self) {
+        let Some(lane) = self
+            .batch_handoff
+            .as_ref()
+            .filter(|b| b.active)
+            .map(|b| b.lane.clone())
+        else {
+            return;
+        };
+        lane.fence_legacy_only();
+        if let Some(batch) = &mut self.batch_handoff {
+            batch.active = false;
+        }
+        let default_topic = self.state.topics.default_topic().to_string();
+        for sid in self.my_sids.iter() {
+            let topic = self
+                .sid_topics
+                .get(sid)
+                .cloned()
+                .unwrap_or_else(|| default_topic.clone());
+            if let Some(eng) = self.state.topics.existing(Some(&topic)) {
+                let mut guard = eng.write().await;
+                guard.replace_delivery_sink(sid, DeliverySink::Wire(self.delivery_tx.clone()));
+            }
+        }
+        while let Some(frame) = self.delivery_rx.try_recv_batch() {
+            self.out.push(frame);
+        }
+        self.delivery_rx.batch = None;
+        self.delivery_rx.batch_lane = None;
+        self.flush().await;
+    }
+
     /// Apply auth `revision` to this live session: close it if its credential is gone,
     /// otherwise end each subscription it is no longer entitled to (dropping frames
     /// already queued for it), then report the revision as applied.
@@ -3701,11 +3864,23 @@ impl Session {
         } = request;
         let started = Instant::now();
         let mut held = Duration::ZERO;
-        let sink = DeliverySink::Wire(if protected {
-            self.critical_tx.clone()
+        if !protected && !self.my_sids.is_empty() {
+            self.demote_batch_handoff().await;
+        }
+        let live_batch_ok = wal.is_none() && !opts.snapshot;
+        let sink = if protected {
+            DeliverySink::Wire(self.critical_tx.clone())
+        } else if live_batch_ok && self.batch_sink_eligible(&topic) {
+            DeliverySink::WireQueue(
+                self.batch_handoff
+                    .as_ref()
+                    .expect("batch handoff")
+                    .lane
+                    .clone(),
+            )
         } else {
-            self.delivery_tx.clone()
-        });
+            DeliverySink::Wire(self.delivery_tx.clone())
+        };
         let begun = {
             let mut eng = engine.write().await;
             let _hold = HoldTimer::start(&mut held);
@@ -4449,6 +4624,9 @@ mod tests {
         let mut rx = DeliveryRx {
             critical: rx_crit,
             normal: rx_norm,
+            batch: None,
+            batch_lane: None,
+            batch_pending: VecDeque::new(),
             pending_critical: None,
             pending_normal: None,
         };
@@ -4479,6 +4657,9 @@ mod tests {
         let mut rx = DeliveryRx {
             critical: rx_crit,
             normal: rx_norm,
+            batch: None,
+            batch_lane: None,
+            batch_pending: VecDeque::new(),
             pending_critical: None,
             pending_normal: None,
         };

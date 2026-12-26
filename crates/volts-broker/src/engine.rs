@@ -2287,6 +2287,18 @@ impl Engine {
         }
     }
 
+    /// Swap the live sink for a session subscription (batch promotion/demotion fence).
+    pub fn replace_delivery_sink(&mut self, sid: &str, sink: DeliverySink) {
+        if let Some(i) = self.slot_by_sid.get(sid).copied() {
+            if let Some(slot) = self.slots[i].as_mut() {
+                if let Some(old) = slot.sink.take() {
+                    old.flush_wire_queue();
+                }
+                slot.sink = Some(sink);
+            }
+        }
+    }
+
     /// Latest commit on this topic, including changes hidden by a subscriber’s filter.
     pub fn committed_offset(&self) -> u64 {
         self.state.committed_offset()
@@ -4583,6 +4595,7 @@ struct Delivery<'a> {
     enqueued: u64,
     /// Deepest session queue seen, in frames.
     depth: Option<u64>,
+    wire_flush: Vec<Arc<crate::subscriber_delivery::WireQueueLane>>,
 }
 
 impl<'a> Delivery<'a> {
@@ -4593,12 +4606,24 @@ impl<'a> Delivery<'a> {
             eligible: 0,
             enqueued: 0,
             depth: None,
+            wire_flush: Vec::new(),
+        }
+    }
+
+    fn note_sink(&mut self, sink: &DeliverySink) {
+        if let Some(lane) = sink.wire_queue_lane() {
+            if !self.wire_flush.iter().any(|l| Arc::ptr_eq(l, lane)) {
+                self.wire_flush.push(lane.clone());
+            }
         }
     }
 }
 
 impl Drop for Delivery<'_> {
     fn drop(&mut self) {
+        for lane in &self.wire_flush {
+            lane.flush_staged(true);
+        }
         let add = |counter: &AtomicU64, n: u64| {
             if n > 0 {
                 counter.fetch_add(n, Ordering::Relaxed);
@@ -4616,7 +4641,8 @@ fn deliver(slot: &mut SubSlot, frame: OutFrame, delivery: &mut Delivery<'_>) {
     let Some(sink) = slot.sink.as_ref() else {
         return;
     };
-    let depth = sink.max_capacity().saturating_sub(sink.capacity()) as u64;
+    delivery.note_sink(sink);
+    let depth = sink.logical_queue_depth() as u64;
     delivery.depth = delivery.depth.max(Some(depth));
     let (topic, counters) = (delivery.topic, delivery.counters);
     let slow = &counters.slow_clients;

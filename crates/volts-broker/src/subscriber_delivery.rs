@@ -2,7 +2,7 @@
 //! (`conflate` and `td.quotes`), and the catch-up barrier behind snapshots and replays.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -10,6 +10,342 @@ use serde_json::Value;
 use tokio::sync::mpsc::{self, error::TrySendError};
 
 use crate::frame::{ChangeBody, OutFrame, SubscriptionWireIdentity};
+
+/// Logical frames per handoff batch and byte bound before closing a partial batch.
+pub(crate) const SESSION_BATCH_FRAME_TARGET: usize = 8;
+pub(crate) const SESSION_BATCH_BYTE_TARGET: usize = 16 * 1024;
+pub(crate) const SESSION_BATCH_AGE_GUARD: std::time::Duration = std::time::Duration::from_micros(8);
+
+fn session_batch_handoff_enabled() -> bool {
+    match std::env::var("VOLTS_SESSION_BATCH_HANDOFF")
+        .ok()
+        .as_deref()
+        .map(str::trim)
+    {
+        None | Some("") | Some("1") | Some("true") | Some("TRUE") | Some("yes") | Some("on") => {
+            true
+        }
+        Some("0") | Some("false") | Some("FALSE") | Some("no") | Some("off") => false,
+        Some(other) => !other.eq_ignore_ascii_case("false") && other != "0",
+    }
+}
+
+/// One item on a session wire lane: a single frame or a committed batch.
+#[derive(Debug, Clone)]
+pub(crate) enum WireQueueItem {
+    Single(OutFrame),
+    Batch(Vec<OutFrame>),
+}
+
+impl WireQueueItem {
+    pub(crate) fn logical_frames(&self) -> usize {
+        match self {
+            Self::Single(_) => 1,
+            Self::Batch(b) => b.len().max(1),
+        }
+    }
+}
+
+/// Producer side of a session wire lane with synchronous credit reservation.
+#[derive(Debug)]
+pub(crate) struct WireQueueLane {
+    tx: mpsc::Sender<WireQueueItem>,
+    max_logical: usize,
+    logical_queued: AtomicUsize,
+    staged: Mutex<WireStaging>,
+    legacy_only: AtomicBool,
+    bytes_queued: AtomicUsize,
+    max_bytes: usize,
+}
+
+#[derive(Debug, Default)]
+struct WireStaging {
+    frames: Vec<OutFrame>,
+    bytes: usize,
+    oldest: Option<Instant>,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct WireQueueLaneStats {
+    pub batches_committed: u64,
+    pub singles_committed: u64,
+    pub frames_committed: u64,
+    pub batch_frames_sum: u64,
+}
+
+impl WireQueueLane {
+    pub(crate) fn pair(
+        capacity: usize,
+        max_bytes: usize,
+    ) -> (Arc<Self>, mpsc::Receiver<WireQueueItem>) {
+        let (tx, rx) = mpsc::channel(capacity.max(1));
+        let lane = Arc::new(Self {
+            tx,
+            max_logical: capacity.max(1),
+            logical_queued: AtomicUsize::new(0),
+            staged: Mutex::new(WireStaging::default()),
+            legacy_only: AtomicBool::new(false),
+            bytes_queued: AtomicUsize::new(0),
+            max_bytes: max_bytes.max(SESSION_BATCH_BYTE_TARGET),
+        });
+        (lane, rx)
+    }
+
+    pub(crate) fn session_batch_globally_enabled() -> bool {
+        session_batch_handoff_enabled()
+    }
+
+    pub(crate) fn fence_legacy_only(&self) {
+        self.legacy_only.store(true, Ordering::Release);
+        self.flush_staged(true);
+    }
+
+    pub(crate) fn logical_depth(&self) -> usize {
+        let staged = self
+            .staged
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .frames
+            .len();
+        self.logical_queued.load(Ordering::Acquire) + staged
+    }
+
+    pub(crate) fn physical_capacity(&self) -> usize {
+        self.tx.capacity()
+    }
+
+    pub(crate) fn physical_max_capacity(&self) -> usize {
+        self.tx.max_capacity()
+    }
+
+    pub(crate) fn free_admission_slots(&self, reserve: usize) -> usize {
+        if self.tx.is_closed() {
+            return 0;
+        }
+        let staged_len = self
+            .staged
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .frames
+            .len();
+        self.free_logical(staged_len)
+            .min(self.physical_capacity())
+            .saturating_sub(reserve)
+    }
+
+    fn free_logical(&self, staged_len: usize) -> usize {
+        self.max_logical
+            .saturating_sub(self.logical_queued.load(Ordering::Acquire) + staged_len)
+    }
+
+    fn wire_barrier(frame: &OutFrame) -> bool {
+        frame.closes_session_batch()
+    }
+
+    fn frame_bytes(frame: &OutFrame) -> usize {
+        frame.len()
+    }
+
+    fn should_close(staging: &WireStaging, legacy_only: bool) -> bool {
+        if staging.frames.is_empty() {
+            return false;
+        }
+        if legacy_only {
+            return true;
+        }
+        if staging.frames.len() >= SESSION_BATCH_FRAME_TARGET {
+            return true;
+        }
+        if staging.bytes >= SESSION_BATCH_BYTE_TARGET {
+            return true;
+        }
+        if let Some(oldest) = staging.oldest {
+            if oldest.elapsed() >= SESSION_BATCH_AGE_GUARD {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn try_commit_item(
+        &self,
+        item: WireQueueItem,
+        stats: &mut Option<&mut WireQueueLaneStats>,
+    ) -> Result<(), WireQueueItem> {
+        let logical = item.logical_frames();
+        let bytes: usize = match &item {
+            WireQueueItem::Single(f) => Self::frame_bytes(f),
+            WireQueueItem::Batch(v) => v.iter().map(Self::frame_bytes).sum(),
+        };
+        if self.tx.capacity() == 0 {
+            return Err(item);
+        }
+        if self.logical_queued.load(Ordering::Acquire) + logical > self.max_logical {
+            return Err(item);
+        }
+        if self.bytes_queued.load(Ordering::Acquire) + bytes > self.max_bytes {
+            return Err(item);
+        }
+        match self.tx.try_send(item) {
+            Ok(()) => {
+                self.logical_queued.fetch_add(logical, Ordering::Release);
+                self.bytes_queued.fetch_add(bytes, Ordering::Release);
+                if let Some(s) = stats.as_deref_mut() {
+                    match logical {
+                        1 => {
+                            s.singles_committed += 1;
+                            s.frames_committed += 1;
+                        }
+                        n => {
+                            s.batches_committed += 1;
+                            s.batch_frames_sum += n as u64;
+                            s.frames_committed += n as u64;
+                        }
+                    }
+                }
+                Ok(())
+            }
+            Err(tokio::sync::mpsc::error::TrySendError::Full(item)) => Err(item),
+            Err(tokio::sync::mpsc::error::TrySendError::Closed(item)) => Err(item),
+        }
+    }
+
+    fn drain_staging(
+        &self,
+        force: bool,
+        stats: &mut Option<&mut WireQueueLaneStats>,
+    ) -> Result<(), ()> {
+        loop {
+            let (legacy_only, item) = {
+                let mut guard = self
+                    .staged
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if guard.frames.is_empty() {
+                    return Ok(());
+                }
+                let legacy_only = self.legacy_only.load(Ordering::Acquire);
+                if !force && !Self::should_close(&guard, legacy_only) {
+                    return Ok(());
+                }
+                let item = if legacy_only {
+                    let f = guard.frames.pop_front_one();
+                    guard.bytes = guard.frames.iter().map(Self::frame_bytes).sum();
+                    if guard.frames.is_empty() {
+                        guard.oldest = None;
+                    }
+                    WireQueueItem::Single(f)
+                } else if guard.frames.len() == 1 {
+                    let f = guard.frames.pop_front_one();
+                    guard.bytes = 0;
+                    guard.oldest = None;
+                    WireQueueItem::Single(f)
+                } else {
+                    let frames = std::mem::take(&mut guard.frames);
+                    guard.bytes = 0;
+                    guard.oldest = None;
+                    WireQueueItem::Batch(frames)
+                };
+                (legacy_only, item)
+            };
+            match self.try_commit_item(item, stats) {
+                Ok(()) => {
+                    if legacy_only && self.staged.lock().unwrap().frames.is_empty() {
+                        return Ok(());
+                    }
+                    if !force {
+                        return Ok(());
+                    }
+                }
+                Err(item) => {
+                    // Put back: never lose staged work on a full queue.
+                    let mut guard = self
+                        .staged
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    match item {
+                        WireQueueItem::Single(f) => {
+                            guard.bytes += Self::frame_bytes(&f);
+                            guard.frames.insert(0, f);
+                            guard.oldest.get_or_insert_with(Instant::now);
+                        }
+                        WireQueueItem::Batch(mut v) => {
+                            v.append(&mut guard.frames);
+                            guard.frames = v;
+                            guard.bytes = guard.frames.iter().map(Self::frame_bytes).sum();
+                            guard.oldest.get_or_insert_with(Instant::now);
+                        }
+                    }
+                    return Err(());
+                }
+            }
+        }
+    }
+
+    pub(crate) fn flush_staged(&self, force: bool) {
+        let mut stats = None;
+        let _ = self.drain_staging(force, &mut stats);
+    }
+
+    pub(crate) fn stage(
+        &self,
+        frame: OutFrame,
+        stats: &mut Option<&mut WireQueueLaneStats>,
+    ) -> Result<(), Option<OutFrame>> {
+        if Self::wire_barrier(&frame) {
+            self.flush_staged(true);
+        }
+        let mut guard = self
+            .staged
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let staged_len = guard.frames.len();
+        if self.free_logical(staged_len) == 0 || self.tx.capacity() == 0 {
+            drop(guard);
+            self.flush_staged(true);
+            guard = self
+                .staged
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let staged_len = guard.frames.len();
+            if self.free_logical(staged_len) == 0 || self.tx.capacity() == 0 {
+                return Err(Some(frame));
+            }
+        }
+        let len = Self::frame_bytes(&frame);
+        if self.bytes_queued.load(Ordering::Acquire) + guard.bytes + len > self.max_bytes {
+            return Err(Some(frame));
+        }
+        guard.oldest.get_or_insert_with(Instant::now);
+        guard.bytes += len;
+        guard.frames.push(frame);
+        drop(guard);
+        let _ = self.drain_staging(false, stats);
+        Ok(())
+    }
+
+    pub(crate) fn note_consumer_frames(&self, n: usize, bytes: usize) {
+        if n > 0 {
+            self.logical_queued.fetch_sub(n, Ordering::Release);
+        }
+        if bytes > 0 {
+            self.bytes_queued.fetch_sub(bytes, Ordering::Release);
+        }
+    }
+}
+
+trait PopFrontOne {
+    fn pop_front_one(&mut self) -> OutFrame;
+}
+
+impl PopFrontOne for Vec<OutFrame> {
+    fn pop_front_one(&mut self) -> OutFrame {
+        if self.len() == 1 {
+            return self.pop().expect("one");
+        }
+        self.remove(0)
+    }
+}
 
 /// Topics that must never be conflated or dropped on lag.
 pub fn is_protected_topic(topic: &str) -> bool {
@@ -30,7 +366,11 @@ pub fn is_quote_topic(topic: &str) -> bool {
 #[derive(Debug, Clone)]
 pub enum DeliverySink {
     Json(mpsc::Sender<Value>),
+    /// Direct per-frame queue (in-process wire sink and legacy session path).
     Wire(mpsc::Sender<OutFrame>),
+    /// Server session lane: batches admitted change frames before one queue send.
+    #[allow(private_interfaces)]
+    WireQueue(Arc<WireQueueLane>),
 }
 
 impl DeliverySink {
@@ -38,6 +378,7 @@ impl DeliverySink {
         match self {
             DeliverySink::Json(tx) => tx.capacity(),
             DeliverySink::Wire(tx) => tx.capacity(),
+            DeliverySink::WireQueue(lane) => lane.physical_capacity(),
         }
     }
 
@@ -45,12 +386,44 @@ impl DeliverySink {
         match self {
             DeliverySink::Json(tx) => tx.max_capacity(),
             DeliverySink::Wire(tx) => tx.max_capacity(),
+            DeliverySink::WireQueue(lane) => lane.physical_max_capacity(),
+        }
+    }
+
+    pub(crate) fn wire_queue_lane(&self) -> Option<&Arc<WireQueueLane>> {
+        match self {
+            Self::WireQueue(lane) => Some(lane),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn logical_queue_depth(&self) -> usize {
+        match self {
+            Self::Wire(tx) => tx.max_capacity().saturating_sub(tx.capacity()),
+            Self::WireQueue(lane) => lane.logical_depth(),
+            Self::Json(tx) => tx.max_capacity().saturating_sub(tx.capacity()),
+        }
+    }
+
+    pub(crate) fn flush_wire_queue(&self) {
+        if let Some(lane) = self.wire_queue_lane() {
+            lane.flush_staged(true);
         }
     }
 
     fn try_send(&self, frame: OutFrame) -> Result<(), TrySendError<OutFrame>> {
         match self {
             DeliverySink::Wire(tx) => tx.try_send(frame),
+            DeliverySink::WireQueue(lane) => {
+                if lane.tx.is_closed() {
+                    return Err(TrySendError::Closed(frame));
+                }
+                match lane.stage(frame, &mut None) {
+                    Ok(()) => Ok(()),
+                    Err(Some(frame)) => Err(TrySendError::Full(frame)),
+                    Err(None) => unreachable!("stage returns Some on failure"),
+                }
+            }
             DeliverySink::Json(tx) => match tx.try_send(frame.to_value()) {
                 Ok(()) => Ok(()),
                 Err(TrySendError::Full(_)) => Err(TrySendError::Full(frame)),
@@ -617,7 +990,7 @@ impl SlowClientState {
     ) -> Result<(), Option<OutFrame>> {
         let offset = frame.offset();
         outbound.offer(topic, frame, sink)?;
-        let depth = sink.max_capacity().saturating_sub(sink.capacity());
+        let depth = sink.logical_queue_depth();
         self.queue_watermark = self.queue_watermark.max(depth);
         self.delivered_through = self.delivered_through.max(offset);
         Ok(())
@@ -948,8 +1321,13 @@ impl SubscriberOutbound {
 
     /// Whether `sink` would take a frame now, leaving `reserve` slots unused.
     pub fn has_room_reserving(&self, topic: &str, sink: &DeliverySink, reserve: usize) -> bool {
-        let free = sink.capacity();
-        let depth = sink.max_capacity().saturating_sub(free);
+        let (free, depth) = match sink {
+            DeliverySink::WireQueue(lane) => (lane.free_admission_slots(0), lane.logical_depth()),
+            _ => {
+                let free = sink.capacity();
+                (free, sink.max_capacity().saturating_sub(free))
+            }
+        };
         free > reserve && !(is_quote_topic(topic) && depth >= self.quote_ring_capacity)
     }
 
@@ -1637,6 +2015,83 @@ mod tests {
             "nested drain must not consume the last free slot"
         );
         assert_eq!(slow.backlog_len(), 9);
+    }
+
+    #[test]
+    fn wire_batch_hands_off_multiple_frames_in_one_queue_item() {
+        let (lane, mut rx) = WireQueueLane::pair(64, DEFAULT_TOPIC_HOLD_BYTES);
+        let sink = DeliverySink::WireQueue(lane);
+        let mut out = SubscriberOutbound::new(64);
+        let mut slow = SlowClientState::new(SlowClientPolicy::default(), None);
+        for n in 0..8u64 {
+            assert_eq!(
+                slow.offer(&mut out, "orders", keyed(&format!("k{n}"), n, true), &sink),
+                SlowOutcome::Delivered
+            );
+        }
+        sink.flush_wire_queue();
+        let mut items = Vec::new();
+        while let Ok(item) = rx.try_recv() {
+            items.push(item);
+        }
+        let logical: usize = items.iter().map(WireQueueItem::logical_frames).sum();
+        assert_eq!(logical, 8, "queue items {:?}", items.len());
+        assert!(
+            items
+                .iter()
+                .any(|i| matches!(i, WireQueueItem::Batch(b) if b.len() >= 2)),
+            "expected at least one multi-frame batch among {} items",
+            items.len()
+        );
+    }
+
+    #[test]
+    fn wire_batch_legacy_fence_drains_as_singles() {
+        let (lane, mut rx) = WireQueueLane::pair(64, DEFAULT_TOPIC_HOLD_BYTES);
+        let sink = DeliverySink::WireQueue(lane.clone());
+        let mut out = SubscriberOutbound::new(64);
+        let mut slow = SlowClientState::new(SlowClientPolicy::default(), None);
+        for n in 0..3u64 {
+            slow.offer(&mut out, "orders", keyed(&format!("k{n}"), n, true), &sink);
+        }
+        lane.fence_legacy_only();
+        sink.flush_wire_queue();
+        let mut got = Vec::new();
+        while let Ok(item) = rx.try_recv() {
+            match item {
+                WireQueueItem::Single(f) => got.push(f.to_value()["n"].as_u64().unwrap()),
+                WireQueueItem::Batch(b) => {
+                    for f in b {
+                        got.push(f.to_value()["n"].as_u64().unwrap());
+                    }
+                }
+            }
+        }
+        assert_eq!(got, vec![0, 1, 2]);
+        assert!(
+            got.len() == 3,
+            "legacy fence must drain every staged frame in order"
+        );
+    }
+
+    #[test]
+    fn wire_batch_respects_logical_capacity() {
+        let (lane, _rx) = WireQueueLane::pair(2, DEFAULT_TOPIC_HOLD_BYTES);
+        let sink = DeliverySink::WireQueue(lane);
+        let mut out = SubscriberOutbound::new(64);
+        let mut slow = SlowClientState::new(
+            SlowClientPolicy::new(SlowClientAction::DropNewest, Some(0)),
+            None,
+        );
+        let outcomes: Vec<_> = (0..5)
+            .map(|n| slow.offer(&mut out, "orders", frame(n), &sink))
+            .collect();
+        assert_eq!(outcomes[0], SlowOutcome::Delivered);
+        assert_eq!(outcomes[1], SlowOutcome::Delivered);
+        assert!(matches!(
+            outcomes[2],
+            SlowOutcome::DroppedNewest | SlowOutcome::Backlogged
+        ));
     }
 
     #[test]
