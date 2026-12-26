@@ -7,7 +7,8 @@
 //! The session writer renders the descriptor and WebSocket header straight into its socket
 //! buffer ([`OutFrame::write_ws`]).
 
-use std::sync::{Arc, Mutex, OnceLock};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use serde_json::Value;
 use volts_views::{view_checksum, GroupImage};
@@ -39,8 +40,7 @@ enum Repr {
     Text(String),
     Spliced {
         op: &'static str,
-        sid_json: Arc<str>,
-        epoch: u32,
+        wire: Arc<SubscriptionWireIdentity>,
         dseq: u64,
         body: Arc<str>,
     },
@@ -68,6 +68,121 @@ enum Repr {
 }
 
 const CHECKSUM_HEX: usize = 64;
+
+/// Cached wire prefix for one subscription generation through the opening `dseq` quote.
+#[derive(Debug)]
+pub(crate) struct SubscriptionWireIdentity {
+    delivery_sid: Arc<str>,
+    sid_json: Arc<str>,
+    #[allow(dead_code)]
+    epoch: u32,
+    upsert_prefix: Arc<[u8]>,
+    remove_prefix: Arc<[u8]>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct WireIdentityKey {
+    delivery_ptr: usize,
+    epoch: u32,
+}
+
+fn wire_prefix_tail(op: &str, sid_json: &str, epoch: u32) -> Vec<u8> {
+    let mut out = Vec::with_capacity(40 + op.len() + sid_json.len());
+    out.extend_from_slice(b"{\"op\":\"");
+    out.extend_from_slice(op.as_bytes());
+    out.extend_from_slice(b"\",\"sid\":");
+    out.extend_from_slice(sid_json.as_bytes());
+    out.extend_from_slice(b",\"epoch\":");
+    out.extend_from_slice(itoa::Buffer::new().format(epoch).as_bytes());
+    out.extend_from_slice(b",\"dseq\":\"");
+    out
+}
+
+impl SubscriptionWireIdentity {
+    fn new(sid_json: Arc<str>, delivery_sid: Arc<str>, epoch: u32) -> Arc<Self> {
+        let sid = sid_json.as_ref();
+        let upsert_prefix = wire_prefix_tail("UPSERT", sid, epoch);
+        let remove_prefix = wire_prefix_tail("REMOVE", sid, epoch);
+        Arc::new(Self {
+            delivery_sid,
+            sid_json,
+            epoch,
+            upsert_prefix: upsert_prefix.into(),
+            remove_prefix: remove_prefix.into(),
+        })
+    }
+
+    pub(crate) fn intern(sid_json: &Arc<str>, delivery_sid: &Arc<str>, epoch: u32) -> Arc<Self> {
+        let key = WireIdentityKey {
+            delivery_ptr: Arc::as_ptr(delivery_sid).cast::<()>() as usize,
+            epoch,
+        };
+        let mut guard = wire_identity_intern()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        guard.retain(|_, weak| weak.strong_count() > 0);
+        if let Some(strong) = guard.get(&key).and_then(|w| w.upgrade()) {
+            return strong;
+        }
+        let created = Self::new(sid_json.clone(), delivery_sid.clone(), epoch);
+        guard.insert(key, Arc::downgrade(&created));
+        created
+    }
+
+    pub(crate) fn delivery_sid(&self) -> &str {
+        &self.delivery_sid
+    }
+
+    pub(crate) fn sid_json(&self) -> &Arc<str> {
+        &self.sid_json
+    }
+
+    fn prefix_for(&self, op: &str) -> &[u8] {
+        if op == "REMOVE" {
+            &self.remove_prefix
+        } else {
+            &self.upsert_prefix
+        }
+    }
+}
+
+fn wire_identity_intern() -> &'static Mutex<HashMap<WireIdentityKey, Weak<SubscriptionWireIdentity>>>
+{
+    static INTERN: OnceLock<Mutex<HashMap<WireIdentityKey, Weak<SubscriptionWireIdentity>>>> =
+        OnceLock::new();
+    INTERN.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Drop cached wire identity for a subscription generation after unsubscribe.
+pub(crate) fn retire_subscription_wire_identity(delivery_sid: &str, epoch: u32) {
+    let mut guard = wire_identity_intern()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    guard.retain(|key, weak| {
+        if key.epoch != epoch {
+            return true;
+        }
+        match weak.upgrade() {
+            Some(id) if id.delivery_sid.as_ref() == delivery_sid => false,
+            Some(_) => true,
+            None => false,
+        }
+    });
+}
+
+fn dseq_utf8_len(dseq: u64) -> usize {
+    itoa::Buffer::new().format(dseq).len()
+}
+
+fn write_spliced_head(out: &mut Vec<u8>, prefix: &[u8], dseq: u64) {
+    out.extend_from_slice(prefix);
+    out.extend_from_slice(itoa::Buffer::new().format(dseq).as_bytes());
+    out.extend_from_slice(b"\",");
+}
+
+fn spliced_head_len(prefix: &[u8], dseq: u64) -> usize {
+    prefix.len() + dseq_utf8_len(dseq) + 2
+}
 
 /// A grouped view's checksum at one cut. For all but small views it is computed by the first
 /// session that writes it rather than by the commit.
@@ -137,6 +252,20 @@ impl ChangeBody {
             OutFrame::upsert(sid_json, delivery_sid, epoch, dseq, self.body, key)
         } else {
             OutFrame::remove(sid_json, delivery_sid, epoch, dseq, self.body, key)
+        };
+        frame.at_offset(self.offset, self.delta)
+    }
+
+    pub fn into_frame_wire(
+        self,
+        wire: &Arc<SubscriptionWireIdentity>,
+        dseq: u64,
+        key: Arc<str>,
+    ) -> OutFrame {
+        let frame = if self.upsert {
+            OutFrame::upsert_wire(wire, dseq, self.body, key)
+        } else {
+            OutFrame::remove_wire(wire, dseq, self.body, key)
         };
         frame.at_offset(self.offset, self.delta)
     }
@@ -224,15 +353,24 @@ impl OutFrame {
         dseq: u64,
         body: Arc<str>,
     ) -> Self {
+        let wire = SubscriptionWireIdentity::intern(sid_json, delivery_sid, epoch);
+        Self::spliced_wire(op, wire, dseq, body)
+    }
+
+    pub(crate) fn spliced_wire(
+        op: &'static str,
+        wire: Arc<SubscriptionWireIdentity>,
+        dseq: u64,
+        body: Arc<str>,
+    ) -> Self {
         Self {
             repr: Repr::Spliced {
                 op,
-                sid_json: sid_json.clone(),
-                epoch,
+                wire,
                 dseq,
                 body,
             },
-            delivery_sid: Some(delivery_sid.clone()),
+            delivery_sid: None,
             change_key: None,
             offset: 0,
             delta: false,
@@ -273,7 +411,17 @@ impl OutFrame {
         body: Arc<str>,
         key: Arc<str>,
     ) -> Self {
-        let mut f = Self::spliced("UPSERT", sid_json, delivery_sid, epoch, dseq, body);
+        let wire = SubscriptionWireIdentity::intern(sid_json, delivery_sid, epoch);
+        Self::upsert_wire(&wire, dseq, body, key)
+    }
+
+    pub(crate) fn upsert_wire(
+        wire: &Arc<SubscriptionWireIdentity>,
+        dseq: u64,
+        body: Arc<str>,
+        key: Arc<str>,
+    ) -> Self {
+        let mut f = Self::spliced_wire("UPSERT", wire.clone(), dseq, body);
         f.change_key = Some(key);
         f
     }
@@ -287,7 +435,17 @@ impl OutFrame {
         body: Arc<str>,
         key: Arc<str>,
     ) -> Self {
-        let mut f = Self::spliced("REMOVE", sid_json, delivery_sid, epoch, dseq, body);
+        let wire = SubscriptionWireIdentity::intern(sid_json, delivery_sid, epoch);
+        Self::remove_wire(&wire, dseq, body, key)
+    }
+
+    pub(crate) fn remove_wire(
+        wire: &Arc<SubscriptionWireIdentity>,
+        dseq: u64,
+        body: Arc<str>,
+        key: Arc<str>,
+    ) -> Self {
+        let mut f = Self::spliced_wire("REMOVE", wire.clone(), dseq, body);
         f.change_key = Some(key);
         f
     }
@@ -334,11 +492,10 @@ impl OutFrame {
             Repr::Text(t) => t.len(),
             Repr::Spliced {
                 op,
-                sid_json,
-                epoch,
+                wire,
                 dseq,
                 body,
-            } => head_len(op, sid_json, *epoch, *dseq) + body.len(),
+            } => spliced_head_len(wire.prefix_for(op), *dseq) + body.len(),
             Repr::Checksummed { rest, .. } => {
                 CHECKSUM_OPEN.len() + CHECKSUM_HEX + CHECKSUM_CLOSE.len() + rest.len()
             }
@@ -365,7 +522,10 @@ impl OutFrame {
 
     /// Subscription id without parsing grouped-view checksum bodies.
     pub fn delivery_sid(&self) -> Option<&str> {
-        self.delivery_sid.as_deref()
+        self.delivery_sid.as_deref().or_else(|| match &self.repr {
+            Repr::Spliced { wire, .. } => Some(wire.delivery_sid()),
+            _ => None,
+        })
     }
 
     /// The subscription a frame belongs to, if any.
@@ -373,7 +533,7 @@ impl OutFrame {
         self.delivery_sid()
             .map(str::to_string)
             .or_else(|| match &self.repr {
-                Repr::Spliced { sid_json, .. } => serde_json::from_str(sid_json).ok(),
+                Repr::Spliced { wire, .. } => serde_json::from_str(wire.sid_json()).ok(),
                 Repr::ViewGrouped { sid_json, .. } | Repr::ViewJoin { sid_json, .. } => {
                     serde_json::from_str(sid_json).ok()
                 }
@@ -411,12 +571,11 @@ impl OutFrame {
             Repr::Text(t) => out.extend_from_slice(t.as_bytes()),
             Repr::Spliced {
                 op,
-                sid_json,
-                epoch,
+                wire,
                 dseq,
                 body,
             } => {
-                write_head(out, op, sid_json, *epoch, *dseq);
+                write_spliced_head(out, wire.prefix_for(op), *dseq);
                 out.extend_from_slice(body.as_bytes());
             }
             Repr::Checksummed { sum, rest, .. } => write_checksummed(out, sum, rest),
@@ -452,12 +611,11 @@ impl OutFrame {
             }
             Repr::Spliced {
                 op,
-                sid_json,
-                epoch,
+                wire,
                 dseq,
                 body,
             } => {
-                write_head(out, op, &sid_json, epoch, dseq);
+                write_spliced_head(out, wire.prefix_for(op), dseq);
                 if body.len() >= reference_from {
                     WsChunk::Shared(body)
                 } else {
@@ -938,6 +1096,81 @@ mod tests {
             sum.is_text_materialized(),
             "write_json may materialize checksum"
         );
+    }
+
+    fn legacy_head_bytes(op: &str, sid_json: &str, epoch: u32, dseq: u64) -> Vec<u8> {
+        let mut out = Vec::new();
+        write_head(&mut out, op, sid_json, epoch, dseq);
+        out
+    }
+
+    #[test]
+    fn spliced_wire_head_matches_legacy_encoder() {
+        let long_sid = "k".repeat(200);
+        let cases: &[(&str, &str, &str, u32, &[u64])] = &[
+            (
+                "standard",
+                "UPSERT",
+                "sub-42",
+                1,
+                &[1, 9, 12_345, 99_999_999_999_999],
+            ),
+            ("escaped-sid", "REMOVE", r#"quote"and\slash"#, 2, &[1, 42]),
+            ("unicode-sid", "UPSERT", "注文🔔", 1, &[7]),
+            ("long-sid", "UPSERT", long_sid.as_str(), 3, &[100]),
+        ];
+        for (name, op, sid, epoch, dseqs) in cases {
+            let sid_json = json_string(sid);
+            let delivery: Arc<str> = Arc::from(*sid);
+            let sid_arc: Arc<str> = sid_json.clone().into();
+            let wire = SubscriptionWireIdentity::intern(&sid_arc, &delivery, *epoch);
+            let prefix = wire.prefix_for(op);
+            for &dseq in *dseqs {
+                let mut fast = Vec::new();
+                write_spliced_head(&mut fast, prefix, dseq);
+                let legacy = legacy_head_bytes(op, &sid_json, *epoch, dseq);
+                assert_eq!(fast, legacy, "{name} dseq={dseq}");
+                assert_eq!(
+                    spliced_head_len(prefix, dseq),
+                    head_len(op, &sid_json, *epoch, dseq),
+                    "{name} len dseq={dseq}"
+                );
+            }
+        }
+        let shared_sid: Arc<str> = json_string("multi").into();
+        let shared_delivery: Arc<str> = Arc::from("multi");
+        let shared_wire = SubscriptionWireIdentity::intern(&shared_sid, &shared_delivery, 1);
+        for (op, dseq) in [("UPSERT", 1_u64), ("REMOVE", 2), ("UPSERT", 3)] {
+            let body: Arc<str> = Arc::from("\"n\":1}");
+            let frame = OutFrame::spliced_wire(op, shared_wire.clone(), dseq, body);
+            let expected = splice(op, &shared_sid, 1, dseq, "\"n\":1}");
+            assert_eq!(frame.len(), expected.len(), "multi {op} {dseq}");
+            assert_eq!(frame.into_text(), expected, "multi {op} {dseq}");
+        }
+    }
+
+    #[test]
+    fn ws_payload_oracle_at_header_length_boundaries() {
+        let sid: Arc<str> = json_string("s").into();
+        let delivery: Arc<str> = Arc::from("s");
+        let wire = SubscriptionWireIdentity::intern(&sid, &delivery, 1);
+        for pad in [100usize, 125, 126, 200, 65_535, 70_000] {
+            let doc = json!({"pad": "x".repeat(pad)});
+            let body = upsert_body(1, "\"k\"", &doc, false);
+            let frame = OutFrame::upsert_wire(&wire, 1, body.clone(), "k".into());
+            let legacy = OutFrame::upsert(&sid, &delivery, 1, 1, body, "k".into());
+            let expected = legacy.into_text();
+            let mut out = Vec::new();
+            let chunk = frame.write_ws(&mut out, VECTORED_BODY_BYTES);
+            match chunk {
+                WsChunk::Copied => {}
+                WsChunk::Shared(b) => out.extend_from_slice(b.as_bytes()),
+                WsChunk::Owned(t) => out.extend_from_slice(t.as_bytes()),
+            }
+            let (op, payload, _) = parse_ws(&out);
+            assert_eq!(op, OPCODE_TEXT);
+            assert_eq!(String::from_utf8(payload).unwrap(), expected, "pad {pad}");
+        }
     }
 
     #[test]

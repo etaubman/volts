@@ -9,7 +9,7 @@ use std::time::Instant;
 use serde_json::Value;
 use tokio::sync::mpsc::{self, error::TrySendError};
 
-use crate::frame::{ChangeBody, OutFrame};
+use crate::frame::{ChangeBody, OutFrame, SubscriptionWireIdentity};
 
 /// Topics that must never be conflated or dropped on lag.
 pub fn is_protected_topic(topic: &str) -> bool {
@@ -475,6 +475,8 @@ pub struct SlowClientState {
     pub budget_refusals: u64,
     pub disconnected: bool,
     pub disconnect_cause: Option<DisconnectCause>,
+    /// Cached wire head for the active catch-up segment.
+    catchup_wire: Option<Arc<SubscriptionWireIdentity>>,
 }
 
 /// Result of offering a message to a subscription under its [`SlowClientPolicy`].
@@ -519,6 +521,7 @@ impl SlowClientState {
             budget_refusals: 0,
             disconnected: false,
             disconnect_cause: None,
+            catchup_wire: None,
         }
     }
 
@@ -600,6 +603,7 @@ impl SlowClientState {
         self.catchup_bytes = 0;
         self.backlog.clear();
         self.latest.clear();
+        self.catchup_wire = None;
         let held = self.held_bytes;
         self.release(held);
     }
@@ -624,6 +628,11 @@ impl SlowClientState {
     /// as the changes were captured.
     pub(crate) fn begin_catchup(&mut self, segment: CatchupSegment, bytes: usize) {
         self.catchup_bytes += bytes;
+        self.catchup_wire = Some(SubscriptionWireIdentity::intern(
+            &segment.sid_json,
+            &segment.delivery_sid,
+            segment.epoch,
+        ));
         self.segment = segment;
         self.backlog_peak = self.backlog_peak.max(self.backlog_len());
     }
@@ -669,24 +678,13 @@ impl SlowClientState {
         let mut moved = DrainMoved::default();
         // Nothing is taken from its place until the queue can take it.
         while outbound.has_room_reserving(topic, sink, sink_reserve) {
-            let CatchupSegment {
-                changes,
-                sid_json,
-                delivery_sid: _,
-                epoch,
-                dseq,
-            } = &self.segment;
+            let CatchupSegment { changes, dseq, .. } = &self.segment;
             let Some(HeldChange { key, change }) = changes.front() else {
                 break;
             };
             let bytes = held_change_bytes(key, change);
-            let frame = change.clone().into_frame(
-                sid_json,
-                &self.segment.delivery_sid,
-                *epoch,
-                *dseq,
-                key.clone(),
-            );
+            let wire = self.catchup_wire.as_ref().expect("catchup wire identity");
+            let frame = change.clone().into_frame_wire(wire, *dseq, key.clone());
             let wire_len = frame.len();
             if !Self::budget_allows(wire_len, &moved, &budget) {
                 break;

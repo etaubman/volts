@@ -53,7 +53,7 @@ use crate::engine::{
     Bookmark, ConflationOptions, Engine, PendingFrame, PreparedWrite, ReplayCursor, SharedEngine,
     SnapshotScan, SubscribeOptions,
 };
-use crate::frame::OutFrame;
+use crate::frame::{retire_subscription_wire_identity, OutFrame};
 use crate::metrics::{CounterSnapshot, Counters};
 use crate::persist::SharedPersist;
 use crate::principal::{PositiveGrantCache, PublishHotCache};
@@ -3238,6 +3238,7 @@ impl Session {
                 };
                 match unsub_result {
                     Ok(Some(end)) => {
+                        retire_subscription_wire_identity(&sid, epoch);
                         self.my_sids.remove(&sid);
                         self.sid_topics.remove(&sid);
                         self.catching_up.retain(|c| c.sid != sid);
