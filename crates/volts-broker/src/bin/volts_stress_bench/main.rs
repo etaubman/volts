@@ -819,6 +819,8 @@ async fn run_ramp(
                     verdict,
                     e2e,
                     worst_reader,
+                    tail,
+                    worst_reader_tail,
                     reader_tails,
                     drain_secs,
                     drain_debt,
@@ -868,6 +870,18 @@ async fn run_ramp(
                     duplicates: verdict.duplicates,
                     mismatched: verdict.mismatched(),
                     drain_debt,
+                    valid_samples: tail.valid_samples,
+                    over_400us: tail.over_400us,
+                    p99_le_400us_exact: scoreboard::p99_le_400us_exact(
+                        tail.valid_samples,
+                        tail.over_400us,
+                    ),
+                    worst_reader_valid_samples: worst_reader_tail.valid_samples,
+                    worst_reader_over_400us: worst_reader_tail.over_400us,
+                    worst_reader_p99_le_400us_exact: scoreboard::p99_le_400us_exact(
+                        worst_reader_tail.valid_samples,
+                        worst_reader_tail.over_400us,
+                    ),
                     ..Default::default()
                 };
                 step.fill_comparable_fields(subs, drain_secs, actual_duration_secs);

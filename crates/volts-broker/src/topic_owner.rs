@@ -109,6 +109,7 @@ mod tests {
             receipt_floor: None,
             producer: None,
             bytes: 64,
+            trace_token: None,
         }
     }
 

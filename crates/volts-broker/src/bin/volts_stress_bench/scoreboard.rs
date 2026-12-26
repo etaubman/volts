@@ -6,6 +6,7 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
+use crate::latency::TailExact;
 use crate::suite::CaseResult;
 
 /// Version 4 leaves out (`null`) percentiles that the sample count does not support.
@@ -122,6 +123,29 @@ pub(crate) fn percentiles(samples: &mut [u32], max_ns: u64) -> Pct {
     Pct::of(samples.len() as u64, max_ns as f64 / 1e6, |rank| {
         samples[rank as usize] as f64 / 1e6
     })
+}
+
+/// Zero-based p99 rank among `n` valid delivery samples.
+pub(crate) fn p99_rank(n: u64) -> u64 {
+    ((n.saturating_sub(1)) as f64 * 0.99).round() as u64
+}
+
+/// Exact p99≤400 µs gate from counted exceedances (`d > 400_000` ns), not the log histogram.
+pub(crate) fn p99_le_400us_exact(valid_samples: u64, over_400us: u64) -> bool {
+    let n = valid_samples;
+    if n == 0 {
+        return false;
+    }
+    let r = p99_rank(n);
+    r < n.saturating_sub(over_400us)
+}
+
+/// Reader with the most deliveries above 400 µs (pooled histograms can hide one slow reader).
+pub(crate) fn worst_reader_tail(readers: impl IntoIterator<Item = TailExact>) -> TailExact {
+    readers
+        .into_iter()
+        .max_by_key(|t| (t.over_400us, t.valid_samples))
+        .unwrap_or_default()
 }
 
 /// The reader whose own p99 (or maximum) is highest; a pooled distribution hides a single slow one.
@@ -242,6 +266,22 @@ pub(crate) struct LoadStep {
     pub duplicates: u64,
     /// Out of order, unannounced or altered deliveries.
     pub mismatched: u64,
+    /// Deliveries with a usable `_ts` stamp (all readers pooled).
+    #[serde(rename = "validSamples")]
+    pub valid_samples: u64,
+    /// Pooled deliveries with latency strictly above 400 µs.
+    #[serde(rename = "over400us")]
+    pub over_400us: u64,
+    /// Exact p99≤400 µs qualification from `validSamples` / `over400us`.
+    #[serde(rename = "p99Le400usExact")]
+    pub p99_le_400us_exact: bool,
+    /// Slowest reader by counted >400 µs deliveries.
+    #[serde(rename = "worstReaderValidSamples")]
+    pub worst_reader_valid_samples: u64,
+    #[serde(rename = "worstReaderOver400us")]
+    pub worst_reader_over_400us: u64,
+    #[serde(rename = "worstReaderP99Le400usExact")]
+    pub worst_reader_p99_le_400us_exact: bool,
 }
 
 impl LoadStep {
@@ -349,21 +389,23 @@ pub(crate) fn analyze_ramp(mode: &str, subs: usize, mut steps: Vec<LoadStep>) ->
         }
     }
     let peak_step = peak_lossless_step(&steps);
-    let (winning_step, peak) = peak_step.map(|s| {
-        (
-            Some(s.offered.clone()),
-            Some(RampPeakSummary {
-                winning_step: s.offered.clone(),
-                achieved_ingress_rate: s.achieved_ingress_rate,
-                acked: s.acked,
-                total_fanout_rate: s.total_fanout_rate,
-                drained: s.drained,
-                actual_duration_secs: s.actual_duration_secs,
-                drain_debt: s.drain_debt,
-                drain_secs: s.drain_secs,
-            }),
-        )
-    }).unwrap_or((None, None));
+    let (winning_step, peak) = peak_step
+        .map(|s| {
+            (
+                Some(s.offered.clone()),
+                Some(RampPeakSummary {
+                    winning_step: s.offered.clone(),
+                    achieved_ingress_rate: s.achieved_ingress_rate,
+                    acked: s.acked,
+                    total_fanout_rate: s.total_fanout_rate,
+                    drained: s.drained,
+                    actual_duration_secs: s.actual_duration_secs,
+                    drain_debt: s.drain_debt,
+                    drain_secs: s.drain_secs,
+                }),
+            )
+        })
+        .unwrap_or((None, None));
     let mut knee = None;
     for w in steps.windows(2) {
         let (a, b) = (&w[0], &w[1]);
@@ -994,6 +1036,37 @@ mod tests {
         assert!(!bad.qualifies(5.0));
         let r = analyze_ramp("volatile", 10, vec![bad]);
         assert!(r.audit_failures.iter().any(|f| f.contains("drain debt")));
+    }
+
+    #[test]
+    fn exact_400us_tail_counts_and_p99_gate() {
+        use crate::latency::{TailExact, TAIL_THRESHOLD_NS};
+
+        let mut t = TailExact::default();
+        t.record_sample(TAIL_THRESHOLD_NS - 1);
+        assert_eq!(t.over_400us, 0);
+        t.record_sample(TAIL_THRESHOLD_NS);
+        assert_eq!(t.over_400us, 0);
+        t.record_sample(TAIL_THRESHOLD_NS + 1);
+        assert_eq!(t.over_400us, 1);
+
+        let n = 600_000u64;
+        assert_eq!(p99_rank(n), 593_999);
+        assert!(p99_le_400us_exact(n, 6_000));
+        assert!(!p99_le_400us_exact(n, 6_001));
+        assert!(!p99_le_400us_exact(0, 0));
+
+        let fast = TailExact {
+            valid_samples: n,
+            over_400us: 0,
+        };
+        let slow = TailExact {
+            valid_samples: n,
+            over_400us: 9_000,
+        };
+        assert_eq!(worst_reader_tail([fast, slow, fast]).over_400us, 9_000);
+        assert!(p99_le_400us_exact(fast.valid_samples, fast.over_400us));
+        assert!(!p99_le_400us_exact(slow.valid_samples, slow.over_400us));
     }
 
     #[test]

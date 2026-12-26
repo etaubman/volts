@@ -1504,6 +1504,7 @@ struct PublishJob {
     producer: Option<(String, u64)>,
     /// Size of the frame that carried it.
     bytes: usize,
+    trace_token: Option<crate::stage_trace::SampleToken>,
 }
 
 /// A write's request id and outcome.
@@ -1516,6 +1517,7 @@ pub(crate) struct QueuedWrite {
     pub(crate) receipt_floor: Option<ReceiptLevel>,
     pub(crate) producer: Option<(String, u64)>,
     pub(crate) bytes: usize,
+    pub(crate) trace_token: Option<crate::stage_trace::SampleToken>,
 }
 
 /// Commit `writes` in order, appending their outcomes, and return whether the topic is
@@ -1545,15 +1547,18 @@ pub(crate) async fn commit_run(
             usize::MAX
         };
         let mut eng = engine.write().await;
+        let topic_name = eng.topic_name.clone();
         let started = Instant::now();
         let lane = eng.durable_lane().cloned();
         durable = lane.is_some();
         eng.begin_wal_batch();
         let apply_start = std::time::Instant::now();
+        let mut hold_tokens: Vec<Option<crate::stage_trace::SampleToken>> = Vec::new();
         for w in writes.by_ref() {
-            if let Some(hub) = stage_trace {
-                crate::stage_trace::mark_topic_lock_held(hub, &[w.rid.as_str()]);
+            if let (Some(hub), Some(token)) = (stage_trace, w.trace_token) {
+                crate::stage_trace::mark_topic_lock_held(hub, token);
             }
+            hold_tokens.push(w.trace_token);
             let producer = w.producer.as_ref().map(|(id, seq)| (id.as_str(), *seq));
             results.push((w.rid, w.write.and_then(|write| eng.write(write, producer))));
             bytes += w.bytes;
@@ -1589,12 +1594,18 @@ pub(crate) async fn commit_run(
             record_stage_instant(PublishPipelineStage::WalWrite, wal_start);
         }
         if let Some(hub) = stage_trace {
-            let hold_rids: Vec<&str> = results[first..].iter().map(|(r, _)| r.as_str()).collect();
-            crate::stage_trace::mark_wal_complete(hub, &hold_rids);
-            for (rid, result) in &results[first..] {
-                if let Ok(ack) = result {
-                    if let Some(offset) = ack.applied_offset() {
-                        crate::stage_trace::bind_committed_offset(hub, rid, offset);
+            for (token, (_, result)) in hold_tokens.iter().zip(&results[first..]) {
+                if let Some(token) = *token {
+                    crate::stage_trace::mark_wal_complete(hub, token);
+                    if let Ok(ack) = result {
+                        if let Some(offset) = ack.applied_offset() {
+                            crate::stage_trace::bind_committed_offset(
+                                hub,
+                                token,
+                                &topic_name,
+                                offset,
+                            );
+                        }
                     }
                 }
             }
@@ -1680,6 +1691,8 @@ struct Session {
     run_results: Vec<WriteResult>,
     run: Vec<QueuedWrite>,
     pipeline: PipelineSample,
+    trace_conn_id: u64,
+    trace_publish_ord: u64,
     slow_kick: Arc<SlowClientKick>,
     /// Who authenticated in `HELLO` (`None`: anonymous, while auth is off).
     cred: Option<Credential>,
@@ -1785,6 +1798,14 @@ async fn next_catch_up(queue: &mut VecDeque<CatchUp>) {
     .await
 }
 
+fn trace_conn_id(session_id: &str) -> u64 {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    session_id.hash(&mut hasher);
+    hasher.finish()
+}
+
 fn heartbeat_jitter(session_id: &str) -> Duration {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -1804,6 +1825,7 @@ pub(crate) async fn handle_socket(ws: WsStream, state: AppState) {
         pending_normal: None,
     };
     let session_id = format!("sess-{}", Uuid::new_v4());
+    let trace_conn_id = trace_conn_id(&session_id);
     let (auth_slot, mut auth_rx) = state.auth.register(&session_id);
     let hello_timeout = state.hello_timeout;
     let tls = state.tls.is_some();
@@ -1827,6 +1849,8 @@ pub(crate) async fn handle_socket(ws: WsStream, state: AppState) {
         run_results: Vec::new(),
         run: Vec::new(),
         pipeline: PipelineSample::inactive(),
+        trace_conn_id,
+        trace_publish_ord: 0,
         slow_kick: Arc::new(SlowClientKick::default()),
         cred: None,
         auth_slot,
@@ -2662,14 +2686,20 @@ impl Session {
 
     async fn deliver(&mut self, first: OutFrame) {
         let budget = ReadyPrefixBudget::from_runtime();
+        let sid_topics = &self.sid_topics;
+        let topic_for = |frame: &OutFrame| -> Option<String> {
+            let sid = frame.delivery_sid()?;
+            sid_topics.get(sid).cloned()
+        };
         let coalesced = coalesce_ready_prefix(
             &mut self.out,
             first,
             budget,
             ws_ready_prefix_batch(),
+            topic_for,
             || self.delivery_rx.try_recv(),
         );
-        crate::stage_trace::g_note_session_ws_flush(&coalesced.trace_offsets);
+        crate::stage_trace::g_note_session_ws_flush(&coalesced.trace_flush_keys);
         self.state
             .counters
             .transmitted
@@ -2692,9 +2722,17 @@ impl Session {
     /// Write the protected-topic frames that are ready, between steps of longer work.
     async fn deliver_critical(&mut self) {
         let budget = ReadyPrefixBudget::from_runtime();
-        let coalesced = drain_ready_prefix(&mut self.out, budget, ws_ready_prefix_batch(), || {
-            self.delivery_rx.critical.try_recv().ok()
-        });
+        let sid_topics = &self.sid_topics;
+        let coalesced = drain_ready_prefix(
+            &mut self.out,
+            budget,
+            ws_ready_prefix_batch(),
+            |frame: &OutFrame| -> Option<String> {
+                let sid = frame.delivery_sid()?;
+                sid_topics.get(sid).cloned()
+            },
+            || self.delivery_rx.critical.try_recv().ok(),
+        );
         if coalesced.frames == 0 {
             return;
         }
@@ -2728,6 +2766,7 @@ impl Session {
             receipt_floor: job.receipt_floor,
             producer: job.producer,
             bytes: job.bytes,
+            trace_token: job.trace_token,
         });
     }
 
@@ -2742,7 +2781,9 @@ impl Session {
         let jobs = std::mem::take(&mut self.run);
         if self.state.stage_trace.enabled() {
             for j in &jobs {
-                crate::stage_trace::mark_lane_enqueued(&self.state.stage_trace, &j.rid);
+                if let Some(token) = j.trace_token {
+                    crate::stage_trace::mark_lane_enqueued(&self.state.stage_trace, token);
+                }
             }
         }
         let (eng_arc, lane) = match self.publish_route(&topic).await {
@@ -2759,7 +2800,8 @@ impl Session {
         let receipt_floors: Vec<Option<ReceiptLevel>> =
             jobs.iter().map(|j| j.receipt_floor).collect();
         let results_base = results.len();
-        self.pipeline.mark(PublishPipelineStage::OwnerStart);
+        let trace_tokens: Vec<Option<crate::stage_trace::SampleToken>> =
+            jobs.iter().map(|j| j.trace_token).collect();
         let (run_results, durable) = match lane.commit(&eng_arc, jobs).await {
             Ok(committed) => committed,
             Err(OutcomeUnknown) => {
@@ -2773,12 +2815,12 @@ impl Session {
         results.extend(run_results);
         if self.state.stage_trace.enabled() {
             let topic_name = topic.as_ref().to_string();
-            for (rid, result) in results[results_base..].iter() {
-                if let Ok(ack) = result {
+            for (token, (_, result)) in trace_tokens.iter().zip(results[results_base..].iter()) {
+                if let (Some(token), Ok(ack)) = (*token, result) {
                     if let Some(offset) = ack.applied_offset() {
                         crate::stage_trace::finish_publish_commit(
                             &self.state.stage_trace,
-                            rid,
+                            token,
                             &topic_name,
                             offset,
                         );
@@ -3238,9 +3280,12 @@ impl Session {
                             producer_seq,
                         );
                     }
-                    let _ = crate::stage_trace::try_begin_publish(
+                    let trace_ord = self.trace_publish_ord;
+                    self.trace_publish_ord = trace_ord.wrapping_add(1);
+                    let trace_token = crate::stage_trace::try_begin_publish(
                         &self.state.stage_trace,
-                        &rid,
+                        self.trace_conn_id,
+                        trace_ord,
                         &topic,
                     );
                     let job = PublishJob {
@@ -3253,6 +3298,7 @@ impl Session {
                         receipt_floor,
                         producer: None,
                         bytes: frame_bytes,
+                        trace_token,
                     };
                     self.pipeline.mark(PublishPipelineStage::FrameReceived);
                     return self
@@ -3454,6 +3500,14 @@ impl Session {
                         return Flow::Continue;
                     }
                 };
+                let trace_ord = self.trace_publish_ord;
+                self.trace_publish_ord = trace_ord.wrapping_add(1);
+                let trace_token = crate::stage_trace::try_begin_publish(
+                    &self.state.stage_trace,
+                    self.trace_conn_id,
+                    trace_ord,
+                    &topic,
+                );
                 let job = PublishJob {
                     rid,
                     key,
@@ -3464,6 +3518,7 @@ impl Session {
                     receipt_floor,
                     producer: None,
                     bytes: frame_bytes,
+                    trace_token,
                 };
                 return self
                     .handle_publish(topic, job, producer_id, producer_seq)
@@ -3702,6 +3757,14 @@ impl Session {
                                 continue;
                             }
                         };
+                    let trace_ord = self.trace_publish_ord;
+                    self.trace_publish_ord = trace_ord.wrapping_add(1);
+                    let trace_token = crate::stage_trace::try_begin_publish(
+                        &self.state.stage_trace,
+                        self.trace_conn_id,
+                        trace_ord,
+                        &topic,
+                    );
                     let job = PublishJob {
                         rid,
                         key,
@@ -3712,6 +3775,7 @@ impl Session {
                         receipt_floor,
                         producer: None,
                         bytes: entry_bytes,
+                        trace_token,
                     };
                     self.handle_publish(topic, job, producer_id, producer_seq)
                         .await;
@@ -4631,6 +4695,7 @@ mod tests {
             receipt_floor: None,
             producer: None,
             bytes,
+            trace_token: None,
         }
     }
 

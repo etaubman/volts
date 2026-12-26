@@ -57,17 +57,25 @@ impl ReadyPrefixBudget {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ReadyPrefixCoalesce {
     pub frames: u64,
-    pub trace_offsets: Vec<u64>,
+    pub trace_flush_keys: Vec<crate::stage_trace::TraceFlushKey>,
 }
 
 fn push_with_trace(
     out: &mut WsOut,
     frame: OutFrame,
-    trace_offsets: &mut Vec<u64>,
-    collect_offsets: bool,
+    keys: &mut Vec<crate::stage_trace::TraceFlushKey>,
+    collect: bool,
+    topic: Option<&str>,
 ) {
-    if collect_offsets && frame.offset() > 0 {
-        trace_offsets.push(frame.offset());
+    if collect {
+        if let (Some(topic), offset) = (topic, frame.offset()) {
+            if offset > 0 {
+                keys.push(crate::stage_trace::TraceFlushKey {
+                    topic: topic.to_string(),
+                    offset,
+                });
+            }
+        }
     }
     out.push(frame);
 }
@@ -78,24 +86,33 @@ pub(crate) fn coalesce_ready_prefix(
     first: OutFrame,
     budget: ReadyPrefixBudget,
     batch: bool,
+    mut topic_for: impl FnMut(&OutFrame) -> Option<String>,
     mut recv_ready: impl FnMut() -> Option<OutFrame>,
 ) -> ReadyPrefixCoalesce {
-    let collect_offsets = crate::stage_trace::recording_global().is_some();
-    let mut trace_offsets = Vec::new();
-    push_with_trace(out, first, &mut trace_offsets, collect_offsets);
+    let collect = crate::stage_trace::recording_global().is_some();
+    let mut trace_flush_keys = Vec::new();
+    let first_topic = topic_for(&first);
+    push_with_trace(
+        out,
+        first,
+        &mut trace_flush_keys,
+        collect,
+        first_topic.as_deref(),
+    );
     let mut frames = 1u64;
     if batch {
         while (frames as usize) < budget.max_frames && out.buffered_bytes() < budget.max_bytes {
             let Some(frame) = recv_ready() else {
                 break;
             };
-            push_with_trace(out, frame, &mut trace_offsets, collect_offsets);
+            let topic = topic_for(&frame);
+            push_with_trace(out, frame, &mut trace_flush_keys, collect, topic.as_deref());
             frames += 1;
         }
     }
     ReadyPrefixCoalesce {
         frames,
-        trace_offsets,
+        trace_flush_keys,
     }
 }
 
@@ -104,22 +121,24 @@ pub(crate) fn drain_ready_prefix(
     out: &mut WsOut,
     budget: ReadyPrefixBudget,
     batch: bool,
+    mut topic_for: impl FnMut(&OutFrame) -> Option<String>,
     mut recv_ready: impl FnMut() -> Option<OutFrame>,
 ) -> ReadyPrefixCoalesce {
-    let collect_offsets = crate::stage_trace::recording_global().is_some();
-    let mut trace_offsets = Vec::new();
+    let collect = crate::stage_trace::recording_global().is_some();
+    let mut trace_flush_keys = Vec::new();
     let mut frames = 0u64;
     let frame_cap = if batch { budget.max_frames } else { 1 };
     while (frames as usize) < frame_cap && out.buffered_bytes() < budget.max_bytes {
         let Some(frame) = recv_ready() else {
             break;
         };
-        push_with_trace(out, frame, &mut trace_offsets, collect_offsets);
+        let topic = topic_for(&frame);
+        push_with_trace(out, frame, &mut trace_flush_keys, collect, topic.as_deref());
         frames += 1;
     }
     ReadyPrefixCoalesce {
         frames,
-        trace_offsets,
+        trace_flush_keys,
     }
 }
 
@@ -690,10 +709,16 @@ mod tests {
 
         let mut iter = frames.clone().into_iter();
         let mut out = WsOut::default();
-        let coalesced =
-            coalesce_ready_prefix(&mut out, iter.next().unwrap(), budget, true, || iter.next());
-        assert_eq!(coalesced.trace_offsets.capacity(), 0);
-        assert!(coalesced.trace_offsets.is_empty());
+        let coalesced = coalesce_ready_prefix(
+            &mut out,
+            iter.next().unwrap(),
+            budget,
+            true,
+            |_| None,
+            || iter.next(),
+        );
+        assert_eq!(coalesced.trace_flush_keys.capacity(), 0);
+        assert!(coalesced.trace_flush_keys.is_empty());
         assert_eq!(wire, encode_wire(&frames));
     }
 
@@ -705,10 +730,14 @@ mod tests {
         };
         let mut out = WsOut::default();
         let mut pending = (1..4).map(|i| OutFrame::from_text(format!("{{\"n\":{i}}}")));
-        let coalesced =
-            coalesce_ready_prefix(&mut out, pending.next().unwrap(), budget, false, || {
-                pending.next()
-            });
+        let coalesced = coalesce_ready_prefix(
+            &mut out,
+            pending.next().unwrap(),
+            budget,
+            false,
+            |_| None,
+            || pending.next(),
+        );
         assert_eq!(coalesced.frames, 1);
         assert_eq!(out.frame_count(), 1);
         assert_eq!(pending.count(), 2);
@@ -725,8 +754,14 @@ mod tests {
             .map(|i| OutFrame::from_text(format!("{{\"burst\":{i}}}")))
             .collect();
         let mut iter = frames.into_iter();
-        let coalesced =
-            coalesce_ready_prefix(&mut out, iter.next().unwrap(), budget, true, || iter.next());
+        let coalesced = coalesce_ready_prefix(
+            &mut out,
+            iter.next().unwrap(),
+            budget,
+            true,
+            |_| None,
+            || iter.next(),
+        );
         assert_eq!(coalesced.frames, 6);
         assert_eq!(out.frame_count(), 6);
     }
@@ -741,8 +776,14 @@ mod tests {
         let body = "z".repeat(1_000);
         let frames: Vec<_> = (0..3).map(|_| OutFrame::from_text(body.clone())).collect();
         let mut iter = frames.into_iter();
-        let coalesced =
-            coalesce_ready_prefix(&mut out, iter.next().unwrap(), budget, true, || iter.next());
+        let coalesced = coalesce_ready_prefix(
+            &mut out,
+            iter.next().unwrap(),
+            budget,
+            true,
+            |_| None,
+            || iter.next(),
+        );
         assert_eq!(coalesced.frames, 2);
         assert!(
             out.buffered_bytes() >= budget.max_bytes,
@@ -762,7 +803,14 @@ mod tests {
             .map(|i| OutFrame::from_text(format!("{{\"i\":{i}}}")))
             .collect::<Vec<_>>()
             .into_iter();
-        coalesce_ready_prefix(&mut out, iter.next().unwrap(), budget, true, || iter.next());
+        coalesce_ready_prefix(
+            &mut out,
+            iter.next().unwrap(),
+            budget,
+            true,
+            |_| None,
+            || iter.next(),
+        );
         out.push_pong(b"ping");
         assert_eq!(
             out.frame_classes(),
@@ -795,7 +843,14 @@ mod tests {
         }
         let mut out = WsOut::default();
         let mut iter = frames.into_iter();
-        coalesce_ready_prefix(&mut out, iter.next().unwrap(), budget, true, || iter.next());
+        coalesce_ready_prefix(
+            &mut out,
+            iter.next().unwrap(),
+            budget,
+            true,
+            |_| None,
+            || iter.next(),
+        );
         for max in [1usize, 3, 64] {
             let mut w = Trickle {
                 out: Vec::new(),
@@ -809,9 +864,14 @@ mod tests {
                 .collect::<Vec<_>>()
                 .into_iter();
             out = WsOut::default();
-            coalesce_ready_prefix(&mut out, iter2.next().unwrap(), budget, true, || {
-                iter2.next()
-            });
+            coalesce_ready_prefix(
+                &mut out,
+                iter2.next().unwrap(),
+                budget,
+                true,
+                |_| None,
+                || iter2.next(),
+            );
         }
     }
 
@@ -826,9 +886,9 @@ mod tests {
             .map(|i| OutFrame::from_text(format!("{{\"d\":{i}}}")))
             .collect::<Vec<_>>()
             .into_iter();
-        let slice = drain_ready_prefix(&mut out, budget, false, || pending.next());
+        let slice = drain_ready_prefix(&mut out, budget, false, |_| None, || pending.next());
         assert_eq!(slice.frames, 1);
-        let slice2 = drain_ready_prefix(&mut out, budget, false, || pending.next());
+        let slice2 = drain_ready_prefix(&mut out, budget, false, |_| None, || pending.next());
         assert_eq!(slice2.frames, 1);
         assert_eq!(out.frame_count(), 2);
     }

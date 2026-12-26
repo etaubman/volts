@@ -5,11 +5,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use crate::latency::{latency_pct, LatencyAcc};
+use crate::latency::{latency_pct, LatencyAcc, TailExact};
 use crate::manifest::{BodyFn, Ledger, Manifest, Plan, Verdict};
 use crate::publisher::{arrivals, now_ns, run_publishers, PubCfg, PubResult};
 use crate::publisher_credit::PublisherCredit;
-use crate::scoreboard::{reader_tails, worst_reader, Pct, ReaderTails};
+use crate::scoreboard::{reader_tails, worst_reader, worst_reader_tail, Pct, ReaderTails};
 use crate::{cpu_pct, find_u64, proc_sample};
 
 /// Delivery that makes no progress for this long has ended.
@@ -120,6 +120,8 @@ pub(crate) struct Loaded {
     pub verdict: Verdict,
     pub e2e: Pct,
     pub worst_reader: Pct,
+    pub tail: TailExact,
+    pub worst_reader_tail: TailExact,
     pub reader_tails: ReaderTails,
     /// From the last reply to the last delivery.
     pub drain_secs: f64,
@@ -217,7 +219,8 @@ pub(crate) async fn run_plan(
         cpu: cpu_pct(p0, p1),
         ..Default::default()
     };
-    let (mut lat, mut last_rx, mut readers) = (LatencyAcc::default(), None, Vec::new());
+    let (mut lat, mut last_rx, mut readers, mut reader_tails_raw) =
+        (LatencyAcc::default(), None, Vec::new(), Vec::new());
     for s in sinks {
         let mut a = std::mem::take(&mut *s.account.lock().expect("sink"));
         if let Some(ledger) = &a.ledger {
@@ -225,12 +228,16 @@ pub(crate) async fn run_plan(
             v.unexpected += a.strays;
             out.verdict.absorb(v);
         }
-        readers.push(latency_pct(&a.lat));
-        lat.merge(std::mem::take(&mut a.lat));
+        let taken = std::mem::take(&mut a.lat);
+        reader_tails_raw.push(taken.tail);
+        readers.push(latency_pct(&taken));
+        lat.merge(taken);
         last_rx = last_rx.max(a.last_rx);
     }
     out.e2e = latency_pct(&lat);
+    out.tail = lat.tail;
     out.worst_reader = worst_reader(readers.iter().copied());
+    out.worst_reader_tail = worst_reader_tail(reader_tails_raw);
     out.reader_tails = reader_tails(readers);
     out.drain_secs = last_rx.map_or(0.0, |t: Instant| {
         t.saturating_duration_since(replied).as_secs_f64()
@@ -239,4 +246,23 @@ pub(crate) async fn run_plan(
     out.actual_duration_secs = res.ack_secs.max(1e-9);
     out.res = res;
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::latency::{LatencyAcc, TailExact, TAIL_THRESHOLD_NS};
+    use crate::scoreboard::p99_le_400us_exact;
+
+    #[test]
+    fn tail_counts_ignore_histogram_only_invalid_samples() {
+        let tail = TailExact::default();
+        assert_eq!(tail.valid_samples, 0);
+        assert!(!p99_le_400us_exact(tail.valid_samples, tail.over_400us));
+        let mut acc = LatencyAcc::default();
+        acc.record_exact(TAIL_THRESHOLD_NS - 1);
+        acc.record_exact(TAIL_THRESHOLD_NS);
+        acc.record_exact(TAIL_THRESHOLD_NS + 1);
+        assert_eq!(acc.tail.valid_samples, 3);
+        assert_eq!(acc.tail.over_400us, 1);
+    }
 }

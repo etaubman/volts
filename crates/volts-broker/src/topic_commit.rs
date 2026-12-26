@@ -322,9 +322,15 @@ async fn drain_batch(engine: &SharedEngine, batch: Vec<QueuedRun>, stats: &LaneS
         let submitted = run.submitted;
         let reply = run.reply;
         let mut writes = run.writes;
+        if volts_instrument::pipeline_recording_enabled() {
+            volts_instrument::record_stage_instant(
+                volts_instrument::PublishPipelineStage::OwnerStart,
+                submitted,
+            );
+        }
         if let Some(hub) = crate::stage_trace::recording_global() {
-            let lane_rids: Vec<&str> = writes.iter().map(|w| w.rid.as_str()).collect();
-            crate::stage_trace::mark_lane_dequeued(hub, &lane_rids);
+            let tokens: Vec<_> = writes.iter().filter_map(|w| w.trace_token).collect();
+            crate::stage_trace::mark_lane_dequeued(hub, &tokens);
         }
         let mut results = Vec::with_capacity(writes.len());
         let durable = commit_run(engine, &mut writes, &mut results).await;
@@ -406,6 +412,7 @@ mod tests {
             receipt_floor: None,
             producer: None,
             bytes: 64,
+            trace_token: None,
         }
     }
 
@@ -753,6 +760,7 @@ mod tests {
             receipt_floor: None,
             producer: None,
             bytes: pad_len.saturating_add(128),
+            trace_token: None,
         }
     }
 
@@ -1109,6 +1117,7 @@ mod tests {
                         receipt_floor: None,
                         producer: None,
                         bytes: 96,
+                        trace_token: None,
                     }],
                 )
                 .await

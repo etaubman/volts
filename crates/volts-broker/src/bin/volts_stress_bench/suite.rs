@@ -192,10 +192,8 @@ pub(crate) const WAL_SIZES: [(&str, u64); 3] =
 /// Large view baseline workloads: listed in the catalog and runnable via an explicit case id
 /// or `views.baseline.no-view.*` prefix. They are omitted from the `views` group and `all`
 /// so default full/quick suites stay bounded.
-pub(crate) const OPT_IN_CASES: [&str; 2] = [
-    "views.baseline.no-view.1m",
-    "views.baseline.no-view.5m",
-];
+pub(crate) const OPT_IN_CASES: [&str; 2] =
+    ["views.baseline.no-view.1m", "views.baseline.no-view.5m"];
 
 /// Every case the suite can run. Ids are stable across `--quick` and full runs; quick
 /// runs scale sizes down and report the actual sizes in each case's details.
@@ -497,9 +495,10 @@ impl Sel {
     pub fn case(&self, id: &str) -> bool {
         let group = id.split('.').next().unwrap_or(id);
         if opt_in_case(id) {
-            return self.tokens.iter().any(|t| {
-                t == id || t.strip_suffix('*').is_some_and(|p| id.starts_with(p))
-            });
+            return self
+                .tokens
+                .iter()
+                .any(|t| t == id || t.strip_suffix('*').is_some_and(|p| id.starts_with(p)));
         }
         self.tokens.iter().any(|t| {
             t == "all"
