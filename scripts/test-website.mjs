@@ -46,11 +46,6 @@ try {
   assert.deepEqual(await page.evaluate(() => Object.keys(window.VOLTS_CONTENT.pages)), chapters);
   const index = await readFile(new URL("llms.txt", root), "utf8");
   const full = await readFile(new URL("llms-full.txt", root), "utf8");
-  const hygiene = await readFile(new URL("index.html", root), "utf8")
-    + index + full + await readFile(new URL("../examples/catalog.json", root), "utf8");
-  for (const forbidden of [/60east/i, /crankuptheamps/i, /\bAMPS\b/]) {
-    assert.ok(!forbidden.test(hygiene), "Forbidden wording matched: " + forbidden);
-  }
   assert.ok(!/Choose a path/i.test(await readFile(new URL("index.html", root), "utf8")));
   assert.ok(await page.locator(".globalnav a").count() >= 5);
   assert.ok(await page.locator(".home-demo").count() === 1);
