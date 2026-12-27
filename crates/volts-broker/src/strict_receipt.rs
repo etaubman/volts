@@ -182,15 +182,10 @@ pub(crate) fn finalize_strict_timeouts(
     timeouts
 }
 
-/// Wait once on WAL receipt progress with optional session side work.
-pub(crate) async fn wait_receipt_progress<S: std::future::Future<Output = ()>>(
-    lane: &Arc<DurableLane>,
-    deadline: Instant,
-    side: S,
-) {
+/// Wait on WAL receipt progress, waking periodically before `deadline`.
+pub(crate) async fn wait_receipt_progress(lane: &Arc<DurableLane>, deadline: Instant) {
     let progress = lane.receipt_progress().notified();
     tokio::pin!(progress);
-    tokio::pin!(side);
     progress.as_mut().enable();
     let mut wake = Instant::now() + Duration::from_millis(50);
     loop {
@@ -204,7 +199,6 @@ pub(crate) async fn wait_receipt_progress<S: std::future::Future<Output = ()>>(
             _ = tokio::time::sleep_until(wake) => {
                 wake = Instant::now() + Duration::from_millis(50);
             }
-            _ = &mut side => {}
         }
     }
 }
