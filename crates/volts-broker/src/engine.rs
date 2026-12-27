@@ -42,7 +42,7 @@ use crate::routing::SubscriptionRouter;
 use crate::runtime_tuning::{
     bounded_commit_runs, commit_run_max_hold, commit_run_max_items, dedicated_topic_owner_enabled,
     foreground_hold_budget, ready_only_scheduling, shared_foreground_budget,
-    topic_owner_turn_max_hold, topic_owner_turn_max_items,
+    topic_owner_recv_max_items, topic_owner_turn_max_hold,
 };
 use crate::shared_ordered_fanout::{
     fanout_mode, policy_is_non_lossy, shared_fanout_range_lease_enabled, FanoutMode,
@@ -756,7 +756,7 @@ pub(crate) fn i5_lane_input_may_speculate(bytes: usize) -> bool {
 /// Fused runs per topic-lane recv when bounded commit runs are on (issue #151).
 pub(crate) fn topic_lane_recv_limit() -> usize {
     if dedicated_topic_owner_enabled() {
-        topic_owner_turn_max_items()
+        topic_owner_recv_max_items()
     } else if bounded_commit_runs() {
         commit_run_max_items()
     } else {
