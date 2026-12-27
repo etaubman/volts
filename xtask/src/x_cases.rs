@@ -27,16 +27,20 @@ pub fn run(id: &str) -> Result<()> {
         "X13" => volts_cluster::verify_x13().map_err(|e| anyhow::anyhow!(e)),
         "X14" => volts_model::verify_x14().map_err(|e| anyhow::anyhow!(e)),
         "X15" => {
-            volts_parity::verify_c01()?;
-            volts_parity::verify_c02()?;
-            volts_parity::verify_c03()?;
-            volts_parity::verify_c04()?;
-            volts_parity::verify_c05()?;
-            volts_parity::verify_c06()?;
-            volts_parity::write_r5_evidence()?;
-            volts_parity::verify_c07()?;
-            volts_parity::verify_u08()?;
-            volts_parity::verify_x15()
+            if volts_parity::ci_r5_batch_complete()? {
+                volts_parity::verify_x15()
+            } else {
+                volts_parity::verify_c01()?;
+                volts_parity::verify_c02()?;
+                volts_parity::verify_c03()?;
+                volts_parity::verify_c04()?;
+                volts_parity::verify_c05()?;
+                volts_parity::verify_c06()?;
+                volts_parity::write_r5_evidence()?;
+                volts_parity::verify_c07()?;
+                volts_parity::verify_u08()?;
+                volts_parity::verify_x15()
+            }
         }
         _ => blocked(id),
     }

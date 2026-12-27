@@ -92,3 +92,7 @@ pub fn write_r5_evidence() -> anyhow::Result<()> {
 pub fn verify_x15() -> anyhow::Result<()> {
     x15::verify_x15()
 }
+
+pub fn ci_r5_batch_complete() -> anyhow::Result<bool> {
+    c07::ci_r5_batch_complete()
+}
