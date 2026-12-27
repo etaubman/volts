@@ -1560,50 +1560,55 @@ fn commit_hold_byte_cap() -> usize {
 pub(crate) struct CoalescedCommitRun<'a> {
     pub writes: &'a mut Vec<QueuedWriteSlot>,
     pub results: &'a mut Vec<WriteResult>,
+    /// Next write index; the backing vector stays stationary across hold splits (§5.4).
+    pub head: &'a mut usize,
+}
+
+/// Whether a run still has writes not yet taken by the owner cursor.
+pub(crate) fn run_writes_remaining(writes: &[QueuedWriteSlot], head: usize) -> bool {
+    head < writes.len()
+}
+
+/// Clear a fully consumed run buffer once for capacity reuse.
+pub(crate) fn finish_run_writes_buffer(writes: &mut Vec<QueuedWriteSlot>, head: &mut usize) {
+    if *head >= writes.len() {
+        writes.clear();
+        *head = 0;
+        if writes.capacity() > crate::topic_commit::RUN_WRITES_CAP {
+            writes.shrink_to(crate::topic_commit::RUN_WRITES_CAP);
+        }
+    }
 }
 
 struct RunWriteCursor<'a> {
     writes: &'a mut Vec<QueuedWriteSlot>,
     results: &'a mut Vec<WriteResult>,
-    /// Index of the next unconsumed write; prefix slots are drained once per hold.
-    head: usize,
+    head: &'a mut usize,
 }
 
 impl<'a> RunWriteCursor<'a> {
     fn pending(&self) -> bool {
-        self.writes
-            .get(self.head)
-            .is_some_and(|slot| slot.is_some())
-    }
-
-    fn drain_consumed_prefix(&mut self) {
-        if self.head > 0 {
-            self.writes.drain(..self.head);
-            self.head = 0;
-        }
+        run_writes_remaining(self.writes, *self.head)
     }
 
     fn take_next(&mut self) -> QueuedWrite {
         debug_assert!(self.pending());
-        let slot = &mut self.writes[self.head];
-        self.head += 1;
+        let slot = &mut self.writes[*self.head];
+        *self.head += 1;
         match slot.take() {
             Some(w) => w,
-            None => {
-                // Defensive: should not run on the normal consumed path (head tracks `Some` slots).
-                QueuedWrite {
-                    rid: String::new(),
-                    write: Err(VoltsError::coded(
-                        ErrorCode::InvalidFrame,
-                        "queued write slot consumed",
-                        false,
-                    )),
-                    receipt_floor: None,
-                    producer: None,
-                    bytes: 0,
-                    trace_token: None,
-                }
-            }
+            None => QueuedWrite {
+                rid: String::new(),
+                write: Err(VoltsError::coded(
+                    ErrorCode::InvalidFrame,
+                    "queued write slot consumed",
+                    false,
+                )),
+                receipt_floor: None,
+                producer: None,
+                bytes: 0,
+                trace_token: None,
+            },
         }
     }
 }
@@ -1613,6 +1618,8 @@ pub(crate) async fn commit_coalesced_one_hold(
     engine: &SharedEngine,
     runs: &mut [CoalescedCommitRun<'_>],
     replied: &mut [bool],
+    hold_starts: &mut Vec<usize>,
+    hold_tokens: &mut Vec<Option<crate::stage_trace::SampleToken>>,
 ) -> (bool, Vec<usize>) {
     assert_eq!(runs.len(), replied.len());
     let stage_trace = crate::stage_trace::recording_global();
@@ -1623,13 +1630,14 @@ pub(crate) async fn commit_coalesced_one_hold(
         .map(|r| RunWriteCursor {
             writes: r.writes,
             results: r.results,
-            head: 0,
+            head: r.head,
         })
         .collect();
     if !cursors.iter().any(|c| c.pending()) {
         return (false, Vec::new());
     }
-    let hold_starts: Vec<usize> = cursors.iter().map(|c| c.results.len()).collect();
+    hold_starts.clear();
+    hold_starts.extend(cursors.iter().map(|c| c.results.len()));
     let mut bytes = 0usize;
     let mut writes_in_hold = 0usize;
     let mut eng = engine.write().await;
@@ -1639,7 +1647,7 @@ pub(crate) async fn commit_coalesced_one_hold(
     let durable = lane.is_some();
     eng.begin_wal_batch();
     let apply_start = std::time::Instant::now();
-    let mut hold_tokens: Vec<Option<crate::stage_trace::SampleToken>> = Vec::new();
+    hold_tokens.clear();
     'hold: {
         for cursor in cursors.iter_mut() {
             while cursor.pending() {
@@ -1683,7 +1691,7 @@ pub(crate) async fn commit_coalesced_one_hold(
         match install {
             None => Ok(None),
             Some(handle) => Engine::finish_wal_install(handle).await.inspect_err(|e| {
-                for (cursor, hold_start) in cursors.iter_mut().zip(&hold_starts) {
+                for (cursor, hold_start) in cursors.iter_mut().zip(hold_starts.iter()) {
                     for (_, r) in cursor.results[*hold_start..]
                         .iter_mut()
                         .filter(|(_, r)| r.is_ok())
@@ -1698,10 +1706,10 @@ pub(crate) async fn commit_coalesced_one_hold(
         record_stage_instant(PublishPipelineStage::WalWrite, wal_start);
     }
     if let (Some(hub), Some(topic_name)) = (stage_trace, topic_name) {
-        let mut tokens = hold_tokens.into_iter();
-        for (cursor, hold_start) in cursors.iter().zip(&hold_starts) {
+        let mut tokens = hold_tokens.iter();
+        for (cursor, hold_start) in cursors.iter().zip(hold_starts.iter()) {
             for (_, result) in &cursor.results[*hold_start..] {
-                if let Some(token) = tokens.next().flatten() {
+                if let Some(token) = tokens.next().and_then(|t| *t) {
                     crate::stage_trace::mark_wal_complete(hub, token);
                     if let Ok(ack) = result {
                         if let Some(offset) = ack.applied_offset() {
@@ -1724,7 +1732,7 @@ pub(crate) async fn commit_coalesced_one_hold(
     if let (Some(lane_ref), Some(progress)) = (lane.as_ref(), wal_receipt.as_ref()) {
         let mut classifier =
             crate::durable_lane::HoldReceiptClassifier::new(lane_ref, progress.clone());
-        for (cursor, hold_start) in cursors.iter_mut().zip(&hold_starts) {
+        for (cursor, hold_start) in cursors.iter_mut().zip(hold_starts.iter()) {
             for ack in cursor.results[*hold_start..]
                 .iter_mut()
                 .filter_map(|(_, r)| r.as_mut().ok())
@@ -1736,7 +1744,7 @@ pub(crate) async fn commit_coalesced_one_hold(
         }
     } else if let Some(lane_ref) = lane.as_ref() {
         let journal = lane_ref.wal_sync_stats();
-        for (cursor, hold_start) in cursors.iter_mut().zip(&hold_starts) {
+        for (cursor, hold_start) in cursors.iter_mut().zip(hold_starts.iter()) {
             for ack in cursor.results[*hold_start..]
                 .iter_mut()
                 .filter_map(|(_, r)| r.as_mut().ok())
@@ -1747,9 +1755,6 @@ pub(crate) async fn commit_coalesced_one_hold(
             }
         }
     }
-    for cursor in &mut cursors {
-        cursor.drain_consumed_prefix();
-    }
     if let Some(lane) = lane.filter(|_| behind) {
         let required = std::time::Instant::now();
         lane.sync_room().await;
@@ -1758,11 +1763,11 @@ pub(crate) async fn commit_coalesced_one_hold(
         }
     }
     let mut completed = Vec::new();
-    for (i, cursor) in cursors.iter().enumerate() {
+    for (i, cursor) in cursors.iter_mut().enumerate() {
         if !cursor.pending() && !replied[i] {
+            finish_run_writes_buffer(cursor.writes, cursor.head);
             replied[i] = true;
             completed.push(i);
-            let _ = cursor;
         }
     }
     (durable, completed)
@@ -1775,9 +1780,19 @@ pub(crate) async fn commit_coalesced_runs(
     replied: &mut [bool],
 ) -> bool {
     let mut durable = false;
-    while runs.iter().any(|r| !r.writes.is_empty()) {
-        let (d, _) = commit_coalesced_one_hold(engine, runs, replied).await;
+    let mut hold_starts = Vec::new();
+    let mut hold_tokens = Vec::new();
+    while runs.iter().any(|r| run_writes_remaining(r.writes, *r.head)) {
+        let (d, _) =
+            commit_coalesced_one_hold(engine, runs, replied, &mut hold_starts, &mut hold_tokens)
+                .await;
         durable = d;
+        if hold_starts.capacity() > runs.len().saturating_mul(8) {
+            hold_starts.shrink_to(runs.len());
+        }
+        if hold_tokens.capacity() > commit_hold_write_cap().saturating_mul(4) {
+            hold_tokens.shrink_to(commit_hold_write_cap());
+        }
     }
     durable
 }
@@ -1792,7 +1807,12 @@ pub(crate) async fn commit_run(
     results: &mut Vec<WriteResult>,
 ) -> bool {
     let mut replied = [false];
-    let mut slot = [CoalescedCommitRun { writes, results }];
+    let mut head = 0usize;
+    let mut slot = [CoalescedCommitRun {
+        writes,
+        results,
+        head: &mut head,
+    }];
     commit_coalesced_runs(engine, &mut slot, &mut replied).await
 }
 
