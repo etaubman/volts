@@ -55,14 +55,21 @@ use crate::subscriber_delivery::{
 use crate::subscriber_schedule::{slot_drain_runnable, slot_tick_work, SubscriberSchedule};
 use crate::view_build::{RightSide, ViewBuild};
 mod direct_range_replay;
+mod direct_replay_batch;
 mod memory_replay;
 #[allow(dead_code)]
 mod range_index;
 mod replay_config;
 mod replay_reference;
 mod replay_trace;
+#[cfg(test)]
+mod replay_wire;
+use crate::frame::JsonKeyEscapeBuf;
 use crate::view_filter;
-use direct_range_replay::capture_direct_chunk;
+use direct_replay_batch::{
+    capture_direct_chunk as capture_direct_batch, emit_upsert_slice, pinned_bytes,
+    DirectReplayDrainStep, DirectReplayPending,
+};
 use memory_replay::{
     build_memory_replay_frames, capture_memory_chunk, entry_memory_fast_eligible,
     subscription_memory_replay_fast, MemoryReplayOp, ReplayMembership, MEMORY_REPLAY_CHUNK_BYTES,
@@ -342,8 +349,10 @@ pub struct ReplayCursor {
     membership: ReplayMembership,
     /// Bodies for the last captured volatile chunk, built on the next step after scanning.
     pending_memory_emit: Option<Vec<MemoryReplayOp>>,
-    /// Pre-built wire bodies from the in-memory range index (#171).
-    pending_direct_emit: Option<Vec<(&'static str, Arc<str>)>>,
+    /// Direct replay captured under the lock; rendered on the session writer (#171, R2).
+    pending_direct_emit: Option<DirectReplayPending>,
+    /// Payload bytes held in [`Self::pending_direct_emit`] charged to the topic hold budget.
+    direct_pinned_bytes: usize,
     pending: Vec<PendingExit>,
     /// A page has been read, so running past retention is no longer the bookmark's fault.
     resumed: bool,
@@ -1096,6 +1105,14 @@ pub enum PendingFrame {
         row_bytes_hint: usize,
         rows: SnapshotRowChunk,
     },
+    /// Match-all direct replay UPSERT slice (rendered into [`crate::ws_io::WsOut`], not [`OutFrame`]).
+    #[doc(hidden)]
+    DirectReplay {
+        wire: Arc<SubscriptionWireIdentity>,
+        start_dseq: u64,
+        batch: Arc<direct_replay_batch::DirectReplayBatch>,
+        entries: std::ops::Range<usize>,
+    },
 }
 
 impl PendingFrame {
@@ -1110,7 +1127,41 @@ impl PendingFrame {
                 row_bytes_hint,
                 rows,
             } => render_snapshot_rows(&sid_json, epoch, dseq, row_bytes_hint, rows),
+            PendingFrame::DirectReplay {
+                wire,
+                start_dseq,
+                batch,
+                entries,
+            } => {
+                #[cfg(test)]
+                {
+                    let u = &batch.entries[entries.start];
+                    let key_json =
+                        std::str::from_utf8(&batch.key_arena[u.key.clone()]).unwrap_or("\"\"");
+                    let body = upsert_body_raw(u.offset, key_json, u.payload.as_ref(), false);
+                    OutFrame::spliced_wire("UPSERT", wire, start_dseq, body)
+                }
+                #[cfg(not(test))]
+                {
+                    let _ = (wire, start_dseq, batch, entries);
+                    panic!("direct replay frames are emitted on the session writer");
+                }
+            }
         }
+    }
+
+    /// Render a direct replay slice into `out` (session task only).
+    pub(crate) fn emit_direct_replay(self, out: &mut crate::ws_io::WsOut) {
+        let PendingFrame::DirectReplay {
+            wire,
+            start_dseq,
+            batch,
+            entries,
+        } = self
+        else {
+            panic!("not a direct replay frame");
+        };
+        emit_upsert_slice(out, &wire, start_dseq, &batch, entries);
     }
 }
 
@@ -3605,7 +3656,15 @@ impl Engine {
         let mut dseq = slot.dseq;
         let mut frames = Vec::new();
         let mut budget = max_items;
-        let mut push_frame = |op: &'static str, body: Arc<str>, frames: &mut Vec<PendingFrame>| {
+        fn replay_push_ready(
+            op: &'static str,
+            body: Arc<str>,
+            slot_select: &Option<FieldSelect>,
+            wire: &Arc<SubscriptionWireIdentity>,
+            dseq: &mut u64,
+            emitted: &mut usize,
+            frames: &mut Vec<PendingFrame>,
+        ) {
             let body = if op == "UPSERT" {
                 slot_select
                     .as_ref()
@@ -3616,25 +3675,63 @@ impl Engine {
             };
             frames.push(PendingFrame::Ready(OutFrame::spliced_wire(
                 op,
-                slot.wire.clone(),
-                dseq,
+                wire.clone(),
+                *dseq,
                 body,
             )));
-            dseq += 1;
+            *dseq += 1;
             *emitted += 1;
-        };
+        }
         let done = loop {
-            if let Some(mut bodies) = cursor.pending_direct_emit.take() {
-                let n = budget.min(bodies.len());
-                let pending = if n < bodies.len() {
-                    Some(bodies.split_off(n))
-                } else {
-                    None
-                };
-                for (op, body) in bodies {
-                    push_frame(op, body, &mut frames);
+            if let Some(mut pending) = cursor.pending_direct_emit.take() {
+                let steps = pending.drain(budget);
+                let mut n = 0usize;
+                for step in steps {
+                    match step {
+                        DirectReplayDrainStep::Reference(op, body) => {
+                            let body = if op == "UPSERT" {
+                                slot_select
+                                    .as_ref()
+                                    .map(|s| project_upsert_body(&body, s))
+                                    .unwrap_or(body)
+                            } else {
+                                body
+                            };
+                            frames.push(PendingFrame::Ready(OutFrame::spliced_wire(
+                                op,
+                                slot.wire.clone(),
+                                dseq,
+                                body,
+                            )));
+                            dseq += 1;
+                            *emitted += 1;
+                            n += 1;
+                        }
+                        DirectReplayDrainStep::UpsertSlice { batch, entries } => {
+                            let count = entries.len();
+                            for i in 0..count {
+                                let idx = entries.start + i;
+                                frames.push(PendingFrame::DirectReplay {
+                                    wire: slot.wire.clone(),
+                                    start_dseq: dseq + i as u64,
+                                    batch: batch.clone(),
+                                    entries: idx..idx + 1,
+                                });
+                            }
+                            dseq += count as u64;
+                            *emitted += count;
+                            n += count;
+                        }
+                    }
                 }
-                cursor.pending_direct_emit = pending;
+                if pending.is_empty() {
+                    if cursor.direct_pinned_bytes > 0 {
+                        self.hold_budget.release(cursor.direct_pinned_bytes);
+                        cursor.direct_pinned_bytes = 0;
+                    }
+                } else {
+                    cursor.pending_direct_emit = Some(pending);
+                }
                 budget = budget.saturating_sub(n);
                 if budget == 0 {
                     break cursor.items.is_empty()
@@ -3653,7 +3750,15 @@ impl Engine {
                     None
                 };
                 for (op, body) in build_memory_replay_frames(ops) {
-                    push_frame(op, body, &mut frames);
+                    replay_push_ready(
+                        op,
+                        body,
+                        &slot_select,
+                        &slot.wire,
+                        &mut dseq,
+                        emitted,
+                        &mut frames,
+                    );
                 }
                 cursor.pending_memory_emit = pending;
                 budget = budget.saturating_sub(n);
@@ -3667,7 +3772,17 @@ impl Engine {
             }
             if !cursor.items.is_empty() {
                 let n = budget.min(cursor.items.len());
-                cursor.drain_frames(n, |op, body| push_frame(op, body, &mut frames));
+                cursor.drain_frames(n, |op, body| {
+                    replay_push_ready(
+                        op,
+                        body,
+                        &slot_select,
+                        &slot.wire,
+                        &mut dseq,
+                        emitted,
+                        &mut frames,
+                    );
+                });
                 budget -= n;
                 if budget == 0 {
                     break cursor.items.is_empty()
@@ -3710,13 +3825,15 @@ impl Engine {
             }
             if cursor.memory_fast_active(&filter, slot_delta, slot_select.is_some()) {
                 let scan_cap = 1.max(budget.min(MEMORY_REPLAY_SCAN_CHUNK));
+                let mut key_buf = JsonKeyEscapeBuf::new();
                 let used_direct = direct_range_replay_enabled()
-                    && capture_direct_chunk(
+                    && capture_direct_batch(
                         log,
                         &mut cursor.membership,
                         cursor.through,
                         cut,
                         scan_cap,
+                        &mut key_buf,
                     )
                     .map(|chunk| {
                         cursor.through = if chunk.scanned > 0 {
@@ -3726,8 +3843,18 @@ impl Engine {
                         } else {
                             cursor.through
                         };
-                        if !chunk.frames.is_empty() {
-                            cursor.pending_direct_emit = Some(chunk.frames);
+                        if !chunk.items.is_empty() {
+                            let pin = pinned_bytes(&chunk.items);
+                            if pin > 0 && !self.hold_budget.try_reserve(pin) {
+                                cursor.pending_direct_emit = Some(DirectReplayPending::from_items(
+                                    direct_replay_batch::flatten_items_to_references(chunk.items),
+                                ));
+                            } else {
+                                cursor.direct_pinned_bytes =
+                                    cursor.direct_pinned_bytes.saturating_add(pin);
+                                cursor.pending_direct_emit =
+                                    Some(DirectReplayPending::from_items(chunk.items));
+                            }
                         } else {
                             budget = budget.saturating_sub(chunk.scanned);
                         }
@@ -8094,13 +8221,17 @@ mod tests {
         }
 
         let mut membership = ReplayMembership::for_subscription(true);
-        let chunk =
-            capture_direct_chunk(&log, &mut membership, 2, 4, 2).expect("prefix before patch");
+        let mut key_buf = JsonKeyEscapeBuf::new();
+        let chunk = capture_direct_batch(&log, &mut membership, 2, 4, 2, &mut key_buf)
+            .expect("prefix before patch");
         assert_eq!(chunk.scanned, 1);
         assert_eq!(chunk.through, 3);
-        assert_eq!(chunk.frames.len(), 1);
-        assert_eq!(chunk.frames[0].0, "REMOVE");
-        assert!(capture_direct_chunk(&log, &mut membership, 3, 4, 2).is_none());
+        assert_eq!(chunk.items.len(), 1);
+        assert!(matches!(
+            &chunk.items[0],
+            direct_replay_batch::DirectReplayItem::Reference("REMOVE", _),
+        ));
+        assert!(capture_direct_batch(&log, &mut membership, 3, 4, 2, &mut key_buf).is_none());
         assert!(!membership.match_all_remove("A"));
         assert!(membership.match_all_remove("B"));
     }

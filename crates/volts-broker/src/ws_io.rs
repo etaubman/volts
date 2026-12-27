@@ -18,7 +18,8 @@ use tokio_tungstenite::WebSocketStream;
 
 use crate::ack::Ack;
 use crate::frame::{
-    ws_header, OutFrame, WsChunk, BODY_REF_16K, BODY_REF_4K, BODY_REF_64K, OPCODE_CLOSE,
+    append_upsert_change_tail, upsert_body_raw, upsert_change_tail_len, ws_header, OutFrame,
+    SubscriptionWireIdentity, WsChunk, BODY_REF_16K, BODY_REF_4K, BODY_REF_64K, OPCODE_CLOSE,
     OPCODE_PONG, OPCODE_TEXT,
 };
 use crate::server::AppState;
@@ -298,6 +299,50 @@ impl WsOut {
         self.push(OutFrame::from_text(text));
     }
 
+    /// Encode one direct-replay UPSERT without an intermediate `Arc<str>` body (F17.3 R2).
+    pub(crate) fn push_direct_replay_upsert(
+        &mut self,
+        wire: &Arc<SubscriptionWireIdentity>,
+        dseq: u64,
+        offset: u64,
+        key_json: &[u8],
+        payload: &[u8],
+    ) {
+        let threshold = self.plan.body_reference_bytes;
+        let tail_len = upsert_change_tail_len(offset, key_json.len(), payload.len(), None);
+        if tail_len >= threshold {
+            let key_json = std::str::from_utf8(key_json).unwrap_or("\"\"");
+            let body = upsert_body_raw(
+                offset,
+                key_json,
+                std::str::from_utf8(payload).unwrap_or("null"),
+                false,
+            );
+            self.push(OutFrame::spliced_wire("UPSERT", wire.clone(), dseq, body));
+            return;
+        }
+        if !self.admit(FrameClass::Application) {
+            return;
+        }
+        let prefix = wire.upsert_prefix_bytes();
+        let mut dseq_buf = itoa::Buffer::new();
+        let dseq_digits = dseq_buf.format(dseq);
+        let frame_len = prefix.len() + dseq_digits.len() + 2 + tail_len;
+        ws_header(&mut self.buf, OPCODE_TEXT, frame_len);
+        self.buf.extend_from_slice(prefix);
+        self.buf.extend_from_slice(dseq_digits.as_bytes());
+        self.buf.extend_from_slice(b"\",");
+        let mut off_digits = itoa::Buffer::new();
+        append_upsert_change_tail(
+            &mut self.buf,
+            offset,
+            key_json,
+            payload,
+            None,
+            &mut off_digits,
+        );
+    }
+
     /// WebSocket PONG.
     pub fn push_pong(&mut self, payload: &[u8]) {
         if self.admit(FrameClass::Control) {
@@ -347,6 +392,16 @@ impl WsOut {
 
     pub fn frame_count(&self) -> usize {
         self.classes.len()
+    }
+
+    /// Serialized WebSocket bytes queued in `out` (tests only).
+    #[cfg(test)]
+    pub(crate) fn test_wire_bytes(&self) -> Vec<u8> {
+        let mut v = self.buf.clone();
+        for (_, body) in &self.large {
+            v.extend_from_slice(body.bytes());
+        }
+        v
     }
 
     /// Bytes waiting for the next write (copied and referenced bodies).

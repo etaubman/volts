@@ -4331,7 +4331,10 @@ impl Session {
         let n = frames.len() as u64;
         for f in frames {
             let chunk = matches!(f, PendingFrame::Rows { .. });
-            self.out.push(f.render());
+            match f {
+                PendingFrame::DirectReplay { .. } => f.emit_direct_replay(&mut self.out),
+                other => self.out.push(other.render()),
+            }
             if chunk || self.out.buffered_bytes() >= SEND_PENDING_FLUSH_BYTES {
                 // Loopback sockets rarely return Pending, so without this a large
                 // snapshot renders on one worker without yielding to other sessions.

@@ -76,7 +76,8 @@ const CHECKSUM_HEX: usize = 64;
 
 /// Cached wire prefix for one subscription generation through the opening `dseq` quote.
 #[derive(Debug)]
-pub(crate) struct SubscriptionWireIdentity {
+#[doc(hidden)]
+pub struct SubscriptionWireIdentity {
     delivery_sid: Arc<str>,
     sid_json: Arc<str>,
     #[allow(dead_code)]
@@ -163,6 +164,10 @@ impl SubscriptionWireIdentity {
         } else {
             &self.upsert_prefix
         }
+    }
+
+    pub(crate) fn upsert_prefix_bytes(&self) -> &[u8] {
+        &self.upsert_prefix
     }
 }
 
@@ -897,17 +902,43 @@ pub(crate) fn upsert_body_raw(
     wire_pool::freeze_utf8(buf, "\"data\":null}")
 }
 
-/// `prev`: `Some` for a delta; a non-zero value names the version the delta applies to.
-fn upsert_head(offset: u64, key_json: &str, prev: Option<u64>, extra: usize) -> Vec<u8> {
-    let mut buf: Vec<u8> = wire_pool::acquire(96 + key_json.len() + extra);
-    let mut off = itoa::Buffer::new();
-    let off = off.format(offset);
+/// Byte length of the shared UPSERT change tail (including `data` and closing `}`).
+pub(crate) fn upsert_change_tail_len(
+    offset: u64,
+    key_json_len: usize,
+    data_len: usize,
+    prev: Option<u64>,
+) -> usize {
+    let mut buf = Vec::with_capacity(64 + key_json_len + data_len);
+    let key_place = vec![b'x'; key_json_len];
+    let data_place = vec![b'y'; data_len];
+    append_upsert_change_tail(
+        &mut buf,
+        offset,
+        &key_place,
+        &data_place,
+        prev,
+        &mut itoa::Buffer::new(),
+    );
+    buf.len()
+}
+
+/// Append the shared UPSERT change object tail (after `dseq`) to `buf`.
+pub(crate) fn append_upsert_change_tail(
+    buf: &mut Vec<u8>,
+    offset: u64,
+    key_json: &[u8],
+    data: &[u8],
+    prev: Option<u64>,
+    offset_digits: &mut itoa::Buffer,
+) {
+    let off = offset_digits.format(offset).as_bytes();
     buf.extend_from_slice(b"\"p\":0,\"offset\":\"");
-    buf.extend_from_slice(off.as_bytes());
+    buf.extend_from_slice(off);
     buf.extend_from_slice(b"\",\"key\":");
-    buf.extend_from_slice(key_json.as_bytes());
+    buf.extend_from_slice(key_json);
     buf.extend_from_slice(b",\"version\":\"");
-    buf.extend_from_slice(off.as_bytes());
+    buf.extend_from_slice(off);
     if let Some(prev) = prev {
         if prev > 0 {
             buf.extend_from_slice(b"\",\"prev\":\"");
@@ -917,6 +948,76 @@ fn upsert_head(offset: u64, key_json: &str, prev: Option<u64>, extra: usize) -> 
     } else {
         buf.extend_from_slice(b"\",\"data\":");
     }
+    buf.extend_from_slice(data);
+    buf.push(b'}');
+}
+
+/// Prefix of [`append_upsert_change_tail`] before the JSON `data` payload.
+pub(crate) fn append_upsert_change_open(
+    buf: &mut Vec<u8>,
+    offset: u64,
+    key_json: &[u8],
+    prev: Option<u64>,
+    offset_digits: &mut itoa::Buffer,
+) {
+    let off = offset_digits.format(offset).as_bytes();
+    buf.extend_from_slice(b"\"p\":0,\"offset\":\"");
+    buf.extend_from_slice(off);
+    buf.extend_from_slice(b"\",\"key\":");
+    buf.extend_from_slice(key_json);
+    buf.extend_from_slice(b",\"version\":\"");
+    buf.extend_from_slice(off);
+    if let Some(prev) = prev {
+        if prev > 0 {
+            buf.extend_from_slice(b"\",\"prev\":\"");
+            buf.extend_from_slice(itoa::Buffer::new().format(prev).as_bytes());
+        }
+        buf.extend_from_slice(b"\",\"delta\":true,\"data\":");
+    } else {
+        buf.extend_from_slice(b"\",\"data\":");
+    }
+}
+
+/// Reusable buffer for JSON-escaped keys (`serde_json::to_writer`), cleared between keys.
+#[derive(Debug, Default)]
+pub(crate) struct JsonKeyEscapeBuf {
+    inner: Vec<u8>,
+    max_capacity: usize,
+}
+
+impl JsonKeyEscapeBuf {
+    pub(crate) fn new() -> Self {
+        Self {
+            inner: Vec::new(),
+            max_capacity: JSON_KEY_ESCAPE_MAX_CAPACITY,
+        }
+    }
+
+    /// JSON string form of `key` including quotes; reuses `inner` between calls.
+    pub(crate) fn escape(&mut self, key: &str) -> &[u8] {
+        self.inner.clear();
+        let _ = serde_json::to_writer(&mut self.inner, key);
+        if self.inner.capacity() > self.max_capacity {
+            self.inner.shrink_to(self.max_capacity);
+        }
+        &self.inner
+    }
+}
+
+/// After JSON escaping, retained capacity for the reusable key buffer.
+const JSON_KEY_ESCAPE_MAX_CAPACITY: usize = 8 * 1024;
+
+/// `prev`: `Some` for a delta; a non-zero value names the version the delta applies to.
+fn upsert_head(offset: u64, key_json: &str, prev: Option<u64>, extra: usize) -> Vec<u8> {
+    let mut buf: Vec<u8> = wire_pool::acquire(96 + key_json.len() + extra);
+    let mut offset_digits = itoa::Buffer::new();
+    append_upsert_change_open(
+        &mut buf,
+        offset,
+        key_json.as_bytes(),
+        prev,
+        &mut offset_digits,
+    );
     buf
 }
 
