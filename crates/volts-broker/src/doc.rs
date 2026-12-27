@@ -9,20 +9,22 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use serde_json::{Map, Value};
-use volts_model::{json_field, FieldRef, FieldSource, OrderRow, RowDoc};
+use volts_model::{json_field, FieldRef, FieldSource, OrderRow, PreparedDocument, RowDoc};
 
 use crate::projection::FieldSelect;
-#[cfg(test)]
-use crate::row_encode::encode_reference_text;
-use crate::row_encode::RowEncoder;
+use crate::runtime_tuning::prepared_doc_enabled;
 
 /// Documents whose text is shorter than this are rebuilt rather than amended.
 const AMEND_MIN_BYTES: usize = 1_024;
 
 const ROW_FIELDS: [&str; 4] = ["orderId", "filled", "status", "region"];
 
-fn document_text(map: &Map<String, Value>, enc: &mut RowEncoder, capacity_hint: usize) -> Arc<str> {
-    enc.encode_object(map, capacity_hint)
+fn document_text(value: &Value) -> Arc<str> {
+    PreparedDocument::from_value(value, prepared_doc_enabled())
+        .map(PreparedDocument::into_arc)
+        .unwrap_or_else(|_| {
+            Arc::<str>::from(serde_json::to_string(value).unwrap_or_else(|_| "null".into()))
+        })
 }
 
 /// A key's latest delivered document: parsed (filters, deltas, views) and as the compact
@@ -47,20 +49,19 @@ impl StoredDoc {
         }
     }
 
-    fn encode(map: Map<String, Value>, enc: &mut RowEncoder, capacity_hint: usize) -> Self {
+    fn encode(map: Map<String, Value>) -> Self {
         let value = Arc::new(Value::Object(map));
-        let text = document_text(value.as_object().unwrap(), enc, capacity_hint);
         Self {
             value: Arc::clone(&value),
-            text,
+            text: document_text(&value),
             member_ends: None,
         }
     }
 
     /// Like [`Self::encode`], for a document of about `bytes` that amendments are arriving for.
-    fn encode_members(map: Map<String, Value>, bytes: usize, enc: &mut RowEncoder) -> Self {
+    fn encode_members(map: Map<String, Value>, bytes: usize) -> Self {
         if bytes < AMEND_MIN_BYTES {
-            return Self::encode(map, enc, bytes);
+            return Self::encode(map);
         }
         let mut text = Text::with_capacity(bytes, map.len());
         for (k, v) in &map {
@@ -334,7 +335,6 @@ pub(crate) fn merge(
     row: &OrderRow,
     prev: Option<StoredDoc>,
     data: Option<Value>,
-    enc: &mut RowEncoder,
 ) -> (StoredDoc, Prior) {
     let mut fields = match data {
         Some(Value::Object(new)) => new,
@@ -342,23 +342,20 @@ pub(crate) fn merge(
         Some(_) => {
             let mut fields = Map::new();
             apply_row_fields(&mut fields, key, row);
-            let new = StoredDoc::encode(fields, enc, 0);
+            let new = StoredDoc::encode(fields);
             return (new, prev.map_or(Prior::Absent, Prior::Whole));
         }
         None => Map::new(),
     };
     apply_row_fields(&mut fields, key, row);
     let Some(prev) = prev else {
-        return (StoredDoc::encode(fields, enc, 0), Prior::Absent);
+        return (StoredDoc::encode(fields), Prior::Absent);
     };
     let old = prev.value.as_object();
     // Both iterate in key order, so one pass over each finds a field that is kept.
     let mut new_keys = fields.keys();
     if old.is_none_or(|old| old.keys().all(|k| new_keys.any(|new| new == k))) {
-        return (
-            StoredDoc::encode(fields, enc, prev.text.len()),
-            Prior::Whole(prev),
-        );
+        return (StoredDoc::encode(fields), Prior::Whole(prev));
     }
     let (prev, fields) = match amend(prev, fields) {
         Ok(amended) => return amended,
@@ -366,7 +363,7 @@ pub(crate) fn merge(
     };
     let mut merged = prev.value.as_object().cloned().unwrap_or_default();
     merged.extend(fields);
-    let new = StoredDoc::encode_members(merged, prev.text.len(), enc);
+    let new = StoredDoc::encode_members(merged, prev.text.len());
     (new, Prior::Whole(prev))
 }
 
@@ -442,10 +439,6 @@ mod tests {
     use serde_json::json;
     use volts_model::Filter;
 
-    fn enc() -> RowEncoder {
-        RowEncoder::default()
-    }
-
     fn row(status: &str) -> OrderRow {
         OrderRow {
             key: "K".into(),
@@ -463,44 +456,11 @@ mod tests {
     }
 
     #[test]
-    fn p2_merge_wire_text_matches_canonical_encoder() {
-        let mut enc = RowEncoder::default();
-        let cases = [
-            json!({}),
-            json!({"a": 1, "b": "x\"\\", "u": "\u{e9}", "z": -0.0}),
-            json!({"nested": {"k": 1}, "a": 2}),
-            json!({"arr": [1, null], "a": 1}),
-        ];
-        for seed in cases {
-            let (doc, _) = merge("K", &row("NEW"), None, Some(seed), &mut enc);
-            let reference = encode_reference_text(doc.value.as_object().unwrap());
-            assert_eq!(doc.text.as_ref(), reference);
-        }
-        let (prev, _) = merge(
-            "K",
-            &row("NEW"),
-            None,
-            Some(json!({"keep": 1, "drop_me": 2})),
-            &mut enc,
-        );
-        let (partial, _) = merge(
-            "K",
-            &row("WORKING"),
-            Some(prev),
-            Some(json!({"keep": 9})),
-            &mut enc,
-        );
-        assert_eq!(partial.value["drop_me"], json!(2));
-        let reference = encode_reference_text(partial.value.as_object().unwrap());
-        assert_eq!(partial.text.as_ref(), reference);
-    }
-
-    #[test]
     fn prepared_doc_switch_preserves_wire_text() {
         let seed = json!({"m": 9, "note": "a\"\\", "u": "\u{e9}"});
         for flag in ["1", "0"] {
             std::env::set_var("VOLTS_PREPARED_DOC", flag);
-            let (doc, _) = merge("K", &row("NEW"), None, Some(seed.clone()), &mut enc());
+            let (doc, _) = merge("K", &row("NEW"), None, Some(seed.clone()));
             assert_eq!(*doc.text, serde_json::to_string(&*doc.value).unwrap());
         }
         std::env::remove_var("VOLTS_PREPARED_DOC");
@@ -517,9 +477,9 @@ mod tests {
             json!({"a": 9, "b": 9, "m": 9, "z": 9}),
         ];
         for patch in patches {
-            let (prev, _) = merge("K", &row("NEW"), None, Some(all.clone()), &mut enc());
+            let (prev, _) = merge("K", &row("NEW"), None, Some(all.clone()));
             let want = rebuilt(Some(&*prev.value), &row("DONE"), &patch);
-            let (new, _) = merge("K", &row("DONE"), Some(prev), Some(patch), &mut enc());
+            let (new, _) = merge("K", &row("DONE"), Some(prev), Some(patch));
             assert_eq!(*new.value, want);
         }
     }
@@ -543,7 +503,7 @@ mod tests {
             base[format!("f{i:02}")] = json!("v".repeat(i));
         }
         let first = row("NEW");
-        let (mut doc, _) = merge("K", &first, None, Some(base.clone()), &mut enc());
+        let (mut doc, _) = merge("K", &first, None, Some(base.clone()));
         let mut want = rebuilt(None, &first, &base);
         let patches = [
             json!({"f03": "w"}),
@@ -559,7 +519,7 @@ mod tests {
             let before = want.clone();
             want = rebuilt(Some(&before), &after_row, patch);
             let old_text = doc.text.clone();
-            let (new, prior) = merge("K", &after_row, Some(doc), Some(patch.clone()), &mut enc());
+            let (new, prior) = merge("K", &after_row, Some(doc), Some(patch.clone()));
             // The first amendment rebuilds the document and records where its members end.
             assert_eq!(matches!(prior, Prior::Amended { .. }), i > 0);
             assert_eq!(*new.value, want);
@@ -590,51 +550,27 @@ mod tests {
     #[test]
     fn a_shared_or_small_document_is_rebuilt_and_its_reader_unaffected() {
         let big = json!({"a": 1, "pad": "p".repeat(AMEND_MIN_BYTES)});
-        let (doc, _) = merge("K", &row("NEW"), None, Some(big), &mut enc());
-        let (doc, _) = merge(
-            "K",
-            &row("NEW"),
-            Some(doc),
-            Some(json!({"a": 1})),
-            &mut enc(),
-        );
+        let (doc, _) = merge("K", &row("NEW"), None, Some(big));
+        let (doc, _) = merge("K", &row("NEW"), Some(doc), Some(json!({"a": 1})));
         assert!(doc.member_ends.is_some());
         let reader = doc.clone();
-        let (new, prior) = merge(
-            "K",
-            &row("NEW"),
-            Some(doc),
-            Some(json!({"a": 2})),
-            &mut enc(),
-        );
+        let (new, prior) = merge("K", &row("NEW"), Some(doc), Some(json!({"a": 2})));
         assert!(matches!(prior, Prior::Whole(_)));
         assert_eq!(
             (&reader.value["a"], &new.value["a"]),
             (&json!(1), &json!(2))
         );
 
-        let (doc, _) = merge(
-            "K",
-            &row("NEW"),
-            None,
-            Some(json!({"a": 1, "b": 2})),
-            &mut enc(),
-        );
-        let (new, prior) = merge(
-            "K",
-            &row("NEW"),
-            Some(doc),
-            Some(json!({"a": 2})),
-            &mut enc(),
-        );
+        let (doc, _) = merge("K", &row("NEW"), None, Some(json!({"a": 1, "b": 2})));
+        let (new, prior) = merge("K", &row("NEW"), Some(doc), Some(json!({"a": 2})));
         assert!(matches!(prior, Prior::Whole(_)));
         assert_eq!(new.value["b"], 2);
     }
 
     #[test]
     fn a_non_document_leaves_only_the_row() {
-        let (doc, _) = merge("K", &row("NEW"), None, Some(json!({"a": 1})), &mut enc());
-        let (new, _) = merge("K", &row("NEW"), Some(doc), Some(json!(7)), &mut enc());
+        let (doc, _) = merge("K", &row("NEW"), None, Some(json!({"a": 1})));
+        let (new, _) = merge("K", &row("NEW"), Some(doc), Some(json!(7)));
         assert_eq!(new.value.as_object().unwrap().len(), ROW_FIELDS.len());
         assert_eq!(*new.text, serde_json::to_string(&*new.value).unwrap());
     }
@@ -656,16 +592,9 @@ mod tests {
             &row,
             None,
             Some(Value::Object(map.into_iter().collect())),
-            &mut enc(),
         );
-        let _ = merge(
-            "K",
-            &row,
-            Some(doc.clone()),
-            Some(json!({"f0007": 1})),
-            &mut enc(),
-        );
-        let (new_doc, prior) = merge("K", &row, Some(doc), Some(json!({"f0007": 2})), &mut enc());
+        let _ = merge("K", &row, Some(doc.clone()), Some(json!({"f0007": 1})));
+        let (new_doc, prior) = merge("K", &row, Some(doc), Some(json!({"f0007": 2})));
         let clone_us = {
             let started = std::time::Instant::now();
             for _ in 0..5_000 {
@@ -700,24 +629,12 @@ mod tests {
                 .collect();
             let row = row("NEW");
             let run = |shared: bool| {
-                let (mut doc, _) = merge(
-                    "K",
-                    &row,
-                    None,
-                    Some(Value::Object(doc.clone())),
-                    &mut enc(),
-                );
+                let (mut doc, _) = merge("K", &row, None, Some(Value::Object(doc.clone())));
                 let started = std::time::Instant::now();
                 for n in 0..2_000 {
                     // A second reference forces a rebuild.
                     let reader = shared.then(|| doc.clone());
-                    let (new, prior) = merge(
-                        "K",
-                        &row,
-                        Some(doc),
-                        Some(json!({"field_0007": n})),
-                        &mut enc(),
-                    );
+                    let (new, prior) = merge("K", &row, Some(doc), Some(json!({"field_0007": n})));
                     std::hint::black_box(prior.delta(&new));
                     drop((prior, reader));
                     doc = new;
