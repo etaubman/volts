@@ -1,21 +1,10 @@
-//! Dedicated pinned execution loop for hot-topic commit lanes (issue #167, O1–O5).
+//! Dedicated per-topic owner thread vs shared runtime (issue #167, audit O1).
 
 use std::future::Future;
-use std::sync::atomic::AtomicUsize;
 use std::thread;
 
-#[cfg(not(test))]
-use std::sync::atomic::Ordering;
-#[cfg(not(test))]
-use std::sync::OnceLock;
-
-#[cfg(not(test))]
-use volts_instrument::discover_topology;
-
-use crate::runtime_tuning::{dedicated_topic_owner_enabled, topic_owner_pin_enabled};
-
-#[cfg_attr(test, allow(dead_code))]
-static NEXT_PIN_CPU: AtomicUsize = AtomicUsize::new(0);
+use crate::runtime_tuning::dedicated_topic_owner_enabled;
+use crate::thread_placement::pin_topic_owner_thread;
 
 /// Run `fut` on a private single-thread Tokio runtime in a new thread, or on the shared
 /// runtime when the dedicated owner experiment is disabled.
@@ -30,9 +19,7 @@ where
     thread::Builder::new()
         .name(truncate_thread_name(&thread_name))
         .spawn(move || {
-            if topic_owner_pin_enabled() {
-                pin_owner_thread();
-            }
+            pin_topic_owner_thread(&thread_name);
             let rt = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
@@ -50,39 +37,6 @@ fn truncate_thread_name(name: &str) -> String {
     name.chars().take(MAX).collect()
 }
 
-fn pin_owner_thread() {
-    let cpu = next_allowed_cpu();
-    #[cfg(target_os = "linux")]
-    {
-        let mut set: libc::cpu_set_t = unsafe { std::mem::zeroed() };
-        unsafe { libc::CPU_ZERO(&mut set) };
-        unsafe { libc::CPU_SET(cpu, &mut set) };
-        let _ = unsafe { libc::sched_setaffinity(0, std::mem::size_of_val(&set), &set) };
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = cpu;
-    }
-}
-
-fn next_allowed_cpu() -> usize {
-    #[cfg(not(test))]
-    {
-        static ALLOWED: OnceLock<Vec<u32>> = OnceLock::new();
-        let cpus = ALLOWED.get_or_init(|| discover_topology().allowed_cpus);
-        if cpus.is_empty() {
-            return 0;
-        }
-        let n = cpus.len();
-        let idx = NEXT_PIN_CPU.fetch_add(1, Ordering::Relaxed) % n;
-        cpus[idx] as usize
-    }
-    #[cfg(test)]
-    {
-        0
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::AtomicBool;
@@ -94,7 +48,6 @@ mod tests {
 
     use crate::config::BrokerConfig;
     use crate::engine::PreparedWrite;
-    use crate::runtime_tuning::TUNING_ENV_LOCK;
     use crate::server::{AppState, BrokerRuntime, QueuedWrite};
     fn state() -> AppState {
         BrokerRuntime::new(BrokerConfig::default())
@@ -116,7 +69,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     #[allow(clippy::await_holding_lock)]
     async fn dedicated_and_tokio_owner_paths_match_offsets() {
-        let _guard = TUNING_ENV_LOCK.lock().unwrap();
+        let _guard = crate::runtime_tuning::tuning_env_lock();
         const N: usize = 32;
         async fn run_load(dedicated: bool) -> u64 {
             if dedicated {
@@ -156,7 +109,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     #[allow(clippy::await_holding_lock)]
     async fn cold_topic_still_commits_while_dedicated_owner_drains_burst() {
-        let _guard = TUNING_ENV_LOCK.lock().unwrap();
+        let _guard = crate::runtime_tuning::tuning_env_lock();
         std::env::remove_var("VOLTS_DEDICATED_TOPIC_OWNER");
         let state = state();
         let hot = state.topics.engine_for(Some("fair-hot-o")).await.unwrap();
@@ -194,7 +147,7 @@ mod tests {
     #[tokio::test]
     #[allow(clippy::await_holding_lock)]
     async fn dedicated_spawn_commits_under_default_flags() {
-        let _guard = TUNING_ENV_LOCK.lock().unwrap();
+        let _guard = crate::runtime_tuning::tuning_env_lock();
         std::env::remove_var("VOLTS_DEDICATED_TOPIC_OWNER");
         let state = state();
         let engine = state.topics.engine_for(Some("rt")).await.unwrap();

@@ -26,7 +26,10 @@ pub use reference::{
     ExpressionEngine, FilterEvaluator, PortableFilterScan, StateMutationApplicator, TestHooks,
     TriBool,
 };
-pub use topology::{discover_topology, verify_x02, LatencyHistogram, TopologySnapshot};
+pub use topology::{
+    discover_cpu_layout, discover_topology, pin_thread_to_cpu, verify_x02, CpuLayout,
+    LatencyHistogram, LogicalCpuInfo, PhysicalCoreId, TopologySnapshot,
+};
 
 pub fn verify_x03() -> anyhow::Result<()> {
     channel::verify_x03()

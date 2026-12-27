@@ -29,6 +29,7 @@ struct RuntimeTuning {
     topic_owner_turn_max_items: usize,
     topic_owner_turn_max_bytes: usize,
     topic_owner_turn_max_hold: Duration,
+    topic_owner_post_run_yield: bool,
 }
 
 fn env_truthy_default_true(name: &str) -> bool {
@@ -56,14 +57,24 @@ fn env_u64_positive(name: &str) -> Option<u64> {
         .filter(|us| *us > 0)
 }
 
+fn env_truthy_or_default(name: &str, default: bool) -> bool {
+    match std::env::var(name).ok().as_deref().map(str::trim) {
+        None | Some("") => default,
+        Some("0") | Some("false") | Some("FALSE") | Some("no") | Some("off") => false,
+        Some("1") | Some("true") | Some("TRUE") | Some("yes") | Some("on") => true,
+        Some(other) => !other.eq_ignore_ascii_case("false") && other != "0",
+    }
+}
+
 fn load_runtime_tuning() -> RuntimeTuning {
+    let bounded_commit_runs = env_truthy_default_true("VOLTS_BOUNDED_COMMIT_RUNS");
     RuntimeTuning {
         ready_only_scheduling: env_truthy_default_true("VOLTS_READY_ONLY_SCHEDULING"),
         shared_foreground_budget: env_truthy_default_true("VOLTS_SHARED_FOREGROUND_BUDGET"),
         bounded_conflation_close: env_truthy_default_true("VOLTS_BOUNDED_CONFLATION_CLOSE"),
         bounded_conflation_min_keys: env_usize("VOLTS_BOUNDED_CONFLATION_MIN_KEYS", 65_536),
         conflation_close_slice: env_usize("VOLTS_CONFLATION_CLOSE_SLICE", 1024),
-        bounded_commit_runs: env_truthy_default_true("VOLTS_BOUNDED_COMMIT_RUNS"),
+        bounded_commit_runs,
         commit_run_max_items: env_usize("VOLTS_COMMIT_RUN_MAX_ITEMS", 16),
         commit_run_max_hold: Duration::from_micros(
             env_u64_positive("VOLTS_COMMIT_RUN_MAX_HOLD_US").unwrap_or(500),
@@ -82,6 +93,10 @@ fn load_runtime_tuning() -> RuntimeTuning {
         topic_owner_turn_max_bytes: env_usize("VOLTS_TOPIC_OWNER_TURN_MAX_BYTES", 128 * 1024),
         topic_owner_turn_max_hold: Duration::from_micros(
             env_u64_positive("VOLTS_TOPIC_OWNER_TURN_MAX_US").unwrap_or(50),
+        ),
+        topic_owner_post_run_yield: env_truthy_or_default(
+            "VOLTS_TOPIC_OWNER_POST_RUN_YIELD",
+            bounded_commit_runs,
         ),
     }
 }
@@ -182,6 +197,11 @@ pub(crate) fn topic_owner_turn_max_hold() -> Duration {
     with_tuning(|t| t.topic_owner_turn_max_hold)
 }
 
+/// Yield the topic owner after a fused drain when the hold budget is exhausted.
+pub(crate) fn topic_owner_post_run_yield() -> bool {
+    with_tuning(|t| t.topic_owner_post_run_yield)
+}
+
 /// Coalesce contiguous frames already waiting on the session writer before flush (D3).
 pub(crate) fn ws_ready_prefix_batch() -> bool {
     with_tuning(|t| t.ws_ready_prefix_batch)
@@ -221,12 +241,19 @@ pub(crate) static TUNING_ENV_LOCK: std::sync::LazyLock<std::sync::Mutex<()>> =
     std::sync::LazyLock::new(|| std::sync::Mutex::new(()));
 
 #[cfg(test)]
+pub(crate) fn tuning_env_lock() -> std::sync::MutexGuard<'static, ()> {
+    TUNING_ENV_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn prepared_doc_defaults_on() {
-        let _guard = TUNING_ENV_LOCK.lock().unwrap();
+        let _guard = tuning_env_lock();
         std::env::remove_var("VOLTS_PREPARED_DOC");
         assert!(prepared_doc_enabled());
         std::env::set_var("VOLTS_PREPARED_DOC", "off");
@@ -236,7 +263,7 @@ mod tests {
 
     #[test]
     fn dedicated_topic_owner_defaults_on() {
-        let _guard = TUNING_ENV_LOCK.lock().unwrap();
+        let _guard = tuning_env_lock();
         std::env::remove_var("VOLTS_DEDICATED_TOPIC_OWNER");
         assert!(dedicated_topic_owner_enabled());
         std::env::set_var("VOLTS_DEDICATED_TOPIC_OWNER", "0");
@@ -246,7 +273,7 @@ mod tests {
 
     #[test]
     fn topic_owner_turn_tuning_defaults() {
-        let _guard = TUNING_ENV_LOCK.lock().unwrap();
+        let _guard = tuning_env_lock();
         std::env::remove_var("VOLTS_TOPIC_OWNER_TURN_MAX_ITEMS");
         std::env::remove_var("VOLTS_TOPIC_OWNER_TURN_MAX_BYTES");
         std::env::remove_var("VOLTS_TOPIC_OWNER_TURN_MAX_US");
@@ -258,7 +285,7 @@ mod tests {
 
     #[test]
     fn topic_owner_turn_tuning_honors_explicit_env() {
-        let _guard = TUNING_ENV_LOCK.lock().unwrap();
+        let _guard = tuning_env_lock();
         std::env::set_var("VOLTS_TOPIC_OWNER_TURN_MAX_ITEMS", "16");
         std::env::set_var("VOLTS_TOPIC_OWNER_TURN_MAX_BYTES", "65536");
         std::env::set_var("VOLTS_TOPIC_OWNER_TURN_MAX_US", "25");
@@ -275,7 +302,7 @@ mod tests {
 
     #[test]
     fn commit_run_tuning_defaults_match_legacy_lane_width() {
-        let _guard = TUNING_ENV_LOCK.lock().unwrap();
+        let _guard = tuning_env_lock();
         std::env::remove_var("VOLTS_BOUNDED_COMMIT_RUNS");
         std::env::remove_var("VOLTS_COMMIT_RUN_MAX_ITEMS");
         std::env::remove_var("VOLTS_COMMIT_RUN_MAX_HOLD_US");
@@ -285,8 +312,36 @@ mod tests {
     }
 
     #[test]
+    fn dedicated_owner_flag_does_not_change_work_grouping_knobs() {
+        let _guard = tuning_env_lock();
+        std::env::set_var("VOLTS_TOPIC_OWNER_RECV_MAX_ITEMS", "9");
+        std::env::set_var("VOLTS_TOPIC_OWNER_TURN_MAX_ITEMS", "10");
+        std::env::set_var("VOLTS_TOPIC_OWNER_TURN_MAX_BYTES", "2048");
+        std::env::set_var("VOLTS_TOPIC_OWNER_TURN_MAX_US", "33");
+        std::env::set_var("VOLTS_TOPIC_OWNER_POST_RUN_YIELD", "0");
+        std::env::remove_var("VOLTS_DEDICATED_TOPIC_OWNER");
+        assert_eq!(topic_owner_recv_max_items(), 9);
+        assert_eq!(topic_owner_turn_max_items(), 10);
+        assert_eq!(topic_owner_turn_max_bytes(), 2048);
+        assert_eq!(topic_owner_turn_max_hold(), Duration::from_micros(33));
+        assert!(!topic_owner_post_run_yield());
+        std::env::set_var("VOLTS_DEDICATED_TOPIC_OWNER", "0");
+        assert_eq!(topic_owner_recv_max_items(), 9);
+        assert_eq!(topic_owner_turn_max_items(), 10);
+        assert_eq!(topic_owner_turn_max_bytes(), 2048);
+        assert_eq!(topic_owner_turn_max_hold(), Duration::from_micros(33));
+        assert!(!topic_owner_post_run_yield());
+        std::env::remove_var("VOLTS_TOPIC_OWNER_RECV_MAX_ITEMS");
+        std::env::remove_var("VOLTS_TOPIC_OWNER_TURN_MAX_ITEMS");
+        std::env::remove_var("VOLTS_TOPIC_OWNER_TURN_MAX_BYTES");
+        std::env::remove_var("VOLTS_TOPIC_OWNER_TURN_MAX_US");
+        std::env::remove_var("VOLTS_TOPIC_OWNER_POST_RUN_YIELD");
+        std::env::remove_var("VOLTS_DEDICATED_TOPIC_OWNER");
+    }
+
+    #[test]
     fn commit_run_tuning_reads_env_independently() {
-        let _guard = TUNING_ENV_LOCK.lock().unwrap();
+        let _guard = tuning_env_lock();
         std::env::set_var("VOLTS_BOUNDED_COMMIT_RUNS", "0");
         std::env::set_var("VOLTS_COMMIT_RUN_MAX_ITEMS", "7");
         std::env::set_var("VOLTS_COMMIT_RUN_MAX_HOLD_US", "42");

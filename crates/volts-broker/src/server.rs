@@ -61,8 +61,9 @@ use crate::projection::FieldSelect;
 use crate::reader_isolation::ReaderIsolation;
 use crate::replication::ReplicationState;
 use crate::runtime_tuning::{
-    dedicated_topic_owner_enabled, topic_owner_turn_max_bytes, topic_owner_turn_max_items,
-    ws_ready_prefix_batch,
+    dedicated_topic_owner_enabled, topic_owner_pin_enabled, topic_owner_post_run_yield,
+    topic_owner_recv_max_items, topic_owner_turn_max_bytes, topic_owner_turn_max_hold,
+    topic_owner_turn_max_items, ws_ready_prefix_batch,
 };
 use crate::service_state::ServiceState;
 use crate::stage_trace::StageTraceHub;
@@ -1008,6 +1009,16 @@ async fn admin_diagnostics(State(state): State<AppState>) -> Json<Value> {
         "runtimeOk": runtime_ok,
         "tlsRequired": state.runtime_profile == volts_policy::RuntimeProfile::ProdHardened,
         "serviceSnapshotSkipped": state.counters.service_snapshot_skipped.load(Ordering::Relaxed),
+        "threadPlacement": crate::thread_placement::placement_diagnostics_json(),
+        "topicOwnerWorkGrouping": json!({
+            "dedicatedTopicOwner": dedicated_topic_owner_enabled(),
+            "recvMaxItems": topic_owner_recv_max_items(),
+            "turnMaxItems": topic_owner_turn_max_items(),
+            "turnMaxBytes": topic_owner_turn_max_bytes(),
+            "turnMaxHoldUs": topic_owner_turn_max_hold().as_micros(),
+            "postRunYield": topic_owner_post_run_yield(),
+            "pinRequested": topic_owner_pin_enabled(),
+        }),
         "wave10BackendMonitor": serde_json::to_value(&monitor).unwrap_or(json!({})),
     }))
 }
@@ -1521,7 +1532,7 @@ pub(crate) struct QueuedWrite {
 }
 
 fn commit_hold_write_cap() -> usize {
-    if dedicated_topic_owner_enabled() {
+    if crate::runtime_tuning::bounded_commit_runs() {
         topic_owner_turn_max_items()
     } else {
         usize::MAX
@@ -1529,7 +1540,7 @@ fn commit_hold_write_cap() -> usize {
 }
 
 fn commit_hold_byte_cap() -> usize {
-    if dedicated_topic_owner_enabled() {
+    if crate::runtime_tuning::bounded_commit_runs() {
         topic_owner_turn_max_bytes()
     } else {
         MAX_HOLD_BYTES

@@ -1967,6 +1967,11 @@ async fn main() {
         let probe = Broker::spawn(&exe, &cli.memory_profile, None, vec![]);
         env["pinning"]["brokerCpusEffective"] =
             json!(env_info::cpus_allowed(&probe.pid().to_string()));
+        if let Some(diag) = http_get_json(&probe.admin, "/admin/v1/diagnostics") {
+            if let Some(placement) = diag.get("threadPlacement") {
+                env["pinning"]["brokerThreadPlacement"] = placement.clone();
+            }
+        }
     }
     let write_env = |env: &Value| {
         if let Some(p) = &cli.env_json {
