@@ -18,7 +18,7 @@ window.VOLTS_CONTENT = {
     "lab": [
       "Get started",
       "terminal",
-      "Message lab"
+      "Playground"
     ],
     "concepts": [
       "Get started",
@@ -40,10 +40,30 @@ window.VOLTS_CONTENT = {
       "database",
       "Snapshots and fan-out"
     ],
+    "guarantees": [
+      "Reliability",
+      "shield",
+      "Guarantees and limitations"
+    ],
     "recovery": [
-      "Architecture",
-      "database",
+      "Reliability",
+      "shield",
       "Storage and failover"
+    ],
+    "durability": [
+      "Reliability",
+      "shield",
+      "Durability and restart"
+    ],
+    "reconnect": [
+      "Reliability",
+      "shield",
+      "Replay and recovery"
+    ],
+    "clustering": [
+      "Reliability",
+      "shield",
+      "Replication and failover"
     ],
     "publishing": [
       "Messaging",
@@ -59,11 +79,6 @@ window.VOLTS_CONTENT = {
       "Messaging",
       "live-stream",
       "Filters"
-    ],
-    "reconnect": [
-      "Messaging",
-      "live-stream",
-      "Replay and recovery"
     ],
     "views": [
       "Messaging",
@@ -101,8 +116,8 @@ window.VOLTS_CONTENT = {
       "Binary frames"
     ],
     "performance": [
-      "Developers",
-      "subscriber",
+      "Performance",
+      "chart",
       "Performance benchmarks"
     ],
     "console": [
@@ -124,16 +139,6 @@ window.VOLTS_CONTENT = {
       "Operate Volts",
       "broker",
       "Health and metrics"
-    ],
-    "durability": [
-      "Operate Volts",
-      "broker",
-      "Durability and restart"
-    ],
-    "clustering": [
-      "Operate Volts",
-      "broker",
-      "Replication and failover"
     ],
     "incidents": [
       "Operate Volts",

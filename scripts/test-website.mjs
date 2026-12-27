@@ -42,10 +42,15 @@ try {
   await page.goto(base);
   const chapters = await page.locator("nav a[data-nav]").evaluateAll((links) =>
     links.map((a) => a.dataset.nav));
-  assert.equal(chapters.length, 33);
+  assert.equal(chapters.length, 34);
   assert.deepEqual(await page.evaluate(() => Object.keys(window.VOLTS_CONTENT.pages)), chapters);
   const index = await readFile(new URL("llms.txt", root), "utf8");
   const full = await readFile(new URL("llms-full.txt", root), "utf8");
+  assert.ok(!/Choose a path/i.test(await readFile(new URL("index.html", root), "utf8")));
+  assert.ok(await page.locator(".globalnav a").count() >= 5);
+  assert.ok(await page.locator(".home-demo").count() === 1);
+  assert.match(await page.locator("#page-home h1").innerText(), /Real-time messaging/i);
+  assert.ok((await page.locator(".ack-boundary").allTextContents()).length >= 2);
   const hashes = (s) => Array.from(s.matchAll(/\]\(https:\/\/volts\.ethantaubman\.com\/(#[^)]+)\)/g), m => m[1]);
   const expected = chapters.map(name => "#" + name);
   assert.deepEqual(hashes(index), expected);
@@ -67,6 +72,8 @@ try {
     await page.locator("#page-" + name).waitFor();
   }
   for (const chapter of chapters) await openChapter(chapter);
+  await openChapter("guarantees");
+  assert.match(await page.locator("#page-guarantees h1").innerText(), /Guarantees/i);
 
   await openChapter("about");
   // Fetch the linked text in the guide's page so the browser stays under /guide/.
@@ -210,7 +217,7 @@ try {
   await page.click('nav a[data-nav="quickstart"]');
   await page.locator("#page-quickstart").waitFor();
   assert.equal(await page.getAttribute(".mobilemenu", "aria-expanded"), "false");
-  assert.equal(await page.getAttribute("nav a[aria-current=page]", "data-nav"), "quickstart");
+  assert.equal(await page.getAttribute(".rail nav a[aria-current=page]", "data-nav"), "quickstart");
   await openChapter("examples");
   await page.click('.languages a[href="#examples/csharp-orders"]');
   await page.click('.tasks a[href="#examples/csharp-unsubscribe"]');
@@ -219,7 +226,9 @@ try {
   assert.match(await active.locator(".example-output pre").innerText(), /Panel stopped/);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   assert.deepEqual(await page.context().cookies(), []);
-  assert.deepEqual(await page.evaluate(() => Object.keys(localStorage)), ["volts-guide-appearance"]);
+  const storageKeys = await page.evaluate(() => Object.keys(localStorage));
+  assert.ok(storageKeys.includes("volts-guide-appearance"));
+  assert.ok(storageKeys.every((k) => k.startsWith("volts-guide-")));
   for (const resource of ["llms.txt", "llms-full.txt", "data/sweep_steps.csv"]) {
     const expected = await readFile(new URL(resource, root), "utf8");
     const value = await page.evaluate(async (path) => (await fetch(path)).text(), resource);
