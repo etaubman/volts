@@ -1396,7 +1396,7 @@ impl HoldBudget {
         self.refusals.load(Ordering::Relaxed)
     }
 
-    fn try_reserve(&self, bytes: usize) -> bool {
+    pub(crate) fn try_reserve(&self, bytes: usize) -> bool {
         let limit = self.limit();
         let mut used = self.used.load(Ordering::Relaxed);
         loop {
@@ -1418,7 +1418,7 @@ impl HoldBudget {
         }
     }
 
-    fn release(&self, bytes: usize) {
+    pub(crate) fn release(&self, bytes: usize) {
         let _ = self
             .used
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |u| {
