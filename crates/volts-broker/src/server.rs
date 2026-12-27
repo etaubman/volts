@@ -2046,99 +2046,164 @@ pub(crate) async fn handle_socket(ws: WsStream, state: AppState) {
     let mut fenced = s.state.replication.subscribe_fence();
 
     loop {
-        tokio::select! {
-            _ = tokio::time::sleep_until(s.hello_deadline), if !s.active => {
-                s.state.counters.auth.hello_timeouts.fetch_add(1, Ordering::Relaxed);
-                let err = json!({"op":"ERROR","code":"HELLO_TIMEOUT","retryable":true,
-                    "message":"no HELLO before the handshake deadline"});
-                s.feed_value(&err).await;
-                s.close(1008).await;
-                break;
-            }
-            changed = fenced.changed() => {
-                if changed.is_err() || !*fenced.borrow() {
-                    continue;
-                }
-                // A newer leader took over: send clients there instead of serving stale state.
-                s.flush_publish_barrier().await;
-                if let Some(err) = s.state.replication.write_rejection("0") {
+        if s.strict_receipt || s.strict_pending.has_pending() {
+            tokio::select! {
+                _ = tokio::time::sleep_until(s.hello_deadline), if !s.active => {
+                    s.state.counters.auth.hello_timeouts.fetch_add(1, Ordering::Relaxed);
+                    let err = json!({"op":"ERROR","code":"HELLO_TIMEOUT","retryable":true,
+                        "message":"no HELLO before the handshake deadline"});
                     s.feed_value(&err).await;
-                }
-                s.close(1000).await;
-                break;
-            }
-            changed = auth_rx.changed() => {
-                if changed.is_err() {
-                    continue;
-                }
-                let revision = *auth_rx.borrow_and_update();
-                if s.enforce_auth(revision).await == Flow::Close {
+                    s.close(1008).await;
                     break;
                 }
-            }
-            _ = slow_kick.notify.notified() => {
-                s.begin_slow_close(slow_kick.take()).await;
-            }
-            _ = heartbeat.tick(), if s.active => {
-                if s.heartbeat_frame.is_none() {
-                    let hb = json!({"op":"HEARTBEAT","sessionId": s.session_id, "generation": s.state.generation});
-                    s.heartbeat_frame = Some(OutFrame::from_value(&hb));
+                changed = fenced.changed() => {
+                    if changed.is_err() || !*fenced.borrow() {
+                        continue;
+                    }
+                    // A newer leader took over: send clients there instead of serving stale state.
+                    s.flush_publish_barrier().await;
+                    if let Some(err) = s.state.replication.write_rejection("0") {
+                        s.feed_value(&err).await;
+                    }
+                    s.close(1000).await;
+                    break;
                 }
-                if let Some(ref hb) = s.heartbeat_frame {
-                    s.out.push(hb.clone());
+                changed = auth_rx.changed() => {
+                    if changed.is_err() {
+                        continue;
+                    }
+                    let revision = *auth_rx.borrow_and_update();
+                    if s.enforce_auth(revision).await == Flow::Close {
+                        break;
+                    }
+                }
+                _ = slow_kick.notify.notified() => {
+                    s.begin_slow_close(slow_kick.take()).await;
+                }
+                _ = heartbeat.tick(), if s.active => {
+                    if s.heartbeat_frame.is_none() {
+                        let hb = json!({"op":"HEARTBEAT","sessionId": s.session_id, "generation": s.state.generation});
+                        s.heartbeat_frame = Some(OutFrame::from_value(&hb));
+                    }
+                    if let Some(ref hb) = s.heartbeat_frame {
+                        s.out.push(hb.clone());
+                        s.flush().await;
+                    }
+                }
+                frame = s.delivery_rx.recv(), if s.slow_close.is_none() => {
+                    let Some(frame) = frame else { break };
+                    if !s.active { continue; }
+                    s.deliver(frame).await;
+                }
+                Some(done) = s.preparing.join_next(), if !s.preparing.is_empty() => {
+                    s.prepared(done).await;
                     s.flush().await;
                 }
-            }
-            frame = s.delivery_rx.recv(), if s.slow_close.is_none() => {
-                let Some(frame) = frame else { break };
-                if !s.active { continue; }
-                s.deliver(frame).await;
-            }
-            Some(done) = s.preparing.join_next(), if !s.preparing.is_empty() => {
-                s.prepared(done).await;
-                s.flush().await;
-            }
-            () = next_catch_up(&mut s.catching_up), if !s.catching_up.is_empty() => {
-                s.catch_up_step().await;
-                s.deliver_critical().await;
-                tokio::task::yield_now().await;
-                // This branch is ready most of the time: requests get their turn between its
-                // steps.
-                if let Some(msg) = s.ws.next().now_or_never() {
+                () = next_catch_up(&mut s.catching_up), if !s.catching_up.is_empty() => {
+                    s.catch_up_step().await;
+                    s.deliver_critical().await;
+                    tokio::task::yield_now().await;
+                    if let Some(msg) = s.ws.next().now_or_never() {
+                        if s.inbound_turn(msg).await == Flow::Close {
+                            break;
+                        }
+                    }
+                }
+                () = async {
+                    if let (Some(lane), Some(deadline)) = (
+                        s.strict_pending.head_lane(),
+                        s.strict_pending.head_deadline(),
+                    ) {
+                        crate::strict_receipt::wait_receipt_progress(&lane, deadline).await;
+                    } else {
+                        std::future::pending::<()>().await;
+                    }
+                }, if s.strict_pending.has_pending() => {
+                    s.advance_strict_pending_head().await;
+                }
+                _ = async {
+                    if let Some(deadline) = s.strict_pending.head_deadline() {
+                        tokio::time::sleep_until(deadline).await;
+                    } else {
+                        std::future::pending::<()>().await;
+                    }
+                }, if s.strict_pending.has_waiting() => {
+                    s.advance_strict_pending_head().await;
+                }
+                msg = s.ws.next(), if !s.strict_pending.is_full() => {
                     if s.inbound_turn(msg).await == Flow::Close {
                         break;
                     }
                 }
             }
-            () = async {
-                if let (Some(lane), Some(deadline)) = (
-                    s.strict_pending.head_lane(),
-                    s.strict_pending.head_deadline(),
-                ) {
-                    crate::strict_receipt::wait_receipt_progress(
-                        &lane,
-                        deadline,
-                        std::future::pending::<()>(),
-                    )
-                    .await;
-                } else {
-                    std::future::pending::<()>().await;
-                }
-            }, if s.strict_pending.has_pending() => {
-                s.advance_strict_pending_head(false).await;
-            }
-            _ = async {
-                if let Some(deadline) = s.strict_pending.head_deadline() {
-                    tokio::time::sleep_until(deadline).await;
-                } else {
-                    std::future::pending::<()>().await;
-                }
-            }, if s.strict_pending.has_waiting() => {
-                s.advance_strict_pending_head(false).await;
-            }
-            msg = s.ws.next(), if !s.strict_pending.is_full() => {
-                if s.inbound_turn(msg).await == Flow::Close {
+        } else {
+            tokio::select! {
+                _ = tokio::time::sleep_until(s.hello_deadline), if !s.active => {
+                    s.state.counters.auth.hello_timeouts.fetch_add(1, Ordering::Relaxed);
+                    let err = json!({"op":"ERROR","code":"HELLO_TIMEOUT","retryable":true,
+                        "message":"no HELLO before the handshake deadline"});
+                    s.feed_value(&err).await;
+                    s.close(1008).await;
                     break;
+                }
+                changed = fenced.changed() => {
+                    if changed.is_err() || !*fenced.borrow() {
+                        continue;
+                    }
+                    s.flush_publishes().await;
+                    if let Some(err) = s.state.replication.write_rejection("0") {
+                        s.feed_value(&err).await;
+                    }
+                    s.close(1000).await;
+                    break;
+                }
+                changed = auth_rx.changed() => {
+                    if changed.is_err() {
+                        continue;
+                    }
+                    let revision = *auth_rx.borrow_and_update();
+                    if s.enforce_auth(revision).await == Flow::Close {
+                        break;
+                    }
+                }
+                _ = slow_kick.notify.notified() => {
+                    s.begin_slow_close(slow_kick.take()).await;
+                }
+                _ = heartbeat.tick(), if s.active => {
+                    if s.heartbeat_frame.is_none() {
+                        let hb = json!({"op":"HEARTBEAT","sessionId": s.session_id, "generation": s.state.generation});
+                        s.heartbeat_frame = Some(OutFrame::from_value(&hb));
+                    }
+                    if let Some(ref hb) = s.heartbeat_frame {
+                        s.out.push(hb.clone());
+                        s.flush().await;
+                    }
+                }
+                frame = s.delivery_rx.recv(), if s.slow_close.is_none() => {
+                    let Some(frame) = frame else { break };
+                    if !s.active { continue; }
+                    s.deliver(frame).await;
+                }
+                Some(done) = s.preparing.join_next(), if !s.preparing.is_empty() => {
+                    s.prepared(done).await;
+                    s.flush().await;
+                }
+                () = next_catch_up(&mut s.catching_up), if !s.catching_up.is_empty() => {
+                    s.catch_up_step().await;
+                    s.deliver_critical().await;
+                    tokio::task::yield_now().await;
+                    // This branch is ready most of the time: requests get their turn between its
+                    // steps.
+                    if let Some(msg) = s.ws.next().now_or_never() {
+                        if s.inbound_turn(msg).await == Flow::Close {
+                            break;
+                        }
+                    }
+                }
+                msg = s.ws.next() => {
+                    if s.inbound_turn(msg).await == Flow::Close {
+                        break;
+                    }
                 }
             }
         }
@@ -2973,11 +3038,29 @@ impl Session {
 
     async fn drain_all_strict_pending(&mut self) {
         while !self.strict_pending.is_empty() {
-            self.advance_strict_pending_head(true).await;
+            self.await_strict_pending_head_progress().await;
+            self.advance_strict_pending_head().await;
         }
     }
 
-    async fn advance_strict_pending_head(&mut self, force: bool) {
+    async fn await_strict_pending_head_progress(&mut self) {
+        while self
+            .strict_pending
+            .peek_front_status()
+            .is_some_and(|s| s == crate::strict_receipt::StrictRunStatus::Waiting)
+        {
+            let (Some(lane), Some(deadline)) = (
+                self.strict_pending.head_lane(),
+                self.strict_pending.head_deadline(),
+            ) else {
+                break;
+            };
+            self.wait_strict_receipt_with_delivery(&lane, deadline)
+                .await;
+        }
+    }
+
+    async fn advance_strict_pending_head(&mut self) {
         if self.strict_pending.is_empty() {
             return;
         }
@@ -2985,7 +3068,7 @@ impl Session {
             .strict_pending
             .peek_front_status()
             .unwrap_or(crate::strict_receipt::StrictRunStatus::Ready);
-        if status == crate::strict_receipt::StrictRunStatus::Waiting && !force {
+        if status == crate::strict_receipt::StrictRunStatus::Waiting {
             return;
         }
         let Some(mut run) = self.strict_pending.pop_front() else {
@@ -3152,12 +3235,37 @@ impl Session {
                 }
                 return timeouts;
             }
-            crate::strict_receipt::wait_receipt_progress(lane, deadline, async {
-                if let Some(frame) = self.delivery_rx.recv().await {
-                    self.deliver(frame).await;
+            self.wait_strict_receipt_with_delivery(lane, deadline).await;
+        }
+    }
+
+    /// Await WAL receipt progress while pumping at most one delivery frame per select turn.
+    async fn wait_strict_receipt_with_delivery(
+        &mut self,
+        lane: &Arc<DurableLane>,
+        deadline: Instant,
+    ) {
+        let progress = lane.receipt_progress().notified();
+        tokio::pin!(progress);
+        progress.as_mut().enable();
+        let mut wake = Instant::now() + Duration::from_millis(50);
+        loop {
+            if Instant::now() >= deadline {
+                return;
+            }
+            wake = wake.min(deadline);
+            tokio::select! {
+                biased;
+                _ = &mut progress => return,
+                _ = tokio::time::sleep_until(wake) => {
+                    wake = Instant::now() + Duration::from_millis(50);
                 }
-            })
-            .await;
+                frame = self.delivery_rx.recv() => {
+                    if let Some(frame) = frame {
+                        self.deliver(frame).await;
+                    }
+                }
+            }
         }
     }
 
@@ -3247,7 +3355,8 @@ impl Session {
         if pipeline_ok && receipt_floors.iter().any(Option::is_some) {
             if let Some(lane) = lane_durable.clone() {
                 while self.strict_pending.is_full() {
-                    self.advance_strict_pending_head(true).await;
+                    self.await_strict_pending_head_progress().await;
+                    self.advance_strict_pending_head().await;
                 }
                 if !self.strict_pending.is_full() {
                     let install_progress =

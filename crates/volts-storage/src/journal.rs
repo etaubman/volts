@@ -54,6 +54,22 @@ pub fn wal_entry_encoding_from_env() -> WalEntryEncoding {
     })
 }
 
+fn strict_sync_batch_from_env() -> u64 {
+    std::env::var("VOLTS_WAL_STRICT_SYNC_BATCH")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .filter(|n| *n > 0)
+        .unwrap_or(256)
+}
+
+fn strict_sync_max_wait_from_env() -> Duration {
+    let us = std::env::var("VOLTS_WAL_STRICT_SYNC_MAX_WAIT_US")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(500);
+    Duration::from_micros(us.max(1))
+}
+
 /// Serde-backed reference encoding (oracle for byte identity).
 fn encode_wal_entry_reference(
     entry: &JournalEntryRef<'_>,
@@ -253,6 +269,8 @@ pub struct JournalWriter {
     strict_demand_uncovered: u64,
     /// When the oldest uncovered strict demand was recorded.
     strict_demand_since: Option<Instant>,
+    strict_sync_batch: u64,
+    strict_sync_max_wait: Duration,
 }
 
 #[derive(Debug)]
@@ -505,6 +523,8 @@ impl JournalWriter {
             strict_demand_high: 0,
             strict_demand_uncovered: 0,
             strict_demand_since: None,
+            strict_sync_batch: strict_sync_batch_from_env(),
+            strict_sync_max_wait: strict_sync_max_wait_from_env(),
         })
     }
 
@@ -513,22 +533,6 @@ impl JournalWriter {
             Some((through, _)) => self.synced_offset.max(through),
             None => self.synced_offset,
         }
-    }
-
-    fn strict_sync_batch_threshold() -> u64 {
-        std::env::var("VOLTS_WAL_STRICT_SYNC_BATCH")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .filter(|n| *n > 0)
-            .unwrap_or(256)
-    }
-
-    fn strict_sync_max_wait() -> Duration {
-        let us = std::env::var("VOLTS_WAL_STRICT_SYNC_MAX_WAIT_US")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(500);
-        Duration::from_micros(us.max(1))
     }
 
     /// Record strict durable demand through `max_offset` for `count` journal entries.
@@ -547,8 +551,8 @@ impl JournalWriter {
         if self.in_flight.is_some() {
             return false;
         }
-        let batch = Self::strict_sync_batch_threshold();
-        let max_wait = Self::strict_sync_max_wait();
+        let batch = self.strict_sync_batch;
+        let max_wait = self.strict_sync_max_wait;
         let due = self.strict_demand_uncovered >= batch
             || self
                 .strict_demand_since
@@ -788,9 +792,9 @@ impl JournalWriter {
         if self.in_flight.is_some() || self.poisoned.is_some() {
             return false;
         }
-        let strict_wait = Self::strict_sync_max_wait();
+        let strict_wait = self.strict_sync_max_wait;
         let strict_due = self.strict_demand_uncovered > 0
-            && (self.strict_demand_uncovered >= Self::strict_sync_batch_threshold()
+            && (self.strict_demand_uncovered >= self.strict_sync_batch
                 || self
                     .strict_demand_since
                     .is_some_and(|t| t.elapsed() >= strict_wait));
@@ -878,9 +882,9 @@ impl JournalWriter {
             return Ok(None);
         }
         self.write_buffered()?;
-        let strict_wait = Self::strict_sync_max_wait();
+        let strict_wait = self.strict_sync_max_wait;
         let strict_due = self.strict_demand_uncovered > 0
-            && (self.strict_demand_uncovered >= Self::strict_sync_batch_threshold()
+            && (self.strict_demand_uncovered >= self.strict_sync_batch
                 || self
                     .strict_demand_since
                     .is_some_and(|t| t.elapsed() >= strict_wait));

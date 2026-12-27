@@ -5578,6 +5578,7 @@ fn flush_all_shared_fanout_slots(
     if fanout.skip_idle_flush() {
         #[cfg(test)]
         crate::shared_ordered_fanout::fanout_test_hooks::note_flush_sweep_skipped();
+        fanout.finish_flush_sweep();
         return;
     }
     #[cfg(test)]
@@ -6653,10 +6654,9 @@ mod tests {
                 fanout_test_hooks::FLUSH_SWEEP_SKIPS.load(Ordering::Relaxed) >= 1,
                 "idle fanout must record at least one skipped sweep"
             );
-            assert_eq!(
-                crate::shared_ordered_fanout::FINISH_SCANS.load(Ordering::Relaxed),
-                0,
-                "idle fanout must not run finish_flush_sweep"
+            assert!(
+                crate::shared_ordered_fanout::FINISH_SCANS.load(Ordering::Relaxed) >= 1,
+                "idle fanout must clear may_have_ranges via finish_flush_sweep"
             );
         });
     }
