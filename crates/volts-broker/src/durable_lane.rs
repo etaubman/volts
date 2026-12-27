@@ -332,13 +332,40 @@ impl DurableLane {
         progress: &WalReceiptProgress,
         offset: u64,
     ) -> ReceiptLevel {
-        if crate::wal_lane::coherent_receipt_progress_enabled()
-            && self.receipt_progress_version() == progress.version
-        {
-            ReceiptLevel::for_wal_offset(&progress.stats, offset)
-        } else {
-            ReceiptLevel::for_wal_offset(&self.wal_sync_stats(), offset)
+        let mut snapshot = progress.clone();
+        Self::receipt_level_with_coherent_snapshot(
+            self,
+            crate::wal_lane::coherent_receipt_progress_enabled(),
+            &mut snapshot,
+            offset,
+        )
+    }
+
+    /// Classify `offset` using a coherent install snapshot when enabled.
+    ///
+    /// When coherent mode is off, always reads fresh [`Self::wal_sync_stats`]. When it is
+    /// on, compares the acquire-loaded receipt version to `progress.version` and refreshes
+    /// `progress` from the partition lock once per version bump.
+    fn receipt_level_with_coherent_snapshot(
+        lane: &Self,
+        coherent: bool,
+        progress: &mut WalReceiptProgress,
+        offset: u64,
+    ) -> ReceiptLevel {
+        if !coherent {
+            return ReceiptLevel::for_wal_offset(&lane.wal_sync_stats(), offset);
         }
+        if lane.receipt_progress_version() != progress.version {
+            lane.refresh_coherent_receipt_progress(progress);
+        }
+        ReceiptLevel::for_wal_offset(&progress.stats, offset)
+    }
+
+    fn refresh_coherent_receipt_progress(&self, progress: &mut WalReceiptProgress) {
+        let part = crate::sync::lock_unpoisoned(&self.partition);
+        *progress = part.wal_receipt_progress();
+        #[cfg(test)]
+        COHERENT_RECEIPT_REFRESHES.with(|count| count.set(count.get() + 1));
     }
 
     fn bump_sync_schedule_generation(&self) {
@@ -462,12 +489,256 @@ impl Drop for SyncSpawnReservation {
     }
 }
 
+/// Receipt levels for every ACK in one coalesced commit hold.
+///
+/// [`crate::wal_lane::coherent_receipt_progress_enabled`] is read once when the hold
+/// classifier is constructed (each hold gets a fresh env read; overrides apply between
+/// holds, not on every ACK).
+pub(crate) struct HoldReceiptClassifier<'a> {
+    lane: &'a DurableLane,
+    coherent: bool,
+    progress: WalReceiptProgress,
+}
+
+impl<'a> HoldReceiptClassifier<'a> {
+    pub fn new(lane: &'a DurableLane, install_progress: WalReceiptProgress) -> Self {
+        Self {
+            lane,
+            coherent: crate::wal_lane::coherent_receipt_progress_enabled(),
+            progress: install_progress,
+        }
+    }
+
+    pub fn classify(&mut self, offset: u64) -> ReceiptLevel {
+        DurableLane::receipt_level_with_coherent_snapshot(
+            self.lane,
+            self.coherent,
+            &mut self.progress,
+            offset,
+        )
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static COHERENT_RECEIPT_REFRESHES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+fn take_coherent_refresh_count() -> u64 {
+    COHERENT_RECEIPT_REFRESHES.with(|count| {
+        let seen = count.get();
+        count.set(0);
+        seen
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::Engine;
+    use crate::metrics::Counters;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
     use std::time::Duration;
+
+    fn test_engine(dir: &std::path::Path) -> Engine {
+        test_engine_with_generation(dir, "g")
+    }
+
+    fn test_engine_with_generation(dir: &std::path::Path, generation: &str) -> Engine {
+        let mut eng = Engine::new(
+            generation.into(),
+            "t".into(),
+            "t".into(),
+            Arc::new(Counters::default()),
+            64,
+            64,
+            64,
+        );
+        eng.attach_durable(DurableLane::open(dir, generation, 1 << 20).unwrap());
+        eng
+    }
+
+    fn install_after_batch(eng: &mut Engine, keys: &[&str]) -> WalReceiptProgress {
+        eng.begin_wal_batch();
+        for (i, key) in keys.iter().enumerate() {
+            eng.publish(
+                (*key).into(),
+                Some(serde_json::json!({"i": i})),
+                false,
+                None,
+                &format!("r{i}"),
+            )
+            .unwrap();
+        }
+        let handle = eng.end_wal_batch().expect("durable batch");
+        handle.finish_blocking().unwrap().expect("install progress")
+    }
+
+    fn conservative_levels(lane: &DurableLane, offsets: &[u64]) -> Vec<ReceiptLevel> {
+        offsets
+            .iter()
+            .map(|&offset| ReceiptLevel::for_wal_offset(&lane.wal_sync_stats(), offset))
+            .collect()
+    }
+
+    fn coherent_env(on: bool) {
+        if on {
+            std::env::set_var("VOLTS_WAL_COHERENT_RECEIPTS", "1");
+        } else {
+            std::env::set_var("VOLTS_WAL_COHERENT_RECEIPTS", "0");
+        }
+    }
+
+    fn clear_coherent_env() {
+        std::env::remove_var("VOLTS_WAL_COHERENT_RECEIPTS");
+    }
+
+    #[test]
+    fn hold_classifier_matches_conservative_across_hold_sizes() {
+        coherent_env(true);
+        for n in [1usize, 8, 16, 64] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut eng = test_engine(dir.path());
+            let lane = eng.durable_lane().unwrap().clone();
+            let keys: Vec<String> = (0..n).map(|i| format!("k{i}")).collect();
+            let key_refs: Vec<&str> = keys.iter().map(String::as_str).collect();
+            let progress = install_after_batch(&mut eng, &key_refs);
+            // Mixed success offsets, deliberate duplicates, and gaps (rejections skip classification).
+            let offsets: Vec<u64> = (0..n)
+                .flat_map(|i| {
+                    let off = (i as u64) + 1;
+                    if i % 5 == 0 {
+                        vec![off, off]
+                    } else if i % 7 == 0 {
+                        Vec::new()
+                    } else {
+                        vec![off]
+                    }
+                })
+                .collect();
+            let expected = conservative_levels(&lane, &offsets);
+            let mut classifier = HoldReceiptClassifier::new(&lane, progress);
+            for (&offset, &level) in offsets.iter().zip(&expected) {
+                assert_eq!(classifier.classify(offset), level, "n={n} offset={offset}");
+            }
+        }
+        clear_coherent_env();
+    }
+
+    #[test]
+    fn hold_classifier_refreshes_once_after_sync_version_bumps() {
+        coherent_env(true);
+        let _ = take_coherent_refresh_count();
+        let dir = tempfile::tempdir().unwrap();
+        let mut eng = test_engine(dir.path());
+        let lane = eng.durable_lane().unwrap().clone();
+        let keys: Vec<String> = (0..64).map(|i| format!("k{i}")).collect();
+        let key_refs: Vec<&str> = keys.iter().map(String::as_str).collect();
+        let stale = install_after_batch(&mut eng, &key_refs);
+        lane.complete_wal_sync(64, Ok(()));
+        let offsets: Vec<u64> = (1..=64).collect();
+        let expected = conservative_levels(&lane, &offsets);
+        let mut classifier = HoldReceiptClassifier::new(&lane, stale);
+        for (&offset, &level) in offsets.iter().zip(&expected) {
+            assert_eq!(classifier.classify(offset), level);
+        }
+        assert_eq!(
+            take_coherent_refresh_count(),
+            1,
+            "one partition refresh for the version bump, not per ACK"
+        );
+        clear_coherent_env();
+    }
+
+    #[test]
+    fn hold_classifier_coherent_disabled_reads_fresh_stats_each_ack() {
+        coherent_env(false);
+        let _ = take_coherent_refresh_count();
+        let dir = tempfile::tempdir().unwrap();
+        let mut eng = test_engine(dir.path());
+        let lane = eng.durable_lane().unwrap().clone();
+        let progress = install_after_batch(&mut eng, &["a", "b", "c"]);
+        lane.complete_wal_sync(3, Ok(()));
+        let mut classifier = HoldReceiptClassifier::new(&lane, progress);
+        for offset in 1..=3 {
+            assert_eq!(
+                classifier.classify(offset),
+                ReceiptLevel::Durable,
+                "conservative path after sync"
+            );
+        }
+        assert_eq!(take_coherent_refresh_count(), 0);
+        clear_coherent_env();
+    }
+
+    #[test]
+    fn coherent_snapshot_never_promotes_written_from_appended_alone() {
+        coherent_env(true);
+        let dir = tempfile::tempdir().unwrap();
+        let mut eng = test_engine(dir.path());
+        let lane = eng.durable_lane().unwrap().clone();
+        {
+            let mut part = crate::sync::lock_unpoisoned(&lane.partition);
+            part.set_deferred_writes(true).unwrap();
+        }
+        eng.begin_wal_batch();
+        eng.publish("k".into(), Some(serde_json::json!({})), false, None, "r")
+            .unwrap();
+        let buffered = crate::sync::lock_unpoisoned(&lane.partition).wal_receipt_progress();
+        assert_eq!(buffered.stats.appended_through, 1);
+        assert_eq!(buffered.stats.written_through, 0);
+        let mut classifier = HoldReceiptClassifier::new(&lane, buffered);
+        assert_eq!(classifier.classify(1), ReceiptLevel::Applied);
+        let handle = eng.end_wal_batch().unwrap();
+        let installed = handle.finish_blocking().unwrap().unwrap();
+        let mut classifier = HoldReceiptClassifier::new(&lane, installed);
+        assert_eq!(classifier.classify(1), ReceiptLevel::Written);
+        clear_coherent_env();
+    }
+
+    #[test]
+    fn stale_install_snapshot_refreshes_after_fencing() {
+        coherent_env(true);
+        let dir = tempfile::tempdir().unwrap();
+        let mut eng = test_engine(dir.path());
+        let lane = eng.durable_lane().unwrap().clone();
+        let stale = install_after_batch(&mut eng, &["k"]);
+        lane.complete_wal_sync(1, Err(std::io::Error::other("EIO")));
+        lane.complete_wal_sync(1, Err(std::io::Error::other("EIO")));
+        let stats = lane.wal_sync_stats();
+        assert!(stats.fenced.is_some(), "{stats:?}");
+        let mut classifier = HoldReceiptClassifier::new(&lane, stale);
+        assert_eq!(
+            classifier.classify(1),
+            ReceiptLevel::for_wal_offset(&stats, 1),
+            "fenced stats replace a pre-fence install snapshot"
+        );
+        clear_coherent_env();
+    }
+
+    #[test]
+    fn reopened_lane_does_not_classify_from_prior_generation_snapshot() {
+        coherent_env(true);
+        let dir = tempfile::tempdir().unwrap();
+        let mut eng_a = test_engine_with_generation(dir.path(), "gen-a");
+        let lane_a = eng_a.durable_lane().unwrap().clone();
+        let prior_snap = install_after_batch(&mut eng_a, &["k"]);
+        lane_a.publish_receipt_progress(prior_snap.version);
+        drop(eng_a);
+        drop(lane_a);
+
+        let eng_b = test_engine_with_generation(dir.path(), "gen-b");
+        let lane_b = eng_b.durable_lane().unwrap().clone();
+        let mut classifier = HoldReceiptClassifier::new(&lane_b, prior_snap);
+        assert_eq!(
+            classifier.classify(1),
+            ReceiptLevel::for_wal_offset(&lane_b.wal_sync_stats(), 1),
+            "reopened lane must not trust another generation's snapshot"
+        );
+        clear_coherent_env();
+    }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn receipt_progress_notified_on_complete_wal_sync() {
