@@ -172,28 +172,48 @@ pub enum Decoded {
     Value(Value),
 }
 
+/// One ingress scan of a text frame, reusable for routing hints and decode.
+pub struct ScannedText<'a> {
+    text: &'a str,
+    scan: crate::scan::IngressScan,
+}
+
+impl<'a> ScannedText<'a> {
+    pub fn new(limits: &ProtocolLimits, text: &'a str) -> Result<Self, FrameError> {
+        limits
+            .check_frame_size(text.len())
+            .map_err(|_| FrameError::TooLarge)?;
+        let scan = ingress_scan(text);
+        if scan.max_depth > limits.limits.max_nesting {
+            return Err(FrameError::TooLarge);
+        }
+        Ok(Self { text, scan })
+    }
+
+    pub fn hint(&self) -> crate::scan::IngressScan {
+        self.scan
+    }
+
+    pub fn decode(self) -> Result<Decoded, FrameError> {
+        // The literal is only a cheap hint. A document can contain the word
+        // PUBLISH in its data, and an escaped operation can miss this fast path.
+        if self.scan.publish_literal {
+            if let Ok(p) = serde_json::from_str::<PublishFrame>(self.text) {
+                if p.op == "PUBLISH" {
+                    return Ok(Decoded::Publish(Box::new(p)));
+                }
+            }
+        }
+        decode_value(self.text).map(Decoded::Value)
+    }
+}
+
 /// [`decode_frame`] for text, reading a `PUBLISH` straight into a [`PublishFrame`] instead
 /// of a `Value` tree that [`parse_command_owned`] then copies through serde's buffered
 /// tagged-enum pass. A `PUBLISH` the typed read refuses (a missing or mistyped field, a
 /// duplicate key) is decoded as JSON, so it is answered exactly as before.
 pub fn decode_message(limits: &ProtocolLimits, text: &str) -> Result<Decoded, FrameError> {
-    limits
-        .check_frame_size(text.len())
-        .map_err(|_| FrameError::TooLarge)?;
-    let scan = ingress_scan(text);
-    if scan.max_depth > limits.limits.max_nesting {
-        return Err(FrameError::TooLarge);
-    }
-    // The literal is only a cheap hint. A document can contain the word
-    // PUBLISH in its data, and an escaped operation can miss this fast path.
-    if scan.publish_literal {
-        if let Ok(p) = serde_json::from_str::<PublishFrame>(text) {
-            if p.op == "PUBLISH" {
-                return Ok(Decoded::Publish(Box::new(p)));
-            }
-        }
-    }
-    decode_value(text).map(Decoded::Value)
+    ScannedText::new(limits, text)?.decode()
 }
 
 pub fn encode_frame(value: &Value) -> Result<String, VoltsError> {
