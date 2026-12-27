@@ -262,6 +262,44 @@ pub(crate) struct SharedOrderedFanout {
     pub slots: HashMap<usize, SlotFanoutState>,
     pub shadow: Vec<ShadowTuple>,
     pub shadow_overflow: u64,
+    /// Conservative hint: any slot may hold open or queued fanout ranges (issue F17 D1b).
+    may_have_ranges: bool,
+}
+
+#[cfg(test)]
+pub mod fanout_test_hooks {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    pub static TRY_EMIT_CAPACITY_PROBES: AtomicUsize = AtomicUsize::new(0);
+    pub static FLUSH_INDEX_COLLECTS: AtomicUsize = AtomicUsize::new(0);
+    pub static FLUSH_SWEEP_SKIPS: AtomicUsize = AtomicUsize::new(0);
+
+    pub fn reset() {
+        TRY_EMIT_CAPACITY_PROBES.store(0, Ordering::Relaxed);
+        FLUSH_INDEX_COLLECTS.store(0, Ordering::Relaxed);
+        FLUSH_SWEEP_SKIPS.store(0, Ordering::Relaxed);
+    }
+
+    pub fn always_sweep() -> bool {
+        matches!(
+            std::env::var("VOLTS_TEST_FANOUT_ALWAYS_SWEEP")
+                .ok()
+                .as_deref(),
+            Some("1")
+        )
+    }
+
+    pub fn note_capacity_probe() {
+        TRY_EMIT_CAPACITY_PROBES.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn note_flush_index_collect() {
+        FLUSH_INDEX_COLLECTS.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn note_flush_sweep_skipped() {
+        FLUSH_SWEEP_SKIPS.fetch_add(1, Ordering::Relaxed);
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -289,6 +327,55 @@ pub(crate) fn test_fanout_block(entries: Vec<SharedChangeEntry>) -> Arc<SharedFa
 impl SharedOrderedFanout {
     pub fn alloc_wire_gen() -> u64 {
         WIRE_GEN.fetch_add(1, Ordering::Relaxed)
+    }
+
+    pub(crate) fn slots_idle(&self) -> bool {
+        self.slots
+            .values()
+            .all(|st| st.open_count == 0 && st.queued.is_empty())
+    }
+
+    fn note_range_activity(&mut self) {
+        self.may_have_ranges = true;
+    }
+
+    fn flush_sweep_needed(&self) -> bool {
+        #[cfg(test)]
+        if fanout_test_hooks::always_sweep() {
+            return true;
+        }
+        self.may_have_ranges
+    }
+
+    /// Returns true when the end-of-publish all-slot sweep can be skipped.
+    pub(crate) fn skip_idle_flush(&self) -> bool {
+        if self.flush_sweep_needed() {
+            return false;
+        }
+        debug_assert!(
+            self.slots_idle(),
+            "may_have_ranges false requires zero open entries and empty queues on every slot"
+        );
+        true
+    }
+
+    pub(crate) fn finish_flush_sweep(&mut self) {
+        if self.slots_idle() {
+            self.may_have_ranges = false;
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_may_have_ranges_flag(&self) -> bool {
+        self.may_have_ranges
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_queue_range(&mut self, idx: usize, range: FanoutRange) {
+        self.note_range_activity();
+        if let Some(st) = self.slots.get_mut(&idx) {
+            st.queued.push_back(range);
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -355,6 +442,7 @@ impl SharedOrderedFanout {
         if !force && self.open.len() < SESSION_BATCH_FRAME_TARGET {
             return;
         }
+        self.note_range_activity();
         let entries = std::mem::take(&mut self.open);
         let generation = self.block_generation;
         let block = Arc::new(SharedFanoutBlockInner {
@@ -501,6 +589,7 @@ impl SharedOrderedFanout {
     }
 
     pub fn begin_open_admission(&mut self, idx: usize, entry_idx: u16, dseq: u64, wire_gen: u64) {
+        self.note_range_activity();
         let needs_seal = self
             .slots
             .get(&idx)
@@ -651,6 +740,31 @@ mod tests {
         }
         assert_eq!(fanout.shadow.len(), SHADOW_SAMPLE_CAP);
         assert_eq!(fanout.shadow_overflow, 10);
+    }
+
+    #[test]
+    fn may_have_ranges_clears_after_idle_sweep() {
+        let mut fanout = SharedOrderedFanout::default();
+        fanout.register_slot(0, 1, true);
+        assert!(!fanout.may_have_ranges);
+        fanout.begin_open_admission(0, 0, 1, 1);
+        assert!(fanout.may_have_ranges);
+        fanout.seal_slot_open(0);
+        assert!(
+            fanout.slots.get(&0).is_some_and(|st| !st.queued.is_empty()),
+            "sealed open range must queue"
+        );
+        fanout.pop_range(0);
+        assert!(fanout.slots_idle());
+        fanout.finish_flush_sweep();
+        assert!(!fanout.may_have_ranges);
+        assert!(fanout.skip_idle_flush());
+    }
+
+    #[test]
+    fn skip_idle_flush_debug_asserts_empty_slots() {
+        let fanout = SharedOrderedFanout::default();
+        assert!(fanout.skip_idle_flush());
     }
 
     #[test]
