@@ -1022,6 +1022,10 @@ async fn admin_diagnostics(State(state): State<AppState>) -> Json<Value> {
             "pinRequested": topic_owner_pin_enabled(),
         }),
         "wave10BackendMonitor": serde_json::to_value(&monitor).unwrap_or(json!({})),
+        "directSingleReader": serde_json::to_value(
+            state.counters.direct_single_reader.snapshot(),
+        )
+        .unwrap_or(json!({})),
     }))
 }
 

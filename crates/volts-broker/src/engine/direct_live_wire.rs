@@ -228,6 +228,285 @@ mod tests {
         assert_eq!(&shared[head.len()..], pooled.as_bytes());
     }
 
+    fn frame_to_ws(frame: OutFrame) -> Vec<u8> {
+        let mut out = WsOut::default();
+        out.push(frame);
+        out.test_wire_bytes()
+    }
+
+    fn drain_upsert_ws(
+        _eng: &mut Engine,
+        lane: &Arc<crate::subscriber_delivery::WireQueueLane>,
+        handoff: &mut crate::subscriber_delivery::WireQueueHandoffRx,
+    ) -> Vec<u8> {
+        DeliverySink::WireQueue(lane.clone()).flush_wire_queue();
+        let frame = handoff
+            .try_recv()
+            .expect("handoff")
+            .expand_frames()
+            .into_iter()
+            .next()
+            .expect("one frame");
+        frame_to_ws(frame)
+    }
+
+    fn subscribe_wire(
+        eng: &mut Engine,
+        sid: &str,
+        opts: SubscribeOptions,
+        lane: &Arc<crate::subscriber_delivery::WireQueueLane>,
+    ) {
+        eng.subscribe(
+            sid.into(),
+            Filter::match_all(),
+            opts,
+            "r",
+            Some(DeliverySink::WireQueue(lane.clone())),
+            None,
+        )
+        .expect("subscribe");
+    }
+
+    #[test]
+    fn default_drop_newest_single_sub_emits_direct_with_wire_parity() {
+        force_direct_single_reader_wire_for_test(true);
+        let counters = Arc::new(Counters::default());
+        let mut eng = Engine::new(
+            "g".into(),
+            "orders".into(),
+            "t".into(),
+            counters.clone(),
+            1024,
+            1024,
+            512,
+        );
+        let (lane, mut handoff) = crate::subscriber_delivery::WireQueueLane::pair(
+            64,
+            crate::subscriber_delivery::DEFAULT_TOPIC_HOLD_BYTES,
+        );
+        subscribe_wire(&mut eng, "sub", SubscribeOptions::default(), &lane);
+        assert_eq!(eng.test_direct_wire_shape_count(), 1);
+        eng.publish("k".into(), Some(json!({"v": 1})), false, None, "p")
+            .unwrap();
+        let snap_before_drain = counters.direct_single_reader.snapshot();
+        assert_eq!(snap_before_drain.attempts, 1);
+        assert_eq!(snap_before_drain.emitted, 1);
+        let slot = eng.slots.iter().flatten().next().expect("slot");
+        let wire = slot.wire.clone();
+        let dseq = slot.dseq - 1;
+        let offset = eng.committed_offset();
+        let payload = eng.payloads.get("k").expect("stored").text.clone();
+        let got = drain_upsert_ws(&mut eng, &lane, &mut handoff);
+        let expect = encode_reference(&wire, dseq, offset, &json_string("k"), &payload);
+        assert_eq!(got, expect);
+        let snap = counters.direct_single_reader.snapshot();
+        assert_eq!(snap.attempts, 1);
+        assert_eq!(snap.emitted, 1);
+        assert_eq!(snap.fallback.multi_subscriber, 0);
+        clear_direct_single_reader_wire_test_override();
+    }
+
+    #[test]
+    fn disconnect_backlog_single_sub_emits_direct_and_settle_parity() {
+        force_direct_single_reader_wire_for_test(true);
+        let counters = Arc::new(Counters::default());
+        let mut eng = Engine::new(
+            "g".into(),
+            "orders".into(),
+            "t".into(),
+            counters.clone(),
+            1024,
+            1024,
+            512,
+        );
+        let (lane, mut handoff) = crate::subscriber_delivery::WireQueueLane::pair(
+            64,
+            crate::subscriber_delivery::DEFAULT_TOPIC_HOLD_BYTES,
+        );
+        subscribe_wire(
+            &mut eng,
+            "sub",
+            SubscribeOptions {
+                slow_client: SlowClientPolicy::new(SlowClientAction::Disconnect, Some(512)),
+                ..SubscribeOptions::default()
+            },
+            &lane,
+        );
+        eng.publish("k".into(), Some(json!({"v": 1})), false, None, "p")
+            .unwrap();
+        let slot = eng.slots.iter().flatten().next().expect("slot");
+        let reference = encode_reference(
+            &slot.wire,
+            slot.dseq - 1,
+            eng.committed_offset(),
+            &json_string("k"),
+            &eng.payloads.get("k").expect("stored").text,
+        );
+        let got = drain_upsert_ws(&mut eng, &lane, &mut handoff);
+        assert_eq!(counters.direct_single_reader.snapshot().emitted, 1);
+        assert_eq!(got, reference);
+        clear_direct_single_reader_wire_test_override();
+    }
+
+    #[test]
+    fn multi_subscriber_o1_bypass_without_emission() {
+        force_direct_single_reader_wire_for_test(true);
+        let counters = Arc::new(Counters::default());
+        let mut eng = Engine::new(
+            "g".into(),
+            "orders".into(),
+            "t".into(),
+            counters.clone(),
+            1024,
+            1024,
+            512,
+        );
+        let (lane_a, _) = crate::subscriber_delivery::WireQueueLane::pair(
+            64,
+            crate::subscriber_delivery::DEFAULT_TOPIC_HOLD_BYTES,
+        );
+        let (lane_b, _) = crate::subscriber_delivery::WireQueueLane::pair(
+            64,
+            crate::subscriber_delivery::DEFAULT_TOPIC_HOLD_BYTES,
+        );
+        let sub_opts = SubscribeOptions {
+            snapshot: false,
+            ..SubscribeOptions::default()
+        };
+        subscribe_wire(&mut eng, "a", sub_opts.clone(), &lane_a);
+        subscribe_wire(&mut eng, "b", sub_opts, &lane_b);
+        assert_eq!(eng.test_direct_wire_shape_count(), 2);
+        eng.publish("k".into(), Some(json!({"v": 1})), false, None, "p")
+            .unwrap();
+        let snap = counters.direct_single_reader.snapshot();
+        assert_eq!(snap.emitted, 0);
+        assert_eq!(snap.attempts, 0);
+        assert_eq!(snap.fallback.multi_subscriber, 1);
+        clear_direct_single_reader_wire_test_override();
+    }
+
+    #[test]
+    fn flag_disabled_records_zero_activity() {
+        force_direct_single_reader_wire_for_test(false);
+        let counters = Arc::new(Counters::default());
+        let mut eng = Engine::new(
+            "g".into(),
+            "orders".into(),
+            "t".into(),
+            counters.clone(),
+            1024,
+            1024,
+            512,
+        );
+        let (lane, _) = crate::subscriber_delivery::WireQueueLane::pair(
+            64,
+            crate::subscriber_delivery::DEFAULT_TOPIC_HOLD_BYTES,
+        );
+        subscribe_wire(
+            &mut eng,
+            "sub",
+            SubscribeOptions {
+                snapshot: false,
+                ..SubscribeOptions::default()
+            },
+            &lane,
+        );
+        eng.publish("k".into(), Some(json!({"v": 1})), false, None, "p")
+            .unwrap();
+        let snap = counters.direct_single_reader.snapshot();
+        assert_eq!(snap.attempts, 0);
+        assert_eq!(snap.emitted, 0);
+        assert_eq!(snap.fallback.multi_subscriber, 0);
+        clear_direct_single_reader_wire_test_override();
+    }
+
+    #[test]
+    fn lifecycle_one_to_two_and_back_maintains_shape_state() {
+        force_direct_single_reader_wire_for_test(true);
+        let counters = Arc::new(Counters::default());
+        let mut eng = Engine::new(
+            "g".into(),
+            "orders".into(),
+            "t".into(),
+            counters.clone(),
+            1024,
+            1024,
+            512,
+        );
+        let (lane_a, mut handoff_a) = crate::subscriber_delivery::WireQueueLane::pair(
+            64,
+            crate::subscriber_delivery::DEFAULT_TOPIC_HOLD_BYTES,
+        );
+        let (lane_b, _) = crate::subscriber_delivery::WireQueueLane::pair(
+            64,
+            crate::subscriber_delivery::DEFAULT_TOPIC_HOLD_BYTES,
+        );
+        let sub_opts = SubscribeOptions {
+            snapshot: false,
+            ..SubscribeOptions::default()
+        };
+        subscribe_wire(&mut eng, "a", sub_opts.clone(), &lane_a);
+        assert_eq!(eng.test_direct_wire_shape_count(), 1);
+        subscribe_wire(&mut eng, "b", sub_opts, &lane_b);
+        assert_eq!(eng.test_direct_wire_shape_count(), 2);
+        assert!(eng.test_direct_wire_shape_only().is_none());
+        eng.publish("k".into(), Some(json!({"v": 1})), false, None, "p")
+            .unwrap();
+        assert_eq!(counters.direct_single_reader.snapshot().emitted, 0);
+        let epoch_b = eng
+            .slots
+            .iter()
+            .flatten()
+            .find(|s| s.sid == "b")
+            .unwrap()
+            .epoch;
+        eng.unsubscribe("b", epoch_b).unwrap();
+        assert_eq!(eng.test_direct_wire_shape_count(), 1);
+        assert_eq!(eng.test_direct_wire_shape_only(), Some(0));
+        eng.publish("k2".into(), Some(json!({"v": 2})), false, None, "p2")
+            .unwrap();
+        let _ = drain_upsert_ws(&mut eng, &lane_a, &mut handoff_a);
+        assert_eq!(counters.direct_single_reader.snapshot().emitted, 1);
+        clear_direct_single_reader_wire_test_override();
+    }
+
+    #[test]
+    fn queue_full_falls_back_without_direct_emission() {
+        force_direct_single_reader_wire_for_test(true);
+        let counters = Arc::new(Counters::default());
+        let mut eng = Engine::new(
+            "g".into(),
+            "orders".into(),
+            "t".into(),
+            counters.clone(),
+            1024,
+            1024,
+            1,
+        );
+        let (lane, _handoff) = crate::subscriber_delivery::WireQueueLane::pair(
+            1,
+            crate::subscriber_delivery::DEFAULT_TOPIC_HOLD_BYTES,
+        );
+        subscribe_wire(
+            &mut eng,
+            "sub",
+            SubscribeOptions {
+                snapshot: false,
+                ..SubscribeOptions::default()
+            },
+            &lane,
+        );
+        eng.publish("k1".into(), Some(json!({"v": 1})), false, None, "p1")
+            .unwrap();
+        DeliverySink::WireQueue(lane.clone()).flush_wire_queue();
+        eng.publish("k2".into(), Some(json!({"v": 2})), false, None, "p2")
+            .unwrap();
+        let snap = counters.direct_single_reader.snapshot();
+        assert_eq!(snap.emitted, 1);
+        assert!(snap.fallback.queue_full >= 1);
+        clear_direct_single_reader_wire_test_override();
+    }
+
     #[test]
     fn large_body_uses_shared_chunk_like_reference() {
         let payload = format!(r#"{{"pad":"{}"}}"#, "x".repeat(20_000));

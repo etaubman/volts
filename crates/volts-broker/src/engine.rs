@@ -1614,6 +1614,8 @@ struct SubSlot {
     /// Subscription generation token for shared ordered fanout (invalidates queued ranges on reuse).
     wire_gen: u64,
     fanout_eligible: bool,
+    /// Static direct single-reader wire shape (match-all, unprojected, unconflated, non-delta).
+    direct_wire_shape: bool,
 }
 
 /// Single-writer state for one topic.
@@ -1707,6 +1709,10 @@ pub struct Engine {
     view_row_preimages: HashMap<Arc<str>, Option<Value>>,
     shared_fanout: SharedOrderedFanout,
     subscriber_schedule: SubscriberSchedule,
+    /// Subscriptions with [`SubSlot::direct_wire_shape`] on this topic.
+    direct_wire_shape_count: u32,
+    /// Set when [`Self::direct_wire_shape_count`] is exactly one.
+    direct_wire_shape_only: Option<usize>,
 }
 
 fn shared_delivery_foreground() -> Option<DrainBudget> {
@@ -1826,6 +1832,8 @@ impl Engine {
             view_row_preimages: HashMap::new(),
             shared_fanout: SharedOrderedFanout::default(),
             subscriber_schedule: SubscriberSchedule::default(),
+            direct_wire_shape_count: 0,
+            direct_wire_shape_only: None,
         }
     }
 
@@ -2237,6 +2245,111 @@ impl Engine {
         self.live_subscriptions.fetch_sub(1, Ordering::AcqRel);
     }
 
+    fn slot_direct_wire_shape_eligible(topic_name: &str, slot: &SubSlot) -> bool {
+        if is_protected_topic(topic_name) || is_quote_topic(topic_name) {
+            return false;
+        }
+        if slot.is_view {
+            return false;
+        }
+        if !slot.filter.is_match_all()
+            || slot.select.is_some()
+            || slot.conflate.is_some()
+            || slot.delta
+        {
+            return false;
+        }
+        slot.snapshot.is_none() && slot.sink.is_some()
+    }
+
+    fn reconcile_direct_wire_shape_only(&mut self) {
+        self.direct_wire_shape_only = match self.direct_wire_shape_count {
+            0 => None,
+            1 => self
+                .slots
+                .iter()
+                .enumerate()
+                .find_map(|(i, s)| s.as_ref().filter(|s| s.direct_wire_shape).map(|_| i)),
+            _ => None,
+        };
+    }
+
+    fn set_slot_direct_wire_shape(&mut self, idx: usize, eligible: bool) {
+        let Some(slot) = self.slots.get_mut(idx).and_then(|s| s.as_mut()) else {
+            return;
+        };
+        if slot.direct_wire_shape == eligible {
+            return;
+        }
+        slot.direct_wire_shape = eligible;
+        if eligible {
+            self.direct_wire_shape_count += 1;
+        } else {
+            self.direct_wire_shape_count = self.direct_wire_shape_count.saturating_sub(1);
+        }
+        self.reconcile_direct_wire_shape_only();
+    }
+
+    fn refresh_slot_direct_wire_shape(&mut self, idx: usize) {
+        let eligible = self
+            .slots
+            .get(idx)
+            .and_then(|s| s.as_ref())
+            .is_some_and(|slot| Self::slot_direct_wire_shape_eligible(&self.topic_name, slot));
+        self.set_slot_direct_wire_shape(idx, eligible);
+    }
+
+    fn resolve_direct_live_only_slot(
+        &self,
+        prepared: &PreparedMutation,
+        new_doc: Option<&StoredDoc>,
+    ) -> Option<usize> {
+        if !direct_single_reader_wire_enabled() {
+            return None;
+        }
+        if !matches!(prepared, PreparedMutation::Replace(_)) || new_doc.is_none() {
+            return None;
+        }
+        let live = self.live_subscriptions.load(Ordering::Relaxed);
+        if live != 1 {
+            let ctr = &self.counters.direct_single_reader;
+            if live > 1 {
+                ctr.fallback_multi_subscriber
+                    .fetch_add(1, Ordering::Relaxed);
+            } else {
+                ctr.fallback_non_eligible_shape
+                    .fetch_add(1, Ordering::Relaxed);
+            }
+            return None;
+        }
+        if self.direct_wire_shape_count != 1 {
+            self.counters
+                .direct_single_reader
+                .fallback_non_eligible_shape
+                .fetch_add(1, Ordering::Relaxed);
+            return None;
+        }
+        let idx = self.direct_wire_shape_only.or_else(|| {
+            self.slots
+                .iter()
+                .enumerate()
+                .find_map(|(i, s)| s.as_ref().filter(|s| s.direct_wire_shape).map(|_| i))
+        })?;
+        let slot = self.slots.get(idx).and_then(|s| s.as_ref())?;
+        self.counters
+            .direct_single_reader
+            .attempts
+            .fetch_add(1, Ordering::Relaxed);
+        if !Self::slot_direct_live_upsert_dynamic(slot, &self.topic_name) {
+            self.counters
+                .direct_single_reader
+                .fallback_not_caught_up_or_backlog
+                .fetch_add(1, Ordering::Relaxed);
+            return None;
+        }
+        Some(idx)
+    }
+
     pub fn durable_lane(&self) -> Option<&Arc<DurableLane>> {
         self.durable.as_ref()
     }
@@ -2496,6 +2609,7 @@ impl Engine {
                 if let Some(slot) = self.slots[i].as_mut() {
                     slot.sink = Some(sink);
                 }
+                self.refresh_slot_direct_wire_shape(i);
             }
             None => {
                 self.pending_sinks.insert(sid.to_string(), sink);
@@ -2522,6 +2636,8 @@ impl Engine {
         self.expiry_clear();
         self.commit_times.clear();
         self.shared_fanout = SharedOrderedFanout::default();
+        self.direct_wire_shape_count = 0;
+        self.direct_wire_shape_only = None;
     }
 
     /// Tear down a subscription when its WebSocket session ends (no END frame on wire).
@@ -2546,6 +2662,7 @@ impl Engine {
             if let Some(slot) = self.slots[i].as_mut() {
                 slot.sink = None;
             }
+            self.refresh_slot_direct_wire_shape(i);
         }
     }
 
@@ -2576,6 +2693,7 @@ impl Engine {
         );
         self.shared_fanout
             .register_slot(i, slot.wire_gen, slot.fanout_eligible);
+        self.refresh_slot_direct_wire_shape(i);
     }
 
     /// Ready to promote a snapshot-first subscription onto the session batch lane.
@@ -3270,6 +3388,7 @@ impl Engine {
                 .map(|s| SnapshotProgress::new(s.id, matches!(s.kind, ScanKind::Replay { .. }))),
             wire_gen,
             fanout_eligible,
+            direct_wire_shape: false,
         };
         let idx = match self.free_slots.pop() {
             Some(i) => i,
@@ -3288,6 +3407,7 @@ impl Engine {
             .register_slot(idx, wire_gen, fanout_eligible);
         self.slot_by_sid.insert(sid, idx);
         self.note_subscription_added();
+        self.refresh_slot_direct_wire_shape(idx);
         self.counters
             .eligible
             .fetch_add(frames.len() as u64, Ordering::Relaxed);
@@ -3964,6 +4084,7 @@ impl Engine {
         slot.dseq += n;
         let Some(sink) = slot.sink.as_ref().filter(|_| n > 0) else {
             slot.slow.release(progress.reserved);
+            self.refresh_slot_direct_wire_shape(idx);
             return;
         };
         let segment = CatchupSegment {
@@ -3982,6 +4103,7 @@ impl Engine {
             DrainBudget::foreground_offer(),
             0,
         );
+        self.refresh_slot_direct_wire_shape(idx);
     }
 
     /// Remove a matching subscription and return its terminal `END` frame.
@@ -4002,6 +4124,7 @@ impl Engine {
         }
         self.slot_by_sid.remove(sid);
         self.shared_fanout.invalidate_slot(idx);
+        self.set_slot_direct_wire_shape(idx, false);
         if let Some(slot) = self.slots[idx].take() {
             if slot.is_view {
                 self.view_slots.retain(|v| *v != idx);
@@ -4571,6 +4694,11 @@ impl Engine {
             self.candidates = cands;
             return;
         }
+        let direct_live_only = if direct_single_reader_wire_enabled() {
+            self.resolve_direct_live_only_slot(prepared, new_doc)
+        } else {
+            None
+        };
         let removal = match prepared {
             PreparedMutation::Replace(_) => RemovalReason::FilterExit,
             PreparedMutation::Delete { .. } => RemovalReason::Delete,
@@ -4597,20 +4725,6 @@ impl Engine {
         let mut conflation_keys: Option<ConflationKeyCache> = None;
         let mut direct_live_key_buf = JsonKeyEscapeBuf::new();
         let mut direct_live_key_json: Option<Arc<[u8]>> = None;
-        let direct_live_only =
-            if matches!(prepared, PreparedMutation::Replace(_)) && new_doc.is_some() {
-                Self::count_direct_live_upsert_slot(
-                    &self.router,
-                    &self.slots,
-                    &cands,
-                    &topic_name,
-                    &before,
-                    after.as_ref(),
-                    prior.amended_keys(),
-                )
-            } else {
-                None
-            };
         // Subscriptions with one filter share its evaluation.
         let router = &self.router;
         let amended = prior.amended_keys();
@@ -4690,10 +4804,7 @@ impl Engine {
         }
     }
 
-    fn slot_direct_live_upsert_ready(slot: &SubSlot, topic_name: &str) -> bool {
-        if !direct_single_reader_wire_enabled() {
-            return false;
-        }
+    fn slot_direct_live_upsert_dynamic(slot: &SubSlot, topic_name: &str) -> bool {
         if is_protected_topic(topic_name) || is_quote_topic(topic_name) {
             return false;
         }
@@ -4701,58 +4812,14 @@ impl Engine {
             || slot.select.is_some()
             || slot.conflate.is_some()
             || slot.delta
+            || slot.snapshot.is_some()
         {
-            return false;
-        }
-        if slot.snapshot.is_some() {
             return false;
         }
         if slot.slow.catchup_len() > 0 || slot.slow.backlog_len() > 0 {
             return false;
         }
-        if !policy_is_non_lossy(slot.slow.policy) {
-            return false;
-        }
         slot.sink.is_some()
-    }
-
-    fn count_direct_live_upsert_slot(
-        router: &SubscriptionRouter,
-        slots: &[Option<SubSlot>],
-        cands: &[usize],
-        topic_name: &str,
-        before: &Option<crate::doc::PriorImage<'_>>,
-        after: Option<&RowDoc<'_>>,
-        amended: Option<&BTreeMap<String, Option<Value>>>,
-    ) -> Option<usize> {
-        let mut only: Option<usize> = None;
-        for &id in cands {
-            let filter = router.predicate_filter(id);
-            let reuse = amended.is_some_and(|m| filter.amendment_dependencies_unchanged(m));
-            let is = after.is_some_and(|d| filter.matches_source(d));
-            if !is {
-                continue;
-            }
-            let _was = if reuse {
-                is
-            } else {
-                before.as_ref().is_some_and(|d| filter.matches_source(d))
-            };
-            for idx in router.predicate_slots(id) {
-                let Some(slot) = slots.get(idx).and_then(|s| s.as_ref()) else {
-                    continue;
-                };
-                if !Self::slot_direct_live_upsert_ready(slot, topic_name) {
-                    continue;
-                }
-                match only {
-                    None => only = Some(idx),
-                    Some(prev) if prev != idx => return None,
-                    Some(_) => {}
-                }
-            }
-        }
-        only
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -4840,21 +4907,51 @@ impl Engine {
                     body,
                 }
             } else if direct_live_only == Some(slot_idx) && slot.select.is_none() {
-                let doc = new_doc.expect("direct live upsert");
-                let key_json = direct_live_key_json
-                    .get_or_insert_with(|| key_json_wire(key, direct_live_key_buf));
-                let dseq = slot.dseq;
-                slot.dseq += 1;
-                let frame = OutFrame::direct_live_upsert(
-                    slot.wire.clone(),
-                    dseq,
+                if let Some(sink) = slot.sink.as_ref() {
+                    if slot.outbound.has_room_reserving(topic_name, sink, 0) {
+                        let doc = new_doc.expect("direct live upsert");
+                        let key_json = direct_live_key_json
+                            .get_or_insert_with(|| key_json_wire(key, direct_live_key_buf));
+                        let dseq = slot.dseq;
+                        slot.dseq += 1;
+                        let frame = OutFrame::direct_live_upsert(
+                            slot.wire.clone(),
+                            dseq,
+                            offset,
+                            key_ref.clone(),
+                            key_json.clone(),
+                            doc.text.clone(),
+                        );
+                        deliver(slot, frame, delivery);
+                        delivery
+                            .counters
+                            .direct_single_reader
+                            .emitted
+                            .fetch_add(1, Ordering::Relaxed);
+                        return;
+                    }
+                    delivery
+                        .counters
+                        .direct_single_reader
+                        .fallback_queue_full
+                        .fetch_add(1, Ordering::Relaxed);
+                } else {
+                    delivery
+                        .counters
+                        .direct_single_reader
+                        .fallback_not_caught_up_or_backlog
+                        .fetch_add(1, Ordering::Relaxed);
+                }
+                let doc = new_doc.map_or("", |d| &d.text);
+                let qk = quoted_key.get_or_insert_with(|| json_string(key));
+                ChangeBody {
                     offset,
-                    key_ref.clone(),
-                    key_json.clone(),
-                    doc.text.clone(),
-                );
-                deliver(slot, frame, delivery);
-                return;
+                    upsert: true,
+                    delta: false,
+                    body: full_body
+                        .get_or_insert_with(|| upsert_body_raw(offset, qk, doc, false))
+                        .clone(),
+                }
             } else {
                 let doc = new_doc.map_or("", |d| &d.text);
                 let qk = quoted_key.get_or_insert_with(|| json_string(key));
@@ -6001,6 +6098,14 @@ impl Engine {
     fn test_set_fanout_eligible(&mut self, sid: &str, eligible: bool) {
         let idx = *self.slot_by_sid.get(sid).expect("sid");
         self.slots[idx].as_mut().expect("slot").fanout_eligible = eligible;
+    }
+
+    fn test_direct_wire_shape_count(&self) -> u32 {
+        self.direct_wire_shape_count
+    }
+
+    fn test_direct_wire_shape_only(&self) -> Option<usize> {
+        self.direct_wire_shape_only
     }
 
     fn test_queue_fanout_range(
