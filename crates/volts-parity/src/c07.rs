@@ -17,8 +17,12 @@ const REQUIRED_R5_GATES: &[&str] = &[
 ];
 
 pub fn verify_c07() -> Result<()> {
-    rerun_native_gates()?;
-    verify_manifest_tree()?;
+    if reuse_ci_native_manifests()? {
+        verify_manifest_tree()?;
+    } else {
+        rerun_native_gates()?;
+        verify_manifest_tree()?;
+    }
     verify_matrix_gaps_closed()?;
     tamper_fail_closed_checks()?;
 
