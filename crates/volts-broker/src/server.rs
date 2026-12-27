@@ -2157,12 +2157,6 @@ impl DeliveryRx {
         }
     }
 
-    fn fits_slice(frame: &OutFrame, budget: &DrainBudget, slice: &DrainSlice) -> bool {
-        let len = frame.len();
-        let room = Self::byte_room(budget, slice);
-        slice.frames == 0 || len <= room
-    }
-
     fn take_next_frame(
         pending: &mut Option<OutFrame>,
         rx: &mut tokio::sync::mpsc::Receiver<OutFrame>,
@@ -2181,15 +2175,22 @@ impl DeliveryRx {
         out: &mut WsOut,
         critical: bool,
     ) -> bool {
-        if !Self::fits_slice(&frame, budget, slice) {
+        let len = frame.len();
+        let room = Self::byte_room(budget, slice);
+        if slice.frames > 0 && len > room {
             return WireQueueBatchRx::defer_if_no_room(pending, frame, false);
         }
-        Self::push_drained(out, slice, frame, critical);
+        Self::push_drained(out, slice, frame, critical, len);
         true
     }
 
-    fn push_drained(out: &mut WsOut, slice: &mut DrainSlice, frame: OutFrame, critical: bool) {
-        let len = frame.len();
+    fn push_drained(
+        out: &mut WsOut,
+        slice: &mut DrainSlice,
+        frame: OutFrame,
+        critical: bool,
+        len: usize,
+    ) {
         if critical {
             slice.critical_bytes += len;
         }
