@@ -2367,11 +2367,12 @@ impl Session {
             .expect("checked batch handoff")
             .lane
             .clone();
+        lane.set_session_ring_producer(true);
         {
             let mut guard = eng.write().await;
             guard.replace_delivery_sink(sid, DeliverySink::WireQueue(lane.clone()));
         }
-        lane.flush_staged(true);
+        lane.flush_as_session_ring_producer(true);
         if let Some(batch) = &mut self.batch_handoff {
             batch.promoted = true;
         }
@@ -2386,7 +2387,7 @@ impl Session {
         else {
             return;
         };
-        lane.fence_legacy_only();
+        lane.flush_as_session_ring_producer(true);
         if let Some(batch) = &mut self.batch_handoff {
             batch.promoted = false;
         }
@@ -2399,9 +2400,11 @@ impl Session {
                 .unwrap_or_else(|| default_topic.clone());
             if let Some(eng) = self.state.topics.existing(Some(&topic)) {
                 let mut guard = eng.write().await;
+                lane.fence_legacy_only();
                 guard.replace_delivery_sink(sid, DeliverySink::Wire(self.delivery_tx.clone()));
             }
         }
+        lane.set_session_ring_producer(false);
         while let Some(frame) = self.delivery_rx.batch.try_recv() {
             self.out.push(frame);
         }
@@ -2715,7 +2718,7 @@ impl Session {
                 .as_ref()
                 .expect("batch handoff")
                 .lane
-                .flush_staged(true);
+                .flush_as_session_ring_producer(true);
         }
     }
 
@@ -4089,6 +4092,7 @@ impl Session {
             self.ensure_batch_handoff(self.state.delivery_queue_capacity);
             if live_batch_ok {
                 if let Some(batch) = &mut self.batch_handoff {
+                    batch.lane.set_session_ring_producer(true);
                     batch.promoted = true;
                 }
             }

@@ -5360,11 +5360,15 @@ fn handoff_fanout_shared_range(
         return handoff_fanout_partial_legacy(fanout, topic_name, idx, slots, range, delivery, 0);
     }
     delivery.note_sink(&sink);
+    let resume_offset = item.last_admitted_offset();
     match sink.try_send_shared_range(item) {
         Ok(()) => {
             delivery.enqueued += logical as u64;
             let depth = sink.logical_queue_depth() as u64;
             delivery.depth = delivery.depth.max(Some(depth));
+            if let (Some(offset), Some(slot)) = (resume_offset, slots[idx].as_mut()) {
+                slot.slow.note_shared_range_admitted(&sink, offset);
+            }
             logical
         }
         Err(_) => handoff_fanout_partial_legacy(fanout, topic_name, idx, slots, range, delivery, 0),
@@ -5903,6 +5907,99 @@ mod tests {
         assert_eq!(lease_b, flat_b);
         std::env::remove_var("VOLTS_SHARED_ORDERED_FANOUT");
         std::env::remove_var("VOLTS_SESSION_BATCH_HANDOFF");
+    }
+
+    #[test]
+    fn shared_fanout_lease_resume_cursor_survives_disconnect_and_bookmark() {
+        std::env::set_var("VOLTS_SHARED_ORDERED_FANOUT", "1");
+        std::env::set_var("VOLTS_SESSION_BATCH_HANDOFF", "1");
+        std::env::set_var("VOLTS_SHARED_FANOUT_RANGE_LEASE", "1");
+        let mut eng = engine(4096);
+        let (lane, mut rx) = crate::subscriber_delivery::WireQueueLane::pair(
+            256,
+            crate::subscriber_delivery::DEFAULT_TOPIC_HOLD_BYTES,
+        );
+        let opts = SubscribeOptions {
+            snapshot: false,
+            slow_client: SlowClientPolicy::new(SlowClientAction::Disconnect, Some(4096)),
+            ..SubscribeOptions::default()
+        };
+        eng.subscribe(
+            "reader".into(),
+            Filter::match_all(),
+            opts.clone(),
+            "r",
+            Some(DeliverySink::WireQueue(lane.clone())),
+            None,
+        )
+        .unwrap();
+        let batch = crate::subscriber_delivery::SESSION_BATCH_FRAME_TARGET as u64;
+        for n in 0..batch {
+            eng.publish(format!("k{n}"), Some(json!({"n": n})), false, None, "p")
+                .unwrap();
+        }
+        let stats = eng.memory_stats();
+        let subs = stats["subscriptions"].as_array().expect("subscriptions");
+        let delivered = subs
+            .iter()
+            .find(|s| s["sid"] == "reader")
+            .expect("reader subscription")["slowClient"]["deliveredThrough"]
+            .as_str()
+            .expect("deliveredThrough")
+            .parse::<u64>()
+            .expect("offset");
+        assert_eq!(delivered, eng.committed_offset());
+        assert!(
+            delivered > 0,
+            "shared-range handoff must advance resume cursor"
+        );
+        let first = fanout_tuples(&drain_wire_lane(&lane, &mut rx));
+        assert_eq!(first.len(), batch as usize);
+        eng.unsubscribe("reader", 1).unwrap();
+        let replay = eng
+            .subscribe(
+                "reader2".into(),
+                Filter::match_all(),
+                SubscribeOptions {
+                    snapshot: false,
+                    bookmark: Some(Bookmark::After(delivered)),
+                    slow_client: SlowClientPolicy::new(SlowClientAction::Disconnect, Some(4096)),
+                    ..SubscribeOptions::default()
+                },
+                "r",
+                Some(DeliverySink::WireQueue(lane.clone())),
+                None,
+            )
+            .unwrap();
+        let replay_offsets: Vec<u64> = replay
+            .into_iter()
+            .map(|f| f.render().to_value())
+            .filter(|v| v["op"] == "UPSERT")
+            .filter_map(|v| {
+                v["offset"]["0"]
+                    .as_str()
+                    .or_else(|| v["offset"].as_str())
+                    .and_then(|s| s.parse().ok())
+            })
+            .collect();
+        assert!(
+            replay_offsets.iter().all(|o| *o > delivered),
+            "bookmark replay must not repeat delivered offsets: {replay_offsets:?}"
+        );
+        eng.publish(
+            "live".into(),
+            Some(json!({"live": true})),
+            false,
+            None,
+            "p2",
+        )
+        .unwrap();
+        let live = fanout_tuples(&drain_wire_lane(&lane, &mut rx));
+        assert_eq!(live.len(), 1);
+        assert!(eng.committed_offset() > delivered);
+        std::env::remove_var("VOLTS_SHARED_ORDERED_FANOUT");
+        std::env::remove_var("VOLTS_SESSION_BATCH_HANDOFF");
+        std::env::remove_var("VOLTS_SHARED_FANOUT_RANGE_LEASE");
     }
 
     fn run_fanout_pair_range_only() -> (Vec<FanoutTuple>, Vec<FanoutTuple>) {
