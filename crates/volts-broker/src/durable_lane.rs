@@ -201,16 +201,39 @@ impl DurableLane {
     }
 
     pub fn complete_wal_sync(&self, through: u64, result: std::io::Result<()>) {
-        let requested = {
+        self.disarm_sync_spawn_before_complete();
+        let (requested, strict_wake) = {
             let mut part = crate::sync::lock_unpoisoned(&self.partition);
             part.complete_wal_sync(through, result);
             self.publish_receipt_progress(part.wal_receipt_progress().version);
             self.bump_sync_schedule_generation();
-            part.wal_sync_requested()
+            let requested = part.wal_sync_requested();
+            let strict_wake =
+                part.owes_wal_sync() && part.wal_idle_sync_due(Duration::from_micros(1));
+            (requested, strict_wake)
         };
         self.sync.progress.notify_waiters();
-        if requested {
+        if requested || strict_wake {
             // The batch that filled meanwhile is due now, not at the next interval.
+            self.wake_flusher();
+        }
+    }
+
+    /// Clear a queued fsync spawn reservation before re-evaluating owed sync work.
+    pub(crate) fn disarm_sync_spawn_before_complete(&self) {
+        if crate::wal_lane::bound_sync_spawn_enabled() {
+            self.sync.sync_spawn_pending.store(false, Ordering::Release);
+            self.bump_sync_schedule_generation();
+        }
+    }
+
+    /// Strict receipt installs uncovered offsets: may wake the WAL flusher early.
+    pub(crate) fn note_strict_receipt_demand(self: &Arc<Self>, max_offset: u64, count: u64) {
+        let wake = {
+            let mut part = crate::sync::lock_unpoisoned(&self.partition);
+            part.note_strict_wal_demand(max_offset, count)
+        };
+        if wake && !self.sync.woken.swap(true, Ordering::SeqCst) {
             self.wake_flusher();
         }
     }

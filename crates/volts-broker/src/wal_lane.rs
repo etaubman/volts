@@ -63,6 +63,14 @@ pub fn bound_sync_spawn_enabled() -> bool {
     env_not_disabled("VOLTS_WAL_BOUND_SYNC_SPAWN")
 }
 
+/// Bounded pipelined strict durable receipt runs per session (0 disables pipelining).
+pub fn strict_receipt_pipeline_depth() -> usize {
+    std::env::var("VOLTS_STRICT_RECEIPT_PIPELINE_DEPTH")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(8)
+}
+
 /// Inline sync plus sync-ack replication cannot promise replica `DURABLE` receipts.
 pub fn validate_startup_combo(data_dir: bool, replication_sync_ack: bool) -> Result<(), String> {
     let effective = effective_for_data_dir(data_dir)?;

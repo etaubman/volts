@@ -61,6 +61,7 @@ mod sow_index;
 pub mod stage_trace;
 pub mod startup_banner;
 pub mod startup_diag;
+mod strict_receipt;
 mod subscriber_delivery;
 mod subscriber_schedule;
 mod sync;

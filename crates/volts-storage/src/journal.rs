@@ -247,6 +247,12 @@ pub struct JournalWriter {
     wal_entry_encoding: WalEntryEncoding,
     /// Bumped when synced or written watermarks may have changed; pair with acquire loads.
     progress_version: u64,
+    /// Highest offset a strict durable receipt still needs synced (above [`Self::strict_sync_frontier`]).
+    strict_demand_high: u64,
+    /// Uncovered strict offsets above the synced/in-flight frontier.
+    strict_demand_uncovered: u64,
+    /// When the oldest uncovered strict demand was recorded.
+    strict_demand_since: Option<Instant>,
 }
 
 #[derive(Debug)]
@@ -496,7 +502,70 @@ impl JournalWriter {
             rotation_stall: WalRotationStallStats::default(),
             progress_version: 1,
             wal_entry_encoding: wal_entry_encoding_from_env(),
+            strict_demand_high: 0,
+            strict_demand_uncovered: 0,
+            strict_demand_since: None,
         })
+    }
+
+    fn strict_sync_frontier(&self) -> u64 {
+        match self.in_flight {
+            Some((through, _)) => self.synced_offset.max(through),
+            None => self.synced_offset,
+        }
+    }
+
+    fn strict_sync_batch_threshold() -> u64 {
+        std::env::var("VOLTS_WAL_STRICT_SYNC_BATCH")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .filter(|n| *n > 0)
+            .unwrap_or(256)
+    }
+
+    fn strict_sync_max_wait() -> Duration {
+        let us = std::env::var("VOLTS_WAL_STRICT_SYNC_MAX_WAIT_US")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(500);
+        Duration::from_micros(us.max(1))
+    }
+
+    /// Record strict durable demand through `max_offset` for `count` journal entries.
+    /// Returns whether the lane should wake the background flusher immediately.
+    pub fn note_strict_demand(&mut self, max_offset: u64, count: u64) -> bool {
+        if !self.background_sync || count == 0 || max_offset == 0 {
+            return false;
+        }
+        let frontier = self.strict_sync_frontier();
+        if max_offset <= frontier {
+            return false;
+        }
+        self.strict_demand_high = self.strict_demand_high.max(max_offset);
+        self.strict_demand_uncovered = self.strict_demand_uncovered.saturating_add(count.max(1));
+        self.strict_demand_since.get_or_insert_with(Instant::now);
+        if self.in_flight.is_some() {
+            return false;
+        }
+        let batch = Self::strict_sync_batch_threshold();
+        let max_wait = Self::strict_sync_max_wait();
+        let due = self.strict_demand_uncovered >= batch
+            || self
+                .strict_demand_since
+                .is_some_and(|t| t.elapsed() >= max_wait);
+        if due {
+            self.sync_requested = true;
+        }
+        due
+    }
+
+    fn reconcile_strict_demand(&mut self) {
+        let frontier = self.strict_sync_frontier();
+        if self.strict_demand_high <= frontier {
+            self.strict_demand_high = 0;
+            self.strict_demand_uncovered = 0;
+            self.strict_demand_since = None;
+        }
     }
 
     /// Select reference (Serde) or specialized header encoding for [`Self::append_borrowed_entry`].
@@ -719,9 +788,16 @@ impl JournalWriter {
         if self.in_flight.is_some() || self.poisoned.is_some() {
             return false;
         }
+        let strict_wait = Self::strict_sync_max_wait();
+        let strict_due = self.strict_demand_uncovered > 0
+            && (self.strict_demand_uncovered >= Self::strict_sync_batch_threshold()
+                || self
+                    .strict_demand_since
+                    .is_some_and(|t| t.elapsed() >= strict_wait));
         let due = self.sync_requested
             || !self.retired.is_empty()
-            || self.last_flush.elapsed() >= max_wait;
+            || self.last_flush.elapsed() >= max_wait
+            || strict_due;
         let owed = self.appended_through() > self.synced_offset || !self.retired.is_empty();
         due && owed
     }
@@ -752,6 +828,7 @@ impl JournalWriter {
                 // An inline sync can overtake a queued background job.
                 // A late completion must never move the durable offset back.
                 self.synced_offset = self.synced_offset.max(through);
+                self.reconcile_strict_demand();
                 self.bump_progress();
             }
             Err(e) => {
@@ -801,9 +878,16 @@ impl JournalWriter {
             return Ok(None);
         }
         self.write_buffered()?;
+        let strict_wait = Self::strict_sync_max_wait();
+        let strict_due = self.strict_demand_uncovered > 0
+            && (self.strict_demand_uncovered >= Self::strict_sync_batch_threshold()
+                || self
+                    .strict_demand_since
+                    .is_some_and(|t| t.elapsed() >= strict_wait));
         let due = self.sync_requested
             || !self.retired.is_empty()
-            || self.last_flush.elapsed() >= max_wait;
+            || self.last_flush.elapsed() >= max_wait
+            || strict_due;
         let owed = self.appended_through() > self.synced_offset || !self.retired.is_empty();
         if !due || !owed {
             return Ok(None);
@@ -2722,6 +2806,25 @@ mod wal_sync_safety {
         wal.complete_sync(job.through, Ok(()));
         wal.sync().unwrap();
         assert_eq!(wal.sync_stats().synced_through, 4);
+    }
+
+    #[test]
+    fn strict_demand_wakes_idle_sync_before_periodic_timer() {
+        std::env::set_var("VOLTS_WAL_STRICT_SYNC_BATCH", "4");
+        std::env::set_var("VOLTS_WAL_STRICT_SYNC_MAX_WAIT_US", "100");
+        let dir = TempDir::new().unwrap();
+        let mut wal = open_bg(dir.path(), 64 * 1024);
+        wal.set_background_sync(true);
+        wal.configure_group_commit(64 * 1024);
+        for offset in 1..=3u64 {
+            wal.append_entry(&entry(offset)).unwrap();
+        }
+        assert!(!wal.idle_sync_due(Duration::from_secs(8)));
+        assert!(!wal.note_strict_demand(3, 2));
+        assert!(wal.note_strict_demand(3, 2));
+        assert!(wal.idle_sync_due(Duration::from_secs(8)));
+        std::env::remove_var("VOLTS_WAL_STRICT_SYNC_BATCH");
+        std::env::remove_var("VOLTS_WAL_STRICT_SYNC_MAX_WAIT_US");
     }
 
     #[test]
