@@ -234,13 +234,23 @@ pub fn parse_command(value: &Value) -> Result<Command, FrameError> {
 pub fn parse_expected_version(raw: Option<&str>) -> Result<Option<u64>, &'static str> {
     match raw {
         None => Ok(None),
-        Some(s) if s.trim().is_empty() => Ok(None),
+        Some(s) if s.trim().is_empty() => Err("expectedVersion must be a non-negative integer"),
         Some(s) => s
             .trim()
             .parse::<u64>()
             .map(Some)
             .map_err(|_| "expectedVersion must be a non-negative integer"),
     }
+}
+
+/// Parse `baseVersion` on `PATCH` the same way as conditional publish guards.
+pub fn parse_base_version(raw: &str) -> Result<u64, &'static str> {
+    let s = raw.trim();
+    if s.is_empty() {
+        return Err("baseVersion must be a non-negative integer");
+    }
+    s.parse::<u64>()
+        .map_err(|_| "baseVersion must be a non-negative integer")
 }
 
 /// Decimal strings preserve the full producer sequence for clients whose
@@ -370,6 +380,30 @@ mod tests {
             decode_message(&limits, &deep).unwrap_err(),
             decode_frame(&limits, deep.as_bytes()).unwrap_err()
         );
+    }
+
+    #[test]
+    fn version_field_parsers_accept_omit_valid_and_reject_blank_or_malformed() {
+        assert_eq!(parse_expected_version(None), Ok(None));
+        assert_eq!(parse_expected_version(Some("42")), Ok(Some(42)));
+        assert_eq!(parse_expected_version(Some(" 7 ")), Ok(Some(7)));
+        for bad in ["", "   ", "not-a-number", "-1", "3.5"] {
+            assert_eq!(
+                parse_expected_version(Some(bad)),
+                Err("expectedVersion must be a non-negative integer"),
+                "{bad}"
+            );
+        }
+
+        assert_eq!(parse_base_version("0"), Ok(0));
+        assert_eq!(parse_base_version(" 15 "), Ok(15));
+        for bad in ["", "   ", "x", "-2", "1.0"] {
+            assert_eq!(
+                parse_base_version(bad),
+                Err("baseVersion must be a non-negative integer"),
+                "{bad}"
+            );
+        }
     }
 
     #[test]

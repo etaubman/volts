@@ -820,7 +820,7 @@ Take the base version from the latest row for **this key**. In this example the 
 }
 ~~~
 
-Supply an unsigned decimal **string**. Validate it locally. The handler parses `expectedVersion` to an optional number, so an unparseable string can remove the guard. On a version mismatch, retrieve the latest image and have the caller decide whether to reapply the edit.
+Supply an unsigned decimal **string**. Omit the field when no guard is needed. A blank, unreadable or malformed `expectedVersion` or `baseVersion` is refused with `BAD_SCHEMA`. On a version mismatch, retrieve the latest image and have the caller decide whether to reapply the edit.
 
 ### Patch a supported field
 
@@ -872,6 +872,10 @@ Persist sequence allocation with the outgoing work. A process restart must not r
 ~~~
 
 Use up to 256 `PUBLISH` entries within the frame limit. Check each entry by its own `rid`. The envelope’s `RECEIVED` acknowledgement cannot establish that every entry applied. Entries can succeed independently. Retry only unresolved entries after reconciling the record state.
+
+### Pipeline strict durable receipts
+
+On a durable topic you can leave several publishes in flight and still require each `ACK` to meet a `receipt:"durable"` floor. The broker pipelines replies up to the configured depth and flushes WAL groups on demand: unsynced batches for partitions that strict receipts are waiting on are synced in FIFO order per session. Run the [Rust pipeline example](https://volts.ethantaubman.com/#examples/rust-pipeline) to match each outcome to its producer sequence. Deferred group commit without strict receipts can still return `APPLIED` before fsync; check `achieved` on every reply.
 
 ### Expire or delete a record
 
@@ -1011,6 +1015,40 @@ Always be able to accept a full image on a delta subscription. Check `local.vers
 This example assumes the publisher supplies both grouping fields. Distinct records with the same group can replace each other before delivery. Preserve the original record key if that is the identity you need. A latest-only mode without an explicit window defaults to 50 ms. To turn conflation off, omit its fields and request normal snapshot/live delivery.
 
 The broker rejects conflation and explicit lossy policies on `td.orders`, `td.executions`, `td.control` and `td.control_ack`. A price display and a ledger have different completeness requirements. See [backpressure and recovery](https://volts.ethantaubman.com/#reconnect).
+
+### Timed wire conflation
+
+Set `conflationScope:"replaceable_state"` with an optional `conflationMs` (default 250). The broker batches replaceable `UPSERT` images on the wire for that subscription or viewport. This is independent of queue-full backpressure coalescing on a slow client. Fills, cancels, rejects and terminal `REMOVE` frames bypass the open window so safety-critical events still arrive immediately.
+
+### Scroll a sorted viewport
+
+For a blotter that shows only part of a large sorted set, open a viewport with `SUBSCRIBE_VIEWPORT` using `subId`, `topic`, `where`, `sort`, `offset` and `limit`. The broker maintains a shared incremental sorted index. Send `MOVE_VIEWPORT` with a new offset and limit; overlapping rows are reused and the rest arrives in a `VIEWPORT_DELTA` frame.
+
+*JSON*
+
+~~~json
+{
+  "op":"SUBSCRIBE_VIEWPORT","rid":"vp-1","subId":"blotter",
+  "topic":"orders","where":"/status = 'WORKING'",
+  "sort":[{"field":"/symbol","dir":"asc"}],
+  "offset":0,"limit":50,
+  "conflationScope":"replaceable_state","conflationMs":250
+}
+~~~
+
+### Subscribe to several topics
+
+Partitioned ingest can use one subscription across many topics. List explicit names in `topics` or supply a prefix pattern on `topic` such as `md.*`; the broker expands the pattern against its catalog and delivers matching rows on the same subscription. Combine with `where` to filter each partition.
+
+*JSON*
+
+~~~json
+{
+  "op":"SUBSCRIBE","rid":"md-1","sid":"desk-md",
+  "topic":"md.*","topics":["md.AAPL","md.MSFT"],
+  "mode":"snapshot_live","snapshot":true
+}
+~~~
 
 ### Distinguish the four removal reasons
 
@@ -5385,7 +5423,9 @@ Expect `{"op":"PONG","rid":"p1"}`. This is an application round trip. A WebSocke
 | `PUBLISH` | `rid`, `topic`, `key`, `data` or `delete:true` | A write `ACK` or `ERROR` |
 | `PATCH` | `rid`, `topic`, `key`, `baseVersion` string, `ops` array | Version-sensitive write result |
 | `BATCH` | Outer `rid`, `entries` containing independent `PUBLISH` commands with distinct IDs | Entry results and an outer `RECEIVED` receipt |
-| `SUBSCRIBE` | `rid`, `sid`, `topic` and optional selection or replay settings | `ACCEPTED`, initial frames, then live changes |
+| `SUBSCRIBE` | `rid`, `sid`, `topic` and/or `topics[]`, optional `where`, `conflationScope`, replay settings | `ACCEPTED`, initial frames, then live changes |
+| `SUBSCRIBE_VIEWPORT` | `subId`, `topic`, `where`, `sort`, `offset`, `limit` | Viewport snapshot rows, then `VIEWPORT_DELTA` on `MOVE_VIEWPORT` |
+| `MOVE_VIEWPORT` | `subId`, new `offset` and `limit` | Overlap-preserving `VIEWPORT_DELTA` |
 | `UNSUBSCRIBE` | `rid`, `sid`, numeric subscription `epoch` | Subscription `END` and request `ACK` |
 | `BOOKMARK_ACK` | `rid`, `topic`, `name`, `bookmark` | Named position receipt or failure |
 | `RESUME` | `rid`, existing `sid`, `generation` and `cursor` | Attempt to repair an active subscription |
@@ -5404,6 +5444,8 @@ See [publishing](https://volts.ethantaubman.com/#publishing) for producer identi
 | `conflationMs` | Milliseconds | Combine changes over an interval. The alternative `conflation` accepts values such as `"50ms"` or `"1s"`. |
 | `conflationKey` | Field path or array of paths | Define the grouping key for conflation |
 | `conflationMaxKeys` | Positive integer | Bound the number of grouped keys |
+| `conflationScope` | String | `replaceable_state` enables timed wire conflation (default 250 ms). Critical fills and cancels bypass the window. |
+| `topics` | String array | Explicit multi-topic set; combine with `topic:"md.*"` prefix expansion |
 | `slowClient` | String or object | Configure backlog and overflow behaviour |
 | `bookmark` | Offset map or supported bookmark value | Begin from a prior position instead of a normal snapshot |
 | `bookmarkName` | String | Identify the named cursor for a most-recent request |

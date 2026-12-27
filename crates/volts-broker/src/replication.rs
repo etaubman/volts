@@ -4129,6 +4129,59 @@ mod tests {
     }
 
     #[test]
+    fn local_commit_at_fork_boundary_requires_reseed_not_incremental_catch_up() {
+        let history = vec![starts(1, &[]), starts(2, &[("orders", 101)])];
+        let fork = fork_offset(&history, 1, "orders");
+        assert_eq!(fork, Some(101));
+        let needs_reseed = |committed: u64| fork.is_some_and(|f| committed >= f);
+        assert!(!needs_reseed(100));
+        assert!(needs_reseed(101));
+        assert!(needs_reseed(200));
+    }
+
+    #[test]
+    fn diverged_replica_quarantines_reads_and_blocks_writes_until_reseed_finishes() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let st = replica_at(dir.path());
+        st.adopt_history(vec![starts(1, &[])], &BTreeSet::from(["orders".into()]))
+            .unwrap();
+        assert!(st.topic_reads_quarantined("orders"));
+        assert!(!st.topic_reads_quarantined("fx"));
+        assert!(st.writes_blocked());
+        assert!(st.reseed_pending());
+        assert!(matches!(
+            st.serving_state(),
+            ServingState::ReseedPending { .. }
+        ));
+        st.update_record(|rec| rec.finish_reseed_topic("orders", 42))
+            .unwrap();
+        assert!(!st.topic_reads_quarantined("orders"));
+        assert!(!st.reseed_pending());
+        assert!(
+            st.writes_blocked(),
+            "replica remains read-only after re-seed"
+        );
+    }
+
+    #[test]
+    fn diverged_topics_stay_quarantined_when_only_one_finishes() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let st = replica_at(dir.path());
+        st.adopt_history(
+            vec![starts(1, &[])],
+            &BTreeSet::from(["orders".into(), "fx".into()]),
+        )
+        .unwrap();
+        assert!(st.topic_reads_quarantined("orders"));
+        assert!(st.topic_reads_quarantined("fx"));
+        st.update_record(|rec| rec.finish_reseed_topic("orders", 10))
+            .unwrap();
+        assert!(!st.topic_reads_quarantined("orders"));
+        assert!(st.topic_reads_quarantined("fx"));
+        assert!(st.writes_blocked());
+    }
+
+    #[test]
     fn fencing_a_replica_drops_it_from_stream_best() {
         let dir = tempfile::TempDir::new().unwrap();
         let st = ReplicationState::new(

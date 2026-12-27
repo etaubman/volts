@@ -39,8 +39,9 @@ pub use binary::{
 };
 pub use limits::{Limits, ProtocolLimits, DEFAULT_LIMITS};
 pub use message::{
-    decode_frame, decode_message, encode_frame, parse_command, parse_command_owned,
-    parse_expected_version, Command, Decoded, FrameError, PublishFrame, ScannedText, WireMessage,
+    decode_frame, decode_message, encode_frame, parse_base_version, parse_command,
+    parse_command_owned, parse_expected_version, Command, Decoded, FrameError, PublishFrame,
+    ScannedText, WireMessage,
 };
 
 pub use profiles::{

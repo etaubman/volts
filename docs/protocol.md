@@ -42,7 +42,9 @@ Check `WELCOME.limits` before allocating buffers or submitting work. Typical def
 |---|---|---|
 | `PING` | None | `PONG` |
 | `PUBLISH` | `topic`, `key`, `data` object or `delete:true`. Optional `expectedVersion` as a decimal string. | [Write outcome and local persistence](RECEIPT_LEVELS.md) |
-| `PATCH` | `topic`, `key`, `baseVersion`, `ops`, optional `expectedVersion` | Check the reply before advancing a local revision. |
+| `PATCH` | `topic`, `key`, `baseVersion` decimal string, `ops`, optional `expectedVersion` | Check the reply before advancing a local revision. Omitted `expectedVersion` is allowed; blank or non-integer `baseVersion` / `expectedVersion` returns `BAD_SCHEMA`. |
+| `SUBSCRIBE_VIEWPORT` | `subId`, `topic` or `topics[]`, `where`, `sort`, `offset`, `limit`, optional `conflationScope` / `conflationMs` | Sorted window snapshot, then `VIEWPORT_DELTA` on `MOVE_VIEWPORT`. |
+| `MOVE_VIEWPORT` | `subId`, new `offset` and `limit` | Overlap-preserving delta for the same viewport subscription. |
 | `BATCH` | `entries` containing individual publishes with distinct request IDs | Per-entry replies, then `ACK` with `level:"RECEIVED"`. Entries can succeed independently. |
 | `SUBSCRIBE` | `sid`, `topic`, optional `where` and options below | `ACCEPTED`, initial snapshot or replay when requested, then live deliveries |
 | `UNSUBSCRIBE` | `sid` and numeric `epoch` from `ACCEPTED` | `END` for the subscription and a command `ACK` |
@@ -57,13 +59,16 @@ For retry-safe publishing, supply both `producerId` and `producerSeq` on the fir
 - Start with `mode:"snapshot_live"` and an optional filter such as `"where":"/status = 'WORKING'"`. Use `snapshot:false` for future changes alone, or a [bookmark](#bookmarks) to recover a saved state.
 - Use `delta:true` only with a versioned local map. See [Deltas](#deltas).
 - Use `mode:"latest"` or `mode:"conflated"` for a latest-value display. The default window is 50 ms. `conflationMs`, `conflationKey` and `conflationMaxKeys` configure the window, grouping paths and key bound.
+- Set `conflationScope:"replaceable_state"` on a subscription or viewport for **timed wire conflation** (default `conflationMs` 250 when omitted). This is separate from queue-full backpressure coalescing. Fills, cancels, rejects and terminal removals bypass the open window immediately.
+- Name several topics with `topics:["md.AAPL","md.MSFT"]` or a prefix such as `topic:"md.*"` (expanded against the broker catalog). Combine with `where` for partitioned market-data ingest and fan-out.
+- Use `SUBSCRIBE_VIEWPORT` / `MOVE_VIEWPORT` for a shared incremental sorted index: the broker reuses row overlap between windows and streams `VIEWPORT_DELTA` updates.
 - Choose a [slow-consumer policy](#slow-consumers) explicitly when gaps matter. `select` negotiates top-level field projection; the broker echoes accepted paths on `ACCEPTED` and applies them on snapshot, replay and live delivery. Unsupported paths fail when `selectStrict` is true (the default).
 
 ## Leadership, fencing and sync-ack
 
 Each broker persists its leader-epoch history in `replication_epoch.json` under `--data-dir`.
 Promoting a replica opens a new epoch and fences the old primary over its replication
-stream.
+stream. When a former primary or replica rejoins with a **diverged local log**, affected topics enter **re-seed**: subscriptions return `NOT_SERVING` until a replacement snapshot installs; the replica cannot promote or serve unacknowledged diverged state.
 
 - Writes to a replica, or to a fenced former primary, get
   `ERROR code:"NOT_LEADER" retryable:true leaderWs:<client URL> epoch:<n>`. A fenced broker
@@ -152,6 +157,8 @@ fail with `ERROR code:"CORRUPT_LOG" retryable:false` until the broker reopens th
 disk. Per-lane `walSync` (appended, written, submitted and synced offsets, oldest unsynced age,
 inline and background syncs, failures, fence reason) appears under `durable` in
 `/admin/v1/stats`. See `counters.wal` for totals. In the default deferred mode a publish can receive an `APPLIED` reply after the journal write while group fsync is pending. The [`achieved` field](RECEIPT_LEVELS.md) reports local progress for that offset at reply time, including on retry.
+
+With **strict pipelined durable receipts** (`receipt:"durable"` or the session strict-receipt mode), the broker answers each pipelined publish only after its floor is met, up to the configured pipeline depth. Unsynced WAL batches are flushed with **demand-driven group sync**: the fsync scheduler prioritizes partitions that strict receipts are waiting on, in FIFO order per session.
 
 The fsync starts as soon as a group-commit batch (64 KiB, or 4 MiB in the desktop
 memory profile) fills, or at the next

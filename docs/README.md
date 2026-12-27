@@ -18,7 +18,8 @@ Start with [one order in Rust](../README.md#run-your-first-order) or open the [i
 | Load the current rows before following changes | [TypeScript reducer](../examples/typescript/orders.mts) · [Python snapshot](../examples/python/snapshot.py) | [Subscription options](wire-examples.md#subscription-options) |
 | Handle a record leaving a filtered view | [Java filter exit](../examples/java/FilterExit.java) | [Filter builder](https://volts.ethantaubman.com/#filters) |
 | Stop a feed without closing the socket | [C# unsubscribe](../examples/csharp/Unsubscribe.cs) | [Protocol reference](protocol.md) |
-| Track writes and decide when to report success | [C receipt](../examples/c/publish.c) · [Rust pipeline](../examples/rust/pipeline.rs) | [Publish receipt levels](RECEIPT_LEVELS.md) |
+| Track writes and decide when to report success | [C receipt](../examples/c/publish.c) · [Rust pipeline](../examples/rust/pipeline.rs) | [Publish receipt levels](RECEIPT_LEVELS.md) · [Strict pipelined durable receipts](protocol.md#durable-write-failures) |
+| Scroll a sorted desk window or fan out `md.*` topics | [Viewport wire tests](../crates/volts-broker/tests/viewport_wire.rs) | [Subscription options](protocol.md#subscription-options) |
 | Reconnect without missing a change | [C++ replay](../examples/cpp/replay.cpp) · [Rust bookmark](../examples/rust/replay.rs) | [Bookmarks and replay](wire-examples.md#bookmarks-and-replay) |
 
 Run `./examples/run --list` at the repository root to find a command. Use [your own development broker](../examples/README.md#use-a-broker-you-started) when you want to inspect the resulting records.

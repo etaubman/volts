@@ -629,7 +629,7 @@ assert.equal(String(UPSERT.data.filled), "54000");</code></pre></div>
 <span class="w">  </span><span class="nt">"expectedVersion"</span><span class="p">:</span><span class="w"> </span><span class="s2">"41"</span><span class="p">,</span>
 <span class="w">  </span><span class="nt">"data"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"region"</span><span class="p">:</span><span class="s2">"EMEA"</span><span class="p">,</span><span class="nt">"status"</span><span class="p">:</span><span class="s2">"WORKING"</span><span class="p">,</span><span class="nt">"filled"</span><span class="p">:</span><span class="mi">54000</span><span class="p">,</span><span class="nt">"qty"</span><span class="p">:</span><span class="mi">120000</span><span class="p">,</span><span class="nt">"symbol"</span><span class="p">:</span><span class="s2">"VOD.L"</span><span class="p">}</span>
 <span class="p">}</span></code></pre></div>
-<p>Supply an unsigned decimal <strong>string</strong>. Validate it locally. The handler parses <code>expectedVersion</code> to an optional number, so an unparseable string can remove the guard. On a version mismatch, retrieve the latest image and have the caller decide whether to reapply the edit.</p>
+<p>Supply an unsigned decimal <strong>string</strong>. Omit the field when no guard is needed. A blank, unreadable or malformed <code>expectedVersion</code> or <code>baseVersion</code> is refused with <code>BAD_SCHEMA</code>. On a version mismatch, retrieve the latest image and have the caller decide whether to reapply the edit.</p>
 
 <h2 id="publishing-patch-a-supported-field">Patch a supported field<a aria-label="Link to Patch a supported field" class="anchor" href="#publishing/publishing-patch-a-supported-field">#</a></h2>
 <p>If the previous write produced version 43, this example takes filled quantity from 54,000 to 60,000. Substitute the version returned in your own session.</p>
@@ -662,6 +662,9 @@ assert.equal(String(UPSERT.data.filled), "54000");</code></pre></div>
 <span class="p">}</span></code></pre></div>
 <p>Use up to 256 <code>PUBLISH</code> entries within the frame limit. Check each entry by its own <code>rid</code>. The envelope’s <code>RECEIVED</code> acknowledgement cannot establish that every entry applied. Entries can succeed independently. Retry only unresolved entries after reconciling the record state.</p>
 
+<h2 id="publishing-pipeline-strict-durable-receipts">Pipeline strict durable receipts<a aria-label="Link to Pipeline strict durable receipts" class="anchor" href="#publishing/publishing-pipeline-strict-durable-receipts">#</a></h2>
+<p>On a durable topic you can leave several publishes in flight and still require each <code>ACK</code> to meet a <code>receipt:"durable"</code> floor. The broker pipelines replies up to the configured depth and flushes WAL groups on demand: unsynced batches for partitions that strict receipts are waiting on are synced in FIFO order per session. Run the <a href="#examples/rust-pipeline">Rust pipeline example</a> to match each outcome to its producer sequence. Deferred group commit without strict receipts can still return <code>APPLIED</code> before fsync; check <code>achieved</code> on every reply.</p>
+
 <h2 id="publishing-expire-or-delete-a-record">Expire or delete a record<a aria-label="Link to Expire or delete a record" class="anchor" href="#publishing/publishing-expire-or-delete-a-record">#</a></h2>
 <p>For a temporary record, place a positive duration in <strong>seconds</strong> at the top level. A later write can replace or cancel that deadline. Use expiration for records whose absence has a well-defined meaning.</p>
 <div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code><span class="p">{</span><span class="nt">"op"</span><span class="p">:</span><span class="s2">"PUBLISH"</span><span class="p">,</span><span class="nt">"rid"</span><span class="p">:</span><span class="s2">"ttl-1"</span><span class="p">,</span><span class="nt">"topic"</span><span class="p">:</span><span class="s2">"guide.presence"</span><span class="p">,</span><span class="nt">"key"</span><span class="p">:</span><span class="s2">"desk-7"</span><span class="p">,</span><span class="nt">"expiration"</span><span class="p">:</span><span class="mi">30</span><span class="p">,</span><span class="nt">"data"</span><span class="p">:{</span><span class="nt">"desk"</span><span class="p">:</span><span class="s2">"LDN"</span><span class="p">,</span><span class="nt">"status"</span><span class="p">:</span><span class="s2">"ONLINE"</span><span class="p">,</span><span class="nt">"region"</span><span class="p">:</span><span class="s2">"EMEA"</span><span class="p">,</span><span class="nt">"filled"</span><span class="p">:</span><span class="mi">0</span><span class="p">}}</span></code></pre></div>
@@ -669,7 +672,7 @@ assert.equal(String(UPSERT.data.filled), "54000");</code></pre></div>
 <div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code><span class="p">{</span><span class="nt">"op"</span><span class="p">:</span><span class="s2">"PUBLISH"</span><span class="p">,</span><span class="nt">"rid"</span><span class="p">:</span><span class="s2">"remove-1"</span><span class="p">,</span><span class="nt">"topic"</span><span class="p">:</span><span class="s2">"guide.presence"</span><span class="p">,</span><span class="nt">"key"</span><span class="p">:</span><span class="s2">"desk-7"</span><span class="p">,</span><span class="nt">"delete"</span><span class="p">:</span><span class="kc">true</span><span class="p">,</span><span class="nt">"expectedVersion"</span><span class="p">:</span><span class="s2">"1"</span><span class="p">}</span></code></pre></div>
 <p>A completed order normally stays in the order topic. Change its status to <code>FILLED</code> and let subscribers decide whether it still belongs in their view.</p></div>
 
-<div class="pager"><a href="#recovery"><small>← Previous</small>Storage and failover</a><a href="#subscriptions"><small>Next →</small>Snapshots and streams</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#publishing/publishing-publish-a-full-order">Publish a full order</a><a href="#publishing/publishing-know-which-values-survive-an-update">Know which values survive an update</a><a href="#publishing/publishing-check-a-version-before-writing">Check a version before writing</a><a href="#publishing/publishing-patch-a-supported-field">Patch a supported field</a><a href="#publishing/publishing-retry-a-publish-safely">Retry a publish safely</a><a href="#publishing/publishing-batch-independent-publications">Batch independent publications</a><a href="#publishing/publishing-expire-or-delete-a-record">Expire or delete a record</a><hr/><a href="#architecture">System map →</a><button class="print-current"><svg aria-hidden="true" fill="none" height="16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" viewBox="0 0 24 24" width="16" xmlns="http://www.w3.org/2000/svg">
+<div class="pager"><a href="#recovery"><small>← Previous</small>Storage and failover</a><a href="#subscriptions"><small>Next →</small>Snapshots and streams</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#publishing/publishing-publish-a-full-order">Publish a full order</a><a href="#publishing/publishing-know-which-values-survive-an-update">Know which values survive an update</a><a href="#publishing/publishing-check-a-version-before-writing">Check a version before writing</a><a href="#publishing/publishing-patch-a-supported-field">Patch a supported field</a><a href="#publishing/publishing-retry-a-publish-safely">Retry a publish safely</a><a href="#publishing/publishing-batch-independent-publications">Batch independent publications</a><a href="#publishing/publishing-pipeline-strict-durable-receipts">Pipeline strict durable receipts</a><a href="#publishing/publishing-expire-or-delete-a-record">Expire or delete a record</a><hr/><a href="#architecture">System map →</a><button class="print-current"><svg aria-hidden="true" fill="none" height="16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" viewBox="0 0 24 24" width="16" xmlns="http://www.w3.org/2000/svg">
 <circle cx="10" cy="10" r="7.25"></circle>
 <path d="m15.2 15.2 6 6M7 8.25h6m-6 3.5h3.5"></path>
 </svg>
@@ -820,6 +823,27 @@ assert.equal(String(UPSERT.data.filled), "54000");</code></pre></div>
 <p>This example assumes the publisher supplies both grouping fields. Distinct records with the same group can replace each other before delivery. Preserve the original record key if that is the identity you need. A latest-only mode without an explicit window defaults to 50 ms. To turn conflation off, omit its fields and request normal snapshot/live delivery.</p>
 <p>The broker rejects conflation and explicit lossy policies on <code>td.orders</code>, <code>td.executions</code>, <code>td.control</code> and <code>td.control_ack</code>. A price display and a ledger have different completeness requirements. See <a href="#reconnect">backpressure and recovery</a>.</p>
 
+<h2 id="subscriptions-timed-wire-conflation">Timed wire conflation<a aria-label="Link to Timed wire conflation" class="anchor" href="#subscriptions/subscriptions-timed-wire-conflation">#</a></h2>
+<p>Set <code>conflationScope:"replaceable_state"</code> with an optional <code>conflationMs</code> (default 250). The broker batches replaceable <code>UPSERT</code> images on the wire for that subscription or viewport. This is independent of queue-full backpressure coalescing on a slow client. Fills, cancels, rejects and terminal <code>REMOVE</code> frames bypass the open window so safety-critical events still arrive immediately.</p>
+
+<h2 id="subscriptions-scroll-a-sorted-viewport">Scroll a sorted viewport<a aria-label="Link to Scroll a sorted viewport" class="anchor" href="#subscriptions/subscriptions-scroll-a-sorted-viewport">#</a></h2>
+<p>For a blotter that shows only part of a large sorted set, open a viewport with <code>SUBSCRIBE_VIEWPORT</code> using <code>subId</code>, <code>topic</code>, <code>where</code>, <code>sort</code>, <code>offset</code> and <code>limit</code>. The broker maintains a shared incremental sorted index. Send <code>MOVE_VIEWPORT</code> with a new offset and limit; overlapping rows are reused and the rest arrives in a <code>VIEWPORT_DELTA</code> frame.</p>
+<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code><span class="p">{</span>
+<span class="w">  </span><span class="nt">"op"</span><span class="p">:</span><span class="s2">"SUBSCRIBE_VIEWPORT"</span><span class="p">,</span><span class="nt">"rid"</span><span class="p">:</span><span class="s2">"vp-1"</span><span class="p">,</span><span class="nt">"subId"</span><span class="p">:</span><span class="s2">"blotter"</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"topic"</span><span class="p">:</span><span class="s2">"orders"</span><span class="p">,</span><span class="nt">"where"</span><span class="p">:</span><span class="s2">"/status = 'WORKING'"</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"sort"</span><span class="p">:[{</span><span class="nt">"field"</span><span class="p">:</span><span class="s2">"/symbol"</span><span class="p">,</span><span class="nt">"dir"</span><span class="p">:</span><span class="s2">"asc"</span><span class="p">}],</span>
+<span class="w">  </span><span class="nt">"offset"</span><span class="p">:</span><span class="mi">0</span><span class="p">,</span><span class="nt">"limit"</span><span class="p">:</span><span class="mi">50</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"conflationScope"</span><span class="p">:</span><span class="s2">"replaceable_state"</span><span class="p">,</span><span class="nt">"conflationMs"</span><span class="p">:</span><span class="mi">250</span>
+<span class="p">}</span></code></pre></div>
+
+<h2 id="subscriptions-subscribe-to-several-topics">Subscribe to several topics<a aria-label="Link to Subscribe to several topics" class="anchor" href="#subscriptions/subscriptions-subscribe-to-several-topics">#</a></h2>
+<p>Partitioned ingest can use one subscription across many topics. List explicit names in <code>topics</code> or supply a prefix pattern on <code>topic</code> such as <code>md.*</code>; the broker expands the pattern against its catalog and delivers matching rows on the same subscription. Combine with <code>where</code> to filter each partition.</p>
+<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code><span class="p">{</span>
+<span class="w">  </span><span class="nt">"op"</span><span class="p">:</span><span class="s2">"SUBSCRIBE"</span><span class="p">,</span><span class="nt">"rid"</span><span class="p">:</span><span class="s2">"md-1"</span><span class="p">,</span><span class="nt">"sid"</span><span class="p">:</span><span class="s2">"desk-md"</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"topic"</span><span class="p">:</span><span class="s2">"md.*"</span><span class="p">,</span><span class="nt">"topics"</span><span class="p">:[</span><span class="s2">"md.AAPL"</span><span class="p">,</span><span class="s2">"md.MSFT"</span><span class="p">],</span>
+<span class="w">  </span><span class="nt">"mode"</span><span class="p">:</span><span class="s2">"snapshot_live"</span><span class="p">,</span><span class="nt">"snapshot"</span><span class="p">:</span><span class="kc">true</span>
+<span class="p">}</span></code></pre></div>
+
 <h2 id="subscriptions-distinguish-the-four-removal-reasons">Distinguish the four removal reasons<a aria-label="Link to Distinguish the four removal reasons" class="anchor" href="#subscriptions/subscriptions-distinguish-the-four-removal-reasons">#</a></h2>
 <div class="tablewrap" tabindex="0"><table>
 <thead>
@@ -853,7 +877,7 @@ assert.equal(String(UPSERT.data.filled), "54000");</code></pre></div>
 <div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code><span class="p">{</span><span class="nt">"op"</span><span class="p">:</span><span class="s2">"UNSUBSCRIBE"</span><span class="p">,</span><span class="nt">"rid"</span><span class="p">:</span><span class="s2">"stop-7"</span><span class="p">,</span><span class="nt">"sid"</span><span class="p">:</span><span class="s2">"ldn-7-working"</span><span class="p">,</span><span class="nt">"epoch"</span><span class="p">:</span><span class="mi">1</span><span class="p">}</span></code></pre></div>
 <p>Substitute the numeric epoch returned by <code>ACCEPTED</code>. Expect <code>END</code> for the subscription and <code>ACK</code> for the request. To close the entire session use <code>CLOSE</code> with its own <code>rid</code>.</p></div>
 
-<div class="pager"><a href="#publishing"><small>← Previous</small>Publish and amend</a><a href="#filters"><small>Next →</small>Filters</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#subscriptions/subscriptions-register-an-interest">Register an interest</a><a href="#subscriptions/subscriptions-assemble-a-snapshot">Assemble a snapshot</a><a href="#subscriptions/subscriptions-update-a-local-replica">Update a local replica</a><a href="#subscriptions/subscriptions-decide-how-much-to-receive">Decide how much to receive</a><a href="#subscriptions/subscriptions-conflate-a-quote-display">Conflate a quote display</a><a href="#subscriptions/subscriptions-distinguish-the-four-removal-reasons">Distinguish the four removal reasons</a><a href="#subscriptions/subscriptions-change-the-filter-or-leave">Change the filter or leave</a><hr/><a href="#architecture">System map →</a><button class="print-current"><svg aria-hidden="true" fill="none" height="16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" viewBox="0 0 24 24" width="16" xmlns="http://www.w3.org/2000/svg">
+<div class="pager"><a href="#publishing"><small>← Previous</small>Publish and amend</a><a href="#filters"><small>Next →</small>Filters</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#subscriptions/subscriptions-register-an-interest">Register an interest</a><a href="#subscriptions/subscriptions-assemble-a-snapshot">Assemble a snapshot</a><a href="#subscriptions/subscriptions-update-a-local-replica">Update a local replica</a><a href="#subscriptions/subscriptions-decide-how-much-to-receive">Decide how much to receive</a><a href="#subscriptions/subscriptions-conflate-a-quote-display">Conflate a quote display</a><a href="#subscriptions/subscriptions-timed-wire-conflation">Timed wire conflation</a><a href="#subscriptions/subscriptions-scroll-a-sorted-viewport">Scroll a sorted viewport</a><a href="#subscriptions/subscriptions-subscribe-to-several-topics">Subscribe to several topics</a><a href="#subscriptions/subscriptions-distinguish-the-four-removal-reasons">Distinguish the four removal reasons</a><a href="#subscriptions/subscriptions-change-the-filter-or-leave">Change the filter or leave</a><hr/><a href="#architecture">System map →</a><button class="print-current"><svg aria-hidden="true" fill="none" height="16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" viewBox="0 0 24 24" width="16" xmlns="http://www.w3.org/2000/svg">
 <circle cx="10" cy="10" r="7.25"></circle>
 <path d="m15.2 15.2 6 6M7 8.25h6m-6 3.5h3.5"></path>
 </svg>
@@ -4909,8 +4933,18 @@ curl<span class="w"> </span>-fsSG<span class="w"> </span><span class="s2">"</spa
 </tr>
 <tr>
 <td><code>SUBSCRIBE</code></td>
-<td><code>rid</code>, <code>sid</code>, <code>topic</code> and optional selection or replay settings</td>
+<td><code>rid</code>, <code>sid</code>, <code>topic</code> and/or <code>topics[]</code>, optional <code>where</code>, <code>conflationScope</code>, replay settings</td>
 <td><code>ACCEPTED</code>, initial frames, then live changes</td>
+</tr>
+<tr>
+<td><code>SUBSCRIBE_VIEWPORT</code></td>
+<td><code>subId</code>, <code>topic</code>, <code>where</code>, <code>sort</code>, <code>offset</code>, <code>limit</code></td>
+<td>Viewport snapshot rows, then <code>VIEWPORT_DELTA</code> on <code>MOVE_VIEWPORT</code></td>
+</tr>
+<tr>
+<td><code>MOVE_VIEWPORT</code></td>
+<td><code>subId</code>, new <code>offset</code> and <code>limit</code></td>
+<td>Overlap-preserving <code>VIEWPORT_DELTA</code></td>
 </tr>
 <tr>
 <td><code>UNSUBSCRIBE</code></td>
@@ -4980,6 +5014,16 @@ curl<span class="w"> </span>-fsSG<span class="w"> </span><span class="s2">"</spa
 <td><code>conflationMaxKeys</code></td>
 <td>Positive integer</td>
 <td>Bound the number of grouped keys</td>
+</tr>
+<tr>
+<td><code>conflationScope</code></td>
+<td>String</td>
+<td><code>replaceable_state</code> enables timed wire conflation (default 250 ms). Critical fills and cancels bypass the window.</td>
+</tr>
+<tr>
+<td><code>topics</code></td>
+<td>String array</td>
+<td>Explicit multi-topic set; combine with <code>topic:"md.*"</code> prefix expansion</td>
 </tr>
 <tr>
 <td><code>slowClient</code></td>
