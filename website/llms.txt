@@ -30,7 +30,7 @@ This is the user guide for Volts, published at https://volts.ethantaubman.com/. 
 ## Messaging
 
 - [Publish and amend](https://volts.ethantaubman.com/#publishing): Choose a key that survives the life of a record. Track the outcome of each write separately from the resulting subscriber events.
-- [Snapshots and streams](https://volts.ethantaubman.com/#subscriptions): Build a consistent local view by taking a snapshot at a known position, then applying changes in delivery order.
+- [Snapshots and streams](https://volts.ethantaubman.com/#subscriptions): Build a consistent local view by taking a snapshot at a known position, then applying changes in delivery order. Includes sorted viewports (`SUBSCRIBE_VIEWPORT`), timed wire conflation, and multi-topic `md.*` subscriptions.
 - [Filters](https://volts.ethantaubman.com/#filters): A filter defines which rows belong in a subscriber’s view. It also determines when an update should remove a row from that view.
 - [Replay and recovery](https://volts.ethantaubman.com/#reconnect): Keep a processed position alongside the data it describes so a reconnect can recover missed work without silently skipping it.
 - [Views, joins and SQL](https://volts.ethantaubman.com/#views): Build a desk total and enrich orders with security reference data, then use a bounded admin query to check the underlying keys.

@@ -38,8 +38,8 @@ use volts_instrument::{
 use volts_model::{DeliveryMode, Filter, OrderRow, PatchOp};
 use volts_policy::{Action, Credential, Denial, PrincipalSpec, Revocation, RuntimeProfileConfig};
 use volts_protocol::{
-    encode_frame, parse_command_owned, parse_expected_version, Command, Decoded, ProtocolLimits,
-    PublishFrame, DEFAULT_LIMITS, WS_PATH,
+    encode_frame, parse_base_version, parse_command_owned, parse_expected_version, Command,
+    Decoded, ProtocolLimits, PublishFrame, DEFAULT_LIMITS, WS_PATH,
 };
 use volts_types::{ErrorCode, VoltsError};
 
@@ -4064,7 +4064,13 @@ impl Session {
                 if !self.active {
                     return Flow::Close;
                 }
-                let base = base_version.parse::<u64>().unwrap_or(0);
+                let base = match parse_base_version(&base_version) {
+                    Ok(v) => v,
+                    Err(why) => {
+                        self.feed_value(&self.bad_schema(&rid, why)).await;
+                        return Flow::Continue;
+                    }
+                };
                 let expected = match parse_expected_version(expected_version.as_deref()) {
                     Ok(v) => v,
                     Err(why) => {
