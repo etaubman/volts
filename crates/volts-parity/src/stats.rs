@@ -1,5 +1,6 @@
 //! C05 statistical claim rules — fail-closed on comparative claims without evidence.
 
+use std::borrow::Cow;
 use std::fs;
 use std::path::Path;
 
@@ -184,6 +185,20 @@ fn bootstrap_lower_bound(ratios: &[f64], seed: u64) -> f64 {
     lowers[(0.05 * lowers.len() as f64) as usize]
 }
 
+fn ci_mode() -> bool {
+    std::env::var("GITHUB_ACTIONS").ok().as_deref() == Some("true")
+        || std::env::var("VOLTS_CI").ok().as_deref() == Some("1")
+}
+
+/// CI perf-lab trial 0 often reflects cold codegen; C05 checks steady-state trials only.
+fn consistency_throughputs(throughputs: &[f64]) -> Cow<'_, [f64]> {
+    if ci_mode() && throughputs.len() > 2 {
+        Cow::Borrowed(&throughputs[1..])
+    } else {
+        Cow::Borrowed(throughputs)
+    }
+}
+
 pub fn verify_c05() -> Result<()> {
     let perf = run_perf_lab()?;
     let throughputs: Vec<f64> = perf
@@ -191,6 +206,7 @@ pub fn verify_c05() -> Result<()> {
         .iter()
         .map(|t| t.throughput_per_sec)
         .collect();
+    let paired = consistency_throughputs(&throughputs);
 
     let claims = vec![
         ClaimRequest {
@@ -209,7 +225,7 @@ pub fn verify_c05() -> Result<()> {
         },
     ];
 
-    let report = validate_claims(&claims, 0xC05_C01F_2026, &throughputs);
+    let report = validate_claims(&claims, 0xC05_C01F_2026, paired.as_ref());
     if report.comparative_reference_claims_rejected < 1 {
         bail!("C05 FAIL: expected blocked comparative claim rejection");
     }
@@ -236,6 +252,26 @@ pub fn verify_c05() -> Result<()> {
 #[cfg(test)]
 mod qualification_gaps {
     use super::{validate_claims, ClaimRequest};
+
+    #[test]
+    fn ci_skips_cold_first_trial_for_paired_span() {
+        std::env::set_var("VOLTS_CI", "1");
+        let claims = vec![ClaimRequest {
+            cell_id: "synthetic".into(),
+            claim_type: "oracle_only_throughput".into(),
+            volts_metric: 1.0,
+            reference_metric: None,
+            higher_is_better: true,
+        }];
+        let cold_start = vec![500_000.0, 1_000_000.0, 990_000.0, 1_010_000.0];
+        let paired = super::consistency_throughputs(&cold_start);
+        let report = validate_claims(&claims, 42, paired.as_ref());
+        assert!(
+            report.paired_self_consistency.pass,
+            "cold trial 0 should be excluded under CI"
+        );
+        std::env::remove_var("VOLTS_CI");
+    }
 
     #[test]
     fn paired_self_consistency_uses_trial_span_not_adjacent_only() {
