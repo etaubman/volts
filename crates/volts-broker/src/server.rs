@@ -1678,12 +1678,14 @@ pub(crate) async fn commit_coalesced_one_hold(
     }
     for (cursor, hold_start) in cursors.iter_mut().zip(&hold_starts) {
         if let (Some(lane), Some(progress)) = (&lane, &wal_receipt) {
+            let mut classifier =
+                crate::durable_lane::HoldReceiptClassifier::new(lane, progress.clone());
             for ack in cursor.results[*hold_start..]
                 .iter_mut()
                 .filter_map(|(_, r)| r.as_mut().ok())
             {
                 if let Some(offset) = ack.applied_offset() {
-                    ack.achieved = lane.receipt_level_for_offset(progress, offset);
+                    ack.achieved = classifier.classify(offset);
                 }
             }
         } else if let Some(lane) = &lane {
