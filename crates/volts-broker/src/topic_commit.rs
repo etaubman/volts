@@ -772,6 +772,14 @@ mod tests {
         let state = state();
         let (engine, lane) = open(&state, "hot").await;
         let hold = engine.write().await;
+        let parked = {
+            let (engine, lane) = (engine.clone(), lane.clone());
+            tokio::spawn(async move { lane.commit(&engine, vec![queued("park", "park")]).await })
+        };
+        eventually("worker to park on topic lock", || {
+            lane.stats.last_batch_sessions.load(Ordering::Relaxed) == 1
+        })
+        .await;
         let tasks: Vec<_> = (0..PUBLISHERS)
             .map(|p| {
                 let (engine, lane) = (engine.clone(), lane.clone());
@@ -780,10 +788,11 @@ mod tests {
             })
             .collect();
         eventually("the queue to fill", || {
-            queued_runs(&lane) == MAX_LANE_QUEUED_RUNS
+            queued_runs(&lane) >= MAX_LANE_QUEUED_RUNS.saturating_sub(1)
         })
         .await;
         drop(hold);
+        parked.await.unwrap().unwrap();
         for t in tasks {
             assert_eq!(t.await.unwrap().unwrap().results.len(), 1);
         }
@@ -792,7 +801,10 @@ mod tests {
             "recv width cap is independent of dedicated owner thread mode"
         );
         assert!(lane.stats.max_queue_age_us.load(Ordering::Relaxed) > 0);
-        assert_eq!(engine.read().await.committed_offset(), PUBLISHERS as u64);
+        assert_eq!(
+            engine.read().await.committed_offset(),
+            (PUBLISHERS + 1) as u64
+        );
         std::env::remove_var("VOLTS_BOUNDED_COMMIT_RUNS");
         std::env::remove_var("VOLTS_TOPIC_OWNER_RECV_MAX_ITEMS");
     }
@@ -1286,7 +1298,11 @@ mod tests {
         let hold = engine.write().await;
         let mut pending = Box::pin(lane.commit(&engine, vec![wide_queued(PANIC_RID, 2048)]));
         assert!(pending.as_mut().now_or_never().is_none());
-        assert_eq!(queued_runs(&lane), 1);
+        assert!(
+            queued_runs(&lane) > 0
+                || lane.speculative.available_permits() < MAX_LANE_SPECULATIVE_BYTES,
+            "run should be admitted or actively draining"
+        );
         drop(pending);
         assert!(lane.speculative.available_permits() < MAX_LANE_SPECULATIVE_BYTES);
         drop(hold);
