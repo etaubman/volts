@@ -25,7 +25,7 @@ use crate::runtime_tuning::{
     bounded_commit_runs, commit_run_max_hold, commit_run_max_items, dedicated_topic_owner_enabled,
     topic_owner_post_run_yield, topic_owner_recv_max_items, topic_owner_turn_max_items,
 };
-use crate::server::{commit_run, CoalescedCommitRun, QueuedWrite, WriteResult};
+use crate::server::{commit_run, CoalescedCommitRun, QueuedWriteSlot, WriteResult};
 use crate::topic_owner::spawn_topic_owner;
 
 /// Max publisher runs fused into one drain.
@@ -45,11 +45,11 @@ pub(crate) struct CommitReply {
     pub results: Vec<WriteResult>,
     pub journaled: bool,
     /// Empty write buffer for reuse on the next run (capacity capped).
-    pub writes: Vec<QueuedWrite>,
+    pub writes: Vec<QueuedWriteSlot>,
 }
 
 /// Drop excess capacity after a run so steady-state RSS stays flat.
-pub(crate) fn cap_run_writes_buffer(mut buf: Vec<QueuedWrite>) -> Vec<QueuedWrite> {
+pub(crate) fn cap_run_writes_buffer(mut buf: Vec<QueuedWriteSlot>) -> Vec<QueuedWriteSlot> {
     buf.clear();
     if buf.capacity() > RUN_WRITES_CAP {
         buf.shrink_to(RUN_WRITES_CAP);
@@ -70,7 +70,7 @@ pub(crate) struct QueuedRun {
     /// Carried per run so that an idle lane does not keep a closed topic's storage alive,
     /// and so that runs for two instances of a topic are never committed as one batch.
     engine: SharedEngine,
-    writes: Vec<QueuedWrite>,
+    writes: Vec<QueuedWriteSlot>,
     reply: oneshot::Sender<CommitReply>,
     _bytes: OwnedSemaphorePermit,
     // Dropped with this run on success, refusal, cancellation or unwind.
@@ -137,10 +137,13 @@ impl TopicCommitLane {
     pub async fn commit(
         &self,
         engine: &SharedEngine,
-        mut writes: Vec<QueuedWrite>,
+        mut writes: Vec<QueuedWriteSlot>,
     ) -> Result<CommitReply, OutcomeUnknown> {
         let submitted = Instant::now();
-        let base = writes.iter().fold(0usize, |n, w| n.saturating_add(w.bytes));
+        let base = writes
+            .iter()
+            .flatten()
+            .fold(0usize, |n, w| n.saturating_add(w.bytes));
         let speculative = charge_wide_preencode(&self.speculative, &mut writes, base);
         let extra = speculative.as_ref().map_or(0, |p| p.num_permits());
         let bytes = base.saturating_add(extra).clamp(1, MAX_LANE_QUEUED_BYTES);
@@ -244,9 +247,10 @@ pub(crate) async fn run_topic_owner_loop(
 }
 
 /// Outcomes for writes a failed lane never started.
-fn refuse(mut writes: Vec<QueuedWrite>) -> CommitReply {
+fn refuse(mut writes: Vec<QueuedWriteSlot>) -> CommitReply {
     let refused = writes
         .drain(..)
+        .flatten()
         .map(|w| {
             let err = VoltsError::coded(
                 ErrorCode::Busy,
@@ -267,7 +271,7 @@ fn refuse(mut writes: Vec<QueuedWrite>) -> CommitReply {
 /// A reservation miss goes directly to the authoritative merge path.
 fn charge_wide_preencode(
     budget: &Arc<Semaphore>,
-    writes: &mut [QueuedWrite],
+    writes: &mut [QueuedWriteSlot],
     base: usize,
 ) -> Option<OwnedSemaphorePermit> {
     if !i5_wide_preencode_enabled() {
@@ -275,6 +279,7 @@ fn charge_wide_preencode(
     }
     let eligible = writes
         .iter()
+        .flatten()
         .filter(|w| {
             i5_lane_input_may_speculate(w.bytes)
                 && w.write.as_ref().ok().is_some_and(i5_prepared_may_speculate)
@@ -293,7 +298,10 @@ fn charge_wide_preencode(
     }
     let mut permit = budget.clone().try_acquire_many_owned(reserve as u32).ok()?;
     let mut extra = 0;
-    for w in writes {
+    for slot in writes {
+        let Some(w) = slot else {
+            continue;
+        };
         if reserve - extra < WIDE_REPLACE_MAX_BYTES {
             break;
         }
@@ -330,7 +338,9 @@ async fn drain_one_run(engine: &SharedEngine, run: QueuedRun, stats: &LaneStats)
 
     let sample = run
         .writes
-        .first()
+        .iter()
+        .flatten()
+        .next()
         .map(|w| sample_reply_telemetry(&w.rid))
         .unwrap_or(false);
     let submitted = run.submitted;
@@ -343,7 +353,11 @@ async fn drain_one_run(engine: &SharedEngine, run: QueuedRun, stats: &LaneStats)
         );
     }
     if let Some(hub) = crate::stage_trace::recording_global() {
-        let tokens: Vec<_> = writes.iter().filter_map(|w| w.trace_token).collect();
+        let tokens: Vec<_> = writes
+            .iter()
+            .flatten()
+            .filter_map(|w| w.trace_token)
+            .collect();
         crate::stage_trace::mark_lane_dequeued(hub, &tokens);
     }
     let mut results = Vec::with_capacity(writes.len());
@@ -394,7 +408,9 @@ async fn drain_batch(engine: &SharedEngine, batch: Vec<QueuedRun>, stats: &LaneS
     for run in batch {
         let sample = run
             .writes
-            .first()
+            .iter()
+            .flatten()
+            .next()
             .map(|w| sample_reply_telemetry(&w.rid))
             .unwrap_or(false);
         let submitted = run.submitted;
@@ -407,7 +423,11 @@ async fn drain_batch(engine: &SharedEngine, batch: Vec<QueuedRun>, stats: &LaneS
             );
         }
         if let Some(hub) = crate::stage_trace::recording_global() {
-            let tokens: Vec<_> = writes.iter().filter_map(|w| w.trace_token).collect();
+            let tokens: Vec<_> = writes
+                .iter()
+                .flatten()
+                .filter_map(|w| w.trace_token)
+                .collect();
             crate::stage_trace::mark_lane_dequeued(hub, &tokens);
         }
         let mut results = Vec::with_capacity(writes.len());
@@ -450,7 +470,7 @@ fn send_run_reply(
     first_reply_in_drain: &mut bool,
     stats: &LaneStats,
     results: Vec<WriteResult>,
-    writes: Vec<QueuedWrite>,
+    writes: Vec<QueuedWriteSlot>,
     journaled: bool,
 ) {
     if *first_reply_in_drain {
@@ -485,14 +505,16 @@ async fn drain_batch_coalesced(
 ) {
     struct PendingRun {
         meta: RunReplyMeta,
-        writes: Vec<QueuedWrite>,
+        writes: Vec<QueuedWriteSlot>,
         results: Vec<WriteResult>,
     }
     let mut pending: Vec<PendingRun> = Vec::with_capacity(batch.len());
     for run in batch {
         let sample = run
             .writes
-            .first()
+            .iter()
+            .flatten()
+            .next()
             .map(|w| sample_reply_telemetry(&w.rid))
             .unwrap_or(false);
         if volts_instrument::pipeline_recording_enabled() {
@@ -502,7 +524,12 @@ async fn drain_batch_coalesced(
             );
         }
         if let Some(hub) = crate::stage_trace::recording_global() {
-            let tokens: Vec<_> = run.writes.iter().filter_map(|w| w.trace_token).collect();
+            let tokens: Vec<_> = run
+                .writes
+                .iter()
+                .flatten()
+                .filter_map(|w| w.trace_token)
+                .collect();
             crate::stage_trace::mark_lane_dequeued(hub, &tokens);
         }
         let cap = run.writes.len();
@@ -597,17 +624,17 @@ mod tests {
 
     use crate::config::BrokerConfig;
     use crate::engine::PreparedWrite;
-    use crate::server::{AppState, BrokerRuntime};
+    use crate::server::{AppState, BrokerRuntime, QueuedWrite};
 
-    fn queued(rid: &str, key: &str) -> QueuedWrite {
-        QueuedWrite {
+    fn queued(rid: &str, key: &str) -> QueuedWriteSlot {
+        Some(QueuedWrite {
             rid: rid.into(),
             write: PreparedWrite::publish(key.into(), Some(json!({"qty": 1})), false, None, None),
             receipt_floor: None,
             producer: None,
             bytes: 64,
             trace_token: None,
-        }
+        })
     }
 
     fn state() -> AppState {
@@ -849,7 +876,7 @@ mod tests {
                 let (engine, lane) = (engine.clone(), lane.clone());
                 tokio::spawn(async move {
                     let mut write = queued(&format!("r{p}"), &format!("k{p}"));
-                    write.bytes = [64, MAX_LANE_QUEUED_BYTES * 2][p % 2];
+                    write.as_mut().unwrap().bytes = [64, MAX_LANE_QUEUED_BYTES * 2][p % 2];
                     lane.commit(&engine, vec![write]).await
                 })
             })
@@ -963,9 +990,9 @@ mod tests {
         assert_eq!(engine.read().await.committed_offset(), 2);
     }
 
-    fn wide_queued(rid: &str, pad_len: usize) -> QueuedWrite {
+    fn wide_queued(rid: &str, pad_len: usize) -> QueuedWriteSlot {
         let pad = "q".repeat(pad_len);
-        QueuedWrite {
+        Some(QueuedWrite {
             rid: rid.into(),
             write: PreparedWrite::publish(
                 rid.into(),
@@ -978,19 +1005,25 @@ mod tests {
             producer: None,
             bytes: pad_len.saturating_add(128),
             trace_token: None,
-        }
+        })
     }
 
     #[test]
     fn i5_gate_controls_candidate_construction() {
         let budget = Arc::new(Semaphore::new(MAX_LANE_SPECULATIVE_BYTES));
         let mut writes = vec![wide_queued("g", 2048)];
-        let base = writes[0].bytes;
+        let base = writes[0].as_ref().unwrap().bytes;
         let permit = charge_wide_preencode(&budget, &mut writes, base);
         assert_eq!(permit.is_some(), i5_wide_preencode_enabled());
         let extra = permit.as_ref().map_or(0, |p| p.num_permits());
         assert_eq!(
-            writes[0].write.as_ref().unwrap().wide_preencode_charge(),
+            writes[0]
+                .as_ref()
+                .unwrap()
+                .write
+                .as_ref()
+                .unwrap()
+                .wide_preencode_charge(),
             extra
         );
         assert_eq!(
@@ -1012,7 +1045,8 @@ mod tests {
             assert!(charge_wide_preencode(&budget, &mut writes, base).is_none());
             assert!(writes
                 .iter()
-                .all(|w| w.write.as_ref().unwrap().wide_preencode_charge() == 0));
+                .flatten()
+                .all(|w| { w.write.as_ref().unwrap().wide_preencode_charge() == 0 }));
             assert_eq!(budget.available_permits(), credits);
         }
     }
@@ -1021,9 +1055,18 @@ mod tests {
     fn i5_small_row_charge_skips_wide_preencode() {
         let budget = Arc::new(Semaphore::new(MAX_LANE_SPECULATIVE_BYTES));
         let mut writes = vec![queued("small", "small")];
-        let base = writes[0].bytes;
+        let base = writes[0].as_ref().unwrap().bytes;
         assert!(charge_wide_preencode(&budget, &mut writes, base).is_none());
-        assert_eq!(writes[0].write.as_ref().unwrap().wide_preencode_charge(), 0);
+        assert_eq!(
+            writes[0]
+                .as_ref()
+                .unwrap()
+                .write
+                .as_ref()
+                .unwrap()
+                .wide_preencode_charge(),
+            0
+        );
         assert_eq!(budget.available_permits(), MAX_LANE_SPECULATIVE_BYTES);
     }
 
@@ -1033,11 +1076,26 @@ mod tests {
 
         let budget = Arc::new(Semaphore::new(MAX_LANE_SPECULATIVE_BYTES));
         let mut writes = vec![queued("small", "small")];
-        assert!(writes[0].bytes < I5_INPUT_SKIP_BYTES);
-        assert!(!writes[0].write.as_ref().unwrap().i5_may_speculate());
-        let base = writes[0].bytes;
+        assert!(writes[0].as_ref().unwrap().bytes < I5_INPUT_SKIP_BYTES);
+        assert!(!writes[0]
+            .as_ref()
+            .unwrap()
+            .write
+            .as_ref()
+            .unwrap()
+            .i5_may_speculate());
+        let base = writes[0].as_ref().unwrap().bytes;
         assert!(charge_wide_preencode(&budget, &mut writes, base).is_none());
-        assert_eq!(writes[0].write.as_ref().unwrap().wide_preencode_charge(), 0);
+        assert_eq!(
+            writes[0]
+                .as_ref()
+                .unwrap()
+                .write
+                .as_ref()
+                .unwrap()
+                .wide_preencode_charge(),
+            0
+        );
         assert_eq!(budget.available_permits(), MAX_LANE_SPECULATIVE_BYTES);
     }
 
@@ -1053,7 +1111,7 @@ mod tests {
                 .map(|_| {
                     scope.spawn(|| {
                         let mut writes = vec![wide_queued("a", 2048)];
-                        let base = writes[0].bytes;
+                        let base = writes[0].as_ref().unwrap().bytes;
                         start.wait();
                         let permit = charge_wide_preencode(&budget, &mut writes, base);
                         (writes, permit)
@@ -1068,7 +1126,14 @@ mod tests {
         assert_eq!(held.iter().filter(|(_, p)| p.is_some()).count(), 1);
         let charged: usize = held
             .iter()
-            .map(|(w, _)| w[0].write.as_ref().unwrap().wide_preencode_charge())
+            .map(|(w, _)| {
+                w[0].as_ref()
+                    .unwrap()
+                    .write
+                    .as_ref()
+                    .unwrap()
+                    .wide_preencode_charge()
+            })
             .sum();
         assert_eq!(budget.available_permits() + charged, WIDE_REPLACE_MAX_BYTES);
         drop(held);
@@ -1325,7 +1390,7 @@ mod tests {
             let reply = lane
                 .commit(
                     &engine,
-                    vec![QueuedWrite {
+                    vec![Some(QueuedWrite {
                         rid: rid.clone(),
                         write: PreparedWrite::publish(
                             rid.clone(),
@@ -1338,7 +1403,7 @@ mod tests {
                         producer: None,
                         bytes: 96,
                         trace_token: None,
-                    }],
+                    })],
                 )
                 .await
                 .unwrap();
@@ -1395,15 +1460,15 @@ mod tests {
         .await;
     }
 
-    fn queued_producer(rid: &str, key: &str, producer: (&str, u64)) -> QueuedWrite {
-        QueuedWrite {
+    fn queued_producer(rid: &str, key: &str, producer: (&str, u64)) -> QueuedWriteSlot {
+        Some(QueuedWrite {
             rid: rid.into(),
             write: PreparedWrite::publish(key.into(), Some(json!({"n": 1})), false, None, None),
             receipt_floor: None,
             producer: Some((producer.0.into(), producer.1)),
             bytes: 64,
             trace_token: None,
-        }
+        })
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -1479,14 +1544,14 @@ mod tests {
             tokio::spawn(async move {
                 lane.commit(
                     &engine,
-                    vec![QueuedWrite {
+                    vec![Some(QueuedWrite {
                         rid: rid.into(),
                         write,
                         receipt_floor: None,
                         producer: None,
                         bytes: 64,
                         trace_token: None,
-                    }],
+                    })],
                 )
                 .await
             })
@@ -1736,14 +1801,14 @@ mod tests {
         let bad = VoltsError::coded(ErrorCode::InvalidFrame, "injected mid-run", false);
         let run = vec![
             queued("ok-0", "k"),
-            QueuedWrite {
+            Some(QueuedWrite {
                 rid: "bad-1".into(),
                 write: Err(bad),
                 receipt_floor: None,
                 producer: None,
                 bytes: 64,
                 trace_token: None,
-            },
+            }),
             queued("ok-2", "k"),
         ];
         let reply = lane.commit(&engine, run).await.unwrap();

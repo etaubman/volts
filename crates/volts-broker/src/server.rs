@@ -1537,6 +1537,9 @@ pub(crate) struct QueuedWrite {
     pub(crate) trace_token: Option<crate::stage_trace::SampleToken>,
 }
 
+/// Run buffer slot; consumed during commit with [`Option::take`] (no placeholder allocation).
+pub(crate) type QueuedWriteSlot = Option<QueuedWrite>;
+
 fn commit_hold_write_cap() -> usize {
     if crate::runtime_tuning::bounded_commit_runs() {
         topic_owner_turn_max_items()
@@ -1555,12 +1558,12 @@ fn commit_hold_byte_cap() -> usize {
 
 /// One publisher run inside a coalesced owner hold (issue F17.3 / W1).
 pub(crate) struct CoalescedCommitRun<'a> {
-    pub writes: &'a mut Vec<QueuedWrite>,
+    pub writes: &'a mut Vec<QueuedWriteSlot>,
     pub results: &'a mut Vec<WriteResult>,
 }
 
 struct RunWriteCursor<'a> {
-    writes: &'a mut Vec<QueuedWrite>,
+    writes: &'a mut Vec<QueuedWriteSlot>,
     results: &'a mut Vec<WriteResult>,
     /// Index of the next unconsumed write; prefix slots are drained once per hold.
     head: usize,
@@ -1568,7 +1571,9 @@ struct RunWriteCursor<'a> {
 
 impl<'a> RunWriteCursor<'a> {
     fn pending(&self) -> bool {
-        self.head < self.writes.len()
+        self.writes
+            .get(self.head)
+            .is_some_and(|slot| slot.is_some())
     }
 
     fn drain_consumed_prefix(&mut self) {
@@ -1582,22 +1587,24 @@ impl<'a> RunWriteCursor<'a> {
         debug_assert!(self.pending());
         let slot = &mut self.writes[self.head];
         self.head += 1;
-        std::mem::replace(slot, consumed_queued_write_slot())
-    }
-}
-
-fn consumed_queued_write_slot() -> QueuedWrite {
-    QueuedWrite {
-        rid: String::new(),
-        write: Err(VoltsError::coded(
-            ErrorCode::InvalidFrame,
-            "queued write slot consumed",
-            false,
-        )),
-        receipt_floor: None,
-        producer: None,
-        bytes: 0,
-        trace_token: None,
+        match slot.take() {
+            Some(w) => w,
+            None => {
+                // Defensive: should not run on the normal consumed path (head tracks `Some` slots).
+                QueuedWrite {
+                    rid: String::new(),
+                    write: Err(VoltsError::coded(
+                        ErrorCode::InvalidFrame,
+                        "queued write slot consumed",
+                        false,
+                    )),
+                    receipt_floor: None,
+                    producer: None,
+                    bytes: 0,
+                    trace_token: None,
+                }
+            }
+        }
     }
 }
 
@@ -1779,7 +1786,7 @@ pub(crate) async fn commit_coalesced_runs(
 /// that hold's commits only.
 pub(crate) async fn commit_run(
     engine: &SharedEngine,
-    writes: &mut Vec<QueuedWrite>,
+    writes: &mut Vec<QueuedWriteSlot>,
     results: &mut Vec<WriteResult>,
 ) -> bool {
     let mut replied = [false];
@@ -1829,7 +1836,7 @@ struct Session {
     topic_intern: HashSet<Arc<str>>,
     run_topic: Option<Arc<str>>,
     run_results: Vec<WriteResult>,
-    run: Vec<QueuedWrite>,
+    run: Vec<QueuedWriteSlot>,
     pipeline: PipelineSample,
     trace_conn_id: u64,
     trace_publish_ord: u64,
@@ -2903,14 +2910,14 @@ impl Session {
         }
         let write =
             PreparedWrite::publish(job.key, job.data, job.delete, job.expected, job.expiration);
-        self.run.push(QueuedWrite {
+        self.run.push(Some(QueuedWrite {
             rid: job.rid,
             write,
             receipt_floor: job.receipt_floor,
             producer: job.producer,
             bytes: job.bytes,
             trace_token: job.trace_token,
-        });
+        }));
     }
 
     async fn flush_publishes(&mut self) {
@@ -2923,7 +2930,7 @@ impl Session {
         self.pipeline.mark(PublishPipelineStage::OwnerEnqueue);
         let mut jobs = std::mem::take(&mut self.run);
         if self.state.stage_trace.enabled() {
-            for j in &jobs {
+            for j in jobs.iter().flatten() {
                 if let Some(token) = j.trace_token {
                     crate::stage_trace::mark_lane_enqueued(&self.state.stage_trace, token);
                 }
@@ -2932,7 +2939,7 @@ impl Session {
         let (eng_arc, lane) = match self.publish_route(&topic).await {
             Ok(route) => route,
             Err(e) => {
-                for j in jobs.drain(..) {
+                for j in jobs.drain(..).flatten() {
                     self.state.counters.rejected.fetch_add(1, Ordering::Relaxed);
                     self.feed_value(&volts_error_frame(&j.rid, &e)).await;
                 }
@@ -2942,10 +2949,10 @@ impl Session {
         };
         let mut results = std::mem::take(&mut self.run_results);
         let receipt_floors: Vec<Option<ReceiptLevel>> =
-            jobs.iter().map(|j| j.receipt_floor).collect();
+            jobs.iter().flatten().map(|j| j.receipt_floor).collect();
         let results_base = results.len();
         let trace_tokens: Vec<Option<crate::stage_trace::SampleToken>> =
-            jobs.iter().map(|j| j.trace_token).collect();
+            jobs.iter().flatten().map(|j| j.trace_token).collect();
         let committed = match lane.commit(&eng_arc, jobs).await {
             Ok(committed) => committed,
             Err(OutcomeUnknown) => {
@@ -4842,16 +4849,16 @@ mod tests {
             .app_state(Arc::new(AtomicBool::new(true)), None)
     }
 
-    fn queued(key: String, bytes: usize) -> QueuedWrite {
+    fn queued(key: String, bytes: usize) -> QueuedWriteSlot {
         let data = Some(json!({"qty": 1}));
-        QueuedWrite {
+        Some(QueuedWrite {
             rid: key.clone(),
             write: PreparedWrite::publish(key, data, false, None, None),
             receipt_floor: None,
             producer: None,
             bytes,
             trace_token: None,
-        }
+        })
     }
 
     #[tokio::test]
@@ -4862,7 +4869,8 @@ mod tests {
         let mut run: Vec<_> = (0..6)
             .map(|i| queued(format!("run{i}"), MAX_HOLD_BYTES / 2))
             .collect();
-        run[1].write = PreparedWrite::publish("bad".into(), None, false, None, None);
+        run[1].as_mut().unwrap().write =
+            PreparedWrite::publish("bad".into(), None, false, None, None);
         let mut results = Vec::new();
         let busy = engine.clone().write_owned().await;
         let rival = {
@@ -4927,7 +4935,8 @@ mod tests {
             .map(|i| {
                 let mut write = queued(format!("k{i}"), 1_024);
                 let data = Some(json!({"pad": pad}));
-                write.write = PreparedWrite::publish(format!("k{i}"), data, false, None, None);
+                write.as_mut().unwrap().write =
+                    PreparedWrite::publish(format!("k{i}"), data, false, None, None);
                 write
             })
             .collect();
@@ -5356,14 +5365,14 @@ mod tests {
         let bad = VoltsError::coded(ErrorCode::InvalidFrame, "injected", false);
         let mut run = vec![
             queued("ok-0".into(), 64),
-            QueuedWrite {
+            Some(QueuedWrite {
                 rid: "bad-1".into(),
                 write: Err(bad),
                 receipt_floor: None,
                 producer: None,
                 bytes: 64,
                 trace_token: None,
-            },
+            }),
             queued("ok-2".into(), 64),
             queued("ok-3".into(), 64),
         ];
