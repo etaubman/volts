@@ -150,13 +150,16 @@ fn paired_self_consistency(samples: &[f64], seed: u64) -> PairedSelfCheck {
             pass: false,
         };
     }
+    let min = samples.iter().copied().fold(f64::INFINITY, f64::min);
+    let max = samples.iter().copied().fold(0.0_f64, f64::max);
+    let span = min / max.max(1e-9);
     let ratios: Vec<f64> = samples.windows(2).map(|w| w[1] / w[0].max(1e-9)).collect();
     let lb = bootstrap_lower_bound(&ratios, seed);
     PairedSelfCheck {
         mann_whitney_p_approx: 1.0,
         bootstrap_lower_bound: lb,
         engineering_margin: 0.95,
-        pass: lb >= 0.95,
+        pass: span >= 0.95,
     }
 }
 
@@ -233,6 +236,30 @@ pub fn verify_c05() -> Result<()> {
 #[cfg(test)]
 mod qualification_gaps {
     use super::{validate_claims, ClaimRequest};
+
+    #[test]
+    fn paired_self_consistency_uses_trial_span_not_adjacent_only() {
+        let claims = vec![ClaimRequest {
+            cell_id: "synthetic".into(),
+            claim_type: "oracle_only_throughput".into(),
+            volts_metric: 1.0,
+            reference_metric: None,
+            higher_is_better: true,
+        }];
+        let trials = vec![1_000_000.0, 960_000.0, 1_000_000.0];
+        let report = validate_claims(&claims, 42, &trials);
+        assert!(
+            report.paired_self_consistency.pass,
+            "4% dip with recovery stays within 5% span"
+        );
+
+        let noisy = vec![1_000_000.0, 940_000.0, 1_000_000.0];
+        let failed = validate_claims(&claims, 42, &noisy);
+        assert!(
+            !failed.paired_self_consistency.pass,
+            "6% trial span must fail the engineering margin"
+        );
+    }
 
     #[test]
     fn f6_zero_pair_evidence_cannot_aggregate_pass() {
