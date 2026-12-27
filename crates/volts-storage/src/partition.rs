@@ -366,6 +366,12 @@ impl DurablePartition {
         self.journal.sync_stats()
     }
 
+    /// The change token of the same snapshot as `wal_receipt_progress`.
+    /// This is not a watermark and cannot classify an offset.
+    pub fn wal_receipt_version(&self) -> u64 {
+        self.journal.receipt_progress_version()
+    }
+
     /// WAL watermarks for classifying receipts while the partition lock is held.
     pub fn wal_receipt_progress(&self) -> crate::journal::WalReceiptProgress {
         self.journal.receipt_progress_snapshot()
@@ -1569,6 +1575,49 @@ mod tests {
             )
             .expect("write");
         }
+    }
+
+    fn assert_wal_receipt_version_matches_progress(part: &DurablePartition) {
+        let progress = part.wal_receipt_progress();
+        assert_eq!(
+            part.wal_receipt_version(),
+            progress.version,
+            "token must match snapshot version (synced_through={})",
+            progress.stats.synced_through
+        );
+    }
+
+    #[test]
+    fn wal_receipt_version_tracks_receipt_progress_token() {
+        let dir = TempDir::new().expect("tmpdir");
+        let gen = generation_from_str("wal-receipt-ver");
+        let mut part = DurablePartition::open(dir.path(), gen).expect("open");
+        assert_wal_receipt_version_matches_progress(&part);
+
+        write_rows(&mut part, 0..5);
+        assert_wal_receipt_version_matches_progress(&part);
+
+        part.set_wal_segment_bytes(400);
+        write_rows(&mut part, 5..25);
+        assert_wal_receipt_version_matches_progress(&part);
+
+        part.flush_wal().expect("flush");
+        assert_wal_receipt_version_matches_progress(&part);
+
+        part.configure_group_commit(64 * 1024 * 1024);
+        part.set_background_wal_sync(true);
+        write_n(&mut part, 25, 5, 64);
+        let job = part
+            .take_idle_wal_sync(std::time::Duration::ZERO)
+            .unwrap()
+            .expect("owed");
+        assert_wal_receipt_version_matches_progress(&part);
+        job.run().unwrap();
+        part.complete_wal_sync(job.through, Ok(()));
+        assert_wal_receipt_version_matches_progress(&part);
+
+        part.fence_wal("unit-test".into());
+        assert_wal_receipt_version_matches_progress(&part);
     }
 
     #[test]

@@ -518,6 +518,11 @@ impl JournalWriter {
         self.progress_version = self.progress_version.wrapping_add(1);
     }
 
+    /// Token only. Reading this does not prove any receipt level.
+    pub(crate) fn receipt_progress_version(&self) -> u64 {
+        self.progress_version
+    }
+
     /// Coherent WAL watermarks for receipt classification while the writer is held.
     pub fn receipt_progress_snapshot(&self) -> WalReceiptProgress {
         WalReceiptProgress {

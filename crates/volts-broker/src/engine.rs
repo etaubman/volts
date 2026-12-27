@@ -4553,9 +4553,13 @@ impl Engine {
                 }
                 return Err(durable_write_error(e.to_string()));
             }
-            let progress = part.wal_receipt_progress();
-            lane.publish_receipt_progress(progress.version);
-            if !self.wal_batch {
+            if self.wal_batch {
+                // Keep publishing version changes from mid-hold installs and rotations.
+                // The install handle provides a full snapshot before ACK classification.
+                lane.publish_receipt_progress(part.wal_receipt_version());
+            } else {
+                let progress = part.wal_receipt_progress();
+                lane.publish_receipt_progress(progress.version);
                 wal_receipt = Some(progress);
             }
             part.trim(floor);
