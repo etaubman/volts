@@ -1,0 +1,181 @@
+//! Viewport subscriptions, MOVE_VIEWPORT overlap deltas, and replaceable conflation.
+
+use std::time::Duration;
+
+use futures_util::{SinkExt, StreamExt};
+use serde_json::json;
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+use tokio_tungstenite::{connect_async, tungstenite::Message};
+
+use tokio::net::TcpListener;
+use volts_broker::{BrokerConfig, BrokerRuntime};
+
+type Ws =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+async fn broker() -> (Arc<BrokerRuntime>, String) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+    let config = BrokerConfig {
+        ws_bind: format!("127.0.0.1:{port}").parse().unwrap(),
+        admin_bind: format!("127.0.0.1:{}", port + 1).parse().unwrap(),
+        ..Default::default()
+    };
+    let rt = Arc::new(BrokerRuntime::new(config).unwrap());
+    let ready = Arc::new(AtomicBool::new(true));
+    let ws_state = rt.app_state(ready.clone(), None);
+    tokio::spawn({
+        let rt = rt.clone();
+        async move { rt.run_ws(ws_state).await }
+    });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    (rt, format!("ws://127.0.0.1:{port}/v1/ws"))
+}
+
+async fn hello(url: &str) -> Ws {
+    let (mut ws, _) = connect_async(url).await.expect("connect");
+    ws.send(Message::Text(
+        json!({"op":"HELLO","rid":"h","versions":[1],"client":"viewport-it"}).to_string(),
+    ))
+    .await
+    .unwrap();
+    loop {
+        let text = ws.next().await.unwrap().unwrap().into_text().unwrap();
+        if text.contains("WELCOME") {
+            break;
+        }
+    }
+    ws
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn viewport_subscribe_and_move_overlap_delta() {
+    let (_rt, url) = broker().await;
+    let mut pub_ws = hello(&url).await;
+    for i in 0..20u64 {
+        let frame = json!({
+            "op":"PUBLISH","rid":format!("p{i}"),"topic":"orders","key":format!("K-{i:02}"),
+            "data":{"n":i,"status":"WORKING","region":"DESK"}
+        });
+        pub_ws.send(Message::Text(frame.to_string())).await.unwrap();
+    }
+    let mut sub = hello(&url).await;
+    sub.send(Message::Text(
+        json!({
+            "op":"SUBSCRIBE_VIEWPORT","rid":"1","subId":"blotter","topic":"orders",
+            "orderBy":{"field":"/n","desc":false},"offset":0,"limit":5,
+            "conflationScope":"replaceable_state","conflationMs":250
+        })
+        .to_string(),
+    ))
+    .await
+    .unwrap();
+    let mut rows = 0usize;
+    loop {
+        let text = tokio::time::timeout(Duration::from_secs(10), sub.next())
+            .await
+            .expect("frame")
+            .unwrap()
+            .unwrap()
+            .into_text()
+            .unwrap();
+        assert!(!text.contains("\"code\":\"ERROR\""), "{text}");
+        if text.contains("VIEWPORT_END") {
+            break;
+        }
+        if text.contains("VIEWPORT_ROWS") {
+            let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+            rows = v["rows"].as_array().map(|a| a.len()).unwrap_or(0);
+        }
+    }
+    assert_eq!(rows, 5);
+
+    sub.send(Message::Text(
+        json!({
+            "op":"MOVE_VIEWPORT","rid":"2","subId":"blotter","offset":3,"limit":5
+        })
+        .to_string(),
+    ))
+    .await
+    .unwrap();
+    let delta = loop {
+        let text = tokio::time::timeout(Duration::from_secs(10), sub.next())
+            .await
+            .expect("delta")
+            .unwrap()
+            .unwrap()
+            .into_text()
+            .unwrap();
+        if text.contains("VIEWPORT_DELTA") {
+            break text;
+        }
+    };
+    let v: serde_json::Value = serde_json::from_str(&delta).unwrap();
+    assert!(v["leave"].as_array().is_some());
+    assert!(v["enter"].as_array().is_some());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn critical_fill_bypasses_replaceable_conflation_window() {
+    let (_rt, url) = broker().await;
+    let mut sub_ws = hello(&url).await;
+    sub_ws
+        .send(Message::Text(
+            json!({
+                "op":"SUBSCRIBE","rid":"s","sid":"fills","topic":"orders",
+                "conflationScope":"replaceable_state","conflationMs":250
+            })
+            .to_string(),
+        ))
+        .await
+        .unwrap();
+    loop {
+        let text = sub_ws.next().await.unwrap().unwrap().into_text().unwrap();
+        if text.contains("SNAPSHOT_END") {
+            break;
+        }
+    }
+    let mut pub_ws = hello(&url).await;
+    for i in 0..50u64 {
+        pub_ws
+            .send(Message::Text(
+                json!({
+                    "op":"PUBLISH","rid":format!("t{i}"),"topic":"orders","key":"K-TICK",
+                    "data":{"status":"WORKING","n":i}
+                })
+                .to_string(),
+            ))
+            .await
+            .unwrap();
+    }
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let t0 = std::time::Instant::now();
+    pub_ws
+        .send(Message::Text(
+            json!({
+                "op":"PUBLISH","rid":"fill","topic":"orders","key":"K-TICK",
+                "data":{"status":"FILLED","n":9999}
+            })
+            .to_string(),
+        ))
+        .await
+        .unwrap();
+    let fill_at = loop {
+        let text = tokio::time::timeout(Duration::from_secs(5), sub_ws.next())
+            .await
+            .expect("recv")
+            .unwrap()
+            .unwrap()
+            .into_text()
+            .unwrap();
+        if text.contains("FILLED") {
+            break t0.elapsed();
+        }
+    };
+    assert!(
+        fill_at < Duration::from_millis(200),
+        "critical fill took {fill_at:?}; expected immediate bypass"
+    );
+}

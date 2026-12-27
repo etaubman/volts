@@ -70,6 +70,8 @@ mod replay_trace;
 mod replay_wire;
 use crate::frame::JsonKeyEscapeBuf;
 use crate::view_filter;
+use crate::viewport::SharedViewportIndex;
+use crate::wire_conflation::{change_is_critical, ConflationScope};
 use direct_live_config::direct_single_reader_wire_enabled;
 use direct_replay_batch::{
     capture_direct_chunk as capture_direct_batch, emit_upsert_slice, pinned_bytes,
@@ -276,6 +278,10 @@ pub struct SubscribeOptions {
     pub slow_client_kick: Option<Arc<SlowClientKick>>,
     /// Conflation key and window bound for `LatestOnly` delivery.
     pub conflation: ConflationOptions,
+    /// Explicit wire conflation scope (distinct from backlog coalescing).
+    pub conflation_scope: ConflationScope,
+    /// Optional subscription predicate for critical-event bypass.
+    pub critical_predicate: Option<Value>,
     /// Deliver only these top-level document fields (`None`: full rows).
     pub select: Option<FieldSelect>,
 }
@@ -290,6 +296,8 @@ impl Default for SubscribeOptions {
             slow_client: SlowClientPolicy::default(),
             slow_client_kick: None,
             conflation: ConflationOptions::default(),
+            conflation_scope: ConflationScope::default(),
+            critical_predicate: None,
             select: None,
         }
     }
@@ -1616,6 +1624,8 @@ struct SubSlot {
     fanout_eligible: bool,
     /// Static direct single-reader wire shape (match-all, unprojected, unconflated, non-delta).
     direct_wire_shape: bool,
+    conflation_scope: ConflationScope,
+    critical_predicate: Option<Value>,
 }
 
 /// Single-writer state for one topic.
@@ -2224,6 +2234,34 @@ impl Engine {
     /// Records currently in the SOW.
     pub fn sow_len(&self) -> usize {
         self.state.primary_key_count()
+    }
+
+    /// JSON document for a live SOW key (payload when present).
+    pub(crate) fn viewport_row_json(&self, key: &str) -> Option<Value> {
+        if let Some(doc) = self.payloads.get(key) {
+            return Some(doc.value.as_ref().clone());
+        }
+        self.state
+            .row(key)
+            .map(|row| serde_json::to_value(row).unwrap_or(Value::Null))
+    }
+
+    /// Fill a shared viewport index from the current SOW snapshot (`clear` only on first topic).
+    pub(crate) fn viewport_populate_index(
+        &self,
+        topic: &str,
+        index: &mut SharedViewportIndex,
+        clear: bool,
+    ) {
+        if clear {
+            index.clear();
+        }
+        let store = self.state.inner();
+        for key in store.primary.keys() {
+            if let Some(doc) = self.viewport_row_json(key) {
+                index.upsert_row(topic, key, &doc);
+            }
+        }
     }
 
     pub fn active_subscription_count(&self) -> usize {
@@ -3389,6 +3427,8 @@ impl Engine {
             wire_gen,
             fanout_eligible,
             direct_wire_shape: false,
+            conflation_scope: opts.conflation_scope,
+            critical_predicate: opts.critical_predicate.clone(),
         };
         let idx = match self.free_slots.pop() {
             Some(i) => i,
@@ -4729,6 +4769,7 @@ impl Engine {
         let mut conflation_keys: Option<ConflationKeyCache> = None;
         let mut direct_live_key_buf = JsonKeyEscapeBuf::new();
         let mut direct_live_key_json: Option<Arc<[u8]>> = None;
+        let row_removed = after.is_none();
         // Subscriptions with one filter share its evaluation.
         let router = &self.router;
         let amended = prior.amended_keys();
@@ -4806,6 +4847,12 @@ impl Engine {
                 &local_hold,
             );
         }
+        crate::viewport::global_registry().on_commit(
+            &self.topic_name,
+            key_str,
+            new_doc,
+            row_removed,
+        );
     }
 
     fn slot_direct_live_upsert_dynamic(slot: &SubSlot, topic_name: &str) -> bool {
@@ -5791,6 +5838,17 @@ fn emit_change(
 ) {
     if let Some(conf) = slot.conflate.as_mut() {
         let t = *now.get_or_insert_with(Instant::now);
+        if change_is_critical(
+            &change,
+            slot.conflation_scope,
+            slot.critical_predicate.as_ref(),
+        ) {
+            let dseq = slot.dseq;
+            slot.dseq += 1;
+            let frame = change_frame(slot, dseq, change, key.clone());
+            deliver(slot, frame, delivery);
+            return;
+        }
         conf.hold(ckey.unwrap_or(key), key, change, t);
         flush_conflated(slot, t, CONFLATED_PER_COMMIT, delivery);
         return;

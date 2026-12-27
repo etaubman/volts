@@ -10,7 +10,8 @@ use serde_json::{json, Value};
 use crate::manifest::Verdict;
 use crate::scoreboard::{analyze_ramp_case, cell as ms_cell, insufficient};
 use crate::{
-    run_conflation, run_engine_profile, run_qos, run_ramp, run_replication, run_slow, Cli, Pct,
+    run_conflation, run_engine_profile, run_qos, run_ramp, run_replication, run_slow,
+    run_trading_floor, Cli, Pct,
 };
 
 /// Uniform result of one scenario. `latency` is the case's primary latency distribution;
@@ -133,7 +134,7 @@ pub(crate) struct CaseDef {
 }
 
 /// Group execution order (cheap and self-contained first).
-pub(crate) const GROUPS: [&str; 16] = [
+pub(crate) const GROUPS: [&str; 17] = [
     "engine",
     "ramp",
     "fanout",
@@ -144,6 +145,7 @@ pub(crate) const GROUPS: [&str; 16] = [
     "delta",
     "oof",
     "qos",
+    "trading_floor",
     "views",
     "bookmark",
     "replication",
@@ -153,13 +155,14 @@ pub(crate) const GROUPS: [&str; 16] = [
 ];
 
 /// Scenario names of the suite before this expansion (`--scenarios` still accepts them).
-pub(crate) const LEGACY_SCENARIOS: [&str; 9] = [
+pub(crate) const LEGACY_SCENARIOS: [&str; 10] = [
     "engine",
     "ramp",
     "sow",
     "slow",
     "replay",
     "conflation",
+    "trading_floor",
     "qos",
     "views",
     "replication",
@@ -276,6 +279,11 @@ pub(crate) fn catalog() -> Vec<CaseDef> {
         "oof",
         "oof.filter-exit-churn".into(),
         "OOF churn: keys repeatedly leave and re-enter a content filter (FILTER_EXIT)",
+    ));
+    c.push(def(
+        "trading_floor",
+        "trading_floor.desktop".into(),
+        "Trading floor: concurrent viewport users, partitioned topics, replaceable conflation, scroll and critical fills",
     ));
     for (id, title) in [
         (
@@ -480,6 +488,7 @@ impl Sel {
                 "sow" => &["sow", "query", "delta", "oof"],
                 "slow" => &["qos.slow-consumer*"],
                 "conflation" => &["qos.conflation*"],
+                "trading_floor" => &["trading_floor*"],
                 "replay" => &["bookmark.replay*"],
                 _ => &[],
             };
@@ -558,6 +567,7 @@ async fn run_group(group: &'static str, ctx: Ctx) -> GroupOutput {
         "oof" => crate::cases_data::oof(&ctx).await,
         "qos" => legacy_qos(&ctx).await,
         "views" => crate::cases_data::views(&ctx).await,
+        "trading_floor" => legacy_trading_floor(&ctx).await,
         "bookmark" => crate::cases_ha::bookmarks(&ctx).await,
         "replication" => legacy_replication(&ctx).await,
         "transport" => crate::cases_stream::transport(&ctx).await,
@@ -804,6 +814,43 @@ fn copies(c: &mut CaseResult, sow: &Value) {
         sow == "exact",
         format!("replica rows: {}", sow.as_str().unwrap_or("not compared")),
     );
+}
+
+async fn legacy_trading_floor(ctx: &Ctx) -> GroupOutput {
+    let mut out = GroupOutput::default();
+    if !ctx.want("trading_floor.desktop") {
+        return out;
+    }
+    let started = Instant::now();
+    let v = run_trading_floor(&ctx.cli, &ctx.exe).await;
+    let mut c = CaseResult::new(
+        "trading_floor.desktop",
+        "concurrent viewport users with replaceable_state conflation and critical bypass",
+    );
+    c.latency = pct_of(&v["viewportRefreshP99Ms"]);
+    c.published = u(&v, "/published");
+    c.delivered = u(&v, "/viewportFrames");
+    c.ingress_per_sec = f(&v, "/ingestPerSec");
+    c.egress_per_sec = f(&v, "/egressPerSec");
+    c.peak_rss_mb = f(&v, "/peakRssMb");
+    c.check(
+        u(&v, "/criticalMissed") == 0,
+        "lost critical events on the trading floor",
+    );
+    c.check(
+        f(&v, "/moveViewportP99Ms") < 500.0,
+        "MOVE_VIEWPORT p99 above 500 ms smoke bound",
+    );
+    c.summary = format!(
+        "{} users, {:.0} msg/s ingest, {:.1}% wire reduction, critical p99 {:.2} ms",
+        u(&v, "/users"),
+        f(&v, "/ingestPerSec"),
+        f(&v, "/wireReductionPct"),
+        f(&v, "/criticalP99Ms"),
+    );
+    c.details = v;
+    out.cases.push(c.finish(started));
+    out
 }
 
 async fn legacy_replication(ctx: &Ctx) -> GroupOutput {
