@@ -48,22 +48,22 @@ mod tests {
 
     use crate::config::BrokerConfig;
     use crate::engine::PreparedWrite;
-    use crate::server::{AppState, BrokerRuntime, QueuedWrite};
+    use crate::server::{AppState, BrokerRuntime, QueuedWrite, QueuedWriteSlot};
     fn state() -> AppState {
         BrokerRuntime::new(BrokerConfig::default())
             .unwrap()
             .app_state(Arc::new(AtomicBool::new(true)), None)
     }
 
-    fn queued(rid: &str) -> QueuedWrite {
-        QueuedWrite {
+    fn queued(rid: &str) -> QueuedWriteSlot {
+        Some(QueuedWrite {
             rid: rid.into(),
             write: PreparedWrite::publish(rid.into(), Some(json!({"n": 1})), false, None, None),
             receipt_floor: None,
             producer: None,
             bytes: 64,
             trace_token: None,
-        }
+        })
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
