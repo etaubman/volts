@@ -8,13 +8,15 @@ use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering as AtomicOrd
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use tokio::sync::mpsc;
+
 use serde_json::{json, Value};
 use volts_model::Filter;
 
 use crate::conflation::Conflator;
 use crate::doc::StoredDoc;
 use crate::engine::{ConflationOptions, Engine};
-use crate::frame::{OutFrame, SubscriptionWireIdentity};
+use crate::frame::{remove_body, upsert_body, ChangeBody, OutFrame, SubscriptionWireIdentity};
 use crate::subscriber_delivery::DeliverySink;
 use crate::wire_conflation::{change_is_critical, ConflationScope, DEFAULT_REPLACEABLE_FLUSH_MS};
 
@@ -297,6 +299,17 @@ struct LiveSubscription {
     rows_sent: u64,
 }
 
+struct DeferredNotify {
+    index_id: u64,
+    topic: Arc<str>,
+    key: Arc<str>,
+    body: Option<Arc<Value>>,
+    removed: bool,
+    offset: u64,
+}
+
+const VIEWPORT_NOTIFY_QUEUE: usize = 65_536;
+
 pub struct ViewportRegistry {
     indexes: Mutex<HashMap<u64, Arc<SharedIndexEntry>>>,
     index_key_to_id: Mutex<HashMap<IndexKey, u64>>,
@@ -305,6 +318,7 @@ pub struct ViewportRegistry {
     subs: Mutex<HashMap<String, LiveSubscription>>,
     /// Non-zero when any topic has a viewport feed (skips `on_commit` mutex work when zero).
     topic_feed_bindings: AtomicUsize,
+    notify_tx: OnceLock<mpsc::Sender<DeferredNotify>>,
 }
 
 #[derive(Debug)]
@@ -322,7 +336,32 @@ impl ViewportRegistry {
             topic_feeds: Mutex::new(HashMap::new()),
             subs: Mutex::new(HashMap::new()),
             topic_feed_bindings: AtomicUsize::new(0),
+            notify_tx: OnceLock::new(),
         }
+    }
+
+    /// True when live viewport subscriptions may need post-commit wire updates on this topic.
+    pub fn topic_has_feeds(&self, topic: &str) -> bool {
+        if self.topic_feed_bindings.load(AtomicOrdering::Relaxed) == 0 {
+            return false;
+        }
+        self.topic_feeds
+            .lock()
+            .expect("topic_feeds")
+            .get(topic)
+            .is_some_and(|ids| !ids.is_empty())
+    }
+
+    fn ensure_notify_worker(&self) {
+        self.notify_tx.get_or_init(|| {
+            let (tx, mut rx) = mpsc::channel(VIEWPORT_NOTIFY_QUEUE);
+            tokio::spawn(async move {
+                while let Some(job) = rx.recv().await {
+                    global_registry().deliver_deferred_notify(job);
+                }
+            });
+            tx
+        });
     }
 
     pub fn prepare_shared_index(&self, topics: &[String], filter: &Filter, order: &OrderBy) -> u64 {
@@ -394,6 +433,7 @@ impl ViewportRegistry {
         epoch: u32,
         sink: DeliverySink,
     ) -> Result<(), String> {
+        self.ensure_notify_worker();
         let shared = self.intern_index(&spec.topics, &spec.filter, &spec.order_by);
         let index_id = shared.id;
         let conflate = spec
@@ -482,7 +522,14 @@ impl ViewportRegistry {
         Some(delta)
     }
 
-    pub fn on_commit(&self, topic: &str, key: &str, doc: Option<&StoredDoc>, removed: bool) {
+    pub fn on_commit(
+        &self,
+        topic: &str,
+        key: &str,
+        doc: Option<&StoredDoc>,
+        removed: bool,
+        offset: u64,
+    ) {
         if self.topic_feed_bindings.load(AtomicOrdering::Relaxed) == 0 {
             return;
         }
@@ -502,12 +549,48 @@ impl ViewportRegistry {
                 }
             }
         }
+        self.ensure_notify_worker();
+        let body = doc.map(|d| Arc::clone(&d.value));
+        let topic_arc: Arc<str> = Arc::from(topic);
+        let key_arc: Arc<str> = Arc::from(key);
+        let tx = self.notify_tx.get().expect("notify worker");
         for index_id in touched_indexes {
-            self.update_index(index_id, topic, key, doc, removed);
+            self.apply_index_update(index_id, topic, key, doc, removed);
+            if tx
+                .try_send(DeferredNotify {
+                    index_id,
+                    topic: Arc::clone(&topic_arc),
+                    key: Arc::clone(&key_arc),
+                    body: body.clone(),
+                    removed,
+                    offset,
+                })
+                .is_err()
+            {
+                self.notify_subscribers(
+                    index_id,
+                    topic,
+                    key,
+                    doc.map(|d| d.value.as_ref()),
+                    removed,
+                    offset,
+                );
+            }
         }
     }
 
-    fn update_index(
+    fn deliver_deferred_notify(&self, job: DeferredNotify) {
+        self.notify_subscribers(
+            job.index_id,
+            &job.topic,
+            &job.key,
+            job.body.as_deref(),
+            job.removed,
+            job.offset,
+        );
+    }
+
+    fn apply_index_update(
         &self,
         index_id: u64,
         topic: &str,
@@ -519,83 +602,146 @@ impl ViewportRegistry {
         let Some(entry) = indexes.get(&index_id) else {
             return;
         };
-        {
-            let mut guard = entry.index.lock().expect("shared index");
-            if removed {
-                guard.remove_row(topic, key);
-            } else if let Some(d) = doc {
-                guard.upsert_row(topic, key, d.value.as_ref());
-            }
-        }
-        self.notify_subscribers(index_id, topic, key);
-    }
-
-    fn notify_subscribers(&self, index_id: u64, topic: &str, key: &str) {
-        let mut subs = self.subs.lock().expect("subs");
-        let indexes = self.indexes.lock().expect("indexes");
-        let entry = match indexes.get(&index_id) {
-            Some(e) => e.clone(),
-            None => return,
-        };
-        let guard = entry.index.lock().expect("shared index");
-        let now = Instant::now();
-        for sub in subs.values_mut() {
-            if sub.index_id != index_id {
-                continue;
-            }
-            let in_window = guard
-                .window(sub.offset, sub.limit)
-                .into_iter()
-                .any(|r| r.topic.as_ref() == topic && r.key.as_ref() == key);
-            if !in_window
-                && !guard.by_row.contains_key(&RowRef {
-                    topic: Arc::from(topic),
-                    key: Arc::from(key),
-                })
-            {
-                continue;
-            }
-            let frame = json!({
-                "op": "VIEWPORT_TOUCH",
-                "sid": &*sub.sid_json,
-                "subId": sub.sub_id,
-                "topic": topic,
-                "key": key,
-            });
-            self.enqueue_wire(sub, frame, None, now);
+        let mut guard = entry.index.lock().expect("shared index");
+        if removed {
+            guard.remove_row(topic, key);
+        } else if let Some(d) = doc {
+            guard.upsert_row(topic, key, d.value.as_ref());
         }
     }
 
-    fn enqueue_wire(
+    fn notify_subscribers(
         &self,
-        sub: &mut LiveSubscription,
-        payload: Value,
-        change: Option<crate::frame::ChangeBody>,
-        now: Instant,
+        index_id: u64,
+        topic: &str,
+        key: &str,
+        doc: Option<&Value>,
+        removed: bool,
+        offset: u64,
     ) {
-        let text = payload.to_string();
-        let frame = OutFrame::from_text(text);
-        if let (Some(conf), Some(chg)) = (sub.conflate.as_mut(), change) {
-            if change_is_critical(&chg, sub.conflation_scope, sub.critical_predicate.as_ref()) {
-                sub.dseq += 1;
-                let _ = sub.sink.try_send(frame);
-                return;
-            }
-            let ckey = Arc::from(sub.sub_id.as_str());
-            let key = Arc::from(sub.sub_id.as_str());
-            conf.hold(&ckey, &key, chg, now);
-            if conf.poll(now) {
-                while let Some((_k, chg)) = conf.next() {
-                    sub.dseq += 1;
-                    let inner = chg.body.as_ref();
-                    let wire = OutFrame::from_text(inner.to_string());
-                    let _ = sub.sink.try_send(wire);
+        let pending = {
+            let mut subs = self.subs.lock().expect("subs");
+            let indexes = self.indexes.lock().expect("indexes");
+            let entry = match indexes.get(&index_id) {
+                Some(e) => e.clone(),
+                None => return,
+            };
+            let guard = entry.index.lock().expect("shared index");
+            let now = Instant::now();
+            let key_json = serde_json::to_string(key).unwrap_or_else(|_| "\"\"".into());
+            let row_key = Arc::<str>::from(key);
+            let confl_key = Arc::<str>::from(format!("{topic}\x1f{key}"));
+            let mut pending = Vec::new();
+            for sub in subs.values_mut() {
+                if sub.index_id != index_id {
+                    continue;
                 }
+                let in_window = guard
+                    .window(sub.offset, sub.limit)
+                    .into_iter()
+                    .any(|r| r.topic.as_ref() == topic && r.key.as_ref() == key);
+                if !in_window {
+                    continue;
+                }
+                let change = if removed {
+                    ChangeBody {
+                        offset,
+                        upsert: false,
+                        delta: false,
+                        body: remove_body(offset, &key_json, "DELETE"),
+                    }
+                } else if let Some(d) = doc {
+                    ChangeBody {
+                        offset,
+                        upsert: true,
+                        delta: false,
+                        body: upsert_body(offset, &key_json, d, false),
+                    }
+                } else {
+                    continue;
+                };
+                pending.extend(Self::plan_viewport_change(
+                    sub,
+                    &confl_key,
+                    row_key.clone(),
+                    change,
+                    now,
+                ));
+                sub.rows_sent = sub.rows_sent.saturating_add(1);
             }
-            return;
+            pending
+        };
+        Self::send_viewport_frames(pending);
+    }
+
+    fn send_viewport_frames(frames: Vec<(DeliverySink, OutFrame)>) {
+        for (sink, frame) in frames {
+            let _ = sink.try_send(frame);
+        }
+    }
+
+    fn drain_viewport_conflated(sub: &mut LiveSubscription, now: Instant) -> Vec<OutFrame> {
+        let Some(conf) = sub.conflate.as_mut() else {
+            return Vec::new();
+        };
+        if !conf.poll(now) {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        while let Some((key, change)) = conf.next() {
+            sub.dseq += 1;
+            out.push(change.into_frame_wire(&sub.wire, sub.dseq, key));
+        }
+        out
+    }
+
+    fn plan_viewport_change(
+        sub: &mut LiveSubscription,
+        confl_key: &Arc<str>,
+        row_key: Arc<str>,
+        change: ChangeBody,
+        now: Instant,
+    ) -> Vec<(DeliverySink, OutFrame)> {
+        let mut out = Vec::new();
+        let sink = sub.sink.clone();
+        if let Some(conf) = sub.conflate.as_mut() {
+            if change_is_critical(
+                &change,
+                sub.conflation_scope,
+                sub.critical_predicate.as_ref(),
+            ) {
+                sub.dseq += 1;
+                out.push((
+                    sink.clone(),
+                    change.into_frame_wire(&sub.wire, sub.dseq, row_key),
+                ));
+                return out;
+            }
+            conf.hold(confl_key, &row_key, change, now);
+            for frame in Self::drain_viewport_conflated(sub, now) {
+                out.push((sink.clone(), frame));
+            }
+            return out;
         }
         sub.dseq += 1;
-        let _ = sub.sink.try_send(frame);
+        out.push((sink, change.into_frame_wire(&sub.wire, sub.dseq, row_key)));
+        out
+    }
+
+    /// Close any due conflation windows on viewport subscriptions (idle tick).
+    pub fn tick_conflation(&self, now: Instant) {
+        let pending = {
+            let mut subs = self.subs.lock().expect("subs");
+            let mut pending = Vec::new();
+            for sub in subs.values_mut() {
+                let sink = sub.sink.clone();
+                for frame in Self::drain_viewport_conflated(sub, now) {
+                    pending.push((sink.clone(), frame));
+                }
+            }
+            pending
+        };
+        Self::send_viewport_frames(pending);
     }
 }
 

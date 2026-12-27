@@ -827,7 +827,8 @@ async fn legacy_trading_floor(ctx: &Ctx) -> GroupOutput {
         "trading_floor.desktop",
         "concurrent viewport users with replaceable_state conflation and critical bypass",
     );
-    c.latency = pct_of(&v["viewportRefreshP99Ms"]);
+    c.latency = pct_of(&v["criticalLatency"]);
+    c.latency_metric = "critical fill/cancel E2E (publish stamp to viewport delivery)".into();
     c.published = u(&v, "/published");
     c.delivered = u(&v, "/viewportFrames");
     c.ingress_per_sec = f(&v, "/ingestPerSec");
@@ -835,18 +836,23 @@ async fn legacy_trading_floor(ctx: &Ctx) -> GroupOutput {
     c.peak_rss_mb = f(&v, "/peakRssMb");
     c.check(
         u(&v, "/criticalMissed") == 0,
-        "lost critical events on the trading floor",
+        format!(
+            "lost {} critical events on the trading floor",
+            u(&v, "/criticalMissed")
+        ),
     );
     c.check(
-        f(&v, "/moveViewportP99Ms") < 500.0,
-        "MOVE_VIEWPORT p99 above 500 ms smoke bound",
+        pct_of(&v["moveViewport"]).max_ms < 500.0,
+        "MOVE_VIEWPORT max above 500 ms smoke bound",
     );
     c.summary = format!(
-        "{} users, {:.0} msg/s ingest, {:.1}% wire reduction, critical p99 {:.2} ms",
+        "{} users, {:.0} msg/s ingest, {:.1}% wire reduction, move p99 {}, critical p99 {}, overlap reuse {}",
         u(&v, "/users"),
         f(&v, "/ingestPerSec"),
         f(&v, "/wireReductionPct"),
-        f(&v, "/criticalP99Ms"),
+        pct_of(&v["moveViewport"]).p99(),
+        pct_of(&v["criticalLatency"]).p99(),
+        u(&v, "/overlapReuseRows"),
     );
     c.details = v;
     out.cases.push(c.finish(started));

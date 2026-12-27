@@ -4705,6 +4705,20 @@ impl Engine {
         ))
     }
 
+    fn notify_viewport_commit(
+        &self,
+        key: &str,
+        new_doc: Option<&StoredDoc>,
+        row_removed: bool,
+        offset: u64,
+    ) {
+        let registry = crate::viewport::global_registry();
+        if !registry.topic_has_feeds(&self.topic_name) {
+            return;
+        }
+        registry.on_commit(&self.topic_name, key, new_doc, row_removed, offset);
+    }
+
     fn fan_out(
         &mut self,
         offset: u64,
@@ -4714,9 +4728,6 @@ impl Engine {
         new_doc: Option<&StoredDoc>,
         prev_version: u64,
     ) {
-        if self.router.is_empty() {
-            return;
-        }
         let key_ref = key.clone();
         let key_str = key.as_ref();
         let before = self.state.row(key_str).map(|row| prior.image(row, new_doc));
@@ -4727,6 +4738,11 @@ impl Engine {
             }),
             _ => None,
         };
+        let row_removed = after.is_none();
+        if self.router.is_empty() {
+            self.notify_viewport_commit(key_str, new_doc, row_removed, offset);
+            return;
+        }
         let mut cands = std::mem::take(&mut self.candidates);
         self.router.candidates(
             before.as_ref(),
@@ -4736,6 +4752,7 @@ impl Engine {
         );
         if cands.is_empty() {
             self.candidates = cands;
+            self.notify_viewport_commit(key_str, new_doc, row_removed, offset);
             return;
         }
         let direct_live_only = if direct_single_reader_wire_enabled() {
@@ -4769,7 +4786,6 @@ impl Engine {
         let mut conflation_keys: Option<ConflationKeyCache> = None;
         let mut direct_live_key_buf = JsonKeyEscapeBuf::new();
         let mut direct_live_key_json: Option<Arc<[u8]>> = None;
-        let row_removed = after.is_none();
         // Subscriptions with one filter share its evaluation.
         let router = &self.router;
         let amended = prior.amended_keys();
@@ -4847,12 +4863,7 @@ impl Engine {
                 &local_hold,
             );
         }
-        crate::viewport::global_registry().on_commit(
-            &self.topic_name,
-            key_str,
-            new_doc,
-            row_removed,
-        );
+        self.notify_viewport_commit(key_str, new_doc, row_removed, offset);
     }
 
     fn slot_direct_live_upsert_dynamic(slot: &SubSlot, topic_name: &str) -> bool {
