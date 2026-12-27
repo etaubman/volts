@@ -4515,7 +4515,12 @@ impl Engine {
         }
         self.candidates = cands;
         self.shared_fanout.seal_open_block(false);
-        self.flush_all_shared_fanout(&mut delivery);
+        flush_all_shared_fanout_slots(
+            &mut self.shared_fanout,
+            &topic_name,
+            &mut self.slots,
+            &mut delivery,
+        );
         let tick_more = delivery.tick_continuation;
         crate::stage_trace::g_note_fan_out_enqueued(
             &self.topic_name,
@@ -4729,20 +4734,6 @@ impl Engine {
             return;
         };
         emit_change(slot, key_ref, ckey.as_ref(), change, now, delivery);
-    }
-
-    fn flush_all_shared_fanout(&mut self, delivery: &mut Delivery<'_>) {
-        let indices: Vec<usize> = self.shared_fanout.slots.keys().copied().collect();
-        let topic = self.topic_name.clone();
-        for idx in indices {
-            flush_shared_fanout_slot(
-                &mut self.shared_fanout,
-                &topic,
-                idx,
-                &mut self.slots,
-                delivery,
-            );
-        }
     }
 
     fn apply_retention_bounds(&mut self) {
@@ -5180,51 +5171,23 @@ fn try_emit_shared_change(
     if mode == FanoutMode::Disabled {
         return false;
     }
-    let gate = {
-        let Some(slot) = slots[idx].as_ref() else {
-            return false;
-        };
-        let has_room = slot
-            .sink
-            .as_ref()
-            .is_some_and(|s| slot.outbound.has_room_reserving(topic_name, s, 0));
-        (
-            slot.fanout_eligible,
-            slot.sink.clone(),
-            slot.snapshot.is_some(),
-            slot.conflate.is_some(),
-            slot.select.is_some(),
-            slot.delta,
-            slot.slow.catchup_len(),
-            slot.slow.backlog_len(),
-            slot.slow.policy,
-            slot.wire_gen,
-            slot.dseq,
-            has_room,
-        )
+    let Some(slot) = slots[idx].as_ref() else {
+        return false;
     };
-    let (
-        eligible,
-        sink,
-        snap,
-        confl,
-        sel,
-        delta,
-        catchup,
-        backlog,
-        policy,
-        wire_gen,
-        dseq,
-        has_room,
-    ) = gate;
-    if !eligible {
+    if !slot.fanout_eligible {
         fanout.bump_block_generation();
         return false;
     }
-    let Some(sink) = sink else {
-        return false;
-    };
-    if !matches!(sink, DeliverySink::WireQueue(_))
+    let snap = slot.snapshot.is_some();
+    let confl = slot.conflate.is_some();
+    let sel = slot.select.is_some();
+    let delta = slot.delta;
+    let catchup = slot.slow.catchup_len();
+    let backlog = slot.slow.backlog_len();
+    let policy = slot.slow.policy;
+    let wire_gen = slot.wire_gen;
+    let dseq = slot.dseq;
+    if !matches!(slot.sink.as_ref(), Some(DeliverySink::WireQueue(_)))
         || snap
         || confl
         || sel
@@ -5239,7 +5202,12 @@ fn try_emit_shared_change(
         fanout.bump_block_generation();
         return false;
     }
-    if !has_room {
+    let Some(sink) = slot.sink.as_ref() else {
+        return false;
+    };
+    #[cfg(test)]
+    crate::shared_ordered_fanout::fanout_test_hooks::note_capacity_probe();
+    if !slot.outbound.has_room_reserving(topic_name, sink, 0) {
         return false;
     }
     if mode == FanoutMode::Shadow {
@@ -5263,6 +5231,27 @@ fn try_emit_shared_change(
     fanout.begin_open_admission(idx, entry_idx, dseq, wire_gen);
     flush_shared_fanout_slot(fanout, topic_name, idx, slots, delivery);
     true
+}
+
+fn flush_all_shared_fanout_slots(
+    fanout: &mut SharedOrderedFanout,
+    topic_name: &str,
+    slots: &mut [Option<SubSlot>],
+    delivery: &mut Delivery<'_>,
+) {
+    if fanout.skip_idle_flush() {
+        #[cfg(test)]
+        crate::shared_ordered_fanout::fanout_test_hooks::note_flush_sweep_skipped();
+        fanout.finish_flush_sweep();
+        return;
+    }
+    #[cfg(test)]
+    crate::shared_ordered_fanout::fanout_test_hooks::note_flush_index_collect();
+    let indices: Vec<_> = fanout.slots.keys().copied().collect();
+    for idx in indices {
+        flush_shared_fanout_slot(fanout, topic_name, idx, slots, delivery);
+    }
+    fanout.finish_flush_sweep();
 }
 
 fn flush_shared_fanout_slot(
@@ -5322,19 +5311,22 @@ fn handoff_fanout_shared_range(
     range: &crate::shared_ordered_fanout::FanoutRange,
     delivery: &mut Delivery<'_>,
 ) -> usize {
-    let Some(slot) = slots[idx].as_mut() else {
+    let Some(slot) = slots[idx].as_ref() else {
         return 0;
     };
-    let Some(sink) = slot.sink.clone() else {
+    let Some(sink) = slot.sink.as_ref() else {
         return 0;
     };
     if range.wire_gen != slot.wire_gen {
-        slot.fanout_eligible = false;
+        if let Some(slot) = slots[idx].as_mut() {
+            slot.fanout_eligible = false;
+        }
         return 0;
     }
-    if !slot.outbound.has_room_reserving(topic_name, &sink, 0) {
+    if !slot.outbound.has_room_reserving(topic_name, sink, 0) {
         return 0;
     }
+    let wire = slot.wire.clone();
     let Some(block) = fanout.block_for_range(range) else {
         return handoff_fanout_legacy_slice(fanout, topic_name, idx, slots, range, delivery);
     };
@@ -5344,29 +5336,43 @@ fn handoff_fanout_shared_range(
         range.end,
         range.base_dseq,
         range.wire_gen,
-        slot.wire.clone(),
+        wire,
     );
     let logical = item.logical_frames();
-    let lane = match &sink {
+    let lane = match sink {
         DeliverySink::WireQueue(lane) => lane.clone(),
         _ => return handoff_fanout_legacy_slice(fanout, topic_name, idx, slots, range, delivery),
     };
     if lane.free_admission_slots(0) < logical {
         return handoff_fanout_partial_legacy(fanout, topic_name, idx, slots, range, delivery, 0);
     }
-    delivery.note_sink(&sink);
     let resume_offset = item.last_admitted_offset();
-    match sink.try_send_shared_range(item) {
-        Ok(()) => {
-            delivery.enqueued += logical as u64;
-            let depth = sink.logical_queue_depth() as u64;
-            delivery.depth = delivery.depth.max(Some(depth));
-            if let (Some(offset), Some(slot)) = (resume_offset, slots[idx].as_mut()) {
-                slot.slow.note_shared_range_admitted(&sink, offset);
+    let send = {
+        let Some(sink) = slots[idx].as_ref().and_then(|s| s.sink.as_ref()) else {
+            return 0;
+        };
+        delivery.note_sink(sink);
+        match sink.try_send_shared_range(item) {
+            Ok(()) => {
+                let depth = sink.logical_queue_depth() as u64;
+                delivery.depth = delivery.depth.max(Some(depth));
+                true
             }
-            logical
+            Err(_) => false,
         }
-        Err(_) => handoff_fanout_partial_legacy(fanout, topic_name, idx, slots, range, delivery, 0),
+    };
+    if send {
+        delivery.enqueued += logical as u64;
+        if let Some(offset) = resume_offset {
+            if let Some(slot) = slots[idx].as_mut() {
+                if let Some(sink) = slot.sink.as_ref() {
+                    slot.slow.note_shared_range_admitted(sink, offset);
+                }
+            }
+        }
+        logical
+    } else {
+        handoff_fanout_partial_legacy(fanout, topic_name, idx, slots, range, delivery, 0)
     }
 }
 
@@ -5417,20 +5423,21 @@ fn handoff_fanout_batch(
     batch: &[(SharedChangeEntry, u64)],
     delivery: &mut Delivery<'_>,
 ) -> usize {
-    let Some(slot) = slots[idx].as_mut() else {
-        return 0;
-    };
-    let Some(sink) = slot.sink.clone() else {
-        return 0;
-    };
     let mut sent = 0;
     for (entry, dseq) in batch {
-        if !slot.outbound.has_room_reserving(topic_name, &sink, 0) {
+        let Some(slot) = slots[idx].as_mut() else {
+            break;
+        };
+        let Some(sink) = slot.sink.as_ref() else {
+            break;
+        };
+        if !slot.outbound.has_room_reserving(topic_name, sink, 0) {
             break;
         }
+        let wire = slot.wire.clone();
         let frame = entry
             .to_change_body()
-            .into_frame_wire(&slot.wire, *dseq, entry.key.clone());
+            .into_frame_wire(&wire, *dseq, entry.key.clone());
         deliver(slot, frame, delivery);
         sent += 1;
     }
@@ -5749,6 +5756,50 @@ fn project_upsert_body(body: &Arc<str>, select: &FieldSelect) -> Arc<str> {
 }
 
 pub type SharedEngine = Arc<tokio::sync::RwLock<Engine>>;
+
+#[cfg(test)]
+impl Engine {
+    fn test_fanout_may_have_ranges(&self) -> bool {
+        self.shared_fanout.test_may_have_ranges_flag()
+    }
+
+    fn test_set_fanout_eligible(&mut self, sid: &str, eligible: bool) {
+        let idx = *self.slot_by_sid.get(sid).expect("sid");
+        self.slots[idx].as_mut().expect("slot").fanout_eligible = eligible;
+    }
+
+    fn test_queue_fanout_range(
+        &mut self,
+        sid: &str,
+        range: crate::shared_ordered_fanout::FanoutRange,
+    ) {
+        let idx = *self.slot_by_sid.get(sid).expect("sid");
+        self.shared_fanout.test_queue_range(idx, range);
+    }
+
+    fn test_push_fanout_open(&mut self, entry: SharedChangeEntry) {
+        self.shared_fanout.push_open_entry(entry);
+    }
+
+    fn test_fanout_block_generation(&self) -> u64 {
+        self.shared_fanout.block_generation
+    }
+
+    fn test_flush_shared_fanout(&mut self) {
+        let topic = self.topic_name.clone();
+        let mut delivery = Delivery::new(&topic, &self.counters, None, None);
+        flush_all_shared_fanout_slots(
+            &mut self.shared_fanout,
+            &topic,
+            &mut self.slots,
+            &mut delivery,
+        );
+    }
+
+    fn test_fanout_slots_idle(&self) -> bool {
+        self.shared_fanout.slots_idle()
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -6207,6 +6258,194 @@ mod tests {
             last_dseq = Some(dseq);
         }
         std::env::remove_var("VOLTS_SESSION_BATCH_HANDOFF");
+    }
+
+    fn env_fanout_enabled(test: impl FnOnce()) {
+        std::env::set_var("VOLTS_SHARED_ORDERED_FANOUT", "1");
+        std::env::set_var("VOLTS_SESSION_BATCH_HANDOFF", "1");
+        test();
+        std::env::remove_var("VOLTS_SHARED_ORDERED_FANOUT");
+        std::env::remove_var("VOLTS_SESSION_BATCH_HANDOFF");
+    }
+
+    #[test]
+    fn d1a_ineligible_subscriptions_skip_capacity_probe_and_flush_collect() {
+        use crate::shared_ordered_fanout::fanout_test_hooks;
+        env_fanout_enabled(|| {
+            fanout_test_hooks::reset();
+            let mut eng = engine(4096);
+            let (lane, mut rx) = crate::subscriber_delivery::WireQueueLane::pair(
+                256,
+                crate::subscriber_delivery::DEFAULT_TOPIC_HOLD_BYTES,
+            );
+            let opts = SubscribeOptions {
+                snapshot: false,
+                delta: true,
+                slow_client: SlowClientPolicy::new(SlowClientAction::Disconnect, Some(4096)),
+                ..SubscribeOptions::default()
+            };
+            eng.subscribe(
+                "delta-only".into(),
+                Filter::match_all(),
+                opts,
+                "r",
+                Some(DeliverySink::WireQueue(lane.clone())),
+                None,
+            )
+            .unwrap();
+            eng.publish("k".into(), Some(json!({"n": 1})), false, None, "p")
+                .unwrap();
+            let _ = drain_wire_lane(&lane, &mut rx);
+            assert_eq!(
+                fanout_test_hooks::TRY_EMIT_CAPACITY_PROBES.load(Ordering::Relaxed),
+                0,
+                "ineligible subscriptions must not probe queue capacity on shared path"
+            );
+            assert_eq!(
+                fanout_test_hooks::FLUSH_INDEX_COLLECTS.load(Ordering::Relaxed),
+                0,
+                "idle fanout must skip all-slot index collection"
+            );
+            assert!(
+                fanout_test_hooks::FLUSH_SWEEP_SKIPS.load(Ordering::Relaxed) >= 1,
+                "idle fanout must record at least one skipped sweep"
+            );
+        });
+    }
+
+    fn fanout_eligible_delivery(oracle: bool) -> Vec<FanoutTuple> {
+        use crate::shared_ordered_fanout::fanout_test_hooks;
+        fanout_test_hooks::reset();
+        if oracle {
+            std::env::set_var("VOLTS_TEST_FANOUT_ALWAYS_SWEEP", "1");
+        } else {
+            std::env::remove_var("VOLTS_TEST_FANOUT_ALWAYS_SWEEP");
+        }
+        let mut eng = engine(4096);
+        let (lane, mut rx) = crate::subscriber_delivery::WireQueueLane::pair(
+            128,
+            crate::subscriber_delivery::DEFAULT_TOPIC_HOLD_BYTES,
+        );
+        let wire_opts = SubscribeOptions {
+            snapshot: false,
+            slow_client: SlowClientPolicy::new(SlowClientAction::Disconnect, Some(4096)),
+            ..SubscribeOptions::default()
+        };
+        eng.subscribe(
+            "eligible".into(),
+            Filter::match_all(),
+            wire_opts.clone(),
+            "r",
+            Some(DeliverySink::WireQueue(lane.clone())),
+            None,
+        )
+        .unwrap();
+        eng.subscribe(
+            "filtered".into(),
+            Filter::parse("/desk = 'NYC'").unwrap(),
+            wire_opts,
+            "r",
+            Some(DeliverySink::WireQueue(lane.clone())),
+            None,
+        )
+        .unwrap();
+        for n in [0_usize, 1, 10] {
+            eng.publish(
+                format!("k{n}"),
+                Some(json!({"n": n, "desk": "NYC"})),
+                false,
+                None,
+                "p",
+            )
+            .unwrap();
+        }
+        let eligible_frames: Vec<Value> = drain_wire_lane(&lane, &mut rx)
+            .into_iter()
+            .filter(|v| v["sid"] == "eligible")
+            .collect();
+        fanout_tuples(&eligible_frames)
+    }
+
+    #[test]
+    fn d1_oracle_matches_always_sweep_with_mixed_readers() {
+        env_fanout_enabled(|| {
+            let optimized = fanout_eligible_delivery(false);
+            let oracle = fanout_eligible_delivery(true);
+            assert_eq!(optimized, oracle);
+        });
+        std::env::remove_var("VOLTS_TEST_FANOUT_ALWAYS_SWEEP");
+    }
+
+    #[test]
+    fn d1_may_have_ranges_holds_until_blocked_queue_drains() {
+        use crate::shared_ordered_fanout::{FanoutRange, SharedChangeEntry};
+        env_fanout_enabled(|| {
+            let mut eng = engine(4096);
+            let (lane, mut rx) = crate::subscriber_delivery::WireQueueLane::pair(
+                64,
+                crate::subscriber_delivery::DEFAULT_TOPIC_HOLD_BYTES,
+            );
+            let opts = SubscribeOptions {
+                snapshot: false,
+                slow_client: SlowClientPolicy::new(SlowClientAction::Disconnect, Some(4096)),
+                ..SubscribeOptions::default()
+            };
+            eng.subscribe(
+                "reader".into(),
+                Filter::match_all(),
+                opts,
+                "r",
+                Some(DeliverySink::WireQueue(lane.clone())),
+                None,
+            )
+            .unwrap();
+            let idx = *eng.slot_by_sid.get("reader").expect("sid");
+            let slot_wire_gen = eng.slots[idx].as_ref().expect("slot").wire_gen;
+            eng.test_push_fanout_open(SharedChangeEntry {
+                offset: 1,
+                upsert: true,
+                delta: false,
+                body: Arc::from("{\"n\":1}"),
+                key: Arc::from("k0"),
+            });
+            eng.test_push_fanout_open(SharedChangeEntry {
+                offset: 1,
+                upsert: true,
+                delta: false,
+                body: Arc::from("{\"n\":2}"),
+                key: Arc::from("k1"),
+            });
+            eng.test_queue_fanout_range(
+                "reader",
+                FanoutRange {
+                    block: None,
+                    generation: eng.test_fanout_block_generation(),
+                    start: 0,
+                    end: 2,
+                    base_dseq: 1,
+                    wire_gen: slot_wire_gen,
+                },
+            );
+            assert!(
+                eng.test_fanout_may_have_ranges(),
+                "queued shared ranges must keep may_have_ranges set"
+            );
+            eng.test_set_fanout_eligible("reader", false);
+            assert!(
+                eng.test_fanout_may_have_ranges(),
+                "ineligible reader must not clear may_have_ranges while a range is pending"
+            );
+            eng.test_flush_shared_fanout();
+            let _ = drain_wire_lane(&lane, &mut rx);
+            assert!(
+                eng.test_fanout_slots_idle(),
+                "shared flush must drain queued ranges for ineligible readers"
+            );
+            assert!(
+                !eng.test_fanout_may_have_ranges(),
+                "may_have_ranges must clear after all slot ranges drain"
+            );
+        });
     }
 
     #[test]
