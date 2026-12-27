@@ -104,7 +104,7 @@ impl ShardPool {
             buf.clear();
             if buf.capacity() >= cap || buf.capacity() >= cap / 2 {
                 if buf.capacity() < cap {
-                    buf.reserve(cap.saturating_sub(buf.capacity()));
+                    buf.reserve(cap);
                 }
                 return buf;
             }
@@ -208,6 +208,22 @@ mod tests {
         let out = f();
         reset_for_test();
         out
+    }
+
+    #[test]
+    fn acquire_grows_pooled_buffer_to_capacity_hint() {
+        with_pool_enabled(|| {
+            let mut v = acquire(32);
+            assert!(v.capacity() >= 32);
+            v.extend_from_slice(b"x".repeat(32).as_slice());
+            release(v);
+            let again = acquire(128);
+            assert!(
+                again.capacity() >= 128,
+                "reserve(cap) after clear must reach the hint, got {}",
+                again.capacity()
+            );
+        });
     }
 
     #[test]

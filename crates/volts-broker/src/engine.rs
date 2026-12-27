@@ -30,8 +30,8 @@ use crate::conflation::Conflator;
 use crate::doc::{self, apply_row_fields, IndexTouch, Prior, StoredDoc};
 use crate::durable_lane::DurableLane;
 use crate::frame::{
-    delta_body_raw, json_string, remove_body, shared_u64_digits, splice, upsert_body,
-    upsert_body_raw, ChangeBody, LazyChecksum, OutFrame, SubscriptionWireIdentity,
+    delta_body_raw, json_string, key_json_wire, remove_body, shared_u64_digits, splice,
+    upsert_body, upsert_body_raw, ChangeBody, LazyChecksum, OutFrame, SubscriptionWireIdentity,
 };
 use crate::join_feed::{FeedCursor, FeedDelta, JoinFeed};
 use crate::metrics::Counters;
@@ -49,11 +49,15 @@ use crate::shared_ordered_fanout::{
 };
 use crate::sow_index::{SowIndexes, MEMO_INDEX_MIN_ROWS};
 use crate::subscriber_delivery::{
-    held_change_bytes, is_protected_topic, CatchupSegment, DeliverySink, DrainBudget, HeldChange,
-    HoldBudget, SlowClientKick, SlowClientPolicy, SlowClientState, SlowOutcome, SubscriberOutbound,
+    held_change_bytes, is_protected_topic, is_quote_topic, CatchupSegment, DeliverySink,
+    DrainBudget, HeldChange, HoldBudget, SlowClientKick, SlowClientPolicy, SlowClientState,
+    SlowOutcome, SubscriberOutbound,
 };
 use crate::subscriber_schedule::{slot_drain_runnable, slot_tick_work, SubscriberSchedule};
 use crate::view_build::{RightSide, ViewBuild};
+mod direct_live_config;
+#[cfg(test)]
+mod direct_live_wire;
 mod direct_range_replay;
 mod direct_replay_batch;
 mod memory_replay;
@@ -66,6 +70,7 @@ mod replay_trace;
 mod replay_wire;
 use crate::frame::JsonKeyEscapeBuf;
 use crate::view_filter;
+use direct_live_config::direct_single_reader_wire_enabled;
 use direct_replay_batch::{
     capture_direct_chunk as capture_direct_batch, emit_upsert_slice, pinned_bytes,
     DirectReplayDrainStep, DirectReplayPending,
@@ -4590,6 +4595,22 @@ impl Engine {
         let fg = shared_delivery_foreground();
         let mut delivery = Delivery::new(&topic_name, &counters, hold_ref, fg);
         let mut conflation_keys: Option<ConflationKeyCache> = None;
+        let mut direct_live_key_buf = JsonKeyEscapeBuf::new();
+        let mut direct_live_key_json: Option<Arc<[u8]>> = None;
+        let direct_live_only =
+            if matches!(prepared, PreparedMutation::Replace(_)) && new_doc.is_some() {
+                Self::count_direct_live_upsert_slot(
+                    &self.router,
+                    &self.slots,
+                    &cands,
+                    &topic_name,
+                    &before,
+                    after.as_ref(),
+                    prior.amended_keys(),
+                )
+            } else {
+                None
+            };
         // Subscriptions with one filter share its evaluation.
         let router = &self.router;
         let amended = prior.amended_keys();
@@ -4637,6 +4658,9 @@ impl Engine {
                     &mut delivery,
                     self.snapshot_held_limit,
                     self.snapshot_held_bytes,
+                    direct_live_only,
+                    &mut direct_live_key_json,
+                    &mut direct_live_key_buf,
                 );
             }
         }
@@ -4664,6 +4688,71 @@ impl Engine {
                 &local_hold,
             );
         }
+    }
+
+    fn slot_direct_live_upsert_ready(slot: &SubSlot, topic_name: &str) -> bool {
+        if !direct_single_reader_wire_enabled() {
+            return false;
+        }
+        if is_protected_topic(topic_name) || is_quote_topic(topic_name) {
+            return false;
+        }
+        if !slot.filter.is_match_all()
+            || slot.select.is_some()
+            || slot.conflate.is_some()
+            || slot.delta
+        {
+            return false;
+        }
+        if slot.snapshot.is_some() {
+            return false;
+        }
+        if slot.slow.catchup_len() > 0 || slot.slow.backlog_len() > 0 {
+            return false;
+        }
+        if !policy_is_non_lossy(slot.slow.policy) {
+            return false;
+        }
+        slot.sink.is_some()
+    }
+
+    fn count_direct_live_upsert_slot(
+        router: &SubscriptionRouter,
+        slots: &[Option<SubSlot>],
+        cands: &[usize],
+        topic_name: &str,
+        before: &Option<crate::doc::PriorImage<'_>>,
+        after: Option<&RowDoc<'_>>,
+        amended: Option<&BTreeMap<String, Option<Value>>>,
+    ) -> Option<usize> {
+        let mut only: Option<usize> = None;
+        for &id in cands {
+            let filter = router.predicate_filter(id);
+            let reuse = amended.is_some_and(|m| filter.amendment_dependencies_unchanged(m));
+            let is = after.is_some_and(|d| filter.matches_source(d));
+            if !is {
+                continue;
+            }
+            let _was = if reuse {
+                is
+            } else {
+                before.as_ref().is_some_and(|d| filter.matches_source(d))
+            };
+            for idx in router.predicate_slots(id) {
+                let Some(slot) = slots.get(idx).and_then(|s| s.as_ref()) else {
+                    continue;
+                };
+                if !Self::slot_direct_live_upsert_ready(slot, topic_name) {
+                    continue;
+                }
+                match only {
+                    None => only = Some(idx),
+                    Some(prev) if prev != idx => return None,
+                    Some(_) => {}
+                }
+            }
+        }
+        only
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -4695,6 +4784,9 @@ impl Engine {
         delivery: &mut Delivery<'_>,
         snapshot_held_limit: usize,
         snapshot_held_bytes: usize,
+        direct_live_only: Option<usize>,
+        direct_live_key_json: &mut Option<Arc<[u8]>>,
+        direct_live_key_buf: &mut JsonKeyEscapeBuf,
     ) {
         let Some(slot) = slots[slot_idx].as_mut() else {
             return;
@@ -4747,6 +4839,22 @@ impl Engine {
                     delta: true,
                     body,
                 }
+            } else if direct_live_only == Some(slot_idx) && slot.select.is_none() {
+                let doc = new_doc.expect("direct live upsert");
+                let key_json = direct_live_key_json
+                    .get_or_insert_with(|| key_json_wire(key, direct_live_key_buf));
+                let dseq = slot.dseq;
+                slot.dseq += 1;
+                let frame = OutFrame::direct_live_upsert(
+                    slot.wire.clone(),
+                    dseq,
+                    offset,
+                    key_ref.clone(),
+                    key_json.clone(),
+                    doc.text.clone(),
+                );
+                deliver(slot, frame, delivery);
+                return;
             } else {
                 let doc = new_doc.map_or("", |d| &d.text);
                 let qk = quoted_key.get_or_insert_with(|| json_string(key));
