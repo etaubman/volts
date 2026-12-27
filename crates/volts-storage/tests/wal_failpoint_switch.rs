@@ -84,6 +84,9 @@ fn unknown_and_unset_env_trigger_none() {
     std::env::remove_var("VOLTS_FAILPOINT");
     reload_env_failpoint();
     for point in FailPoint::all() {
-        assert!(check(*point).is_ok(), "{point:?} should not fire when unset");
+        assert!(
+            check(*point).is_ok(),
+            "{point:?} should not fire when unset"
+        );
     }
 }
