@@ -52,6 +52,7 @@ mod reader_isolation;
 pub mod replica_lag;
 pub mod replication;
 mod routing;
+mod row_encode;
 mod runtime_tuning;
 pub mod safety_gate;
 pub mod server;
