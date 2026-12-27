@@ -4,7 +4,12 @@ use serde::Serialize;
 use tracing::info;
 use volts_instrument::discover_topology;
 
-use crate::runtime_tuning::dedicated_topic_owner_enabled;
+use crate::runtime_tuning::{
+    dedicated_topic_owner_enabled, topic_owner_pin_enabled, topic_owner_post_run_yield,
+    topic_owner_recv_max_items, topic_owner_turn_max_bytes, topic_owner_turn_max_hold,
+    topic_owner_turn_max_items,
+};
+use crate::thread_placement::{placement_diagnostics, ThreadPlacementDiagnostics};
 use crate::wal_lane::{self, WalSyncMode};
 
 #[derive(Debug, Clone, Serialize)]
@@ -19,6 +24,19 @@ pub struct StartupDiagnostics {
     pub wal_sync_mode: &'static str,
     pub dedicated_wal_writer: bool,
     pub dedicated_topic_owner: bool,
+    pub topic_owner_work_grouping: TopicOwnerWorkGrouping,
+    pub thread_placement: ThreadPlacementDiagnostics,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TopicOwnerWorkGrouping {
+    pub recv_max_items: usize,
+    pub turn_max_items: usize,
+    pub turn_max_bytes: usize,
+    pub turn_max_hold_us: u64,
+    pub post_run_yield: bool,
+    pub pin_requested: bool,
 }
 
 fn read_sysfs_u64(path: &str) -> Option<u64> {
@@ -67,6 +85,7 @@ fn effective_wal_diag(data_dir: bool) -> &'static str {
 }
 
 pub fn collect_startup_diagnostics(has_data_dir: bool) -> StartupDiagnostics {
+    crate::thread_placement::init_thread_placement();
     let topo = discover_topology();
     StartupDiagnostics {
         numa_nodes: numa_node_count(),
@@ -77,6 +96,15 @@ pub fn collect_startup_diagnostics(has_data_dir: bool) -> StartupDiagnostics {
         wal_sync_mode: effective_wal_diag(has_data_dir),
         dedicated_wal_writer: volts_wal::dedicated_wal_writer_enabled(),
         dedicated_topic_owner: dedicated_topic_owner_enabled(),
+        topic_owner_work_grouping: TopicOwnerWorkGrouping {
+            recv_max_items: topic_owner_recv_max_items(),
+            turn_max_items: topic_owner_turn_max_items(),
+            turn_max_bytes: topic_owner_turn_max_bytes(),
+            turn_max_hold_us: topic_owner_turn_max_hold().as_micros() as u64,
+            post_run_yield: topic_owner_post_run_yield(),
+            pin_requested: topic_owner_pin_enabled(),
+        },
+        thread_placement: placement_diagnostics(),
     }
 }
 
@@ -100,6 +128,27 @@ pub fn log_startup_diagnostics(diag: &StartupDiagnostics) {
         wal_sync_mode = diag.wal_sync_mode,
         dedicated_wal_writer = diag.dedicated_wal_writer,
         dedicated_topic_owner = diag.dedicated_topic_owner,
+        owner_recv_max = diag.topic_owner_work_grouping.recv_max_items,
+        owner_turn_max_items = diag.topic_owner_work_grouping.turn_max_items,
+        owner_turn_max_hold_us = diag.topic_owner_work_grouping.turn_max_hold_us,
+        owner_post_run_yield = diag.topic_owner_work_grouping.post_run_yield,
+        owner_pin_requested = diag.topic_owner_work_grouping.pin_requested,
+        placement_pin_attempts = diag.thread_placement.pin_attempts,
+        placement_pin_successes = diag.thread_placement.pin_successes,
+        placement_pin_failures = diag.thread_placement.pin_failures,
         "volts-broker startup diagnostics"
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn startup_diagnostics_include_work_grouping_and_placement() {
+        let _guard = crate::runtime_tuning::tuning_env_lock();
+        let diag = collect_startup_diagnostics(false);
+        assert_eq!(diag.topic_owner_work_grouping.recv_max_items, 64);
+        assert!(!diag.thread_placement.allowed_cpus.is_empty());
+        assert!(diag.topology.physical_cores_guess >= 1);
+    }
 }

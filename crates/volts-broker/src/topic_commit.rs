@@ -22,8 +22,8 @@ use crate::engine::{
     topic_commit_hold_time, topic_lane_recv_limit, SharedEngine, WIDE_REPLACE_MAX_BYTES,
 };
 use crate::runtime_tuning::{
-    bounded_commit_runs, commit_run_max_items, dedicated_topic_owner_enabled,
-    topic_owner_recv_max_items, topic_owner_turn_max_items,
+    bounded_commit_runs, commit_run_max_hold, commit_run_max_items, dedicated_topic_owner_enabled,
+    topic_owner_post_run_yield, topic_owner_recv_max_items, topic_owner_turn_max_items,
 };
 use crate::server::{commit_run, CoalescedCommitRun, QueuedWrite, WriteResult};
 use crate::topic_owner::spawn_topic_owner;
@@ -150,25 +150,19 @@ impl TopicCommitLane {
     }
 
     fn stats_json(&self, topic: &str) -> Value {
-        let (owner_recv, owner_hold) = if dedicated_topic_owner_enabled() {
-            (
-                json!(topic_owner_recv_max_items()),
-                json!(topic_owner_turn_max_items()),
-            )
-        } else {
-            (Value::Null, Value::Null)
-        };
         json!({
             "topic": topic,
             "dedicatedTopicOwner": dedicated_topic_owner_enabled(),
-            "ownerRecvMaxItems": owner_recv,
-            "ownerTurnMaxItems": owner_hold,
+            "ownerRecvMaxItems": topic_owner_recv_max_items(),
+            "ownerTurnMaxItems": topic_owner_turn_max_items(),
+            "ownerPostRunYield": topic_owner_post_run_yield(),
             "boundedCommitRuns": bounded_commit_runs(),
             "commitRunMaxItems": if bounded_commit_runs() {
                 commit_run_max_items()
             } else {
                 MAX_COMBINED_SESSIONS
             },
+            "commitRunMaxHoldUs": commit_run_max_hold().as_micros(),
             "queuedRuns": self.runs.max_capacity() - self.runs.capacity(),
             "lastFusedRuns": self.stats.last_batch_sessions.load(Ordering::Relaxed),
             "boundedYields": self.stats.bounded_yields.load(Ordering::Relaxed),
@@ -316,7 +310,8 @@ async fn drain_batch(engine: &SharedEngine, batch: Vec<QueuedRun>, stats: &LaneS
         stats.multi_run_drains.fetch_add(1, Ordering::Relaxed);
     }
 
-    if dedicated_topic_owner_enabled() && batch.len() > 1 {
+    let journal_coalesce = batch.len() > 1 && engine.read().await.durable_lane().is_some();
+    if journal_coalesce {
         drain_batch_coalesced(engine, batch, stats, hold_started, hold_deadline).await;
         return;
     }
@@ -352,10 +347,7 @@ async fn drain_batch(engine: &SharedEngine, batch: Vec<QueuedRun>, stats: &LaneS
             results,
             durable,
         );
-        if bounded_commit_runs()
-            && !dedicated_topic_owner_enabled()
-            && hold_started.elapsed() >= hold_deadline
-        {
+        if topic_owner_post_run_yield() && hold_started.elapsed() >= hold_deadline {
             tokio::task::yield_now().await;
             stats.bounded_yields.fetch_add(1, Ordering::Relaxed);
             hold_started = Instant::now();
@@ -469,7 +461,7 @@ async fn drain_batch_coalesced(
     }
     debug_assert!(replied.iter().all(|r| *r));
     debug_assert_eq!(run_count, pending.len());
-    if bounded_commit_runs() && hold_started.elapsed() >= hold_deadline {
+    if topic_owner_post_run_yield() && hold_started.elapsed() >= hold_deadline {
         tokio::task::yield_now().await;
         stats.bounded_yields.fetch_add(1, Ordering::Relaxed);
     }
@@ -531,6 +523,16 @@ mod tests {
 
     fn state() -> AppState {
         BrokerRuntime::new(BrokerConfig::default())
+            .unwrap()
+            .app_state(Arc::new(AtomicBool::new(true)), None)
+    }
+
+    fn durable_state(data_dir: &std::path::Path) -> AppState {
+        let config = BrokerConfig {
+            data_dir: Some(data_dir.to_path_buf()),
+            ..BrokerConfig::default()
+        };
+        BrokerRuntime::new(config)
             .unwrap()
             .app_state(Arc::new(AtomicBool::new(true)), None)
     }
@@ -602,8 +604,9 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     #[allow(clippy::await_holding_lock)]
     async fn admission_and_drain_width_are_bounded() {
-        let _guard = crate::runtime_tuning::TUNING_ENV_LOCK.lock().unwrap();
+        let _guard = crate::runtime_tuning::tuning_env_lock();
         std::env::remove_var("VOLTS_DEDICATED_TOPIC_OWNER");
+        std::env::set_var("VOLTS_BOUNDED_COMMIT_RUNS", "1");
         std::env::set_var("VOLTS_TOPIC_OWNER_RECV_MAX_ITEMS", "64");
         const PUBLISHERS: usize = 100;
         let state = state();
@@ -624,9 +627,13 @@ mod tests {
         for t in tasks {
             assert_eq!(t.await.unwrap().unwrap().0.len(), 1);
         }
-        assert!(lane.stats.max_fused_runs.load(Ordering::Relaxed) <= topic_lane_recv_limit());
+        assert!(
+            lane.stats.max_fused_runs.load(Ordering::Relaxed) <= 64,
+            "recv width cap is independent of dedicated owner thread mode"
+        );
         assert!(lane.stats.max_queue_age_us.load(Ordering::Relaxed) > 0);
         assert_eq!(engine.read().await.committed_offset(), PUBLISHERS as u64);
+        std::env::remove_var("VOLTS_BOUNDED_COMMIT_RUNS");
         std::env::remove_var("VOLTS_TOPIC_OWNER_RECV_MAX_ITEMS");
     }
 
@@ -1077,10 +1084,10 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     #[allow(clippy::await_holding_lock)]
     async fn bounded_recv_caps_fused_runs_under_burst() {
-        let _guard = crate::runtime_tuning::TUNING_ENV_LOCK.lock().unwrap();
+        let _guard = crate::runtime_tuning::tuning_env_lock();
         std::env::set_var("VOLTS_DEDICATED_TOPIC_OWNER", "0");
         std::env::set_var("VOLTS_BOUNDED_COMMIT_RUNS", "1");
-        std::env::set_var("VOLTS_COMMIT_RUN_MAX_ITEMS", "4");
+        std::env::set_var("VOLTS_TOPIC_OWNER_RECV_MAX_ITEMS", "4");
         let state = state();
         let (engine, lane) = open(&state, "bounded-cap").await;
         let hold = engine.write().await;
@@ -1107,17 +1114,17 @@ mod tests {
         assert_eq!(engine.read().await.committed_offset(), 13);
         std::env::remove_var("VOLTS_DEDICATED_TOPIC_OWNER");
         std::env::remove_var("VOLTS_BOUNDED_COMMIT_RUNS");
-        std::env::remove_var("VOLTS_COMMIT_RUN_MAX_ITEMS");
+        std::env::remove_var("VOLTS_TOPIC_OWNER_RECV_MAX_ITEMS");
     }
 
     #[tokio::test(flavor = "current_thread")]
     #[allow(clippy::await_holding_lock)]
     async fn cold_topic_commits_while_hot_lane_drains_a_burst() {
-        let _guard = crate::runtime_tuning::TUNING_ENV_LOCK.lock().unwrap();
+        let _guard = crate::runtime_tuning::tuning_env_lock();
         std::env::set_var("VOLTS_DEDICATED_TOPIC_OWNER", "0");
         std::env::set_var("VOLTS_BOUNDED_COMMIT_RUNS", "1");
-        std::env::set_var("VOLTS_COMMIT_RUN_MAX_ITEMS", "2");
-        std::env::set_var("VOLTS_COMMIT_RUN_MAX_HOLD_US", "50");
+        std::env::set_var("VOLTS_TOPIC_OWNER_RECV_MAX_ITEMS", "2");
+        std::env::set_var("VOLTS_TOPIC_OWNER_TURN_MAX_US", "50");
         let state = state();
         let (hot, hot_lane) = open(&state, "fair-hot").await;
         let (cold, cold_lane) = open(&state, "fair-cold").await;
@@ -1148,21 +1155,21 @@ mod tests {
         assert_eq!(hot.read().await.committed_offset(), 24);
         std::env::remove_var("VOLTS_DEDICATED_TOPIC_OWNER");
         std::env::remove_var("VOLTS_BOUNDED_COMMIT_RUNS");
-        std::env::remove_var("VOLTS_COMMIT_RUN_MAX_ITEMS");
-        std::env::remove_var("VOLTS_COMMIT_RUN_MAX_HOLD_US");
+        std::env::remove_var("VOLTS_TOPIC_OWNER_RECV_MAX_ITEMS");
+        std::env::remove_var("VOLTS_TOPIC_OWNER_TURN_MAX_US");
     }
 
     #[tokio::test(flavor = "current_thread")]
     #[allow(clippy::await_holding_lock)]
     async fn bounded_and_legacy_paths_match_offsets_for_same_load() {
-        let _guard = crate::runtime_tuning::TUNING_ENV_LOCK.lock().unwrap();
+        let _guard = crate::runtime_tuning::tuning_env_lock();
         std::env::set_var("VOLTS_DEDICATED_TOPIC_OWNER", "0");
         const N: usize = 48;
         async fn run_load(bounded: bool) -> u64 {
             if bounded {
                 std::env::set_var("VOLTS_BOUNDED_COMMIT_RUNS", "1");
-                std::env::set_var("VOLTS_COMMIT_RUN_MAX_ITEMS", "3");
-                std::env::set_var("VOLTS_COMMIT_RUN_MAX_HOLD_US", "100");
+                std::env::set_var("VOLTS_TOPIC_OWNER_RECV_MAX_ITEMS", "3");
+                std::env::set_var("VOLTS_TOPIC_OWNER_TURN_MAX_US", "100");
             } else {
                 std::env::set_var("VOLTS_BOUNDED_COMMIT_RUNS", "0");
             }
@@ -1188,8 +1195,8 @@ mod tests {
             }
             let off = engine.read().await.committed_offset();
             std::env::remove_var("VOLTS_BOUNDED_COMMIT_RUNS");
-            std::env::remove_var("VOLTS_COMMIT_RUN_MAX_ITEMS");
-            std::env::remove_var("VOLTS_COMMIT_RUN_MAX_HOLD_US");
+            std::env::remove_var("VOLTS_TOPIC_OWNER_RECV_MAX_ITEMS");
+            std::env::remove_var("VOLTS_TOPIC_OWNER_TURN_MAX_US");
             off
         }
         let legacy = run_load(false).await;
@@ -1203,11 +1210,11 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     #[allow(clippy::await_holding_lock)]
     async fn durable_bounded_burst_preserves_wal_offsets() {
-        let _guard = crate::runtime_tuning::TUNING_ENV_LOCK.lock().unwrap();
+        let _guard = crate::runtime_tuning::tuning_env_lock();
         std::env::set_var("VOLTS_DEDICATED_TOPIC_OWNER", "0");
         std::env::set_var("VOLTS_BOUNDED_COMMIT_RUNS", "1");
-        std::env::set_var("VOLTS_COMMIT_RUN_MAX_ITEMS", "2");
-        std::env::set_var("VOLTS_COMMIT_RUN_MAX_HOLD_US", "200");
+        std::env::set_var("VOLTS_TOPIC_OWNER_RECV_MAX_ITEMS", "2");
+        std::env::set_var("VOLTS_TOPIC_OWNER_TURN_MAX_US", "200");
         let dir = tempfile::tempdir().unwrap();
         let config = BrokerConfig {
             data_dir: Some(dir.path().to_path_buf()),
@@ -1247,8 +1254,8 @@ mod tests {
         assert_eq!(engine.read().await.committed_offset(), 32);
         std::env::remove_var("VOLTS_DEDICATED_TOPIC_OWNER");
         std::env::remove_var("VOLTS_BOUNDED_COMMIT_RUNS");
-        std::env::remove_var("VOLTS_COMMIT_RUN_MAX_ITEMS");
-        std::env::remove_var("VOLTS_COMMIT_RUN_MAX_HOLD_US");
+        std::env::remove_var("VOLTS_TOPIC_OWNER_RECV_MAX_ITEMS");
+        std::env::remove_var("VOLTS_TOPIC_OWNER_TURN_MAX_US");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1304,11 +1311,12 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     #[allow(clippy::await_holding_lock)]
     async fn dedicated_coalesced_runs_preserve_producer_identity_and_order() {
-        let _guard = crate::runtime_tuning::TUNING_ENV_LOCK.lock().unwrap();
+        let _guard = crate::runtime_tuning::tuning_env_lock();
         std::env::remove_var("VOLTS_DEDICATED_TOPIC_OWNER");
         std::env::set_var("VOLTS_TOPIC_OWNER_TURN_MAX_ITEMS", "64");
         std::env::set_var("VOLTS_TOPIC_OWNER_RECV_MAX_ITEMS", "64");
-        let state = state();
+        let dir = tempfile::tempdir().unwrap();
+        let state = durable_state(dir.path());
         let (engine, lane) = open(&state, "w1-producers").await;
         let hold = engine.write().await;
         let commit = |rid: &'static str, producer_id: &str, seq: u64| {
@@ -1355,10 +1363,11 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     #[allow(clippy::await_holding_lock)]
     async fn dedicated_coalesced_hold_isolates_validation_errors() {
-        let _guard = crate::runtime_tuning::TUNING_ENV_LOCK.lock().unwrap();
+        let _guard = crate::runtime_tuning::tuning_env_lock();
         std::env::remove_var("VOLTS_DEDICATED_TOPIC_OWNER");
         std::env::set_var("VOLTS_TOPIC_OWNER_TURN_MAX_ITEMS", "8");
-        let state = state();
+        let dir = tempfile::tempdir().unwrap();
+        let state = durable_state(dir.path());
         let (engine, lane) = open(&state, "w1-validate").await;
         let hold = engine.write().await;
         let bad = VoltsError::coded(ErrorCode::InvalidFrame, "injected validation", false);
@@ -1408,11 +1417,12 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     #[allow(clippy::await_holding_lock)]
     async fn dedicated_coalesced_hold_cap_preserves_fifo() {
-        let _guard = crate::runtime_tuning::TUNING_ENV_LOCK.lock().unwrap();
+        let _guard = crate::runtime_tuning::tuning_env_lock();
         std::env::remove_var("VOLTS_DEDICATED_TOPIC_OWNER");
         std::env::set_var("VOLTS_TOPIC_OWNER_TURN_MAX_ITEMS", "2");
         std::env::set_var("VOLTS_TOPIC_OWNER_TURN_MAX_BYTES", "1000000");
-        let state = state();
+        let dir = tempfile::tempdir().unwrap();
+        let state = durable_state(dir.path());
         let (engine, lane) = open(&state, "w1-cap").await;
         let hold = engine.write().await;
         let commit = |rid: &'static str, n: usize| {
@@ -1453,7 +1463,7 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     #[allow(clippy::await_holding_lock)]
     async fn dedicated_coalesced_wal_failure_attributes_only_dependent_holds() {
-        let _guard = crate::runtime_tuning::TUNING_ENV_LOCK.lock().unwrap();
+        let _guard = crate::runtime_tuning::tuning_env_lock();
         std::env::set_var("VOLTS_TOPIC_OWNER_TURN_MAX_ITEMS", "1");
         let dir = tempfile::tempdir().unwrap();
         let config = BrokerConfig {
@@ -1505,5 +1515,58 @@ mod tests {
         assert!(second_results[0].1.is_err());
         assert!(first_results[0].1.is_ok());
         std::env::remove_var("VOLTS_TOPIC_OWNER_TURN_MAX_ITEMS");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    #[allow(clippy::await_holding_lock)]
+    async fn volatile_multi_run_fused_batch_commits_without_durable_lane() {
+        let _guard = crate::runtime_tuning::tuning_env_lock();
+        std::env::remove_var("VOLTS_DEDICATED_TOPIC_OWNER");
+        let state = state();
+        let (engine, lane) = open(&state, "volatile-fused").await;
+        assert!(engine.read().await.durable_lane().is_none());
+        let hold = engine.write().await;
+        let commit = |rid: &'static str| {
+            let (engine, lane) = (engine.clone(), lane.clone());
+            tokio::spawn(async move { lane.commit(&engine, vec![queued(rid, rid)]).await })
+        };
+        let park = commit("park");
+        eventually("worker parked", || {
+            lane.stats.last_batch_sessions.load(Ordering::Relaxed) == 1
+        })
+        .await;
+        let a = commit("a");
+        let b = commit("b");
+        eventually("queued fused runs", || queued_runs(&lane) >= 2).await;
+        drop(hold);
+        park.await.unwrap().unwrap();
+        a.await.unwrap().unwrap();
+        b.await.unwrap().unwrap();
+        eventually("queue drained", || queued_runs(&lane) == 0).await;
+        assert_eq!(engine.read().await.committed_offset(), 3);
+        let (_, durable) = lane
+            .commit(&engine, vec![queued("tail", "tail")])
+            .await
+            .unwrap();
+        assert!(!durable);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    #[allow(clippy::await_holding_lock)]
+    async fn dedicated_flag_does_not_change_recv_or_hold_tuning() {
+        let _guard = crate::runtime_tuning::tuning_env_lock();
+        std::env::set_var("VOLTS_BOUNDED_COMMIT_RUNS", "1");
+        std::env::set_var("VOLTS_TOPIC_OWNER_RECV_MAX_ITEMS", "11");
+        std::env::set_var("VOLTS_TOPIC_OWNER_TURN_MAX_US", "17");
+        std::env::remove_var("VOLTS_DEDICATED_TOPIC_OWNER");
+        assert_eq!(topic_lane_recv_limit(), 11);
+        assert_eq!(topic_commit_hold_time(), Duration::from_micros(17));
+        std::env::set_var("VOLTS_DEDICATED_TOPIC_OWNER", "0");
+        assert_eq!(topic_lane_recv_limit(), 11);
+        assert_eq!(topic_commit_hold_time(), Duration::from_micros(17));
+        std::env::remove_var("VOLTS_BOUNDED_COMMIT_RUNS");
+        std::env::remove_var("VOLTS_TOPIC_OWNER_RECV_MAX_ITEMS");
+        std::env::remove_var("VOLTS_TOPIC_OWNER_TURN_MAX_US");
+        std::env::remove_var("VOLTS_DEDICATED_TOPIC_OWNER");
     }
 }

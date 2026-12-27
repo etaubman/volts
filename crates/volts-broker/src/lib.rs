@@ -64,6 +64,7 @@ pub mod startup_diag;
 mod subscriber_delivery;
 mod subscriber_schedule;
 mod sync;
+pub mod thread_placement;
 mod topic_commit;
 mod topic_owner;
 mod topic_registry;
