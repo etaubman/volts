@@ -65,15 +65,13 @@ fn push_with_trace(
     frame: OutFrame,
     keys: &mut Vec<crate::stage_trace::TraceFlushKey>,
     collect: bool,
-    topic: Option<&str>,
+    topic_for: &mut impl FnMut(&OutFrame) -> Option<String>,
 ) {
     if collect {
-        if let (Some(topic), offset) = (topic, frame.offset()) {
-            if offset > 0 {
-                keys.push(crate::stage_trace::TraceFlushKey {
-                    topic: topic.to_string(),
-                    offset,
-                });
+        let offset = frame.offset();
+        if offset > 0 {
+            if let Some(topic) = topic_for(&frame) {
+                keys.push(crate::stage_trace::TraceFlushKey { topic, offset });
             }
         }
     }
@@ -91,22 +89,14 @@ pub(crate) fn coalesce_ready_prefix(
 ) -> ReadyPrefixCoalesce {
     let collect = crate::stage_trace::recording_global().is_some();
     let mut trace_flush_keys = Vec::new();
-    let first_topic = topic_for(&first);
-    push_with_trace(
-        out,
-        first,
-        &mut trace_flush_keys,
-        collect,
-        first_topic.as_deref(),
-    );
+    push_with_trace(out, first, &mut trace_flush_keys, collect, &mut topic_for);
     let mut frames = 1u64;
     if batch {
         while (frames as usize) < budget.max_frames && out.buffered_bytes() < budget.max_bytes {
             let Some(frame) = recv_ready() else {
                 break;
             };
-            let topic = topic_for(&frame);
-            push_with_trace(out, frame, &mut trace_flush_keys, collect, topic.as_deref());
+            push_with_trace(out, frame, &mut trace_flush_keys, collect, &mut topic_for);
             frames += 1;
         }
     }
@@ -132,8 +122,7 @@ pub(crate) fn drain_ready_prefix(
         let Some(frame) = recv_ready() else {
             break;
         };
-        let topic = topic_for(&frame);
-        push_with_trace(out, frame, &mut trace_flush_keys, collect, topic.as_deref());
+        push_with_trace(out, frame, &mut trace_flush_keys, collect, &mut topic_for);
         frames += 1;
     }
     ReadyPrefixCoalesce {
@@ -739,6 +728,22 @@ mod tests {
             off = end;
         }
         frames
+    }
+
+    #[test]
+    fn no_topic_lookup_for_untraced_push() {
+        let mut calls = 0u32;
+        let mut topic_for = |_frame: &OutFrame| -> Option<String> {
+            calls += 1;
+            Some("should-not-run".into())
+        };
+        let mut out = WsOut::default();
+        let frame = OutFrame::from_text(r#"{"x":1}"#.into()).at_offset(5, false);
+        let mut keys = Vec::new();
+        push_with_trace(&mut out, frame, &mut keys, false, &mut topic_for);
+        assert_eq!(calls, 0);
+        assert!(keys.is_empty());
+        assert_eq!(out.frame_count(), 1);
     }
 
     #[test]

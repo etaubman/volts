@@ -4,25 +4,23 @@
 use std::collections::HashMap;
 
 use serde_json::Value;
-use volts_protocol::scan::{ingress_scan, IngressScan};
+use volts_protocol::scan::IngressScan;
 use volts_protocol::ProtocolLimits;
-use volts_protocol::{decode_message, Decoded, FrameError, PublishFrame};
+use volts_protocol::{Decoded, FrameError, PublishFrame, ScannedText};
+
+#[cfg(test)]
+use volts_protocol::{decode_message, scan::ingress_scan};
 
 /// Decode one complete text frame from a WebSocket `TEXT` message.
 pub fn decode_inbound_message(limits: &ProtocolLimits, text: &str) -> Result<Decoded, FrameError> {
-    limits
-        .check_frame_size(text.len())
-        .map_err(|_| FrameError::TooLarge)?;
-    let scan = ingress_scan(text);
-    if scan.max_depth > limits.limits.max_nesting {
-        return Err(FrameError::TooLarge);
-    }
+    let checked = ScannedText::new(limits, text)?;
+    let scan = checked.hint();
     if flat_candidate(scan) {
         if let Some(frame) = try_parse_flat_publish(text) {
             return Ok(Decoded::Publish(Box::new(frame)));
         }
     }
-    decode_message(limits, text)
+    checked.decode()
 }
 
 #[inline]
