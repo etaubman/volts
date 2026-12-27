@@ -134,7 +134,7 @@ mod tests {
             .expect("cold topic should commit while hot drains")
             .unwrap()
             .unwrap();
-        assert_eq!(cold_reply.0[0].0, "c0");
+        assert_eq!(cold_reply.results[0].0, "c0");
         drop(hold);
         for t in flood {
             t.await.unwrap().unwrap();

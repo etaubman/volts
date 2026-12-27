@@ -37,7 +37,25 @@ pub const MAX_LANE_QUEUED_BYTES: usize = 4 * 1024 * 1024;
 /// Speculative wide-replace encode buffers charged across queued runs (I5).
 pub const MAX_LANE_SPECULATIVE_BYTES: usize = 1024 * 1024;
 
-type CommitReply = (Vec<WriteResult>, bool);
+/// Max queued writes kept in a recycled session run buffer (matches [`crate::server::MAX_PUBLISH_RUN`]).
+pub(crate) const RUN_WRITES_CAP: usize = crate::server::MAX_PUBLISH_RUN;
+
+/// Session-facing outcome of one publish run through a topic lane.
+pub(crate) struct CommitReply {
+    pub results: Vec<WriteResult>,
+    pub journaled: bool,
+    /// Empty write buffer for reuse on the next run (capacity capped).
+    pub writes: Vec<QueuedWrite>,
+}
+
+/// Drop excess capacity after a run so steady-state RSS stays flat.
+pub(crate) fn cap_run_writes_buffer(mut buf: Vec<QueuedWrite>) -> Vec<QueuedWrite> {
+    buf.clear();
+    if buf.capacity() > RUN_WRITES_CAP {
+        buf.shrink_to(RUN_WRITES_CAP);
+    }
+    buf
+}
 
 /// Tests make the worker panic by committing a write with this request ID.
 #[cfg(test)]
@@ -186,23 +204,30 @@ pub(crate) async fn run_topic_owner_loop(
     let mut taken = Vec::with_capacity(topic_lane_recv_limit().max(MAX_COMBINED_SESSIONS));
     let mut failed = false;
     while !failed && queue.recv_many(&mut taken, topic_lane_recv_limit()).await > 0 {
-        let mut runs = taken.drain(..).peekable();
-        while let Some(first) = runs.next() {
+        while !taken.is_empty() {
             if failed {
-                let _ = first.reply.send(refuse(first.writes));
+                let run = taken.remove(0);
+                let _ = run.reply.send(refuse(run.writes));
                 continue;
             }
-            let engine = first.engine.clone();
-            let mut batch = vec![first];
-            while let Some(run) = runs.next_if(|r| Arc::ptr_eq(&r.engine, &engine)) {
-                batch.push(run);
+            let engine = taken[0].engine.clone();
+            let mut end = 1usize;
+            while end < taken.len() && Arc::ptr_eq(&taken[end].engine, &engine) {
+                end += 1;
             }
-            // A panic drops the batch's reply channels, which tells its publishers that the
-            // outcome is unknown.
-            failed = AssertUnwindSafe(drain_batch(&engine, batch, &stats))
-                .catch_unwind()
-                .await
-                .is_err();
+            if end == 1 {
+                let run = taken.remove(0);
+                failed = AssertUnwindSafe(drain_one_run(&engine, run, &stats))
+                    .catch_unwind()
+                    .await
+                    .is_err();
+            } else {
+                let batch = taken.drain(0..end).collect::<Vec<_>>();
+                failed = AssertUnwindSafe(drain_batch(&engine, batch, &stats))
+                    .catch_unwind()
+                    .await
+                    .is_err();
+            }
         }
     }
     if !failed {
@@ -219,9 +244,9 @@ pub(crate) async fn run_topic_owner_loop(
 }
 
 /// Outcomes for writes a failed lane never started.
-fn refuse(writes: Vec<QueuedWrite>) -> CommitReply {
+fn refuse(mut writes: Vec<QueuedWrite>) -> CommitReply {
     let refused = writes
-        .into_iter()
+        .drain(..)
         .map(|w| {
             let err = VoltsError::coded(
                 ErrorCode::Busy,
@@ -231,7 +256,11 @@ fn refuse(writes: Vec<QueuedWrite>) -> CommitReply {
             (w.rid, Err(err))
         })
         .collect();
-    (refused, false)
+    CommitReply {
+        results: refused,
+        journaled: false,
+        writes: cap_run_writes_buffer(writes),
+    }
 }
 
 /// Reserve encoded text credits before constructing candidates. Track RSS separately.
@@ -292,6 +321,51 @@ fn charge_wide_preencode(
     Some(permit.split(extra).expect("reserved candidate text bytes"))
 }
 
+async fn drain_one_run(engine: &SharedEngine, run: QueuedRun, stats: &LaneStats) {
+    stats.last_batch_sessions.store(1, Ordering::Relaxed);
+    stats.max_fused_runs.fetch_max(1, Ordering::Relaxed);
+    let age_us = run.submitted.elapsed().as_micros() as u64;
+    stats.last_queue_age_us.store(age_us, Ordering::Relaxed);
+    stats.max_queue_age_us.fetch_max(age_us, Ordering::Relaxed);
+
+    let sample = run
+        .writes
+        .first()
+        .map(|w| sample_reply_telemetry(&w.rid))
+        .unwrap_or(false);
+    let submitted = run.submitted;
+    let reply = run.reply;
+    let mut writes = run.writes;
+    if volts_instrument::pipeline_recording_enabled() {
+        volts_instrument::record_stage_instant(
+            volts_instrument::PublishPipelineStage::OwnerStart,
+            submitted,
+        );
+    }
+    if let Some(hub) = crate::stage_trace::recording_global() {
+        let tokens: Vec<_> = writes.iter().filter_map(|w| w.trace_token).collect();
+        crate::stage_trace::mark_lane_dequeued(hub, &tokens);
+    }
+    let mut results = Vec::with_capacity(writes.len());
+    let journaled = commit_run(engine, &mut writes, &mut results).await;
+    #[cfg(test)]
+    assert!(results.iter().all(|(rid, _)| rid != PANIC_RID), "injected");
+    let writes = cap_run_writes_buffer(writes);
+    let mut first_reply_in_drain = true;
+    send_run_reply(
+        run_meta(submitted, sample, reply),
+        &mut first_reply_in_drain,
+        stats,
+        results,
+        writes,
+        journaled,
+    );
+    if topic_owner_post_run_yield() && submitted.elapsed() >= topic_commit_hold_time() {
+        tokio::task::yield_now().await;
+        stats.bounded_yields.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
 async fn drain_batch(engine: &SharedEngine, batch: Vec<QueuedRun>, stats: &LaneStats) {
     let hold_deadline = topic_commit_hold_time();
     let mut hold_started = Instant::now();
@@ -337,15 +411,17 @@ async fn drain_batch(engine: &SharedEngine, batch: Vec<QueuedRun>, stats: &LaneS
             crate::stage_trace::mark_lane_dequeued(hub, &tokens);
         }
         let mut results = Vec::with_capacity(writes.len());
-        let durable = commit_run(engine, &mut writes, &mut results).await;
+        let journaled = commit_run(engine, &mut writes, &mut results).await;
         #[cfg(test)]
         assert!(results.iter().all(|(rid, _)| rid != PANIC_RID), "injected");
+        let writes = cap_run_writes_buffer(writes);
         send_run_reply(
             run_meta(submitted, sample, reply),
             &mut first_reply_in_drain,
             stats,
             results,
-            durable,
+            writes,
+            journaled,
         );
         if topic_owner_post_run_yield() && hold_started.elapsed() >= hold_deadline {
             tokio::task::yield_now().await;
@@ -374,7 +450,8 @@ fn send_run_reply(
     first_reply_in_drain: &mut bool,
     stats: &LaneStats,
     results: Vec<WriteResult>,
-    durable: bool,
+    writes: Vec<QueuedWrite>,
+    journaled: bool,
 ) {
     if *first_reply_in_drain {
         let lead = meta.submitted.elapsed().as_micros() as u64;
@@ -391,7 +468,11 @@ fn send_run_reply(
         );
     }
     if let Some(reply) = meta.reply {
-        let _ = reply.send((results, durable));
+        let _ = reply.send(CommitReply {
+            results,
+            journaled,
+            writes,
+        });
     }
 }
 
@@ -442,7 +523,7 @@ async fn drain_batch_coalesced(
                 results: &mut p.results,
             })
             .collect();
-        let (durable, completed) =
+        let (journaled, completed) =
             crate::server::commit_coalesced_one_hold(engine, &mut coalesced, &mut replied).await;
         for i in completed {
             #[cfg(test)]
@@ -451,12 +532,20 @@ async fn drain_batch_coalesced(
                 "injected"
             );
             let out = std::mem::take(&mut pending[i].results);
+            let writes = cap_run_writes_buffer(std::mem::take(&mut pending[i].writes));
             let meta = RunReplyMeta {
                 submitted: pending[i].meta.submitted,
                 sample: pending[i].meta.sample,
                 reply: pending[i].meta.reply.take(),
             };
-            send_run_reply(meta, &mut first_reply_in_drain, stats, out, durable);
+            send_run_reply(
+                meta,
+                &mut first_reply_in_drain,
+                stats,
+                out,
+                writes,
+                journaled,
+            );
         }
     }
     debug_assert!(replied.iter().all(|r| *r));
@@ -557,7 +646,7 @@ mod tests {
 
     fn offsets(reply: &CommitReply) -> Vec<u64> {
         reply
-            .0
+            .results
             .iter()
             .map(|(_, r)| r.as_ref().unwrap().offset)
             .collect()
@@ -582,7 +671,8 @@ mod tests {
                                 (0..1 + p % 3).map(|w| format!("p{p}-{n}-{w}")).collect();
                             let run = rids.iter().map(|r| queued(r, r)).collect();
                             let reply = lane.commit(&engine, run).await.unwrap();
-                            let got: Vec<_> = reply.0.iter().map(|(r, _)| r.clone()).collect();
+                            let got: Vec<_> =
+                                reply.results.iter().map(|(r, _)| r.clone()).collect();
                             assert_eq!(got, rids);
                             mine.extend(offsets(&reply));
                         }
@@ -625,7 +715,7 @@ mod tests {
         .await;
         drop(hold);
         for t in tasks {
-            assert_eq!(t.await.unwrap().unwrap().0.len(), 1);
+            assert_eq!(t.await.unwrap().unwrap().results.len(), 1);
         }
         assert!(
             lane.stats.max_fused_runs.load(Ordering::Relaxed) <= 64,
@@ -693,10 +783,10 @@ mod tests {
         park.await.unwrap().unwrap();
         let (fast_done, slow_done) = tokio::join!(fast, slow);
         let fast_reply = fast_done.unwrap().unwrap();
-        assert_eq!(fast_reply.0.len(), 1);
-        assert_eq!(fast_reply.0[0].0, "fast-0");
+        assert_eq!(fast_reply.results.len(), 1);
+        assert_eq!(fast_reply.results[0].0, "fast-0");
         let slow_reply = slow_done.unwrap().unwrap();
-        assert_eq!(slow_reply.0.len(), 512);
+        assert_eq!(slow_reply.results.len(), 512);
         assert!(
             lane.stats.last_first_run_reply_us.load(Ordering::Relaxed) > 0,
             "first-run reply telemetry recorded"
@@ -746,8 +836,8 @@ mod tests {
             .await
             .expect("early run should reply before slow run times out")
             .unwrap();
-        assert_eq!(early.await.unwrap().0[0].0, "early");
-        assert_eq!(slow.await.unwrap().0.len(), 512);
+        assert_eq!(early.await.unwrap().results[0].0, "early");
+        assert_eq!(slow.await.unwrap().results.len(), 512);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -766,7 +856,7 @@ mod tests {
             .collect();
         for t in tasks {
             let reply = tokio::time::timeout(Duration::from_secs(10), t).await;
-            assert_eq!(reply.unwrap().unwrap().unwrap().0.len(), 1);
+            assert_eq!(reply.unwrap().unwrap().unwrap().results.len(), 1);
         }
         eventually("the bytes to be returned", || {
             lane.bytes.available_permits() == MAX_LANE_QUEUED_BYTES
@@ -793,7 +883,9 @@ mod tests {
         eventually("the second run to queue", || queued_runs(&lane) == 1).await;
         for t in [mid_hold, in_queue] {
             t.abort();
-            assert!(t.await.unwrap_err().is_cancelled());
+            let err = t.await;
+            assert!(err.is_err());
+            assert!(err.err().unwrap().is_cancelled());
         }
         drop(hold);
         let reply = lane.commit(&engine, vec![queued("after", "after")]).await;
@@ -1024,11 +1116,14 @@ mod tests {
             assert_eq!(lane.bytes.available_permits(), MAX_LANE_QUEUED_BYTES);
         }
         drop(rx);
-        let (rows, _) = lane
+        let rows = lane
             .commit(&engine, vec![wide_queued("b", 2048)])
             .await
             .unwrap();
-        assert_eq!(rows[0].1.as_ref().unwrap_err().code(), ErrorCode::Busy);
+        assert_eq!(
+            rows.results[0].1.as_ref().unwrap_err().code(),
+            ErrorCode::Busy
+        );
         assert_eq!(
             lane.speculative.available_permits(),
             MAX_LANE_SPECULATIVE_BYTES
@@ -1146,7 +1241,7 @@ mod tests {
             .expect("cold topic should commit while hot is still draining")
             .unwrap()
             .unwrap();
-        assert_eq!(cold_reply.0[0].0, "c0");
+        assert_eq!(cold_reply.results[0].0, "c0");
         drop(hold);
         for t in flood {
             t.await.unwrap().unwrap();
@@ -1227,7 +1322,7 @@ mod tests {
         let mut offsets = Vec::new();
         for i in 0..32u64 {
             let rid = format!("w{i}");
-            let (results, durable) = lane
+            let reply = lane
                 .commit(
                     &engine,
                     vec![QueuedWrite {
@@ -1247,8 +1342,8 @@ mod tests {
                 )
                 .await
                 .unwrap();
-            assert!(durable);
-            offsets.push(results[0].1.as_ref().unwrap().offset);
+            assert!(reply.journaled);
+            offsets.push(reply.results[0].1.as_ref().unwrap().offset);
         }
         assert_eq!(offsets, (1..=32).collect::<Vec<_>>());
         assert_eq!(engine.read().await.committed_offset(), 32);
@@ -1283,13 +1378,16 @@ mod tests {
         assert!(started.await.unwrap().is_err(), "outcome is unknown");
         for t in waiting {
             let reply = tokio::time::timeout(Duration::from_secs(10), t).await;
-            let (results, durable) = reply.unwrap().unwrap().unwrap();
-            assert!(!durable);
-            assert_eq!(results[0].0, "w");
-            assert_eq!(results[0].1.as_ref().unwrap_err().code(), ErrorCode::Busy);
+            let reply = reply.unwrap().unwrap().unwrap();
+            assert!(!reply.journaled);
+            assert_eq!(reply.results[0].0, "w");
+            assert_eq!(
+                reply.results[0].1.as_ref().unwrap_err().code(),
+                ErrorCode::Busy
+            );
         }
-        let (late, _) = lane.commit(&engine, vec![queued("l", "l")]).await.unwrap();
-        assert!(late[0].1.is_err());
+        let late = lane.commit(&engine, vec![queued("l", "l")]).await.unwrap();
+        assert!(late.results[0].1.is_err());
         assert_eq!(state.commit_lanes.stats(Some("bad"))[0]["failed"], true);
         eventually("the bytes to be returned", || {
             lane.bytes.available_permits() == MAX_LANE_QUEUED_BYTES
@@ -1348,12 +1446,12 @@ mod tests {
         drop(hold);
         park.await.unwrap().unwrap();
         for (prefix, t) in tasks {
-            let (rows, _) = t.await.unwrap().unwrap();
-            assert_eq!(rows.len(), 2);
-            assert_eq!(rows[0].0, prefix);
-            assert_eq!(rows[1].0, format!("{prefix}-2"));
-            assert!(rows[0].1.is_ok());
-            assert!(rows[1].1.is_ok());
+            let rows = t.await.unwrap().unwrap();
+            assert_eq!(rows.results.len(), 2);
+            assert_eq!(rows.results[0].0, prefix);
+            assert_eq!(rows.results[1].0, format!("{prefix}-2"));
+            assert!(rows.results[0].1.is_ok());
+            assert!(rows.results[1].1.is_ok());
         }
         assert!(lane.stats.multi_run_drains.load(Ordering::Relaxed) >= 1);
         std::env::remove_var("VOLTS_TOPIC_OWNER_TURN_MAX_ITEMS");
@@ -1403,11 +1501,11 @@ mod tests {
         eventually("queued pair", || queued_runs(&lane) >= 2).await;
         drop(hold);
         park.await.unwrap().unwrap();
-        let (good_rows, _) = good.await.unwrap().unwrap();
-        let (evil_rows, _) = evil.await.unwrap().unwrap();
-        assert!(good_rows[0].1.is_ok());
+        let good_rows = good.await.unwrap().unwrap();
+        let evil_rows = evil.await.unwrap().unwrap();
+        assert!(good_rows.results[0].1.is_ok());
         assert_eq!(
-            evil_rows[0].1.as_ref().unwrap_err().code(),
+            evil_rows.results[0].1.as_ref().unwrap_err().code(),
             ErrorCode::InvalidFrame
         );
         assert_eq!(engine.read().await.committed_offset(), 2);
@@ -1444,18 +1542,19 @@ mod tests {
         eventually("fused queue", || queued_runs(&lane) >= 2).await;
         drop(hold);
         park.await.unwrap().unwrap();
-        let (heavy_rows, _) = heavy.await.unwrap().unwrap();
-        let (tail_rows, _) = tail.await.unwrap().unwrap();
+        let heavy_rows = heavy.await.unwrap().unwrap();
+        let tail_rows = tail.await.unwrap().unwrap();
         assert_eq!(
             heavy_rows
+                .results
                 .iter()
                 .map(|(r, _)| r.as_str())
                 .collect::<Vec<_>>(),
             (0..5).map(|i| format!("heavy-{i}")).collect::<Vec<_>>()
         );
-        assert_eq!(tail_rows[0].0, "tail-0");
-        assert_eq!(offsets(&(heavy_rows, false)), (2..=6).collect::<Vec<_>>());
-        assert_eq!(tail_rows[0].1.as_ref().unwrap().offset, 7);
+        assert_eq!(tail_rows.results[0].0, "tail-0");
+        assert_eq!(&offsets(&heavy_rows), &(2..=6).collect::<Vec<_>>());
+        assert_eq!(tail_rows.results[0].1.as_ref().unwrap().offset, 7);
         std::env::remove_var("VOLTS_TOPIC_OWNER_TURN_MAX_ITEMS");
         std::env::remove_var("VOLTS_TOPIC_OWNER_TURN_MAX_BYTES");
     }
@@ -1544,11 +1643,78 @@ mod tests {
         b.await.unwrap().unwrap();
         eventually("queue drained", || queued_runs(&lane) == 0).await;
         assert_eq!(engine.read().await.committed_offset(), 3);
-        let (_, durable) = lane
+        let tail = lane
             .commit(&engine, vec![queued("tail", "tail")])
             .await
             .unwrap();
-        assert!(!durable);
+        assert!(!tail.journaled);
+    }
+
+    #[test]
+    fn cap_run_writes_buffer_shrinks_oversized_empty_vec() {
+        let mut buf = Vec::with_capacity(RUN_WRITES_CAP * 8);
+        buf.push(queued("x", "x"));
+        let capped = cap_run_writes_buffer(buf);
+        assert!(capped.is_empty());
+        assert!(capped.capacity() <= RUN_WRITES_CAP);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn commit_returns_empty_capped_writes_buffer_for_session_reuse() {
+        let state = state();
+        let (engine, lane) = open(&state, "o2-reuse").await;
+        let mut buf = Vec::with_capacity(RUN_WRITES_CAP * 4);
+        for i in 0..RUN_WRITES_CAP {
+            buf.push(queued(&format!("r{i}"), "k"));
+        }
+        let reply = lane.commit(&engine, buf).await.unwrap();
+        assert_eq!(reply.results.len(), RUN_WRITES_CAP);
+        assert!(reply.writes.is_empty());
+        assert!(reply.writes.capacity() <= RUN_WRITES_CAP);
+        let mut writes = reply.writes;
+        writes.push(queued("tail", "tail"));
+        let reply2 = lane.commit(&engine, writes).await.unwrap();
+        assert_eq!(reply2.results.len(), 1);
+        assert!(reply2.writes.is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn run_results_preserve_error_positions_in_order() {
+        let state = state();
+        let (engine, lane) = open(&state, "o2-errpos").await;
+        let bad = VoltsError::coded(ErrorCode::InvalidFrame, "injected mid-run", false);
+        let run = vec![
+            queued("ok-0", "k"),
+            QueuedWrite {
+                rid: "bad-1".into(),
+                write: Err(bad),
+                receipt_floor: None,
+                producer: None,
+                bytes: 64,
+                trace_token: None,
+            },
+            queued("ok-2", "k"),
+        ];
+        let reply = lane.commit(&engine, run).await.unwrap();
+        assert_eq!(reply.results.len(), 3);
+        assert_eq!(reply.results[0].0, "ok-0");
+        assert!(reply.results[0].1.is_ok());
+        assert_eq!(reply.results[1].0, "bad-1");
+        assert!(reply.results[1].1.is_err());
+        assert_eq!(reply.results[2].0, "ok-2");
+        assert!(reply.results[2].1.is_ok());
+        assert!(reply.writes.is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn singleton_recv_uses_fast_path_without_fusing_counter() {
+        let state = state();
+        let (engine, lane) = open(&state, "o2-single").await;
+        lane.commit(&engine, vec![queued("only", "only")])
+            .await
+            .unwrap();
+        assert_eq!(lane.stats.last_batch_sessions.load(Ordering::Relaxed), 1);
+        assert_eq!(lane.stats.multi_run_drains.load(Ordering::Relaxed), 0);
     }
 
     #[tokio::test(flavor = "current_thread")]

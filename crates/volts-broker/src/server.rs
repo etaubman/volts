@@ -71,7 +71,9 @@ use crate::subscriber_delivery::{
     is_protected_topic, is_quote_topic, DeliverySink, Kicked, SlowClientKick, SlowClientPolicy,
     WireQueueBatchRx, WireQueueLane,
 };
-use crate::topic_commit::{OutcomeUnknown, TopicCommitLane, TopicCommitLanes};
+use crate::topic_commit::{
+    cap_run_writes_buffer, OutcomeUnknown, TopicCommitLane, TopicCommitLanes,
+};
 use crate::topic_registry::TopicRegistry;
 use crate::transport::{TlsReloader, TransportCounters};
 use crate::view_build::activate_live_views;
@@ -2876,7 +2878,7 @@ impl Session {
             return;
         };
         self.pipeline.mark(PublishPipelineStage::OwnerEnqueue);
-        let jobs = std::mem::take(&mut self.run);
+        let mut jobs = std::mem::take(&mut self.run);
         if self.state.stage_trace.enabled() {
             for j in &jobs {
                 if let Some(token) = j.trace_token {
@@ -2887,10 +2889,11 @@ impl Session {
         let (eng_arc, lane) = match self.publish_route(&topic).await {
             Ok(route) => route,
             Err(e) => {
-                for j in jobs {
+                for j in jobs.drain(..) {
                     self.state.counters.rejected.fetch_add(1, Ordering::Relaxed);
                     self.feed_value(&volts_error_frame(&j.rid, &e)).await;
                 }
+                self.run = cap_run_writes_buffer(jobs);
                 return;
             }
         };
@@ -2900,17 +2903,24 @@ impl Session {
         let results_base = results.len();
         let trace_tokens: Vec<Option<crate::stage_trace::SampleToken>> =
             jobs.iter().map(|j| j.trace_token).collect();
-        let (run_results, durable) = match lane.commit(&eng_arc, jobs).await {
+        let committed = match lane.commit(&eng_arc, jobs).await {
             Ok(committed) => committed,
             Err(OutcomeUnknown) => {
                 // Closing without replies is how a client learns that a write may or may not
                 // have been applied.
+                self.run = Vec::new();
                 self.run_results = results;
                 self.broken = true;
                 return;
             }
         };
-        results.extend(run_results);
+        self.run = cap_run_writes_buffer(committed.writes);
+        if results_base == 0 {
+            results = committed.results;
+        } else {
+            results.extend(committed.results);
+        }
+        let durable = committed.journaled;
         if self.state.stage_trace.enabled() {
             let topic_name = topic.as_ref().to_string();
             for (token, (_, result)) in trace_tokens.iter().zip(results[results_base..].iter()) {
