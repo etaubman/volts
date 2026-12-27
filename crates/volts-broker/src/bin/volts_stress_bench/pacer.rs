@@ -181,7 +181,7 @@ impl PacedDriverReport {
             pacer_mode: diag.mode,
             pacer_spin_us: diag.spin_us,
             pacer_pin_attempted: diag.pacer_pin_attempted,
-            pacer_pin_ok: diag.pacer_pin_ok,
+            pacer_pin_ok: !diag.pacer_pin_attempted || diag.pacer_pin_ok,
         }
     }
 }
