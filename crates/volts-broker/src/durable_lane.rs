@@ -431,15 +431,15 @@ impl DurableLane {
 
     pub(crate) async fn wait_background_sync_idle(&self) {
         loop {
+            let notified = self.receipt_progress().notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
             if !crate::sync::lock_unpoisoned(&self.partition)
                 .wal_sync_stats()
                 .in_flight
             {
                 return;
             }
-            let notified = self.receipt_progress().notified();
-            tokio::pin!(notified);
-            notified.as_mut().enable();
             notified.await;
         }
     }
