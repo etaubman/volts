@@ -272,6 +272,7 @@ mod tests {
             key: "k".into(),
             ..Default::default()
         };
+        let mut row_enc = crate::row_encode::RowEncoder::default();
         let (doc_v1, _) = crate::doc::merge(
             "k",
             &row,
@@ -282,9 +283,15 @@ mod tests {
                 "quantity": 10,
                 "notes": "x",
             })),
+            &mut row_enc,
         );
-        let (doc_v2, prior) =
-            crate::doc::merge("k", &row, Some(doc_v1), Some(json!({"quantity": 11})));
+        let (doc_v2, prior) = crate::doc::merge(
+            "k",
+            &row,
+            Some(doc_v1),
+            Some(json!({"quantity": 11})),
+            &mut row_enc,
+        );
         let mut cache = ShapeEncodeCache::default();
         let full = cache.get(shape_a, false).unwrap_or_else(|| {
             let body = sel_a.project_text(&doc_v2);

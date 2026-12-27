@@ -39,6 +39,7 @@ use crate::projection::{
     rewrite_upsert_data, FieldSelect, ShapeEncodeCache, ShapeId, ShapeRegistry,
 };
 use crate::routing::SubscriptionRouter;
+use crate::row_encode::RowEncoder;
 use crate::runtime_tuning::{
     bounded_commit_runs, foreground_hold_budget, ready_only_scheduling, shared_foreground_budget,
     topic_owner_recv_max_items, topic_owner_turn_max_hold,
@@ -963,16 +964,13 @@ impl PreparedWrite {
         }
         let mut fields = body.clone();
         apply_row_fields(&mut fields, &row.key, row);
-        let Ok(encoded) = volts_model::encode_compact_object(
-            &fields,
-            crate::runtime_tuning::prepared_doc_enabled(),
-        ) else {
-            return 0;
-        };
+        let encoded = RowEncoder::with_lane_encoder(|enc| {
+            enc.encode_object(&fields, estimated_merged_row_json_len(&row.key, row, body))
+        });
         if !(WIDE_REPLACE_MIN_BYTES..=WIDE_REPLACE_MAX_BYTES).contains(&encoded.len()) {
             return 0;
         }
-        let doc = StoredDoc::restored(Value::Object(fields.clone()), encoded.into());
+        let doc = StoredDoc::restored(Value::Object(fields.clone()), encoded);
         let charged = doc.text.len();
         self.wide_preencode = Some(WideReplaceCandidate { fields, doc });
         charged
@@ -1657,6 +1655,7 @@ pub struct Engine {
     views_active: bool,
     router: SubscriptionRouter,
     shape_registry: ShapeRegistry,
+    row_encoder: RowEncoder,
     candidates: Vec<usize>,
     durable: Option<Arc<DurableLane>>,
     replay_page_bytes: usize,
@@ -1795,6 +1794,7 @@ impl Engine {
             views_active: false,
             router: SubscriptionRouter::default(),
             shape_registry: ShapeRegistry::default(),
+            row_encoder: RowEncoder::default(),
             candidates: Vec::new(),
             durable: None,
             replay_page_bytes: REPLAY_PAGE_BYTES,
@@ -4350,7 +4350,8 @@ impl Engine {
                 match try_consume_wide_replace(row, prev, data.as_ref(), wide_preencode) {
                     Ok((new, prior)) => (Some(new), prior),
                     Err(prev) => {
-                        let (new, prior) = doc::merge(key.as_ref(), row, prev, data);
+                        let (new, prior) =
+                            doc::merge(key.as_ref(), row, prev, data, &mut self.row_encoder);
                         (Some(new), prior)
                     }
                 }
@@ -7512,12 +7513,14 @@ mod tests {
             status: "NEW".into(),
             filled: Some(0),
         };
-        let (doc, _) = merge("K", &row, None, Some(Value::Object(base)));
+        let mut row_enc = RowEncoder::default();
+        let (doc, _) = merge("K", &row, None, Some(Value::Object(base)), &mut row_enc);
         let (doc2, prior2) = merge(
             "K",
             &row,
             Some(doc),
             Some(json!({"f007": "changed", "qty": 2})),
+            &mut row_enc,
         );
         let baseline = serde_json::to_vec(&prior2.delta(&doc2).unwrap()).unwrap();
         let mut streamed = Vec::new();
@@ -11184,5 +11187,31 @@ mod tests {
             speculative[1].len() >= WIDE_REPLACE_MIN_BYTES,
             "sparse amend still produces a wide WAL document"
         );
+    }
+
+    #[test]
+    fn p2_failed_wal_append_restores_prior_flat_row_image() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let mut eng = durable_engine(tmp.path(), 4, 0);
+        let key = "k";
+        let seed = wide_publish_map(2 * 1024);
+        write_prepared(&mut eng, key, seed, None, true);
+        let before = eng.payloads.get(&Arc::from(key)).unwrap().clone();
+        if let Some(lane) = eng.durable.clone() {
+            crate::sync::lock_unpoisoned(&lane.partition).fence_wal("p2 rollback".into());
+        }
+        let mut prep = PreparedWrite::publish(
+            key.into(),
+            Some(Value::Object(wide_publish_map(2 * 1024))),
+            false,
+            None,
+            None,
+        )
+        .unwrap();
+        prep.speculate_wide_replace();
+        assert!(eng.write(prep, None).is_err());
+        let after = eng.payloads.get(&Arc::from(key)).unwrap();
+        assert_eq!(after.text.as_ref(), before.text.as_ref());
+        assert_eq!(after.value.as_ref(), before.value.as_ref());
     }
 }
