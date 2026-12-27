@@ -1558,11 +1558,42 @@ pub(crate) struct CoalescedCommitRun<'a> {
 struct RunWriteCursor<'a> {
     writes: &'a mut Vec<QueuedWrite>,
     results: &'a mut Vec<WriteResult>,
+    /// Index of the next unconsumed write; prefix slots are drained once per hold.
+    head: usize,
 }
 
 impl<'a> RunWriteCursor<'a> {
     fn pending(&self) -> bool {
-        !self.writes.is_empty()
+        self.head < self.writes.len()
+    }
+
+    fn drain_consumed_prefix(&mut self) {
+        if self.head > 0 {
+            self.writes.drain(..self.head);
+            self.head = 0;
+        }
+    }
+
+    fn take_next(&mut self) -> QueuedWrite {
+        debug_assert!(self.pending());
+        let slot = &mut self.writes[self.head];
+        self.head += 1;
+        std::mem::replace(slot, consumed_queued_write_slot())
+    }
+}
+
+fn consumed_queued_write_slot() -> QueuedWrite {
+    QueuedWrite {
+        rid: String::new(),
+        write: Err(VoltsError::coded(
+            ErrorCode::InvalidFrame,
+            "queued write slot consumed",
+            false,
+        )),
+        receipt_floor: None,
+        producer: None,
+        bytes: 0,
+        trace_token: None,
     }
 }
 
@@ -1581,6 +1612,7 @@ pub(crate) async fn commit_coalesced_one_hold(
         .map(|r| RunWriteCursor {
             writes: r.writes,
             results: r.results,
+            head: 0,
         })
         .collect();
     if !cursors.iter().any(|c| c.pending()) {
@@ -1600,7 +1632,7 @@ pub(crate) async fn commit_coalesced_one_hold(
     'hold: {
         for cursor in cursors.iter_mut() {
             while cursor.pending() {
-                let w = cursor.writes.remove(0);
+                let w = cursor.take_next();
                 if let (Some(hub), Some(token)) = (stage_trace, w.trace_token) {
                     crate::stage_trace::mark_topic_lock_held(hub, token);
                 }
@@ -1676,10 +1708,10 @@ pub(crate) async fn commit_coalesced_one_hold(
     if volts_instrument::pipeline_recording_enabled() {
         record_stage_instant(PublishPipelineStage::LockRelease, sync_start);
     }
-    for (cursor, hold_start) in cursors.iter_mut().zip(&hold_starts) {
-        if let (Some(lane), Some(progress)) = (&lane, &wal_receipt) {
-            let mut classifier =
-                crate::durable_lane::HoldReceiptClassifier::new(lane, progress.clone());
+    if let (Some(lane_ref), Some(progress)) = (lane.as_ref(), wal_receipt.as_ref()) {
+        let mut classifier =
+            crate::durable_lane::HoldReceiptClassifier::new(lane_ref, progress.clone());
+        for (cursor, hold_start) in cursors.iter_mut().zip(&hold_starts) {
             for ack in cursor.results[*hold_start..]
                 .iter_mut()
                 .filter_map(|(_, r)| r.as_mut().ok())
@@ -1688,8 +1720,10 @@ pub(crate) async fn commit_coalesced_one_hold(
                     ack.achieved = classifier.classify(offset);
                 }
             }
-        } else if let Some(lane) = &lane {
-            let journal = lane.wal_sync_stats();
+        }
+    } else if let Some(lane_ref) = lane.as_ref() {
+        let journal = lane_ref.wal_sync_stats();
+        for (cursor, hold_start) in cursors.iter_mut().zip(&hold_starts) {
             for ack in cursor.results[*hold_start..]
                 .iter_mut()
                 .filter_map(|(_, r)| r.as_mut().ok())
@@ -1699,6 +1733,9 @@ pub(crate) async fn commit_coalesced_one_hold(
                 }
             }
         }
+    }
+    for cursor in &mut cursors {
+        cursor.drain_consumed_prefix();
     }
     if let Some(lane) = lane.filter(|_| behind) {
         let required = std::time::Instant::now();
@@ -5279,5 +5316,66 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    #[allow(clippy::await_holding_lock)]
+    async fn indexed_write_cursor_partial_hold_preserves_fifo_and_o2_buffer() {
+        let _guard = crate::runtime_tuning::tuning_env_lock();
+        std::env::set_var("VOLTS_BOUNDED_COMMIT_RUNS", "1");
+        std::env::set_var("VOLTS_TOPIC_OWNER_TURN_MAX_ITEMS", "3");
+        let state = state(BrokerConfig::default());
+        let engine = state.engine.clone();
+        let mut run: Vec<_> = (0..10).map(|i| queued(format!("r{i}"), 64)).collect();
+        let cap_before = run.capacity();
+        let mut results = Vec::new();
+        commit_run(&engine, &mut run, &mut results).await;
+        assert_eq!(results.len(), 10);
+        for (i, (rid, result)) in results.iter().enumerate() {
+            assert_eq!(rid, &format!("r{i}"));
+            assert!(result.is_ok());
+        }
+        assert!(run.is_empty());
+        assert!(run.capacity() >= cap_before.min(crate::topic_commit::RUN_WRITES_CAP));
+        std::env::remove_var("VOLTS_BOUNDED_COMMIT_RUNS");
+        std::env::remove_var("VOLTS_TOPIC_OWNER_TURN_MAX_ITEMS");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    #[allow(clippy::await_holding_lock)]
+    async fn indexed_write_cursor_keeps_error_positions_across_hold_splits() {
+        let _guard = crate::runtime_tuning::tuning_env_lock();
+        std::env::set_var("VOLTS_BOUNDED_COMMIT_RUNS", "1");
+        std::env::set_var("VOLTS_TOPIC_OWNER_TURN_MAX_ITEMS", "2");
+        let state = state(BrokerConfig::default());
+        let engine = state.engine.clone();
+        let bad = VoltsError::coded(ErrorCode::InvalidFrame, "injected", false);
+        let mut run = vec![
+            queued("ok-0".into(), 64),
+            QueuedWrite {
+                rid: "bad-1".into(),
+                write: Err(bad),
+                receipt_floor: None,
+                producer: None,
+                bytes: 64,
+                trace_token: None,
+            },
+            queued("ok-2".into(), 64),
+            queued("ok-3".into(), 64),
+        ];
+        let mut results = Vec::new();
+        commit_run(&engine, &mut run, &mut results).await;
+        assert_eq!(results.len(), 4);
+        assert_eq!(results[0].0, "ok-0");
+        assert!(results[0].1.is_ok());
+        assert_eq!(results[1].0, "bad-1");
+        assert!(results[1].1.is_err());
+        assert_eq!(results[2].0, "ok-2");
+        assert!(results[2].1.is_ok());
+        assert_eq!(results[3].0, "ok-3");
+        assert!(results[3].1.is_ok());
+        assert!(run.is_empty());
+        std::env::remove_var("VOLTS_BOUNDED_COMMIT_RUNS");
+        std::env::remove_var("VOLTS_TOPIC_OWNER_TURN_MAX_ITEMS");
     }
 }

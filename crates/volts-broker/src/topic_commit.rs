@@ -1561,6 +1561,57 @@ mod tests {
 
     #[tokio::test(flavor = "current_thread")]
     #[allow(clippy::await_holding_lock)]
+    async fn coalesced_hold_classifies_all_runs_with_shared_receipt_snapshot() {
+        let _guard = crate::runtime_tuning::tuning_env_lock();
+        std::env::set_var("VOLTS_WAL_COHERENT_RECEIPTS", "1");
+        std::env::set_var("VOLTS_BOUNDED_COMMIT_RUNS", "1");
+        std::env::set_var("VOLTS_TOPIC_OWNER_TURN_MAX_ITEMS", "16");
+        std::env::set_var("VOLTS_TOPIC_OWNER_TURN_MAX_US", "1000000");
+        let dir = tempfile::tempdir().unwrap();
+        let state = durable_state(dir.path());
+        let (engine, _) = open(&state, "w2-classifier").await;
+        let mut first_writes: Vec<_> = (0..4).map(|i| queued(&format!("a{i}"), "ka")).collect();
+        let mut second_writes: Vec<_> = (0..4).map(|i| queued(&format!("b{i}"), "kb")).collect();
+        let mut first_results = Vec::new();
+        let mut second_results = Vec::new();
+        let mut replied = [false, false];
+        let lane = engine.read().await.durable_lane().unwrap().clone();
+        let (_, done) = {
+            let mut coalesced = [
+                CoalescedCommitRun {
+                    writes: &mut first_writes,
+                    results: &mut first_results,
+                },
+                CoalescedCommitRun {
+                    writes: &mut second_writes,
+                    results: &mut second_results,
+                },
+            ];
+            crate::server::commit_coalesced_one_hold(&engine, &mut coalesced, &mut replied).await
+        };
+        assert_eq!(done, vec![0, 1]);
+        let journal = lane.wal_sync_stats();
+        for (_, result) in first_results
+            .iter()
+            .chain(second_results.iter())
+            .filter(|(_, r)| r.is_ok())
+        {
+            let ack = result.as_ref().unwrap();
+            assert_eq!(
+                ack.achieved,
+                volts_storage::ReceiptLevel::for_wal_offset(&journal, ack.offset),
+                "shared hold classifier must match conservative levels"
+            );
+        }
+        assert!(first_writes.is_empty() && second_writes.is_empty());
+        std::env::remove_var("VOLTS_WAL_COHERENT_RECEIPTS");
+        std::env::remove_var("VOLTS_BOUNDED_COMMIT_RUNS");
+        std::env::remove_var("VOLTS_TOPIC_OWNER_TURN_MAX_ITEMS");
+        std::env::remove_var("VOLTS_TOPIC_OWNER_TURN_MAX_US");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    #[allow(clippy::await_holding_lock)]
     async fn dedicated_coalesced_wal_failure_attributes_only_dependent_holds() {
         let _guard = crate::runtime_tuning::tuning_env_lock();
         std::env::set_var("VOLTS_TOPIC_OWNER_TURN_MAX_ITEMS", "1");
