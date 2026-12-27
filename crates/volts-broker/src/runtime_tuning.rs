@@ -25,6 +25,7 @@ struct RuntimeTuning {
     foreground_hold_deadline_us: Option<u64>,
     dedicated_topic_owner: bool,
     topic_owner_pin: bool,
+    topic_owner_recv_max_items: usize,
     topic_owner_turn_max_items: usize,
     topic_owner_turn_max_bytes: usize,
     topic_owner_turn_max_hold: Duration,
@@ -76,10 +77,11 @@ fn load_runtime_tuning() -> RuntimeTuning {
         foreground_hold_deadline_us: env_u64_positive("VOLTS_FOREGROUND_HOLD_DEADLINE_US"),
         dedicated_topic_owner: env_truthy_default_true("VOLTS_DEDICATED_TOPIC_OWNER"),
         topic_owner_pin: env_truthy_default_false("VOLTS_TOPIC_OWNER_PIN"),
-        topic_owner_turn_max_items: env_usize("VOLTS_TOPIC_OWNER_TURN_MAX_ITEMS", 16),
-        topic_owner_turn_max_bytes: env_usize("VOLTS_TOPIC_OWNER_TURN_MAX_BYTES", 64 * 1024),
+        topic_owner_recv_max_items: env_usize("VOLTS_TOPIC_OWNER_RECV_MAX_ITEMS", 64),
+        topic_owner_turn_max_items: env_usize("VOLTS_TOPIC_OWNER_TURN_MAX_ITEMS", 64),
+        topic_owner_turn_max_bytes: env_usize("VOLTS_TOPIC_OWNER_TURN_MAX_BYTES", 128 * 1024),
         topic_owner_turn_max_hold: Duration::from_micros(
-            env_u64_positive("VOLTS_TOPIC_OWNER_TURN_MAX_US").unwrap_or(25),
+            env_u64_positive("VOLTS_TOPIC_OWNER_TURN_MAX_US").unwrap_or(50),
         ),
     }
 }
@@ -160,7 +162,12 @@ pub(crate) fn topic_owner_pin_enabled() -> bool {
     with_tuning(|t| t.topic_owner_pin)
 }
 
-/// Publisher runs fused per owner recv when the dedicated owner path is active.
+/// Ready runs drained per `recv_many` on the dedicated owner path (issue F17.3 / W1).
+pub(crate) fn topic_owner_recv_max_items() -> usize {
+    with_tuning(|t| t.topic_owner_recv_max_items)
+}
+
+/// Max encoded writes per topic-lock hold on the dedicated owner path.
 pub(crate) fn topic_owner_turn_max_items() -> usize {
     with_tuning(|t| t.topic_owner_turn_max_items)
 }
@@ -243,9 +250,27 @@ mod tests {
         std::env::remove_var("VOLTS_TOPIC_OWNER_TURN_MAX_ITEMS");
         std::env::remove_var("VOLTS_TOPIC_OWNER_TURN_MAX_BYTES");
         std::env::remove_var("VOLTS_TOPIC_OWNER_TURN_MAX_US");
+        assert_eq!(topic_owner_recv_max_items(), 64);
+        assert_eq!(topic_owner_turn_max_items(), 64);
+        assert_eq!(topic_owner_turn_max_bytes(), 128 * 1024);
+        assert_eq!(topic_owner_turn_max_hold(), Duration::from_micros(50));
+    }
+
+    #[test]
+    fn topic_owner_turn_tuning_honors_explicit_env() {
+        let _guard = TUNING_ENV_LOCK.lock().unwrap();
+        std::env::set_var("VOLTS_TOPIC_OWNER_TURN_MAX_ITEMS", "16");
+        std::env::set_var("VOLTS_TOPIC_OWNER_TURN_MAX_BYTES", "65536");
+        std::env::set_var("VOLTS_TOPIC_OWNER_TURN_MAX_US", "25");
+        std::env::set_var("VOLTS_TOPIC_OWNER_RECV_MAX_ITEMS", "8");
+        assert_eq!(topic_owner_recv_max_items(), 8);
         assert_eq!(topic_owner_turn_max_items(), 16);
-        assert_eq!(topic_owner_turn_max_bytes(), 64 * 1024);
+        assert_eq!(topic_owner_turn_max_bytes(), 65536);
         assert_eq!(topic_owner_turn_max_hold(), Duration::from_micros(25));
+        std::env::remove_var("VOLTS_TOPIC_OWNER_TURN_MAX_ITEMS");
+        std::env::remove_var("VOLTS_TOPIC_OWNER_TURN_MAX_BYTES");
+        std::env::remove_var("VOLTS_TOPIC_OWNER_TURN_MAX_US");
+        std::env::remove_var("VOLTS_TOPIC_OWNER_RECV_MAX_ITEMS");
     }
 
     #[test]

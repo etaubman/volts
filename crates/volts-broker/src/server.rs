@@ -1520,82 +1520,130 @@ pub(crate) struct QueuedWrite {
     pub(crate) trace_token: Option<crate::stage_trace::SampleToken>,
 }
 
-/// Commit `writes` in order, appending their outcomes, and return whether the topic is
-/// journaled. The topic is released, and other writers and readers let in, whenever one hold
-/// reaches [`MAX_HOLD_BYTES`] or [`topic_commit_hold_time`]. The journal write that ends a hold covers
-/// that hold's commits only.
-pub(crate) async fn commit_run(
+fn commit_hold_write_cap() -> usize {
+    if dedicated_topic_owner_enabled() {
+        topic_owner_turn_max_items()
+    } else {
+        usize::MAX
+    }
+}
+
+fn commit_hold_byte_cap() -> usize {
+    if dedicated_topic_owner_enabled() {
+        topic_owner_turn_max_bytes()
+    } else {
+        MAX_HOLD_BYTES
+    }
+}
+
+/// One publisher run inside a coalesced owner hold (issue F17.3 / W1).
+pub(crate) struct CoalescedCommitRun<'a> {
+    pub writes: &'a mut Vec<QueuedWrite>,
+    pub results: &'a mut Vec<WriteResult>,
+}
+
+struct RunWriteCursor<'a> {
+    writes: &'a mut Vec<QueuedWrite>,
+    results: &'a mut Vec<WriteResult>,
+}
+
+impl<'a> RunWriteCursor<'a> {
+    fn pending(&self) -> bool {
+        !self.writes.is_empty()
+    }
+}
+
+/// One engine write-lock hold across compatible publisher runs (issue F17.3 / W1).
+pub(crate) async fn commit_coalesced_one_hold(
     engine: &SharedEngine,
-    writes: &mut Vec<QueuedWrite>,
-    results: &mut Vec<WriteResult>,
-) -> bool {
+    runs: &mut [CoalescedCommitRun<'_>],
+    replied: &mut [bool],
+) -> (bool, Vec<usize>) {
+    assert_eq!(runs.len(), replied.len());
     let stage_trace = crate::stage_trace::recording_global();
-    let mut writes = writes.drain(..);
-    let mut durable = false;
-    while writes.len() > 0 {
-        let first = results.len();
-        let mut bytes = 0;
-        let mut writes_in_hold = 0usize;
-        let hold_byte_cap = if dedicated_topic_owner_enabled() {
-            topic_owner_turn_max_bytes()
-        } else {
-            MAX_HOLD_BYTES
-        };
-        let hold_write_cap = if dedicated_topic_owner_enabled() {
-            topic_owner_turn_max_items()
-        } else {
-            usize::MAX
-        };
-        let mut eng = engine.write().await;
-        let topic_name = eng.topic_name.clone();
-        let started = Instant::now();
-        let lane = eng.durable_lane().cloned();
-        durable = lane.is_some();
-        eng.begin_wal_batch();
-        let apply_start = std::time::Instant::now();
-        let mut hold_tokens: Vec<Option<crate::stage_trace::SampleToken>> = Vec::new();
-        for w in writes.by_ref() {
-            if let (Some(hub), Some(token)) = (stage_trace, w.trace_token) {
-                crate::stage_trace::mark_topic_lock_held(hub, token);
-            }
-            hold_tokens.push(w.trace_token);
-            let producer = w.producer.as_ref().map(|(id, seq)| (id.as_str(), *seq));
-            results.push((w.rid, w.write.and_then(|write| eng.write(write, producer))));
-            bytes += w.bytes;
-            writes_in_hold += 1;
-            if bytes >= hold_byte_cap
-                || writes_in_hold >= hold_write_cap
-                || started.elapsed() >= topic_commit_hold_time()
-                || eng.wal_sync_behind()
-            {
-                break;
+    let hold_byte_cap = commit_hold_byte_cap();
+    let hold_write_cap = commit_hold_write_cap();
+    let mut cursors: Vec<RunWriteCursor<'_>> = runs
+        .iter_mut()
+        .map(|r| RunWriteCursor {
+            writes: r.writes,
+            results: r.results,
+        })
+        .collect();
+    if !cursors.iter().any(|c| c.pending()) {
+        return (false, Vec::new());
+    }
+    let hold_starts: Vec<usize> = cursors.iter().map(|c| c.results.len()).collect();
+    let mut bytes = 0usize;
+    let mut writes_in_hold = 0usize;
+    let mut eng = engine.write().await;
+    let topic_name = eng.topic_name.clone();
+    let started = Instant::now();
+    let lane = eng.durable_lane().cloned();
+    let durable = lane.is_some();
+    eng.begin_wal_batch();
+    let apply_start = std::time::Instant::now();
+    let mut hold_tokens: Vec<Option<crate::stage_trace::SampleToken>> = Vec::new();
+    'hold: {
+        for cursor in cursors.iter_mut() {
+            while cursor.pending() {
+                let w = cursor.writes.remove(0);
+                if let (Some(hub), Some(token)) = (stage_trace, w.trace_token) {
+                    crate::stage_trace::mark_topic_lock_held(hub, token);
+                }
+                hold_tokens.push(w.trace_token);
+                let producer = w.producer.as_ref().map(|(id, seq)| (id.as_str(), *seq));
+                let QueuedWrite {
+                    rid,
+                    write,
+                    bytes: write_bytes,
+                    ..
+                } = w;
+                cursor
+                    .results
+                    .push((rid, write.and_then(|prep| eng.write(prep, producer))));
+                bytes += write_bytes;
+                writes_in_hold += 1;
+                if bytes >= hold_byte_cap
+                    || writes_in_hold >= hold_write_cap
+                    || started.elapsed() >= topic_commit_hold_time()
+                    || eng.wal_sync_behind()
+                {
+                    break 'hold;
+                }
             }
         }
-        if volts_instrument::pipeline_recording_enabled() {
-            record_stage_instant(PublishPipelineStage::Apply, apply_start);
-        }
-        let behind = eng.wal_sync_behind();
-        let wal_start = std::time::Instant::now();
-        // Only successes in this hold depend on its buffered append. Keep earlier
-        // holds and individual validation errors intact when reporting a flush failure.
-        let install = eng.end_wal_batch();
-        drop(eng);
-        let wal_receipt: Result<Option<volts_storage::journal::WalReceiptProgress>, VoltsError> =
-            match install {
-                None => Ok(None),
-                Some(handle) => Engine::finish_wal_install(handle).await.inspect_err(|e| {
-                    for (_, r) in results[first..].iter_mut().filter(|(_, r)| r.is_ok()) {
+    }
+    if volts_instrument::pipeline_recording_enabled() {
+        record_stage_instant(PublishPipelineStage::Apply, apply_start);
+    }
+    let behind = eng.wal_sync_behind();
+    let wal_start = std::time::Instant::now();
+    let install = eng.end_wal_batch();
+    drop(eng);
+    let wal_receipt: Result<Option<volts_storage::journal::WalReceiptProgress>, VoltsError> =
+        match install {
+            None => Ok(None),
+            Some(handle) => Engine::finish_wal_install(handle).await.inspect_err(|e| {
+                for (cursor, hold_start) in cursors.iter_mut().zip(&hold_starts) {
+                    for (_, r) in cursor.results[*hold_start..]
+                        .iter_mut()
+                        .filter(|(_, r)| r.is_ok())
+                    {
                         *r = Err(e.clone());
                     }
-                }),
-            };
-        let wal_receipt = wal_receipt.unwrap_or_default();
-        if volts_instrument::pipeline_recording_enabled() {
-            record_stage_instant(PublishPipelineStage::WalWrite, wal_start);
-        }
-        if let Some(hub) = stage_trace {
-            for (token, (_, result)) in hold_tokens.iter().zip(&results[first..]) {
-                if let Some(token) = *token {
+                }
+            }),
+        };
+    let wal_receipt = wal_receipt.unwrap_or_default();
+    if volts_instrument::pipeline_recording_enabled() {
+        record_stage_instant(PublishPipelineStage::WalWrite, wal_start);
+    }
+    if let Some(hub) = stage_trace {
+        let mut tokens = hold_tokens.into_iter();
+        for (cursor, hold_start) in cursors.iter().zip(&hold_starts) {
+            for (_, result) in &cursor.results[*hold_start..] {
+                if let Some(token) = tokens.next().flatten() {
                     crate::stage_trace::mark_wal_complete(hub, token);
                     if let Ok(ack) = result {
                         if let Some(offset) = ack.applied_offset() {
@@ -1610,24 +1658,24 @@ pub(crate) async fn commit_run(
                 }
             }
         }
-        let sync_start = std::time::Instant::now();
-        if volts_instrument::pipeline_recording_enabled() {
-            record_stage_instant(PublishPipelineStage::LockRelease, sync_start);
-        }
-        if let (Some(lane), Some(progress)) = (&lane, wal_receipt) {
-            // A flush may have advanced several offsets together. Classify from the
-            // partition-held snapshot; re-read if a background sync moved watermarks.
-            for ack in results[first..]
+    }
+    let sync_start = std::time::Instant::now();
+    if volts_instrument::pipeline_recording_enabled() {
+        record_stage_instant(PublishPipelineStage::LockRelease, sync_start);
+    }
+    for (cursor, hold_start) in cursors.iter_mut().zip(&hold_starts) {
+        if let (Some(lane), Some(progress)) = (&lane, &wal_receipt) {
+            for ack in cursor.results[*hold_start..]
                 .iter_mut()
                 .filter_map(|(_, r)| r.as_mut().ok())
             {
                 if let Some(offset) = ack.applied_offset() {
-                    ack.achieved = lane.receipt_level_for_offset(&progress, offset);
+                    ack.achieved = lane.receipt_level_for_offset(progress, offset);
                 }
             }
         } else if let Some(lane) = &lane {
             let journal = lane.wal_sync_stats();
-            for ack in results[first..]
+            for ack in cursor.results[*hold_start..]
                 .iter_mut()
                 .filter_map(|(_, r)| r.as_mut().ok())
             {
@@ -1636,15 +1684,51 @@ pub(crate) async fn commit_run(
                 }
             }
         }
-        if let Some(lane) = lane.filter(|_| behind) {
-            let required = std::time::Instant::now();
-            lane.sync_room().await;
-            if volts_instrument::pipeline_recording_enabled() {
-                record_stage_instant(PublishPipelineStage::RequiredSync, required);
-            }
+    }
+    if let Some(lane) = lane.filter(|_| behind) {
+        let required = std::time::Instant::now();
+        lane.sync_room().await;
+        if volts_instrument::pipeline_recording_enabled() {
+            record_stage_instant(PublishPipelineStage::RequiredSync, required);
         }
     }
+    let mut completed = Vec::new();
+    for (i, cursor) in cursors.iter().enumerate() {
+        if !cursor.pending() && !replied[i] {
+            replied[i] = true;
+            completed.push(i);
+            let _ = cursor;
+        }
+    }
+    (durable, completed)
+}
+
+/// Commit one or more publisher runs in FIFO order, coalescing into shared holds when caps allow.
+pub(crate) async fn commit_coalesced_runs(
+    engine: &SharedEngine,
+    runs: &mut [CoalescedCommitRun<'_>],
+    replied: &mut [bool],
+) -> bool {
+    let mut durable = false;
+    while runs.iter().any(|r| !r.writes.is_empty()) {
+        let (d, _) = commit_coalesced_one_hold(engine, runs, replied).await;
+        durable = d;
+    }
     durable
+}
+
+/// Commit `writes` in order, appending their outcomes, and return whether the topic is
+/// journaled. The topic is released, and other writers and readers let in, whenever one hold
+/// reaches [`MAX_HOLD_BYTES`] or [`topic_commit_hold_time`]. The journal write that ends a hold covers
+/// that hold's commits only.
+pub(crate) async fn commit_run(
+    engine: &SharedEngine,
+    writes: &mut Vec<QueuedWrite>,
+    results: &mut Vec<WriteResult>,
+) -> bool {
+    let mut replied = [false];
+    let mut slot = [CoalescedCommitRun { writes, results }];
+    commit_coalesced_runs(engine, &mut slot, &mut replied).await
 }
 
 /// Both `producerId` and `producerSeq`, or neither; `Err` for half an identity.
