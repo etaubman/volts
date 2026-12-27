@@ -720,17 +720,23 @@ pub(crate) async fn soak(ctx: &Ctx) -> GroupOutput {
         let (url, plan) = (broker.ws_url.clone(), plan.clone());
         let topic = topic.to_string();
         pubs.push(tokio::spawn(async move {
-            run_publishers(&url, 2, |p| PubCfg {
-                topic: topic.clone(),
-                rate: Some(rate_per_topic / 2.0),
-                duration: Duration::from_secs_f64(secs),
-                total: None,
-                window: 16_384,
-                body: plan.body(p),
-                track_ack: true,
-                send_batch_frames: 0,
-                send_batch_bytes: 0,
-                send_batch_age: Duration::ZERO,
+            run_publishers(&url, 2, |p| {
+                PubCfg {
+                    topic: topic.clone(),
+                    rate: Some(rate_per_topic / 2.0),
+                    duration: Duration::from_secs_f64(secs),
+                    total: None,
+                    window: 16_384,
+                    body: plan.body(p),
+                    track_ack: true,
+                    send_batch_frames: 0,
+                    send_batch_bytes: 0,
+                    send_batch_age: Duration::ZERO,
+                    publisher_index: 0,
+                    publisher_count: 1,
+                    stamp_submit_ts: false,
+                }
+                .publisher_slots(p, 2)
             })
             .await
         }));
