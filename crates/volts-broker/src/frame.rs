@@ -232,8 +232,17 @@ pub(crate) fn retire_subscription_wire_identity(delivery_sid: &str, epoch: u32) 
     });
 }
 
+/// UTF-8 byte length of `n` in decimal (matches `itoa` / JSON number encoding).
+#[inline(always)]
+const fn u64_decimal_utf8_len(n: u64) -> usize {
+    match n.checked_ilog10() {
+        None => 1,
+        Some(d) => d as usize + 1,
+    }
+}
+
 fn dseq_utf8_len(dseq: u64) -> usize {
-    itoa::Buffer::new().format(dseq).len()
+    u64_decimal_utf8_len(dseq)
 }
 
 fn write_spliced_head(out: &mut Vec<u8>, prefix: &[u8], dseq: u64) {
@@ -1072,24 +1081,36 @@ fn write_direct_live_ws(
     )
 }
 
-pub(crate) fn upsert_change_tail_len(
+/// Exact byte length of [`append_upsert_change_tail`] output (no serialization).
+#[inline(always)]
+pub(crate) const fn upsert_change_tail_len(
     offset: u64,
     key_json_len: usize,
     data_len: usize,
     prev: Option<u64>,
 ) -> usize {
-    let mut buf = Vec::with_capacity(64 + key_json_len + data_len);
-    let key_place = vec![b'x'; key_json_len];
-    let data_place = vec![b'y'; data_len];
-    append_upsert_change_tail(
-        &mut buf,
-        offset,
-        &key_place,
-        &data_place,
-        prev,
-        &mut itoa::Buffer::new(),
-    );
-    buf.len()
+    const PREFIX: usize = 16; // b"\"p\":0,\"offset\":\""
+    const MID_KEY: usize = 8; // b"\",\"key\":"
+    const MID_VERSION: usize = 12; // b",\"version\":\""
+    const SUFFIX_FULL: usize = 9; // b"\",\"data\":"
+    const SUFFIX_DELTA: usize = 22; // b"\",\"delta\":true,\"data\":"
+    const MID_PREV: usize = 10; // b"\",\"prev\":\""
+    const CLOSE: usize = 1; // '}'
+
+    let off_len = u64_decimal_utf8_len(offset);
+    let mut len = PREFIX + off_len + MID_KEY + key_json_len + MID_VERSION + off_len;
+    match prev {
+        None => {
+            len += SUFFIX_FULL + data_len + CLOSE;
+        }
+        Some(prev) => {
+            len += SUFFIX_DELTA + data_len + CLOSE;
+            if prev > 0 {
+                len += MID_PREV + u64_decimal_utf8_len(prev);
+            }
+        }
+    }
+    len
 }
 
 /// Append the shared UPSERT change object tail (after `dseq`) to `buf`.
@@ -1266,6 +1287,129 @@ mod tests {
         let full = upsert_body(9, "\"k\"", &json!({"px": 2}), false);
         let v: Value = serde_json::from_str(&splice("UPSERT", "\"s\"", 1, 3, &full)).unwrap();
         assert!(v.get("prev").is_none() && v.get("delta").is_none());
+    }
+
+    fn oracle_upsert_change_tail_len(
+        offset: u64,
+        key_json: &[u8],
+        data: &[u8],
+        prev: Option<u64>,
+    ) -> usize {
+        let mut buf = Vec::new();
+        let mut digits = itoa::Buffer::new();
+        append_upsert_change_tail(&mut buf, offset, key_json, data, prev, &mut digits);
+        buf.len()
+    }
+
+    #[test]
+    fn u64_decimal_utf8_len_matches_itoa() {
+        let samples = [0_u64, 1, 9, 10, 99, 100, 999_999, u64::MAX];
+        for n in samples {
+            assert_eq!(
+                u64_decimal_utf8_len(n),
+                itoa::Buffer::new().format(n).len(),
+                "n={n}"
+            );
+        }
+    }
+
+    #[test]
+    fn upsert_change_tail_len_is_const_pure_arithmetic() {
+        const LEN: usize = upsert_change_tail_len(42, 4, 11, None);
+        assert_eq!(LEN, 46 + 2 * 2 + 4 + 11);
+    }
+
+    #[test]
+    fn upsert_change_tail_len_matches_oracle_on_numeric_boundaries() {
+        for offset in [0_u64, 1, 9, 10, 99, 100, 999_999, u64::MAX] {
+            for prev in [None, Some(0_u64), Some(7), Some(u64::MAX)] {
+                let key_json = json_string("k");
+                let data = br#"{"n":1}"#;
+                let got = upsert_change_tail_len(offset, key_json.len(), data.len(), prev);
+                let oracle = oracle_upsert_change_tail_len(offset, key_json.as_bytes(), data, prev);
+                assert_eq!(got, oracle, "offset={offset} prev={prev:?}");
+                let pooled_len = match prev {
+                    None => upsert_body_raw(
+                        offset,
+                        &key_json,
+                        std::str::from_utf8(data).unwrap(),
+                        false,
+                    )
+                    .len(),
+                    Some(0) => {
+                        upsert_body_raw(offset, &key_json, std::str::from_utf8(data).unwrap(), true)
+                            .len()
+                    }
+                    Some(p) => delta_body_raw(offset, &key_json, data, p).len(),
+                };
+                assert_eq!(got, pooled_len, "offset={offset} prev={prev:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn upsert_change_tail_len_matches_oracle_on_escaped_keys_and_payloads() {
+        let keys = [
+            "",
+            "k\"1",
+            "line\nbreak",
+            "back\\slash",
+            "注",
+            "\u{0001}control",
+        ];
+        let payloads: &[&[u8]] = &[b"{}", b"null", br#"{"x":"y\"z"}"#, "日本".as_bytes(), &[]];
+        for key in keys {
+            let key_json = json_string(key);
+            for data in payloads {
+                for prev in [None, Some(7_u64)] {
+                    let got = upsert_change_tail_len(12345, key_json.len(), data.len(), prev);
+                    let oracle =
+                        oracle_upsert_change_tail_len(12345, key_json.as_bytes(), data, prev);
+                    assert_eq!(got, oracle, "key={key:?} data_len={}", data.len());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn direct_live_and_ws_len_match_encoded_bytes() {
+        let sid: Arc<str> = json_string("sub-ws").into();
+        let delivery: Arc<str> = Arc::from("sub-ws");
+        let wire = SubscriptionWireIdentity::intern(&sid, &delivery, 3);
+        let key = Arc::from(r#"k"注"#);
+        let key_json: Arc<[u8]> = json_string(&key).into_bytes().into();
+        let text: Arc<str> = Arc::from(r#"{"i":9}"#);
+        for (offset, dseq) in [(0_u64, 0_u64), (999_999, 12_345_678_901_234_567)] {
+            let live_frame = OutFrame::direct_live_upsert(
+                wire.clone(),
+                dseq,
+                offset,
+                key.clone(),
+                key_json.clone(),
+                text.clone(),
+            );
+            let mut json = Vec::new();
+            live_frame.write_json(&mut json);
+            assert_eq!(live_frame.len(), json.len());
+            let mut ws = Vec::new();
+            let chunk = live_frame.write_ws(&mut ws, usize::MAX);
+            assert!(matches!(chunk, WsChunk::Copied));
+            let tail_got = upsert_change_tail_len(offset, key_json.len(), text.len(), None);
+            let tail_oracle =
+                oracle_upsert_change_tail_len(offset, &key_json, text.as_bytes(), None);
+            assert_eq!(tail_got, tail_oracle);
+            let mut ws2 = Vec::new();
+            write_upsert_change_ws(
+                &mut ws2,
+                usize::MAX,
+                &wire,
+                dseq,
+                offset,
+                &key_json,
+                text.as_bytes(),
+            );
+            assert_eq!(ws.len(), ws2.len());
+        }
     }
 
     /// Decode one unmasked server frame: (opcode, payload, bytes consumed).
