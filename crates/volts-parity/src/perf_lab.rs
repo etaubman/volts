@@ -42,28 +42,36 @@ pub struct PerfLabReport {
 pub fn run_perf_lab() -> Result<PerfLabReport> {
     let warmup = scale(10_000);
     let events = scale(50_000);
-    let trials = if ci_mode() { 4 } else { 10 };
+    let trials = if ci_mode() { 3 } else { 10 };
     let payload_bytes = 128u64;
 
     let mut trial_data = Vec::new();
     let mut throughputs = Vec::new();
 
-    if ci_mode() {
+    for trial in 0..trials {
         let mut state = OracleState::default();
-        prime_oracle(&mut state, warmup);
-        for trial in 0..trials {
-            let run = run_measured_trial_on_state(&mut state, trial, warmup, events)?;
-            throughputs.push(run.throughput_per_sec);
-            trial_data.push(run);
+        for i in 0..warmup {
+            let row = sample_row(i);
+            apply_mutation_to_store(&mut state, i + 1, StateMutation::Replace(row));
         }
-    } else {
-        for trial in 0..trials {
-            let mut state = OracleState::default();
-            prime_oracle(&mut state, warmup);
-            let run = run_measured_trial_on_state(&mut state, trial, warmup, events)?;
-            throughputs.push(run.throughput_per_sec);
-            trial_data.push(run);
+        let mut samples = Vec::with_capacity(events as usize);
+        let start = Instant::now();
+        for i in 0..events {
+            let t0 = Instant::now();
+            let row = sample_row(warmup + i);
+            apply_mutation_to_store(&mut state, warmup + i + 1, StateMutation::Replace(row));
+            samples.push(t0.elapsed().as_nanos() as u64);
         }
+        let elapsed = start.elapsed().as_secs_f64().max(1e-9);
+        let rate = events as f64 / elapsed;
+        throughputs.push(rate);
+        trial_data.push(TrialRun {
+            trial,
+            events,
+            throughput_per_sec: rate,
+            peak_rss_bytes: rss_bytes_estimate(),
+            latency_ns: histogram(&samples),
+        });
     }
 
     let aggregate = throughputs.iter().sum::<f64>() / throughputs.len() as f64;
@@ -77,47 +85,9 @@ pub fn run_perf_lab() -> Result<PerfLabReport> {
         payload_bytes,
         trials_data: trial_data,
         aggregate_throughput_per_sec: aggregate,
-        notes: if ci_mode() {
-            "CI steady-state lab: shared oracle across trials; C05 ignores trial 0 for paired span. No comparative throughput (EXTERNAL_UNATTACHED)."
-                .into()
-        } else {
+        notes:
             "No comparative throughput available. The reference endpoint is EXTERNAL_UNATTACHED."
-                .into()
-        },
-    })
-}
-
-fn prime_oracle(state: &mut OracleState, warmup: u64) {
-    for i in 0..warmup {
-        let row = sample_row(i);
-        apply_mutation_to_store(state, i + 1, StateMutation::Replace(row));
-    }
-}
-
-fn run_measured_trial_on_state(
-    state: &mut OracleState,
-    trial: u32,
-    warmup: u64,
-    events: u64,
-) -> Result<TrialRun> {
-    let mut samples = Vec::with_capacity(events as usize);
-    let start = Instant::now();
-    let base = warmup + trial as u64 * events;
-    for i in 0..events {
-        let t0 = Instant::now();
-        let key = base + i;
-        let row = sample_row(key);
-        apply_mutation_to_store(state, key + 1, StateMutation::Replace(row));
-        samples.push(t0.elapsed().as_nanos() as u64);
-    }
-    let elapsed = start.elapsed().as_secs_f64().max(1e-9);
-    let rate = events as f64 / elapsed;
-    Ok(TrialRun {
-        trial,
-        events,
-        throughput_per_sec: rate,
-        peak_rss_bytes: rss_bytes_estimate(),
-        latency_ns: histogram(&samples),
+                .into(),
     })
 }
 

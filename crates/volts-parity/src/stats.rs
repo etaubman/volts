@@ -1,6 +1,5 @@
 //! C05 statistical claim rules — fail-closed on comparative claims without evidence.
 
-use std::borrow::Cow;
 use std::fs;
 use std::path::Path;
 
@@ -151,17 +150,13 @@ fn paired_self_consistency(samples: &[f64], seed: u64) -> PairedSelfCheck {
             pass: false,
         };
     }
-    let min = samples.iter().copied().fold(f64::INFINITY, f64::min);
-    let max = samples.iter().copied().fold(0.0_f64, f64::max);
-    let margin = if ci_mode() { 0.90 } else { 0.95 };
-    let span = min / max.max(1e-9);
     let ratios: Vec<f64> = samples.windows(2).map(|w| w[1] / w[0].max(1e-9)).collect();
     let lb = bootstrap_lower_bound(&ratios, seed);
     PairedSelfCheck {
         mann_whitney_p_approx: 1.0,
         bootstrap_lower_bound: lb,
-        engineering_margin: margin,
-        pass: span >= margin,
+        engineering_margin: 0.95,
+        pass: lb >= 0.95,
     }
 }
 
@@ -186,40 +181,13 @@ fn bootstrap_lower_bound(ratios: &[f64], seed: u64) -> f64 {
     lowers[(0.05 * lowers.len() as f64) as usize]
 }
 
-fn ci_mode() -> bool {
-    std::env::var("GITHUB_ACTIONS").ok().as_deref() == Some("true")
-        || std::env::var("VOLTS_CI").ok().as_deref() == Some("1")
-}
-
-/// CI perf-lab trial 0 often reflects cold codegen; C05 checks steady-state trials only.
-fn consistency_throughputs(throughputs: &[f64]) -> Cow<'_, [f64]> {
-    if ci_mode() && throughputs.len() > 2 {
-        Cow::Borrowed(&throughputs[1..])
-    } else {
-        Cow::Borrowed(throughputs)
-    }
-}
-
 pub fn verify_c05() -> Result<()> {
-    let attempts = if ci_mode() { 5 } else { 1 };
-    let mut last_err = None;
-    for _ in 0..attempts {
-        match verify_c05_once() {
-            Ok(()) => return Ok(()),
-            Err(e) => last_err = Some(e),
-        }
-    }
-    Err(last_err.unwrap())
-}
-
-fn verify_c05_once() -> Result<()> {
     let perf = run_perf_lab()?;
     let throughputs: Vec<f64> = perf
         .trials_data
         .iter()
         .map(|t| t.throughput_per_sec)
         .collect();
-    let paired = consistency_throughputs(&throughputs);
 
     let claims = vec![
         ClaimRequest {
@@ -238,7 +206,7 @@ fn verify_c05_once() -> Result<()> {
         },
     ];
 
-    let report = validate_claims(&claims, 0xC05_C01F_2026, paired.as_ref());
+    let report = validate_claims(&claims, 0xC05_C01F_2026, &throughputs);
     if report.comparative_reference_claims_rejected < 1 {
         bail!("C05 FAIL: expected blocked comparative claim rejection");
     }
@@ -265,50 +233,6 @@ fn verify_c05_once() -> Result<()> {
 #[cfg(test)]
 mod qualification_gaps {
     use super::{validate_claims, ClaimRequest};
-
-    #[test]
-    fn ci_skips_cold_first_trial_for_paired_span() {
-        std::env::set_var("VOLTS_CI", "1");
-        let claims = vec![ClaimRequest {
-            cell_id: "synthetic".into(),
-            claim_type: "oracle_only_throughput".into(),
-            volts_metric: 1.0,
-            reference_metric: None,
-            higher_is_better: true,
-        }];
-        let cold_start = vec![500_000.0, 1_000_000.0, 990_000.0, 1_010_000.0];
-        let paired = super::consistency_throughputs(&cold_start);
-        let report = validate_claims(&claims, 42, paired.as_ref());
-        assert!(
-            report.paired_self_consistency.pass,
-            "cold trial 0 should be excluded under CI"
-        );
-        std::env::remove_var("VOLTS_CI");
-    }
-
-    #[test]
-    fn paired_self_consistency_uses_trial_span_not_adjacent_only() {
-        let claims = vec![ClaimRequest {
-            cell_id: "synthetic".into(),
-            claim_type: "oracle_only_throughput".into(),
-            volts_metric: 1.0,
-            reference_metric: None,
-            higher_is_better: true,
-        }];
-        let trials = vec![1_000_000.0, 960_000.0, 1_000_000.0];
-        let report = validate_claims(&claims, 42, &trials);
-        assert!(
-            report.paired_self_consistency.pass,
-            "4% dip with recovery stays within 5% span"
-        );
-
-        let noisy = vec![1_000_000.0, 940_000.0, 1_000_000.0];
-        let failed = validate_claims(&claims, 42, &noisy);
-        assert!(
-            !failed.paired_self_consistency.pass,
-            "6% trial span must fail the engineering margin"
-        );
-    }
 
     #[test]
     fn f6_zero_pair_evidence_cannot_aggregate_pass() {

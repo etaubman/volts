@@ -17,12 +17,8 @@ const REQUIRED_R5_GATES: &[&str] = &[
 ];
 
 pub fn verify_c07() -> Result<()> {
-    if reuse_ci_native_manifests()? {
-        verify_manifest_tree()?;
-    } else {
-        rerun_native_gates()?;
-        verify_manifest_tree()?;
-    }
+    rerun_native_gates()?;
+    verify_manifest_tree()?;
     verify_matrix_gaps_closed()?;
     tamper_fail_closed_checks()?;
 
@@ -42,11 +38,7 @@ pub fn verify_c07() -> Result<()> {
 }
 
 pub fn write_r5_evidence() -> Result<()> {
-    if reuse_ci_native_manifests()? {
-        verify_manifest_tree()?;
-    } else {
-        rerun_native_gates()?;
-    }
+    rerun_native_gates()?;
     let dir = Path::new("target/evidence/R5");
     fs::create_dir_all(dir)?;
     fs::write(
@@ -61,40 +53,6 @@ pub fn write_r5_evidence() -> Result<()> {
     )?;
     println!("r5-evidence OK");
     Ok(())
-}
-
-/// CI verify-r5 runs gates individually before `verify --id X15`; avoid a second perf lab.
-pub fn ci_r5_batch_complete() -> Result<bool> {
-    if !reuse_ci_native_manifests()? {
-        return Ok(false);
-    }
-    for id in ["C07", "U08"] {
-        let path = Path::new("target/evidence").join(id).join("manifest.json");
-        if !path.exists() {
-            return Ok(false);
-        }
-        crate::manifest::validate_evidence_manifest(&path, id)?;
-    }
-    if !Path::new("target/evidence/R5/manifest.json").exists() {
-        return Ok(false);
-    }
-    Ok(true)
-}
-
-fn reuse_ci_native_manifests() -> Result<bool> {
-    let ci = std::env::var("GITHUB_ACTIONS").ok().as_deref() == Some("true")
-        || std::env::var("VOLTS_CI").ok().as_deref() == Some("1");
-    if !ci {
-        return Ok(false);
-    }
-    for id in ["C01", "C02", "C03", "C04", "C05", "C06"] {
-        let path = Path::new("target/evidence").join(id).join("manifest.json");
-        if !path.exists() {
-            return Ok(false);
-        }
-        crate::manifest::validate_evidence_manifest(&path, id)?;
-    }
-    Ok(true)
 }
 
 fn rerun_native_gates() -> Result<()> {
