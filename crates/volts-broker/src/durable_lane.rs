@@ -525,7 +525,7 @@ thread_local! {
 }
 
 #[cfg(test)]
-fn take_coherent_refresh_count() -> u64 {
+pub(crate) fn take_coherent_refresh_count() -> u64 {
     COHERENT_RECEIPT_REFRESHES.with(|count| {
         let seen = count.get();
         count.set(0);
@@ -628,6 +628,44 @@ mod tests {
     }
 
     #[test]
+    fn hoisted_hold_classifier_shares_one_coherent_refresh_across_runs() {
+        coherent_env(true);
+        let _ = take_coherent_refresh_count();
+        let dir = tempfile::tempdir().unwrap();
+        let mut eng = test_engine(dir.path());
+        let lane = eng.durable_lane().unwrap().clone();
+        let keys: Vec<String> = (0..8).map(|i| format!("k{i}")).collect();
+        let key_refs: Vec<&str> = keys.iter().map(String::as_str).collect();
+        let stale = install_after_batch(&mut eng, &key_refs);
+        lane.complete_wal_sync(8, Ok(()));
+        let run_a: Vec<u64> = (1..=4).collect();
+        let run_b: Vec<u64> = (5..=8).collect();
+        let expected = conservative_levels(&lane, &(1..=8).collect::<Vec<_>>());
+        let mut hoisted = HoldReceiptClassifier::new(&lane, stale.clone());
+        for offset in run_a.iter().chain(run_b.iter()) {
+            assert_eq!(hoisted.classify(*offset), expected[(*offset as usize) - 1]);
+        }
+        assert_eq!(
+            take_coherent_refresh_count(),
+            1,
+            "one coherent refresh for the whole hold"
+        );
+        let _ = take_coherent_refresh_count();
+        for offsets in [&run_a[..], &run_b[..]] {
+            let mut per_run = HoldReceiptClassifier::new(&lane, stale.clone());
+            for &offset in offsets {
+                assert_eq!(per_run.classify(offset), expected[(offset as usize) - 1]);
+            }
+        }
+        assert_eq!(
+            take_coherent_refresh_count(),
+            2,
+            "per-run classifiers repeat the version refresh"
+        );
+        clear_coherent_env();
+    }
+
+    #[test]
     fn hold_classifier_refreshes_once_after_sync_version_bumps() {
         coherent_env(true);
         let _ = take_coherent_refresh_count();
@@ -654,6 +692,7 @@ mod tests {
 
     #[test]
     fn hold_classifier_coherent_disabled_reads_fresh_stats_each_ack() {
+        clear_coherent_env();
         coherent_env(false);
         let _ = take_coherent_refresh_count();
         let dir = tempfile::tempdir().unwrap();
