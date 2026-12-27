@@ -232,6 +232,7 @@ impl WireHandoffProducer {
         }
     }
 
+    #[allow(clippy::result_large_err)]
     fn try_send(
         &self,
         item: WireQueueItem,
@@ -1144,6 +1145,7 @@ impl DeliverySink {
         }
     }
 
+    #[allow(clippy::result_large_err)]
     fn try_send(&self, frame: OutFrame) -> Result<(), TrySendError<OutFrame>> {
         match self {
             DeliverySink::Wire(tx) => tx.try_send(frame),

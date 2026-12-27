@@ -18,9 +18,8 @@ use tokio_tungstenite::WebSocketStream;
 
 use crate::ack::Ack;
 use crate::frame::{
-    append_upsert_change_tail, upsert_body_raw, upsert_change_tail_len, ws_header, OutFrame,
-    SubscriptionWireIdentity, WsChunk, BODY_REF_16K, BODY_REF_4K, BODY_REF_64K, OPCODE_CLOSE,
-    OPCODE_PONG, OPCODE_TEXT,
+    write_upsert_change_ws, ws_header, OutFrame, SubscriptionWireIdentity, WsChunk, BODY_REF_16K,
+    BODY_REF_4K, BODY_REF_64K, OPCODE_CLOSE, OPCODE_PONG, OPCODE_TEXT,
 };
 use crate::server::AppState;
 
@@ -309,10 +308,11 @@ impl WsOut {
         payload: &[u8],
     ) {
         let threshold = self.plan.body_reference_bytes;
-        let tail_len = upsert_change_tail_len(offset, key_json.len(), payload.len(), None);
+        let tail_len =
+            crate::frame::upsert_change_tail_len(offset, key_json.len(), payload.len(), None);
         if tail_len >= threshold {
             let key_json = std::str::from_utf8(key_json).unwrap_or("\"\"");
-            let body = upsert_body_raw(
+            let body = crate::frame::upsert_body_raw(
                 offset,
                 key_json,
                 std::str::from_utf8(payload).unwrap_or("null"),
@@ -324,23 +324,25 @@ impl WsOut {
         if !self.admit(FrameClass::Application) {
             return;
         }
-        let prefix = wire.upsert_prefix_bytes();
-        let mut dseq_buf = itoa::Buffer::new();
-        let dseq_digits = dseq_buf.format(dseq);
-        let frame_len = prefix.len() + dseq_digits.len() + 2 + tail_len;
-        ws_header(&mut self.buf, OPCODE_TEXT, frame_len);
-        self.buf.extend_from_slice(prefix);
-        self.buf.extend_from_slice(dseq_digits.as_bytes());
-        self.buf.extend_from_slice(b"\",");
-        let mut off_digits = itoa::Buffer::new();
-        append_upsert_change_tail(
+        match write_upsert_change_ws(
             &mut self.buf,
+            threshold,
+            wire,
+            dseq,
             offset,
             key_json,
             payload,
-            None,
-            &mut off_digits,
-        );
+        ) {
+            WsChunk::Copied => {}
+            WsChunk::Shared(b) => {
+                self.large_bytes += b.len();
+                self.large.push((self.buf.len(), Large::Shared(b)));
+            }
+            WsChunk::Owned(t) => {
+                self.large_bytes += t.len();
+                self.large.push((self.buf.len(), Large::Owned(t)));
+            }
+        }
     }
 
     /// WebSocket PONG.
