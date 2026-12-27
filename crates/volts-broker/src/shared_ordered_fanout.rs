@@ -267,6 +267,9 @@ pub(crate) struct SharedOrderedFanout {
 }
 
 #[cfg(test)]
+pub static FINISH_SCANS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(test)]
 pub mod fanout_test_hooks {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -278,6 +281,7 @@ pub mod fanout_test_hooks {
         TRY_EMIT_CAPACITY_PROBES.store(0, Ordering::Relaxed);
         FLUSH_INDEX_COLLECTS.store(0, Ordering::Relaxed);
         FLUSH_SWEEP_SKIPS.store(0, Ordering::Relaxed);
+        super::FINISH_SCANS.store(0, Ordering::Relaxed);
     }
 
     pub fn always_sweep() -> bool {
@@ -360,6 +364,8 @@ impl SharedOrderedFanout {
     }
 
     pub(crate) fn finish_flush_sweep(&mut self) {
+        #[cfg(test)]
+        FINISH_SCANS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if self.slots_idle() {
             self.may_have_ranges = false;
         }

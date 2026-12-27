@@ -3,6 +3,7 @@
 //! Flat top-level objects (scalar values only) use a direct writer that matches
 //! [`serde_json::to_string`] byte-for-byte. Nested or non-object payloads fall back to Serde.
 
+use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 
 use serde::Serialize;
@@ -23,7 +24,18 @@ impl PreparedDocument {
 
     /// Encode `value` once. Output is valid JSON by construction (no re-parse on the hot path).
     pub fn from_value(value: &Value, specialized: bool) -> serde_json::Result<Self> {
-        let text = encode_compact_json(value, specialized)?;
+        let text = if specialized {
+            if let Value::Object(map) = value {
+                match prepared_flat_text(map) {
+                    Some(text) => text,
+                    None => serde_json::to_string(value)?,
+                }
+            } else {
+                encode_compact_json(value, specialized)?
+            }
+        } else {
+            encode_compact_json(value, specialized)?
+        };
         Ok(Self { text: text.into() })
     }
 
@@ -38,6 +50,11 @@ impl PreparedDocument {
     pub fn arc(&self) -> Arc<str> {
         Arc::clone(&self.text)
     }
+}
+
+thread_local! {
+    static FLAT_SCRATCH: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    static FLAT_ENCODING: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Whether every value in a JSON object is a scalar (string, number, bool, or null).
@@ -79,25 +96,61 @@ pub fn encode_reference(value: &impl Serialize) -> serde_json::Result<String> {
     serde_json::to_string(value)
 }
 
-fn try_encode_flat_object(map: &Map<String, Value>) -> Option<String> {
-    let mut out = Vec::new();
+fn write_flat(map: &Map<String, Value>, out: &mut Vec<u8>) -> bool {
+    out.clear();
     out.push(b'{');
     let mut first = true;
     for (key, val) in map {
         if !is_scalar(val) {
-            return None;
+            out.clear();
+            return false;
         }
         if !first {
             out.push(b',');
         } else {
             first = false;
         }
-        serde_json::to_writer(&mut out, key).ok()?;
+        if serde_json::to_writer(&mut *out, key).is_err() {
+            out.clear();
+            return false;
+        }
         out.push(b':');
-        serde_json::to_writer(&mut out, val).ok()?;
+        if serde_json::to_writer(&mut *out, val).is_err() {
+            out.clear();
+            return false;
+        }
     }
     out.push(b'}');
+    true
+}
+
+fn try_encode_flat_object(map: &Map<String, Value>) -> Option<String> {
+    let mut out = Vec::new();
+    if !write_flat(map, &mut out) {
+        return None;
+    }
     String::from_utf8(out).ok()
+}
+
+fn prepared_flat_text(map: &Map<String, Value>) -> Option<String> {
+    if FLAT_ENCODING.with(Cell::get) {
+        return None;
+    }
+    FLAT_ENCODING.with(|flag| flag.set(true));
+    let encoded = FLAT_SCRATCH.with(|cell| {
+        let mut buf = cell.borrow_mut();
+        if buf.capacity() > 4096 {
+            *buf = Vec::new();
+        } else {
+            buf.clear();
+        }
+        if !write_flat(map, &mut buf) {
+            return None;
+        }
+        String::from_utf8(std::mem::take(&mut *buf)).ok()
+    });
+    FLAT_ENCODING.with(|flag| flag.set(false));
+    encoded
 }
 
 #[cfg(test)]
@@ -193,5 +246,45 @@ mod tests {
         assert!(PreparedDocument::already_validated("{".into()).is_err());
         let ok = PreparedDocument::already_validated(r#"{"a":1}"#.into()).unwrap();
         assert_eq!(ok.as_str(), r#"{"a":1}"#);
+    }
+
+    #[test]
+    fn prepared_scratch_is_owned_and_resets_after_fallback() {
+        let wide = {
+            let mut map = serde_json::Map::new();
+            for i in 0..200 {
+                map.insert(format!("k{i:03}"), json!(format!("{}", "x".repeat(24))));
+            }
+            Value::Object(map)
+        };
+        let escaped = json!({"q": "a\"b\\c", "u": "\u{e9}"});
+        let nested = json!({"inner": {"x": 1}});
+        let flat = json!({"n": 42, "s": "ok"});
+
+        let mut retained: Vec<PreparedDocument> = Vec::new();
+        for i in 0..32 {
+            let value = match i % 4 {
+                0 => &flat,
+                1 => &wide,
+                2 => &escaped,
+                _ => &nested,
+            };
+            let specialized = value.as_object().is_some_and(|m| m.values().all(is_scalar));
+            let prep = PreparedDocument::from_value(value, specialized).unwrap();
+            let bytes = prep.as_str().as_bytes().to_vec();
+            retained.push(prep);
+            let idx = retained.len() - 1;
+            assert_eq!(
+                retained[idx].as_str().as_bytes(),
+                bytes.as_slice(),
+                "retained document bytes changed after iteration {i}"
+            );
+        }
+        for (i, prep) in retained.iter().enumerate() {
+            assert!(
+                !prep.as_str().is_empty(),
+                "document {i} must remain readable after scratch churn"
+            );
+        }
     }
 }
