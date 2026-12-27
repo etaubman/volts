@@ -495,6 +495,57 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn strict_demand_relists_lane_when_sync_completes_while_more_owed() {
+        std::env::set_var("VOLTS_WAL_STRICT_SYNC_BATCH", "2");
+        std::env::set_var("VOLTS_WAL_BOUND_SYNC_SPAWN", "1");
+        let dir = tempfile::tempdir().unwrap();
+        let mut eng = lane_engine(dir.path(), "demand");
+        for _ in 0..4 {
+            publish(&mut eng, 1);
+        }
+        let lane = lane(&eng);
+        let queue = Arc::new(crate::durable_lane::WalSyncQueue::default());
+        lane.serve_with(queue.clone());
+        lane.note_strict_receipt_demand(4, 4);
+        let flusher = WalSyncFlusher::new(Duration::from_secs(8), 1, Arc::new(Counters::default()));
+        let first = flusher.tick(&[lane.clone()]);
+        assert_eq!(first.len(), 1);
+        publish(&mut eng, 2);
+        lane.note_strict_receipt_demand(6, 2);
+        for j in first {
+            j.await.unwrap();
+        }
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while stats(&eng).synced_through < 4 {
+            for j in flusher.tick(&[lane.clone()]) {
+                j.await.unwrap();
+            }
+            assert!(Instant::now() < deadline, "{:?}", stats(&eng));
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+        assert!(stats(&eng).synced_through >= 4);
+        std::env::remove_var("VOLTS_WAL_STRICT_SYNC_BATCH");
+        std::env::remove_var("VOLTS_WAL_BOUND_SYNC_SPAWN");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn fenced_sync_never_advances_synced_through() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut eng = lane_engine(dir.path(), "fence");
+        publish(&mut eng, 1);
+        let lane = lane(&eng);
+        lane.complete_wal_sync(1, Err(std::io::Error::other("EIO")));
+        lane.complete_wal_sync(1, Err(std::io::Error::other("EIO")));
+        let s = stats(&eng);
+        assert!(s.fenced.is_some());
+        assert_eq!(s.synced_through, 0);
+        assert!(!volts_storage::partition::ReceiptLevel::satisfies(
+            volts_storage::partition::ReceiptLevel::for_wal_offset(&s, 1),
+            volts_storage::partition::ReceiptLevel::Durable
+        ));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn coherent_progress_version_forces_refresh_after_sync() {
         let dir = tempfile::tempdir().unwrap();
         let mut eng = lane_engine(dir.path(), "coh");

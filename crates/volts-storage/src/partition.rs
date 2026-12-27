@@ -366,6 +366,11 @@ impl DurablePartition {
         self.journal.sync_stats()
     }
 
+    /// Record strict durable demand for installed offsets not yet synced.
+    pub fn note_strict_wal_demand(&mut self, max_offset: u64, count: u64) -> bool {
+        self.journal.note_strict_demand(max_offset, count)
+    }
+
     /// The change token of the same snapshot as `wal_receipt_progress`.
     /// This is not a watermark and cannot classify an offset.
     pub fn wal_receipt_version(&self) -> u64 {

@@ -1871,6 +1871,8 @@ struct Session {
     publish_hot: Option<PublishHotCache>,
     /// `HELLO` capability `strict_receipt`: per-write `receipt` floors are enforced.
     strict_receipt: bool,
+    /// Installed strict durable runs awaiting WAL sync before ACK emission.
+    strict_pending: crate::strict_receipt::StrictReceiptQueue,
     delivery_rx: DeliveryRx,
     turn: Turn,
     /// Bookmark subscriptions reading the WAL; they register once it is read.
@@ -2025,6 +2027,7 @@ pub(crate) async fn handle_socket(ws: WsStream, state: AppState) {
         grant_cache: PositiveGrantCache::default(),
         publish_hot: None,
         strict_receipt: false,
+        strict_pending: crate::strict_receipt::StrictReceiptQueue::new(),
         delivery_rx,
         turn: Turn::start(),
         preparing: tokio::task::JoinSet::new(),
@@ -2057,7 +2060,7 @@ pub(crate) async fn handle_socket(ws: WsStream, state: AppState) {
                     continue;
                 }
                 // A newer leader took over: send clients there instead of serving stale state.
-                s.flush_publishes().await;
+                s.flush_publish_barrier().await;
                 if let Some(err) = s.state.replication.write_rejection("0") {
                     s.feed_value(&err).await;
                 }
@@ -2107,7 +2110,33 @@ pub(crate) async fn handle_socket(ws: WsStream, state: AppState) {
                     }
                 }
             }
-            msg = s.ws.next() => {
+            () = async {
+                if let (Some(lane), Some(deadline)) = (
+                    s.strict_pending.head_lane(),
+                    s.strict_pending.head_deadline(),
+                ) {
+                    crate::strict_receipt::wait_receipt_progress(
+                        &lane,
+                        deadline,
+                        std::future::pending::<()>(),
+                    )
+                    .await;
+                } else {
+                    std::future::pending::<()>().await;
+                }
+            }, if s.strict_pending.has_pending() => {
+                s.advance_strict_pending_head(false).await;
+            }
+            _ = async {
+                if let Some(deadline) = s.strict_pending.head_deadline() {
+                    tokio::time::sleep_until(deadline).await;
+                } else {
+                    std::future::pending::<()>().await;
+                }
+            }, if s.strict_pending.has_waiting() => {
+                s.advance_strict_pending_head(false).await;
+            }
+            msg = s.ws.next(), if !s.strict_pending.is_full() => {
                 if s.inbound_turn(msg).await == Flow::Close {
                     break;
                 }
@@ -2415,11 +2444,6 @@ pub(crate) fn partition_replica_sync_pending(
     }
 }
 
-enum LocalReceiptWait {
-    Ready(ReceiptLevel),
-    Indeterminate { achieved: ReceiptLevel },
-}
-
 impl Session {
     fn parse_strict_receipt_floor(
         &self,
@@ -2591,7 +2615,7 @@ impl Session {
         let principal = self.cred.as_ref().map(|c| c.principal.clone());
         let actor = principal.as_deref().unwrap_or("anonymous").to_string();
         if let Err(denial) = hub.check_session(self.cred.as_ref()) {
-            self.flush_publishes().await;
+            self.flush_publish_barrier().await;
             cleanup_connection_subscriptions(&self.state, &self.my_sids, &self.sid_topics).await;
             let ended = self.my_sids.len() as u64;
             self.my_sids.clear();
@@ -2924,9 +2948,11 @@ impl Session {
     /// error in its original position so replies still follow the write run.
     async fn queue_publish(&mut self, topic: Arc<str>, job: PublishJob) {
         self.pipeline.mark(PublishPipelineStage::Preparation);
-        if self.run_topic.as_deref() != Some(topic.as_ref()) || self.run.len() >= MAX_PUBLISH_RUN {
-            self.flush_publishes().await;
+        if self.run_topic.as_deref() != Some(topic.as_ref()) {
+            self.flush_publish_barrier().await;
             self.run_topic = Some(topic);
+        } else if self.run.len() >= MAX_PUBLISH_RUN {
+            self.flush_publishes().await;
         }
         let write =
             PreparedWrite::publish(job.key, job.data, job.delete, job.expected, job.expiration);
@@ -2938,6 +2964,201 @@ impl Session {
             bytes: job.bytes,
             trace_token: job.trace_token,
         }));
+    }
+
+    async fn flush_publish_barrier(&mut self) {
+        self.drain_all_strict_pending().await;
+        self.flush_publishes().await;
+    }
+
+    async fn drain_all_strict_pending(&mut self) {
+        while !self.strict_pending.is_empty() {
+            self.advance_strict_pending_head(true).await;
+        }
+    }
+
+    async fn advance_strict_pending_head(&mut self, force: bool) {
+        if self.strict_pending.is_empty() {
+            return;
+        }
+        let status = self
+            .strict_pending
+            .peek_front_status()
+            .unwrap_or(crate::strict_receipt::StrictRunStatus::Ready);
+        if status == crate::strict_receipt::StrictRunStatus::Waiting && !force {
+            return;
+        }
+        let Some(mut run) = self.strict_pending.pop_front() else {
+            return;
+        };
+        let strict_receipt_timeouts = if crate::strict_receipt::apply_strict_floors(&mut run) {
+            HashMap::new()
+        } else {
+            crate::strict_receipt::finalize_strict_timeouts(&mut run)
+        };
+        self.emit_strict_run_acks(run, strict_receipt_timeouts)
+            .await;
+    }
+
+    async fn emit_strict_run_acks(
+        &mut self,
+        mut run: crate::strict_receipt::PendingStrictRun,
+        strict_receipt_timeouts: HashMap<String, (u64, ReceiptLevel, ReceiptLevel)>,
+    ) {
+        let replicated = run.replicated;
+        let mut results = std::mem::take(&mut run.results);
+        let mut committed = false;
+        let mut transmitted = 0u64;
+        let mut rejected = 0u64;
+        if replicated {
+            let topic = self
+                .run_topic
+                .as_deref()
+                .map(|t| t.to_string())
+                .unwrap_or_else(|| self.state.topics.default_topic().to_string());
+            let repl = self.state.replication.clone();
+            let stream = crate::ack_stream::AckStream::data_topic(&topic);
+            repl.notify_appended();
+            let mut pending_sync: Vec<(String, u64, Result<Ack, VoltsError>)> = Vec::new();
+            for (rid, r) in results.drain(..) {
+                committed |= r.is_ok();
+                if r.as_ref().ok().and_then(|a| a.applied_offset()).is_some() {
+                    let offset = r.as_ref().ok().and_then(|a| a.applied_offset()).unwrap();
+                    pending_sync.push((rid, offset, r));
+                } else {
+                    self.feed_committed_result(
+                        &rid,
+                        r,
+                        None,
+                        &strict_receipt_timeouts,
+                        &mut transmitted,
+                        &mut rejected,
+                    )
+                    .await;
+                }
+            }
+            let plan = partition_replica_sync_pending(pending_sync, &stream, &repl);
+            for (rid, _, r) in plan.ready {
+                self.feed_committed_result(
+                    &rid,
+                    r,
+                    None,
+                    &strict_receipt_timeouts,
+                    &mut transmitted,
+                    &mut rejected,
+                )
+                .await;
+            }
+            let pending_sync = plan.wait;
+            if !pending_sync.is_empty() {
+                let max_offset = plan.max_offset;
+                let unconfirmed = self.await_replicated(&topic, max_offset).await;
+                for (rid, _, r) in pending_sync {
+                    self.feed_committed_result(
+                        &rid,
+                        r,
+                        unconfirmed.as_deref(),
+                        &strict_receipt_timeouts,
+                        &mut transmitted,
+                        &mut rejected,
+                    )
+                    .await;
+                }
+            }
+        } else {
+            for (rid, r) in results.drain(..) {
+                committed |= r.is_ok();
+                self.feed_committed_result(
+                    &rid,
+                    r,
+                    None,
+                    &strict_receipt_timeouts,
+                    &mut transmitted,
+                    &mut rejected,
+                )
+                .await;
+            }
+        }
+        let counters = &self.state.counters;
+        if transmitted > 0 {
+            counters
+                .transmitted
+                .fetch_add(transmitted, Ordering::Relaxed);
+        }
+        if rejected > 0 {
+            counters.rejected.fetch_add(rejected, Ordering::Relaxed);
+        }
+        if committed {
+            spawn_persist_app_state(&self.state);
+        }
+    }
+
+    async fn resolve_strict_local_floors(
+        &mut self,
+        lane: Option<&Arc<DurableLane>>,
+        results: &mut [WriteResult],
+        results_base: usize,
+        receipt_floors: &[Option<ReceiptLevel>],
+    ) -> HashMap<String, (u64, ReceiptLevel, ReceiptLevel)> {
+        let Some(lane) = lane else {
+            return HashMap::new();
+        };
+        let install_progress = crate::sync::lock_unpoisoned(&lane.partition).wal_receipt_progress();
+        crate::strict_receipt::record_strict_demand_for_run(
+            lane,
+            receipt_floors,
+            &results[results_base..],
+        );
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let mut classifier =
+                crate::durable_lane::HoldReceiptClassifier::new(lane, install_progress.clone());
+            let mut pending = false;
+            for (i, floor) in receipt_floors.iter().enumerate() {
+                let Some(required) = *floor else {
+                    continue;
+                };
+                let Some((_, Ok(ack))) = results.get_mut(results_base + i) else {
+                    continue;
+                };
+                let Some(offset) = ack.applied_offset() else {
+                    continue;
+                };
+                let achieved = classifier.classify(offset);
+                if ReceiptLevel::satisfies(achieved, required) {
+                    ack.achieved = achieved;
+                } else {
+                    pending = true;
+                }
+            }
+            if !pending {
+                return HashMap::new();
+            }
+            if Instant::now() >= deadline {
+                let mut scratch = crate::strict_receipt::PendingStrictRun {
+                    results: results[results_base..].to_vec(),
+                    receipt_floors: receipt_floors.to_vec(),
+                    lane: lane.clone(),
+                    install_progress: install_progress.clone(),
+                    deadline,
+                    outcome_bytes: 0,
+                    replicated: false,
+                };
+                let timeouts = crate::strict_receipt::finalize_strict_timeouts(&mut scratch);
+                for (j, (rid, r)) in scratch.results.into_iter().enumerate() {
+                    if let Some(slot) = results.get_mut(results_base + j) {
+                        *slot = (rid, r);
+                    }
+                }
+                return timeouts;
+            }
+            crate::strict_receipt::wait_receipt_progress(lane, deadline, async {
+                if let Some(frame) = self.delivery_rx.recv().await {
+                    self.deliver(frame).await;
+                }
+            })
+            .await;
+        }
     }
 
     async fn flush_publishes(&mut self) {
@@ -2981,6 +3202,7 @@ impl Session {
             } else {
                 Vec::new()
             };
+        let outcome_bytes_estimate: usize = jobs.iter().flatten().map(|j| j.bytes).sum();
         let committed = match lane.commit(&eng_arc, jobs).await {
             Ok(committed) => committed,
             Err(OutcomeUnknown) => {
@@ -3015,30 +3237,57 @@ impl Session {
             }
         }
         let replicated = durable && self.state.replication.sync_ack().is_some();
-        let mut strict_receipt_timeouts: HashMap<String, (u64, ReceiptLevel, ReceiptLevel)> =
-            HashMap::new();
-        for (i, floor) in receipt_floors.into_iter().enumerate() {
-            let Some(required) = floor else {
-                continue;
-            };
-            let Some((rid, result)) = results.get_mut(results_base + i) else {
-                continue;
-            };
-            if let Ok(ack) = result.as_mut() {
-                if let Some(offset) = ack.applied_offset() {
-                    match self.await_local_receipt(&eng_arc, offset, required).await {
-                        LocalReceiptWait::Ready(level) => ack.achieved = level,
-                        LocalReceiptWait::Indeterminate { achieved }
-                            if !ReceiptLevel::satisfies(achieved, required) =>
-                        {
-                            strict_receipt_timeouts
-                                .insert(rid.clone(), (offset, achieved, required));
-                        }
-                        LocalReceiptWait::Indeterminate { achieved } => ack.achieved = achieved,
+        let lane_durable = eng_arc.read().await.durable_lane().cloned();
+        let pipeline_ok = crate::strict_receipt::strict_pipeline_eligible(
+            self.strict_receipt,
+            durable,
+            replicated,
+            !self.my_sids.is_empty(),
+        );
+        if pipeline_ok && receipt_floors.iter().any(Option::is_some) {
+            if let Some(lane) = lane_durable.clone() {
+                while self.strict_pending.is_full() {
+                    self.advance_strict_pending_head(true).await;
+                }
+                if !self.strict_pending.is_full() {
+                    let install_progress =
+                        crate::sync::lock_unpoisoned(&lane.partition).wal_receipt_progress();
+                    let outcome_bytes = outcome_bytes_estimate;
+                    let run_slice = results.split_off(results_base);
+                    crate::strict_receipt::record_strict_demand_for_run(
+                        &lane,
+                        &receipt_floors,
+                        &run_slice,
+                    );
+                    let mut pending = crate::strict_receipt::PendingStrictRun {
+                        results: run_slice,
+                        receipt_floors: receipt_floors.clone(),
+                        lane,
+                        install_progress,
+                        deadline: Instant::now() + Duration::from_secs(30),
+                        outcome_bytes,
+                        replicated,
+                    };
+                    if self.strict_pending.can_park(&pending) {
+                        self.strict_pending.park(pending);
+                        self.run_topic = Some(topic);
+                        self.run_results = results;
+                        std::mem::replace(&mut self.pipeline, PipelineSample::inactive())
+                            .finish(self.state.publish_pipeline.as_ref());
+                        return;
                     }
+                    results.append(&mut pending.results);
                 }
             }
         }
+        let strict_receipt_timeouts = self
+            .resolve_strict_local_floors(
+                lane_durable.as_ref(),
+                &mut results,
+                results_base,
+                &receipt_floors,
+            )
+            .await;
         let mut committed = false;
         let mut transmitted = 0u64;
         let mut rejected = 0u64;
@@ -3199,41 +3448,6 @@ impl Session {
 
     /// Sync-ack mode: wait until a replica confirms `offset`. Returns why it was not
     /// confirmed, if it was not.
-    /// Wait until the durable lane reports `required` for `offset`, without blocking live frames.
-    async fn await_local_receipt(
-        &mut self,
-        engine: &SharedEngine,
-        offset: u64,
-        required: ReceiptLevel,
-    ) -> LocalReceiptWait {
-        let Some(lane) = engine.read().await.durable_lane().cloned() else {
-            return LocalReceiptWait::Ready(ReceiptLevel::Applied);
-        };
-        let deadline = Instant::now() + Duration::from_secs(30);
-        let mut wake = Instant::now() + Duration::from_millis(50);
-        loop {
-            let progress = lane.receipt_progress().notified();
-            tokio::pin!(progress);
-            progress.as_mut().enable();
-            let achieved = ReceiptLevel::for_wal_offset(&lane.wal_sync_stats(), offset);
-            if ReceiptLevel::satisfies(achieved, required) || Instant::now() >= deadline {
-                if ReceiptLevel::satisfies(achieved, required) {
-                    return LocalReceiptWait::Ready(achieved);
-                }
-                return LocalReceiptWait::Indeterminate { achieved };
-            }
-            wake = wake.min(deadline);
-            tokio::select! {
-                biased;
-                _ = &mut progress => {}
-                _ = tokio::time::sleep_until(wake) => {
-                    wake = Instant::now() + Duration::from_millis(50);
-                }
-                Some(frame) = self.delivery_rx.recv() => self.deliver(frame).await,
-            }
-        }
-    }
-
     async fn await_replicated(&mut self, topic: &str, offset: u64) -> Option<String> {
         let repl = self.state.replication.clone();
         repl.notify_appended();
@@ -3375,7 +3589,7 @@ impl Session {
                 return Flow::Continue;
             };
             if eng_arc.read().await.durable_lane().is_none() {
-                self.flush_publishes().await;
+                self.flush_publish_barrier().await;
                 self.state.counters.rejected.fetch_add(1, Ordering::Relaxed);
                 self.feed_value(&json!({
                     "op":"ERROR","rid":job.rid,"code":"UNSUPPORTED","retryable":false,
@@ -3389,7 +3603,7 @@ impl Session {
         match self.admit_write(&topic, &mut job, producer_id, producer_seq) {
             Ok(()) => self.queue_publish(topic, job).await,
             Err(err) => {
-                self.flush_publishes().await;
+                self.flush_publish_barrier().await;
                 self.feed_value(&err).await;
             }
         }
@@ -3398,7 +3612,7 @@ impl Session {
 
     async fn handle_message(&mut self, frame: Option<Result<WsMessage, WsError>>) -> Flow {
         let Some(Ok(msg)) = frame else {
-            self.flush_publishes().await;
+            self.flush_publish_barrier().await;
             return Flow::Close;
         };
         let text = match msg {
@@ -3410,7 +3624,7 @@ impl Session {
             }
             WsMessage::Pong(_) => return Flow::Continue,
             _ => {
-                self.flush_publishes().await;
+                self.flush_publish_barrier().await;
                 self.close(1000).await;
                 return Flow::Close;
             }
@@ -3444,7 +3658,7 @@ impl Session {
                     let expected = match parse_expected_version(expected_version.as_deref()) {
                         Ok(v) => v,
                         Err(why) => {
-                            self.flush_publishes().await;
+                            self.flush_publish_barrier().await;
                             self.feed_value(&self.bad_schema(&rid, why)).await;
                             return Flow::Continue;
                         }
@@ -3453,7 +3667,7 @@ impl Session {
                         match self.parse_strict_receipt_floor(&rid, receipt.as_deref()) {
                             Ok(f) => f,
                             Err(err) => {
-                                self.flush_publishes().await;
+                                self.flush_publish_barrier().await;
                                 self.feed_value(&err).await;
                                 return Flow::Continue;
                             }
@@ -3492,7 +3706,7 @@ impl Session {
                         .await;
                 }
                 Err(_) => {
-                    self.flush_publishes().await;
+                    self.flush_publish_barrier().await;
                     self.state.counters.rejected.fetch_add(1, Ordering::Relaxed);
                     let err = json!({"op":"ERROR","code":"INVALID_FRAME","retryable":false});
                     self.feed_value(&err).await;
@@ -3507,7 +3721,7 @@ impl Session {
         }
         let op = value.get("op").and_then(|v| v.as_str()).unwrap_or("");
         if op != "PUBLISH" {
-            self.flush_publishes().await;
+            self.flush_publish_barrier().await;
         }
         if self.active && op == "BOOKMARK_ACK" {
             self.handle_bookmark_ack(&value).await;
@@ -3545,7 +3759,7 @@ impl Session {
         let cmd = match parse_command_owned(value) {
             Ok(c) => c,
             Err(_) => {
-                self.flush_publishes().await;
+                self.flush_publish_barrier().await;
                 self.state.counters.rejected.fetch_add(1, Ordering::Relaxed);
                 let err = error_frame(&rid_fallback, ErrorCode::InvalidFrame, false);
                 self.feed_value(&err).await;
@@ -3929,7 +4143,7 @@ impl Session {
                     let expected = match parse_expected_version(expected_version.as_deref()) {
                         Ok(v) => v,
                         Err(why) => {
-                            self.flush_publishes().await;
+                            self.flush_publish_barrier().await;
                             self.feed_value(&self.bad_schema(&entry_rid, why)).await;
                             continue;
                         }
@@ -3938,7 +4152,7 @@ impl Session {
                         match self.parse_strict_receipt_floor(&rid, receipt.as_deref()) {
                             Ok(f) => f,
                             Err(err) => {
-                                self.flush_publishes().await;
+                                self.flush_publish_barrier().await;
                                 self.feed_value(&err).await;
                                 continue;
                             }
@@ -3967,7 +4181,7 @@ impl Session {
                         .await;
                 }
                 _ => {
-                    self.flush_publishes().await;
+                    self.flush_publish_barrier().await;
                     self.state.counters.rejected.fetch_add(1, Ordering::Relaxed);
                     let err = json!({"op":"ERROR","rid":entry_rid,"code":"BAD_SCHEMA",
                         "retryable":false,"message":"a batch entry must be a PUBLISH"});
@@ -3980,7 +4194,7 @@ impl Session {
                 self.turn.started = Instant::now();
             }
         }
-        self.flush_publishes().await;
+        self.flush_publish_barrier().await;
         self.feed_value(&json!({"op":"ACK","rid":rid,"level":"RECEIVED"}))
             .await;
     }
@@ -4350,7 +4564,7 @@ impl Session {
                 None => break,
             }
         }
-        self.flush_publishes().await;
+        self.flush_publish_barrier().await;
         self.flush().await;
         flow
     }
