@@ -1,58 +1,59 @@
 # Volts · User guide
 
-> Run Volts SDK examples, explore snapshots and live updates in the message lab, and learn how to operate a broker and recover a subscription.
+> Run Volts SDK examples, explore snapshots and live updates in the playground, and learn how to operate a broker and recover a subscription. Volts is a Rust messaging engine for filtered subscriptions and live change streams.
 
 Source: https://volts.ethantaubman.com/
 Machine-readable index: https://volts.ethantaubman.com/llms.txt
 
 ## Contents
 
+
+**Overview**
 - [Overview](https://volts.ethantaubman.com/#home)
 
 **Get started**
-
 - [Start a local broker](https://volts.ethantaubman.com/#quickstart)
 - [Follow one order](https://volts.ethantaubman.com/#first-order)
-- [Message lab](https://volts.ethantaubman.com/#lab)
+- [Playground](https://volts.ethantaubman.com/#lab)
 - [How live state works](https://volts.ethantaubman.com/#concepts)
 
 **Architecture**
-
 - [System overview](https://volts.ethantaubman.com/#architecture)
 - [Inside a publish](https://volts.ethantaubman.com/#write-path)
 - [Snapshots and fan-out](https://volts.ethantaubman.com/#read-path)
+
+**Reliability**
+- [Guarantees and limitations](https://volts.ethantaubman.com/#guarantees)
 - [Storage and failover](https://volts.ethantaubman.com/#recovery)
+- [Durability and restart](https://volts.ethantaubman.com/#durability)
+- [Replay and recovery](https://volts.ethantaubman.com/#reconnect)
+- [Replication and failover](https://volts.ethantaubman.com/#clustering)
 
 **Messaging**
-
 - [Publish and amend](https://volts.ethantaubman.com/#publishing)
 - [Snapshots and streams](https://volts.ethantaubman.com/#subscriptions)
 - [Filters](https://volts.ethantaubman.com/#filters)
-- [Replay and recovery](https://volts.ethantaubman.com/#reconnect)
 - [Views, joins and SQL](https://volts.ethantaubman.com/#views)
 - [Work queues](https://volts.ethantaubman.com/#queues)
 
 **Developers**
-
 - [Choose a client](https://volts.ethantaubman.com/#sdks)
 - [SDK examples](https://volts.ethantaubman.com/#examples)
 - [TypeScript](https://volts.ethantaubman.com/#typescript)
 - [Rust](https://volts.ethantaubman.com/#rust)
 - [Binary frames](https://volts.ethantaubman.com/#binary)
+
+**Performance**
 - [Performance benchmarks](https://volts.ethantaubman.com/#performance)
 
 **Operate Volts**
-
 - [Operations Console](https://volts.ethantaubman.com/#console)
 - [Console walkthrough](https://volts.ethantaubman.com/#screens)
 - [Broker configuration](https://volts.ethantaubman.com/#configuration)
 - [Health and metrics](https://volts.ethantaubman.com/#monitoring)
-- [Durability and restart](https://volts.ethantaubman.com/#durability)
-- [Replication and failover](https://volts.ethantaubman.com/#clustering)
 - [Troubleshooting](https://volts.ethantaubman.com/#incidents)
 
 **Reference**
-
 - [WebSocket commands](https://volts.ethantaubman.com/#wire)
 - [HTTP endpoints](https://volts.ethantaubman.com/#http)
 - [Error codes](https://volts.ethantaubman.com/#errors)
@@ -65,72 +66,21 @@ Machine-readable index: https://volts.ethantaubman.com/llms.txt
 
 # Overview
 
+## Real-time messaging and state distribution
 
-## From snapshot to *stream.*
+Volts is a messaging engine written in Rust. Subscribe to the current records that match a filter, then receive changes on the same subscription. Clients can publish updates and recover interrupted subscriptions.
 
-Volts is a Rust messaging and live state engine. Get the latest document for each key, then follow changes on the same subscription.
+[Try the message lab](https://volts.ethantaubman.com/#lab) · [Read the architecture](https://volts.ethantaubman.com/#architecture)
 
-[Get started](https://volts.ethantaubman.com/#quickstart) · [Try the message lab](https://volts.ethantaubman.com/#lab) · [SDK examples](https://volts.ethantaubman.com/#examples)
+**APPLIED** acknowledges application of the write. Disk sync may still be pending. Measured **7.556 ms** p99 delivery latency at **75,778** applied publishes/s — see [Performance benchmarks](https://volts.ethantaubman.com/#performance).
 
-### Choose a path
-
-[Explore the architecture →](https://volts.ethantaubman.com/#architecture)
-
-#### Learn by doing
-
-Take one order from its first write to its final fill.
-
-[Run the first example](https://volts.ethantaubman.com/#first-order) · [Build a filter](https://volts.ethantaubman.com/#filters) · [Understand live state](https://volts.ethantaubman.com/#concepts)
-
-#### Build a client
-
-Subscribe, maintain a local view and recover from gaps.
-
-[Choose an SDK](https://volts.ethantaubman.com/#sdks) · [Run an example](https://volts.ethantaubman.com/#examples) · [Recover a subscription](https://volts.ethantaubman.com/#reconnect)
-
-#### Operate a broker
-
-Inspect topics, watch delivery and diagnose incidents.
-
-[Open the console guide](https://volts.ethantaubman.com/#console) · [Read health and metrics](https://volts.ethantaubman.com/#monitoring) · [Troubleshoot an incident](https://volts.ethantaubman.com/#incidents)
-
-[**Explore the console**: 8 dark-mode screenshots at 1920 × 1280](https://volts.ethantaubman.com/#screens) · [**Performance benchmarks**: Compare delivery latency and throughput](https://volts.ethantaubman.com/#performance)
-
-### All chapters
-
-[About this guide →](https://volts.ethantaubman.com/#about)
-
-#### Get started
-
-[Start a local broker](https://volts.ethantaubman.com/#quickstart) · [Follow one order](https://volts.ethantaubman.com/#first-order) · [Message lab](https://volts.ethantaubman.com/#lab) · [How live state works](https://volts.ethantaubman.com/#concepts)
-
-#### Architecture
-
-[System overview](https://volts.ethantaubman.com/#architecture) · [Inside a publish](https://volts.ethantaubman.com/#write-path) · [Snapshots and fan-out](https://volts.ethantaubman.com/#read-path) · [Storage and failover](https://volts.ethantaubman.com/#recovery)
-
-#### Messaging
-
-[Publish and amend](https://volts.ethantaubman.com/#publishing) · [Snapshots and streams](https://volts.ethantaubman.com/#subscriptions) · [Filters](https://volts.ethantaubman.com/#filters) · [Replay and recovery](https://volts.ethantaubman.com/#reconnect) · [Views, joins and SQL](https://volts.ethantaubman.com/#views) · [Work queues](https://volts.ethantaubman.com/#queues)
-
-#### Developers
-
-[Choose a client](https://volts.ethantaubman.com/#sdks) · [SDK examples](https://volts.ethantaubman.com/#examples) · [TypeScript](https://volts.ethantaubman.com/#typescript) · [Rust](https://volts.ethantaubman.com/#rust) · [Binary frames](https://volts.ethantaubman.com/#binary) · [Performance benchmarks](https://volts.ethantaubman.com/#performance)
-
-#### Operate Volts
-
-[Operations Console](https://volts.ethantaubman.com/#console) · [Console walkthrough](https://volts.ethantaubman.com/#screens) · [Broker configuration](https://volts.ethantaubman.com/#configuration) · [Health and metrics](https://volts.ethantaubman.com/#monitoring) · [Durability and restart](https://volts.ethantaubman.com/#durability) · [Replication and failover](https://volts.ethantaubman.com/#clustering) · [Troubleshooting](https://volts.ethantaubman.com/#incidents)
-
-#### Reference
-
-[WebSocket commands](https://volts.ethantaubman.com/#wire) · [HTTP endpoints](https://volts.ethantaubman.com/#http) · [Error codes](https://volts.ethantaubman.com/#errors) · [Tools and verification](https://volts.ethantaubman.com/#tools) · [About this guide](https://volts.ethantaubman.com/#about)
-
----
-
-*Get started* · [Open this chapter on the site](https://volts.ethantaubman.com/#quickstart)
+- [Guarantees and limitations](https://volts.ethantaubman.com/#guarantees)
+- [Recover a subscription](https://volts.ethantaubman.com/#reconnect)
+- [Run an SDK example](https://volts.ethantaubman.com/#examples)
 
 ## Start a local broker
 
-Run a private development instance, verify that it is ready and send one order through the full snapshot and live update cycle.
+Run a local development broker from the public Volts repository, verify readiness, and send one order through the full snapshot and live update cycle. No local toolchain? Use the browser playground first.
 
 [Explore the console in screenshots](https://volts.ethantaubman.com/#screens)   ·   [Read the performance results](https://volts.ethantaubman.com/#performance)
 
@@ -294,9 +244,9 @@ Add `AND /status = 'WORKING'` and subscribe again. The completed order disappear
 
 *Get started* · [Open this chapter on the site](https://volts.ethantaubman.com/#lab)
 
-## Message lab
+## Playground
 
-Step through a publisher, a broker and one subscriber. Compare the topic’s current record with the row visible on a trading screen.
+Local simulation in the browser — no broker connection. Step through a publisher, a broker, and subscribers.
 
 ### Three things to try
 
@@ -666,6 +616,24 @@ A first view request can activate maintenance that later writes must pay for. A 
 ---
 
 *Architecture* · [Open this chapter on the site](https://volts.ethantaubman.com/#recovery)
+
+
+## Guarantees and limitations
+
+What the Volts v1 contracts document, what archived tests have observed on isolated brokers, and what remains experimental or unverified in this repository.
+
+| Question | Documented contract | Observed in tests | Notes |
+| --- | --- | --- | --- |
+| Can an acknowledged write be lost? | `ACK.level` and `achieved` distinguish APPLIED, WRITTEN, and DURABLE. | Controlled restart exercise compares receipts with recovered rows. | APPLIED does not prove disk sync. |
+| Can subscribers see duplicates? | Idempotent retries may return duplicate:true. | SDK examples on fresh keys. | Dedupe by offset or business id when retrying. |
+| Ordering scope | Total order per topic partition for writes. | Conformance traces and SDK tests. | Cross-topic ordering is not implied. |
+| Disconnect and replay | Resume after last processed position when history remains. | Replay chapter and reconnect examples. | CURSOR_EXPIRED when history pruned. |
+| Slow consumer policy | Configurable buffer, coalesce, drop, or disconnect. | Documented SLOW_CLIENT and related errors. | Thresholds depend on configuration. |
+| Storage full | Writes fail when journal cannot extend. | Not documented | Size journals before production limits. |
+| Snapshot consistency | SNAPSHOT_BEGIN … SNAPSHOT_END publish one cut. | Message lab and fixtures. | Mid-snapshot rows are not visible. |
+| Failover | Asynchronous replication; explicit promotion steps. | Two-node exercise on one machine. | No default majority vote. |
+| Experimental maturity | Views, joins, WASM, clustering profiles versioned separately. | Verification matrix in tools chapter. | Treat unlisted APIs as unstable. |
+| Verified evidence | volts-xtask verify phases and parity fixtures. | Archived Dec 2026 sweep on one Windows host. | Not a multi-site guarantee. |
 
 ## Storage and failover
 
@@ -4431,6 +4399,8 @@ Expected output is `133 9007199254740993 bin-fixture`. For a stream, keep unread
 *Developers* · [Open this chapter on the site](https://volts.ethantaubman.com/#performance)
 
 ## Throughput and delivery latency
+
+**APPLIED** acknowledges application of the write. Disk sync may still be pending. The latency below measures delivery to subscribers.
 
 How many publishes should a client leave unanswered? A local test with ten subscribers measured both the rate of accepted writes and the time messages took to reach readers.
 

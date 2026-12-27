@@ -115,11 +115,48 @@
   const rail = $('.rail'),
     menu = $('.mobilemenu');
 
+  function navGroupKey(group) {
+    return 'volts-guide-nav-' + ($('button.menu-toggle', group)?.dataset.navGroup || 'default');
+  }
+
+  function syncMenuGroups(activeKey) {
+    all('.menu-group', rail).forEach(group => {
+      const toggle = $('button.menu-toggle', group);
+      const panel = $('.menu-panel', group);
+      if (!toggle || !panel) return;
+      const hasActive = !!$(`a[data-nav="${activeKey}"]`, panel);
+      let open = true;
+      if (hasActive) open = true;
+      else {
+        try {
+          const stored = localStorage.getItem(navGroupKey(group));
+          if (stored === '0') open = false;
+          else if (stored === '1') open = true;
+        } catch {}
+      }
+      toggle.setAttribute('aria-expanded', open);
+      panel.hidden = !open;
+    });
+  }
+
+  all('.menu-toggle', rail).forEach(btn => {
+    btn.onclick = () => {
+      const group = btn.closest('.menu-group');
+      const panel = $('.menu-panel', group);
+      const open = btn.getAttribute('aria-expanded') !== 'true';
+      btn.setAttribute('aria-expanded', open);
+      panel.hidden = !open;
+      try {
+        localStorage.setItem(navGroupKey(group), open ? '1' : '0');
+      } catch {}
+    };
+  });
+
   function toggleMenu(show) {
     document.body.classList.toggle('menu-open', show);
     id('veil').hidden = !show;
     menu.setAttribute('aria-expanded', show);
-    if (show) $('nav a[aria-current=page]')?.focus()
+    if (show) $('aside.rail nav a[aria-current=page]')?.focus()
   }
   menu.onclick = () => toggleMenu(!document.body.classList.contains('menu-open'));
   id('veil').onclick = () => toggleMenu(false);
@@ -217,12 +254,33 @@
       if (a.dataset.nav === k) a.setAttribute('aria-current', 'page');
       else a.removeAttribute('aria-current')
     });
+    const globalFor = {
+      home: 'product',
+      architecture: 'architecture',
+      'write-path': 'architecture',
+      'read-path': 'architecture',
+      recovery: 'architecture',
+      guarantees: 'architecture',
+      performance: 'performance',
+      quickstart: 'documentation',
+      'first-order': 'documentation',
+      concepts: 'documentation',
+      lab: 'playground'
+    };
+    all('a[data-global-nav]').forEach(a => {
+      const match = globalFor[k] === a.dataset.globalNav;
+      if (match) a.setAttribute('aria-current', 'page');
+      else a.removeAttribute('aria-current');
+    });
+    syncMenuGroups(k);
     document.title = k === 'home' ? 'Volts · User guide' : $('h1', section).textContent + ' · Volts';
     if (k === 'examples') showExample(fragment);
     else all('.nav-examples a').forEach(a => a.removeAttribute('aria-current'));
-    let nav = $('nav'),
-      link = $('[aria-current="page"]', nav);
-    if (link.offsetTop - nav.scrollTop < 15 || link.offsetTop - nav.scrollTop > nav.clientHeight - 52) nav.scrollTop = link.offsetTop - nav.clientHeight * .42;
+    const nav = $('aside.rail nav');
+    const link = nav && $('[data-nav][aria-current="page"]', nav);
+    if (link && nav && (link.offsetTop - nav.scrollTop < 15 || link.offsetTop - nav.scrollTop > nav.clientHeight - 52)) {
+      nav.scrollTop = link.offsetTop - nav.clientHeight * .42;
+    }
     const target = fragment && id(fragment) && section.contains(id(fragment)) ? id(fragment) : null;
     if (!first) {
       let focus = target || $('h1', section);
@@ -271,7 +329,7 @@
         title,
         label,
         hash: '#' + k,
-        body: $('.lead', page)?.textContent || 'From snapshot to stream',
+        body: $('.lead', page)?.textContent || $('.product-lead', page)?.textContent || 'Real-time messaging and state distribution',
         page: true
       });
       for (let h of all('.prose h2', page)) {
