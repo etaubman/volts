@@ -25,7 +25,10 @@ use crate::runtime_tuning::{
     bounded_commit_runs, commit_run_max_hold, commit_run_max_items, dedicated_topic_owner_enabled,
     topic_owner_post_run_yield, topic_owner_recv_max_items, topic_owner_turn_max_items,
 };
-use crate::server::{commit_run, CoalescedCommitRun, QueuedWriteSlot, WriteResult};
+use crate::server::{
+    commit_run, run_writes_remaining, CoalescedCommitRun, CommitHoldScratch, QueuedWriteSlot,
+    WriteResult,
+};
 use crate::topic_owner::spawn_topic_owner;
 
 /// Max publisher runs fused into one drain.
@@ -507,6 +510,7 @@ async fn drain_batch_coalesced(
         meta: RunReplyMeta,
         writes: Vec<QueuedWriteSlot>,
         results: Vec<WriteResult>,
+        head: usize,
     }
     let mut pending: Vec<PendingRun> = Vec::with_capacity(batch.len());
     for run in batch {
@@ -537,21 +541,37 @@ async fn drain_batch_coalesced(
             meta: run_meta(run.submitted, sample, run.reply),
             writes: run.writes,
             results: Vec::with_capacity(cap),
+            head: 0,
         });
     }
     let mut first_reply_in_drain = true;
     let run_count = pending.len();
     let mut replied = vec![false; run_count];
-    while pending.iter().any(|p| !p.writes.is_empty()) {
-        let mut coalesced: Vec<CoalescedCommitRun<'_>> = pending
-            .iter_mut()
-            .map(|p| CoalescedCommitRun {
-                writes: &mut p.writes,
-                results: &mut p.results,
-            })
-            .collect();
-        let (journaled, completed) =
-            crate::server::commit_coalesced_one_hold(engine, &mut coalesced, &mut replied).await;
+    let mut scratch = CommitHoldScratch::default();
+    let mut coalesced_buf_capacity = run_count;
+    while pending
+        .iter()
+        .any(|p| run_writes_remaining(&p.writes, p.head))
+    {
+        let (journaled, completed) = {
+            let mut coalesced: Vec<CoalescedCommitRun<'_>> =
+                Vec::with_capacity(coalesced_buf_capacity);
+            for p in pending.iter_mut() {
+                coalesced.push(CoalescedCommitRun {
+                    writes: &mut p.writes,
+                    results: &mut p.results,
+                    head: &mut p.head,
+                });
+            }
+            coalesced_buf_capacity = coalesced.capacity().min(MAX_COMBINED_SESSIONS);
+            crate::server::commit_coalesced_one_hold(
+                engine,
+                &mut coalesced,
+                &mut replied,
+                &mut scratch,
+            )
+            .await
+        };
         for i in completed {
             #[cfg(test)]
             assert!(
@@ -1639,20 +1659,31 @@ mod tests {
         let mut second_writes: Vec<_> = (0..4).map(|i| queued(&format!("b{i}"), "kb")).collect();
         let mut first_results = Vec::new();
         let mut second_results = Vec::new();
+        let mut first_head = 0usize;
+        let mut second_head = 0usize;
         let mut replied = [false, false];
+        let mut scratch = CommitHoldScratch::default();
         let lane = engine.read().await.durable_lane().unwrap().clone();
         let (_, done) = {
             let mut coalesced = [
                 CoalescedCommitRun {
                     writes: &mut first_writes,
                     results: &mut first_results,
+                    head: &mut first_head,
                 },
                 CoalescedCommitRun {
                     writes: &mut second_writes,
                     results: &mut second_results,
+                    head: &mut second_head,
                 },
             ];
-            crate::server::commit_coalesced_one_hold(&engine, &mut coalesced, &mut replied).await
+            crate::server::commit_coalesced_one_hold(
+                &engine,
+                &mut coalesced,
+                &mut replied,
+                &mut scratch,
+            )
+            .await
         };
         assert_eq!(done, vec![0, 1]);
         let journal = lane.wal_sync_stats();
@@ -1694,19 +1725,30 @@ mod tests {
         let mut first_results = Vec::new();
         let mut second_writes = vec![queued("b0", "b0")];
         let mut second_results = Vec::new();
+        let mut first_head = 0usize;
+        let mut second_head = 0usize;
         let mut replied = [false, false];
+        let mut scratch = CommitHoldScratch::default();
         let (_, done0) = {
             let mut coalesced = [
                 CoalescedCommitRun {
                     writes: &mut first_writes,
                     results: &mut first_results,
+                    head: &mut first_head,
                 },
                 CoalescedCommitRun {
                     writes: &mut second_writes,
                     results: &mut second_results,
+                    head: &mut second_head,
                 },
             ];
-            crate::server::commit_coalesced_one_hold(&engine, &mut coalesced, &mut replied).await
+            crate::server::commit_coalesced_one_hold(
+                &engine,
+                &mut coalesced,
+                &mut replied,
+                &mut scratch,
+            )
+            .await
         };
         assert_eq!(done0, vec![0]);
         assert!(first_results[0].1.is_ok());
@@ -1718,13 +1760,21 @@ mod tests {
                 CoalescedCommitRun {
                     writes: &mut first_writes,
                     results: &mut first_results,
+                    head: &mut first_head,
                 },
                 CoalescedCommitRun {
                     writes: &mut second_writes,
                     results: &mut second_results,
+                    head: &mut second_head,
                 },
             ];
-            crate::server::commit_coalesced_one_hold(&engine, &mut coalesced, &mut replied).await
+            crate::server::commit_coalesced_one_hold(
+                &engine,
+                &mut coalesced,
+                &mut replied,
+                &mut scratch,
+            )
+            .await
         };
         assert_eq!(done1, vec![1]);
         assert!(second_results[0].1.is_err());
