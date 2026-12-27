@@ -221,6 +221,9 @@ pub(crate) fn record_strict_demand_for_run(
     floors: &[Option<ReceiptLevel>],
     results: &[StrictWriteResult],
 ) {
+    if !floors.iter().any(Option::is_some) {
+        return;
+    }
     let mut max_offset = 0u64;
     let mut count = 0u64;
     for (floor, (_, result)) in floors.iter().zip(results.iter()) {

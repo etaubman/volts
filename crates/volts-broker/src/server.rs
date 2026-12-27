@@ -3195,6 +3195,9 @@ impl Session {
         results_base: usize,
         receipt_floors: &[Option<ReceiptLevel>],
     ) -> HashMap<String, (u64, ReceiptLevel, ReceiptLevel)> {
+        if !receipt_floors.iter().any(Option::is_some) {
+            return HashMap::new();
+        }
         let Some(lane) = lane else {
             return HashMap::new();
         };
@@ -3357,58 +3360,63 @@ impl Session {
             }
         }
         let replicated = durable && self.state.replication.sync_ack().is_some();
-        let lane_durable = eng_arc.read().await.durable_lane().cloned();
-        let pipeline_ok = crate::strict_receipt::strict_pipeline_eligible(
-            self.strict_receipt,
-            durable,
-            replicated,
-            !self.my_sids.is_empty(),
-        );
-        if pipeline_ok && receipt_floors.iter().any(Option::is_some) {
-            if let Some(lane) = lane_durable.clone() {
-                while self.strict_pending.is_full() {
-                    self.await_strict_pending_head_progress().await;
-                    self.advance_strict_pending_head().await;
-                }
-                if !self.strict_pending.is_full() {
-                    let install_progress =
-                        crate::sync::lock_unpoisoned(&lane.partition).wal_receipt_progress();
-                    let outcome_bytes = outcome_bytes_estimate;
-                    let run_slice = results.split_off(results_base);
-                    crate::strict_receipt::record_strict_demand_for_run(
-                        &lane,
-                        &receipt_floors,
-                        &run_slice,
-                    );
-                    let mut pending = crate::strict_receipt::PendingStrictRun {
-                        results: run_slice,
-                        receipt_floors: receipt_floors.clone(),
-                        lane,
-                        install_progress,
-                        deadline: Instant::now() + Duration::from_secs(30),
-                        outcome_bytes,
-                        replicated,
-                    };
-                    if self.strict_pending.can_park(&pending) {
-                        self.strict_pending.park(pending);
-                        self.run_topic = Some(topic);
-                        self.run_results = results;
-                        std::mem::replace(&mut self.pipeline, PipelineSample::inactive())
-                            .finish(self.state.publish_pipeline.as_ref());
-                        return;
+        let enforce_receipt_floors =
+            self.strict_receipt || receipt_floors.iter().any(Option::is_some);
+        let strict_receipt_timeouts = if enforce_receipt_floors {
+            let lane_durable = eng_arc.read().await.durable_lane().cloned();
+            let pipeline_ok = crate::strict_receipt::strict_pipeline_eligible(
+                self.strict_receipt,
+                durable,
+                replicated,
+                !self.my_sids.is_empty(),
+            );
+            if pipeline_ok && receipt_floors.iter().any(Option::is_some) {
+                if let Some(lane) = lane_durable.clone() {
+                    while self.strict_pending.is_full() {
+                        self.await_strict_pending_head_progress().await;
+                        self.advance_strict_pending_head().await;
                     }
-                    results.append(&mut pending.results);
+                    if !self.strict_pending.is_full() {
+                        let install_progress =
+                            crate::sync::lock_unpoisoned(&lane.partition).wal_receipt_progress();
+                        let outcome_bytes = outcome_bytes_estimate;
+                        let run_slice = results.split_off(results_base);
+                        crate::strict_receipt::record_strict_demand_for_run(
+                            &lane,
+                            &receipt_floors,
+                            &run_slice,
+                        );
+                        let mut pending = crate::strict_receipt::PendingStrictRun {
+                            results: run_slice,
+                            receipt_floors: receipt_floors.clone(),
+                            lane,
+                            install_progress,
+                            deadline: Instant::now() + Duration::from_secs(30),
+                            outcome_bytes,
+                            replicated,
+                        };
+                        if self.strict_pending.can_park(&pending) {
+                            self.strict_pending.park(pending);
+                            self.run_topic = Some(topic);
+                            self.run_results = results;
+                            std::mem::replace(&mut self.pipeline, PipelineSample::inactive())
+                                .finish(self.state.publish_pipeline.as_ref());
+                            return;
+                        }
+                        results.append(&mut pending.results);
+                    }
                 }
             }
-        }
-        let strict_receipt_timeouts = self
-            .resolve_strict_local_floors(
+            self.resolve_strict_local_floors(
                 lane_durable.as_ref(),
                 &mut results,
                 results_base,
                 &receipt_floors,
             )
-            .await;
+            .await
+        } else {
+            HashMap::new()
+        };
         let mut committed = false;
         let mut transmitted = 0u64;
         let mut rejected = 0u64;

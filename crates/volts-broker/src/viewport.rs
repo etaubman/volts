@@ -4,7 +4,7 @@
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering as AtomicOrdering};
+use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering as AtomicOrdering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -303,6 +303,8 @@ pub struct ViewportRegistry {
     feeds: Mutex<HashMap<u32, ViewportFeed>>,
     topic_feeds: Mutex<HashMap<String, Vec<u32>>>,
     subs: Mutex<HashMap<String, LiveSubscription>>,
+    /// Non-zero when any topic has a viewport feed (skips `on_commit` mutex work when zero).
+    topic_feed_bindings: AtomicUsize,
 }
 
 #[derive(Debug)]
@@ -319,6 +321,7 @@ impl ViewportRegistry {
             feeds: Mutex::new(HashMap::new()),
             topic_feeds: Mutex::new(HashMap::new()),
             subs: Mutex::new(HashMap::new()),
+            topic_feed_bindings: AtomicUsize::new(0),
         }
     }
 
@@ -372,9 +375,11 @@ impl ViewportRegistry {
             );
         }
         let mut tf = self.topic_feeds.lock().expect("topic_feeds");
-        for t in topics {
-            tf.entry(t).or_default().push(id);
+        for t in &topics {
+            tf.entry(t.clone()).or_default().push(id);
         }
+        self.topic_feed_bindings
+            .fetch_add(topics.len(), AtomicOrdering::Relaxed);
         id
     }
 
@@ -478,6 +483,9 @@ impl ViewportRegistry {
     }
 
     pub fn on_commit(&self, topic: &str, key: &str, doc: Option<&StoredDoc>, removed: bool) {
+        if self.topic_feed_bindings.load(AtomicOrdering::Relaxed) == 0 {
+            return;
+        }
         let feed_ids: Vec<u32> = {
             let tf = self.topic_feeds.lock().expect("topic_feeds");
             tf.get(topic).cloned().unwrap_or_default()
