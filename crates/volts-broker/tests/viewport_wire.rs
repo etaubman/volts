@@ -61,6 +61,20 @@ async fn viewport_subscribe_and_move_overlap_delta() {
         });
         pub_ws.send(Message::Text(frame.to_string())).await.unwrap();
     }
+    for _ in 0..20 {
+        loop {
+            let text = tokio::time::timeout(Duration::from_secs(10), pub_ws.next())
+                .await
+                .expect("publish ack")
+                .unwrap()
+                .unwrap()
+                .into_text()
+                .unwrap();
+            if text.contains("\"op\":\"ACK\"") && text.contains("APPLIED") {
+                break;
+            }
+        }
+    }
     let mut sub = hello(&url).await;
     sub.send(Message::Text(
         json!({
@@ -177,5 +191,57 @@ async fn critical_fill_bypasses_replaceable_conflation_window() {
     assert!(
         fill_at < Duration::from_millis(200),
         "critical fill took {fill_at:?}; expected immediate bypass"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn orders_algo_subscribe_receives_live_upsert_with_crit_seq() {
+    let (_rt, url) = broker().await;
+    let mut sub_ws = hello(&url).await;
+    sub_ws
+        .send(Message::Text(
+            json!({
+                "op":"SUBSCRIBE","rid":"s","sid":"crit","topic":"orders.algo",
+                "conflationScope":"replaceable_state","conflationMs":250
+            })
+            .to_string(),
+        ))
+        .await
+        .unwrap();
+    loop {
+        let text = sub_ws.next().await.unwrap().unwrap().into_text().unwrap();
+        if text.contains("SNAPSHOT_END") {
+            break;
+        }
+    }
+    let mut pub_ws = hello(&url).await;
+    pub_ws
+        .send(Message::Text(
+            json!({
+                "op":"PUBLISH","rid":"f","topic":"orders.algo","key":"K-1",
+                "data":{"seq":1,"status":"FILLED","critSeq":42,"_pubNs":123456789}
+            })
+            .to_string(),
+        ))
+        .await
+        .unwrap();
+    let mut got_upsert = false;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while tokio::time::Instant::now() < deadline {
+        let text = tokio::time::timeout(Duration::from_secs(2), sub_ws.next())
+            .await
+            .expect("frame")
+            .unwrap()
+            .unwrap()
+            .into_text()
+            .unwrap();
+        if text.contains("\"op\":\"UPSERT\"") && text.contains("critSeq") {
+            got_upsert = true;
+            break;
+        }
+    }
+    assert!(
+        got_upsert,
+        "expected UPSERT with critSeq on orders.algo subscribe"
     );
 }
