@@ -319,11 +319,21 @@ impl Drop for WireQueueHandoffRx {
 
 /// One item on a session wire lane: a single frame, a committed batch, or a leased shared
 /// fan-out slice (expanded on the session writer — issue #168 D4).
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub(crate) enum WireQueueItem {
     Single(OutFrame),
     Batch(Vec<OutFrame>),
     SharedRange(SharedFanoutRangeItem),
+}
+
+impl Clone for WireQueueItem {
+    fn clone(&self) -> Self {
+        match self {
+            Self::Single(f) => Self::Single(f.clone()),
+            Self::Batch(v) => Self::Batch(v.clone()),
+            Self::SharedRange(r) => Self::SharedRange(r.clone()),
+        }
+    }
 }
 
 impl WireQueueItem {
@@ -368,6 +378,10 @@ pub(crate) struct WireQueueLane {
     max_bytes: usize,
     /// Bumped when consumer progress may have opened send room (issue #129).
     writable_gen: AtomicU64,
+    /// When set, only the session task may push into the SPSC ring (issue #168 D7a).
+    session_ring_producer: AtomicBool,
+    /// Frames sealed on the topic owner while [`Self::session_ring_producer`] is set.
+    deferred_handoffs: Mutex<VecDeque<WireQueueItem>>,
 }
 
 #[derive(Debug, Default)]
@@ -411,8 +425,49 @@ impl WireQueueLane {
             bytes_queued: AtomicUsize::new(0),
             max_bytes,
             writable_gen: AtomicU64::new(0),
+            session_ring_producer: AtomicBool::new(false),
+            deferred_handoffs: Mutex::new(VecDeque::new()),
         });
         (lane, rx)
+    }
+
+    /// Transfer ring push ownership to the session writer task (batched normal lane).
+    pub(crate) fn set_session_ring_producer(&self, session: bool) {
+        let was = self.session_ring_producer.swap(session, Ordering::AcqRel);
+        if was && !session {
+            let mut stats = None;
+            let _ = self.drain_staging(true, &mut stats, true);
+            self.drain_deferred_handoffs(&mut stats, true);
+        }
+        self.writable_gen.fetch_add(1, Ordering::Release);
+        self.handoff_ring_wake();
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn session_ring_producer_active(&self) -> bool {
+        self.session_ring_producer.load(Ordering::Acquire)
+    }
+
+    /// Sole ring producer path while the session batch lane is promoted.
+    pub(crate) fn flush_as_session_ring_producer(&self, force: bool) {
+        let mut stats = None;
+        let _ = self.drain_staging(force, &mut stats, true);
+        self.drain_deferred_handoffs(&mut stats, true);
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn deferred_handoff_frames(&self) -> usize {
+        self.deferred_handoffs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .map(WireQueueItem::logical_frames)
+            .sum()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn staged_frame_count(&self) -> usize {
+        self.staged_len_for_depth()
     }
 
     pub(crate) fn session_batch_globally_enabled() -> bool {
@@ -503,11 +558,110 @@ impl WireQueueLane {
         false
     }
 
-    fn try_commit_item(
+    fn handoff_ring_wake(&self) {
+        if let WireHandoffProducer::Ring(ring) = &self.handoff {
+            ring.wake().notify_one();
+        }
+    }
+
+    fn defer_to_session_handoff(
         &self,
         item: WireQueueItem,
         stats: &mut Option<&mut WireQueueLaneStats>,
     ) -> Result<(), WireQueueItem> {
+        let logical = item.logical_frames();
+        let bytes: usize = match &item {
+            WireQueueItem::Single(f) => Self::frame_bytes(f),
+            WireQueueItem::Batch(v) => v.iter().map(Self::frame_bytes).sum(),
+            WireQueueItem::SharedRange(r) => r.wire_bytes(),
+        };
+        if self.logical_queued.load(Ordering::Acquire) + logical > self.max_logical {
+            return Err(item);
+        }
+        if self.bytes_queued.load(Ordering::Acquire) + bytes > self.max_bytes {
+            return Err(item);
+        }
+        self.logical_queued.fetch_add(logical, Ordering::AcqRel);
+        self.bytes_queued.fetch_add(bytes, Ordering::AcqRel);
+        self.deferred_handoffs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push_back(item);
+        self.writable_gen.fetch_add(1, Ordering::Release);
+        self.handoff_ring_wake();
+        if let Some(s) = stats.as_deref_mut() {
+            match logical {
+                1 => {
+                    s.singles_committed += 1;
+                    s.frames_committed += 1;
+                }
+                n => {
+                    s.batches_committed += 1;
+                    s.batch_frames_sum += n as u64;
+                    s.frames_committed += n as u64;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn push_handoff_physical(&self, item: WireQueueItem) -> Result<(), WireQueueItem> {
+        match self.handoff.try_send(item) {
+            Ok(()) => Ok(()),
+            Err(TrySendError::Full(item) | TrySendError::Closed(item)) => Err(item),
+        }
+    }
+
+    fn drain_deferred_handoffs(
+        &self,
+        _stats: &mut Option<&mut WireQueueLaneStats>,
+        session_producer: bool,
+    ) {
+        if self.ring_handoff
+            && self.session_ring_producer.load(Ordering::Acquire)
+            && !session_producer
+        {
+            return;
+        }
+        loop {
+            let item = {
+                let mut guard = self
+                    .deferred_handoffs
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                guard.pop_front()
+            };
+            let Some(item) = item else {
+                return;
+            };
+            match self.push_handoff_physical(item) {
+                Ok(()) => {
+                    self.writable_gen.fetch_add(1, Ordering::Release);
+                }
+                Err(item) => {
+                    let mut guard = self
+                        .deferred_handoffs
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    guard.push_front(item);
+                    return;
+                }
+            }
+        }
+    }
+
+    fn try_commit_item(
+        &self,
+        item: WireQueueItem,
+        stats: &mut Option<&mut WireQueueLaneStats>,
+        session_producer: bool,
+    ) -> Result<(), WireQueueItem> {
+        if self.ring_handoff
+            && self.session_ring_producer.load(Ordering::Acquire)
+            && !session_producer
+        {
+            return self.defer_to_session_handoff(item, stats);
+        }
         let legacy_only = self.legacy_only.load(Ordering::Acquire);
         let item = if legacy_only {
             match item {
@@ -542,7 +696,7 @@ impl WireQueueLane {
         // Reserve credits before the receiver can observe the item on the channel.
         self.logical_queued.fetch_add(logical, Ordering::AcqRel);
         self.bytes_queued.fetch_add(bytes, Ordering::AcqRel);
-        match self.handoff.try_send(item) {
+        match self.push_handoff_physical(item) {
             Ok(()) => {
                 self.writable_gen.fetch_add(1, Ordering::Release);
                 if let Some(s) = stats.as_deref_mut() {
@@ -560,12 +714,7 @@ impl WireQueueLane {
                 }
                 Ok(())
             }
-            Err(tokio::sync::mpsc::error::TrySendError::Full(item)) => {
-                self.logical_queued.fetch_sub(logical, Ordering::AcqRel);
-                self.bytes_queued.fetch_sub(bytes, Ordering::AcqRel);
-                Err(item)
-            }
-            Err(tokio::sync::mpsc::error::TrySendError::Closed(item)) => {
+            Err(item) => {
                 self.logical_queued.fetch_sub(logical, Ordering::AcqRel);
                 self.bytes_queued.fetch_sub(bytes, Ordering::AcqRel);
                 Err(item)
@@ -577,6 +726,7 @@ impl WireQueueLane {
         &self,
         force: bool,
         stats: &mut Option<&mut WireQueueLaneStats>,
+        session_producer: bool,
     ) -> Result<(), ()> {
         loop {
             let (legacy_only, item) = {
@@ -614,7 +764,7 @@ impl WireQueueLane {
                 self.publish_staged_len(staged_len);
                 (legacy_only, item)
             };
-            match self.try_commit_item(item, stats) {
+            match self.try_commit_item(item, stats, session_producer) {
                 Ok(()) => {
                     if legacy_only && self.staged_len_for_depth() == 0 {
                         return Ok(());
@@ -659,20 +809,25 @@ impl WireQueueLane {
     /// Admit a shared fan-out range after sealing staged singles (issue #168 D3).
     pub(crate) fn admit_shared_range(
         &self,
-        item: SharedFanoutRangeItem,
+        mut item: SharedFanoutRangeItem,
         stats: &mut Option<&mut WireQueueLaneStats>,
     ) -> Result<(), SharedFanoutRangeItem> {
         if self.legacy_only.load(Ordering::Acquire) {
-            let frames = WireQueueItem::SharedRange(item.clone()).expand_frames();
-            for frame in frames {
+            while item.start < item.end {
+                let Some(frame) = item.frame_at(item.start) else {
+                    break;
+                };
                 if self.stage(frame, stats).is_err() {
+                    self.flush_staged(true);
                     return Err(item);
                 }
+                item.start = item.start.saturating_add(1);
+                item.base_dseq = item.base_dseq.saturating_add(1);
             }
             return Ok(());
         }
         self.flush_staged(true);
-        match self.try_commit_item(WireQueueItem::SharedRange(item), stats) {
+        match self.try_commit_item(WireQueueItem::SharedRange(item), stats, false) {
             Ok(()) => Ok(()),
             Err(WireQueueItem::SharedRange(r)) => Err(r),
             Err(_) => unreachable!("shared range handoff preserves variant"),
@@ -681,7 +836,8 @@ impl WireQueueLane {
 
     pub(crate) fn flush_staged(&self, force: bool) {
         let mut stats = None;
-        let _ = self.drain_staging(force, &mut stats);
+        let _ = self.drain_staging(force, &mut stats, false);
+        self.drain_deferred_handoffs(&mut stats, false);
     }
 
     /// Seal every staged frame on each lane (end of an owner write-lock hold).
@@ -733,7 +889,7 @@ impl WireQueueLane {
         guard.frames.push(frame);
         self.publish_staged_len(guard.frames.len());
         drop(guard);
-        let _ = self.drain_staging(false, stats);
+        let _ = self.drain_staging(false, stats, false);
         Ok(())
     }
 
@@ -1504,6 +1660,13 @@ impl SlowClientState {
     /// cut); later deliveries advance it.
     pub fn set_delivered_through(&mut self, offset: u64) {
         self.delivered_through = offset;
+    }
+
+    /// Update resume cursor and queue watermark after a successful leased shared-range handoff.
+    pub(crate) fn note_shared_range_admitted(&mut self, sink: &DeliverySink, last_offset: u64) {
+        let depth = sink.logical_queue_depth();
+        self.queue_watermark = self.queue_watermark.max(depth);
+        self.delivered_through = self.delivered_through.max(last_offset);
     }
 
     /// Newest change offset handed to the session queue: the resume cursor on disconnect.
@@ -3142,5 +3305,114 @@ mod tests {
             vec!['1', '2', '3'],
             "strict FIFO: deferred first, then batch queue, no overwrites"
         );
+    }
+
+    #[test]
+    fn session_ring_producer_defers_topic_owner_then_session_flushes_fifo() {
+        with_ring_handoff(|| {
+            let (lane, mut rx) = WireQueueLane::pair(8, DEFAULT_TOPIC_HOLD_BYTES);
+            lane.set_session_ring_producer(true);
+            assert!(lane.session_ring_producer_active());
+            commit_keyed_batch(&lane, 6);
+            assert_eq!(lane.deferred_handoff_frames(), 6);
+            assert_eq!(lane.staged_frame_count(), 0);
+            assert!(rx.try_recv().is_err());
+            lane.flush_as_session_ring_producer(true);
+            let mut batch = WireQueueBatchRx {
+                rx: Some(rx),
+                lane: Some(lane.clone()),
+                pending: VecDeque::new(),
+                pending_shared: None,
+                shared_cursor: 0,
+            };
+            let mut order = Vec::new();
+            while let Some(f) = batch.try_recv() {
+                order.push(f.to_value()["n"].as_u64().unwrap());
+            }
+            assert_eq!(order, (0..6).collect::<Vec<_>>());
+            assert_eq!(lane.logical_depth(), 0);
+        });
+    }
+
+    #[test]
+    fn session_ring_producer_demotion_drains_deferred_to_ring() {
+        with_ring_handoff(|| {
+            let (lane, mut rx) = WireQueueLane::pair(8, DEFAULT_TOPIC_HOLD_BYTES);
+            lane.set_session_ring_producer(true);
+            lane.stage(frame(1), &mut None).unwrap();
+            lane.flush_staged(true);
+            assert_eq!(lane.deferred_handoff_frames(), 1);
+            lane.set_session_ring_producer(false);
+            assert!(rx.try_recv().is_ok());
+            assert_eq!(lane.deferred_handoff_frames(), 0);
+        });
+    }
+
+    #[test]
+    fn shared_range_lease_clone_balanced_drop() {
+        use crate::frame::SubscriptionWireIdentity;
+        use crate::shared_ordered_fanout::{test_fanout_block, SharedChangeEntry};
+        let block = test_fanout_block(vec![SharedChangeEntry {
+            offset: 9,
+            upsert: true,
+            delta: false,
+            body: Arc::from("{\"n\":1}"),
+            key: Arc::from("k"),
+        }]);
+        let wire = SubscriptionWireIdentity::intern(&Arc::from("\"s\""), &Arc::from("\"d\""), 1);
+        let a = SharedFanoutRangeItem::new(block.clone(), 0, 1, 1, 1, wire.clone());
+        assert_eq!(block.outstanding_leases(), 1);
+        let b = a.clone();
+        assert_eq!(block.outstanding_leases(), 2);
+        drop(b);
+        assert_eq!(block.outstanding_leases(), 1);
+        drop(a);
+        assert_eq!(block.outstanding_leases(), 0);
+    }
+
+    #[test]
+    fn legacy_shared_range_partial_stage_reconciles_prefix() {
+        let (lane, rx) = WireQueueLane::pair(1, DEFAULT_TOPIC_HOLD_BYTES);
+        lane.fence_legacy_only();
+        use crate::frame::SubscriptionWireIdentity;
+        use crate::shared_ordered_fanout::{test_fanout_block, SharedChangeEntry};
+        let block = test_fanout_block(vec![
+            SharedChangeEntry {
+                offset: 1,
+                upsert: true,
+                delta: false,
+                body: Arc::from("{\"n\":1}"),
+                key: Arc::from("k0"),
+            },
+            SharedChangeEntry {
+                offset: 2,
+                upsert: true,
+                delta: false,
+                body: Arc::from("{\"n\":2}"),
+                key: Arc::from("k1"),
+            },
+        ]);
+        let wire = SubscriptionWireIdentity::intern(&Arc::from("\"s\""), &Arc::from("\"d\""), 1);
+        let item = SharedFanoutRangeItem::new(block, 0, 2, 10, 1, wire);
+        let remainder = match lane.admit_shared_range(item, &mut None) {
+            Ok(()) => panic!("expected partial refusal"),
+            Err(rest) => rest,
+        };
+        assert_eq!(remainder.start, 1);
+        lane.flush_staged(true);
+        let mut batch = WireQueueBatchRx {
+            rx: Some(rx),
+            lane: Some(lane.clone()),
+            pending: VecDeque::new(),
+            pending_shared: None,
+            shared_cursor: 0,
+        };
+        let first = batch.try_recv().expect("prefix frame committed");
+        assert_eq!(first.offset(), 1);
+        assert_eq!(lane.logical_depth(), 0);
+        lane.admit_shared_range(remainder, &mut None).unwrap();
+        lane.flush_staged(true);
+        let second = batch.try_recv().expect("retry must not duplicate prefix");
+        assert_eq!(second.offset(), 2);
     }
 }
