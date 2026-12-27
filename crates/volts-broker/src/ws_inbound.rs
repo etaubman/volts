@@ -94,6 +94,7 @@ impl<'a> Parser<'a> {
         if self.peek_byte()? == b'}' {
             self.i += 1;
             self.skip_ws();
+            self.ensure_end()?;
             return Some(out);
         }
         loop {
@@ -120,7 +121,7 @@ impl<'a> Parser<'a> {
                 _ => return None,
             }
         }
-        self.ensure_end();
+        self.ensure_end()?;
         Some(out)
     }
 
@@ -208,7 +209,7 @@ impl<'a> Parser<'a> {
     }
 
     fn skip_ws(&mut self) {
-        while self.i < self.bytes.len() && self.bytes[self.i].is_ascii_whitespace() {
+        while self.i < self.bytes.len() && is_json_whitespace(self.bytes[self.i]) {
             self.i += 1;
         }
     }
@@ -238,6 +239,11 @@ impl<'a> Parser<'a> {
     fn ensure_end(&self) -> Option<()> {
         (self.i == self.bytes.len()).then_some(())
     }
+}
+
+#[inline]
+fn is_json_whitespace(b: u8) -> bool {
+    matches!(b, b' ' | b'\t' | b'\n' | b'\r')
 }
 
 #[cfg(test)]
@@ -405,6 +411,87 @@ mod tests {
                 FrameError::UnsupportedOp => FrameError::UnsupportedOp,
             }),
         }
+    }
+
+    #[test]
+    fn flat_parser_delete_publish_suffix_parity() {
+        let limits = ProtocolLimits::default();
+        let base = r#"{"op":"PUBLISH","rid":"r","topic":"t","key":"k","delete":true}"#;
+        let suffixes = [" ", "\n\t\r", "x", " {}", " 0", "\u{000c}"];
+        for suffix in suffixes {
+            let text = format!("{base}{suffix}");
+            decoded_eq(
+                &decode_inbound_message(&limits, &text),
+                &reference_decode(&limits, &text),
+            );
+        }
+        let leading_ff = format!("\u{000c}{base}");
+        decoded_eq(
+            &decode_inbound_message(&limits, &leading_ff),
+            &reference_decode(&limits, &leading_ff),
+        );
+        let internal_ff = r#"{"op":"PUBLISH","rid":"r","topic":"t","key":"k","delete":true}"#
+            .replace("\"rid\"", "\u{000c}\"rid\"");
+        decoded_eq(
+            &decode_inbound_message(&limits, &internal_ff),
+            &reference_decode(&limits, &internal_ff),
+        );
+    }
+
+    #[test]
+    fn flat_parser_empty_object_trailing_parity() {
+        let limits = ProtocolLimits::default();
+        let suffixes = [" ", "\n\t\r", "x", " {}", " 0", "\u{000c}"];
+        for suffix in suffixes {
+            let text = format!("{{}}{suffix}");
+            decoded_eq(
+                &decode_inbound_message(&limits, &text),
+                &reference_decode(&limits, &text),
+            );
+        }
+        let leading_ff = "\u{000c}{}".to_string();
+        decoded_eq(
+            &decode_inbound_message(&limits, &leading_ff),
+            &reference_decode(&limits, &leading_ff),
+        );
+    }
+
+    #[test]
+    fn flat_parser_boundary_and_edge_parity() {
+        let limits = ProtocolLimits::default();
+        let cases = [
+            r#"{"op":"PUBLISH","rid":"r","topic":"t","key":"k","key":"dup"}"#,
+            r#"{"op":"PUBLISH","rid":"r\"x","topic":"t","key":"k"}"#,
+            r#"{"op":"PUBLISH","rid":"r","topic":"t","key":"k","extra":1,"tail":false}"#,
+            r#"{"op":"PUBLISH","rid":"r","topic":"t","key":"k","producerSeq":-1}"#,
+            r#"{"op":"PUBLISH","rid":"r","topic":"t","key":"k","producerSeq":1.2}"#,
+            r#"{"op":"PUBLISH","rid":"r","topic":"t","key":"k","data":{"nested":1}}"#,
+        ];
+        for text in cases {
+            decoded_eq(
+                &decode_inbound_message(&limits, text),
+                &reference_decode(&limits, text),
+            );
+        }
+        let mut tight = limits;
+        tight.limits.max_frame_bytes = 48;
+        let near_limit = format!(
+            r#"{{"op":"PUBLISH","rid":"r","topic":"t","key":"k","data":"{}"}}"#,
+            "a".repeat(20)
+        );
+        decoded_eq(
+            &decode_inbound_message(&tight, &near_limit),
+            &reference_decode(&tight, &near_limit),
+        );
+        let deep = format!(
+            "{}{}",
+            "{".repeat(limits.limits.max_nesting + 1),
+            "}".repeat(limits.limits.max_nesting + 1)
+        );
+        decoded_eq(
+            &decode_inbound_message(&limits, &deep),
+            &reference_decode(&limits, &deep),
+        );
     }
 
     #[test]
