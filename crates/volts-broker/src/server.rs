@@ -53,6 +53,7 @@ use crate::engine::{
     topic_commit_hold_time, Bookmark, ConflationOptions, Engine, PendingFrame, PreparedWrite,
     ReplayCursor, SharedEngine, SnapshotScan, SubscribeOptions,
 };
+use crate::frame::{json_string, SubscriptionWireIdentity};
 use crate::frame::{retire_subscription_wire_identity, OutFrame};
 use crate::metrics::{CounterSnapshot, Counters};
 use crate::persist::SharedPersist;
@@ -75,8 +76,11 @@ use crate::topic_commit::{
     cap_run_writes_buffer, OutcomeUnknown, TopicCommitLane, TopicCommitLanes,
 };
 use crate::topic_registry::TopicRegistry;
+use crate::topic_set::resolve_topics;
 use crate::transport::{TlsReloader, TransportCounters};
 use crate::view_build::activate_live_views;
+use crate::viewport::{global_registry, parse_subscribe_viewport, wire_viewport_delta};
+use crate::wire_conflation::{ConflationScope, DEFAULT_REPLACEABLE_FLUSH_MS};
 use crate::ws_io::{
     coalesce_ready_prefix, drain_ready_prefix, socket_write_vectored, EgressWritePlan,
     ReadyPrefixBudget, WsOut, WsStream,
@@ -1850,6 +1854,7 @@ struct Session {
     critical_tx: tokio::sync::mpsc::Sender<OutFrame>,
     delivery_tx: tokio::sync::mpsc::Sender<OutFrame>,
     my_sids: HashSet<String>,
+    viewport_subs: HashSet<String>,
     sid_topics: HashMap<String, String>,
     engines: HashMap<String, SharedEngine>,
     topic_intern: HashSet<Arc<str>>,
@@ -2010,6 +2015,7 @@ pub(crate) async fn handle_socket(ws: WsStream, state: AppState) {
         critical_tx,
         delivery_tx,
         my_sids: HashSet::new(),
+        viewport_subs: HashSet::new(),
         sid_topics: HashMap::new(),
         engines: HashMap::new(),
         topic_intern: HashSet::new(),
@@ -2151,6 +2157,9 @@ pub(crate) async fn handle_socket(ws: WsStream, state: AppState) {
     }
 
     cleanup_connection_subscriptions(&s.state, &s.my_sids, &s.sid_topics).await;
+    for sub in s.viewport_subs.drain() {
+        global_registry().unsubscribe(&sub);
+    }
     s.state.auth.unregister(&s.session_id);
 }
 
@@ -2617,6 +2626,9 @@ impl Session {
         if let Err(denial) = hub.check_session(self.cred.as_ref()) {
             self.flush_publish_barrier().await;
             cleanup_connection_subscriptions(&self.state, &self.my_sids, &self.sid_topics).await;
+            for sub in self.viewport_subs.drain() {
+                global_registry().unsubscribe(&sub);
+            }
             let ended = self.my_sids.len() as u64;
             self.my_sids.clear();
             self.sid_topics.clear();
@@ -3720,6 +3732,14 @@ impl Session {
             return Flow::Close;
         }
         let op = value.get("op").and_then(|v| v.as_str()).unwrap_or("");
+        if self.active && op == "SUBSCRIBE_VIEWPORT" {
+            self.handle_subscribe_viewport(value).await;
+            return Flow::Continue;
+        }
+        if self.active && op == "MOVE_VIEWPORT" {
+            self.handle_move_viewport(value).await;
+            return Flow::Continue;
+        }
         if op != "PUBLISH" {
             self.flush_publish_barrier().await;
         }
@@ -4303,6 +4323,7 @@ impl Session {
         if let Some(message) = extras
             .conflation_error
             .clone()
+            .or(extras.conflation_scope_error.clone())
             .or(extras.select_error.clone())
         {
             let err = json!({"op":"ERROR","rid":rid,"code":"BAD_SCHEMA","retryable":false,"message":message});
@@ -4310,9 +4331,14 @@ impl Session {
             return;
         }
         let conflated = matches!(mode.as_deref(), Some(m) if m.eq_ignore_ascii_case("latest") || m.eq_ignore_ascii_case("conflated"));
+        let default_flush = if extras.conflation_scope == ConflationScope::ReplaceableState {
+            DEFAULT_REPLACEABLE_FLUSH_MS
+        } else {
+            50
+        };
         let delivery = if conflated || extras.conflation_ms.is_some() {
             DeliveryMode::LatestOnly {
-                flush_ms: extras.conflation_ms.unwrap_or(50),
+                flush_ms: extras.conflation_ms.unwrap_or(default_flush),
             }
         } else {
             DeliveryMode::EveryEvent
@@ -4386,6 +4412,8 @@ impl Session {
                 slow_client,
                 slow_client_kick: Some(self.slow_kick.clone()),
                 conflation: extras.conflation.clone(),
+                conflation_scope: extras.conflation_scope,
+                critical_predicate: extras.critical_predicate.clone(),
                 select: extras.select.clone(),
             },
             protected,
@@ -4694,6 +4722,9 @@ struct SubscribeExtras {
     conflation_ms: Option<u64>,
     conflation: ConflationOptions,
     conflation_error: Option<String>,
+    conflation_scope: ConflationScope,
+    conflation_scope_error: Option<String>,
+    critical_predicate: Option<Value>,
     snapshot: bool,
     slow_client: Option<Value>,
     select: Option<FieldSelect>,
@@ -4713,6 +4744,12 @@ impl SubscribeExtras {
             conflation_ms: None,
             conflation: ConflationOptions::default(),
             conflation_error: None,
+            conflation_scope: ConflationScope::default(),
+            conflation_scope_error: None,
+            critical_predicate: v
+                .get("criticalEvent")
+                .or_else(|| v.get("criticalPredicate"))
+                .cloned(),
             snapshot: v.get("snapshot").and_then(|d| d.as_bool()).unwrap_or(true),
             slow_client: v.get("slowClient").cloned(),
             select: None,
@@ -4796,6 +4833,20 @@ impl SubscribeExtras {
                         Some("conflationMaxKeys must be a positive integer".into())
                 }
             }
+        }
+        if let Some(v) = v
+            .get("conflationScope")
+            .or_else(|| v.get("conflation_scope"))
+        {
+            match ConflationScope::parse(v) {
+                Ok(s) => self.conflation_scope = s,
+                Err(e) => self.conflation_scope_error = Some(e),
+            }
+        }
+        if self.conflation_scope == ConflationScope::ReplaceableState
+            && self.conflation_ms.is_none()
+        {
+            self.conflation_ms = Some(DEFAULT_REPLACEABLE_FLUSH_MS);
         }
         if self.conflation.key_paths.is_some() && self.conflation_ms.is_none() {
             self.conflation_ms = Some(50);
@@ -4949,6 +5000,140 @@ fn replay_page_read(
             retryable: true,
         })
     })
+}
+
+impl Session {
+    async fn handle_subscribe_viewport(&mut self, value: Value) {
+        let rid = value
+            .get("rid")
+            .and_then(Value::as_str)
+            .unwrap_or("0")
+            .to_string();
+        let (sub_id, mut spec) = match parse_subscribe_viewport(&value) {
+            Ok(v) => v,
+            Err(message) => {
+                let err = json!({"op":"ERROR","rid":rid,"code":"BAD_SCHEMA","retryable":false,"message":message});
+                self.feed_value(&err).await;
+                return;
+            }
+        };
+        let catalog = self.state.topics.list_topics().await;
+        let default = self.state.topics.default_topic();
+        let pattern = value.get("topic").and_then(Value::as_str);
+        spec.topics = resolve_topics(pattern, &spec.topics, &catalog, default);
+        for topic in &spec.topics {
+            if let Some(err) = self.auth_denial(Action::Subscribe, topic, &rid, Some(&sub_id)) {
+                self.feed_value(&err).await;
+                return;
+            }
+        }
+        if self.viewport_subs.contains(&sub_id) || self.my_sids.contains(&sub_id) {
+            let err = json!({"op":"ERROR","rid":rid,"code":"CONFLICT","retryable":false,"message":"subId already active on this session"});
+            self.feed_value(&err).await;
+            return;
+        }
+        let registry = global_registry();
+        let index_id = registry.prepare_shared_index(&spec.topics, &spec.filter, &spec.order_by);
+        for (i, topic) in spec.topics.iter().enumerate() {
+            if let Some(eng) = self.state.topics.existing(Some(topic.as_str())) {
+                let eng = eng.read().await;
+                registry.rebuild_index(index_id, topic, &eng, i == 0);
+            }
+        }
+        registry.register_topic_feed(spec.topics.clone(), index_id);
+        let sid_json: Arc<str> = json_string(&sub_id).into();
+        let delivery_sid: Arc<str> = Arc::from(sub_id.as_str());
+        let epoch = 1u32;
+        let wire = SubscriptionWireIdentity::new(sid_json.clone(), delivery_sid.clone(), epoch);
+        let sink = DeliverySink::Wire(self.delivery_tx.clone());
+        if let Err(message) = registry.subscribe(
+            sub_id.clone(),
+            spec.clone(),
+            wire,
+            sid_json,
+            delivery_sid,
+            epoch,
+            sink,
+        ) {
+            let err = json!({"op":"ERROR","rid":rid,"code":"BAD_SCHEMA","retryable":false,"message":message});
+            self.feed_value(&err).await;
+            return;
+        }
+        let refs = registry.window_refs(index_id, spec.offset, spec.limit);
+        let mut rows = Vec::with_capacity(refs.len());
+        for r in refs {
+            let doc = if let Some(eng) = self.state.topics.existing(Some(r.topic.as_ref())) {
+                eng.read().await.viewport_row_json(r.key.as_ref())
+            } else {
+                None
+            };
+            if let Some(data) = doc {
+                rows.push(json!({"topic": &*r.topic, "key": &*r.key, "data": data}));
+            }
+        }
+        let committed = if let Some(eng) = self
+            .state
+            .topics
+            .existing(spec.topics.first().map(String::as_str))
+        {
+            eng.read().await.committed_offset()
+        } else {
+            0
+        };
+        self.feed_value(&json!({"op":"ACCEPTED","rid":rid,"sid":sub_id,"epoch":epoch}))
+            .await;
+        self.feed_value(&json!({
+            "op":"VIEWPORT_BEGIN","rid":rid,"subId":sub_id,"offset":spec.offset,"limit":spec.limit,
+            "committedOffset": committed,
+        }))
+        .await;
+        self.feed_value(&json!({"op":"VIEWPORT_ROWS","rid":rid,"subId":sub_id,"rows":rows}))
+            .await;
+        self.feed_value(&json!({"op":"VIEWPORT_END","rid":rid,"subId":sub_id,"count":rows.len()}))
+            .await;
+        self.viewport_subs.insert(sub_id);
+    }
+
+    async fn handle_move_viewport(&mut self, value: Value) {
+        let rid = value
+            .get("rid")
+            .and_then(Value::as_str)
+            .unwrap_or("0")
+            .to_string();
+        let sub_id = value
+            .get("subId")
+            .or_else(|| value.get("sub_id"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if !self.viewport_subs.contains(sub_id) {
+            let err = json!({"op":"ERROR","rid":rid,"code":"UNKNOWN_SUBSCRIPTION","retryable":false,"message":"unknown viewport subId"});
+            self.feed_value(&err).await;
+            return;
+        }
+        let new_offset = value.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
+        let new_limit = value
+            .get("limit")
+            .and_then(Value::as_u64)
+            .unwrap_or(50)
+            .min(10_000) as usize;
+        let registry = global_registry();
+        let topics = self.state.topics.clone();
+        let lookup = move |r: &crate::viewport::RowRef| -> Option<Value> {
+            topics.existing(Some(r.topic.as_ref())).and_then(|eng| {
+                eng.try_read()
+                    .ok()
+                    .and_then(|g| g.viewport_row_json(r.key.as_ref()))
+            })
+        };
+        let Some(delta) = registry.move_viewport(sub_id, new_offset, new_limit, lookup) else {
+            let err =
+                json!({"op":"ERROR","rid":rid,"code":"UNKNOWN_SUBSCRIPTION","retryable":false});
+            self.feed_value(&err).await;
+            return;
+        };
+        let frame = wire_viewport_delta(sub_id, &rid, sub_id, &delta);
+        self.feed_value(&frame).await;
+    }
 }
 
 async fn cleanup_connection_subscriptions(

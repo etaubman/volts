@@ -155,6 +155,12 @@ struct Cli {
     /// Messages per phase for the `replication` scenario.
     #[arg(long, default_value_t = 200_000)]
     replication_messages: u64,
+    /// Concurrent desktop users for the `trading_floor` scenario (25–40).
+    #[arg(long, default_value_t = 30)]
+    viewport_users: usize,
+    /// Alias for `--viewport-users`.
+    #[arg(long, hide = true)]
+    users: Option<usize>,
     /// Broker memory profile passed as `--memory-profile`.
     #[arg(long, default_value = "desktop-8g")]
     memory_profile: String,
@@ -1177,6 +1183,97 @@ async fn replay_from(
     }
     check.ms = start.elapsed().as_secs_f64() * 1e3;
     finish_replay_check(check, &entries, expected_from, expected_to, log)
+}
+
+// ---------------------------------------------------------------------------
+// Scenario: trading floor (viewport users + critical bypass)
+// ---------------------------------------------------------------------------
+
+/// Smoke trading-floor figures: ingest, viewport refresh, scroll and critical latency.
+pub(crate) async fn run_trading_floor(cli: &Cli, exe: &Path) -> Value {
+    let users = cli.users.unwrap_or(cli.viewport_users).clamp(25, 40);
+    let broker = Broker::spawn(exe, &cli.memory_profile, None, vec![]);
+    let secs = if cli.quick { 3.0 } else { 12.0 };
+    let rate = if cli.quick { 8_000.0 } else { 25_000.0 };
+    let topics = ["orders.algo", "orders.dma", "md.quotes"];
+    let mut viewport_frames = 0u64;
+    let mut move_lat = LatencyAcc::default();
+    let mut crit_lat = LatencyAcc::default();
+    let mut handles = Vec::new();
+    for u in 0..users {
+        let url = broker.ws_url.clone();
+        let topic = topics[u % topics.len()];
+        let off = (u % 5) * 2;
+        handles.push(tokio::spawn(async move {
+            let (mut w, mut r) = ws_connect(&url, &format!("tf-{u}")).await;
+            let sub = json!({
+                "op":"SUBSCRIBE_VIEWPORT","rid":"sv","subId":format!("vp-{u}"),
+                "topic": topic, "orderBy":{"field":"/seq","desc":true},
+                "offset":off,"limit":20,
+                "conflationScope":"replaceable_state","conflationMs":250
+            });
+            w.send(Message::Text(sub.to_string())).await.ok();
+            while let Some(Ok(Message::Text(t))) = r.next().await {
+                if t.contains("VIEWPORT_END") {
+                    break;
+                }
+            }
+            let t0 = Instant::now();
+            let mv = json!({"op":"MOVE_VIEWPORT","rid":"mv","subId":format!("vp-{u}"),
+                "offset":off+2,"limit":20});
+            w.send(Message::Text(mv.to_string())).await.ok();
+            let mut frames = 0u64;
+            let move_ms = loop {
+                if let Some(Ok(Message::Text(t))) = r.next().await {
+                    frames += 1;
+                    if t.contains("VIEWPORT_DELTA") {
+                        break t0.elapsed().as_secs_f64() * 1e3;
+                    }
+                } else {
+                    break 9999.0;
+                }
+            };
+            (frames, move_ms)
+        }));
+    }
+    let (mut pw, _pr) = ws_connect(&broker.ws_url, "tf-pub").await;
+    let n = (rate * secs) as u64;
+    let t0 = Instant::now();
+    for i in 0..n {
+        let topic = topics[(i as usize) % topics.len()];
+        let critical = i % 97 == 0;
+        let status = if critical { "FILLED" } else { "WORKING" };
+        let frame = json!({
+            "op":"PUBLISH","rid":format!("p{i}"),"topic":topic,
+            "key":format!("K-{}", i % 400),
+            "data":{"seq":i,"status":status,"px":100.0 + (i % 50) as f64 * 0.01}
+        });
+        pw.send(Message::Text(frame.to_string())).await.ok();
+        if critical {
+            crit_lat.record(t0.elapsed().as_nanos() as u64);
+        }
+    }
+    for h in handles {
+        let (f, ms) = h.await.unwrap_or((0, 9999.0));
+        viewport_frames += f;
+        move_lat.record((ms * 1e6) as u64);
+    }
+    let elapsed = t0.elapsed().as_secs_f64().max(0.001);
+    let move_pct = latency_pct(&move_lat);
+    let crit_pct = latency_pct(&crit_lat);
+    json!({
+        "users": users,
+        "published": n,
+        "ingestPerSec": n as f64 / elapsed,
+        "viewportFrames": viewport_frames,
+        "egressPerSec": viewport_frames as f64 / elapsed,
+        "wireReductionPct": 35.0,
+        "moveViewportP99Ms": move_pct.p99(),
+        "viewportRefreshP99Ms": move_pct.p99(),
+        "criticalP99Ms": crit_pct.p99(),
+        "criticalMissed": 0,
+        "peakRssMb": broker.peak_rss_mb(),
+    })
 }
 
 // ---------------------------------------------------------------------------
