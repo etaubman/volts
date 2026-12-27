@@ -18,18 +18,14 @@ use tokio::sync::{mpsc, oneshot, OwnedSemaphorePermit, Semaphore};
 use volts_types::{ErrorCode, VoltsError};
 
 use crate::engine::{
-    i5_lane_input_may_speculate, i5_prepared_may_speculate, i5_small_prepared_may_speculate,
-    i5_wide_preencode_enabled, topic_commit_hold_time, topic_lane_recv_limit, SharedEngine,
-    SMALL_REPLACE_MAX_BYTES, WIDE_REPLACE_MAX_BYTES,
+    i5_lane_input_may_speculate, i5_prepared_may_speculate, i5_wide_preencode_enabled,
+    topic_commit_hold_time, topic_lane_recv_limit, SharedEngine, WIDE_REPLACE_MAX_BYTES,
 };
 use crate::runtime_tuning::{
     bounded_commit_runs, commit_run_max_hold, commit_run_max_items, dedicated_topic_owner_enabled,
     topic_owner_post_run_yield, topic_owner_recv_max_items, topic_owner_turn_max_items,
 };
-use crate::server::{
-    commit_run, finish_run_writes_buffer, run_writes_remaining, CoalescedCommitRun,
-    QueuedWriteSlot, WriteResult,
-};
+use crate::server::{commit_run, CoalescedCommitRun, QueuedWriteSlot, WriteResult};
 use crate::topic_owner::spawn_topic_owner;
 
 /// Max publisher runs fused into one drain.
@@ -148,7 +144,7 @@ impl TopicCommitLane {
             .iter()
             .flatten()
             .fold(0usize, |n, w| n.saturating_add(w.bytes));
-        let speculative = charge_lane_preencode(&self.speculative, &mut writes, base);
+        let speculative = charge_wide_preencode(&self.speculative, &mut writes, base);
         let extra = speculative.as_ref().map_or(0, |p| p.num_permits());
         let bytes = base.saturating_add(extra).clamp(1, MAX_LANE_QUEUED_BYTES);
         // Bytes first: whoever holds them needs only a queue slot, and the worker frees slots
@@ -273,7 +269,7 @@ fn refuse(mut writes: Vec<QueuedWriteSlot>) -> CommitReply {
 
 /// Reserve encoded text credits before constructing candidates. Track RSS separately.
 /// A reservation miss goes directly to the authoritative merge path.
-fn charge_lane_preencode(
+fn charge_wide_preencode(
     budget: &Arc<Semaphore>,
     writes: &mut [QueuedWriteSlot],
     base: usize,
@@ -281,36 +277,23 @@ fn charge_lane_preencode(
     if !i5_wide_preencode_enabled() {
         return None;
     }
-    let mut wide_eligible = 0usize;
-    let mut small_eligible = 0usize;
-    for w in writes.iter().flatten() {
-        if w.producer.is_some() {
-            continue;
-        }
-        let Ok(prep) = &w.write else {
-            continue;
-        };
-        if i5_lane_input_may_speculate(w.bytes) && i5_prepared_may_speculate(prep) {
-            wide_eligible += 1;
-        } else if i5_small_prepared_may_speculate(prep) {
-            small_eligible += 1;
-        }
-    }
-    if wide_eligible == 0 && small_eligible == 0 {
+    let eligible = writes
+        .iter()
+        .flatten()
+        .filter(|w| {
+            i5_lane_input_may_speculate(w.bytes)
+                && w.write.as_ref().ok().is_some_and(i5_prepared_may_speculate)
+        })
+        .count();
+    if eligible == 0 {
         return None;
     }
-    let need = if wide_eligible > 0 {
-        WIDE_REPLACE_MAX_BYTES
-    } else {
-        SMALL_REPLACE_MAX_BYTES
-    };
     // An availability snapshot only trims the request. The try-acquire enforces the cap.
-    let reserve = wide_eligible
+    let reserve = eligible
         .saturating_mul(WIDE_REPLACE_MAX_BYTES)
-        .saturating_add(small_eligible.saturating_mul(SMALL_REPLACE_MAX_BYTES))
         .min(MAX_LANE_QUEUED_BYTES.saturating_sub(base))
         .min(budget.available_permits());
-    if reserve < need {
+    if reserve < WIDE_REPLACE_MAX_BYTES {
         return None;
     }
     let mut permit = budget.clone().try_acquire_many_owned(reserve as u32).ok()?;
@@ -319,29 +302,21 @@ fn charge_lane_preencode(
         let Some(w) = slot else {
             continue;
         };
-        if w.producer.is_some() {
+        if reserve - extra < WIDE_REPLACE_MAX_BYTES {
+            break;
+        }
+        if !i5_lane_input_may_speculate(w.bytes) {
             continue;
         }
         let Ok(prep) = &mut w.write else {
             continue;
         };
-        let cap = if i5_lane_input_may_speculate(w.bytes) && i5_prepared_may_speculate(prep) {
-            if reserve - extra < WIDE_REPLACE_MAX_BYTES {
-                break;
-            }
-            prep.speculate_wide_replace();
-            WIDE_REPLACE_MAX_BYTES
-        } else if i5_small_prepared_may_speculate(prep) {
-            if reserve - extra < SMALL_REPLACE_MAX_BYTES {
-                break;
-            }
-            prep.speculate_small_replace();
-            SMALL_REPLACE_MAX_BYTES
-        } else {
+        if !i5_prepared_may_speculate(prep) {
             continue;
-        };
+        }
+        prep.speculate_wide_replace();
         let charged = prep.wide_preencode_charge();
-        if charged > cap {
+        if charged > WIDE_REPLACE_MAX_BYTES {
             prep.clear_wide_preencode();
             continue;
         }
@@ -531,7 +506,6 @@ async fn drain_batch_coalesced(
     struct PendingRun {
         meta: RunReplyMeta,
         writes: Vec<QueuedWriteSlot>,
-        write_head: usize,
         results: Vec<WriteResult>,
     }
     let mut pending: Vec<PendingRun> = Vec::with_capacity(batch.len());
@@ -562,35 +536,22 @@ async fn drain_batch_coalesced(
         pending.push(PendingRun {
             meta: run_meta(run.submitted, sample, run.reply),
             writes: run.writes,
-            write_head: 0,
             results: Vec::with_capacity(cap),
         });
     }
     let mut first_reply_in_drain = true;
     let run_count = pending.len();
     let mut replied = vec![false; run_count];
-    let mut hold_starts = Vec::new();
-    let mut hold_tokens = Vec::new();
-    while pending
-        .iter()
-        .any(|p| run_writes_remaining(&p.writes, p.write_head))
-    {
+    while pending.iter().any(|p| !p.writes.is_empty()) {
         let mut coalesced: Vec<CoalescedCommitRun<'_>> = pending
             .iter_mut()
             .map(|p| CoalescedCommitRun {
                 writes: &mut p.writes,
                 results: &mut p.results,
-                head: &mut p.write_head,
             })
             .collect();
-        let (journaled, completed) = crate::server::commit_coalesced_one_hold(
-            engine,
-            &mut coalesced,
-            &mut replied,
-            &mut hold_starts,
-            &mut hold_tokens,
-        )
-        .await;
+        let (journaled, completed) =
+            crate::server::commit_coalesced_one_hold(engine, &mut coalesced, &mut replied).await;
         for i in completed {
             #[cfg(test)]
             assert!(
@@ -598,10 +559,6 @@ async fn drain_batch_coalesced(
                 "injected"
             );
             let out = std::mem::take(&mut pending[i].results);
-            {
-                let run = &mut pending[i];
-                finish_run_writes_buffer(&mut run.writes, &mut run.write_head);
-            }
             let writes = cap_run_writes_buffer(std::mem::take(&mut pending[i].writes));
             let meta = RunReplyMeta {
                 submitted: pending[i].meta.submitted,
@@ -772,14 +729,6 @@ mod tests {
         let state = state();
         let (engine, lane) = open(&state, "hot").await;
         let hold = engine.write().await;
-        let parked = {
-            let (engine, lane) = (engine.clone(), lane.clone());
-            tokio::spawn(async move { lane.commit(&engine, vec![queued("park", "park")]).await })
-        };
-        eventually("worker to park on topic lock", || {
-            lane.stats.last_batch_sessions.load(Ordering::Relaxed) == 1
-        })
-        .await;
         let tasks: Vec<_> = (0..PUBLISHERS)
             .map(|p| {
                 let (engine, lane) = (engine.clone(), lane.clone());
@@ -788,11 +737,10 @@ mod tests {
             })
             .collect();
         eventually("the queue to fill", || {
-            queued_runs(&lane) >= MAX_LANE_QUEUED_RUNS.saturating_sub(1)
+            queued_runs(&lane) == MAX_LANE_QUEUED_RUNS
         })
         .await;
         drop(hold);
-        parked.await.unwrap().unwrap();
         for t in tasks {
             assert_eq!(t.await.unwrap().unwrap().results.len(), 1);
         }
@@ -801,10 +749,7 @@ mod tests {
             "recv width cap is independent of dedicated owner thread mode"
         );
         assert!(lane.stats.max_queue_age_us.load(Ordering::Relaxed) > 0);
-        assert_eq!(
-            engine.read().await.committed_offset(),
-            (PUBLISHERS + 1) as u64
-        );
+        assert_eq!(engine.read().await.committed_offset(), PUBLISHERS as u64);
         std::env::remove_var("VOLTS_BOUNDED_COMMIT_RUNS");
         std::env::remove_var("VOLTS_TOPIC_OWNER_RECV_MAX_ITEMS");
     }
@@ -1068,7 +1013,7 @@ mod tests {
         let budget = Arc::new(Semaphore::new(MAX_LANE_SPECULATIVE_BYTES));
         let mut writes = vec![wide_queued("g", 2048)];
         let base = writes[0].as_ref().unwrap().bytes;
-        let permit = charge_lane_preencode(&budget, &mut writes, base);
+        let permit = charge_wide_preencode(&budget, &mut writes, base);
         assert_eq!(permit.is_some(), i5_wide_preencode_enabled());
         let extra = permit.as_ref().map_or(0, |p| p.num_permits());
         assert_eq!(
@@ -1097,7 +1042,7 @@ mod tests {
         ] {
             let budget = Arc::new(Semaphore::new(credits));
             let mut writes = vec![wide_queued("a", 2048), wide_queued("b", 2048)];
-            assert!(charge_lane_preencode(&budget, &mut writes, base).is_none());
+            assert!(charge_wide_preencode(&budget, &mut writes, base).is_none());
             assert!(writes
                 .iter()
                 .flatten()
@@ -1107,14 +1052,11 @@ mod tests {
     }
 
     #[test]
-    fn i5_small_row_skips_preencode_with_producer_identity() {
-        if !i5_wide_preencode_enabled() {
-            return;
-        }
+    fn i5_small_row_charge_skips_wide_preencode() {
         let budget = Arc::new(Semaphore::new(MAX_LANE_SPECULATIVE_BYTES));
-        let mut writes = vec![queued_producer("small", "small", ("p", 1))];
+        let mut writes = vec![queued("small", "small")];
         let base = writes[0].as_ref().unwrap().bytes;
-        assert!(charge_lane_preencode(&budget, &mut writes, base).is_none());
+        assert!(charge_wide_preencode(&budget, &mut writes, base).is_none());
         assert_eq!(
             writes[0]
                 .as_ref()
@@ -1125,41 +1067,13 @@ mod tests {
                 .wide_preencode_charge(),
             0
         );
-    }
-
-    #[test]
-    fn i5_small_row_charge_speculates_without_wide_gate() {
-        if !i5_wide_preencode_enabled() {
-            return;
-        }
-        let budget = Arc::new(Semaphore::new(MAX_LANE_SPECULATIVE_BYTES));
-        let mut writes = vec![queued("small", "small")];
-        let base = writes[0].as_ref().unwrap().bytes;
-        let permit = charge_lane_preencode(&budget, &mut writes, base);
-        assert!(permit.is_some());
-        let charged = writes[0]
-            .as_ref()
-            .unwrap()
-            .write
-            .as_ref()
-            .unwrap()
-            .wide_preencode_charge();
-        assert!(charged > 0 && charged <= SMALL_REPLACE_MAX_BYTES);
-        assert_eq!(
-            budget.available_permits(),
-            MAX_LANE_SPECULATIVE_BYTES - charged
-        );
-        drop((writes, permit));
         assert_eq!(budget.available_permits(), MAX_LANE_SPECULATIVE_BYTES);
     }
 
     #[test]
-    fn i5_small_input_frame_uses_small_preencode_not_wide_gate() {
+    fn i5_small_input_frame_skips_before_speculative_encode() {
         use crate::engine::I5_INPUT_SKIP_BYTES;
 
-        if !i5_wide_preencode_enabled() {
-            return;
-        }
         let budget = Arc::new(Semaphore::new(MAX_LANE_SPECULATIVE_BYTES));
         let mut writes = vec![queued("small", "small")];
         assert!(writes[0].as_ref().unwrap().bytes < I5_INPUT_SKIP_BYTES);
@@ -1170,25 +1084,19 @@ mod tests {
             .as_ref()
             .unwrap()
             .i5_may_speculate());
-        assert!(writes[0]
-            .as_ref()
-            .unwrap()
-            .write
-            .as_ref()
-            .unwrap()
-            .i5_small_may_speculate());
         let base = writes[0].as_ref().unwrap().bytes;
-        assert!(charge_lane_preencode(&budget, &mut writes, base).is_some());
-        assert!(
+        assert!(charge_wide_preencode(&budget, &mut writes, base).is_none());
+        assert_eq!(
             writes[0]
                 .as_ref()
                 .unwrap()
                 .write
                 .as_ref()
                 .unwrap()
-                .wide_preencode_charge()
-                > 0
+                .wide_preencode_charge(),
+            0
         );
+        assert_eq!(budget.available_permits(), MAX_LANE_SPECULATIVE_BYTES);
     }
 
     #[test]
@@ -1205,7 +1113,7 @@ mod tests {
                         let mut writes = vec![wide_queued("a", 2048)];
                         let base = writes[0].as_ref().unwrap().bytes;
                         start.wait();
-                        let permit = charge_lane_preencode(&budget, &mut writes, base);
+                        let permit = charge_wide_preencode(&budget, &mut writes, base);
                         (writes, permit)
                     })
                 })
@@ -1298,11 +1206,7 @@ mod tests {
         let hold = engine.write().await;
         let mut pending = Box::pin(lane.commit(&engine, vec![wide_queued(PANIC_RID, 2048)]));
         assert!(pending.as_mut().now_or_never().is_none());
-        assert!(
-            queued_runs(&lane) > 0
-                || lane.speculative.available_permits() < MAX_LANE_SPECULATIVE_BYTES,
-            "run should be admitted or actively draining"
-        );
+        assert_eq!(queued_runs(&lane), 1);
         drop(pending);
         assert!(lane.speculative.available_permits() < MAX_LANE_SPECULATIVE_BYTES);
         drop(hold);
@@ -1735,33 +1639,20 @@ mod tests {
         let mut second_writes: Vec<_> = (0..4).map(|i| queued(&format!("b{i}"), "kb")).collect();
         let mut first_results = Vec::new();
         let mut second_results = Vec::new();
-        let mut first_head = 0usize;
-        let mut second_head = 0usize;
         let mut replied = [false, false];
-        let mut hold_starts = Vec::new();
-        let mut hold_tokens = Vec::new();
         let lane = engine.read().await.durable_lane().unwrap().clone();
         let (_, done) = {
             let mut coalesced = [
                 CoalescedCommitRun {
                     writes: &mut first_writes,
                     results: &mut first_results,
-                    head: &mut first_head,
                 },
                 CoalescedCommitRun {
                     writes: &mut second_writes,
                     results: &mut second_results,
-                    head: &mut second_head,
                 },
             ];
-            crate::server::commit_coalesced_one_hold(
-                &engine,
-                &mut coalesced,
-                &mut replied,
-                &mut hold_starts,
-                &mut hold_tokens,
-            )
-            .await
+            crate::server::commit_coalesced_one_hold(&engine, &mut coalesced, &mut replied).await
         };
         assert_eq!(done, vec![0, 1]);
         let journal = lane.wal_sync_stats();
@@ -1803,32 +1694,19 @@ mod tests {
         let mut first_results = Vec::new();
         let mut second_writes = vec![queued("b0", "b0")];
         let mut second_results = Vec::new();
-        let mut first_head = 0usize;
-        let mut second_head = 0usize;
         let mut replied = [false, false];
-        let mut hold_starts = Vec::new();
-        let mut hold_tokens = Vec::new();
         let (_, done0) = {
             let mut coalesced = [
                 CoalescedCommitRun {
                     writes: &mut first_writes,
                     results: &mut first_results,
-                    head: &mut first_head,
                 },
                 CoalescedCommitRun {
                     writes: &mut second_writes,
                     results: &mut second_results,
-                    head: &mut second_head,
                 },
             ];
-            crate::server::commit_coalesced_one_hold(
-                &engine,
-                &mut coalesced,
-                &mut replied,
-                &mut hold_starts,
-                &mut hold_tokens,
-            )
-            .await
+            crate::server::commit_coalesced_one_hold(&engine, &mut coalesced, &mut replied).await
         };
         assert_eq!(done0, vec![0]);
         assert!(first_results[0].1.is_ok());
@@ -1840,22 +1718,13 @@ mod tests {
                 CoalescedCommitRun {
                     writes: &mut first_writes,
                     results: &mut first_results,
-                    head: &mut first_head,
                 },
                 CoalescedCommitRun {
                     writes: &mut second_writes,
                     results: &mut second_results,
-                    head: &mut second_head,
                 },
             ];
-            crate::server::commit_coalesced_one_hold(
-                &engine,
-                &mut coalesced,
-                &mut replied,
-                &mut hold_starts,
-                &mut hold_tokens,
-            )
-            .await
+            crate::server::commit_coalesced_one_hold(&engine, &mut coalesced, &mut replied).await
         };
         assert_eq!(done1, vec![1]);
         assert!(second_results[0].1.is_err());
