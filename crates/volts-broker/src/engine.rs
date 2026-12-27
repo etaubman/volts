@@ -15,8 +15,8 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 use volts_model::{
-    DeliveryMode, Filter, OracleState, OrderRow, PatchOp, PreparedMutation, RemovalReason, RowDoc,
-    StateMutation, VolatilePartitionLog,
+    DeliveryMode, Filter, OracleState, OrderRow, PatchOp, PreparedDocument, PreparedMutation,
+    RemovalReason, RowDoc, StateMutation, VolatilePartitionLog,
 };
 use volts_types::{ErrorCode, VoltsError};
 use volts_views::{
@@ -744,10 +744,12 @@ fn replay_page(
     Ok(())
 }
 
-/// Payloads smaller than this are merged under the engine lock only (I5).
+/// Payloads smaller than this are merged under the engine lock only (I5 wide path).
 pub(crate) const WIDE_REPLACE_MIN_BYTES: usize = 256;
 /// Upper bound for speculative wide full-row encoding (I5).
 pub(crate) const WIDE_REPLACE_MAX_BYTES: usize = 64 * 1024;
+/// Upper bound for speculative small full-row encoding (I5 §5.3).
+pub(crate) const SMALL_REPLACE_MAX_BYTES: usize = 512;
 /// Admit frame bytes below this to bypass speculative encoding (lab control; not validation).
 pub(crate) const I5_INPUT_SKIP_BYTES: usize = 320;
 
@@ -946,6 +948,41 @@ impl PreparedWrite {
 
     /// Speculatively normalize and encode a wide full-row replacement (I5). Patches,
     /// deletes, and non-object payloads are ignored. Returns charged candidate bytes.
+    /// Speculatively normalize and encode a small unconditional full-row replacement (I5 §5.3).
+    pub(crate) fn speculate_small_replace(&mut self) -> usize {
+        if self.wide_preencode.is_some() {
+            return 0;
+        }
+        let StateMutation::Replace(row) = &self.mutation else {
+            return 0;
+        };
+        let Some(Value::Object(body)) = self.data.as_ref() else {
+            return 0;
+        };
+        if i5_small_row_gate_enabled() {
+            let est = estimated_merged_row_json_len(&row.key, row, body);
+            if est > SMALL_REPLACE_MAX_BYTES {
+                return 0;
+            }
+        }
+        let mut fields = body.clone();
+        apply_row_fields(&mut fields, &row.key, row);
+        let value = Value::Object(fields.clone());
+        let Ok(prepared) =
+            PreparedDocument::from_value(&value, crate::runtime_tuning::prepared_doc_enabled())
+        else {
+            return 0;
+        };
+        let text = prepared.into_arc();
+        if text.len() > SMALL_REPLACE_MAX_BYTES {
+            return 0;
+        }
+        let doc = StoredDoc::restored(value, text);
+        let charged = doc.text.len();
+        self.wide_preencode = Some(WideReplaceCandidate { fields, doc });
+        charged
+    }
+
     pub(crate) fn speculate_wide_replace(&mut self) -> usize {
         if self.wide_preencode.is_some() {
             return 0;
@@ -1010,10 +1047,21 @@ impl PreparedWrite {
         let est = estimated_merged_row_json_len(&row.key, row, body);
         (WIDE_REPLACE_MIN_BYTES..=WIDE_REPLACE_MAX_BYTES).contains(&est)
     }
+
+    pub(crate) fn i5_small_may_speculate(&self) -> bool {
+        if !matches!(&self.mutation, StateMutation::Replace(_)) {
+            return false;
+        }
+        self.data.as_ref().is_some_and(Value::is_object)
+    }
 }
 
 pub(crate) fn i5_prepared_may_speculate(write: &PreparedWrite) -> bool {
     write.i5_may_speculate()
+}
+
+pub(crate) fn i5_small_prepared_may_speculate(write: &PreparedWrite) -> bool {
+    write.i5_small_may_speculate()
 }
 
 fn full_row_coverage(prev: &StoredDoc, fields: &serde_json::Map<String, Value>) -> bool {
@@ -11229,10 +11277,33 @@ mod tests {
         let mut prep =
             PreparedWrite::publish(key.into(), Some(Value::Object(map)), false, expected, None)
                 .unwrap();
-        if speculate {
-            prep.speculate_wide_replace();
+        if speculate && prep.speculate_wide_replace() == 0 {
+            prep.speculate_small_replace();
         }
         eng.write(prep, None).unwrap();
+    }
+
+    fn small_publish_trace(speculate: bool) -> (Vec<String>, Arc<str>, u64) {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let mut eng = durable_engine(tmp.path(), 8, 0);
+        let key = "rot";
+        let data = json!({
+            "qty": 1,
+            "note": "\u{1f4a1} escapes \"\\/",
+            "nul": null,
+            "big": 9007199254740991i64,
+            "ratio": 1.25e4
+        });
+        let mut prep = PreparedWrite::publish(key.into(), Some(data), false, None, None).unwrap();
+        if speculate {
+            prep.speculate_small_replace();
+            assert!(prep.wide_preencode_charge() > 0);
+        }
+        let offset = eng.write(prep, None).unwrap().offset;
+        let text = eng.payloads.get(&Arc::from(key)).unwrap().text.clone();
+        let dir = eng.wal_dir().unwrap();
+        shut_down(eng);
+        (wal_applied_doc_texts(&dir), text, offset)
     }
 
     fn wide_wal_trace(target: usize, field_presence_pct: u8, speculate: bool) -> Vec<String> {
@@ -11311,14 +11382,16 @@ mod tests {
     }
 
     #[test]
-    fn i5_small_row_speculate_skips_without_candidate() {
+    fn i5_small_row_speculate_skips_wide_but_builds_small_candidate() {
         let prep =
             PreparedWrite::publish("small".into(), Some(json!({"qty": 1})), false, None, None)
                 .unwrap();
         assert!(!prep.i5_may_speculate());
+        assert!(prep.i5_small_may_speculate());
         let mut prep = prep;
         assert_eq!(prep.speculate_wide_replace(), 0);
-        assert_eq!(prep.wide_preencode_charge(), 0);
+        assert!(prep.speculate_small_replace() > 0);
+        assert!(prep.wide_preencode_charge() <= SMALL_REPLACE_MAX_BYTES);
     }
 
     #[test]
@@ -11335,24 +11408,137 @@ mod tests {
     }
 
     #[test]
-    fn i5_small_row_gate_skips_candidate_without_changing_wal() {
-        fn small_wal(speculate: bool) -> Vec<String> {
+    fn small_preencode_matches_owner_path_for_rotating_payload() {
+        let (wal_off, text_off, _) = small_publish_trace(false);
+        let (wal_on, text_on, _) = small_publish_trace(true);
+        assert_eq!(wal_off, wal_on);
+        assert_eq!(text_off, text_on);
+    }
+
+    #[test]
+    fn small_preencode_absent_prior_matches_merge_path() {
+        let map = serde_json::Map::from_iter([("qty".into(), json!(2))]);
+        let baseline = {
             let tmp = tempfile::TempDir::new().unwrap();
             let mut eng = durable_engine(tmp.path(), 4, 0);
-            let key = "small";
-            let data = json!({"qty": 1});
-            let mut prep =
-                PreparedWrite::publish(key.into(), Some(data), false, None, None).unwrap();
-            if speculate {
-                prep.speculate_wide_replace();
-                assert_eq!(prep.wide_preencode_charge(), 0);
-            }
-            eng.write(prep, None).unwrap();
-            let dir = eng.wal_dir().unwrap();
-            shut_down(eng);
-            wal_applied_doc_texts(&dir)
+            write_prepared(&mut eng, "fresh", map.clone(), None, false);
+            eng.payloads.get(&Arc::from("fresh")).unwrap().text.clone()
+        };
+        let tmp = tempfile::TempDir::new().unwrap();
+        let mut eng = durable_engine(tmp.path(), 4, 0);
+        write_prepared(&mut eng, "fresh", map, None, true);
+        assert_eq!(
+            eng.payloads.get(&Arc::from("fresh")).unwrap().text,
+            baseline
+        );
+    }
+
+    #[test]
+    fn small_preencode_full_row_coverage_matches_merge_path() {
+        let seed =
+            serde_json::Map::from_iter([("qty".into(), json!(1)), ("desk".into(), json!("A"))]);
+        let amend =
+            serde_json::Map::from_iter([("qty".into(), json!(9)), ("desk".into(), json!("A"))]);
+        let baseline = {
+            let tmp = tempfile::TempDir::new().unwrap();
+            let mut eng = durable_engine(tmp.path(), 4, 0);
+            write_prepared(&mut eng, "k", seed.clone(), None, false);
+            write_prepared(&mut eng, "k", amend.clone(), None, false);
+            eng.payloads.get(&Arc::from("k")).unwrap().text.clone()
+        };
+        let tmp = tempfile::TempDir::new().unwrap();
+        let mut eng = durable_engine(tmp.path(), 4, 0);
+        write_prepared(&mut eng, "k", seed, None, false);
+        write_prepared(&mut eng, "k", amend, None, true);
+        assert_eq!(eng.payloads.get(&Arc::from("k")).unwrap().text, baseline);
+    }
+
+    #[test]
+    fn small_preencode_partial_coverage_falls_back_to_merge() {
+        let seed = serde_json::Map::from_iter([("a".into(), json!(1)), ("b".into(), json!(2))]);
+        let amend = serde_json::Map::from_iter([("a".into(), json!(3))]);
+        let merge_path = {
+            let tmp = tempfile::TempDir::new().unwrap();
+            let mut eng = durable_engine(tmp.path(), 4, 0);
+            write_prepared(&mut eng, "k", seed.clone(), None, false);
+            write_prepared(&mut eng, "k", amend.clone(), None, false);
+            eng.payloads.get(&Arc::from("k")).unwrap().text.clone()
+        };
+        let tmp = tempfile::TempDir::new().unwrap();
+        let mut eng = durable_engine(tmp.path(), 4, 0);
+        write_prepared(&mut eng, "k", seed, None, false);
+        write_prepared(&mut eng, "k", amend, None, true);
+        assert_eq!(eng.payloads.get(&Arc::from("k")).unwrap().text, merge_path);
+    }
+
+    #[test]
+    fn small_preencode_patch_after_replace_matches_baseline() {
+        let map = serde_json::Map::from_iter([("note".into(), json!("seed"))]);
+        let baseline_off = {
+            let tmp = tempfile::TempDir::new().unwrap();
+            let mut e = durable_engine(tmp.path(), 4, 0);
+            write_prepared(&mut e, "k", map.clone(), None, false);
+            let ver = e.state.version_of(&Arc::from("k")).unwrap();
+            e.write(
+                PreparedWrite::patch(
+                    "k".into(),
+                    ver,
+                    vec![PatchOp::Increment {
+                        field: "filled".into(),
+                        delta: 2,
+                    }],
+                    None,
+                ),
+                None,
+            )
+            .unwrap();
+            e.payloads.get(&Arc::from("k")).unwrap().text.clone()
+        };
+        let tmp = tempfile::TempDir::new().unwrap();
+        let mut eng = durable_engine(tmp.path(), 4, 0);
+        write_prepared(&mut eng, "k", map, None, true);
+        let ver = eng.state.version_of(&Arc::from("k")).unwrap();
+        eng.write(
+            PreparedWrite::patch(
+                "k".into(),
+                ver,
+                vec![PatchOp::Increment {
+                    field: "filled".into(),
+                    delta: 2,
+                }],
+                None,
+            ),
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            eng.payloads.get(&Arc::from("k")).unwrap().text,
+            baseline_off
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn small_preencode_failed_append_restores_prior_object() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let mut eng = durable_engine(tmp.path(), 4, 0);
+        write_prepared(
+            &mut eng,
+            "k",
+            serde_json::Map::from_iter([("qty".into(), json!(1))]),
+            None,
+            false,
+        );
+        let prior = eng.payloads.get(&Arc::from("k")).unwrap().clone();
+        if let Some(lane) = eng.durable.clone() {
+            crate::sync::lock_unpoisoned(&lane.partition).fence_wal("injected".into());
         }
-        assert_eq!(small_wal(false), small_wal(true));
+        let mut prep =
+            PreparedWrite::publish("k".into(), Some(json!({"qty": 2})), false, None, None).unwrap();
+        prep.speculate_small_replace();
+        assert!(eng.write(prep, None).is_err());
+        let restored = eng.payloads.get(&Arc::from("k")).unwrap();
+        assert_eq!(restored.text, prior.text);
+        assert_eq!(restored.value, prior.value);
     }
 
     #[test]
@@ -11389,6 +11575,33 @@ mod tests {
         let texts = wal_applied_doc_texts(&dir);
         assert_eq!(texts.len(), 1);
         assert_eq!(texts[0], after_first.as_ref());
+    }
+
+    #[test]
+    fn small_preencode_stale_version_rejects_without_mutation() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let mut eng = durable_engine(tmp.path(), 4, 0);
+        write_prepared(
+            &mut eng,
+            "k",
+            serde_json::Map::from_iter([("qty".into(), json!(1))]),
+            None,
+            true,
+        );
+        let before = eng.payloads.get(&Arc::from("k")).unwrap().text.clone();
+        let ver = eng.state.version_of(&Arc::from("k")).unwrap();
+        let mut prep = PreparedWrite::publish(
+            "k".into(),
+            Some(json!({"qty": 9})),
+            false,
+            Some(ver + 99),
+            None,
+        )
+        .unwrap();
+        prep.speculate_small_replace();
+        let ack = eng.write(prep, None).unwrap();
+        assert_eq!(ack.level, AckLevel::Rejected);
+        assert_eq!(eng.payloads.get(&Arc::from("k")).unwrap().text, before);
     }
 
     #[test]
