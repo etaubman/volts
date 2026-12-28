@@ -1,11 +1,13 @@
 //! Term-bound voting, durable election state, and election safety.
 
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
 use tempfile::tempdir;
 use volts_raft::{
-    AppendEntriesResponse, ClientRedirect, ClientWrite, NodeAction, RaftNode, RaftPersistedState,
-    RaftRole, RequestVote, RequestVoteResponse,
+    AppendEntriesResponse, ClientRedirect, ClientWrite, RaftNode, RaftPersistedState, RaftRole,
+    RequestVote, RequestVoteResponse,
 };
 
 fn grant(voter: u32, term: u64) -> RequestVoteResponse {
@@ -94,10 +96,7 @@ fn on_disk_voting_state_survives_restart_and_enforces_single_vote() {
     };
     let resp = follower.handle_request_vote(req.clone());
     assert!(resp.vote_granted);
-    assert!(follower
-        .take_pending_actions()
-        .contains(&NodeAction::Persist));
-    follower.persist_vote_state_if_configured().unwrap();
+    assert!(path.is_file(), "vote state must be persisted before return");
 
     let disk = RaftPersistedState::load(&path).unwrap();
     let mut restarted = RaftNode::new(3, voters);
@@ -234,6 +233,107 @@ fn retry_stays_unacknowledged_across_leader_change_until_quorum_commits() {
         leader.client_write(retry),
         ClientRedirect::Ok { .. }
     ));
+}
+
+#[test]
+fn vote_state_is_written_synchronously_without_manual_flush() {
+    let dir = tempdir().unwrap();
+    let path: PathBuf = dir.path().join("vote.json");
+    let mut node = RaftNode::new(2, vec![1, 2, 3]);
+    node.set_vote_state_path(&path);
+    assert!(node.start_election());
+    assert!(path.is_file());
+    assert_eq!(
+        RaftPersistedState::load(&path).unwrap(),
+        RaftPersistedState {
+            current_term: 1,
+            voted_for: Some(2),
+        }
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn unwritable_vote_state_path_fails_closed_on_grant_and_election() {
+    let dir = tempdir().unwrap();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
+    let path = dir.path().join("vote.json");
+    let mut voter = RaftNode::new(2, vec![1, 2, 3]);
+    voter.set_vote_state_path(&path);
+    let resp = voter.handle_request_vote(RequestVote {
+        term: 3,
+        candidate_id: 1,
+        last_log_index: 0,
+        last_log_term: 0,
+    });
+    assert!(!resp.vote_granted);
+    assert_eq!(voter.voted_for, None);
+    assert!(!path.exists());
+
+    let mut candidate = RaftNode::new(1, vec![1, 2, 3]);
+    candidate.set_vote_state_path(path);
+    assert!(!candidate.start_election());
+    assert_eq!(candidate.role, RaftRole::Follower);
+    assert_eq!(candidate.current_term, 0);
+
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[test]
+fn uncommitted_replicated_proposal_seeded_on_new_leader_without_duplicate() {
+    let voters = vec![1, 2, 3];
+    let mut leader1 = RaftNode::new(1, voters.clone());
+    leader1.start_election();
+    leader1.become_leader();
+    let req = ClientWrite {
+        client_id: "c1".into(),
+        idempotency_key: 42,
+        payload: br#"{"digest":"Y"}"#.to_vec(),
+        observed_term: leader1.current_term,
+        observed_leader_epoch: leader1.leader_epoch,
+    };
+    assert!(matches!(
+        leader1.client_write(req.clone()),
+        ClientRedirect::NotLeader { .. }
+    ));
+    let pending_idx = leader1.log.last_index();
+    assert!(leader1.commit_index < pending_idx);
+
+    let mut node2 = RaftNode::new(2, voters);
+    for _ in 0..4 {
+        let ae = leader1.build_append(2);
+        let resp = node2.handle_append_entries(ae);
+        assert!(resp.success);
+    }
+    assert!(
+        node2.commit_index < pending_idx,
+        "replication to one follower must not commit without quorum"
+    );
+    assert!(leader1.commit_index < pending_idx);
+    assert!(node2.log.term_at(pending_idx).is_some());
+
+    assert!(node2.start_election());
+    node2.become_leader();
+    let last_before = node2.log.last_index();
+    let retry = ClientWrite {
+        observed_term: node2.current_term,
+        observed_leader_epoch: node2.leader_epoch,
+        ..req
+    };
+    assert!(matches!(
+        node2.client_write(retry.clone()),
+        ClientRedirect::NotLeader { .. }
+    ));
+    assert_eq!(node2.log.last_index(), last_before);
+
+    let replicated = node2.log.last_index();
+    node2.handle_append_response(1, ack(node2.current_term, replicated));
+    node2.handle_append_response(3, ack(node2.current_term, replicated));
+    match node2.client_write(retry) {
+        ClientRedirect::Ok { log_index, .. } => assert_eq!(log_index, pending_idx),
+        other => panic!("expected ok after quorum, got {other:?}"),
+    }
+    assert_eq!(node2.committed_digest_chain(), ["Y"]);
 }
 
 #[test]

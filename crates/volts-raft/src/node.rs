@@ -148,6 +148,22 @@ impl RaftNode {
         }
     }
 
+    /// Apply durable election fields. With a vote-state path, persist first and
+    /// fail closed on I/O errors; otherwise enqueue `NodeAction::Persist`.
+    fn persist_and_apply(&mut self, state: RaftPersistedState) -> bool {
+        if let Some(path) = &self.vote_state_path {
+            if state.save_atomic(path).is_err() {
+                return false;
+            }
+            self.persist_due = false;
+        } else {
+            self.enqueue_persist();
+        }
+        self.current_term = state.current_term;
+        self.voted_for = state.voted_for;
+        true
+    }
+
     pub fn voters(&self) -> &[NodeId] {
         &self.voters
     }
@@ -186,8 +202,9 @@ impl RaftNode {
                 self.election_ticks += 1;
                 if self.election_ticks >= 5 {
                     self.election_ticks = 0;
-                    self.start_election();
-                    actions.push(NodeAction::BroadcastRequestVote);
+                    if self.start_election() {
+                        actions.push(NodeAction::BroadcastRequestVote);
+                    }
                 }
             }
         }
@@ -195,18 +212,23 @@ impl RaftNode {
         actions
     }
 
-    pub fn start_election(&mut self) {
+    pub fn start_election(&mut self) -> bool {
         if !self.voters.contains(&self.id) {
-            return;
+            return false;
+        }
+        let next = RaftPersistedState {
+            current_term: self.current_term.saturating_add(1),
+            voted_for: Some(self.id),
+        };
+        if !self.persist_and_apply(next) {
+            return false;
         }
         self.role = RaftRole::Candidate;
-        self.current_term += 1;
-        self.voted_for = Some(self.id);
         self.votes_granted.clear();
         self.votes_granted.insert(self.id);
         self.leader_id = None;
         self.election_ticks = 0;
-        self.enqueue_persist();
+        true
     }
 
     /// Install a leadership decision made by the election driver. Reset
@@ -221,6 +243,7 @@ impl RaftNode {
         self.leader_epoch += 1;
         self.heartbeat_ticks = 0;
         self.rebuild_committed_outcomes();
+        self.seed_pending_proposals_from_uncommitted_log();
         let next = self.log.last_index() + 1;
         for v in &self.voters {
             self.next_index.insert(*v, next);
@@ -257,10 +280,14 @@ impl RaftNode {
             && (self.voted_for.is_none() || self.voted_for == Some(req.candidate_id))
             && log_ok
         {
-            self.voted_for = Some(req.candidate_id);
-            self.election_ticks = 0;
-            granted = true;
-            self.enqueue_persist();
+            let next = RaftPersistedState {
+                current_term: self.current_term,
+                voted_for: Some(req.candidate_id),
+            };
+            if self.persist_and_apply(next) {
+                self.election_ticks = 0;
+                granted = true;
+            }
         }
         RequestVoteResponse {
             term: self.current_term,
@@ -500,6 +527,51 @@ impl RaftNode {
         });
     }
 
+    fn seed_pending_proposals_from_uncommitted_log(&mut self) {
+        let start = self.commit_index.saturating_add(1);
+        let end = self.log.last_index();
+        if end < start {
+            return;
+        }
+        for entry in self.log.entries_from(start) {
+            if entry.index < start || entry.index > end {
+                continue;
+            }
+            if let Command::Apply {
+                client_id,
+                idempotency_key,
+                ..
+            } = &entry.command
+            {
+                if !client_id.is_empty() {
+                    self.pending_proposals
+                        .insert((client_id.clone(), *idempotency_key), entry.index);
+                }
+            }
+        }
+    }
+
+    fn pending_proposal_index(&self, key: &(String, u64)) -> Option<u64> {
+        let idx = self.pending_proposals.get(key).copied()?;
+        let entries = self.log.entries_from(idx);
+        let entry = entries.first()?;
+        if entry.index != idx {
+            return None;
+        }
+        match &entry.command {
+            Command::Apply {
+                client_id,
+                idempotency_key,
+                ..
+            } if !client_id.is_empty()
+                && (client_id.as_str(), *idempotency_key) == (key.0.as_str(), key.1) =>
+            {
+                Some(idx)
+            }
+            _ => None,
+        }
+    }
+
     /// Propose a write against the exact term and leader epoch observed
     /// by the client. [`ClientRedirect::Ok`] requires a committed index.
     ///
@@ -555,10 +627,10 @@ impl RaftNode {
                 term: self.log.term_at(idx).unwrap_or(self.current_term),
             };
         }
-        let idx = if let Some(&idx) = self.pending_proposals.get(&key) {
-            // Pending and committed outcomes stay separate until commit_index catches up.
+        let idx = if let Some(idx) = self.pending_proposal_index(&key) {
             idx
         } else {
+            self.pending_proposals.remove(&key);
             self.log.append(
                 self.current_term,
                 vec![Command::Apply {
@@ -631,10 +703,14 @@ impl RaftNode {
     /// leader in the same term so another candidate cannot get a second vote.
     pub fn step_down(&mut self, term: Term) {
         if term > self.current_term {
-            self.current_term = term;
-            self.voted_for = None;
+            let next = RaftPersistedState {
+                current_term: term,
+                voted_for: None,
+            };
+            if !self.persist_and_apply(next) {
+                return;
+            }
             self.votes_granted.clear();
-            self.enqueue_persist();
         }
         self.role = RaftRole::Follower;
         self.leader_id = None;
