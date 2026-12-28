@@ -92,12 +92,12 @@
 <div class="prose"><p class="lead">Real-time state applications usually stitch together a pub/sub broker, a cache or database for snapshots, and custom reconciliation so reconnecting clients and filtered views do not drop or duplicate updates. Volts is one Rust engine that serves atomic snapshot-and-stream subscriptions, server-side filters and views, and journaled replay from a single binary.</p>
 
 <h2 id="why-volts-gap">The gap three separate systems leave<a aria-label="Link to The gap three separate systems leave" class="anchor" href="#why-volts/why-volts-gap">#</a></h2>
-<div class="tablewrap" tabindex="0"><table>
+<div class="tablewrap gap-compare" tabindex="0"><table class="gap-compare-table">
 <thead><tr><th>Approach</th><th>What it does well</th><th>What it does not combine</th></tr></thead>
 <tbody>
-<tr><td>Pub/sub broker</td><td>Ordered streaming fan-out</td><td>Atomic <em>snapshot then stream</em> over live filtered state without gaps or races</td></tr>
-<tr><td>Cache or database</td><td>Current-state snapshots and queries</td><td>Sub-10&nbsp;ms p99 delivery across hundreds of thousands of updates per second to many filtered subscribers</td></tr>
-<tr><td>Custom glue</td><td>Bridges two stores after the fact</td><td>Deterministic reconnect: sequence bookmarks that resume without full reloads or duplicate application</td></tr>
+<tr><td>Pub/sub broker</td><td data-label="What it does well">Ordered streaming fan-out</td><td data-label="What it does not combine">Atomic <em>snapshot then stream</em> over live filtered state without gaps or races</td></tr>
+<tr><td>Cache or database</td><td data-label="What it does well">Current-state snapshots and queries</td><td data-label="What it does not combine">Sub-10&nbsp;ms p99 delivery across hundreds of thousands of updates per second to many filtered subscribers</td></tr>
+<tr><td>Custom glue</td><td data-label="What it does well">Bridges two stores after the fact</td><td data-label="What it does not combine">Deterministic reconnect: sequence bookmarks that resume without full reloads or duplicate application</td></tr>
 </tbody>
 </table></div>
 <p>Message queues alone do not expose snapshot-then-stream on one subscription. Caches do not give durable, ordered, low-latency fan-out per client filter. General-purpose databases are not tuned for the delivery shape dense trading and operations screens need. Volts targets that combined problem.</p>

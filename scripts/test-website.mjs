@@ -314,6 +314,18 @@ try {
   await page.locator(".recipe.is-current #csharp-unsubscribe").waitFor();
   assert.equal(await active.locator(".example-output").evaluate((el) => el.open), true);
   assert.match(await active.locator(".example-output pre").innerText(), /Panel stopped/);
+  await openChapter("why-volts");
+  assert.ok(await page.locator(".gap-compare-table").count() === 1);
+  assert.ok(
+    await page.locator(".gap-compare-table").evaluate(
+      (table) => table.scrollWidth <= table.clientWidth + 1,
+    ),
+    "gap comparison table should not clip horizontally on mobile",
+  );
+  assert.match(
+    await page.locator('.gap-compare-table td[data-label="What it does not combine"]').last().innerText(),
+    /Deterministic reconnect/,
+  );
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   assert.deepEqual(await page.context().cookies(), []);
   const storageKeys = await page.evaluate(() => Object.keys(localStorage));

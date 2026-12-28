@@ -899,6 +899,70 @@ h2:hover .anchor,
   max-width: 24vw
 }
 
+@media (max-width: 640px) {
+  .prose .tablewrap.gap-compare {
+    overflow: visible;
+    border: 0;
+    border-radius: 0;
+    margin: 19px 0 24px
+  }
+
+  .prose .gap-compare-table {
+    min-width: 0;
+    width: 100%;
+    display: block
+  }
+
+  .prose .gap-compare-table thead {
+    display: none
+  }
+
+  .prose .gap-compare-table tbody {
+    display: block
+  }
+
+  .prose .gap-compare-table tr {
+    display: block;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    margin-bottom: 12px;
+    background: var(--surface);
+    overflow: hidden
+  }
+
+  .prose .gap-compare-table tr:last-child {
+    margin-bottom: 0
+  }
+
+  .prose .gap-compare-table td {
+    display: block;
+    min-width: 0;
+    max-width: none;
+    padding: 11px 14px;
+    border-bottom: 1px solid var(--line)
+  }
+
+  .prose .gap-compare-table td:last-child {
+    border-bottom: 0
+  }
+
+  .prose .gap-compare-table td:first-child {
+    font-weight: 700;
+    background: var(--panel);
+    border-bottom: 1px solid var(--line)
+  }
+
+  .prose .gap-compare-table td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--muted);
+    margin-bottom: 6px;
+    letter-spacing: .02em
+  }
+}
+
 .codebox {
   margin: 16px 0 23px;
   background: #0b1017;
