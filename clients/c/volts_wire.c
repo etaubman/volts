@@ -78,11 +78,13 @@ void volts_wire_frame_init(volts_wire_frame *frame) {
 }
 
 void volts_wire_frame_release(volts_wire_frame *frame) {
-    if (!frame || frame->_wire_live != VOLTS_WIRE_FRAME_LIVE) {
+    if (!frame) {
         return;
     }
     free(frame->owned_extensions);
-    memset(frame, 0, sizeof(*frame));
+    frame->owned_extensions = NULL;
+    frame->extensions = NULL;
+    frame->extension_count = 0;
 }
 
 volts_wire_outcome volts_wire_decode(const uint8_t *data, size_t len, volts_wire_frame *frame) {
@@ -91,11 +93,7 @@ volts_wire_outcome volts_wire_decode(const uint8_t *data, size_t len, volts_wire
         g_last_error = VOLTS_WIRE_ERR_TOO_SHORT;
         return VOLTS_WIRE_ERROR;
     }
-    volts_wire_frame_release(frame);
-    if (frame->_wire_live != VOLTS_WIRE_FRAME_LIVE) {
-        memset(frame, 0, sizeof(*frame));
-    }
-    frame->_wire_live = VOLTS_WIRE_FRAME_LIVE;
+    memset(frame, 0, sizeof(*frame));
     if (len < VOLTS_WIRE_HEADER_LEN) {
         g_last_error = VOLTS_WIRE_ERR_TOO_SHORT;
         return VOLTS_WIRE_INCOMPLETE;
@@ -188,6 +186,7 @@ volts_wire_error volts_wire_decode_exact(const uint8_t *data, size_t len, volts_
     if (!data || !frame) {
         return VOLTS_WIRE_ERR_TOO_SHORT;
     }
+    memset(frame, 0, sizeof(*frame));
     if (len < VOLTS_WIRE_HEADER_LEN) {
         return VOLTS_WIRE_ERR_TOO_SHORT;
     }

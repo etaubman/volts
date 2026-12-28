@@ -64,49 +64,57 @@ int main(void) {
         }
 
         volts_wire_frame frame;
-        volts_wire_frame_init(&frame);
         if (strstr(tc->meta_json, "\"frames\":2")) {
             volts_wire_frame first;
-            volts_wire_frame_init(&first);
             if (volts_wire_decode((const uint8_t *)data, len, &first) != VOLTS_WIRE_OK ||
                 volts_wire_validate_payload(&first) != VOLTS_WIRE_ERR_NONE) {
                 fprintf(stderr, "FAIL %s concat first frame\n", tc->id);
+                volts_wire_frame_release(&first);
                 free(data);
                 return 1;
             }
             const size_t off = first.consumed;
+            volts_wire_frame_release(&first);
             if (volts_wire_decode((const uint8_t *)data + off, len - off, &frame) != VOLTS_WIRE_OK ||
                 volts_wire_validate_payload(&frame) != VOLTS_WIRE_ERR_NONE ||
                 frame.consumed != len - off) {
                 fprintf(stderr, "FAIL %s concat second frame\n", tc->id);
+                volts_wire_frame_release(&frame);
                 free(data);
                 return 1;
             }
+            volts_wire_frame_release(&frame);
         } else if (tc->expect_complete) {
             volts_wire_error err = volts_wire_decode_exact((const uint8_t *)data, len, &frame);
             if (err != VOLTS_WIRE_ERR_NONE) {
                 fprintf(stderr, "FAIL %s expected complete got %s\n", tc->id, volts_wire_error_name(err));
+                volts_wire_frame_release(&frame);
                 free(data);
                 return 1;
             }
             if (!header_field_matches(&frame, tc->meta_json)) {
                 fprintf(stderr, "FAIL %s header fields\n", tc->id);
+                volts_wire_frame_release(&frame);
                 free(data);
                 return 1;
             }
+            volts_wire_frame_release(&frame);
         } else {
             volts_wire_error err = volts_wire_decode_exact((const uint8_t *)data, len, &frame);
             if (err == VOLTS_WIRE_ERR_NONE) {
                 fprintf(stderr, "FAIL %s expected reject\n", tc->id);
+                volts_wire_frame_release(&frame);
                 free(data);
                 return 1;
             }
             if (strcmp(volts_wire_error_name(err), tc->error_code) != 0) {
                 fprintf(stderr, "FAIL %s expected %s got %s\n", tc->id, tc->error_code,
                         volts_wire_error_name(err));
+                volts_wire_frame_release(&frame);
                 free(data);
                 return 1;
             }
+            volts_wire_frame_release(&frame);
         }
         free(data);
         passed++;

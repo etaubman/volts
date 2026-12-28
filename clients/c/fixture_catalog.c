@@ -109,6 +109,38 @@ static int assert_frame(const volts_fixture_frame_expect *exp, const volts_wire_
     return 1;
 }
 
+/** Decode with a stack frame filled with 0xF1 (pattern-init regression). */
+int fixture_wire_pattern_regression(void) {
+    const char *path = "clients/fixtures/bin/valid/welcome_golden.bin";
+    size_t len = 0;
+    char *data = read_file(path, &len);
+    if (!data) {
+        fprintf(stderr, "FAIL pattern regression missing fixture\n");
+        return 0;
+    }
+    volts_wire_frame poisoned;
+    memset(&poisoned, 0xF1, sizeof(poisoned));
+    volts_wire_error err = volts_wire_decode_exact((const uint8_t *)data, len, &poisoned);
+    if (err != VOLTS_WIRE_ERR_NONE) {
+        fprintf(stderr, "FAIL pattern regression decode %s\n", volts_wire_error_name(err));
+        volts_wire_frame_release(&poisoned);
+        free(data);
+        return 0;
+    }
+    volts_wire_frame_release(&poisoned);
+    memset(&poisoned, 0xF1, sizeof(poisoned));
+    err = volts_wire_decode_exact((const uint8_t *)data, len, &poisoned);
+    if (err != VOLTS_WIRE_ERR_NONE) {
+        fprintf(stderr, "FAIL pattern regression second decode\n");
+        volts_wire_frame_release(&poisoned);
+        free(data);
+        return 0;
+    }
+    volts_wire_frame_release(&poisoned);
+    free(data);
+    return 1;
+}
+
 int fixture_catalog_run_all(void) {
     int passed = 0;
     const char *root = "clients/fixtures/";
@@ -126,7 +158,6 @@ int fixture_catalog_run_all(void) {
             size_t offset = 0;
             for (uint8_t fi = 0; fi < tc->frame_count; ++fi) {
                 volts_wire_frame frame;
-                volts_wire_frame_init(&frame);
                 if (volts_wire_decode((const uint8_t *)data + offset, len - offset, &frame) !=
                         VOLTS_WIRE_OK ||
                     volts_wire_validate_payload(&frame) != VOLTS_WIRE_ERR_NONE) {
@@ -151,7 +182,6 @@ int fixture_catalog_run_all(void) {
             }
         } else {
             volts_wire_frame frame;
-            volts_wire_frame_init(&frame);
             volts_wire_error err = volts_wire_decode_exact((const uint8_t *)data, len, &frame);
             if (err == VOLTS_WIRE_ERR_NONE ||
                 strcmp(volts_wire_error_name(err), tc->error_code) != 0) {

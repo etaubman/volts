@@ -11,7 +11,6 @@ extern "C" {
 #define VOLTS_WIRE_HEADER_LEN 40
 #define VOLTS_WIRE_MAJOR 1
 #define VOLTS_WIRE_MAX_PAYLOAD_BYTES 262144u
-#define VOLTS_WIRE_FRAME_LIVE 0xF1u
 
 typedef struct volts_wire_header {
     uint32_t total_len;
@@ -40,14 +39,16 @@ typedef struct volts_wire_frame {
     const uint8_t *payload;
     size_t payload_len;
     size_t consumed;
-    /** Set to {@link VOLTS_WIRE_FRAME_LIVE} after a successful decode path arms the frame. */
-    uint8_t _wire_live;
 } volts_wire_frame;
 
-/** Zero-initialize a frame before the first {@link volts_wire_decode} (optional if decode is used). */
+/** Zero the frame struct only (does not free heap extensions). */
 void volts_wire_frame_init(volts_wire_frame *frame);
 
-/** Frees extension storage allocated by {@link volts_wire_decode}. */
+/**
+ * Frees extension storage from the last successful {@link volts_wire_decode} on this frame.
+ * Safe when {@code owned_extensions} is NULL. Call when finished with a decoded frame, or
+ * before reusing the same {@link volts_wire_frame} for another decode (see {@link volts_wire_decode}).
+ */
 void volts_wire_frame_release(volts_wire_frame *frame);
 
 typedef enum volts_wire_outcome {
@@ -72,11 +73,19 @@ typedef enum volts_wire_error {
 
 const char *volts_wire_error_name(volts_wire_error err);
 
-/** Decode the first frame; set `frame->consumed` on success. */
-volts_wire_outcome volts_wire_decode(const uint8_t *data, size_t len, volts_wire_frame *frame);
+/**
+ * Decode the first frame into {@code out} (pure out-parameter).
+ * Always zero-initializes {@code *out} on entry without reading prior contents; stack garbage
+ * (including patterned fill) is safe. Call {@link volts_wire_frame_release} when done, or before
+ * decoding again into the same struct. Sets {@code out->consumed} on success.
+ */
+volts_wire_outcome volts_wire_decode(const uint8_t *data, size_t len, volts_wire_frame *out);
 
-/** Strict buffer size check plus payload validation for fixture files. */
-volts_wire_error volts_wire_decode_exact(const uint8_t *data, size_t len, volts_wire_frame *frame);
+/**
+ * Like {@link volts_wire_decode} with exact buffer length, then {@link volts_wire_validate_payload}.
+ * Zero-initializes {@code *frame} on entry (safe before {@link volts_wire_frame_release}).
+ */
+volts_wire_error volts_wire_decode_exact(const uint8_t *data, size_t len, volts_wire_frame *out);
 
 /** Structural JSON checks for the command carried in the header. */
 volts_wire_error volts_wire_validate_payload(const volts_wire_frame *frame);
