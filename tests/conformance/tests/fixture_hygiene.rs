@@ -108,7 +108,9 @@ fn versioned_expected_artifacts_match_manifest() {
     }
 
     for tracked in &manifest.tracked_jsonl {
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..").join(&tracked.path);
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(&tracked.path);
         let digest = sha256_file(&path);
         assert_eq!(
             digest, tracked.sha256,

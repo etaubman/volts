@@ -142,11 +142,8 @@ fn gate_supported_subset_contract() -> anyhow::Result<()> {
     assert!(!by_name["withDefault"].required && by_name["withDefault"].default.is_some());
     assert!(!by_name["nullable"].required && by_name["nullable"].nullable);
 
-    validate_record_json(
-        &json!({ "need": "x", "nullable": null }),
-        &semantics,
-    )
-    .map_err(|e| anyhow::anyhow!("X09 FAIL: semantics fixture: {e}"))?;
+    validate_record_json(&json!({ "need": "x", "nullable": null }), &semantics)
+        .map_err(|e| anyhow::anyhow!("X09 FAIL: semantics fixture: {e}"))?;
 
     Ok(())
 }

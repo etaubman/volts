@@ -183,5 +183,8 @@ fn unknown_subscription_id_returns_explicit_error() {
     let err = engine
         .subscribe_transitions("missing", 1, &mutation)
         .expect_err("unknown subscription");
-    assert_eq!(err, VoltsError::coded(ErrorCode::Denied, "unknown subscription", false));
+    assert_eq!(
+        err,
+        VoltsError::coded(ErrorCode::Denied, "unknown subscription", false)
+    );
 }

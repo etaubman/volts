@@ -404,7 +404,10 @@ mod tests {
         assert_eq!(restored.backlog_len(), 3);
         let claims = restored.claim_eligible("w", 1, 600, 10);
         assert_eq!(
-            claims.iter().map(|l| l.item_id.as_str()).collect::<Vec<_>>(),
+            claims
+                .iter()
+                .map(|l| l.item_id.as_str())
+                .collect::<Vec<_>>(),
             ["a", "c"]
         );
         let delayed = restored.backlog_snapshot();
