@@ -5857,7 +5857,7 @@ fn emit_change(
         ) {
             let dseq = slot.dseq;
             slot.dseq += 1;
-            let frame = change_frame(slot, dseq, change, key.clone());
+            let frame = change_frame(slot, dseq, change, key.clone()).with_priority(true);
             deliver(slot, frame, delivery);
             return;
         }

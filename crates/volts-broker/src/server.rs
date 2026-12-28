@@ -1856,6 +1856,8 @@ struct Session {
     my_sids: HashSet<String>,
     viewport_subs: HashSet<String>,
     sid_topics: HashMap<String, String>,
+    /// Subscriptions that use the session critical wire lane for marked priority frames.
+    sid_priority_wire: HashSet<String>,
     engines: HashMap<String, SharedEngine>,
     topic_intern: HashSet<Arc<str>>,
     run_topic: Option<Arc<str>>,
@@ -2017,6 +2019,7 @@ pub(crate) async fn handle_socket(ws: WsStream, state: AppState) {
         my_sids: HashSet::new(),
         viewport_subs: HashSet::new(),
         sid_topics: HashMap::new(),
+        sid_priority_wire: HashSet::new(),
         engines: HashMap::new(),
         topic_intern: HashSet::new(),
         run_topic: None,
@@ -2540,12 +2543,26 @@ impl Session {
         json!({"op":"ERROR","rid":rid,"code":"BAD_SCHEMA","retryable":false,"message":message})
     }
 
-    fn session_wire_sink(&self, protected_only: bool) -> SessionWireSink {
+    fn session_wire_sink(&self, priority_lane: bool, protected_only: bool) -> SessionWireSink {
         if protected_only {
             SessionWireSink::single(self.critical_tx.clone())
-        } else {
+        } else if priority_lane {
             SessionWireSink::with_priority(self.delivery_tx.clone(), self.critical_tx.clone())
+        } else {
+            SessionWireSink::single(self.delivery_tx.clone())
         }
+    }
+
+    fn subscription_needs_priority_wire_sink(opts: &SubscribeOptions, protected: bool) -> bool {
+        !protected
+            && opts.conflation_scope == ConflationScope::ReplaceableState
+            && matches!(opts.delivery, DeliveryMode::LatestOnly { .. })
+    }
+
+    fn session_wire_sink_for_sid(&self, sid: &str, protected_only: bool) -> SessionWireSink {
+        let priority_lane = !protected_only
+            && (self.viewport_subs.contains(sid) || self.sid_priority_wire.contains(sid));
+        self.session_wire_sink(priority_lane, protected_only)
     }
 
     fn batch_sink_eligible(&self, topic: &str) -> bool {
@@ -2674,7 +2691,10 @@ impl Session {
             if let Some(eng) = self.state.topics.existing(Some(&topic)) {
                 let mut guard = eng.write().await;
                 lane.fence_legacy_only();
-                guard.replace_delivery_sink(sid, DeliverySink::Wire(self.session_wire_sink(false)));
+                guard.replace_delivery_sink(
+                    sid,
+                    DeliverySink::Wire(self.session_wire_sink_for_sid(sid, false)),
+                );
             }
         }
         lane.set_session_ring_producer(false);
@@ -2753,6 +2773,7 @@ impl Session {
                 }
                 self.my_sids.remove(sid);
                 self.sid_topics.remove(sid);
+                self.sid_priority_wire.remove(sid);
                 self.catching_up.retain(|c| c.sid != *sid);
             }
             let gone: HashSet<&str> = revoked.iter().map(|(sid, _, _)| sid.as_str()).collect();
@@ -4184,6 +4205,7 @@ impl Session {
                         retire_subscription_wire_identity(&sid, epoch);
                         self.my_sids.remove(&sid);
                         self.sid_topics.remove(&sid);
+                        self.sid_priority_wire.remove(&sid);
                         self.catching_up.retain(|c| c.sid != sid);
                         self.feed_value(&end).await;
                         self.feed_value(&json!({"op":"ACK","rid":rid})).await;
@@ -4662,8 +4684,9 @@ impl Session {
                 }
             }
         }
+        let priority_wire = Self::subscription_needs_priority_wire_sink(&opts, protected);
         let sink = if protected {
-            DeliverySink::Wire(self.session_wire_sink(true))
+            DeliverySink::Wire(self.session_wire_sink(false, true))
         } else if live_batch_ok && self.batch_sink_eligible(&topic) {
             DeliverySink::WireQueue(
                 self.batch_handoff
@@ -4673,7 +4696,7 @@ impl Session {
                     .clone(),
             )
         } else {
-            DeliverySink::Wire(self.session_wire_sink(false))
+            DeliverySink::Wire(self.session_wire_sink(priority_wire, false))
         };
         let begun = {
             let mut eng = engine.write().await;
@@ -4695,6 +4718,9 @@ impl Session {
         };
         self.my_sids.insert(sid.clone());
         self.sid_topics.insert(sid.clone(), topic.clone());
+        if priority_wire {
+            self.sid_priority_wire.insert(sid.clone());
+        }
         let frames = self.send_pending(frames).await;
         self.state
             .counters
@@ -4789,6 +4815,7 @@ impl Session {
             Err(e) => {
                 self.my_sids.remove(&c.sid);
                 self.sid_topics.remove(&c.sid);
+                self.sid_priority_wire.remove(&c.sid);
                 self.feed_value(&volts_error_frame(&c.rid, &e)).await;
                 self.flush().await;
             }
@@ -5185,7 +5212,7 @@ impl Session {
         let delivery_sid: Arc<str> = Arc::from(sub_id.as_str());
         let epoch = 1u32;
         let wire = SubscriptionWireIdentity::new(sid_json.clone(), delivery_sid.clone(), epoch);
-        let sink = DeliverySink::Wire(self.session_wire_sink(false));
+        let sink = DeliverySink::Wire(self.session_wire_sink(true, false));
         if let Err(message) = registry.subscribe(
             sub_id.clone(),
             spec.clone(),
