@@ -21,6 +21,7 @@ sha2 = { workspace = true }
 hex = { workspace = true }
 clap = { workspace = true }
 anyhow = { workspace = true }
+ureq = { version = "2.10", features = ["json"] }
 prost = { version = "0.13", features = ["derive"] }
 arrow = { version = "54", default-features = false, features = ["ipc"] }
 parquet = { version = "54", default-features = false, features = ["arrow", "snap"] }
