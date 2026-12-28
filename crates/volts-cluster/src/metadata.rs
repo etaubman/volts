@@ -29,6 +29,9 @@ pub struct ClusterMetadataV2 {
     pub voters: Vec<NodeId>,
     #[serde(default)]
     pub joint_voters: Option<Vec<NodeId>>,
+    /// Target voter set (`C_new`) while `joint_voters` is active.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transition_target: Option<Vec<NodeId>>,
     pub partition_generations: Vec<PartitionGeneration>,
     pub migration: Option<GenerationMigration>,
 }
@@ -64,6 +67,7 @@ impl ClusterMetadata {
             cluster_epoch: 1,
             voters,
             joint_voters: None,
+            transition_target: None,
             partition_generations: vec![PartitionGeneration {
                 partition: 0,
                 generation: 1,
@@ -90,6 +94,7 @@ pub fn migrate_v1_to_v2(v1: ClusterMetadataV1) -> ClusterMetadataV2 {
         cluster_epoch: v1.cluster_epoch,
         voters: v1.voters,
         joint_voters: None,
+        transition_target: None,
         partition_generations: v1.partition_generations,
         migration: None,
     }

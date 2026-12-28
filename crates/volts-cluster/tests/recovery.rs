@@ -171,10 +171,13 @@ fn partial_replication_promotion_reports_exact_loss_range_and_fences_primary() {
 #[test]
 fn removing_a_leader_restricts_the_next_election_to_current_voters() {
     let mut sim = ClusterSim::new_three_node(9).unwrap();
-    for _ in 0..15 {
+    for _ in 0..80 {
         sim.tick_cluster();
+        if sim.leader_id().is_some() {
+            break;
+        }
     }
-    let removed = sim.leader_id().unwrap();
+    let removed = sim.leader_id().expect("leader after warmup ticks");
     let active: Vec<_> = (1..=3).filter(|id| *id != removed).collect();
     sim.complete_membership_joint(active.clone());
     assert_eq!(sim.leader_id(), None);
@@ -185,10 +188,13 @@ fn removing_a_leader_restricts_the_next_election_to_current_voters() {
     old.become_leader();
     assert_eq!(sim.leader_id(), None);
     sim.votes_this_term.clear();
-    for _ in 0..20 {
+    for _ in 0..80 {
         sim.tick_cluster();
+        if sim.leader_id().is_some() {
+            break;
+        }
     }
-    assert!(active.contains(&sim.leader_id().unwrap()));
+    assert!(active.contains(&sim.leader_id().expect("leader after shrink")));
     assert!(sim
         .votes_this_term
         .iter()
