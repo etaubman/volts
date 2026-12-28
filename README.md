@@ -28,7 +28,12 @@ UPSERT rust-… at 1 {"filled":"0",…}
 
 ## Choose a client
 
-Each SDK has five [runnable examples](examples/README.md). Pick a language for setup and API details, or open a program to see the whole exchange. All seven clients use JSON over WebSocket.
+Each SDK has five [runnable examples](examples/README.md). Pick a language for setup and API details, or open a program to see the whole exchange. All seven clients use JSON over WebSocket. The [client capability matrix](docs/CLIENT_CAPABILITY_MATRIX.md) explains which languages ship a full multiplexed session versus decode-only or fixture harness tooling.
+
+| Overview | |
+|---|---|
+| [All SDK paths](clients/README.md) | Directory index with session tiers |
+| [Capability matrix](docs/CLIENT_CAPABILITY_MATRIX.md) | Wire features, reconnect, and test coverage per language |
 
 | SDK | Example | Additional tools |
 |---|---|---|

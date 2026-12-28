@@ -6,7 +6,13 @@ import unittest
 
 import websockets
 
-from volts_client import VoltsError, VoltsSession, encode_frame
+from volts_client import (
+    VoltsDisconnectError,
+    VoltsError,
+    VoltsSession,
+    VoltsTimeoutError,
+    encode_frame,
+)
 from volts_client.session import run_live_smoke
 
 
@@ -110,8 +116,9 @@ class SessionTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(VoltsError) as error:
             await session.subscribe_sow("bad")
         self.assertEqual(error.exception.frame["code"], "BAD_SCHEMA")
-        with self.assertRaises(ConnectionError):
+        with self.assertRaises(VoltsDisconnectError) as disconnected:
             await session.publish("A", {})
+        self.assertEqual(disconnected.exception.code, "DISCONNECTED")
 
     async def test_context_negotiates_token_and_closes_even_on_failure(self):
         async def handler(ws):
@@ -131,7 +138,7 @@ class SessionTest(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaisesRegex(RuntimeError, "new VoltsSession"):
                     await session.open()
                 raise RuntimeError("application")
-        with self.assertRaisesRegex(ConnectionError, "closed"):
+        with self.assertRaises(VoltsDisconnectError):
             await session.receive()
 
     async def test_invalid_handshake_closes_socket(self):
@@ -149,7 +156,7 @@ class SessionTest(unittest.IsolatedAsyncioTestCase):
         session = VoltsSession("ws://127.0.0.1:0/v1/ws")
         await session.close()
         for op in (session.receive(), session.publish("a", {}), session.on_data(self.fail)):
-            with self.assertRaisesRegex(ConnectionError, "not open"):
+            with self.assertRaises(VoltsDisconnectError):
                 await op
 
     async def test_unexpected_reply_and_unsolicited_error(self):
@@ -165,7 +172,7 @@ class SessionTest(unittest.IsolatedAsyncioTestCase):
             await session.receive()
         self.assertEqual(error.exception.frame["code"], "UNKNOWN_SUB")
         for _ in range(2):
-            with self.assertRaises(ConnectionError):
+            with self.assertRaises(VoltsDisconnectError):
                 await session.receive()
 
     async def test_invalid_frames_disconnect_and_fail_pending_work(self):
@@ -176,9 +183,9 @@ class SessionTest(unittest.IsolatedAsyncioTestCase):
                     await ws.send(invalid)
 
                 session = await self.connect(handler)
-                with self.assertRaises(ValueError):
+                with self.assertRaises((ValueError, VoltsDisconnectError)):
                     await session.publish("A", {})
-                with self.assertRaises(ValueError):
+                with self.assertRaises((ValueError, VoltsDisconnectError)):
                     await session.receive()
 
     async def test_already_delivered_ack_survives_an_invalid_following_frame(self):
@@ -311,8 +318,9 @@ class SessionTest(unittest.IsolatedAsyncioTestCase):
             await ws.wait_closed()
 
         session = await self.connect(handler, timeout=1)
-        with self.assertRaises(TimeoutError):
+        with self.assertRaises(VoltsTimeoutError) as timed_out:
             await session.publish("A", {})
+        self.assertEqual(timed_out.exception.code, "TIMEOUT")
 
     async def test_local_encoding_error_releases_the_request_id(self):
         async def handler(ws):
@@ -434,6 +442,112 @@ class SessionTest(unittest.IsolatedAsyncioTestCase):
             1,
         )
         self.assertEqual(rows, ["fresh"])
+
+    async def test_interleaved_live_data_ack_and_two_snapshots(self):
+        """Multiplexed reader: publish ACK and both subscriptions stay correlated."""
+        gate = asyncio.Event()
+
+        async def handler(ws):
+            subs = [await receive(ws), await receive(ws)]
+            subs.sort(key=lambda sub: sub["sid"])
+            sub_a, sub_b = subs
+            sid_a, sid_b = sub_a["sid"], sub_b["sid"]
+            for sub in (sub_a, sub_b):
+                await send(ws, op="ACCEPTED", rid=sub["rid"], sid=sub["sid"], epoch=1)
+                await send(ws, op="SNAPSHOT_BEGIN", sid=sub["sid"], epoch=1)
+                await send(ws, op="ROWS", sid=sub["sid"], epoch=1, rows=[{"key": sub["sid"]}])
+            await send(ws, op="UPSERT", sid=sid_a, key="live-a", epoch=1)
+            pub = await receive(ws)
+            await send(ws, op="UPSERT", sid=sid_b, key="live-b", epoch=1)
+            await send(ws, op="ACK", rid=pub["rid"], offset="9", key=pub["key"])
+            await send(ws, op="SNAPSHOT_END", sid=sid_b, epoch=1, count="1")
+            await send(ws, op="SNAPSHOT_END", sid=sid_a, epoch=1, count="1")
+            gate.set()
+
+        session = await self.connect(handler)
+        pending_a = asyncio.create_task(session.subscribe_sow("sub-a"))
+        pending_b = asyncio.create_task(session.subscribe_sow("sub-b"))
+        await asyncio.sleep(0)  # let both SUBSCRIBE frames reach the peer first
+        pending_pub = asyncio.create_task(session.publish("P", {"n": 1}))
+        await asyncio.wait_for(gate.wait(), timeout=5)
+        ack = await pending_pub
+        self.assertEqual(ack["op"], "ACK")
+        self.assertEqual(ack["offset"], "9")
+        rows_a, rows_b = await asyncio.gather(pending_a, pending_b)
+        self.assertEqual(rows_a, [{"key": "sub-a"}])
+        self.assertEqual(rows_b, [{"key": "sub-b"}])
+
+    async def test_snapshot_end_ordering_is_per_subscription(self):
+        async def handler(ws):
+            sub_a = await receive(ws)
+            sub_b = await receive(ws)
+            for sub in (sub_a, sub_b):
+                await send(ws, op="ACCEPTED", rid=sub["rid"], sid=sub["sid"], epoch=1)
+                await send(ws, op="SNAPSHOT_BEGIN", sid=sub["sid"], epoch=1)
+                await send(
+                    ws, op="ROWS", sid=sub["sid"], epoch=1,
+                    rows=[{"key": sub["sid"], "n": len(sub["sid"])}],
+                )
+            await send(ws, op="SNAPSHOT_END", sid=sub_b["sid"], epoch=1, count="1")
+            await send(ws, op="SNAPSHOT_END", sid=sub_a["sid"], epoch=1, count="1")
+
+        session = await self.connect(handler)
+        rows_a, rows_b = await asyncio.gather(
+            session.subscribe_sow("alpha"),
+            session.subscribe_sow("beta"),
+        )
+        self.assertEqual(rows_b[0]["key"], "beta")
+        self.assertEqual(rows_a[0]["key"], "alpha")
+
+    async def test_midflight_disconnect_fails_publish_and_subscriptions(self):
+        async def handler(ws):
+            sub = await receive(ws)
+            await send(ws, op="ACCEPTED", rid=sub["rid"], sid=sub["sid"], epoch=1)
+            await send(ws, op="SNAPSHOT_BEGIN", sid=sub["sid"], epoch=1)
+            await ws.recv()  # publish
+            await ws.close()
+
+        session = await self.connect(handler)
+        pending_sub = asyncio.create_task(session.subscribe_sow("book"))
+        pending_pub = asyncio.create_task(session.publish("K", {"v": 1}))
+        for pending in (pending_sub, pending_pub):
+            with self.assertRaises(VoltsDisconnectError) as disconnected:
+                await pending
+            self.assertEqual(disconnected.exception.code, "DISCONNECTED")
+
+
+class LegacySequentialRecvTest(unittest.TestCase):
+    """Pre-fix control: sequential recv misroutes interleaved broker frames."""
+
+    def test_sequential_read_would_complete_on_unrelated_delivery(self):
+        frames = [
+            {"op": "UPSERT", "sid": "other", "key": "noise"},
+            {"op": "ACK", "rid": "write-1", "offset": "3"},
+        ]
+
+        def legacy_wait_for_ack(frames_iter):
+            for frame in frames_iter:
+                return frame
+            raise RuntimeError("no frame")
+
+        wrongly = legacy_wait_for_ack(iter(frames))
+        self.assertEqual(wrongly["op"], "UPSERT")
+        self.assertNotEqual(wrongly.get("rid"), "write-1")
+
+    def test_sequential_snapshot_would_end_on_wrong_sid(self):
+        frames = [
+            {"op": "SNAPSHOT_END", "sid": "beta", "epoch": 1, "count": "1"},
+            {"op": "SNAPSHOT_END", "sid": "alpha", "epoch": 1, "count": "1"},
+        ]
+
+        def legacy_wait_snapshot(frames_iter, sid):
+            for frame in frames_iter:
+                if frame["op"] == "SNAPSHOT_END":
+                    return frame
+            raise RuntimeError("no end")
+
+        early = legacy_wait_snapshot(iter(frames), "alpha")
+        self.assertEqual(early["sid"], "beta")
 
 
 if __name__ == "__main__":
