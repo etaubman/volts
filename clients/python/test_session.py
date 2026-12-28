@@ -515,6 +515,109 @@ class SessionTest(unittest.IsolatedAsyncioTestCase):
                 await pending
             self.assertEqual(disconnected.exception.code, "DISCONNECTED")
 
+    async def test_snapshot_rows_complete_only_on_matching_end_with_interleaved_traffic(self):
+        async def handler(ws):
+            sub = await receive(ws)
+            sid = sub["sid"]
+            other = "other-sub"
+            await send(ws, op="ACCEPTED", rid=sub["rid"], sid=sid, epoch=1)
+            await send(ws, op="SNAPSHOT_BEGIN", sid=sid, epoch=1)
+            await send(ws, op="ROWS", sid=sid, epoch=1, rows=[{"key": "r0"}])
+            await send(ws, op="SNAPSHOT_END", sid=other, epoch=1, count="0")
+            await send(ws, op="ROWS", sid=sid, epoch=1, rows=[{"key": "r1"}])
+            await send(ws, op="UPSERT", sid=other, key="noise", epoch=1)
+            await send(ws, op="SNAPSHOT_END", sid=sid, epoch=1, count="2")
+
+        session = await self.connect(handler)
+        rows = await session.subscribe_sow("target")
+        self.assertEqual(rows, [{"key": "r0"}, {"key": "r1"}])
+
+    async def test_missing_snapshot_end_hits_deadline_despite_unrelated_traffic(self):
+        hold = asyncio.Event()
+
+        async def handler(ws):
+            sub = await receive(ws)
+            sid = sub["sid"]
+            await send(ws, op="ACCEPTED", rid=sub["rid"], sid=sid, epoch=1)
+            await send(ws, op="SNAPSHOT_BEGIN", sid=sid, epoch=1)
+            await send(ws, op="ROWS", sid=sid, epoch=1, rows=[{"key": "partial"}])
+            index = 0
+            while not hold.is_set():
+                await send(ws, op="UPSERT", sid="noise", key=str(index))
+                index += 1
+                await asyncio.sleep(0.02)
+
+        session = await self.connect(handler, timeout=1)
+        with self.assertRaises(VoltsTimeoutError) as timed_out:
+            await session.subscribe_sow("book")
+        error = timed_out.exception
+        self.assertEqual(error.code, "TIMEOUT")
+        self.assertEqual(error.op, "SNAPSHOT_END")
+        self.assertEqual(error.sid, "book")
+        self.assertEqual(error.stage, "rows")
+        self.assertIsNotNone(error.deadline)
+        hold.set()
+
+    async def test_mid_snapshot_disconnect_carries_partial_row_metadata(self):
+        async def handler(ws):
+            sub = await receive(ws)
+            sid = sub["sid"]
+            await send(ws, op="ACCEPTED", rid=sub["rid"], sid=sid, epoch=1)
+            await send(ws, op="SNAPSHOT_BEGIN", sid=sid, epoch=1)
+            await send(ws, op="ROWS", sid=sid, epoch=1, rows=[{"key": "A"}, {"key": "B"}])
+            await ws.close()
+
+        session = await self.connect(handler)
+        with self.assertRaises(VoltsDisconnectError) as disconnected:
+            await session.subscribe_sow("book")
+        error = disconnected.exception
+        self.assertEqual(error.sid, "book")
+        self.assertEqual(error.stage, "rows")
+        self.assertEqual(error.rows_received, 2)
+        self.assertEqual(error.op, "SNAPSHOT_END")
+
+    async def test_mid_command_disconnect_carries_rid_and_stage(self):
+        async def handler(ws):
+            await receive(ws)
+            await ws.close()
+
+        session = await self.connect(handler)
+        with self.assertRaises(VoltsDisconnectError) as disconnected:
+            await session.publish("K", {"v": 1}, rid="write-9")
+        error = disconnected.exception
+        self.assertEqual(error.op, "ACK")
+        self.assertEqual(error.rid, "write-9")
+        self.assertIsNone(error.sid)
+
+    async def test_timeout_and_disconnect_leave_reader_and_tasks_settled(self):
+        hold = asyncio.Event()
+
+        async def handler_timeout(ws):
+            sub = await receive(ws)
+            await send(ws, op="ACCEPTED", rid=sub["rid"], sid=sub["sid"], epoch=1)
+            await send(ws, op="SNAPSHOT_BEGIN", sid=sub["sid"], epoch=1)
+            await hold.wait()
+
+        session = await self.connect(handler_timeout, timeout=1)
+        with self.assertRaises(VoltsTimeoutError):
+            await session.subscribe_sow("book")
+        hold.set()
+        await session.close()
+        self.assertTrue(session._reader.done())
+
+        async def handler_disconnect(ws):
+            sub = await receive(ws)
+            await send(ws, op="ACCEPTED", rid=sub["rid"], sid=sub["sid"], epoch=1)
+            await ws.close()
+
+        session = await self.connect(handler_disconnect)
+        with self.assertRaises(VoltsDisconnectError):
+            await session.subscribe_sow("book")
+        await session.close()
+        self.assertTrue(session._reader.done())
+        self.assertEqual(session._pending, {})
+        self.assertEqual(session._snapshots, {})
+
 
 class LegacySequentialRecvTest(unittest.TestCase):
     """Pre-fix control: sequential recv misroutes interleaved broker frames."""
