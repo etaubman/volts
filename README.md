@@ -7,7 +7,7 @@
 
 Volts is a Rust messaging and live state engine. Get the latest document for each key, then follow changes on the same subscription. A trading screen can load every working order, apply partial fills and remove completed orders from the screen while the broker keeps the final records.
 
-[User guide](https://volts.ethantaubman.com/) · [Message lab](https://volts.ethantaubman.com/#lab) · [SDK examples](examples/README.md) · [Documentation](docs/README.md) · [Operations](docs/operations/README.md)
+[User guide](https://volts.ethantaubman.com/) · [Roadmap](ROADMAP.md) · [Message lab](https://volts.ethantaubman.com/#lab) · [SDK examples](examples/README.md) · [Documentation](docs/README.md) · [Operations](docs/operations/README.md)
 
 ## Run your first order
 

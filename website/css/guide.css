@@ -3324,19 +3324,22 @@ body[data-page=home] main {
 
 .globalnav {
   display: flex;
-  gap: 4px 20px;
-  flex-wrap: wrap;
+  gap: 4px clamp(8px, 1.1vw, 14px);
+  flex-wrap: nowrap;
   align-items: center;
-  font-size: 14px;
-  margin-left: clamp(8px, 2vw, 28px);
+  font-size: 13px;
+  margin-left: clamp(6px, 1.2vw, 18px);
+  min-width: 0;
+  flex: 0 1 auto;
 }
 
 .globalnav a {
   text-decoration: none;
   color: var(--muted);
-  padding: 6px 4px;
+  padding: 6px 2px;
   border-radius: var(--radius);
   transition: color 120ms ease, background 120ms ease;
+  white-space: nowrap;
 }
 
 .globalnav a:hover,
@@ -3503,11 +3506,56 @@ body[data-page=home] main {
   .globalnav {
     display: none;
   }
+}
 
-  body.menu-open .globalnav {
+@media (max-width: 930px) {
+  body.menu-open[data-page=home] .globalnav {
     display: flex;
     flex-direction: column;
-    margin: 12px 0 0;
+    align-items: stretch;
+    position: fixed;
+    top: var(--top);
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 210;
+    background: var(--bg);
+    padding: 18px 22px 32px;
+    margin: 0;
+    gap: 2px;
+    overflow-y: auto;
+    font-size: 15px;
+  }
+
+  body.menu-open[data-page=home] .globalnav a {
+    padding: 12px 14px;
+  }
+
+  body.menu-open:not([data-page=home]) .globalnav {
+    display: none;
+  }
+
+  body.menu-open:not([data-page=home]) .rail {
+    z-index: 210;
+  }
+}
+
+@media (min-width: 931px) and (max-width: 1440px) {
+  #search span {
+    display: none;
+  }
+
+  #search kbd {
+    display: none;
+  }
+
+  .globalnav {
+    gap: 4px 8px;
+    font-size: 12px;
+  }
+
+  .toptools {
+    padding: 0 12px 0 16px;
   }
 }
 

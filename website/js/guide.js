@@ -262,6 +262,7 @@
       recovery: 'architecture',
       guarantees: 'architecture',
       performance: 'performance',
+      roadmap: 'roadmap',
       quickstart: 'documentation',
       'first-order': 'documentation',
       concepts: 'documentation',
