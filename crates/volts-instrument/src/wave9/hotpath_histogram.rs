@@ -28,8 +28,7 @@ pub fn assert_stage_zero_heap(
     if !measured_thread_allocator_active() {
         return Ok(());
     }
-    assert_zero_heap_on_thread(sample)
-        .map_err(|e| format!("{stage:?} {e}"))
+    assert_zero_heap_on_thread(sample).map_err(|e| format!("{stage:?} {e}"))
 }
 
 #[derive(Debug, Default)]
@@ -137,7 +136,9 @@ mod tests {
         let mut recorder = StageRecorder::with_capacity(4);
         let heap = recorder.record_measured(|| {
             for i in 0..256 {
-                route.route_one(&FixedSchemaMessage::encode(i % 32)).unwrap();
+                route
+                    .route_one(&FixedSchemaMessage::encode(i % 32))
+                    .unwrap();
             }
         });
         assert_stage_zero_heap(&heap, HotPathStage::Publish).unwrap();

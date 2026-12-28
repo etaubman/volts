@@ -70,11 +70,6 @@ mod tests {
 
     #[test]
     fn demo_and_broker_flags_conflict() {
-        assert!(DataMode::resolve(
-            Some("http://127.0.0.1:9100".into()),
-            true,
-            true
-        )
-        .is_err());
+        assert!(DataMode::resolve(Some("http://127.0.0.1:9100".into()), true, true).is_err());
     }
 }

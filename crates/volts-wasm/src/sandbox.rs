@@ -55,18 +55,13 @@ struct ModuleCache {
 }
 
 impl ModuleCache {
-    fn get_or_compile(
-        &mut self,
-        engine: &Engine,
-        wasm: &[u8],
-    ) -> Result<Module, SandboxError> {
+    fn get_or_compile(&mut self, engine: &Engine, wasm: &[u8]) -> Result<Module, SandboxError> {
         let key = wasm.to_vec();
         if let Some(module) = self.modules.get(&key) {
             return Ok(module.clone());
         }
 
-        let module =
-            Module::new(engine, wasm).map_err(|e| SandboxError::Compile(e.to_string()))?;
+        let module = Module::new(engine, wasm).map_err(|e| SandboxError::Compile(e.to_string()))?;
         if self.modules.len() >= MAX_CACHED_MODULES {
             if let Some(evicted) = self.order.pop_front() {
                 self.modules.remove(&evicted);

@@ -371,7 +371,9 @@ impl WorkQueue {
             if !self.lease_expiry.contains_key(&lease.item_id) {
                 self.schedule_expiry(
                     &lease.item_id,
-                    lease.leased_at_ns.saturating_add(self.config.visibility_timeout_ns),
+                    lease
+                        .leased_at_ns
+                        .saturating_add(self.config.visibility_timeout_ns),
                 );
             }
         }
@@ -594,7 +596,10 @@ mod tests {
         let mut r = WorkQueue::restore(snap, cfg);
         let at_ready = r.receive("c", 1, now, 10);
         assert_eq!(
-            at_ready.iter().map(|l| l.item_id.as_str()).collect::<Vec<_>>(),
+            at_ready
+                .iter()
+                .map(|l| l.item_id.as_str())
+                .collect::<Vec<_>>(),
             ["high", "soon", "low"]
         );
         let at_mid = r.receive("c", 1, now + 50, 10);

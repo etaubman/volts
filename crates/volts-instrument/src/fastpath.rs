@@ -4,7 +4,8 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::alloc::{
-    assert_zero_heap_on_thread, measure_on_thread, measured_thread_allocator_active, AllocationStats,
+    assert_zero_heap_on_thread, measure_on_thread, measured_thread_allocator_active,
+    AllocationStats,
 };
 
 #[derive(Debug, Clone, Copy, thiserror::Error)]
@@ -198,7 +199,12 @@ pub fn verify_x01() -> anyhow::Result<()> {
     verify_route(100_000, 10_000_000)
 }
 
-fn verify_steady_route_heap(route: &mut FastRoute, warmup: u64, events: u64, label: &str) -> anyhow::Result<()> {
+fn verify_steady_route_heap(
+    route: &mut FastRoute,
+    warmup: u64,
+    events: u64,
+    label: &str,
+) -> anyhow::Result<()> {
     for warm in 0..warmup {
         let msg = FixedSchemaMessage::encode(warm % 4096);
         let _ = route.route_one(&msg);
@@ -225,7 +231,11 @@ fn verify_steady_route_heap(route: &mut FastRoute, warmup: u64, events: u64, lab
     Ok(())
 }
 
-fn verify_fanout_route_heap(fanout: &mut FastRoute, warmup: u64, events: u64) -> anyhow::Result<()> {
+fn verify_fanout_route_heap(
+    fanout: &mut FastRoute,
+    warmup: u64,
+    events: u64,
+) -> anyhow::Result<()> {
     for warm in 0..warmup {
         let _ = fanout.route_one(&FixedSchemaMessage::encode(warm % 32));
     }
@@ -245,7 +255,10 @@ fn verify_fanout_route_heap(fanout: &mut FastRoute, warmup: u64, events: u64) ->
     Ok(())
 }
 
-fn heap_gate_or_skip(heap: &crate::alloc::MeasuredThreadSnapshot, label: &str) -> anyhow::Result<()> {
+fn heap_gate_or_skip(
+    heap: &crate::alloc::MeasuredThreadSnapshot,
+    label: &str,
+) -> anyhow::Result<()> {
     if !measured_thread_allocator_active() {
         return Ok(());
     }

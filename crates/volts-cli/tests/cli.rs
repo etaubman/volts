@@ -319,7 +319,10 @@ fn serve_admin(stream: &mut TcpStream) {
 
 #[test]
 fn demo_mode_is_marked_in_json_and_human_outputs() {
-    assert_eq!(json_output(&["--demo", "explain", "SELECT COUNT(*)"])["mode"], "demo");
+    assert_eq!(
+        json_output(&["--demo", "explain", "SELECT COUNT(*)"])["mode"],
+        "demo"
+    );
     assert_eq!(json_output(&["query", GROUPED])["mode"], "demo");
     assert_demo_header(&stdout(&["--demo", "topics"]));
 }
@@ -329,10 +332,7 @@ fn broker_mode_reads_live_admin_routes() {
     let mock = MockAdmin::spawn();
     let base = mock.url();
     let topic_out = stdout(&["--admin-url", &base, "topics"]);
-    assert!(
-        topic_out.starts_with("mode: broker\n"),
-        "{topic_out:?}"
-    );
+    assert!(topic_out.starts_with("mode: broker\n"), "{topic_out:?}");
     assert!(topic_out.contains("broker_orders"));
     assert!(!topic_out.contains("desk_totals"));
 
@@ -352,12 +352,7 @@ fn broker_mode_fails_cleanly_when_unreachable_without_sample_substitution() {
     );
     let err = String::from_utf8(
         Command::new(env!("CARGO_BIN_EXE_volts-cli"))
-            .args([
-                "--admin-url",
-                "http://127.0.0.1:1",
-                "query",
-                GROUPED,
-            ])
+            .args(["--admin-url", "http://127.0.0.1:1", "query", GROUPED])
             .output()
             .unwrap()
             .stderr,
@@ -371,12 +366,7 @@ fn broker_mode_fails_cleanly_when_unreachable_without_sample_substitution() {
 #[test]
 fn demo_and_broker_flags_are_mutually_exclusive() {
     rejects(
-        &[
-            "--demo",
-            "--admin-url",
-            "http://127.0.0.1:9100",
-            "topics",
-        ],
+        &["--demo", "--admin-url", "http://127.0.0.1:9100", "topics"],
         2,
         "cannot be used",
     );

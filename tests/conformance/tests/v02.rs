@@ -24,8 +24,7 @@ struct V02Expected {
 
 fn load_v02_expected(seed: u64) -> V02Expected {
     let path = expected_root().join(format!("v02-seed{seed}.json"));
-    let raw =
-        fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+    let raw = fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
     serde_json::from_str(&raw).expect("v02 expected json")
 }
 
