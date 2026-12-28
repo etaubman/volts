@@ -13,6 +13,9 @@ pub struct WorkQueueSnapshot {
     pub acknowledged: HashSet<String>,
     #[serde(default)]
     pub pending: Vec<QueueItem>,
+    /// Full queue records for items currently leased (not present in `pending`).
+    #[serde(default)]
+    pub in_flight: Vec<QueueItem>,
     pub dlq: Vec<QueueItem>,
     pub attempts: HashMap<String, u32>,
     pub ack_tokens: HashSet<String>,
@@ -88,6 +91,8 @@ pub struct WorkQueue {
     dead_consumers: HashSet<String>,
     stats: WorkQueueStats,
     mutation_epoch: u64,
+    /// Authoritative metadata for every non-acked item (pending, leased, or retrying).
+    item_registry: HashMap<String, QueueItem>,
 }
 
 impl WorkQueue {
@@ -104,6 +109,7 @@ impl WorkQueue {
             dead_consumers: HashSet::new(),
             stats: WorkQueueStats::default(),
             mutation_epoch: 0,
+            item_registry: HashMap::new(),
         }
     }
 
@@ -163,6 +169,7 @@ impl WorkQueue {
         self.bump_mutation_epoch();
         item.attempts = *self.item_attempts.get(&item.id).unwrap_or(&0);
         self.stats.enqueued += 1;
+        self.item_registry.insert(item.id.clone(), item.clone());
         self.inner.enqueue(item);
     }
 
@@ -215,6 +222,7 @@ impl WorkQueue {
         self.bump_mutation_epoch();
         self.clear_lease_tracking(consumer, item_id);
         self.ack_tokens.insert(token);
+        self.item_registry.remove(item_id);
         self.stats.acked += 1;
         AckOutcome::Accepted
     }
@@ -241,15 +249,21 @@ impl WorkQueue {
             return;
         }
         self.bump_mutation_epoch();
-        let mut item = QueueItem {
-            id: item_id.to_string(),
-            queue: self.config.dlq_name.clone(),
-            priority: 0,
-            enqueue_offset: 0,
-            eligible_at_ns: 0,
-            payload_digest: String::new(),
-            attempts: *self.item_attempts.get(item_id).unwrap_or(&0),
-        };
+        let attempts = *self.item_attempts.get(item_id).unwrap_or(&0);
+        let mut item = self
+            .item_registry
+            .remove(item_id)
+            .unwrap_or_else(|| QueueItem {
+                id: item_id.to_string(),
+                queue: "default".into(),
+                priority: 0,
+                enqueue_offset: 0,
+                eligible_at_ns: 0,
+                payload_digest: String::new(),
+                attempts,
+            });
+        item.queue = self.config.dlq_name.clone();
+        item.attempts = attempts;
         if item.payload_digest.is_empty() {
             item.payload_digest = format!("dlq-{item_id}");
         }
@@ -257,16 +271,12 @@ impl WorkQueue {
         self.stats.dead_lettered += 1;
     }
 
-    fn requeue_item(&self, item_id: &str, now_ns: u64) -> Option<QueueItem> {
-        Some(QueueItem {
-            id: item_id.to_string(),
-            queue: "default".into(),
-            priority: 0,
-            enqueue_offset: 0,
-            eligible_at_ns: now_ns,
-            payload_digest: format!("retry-{item_id}"),
-            attempts: *self.item_attempts.get(item_id).unwrap_or(&0),
-        })
+    fn requeue_item(&mut self, item_id: &str, now_ns: u64) -> Option<QueueItem> {
+        let mut item = self.item_registry.get(item_id)?.clone();
+        item.eligible_at_ns = now_ns;
+        item.attempts = *self.item_attempts.get(item_id).unwrap_or(&0);
+        self.item_registry.insert(item.id.clone(), item.clone());
+        Some(item)
     }
 
     pub fn expire_leases(&mut self, now_ns: u64) {
@@ -330,11 +340,50 @@ impl WorkQueue {
         false
     }
 
+    fn in_flight_snapshot(&self) -> Vec<QueueItem> {
+        self.inner
+            .leases
+            .iter()
+            .filter_map(|lease| self.item_registry.get(&lease.item_id).cloned())
+            .collect()
+    }
+
+    fn recover_lease_item_stub(&self, lease: &Lease) -> QueueItem {
+        let attempts = *self.item_attempts.get(&lease.item_id).unwrap_or(&0);
+        QueueItem {
+            id: lease.item_id.clone(),
+            queue: "default".into(),
+            priority: 0,
+            enqueue_offset: 0,
+            eligible_at_ns: lease.leased_at_ns,
+            payload_digest: format!("recover-{}", lease.item_id),
+            attempts,
+        }
+    }
+
+    /// Rebuild registry entries and visibility deadlines missing from older snapshots.
+    fn heal_recovery_gaps(&mut self) {
+        for lease in self.inner.leases.clone() {
+            if !self.item_registry.contains_key(&lease.item_id) {
+                let stub = self.recover_lease_item_stub(&lease);
+                self.item_registry.insert(lease.item_id.clone(), stub);
+            }
+            if !self.lease_expiry.contains_key(&lease.item_id) {
+                self.schedule_expiry(
+                    &lease.item_id,
+                    lease.leased_at_ns.saturating_add(self.config.visibility_timeout_ns),
+                );
+            }
+        }
+        self.rebuild_lease_indexes();
+    }
+
     pub fn snapshot(&self) -> WorkQueueSnapshot {
         WorkQueueSnapshot {
             leases: self.inner.leases.clone(),
             acknowledged: self.inner.acknowledged.clone(),
             pending: self.inner.backlog_snapshot(),
+            in_flight: self.in_flight_snapshot(),
             dlq: self.dlq.clone(),
             attempts: self.item_attempts.clone(),
             ack_tokens: self.ack_tokens.clone(),
@@ -351,6 +400,15 @@ impl WorkQueue {
         inner.restore_leases(snap.leases);
         inner.acknowledged = snap.acknowledged;
         inner.ledger_accepted = snap.ledger_accepted;
+        let mut item_registry = HashMap::new();
+        for item in snap
+            .pending
+            .iter()
+            .chain(snap.in_flight.iter())
+            .chain(snap.dlq.iter())
+        {
+            item_registry.insert(item.id.clone(), item.clone());
+        }
         inner.restore_backlog(snap.pending);
         let mut q = Self {
             inner,
@@ -364,8 +422,9 @@ impl WorkQueue {
             dead_consumers: snap.dead_consumers,
             stats: snap.stats,
             mutation_epoch: snap.mutation_epoch,
+            item_registry,
         };
-        q.rebuild_lease_indexes();
+        q.heal_recovery_gaps();
         q
     }
 
@@ -491,5 +550,153 @@ mod tests {
         r.expire_leases(20);
         assert_eq!(r.stats().acked, 0);
         assert_eq!(r.ack("a", "x", lease.nonce), AckOutcome::StaleRejected);
+    }
+
+    fn sched_item(
+        id: &str,
+        priority: u8,
+        eligible_at_ns: u64,
+        offset: u64,
+        digest: &str,
+    ) -> QueueItem {
+        QueueItem {
+            id: id.into(),
+            queue: "q".into(),
+            priority,
+            enqueue_offset: offset,
+            eligible_at_ns,
+            payload_digest: digest.into(),
+            attempts: 0,
+        }
+    }
+
+    #[test]
+    fn pending_backlog_survives_snapshot_and_dequeues_in_order() {
+        let cfg = WorkQueueConfig {
+            visibility_timeout_ns: 1_000,
+            max_attempts: 5,
+            dlq_name: "dlq".into(),
+        };
+        let now = 10_000u64;
+        let mut q = WorkQueue::new(cfg.clone());
+        let specs = [
+            ("low", 3u8, now, 1u64, "digest-low"),
+            ("high", 0, now, 2, "digest-high"),
+            ("mid", 1, now + 50, 3, "digest-mid"),
+            ("soon", 0, now, 4, "digest-soon"),
+        ];
+        for (id, pri, elig, off, dig) in specs {
+            q.enqueue(sched_item(id, pri, elig, off, dig));
+        }
+        let snap = q.snapshot();
+        assert_eq!(snap.pending.len(), 4);
+        assert!(snap.in_flight.is_empty());
+        let mut r = WorkQueue::restore(snap, cfg);
+        let at_ready = r.receive("c", 1, now, 10);
+        assert_eq!(
+            at_ready.iter().map(|l| l.item_id.as_str()).collect::<Vec<_>>(),
+            ["high", "soon", "low"]
+        );
+        let at_mid = r.receive("c", 1, now + 50, 10);
+        assert_eq!(at_mid.len(), 1);
+        assert_eq!(at_mid[0].item_id, "mid");
+        let restored_snap = r.snapshot();
+        for (id, _, _, _, dig) in specs {
+            let record = restored_snap
+                .pending
+                .iter()
+                .find(|i| i.id == id)
+                .or_else(|| restored_snap.in_flight.iter().find(|i| i.id == id))
+                .unwrap_or_else(|| panic!("missing {id}"));
+            assert_eq!(record.payload_digest, dig);
+            if id == "mid" {
+                assert!(
+                    restored_snap.in_flight.iter().any(|i| i.id == "mid"),
+                    "mid must be in flight after claim"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn in_flight_item_metadata_and_lease_deadline_survive_restart() {
+        let cfg = WorkQueueConfig {
+            visibility_timeout_ns: 100,
+            max_attempts: 5,
+            dlq_name: "dlq".into(),
+        };
+        let mut q = WorkQueue::new(cfg.clone());
+        q.enqueue(sched_item("job", 2, 0, 99, "payload-ref-77"));
+        let lease = q.receive("worker", 1, 1_000, 1).remove(0);
+        let snap = q.snapshot();
+        assert_eq!(snap.pending.len(), 0);
+        assert_eq!(snap.in_flight.len(), 1);
+        assert_eq!(snap.in_flight[0].payload_digest, "payload-ref-77");
+        assert_eq!(snap.in_flight[0].priority, 2);
+        assert_eq!(snap.lease_expiry.get("job"), Some(&(1_100)));
+        let mut r = WorkQueue::restore(snap, cfg.clone());
+        assert_eq!(r.in_flight_snapshot().len(), 1);
+        r.expire_leases(1_050);
+        assert!(r.receive("worker", 2, 1_050, 1).is_empty());
+        r.expire_leases(1_101);
+        let redelivered = r.receive("worker", 2, 1_101, 1);
+        assert_eq!(redelivered.len(), 1);
+        assert_ne!(redelivered[0].nonce, lease.nonce);
+        let retry_snap = r.snapshot();
+        let back = retry_snap
+            .pending
+            .iter()
+            .chain(retry_snap.in_flight.iter())
+            .find(|i| i.id == "job")
+            .expect("redelivered item");
+        assert_eq!(back.payload_digest, "payload-ref-77");
+        assert_eq!(back.priority, 2);
+    }
+
+    #[test]
+    fn expired_leases_reclaimed_after_restart_not_wedged() {
+        let cfg = WorkQueueConfig {
+            visibility_timeout_ns: 20,
+            max_attempts: 5,
+            dlq_name: "dlq".into(),
+        };
+        let mut q = WorkQueue::new(cfg.clone());
+        q.enqueue(sched_item("stale", 0, 0, 1, "d1"));
+        q.receive("w", 1, 100, 1);
+        let snap = q.snapshot();
+        let mut r = WorkQueue::restore(snap, cfg);
+        assert_eq!(r.inner.leases.len(), 1);
+        r.expire_leases(200);
+        assert_eq!(r.inner.leases.len(), 0);
+        let claimed = r.receive("w2", 2, 200, 1);
+        assert_eq!(claimed.len(), 1);
+        assert_eq!(claimed[0].item_id, "stale");
+        assert_eq!(claimed[0].consumer, "w2");
+        assert!(!r.simultaneous_lease_violation());
+    }
+
+    #[test]
+    fn legacy_snapshot_without_in_flight_heals_lease_expiry() {
+        let cfg = WorkQueueConfig {
+            visibility_timeout_ns: 15,
+            max_attempts: 5,
+            dlq_name: "dlq".into(),
+        };
+        let mut q = WorkQueue::new(cfg.clone());
+        q.enqueue(item("legacy"));
+        let lease = q.receive("w", 1, 50, 1).remove(0);
+        let mut snap = q.snapshot();
+        snap.in_flight.clear();
+        snap.lease_expiry.clear();
+        let mut r = WorkQueue::restore(snap, cfg);
+        assert_eq!(r.lease_expiry.get("legacy"), Some(&65));
+        r.expire_leases(70);
+        let redelivered = r.receive("w2", 2, 70, 1);
+        assert_eq!(redelivered.len(), 1);
+        assert_eq!(r.ack("w", "legacy", lease.nonce), AckOutcome::StaleRejected);
+        assert_eq!(
+            r.ack("w2", "legacy", redelivered[0].nonce),
+            AckOutcome::Accepted
+        );
     }
 }
