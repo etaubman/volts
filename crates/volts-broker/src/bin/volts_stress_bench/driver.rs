@@ -105,6 +105,9 @@ pub(crate) async fn measure_echo(
         send_batch_frames: credit.send_batch_frames,
         send_batch_bytes: credit.send_batch_bytes,
         send_batch_age: credit.send_batch_age,
+        publisher_index: i,
+        publisher_count: publishers,
+        stamp_submit_ts: true,
     })
     .await;
     debug_assert_eq!(res.intended, scheduled_total);

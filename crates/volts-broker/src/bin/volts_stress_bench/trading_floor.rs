@@ -307,17 +307,23 @@ async fn run_tf_publisher(
         let url = url.to_string();
         let metrics2 = metrics2.clone();
         tokio::spawn(async move {
-            run_publishers(&url, 3, move |slot| PubCfg {
-                topic: topics[slot].to_string(),
-                rate: Some(per_rate),
-                duration,
-                total: Some(per_total),
-                window,
-                body: tf_replaceable_body(slot, metrics2.clone()),
-                track_ack: true,
-                send_batch_frames: 0,
-                send_batch_bytes: 0,
-                send_batch_age: Duration::ZERO,
+            run_publishers(&url, 3, move |slot| {
+                PubCfg {
+                    topic: topics[slot].to_string(),
+                    rate: Some(per_rate),
+                    duration,
+                    total: Some(per_total),
+                    window,
+                    body: tf_replaceable_body(slot, metrics2.clone()),
+                    track_ack: true,
+                    send_batch_frames: 0,
+                    send_batch_bytes: 0,
+                    send_batch_age: Duration::ZERO,
+                    publisher_index: 0,
+                    publisher_count: 1,
+                    stamp_submit_ts: false,
+                }
+                .publisher_slots(slot, 3)
             })
             .await
         })
@@ -340,22 +346,28 @@ async fn run_tf_publisher(
                     let crit_seq = crit_seq.clone();
                     let indices = indices.clone();
                     let topic = topic.clone();
-                    move |_| PubCfg {
-                        topic: topic.clone(),
-                        rate: Some(crit_rate),
-                        duration,
-                        total: Some(count),
-                        window: 512,
-                        body: tf_critical_body(
-                            slot,
-                            metrics3.clone(),
-                            crit_seq.clone(),
-                            indices.clone(),
-                        ),
-                        track_ack: true,
-                        send_batch_frames: 0,
-                        send_batch_bytes: 0,
-                        send_batch_age: Duration::ZERO,
+                    move |_| {
+                        PubCfg {
+                            topic: topic.clone(),
+                            rate: Some(crit_rate),
+                            duration,
+                            total: Some(count),
+                            window: 512,
+                            body: tf_critical_body(
+                                slot,
+                                metrics3.clone(),
+                                crit_seq.clone(),
+                                indices.clone(),
+                            ),
+                            track_ack: true,
+                            send_batch_frames: 0,
+                            send_batch_bytes: 0,
+                            send_batch_age: Duration::ZERO,
+                            publisher_index: 0,
+                            publisher_count: 1,
+                            stamp_submit_ts: false,
+                        }
+                        .publisher_slots(0, 1)
                     }
                 })
                 .await

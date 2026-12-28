@@ -244,6 +244,12 @@ pub(crate) struct LoadStep {
     /// Intended schedule stamp to subscriber delivery (e2e across readers).
     #[serde(skip_serializing_if = "pct_unsampled")]
     pub scheduled_to_reader: Pct,
+    /// WebSocket submit stamp to subscriber delivery (companion to `scheduled_to_reader`).
+    #[serde(skip_serializing_if = "pct_unsampled")]
+    pub submit_to_reader: Pct,
+    /// Fixed-rate driver diagnostics (paced ramp steps only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paced_driver: Option<crate::pacer::PacedDriverReport>,
     /// p99.9 of schedule-to-delivery on the slowest reader (by p99, see [`worst_reader`]).
     pub due_to_reader_p999_ms: Option<f64>,
     /// Worst reader p99.9 when every reader has at least 1,000 samples.

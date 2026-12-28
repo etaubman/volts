@@ -15,6 +15,9 @@ use tokio_tungstenite::tungstenite::Message;
 
 use crate::latency::LatencyAcc;
 use crate::manifest::{BodyFn, Submitted};
+use crate::pacer::{
+    finish_pacer_stats, new_pacer_stats, pacer_config, spawn_pacer, stagger_offset, PacerPhase,
+};
 use crate::prepared::PubFrameBuf;
 use crate::{find_u64, spawn_reader, ws_connect};
 
@@ -24,7 +27,7 @@ pub(crate) fn set_publisher_cpus(cpus: Option<String>) {
     let _ = PUBLISHER_CPUS.set(cpus);
 }
 
-fn publisher_cpus() -> Option<&'static str> {
+pub(crate) fn publisher_cpus() -> Option<&'static str> {
     PUBLISHER_CPUS.get().and_then(|c| c.as_deref())
 }
 
@@ -54,6 +57,59 @@ pub(crate) struct PubCfg {
     pub send_batch_frames: usize,
     pub send_batch_bytes: usize,
     pub send_batch_age: Duration,
+    pub publisher_index: usize,
+    pub publisher_count: usize,
+    /// Stamp wall nanoseconds at WebSocket submit (`_submit_ts`) for submit-to-reader latency.
+    pub stamp_submit_ts: bool,
+}
+
+impl PubCfg {
+    pub(crate) fn publisher_slots(mut self, index: usize, count: usize) -> Self {
+        self.publisher_index = index;
+        self.publisher_count = count;
+        if self.rate.is_some() {
+            self.stamp_submit_ts = true;
+        }
+        self
+    }
+}
+
+/// Diagnostics for a fixed-rate publisher connection (merged across connections in a load).
+#[derive(Debug, Default, Clone)]
+pub(crate) struct PacedDriverDiag {
+    pub task_deadline_error_ns: LatencyAcc,
+    pub pacer_deadline_error_ns: LatencyAcc,
+    pub consecutive_due_max: u64,
+    pub burst_wakeups: u64,
+    pub burst_extra_events: u64,
+    pub credit_blocked: Duration,
+    pub credit_stalls: u64,
+    pub oldest_outstanding_ns: LatencyAcc,
+    pub timer_wakeups: u64,
+    pub phase: PacerPhase,
+    pub mode: crate::pacer::PacerMode,
+    pub spin_us: u64,
+    pub pacer_pin_attempted: bool,
+    pub pacer_pin_ok: bool,
+}
+
+impl PacedDriverDiag {
+    pub(crate) fn merge(&mut self, o: PacedDriverDiag) {
+        self.task_deadline_error_ns.merge(o.task_deadline_error_ns);
+        self.pacer_deadline_error_ns
+            .merge(o.pacer_deadline_error_ns);
+        self.consecutive_due_max = self.consecutive_due_max.max(o.consecutive_due_max);
+        self.burst_wakeups += o.burst_wakeups;
+        self.burst_extra_events += o.burst_extra_events;
+        self.credit_blocked += o.credit_blocked;
+        self.credit_stalls += o.credit_stalls;
+        self.oldest_outstanding_ns.merge(o.oldest_outstanding_ns);
+        self.timer_wakeups += o.timer_wakeups;
+        if o.pacer_pin_attempted {
+            self.pacer_pin_attempted = true;
+            self.pacer_pin_ok &= o.pacer_pin_ok;
+        }
+    }
 }
 
 /// Where every arrival ended up:
@@ -85,6 +141,7 @@ pub(crate) struct PubResult {
     pub bytes_sent: u64,
     /// Per connection, what the loss gate expects to be delivered.
     pub submitted: Vec<Submitted>,
+    pub paced_driver: PacedDriverDiag,
 }
 
 impl PubResult {
@@ -108,6 +165,7 @@ impl PubResult {
             .merge(std::mem::take(&mut r.window_oldest_age));
         self.bytes_sent += r.bytes_sent;
         self.submitted.extend(r.submitted);
+        self.paced_driver.merge(r.paced_driver);
     }
 }
 
@@ -133,7 +191,7 @@ pub(crate) fn schedule_rate_per_publisher(offered_rate: f64, publishers: usize) 
 }
 
 /// Arrivals `n` whose intended time `n / rate` has come after `elapsed`, out of `total`.
-fn due(rate: f64, elapsed: Duration, total: u64) -> u64 {
+pub(crate) fn due(rate: f64, elapsed: Duration, total: u64) -> u64 {
     ((elapsed.as_secs_f64() * rate) as u64 + 1).min(total)
 }
 
@@ -189,18 +247,15 @@ fn record_oldest_queue_age(
     acc.record(age_ns);
 }
 
-fn spawn_pacer(rate: f64, start: Instant, stop: Arc<AtomicBool>, tick: Arc<Notify>) {
-    std::thread::spawn(move || {
-        if let Some(cpus) = publisher_cpus() {
-            let _ = crate::driver::pin_current_thread(cpus);
-        }
-        while !stop.load(Ordering::Relaxed) {
-            let next = due(rate, start.elapsed(), u64::MAX) as f64 / rate;
-            let wait = Duration::from_secs_f64(next).saturating_sub(start.elapsed());
-            std::thread::sleep(wait.clamp(Duration::from_micros(20), WAKE_RECHECK));
-            tick.notify_one();
-        }
-    });
+fn append_submit_ts(data: &mut String, submit_ns: u64) {
+    if !data.ends_with('}') {
+        return;
+    }
+    data.truncate(data.len() - 1);
+    data.push_str(",\"_submit_ts\":");
+    let mut buf = itoa::Buffer::new();
+    data.push_str(buf.format(submit_ns));
+    data.push('}');
 }
 
 async fn run_publisher(
@@ -210,8 +265,11 @@ async fn run_publisher(
     start_barrier: Option<Arc<Barrier>>,
 ) -> PubResult {
     let (mut write, read) = ws_connect(&url, "stress-bench-pub").await;
-    if let Some(barrier) = start_barrier {
-        barrier.wait().await;
+    let pacer_cfg = pacer_config();
+    if pacer_cfg.phase == PacerPhase::Sync {
+        if let Some(barrier) = start_barrier {
+            barrier.wait().await;
+        }
     }
     let replies = Arc::new(Replies::default());
     let arrival_ns: Arc<Vec<AtomicU64>> = Arc::new(if cfg.track_ack {
@@ -221,6 +279,22 @@ async fn run_publisher(
     });
     let sent_ns: Arc<Vec<AtomicU64>> =
         Arc::new((0..SENT_RING).map(|_| AtomicU64::new(0)).collect());
+    let mut paced_diag = PacedDriverDiag {
+        phase: pacer_cfg.phase,
+        mode: pacer_cfg.mode,
+        spin_us: pacer_cfg.spin_us,
+        ..PacedDriverDiag::default()
+    };
+    if let Some(rate) = cfg.rate {
+        if pacer_cfg.phase == PacerPhase::Staggered {
+            let delay = stagger_offset(
+                rate * cfg.publisher_count as f64,
+                cfg.publisher_index,
+                cfg.publisher_count.max(1),
+            );
+            tokio::time::sleep(delay).await;
+        }
+    }
     let start = Instant::now();
     let start_ns = now_ns();
     let reader = {
@@ -259,8 +333,9 @@ async fn run_publisher(
         .rate
         .map(|r| (r, cfg.total.unwrap_or_else(|| arrivals(r, cfg.duration))));
     let (tick, stop) = (Arc::new(Notify::new()), Arc::new(AtomicBool::new(false)));
+    let pacer_stats = new_pacer_stats();
     if let Some((rate, _)) = scheduled {
-        spawn_pacer(rate, start, stop.clone(), tick.clone());
+        spawn_pacer(rate, start, stop.clone(), tick.clone(), pacer_stats.clone());
     }
 
     let mut out = PubResult::default();
@@ -304,9 +379,26 @@ async fn run_publisher(
             })
             .await;
             if window_full {
-                out.blocked += waiting.elapsed();
+                let waited = waiting.elapsed();
+                out.blocked += waited;
+                paced_diag.credit_blocked += waited;
+                paced_diag.credit_stalls += 1;
             }
             continue;
+        }
+        let batch = upto - out.sent;
+        if scheduled.is_some() && batch > 0 {
+            paced_diag.consecutive_due_max = paced_diag.consecutive_due_max.max(batch);
+            if batch > 1 {
+                paced_diag.burst_wakeups += 1;
+                paced_diag.burst_extra_events += batch - 1;
+            }
+            if let Some((rate, _)) = scheduled {
+                let intended_ns = start_ns + (out.sent as f64 / rate * 1e9) as u64;
+                paced_diag
+                    .task_deadline_error_ns
+                    .record(now_ns().saturating_sub(intended_ns));
+            }
         }
         let mut frames_since_flush = 0usize;
         let mut bytes_since_flush = 0usize;
@@ -323,6 +415,9 @@ async fn run_publisher(
                 None => now,
             };
             (cfg.body)(n, stamp, &mut key_buf, &mut data_buf);
+            if cfg.stamp_submit_ts {
+                append_submit_ts(&mut data_buf, now);
+            }
             if cfg.track_ack {
                 arrival_ns[(n as usize) % ACK_RING].store(stamp, Ordering::Relaxed);
             }
@@ -352,6 +447,10 @@ async fn run_publisher(
         failed |= write.flush().await.is_err();
     }
     stop.store(true, Ordering::Relaxed);
+    finish_pacer_stats(&pacer_stats, &mut paced_diag);
+    paced_diag
+        .oldest_outstanding_ns
+        .merge(std::mem::take(&mut out.window_oldest_age));
     out.send_secs = start.elapsed().as_secs_f64();
     let deadline = Instant::now() + reply_wait;
     while replies.resolved() < out.sent
@@ -373,6 +472,7 @@ async fn run_publisher(
         sent: out.sent,
         refused: std::mem::take(&mut *replies.refused_ids.lock().expect("refused")),
     }];
+    out.paced_driver = paced_diag;
     out
 }
 
@@ -381,7 +481,8 @@ pub(crate) async fn run_publishers(
     n: usize,
     cfg_for: impl Fn(usize) -> PubCfg,
 ) -> PubResult {
-    let start_barrier = (n > 1).then(|| Arc::new(Barrier::new(n)));
+    let sync_start = pacer_config().phase == PacerPhase::Sync;
+    let start_barrier = (n > 1 && sync_start).then(|| Arc::new(Barrier::new(n)));
     let handles: Vec<_> = (0..n)
         .map(|i| {
             let barrier = start_barrier.clone();
@@ -472,6 +573,9 @@ mod tests {
             send_batch_frames: 0,
             send_batch_bytes: 0,
             send_batch_age: Duration::ZERO,
+            publisher_index: 0,
+            publisher_count: 1,
+            stamp_submit_ts: false,
         }
     }
 
@@ -556,17 +660,23 @@ mod tests {
         let url = crate::driver::spawn_validating_echo().await;
         let shares = split_schedule_total(aggregate, 4);
         let rate_each = schedule_rate_per_publisher(offered, 4);
-        let r = run_publishers(&url, 4, |p| PubCfg {
-            topic: "t".into(),
-            rate: Some(rate_each),
-            duration,
-            total: Some(shares[p]),
-            window: 16_384,
-            body: cfg(None, Some(1), 8).body,
-            track_ack: true,
-            send_batch_frames: 0,
-            send_batch_bytes: 0,
-            send_batch_age: Duration::ZERO,
+        let r = run_publishers(&url, 4, |p| {
+            PubCfg {
+                topic: "t".into(),
+                rate: Some(rate_each),
+                duration,
+                total: Some(shares[p]),
+                window: 16_384,
+                body: cfg(None, Some(1), 8).body,
+                track_ack: true,
+                send_batch_frames: 0,
+                send_batch_bytes: 0,
+                send_batch_age: Duration::ZERO,
+                publisher_index: 0,
+                publisher_count: 1,
+                stamp_submit_ts: false,
+            }
+            .publisher_slots(p, 4)
         })
         .await;
         assert_eq!(r.intended, aggregate, "{r:?}");
