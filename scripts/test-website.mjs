@@ -44,7 +44,7 @@ try {
   await page.goto(base);
   const chapters = await page.locator("nav a[data-nav]").evaluateAll((links) =>
     links.map((a) => a.dataset.nav));
-  assert.equal(chapters.length, 35);
+  assert.equal(chapters.length, 36);
   assert.deepEqual(await page.evaluate(() => Object.keys(window.VOLTS_CONTENT.pages)), chapters);
   const index = await readFile(new URL("llms.txt", root), "utf8");
   const full = await readFile(new URL("llms-full.txt", root), "utf8");
@@ -56,7 +56,7 @@ try {
   const paperIndex = guideHtml.match(/<div class="paper-index">[\s\S]*?<\/div>/);
   assert.ok(paperIndex, "Missing .paper-index block");
   const printLinks = [...paperIndex[0].matchAll(/<a href="(#[^"]+)"><b>(\d+)<\/b>/g)];
-  assert.equal(printLinks.length, 33, "Print contents index should list 33 chapters");
+  assert.equal(printLinks.length, 34, "Print contents index should list 34 chapters");
   printLinks.forEach(([, href, num], i) => {
     assert.match(href, /^#[a-z0-9-]+$/);
     assert.ok(!href.startsWith("#page-"));
@@ -64,6 +64,16 @@ try {
   });
   assert.ok(await page.locator(".globalnav a").count() >= 5);
   assert.ok(await page.locator(".home-demo").count() === 1);
+  assert.ok(await page.locator("#page-home #home-why-volts").count() === 1);
+  assert.match(
+    await page.locator("#home-why-volts h2").innerText(),
+    /Why Volts\?/,
+  );
+  assert.ok(await page.locator('#home-why-volts a[href="#why-volts"]').count() === 1);
+  await page.goto(base + "#why-volts");
+  await page.locator("#page-why-volts").waitFor();
+  assert.equal(await page.evaluate(() => document.body.dataset.page), "why-volts");
+  assert.match(await page.locator("#page-why-volts h1").innerText(), /Why Volts\?/);
   for (const sel of [".path", ".hub", ".paper-index"]) {
     assert.ok(
       await page.locator(`#page-home ${sel}`).count() > 0,
@@ -286,7 +296,7 @@ try {
   await page.keyboard.press("Escape");
   await openChapter("quickstart");
   await page.click(".mobilemenu");
-  assert.equal(await page.locator("body.menu-open .rail nav a[data-nav]").count(), 35);
+  assert.equal(await page.locator("body.menu-open .rail nav a[data-nav]").count(), 36);
   await page.keyboard.press("Escape");
   await page.setViewportSize({ width: 390, height: 844 });
   await page.click(".mobilemenu");

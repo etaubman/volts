@@ -2,7 +2,7 @@
 
 > Run Volts SDK examples, explore snapshots and live updates in the playground, and learn how to operate a broker and recover a subscription. Volts is a Rust messaging engine for filtered subscriptions and live change streams.
 
-This is the user guide for Volts, published at https://volts.ethantaubman.com/. The full guide text, converted to Markdown (all 35 chapters plus the overview, including code examples, tables and the benchmark data), is at https://volts.ethantaubman.com/llms-full.txt.
+This is the user guide for Volts, published at https://volts.ethantaubman.com/. The full guide text, converted to Markdown (all 36 chapters plus the overview, including code examples, tables and the benchmark data), is at https://volts.ethantaubman.com/llms-full.txt.
 
 ## Full guide
 
@@ -15,6 +15,7 @@ This is the user guide for Volts, published at https://volts.ethantaubman.com/. 
 
 ## Get started
 
+- [Why Volts?](https://volts.ethantaubman.com/#why-volts): Real-time state applications usually stitch together a pub/sub broker, a cache or database for snapshots, and custom reconciliation so reconnecting clients and filtered views do not drop or duplicate updates. Volts is one Rust engine that serves atomic snapshot-and-stream subscriptions, server-side filters and views, and journaled replay from a single binary.
 - [Start a local broker](https://volts.ethantaubman.com/#quickstart): Run a local development broker from the public Volts repository, verify that it is ready, and send one order through the full snapshot and live update cycle. No local toolchain? Use the browser playground first.
 - [Follow one order](https://volts.ethantaubman.com/#first-order): This small Node.js program verifies three distinct outcomes on a disposable broker using just the standard WebSocket API.
 - [Playground](https://volts.ethantaubman.com/#lab): Local simulation in the browser — no broker connection. Walk through a six-step order lifecycle—connect, publish, subscribe, snapshot, partial fill, and final fill—with two subscription views and optional delta updates. Switch between Working orders and All orders, toggle Delta updates, and inspect each wire frame.

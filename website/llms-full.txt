@@ -12,6 +12,7 @@ Machine-readable index: https://volts.ethantaubman.com/llms.txt
 - [Overview](https://volts.ethantaubman.com/#home)
 
 **Get started**
+- [Why Volts?](https://volts.ethantaubman.com/#why-volts)
 - [Start a local broker](https://volts.ethantaubman.com/#quickstart)
 - [Follow one order](https://volts.ethantaubman.com/#first-order)
 - [Playground](https://volts.ethantaubman.com/#lab)
@@ -80,6 +81,46 @@ Volts is a messaging engine written in Rust. Subscribe to the current records th
 - [Guarantees and limitations](https://volts.ethantaubman.com/#guarantees)
 - [Recover a subscription](https://volts.ethantaubman.com/#reconnect)
 - [Run an SDK example](https://volts.ethantaubman.com/#examples)
+- [Read Why Volts?](https://volts.ethantaubman.com/#why-volts)
+
+## Why Volts?
+
+Real-time state applications usually stitch together a pub/sub broker, a cache or database for snapshots, and custom reconciliation so reconnecting clients and filtered views do not drop or duplicate updates. Volts is one Rust engine that serves atomic snapshot-and-stream subscriptions, server-side filters and views, and journaled replay from a single binary.
+
+### The gap three separate systems leave
+
+| Approach | What it does well | What it does not combine |
+| --- | --- | --- |
+| Pub/sub broker | Ordered streaming fan-out | Atomic *snapshot then stream* over live filtered state without gaps or races |
+| Cache or database | Current-state snapshots and queries | Sub-10 ms p99 delivery across hundreds of thousands of updates per second to many filtered subscribers |
+| Custom glue | Bridges two stores after the fact | Deterministic reconnect: sequence bookmarks that resume without full reloads or duplicate application |
+
+Message queues alone do not expose snapshot-then-stream on one subscription. Caches do not give durable, ordered, low-latency fan-out per client filter. General-purpose databases are not tuned for the delivery shape dense trading and operations screens need. Volts targets that combined problem.
+
+### What one engine delivers
+
+- **Atomic snapshot and live stream.** One subscription runs `SNAPSHOT_BEGIN` → `ROWS` → `SNAPSHOT_END` → ordered deltas with no gap between the image and subsequent changes. See [Snapshots and streams](https://volts.ethantaubman.com/#subscriptions).
+- **Filtered fan-out and server-side views.** Each client receives only rows that match its filter or derived view, including joins and grouped projections. On multi-user trading-floor view workloads the project recorded **96–97% wire reduction** with 30–40 users ([release roadmap](https://volts.ethantaubman.com/#roadmap)).
+- **Deterministic reconnect and replay.** Journaled topics and sequence bookmarks let clients resume after disconnect without reloading entire panels. See [Replay and recovery](https://volts.ethantaubman.com/#reconnect).
+- **Single-binary operations.** WebSocket JSON and binary framing, multi-language SDKs, and a built-in operations console on one process. See [Start a local broker](https://volts.ethantaubman.com/#quickstart) and [Operations Console](https://volts.ethantaubman.com/#console).
+
+### Evidence from archived benchmarks
+
+**APPLIED** acknowledges application of the write. Disk sync may still be pending. The figures below measure delivery to subscribers on one host; they are not WAN or GUI rendering guarantees.
+
+| Applied publishes/s | Deliveries/s (ten readers) | p99 delivery latency |
+| --- | --- | --- |
+| 75,778 | 757,781 | 7.556 ms |
+
+Four publishers, 128 outstanding writes each, one journaled topic, ten matching subscribers, local WebSockets — details in [Performance benchmarks](https://volts.ethantaubman.com/#performance).
+
+### Typical use cases
+
+- **High-performance trader desktops and live blotters.** Orders, executions, positions, risk limits and live P&amp;L across dense multi-panel screens that must stay consistent after reconnect.
+- **Real-time operational consoles and work queues.** Live state tables, alerts and durable lease-backed queues where workers claim, extend and acknowledge items.
+- **Stateful event-driven microservices.** Services that need current keyed state plus ordered change streams without operating separate broker, cache and sync layers.
+
+[Start a local broker](https://volts.ethantaubman.com/#quickstart) · [How live state works](https://volts.ethantaubman.com/#concepts) · [System overview](https://volts.ethantaubman.com/#architecture)
 
 ## Start a local broker
 
