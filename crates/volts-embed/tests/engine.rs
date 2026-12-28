@@ -1,5 +1,6 @@
 use volts_embed::VoltsBuilder;
 use volts_model::{AppliedTransition, Filter, OrderRow, PatchOp, RemovalReason, StateMutation};
+use volts_types::{ErrorCode, VoltsError};
 
 fn order(key: &str, status: &str, filled: i64) -> OrderRow {
     OrderRow {
@@ -65,7 +66,9 @@ fn subscription_previews_distinguish_full_updates_deltas_and_filter_exits() {
     let row = order("a", "WORKING", 10);
     let initial = StateMutation::Replace(row.clone());
     assert_eq!(
-        engine.subscribe_transitions("book", &working, 1, &initial),
+        engine
+            .subscribe_transitions("book", 1, &initial)
+            .expect("registered sid"),
         [AppliedTransition::Upsert {
             key: "a".into(),
             version: 1,
@@ -86,7 +89,9 @@ fn subscription_previews_distinguish_full_updates_deltas_and_filter_exits() {
         }],
     };
     assert_eq!(
-        engine.subscribe_transitions("book", &working, 2, &patch),
+        engine
+            .subscribe_transitions("book", 2, &patch)
+            .expect("registered sid"),
         [AppliedTransition::Upsert {
             key: "a".into(),
             version: 2,
@@ -96,7 +101,9 @@ fn subscription_previews_distinguish_full_updates_deltas_and_filter_exits() {
     );
     let filled = StateMutation::Replace(order("a", "FILLED", 20));
     assert_eq!(
-        engine.subscribe_transitions("book", &working, 2, &filled),
+        engine
+            .subscribe_transitions("book", 2, &filled)
+            .expect("registered sid"),
         [AppliedTransition::Remove {
             key: "a".into(),
             version: 2,
@@ -108,8 +115,73 @@ fn subscription_previews_distinguish_full_updates_deltas_and_filter_exits() {
         scheduled_version: 0,
     };
     assert!(engine
-        .subscribe_transitions("book", &working, 2, &stale)
+        .subscribe_transitions("book", 2, &stale)
+        .expect("registered sid")
         .is_empty());
     assert_eq!(engine.checkpoint(), checkpoint);
     assert_eq!(engine.query_visible(&working), [row]);
+}
+
+#[test]
+fn opposing_registered_subscribers_see_entry_and_exit_across_boundary() {
+    let mut engine = VoltsBuilder::default().build();
+    let above = Filter::parse("/filled > 100").unwrap();
+    let at_or_below = Filter::parse("/filled <= 100").unwrap();
+    engine.register_filter("above", above.clone());
+    engine.register_filter("at_or_below", at_or_below);
+
+    let low = order("q", "WORKING", 80);
+    let initial = StateMutation::Replace(low.clone());
+    assert!(engine
+        .subscribe_transitions("above", 1, &initial)
+        .expect("above sid")
+        .is_empty());
+    assert_eq!(
+        engine
+            .subscribe_transitions("at_or_below", 1, &initial)
+            .expect("at_or_below sid"),
+        [AppliedTransition::Upsert {
+            key: "q".into(),
+            version: 1,
+            filled: 80,
+            full: true
+        }]
+    );
+    engine.publish_replace(low);
+
+    let high = order("q", "WORKING", 120);
+    let cross = StateMutation::Replace(high.clone());
+    assert_eq!(
+        engine
+            .subscribe_transitions("at_or_below", 2, &cross)
+            .expect("at_or_below sid"),
+        [AppliedTransition::Remove {
+            key: "q".into(),
+            version: 2,
+            reason: RemovalReason::FilterExit
+        }]
+    );
+    assert_eq!(
+        engine
+            .subscribe_transitions("above", 2, &cross)
+            .expect("above sid"),
+        [AppliedTransition::Upsert {
+            key: "q".into(),
+            version: 2,
+            filled: 120,
+            full: true
+        }]
+    );
+    engine.publish_replace(high);
+    assert_eq!(engine.query_visible(&above).len(), 1);
+}
+
+#[test]
+fn unknown_subscription_id_returns_explicit_error() {
+    let engine = VoltsBuilder::default().build();
+    let mutation = StateMutation::Replace(order("x", "WORKING", 1));
+    let err = engine
+        .subscribe_transitions("missing", 1, &mutation)
+        .expect_err("unknown subscription");
+    assert_eq!(err, VoltsError::coded(ErrorCode::Denied, "unknown subscription", false));
 }

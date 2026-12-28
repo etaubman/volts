@@ -115,6 +115,9 @@ impl ShmRing {
 
     /// Write one frame and return its one-based sequence. A saturated ring
     /// leaves all unread frames in place so the producer can retry.
+    ///
+    /// Callers must verify the local peer and topic/access scope through
+    /// [`crate::session::HandoffSession`] before using the ring directly.
     pub fn push(&mut self, expected_generation: u64, payload: &[u8]) -> Result<u64, RingError> {
         if payload.len() > MAX_FRAME {
             return Err(RingError::InvalidLength);
@@ -142,6 +145,8 @@ impl ShmRing {
 
     /// Copy the oldest published frame. An invalid length leaves the read
     /// position unchanged so the peer can stop and reestablish the ring.
+    ///
+    /// Reader-side peer and scope checks belong in [`crate::session::HandoffSession`].
     pub fn pop(&mut self, expected_generation: u64) -> Result<Vec<u8>, RingError> {
         let gen = self.generation();
         if gen != expected_generation {
