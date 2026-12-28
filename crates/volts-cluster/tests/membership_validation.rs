@@ -1,6 +1,4 @@
-#[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
-
+use volts_cluster::persist::CLUSTER_METADATA_FILE;
 use volts_cluster::{ClusterMetadata, ClusterSim};
 
 #[test]
@@ -37,22 +35,29 @@ fn begin_empty_target_is_rejected() {
     assert!(err.to_string().contains("empty"));
 }
 
-#[cfg(unix)]
 #[test]
 fn metadata_persist_failure_leaves_joint_state_unchanged() {
     let mut sim = ClusterSim::new_three_node(5).unwrap();
     sim.begin_membership_joint_to(vec![1, 2, 4]).unwrap();
-    let dir = sim
+    let meta_path = sim
         .nodes
         .get(&1)
         .unwrap()
         .partition_dir
         .path()
-        .to_path_buf();
-    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+        .join(CLUSTER_METADATA_FILE);
+    // Root (common in CI) ignores read-only directory permissions. A file path that is a
+    // directory makes the atomic rename fail with EISDIR on every Unix UID.
+    if meta_path.is_file() {
+        std::fs::remove_file(&meta_path).unwrap();
+    }
+    std::fs::create_dir(&meta_path).unwrap();
+    std::fs::write(meta_path.join("blocker"), b"x").unwrap();
     let err = sim.complete_membership_joint(vec![1, 2, 4]).unwrap_err();
+    let msg = err.to_string().to_lowercase();
     assert!(
-        err.to_string().contains("Permission denied") || err.to_string().contains("permission")
+        msg.contains("is a directory") || msg.contains("eisdir"),
+        "expected EISDIR-style persist failure, got: {err}"
     );
     let ClusterMetadata::V2(meta) = &sim.metadata else {
         panic!()
