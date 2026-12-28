@@ -1,0 +1,16 @@
+{
+  "fixture_version": 1,
+  "final_visible_count": 1,
+  "final_key": "A",
+  "final_filled": 25,
+  "final_version": 7,
+  "cut_after_invalid": 7,
+  "idempotent_second_apply": 0,
+  "snapshot_cut": 2,
+  "snapshot_rows": 1,
+  "suffix_transition_count": 5,
+  "resume_suffix_offsets": [5, 6, 7],
+  "committed_offset": 7,
+  "state_digest": "a1be2b4c4fda2cd1b623f3b050e619ef000ca87c13325105a0c38de8681b3e68",
+  "f0_accepted_jsonl_sha256": "15e36dbc0cc386fae204ce39bd7f9e2c51442569bbb6d49b55b7dce94d11d26e"
+}

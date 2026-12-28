@@ -1,0 +1,10 @@
+{
+  "fixture_version": 1,
+  "seed": 99,
+  "count": 10000,
+  "golden_rows": 100,
+  "logical_digest": "e8d54c167490690f025765e2f8c29dfa8d2ace3006d930383df5210e2f27e232",
+  "golden_digest": "6fb96fc5217ec7c6d5f951f624bcca66c6e749a1446fe8b774fc4020f40e4e56",
+  "first_seq": 1,
+  "last_seq": 10000
+}
