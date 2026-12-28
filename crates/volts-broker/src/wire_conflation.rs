@@ -79,7 +79,7 @@ fn predicate_matches_body(pred: &Value, body: &str) -> bool {
     false
 }
 
-fn body_indicates_critical(body: &str) -> bool {
+pub(crate) fn body_indicates_critical(body: &str) -> bool {
     if body.contains("\"status\":\"FILLED\"")
         || body.contains("\"status\": \"FILLED\"")
         || body.contains("\"CANCELED\"")

@@ -245,3 +245,90 @@ async fn orders_algo_subscribe_receives_live_upsert_with_crit_seq() {
         "expected UPSERT with critSeq on orders.algo subscribe"
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn viewport_critical_event_jumps_ahead_of_replaceable_burst() {
+    let (_rt, url) = broker().await;
+    let mut pub_ws = hello(&url).await;
+    for i in 0..50u64 {
+        pub_ws
+            .send(Message::Text(
+                json!({
+                    "op":"PUBLISH","rid":format!("seed{i}"),"topic":"burst","key":format!("K-{i:03}"),
+                    "data":{"seq":i,"status":"WORKING"}
+                })
+                .to_string(),
+            ))
+            .await
+            .unwrap();
+    }
+    let mut sub = hello(&url).await;
+    sub.send(Message::Text(
+        json!({
+            "op":"SUBSCRIBE_VIEWPORT","rid":"1","subId":"burst-vp","topic":"burst",
+            "orderBy":{"field":"/seq","desc":true},"offset":0,"limit":5,
+            "conflationScope":"replaceable_state","conflationMs":250
+        })
+        .to_string(),
+    ))
+    .await
+    .unwrap();
+    loop {
+        let text = tokio::time::timeout(Duration::from_secs(15), sub.next())
+            .await
+            .expect("snapshot")
+            .unwrap()
+            .unwrap()
+            .into_text()
+            .unwrap();
+        if text.contains("VIEWPORT_END") {
+            break;
+        }
+    }
+    let burst = tokio::spawn({
+        let url = url.clone();
+        async move {
+            let mut ws = hello(&url).await;
+            for i in 0..8000u64 {
+                let _ = ws
+                    .send(Message::Text(
+                        json!({
+                            "op":"PUBLISH","rid":format!("w{i}"),"topic":"burst","key":"K-TICK",
+                            "data":{"seq":i,"status":"WORKING"}
+                        })
+                        .to_string(),
+                    ))
+                    .await;
+            }
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    let t0 = std::time::Instant::now();
+    pub_ws
+        .send(Message::Text(
+            json!({
+                "op":"PUBLISH","rid":"fill","topic":"burst","key":"K-TICK",
+                "data":{"seq":99999,"status":"FILLED","critSeq":77}
+            })
+            .to_string(),
+        ))
+        .await
+        .unwrap();
+    let fill_at = loop {
+        let text = tokio::time::timeout(Duration::from_secs(10), sub.next())
+            .await
+            .expect("viewport live")
+            .unwrap()
+            .unwrap()
+            .into_text()
+            .unwrap();
+        if text.contains("FILLED") && text.contains("critSeq") {
+            break t0.elapsed();
+        }
+    };
+    let _ = burst.await;
+    assert!(
+        fill_at < Duration::from_millis(100),
+        "critical viewport update took {fill_at:?} behind replaceable burst"
+    );
+}

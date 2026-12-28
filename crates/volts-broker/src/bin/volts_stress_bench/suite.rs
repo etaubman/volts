@@ -841,6 +841,14 @@ async fn legacy_trading_floor(ctx: &Ctx) -> GroupOutput {
             u(&v, "/criticalMissed")
         ),
     );
+    let crit_lat = pct_of(&v["criticalLatency"]);
+    c.check(
+        crit_lat.p99_ms.is_some_and(|p| p < 250.0),
+        format!(
+            "critical p99 {} exceeds 250 ms gate (milliseconds-class; pre-fix was 16–47 s)",
+            crit_lat.p99()
+        ),
+    );
     c.check(
         pct_of(&v["moveViewport"]).max_ms < 500.0,
         "MOVE_VIEWPORT max above 500 ms smoke bound",

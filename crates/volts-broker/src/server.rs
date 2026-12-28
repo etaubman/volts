@@ -69,8 +69,8 @@ use crate::runtime_tuning::{
 use crate::service_state::ServiceState;
 use crate::stage_trace::StageTraceHub;
 use crate::subscriber_delivery::{
-    is_protected_topic, is_quote_topic, DeliverySink, Kicked, SlowClientKick, SlowClientPolicy,
-    WireQueueBatchRx, WireQueueLane,
+    is_protected_topic, is_quote_topic, DeliverySink, Kicked, SessionWireSink, SlowClientKick,
+    SlowClientPolicy, WireQueueBatchRx, WireQueueLane,
 };
 use crate::topic_commit::{
     cap_run_writes_buffer, OutcomeUnknown, TopicCommitLane, TopicCommitLanes,
@@ -2540,6 +2540,14 @@ impl Session {
         json!({"op":"ERROR","rid":rid,"code":"BAD_SCHEMA","retryable":false,"message":message})
     }
 
+    fn session_wire_sink(&self, protected_only: bool) -> SessionWireSink {
+        if protected_only {
+            SessionWireSink::single(self.critical_tx.clone())
+        } else {
+            SessionWireSink::with_priority(self.delivery_tx.clone(), self.critical_tx.clone())
+        }
+    }
+
     fn batch_sink_eligible(&self, topic: &str) -> bool {
         if !WireQueueLane::session_batch_globally_enabled()
             || is_protected_topic(topic)
@@ -2666,7 +2674,7 @@ impl Session {
             if let Some(eng) = self.state.topics.existing(Some(&topic)) {
                 let mut guard = eng.write().await;
                 lane.fence_legacy_only();
-                guard.replace_delivery_sink(sid, DeliverySink::Wire(self.delivery_tx.clone()));
+                guard.replace_delivery_sink(sid, DeliverySink::Wire(self.session_wire_sink(false)));
             }
         }
         lane.set_session_ring_producer(false);
@@ -2956,6 +2964,15 @@ impl Session {
     }
 
     async fn deliver(&mut self, first: OutFrame) {
+        if first.is_priority_wire_frame() {
+            self.out.push(first);
+            self.state
+                .counters
+                .transmitted
+                .fetch_add(1, Ordering::Relaxed);
+            self.flush().await;
+            return;
+        }
         let budget = ReadyPrefixBudget::from_runtime();
         let sid_topics = &self.sid_topics;
         let topic_for = |frame: &OutFrame| -> Option<String> {
@@ -4646,7 +4663,7 @@ impl Session {
             }
         }
         let sink = if protected {
-            DeliverySink::Wire(self.critical_tx.clone())
+            DeliverySink::Wire(self.session_wire_sink(true))
         } else if live_batch_ok && self.batch_sink_eligible(&topic) {
             DeliverySink::WireQueue(
                 self.batch_handoff
@@ -4656,7 +4673,7 @@ impl Session {
                     .clone(),
             )
         } else {
-            DeliverySink::Wire(self.delivery_tx.clone())
+            DeliverySink::Wire(self.session_wire_sink(false))
         };
         let begun = {
             let mut eng = engine.write().await;
@@ -5168,7 +5185,7 @@ impl Session {
         let delivery_sid: Arc<str> = Arc::from(sub_id.as_str());
         let epoch = 1u32;
         let wire = SubscriptionWireIdentity::new(sid_json.clone(), delivery_sid.clone(), epoch);
-        let sink = DeliverySink::Wire(self.delivery_tx.clone());
+        let sink = DeliverySink::Wire(self.session_wire_sink(false));
         if let Err(message) = registry.subscribe(
             sub_id.clone(),
             spec.clone(),
