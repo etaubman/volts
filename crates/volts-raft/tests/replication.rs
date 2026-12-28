@@ -127,6 +127,7 @@ fn voting_checks_log_freshness_and_resets_only_for_new_terms() {
     assert!(vote(1, 3, 2, 2));
     assert!(!vote(3, 3, 3, 3));
     assert!(vote(3, 4, 3, 1));
+    let _ = node.take_pending_actions();
     node.paused = true;
     for _ in 0..5 {
         assert!(node.tick().is_empty());
@@ -135,14 +136,17 @@ fn voting_checks_log_freshness_and_resets_only_for_new_terms() {
     for _ in 0..4 {
         assert!(node.tick().is_empty());
     }
-    assert!(matches!(
-        node.tick().as_slice(),
-        [NodeAction::BroadcastRequestVote]
-    ));
+    let actions = node.tick();
+    assert!(actions.contains(&NodeAction::BroadcastRequestVote));
+    assert!(actions.contains(&NodeAction::Persist));
     assert_eq!(node.role, RaftRole::Candidate);
     for (term, vote_granted) in [(4, true), (5, false), (6, true)] {
         assert!(node
-            .handle_request_vote_response(RequestVoteResponse { term, vote_granted })
+            .handle_request_vote_response(RequestVoteResponse {
+                term,
+                vote_granted,
+                voter_id: 3,
+            })
             .is_none());
     }
     assert_eq!(node.role, RaftRole::Follower);
@@ -211,6 +215,8 @@ fn overwriting_an_uncommitted_proposal_releases_its_idempotency_key() {
     replacement.entries[1].term = 2;
     replacement.entries[1].command = Command::Apply {
         payload: br#"{"digest":"replacement"}"#.to_vec(),
+        client_id: String::new(),
+        idempotency_key: 0,
     };
     replacement.leader_commit = 2;
     assert!(node.handle_append_entries(replacement).success);

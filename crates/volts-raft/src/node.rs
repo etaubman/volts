@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, HashSet};
+use std::path::{Path, PathBuf};
 
 use crate::log::RaftLog;
+use crate::quorum_commit::{commit_index_if_current_term, majority_replicated_index};
 use crate::types::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -12,7 +14,7 @@ pub enum RaftRole {
 
 /// Work for the driver after a local transition. The node itself neither
 /// sends messages nor writes files.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NodeAction {
     BroadcastAppend,
     BroadcastRequestVote,
@@ -45,7 +47,17 @@ pub struct RaftNode {
     // No-ops do not produce digests. Track where each state was applied so
     // a compacted prefix never carries a newer suffix's state.
     digest_indices: Vec<u64>,
-    idempotency: BTreeMap<(String, u64), u64>,
+    /// Proposed log index per client identity. Cleared when an uncommitted suffix is replaced.
+    pending_proposals: BTreeMap<(String, u64), u64>,
+    /// Committed outcomes rebuilt from the log and updated as entries apply.
+    committed_outcomes: BTreeMap<(String, u64), u64>,
+    /// Distinct grants received in `current_term` while campaigning.
+    votes_granted: HashSet<NodeId>,
+    pending_actions: Vec<NodeAction>,
+    /// Optional on-disk election metadata (see [`FileVoteStore`]).
+    vote_state_path: Option<PathBuf>,
+    /// Set when durable election fields change and the driver should run `NodeAction::Persist`.
+    pub persist_due: bool,
     pub disk_pressure: bool,
 }
 
@@ -70,9 +82,86 @@ impl RaftNode {
             crashed: false,
             applied_digests: Vec::new(),
             digest_indices: Vec::new(),
-            idempotency: BTreeMap::new(),
+            pending_proposals: BTreeMap::new(),
+            committed_outcomes: BTreeMap::new(),
+            votes_granted: HashSet::new(),
+            pending_actions: Vec::new(),
+            vote_state_path: None,
+            persist_due: false,
             disk_pressure: false,
         }
+    }
+
+    /// Route persisted `current_term` / `voted_for` updates to this path.
+    pub fn set_vote_state_path(&mut self, path: impl Into<PathBuf>) {
+        self.vote_state_path = Some(path.into());
+    }
+
+    pub fn vote_state_path(&self) -> Option<&Path> {
+        self.vote_state_path.as_deref()
+    }
+
+    /// Flush durable election fields when a path is configured.
+    pub fn persist_vote_state_if_configured(&self) -> std::io::Result<()> {
+        let Some(path) = &self.vote_state_path else {
+            return Ok(());
+        };
+        self.persisted_state().save_atomic(path)
+    }
+
+    /// Serializable election metadata for durable storage.
+    pub fn persisted_state(&self) -> RaftPersistedState {
+        RaftPersistedState {
+            current_term: self.current_term,
+            voted_for: self.voted_for,
+        }
+    }
+
+    /// Restore durable election metadata after a restart. In-memory role and log state
+    /// remain the driver's responsibility.
+    pub fn restore_persisted_state(&mut self, state: RaftPersistedState) {
+        self.current_term = state.current_term;
+        self.voted_for = state.voted_for;
+        self.role = RaftRole::Follower;
+        self.leader_id = None;
+        self.votes_granted.clear();
+        self.persist_due = false;
+    }
+
+    pub fn clear_persist_due(&mut self) {
+        self.persist_due = false;
+    }
+
+    /// Actions queued by state transitions since the last drain.
+    pub fn take_pending_actions(&mut self) -> Vec<NodeAction> {
+        std::mem::take(&mut self.pending_actions)
+    }
+
+    fn enqueue_persist(&mut self) {
+        self.persist_due = true;
+        if !self
+            .pending_actions
+            .iter()
+            .any(|a| matches!(a, NodeAction::Persist))
+        {
+            self.pending_actions.push(NodeAction::Persist);
+        }
+    }
+
+    /// Apply durable election fields. With a vote-state path, persist first and
+    /// fail closed on I/O errors; otherwise enqueue `NodeAction::Persist`.
+    fn persist_and_apply(&mut self, state: RaftPersistedState) -> bool {
+        if let Some(path) = &self.vote_state_path {
+            if state.save_atomic(path).is_err() {
+                return false;
+            }
+            self.persist_due = false;
+        } else {
+            self.enqueue_persist();
+        }
+        self.current_term = state.current_term;
+        self.voted_for = state.voted_for;
+        true
     }
 
     pub fn voters(&self) -> &[NodeId] {
@@ -113,23 +202,33 @@ impl RaftNode {
                 self.election_ticks += 1;
                 if self.election_ticks >= 5 {
                     self.election_ticks = 0;
-                    self.start_election();
-                    actions.push(NodeAction::BroadcastRequestVote);
+                    if self.start_election() {
+                        actions.push(NodeAction::BroadcastRequestVote);
+                    }
                 }
             }
         }
+        actions.extend(self.take_pending_actions());
         actions
     }
 
-    pub fn start_election(&mut self) {
+    pub fn start_election(&mut self) -> bool {
         if !self.voters.contains(&self.id) {
-            return;
+            return false;
+        }
+        let next = RaftPersistedState {
+            current_term: self.current_term.saturating_add(1),
+            voted_for: Some(self.id),
+        };
+        if !self.persist_and_apply(next) {
+            return false;
         }
         self.role = RaftRole::Candidate;
-        self.current_term += 1;
-        self.voted_for = Some(self.id);
+        self.votes_granted.clear();
+        self.votes_granted.insert(self.id);
         self.leader_id = None;
         self.election_ticks = 0;
+        true
     }
 
     /// Install a leadership decision made by the election driver. Reset
@@ -143,6 +242,8 @@ impl RaftNode {
         self.leader_id = Some(self.id);
         self.leader_epoch += 1;
         self.heartbeat_ticks = 0;
+        self.rebuild_committed_outcomes();
+        self.seed_pending_proposals_from_uncommitted_log();
         let next = self.log.last_index() + 1;
         for v in &self.voters {
             self.next_index.insert(*v, next);
@@ -163,6 +264,7 @@ impl RaftNode {
             return RequestVoteResponse {
                 term: self.current_term,
                 vote_granted: false,
+                voter_id: self.id,
             };
         }
         if req.term > self.current_term {
@@ -178,20 +280,45 @@ impl RaftNode {
             && (self.voted_for.is_none() || self.voted_for == Some(req.candidate_id))
             && log_ok
         {
-            self.voted_for = Some(req.candidate_id);
-            self.election_ticks = 0;
-            granted = true;
+            let next = RaftPersistedState {
+                current_term: self.current_term,
+                voted_for: Some(req.candidate_id),
+            };
+            if self.persist_and_apply(next) {
+                self.election_ticks = 0;
+                granted = true;
+            }
         }
         RequestVoteResponse {
             term: self.current_term,
             vote_granted: granted,
+            voter_id: self.id,
         }
     }
 
-    /// React to a vote in the candidate's current term. The response
-    /// carries no voter ID. This model uses a synthetic tally after a
-    /// grant, so it cannot count distinct remote votes on this path.
+    /// React to a term-bound vote from `from` (transport sender). Stale terms,
+    /// spoofed `voter_id`, and duplicate grants do not advance the tally.
+    pub fn handle_request_vote_response_from(
+        &mut self,
+        from: NodeId,
+        resp: RequestVoteResponse,
+    ) -> Option<NodeAction> {
+        if resp.voter_id != from {
+            return None;
+        }
+        self.handle_request_vote_response_inner(resp)
+    }
+
+    /// Legacy entry point for drivers that only have the response body. The
+    /// sender is assumed to match `resp.voter_id`.
     pub fn handle_request_vote_response(
+        &mut self,
+        resp: RequestVoteResponse,
+    ) -> Option<NodeAction> {
+        self.handle_request_vote_response_from(resp.voter_id, resp)
+    }
+
+    fn handle_request_vote_response_inner(
         &mut self,
         resp: RequestVoteResponse,
     ) -> Option<NodeAction> {
@@ -202,27 +329,18 @@ impl RaftNode {
             self.step_down(resp.term);
             return None;
         }
-        if resp.term != self.current_term || !resp.vote_granted {
+        if resp.term != self.current_term
+            || !resp.vote_granted
+            || !self.voters.contains(&resp.voter_id)
+        {
             return None;
         }
-        let votes = self.count_votes_granted();
-        if self.is_majority(votes) {
+        self.votes_granted.insert(resp.voter_id);
+        if self.is_majority(self.votes_granted.len()) {
             self.become_leader();
             return Some(NodeAction::BroadcastAppend);
         }
         None
-    }
-
-    fn count_votes_granted(&self) -> usize {
-        // The seeded scenarios count the candidate and voters of the
-        // same ID parity. This is a harness convention only.
-        let mut count = 1usize;
-        for &v in &self.voters {
-            if v != self.id && v % 2 == self.id % 2 {
-                count += 1;
-            }
-        }
-        count.min(self.voters.len())
     }
 
     fn is_majority(&self, votes: usize) -> bool {
@@ -271,7 +389,8 @@ impl RaftNode {
             if ae.prev_log_index <= self.commit_index || ae.prev_log_index > ae.leader_commit {
                 return rejected;
             }
-            self.idempotency.retain(|_, idx| *idx <= self.commit_index);
+            self.pending_proposals
+                .retain(|_, idx| *idx <= self.commit_index);
             self.log
                 .install_snapshot_truncate(ae.prev_log_index, ae.prev_log_term);
             self.commit_index = ae.prev_log_index;
@@ -286,7 +405,7 @@ impl RaftNode {
                 self.log.truncate_suffix(entry.index);
                 // A retry must never resolve to an index whose original
                 // proposal has just been replaced by another leader.
-                self.idempotency.retain(|_, idx| *idx < entry.index);
+                self.pending_proposals.retain(|_, idx| *idx < entry.index);
             }
             self.log.append(entry.term, vec![entry.command]);
         }
@@ -339,23 +458,23 @@ impl RaftNode {
     }
 
     fn advance_commit(&mut self) {
-        let mut match_indices: Vec<u64> = self
+        let match_indices: Vec<u64> = self
             .match_index
             .iter()
             .filter(|(id, _)| self.voters.contains(id))
             .map(|(_, &index)| index)
             .collect();
-        // The (floor(n / 2) + 1)th highest match requires a strict majority.
-        match_indices.sort_unstable_by(|a, b| b.cmp(a));
-        let Some(&majority_idx) = match_indices.get(self.voters.len() / 2) else {
+        let Some(majority_idx) = majority_replicated_index(&match_indices, self.voters.len())
+        else {
             return;
         };
-        // A majority count can directly commit only this term's entries.
-        // Older entries become committed with the current-term prefix.
-        if self.log.term_at(majority_idx) == Some(self.current_term)
-            && majority_idx > self.commit_index
-        {
-            self.commit_index = majority_idx;
+        if let Some(commit) = commit_index_if_current_term(
+            majority_idx,
+            self.commit_index,
+            self.current_term,
+            |idx| self.log.term_at(idx),
+        ) {
+            self.commit_index = commit;
             self.apply_committed();
         }
     }
@@ -366,14 +485,90 @@ impl RaftNode {
             let idx = self.last_applied;
             let entries = self.log.entries_from(idx);
             if let Some(e) = entries.first() {
-                if let Command::Apply { payload } = &e.command {
-                    if let Ok(v) = serde_json::from_slice::<serde_json::Value>(payload) {
-                        if let Some(d) = v.get("digest").and_then(|x| x.as_str()) {
-                            self.push_applied_digest(d.to_string());
-                        }
-                    }
+                self.record_committed_entry(e);
+            }
+        }
+    }
+
+    fn record_committed_entry(&mut self, entry: &LogEntry) {
+        if let Command::Apply {
+            payload,
+            client_id,
+            idempotency_key,
+        } = &entry.command
+        {
+            if !client_id.is_empty() {
+                let key = (client_id.clone(), *idempotency_key);
+                self.committed_outcomes.insert(key.clone(), entry.index);
+                self.pending_proposals.remove(&key);
+            }
+            if let Ok(v) = serde_json::from_slice::<serde_json::Value>(payload) {
+                if let Some(d) = v.get("digest").and_then(|x| x.as_str()) {
+                    self.push_applied_digest(d.to_string());
                 }
             }
+        }
+    }
+
+    fn rebuild_committed_outcomes(&mut self) {
+        self.committed_outcomes.clear();
+        self.log.committed_apply(self.commit_index, |entry| {
+            if let Command::Apply {
+                client_id,
+                idempotency_key,
+                ..
+            } = &entry.command
+            {
+                if !client_id.is_empty() {
+                    self.committed_outcomes
+                        .insert((client_id.clone(), *idempotency_key), entry.index);
+                }
+            }
+        });
+    }
+
+    fn seed_pending_proposals_from_uncommitted_log(&mut self) {
+        let start = self.commit_index.saturating_add(1);
+        let end = self.log.last_index();
+        if end < start {
+            return;
+        }
+        for entry in self.log.entries_from(start) {
+            if entry.index < start || entry.index > end {
+                continue;
+            }
+            if let Command::Apply {
+                client_id,
+                idempotency_key,
+                ..
+            } = &entry.command
+            {
+                if !client_id.is_empty() {
+                    self.pending_proposals
+                        .insert((client_id.clone(), *idempotency_key), entry.index);
+                }
+            }
+        }
+    }
+
+    fn pending_proposal_index(&self, key: &(String, u64)) -> Option<u64> {
+        let idx = self.pending_proposals.get(key).copied()?;
+        let entries = self.log.entries_from(idx);
+        let entry = entries.first()?;
+        if entry.index != idx {
+            return None;
+        }
+        match &entry.command {
+            Command::Apply {
+                client_id,
+                idempotency_key,
+                ..
+            } if !client_id.is_empty()
+                && (client_id.as_str(), *idempotency_key) == (key.0.as_str(), key.1) =>
+            {
+                Some(idx)
+            }
+            _ => None,
         }
     }
 
@@ -426,18 +621,26 @@ impl RaftNode {
             };
         }
         let key = (req.client_id.clone(), req.idempotency_key);
-        let idx = if let Some(&idx) = self.idempotency.get(&key) {
-            // A retry reuses the proposal, but still has to pass the commit check below.
+        if let Some(&idx) = self.committed_outcomes.get(&key) {
+            return ClientRedirect::Ok {
+                log_index: idx,
+                term: self.log.term_at(idx).unwrap_or(self.current_term),
+            };
+        }
+        let idx = if let Some(idx) = self.pending_proposal_index(&key) {
             idx
         } else {
+            self.pending_proposals.remove(&key);
             self.log.append(
                 self.current_term,
                 vec![Command::Apply {
                     payload: req.payload,
+                    client_id: req.client_id.clone(),
+                    idempotency_key: req.idempotency_key,
                 }],
             );
             let idx = self.log.last_index();
-            self.idempotency.insert(key, idx);
+            self.pending_proposals.insert(key, idx);
             self.match_index.insert(self.id, idx);
             self.next_index.insert(self.id, idx.saturating_add(1));
             self.advance_commit();
@@ -500,8 +703,14 @@ impl RaftNode {
     /// leader in the same term so another candidate cannot get a second vote.
     pub fn step_down(&mut self, term: Term) {
         if term > self.current_term {
-            self.current_term = term;
-            self.voted_for = None;
+            let next = RaftPersistedState {
+                current_term: term,
+                voted_for: None,
+            };
+            if !self.persist_and_apply(next) {
+                return;
+            }
+            self.votes_granted.clear();
         }
         self.role = RaftRole::Follower;
         self.leader_id = None;
