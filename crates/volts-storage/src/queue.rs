@@ -382,6 +382,40 @@ mod tests {
     }
 
     #[test]
+    fn restore_backlog_preserves_priority_and_schedule_metadata() {
+        let mut q = DurableQueue {
+            clock_ns: 500,
+            ..Default::default()
+        };
+        let items = vec![
+            item("a", 0, 0, 10),
+            item("b", 2, 1_000, 20),
+            item("c", 1, 600, 30),
+        ];
+        for it in &items {
+            q.enqueue(it.clone());
+        }
+        let snap: Vec<_> = q.backlog_snapshot();
+        let mut restored = DurableQueue {
+            clock_ns: 500,
+            ..Default::default()
+        };
+        restored.restore_backlog(snap);
+        assert_eq!(restored.backlog_len(), 3);
+        let claims = restored.claim_eligible("w", 1, 600, 10);
+        assert_eq!(
+            claims.iter().map(|l| l.item_id.as_str()).collect::<Vec<_>>(),
+            ["a", "c"]
+        );
+        let delayed = restored.backlog_snapshot();
+        assert_eq!(delayed.len(), 1);
+        assert_eq!(delayed[0].id, "b");
+        assert_eq!(delayed[0].eligible_at_ns, 1_000);
+        assert_eq!(delayed[0].priority, 2);
+        assert_eq!(delayed[0].payload_digest, "b");
+    }
+
+    #[test]
     fn lease_index_ack_and_restore() {
         let mut q = DurableQueue::default();
         q.enqueue(item("a", 0, 0, 1));
