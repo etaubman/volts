@@ -64,8 +64,10 @@ int main(void) {
         }
 
         volts_wire_frame frame;
+        volts_wire_frame_init(&frame);
         if (strstr(tc->meta_json, "\"frames\":2")) {
             volts_wire_frame first;
+            volts_wire_frame_init(&first);
             if (volts_wire_decode((const uint8_t *)data, len, &first) != VOLTS_WIRE_OK ||
                 volts_wire_validate_payload(&first) != VOLTS_WIRE_ERR_NONE) {
                 fprintf(stderr, "FAIL %s concat first frame\n", tc->id);

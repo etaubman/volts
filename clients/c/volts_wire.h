@@ -11,6 +11,7 @@ extern "C" {
 #define VOLTS_WIRE_HEADER_LEN 40
 #define VOLTS_WIRE_MAJOR 1
 #define VOLTS_WIRE_MAX_PAYLOAD_BYTES 262144u
+#define VOLTS_WIRE_FRAME_LIVE 0xF1u
 
 typedef struct volts_wire_header {
     uint32_t total_len;
@@ -39,7 +40,12 @@ typedef struct volts_wire_frame {
     const uint8_t *payload;
     size_t payload_len;
     size_t consumed;
+    /** Set to {@link VOLTS_WIRE_FRAME_LIVE} after a successful decode path arms the frame. */
+    uint8_t _wire_live;
 } volts_wire_frame;
+
+/** Zero-initialize a frame before the first {@link volts_wire_decode} (optional if decode is used). */
+void volts_wire_frame_init(volts_wire_frame *frame);
 
 /** Frees extension storage allocated by {@link volts_wire_decode}. */
 void volts_wire_frame_release(volts_wire_frame *frame);

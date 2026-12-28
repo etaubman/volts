@@ -71,14 +71,18 @@ const char *volts_wire_error_name(volts_wire_error err) {
     }
 }
 
+void volts_wire_frame_init(volts_wire_frame *frame) {
+    if (frame) {
+        memset(frame, 0, sizeof(*frame));
+    }
+}
+
 void volts_wire_frame_release(volts_wire_frame *frame) {
-    if (!frame) {
+    if (!frame || frame->_wire_live != VOLTS_WIRE_FRAME_LIVE) {
         return;
     }
     free(frame->owned_extensions);
-    frame->owned_extensions = NULL;
-    frame->extensions = NULL;
-    frame->extension_count = 0;
+    memset(frame, 0, sizeof(*frame));
 }
 
 volts_wire_outcome volts_wire_decode(const uint8_t *data, size_t len, volts_wire_frame *frame) {
@@ -88,7 +92,10 @@ volts_wire_outcome volts_wire_decode(const uint8_t *data, size_t len, volts_wire
         return VOLTS_WIRE_ERROR;
     }
     volts_wire_frame_release(frame);
-    memset(frame, 0, sizeof(*frame));
+    if (frame->_wire_live != VOLTS_WIRE_FRAME_LIVE) {
+        memset(frame, 0, sizeof(*frame));
+    }
+    frame->_wire_live = VOLTS_WIRE_FRAME_LIVE;
     if (len < VOLTS_WIRE_HEADER_LEN) {
         g_last_error = VOLTS_WIRE_ERR_TOO_SHORT;
         return VOLTS_WIRE_INCOMPLETE;
@@ -271,60 +278,76 @@ static const char *command_op(uint8_t cmd) {
 }
 
 volts_wire_error volts_wire_validate_payload(const volts_wire_frame *frame) {
+    volts_json_object_view view;
+    memset(&view, 0, sizeof(view));
+    volts_wire_error out = VOLTS_WIRE_ERR_NONE;
+
     if (!frame || !frame->payload) {
-        return VOLTS_WIRE_ERR_FIELD_REQUIRED;
+        out = VOLTS_WIRE_ERR_FIELD_REQUIRED;
+        goto done;
     }
     if (frame->payload_len > VOLTS_WIRE_MAX_PAYLOAD_BYTES) {
-        return VOLTS_WIRE_ERR_FIELD_BOUNDARY;
+        out = VOLTS_WIRE_ERR_FIELD_BOUNDARY;
+        goto done;
     }
     if (!volts_utf8_validate_rfc3629(frame->payload, frame->payload_len)) {
-        return VOLTS_WIRE_ERR_INVALID_UTF8;
+        out = VOLTS_WIRE_ERR_INVALID_UTF8;
+        goto done;
     }
     volts_json_slice doc = {frame->payload, frame->payload_len};
-    volts_json_object_view view;
     if (volts_json_parse_toplevel_object(doc, &view) != 0) {
-        return VOLTS_WIRE_ERR_INVALID_JSON;
+        out = VOLTS_WIRE_ERR_INVALID_JSON;
+        goto done;
     }
     const volts_json_toplevel *op_f = find_field(&view, "op");
     char op[32];
     volts_wire_error err = read_string_field(op_f, op, sizeof(op), 0);
     if (err != VOLTS_WIRE_ERR_NONE) {
-        return err == VOLTS_WIRE_ERR_FIELD_REQUIRED ? VOLTS_WIRE_ERR_INVALID_JSON : err;
+        out = err == VOLTS_WIRE_ERR_FIELD_REQUIRED ? VOLTS_WIRE_ERR_INVALID_JSON : err;
+        goto done;
     }
     const char *expected = command_op(frame->header.command);
     if (!expected || strcmp(op, expected) != 0) {
-        return VOLTS_WIRE_ERR_OP_MISMATCH;
+        out = VOLTS_WIRE_ERR_OP_MISMATCH;
+        goto done;
     }
     char buf[1024];
     switch (frame->header.command) {
     case CMD_HELLO: {
         const volts_json_toplevel *rid_f = find_field(&view, "rid");
         if (!rid_f) {
-            return VOLTS_WIRE_ERR_FIELD_REQUIRED;
+            out = VOLTS_WIRE_ERR_FIELD_REQUIRED;
+            goto done;
         }
         if (rid_f->kind != VOLTS_JSON_STRING) {
-            return VOLTS_WIRE_ERR_INVALID_JSON;
+            out = VOLTS_WIRE_ERR_INVALID_JSON;
+            goto done;
         }
         err = read_string_field(rid_f, buf, sizeof(buf), 0);
         if (err != VOLTS_WIRE_ERR_NONE) {
-            return err;
+            out = err;
+            goto done;
         }
         const volts_json_toplevel *vers = find_field(&view, "versions");
         if (!vers || vers->kind != VOLTS_JSON_ARRAY) {
-            return VOLTS_WIRE_ERR_FIELD_REQUIRED;
+            out = VOLTS_WIRE_ERR_FIELD_REQUIRED;
+            goto done;
         }
         break;
     }
     case CMD_WELCOME: {
         const volts_json_toplevel *ver = find_field(&view, "version");
         if (!ver) {
-            return VOLTS_WIRE_ERR_FIELD_REQUIRED;
+            out = VOLTS_WIRE_ERR_FIELD_REQUIRED;
+            goto done;
         }
         if (ver->kind != VOLTS_JSON_NUMBER || !ver->has_int) {
-            return VOLTS_WIRE_ERR_INVALID_JSON;
+            out = VOLTS_WIRE_ERR_INVALID_JSON;
+            goto done;
         }
         err = read_string_field(find_field(&view, "sessionId"), buf, sizeof(buf), 0);
-        return err;
+        out = err;
+        goto done;
     }
     case CMD_PUBLISH: {
         const volts_json_toplevel *rid = find_field(&view, "rid");
@@ -332,67 +355,85 @@ volts_wire_error volts_wire_validate_payload(const volts_wire_frame *frame) {
         const volts_json_toplevel *key = find_field(&view, "key");
         const volts_json_toplevel *data = find_field(&view, "data");
         if (!rid) {
-            return VOLTS_WIRE_ERR_FIELD_REQUIRED;
+            out = VOLTS_WIRE_ERR_FIELD_REQUIRED;
+            goto done;
         }
         err = read_string_field(rid, buf, sizeof(buf), 0);
         if (err != VOLTS_WIRE_ERR_NONE) {
-            return err;
+            out = err;
+            goto done;
         }
         if (!topic) {
-            return VOLTS_WIRE_ERR_FIELD_REQUIRED;
+            out = VOLTS_WIRE_ERR_FIELD_REQUIRED;
+            goto done;
         }
         if (topic->kind != VOLTS_JSON_STRING) {
-            return VOLTS_WIRE_ERR_INVALID_JSON;
+            out = VOLTS_WIRE_ERR_INVALID_JSON;
+            goto done;
         }
         size_t tlen = 0;
         if (volts_json_unescape_into(topic->string.data, topic->string.len, buf, sizeof(buf), &tlen) != 0) {
-            return VOLTS_WIRE_ERR_INVALID_JSON;
+            out = VOLTS_WIRE_ERR_INVALID_JSON;
+            goto done;
         }
         if (tlen == 0) {
-            return VOLTS_WIRE_ERR_FIELD_BOUNDARY;
+            out = VOLTS_WIRE_ERR_FIELD_BOUNDARY;
+            goto done;
         }
         if (tlen > MAX_TOPIC_LEN) {
-            return VOLTS_WIRE_ERR_FIELD_BOUNDARY;
+            out = VOLTS_WIRE_ERR_FIELD_BOUNDARY;
+            goto done;
         }
         if (!key) {
-            return VOLTS_WIRE_ERR_FIELD_REQUIRED;
+            out = VOLTS_WIRE_ERR_FIELD_REQUIRED;
+            goto done;
         }
         if (key->kind != VOLTS_JSON_STRING) {
-            return VOLTS_WIRE_ERR_INVALID_JSON;
+            out = VOLTS_WIRE_ERR_INVALID_JSON;
+            goto done;
         }
         if (!data || data->kind != VOLTS_JSON_OBJECT) {
-            return VOLTS_WIRE_ERR_FIELD_REQUIRED;
+            out = VOLTS_WIRE_ERR_FIELD_REQUIRED;
+            goto done;
         }
         break;
     }
     case CMD_ACK: {
         err = read_string_field(find_field(&view, "rid"), buf, sizeof(buf), 0);
         if (err != VOLTS_WIRE_ERR_NONE) {
-            return err;
+            out = err;
+            goto done;
         }
-        return offset_field_ok(find_field(&view, "offset"));
+        out = offset_field_ok(find_field(&view, "offset"));
+        goto done;
     }
     case CMD_ROWS: {
         err = read_string_field(find_field(&view, "sid"), buf, sizeof(buf), 0);
         if (err != VOLTS_WIRE_ERR_NONE) {
-            return err;
+            out = err;
+            goto done;
         }
         const volts_json_toplevel *rows = find_field(&view, "rows");
         if (!rows || rows->kind != VOLTS_JSON_ARRAY) {
-            return VOLTS_WIRE_ERR_FIELD_REQUIRED;
+            out = VOLTS_WIRE_ERR_FIELD_REQUIRED;
+            goto done;
         }
         break;
     }
     case CMD_ERROR: {
         err = read_string_field(find_field(&view, "rid"), buf, sizeof(buf), 0);
         if (err != VOLTS_WIRE_ERR_NONE) {
-            return err;
+            out = err;
+            goto done;
         }
-        err = read_string_field(find_field(&view, "code"), buf, sizeof(buf), 0);
-        return err;
+        out = read_string_field(find_field(&view, "code"), buf, sizeof(buf), 0);
+        goto done;
     }
     default:
         break;
     }
-    return VOLTS_WIRE_ERR_NONE;
+    out = VOLTS_WIRE_ERR_NONE;
+done:
+    volts_json_object_view_free(&view);
+    return out;
 }

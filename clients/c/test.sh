@@ -13,7 +13,7 @@ if [[ ${COVERAGE:-0} == 1 ]]; then
     rm -f "$out"/test-{c,cpp}-test_volts.gcda
 fi
 "${CC:-cc}" -std=c11 "${flags[@]}" clients/c/test_volts.c -lvolts_ffi -o "$out/test-c"
-asan=(-fsanitize=address,undefined -fno-omit-frame-pointer)
+asan=(-fsanitize=address,undefined -fno-omit-frame-pointer -ftrivial-auto-var-init=pattern)
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror "${asan[@]}" clients/c/volts_json.c clients/c/volts_wire.c \
   clients/c/fixture_catalog.c clients/c/fixture_catalog_run.c -o "$out/test-c-wire"
 "$out/test-c-wire"

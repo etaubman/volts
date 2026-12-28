@@ -1,5 +1,7 @@
 #include "volts_json.h"
 
+#include <limits.h>
+#include <stdlib.h>
 #include <string.h>
 
 typedef struct {
@@ -84,11 +86,66 @@ int volts_utf8_validate_rfc3629(const uint8_t *s, size_t n) {
     return 1;
 }
 
-static int key_duplicate(char keys[][64], size_t n, const char *key) {
-    for (size_t i = 0; i < n; ++i) {
-        if (strcmp(keys[i], key) == 0) {
+static int key_duplicate_block(const char *key_block, size_t key_count, size_t key_stride,
+                               const char *key) {
+    for (size_t i = 0; i < key_count; ++i) {
+        if (strcmp(key_block + i * key_stride, key) == 0) {
             return 1;
         }
+    }
+    return 0;
+}
+
+void volts_json_object_view_free(volts_json_object_view *out) {
+    if (!out) {
+        return;
+    }
+    free(out->items);
+    out->items = NULL;
+    out->count = 0;
+    out->capacity = 0;
+}
+
+/** Parse decimal digits in [start,end) into int64 when they fit; otherwise clear has_int. */
+static int classify_number_int(const uint8_t *start, const uint8_t *end, int64_t *value,
+                               int *has_int) {
+    *has_int = 0;
+    if (start >= end) {
+        return -1;
+    }
+    const uint8_t *p = start;
+    int neg = 0;
+    if (*p == '-') {
+        neg = 1;
+        p++;
+    }
+    if (p >= end) {
+        return -1;
+    }
+    uint64_t acc = 0;
+    const uint64_t limit = neg ? (uint64_t)INT64_MAX + 1u : (uint64_t)INT64_MAX;
+    while (p < end) {
+        uint8_t ch = *p;
+        if (ch < '0' || ch > '9') {
+            return -1;
+        }
+        uint8_t digit = (uint8_t)(ch - '0');
+        if (acc > limit / 10u || (acc == limit / 10u && digit > (limit % 10u))) {
+            *has_int = 0;
+            return 0;
+        }
+        acc = acc * 10u + digit;
+        p++;
+    }
+    *has_int = 1;
+    if (neg) {
+        if (acc == (uint64_t)INT64_MAX + 1u) {
+            *value = INT64_MIN;
+        } else {
+            *value = -(int64_t)acc;
+        }
+    } else {
+        *value = (int64_t)acc;
     }
     return 0;
 }
@@ -275,6 +332,12 @@ static int parse_number(cursor *c) {
 static int parse_value(cursor *c, int depth);
 
 static int parse_object(cursor *c, int depth) {
+    char *key_block = NULL;
+    size_t key_count = 0;
+    size_t key_cap = 0;
+    const size_t key_stride = VOLTS_JSON_MAX_KEY_NAME;
+    int rc = -1;
+
     if (at_end(c) || *c->p != '{') {
         return -1;
     }
@@ -284,58 +347,68 @@ static int parse_object(cursor *c, int depth) {
         c->p++;
         return 0;
     }
-    char local_keys[VOLTS_JSON_MAX_KEYS_PER_OBJECT][64];
-    size_t local_n = 0;
     for (;;) {
         skip_ws(c);
         if (at_end(c) || *c->p != '"') {
-            return -1;
+            goto done;
         }
         const uint8_t *kstart = ++c->p;
         while (!at_end(c) && *c->p != '"') {
             if (*c->p == '\\') {
-                return -1;
+                goto done;
             }
             c->p++;
         }
         if (at_end(c)) {
-            return -1;
+            goto done;
         }
-        char key[64];
         size_t klen = (size_t)(c->p - kstart);
-        if (klen >= sizeof(key)) {
-            return -1;
+        if (klen >= key_stride) {
+            goto done;
         }
-        memcpy(key, kstart, klen);
-        key[klen] = '\0';
+        if (key_count >= key_cap) {
+            size_t new_cap = key_cap ? key_cap * 2u : 16u;
+            char *grown = realloc(key_block, new_cap * key_stride);
+            if (!grown) {
+                goto done;
+            }
+            key_block = grown;
+            key_cap = new_cap;
+        }
+        char *slot = key_block + key_count * key_stride;
+        memcpy(slot, kstart, klen);
+        slot[klen] = '\0';
         c->p++;
-        if (key_duplicate(local_keys, local_n, key)) {
-            return -1;
+        if (key_duplicate_block(key_block, key_count, key_stride, slot)) {
+            goto done;
         }
-        memcpy(local_keys[local_n], key, klen + 1);
-        local_n++;
+        key_count++;
         skip_ws(c);
         if (at_end(c) || *c->p != ':') {
-            return -1;
+            goto done;
         }
         c->p++;
         skip_ws(c);
         if (parse_value(c, depth + 1) != 0) {
-            return -1;
+            goto done;
         }
         skip_ws(c);
         if (at_end(c)) {
-            return -1;
+            goto done;
         }
         if (*c->p == '}') {
             c->p++;
-            return 0;
+            rc = 0;
+            goto done;
         }
         if (*c->p != ',') {
-            return -1;
+            goto done;
         }
         c->p++;
     }
+done:
+    free(key_block);
+    return rc;
 }
 
 static int parse_array(cursor *c, int depth) {
@@ -497,20 +570,8 @@ static int classify_toplevel_value(cursor *c, volts_json_toplevel *item) {
             return -1;
         }
         item->raw_value = (volts_json_slice){nstart, (size_t)(c->p - nstart)};
-        item->has_int = 1;
-        item->int_value = 0;
-        int neg = 0;
-        const uint8_t *p = nstart;
-        if (*p == '-') {
-            neg = 1;
-            p++;
-        }
-        while (p < c->p) {
-            item->int_value = item->int_value * 10 + (*p - '0');
-            p++;
-        }
-        if (neg) {
-            item->int_value = -item->int_value;
+        if (classify_number_int(nstart, c->p, &item->int_value, &item->has_int) != 0) {
+            return -1;
         }
         return 0;
     }
@@ -535,7 +596,7 @@ int volts_json_parse_toplevel_object(volts_json_slice doc, volts_json_object_vie
     if (!out || volts_json_validate_document(doc) != 0) {
         return -1;
     }
-    memset(out, 0, sizeof(*out));
+    volts_json_object_view_free(out);
     cursor c = {doc.data, doc.data + doc.len};
     skip_ws(&c);
     if (at_end(&c) || *c.p != '{') {
@@ -546,57 +607,80 @@ int volts_json_parse_toplevel_object(volts_json_slice doc, volts_json_object_vie
     if (!at_end(&c) && *c.p == '}') {
         return 0;
     }
-    while (out->count < sizeof(out->items) / sizeof(out->items[0])) {
+    for (;;) {
         skip_ws(&c);
         if (at_end(&c) || *c.p != '"') {
+            volts_json_object_view_free(out);
             return -1;
         }
         const uint8_t *kstart = ++c.p;
         while (!at_end(&c) && *c.p != '"') {
             if (*c.p == '\\') {
+                volts_json_object_view_free(out);
                 return -1;
             }
             c.p++;
         }
         if (at_end(&c)) {
+            volts_json_object_view_free(out);
             return -1;
         }
         size_t klen = (size_t)(c.p - kstart);
-        if (klen >= sizeof(out->items[0].key)) {
+        if (klen >= VOLTS_JSON_MAX_KEY_NAME) {
+            volts_json_object_view_free(out);
             return -1;
+        }
+        if (out->count >= out->capacity) {
+            size_t new_cap = out->capacity ? out->capacity * 2u : 16u;
+            volts_json_toplevel *grown =
+                realloc(out->items, new_cap * sizeof(volts_json_toplevel));
+            if (!grown) {
+                volts_json_object_view_free(out);
+                return -1;
+            }
+            out->items = grown;
+            out->capacity = new_cap;
         }
         memcpy(out->items[out->count].key, kstart, klen);
         out->items[out->count].key[klen] = '\0';
         for (size_t di = 0; di < out->count; ++di) {
             if (strcmp(out->items[di].key, out->items[out->count].key) == 0) {
+                volts_json_object_view_free(out);
                 return -1;
             }
         }
         c.p++;
         skip_ws(&c);
         if (at_end(&c) || *c.p != ':') {
+            volts_json_object_view_free(out);
             return -1;
         }
         c.p++;
         if (classify_toplevel_value(&c, &out->items[out->count]) != 0) {
+            volts_json_object_view_free(out);
             return -1;
         }
         out->count++;
         skip_ws(&c);
         if (at_end(&c)) {
+            volts_json_object_view_free(out);
             return -1;
         }
         if (*c.p == '}') {
             c.p++;
             skip_ws(&c);
-            return at_end(&c) ? 0 : -1;
+            if (!at_end(&c)) {
+                volts_json_object_view_free(out);
+                return -1;
+            }
+            return 0;
         }
         if (*c.p != ',') {
+            volts_json_object_view_free(out);
             return -1;
         }
         c.p++;
     }
-    return -1;
 }
 
 static int toplevel_values_equal(const volts_json_toplevel *a, const volts_json_toplevel *b) {
@@ -643,16 +727,21 @@ int volts_json_objects_equal(volts_json_slice a, volts_json_slice b) {
     if (a.len == b.len && (a.len == 0 || memcmp(a.data, b.data, a.len) == 0)) {
         return 1;
     }
-    volts_json_object_view av, bv;
+    volts_json_object_view av;
+    volts_json_object_view bv;
+    memset(&av, 0, sizeof(av));
+    memset(&bv, 0, sizeof(bv));
+    int eq = 0;
     if (volts_json_parse_toplevel_object(a, &av) != 0) {
-        return 0;
+        goto done;
     }
     if (volts_json_parse_toplevel_object(b, &bv) != 0) {
-        return 0;
+        goto done;
     }
     if (av.count != bv.count) {
-        return 0;
+        goto done;
     }
+    eq = 1;
     for (size_t i = 0; i < bv.count; ++i) {
         const volts_json_toplevel *bf = &bv.items[i];
         const volts_json_toplevel *af = NULL;
@@ -663,8 +752,12 @@ int volts_json_objects_equal(volts_json_slice a, volts_json_slice b) {
             }
         }
         if (!af || !toplevel_values_equal(af, bf)) {
-            return 0;
+            eq = 0;
+            break;
         }
     }
-    return 1;
+done:
+    volts_json_object_view_free(&av);
+    volts_json_object_view_free(&bv);
+    return eq;
 }

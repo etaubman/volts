@@ -100,6 +100,12 @@ static const volts_fixture_frame_expect VOLTS_FE_45_FRAMES[] = {
   { 1, 2, 0, 0, 0, 0ULL, 0ULL, 1ULL, "{\"op\":\"WELCOME\",\"version\":1,\"sessionId\":\"concat-a\",\"limits\":{\"maxFrameBytes\":4096}}", VOLTS_FE_45_EXT_0, 1 },
   { 1, 2, 0, 0, 0, 0ULL, 0ULL, 2ULL, "{\"op\":\"WELCOME\",\"version\":1,\"sessionId\":\"concat-b\",\"limits\":{\"maxFrameBytes\":8192}}", VOLTS_FE_45_EXT_1, 2 }
 };
+static const volts_fixture_frame_expect VOLTS_FE_46_FRAMES[] = {
+  { 1, 10, 0, 0, 0, 0ULL, 0ULL, 50ULL, "{\"op\":\"PUBLISH\",\"rid\":\"many\",\"topic\":\"bulk\",\"key\":\"k\",\"data\":{\"k0\":\"0\",\"k1\":\"1\",\"k2\":\"2\",\"k3\":\"3\",\"k4\":\"4\",\"k5\":\"5\",\"k6\":\"6\",\"k7\":\"7\",\"k8\":\"8\",\"k9\":\"9\",\"k10\":\"10\",\"k11\":\"11\",\"k12\":\"12\",\"k13\":\"13\",\"k14\":\"14\",\"k15\":\"15\",\"k16\":\"16\",\"k17\":\"17\",\"k18\":\"18\",\"k19\":\"19\",\"k20\":\"20\",\"k21\":\"21\",\"k22\":\"22\",\"k23\":\"23\",\"k24\":\"24\",\"k25\":\"25\",\"k26\":\"26\",\"k27\":\"27\",\"k28\":\"28\",\"k29\":\"29\",\"k30\":\"30\",\"k31\":\"31\",\"k32\":\"32\",\"k33\":\"33\",\"k34\":\"34\",\"k35\":\"35\",\"k36\":\"36\",\"k37\":\"37\",\"k38\":\"38\",\"k39\":\"39\",\"k40\":\"40\",\"k41\":\"41\",\"k42\":\"42\",\"k43\":\"43\",\"k44\":\"44\",\"k45\":\"45\",\"k46\":\"46\",\"k47\":\"47\",\"k48\":\"48\"}}", NULL, 0 }
+};
+static const volts_fixture_frame_expect VOLTS_FE_47_FRAMES[] = {
+  { 1, 2, 0, 0, 0, 0ULL, 0ULL, 51ULL, "{\"op\":\"WELCOME\",\"version\":1,\"sessionId\":\"many-keys\",\"limits\":{\"maxFrameBytes\":4096},\"extra0\":0,\"extra1\":1,\"extra2\":2,\"extra3\":3,\"extra4\":4,\"extra5\":5,\"extra6\":6,\"extra7\":7,\"extra8\":8,\"extra9\":9,\"extra10\":10,\"extra11\":11,\"extra12\":12,\"extra13\":13,\"extra14\":14,\"extra15\":15,\"extra16\":16,\"extra17\":17,\"extra18\":18,\"extra19\":19,\"extra20\":20,\"extra21\":21,\"extra22\":22,\"extra23\":23,\"extra24\":24,\"extra25\":25,\"extra26\":26,\"extra27\":27,\"extra28\":28,\"extra29\":29,\"extra30\":30,\"extra31\":31,\"extra32\":32,\"extra33\":33,\"extra34\":34,\"extra35\":35}", NULL, 0 }
+};
 
 static const volts_fixture_expect VOLTS_FIXTURE_EXPECTS[] = {
   {"welcome_golden", "bin/valid/welcome_golden.bin", 1, "", 1, VOLTS_FE_0_FRAMES },
@@ -148,6 +154,8 @@ static const volts_fixture_expect VOLTS_FIXTURE_EXPECTS[] = {
   {"publish_large_payload", "bin/valid/publish_large_payload.bin", 1, "", 1, VOLTS_FE_43_FRAMES },
   {"welcome_ten_extensions", "bin/valid/welcome_ten_extensions.bin", 1, "", 1, VOLTS_FE_44_FRAMES },
   {"concat_two_mixed_extensions", "bin/valid/concat_two_mixed_extensions.bin", 1, "", 2, VOLTS_FE_45_FRAMES },
+  {"publish_nested_49_keys", "bin/valid/publish_nested_49_keys.bin", 1, "", 1, VOLTS_FE_46_FRAMES },
+  {"welcome_top_40_keys", "bin/valid/welcome_top_40_keys.bin", 1, "", 1, VOLTS_FE_47_FRAMES },
   {"publish_topic_520_chars", "bin/reject/publish_topic_520_chars.bin", 0, "FIELD_BOUNDARY", 0, NULL },
   {"publish_empty_rid", "bin/reject/publish_empty_rid.bin", 0, "FIELD_BOUNDARY", 0, NULL },
   {"publish_empty_topic", "bin/reject/publish_empty_topic.bin", 0, "FIELD_BOUNDARY", 0, NULL },

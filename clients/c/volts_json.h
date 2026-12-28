@@ -9,7 +9,7 @@ extern "C" {
 #endif
 
 #define VOLTS_JSON_MAX_DEPTH 64
-#define VOLTS_JSON_MAX_KEYS_PER_OBJECT 48
+#define VOLTS_JSON_MAX_KEY_NAME 64
 
 typedef struct volts_json_slice {
     const uint8_t *data;
@@ -41,9 +41,13 @@ typedef struct volts_json_toplevel {
 } volts_json_toplevel;
 
 typedef struct volts_json_object_view {
+    volts_json_toplevel *items;
     size_t count;
-    volts_json_toplevel items[32];
+    size_t capacity;
 } volts_json_object_view;
+
+/** Release heap storage owned by a parsed object view. */
+void volts_json_object_view_free(volts_json_object_view *out);
 
 /** Parse document and extract only top-level object members (after strict validation). */
 int volts_json_parse_toplevel_object(volts_json_slice doc, volts_json_object_view *out);

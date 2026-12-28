@@ -685,6 +685,31 @@ def build_cases() -> list[Case]:
         )
     )
 
+    nested_49 = {f"k{i}": str(i) for i in range(49)}
+    cases.append(
+        valid_case(
+            "publish_nested_49_keys",
+            "PUBLISH",
+            {
+                "op": "PUBLISH",
+                "rid": "many",
+                "topic": "bulk",
+                "key": "k",
+                "data": nested_49,
+            },
+            correlation=50,
+        )
+    )
+    top40 = {
+        "op": "WELCOME",
+        "version": 1,
+        "sessionId": "many-keys",
+        "limits": {"maxFrameBytes": 4096},
+    }
+    for i in range(36):
+        top40[f"extra{i}"] = i
+    cases.append(valid_case("welcome_top_40_keys", "WELCOME", top40, correlation=51))
+
     cases.append(
         reject_payload_frame(
             "publish_topic_520_chars",

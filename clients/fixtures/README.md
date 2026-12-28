@@ -8,17 +8,16 @@ Independent `flux.bin.v1` golden frames for C, C++, Java, and C# bindings. Bytes
 python3 clients/fixtures/generate.py
 ```
 
-Writes `bin/**`, `catalog.json`, `MANIFEST.sha256`, and `clients/c/fixture_registry.h`.
+Writes `bin/**`, `catalog.json`, `MANIFEST.sha256`, `clients/c/fixture_registry.h`, and `clients/c/fixture_expectations.h`.
 
 ## Run tests
 
 From the repository root:
 
 ```bash
-cc -std=c11 -Wall -Wextra -Werror clients/c/volts_wire.c clients/c/test_wire_fixtures.c -o /tmp/c-wire && /tmp/c-wire
-./clients/c/test.sh          # includes C/C++ wire suites when volts-ffi is built
+CC=gcc bash clients/c/test.sh   # C/C++ wire suites (ASan/UBSan + pattern var-init)
 ./clients/java/test.sh
-./clients/csharp/test.sh
+dotnet run --project clients/csharp/Volts.Tests/Volts.Tests.csproj
 ```
 
-Each suite prints `*_wire_fixture_tests_ok passed=27` on success.
+The C wire harness is built from `clients/c/fixture_catalog_run.c` (wrapper) and `clients/c/fixture_catalog.c` (shared runner). Each suite prints `*_wire_fixture_tests_ok passed=<N>` on success (currently 52 cases after `generate.py`).

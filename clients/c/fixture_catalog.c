@@ -126,6 +126,7 @@ int fixture_catalog_run_all(void) {
             size_t offset = 0;
             for (uint8_t fi = 0; fi < tc->frame_count; ++fi) {
                 volts_wire_frame frame;
+                volts_wire_frame_init(&frame);
                 if (volts_wire_decode((const uint8_t *)data + offset, len - offset, &frame) !=
                         VOLTS_WIRE_OK ||
                     volts_wire_validate_payload(&frame) != VOLTS_WIRE_ERR_NONE) {
@@ -150,6 +151,7 @@ int fixture_catalog_run_all(void) {
             }
         } else {
             volts_wire_frame frame;
+            volts_wire_frame_init(&frame);
             volts_wire_error err = volts_wire_decode_exact((const uint8_t *)data, len, &frame);
             if (err == VOLTS_WIRE_ERR_NONE ||
                 strcmp(volts_wire_error_name(err), tc->error_code) != 0) {
