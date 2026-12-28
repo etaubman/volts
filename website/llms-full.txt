@@ -339,7 +339,7 @@ Imagine updates to keys A, B, then A again at topic offsets 41, 42 and 43. A sub
 | `version` | A key | Identify the specific record image |
 | `dseq` | One subscription stream | Detect a missing delivered frame |
 | `epoch` on `ACCEPTED` | Subscription | Address the correct instance when unsubscribing |
-| `epoch` on `WELCOME` | Broker leadership | Recognise an older leader during failover |
+| `epoch` on `WELCOME` | Broker leadership | Recognize an older leader during failover |
 
 Record the topic ID, generation, filter and cursor alongside any persisted replica. Keep 64-bit decimal strings intact when moving between JSON and a database. Use a numeric type with sufficient precision when comparing positions.
 
@@ -671,7 +671,7 @@ A journal frame contains a four-byte little-endian payload length, a serialized 
 | Evidence | What it establishes | Remaining risk |
 | --- | --- | --- |
 | `ACK.level = APPLIED` | The primary accepted and applied the mutation at an offset. | Check `achieved` to determine the completed storage work. |
-| `achieved = WRITTEN` | The local journal file write reached the offset. | A power failure can lose unsynchronised writes. |
+| `achieved = WRITTEN` | The local journal file write reached the offset. | A power failure can lose unsynchronized writes. |
 | `achieved = DURABLE` | A local sync covered that position. | The follower and the consuming application can still be behind. |
 | Replica written confirmation | An eligible follower has applied and written the change. | Disk sync on either host and application processing are independent. |
 
@@ -767,7 +767,7 @@ A reply from a volatile broker might look like this.
 
 The broker has special handling for an order-shaped core. Treat this as part of the contract even when experimenting with other kinds of records.
 
-| Field | Behaviour in this build |
+| Field | Behavior in this build |
 | --- | --- |
 | `key` | Envelope identity. Delivered `data.orderId` is set from the key. |
 | `region` | Missing or non-string input falls back to `EMEA`. |
@@ -1393,7 +1393,7 @@ The group should still contain two keys. Its total rises by 500 to 4,500 and its
 | `instrument_id` | Matches the security's record key. Defaults to `INS-DEFAULT`. |
 | Security `symbol` and `price` | Exposed as `securitySymbol` and `securityPrice`. An unmatched security can leave null fields. A present reference with a missing price can yield zero. |
 
-A nested `order.qty` does not populate the top-level quantity field. Normalise source records before using this fixed view for a desk report.
+A nested `order.qty` does not populate the top-level quantity field. Normalize source records before using this fixed view for a desk report.
 
 The first view read or view subscription can build the view from existing records. Set `VOLTS_LIVE_VIEW_TOPICS=orders` before broker startup to build it before readiness. `VOLTS_JOIN_RIGHT_TOPIC` chooses the reference topic. An empty value disables the shared reference feed.
 
