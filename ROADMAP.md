@@ -19,7 +19,7 @@ Standalone broker plus SOW/view-server engine, zero-scan priority framing, and v
 | Lossless volatile, 10 subscribers | 238.4k/s |
 | Durable, 1 subscriber | 213.0k/s |
 
-Additional verified results: ~0.1 ms virtualized scroll; 96–97% wire reduction on 30–40 user Trading Floor view workloads.
+Additional verified result: 96–97% wire reduction on 30–40 user Trading Floor view workloads.
 
 ### v0.1.1
 
@@ -74,7 +74,7 @@ Reproducible paired-round benchmark harnesses.
 
 ### v0.1.6 — Multi-language SDK parity and developer experience
 
-- Full async session parity across Rust, TypeScript/WebSocket, Python, C/C++, Java, and C#
+- Full async session parity across Rust, JavaScript/TypeScript (WebSocket), Python, C/C++, Java, and C#
 - Packaged Linux, macOS, and Windows release binaries
 - Quickstart templates and interactive docs examples
 

@@ -46,7 +46,17 @@ try {
   assert.deepEqual(await page.evaluate(() => Object.keys(window.VOLTS_CONTENT.pages)), chapters);
   const index = await readFile(new URL("llms.txt", root), "utf8");
   const full = await readFile(new URL("llms-full.txt", root), "utf8");
-  assert.ok(!/Choose a path/i.test(await readFile(new URL("index.html", root), "utf8")));
+  const guideHtml = await readFile(new URL("index.html", root), "utf8");
+  assert.ok(!/Choose a path/i.test(guideHtml));
+  assert.ok(!/TMP/.test(guideHtml), "Corrupt print index: stray TMP token");
+  const paperIndex = guideHtml.match(/<div class="paper-index">[\s\S]*?<\/div>/);
+  assert.ok(paperIndex, "Missing .paper-index block");
+  const printLinks = [...paperIndex[0].matchAll(/<a href="(#page-[^"]+)"><b>(\d+)<\/b>/g)];
+  assert.equal(printLinks.length, 33, "Print contents index should list 33 chapters");
+  printLinks.forEach(([, href, num], i) => {
+    assert.match(href, /^#page-[a-z0-9-]+$/);
+    assert.equal(num, String(i + 1).padStart(2, "0"));
+  });
   assert.ok(await page.locator(".globalnav a").count() >= 5);
   assert.ok(await page.locator(".home-demo").count() === 1);
   assert.match(await page.locator("#page-home h1").innerText(), /Real-time messaging/i);
@@ -208,6 +218,16 @@ try {
   await page.locator("#ai-size").filter({ hasText: "KB" }).waitFor();
   await page.click("#ai-close");
 
+  await page.setViewportSize({ width: 402, height: 874 });
+  await openChapter("home");
+  await page.click(".mobilemenu");
+  assert.equal(await page.getAttribute(".mobilemenu", "aria-expanded"), "true");
+  assert.equal(await page.locator("body.menu-open .globalnav a").count(), 6);
+  await page.keyboard.press("Escape");
+  await openChapter("quickstart");
+  await page.click(".mobilemenu");
+  assert.equal(await page.locator("body.menu-open .rail nav a[data-nav]").count(), 35);
+  await page.keyboard.press("Escape");
   await page.setViewportSize({ width: 390, height: 844 });
   await page.click(".mobilemenu");
   assert.equal(await page.getAttribute(".mobilemenu", "aria-expanded"), "true");
