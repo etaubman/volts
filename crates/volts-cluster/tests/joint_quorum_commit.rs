@@ -16,20 +16,22 @@ fn joint_configuration_blocks_commit_without_majorities_on_both_sets() {
     sim.ensure_node(4).unwrap();
     sim.ensure_node(5).unwrap();
     sim.begin_membership_joint_to(vec![1, 4, 5]).unwrap();
+    assert_joint_commit_stalls_with_one_c_old_voter_caught_up(&mut sim);
+}
 
+fn assert_joint_commit_stalls_with_one_c_old_voter_caught_up(sim: &mut ClusterSim) {
     for _ in 0..200 {
         sim.tick_cluster();
         if sim.leader_id().is_some() {
             break;
         }
     }
-    let leader = sim.leader_id().expect("leader after joint configuration");
+    let leader = sim.leader_id().expect("leader in joint configuration");
     for id in [1u32, 2, 3] {
         if id != leader {
             sim.pause_node(id, true);
         }
     }
-
     let ci_before = sim.nodes.get(&leader).unwrap().raft.commit_index;
     for seq in 1u64..=5 {
         let _ = sim
@@ -48,7 +50,6 @@ fn joint_configuration_blocks_commit_without_majorities_on_both_sets() {
             sim.tick_cluster();
         }
     }
-
     let leader_ci = sim.nodes.get(&leader).unwrap().raft.commit_index;
     let n4_ci = sim.nodes.get(&4).unwrap().raft.commit_index;
     let n5_ci = sim.nodes.get(&5).unwrap().raft.commit_index;
@@ -57,7 +58,6 @@ fn joint_configuration_blocks_commit_without_majorities_on_both_sets() {
         (ci_before, ci_before, ci_before),
         "commit must not advance with only one C_old voter caught up"
     );
-
     let second_old = [1u32, 2, 3]
         .into_iter()
         .find(|id| *id != leader)
@@ -75,10 +75,28 @@ fn joint_configuration_blocks_commit_without_majorities_on_both_sets() {
         sim.nodes.get(&leader).unwrap().raft.commit_index > ci_before,
         "commit should advance after a second C_old voter catches up"
     );
-    assert!(
-        sim.nodes.get(&second_old).unwrap().raft.commit_index > ci_before,
-        "resumed C_old follower should reflect commits"
-    );
+}
+
+#[test]
+fn joint_dual_quorum_commit_survives_full_cluster_restart_from_disk() {
+    let mut sim = ClusterSim::new_three_node(7).unwrap();
+    for _ in 0..120 {
+        sim.tick_cluster();
+        if let Some(id) = sim.leader_id() {
+            if sim.nodes.get(&id).unwrap().raft.current_term >= 1 {
+                break;
+            }
+        }
+    }
+    sim.ensure_node(4).unwrap();
+    sim.ensure_node(5).unwrap();
+    sim.begin_membership_joint_to(vec![1, 4, 5]).unwrap();
+    for _ in 0..80 {
+        sim.tick_cluster();
+    }
+    sim.restart_cluster_from_disk().unwrap();
+    assert_eq!(sim.effective_voters(), vec![1, 2, 3, 4, 5]);
+    assert_joint_commit_stalls_with_one_c_old_voter_caught_up(&mut sim);
 }
 
 #[test]

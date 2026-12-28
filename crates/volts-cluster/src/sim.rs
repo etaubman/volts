@@ -364,6 +364,9 @@ impl ClusterSim {
         let vote_path = dir.path().join("raft-vote.json");
         let mut raft = RaftNode::new(id, voters);
         raft.set_vote_state_path(&vote_path);
+        if let Some((old, new)) = self.joint_quorum_sets() {
+            raft.set_joint_commit_quorum(old, new);
+        }
         self.nodes.insert(
             id,
             ClusterNode {
@@ -619,6 +622,7 @@ impl ClusterSim {
         self.nodes = rebuilt;
         self.net = SimNetwork::new(seed);
         self.votes_this_term.clear();
+        self.sync_raft_voters();
         Ok(())
     }
 
