@@ -59,6 +59,50 @@ try {
   });
   assert.ok(await page.locator(".globalnav a").count() >= 5);
   assert.ok(await page.locator(".home-demo").count() === 1);
+  for (const sel of [".path", ".hub", ".paper-index"]) {
+    assert.ok(
+      await page.locator(`#page-home ${sel}`).count() > 0,
+      `${sel} should live inside #page-home`,
+    );
+    assert.equal(
+      await page.locator(`#main > ${sel}`).count(),
+      0,
+      `${sel} must not be a direct child of #main`,
+    );
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  for (const chapter of ["roadmap", "architecture"]) {
+    await page.goto(base + "#" + chapter);
+    await page.locator("#page-" + chapter).waitFor();
+    const layout = await page.evaluate((name) => {
+      const home = document.getElementById("page-home");
+      const active = document.getElementById("page-" + name);
+      const main = document.getElementById("main");
+      const stray = [...main.children].some(
+        (el) =>
+          el !== home &&
+          el !== active &&
+          !el.hidden &&
+          (el.classList.contains("path") ||
+            el.classList.contains("hub") ||
+            el.classList.contains("paths") ||
+            el.classList.contains("homeband") ||
+            el.classList.contains("homeheading")),
+      );
+      const hubVisible = [...document.querySelectorAll(".path, .hub")]
+        .some((el) => el.offsetParent !== null);
+      return {
+        homeHidden: home.hidden,
+        activeTop: active.getBoundingClientRect().top,
+        stray,
+        hubVisible,
+      };
+    }, chapter);
+    assert.equal(layout.homeHidden, true, `#page-home should be hidden on #${chapter}`);
+    assert.ok(layout.activeTop < 200, `#page-${chapter} should start near the top`);
+    assert.equal(layout.hubVisible, false, `home hub blocks should be hidden on #${chapter}`);
+    assert.equal(layout.stray, false, `no visible home chrome above #page-${chapter}`);
+  }
   assert.match(await page.locator("#page-home h1").innerText(), /Real-time messaging/i);
   assert.ok((await page.locator(".ack-boundary").allTextContents()).length >= 2);
   const hashes = (s) => Array.from(s.matchAll(/\]\(https:\/\/volts\.ethantaubman\.com\/(#[^)]+)\)/g), m => m[1]);
