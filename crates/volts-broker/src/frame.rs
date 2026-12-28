@@ -40,6 +40,8 @@ pub struct OutFrame {
     delta: bool,
     /// Live direct UPSERT payload (F17.3 D2); boxed so the frame descriptor stays small.
     direct_live: Option<Box<DirectLiveUpsert>>,
+    /// Preempt ordinary wire batches on the session priority lane (set at emit time).
+    priority: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -360,6 +362,7 @@ impl OutFrame {
             offset: 0,
             delta: false,
             direct_live: None,
+            priority: false,
         }
     }
 
@@ -392,6 +395,7 @@ impl OutFrame {
             offset: 0,
             delta: false,
             direct_live: None,
+            priority: false,
         }
     }
 
@@ -416,6 +420,7 @@ impl OutFrame {
             offset: 0,
             delta: false,
             direct_live: None,
+            priority: false,
         }
     }
 
@@ -451,6 +456,7 @@ impl OutFrame {
             offset: 0,
             delta: false,
             direct_live: None,
+            priority: false,
         }
     }
 
@@ -517,6 +523,7 @@ impl OutFrame {
                 key_json,
                 text,
             })),
+            priority: false,
         }
     }
 
@@ -580,6 +587,16 @@ impl OutFrame {
         self.offset = offset;
         self.delta = delta;
         self
+    }
+
+    pub(crate) fn with_priority(mut self, priority: bool) -> Self {
+        self.priority = priority;
+        self
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn set_priority(&mut self, priority: bool) {
+        self.priority = priority;
     }
 
     /// Commit offset of a change frame (`0` for other frames).
@@ -689,15 +706,7 @@ impl OutFrame {
 
     /// Safety-critical keyed change that must preempt ordinary replaceable wire batches.
     pub(crate) fn is_priority_wire_frame(&self) -> bool {
-        if self.direct_live.is_some() {
-            return false;
-        }
-        match &self.repr {
-            Repr::Spliced { op, body, .. } => {
-                *op == "REMOVE" || crate::wire_conflation::body_indicates_critical(body)
-            }
-            _ => false,
-        }
+        self.priority
     }
 
     pub fn to_value(&self) -> Value {
@@ -797,6 +806,7 @@ impl OutFrame {
                     offset: self.offset,
                     delta: self.delta,
                     direct_live: None,
+                    priority: self.priority,
                 };
                 ws_header(out, OPCODE_TEXT, frame.len());
                 frame.write_json(out);
@@ -1271,6 +1281,22 @@ mod tests {
         });
         let frame = OutFrame::checksummed(Arc::new(sum), &rest);
         assert_eq!(frame.delivery_sid(), Some("sub-77"));
+    }
+
+    #[test]
+    fn priority_wire_frame_flag_without_body_scan() {
+        use crate::wire_conflation::body_indicates_critical;
+
+        let sid: Arc<str> = json_string("sub-pri").into();
+        let delivery_sid: Arc<str> = Arc::from("sub-pri");
+        let body = upsert_body(1, "\"k\"", &json!({"status": "FILLED"}), false);
+        assert!(body_indicates_critical(body.as_ref()));
+
+        let ordinary = OutFrame::spliced("UPSERT", &sid, &delivery_sid, 1, 1, body.clone());
+        assert!(!ordinary.is_priority_wire_frame());
+
+        let marked = ordinary.clone().with_priority(true);
+        assert!(marked.is_priority_wire_frame());
     }
 
     #[test]

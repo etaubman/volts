@@ -744,16 +744,19 @@ impl ViewportRegistry {
     ) -> Vec<(DeliverySink, OutFrame)> {
         let mut out = Vec::new();
         let sink = sub.sink.clone();
+        let critical = change_is_critical(
+            &change,
+            sub.conflation_scope,
+            sub.critical_predicate.as_ref(),
+        );
         if let Some(conf) = sub.conflate.as_mut() {
-            if change_is_critical(
-                &change,
-                sub.conflation_scope,
-                sub.critical_predicate.as_ref(),
-            ) {
+            if critical {
                 sub.dseq += 1;
                 out.push((
                     sink.clone(),
-                    change.into_frame_wire(&sub.wire, sub.dseq, row_key),
+                    change
+                        .into_frame_wire(&sub.wire, sub.dseq, row_key)
+                        .with_priority(true),
                 ));
                 return out;
             }
@@ -764,7 +767,11 @@ impl ViewportRegistry {
             return out;
         }
         sub.dseq += 1;
-        out.push((sink, change.into_frame_wire(&sub.wire, sub.dseq, row_key)));
+        let mut frame = change.into_frame_wire(&sub.wire, sub.dseq, row_key);
+        if critical {
+            frame = frame.with_priority(true);
+        }
+        out.push((sink, frame));
         out
     }
 
