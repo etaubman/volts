@@ -82,16 +82,25 @@ impl Backlog {
     /// decides it: entries already sent cannot be read again however late their
     /// acknowledgement is.
     pub(crate) fn plan(&self) -> BatchPlan {
-        let inline = self.unsent <= NEAR_HEAD_ENTRIES;
+        let near_head = self.unsent <= NEAR_HEAD_ENTRIES;
         BatchPlan {
-            inline,
+            // WAL segment open/seek runs on the blocking pool even when catch-up is small.
+            inline: false,
             max_entries: BATCH_ENTRIES,
-            max_bytes: if inline {
+            max_bytes: if near_head {
                 NEAR_HEAD_BYTES
             } else {
                 BATCH_BYTES_MAX
             },
         }
+    }
+
+    /// Batch limits for a tail reader that already holds an on-disk segment lease.
+    #[allow(dead_code)]
+    pub(crate) fn plan_with_tail(&self, tail: &volts_storage::journal::WalTailer) -> BatchPlan {
+        let mut plan = self.plan();
+        plan.inline = tail.segment_lease_valid() && self.unsent <= NEAR_HEAD_ENTRIES;
+        plan
     }
 }
 
@@ -448,7 +457,7 @@ mod tests {
             state: LagState::Live,
         };
         let near = b(NEAR_HEAD_ENTRIES).plan();
-        assert!(near.inline);
+        assert!(!near.inline, "cold tail lease uses the blocking pool");
         assert_eq!(near.max_bytes, NEAR_HEAD_BYTES);
         let far = b(NEAR_HEAD_ENTRIES + 1).plan();
         assert!(!far.inline);

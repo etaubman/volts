@@ -352,6 +352,10 @@
             <div class="panel-head">
               <h2 class="panel-title">Views &amp; Joins</h2>
               <p class="hint panel-hint">Incremental aggregates and join lineage for the active topic</p>
+              <label class="hint views-pin-label">
+                <input id="views-pin-refresh" type="checkbox" />
+                Pin live refresh while hidden
+              </label>
             </div>
             <article class="card secondary-card">
               <h2>Watermark &amp; lineage</h2>
@@ -397,7 +401,7 @@
           <section id="panel-sql" class="view-panel sql-studio" role="tabpanel" hidden tabindex="0">
             <div class="panel-head">
               <h2 class="panel-title">SQL Studio</h2>
-              <p class="hint panel-hint">Read-only queries · explain plans · no mutations</p>
+              <p class="hint panel-hint">read-only SQL · explain plans · no mutations</p>
             </div>
             <div id="sql-preset-chips" class="sql-preset-chips" role="group" aria-label="Query templates"></div>
             <div class="sql-editor-shell">
@@ -420,6 +424,11 @@
               <span class="sql-export-group">
                 <button id="sql-export-csv" type="button" class="btn-sm">CSV</button>
                 <button id="sql-export-json" type="button" class="btn-sm">JSON</button>
+              </span>
+              <span class="sql-page-nav">
+                <button id="sql-page-prev" type="button" class="btn-sm" disabled aria-label="Previous SQL page">Prev</button>
+                <span id="sql-page-status" class="sql-stat muted">rows —</span>
+                <button id="sql-page-next" type="button" class="btn-sm" disabled aria-label="Next SQL page">Next</button>
               </span>
             </div>
             <div id="sql-plan" class="plan-tree mono-block hidden" hidden></div>
@@ -579,7 +588,7 @@
           <section id="panel-parity" class="view-panel view-panel-dense panel-stack-fill" role="tabpanel" hidden tabindex="0">
             <div class="panel-head">
               <h2 class="panel-title">Parity &amp; Gate Evidence</h2>
-              <p class="hint panel-hint">R5 verification gate manifests (C01–C07, G01–G06, U08, X15)</p>
+              <p class="hint panel-hint">R5 verification gate manifests (C01–C07, G01–G06, U08, X15); comparative ratios stay EXTERNAL_UNATTACHED without a reference broker</p>
             </div>
             <pre id="parity-view" class="mono-block panel-scroll-fill" aria-live="polite">loading parity evidence…</pre>
           </section>

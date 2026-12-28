@@ -3,9 +3,12 @@
 //! An `APPLIED` ACK needs neither. It follows the journal write; the journal's fsync is
 //! group-committed (see [`crate::wal_sync`]).
 
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap};
 use std::io;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
@@ -17,16 +20,19 @@ use crate::checkpoint_policy::{
     checkpoint_due, maybe_checkpoint_lane, CheckpointPolicy, CheckpointWhen,
 };
 use crate::durable_lane::{DurableLane, WalSyncQueue};
-use crate::durable_service::{persist_service_snapshot, service_snapshot_path};
-use crate::engine::SharedEngine;
+use crate::durable_service::{
+    persist_service_snapshot, service_revision_unchanged, service_snapshot_path,
+    ServiceRevisionVector,
+};
+use crate::engine::{Engine, SharedEngine};
 use crate::metrics::Counters;
 use crate::server::AppState;
 
 /// Checkpoints written at the same time. A second one keeps small topics going while a
 /// large one is written.
 const CHECKPOINTS_AT_ONCE: usize = 2;
-/// How often lanes behind their checkpoint are held against the policy.
-const CHECK_EVERY: Duration = Duration::from_millis(500);
+/// Earliest scheduler wake for reconciliation when no lane is due yet.
+const RECONCILE_EVERY: Duration = Duration::from_millis(500);
 const RETRY_AFTER: Duration = Duration::from_secs(5);
 
 /// Checkpoints every lane that has entries no checkpoint covers once the policy says so,
@@ -37,9 +43,34 @@ pub(crate) struct CheckpointScheduler {
     counters: Arc<Counters>,
 }
 
+#[derive(Clone, Hash, PartialEq, Eq)]
+struct LaneKey(PathBuf);
+
 struct Waiting {
     lane: Weak<DurableLane>,
+    /// Retry backoff after a failure.
     not_before: Option<Instant>,
+    /// Earliest time interval/count policy allows a cut.
+    due_at: Instant,
+    generation: u64,
+}
+
+#[derive(Eq, PartialEq)]
+struct DueLane {
+    due: Instant,
+    key: LaneKey,
+}
+
+impl Ord for DueLane {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.due.cmp(&other.due)
+    }
+}
+
+impl PartialOrd for DueLane {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
 }
 
 impl CheckpointScheduler {
@@ -47,44 +78,162 @@ impl CheckpointScheduler {
         Self { policy, counters }
     }
 
+    fn lane_key(lane: &DurableLane) -> LaneKey {
+        LaneKey(lane.partition_dir.clone())
+    }
+
+    fn lane_generation(lane: &Arc<DurableLane>) -> u64 {
+        Arc::as_ptr(lane) as usize as u64
+    }
+
+    fn schedule_lane(
+        waiting: &mut HashMap<LaneKey, Waiting>,
+        heap: &mut BinaryHeap<Reverse<DueLane>>,
+        lane: Weak<DurableLane>,
+        not_before: Option<Instant>,
+    ) {
+        let Some(lane) = lane.upgrade() else {
+            return;
+        };
+        let key = Self::lane_key(&lane);
+        let gen = Self::lane_generation(&lane);
+        let due_at = not_before.unwrap_or_else(Instant::now);
+        match waiting.entry(key.clone()) {
+            std::collections::hash_map::Entry::Vacant(e) => {
+                e.insert(Waiting {
+                    lane: Arc::downgrade(&lane),
+                    not_before,
+                    due_at,
+                    generation: gen,
+                });
+                heap.push(Reverse(DueLane { due: due_at, key }));
+            }
+            std::collections::hash_map::Entry::Occupied(mut e) => {
+                let w = e.get_mut();
+                if gen < w.generation {
+                    return;
+                }
+                w.generation = gen;
+                w.lane = Arc::downgrade(&lane);
+                w.not_before = not_before;
+                w.due_at = due_at;
+                heap.push(Reverse(DueLane { due: due_at, key }));
+            }
+        }
+    }
+
+    fn refresh_due(
+        waiting: &mut HashMap<LaneKey, Waiting>,
+        heap: &mut BinaryHeap<Reverse<DueLane>>,
+        key: &LaneKey,
+        policy: &CheckpointPolicy,
+    ) {
+        let Some(w) = waiting.get_mut(key) else {
+            return;
+        };
+        let Some(lane) = w.lane.upgrade() else {
+            waiting.remove(key);
+            return;
+        };
+        if Self::lane_generation(&lane) != w.generation {
+            waiting.remove(key);
+            return;
+        }
+        let now = Instant::now();
+        let (Ok(part), Ok(st)) = (lane.partition.try_lock(), lane.checkpoint.try_lock()) else {
+            w.due_at = now + Duration::from_millis(50);
+            heap.push(Reverse(DueLane {
+                due: w.due_at,
+                key: key.clone(),
+            }));
+            return;
+        };
+        let new_commits = part.committed_offset().saturating_sub(st.last_offset);
+        let spacing = Duration::from_secs(policy.interval_secs);
+        let mut due_at = st.last_at + spacing;
+        if new_commits >= policy.every_commits {
+            due_at =
+                due_at.max(st.last_at + crate::checkpoint_policy::MIN_COMMIT_TRIGGERED_SPACING);
+        }
+        if new_commits == 0 {
+            due_at = now + RECONCILE_EVERY;
+        }
+        if let Some(nb) = w.not_before {
+            due_at = due_at.max(nb);
+        }
+        w.due_at = due_at;
+        heap.push(Reverse(DueLane {
+            due: due_at,
+            key: key.clone(),
+        }));
+    }
+
     pub(crate) async fn run(self, queue: Arc<WalSyncQueue>) {
-        // Longest listed first; a lane goes to the back once it was checkpointed.
-        let mut waiting: Vec<Waiting> = Vec::new();
+        let mut waiting: HashMap<LaneKey, Waiting> = HashMap::new();
+        let mut due_heap: BinaryHeap<Reverse<DueLane>> = BinaryHeap::new();
         let mut running = JoinSet::new();
+        let mut next_reconcile = Instant::now() + RECONCILE_EVERY;
         loop {
+            let sleep_until = due_heap
+                .peek()
+                .map(|Reverse(d)| d.due)
+                .filter(|t| *t > Instant::now())
+                .unwrap_or(next_reconcile);
             tokio::select! {
                 Some(done) = running.join_next() => {
                     if let Ok((lane, result)) = done {
-                        waiting.extend(self.finished(lane, result));
+                        if let Some(w) = self.finished(lane, result) {
+                            Self::schedule_lane(&mut waiting, &mut due_heap, w.lane, w.not_before);
+                        }
                     }
                 }
                 _ = queue.uncheckpointed_added(), if waiting.is_empty() => {}
-                _ = tokio::time::sleep(CHECK_EVERY), if !waiting.is_empty() => {}
+                _ = tokio::time::sleep_until(sleep_until.into()) => {}
             }
-            let new = queue.take_uncheckpointed().into_iter();
-            waiting.extend(new.map(|lane| Waiting {
-                lane,
-                not_before: None,
-            }));
+            for lane in queue.take_uncheckpointed() {
+                Self::schedule_lane(&mut waiting, &mut due_heap, lane, None);
+            }
             let now = Instant::now();
-            waiting.retain(|w| {
-                let Some(lane) = w.lane.upgrade() else {
-                    return false;
-                };
-                let held_back = w.not_before.is_some_and(|at| now < at);
-                if held_back
-                    || running.len() >= CHECKPOINTS_AT_ONCE
-                    || !checkpoint_due(&lane, &self.policy)
-                {
-                    return true;
+            if now >= next_reconcile {
+                for key in waiting.keys().cloned().collect::<Vec<_>>() {
+                    Self::refresh_due(&mut waiting, &mut due_heap, &key, &self.policy);
                 }
+                next_reconcile = now + RECONCILE_EVERY;
+            }
+            waiting.retain(|_, w| w.lane.upgrade().is_some());
+            while running.len() < CHECKPOINTS_AT_ONCE {
+                let Some(Reverse(top)) = due_heap.pop() else {
+                    break;
+                };
+                if top.due > now {
+                    due_heap.push(Reverse(top));
+                    break;
+                }
+                let Some(w) = waiting.get(&top.key) else {
+                    continue;
+                };
+                if w.due_at != top.due {
+                    continue;
+                }
+                let Some(lane) = w.lane.upgrade() else {
+                    waiting.remove(&top.key);
+                    continue;
+                };
+                if w.not_before.is_some_and(|at| now < at) {
+                    due_heap.push(Reverse(top));
+                    break;
+                }
+                if !checkpoint_due(&lane, &self.policy) {
+                    Self::refresh_due(&mut waiting, &mut due_heap, &top.key, &self.policy);
+                    continue;
+                }
+                waiting.remove(&top.key);
                 let policy = self.policy.clone();
                 running.spawn(async move {
                     let result = blocking_checkpoint(&lane, policy, CheckpointWhen::Due).await;
                     (lane, result)
                 });
-                false
-            });
+            }
         }
     }
 
@@ -106,6 +255,8 @@ impl CheckpointScheduler {
                 Some(Waiting {
                     lane: Arc::downgrade(&lane),
                     not_before: Some(Instant::now() + RETRY_AFTER),
+                    due_at: Instant::now() + RETRY_AFTER,
+                    generation: Self::lane_generation(&lane),
                 })
             }
         }
@@ -153,27 +304,58 @@ pub(crate) async fn checkpoint_for_shutdown(
 /// Coalescing window for the service snapshot after commits.
 pub const PERSIST_DEBOUNCE: Duration = Duration::from_millis(250);
 
+/// Tracks the last revision vector that reached disk (S24).
+#[derive(Debug, Default)]
+pub struct ServicePersistTracker {
+    last_saved: Mutex<Option<ServiceRevisionVector>>,
+}
+
+impl ServicePersistTracker {
+    pub fn record_saved(&self, rev: ServiceRevisionVector) {
+        *crate::sync::lock_unpoisoned(&self.last_saved) = Some(rev);
+    }
+
+    pub fn last_saved(&self) -> Option<ServiceRevisionVector> {
+        crate::sync::lock_unpoisoned(&self.last_saved).clone()
+    }
+}
+
 /// Saves the service snapshot in one background task, at most every [`PERSIST_DEBOUNCE`].
-#[derive(Default)]
 pub struct PersistScheduler {
     started: AtomicBool,
     notify: Notify,
+    pub tracker: Arc<ServicePersistTracker>,
+}
+
+impl Default for PersistScheduler {
+    fn default() -> Self {
+        Self::new(Arc::new(ServicePersistTracker::default()))
+    }
 }
 
 impl PersistScheduler {
+    pub fn new(tracker: Arc<ServicePersistTracker>) -> Self {
+        Self {
+            started: AtomicBool::new(false),
+            notify: Notify::new(),
+            tracker,
+        }
+    }
+
     pub fn request(&self, state: &AppState) {
         if state.data_dir.is_none() {
             return;
         }
         if !self.started.swap(true, Ordering::AcqRel) {
             let st = state.clone();
+            let tracker = self.tracker.clone();
             tokio::spawn(async move {
                 let sched = st.persist.clone();
                 let mut failing = false;
                 loop {
                     sched.notify.notified().await;
                     tokio::time::sleep(PERSIST_DEBOUNCE).await;
-                    let saved = persist_app_state(&st, &st.topics.default_engine()).await;
+                    let saved = persist_app_state(&st, &st.topics.default_engine(), &tracker).await;
                     if let (Err(e), false) = (&saved, failing) {
                         error!(error = %e, "saving the service state failed");
                     }
@@ -185,27 +367,89 @@ impl PersistScheduler {
     }
 }
 
-async fn persist_app_state(state: &AppState, engine: &SharedEngine) -> io::Result<()> {
+pub(crate) async fn capture_service_revision(
+    state: &AppState,
+    engine: &SharedEngine,
+) -> ServiceRevisionVector {
+    let eng = engine.read().await;
+    let cut = eng.committed_offset();
+    let checksum = eng.restore_live_views_checksum(cut);
+    if eng.durable_lane().is_some() {
+        let mut d = crate::sync::lock_unpoisoned(&state.service.derived);
+        d.source_cursor = cut;
+        d.published_watermark = eng.live_views.join.published_watermark();
+        d.plan_revision = crate::sync::lock_unpoisoned(&state.service.policy).revision();
+    }
+    state.service.revision_vector(&checksum, cut)
+}
+
+async fn persist_app_state(
+    state: &AppState,
+    engine: &SharedEngine,
+    tracker: &ServicePersistTracker,
+) -> io::Result<()> {
     let Some(ref data_dir) = state.data_dir else {
         return Ok(());
     };
-    let checksum = {
-        let eng = engine.read().await;
-        let cut = eng.committed_offset();
-        let checksum = eng.restore_live_views_checksum(cut);
-        if eng.durable_lane().is_some() {
-            let mut d = crate::sync::lock_unpoisoned(&state.service.derived);
-            d.source_cursor = cut;
-            d.published_watermark = eng.live_views.join.published_watermark();
-            d.plan_revision = crate::sync::lock_unpoisoned(&state.service.policy).revision();
+    const MAX_CAPTURE_RETRIES: usize = 8;
+    for _ in 0..MAX_CAPTURE_RETRIES {
+        let rev_before = capture_service_revision(state, engine).await;
+        if tracker
+            .last_saved()
+            .as_ref()
+            .is_some_and(|saved| service_revision_unchanged(saved, &rev_before))
+        {
+            state
+                .counters
+                .service_snapshot_skipped
+                .fetch_add(1, Ordering::Relaxed);
+            return Ok(());
         }
-        checksum
-    };
-    let snap = state.service.to_snapshot(&checksum);
-    let path = service_snapshot_path(data_dir);
-    tokio::task::spawn_blocking(move || persist_service_snapshot(&path, &snap))
-        .await
-        .map_err(io::Error::other)?
+        let checksum = rev_before.live_views_checksum.clone();
+        let snap = state.service.to_snapshot(&checksum);
+        let rev_after = capture_service_revision(state, engine).await;
+        if !service_revision_unchanged(&rev_before, &rev_after) {
+            continue;
+        }
+        let path = service_snapshot_path(data_dir);
+        tokio::task::spawn_blocking(move || persist_service_snapshot(&path, &snap))
+            .await
+            .map_err(io::Error::other)??;
+        tracker.record_saved(rev_before);
+        return Ok(());
+    }
+    Err(io::Error::other(
+        "service snapshot revision advanced during capture; retry on next debounce",
+    ))
+}
+
+/// Blocking save used at shutdown with the same revision-vector skip as the background task.
+pub fn save_service_state_if_changed(
+    service: &crate::service_state::ServiceState,
+    engine: &Engine,
+    data_dir: &std::path::Path,
+    tracker: &ServicePersistTracker,
+) -> io::Result<bool> {
+    let cut = engine.committed_offset();
+    let checksum = engine.restore_live_views_checksum(cut);
+    if engine.durable_lane().is_some() {
+        let mut d = crate::sync::lock_unpoisoned(&service.derived);
+        d.source_cursor = cut;
+        d.published_watermark = engine.live_views.join.published_watermark();
+        d.plan_revision = crate::sync::lock_unpoisoned(&service.policy).revision();
+    }
+    let rev = service.revision_vector(&checksum, cut);
+    if tracker
+        .last_saved()
+        .as_ref()
+        .is_some_and(|saved| service_revision_unchanged(saved, &rev))
+    {
+        return Ok(false);
+    }
+    let snap = service.to_snapshot(&checksum);
+    persist_service_snapshot(&service_snapshot_path(data_dir), &snap)?;
+    tracker.record_saved(rev);
+    Ok(true)
 }
 
 pub(crate) type SharedPersist = Arc<PersistScheduler>;
@@ -291,6 +535,73 @@ mod tests {
         write(&mut good_topic, 1);
         until("the next one", || written() == 3).await;
         assert_eq!(good.uncheckpointed_entries(), 0);
+    }
+
+    #[test]
+    fn lease_renewal_prevents_unchanged_service_snapshot_skip() {
+        let dir = tempfile::tempdir().unwrap();
+        let tracker = ServicePersistTracker::default();
+        let service = crate::service_state::ServiceState::default();
+        let counters = Arc::new(Counters::default());
+        let engine = Engine::new(
+            "g".into(),
+            "orders".into(),
+            "t".into(),
+            counters,
+            1024,
+            16,
+            64,
+        );
+        let lease = {
+            let mut q = crate::sync::lock_unpoisoned(&service.queue);
+            q.enqueue(volts_storage::queue::QueueItem {
+                id: "job".into(),
+                queue: "q".into(),
+                priority: 0,
+                enqueue_offset: 1,
+                eligible_at_ns: 0,
+                payload_digest: "job".into(),
+                attempts: 0,
+            });
+            q.receive("worker", 1, 0, 1).remove(0)
+        };
+        assert!(save_service_state_if_changed(&service, &engine, dir.path(), &tracker).unwrap());
+        assert!(
+            !save_service_state_if_changed(&service, &engine, dir.path(), &tracker).unwrap(),
+            "unchanged queue must skip"
+        );
+        {
+            let mut q = crate::sync::lock_unpoisoned(&service.queue);
+            assert!(q.renew_lease("worker", "job", lease.nonce, 5));
+        }
+        assert!(
+            save_service_state_if_changed(&service, &engine, dir.path(), &tracker).unwrap(),
+            "renewal-only queue change must force another snapshot"
+        );
+    }
+
+    #[test]
+    fn unchanged_service_revision_skips_a_second_snapshot_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let tracker = ServicePersistTracker::default();
+        let service = crate::service_state::ServiceState::default();
+        let counters = Arc::new(Counters::default());
+        let engine = Engine::new(
+            "g".into(),
+            "orders".into(),
+            "t".into(),
+            counters,
+            1024,
+            16,
+            64,
+        );
+        assert!(save_service_state_if_changed(&service, &engine, dir.path(), &tracker).unwrap());
+        assert!(tracker.last_saved().is_some());
+        let path = service_snapshot_path(dir.path());
+        let first_mtime = std::fs::metadata(&path).unwrap().modified().unwrap();
+        assert!(!save_service_state_if_changed(&service, &engine, dir.path(), &tracker).unwrap());
+        let second_mtime = std::fs::metadata(&path).unwrap().modified().unwrap();
+        assert_eq!(first_mtime, second_mtime);
     }
 
     #[tokio::test]

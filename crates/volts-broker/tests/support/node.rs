@@ -234,6 +234,20 @@ impl Broker {
     }
 }
 
+/// Read until `count` UPSERT frames arrive or the deadline passes.
+pub async fn drain_upserts(ws: &mut Ws, count: usize) {
+    let mut got = 0;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while got < count && Instant::now() < deadline {
+        match tokio::time::timeout(Duration::from_millis(500), next(ws)).await {
+            Ok(Some(frame)) if frame["op"] == "UPSERT" => got += 1,
+            Ok(Some(_)) => {}
+            Ok(None) | Err(_) => {}
+        }
+    }
+    assert_eq!(got, count, "live UPSERTs before resume");
+}
+
 /// Require exactly `log`, in order, before the frame that ends it: the entry at offset `n`
 /// is the `n`th publish.
 pub async fn expect_log(ws: &mut Ws, end: &str, log: &[(String, Value)]) {

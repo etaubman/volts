@@ -28,7 +28,17 @@ pub struct Session {
     // Keep the handshake separate from the per-read storage. Its address
     // remains valid even when a later frame replaces every field below.
     welcome: CString,
-    strings: Vec<CString>,
+    /// Reused storage for the seven NUL-terminated strings returned by [`volts_session_next`].
+    arena: Vec<u8>,
+}
+
+/// One row for [`volts_session_publish_batch`].
+#[repr(C)]
+pub struct PublishItem {
+    rid: *const c_char,
+    topic: *const c_char,
+    key: *const c_char,
+    data_json: *const c_char,
 }
 
 /// Layout must match volts_frame in include/volts.h. Session owns the buffers.
@@ -146,7 +156,7 @@ pub unsafe extern "C" fn volts_session_open(
             runtime,
             wait,
             welcome,
-            strings: Vec::new(),
+            arena: Vec::new(),
         })))
     })
 }
@@ -186,15 +196,80 @@ pub unsafe extern "C" fn volts_session_close(session: *mut Session) {
     }
 }
 
+fn prepare_publish_command(rid: &str, topic: &str, key: &str, data_json: &str) -> Result<String> {
+    let data: Value = serde_json::from_str(data_json)?;
+    if !data.is_object() {
+        return Err("publish data must be a JSON object".into());
+    }
+    let command = json!({
+        "op":"PUBLISH","rid":rid, "topic":topic, "key":key, "data":data
+    });
+    let frame = command.to_string();
+    decode_frame(&ProtocolLimits::default(), frame.as_bytes())?;
+    Ok(frame)
+}
+
+// SAFETY: session is an exclusive handle from volts_session_open.
+fn send_validated(session: &mut Session, frame: String) -> Result<i32> {
+    session
+        .runtime
+        .block_on(async { timeout(session.wait, session.socket.send(Message::Text(frame))).await })
+        .map_err(|_| -> Box<dyn std::error::Error> { "send timed out".into() })??;
+    Ok(0)
+}
+
 // SAFETY: session is an exclusive handle from volts_session_open.
 unsafe fn send(session: *mut Session, frame: String) -> Result<i32> {
     let session = unsafe { session.as_mut() }.ok_or("null session")?;
     decode_frame(&ProtocolLimits::default(), frame.as_bytes())?;
-    session
-        .runtime
-        .block_on(async { timeout(session.wait, session.socket.send(Message::Text(frame))).await })
-        .map_err(|_| "send timed out")??;
-    Ok(0)
+    send_validated(session, frame)
+}
+
+fn field_text<'a>(value: &'a Value, name: &str) -> &'a str {
+    value.get(name).and_then(|v| v.as_str()).unwrap_or("")
+}
+
+fn frame_from_arena(arena: &mut Vec<u8>, raw: &str, value: &Value) -> Result<Frame> {
+    if raw.bytes().any(|b| b == 0) {
+        return Err("embedded nul in Volts string".into());
+    }
+    let op = field_text(value, "op");
+    let rid = field_text(value, "rid");
+    let sid = field_text(value, "sid");
+    let key = field_text(value, "key");
+    let level = field_text(value, "level");
+    let offset = field_text(value, "offset");
+    let total =
+        op.len() + rid.len() + sid.len() + key.len() + level.len() + offset.len() + raw.len() + 7;
+    arena.clear();
+    arena.reserve(total);
+    let mut write = |text: &str| -> Result<usize> {
+        if text.bytes().any(|b| b == 0) {
+            return Err("embedded nul in Volts string".into());
+        }
+        let start = arena.len();
+        arena.extend_from_slice(text.as_bytes());
+        arena.push(0);
+        Ok(start)
+    };
+    let op_off = write(op)?;
+    let rid_off = write(rid)?;
+    let sid_off = write(sid)?;
+    let key_off = write(key)?;
+    let level_off = write(level)?;
+    let offset_off = write(offset)?;
+    let json_off = write(raw)?;
+    let base = arena.as_ptr();
+    // SAFETY: arena is not mutated until the next read after all offsets are recorded.
+    Ok(Frame {
+        op: unsafe { base.add(op_off) as *const c_char },
+        rid: unsafe { base.add(rid_off) as *const c_char },
+        sid: unsafe { base.add(sid_off) as *const c_char },
+        key: unsafe { base.add(key_off) as *const c_char },
+        level: unsafe { base.add(level_off) as *const c_char },
+        offset: unsafe { base.add(offset_off) as *const c_char },
+        json: unsafe { base.add(json_off) as *const c_char },
+    })
 }
 
 /// Send a JSON command. Zero means the socket write completed. Read replies
@@ -246,14 +321,52 @@ pub unsafe extern "C" fn volts_session_publish(
     data_json: *const c_char,
 ) -> i32 {
     ffi(-1, || unsafe {
-        let data: Value = serde_json::from_str(text(data_json)?)?;
-        if !data.is_object() {
-            return Err("publish data must be a JSON object".into());
+        let session = session.as_mut().ok_or("null session")?;
+        let frame =
+            prepare_publish_command(text(rid)?, text(topic)?, text(key)?, text(data_json)?)?;
+        send_validated(session, frame)
+    })
+}
+
+/// Send up to `count` validated publish commands in one runtime entry. On failure,
+/// `sent` reports how many writes completed and the session may need reconciliation.
+///
+/// # Safety
+/// Non-null `items` must hold `count` readable entries. `sent` may be NULL.
+#[no_mangle]
+pub unsafe extern "C" fn volts_session_publish_batch(
+    session: *mut Session,
+    items: *const PublishItem,
+    count: usize,
+    sent: *mut usize,
+) -> i32 {
+    ffi(-1, || unsafe {
+        let session = session.as_mut().ok_or("null session")?;
+        if items.is_null() && count != 0 {
+            return Err("null publish batch".into());
         }
-        let command = json!({
-            "op":"PUBLISH","rid":text(rid)?, "topic":text(topic)?, "key":text(key)?, "data":data
+        let slice = std::slice::from_raw_parts(items, count);
+        let mut completed = 0usize;
+        let result: Result<()> = session.runtime.block_on(async {
+            for item in slice {
+                let frame = prepare_publish_command(
+                    text(item.rid)?,
+                    text(item.topic)?,
+                    text(item.key)?,
+                    text(item.data_json)?,
+                )?;
+                timeout(session.wait, session.socket.send(Message::Text(frame)))
+                    .await
+                    .map_err(|_| "send timed out")??;
+                completed += 1;
+            }
+            Ok(())
         });
-        send(session, command.to_string())
+        if !sent.is_null() {
+            *sent = completed;
+        }
+        result?;
+        Ok(0)
     })
 }
 
@@ -278,28 +391,29 @@ pub unsafe extern "C" fn volts_session_next(session: *mut Session, out: *mut Fra
             return Ok(0);
         };
         let (raw, value) = result?;
-        // Each CString owns a separate allocation. Growing the vector moves
-        // the owners while the pointers handed to C keep their addresses.
-        // Build every field before publishing the frame to the caller.
-        session.strings.clear();
-        let mut store = |s: CString| {
-            let ptr = s.as_ptr();
-            session.strings.push(s);
-            ptr
-        };
-        let field = |name: &str| CString::new(value[name].as_str().unwrap_or(""));
-        let frame = Frame {
-            op: store(field("op")?),
-            rid: store(field("rid")?),
-            sid: store(field("sid")?),
-            key: store(field("key")?),
-            level: store(field("level")?),
-            offset: store(field("offset")?),
-            json: store(CString::new(raw)?),
-        };
+        let frame = frame_from_arena(&mut session.arena, &raw, &value)?;
         unsafe { out.write(frame) };
         Ok(1)
     })
+}
+
+#[cfg(test)]
+mod arena_tests {
+    use super::*;
+
+    #[test]
+    fn arena_frame_reuses_storage_without_extra_allocations() {
+        let mut arena = Vec::new();
+        let value = json!({
+            "op":"UPSERT","rid":"r","sid":"s","key":"k","level":"","offset":"1"
+        });
+        let frame = frame_from_arena(&mut arena, r#"{"op":"UPSERT","rid":"r"}"#, &value).unwrap();
+        assert_eq!(unsafe { text(frame.op).unwrap() }, "UPSERT");
+        let value2 = json!({"op":"ACK","rid":"r2"});
+        let frame2 = frame_from_arena(&mut arena, r#"{"op":"ACK","rid":"r2"}"#, &value2).unwrap();
+        assert_eq!(unsafe { text(frame2.op).unwrap() }, "ACK");
+        assert!(arena.len() < 512);
+    }
 }
 
 #[cfg(test)]

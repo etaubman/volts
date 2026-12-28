@@ -2,6 +2,7 @@
 //!
 //! Groups sit in small sorted chunks shared between images. Changing a group copies its
 //! chunk if an older image still holds it, so a digest can be computed later, elsewhere.
+//! Each chunk caches the exact bytes fed to the cut digest so egress need not rescan fields.
 
 use std::sync::Arc;
 
@@ -13,9 +14,15 @@ pub(crate) const CHUNK_GROUPS: usize = 32;
 
 type Entry = (Arc<GroupKey>, GroupAgg);
 
+#[derive(Debug, Clone)]
+struct ChunkSlot {
+    entries: Arc<Vec<Entry>>,
+    preimage: Arc<[u8]>,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct GroupImage {
-    chunks: Vec<Arc<Vec<Entry>>>,
+    chunks: Vec<ChunkSlot>,
 }
 
 impl GroupImage {
@@ -25,7 +32,13 @@ impl GroupImage {
         Self {
             chunks: entries
                 .chunks(CHUNK_GROUPS)
-                .map(|c| Arc::new(c.to_vec()))
+                .map(|c| {
+                    let v = Arc::new(c.to_vec());
+                    ChunkSlot {
+                        entries: v.clone(),
+                        preimage: Arc::from(chunk_preimage(&v).into_boxed_slice()),
+                    }
+                })
                 .collect(),
         }
     }
@@ -34,12 +47,17 @@ impl GroupImage {
     pub(crate) fn set(&mut self, key: &GroupKey, agg: Option<GroupAgg>) {
         let after = self
             .chunks
-            .partition_point(|c| c.first().is_some_and(|(first, _)| **first <= *key));
+            .partition_point(|c| c.entries.first().is_some_and(|(first, _)| **first <= *key));
         let at = after.saturating_sub(1);
         if self.chunks.is_empty() {
-            self.chunks.push(Arc::default());
+            let empty = Arc::<Vec<Entry>>::default();
+            self.chunks.push(ChunkSlot {
+                entries: empty.clone(),
+                preimage: Arc::default(),
+            });
         }
-        let chunk = &mut self.chunks[at];
+        let slot = &mut self.chunks[at];
+        let chunk = &mut slot.entries;
         match (chunk.binary_search_by(|(k, _)| (**k).cmp(key)), agg) {
             (Ok(i), Some(agg)) => Arc::make_mut(chunk)[i].1 = agg,
             (Ok(i), None) => {
@@ -52,20 +70,50 @@ impl GroupImage {
         }
         if chunk.len() > 2 * CHUNK_GROUPS {
             let upper = Arc::make_mut(chunk).split_off(CHUNK_GROUPS);
-            self.chunks.insert(at + 1, Arc::new(upper));
+            slot.preimage = Arc::from(chunk_preimage(chunk).into_boxed_slice());
+            let upper_arc = Arc::new(upper);
+            self.chunks.insert(
+                at + 1,
+                ChunkSlot {
+                    entries: upper_arc.clone(),
+                    preimage: Arc::from(chunk_preimage(&upper_arc).into_boxed_slice()),
+                },
+            );
         } else if chunk.is_empty() {
             self.chunks.remove(at);
+        } else {
+            slot.preimage = Arc::from(chunk_preimage(chunk).into_boxed_slice());
         }
     }
 
     /// The same digest as [`crate::GroupedView::digest`] when the image was taken.
     pub fn digest(&self) -> String {
-        digest_groups(
-            self.chunks
-                .iter()
-                .flat_map(|c| c.iter())
-                .map(|(k, a)| (&**k, a)),
-        )
+        let mut h = Sha256::new();
+        for slot in &self.chunks {
+            h.update(slot.preimage.as_ref());
+        }
+        hex::encode(h.finalize())
+    }
+}
+
+fn chunk_preimage(chunk: &[Entry]) -> Vec<u8> {
+    let mut buf = Vec::new();
+    for (k, a) in chunk {
+        append_group_digest_bytes(&mut buf, k, a);
+    }
+    buf
+}
+
+pub(crate) fn append_group_digest_bytes(buf: &mut Vec<u8>, k: &GroupKey, agg: &GroupAgg) {
+    buf.extend_from_slice(k.desk.as_bytes());
+    buf.extend_from_slice(k.currency.as_bytes());
+    buf.extend_from_slice(&agg.count.to_le_bytes());
+    buf.extend_from_slice(&agg.sum_qty.to_le_bytes());
+    if let Some(mn) = agg.min_qty {
+        buf.extend_from_slice(&mn.to_le_bytes());
+    }
+    if let Some(mx) = agg.max_qty {
+        buf.extend_from_slice(&mx.to_le_bytes());
     }
 }
 
@@ -73,17 +121,11 @@ pub(crate) fn digest_groups<'a>(
     groups: impl Iterator<Item = (&'a GroupKey, &'a GroupAgg)>,
 ) -> String {
     let mut h = Sha256::new();
+    let mut buf = Vec::new();
     for (k, agg) in groups {
-        h.update(k.desk.as_bytes());
-        h.update(k.currency.as_bytes());
-        h.update(agg.count.to_le_bytes());
-        h.update(agg.sum_qty.to_le_bytes());
-        if let Some(mn) = agg.min_qty {
-            h.update(mn.to_le_bytes());
-        }
-        if let Some(mx) = agg.max_qty {
-            h.update(mx.to_le_bytes());
-        }
+        append_group_digest_bytes(&mut buf, k, agg);
+        h.update(&buf);
+        buf.clear();
     }
     hex::encode(h.finalize())
 }
@@ -119,7 +161,7 @@ mod tests {
             };
             view.apply_order(offset, &order).unwrap();
             let image = view.image();
-            assert!(image.chunks.iter().all(|c| !c.is_empty()));
+            assert!(image.chunks.iter().all(|c| !c.entries.is_empty()));
             if offset % 97 == 0 {
                 taken.push((image, view.digest()));
             }

@@ -10,13 +10,14 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use crate::cases_stream::Subs;
-use crate::manifest::{audit_rows, Ledger, Manifest, Plan, Sow, Verdict};
-use crate::publisher::arrivals;
+use crate::latency::{latency_pct, LatencyAcc};
+use crate::manifest::{audit_rows, BodyFn, Ledger, Manifest, Plan, Sow, Verdict};
+use crate::publisher::{arrivals, split_schedule_total};
 use crate::suite::{pct_ms, CaseResult, Ctx, GroupOutput, QUERY_TITLES, SOW_SIZES};
 use crate::{
-    cpu_pct, find_after, find_str, find_u64, http_get_json, now_ns, percentiles, proc_sample,
-    publish_all, run_plan, run_publishers, sow_body, spawn_reader, subscribe, ws_connect, BodyFn,
-    Broker, LoadCfg, PubCfg, VENUES,
+    cpu_pct, find_after, find_str, find_u64, http_get_json, now_ns, proc_sample, publish_all,
+    run_plan, run_publishers, sow_body, spawn_reader, subscribe, ws_connect, Broker, LoadCfg,
+    PubCfg, VENUES,
 };
 
 /// Load `rows` SOW records (`O0`..) with [`sow_body`]; returns what the topic now holds and
@@ -40,20 +41,21 @@ async fn load_sow(url: &str, topic: &str, rows: u64) -> (Sow, f64) {
 // ---------------------------------------------------------------------------
 
 fn churn_body(rows: u64, m: Manifest) -> BodyFn {
-    Arc::new(move |n, ts| {
+    Arc::new(move |n, ts, key, data| {
         let i = (n * 7_919) % rows;
-        (
-            format!("O{i}"),
-            format!(
-                "{{\"symbol\":\"SYM{}\",\"account\":\"ACC{}\",\"client_slang\":\"desk-{}\",\"status\":\"WORKING\",\"venue\":\"{}\",\"side\":\"BUY\",\"px\":101.5,\"qty\":{},{},\"_ts\":{ts}}}",
-                i % 1000,
-                i % 100,
-                i % 20,
-                VENUES[(i % 4) as usize],
-                2_000 + n % 1000,
-                m.member(n)
-            ),
-        )
+        key.clear();
+        key.push('O');
+        key.push_str(&i.to_string());
+        data.clear();
+        data.push_str(&format!(
+            "{{\"symbol\":\"SYM{}\",\"account\":\"ACC{}\",\"client_slang\":\"desk-{}\",\"status\":\"WORKING\",\"venue\":\"{}\",\"side\":\"BUY\",\"px\":101.5,\"qty\":{},{},\"_ts\":{ts}}}",
+            i % 1000,
+            i % 100,
+            i % 20,
+            VENUES[(i % 4) as usize],
+            2_000 + n % 1000,
+            m.member(n)
+        ));
     })
 }
 
@@ -145,15 +147,20 @@ pub(crate) async fn sow_snapshot(ctx: &Ctx) -> GroupOutput {
             let count = arrivals(churn_rate, Duration::from_secs_f64(secs));
             let plan = Plan::new(topic, 1, count, |_, m| churn_body(rows, m));
             let (sinks, churn_plan) = (live.sinks.clone(), plan.clone());
+            let credit = ctx.cli.publisher_credit();
             let churn = tokio::spawn(async move {
                 let cfg = LoadCfg {
                     topic: topic.into(),
                     publishers: 1,
                     rate: Some(churn_rate),
                     secs,
-                    window: 16_384,
+                    window: 0,
                     track_ack: true,
-                };
+                    send_batch_frames: 0,
+                    send_batch_bytes: 0,
+                    send_batch_age: Duration::ZERO,
+                }
+                .with_publisher_credit(credit, churn_rate);
                 run_plan(&url, pid, &sinks, &cfg, &churn_plan).await
             });
             tokio::time::sleep(Duration::from_millis(500)).await;
@@ -175,8 +182,7 @@ pub(crate) async fn sow_snapshot(ctx: &Ctx) -> GroupOutput {
             c.errors = res.errors + s.errors.len() as u64;
             c.broker_cpu_pct = churned.cpu;
             c.delivery(&format!("{reps} snapshots under churn"), &s.verdict);
-            let mut ack = res.ack_lat_ns.clone();
-            let ack = percentiles(&mut ack, res.ack_max_ns);
+            let ack = latency_pct(&res.ack_lat);
             let snap = pct_ms(&mut s.ms);
             c.peak_rss_mb = broker.peak_rss_mb();
             c.summary = format!(
@@ -403,8 +409,7 @@ fn wide_doc(k: u64, n: u64, ts: u64, member: &str) -> String {
 struct DeltaAcc {
     ledger: Ledger,
     bytes: u64,
-    lat: Vec<u32>,
-    max_ns: u64,
+    lat: LatencyAcc,
     merge_violations: u64,
     unchanged_resent: u64,
     missing_qty: u64,
@@ -427,21 +432,32 @@ pub(crate) async fn delta(ctx: &Ctx) -> GroupOutput {
         let broker = Broker::spawn(&ctx.exe, &ctx.cli.memory_profile, None, vec![]);
         let topic = "bench.delta";
         let seed = Plan::new(topic, 1, keys, |_, m| {
-            Arc::new(move |n, ts| (format!("D{n}"), wide_doc(n, 0, ts, &m.member(n))))
+            Arc::new(move |n, ts, key, data| {
+                key.clear();
+                key.push('D');
+                key.push_str(&n.to_string());
+                data.clear();
+                data.push_str(&wide_doc(n, 0, ts, &m.member(n)));
+            })
         });
         let load = publish_all(&broker.ws_url, &seed).await;
         let per_pub = arrivals(rate / 2.0, Duration::from_secs_f64(secs));
         let plan = Plan::new(topic, 2, per_pub, |p, m| {
-            Arc::new(move |n, ts| {
+            Arc::new(move |n, ts, key, data| {
                 let k = p as u64 * (keys / 2) + n % (keys / 2);
                 let seq = n * 2 + p as u64 + 1;
                 let member = m.member(n);
-                let data = if pub_delta {
-                    format!("{{\"qty\":{seq},\"_seq\":{seq},{member},\"_ts\":{ts}}}")
+                key.clear();
+                key.push('D');
+                key.push_str(&k.to_string());
+                data.clear();
+                if pub_delta {
+                    data.push_str(&format!(
+                        "{{\"qty\":{seq},\"_seq\":{seq},{member},\"_ts\":{ts}}}"
+                    ));
                 } else {
-                    wide_doc(k, seq, ts, &member)
-                };
-                (format!("D{k}"), data)
+                    data.push_str(&wide_doc(k, seq, ts, &member));
+                }
             })
         });
         let (mut w, mut r) = ws_connect(&broker.ws_url, "stress-bench-delta").await;
@@ -460,8 +476,7 @@ pub(crate) async fn delta(ctx: &Ctx) -> GroupOutput {
                 ledger
             },
             bytes: 0,
-            lat: Vec::new(),
-            max_ns: 0,
+            lat: LatencyAcc::default(),
             merge_violations: 0,
             unchanged_resent: 0,
             missing_qty: 0,
@@ -476,8 +491,7 @@ pub(crate) async fn delta(ctx: &Ctx) -> GroupOutput {
             g.bytes += t.len() as u64;
             if let Some(ts) = find_u64(t, "\"_ts\":") {
                 let d = now_ns().saturating_sub(ts);
-                g.lat.push(d.min(u32::MAX as u64) as u32);
-                g.max_ns = g.max_ns.max(d);
+                g.lat.record(d);
             }
             if !t.contains("\"qty\":") {
                 g.missing_qty += 1;
@@ -498,6 +512,9 @@ pub(crate) async fn delta(ctx: &Ctx) -> GroupOutput {
             window: 16_384,
             body: plan.body(p),
             track_ack: false,
+            send_batch_frames: 0,
+            send_batch_bytes: 0,
+            send_batch_age: Duration::ZERO,
         })
         .await;
         let deadline = Instant::now() + Duration::from_secs(30);
@@ -509,11 +526,10 @@ pub(crate) async fn delta(ctx: &Ctx) -> GroupOutput {
         let elapsed = res.ack_secs.max(1e-9);
         reader.abort();
         drop(w);
-        let mut g = acc.lock().expect("delta");
+        let g = acc.lock().expect("delta");
         let verdict = g.ledger.settle(&plan.expect(&res.submitted, |_, _| true));
-        let max_ns = g.max_ns;
         let mut c = CaseResult::new(&id, "publish -> subscriber E2E");
-        c.latency = percentiles(&mut g.lat, max_ns);
+        c.latency = latency_pct(&g.lat);
         c.published = res.acked;
         c.delivered = verdict.received;
         c.ingress_per_sec = res.acked as f64 / elapsed;
@@ -574,7 +590,16 @@ pub(crate) async fn oof(ctx: &Ctx) -> GroupOutput {
         duration: Duration::from_secs(3_600),
         total: Some(keys),
         window: 4_096,
-        body: Arc::new(move |n, ts| (format!("O{n}"), doc(n, "WORKING", ts))),
+        send_batch_frames: 0,
+        send_batch_bytes: 0,
+        send_batch_age: Duration::ZERO,
+        body: Arc::new(move |n, ts, key, data| {
+            key.clear();
+            key.push('O');
+            key.push_str(&n.to_string());
+            data.clear();
+            data.push_str(&doc(n, "WORKING", ts));
+        }),
         track_ack: false,
     })
     .await;
@@ -595,8 +620,7 @@ pub(crate) async fn oof(ctx: &Ctx) -> GroupOutput {
         removes: u64,
         filter_exit: u64,
         upserts: u64,
-        lat: Vec<u32>,
-        max_ns: u64,
+        lat: LatencyAcc,
         inside: HashMap<u64, bool>,
         alternation_violations: u64,
     }
@@ -615,8 +639,7 @@ pub(crate) async fn oof(ctx: &Ctx) -> GroupOutput {
         };
         let mut g = a2.lock().expect("oof");
         let d = now_ns().saturating_sub(ts2[k as usize].load(Ordering::Relaxed));
-        g.lat.push(d.min(u32::MAX as u64) as u32);
-        g.max_ns = g.max_ns.max(d);
+        g.lat.record(d);
         let was_inside = g.inside.get(&k).copied().unwrap_or(true);
         if is_remove {
             g.removes += 1;
@@ -646,7 +669,10 @@ pub(crate) async fn oof(ctx: &Ctx) -> GroupOutput {
             duration: Duration::from_secs(3_600),
             total: Some(total),
             window: 16_384,
-            body: Arc::new(move |n, ts| {
+            send_batch_frames: 0,
+            send_batch_bytes: 0,
+            send_batch_age: Duration::ZERO,
+            body: Arc::new(move |n, ts, key, data| {
                 let k = n % keys;
                 let status = if (n / keys) % 2 == 0 {
                     "FILLED"
@@ -654,7 +680,11 @@ pub(crate) async fn oof(ctx: &Ctx) -> GroupOutput {
                     "WORKING"
                 };
                 ts3[k as usize].store(ts, Ordering::Relaxed);
-                (format!("O{k}"), doc(k, status, ts))
+                key.clear();
+                key.push('O');
+                key.push_str(&k.to_string());
+                data.clear();
+                data.push_str(&doc(k, status, ts));
             }),
             track_ack: false,
         }
@@ -676,12 +706,12 @@ pub(crate) async fn oof(ctx: &Ctx) -> GroupOutput {
     let p1 = proc_sample(broker.pid());
     reader.abort();
     drop(w);
-    let mut g = std::mem::take(&mut *acc.lock().expect("oof"));
+    let g = std::mem::take(&mut *acc.lock().expect("oof"));
     let mut c = CaseResult::new(
         "oof.filter-exit-churn",
         "publish -> REMOVE(FILTER_EXIT) / re-entry UPSERT",
     );
-    c.latency = percentiles(&mut g.lat, g.max_ns);
+    c.latency = latency_pct(&g.lat);
     c.published = res.acked;
     c.delivered = g.removes + g.upserts;
     c.ingress_per_sec = res.acked as f64 / res.ack_secs.max(1e-9);
@@ -738,20 +768,41 @@ fn num_after(t: &str, pat: &str) -> Option<f64> {
 
 pub(crate) async fn views(ctx: &Ctx) -> GroupOutput {
     let mut out = GroupOutput::default();
-    let total: u64 = ctx.pick(100_000, 20_000);
-    let orders = 5_000u64;
-    let instruments = 200u64;
-    let pubs = ctx.cli.publishers.max(1) as u64;
-    let kpp = orders / pubs;
-    for (id, view) in [
-        ("views.baseline.no-view", None),
-        ("views.join.churn", Some("view:join")),
-        ("views.grouped.churn", Some("view:grouped")),
-    ] {
+    const ORDERS: u64 = 5_000;
+    const INSTRUMENTS: u64 = 200;
+    let specs: [(&str, Option<&str>, u64); 5] = [
+        ("views.baseline.no-view", None, ctx.pick(100_000, 20_000)),
+        ("views.baseline.no-view.1m", None, 1_000_000),
+        ("views.baseline.no-view.5m", None, 5_000_000),
+        (
+            "views.join.churn",
+            Some("view:join"),
+            ctx.pick(100_000, 20_000),
+        ),
+        (
+            "views.grouped.churn",
+            Some("view:grouped"),
+            ctx.pick(100_000, 20_000),
+        ),
+    ];
+    for (id, view, total) in specs {
         if !ctx.want(id) {
             continue;
         }
         let started = Instant::now();
+        let orders = ORDERS;
+        let instruments = INSTRUMENTS;
+        let pubs = ctx.cli.publishers.max(1);
+        let order_totals = split_schedule_total(total, pubs);
+        let key_shares = split_schedule_total(orders, pubs);
+        let mut key_offsets = Vec::with_capacity(pubs);
+        let mut koff = 0u64;
+        for &ks in &key_shares {
+            key_offsets.push(koff);
+            koff += ks;
+        }
+        assert_eq!(order_totals.iter().sum::<u64>(), total);
+        assert_eq!(key_shares.iter().sum::<u64>(), orders);
         let broker = Broker::spawn(&ctx.exe, &ctx.cli.memory_profile, None, vec![]);
         // Each key is written by exactly one publisher, so its final value is known.
         let last_qty: Arc<Vec<AtomicU64>> =
@@ -760,7 +811,7 @@ pub(crate) async fn views(ctx: &Ctx) -> GroupOutput {
             Arc::new((0..orders).map(|_| AtomicU64::new(0)).collect());
         let last_ts: Arc<Vec<AtomicU64>> =
             Arc::new((0..orders).map(|_| AtomicU64::new(0)).collect());
-        type Replica = Arc<Mutex<(HashMap<String, (f64, f64)>, u64, Vec<u32>)>>;
+        type Replica = Arc<Mutex<(HashMap<String, (f64, f64)>, u64, LatencyAcc)>>;
         let replica: Replica = Arc::default();
         let mut reader = None;
         if let Some(sid) = view {
@@ -798,7 +849,7 @@ pub(crate) async fn views(ctx: &Ctx) -> GroupOutput {
                             {
                                 if k < q2.len() && q2[k].load(Ordering::Relaxed) == qty as u64 {
                                     let d = now_ns().saturating_sub(t2[k].load(Ordering::Relaxed));
-                                    g.2.push(d.min(u32::MAX as u64) as u32);
+                                    g.2.record(d);
                                 }
                             }
                             g.0.insert(key.to_string(), (qty, price));
@@ -810,51 +861,96 @@ pub(crate) async fn views(ctx: &Ctx) -> GroupOutput {
                 }),
             ));
         }
+        let setup_secs = started.elapsed().as_secs_f64();
         let t0 = Instant::now();
-        let sec_pub = run_publishers(&broker.ws_url, 1, |_| PubCfg {
+        let sec_shares = split_schedule_total(instruments, 1);
+        let sec_pub = run_publishers(&broker.ws_url, 1, |p| PubCfg {
             topic: "securities".into(),
             rate: None,
             duration: Duration::from_secs(3_600),
-            total: Some(instruments),
+            total: Some(sec_shares[p]),
             window: 1_024,
-            body: Arc::new(move |n, _| {
-                (
-                    format!("I{n}"),
-                    format!("{{\"symbol\":\"S{n}\",\"price\":{}}}", 100 + n),
-                )
+            send_batch_frames: 0,
+            send_batch_bytes: 0,
+            send_batch_age: Duration::ZERO,
+            body: Arc::new(move |n, _, key, data| {
+                key.clear();
+                key.push('I');
+                key.push_str(&n.to_string());
+                data.clear();
+                data.push_str(&format!("{{\"symbol\":\"S{n}\",\"price\":{}}}", 100 + n));
             }),
             track_ack: false,
         });
         let (lq, li, lt) = (last_qty.clone(), last_instr.clone(), last_ts.clone());
-        let order_pub = run_publishers(&broker.ws_url, pubs as usize, |p| {
+        let order_pub = run_publishers(&broker.ws_url, pubs, |p| {
             let (lq, li, lt) = (lq.clone(), li.clone(), lt.clone());
+            let keys_here = key_shares[p];
+            let k_base = key_offsets[p];
+            let per_pub = order_totals[p];
             PubCfg {
                 topic: "orders".into(),
                 rate: None,
                 duration: Duration::from_secs(3_600),
-                total: Some(total / pubs),
+                total: Some(per_pub),
                 window: 4_096,
-                body: Arc::new(move |n, ts| {
-                    let k = p as u64 * kpp + n % kpp;
+                send_batch_frames: 0,
+                send_batch_bytes: 0,
+                send_batch_age: Duration::ZERO,
+                body: Arc::new(move |n, ts, key, data| {
+                    let k = k_base + n % keys_here.max(1);
                     let instr = (k * 7 + n) % instruments;
                     lq[k as usize].store(n, Ordering::Relaxed);
                     li[k as usize].store(instr, Ordering::Relaxed);
                     lt[k as usize].store(ts, Ordering::Relaxed);
-                    (
-                        format!("O{k}"),
-                        format!("{{\"desk\":\"desk-{}\",\"currency\":\"USD\",\"instrument_id\":\"I{instr}\",\"quantity\":{n}}}", k % 8),
-                    )
+                    key.clear();
+                    key.push('O');
+                    key.push_str(&k.to_string());
+                    data.clear();
+                    data.push_str(&format!(
+                        "{{\"desk\":\"desk-{}\",\"currency\":\"USD\",\"instrument_id\":\"I{instr}\",\"quantity\":{n}}}",
+                        k % 8
+                    ));
                 }),
                 track_ack: false,
             }
         });
         let (sres, res) = tokio::join!(sec_pub, order_pub);
+        let active_secs = res.ack_secs.max(1e-9);
+        let sec_active = sres.ack_secs.max(1e-9);
+        let securities_overlap_secs = sec_active.min(active_secs);
+        let drain_secs = (sec_active - active_secs).max(0.0);
+        let order_rate = res.acked as f64 / active_secs;
         let secs = t0.elapsed().as_secs_f64();
         let mut c = CaseResult::new(id, "n/a (commit rate)");
         c.published = res.acked;
         c.ingress_per_sec = res.acked as f64 / secs.max(1e-9);
         c.errors = res.errors + sres.errors;
-        let mut details = json!({"messages": total, "orders": orders, "instruments": instruments, "commitRate": c.ingress_per_sec});
+        c.check(
+            res.acked == total,
+            format!("orders published {} of {total}", res.acked),
+        );
+        c.check(
+            sres.acked == instruments,
+            format!("securities published {} of {instruments}", sres.acked),
+        );
+        let total_wire_bytes = res.bytes_sent + sres.bytes_sent;
+        let mut details = json!({
+            "messages": total,
+            "orders": orders,
+            "instruments": instruments,
+            "commitRate": c.ingress_per_sec,
+            "setupSecs": setup_secs,
+            "securitiesOverlapSecs": securities_overlap_secs,
+            "activeSecs": active_secs,
+            "drainSecs": drain_secs,
+            "actualOrders": res.acked,
+            "actualSecurities": sres.acked,
+            "totalWireBytes": total_wire_bytes,
+            "orderRate": order_rate,
+            "publisherOrderTotals": order_totals,
+            "publisherKeyShares": key_shares,
+        });
         if let Some(sid) = view {
             // Ground truth from the final value of every key.
             let mut want: HashMap<String, (f64, f64)> = HashMap::new();
@@ -888,7 +984,7 @@ pub(crate) async fn views(ctx: &Ctx) -> GroupOutput {
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
             let converged_ms = t0.elapsed().as_secs_f64() * 1e3 - secs * 1e3;
-            let mut g = std::mem::take(&mut *replica.lock().expect("replica"));
+            let g = std::mem::take(&mut *replica.lock().expect("replica"));
             c.delivered = g.1;
             c.egress_per_sec = g.1 as f64 / secs.max(1e-9);
             c.check(
@@ -899,7 +995,7 @@ pub(crate) async fn views(ctx: &Ctx) -> GroupOutput {
                 ),
             );
             if sid == "view:join" {
-                c.latency = percentiles(&mut g.2, 0);
+                c.latency = latency_pct(&g.2);
                 c.latency_metric = "publish -> view row carrying the key's final write".into();
             } else {
                 c.latency = pct_ms(&mut [converged_ms.max(0.0)]);

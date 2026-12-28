@@ -66,16 +66,30 @@ const fixtures: Record<string, unknown> = {
     grouped: [{ desk: "Rates", currency: "USD", count: 2, sumQty: 5 }],
     joined: [{ orderKey: "row-A", desk: "Rates", securitySymbol: "ABC", quantity: 1 }],
     joinLineage: { orders: 21 },
+    generation: "gen-test",
+    joinedRows: 1,
+    joinedLimit: 200,
+  },
+  "views/status": {
+    passive: true,
+    maintenance: "inactive",
+    generation: "gen-test",
+    committedOffset: 0,
+    joinedRows: 0,
+    joinLineage: null,
   },
   policy: { profile: "test" },
 };
 
 async function start(unavailable = false) {
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
-    const path = url.split("?")[0].split("/").pop()!;
+    const parts = url.split("?")[0].split("/");
+    const path = parts.at(-1)!;
+    const prev = parts.at(-2);
+    const key = prev === "views" && path === "status" ? "views/status" : path;
     if (unavailable) return new Response("unavailable", { status: 503 });
     if (path === "sql") return sql(JSON.parse(String(init?.body)), init!.signal!);
-    return Response.json(fixtures[path] ?? { status: "PASS" });
+    return Response.json(fixtures[key] ?? { status: "PASS" });
   }));
   await import("./main.js");
   await tick();
@@ -115,7 +129,12 @@ describe("Operations Console", () => {
       data: { region: "APAC", price: "17", quantity: 10, desk: "<b>demo</b>" } };
     peer.receive(update);
     await tick();
-    expect(posted).toHaveBeenCalledWith({ type: "wire", payload: update });
+    expect(posted).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "wire_batch",
+        payloads: expect.arrayContaining([update]),
+      }),
+    );
     expect(text("#sow-grid")).toContain("<b>demo</b>");
     expect(el("#sow-grid").querySelector("b")).toBeNull();
     el("#sow-grid tbody td").click();
@@ -154,7 +173,7 @@ describe("Operations Console", () => {
     expect(text("#policy-view")).toContain("unavailable");
     expect(text("#metrics-table-body")).toContain("unavailable");
     expect(text("#subscribers-table-body")).toContain("unavailable");
-    expect(text("#join-lineage")).toContain("unavailable");
+    expect(text("#join-lineage")).toContain("status unavailable");
     expect(text("#parity-view")).toContain("missing");
     el("#wb-publish").click();
     expect(peer.sent.at(-1)).toMatchObject({ op: "PUBLISH", topic: "orders" });
@@ -166,6 +185,10 @@ describe("Operations Console", () => {
     expect(text("#queues-table-body")).toContain("jobs");
     expect(text("#queue-dlq-depth")).toContain("3");
     expect(text("#subscribers-table-body")).toContain("reader");
+    expect(text("#join-lineage")).toContain("passive");
+    expect(text("#joined-rows")).not.toContain("ABC");
+    el('.nav-item[data-panel="panel-joins"]').click();
+    await tick();
     expect(text("#joined-rows")).toContain("ABC");
     expect(text("#joins-view")).toContain("USD");
     expect(text("#parity-view")).toContain("C01: PASS");

@@ -21,6 +21,8 @@ import java.util.concurrent.TimeoutException;
  * Commands read their own replies and queue interleaved deliveries for
  * {@link #receive()}. Drain those events between requests.
  *
+ * <p>For pipelined commands on one connection, use {@link VoltsPipelinedSession}.
+ *
  * <p>A broker error, transport failure, inbox overflow or in-flight timeout
  * closes the session. Open a fresh connection and rebuild affected views.
  * A timed-out write may already have committed.
@@ -32,7 +34,17 @@ public final class VoltsSession implements AutoCloseable {
     private static final String PROTOCOL = "flux.json.v1";
     private final Channel channel;
     private final Duration timeout;
-    private final ArrayDeque<String> pending = new ArrayDeque<>();
+    private static final class QueuedFrame {
+        final JsonObject frame;
+        final int chars;
+
+        QueuedFrame(JsonObject frame, int chars) {
+            this.frame = frame;
+            this.chars = chars;
+        }
+    }
+
+    private final ArrayDeque<QueuedFrame> pending = new ArrayDeque<>();
     private JsonObject welcome;
     private int pendingChars;
     private long sequence;
@@ -62,14 +74,26 @@ public final class VoltsSession implements AutoCloseable {
      */
     public static VoltsSession connect(URI uri, Duration timeout, String token)
             throws IOException, InterruptedException, TimeoutException {
-        var listener = new WebSocketChannel();
+        return connect(uri, timeout, token, 1, 0);
+    }
+
+    /**
+     * Like {@link #connect(URI, Duration, String)} with an optional WebSocket receive prefetch
+     * window. {@code prefetchMessages} is the number of complete messages to read ahead; zero is
+     * treated as one. When {@code prefetchChars} is positive, prefetch stops when queued UTF-16
+     * code units would exceed that budget.
+     */
+    public static VoltsSession connect(URI uri, Duration timeout, String token,
+            int prefetchMessages, int prefetchChars)
+            throws IOException, InterruptedException, TimeoutException {
+        int window = prefetchMessages < 1 ? 1 : prefetchMessages;
+        var listener = new WebSocketChannel(window, prefetchChars);
         var opening = HTTP.newWebSocketBuilder().connectTimeout(timeout)
                 .subprotocols(PROTOCOL).buildAsync(uri, listener);
         WebSocket socket;
         try {
             socket = WebSocketChannel.await(opening, System.nanoTime() + timeout.toNanos());
         } catch (TimeoutException | InterruptedException e) {
-            // The future can still create a live socket after the caller leaves.
             opening.thenAccept(WebSocket::abort);
             throw e;
         }
@@ -145,12 +169,13 @@ public final class VoltsSession implements AutoCloseable {
         ensureOpen();
         if (wait.isNegative() || wait.isZero()) throw new TimeoutException("Deadline elapsed");
         if (!pending.isEmpty()) {
-            String text = pending.remove();
-            pendingChars -= text.length();
-            return parse(text);
+            QueuedFrame queued = pending.remove();
+            pendingChars -= queued.chars;
+            return queued.frame.deepCopy();
         }
         try {
-            return parse(channel.read(System.nanoTime() + wait.toNanos()));
+            String text = channel.read(System.nanoTime() + wait.toNanos());
+            return parse(text);
         } catch (IOException | InterruptedException | TimeoutException error) {
             close();
             throw error;
@@ -164,22 +189,20 @@ public final class VoltsSession implements AutoCloseable {
     private JsonObject request(JsonObject request, String expected)
             throws IOException, InterruptedException, TimeoutException {
         ensureOpen();
-        // Unrelated deliveries must never extend this command's deadline.
         long deadline = System.nanoTime() + timeout.toNanos();
         request.addProperty("rid", Long.toString(++sequence));
+        String wire = JSON.toJson(request);
         try {
-            channel.send(JSON.toJson(request), deadline);
+            channel.send(wire, deadline);
             while (true) {
                 String text = channel.read(deadline);
                 JsonObject frame = parse(text);
                 if (request.get("rid").equals(frame.get("rid"))
                         && expected.equals(frame.get("op").getAsString())) return frame;
-                // Keep wire order across requests. Discarding an event here
-                // would leave the subscriber with an incomplete view.
                 if (pending.size() >= 1024 || pendingChars + text.length() > 4 * 1024 * 1024) {
                     throw new IOException("Volts inbox full, resubscribe for a fresh snapshot");
                 }
-                pending.add(text);
+                pending.add(new QueuedFrame(frame, text.length()));
                 pendingChars += text.length();
             }
         } catch (IOException | InterruptedException | TimeoutException error) {
@@ -188,7 +211,7 @@ public final class VoltsSession implements AutoCloseable {
         }
     }
 
-    private static JsonObject parse(String text) throws IOException {
+    static JsonObject parse(String text) throws IOException {
         JsonObject frame;
         try {
             frame = JSON.fromJson(text, JsonObject.class);

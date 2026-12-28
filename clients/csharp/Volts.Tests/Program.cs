@@ -1,6 +1,7 @@
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
+using System.Threading.Channels;
 using Volts;
 
 internal static partial class Program
@@ -18,6 +19,16 @@ internal static partial class Program
         try { await action(); }
         catch (T e) { return e; }
         throw new Exception($"Expected {typeof(T).Name}");
+    }
+
+    static async Task PipelinedReplies()
+    {
+        await using var session = new VoltsPipelinedSession(new PipelineScriptSocket(), Timeout);
+        var rid1 = await session.SubmitAsync(new() { ["op"] = "PUBLISH", ["topic"] = "orders" }, "ACK");
+        var rid2 = await session.SubmitAsync(new() { ["op"] = "PUBLISH", ["topic"] = "orders" }, "ACK");
+        Check((await session.AwaitReplyAsync(rid1)).GetProperty("offset").GetString() == "1");
+        Check((await session.AwaitReplyAsync(rid2)).GetProperty("offset").GetString() == "2");
+        Check((await session.ReceiveAsync()).GetProperty("op").GetString() == "PROGRESS");
     }
 
     static async Task CorrelatedReplies()
@@ -122,6 +133,8 @@ internal static partial class Program
             Check(stalled.Closed);
         }
 
+        await PipelinedReplies();
+        await PipelinedReplies();
         await Loopback();
         Console.WriteLine("csharp_session_tests_ok");
     }
@@ -148,6 +161,40 @@ internal static partial class Program
 }
 
 // Force fragmentation at arbitrary byte boundaries, including inside Unicode strings.
+sealed class PipelineScriptSocket : WebSocket
+{
+    private readonly Channel<byte[]> ready = Channel.CreateUnbounded<byte[]>();
+
+    public override Task SendAsync(ArraySegment<byte> data, WebSocketMessageType type, bool last,
+        CancellationToken cancellationToken)
+    {
+        var rid = JsonSerializer.Deserialize<JsonElement>(data.AsSpan()).GetProperty("rid").GetString()!;
+        ready.Writer.TryWrite(
+            Encoding.UTF8.GetBytes($"{{\"op\":\"ACK\",\"rid\":\"{rid}\",\"offset\":\"{rid}\"}}"));
+        if (rid == "2") ready.Writer.TryWrite("""{"op":"PROGRESS","rid":"9"}"""u8.ToArray());
+        return Task.CompletedTask;
+    }
+
+    public override async Task<WebSocketReceiveResult> ReceiveAsync(ArraySegment<byte> buffer,
+        CancellationToken cancellationToken)
+    {
+        var message = await ready.Reader.ReadAsync(cancellationToken);
+        message.AsSpan().CopyTo(buffer);
+        return new WebSocketReceiveResult(message.Length, WebSocketMessageType.Text, true);
+    }
+
+    public override void Dispose() {}
+    public override void Abort() => Dispose();
+    public override WebSocketState State => WebSocketState.Open;
+    public override string SubProtocol => "flux.json.v1";
+    public override WebSocketCloseStatus? CloseStatus => null;
+    public override string? CloseStatusDescription => null;
+    public override Task CloseAsync(WebSocketCloseStatus status, string? reason,
+        CancellationToken token) => throw new NotSupportedException();
+    public override Task CloseOutputAsync(WebSocketCloseStatus status, string? reason,
+        CancellationToken token) => throw new NotSupportedException();
+}
+
 sealed class ScriptSocket(params string[] frames) : WebSocket
 {
     private readonly Queue<byte[]> messages = new(frames.Select(Encoding.UTF8.GetBytes));

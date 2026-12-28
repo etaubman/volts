@@ -35,6 +35,10 @@ impl Drop for Broker {
     }
 }
 
+/// Held from picking a broker's ports until it has bound them, so that brokers starting in
+/// parallel tests cannot be handed the same port.
+static STARTING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 fn free_port() -> u16 {
     std::net::TcpListener::bind("127.0.0.1:0")
         .unwrap()
@@ -68,6 +72,7 @@ fn principals() -> Vec<PrincipalSpec> {
 }
 
 async fn start(data_dir: Option<&Path>, auth: Option<Vec<PrincipalSpec>>) -> Broker {
+    let _starting = STARTING.lock().await;
     let (ws_port, admin_port) = (free_port(), free_port());
     let config = BrokerConfig {
         ws_bind: format!("127.0.0.1:{ws_port}").parse().unwrap(),

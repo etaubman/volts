@@ -39,25 +39,38 @@ use tokio_tungstenite::WebSocketStream;
 mod cases_data;
 mod cases_ha;
 mod cases_stream;
+mod driver;
 mod env_info;
+mod latency;
 mod load;
 mod manifest;
+mod prepared;
 mod publisher;
+mod publisher_credit;
+mod replay_client;
 mod scoreboard;
 mod suite;
+mod trading_floor;
 
+use latency::{latency_pct, LatencyAcc};
 use load::{publish_all, run_load, run_plan, LatSink, LoadCfg, Loaded};
-use manifest::{audit_rows, BodyFn, Manifest, Plan, Sow, Verdict};
-use publisher::{now_ns, run_publishers, PubCfg, PubResult};
-use scoreboard::{analyze_ramp, percentiles, rank, LoadStep, Pct, RampConfigResult, Tolerance};
+use manifest::{audit_rows, Plan, Sow, Verdict};
+pub(crate) use prepared::{ramp_body, replay_body, sow_body, stream_body, VENUES};
+use publisher::{now_ns, run_publishers, set_publisher_cpus, PubCfg, PubResult};
+use publisher_credit::PublisherCredit;
+use replay_client::{
+    boundary_from_subscribe_extra, classify_post_end_frame, classify_subscribe_frame,
+    validate_replay_end, PostEndFrame, ReplayBoundaryKind, SubscribeFrame,
+};
+use scoreboard::{analyze_ramp, rank, LoadStep, Pct, RampConfigResult, Tolerance};
 
 /// Plain TCP or TLS client stream, boxed so one WebSocket type serves both.
 trait Io: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send {}
 impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send> Io for T {}
 
 type Ws = WebSocketStream<Box<dyn Io>>;
-type WsWrite = SplitSink<Ws, Message>;
-type WsRead = SplitStream<Ws>;
+pub(crate) type WsWrite = SplitSink<Ws, Message>;
+pub(crate) type WsRead = SplitStream<Ws>;
 
 #[derive(Parser, Debug, Clone)]
 #[command(name = "volts_stress_bench", about = "Volts broker stress benchmark")]
@@ -75,6 +88,10 @@ struct Cli {
     /// (default: `$BROKER_CPUS`).
     #[arg(long)]
     broker_cpus: Option<String>,
+    /// Pin load-generator pacer threads with `taskset`-style CPU list (Linux); default
+    /// `$PUBLISHER_CPUS` or the inverse of `--broker-cpus` when set.
+    #[arg(long)]
+    publisher_cpus: Option<String>,
     /// Directory for broker data dirs and TLS/auth files (default: `$VOLTS_BENCH_DATA_DIR`,
     /// else the OS temp dir).
     #[arg(long)]
@@ -115,6 +132,21 @@ struct Cli {
     /// Concurrent publisher connections.
     #[arg(long, default_value_t = 4)]
     publishers: usize,
+    /// Outstanding replies per publisher when the offered rate is positive (paced steps).
+    #[arg(long, default_value_t = 16_384)]
+    publisher_window_paced: u64,
+    /// Outstanding replies per publisher when the offered rate is unthrottled (`0` in `--steps`).
+    #[arg(long, default_value_t = 2_048)]
+    publisher_window_unthrottled: u64,
+    /// WebSocket frames to queue before flushing the publisher sink (`0` = end of burst only).
+    #[arg(long, default_value_t = 0)]
+    publisher_send_batch_frames: usize,
+    /// Encoded bytes to queue before flushing the publisher sink (`0` = disabled).
+    #[arg(long, default_value_t = 0)]
+    publisher_send_batch_bytes: usize,
+    /// Flush queued publisher frames after this many microseconds (`0` = disabled).
+    #[arg(long, default_value_t = 0)]
+    publisher_send_batch_age_us: u64,
     /// SOW records for the `query` cases.
     #[arg(long, default_value_t = 100_000)]
     sow_records: u64,
@@ -124,6 +156,12 @@ struct Cli {
     /// Messages per phase for the `replication` scenario.
     #[arg(long, default_value_t = 200_000)]
     replication_messages: u64,
+    /// Concurrent desktop users for the `trading_floor` scenario (25–40).
+    #[arg(long, default_value_t = 30)]
+    viewport_users: usize,
+    /// Alias for `--viewport-users`.
+    #[arg(long, hide = true)]
+    users: Option<usize>,
     /// Broker memory profile passed as `--memory-profile`.
     #[arg(long, default_value = "desktop-8g")]
     memory_profile: String,
@@ -149,6 +187,18 @@ struct Cli {
     /// p99 increases smaller than this many milliseconds are never regressions.
     #[arg(long, default_value_t = 0.05)]
     diff_floor_ms: f64,
+}
+
+impl Cli {
+    pub(crate) fn publisher_credit(&self) -> PublisherCredit {
+        PublisherCredit {
+            window_paced: self.publisher_window_paced,
+            window_unthrottled: self.publisher_window_unthrottled,
+            send_batch_frames: self.publisher_send_batch_frames,
+            send_batch_bytes: self.publisher_send_batch_bytes,
+            send_batch_age: Duration::from_micros(self.publisher_send_batch_age_us),
+        }
+    }
 }
 
 fn parse_list<T: std::str::FromStr>(s: &str) -> Vec<T> {
@@ -618,6 +668,8 @@ struct SnapshotStats {
     ms: f64,
     cut: u64,
     replay_frames: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    audit_end: Option<String>,
     error: Option<String>,
     /// The `ROWS` frames, to audit once the clock has stopped.
     #[serde(skip)]
@@ -625,15 +677,16 @@ struct SnapshotStats {
 }
 
 /// SUBSCRIBE and consume through `SNAPSHOT_END` (or the replay boundary for bookmark subscribes).
-async fn subscribe(
+pub(crate) async fn subscribe(
     write: &mut WsWrite,
     read: &mut WsRead,
     sid: &str,
     topic: &str,
     filter: Option<&str>,
     extra: Value,
-    on_frame: &mut (dyn FnMut(&str) + Send),
+    on_frame: &mut (dyn FnMut(String) + Send),
 ) -> SnapshotStats {
+    let boundary = boundary_from_subscribe_extra(&extra);
     let mut sub = json!({"op":"SUBSCRIBE","rid":format!("s-{sid}"),"sid":sid,"topic":topic,"mode":"SOW_AND_DELTAS"});
     if let Some(f) = filter {
         sub["where"] = json!(f);
@@ -649,33 +702,39 @@ async fn subscribe(
         .await
         .expect("subscribe");
     let mut stats = SnapshotStats::default();
+    let end_label = match boundary {
+        ReplayBoundaryKind::Snapshot => "SNAPSHOT_END",
+        ReplayBoundaryKind::Replay => "REPLAY_END",
+    };
     loop {
         let next = tokio::time::timeout(Duration::from_secs(60), read.next()).await;
         let Ok(Some(Ok(msg))) = next else {
-            stats.error = Some("timeout waiting for SNAPSHOT_END".into());
+            stats.error = Some(format!("timeout waiting for {end_label}"));
             break;
         };
         let Message::Text(t) = msg else { continue };
-        if !t.contains(sid) {
-            continue;
-        }
         stats.total_bytes += t.len() as u64;
-        if t.contains("\"op\":\"ROWS\"") {
-            stats.rows_frames += 1;
-            stats.max_frame_bytes = stats.max_frame_bytes.max(t.len() as u64);
-            stats.rows += t.matches("\"version\":").count() as u64;
-            stats.frames.push(t);
-        } else if t.contains("\"op\":\"ERROR\"") {
-            stats.error = Some(t.clone());
-            break;
-        } else if t.contains("SNAPSHOT_END") || t.contains("REPLAY_END") {
-            stats.cut = find_u64(&t, "\"0\":").unwrap_or(0);
-            break;
-        } else {
-            if t.contains("\"op\":\"UPSERT\"") || t.contains("\"op\":\"REMOVE\"") {
-                stats.replay_frames += 1;
+        match classify_subscribe_frame(boundary, sid, t) {
+            SubscribeFrame::Skip | SubscribeFrame::Heartbeat => {}
+            SubscribeFrame::Error(e) => {
+                stats.error = Some(e);
+                break;
             }
-            on_frame(&t);
+            SubscribeFrame::Rows(frame) => {
+                stats.rows_frames += 1;
+                stats.max_frame_bytes = stats.max_frame_bytes.max(frame.len() as u64);
+                stats.rows += frame.matches("\"version\":").count() as u64;
+                stats.frames.push(frame);
+            }
+            SubscribeFrame::ReplayData(frame) => {
+                stats.replay_frames += 1;
+                on_frame(frame);
+            }
+            SubscribeFrame::End { frame, cut } => {
+                stats.cut = cut;
+                stats.audit_end = Some(frame);
+                break;
+            }
         }
     }
     stats.ms = start.elapsed().as_secs_f64() * 1e3;
@@ -698,22 +757,6 @@ where
 // ---------------------------------------------------------------------------
 // Scenario: step-ramp breakpoint
 // ---------------------------------------------------------------------------
-
-fn ramp_body(publisher: usize, key_slice: u64, m: Manifest) -> BodyFn {
-    Arc::new(move |n, ts| {
-        let k = publisher as u64 * key_slice + n % key_slice;
-        (
-            format!("K{k}"),
-            format!(
-                "{{\"symbol\":\"SYM{}\",\"account\":\"ACC{}\",\"status\":\"WORKING\",\"venue\":\"XNAS\",\"bid\":100.25,\"ask\":100.27,\"qty\":{},{},\"_ts\":{ts}}}",
-                k % 500,
-                k % 50,
-                n % 1000,
-                m.member(n)
-            ),
-        )
-    })
-}
 
 async fn run_ramp(
     cli: &Cli,
@@ -754,6 +797,23 @@ async fn run_ramp(
             eprintln!("[ramp] mode={mode} subs={subs}");
             let mut results = Vec::new();
             let mut audit_failures = Vec::new();
+            if !cli.quick {
+                let peak: f64 = parse_list::<u64>(&cli.steps)
+                    .into_iter()
+                    .filter(|&r| r > 0)
+                    .map(|r| r as f64)
+                    .fold(0.0, f64::max);
+                if peak > 0.0 {
+                    let pubs = cli.publishers.max(1);
+                    match driver::calibrate_driver(peak, pubs, 2.0, cli.publisher_credit()).await {
+                        Ok(c) => eprintln!(
+                            "[ramp] driver calibration: {:.0} msg/s offered, {:.0} achieved ({:.1}× headroom), ack p99 {:?}",
+                            c.offered_rate, c.achieved_rate, c.headroom_ratio, c.p99_ms
+                        ),
+                        Err(e) => audit_failures.push(format!("driver calibration: {e}")),
+                    }
+                }
+            }
             let mut saturated = false;
             for (i, &rate) in steps.iter().enumerate() {
                 if saturated && rate != 0 {
@@ -768,15 +828,24 @@ async fn run_ramp(
                     publishers: pubs,
                     rate: (rate > 0).then(|| rate as f64 / pubs as f64),
                     secs: cli.step_secs,
-                    window: if rate == 0 { 2_048 } else { 16_384 },
+                    window: 0,
                     track_ack: false,
-                };
+                    send_batch_frames: 0,
+                    send_batch_bytes: 0,
+                    send_batch_age: Duration::ZERO,
+                }
+                .with_publisher_credit(cli.publisher_credit(), rate as f64);
                 let Loaded {
                     res,
                     verdict,
                     e2e,
                     worst_reader,
+                    tail,
+                    worst_reader_tail,
+                    reader_tails,
                     drain_secs,
+                    drain_debt,
+                    actual_duration_secs,
                     cpu,
                 } = run_load(&broker.ws_url, broker.pid(), &sinks, &cfg, |p, m| {
                     ramp_body(p, key_slice, m)
@@ -785,8 +854,9 @@ async fn run_ramp(
                 if let Some(why) = verdict.failure() {
                     audit_failures.push(format!("ramp step {step_id}: subscribers {why}"));
                 }
-                let mut send_lag = res.send_lag_ns.clone();
-                let step = LoadStep {
+                let send_lag = latency_pct(&res.send_lag);
+                let scheduled_to_ack = latency_pct(&res.ack_lat);
+                let mut step = LoadStep {
                     offered: if rate == 0 {
                         "max".into()
                     } else {
@@ -803,7 +873,14 @@ async fn run_ramp(
                     fanout_out: verdict.received as f64 / (res.ack_secs + drain_secs).max(1e-6),
                     latency: e2e,
                     worst_reader,
-                    send_lag: percentiles(&mut send_lag, res.send_lag_max_ns),
+                    send_lag,
+                    scheduled_to_ack,
+                    scheduled_to_reader: e2e,
+                    due_to_reader_p999_ms: worst_reader.p999_ms,
+                    max_reader_p999_ms: reader_tails.max_p999_ms,
+                    max_reader_p9999_ms: reader_tails.max_p9999_ms,
+                    min_reader_samples: reader_tails.min_samples,
+                    window_oldest_age: latency_pct(&res.window_oldest_age),
                     window_blocked_ms: res.blocked.as_secs_f64() * 1e3,
                     drops: verdict.missing,
                     broker_rejected: broker.enqueue_rejected().saturating_sub(rejected_before),
@@ -813,7 +890,22 @@ async fn run_ramp(
                     gaps: verdict.gaps,
                     duplicates: verdict.duplicates,
                     mismatched: verdict.mismatched(),
+                    drain_debt,
+                    valid_samples: tail.valid_samples,
+                    over_400us: tail.over_400us,
+                    p99_le_400us_exact: scoreboard::p99_le_400us_exact(
+                        tail.valid_samples,
+                        tail.over_400us,
+                    ),
+                    worst_reader_valid_samples: worst_reader_tail.valid_samples,
+                    worst_reader_over_400us: worst_reader_tail.over_400us,
+                    worst_reader_p99_le_400us_exact: scoreboard::p99_le_400us_exact(
+                        worst_reader_tail.valid_samples,
+                        worst_reader_tail.over_400us,
+                    ),
+                    ..Default::default()
                 };
+                step.fill_comparable_fields(subs, drain_secs, actual_duration_secs);
                 eprintln!(
                     "  offered={:>7} in={:>9.0}/s out={:>9.0}/s p50={} p99={} p99.9={} max={:.3} ms drops={} cpu={:.0}% rss={:.0}MB",
                     step.offered, step.achieved_in, step.fanout_out, e2e.p50(), e2e.p99(), e2e.p999(), e2e.max_ms, step.drops, step.cpu_pct, step.rss_mb
@@ -829,38 +921,12 @@ async fn run_ramp(
                 h.abort();
             }
             let mut analyzed = analyze_ramp(mode, subs, results);
-            analyzed.audit_failures = audit_failures;
+            analyzed.audit_failures.extend(audit_failures);
             analyzed.peak_rss_mb = broker.peak_rss_mb();
             out.push(analyzed);
         }
     }
     out
-}
-
-const VENUES: [&str; 4] = ["XNAS", "XNYS", "BATS", "ARCA"];
-
-fn sow_body(
-    publisher: usize,
-    slice: u64,
-    status: &'static str,
-    qty_base: u64,
-    m: Manifest,
-) -> BodyFn {
-    Arc::new(move |n, ts| {
-        let i = publisher as u64 * slice + n;
-        (
-            format!("O{i}"),
-            format!(
-                "{{\"symbol\":\"SYM{}\",\"account\":\"ACC{}\",\"client_slang\":\"desk-{}\",\"status\":\"{status}\",\"venue\":\"{}\",\"side\":\"BUY\",\"px\":101.5,\"qty\":{},{},\"_ts\":{ts}}}",
-                i % 1000,
-                i % 100,
-                i % 20,
-                VENUES[(i % 4) as usize],
-                qty_base + i % 1000,
-                m.member(n)
-            ),
-        )
-    })
 }
 
 // ---------------------------------------------------------------------------
@@ -917,16 +983,19 @@ async fn run_slow(cli: &Cli, exe: &Path) -> Vec<(Value, Verdict)> {
             publishers: pubs,
             rate: Some(rate / pubs as f64),
             secs,
-            window: 16_384,
+            window: 0,
             track_ack: true,
-        };
+            send_batch_frames: 0,
+            send_batch_bytes: 0,
+            send_batch_age: Duration::ZERO,
+        }
+        .with_publisher_credit(cli.publisher_credit(), rate);
         let loaded = run_load(&broker.ws_url, broker.pid(), &sinks, &cfg, |p, m| {
             ramp_body(p, 2_500, m)
         })
         .await;
         let (res, pct, fast_drops) = (loaded.res, loaded.e2e, loaded.verdict.missing);
-        let mut ack = res.ack_lat_ns.clone();
-        let ack_pct = percentiles(&mut ack, res.ack_max_ns);
+        let ack_pct = latency_pct(&res.ack_lat);
         let metrics = broker.metrics();
         let rejected = broker.enqueue_rejected().saturating_sub(rej0);
         eprintln!(
@@ -960,21 +1029,6 @@ async fn run_slow(cli: &Cli, exe: &Path) -> Vec<(Value, Verdict)> {
 // Scenario: bookmark replay + crash recovery
 // ---------------------------------------------------------------------------
 
-/// Rows `R{first}`.. in order.
-fn replay_body(first: u64, m: Manifest) -> BodyFn {
-    Arc::new(move |i, ts| {
-        let n = first + i;
-        (
-            format!("R{n}"),
-            format!(
-                "{{\"symbol\":\"SYM{}\",\"seq\":{n},\"status\":\"WORKING\",{},\"_ts\":{ts}}}",
-                n % 500,
-                m.member(i)
-            ),
-        )
-    })
-}
-
 #[derive(Debug, Default, serde::Serialize)]
 struct ReplayCheck {
     bookmark: String,
@@ -988,58 +1042,24 @@ struct ReplayCheck {
     ms: f64,
     /// SUBSCRIBE -> `REPLAY_END` (excludes the live-tail drain counted in `ms`).
     replay_end_ms: f64,
+    #[serde(rename = "preEndFrames")]
+    pre_end_frames: u64,
+    #[serde(rename = "postEndFrames")]
+    post_end_frames: u64,
+    #[serde(rename = "preEndEgressRate")]
+    pre_end_egress_rate: f64,
     error: Option<String>,
     /// Entries that do not hold what was published at their offset.
     corrupted: u64,
 }
 
-/// Subscribe with `spec` (e.g. `{"bookmark": "EPOCH"}`) and audit the replayed offsets
-/// against `(expected_from, log.len()]`, and each entry's value against `log`, the digest of
-/// what was published at every offset from 1.
-async fn replay_from(
-    url: &str,
-    sid: &str,
-    topic: &str,
-    spec: Value,
+fn finish_replay_check(
+    mut check: ReplayCheck,
+    entries: &[String],
     expected_from: u64,
+    expected_to: u64,
     log: &[u32],
 ) -> ReplayCheck {
-    let expected_to = log.len() as u64;
-    let (mut w, mut r) = ws_connect(url, "stress-bench-replay").await;
-    let mut entries = Vec::new();
-    let start = Instant::now();
-    let snap = subscribe(&mut w, &mut r, sid, topic, None, spec.clone(), &mut |t| {
-        if t.contains("\"op\":\"UPSERT\"") {
-            entries.push(t.to_string());
-        }
-    })
-    .await;
-    let expected = expected_to.saturating_sub(expected_from);
-    let mut check = ReplayCheck {
-        bookmark: spec.to_string(),
-        expected,
-        replay_end_ms: snap.ms,
-        error: snap.error.clone(),
-        ..Default::default()
-    };
-    if snap.rows > 0 && snap.replay_frames == 0 {
-        check.error = Some(format!(
-            "bookmark ignored: broker sent a {}-row SOW snapshot instead of replay",
-            snap.rows
-        ));
-    }
-    // Drain any live tail frames that follow the replay boundary.
-    let deadline = Instant::now() + Duration::from_millis(300);
-    while Instant::now() < deadline {
-        match tokio::time::timeout(Duration::from_millis(100), r.next()).await {
-            Ok(Some(Ok(Message::Text(t)))) if t.contains("\"op\":\"UPSERT\"") => {
-                entries.push(t);
-            }
-            Ok(Some(Ok(_))) => {}
-            _ => break,
-        }
-    }
-    check.ms = start.elapsed().as_secs_f64() * 1e3;
     let offs: Vec<u64> = entries
         .iter()
         .filter_map(|t| find_u64(t, "\"offset\":"))
@@ -1073,6 +1093,100 @@ async fn replay_from(
     }
     check
 }
+
+/// Subscribe with `spec` (e.g. `{"bookmark": "EPOCH"}`) and audit the replayed offsets
+/// against `(expected_from, log.len()]`, and each entry's value against `log`, the digest of
+/// what was published at every offset from 1.
+async fn replay_from(
+    url: &str,
+    sid: &str,
+    topic: &str,
+    spec: Value,
+    expected_from: u64,
+    log: &[u32],
+) -> ReplayCheck {
+    let expected_to = log.len() as u64;
+    let expected = expected_to.saturating_sub(expected_from);
+    let (mut w, mut r) = ws_connect(url, "stress-bench-replay").await;
+    let mut entries = Vec::with_capacity(expected as usize);
+    let start = Instant::now();
+    let snap = subscribe(
+        &mut w,
+        &mut r,
+        sid,
+        topic,
+        None,
+        spec.clone(),
+        &mut |frame| {
+            entries.push(frame);
+        },
+    )
+    .await;
+    let mut check = ReplayCheck {
+        bookmark: spec.to_string(),
+        expected,
+        replay_end_ms: snap.ms,
+        pre_end_frames: snap.replay_frames,
+        pre_end_egress_rate: snap.replay_frames as f64 / (snap.ms / 1e3).max(1e-9),
+        error: snap.error.clone(),
+        ..Default::default()
+    };
+    if check.error.is_some() {
+        check.ms = start.elapsed().as_secs_f64() * 1e3;
+        return finish_replay_check(check, &entries, expected_from, expected_to, log);
+    }
+    if snap.rows > 0 && snap.replay_frames == 0 {
+        check.error = Some(format!(
+            "bookmark ignored: broker sent a {}-row SOW snapshot instead of replay",
+            snap.rows
+        ));
+    } else if let Some(end) = snap.audit_end.as_deref() {
+        if let Err(e) = validate_replay_end(
+            end,
+            sid,
+            snap.cut,
+            expected,
+            snap.rows_frames,
+            snap.replay_frames,
+            entries.len() as u64,
+        ) {
+            check.error = Some(e);
+        }
+    } else {
+        check.error = Some("replay finished without REPLAY_END".into());
+    }
+    let quiescent = true;
+    let deadline = Instant::now() + Duration::from_millis(300);
+    while Instant::now() < deadline && check.error.is_none() {
+        match tokio::time::timeout(Duration::from_millis(100), r.next()).await {
+            Ok(Some(Ok(Message::Text(t)))) => match classify_post_end_frame(&t, sid) {
+                PostEndFrame::None | PostEndFrame::Heartbeat => {}
+                PostEndFrame::Upsert => {
+                    if quiescent {
+                        check.error = Some(
+                            "unexpected post-REPLAY_END UPSERT/REMOVE (quiescent replay)".into(),
+                        );
+                    } else {
+                        check.post_end_frames += 1;
+                    }
+                }
+                PostEndFrame::Other(detail) => {
+                    if quiescent {
+                        check.error = Some(format!("unexpected post-REPLAY_END frame ({detail})"));
+                    } else {
+                        check.post_end_frames += 1;
+                    }
+                }
+            },
+            Ok(Some(Ok(_))) => {}
+            _ => break,
+        }
+    }
+    check.ms = start.elapsed().as_secs_f64() * 1e3;
+    finish_replay_check(check, &entries, expected_from, expected_to, log)
+}
+
+pub(crate) use trading_floor::run_trading_floor;
 
 // ---------------------------------------------------------------------------
 // Scenario: conflation under a quote storm
@@ -1110,8 +1224,8 @@ async fn run_conflation(cli: &Cli, exe: &Path) -> (Value, Verdict) {
     let every = Arc::new(LatSink::default());
     let e2 = every.clone();
     let every_reader = spawn_reader(er, move |t| e2.record(t));
-    type Seen = (u64, HashMap<String, u64>, Vec<u32>);
-    let latest: Arc<Mutex<Seen>> = Arc::new(Mutex::new((0, HashMap::new(), Vec::new())));
+    type Seen = (u64, HashMap<String, u64>, LatencyAcc);
+    let latest: Arc<Mutex<Seen>> = Arc::new(Mutex::new((0, HashMap::new(), LatencyAcc::default())));
     let l2 = latest.clone();
     let conf_reader = spawn_reader(cr, move |t| {
         if t.contains("\"op\":\"UPSERT\"") {
@@ -1123,7 +1237,7 @@ async fn run_conflation(cli: &Cli, exe: &Path) -> (Value, Verdict) {
             }
             if let Some(ts) = find_u64(t, "\"_ts\":") {
                 let d = now_ns().saturating_sub(ts);
-                g.2.push(d.min(u32::MAX as u64) as u32);
+                g.2.record(d);
             }
         }
     });
@@ -1135,20 +1249,28 @@ async fn run_conflation(cli: &Cli, exe: &Path) -> (Value, Verdict) {
         publishers: pubs,
         rate: Some(rate / pubs as f64),
         secs,
-        window: 16_384,
+        window: 0,
         track_ack: false,
-    };
+        send_batch_frames: 0,
+        send_batch_bytes: 0,
+        send_batch_age: Duration::ZERO,
+    }
+    .with_publisher_credit(cli.publisher_credit(), rate);
     let sinks = [every];
     let loaded = run_load(&broker.ws_url, broker.pid(), &sinks, &cfg, |p, m| {
         let last = per_key_last.clone();
-        Arc::new(move |n, ts| {
+        Arc::new(move |n, ts, key, data| {
             let k = p as u64 * (keys / 2) + n % (keys / 2);
             let seq = n * 2 + p as u64 + 1;
             last[k as usize].fetch_max(seq, Ordering::Relaxed);
-            (
-                format!("Q{k}"),
-                format!("{{\"symbol\":\"SYM{k}\",\"bid\":100.1,\"ask\":100.2,\"seq\":{seq},{},\"_ts\":{ts}}}", m.member(n)),
-            )
+            key.clear();
+            key.push('Q');
+            key.push_str(&k.to_string());
+            data.clear();
+            data.push_str(&format!(
+                "{{\"symbol\":\"SYM{k}\",\"bid\":100.1,\"ask\":100.2,\"seq\":{seq},{},\"_ts\":{ts}}}",
+                m.member(n)
+            ));
         })
     })
     .await;
@@ -1157,7 +1279,7 @@ async fn run_conflation(cli: &Cli, exe: &Path) -> (Value, Verdict) {
     every_reader.abort();
     conf_reader.abort();
     let every_n = loaded.verdict.received;
-    let (conf_n, last_seen, mut lat) = std::mem::take(&mut *latest.lock().expect("latest"));
+    let (conf_n, last_seen, lat_acc) = std::mem::take(&mut *latest.lock().expect("latest"));
     let mut converged = 0u64;
     for k in 0..keys {
         let want = per_key_last[k as usize].load(Ordering::Relaxed);
@@ -1165,7 +1287,7 @@ async fn run_conflation(cli: &Cli, exe: &Path) -> (Value, Verdict) {
             converged += 1;
         }
     }
-    let lat_pct = percentiles(&mut lat, 0);
+    let lat_pct = latency_pct(&lat_acc);
     let reduction = if every_n > 0 {
         (1.0 - conf_n as f64 / every_n as f64) * 100.0
     } else {
@@ -1252,20 +1374,24 @@ async fn run_qos(
         secs: 0.0,
         window: 4_096,
         track_ack: false,
+        send_batch_frames: 0,
+        send_batch_bytes: 0,
+        send_batch_age: Duration::ZERO,
     };
     let plan = Plan::new(topic, pubs, total / pubs as u64, |p, m| {
         let (last, pad) = (per_key_last.clone(), pad.clone());
-        Arc::new(move |n, ts| {
+        Arc::new(move |n, ts, key, data| {
             let seq = n * pubs as u64 + p as u64 + 1;
             let k = seq % keys;
             last[k as usize].fetch_max(seq, Ordering::Relaxed);
-            (
-                format!("Q{k}"),
-                format!(
-                    "{{\"seq\":{seq},{},\"_ts\":{ts},\"pad\":\"{pad}\"}}",
-                    m.member(n)
-                ),
-            )
+            key.clear();
+            key.push('Q');
+            key.push_str(&k.to_string());
+            data.clear();
+            data.push_str(&format!(
+                "{{\"seq\":{seq},{},\"_ts\":{ts},\"pad\":\"{pad}\"}}",
+                m.member(n)
+            ));
         })
     });
     let loaded = run_plan(&broker.ws_url, broker.pid(), &[fast], &cfg, &plan).await;
@@ -1377,7 +1503,7 @@ async fn run_qos(
 // ---------------------------------------------------------------------------
 
 fn run_engine_profile(cli: &Cli) -> Value {
-    use volts_broker::{Counters, DeliverySink, Engine, SubscribeOptions};
+    use volts_broker::{Counters, DeliverySink, Engine, SessionWireSink, SubscribeOptions};
     use volts_model::Filter;
     let n: u64 = if cli.quick { 20_000 } else { 200_000 };
     let mut rows = Vec::new();
@@ -1400,7 +1526,7 @@ fn run_engine_profile(cli: &Cli) -> Value {
                 Filter::match_all(),
                 SubscribeOptions::default(),
                 "r",
-                Some(DeliverySink::Wire(tx)),
+                Some(DeliverySink::Wire(SessionWireSink::single(tx))),
                 None,
             )
             .expect("subscribe");
@@ -1758,10 +1884,12 @@ async fn run_replication_ack_modes(cli: &Cli, exe: &Path, total: u64) -> Value {
             window: 4_096,
             body: paced.body(0),
             track_ack: true,
+            send_batch_frames: 0,
+            send_batch_bytes: 0,
+            send_batch_age: Duration::ZERO,
         })
         .await;
-        let mut lat = paced.ack_lat_ns.clone();
-        let ack = percentiles(&mut lat, paced.ack_max_ns);
+        let ack = latency_pct(&paced.ack_lat);
         let status = http_get_json(&primary.admin, "/admin/v1/replication").unwrap_or_default();
         eprintln!(
             "  replication {mode}: {rate:.0} msg/s ({} errors); ack p50 {} p99 {}",
@@ -1818,7 +1946,14 @@ async fn main() {
         .clone()
         .or_else(|| env_nonempty("BROKER_CPUS"))
         .filter(|c| !c.trim().is_empty());
-    let _ = BROKER_CPUS.set(pin);
+    let _ = BROKER_CPUS.set(pin.clone());
+    let pub_pin = cli
+        .publisher_cpus
+        .clone()
+        .or_else(|| env_nonempty("PUBLISHER_CPUS"))
+        .or(pin)
+        .filter(|c| !c.trim().is_empty());
+    set_publisher_cpus(pub_pin);
     let root = cli
         .data_root
         .clone()
@@ -1836,10 +1971,16 @@ async fn main() {
         data_root: &root,
         argv: std::env::args().collect(),
     });
+    env["publisherCredit"] = cli.publisher_credit().into_json();
     if broker_cpus().is_some() {
         let probe = Broker::spawn(&exe, &cli.memory_profile, None, vec![]);
         env["pinning"]["brokerCpusEffective"] =
             json!(env_info::cpus_allowed(&probe.pid().to_string()));
+        if let Some(diag) = http_get_json(&probe.admin, "/admin/v1/diagnostics") {
+            if let Some(placement) = diag.get("threadPlacement") {
+                env["pinning"]["brokerThreadPlacement"] = placement.clone();
+            }
+        }
     }
     let write_env = |env: &Value| {
         if let Some(p) = &cli.env_json {

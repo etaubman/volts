@@ -219,6 +219,7 @@ pub(crate) fn capture(inp: &EnvInputs<'_>) -> Value {
             "clientCpusRequested": std::env::var("VOLTS_BENCH_CLIENT_CPUS").ok().filter(|s| !s.is_empty()),
             "clientCpusEffective": cpus_allowed("self"),
             "brokerCpusEffective": Value::Null,
+            "brokerThreadPlacement": Value::Null,
             "method": if inp.broker_cpus.is_some() { "taskset -c (broker spawned via taskset; bench pinned by the runner script)" } else { "none (OS scheduler)" },
         },
         "os": os_block(),
@@ -257,7 +258,7 @@ fn s(v: &Value) -> String {
 /// Markdown rendering of [`capture`]'s block.
 pub(crate) fn markdown(env: &Value) -> String {
     let mut md = String::from("#### Environment & hardware\n\n| Field | Value |\n|---|---|\n");
-    let rows: [(&str, &str); 27] = [
+    let rows: [(&str, &str); 28] = [
         ("Label", "/label"),
         ("Timestamp (UTC)", "/timestampUtc"),
         ("Mode", "/mode"),
@@ -272,6 +273,7 @@ pub(crate) fn markdown(env: &Value) -> String {
         ("CPU governor", "/cpu/governor"),
         ("Broker CPUs (requested)", "/pinning/brokerCpusRequested"),
         ("Broker CPUs (effective)", "/pinning/brokerCpusEffective"),
+        ("Broker thread placement", "/pinning/brokerThreadPlacement"),
         (
             "Load generator CPUs (requested)",
             "/pinning/clientCpusRequested",

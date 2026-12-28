@@ -106,7 +106,7 @@ impl JoinEngine {
     pub fn upsert_security(&mut self, offset: u64, sec: SecurityRef) {
         self.enqueue_security(offset, sec);
         while self.is_stale() {
-            self.fan_out(usize::MAX);
+            self.fan_out(usize::MAX, usize::MAX);
         }
     }
 
@@ -128,13 +128,14 @@ impl JoinEngine {
         }
     }
 
-    /// Visit up to `max_orders` dependent orders and return the keys whose
-    /// projected rows changed. A zero budget still visits up to one order.
-    /// Check [`Self::is_stale`] even when the result is empty.
-    pub fn fan_out(&mut self, max_orders: usize) -> Vec<String> {
+    /// Visit up to `max_orders` dependent orders across at most `max_passes` pass starts.
+    /// A zero budget still visits up to one order and may start one pass. Check
+    /// [`Self::is_stale`] even when the result is empty.
+    pub fn fan_out(&mut self, max_orders: usize, max_passes: usize) -> Vec<String> {
         let mut changed = Vec::new();
-        let mut left = max_orders.max(1);
-        while left > 0 {
+        let mut orders_left = max_orders.max(1);
+        let mut passes_left = max_passes.max(1);
+        while orders_left > 0 && passes_left > 0 {
             let Some(mut pass) = self.fan_out.pop_front() else {
                 break;
             };
@@ -142,6 +143,11 @@ impl JoinEngine {
             // the latest security. Once scanning starts, a later edit must also
             // revisit rows behind this cursor, so it needs a fresh pass.
             if pass.after.is_none() {
+                if passes_left == 0 {
+                    self.fan_out.push_front(pass);
+                    break;
+                }
+                passes_left -= 1;
                 self.waiting.remove(&pass.instrument);
             }
             let from = match pass.after.as_deref() {
@@ -155,17 +161,22 @@ impl JoinEngine {
                 .into_iter()
                 .flat_map(|o| o.range::<str, _>((from, Bound::Unbounded)))
             {
-                if left == 0 {
+                if orders_left == 0 {
                     more = true;
                     break;
                 }
-                left -= 1;
+                orders_left -= 1;
                 last = Some(key);
                 let Some(order) = self.orders.get(key) else {
                     continue;
                 };
-                let row = self.materialize_row(order);
-                if self.joined.get(key).map(Arc::as_ref) != Some(&row) {
+                let sec = self.securities.get(&order.instrument_id);
+                if self
+                    .joined
+                    .get(key)
+                    .is_none_or(|shared| !joined_row_matches(shared.as_ref(), order, sec))
+                {
+                    let row = self.materialize_row(order);
                     self.joined.insert(key.clone(), Arc::new(row));
                     changed.push(key.clone());
                 }
@@ -188,11 +199,11 @@ impl JoinEngine {
 
     pub fn upsert_order(&mut self, offset: u64, order: TradeOrder) {
         self.source_watermark = offset;
-        let moved_from = self
-            .orders
-            .get(&order.order_key)
-            .filter(|prev| prev.instrument_id != order.instrument_id)
-            .map(|prev| prev.instrument_id.clone());
+        let prev = self.orders.get(&order.order_key);
+        let moved_from = prev
+            .filter(|p| p.instrument_id != order.instrument_id)
+            .map(|p| p.instrument_id.clone());
+        let needs_reverse = prev.is_none() || moved_from.is_some();
         if let Some(instrument) = moved_from {
             self.remove_reverse(&instrument, &order.order_key);
         }
@@ -202,15 +213,24 @@ impl JoinEngine {
             }
             self.joined.remove(&order.order_key);
         } else {
-            self.add_reverse(&order.instrument_id, &order.order_key);
-            let row = self.materialize_row(&order);
-            match self.joined.get_mut(&order.order_key) {
-                Some(shared) => match Arc::get_mut(shared) {
-                    Some(joined) => *joined = row,
-                    None => *shared = Arc::new(row),
-                },
-                None => {
-                    self.joined.insert(order.order_key.clone(), Arc::new(row));
+            if needs_reverse {
+                self.add_reverse(&order.instrument_id, &order.order_key);
+            }
+            let sec = self.securities.get(&order.instrument_id);
+            let row_changed = self
+                .joined
+                .get(&order.order_key)
+                .is_none_or(|shared| !joined_row_matches(shared.as_ref(), &order, sec));
+            if row_changed {
+                let row = self.materialize_row(&order);
+                match self.joined.get_mut(&order.order_key) {
+                    Some(shared) => match Arc::get_mut(shared) {
+                        Some(joined) => *joined = row,
+                        None => *shared = Arc::new(row),
+                    },
+                    None => {
+                        self.joined.insert(order.order_key.clone(), Arc::new(row));
+                    }
                 }
             }
             match self.orders.get_mut(&order.order_key) {
@@ -289,6 +309,22 @@ impl JoinEngine {
     }
 }
 
+fn joined_row_matches(
+    existing: &JoinedOrder,
+    order: &TradeOrder,
+    sec: Option<&SecurityRef>,
+) -> bool {
+    let sym = sec.filter(|s| !s.deleted).map(|s| s.symbol.as_str());
+    let price = sec.filter(|s| !s.deleted).map(|s| s.price);
+    existing.order_key == order.order_key
+        && existing.desk == order.desk
+        && existing.currency == order.currency
+        && existing.instrument_id == order.instrument_id
+        && existing.quantity == order.quantity
+        && existing.security_symbol.as_deref() == sym
+        && existing.security_price == price
+}
+
 pub fn scan_join(
     orders: &BTreeMap<String, TradeOrder>,
     securities: &BTreeMap<String, SecurityRef>,
@@ -313,4 +349,73 @@ pub fn scan_join(
         );
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn order(key: &str, inst: &str, qty: i64) -> TradeOrder {
+        TradeOrder {
+            order_key: key.into(),
+            desk: "D".into(),
+            currency: "USD".into(),
+            instrument_id: inst.into(),
+            quantity: qty,
+            deleted: false,
+        }
+    }
+
+    fn sec(inst: &str, price: i64) -> SecurityRef {
+        SecurityRef {
+            instrument_id: inst.into(),
+            symbol: format!("{inst}.S"),
+            price,
+            deleted: false,
+        }
+    }
+
+    #[test]
+    fn stationary_orders_skip_redundant_reverse_and_row_allocations() {
+        let mut j = JoinEngine::new();
+        j.upsert_security(1, sec("I1", 10));
+        j.upsert_order(2, order("O1", "I1", 5));
+        assert_eq!(j.reverse.get("I1").unwrap().len(), 1);
+        let row = j.joined["O1"].clone();
+        for off in 3..=100 {
+            j.upsert_order(off, order("O1", "I1", 5));
+            assert_eq!(j.reverse.get("I1").unwrap().len(), 1);
+            assert!(Arc::ptr_eq(&row, &j.joined["O1"]));
+        }
+        j.upsert_order(101, order("O1", "I1", 6));
+        assert_eq!(j.joined["O1"].quantity, 6);
+    }
+
+    #[test]
+    fn fan_out_budgets_pass_starts_as_well_as_order_visits() {
+        let mut j = JoinEngine::new();
+        for i in 0..5 {
+            j.upsert_order(1, order(&format!("O{i}"), "I1", 1));
+        }
+        for inst in ["I1", "I2", "I3"] {
+            j.enqueue_security(2, sec(inst, 1));
+        }
+        assert!(j.is_stale());
+        let first = j.fan_out(2, 1);
+        assert_eq!(first.len(), 2);
+        assert!(j.is_stale());
+        let second = j.fan_out(usize::MAX, 1);
+        assert!(second.len() >= 3);
+        assert!(!j.is_stale() || j.fan_out(0, 1).is_empty());
+    }
+
+    #[test]
+    fn empty_fan_out_passes_still_advance_when_budgeted() {
+        let mut j = JoinEngine::new();
+        j.enqueue_security(5, sec("EMPTY", 1));
+        assert!(j.is_stale());
+        assert!(j.fan_out(1, 1).is_empty());
+        assert!(!j.is_stale());
+        assert_eq!(j.published_watermark(), 5);
+    }
 }

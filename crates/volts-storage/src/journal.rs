@@ -9,7 +9,18 @@ use std::collections::BTreeSet;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+
+#[cfg(test)]
+use std::sync::atomic::{AtomicU64, Ordering};
+
+#[cfg(test)]
+static TEST_SUCCESSOR_PREPARE_DELAY_MS: AtomicU64 = AtomicU64::new(0);
+#[cfg(test)]
+static TEST_ACTIVE_FILE_TRY_CLONE_FAILS: AtomicU64 = AtomicU64::new(0);
+#[cfg(test)]
+static TEST_FSYNC_FAIL_REMAINING: AtomicU64 = AtomicU64::new(0);
 
 use serde::Deserialize;
 use serde_json::value::RawValue;
@@ -17,9 +28,164 @@ use volts_model::OwnerStore;
 
 use crate::failpoint::{check, FailPoint};
 use crate::format::{
-    unwrap_record, FormatError, JournalEntry, JournalEntryRaw, JournalOutcome, SegmentHeader,
-    DEFAULT_GROUP_COMMIT_BYTES, DEFAULT_SEEK_EVERY, FORMAT_VERSION, MAGIC_SEGMENT,
+    unwrap_record, FormatError, JournalEntry, JournalEntryRaw, JournalEntryRef, JournalOutcome,
+    SegmentHeader, DEFAULT_GROUP_COMMIT_BYTES, DEFAULT_SEEK_EVERY, FORMAT_VERSION, MAGIC_SEGMENT,
 };
+use volts_model::StateMutation;
+
+/// How [`encode_wal_entry_ref`] serializes the JSON body of a WAL record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WalEntryEncoding {
+    #[default]
+    Reference,
+    /// Fixed-layout encoder for [`StateMutation::Replace`] with [`JournalOutcome::Applied`]
+    /// and no applied row; falls back to the reference path for all other shapes.
+    Specialized,
+}
+
+/// Resolve `VOLTS_T09` once (`off` or unset = reference, `on` = specialized; malformed = reference).
+pub fn wal_entry_encoding_from_env() -> WalEntryEncoding {
+    use std::sync::OnceLock;
+    static MODE: OnceLock<WalEntryEncoding> = OnceLock::new();
+    *MODE.get_or_init(|| match std::env::var("VOLTS_T09").as_deref() {
+        Ok("on") => WalEntryEncoding::Specialized,
+        Ok("off") | Err(_) => WalEntryEncoding::Reference,
+        _ => WalEntryEncoding::Reference,
+    })
+}
+
+fn strict_sync_batch_from_env() -> u64 {
+    std::env::var("VOLTS_WAL_STRICT_SYNC_BATCH")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .filter(|n| *n > 0)
+        .unwrap_or(256)
+}
+
+fn strict_sync_max_wait_from_env() -> Duration {
+    let us = std::env::var("VOLTS_WAL_STRICT_SYNC_MAX_WAIT_US")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(500);
+    Duration::from_micros(us.max(1))
+}
+
+/// Serde-backed reference encoding (oracle for byte identity).
+fn encode_wal_entry_reference(
+    entry: &JournalEntryRef<'_>,
+    out: &mut Vec<u8>,
+) -> serde_json::Result<()> {
+    serde_json::to_writer(&mut *out, &entry.head)?;
+    out.pop();
+    if let Some(doc) = entry.payload {
+        out.extend_from_slice(b",\"payload\":");
+        out.extend_from_slice(doc.as_str().as_bytes());
+    }
+    for (name, n) in [
+        (",\"prev_version\":", entry.prev_version),
+        (",\"expire_at_ns\":", entry.expire_at_ns),
+    ] {
+        if let Some(n) = n {
+            out.extend_from_slice(name.as_bytes());
+            serde_json::to_writer(&mut *out, &n)?;
+        }
+    }
+    out.push(b'}');
+    Ok(())
+}
+
+fn wal_entry_specialized_eligible(entry: &JournalEntryRef<'_>) -> bool {
+    matches!(
+        (entry.head.mutation, entry.head.outcome),
+        (
+            StateMutation::Replace(_),
+            JournalOutcome::Applied { row: None }
+        )
+    )
+}
+
+fn write_json_string_value(out: &mut Vec<u8>, value: &str) -> serde_json::Result<()> {
+    serde_json::to_writer(&mut *out, value)
+}
+
+fn write_json_number_u64(out: &mut Vec<u8>, value: u64) -> serde_json::Result<()> {
+    serde_json::to_writer(&mut *out, &value)
+}
+
+fn write_json_number_i64(out: &mut Vec<u8>, value: i64) -> serde_json::Result<()> {
+    serde_json::to_writer(&mut *out, &value)
+}
+
+/// Fixed-layout encoder for the common replace / applied-without-row record header.
+fn encode_wal_entry_specialized(
+    entry: &JournalEntryRef<'_>,
+    out: &mut Vec<u8>,
+) -> serde_json::Result<()> {
+    let StateMutation::Replace(row) = entry.head.mutation else {
+        debug_assert!(false, "specialized encoder called for ineligible mutation");
+        return entry.encode_into(out);
+    };
+    let JournalOutcome::Applied { row: None } = entry.head.outcome else {
+        debug_assert!(false, "specialized encoder called for ineligible outcome");
+        return entry.encode_into(out);
+    };
+
+    out.push(b'{');
+    out.extend_from_slice(b"\"offset\":");
+    write_json_number_u64(out, entry.head.offset)?;
+    out.extend_from_slice(b",\"ingest_ns\":");
+    write_json_number_u64(out, entry.head.ingest_ns)?;
+    out.extend_from_slice(b",\"event_ns\":");
+    write_json_number_u64(out, entry.head.event_ns)?;
+    out.extend_from_slice(b",\"producer_id\":");
+    write_json_string_value(out, entry.head.producer_id)?;
+    out.extend_from_slice(b",\"producer_seq\":");
+    write_json_number_u64(out, entry.head.producer_seq)?;
+    out.extend_from_slice(b",\"request_digest\":");
+    write_json_string_value(out, entry.head.request_digest)?;
+    out.extend_from_slice(b",\"mutation\":{\"Replace\":{");
+    out.extend_from_slice(b"\"key\":");
+    write_json_string_value(out, &row.key)?;
+    out.extend_from_slice(b",\"region\":");
+    write_json_string_value(out, &row.region)?;
+    out.extend_from_slice(b",\"status\":");
+    write_json_string_value(out, &row.status)?;
+    if let Some(filled) = row.filled {
+        out.extend_from_slice(b",\"filled\":");
+        write_json_number_i64(out, filled)?;
+    }
+    out.extend_from_slice(b"}},\"outcome\":{\"applied\":{\"row\":null}}");
+    if let Some(doc) = entry.payload {
+        out.extend_from_slice(b",\"payload\":");
+        out.extend_from_slice(doc.as_str().as_bytes());
+    }
+    for (name, n) in [
+        (",\"prev_version\":", entry.prev_version),
+        (",\"expire_at_ns\":", entry.expire_at_ns),
+    ] {
+        if let Some(n) = n {
+            out.extend_from_slice(name.as_bytes());
+            write_json_number_u64(out, n)?;
+        }
+    }
+    out.push(b'}');
+    Ok(())
+}
+
+/// Serialize a borrowed journal entry to JSON bytes appended to `out`.
+pub fn encode_wal_entry_ref(
+    entry: &JournalEntryRef<'_>,
+    mode: WalEntryEncoding,
+    out: &mut Vec<u8>,
+) -> serde_json::Result<()> {
+    match mode {
+        WalEntryEncoding::Reference => encode_wal_entry_reference(entry, out),
+        WalEntryEncoding::Specialized if wal_entry_specialized_eligible(entry) => {
+            encode_wal_entry_specialized(entry, out)
+        }
+        WalEntryEncoding::Specialized => encode_wal_entry_reference(entry, out),
+    }
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum JournalError {
@@ -86,6 +252,56 @@ pub struct JournalWriter {
     inline_syncs: u64,
     background_syncs: u64,
     sync_failures: u64,
+    /// Hidden successor segment (`.log.part`), excluded from discovery until rotation.
+    prepared_successor: Option<PreparedSegment>,
+    /// Prepare the next segment's empty `.part` file on a worker thread when enabled.
+    async_successor_prepare: bool,
+    async_prepare: Option<AsyncPrepareHandle>,
+    /// After ENOSPC (or equivalent) on prepare, stop retrying until rotation clears this.
+    prepare_fail_closed: bool,
+    rotation_stall: WalRotationStallStats,
+    wal_entry_encoding: WalEntryEncoding,
+    /// Bumped when synced or written watermarks may have changed; pair with acquire loads.
+    progress_version: u64,
+    /// Highest offset a strict durable receipt still needs synced (above [`Self::strict_sync_frontier`]).
+    strict_demand_high: u64,
+    /// Uncovered strict offsets above the synced/in-flight frontier.
+    strict_demand_uncovered: u64,
+    /// When the oldest uncovered strict demand was recorded.
+    strict_demand_since: Option<Instant>,
+    strict_sync_batch: u64,
+    strict_sync_max_wait: Duration,
+}
+
+#[derive(Debug)]
+struct PreparedSegment {
+    id: u32,
+    path: PathBuf,
+    file: File,
+}
+
+struct AsyncPrepareHandle {
+    next_id: u32,
+    path: PathBuf,
+    join: JoinHandle<std::io::Result<()>>,
+}
+
+/// Rotation-conditioned stall components, split by sync handoff mode.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WalRotationStallStats {
+    pub inline: RotationStallLaneStats,
+    pub background: RotationStallLaneStats,
+}
+
+/// Counters for successor preparation on one sync handoff lane.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RotationStallLaneStats {
+    pub prepare_attempts: u64,
+    pub async_hits: u64,
+    pub sync_fallbacks: u64,
+    pub prepare_failures: u64,
 }
 
 /// A background fsync handed off by [`JournalWriter::take_idle_sync`]: sync `files` in
@@ -105,6 +321,13 @@ impl SyncJob {
         }
         Ok(())
     }
+}
+
+/// Write and sync watermarks captured under the journal writer lock.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WalReceiptProgress {
+    pub stats: WalSyncStats,
+    pub version: u64,
 }
 
 /// One journal's write and sync progress.
@@ -150,6 +373,45 @@ impl JournalWriter {
         self.background_sync = on;
     }
 
+    /// When enabled, empty successor `.part` files are created off the append critical path.
+    pub fn set_async_successor_prepare(&mut self, on: bool) {
+        self.async_successor_prepare = on;
+    }
+
+    pub fn rotation_stall_stats(&self) -> WalRotationStallStats {
+        self.rotation_stall.clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_set_prepare_fail_closed(&mut self, on: bool) {
+        self.prepare_fail_closed = on;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_set_segment_bytes(&mut self, bytes: u64) {
+        self.segment_bytes = bytes;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_set_successor_prepare_delay_ms(&mut self, ms: u64) {
+        TEST_SUCCESSOR_PREPARE_DELAY_MS.store(ms, Ordering::Relaxed);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_set_active_file_try_clone_failures(&mut self, n: u64) {
+        TEST_ACTIVE_FILE_TRY_CLONE_FAILS.store(n, Ordering::Relaxed);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_set_fsync_failures(&mut self, n: u64) {
+        TEST_FSYNC_FAIL_REMAINING.store(n, Ordering::Relaxed);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_retired_segment_count(&self) -> usize {
+        self.retired.len()
+    }
+
     /// Open the newest segment for append, repairing an incomplete tail.
     ///
     /// Supply the last recovered offset as `start_offset`. A new segment
@@ -162,8 +424,21 @@ impl JournalWriter {
         partition: u32,
         start_offset: u64,
     ) -> Result<Self, JournalError> {
+        Self::open_with_resume(dir, generation, partition, start_offset, None)
+    }
+
+    /// Like [`Self::open_or_create`], reusing a recovery-validated tail when it still
+    /// matches the on-disk segment (full rescan on mismatch).
+    pub fn open_with_resume(
+        dir: impl AsRef<Path>,
+        generation: [u8; 16],
+        partition: u32,
+        start_offset: u64,
+        resume: Option<WalResume>,
+    ) -> Result<Self, JournalError> {
         std::fs::create_dir_all(&dir)?;
         let dir = dir.as_ref().to_path_buf();
+        remove_stale_segment_parts(&dir);
         // Reopen the newest segment: appending to an older one after rotation would
         // interleave offsets across segments and break ordered replay.
         let segment_id = sorted_segments(&dir)?
@@ -196,6 +471,13 @@ impl JournalWriter {
             };
             file.write_all(&hdr.encode())?;
             file.sync_all()?;
+        } else if resume.as_ref().is_some_and(|r| {
+            r.generation == generation
+                && r.last_offset == start_offset
+                && r.segment_path == segment_path
+                && r.valid_end == len
+        }) {
+            next_offset = start_offset.saturating_add(1);
         } else {
             next_offset = scan_segment_last_offset(&mut file, &segment_path)? + 1;
         }
@@ -231,7 +513,95 @@ impl JournalWriter {
             inline_syncs: 0,
             background_syncs: 0,
             sync_failures: 0,
+            prepared_successor: None,
+            async_successor_prepare: true,
+            async_prepare: None,
+            prepare_fail_closed: false,
+            rotation_stall: WalRotationStallStats::default(),
+            progress_version: 1,
+            wal_entry_encoding: wal_entry_encoding_from_env(),
+            strict_demand_high: 0,
+            strict_demand_uncovered: 0,
+            strict_demand_since: None,
+            strict_sync_batch: strict_sync_batch_from_env(),
+            strict_sync_max_wait: strict_sync_max_wait_from_env(),
         })
+    }
+
+    fn strict_sync_frontier(&self) -> u64 {
+        match self.in_flight {
+            Some((through, _)) => self.synced_offset.max(through),
+            None => self.synced_offset,
+        }
+    }
+
+    /// Record strict durable demand through `max_offset` for `count` journal entries.
+    /// Returns whether the lane should wake the background flusher immediately.
+    pub fn note_strict_demand(&mut self, max_offset: u64, count: u64) -> bool {
+        if !self.background_sync || count == 0 || max_offset == 0 {
+            return false;
+        }
+        let frontier = self.strict_sync_frontier();
+        if max_offset <= frontier {
+            return false;
+        }
+        self.strict_demand_high = self.strict_demand_high.max(max_offset);
+        self.strict_demand_uncovered = self.strict_demand_uncovered.saturating_add(count.max(1));
+        self.strict_demand_since.get_or_insert_with(Instant::now);
+        if self.in_flight.is_some() {
+            return false;
+        }
+        let batch = self.strict_sync_batch;
+        let max_wait = self.strict_sync_max_wait;
+        let due = self.strict_demand_uncovered >= batch
+            || self
+                .strict_demand_since
+                .is_some_and(|t| t.elapsed() >= max_wait);
+        if due {
+            self.sync_requested = true;
+        }
+        due
+    }
+
+    fn reconcile_strict_demand(&mut self) {
+        let frontier = self.strict_sync_frontier();
+        if self.strict_demand_high <= frontier {
+            self.strict_demand_high = 0;
+            self.strict_demand_uncovered = 0;
+            self.strict_demand_since = None;
+        }
+    }
+
+    /// Select reference (Serde) or specialized header encoding for [`Self::append_borrowed_entry`].
+    pub fn set_wal_entry_encoding(&mut self, mode: WalEntryEncoding) {
+        self.wal_entry_encoding = mode;
+    }
+
+    /// Append a borrowed entry using [`encode_wal_entry_ref`] and this writer's encoding mode.
+    pub fn append_borrowed_entry(
+        &mut self,
+        entry: &JournalEntryRef<'_>,
+    ) -> Result<(), JournalError> {
+        let offset = entry.head.offset;
+        let mode = self.wal_entry_encoding;
+        self.append_with(offset, |out| encode_wal_entry_ref(entry, mode, out))
+    }
+
+    fn bump_progress(&mut self) {
+        self.progress_version = self.progress_version.wrapping_add(1);
+    }
+
+    /// Token only. Reading this does not prove any receipt level.
+    pub(crate) fn receipt_progress_version(&self) -> u64 {
+        self.progress_version
+    }
+
+    /// Coherent WAL watermarks for receipt classification while the writer is held.
+    pub fn receipt_progress_snapshot(&self) -> WalReceiptProgress {
+        WalReceiptProgress {
+            stats: self.sync_stats(),
+            version: self.progress_version,
+        }
     }
 
     /// Deferred mode holds appended records in memory until [`Self::write_buffered`] (or a
@@ -262,6 +632,7 @@ impl JournalWriter {
             return Err(e.into());
         }
         self.written_offset = self.buffered_offset;
+        self.bump_progress();
         Ok(())
     }
 
@@ -316,12 +687,16 @@ impl JournalWriter {
             self.next_offset = offset + 1;
             if self.background_sync && !self.unsynced_batches(BACKGROUND_SYNC_BACKSTOP) {
                 self.sync_requested = true;
+            } else if self.in_flight.is_some() {
+                // Inline backstop must not overtake a background job holding retired segments.
+                self.sync_requested = true;
             } else {
                 self.inline_syncs += 1;
                 self.sync()?;
             }
         }
         self.next_offset = offset + 1;
+        self.maybe_prepare_successor()?;
         if self.segment_bytes >= self.max_segment_bytes {
             self.rotate_segment()?;
         }
@@ -332,19 +707,68 @@ impl JournalWriter {
     /// Return an error on the first failure so the owner can stop publishing.
     pub fn sync(&mut self) -> Result<(), JournalError> {
         self.write_buffered()?;
-        check(FailPoint::BeforeSync)?;
-        for old in self.retired.drain(..) {
-            old.sync_all()?;
+        if self.in_flight.is_some() {
+            return Err(JournalError::Other(
+                "inline wal sync blocked while background job is in flight".into(),
+            ));
         }
-        self.file.sync_all()?;
+        check(FailPoint::BeforeSync)?;
+        let through = self.appended_through();
+        let mut retired = std::mem::take(&mut self.retired);
+        if let Err(e) = Self::fsync_retired_then_active(&retired, &self.file) {
+            self.retired = retired;
+            self.record_inline_sync_failure(&e, through);
+            return Err(e.into());
+        }
+        retired.clear();
         self.pending_bytes = 0;
         self.sync_requested = false;
         self.last_flush = Instant::now();
         self.pending_since = None;
-        self.synced_offset = self.appended_through();
+        self.synced_offset = through;
         self.submitted_offset = self.submitted_offset.max(self.synced_offset);
+        self.bump_progress();
         check(FailPoint::AfterSync)?;
         Ok(())
+    }
+
+    fn fsync_file(file: &File) -> std::io::Result<()> {
+        #[cfg(test)]
+        {
+            let remaining = TEST_FSYNC_FAIL_REMAINING.load(Ordering::Relaxed);
+            if remaining > 0 {
+                TEST_FSYNC_FAIL_REMAINING.store(remaining - 1, Ordering::Relaxed);
+                return Err(std::io::Error::other("injected fsync failure"));
+            }
+        }
+        file.sync_all()
+    }
+
+    fn fsync_retired_then_active(retired: &[File], active: &File) -> std::io::Result<()> {
+        for old in retired {
+            Self::fsync_file(old)?;
+        }
+        Self::fsync_file(active)
+    }
+
+    fn try_clone_active_file(&self) -> Result<File, JournalError> {
+        #[cfg(test)]
+        {
+            let remaining = TEST_ACTIVE_FILE_TRY_CLONE_FAILS.load(Ordering::Relaxed);
+            if remaining > 0 {
+                TEST_ACTIVE_FILE_TRY_CLONE_FAILS.store(remaining - 1, Ordering::Relaxed);
+                return Err(JournalError::Io(std::io::Error::other(
+                    "injected active file clone failure",
+                )));
+            }
+        }
+        self.file.try_clone().map_err(JournalError::from)
+    }
+
+    fn record_inline_sync_failure(&mut self, e: &std::io::Error, through: u64) {
+        self.sync_failures += 1;
+        self.poisoned
+            .get_or_insert_with(|| format!("wal fsync through {through} failed: {e}"));
     }
 
     fn unsynced_batches(&self, n: u64) -> bool {
@@ -361,6 +785,25 @@ impl JournalWriter {
         self.in_flight.is_some()
             || !self.retired.is_empty()
             || self.appended_through() > self.synced_offset
+    }
+
+    /// True when [`Self::take_idle_sync`] could hand out a job (without claiming one).
+    pub fn idle_sync_due(&self, max_wait: Duration) -> bool {
+        if self.in_flight.is_some() || self.poisoned.is_some() {
+            return false;
+        }
+        let strict_wait = self.strict_sync_max_wait;
+        let strict_due = self.strict_demand_uncovered > 0
+            && (self.strict_demand_uncovered >= self.strict_sync_batch
+                || self
+                    .strict_demand_since
+                    .is_some_and(|t| t.elapsed() >= strict_wait));
+        let due = self.sync_requested
+            || !self.retired.is_empty()
+            || self.last_flush.elapsed() >= max_wait
+            || strict_due;
+        let owed = self.appended_through() > self.synced_offset || !self.retired.is_empty();
+        due && owed
     }
 
     /// Unsynced bytes are close to where the next append syncs inline. Clears when the
@@ -389,6 +832,8 @@ impl JournalWriter {
                 // An inline sync can overtake a queued background job.
                 // A late completion must never move the durable offset back.
                 self.synced_offset = self.synced_offset.max(through);
+                self.reconcile_strict_demand();
+                self.bump_progress();
             }
             Err(e) => {
                 self.sync_failures += 1;
@@ -437,15 +882,23 @@ impl JournalWriter {
             return Ok(None);
         }
         self.write_buffered()?;
+        let strict_wait = self.strict_sync_max_wait;
+        let strict_due = self.strict_demand_uncovered > 0
+            && (self.strict_demand_uncovered >= self.strict_sync_batch
+                || self
+                    .strict_demand_since
+                    .is_some_and(|t| t.elapsed() >= strict_wait));
         let due = self.sync_requested
             || !self.retired.is_empty()
-            || self.last_flush.elapsed() >= max_wait;
+            || self.last_flush.elapsed() >= max_wait
+            || strict_due;
         let owed = self.appended_through() > self.synced_offset || !self.retired.is_empty();
         if !due || !owed {
             return Ok(None);
         }
+        let active = self.try_clone_active_file()?;
         let mut files = std::mem::take(&mut self.retired);
-        files.push(self.file.try_clone()?);
+        files.push(active);
         let through = self.appended_through();
         self.in_flight = Some((through, self.pending_since.unwrap_or_else(Instant::now)));
         self.pending_since = None;
@@ -453,6 +906,7 @@ impl JournalWriter {
         self.pending_bytes = 0;
         self.sync_requested = false;
         self.last_flush = Instant::now();
+        self.bump_progress();
         Ok(Some(SyncJob { files, through }))
     }
 
@@ -464,6 +918,164 @@ impl JournalWriter {
         Ok(())
     }
 
+    fn rotation_lane_mut(&mut self) -> &mut RotationStallLaneStats {
+        if self.background_sync {
+            &mut self.rotation_stall.background
+        } else {
+            &mut self.rotation_stall.inline
+        }
+    }
+
+    fn poll_async_prepare(&mut self) {
+        let Some(handle) = self.async_prepare.take() else {
+            return;
+        };
+        if !handle.join.is_finished() {
+            self.async_prepare = Some(handle);
+            return;
+        }
+        match handle.join.join() {
+            Ok(Ok(())) => {
+                self.async_prepare = None;
+                if self.prepared_successor.is_none() {
+                    if successor_log_path_from_part(&handle.path).is_some_and(|p| p.is_file()) {
+                        cleanup_unused_successor_part(&handle.path);
+                    } else {
+                        match OpenOptions::new().write(true).open(&handle.path) {
+                            Ok(file) => {
+                                self.prepared_successor = Some(PreparedSegment {
+                                    id: handle.next_id,
+                                    path: handle.path,
+                                    file,
+                                });
+                            }
+                            Err(e) => self.record_prepare_failure(&e),
+                        }
+                    }
+                }
+            }
+            Ok(Err(e)) => self.record_prepare_failure(&e),
+            Err(_) => self.record_prepare_failure(&std::io::Error::other(
+                "successor prepare worker panicked",
+            )),
+        }
+    }
+
+    fn record_prepare_failure(&mut self, err: &std::io::Error) {
+        self.rotation_lane_mut().prepare_failures += 1;
+        if err.kind() == std::io::ErrorKind::StorageFull {
+            self.prepare_fail_closed = true;
+        }
+    }
+
+    fn kick_async_prepare(&mut self, next_id: u32) {
+        if self.async_prepare.is_some() || self.prepared_successor.is_some() {
+            return;
+        }
+        let path = self.dir.join(format!("segment-{next_id:08}.log.part"));
+        if path.is_file() {
+            return;
+        }
+        self.rotation_lane_mut().prepare_attempts += 1;
+        let path_worker = path.clone();
+        let join = std::thread::spawn(move || run_async_successor_prepare(path_worker));
+        self.async_prepare = Some(AsyncPrepareHandle {
+            next_id,
+            path,
+            join,
+        });
+    }
+
+    fn prepare_successor_sync(&mut self) -> Result<(), JournalError> {
+        if self.prepared_successor.is_some() {
+            return Ok(());
+        }
+        let next_id = self.segment_id + 1;
+        let path = self.dir.join(format!("segment-{next_id:08}.log.part"));
+        self.rotation_lane_mut().prepare_attempts += 1;
+        let file = match OpenOptions::new().create_new(true).write(true).open(&path) {
+            Ok(f) => f,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                return Ok(());
+            }
+            Err(e) => {
+                self.record_prepare_failure(&e);
+                return Ok(());
+            }
+        };
+        self.prepared_successor = Some(PreparedSegment {
+            id: next_id,
+            path,
+            file,
+        });
+        Ok(())
+    }
+
+    fn maybe_prepare_successor(&mut self) -> Result<(), JournalError> {
+        self.poll_async_prepare();
+        if self.prepared_successor.is_some() {
+            return Ok(());
+        }
+        if self.prepare_fail_closed {
+            return Ok(());
+        }
+        let threshold = self.max_segment_bytes.saturating_mul(9) / 10;
+        if self.segment_bytes < threshold.max(1) {
+            return Ok(());
+        }
+        let next_id = self.segment_id + 1;
+        if self.async_successor_prepare {
+            self.kick_async_prepare(next_id);
+            return Ok(());
+        }
+        self.prepare_successor_sync()
+    }
+
+    fn open_rotated_segment(&mut self) -> Result<File, JournalError> {
+        self.poll_async_prepare();
+        let used_async = self
+            .prepared_successor
+            .as_ref()
+            .is_some_and(|p| p.id == self.segment_id);
+        let next = match self.prepared_successor.take() {
+            Some(prepared) if prepared.id == self.segment_id => {
+                let PreparedSegment { path, file, .. } = prepared;
+                drop(file);
+                if path != self.segment_path {
+                    std::fs::rename(&path, &self.segment_path)?;
+                }
+                OpenOptions::new().append(true).open(&self.segment_path)?
+            }
+            Some(prepared) => {
+                self.prepared_successor = Some(prepared);
+                self.rotation_lane_mut().sync_fallbacks += 1;
+                self.create_segment_file()?
+            }
+            None => {
+                self.rotation_lane_mut().sync_fallbacks += 1;
+                self.create_segment_file()?
+            }
+        };
+        if used_async && self.async_successor_prepare {
+            self.rotation_lane_mut().async_hits += 1;
+        }
+        Ok(next)
+    }
+
+    fn create_segment_file(&self) -> Result<File, JournalError> {
+        match OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&self.segment_path)
+        {
+            Ok(f) => Ok(f),
+            Err(e) if self.prepare_fail_closed || e.kind() == std::io::ErrorKind::StorageFull => {
+                Err(JournalError::NoSpace)
+            }
+            Err(e) => Err(e.into()),
+        }
+    }
+
     fn rotate_segment(&mut self) -> Result<(), JournalError> {
         self.write_buffered()?;
         check(FailPoint::BeforeSegmentRotate)?;
@@ -472,13 +1084,19 @@ impl JournalWriter {
         }
         self.segment_id += 1;
         self.segment_path = self.dir.join(format!("segment-{:08}.log", self.segment_id));
-        let next = OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .open(&self.segment_path)?;
+        let next = self.open_rotated_segment()?;
         // Rotation only changes the destination of future appends. In
         // background mode the next sync still owes the old segment's bytes.
         let old = std::mem::replace(&mut self.file, next);
+        self.prepare_fail_closed = false;
+        if let Some(handle) = self.async_prepare.take() {
+            if handle.next_id == self.segment_id + 1 {
+                self.async_prepare = Some(handle);
+            } else {
+                release_async_prepare(handle);
+            }
+        }
+        self.poll_async_prepare();
         if self.background_sync {
             self.retired.push(old);
             self.sync_requested = true;
@@ -497,6 +1115,7 @@ impl JournalWriter {
         self.segment_bytes = header.len() as u64;
         self.records_in_segment = 0;
         self.sparse_index.clear();
+        self.prepared_successor = None;
         check(FailPoint::AfterSegmentRotate)?;
         Ok(())
     }
@@ -635,6 +1254,9 @@ fn scan_segment_last_offset(file: &mut File, path: &Path) -> Result<u64, Journal
 impl Drop for JournalWriter {
     fn drop(&mut self) {
         let _ = self.write_buffered();
+        if let Some(handle) = self.async_prepare.take() {
+            release_async_prepare(handle);
+        }
     }
 }
 
@@ -662,7 +1284,7 @@ pub fn replay_dir(
     store: &mut OwnerStore,
     min_offset_exclusive: u64,
 ) -> Result<ReplayStats, JournalError> {
-    replay_dir_visit(dir, store, min_offset_exclusive, |_, _| {})
+    replay_dir_visit(dir, store, min_offset_exclusive, |_, _| {}).map(|o| o.stats)
 }
 
 /// [`replay_dir`], also handing each replayed entry to `visit` after it is applied, with
@@ -671,16 +1293,64 @@ pub fn replay_dir(
 /// Check the frame checksum before using the offset to skip a record
 /// covered by a checkpoint. The visitor also sees no-op records, so check
 /// [`JournalEntry::outcome`] before treating a record as a new revision.
+/// Validated append position on the active segment after recovery replay.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WalResume {
+    pub generation: [u8; 16],
+    pub segment_id: u32,
+    pub segment_path: PathBuf,
+    /// File byte offset after the last valid frame (exclusive end of prefix).
+    pub valid_end: u64,
+    pub last_offset: u64,
+}
+
+/// Byte position in the WAL for resuming a bounded scan (for example shadow checkpoints).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WalScanCursor {
+    pub segment: PathBuf,
+    pub byte_pos: u64,
+    pub last_offset: u64,
+    /// Generation stamped on the segment header when the cursor was written.
+    pub generation: [u8; 16],
+}
+
+fn segment_generation_at(path: &Path) -> Option<[u8; 16]> {
+    let mut file = File::open(path).ok()?;
+    let mut buf = [0u8; 48];
+    file.read_exact(&mut buf).ok()?;
+    SegmentHeader::decode(&buf).ok().map(|h| h.generation)
+}
+
+fn wal_scan_cursor_valid(dir: &Path, cur: &WalScanCursor, after: u64) -> bool {
+    cur.last_offset == after
+        && cur.segment.is_file()
+        && cur.byte_pos >= 48
+        && (cur.generation == [0; 16]
+            || segment_generation_at(&cur.segment).is_some_and(|g| g == cur.generation))
+        && segment_heads(dir)
+            .ok()
+            .is_some_and(|heads| heads.iter().any(|(p, _)| p == &cur.segment))
+}
+
+/// Replay observations plus a reusable journal tail when recovery completes cleanly.
+#[derive(Debug, Clone)]
+pub struct ReplayOutcome {
+    pub stats: ReplayStats,
+    pub resume: Option<WalResume>,
+}
+
 pub fn replay_dir_visit(
     dir: &Path,
     store: &mut OwnerStore,
     min_offset_exclusive: u64,
     mut visit: impl FnMut(&JournalEntry, Option<&str>),
-) -> Result<ReplayStats, JournalError> {
+) -> Result<ReplayOutcome, JournalError> {
     let mut stats = ReplayStats::default();
     let mut reached = min_offset_exclusive;
     let mut rest = Vec::new();
-    for path in sorted_segments(dir)? {
+    let segments = sorted_segments(dir)?;
+    let mut resume = None;
+    for (idx, path) in segments.iter().enumerate() {
         let mut file = File::open(path)?;
         let mut header_buf = [0u8; 48];
         if file.read_exact(&mut header_buf).is_err() {
@@ -688,13 +1358,15 @@ pub fn replay_dir_visit(
         }
         rest.clear();
         file.read_to_end(&mut rest)?;
-        if let Err(e) = SegmentHeader::decode(&header_buf) {
-            // A header torn by an interrupted rotation, before any record followed it.
-            if rest.is_empty() {
-                continue;
+        let hdr = match SegmentHeader::decode(&header_buf) {
+            Ok(h) => h,
+            Err(e) => {
+                if rest.is_empty() {
+                    continue;
+                }
+                return Err(e.into());
             }
-            return Err(e.into());
-        }
+        };
         let mut off = 0usize;
         while off + 8 <= rest.len() {
             let len = u32::from_le_bytes(rest[off..off + 4].try_into().unwrap()) as usize;
@@ -712,8 +1384,6 @@ pub fn replay_dir_visit(
                             off += 4 + len + 4;
                             continue;
                         }
-                        // The cut is already covered. Keep the first hole
-                        // even if a later segment reaches the expected head.
                         if entry.offset > reached + 1 {
                             stats.missing_after.get_or_insert(reached);
                         }
@@ -740,8 +1410,77 @@ pub fn replay_dir_visit(
             }
             off += 4 + len + 4;
         }
+        if idx + 1 == segments.len() && !stats.quarantined && stats.missing_after.is_none() {
+            resume = Some(WalResume {
+                generation: hdr.generation,
+                segment_id: segment_id_of(path).unwrap_or(0),
+                segment_path: path.clone(),
+                valid_end: 48 + off as u64,
+                last_offset: stats.last_offset.max(min_offset_exclusive),
+            });
+        }
     }
-    Ok(stats)
+    Ok(ReplayOutcome { stats, resume })
+}
+
+fn successor_log_path_from_part(part: &Path) -> Option<PathBuf> {
+    let name = part.file_name()?.to_str()?;
+    let log_name = name.strip_suffix(".part")?;
+    Some(part.with_file_name(log_name))
+}
+
+/// Drop a hidden `.part` sibling when the live `.log` segment already exists.
+fn cleanup_unused_successor_part(part: &Path) {
+    let Some(log_path) = successor_log_path_from_part(part) else {
+        return;
+    };
+    if log_path.is_file() && part.is_file() {
+        let _ = std::fs::remove_file(part);
+    }
+}
+
+fn run_async_successor_prepare(path_worker: PathBuf) -> std::io::Result<()> {
+    #[cfg(test)]
+    {
+        let ms = TEST_SUCCESSOR_PREPARE_DELAY_MS.load(Ordering::Relaxed);
+        if ms > 0 {
+            std::thread::sleep(Duration::from_millis(ms));
+        }
+    }
+    OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(&path_worker)
+        .map(drop)?;
+    cleanup_unused_successor_part(&path_worker);
+    Ok(())
+}
+
+/// Join a stale or abandoned prepare off the append/rotation path; remove an unused `.part`.
+fn release_async_prepare(handle: AsyncPrepareHandle) {
+    let AsyncPrepareHandle { path, join, .. } = handle;
+    if join.is_finished() {
+        let _ = join.join();
+        cleanup_unused_successor_part(&path);
+    } else {
+        std::thread::spawn(move || {
+            let _ = join.join();
+            cleanup_unused_successor_part(&path);
+        });
+    }
+}
+
+fn remove_stale_segment_parts(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for ent in entries.flatten() {
+        let name = ent.file_name();
+        let name = name.to_string_lossy();
+        if name.ends_with(".log.part") {
+            let _ = std::fs::remove_file(ent.path());
+        }
+    }
 }
 
 pub(crate) fn sorted_segments(dir: &Path) -> Result<Vec<PathBuf>, std::io::Error> {
@@ -866,16 +1605,365 @@ pub fn scan_entries_after(
     dir: &Path,
     after: u64,
     through: u64,
-    mut visit: impl FnMut(JournalEntry) -> bool,
+    visit: impl FnMut(JournalEntry) -> bool,
 ) -> Result<u64, JournalError> {
-    scan_with(
+    scan_entries_after_cursor(dir, None, after, through, visit).map(|(last, _)| last)
+}
+
+/// [`scan_entries_after`], updating a byte cursor for the next bounded scan. When the
+/// cursor is still contiguous, scanning resumes at its byte position with chunked reads.
+pub fn scan_entries_after_cursor(
+    dir: &Path,
+    cursor: Option<WalScanCursor>,
+    after: u64,
+    through: u64,
+    visit: impl FnMut(JournalEntry) -> bool,
+) -> Result<(u64, WalScanCursor), JournalError> {
+    scan_entries_after_cursor_chunk(dir, cursor, after, through, 256 * 1024, visit)
+}
+
+#[cfg(test)]
+pub(crate) fn scan_entries_after_cursor_chunk(
+    dir: &Path,
+    cursor: Option<WalScanCursor>,
+    after: u64,
+    through: u64,
+    read_chunk: usize,
+    visit: impl FnMut(JournalEntry) -> bool,
+) -> Result<(u64, WalScanCursor), JournalError> {
+    scan_entries_after_cursor_chunk_impl(dir, cursor, after, through, read_chunk, visit)
+}
+
+#[cfg(not(test))]
+fn scan_entries_after_cursor_chunk(
+    dir: &Path,
+    cursor: Option<WalScanCursor>,
+    after: u64,
+    through: u64,
+    read_chunk: usize,
+    visit: impl FnMut(JournalEntry) -> bool,
+) -> Result<(u64, WalScanCursor), JournalError> {
+    scan_entries_after_cursor_chunk_impl(dir, cursor, after, through, read_chunk, visit)
+}
+
+fn scan_entries_after_cursor_chunk_impl(
+    dir: &Path,
+    cursor: Option<WalScanCursor>,
+    after: u64,
+    through: u64,
+    read_chunk: usize,
+    mut visit: impl FnMut(JournalEntry) -> bool,
+) -> Result<(u64, WalScanCursor), JournalError> {
+    if through <= after {
+        let cur = cursor.unwrap_or(WalScanCursor {
+            segment: PathBuf::new(),
+            byte_pos: 48,
+            last_offset: after,
+            generation: [0; 16],
+        });
+        return Ok((after, cur));
+    }
+    if let Some(cur) = cursor.filter(|c| wal_scan_cursor_valid(dir, c, after)) {
+        let outcome = scan_wal_bounded(
+            dir,
+            Some(&cur),
+            after,
+            through,
+            read_chunk,
+            |_| true,
+            decode_entry,
+            &mut |entry, _, _| visit(entry),
+        )?;
+        // The visitor can mutate caller state. Replaying the same prefix after
+        // a torn tail would offer those records twice. Return verified progress.
+        if outcome.stop != WalScanStop::TornTail || outcome.last > after {
+            return Ok((outcome.last, wal_cursor_from_outcome(&outcome, after)));
+        }
+    }
+    let outcome = scan_wal_bounded(
         dir,
+        None,
         after,
         through,
+        usize::MAX,
         |_| true,
         decode_entry,
-        |entry, _| visit(entry),
-    )
+        &mut |entry, _, _| visit(entry),
+    )?;
+    Ok((outcome.last, wal_cursor_from_outcome(&outcome, after)))
+}
+
+fn wal_cursor_from_outcome(outcome: &WalScanOutcome, after: u64) -> WalScanCursor {
+    let generation = segment_generation_at(&outcome.segment).unwrap_or([0; 16]);
+    WalScanCursor {
+        segment: outcome.segment.clone(),
+        byte_pos: outcome.byte_pos,
+        last_offset: outcome.last.max(after),
+        generation,
+    }
+}
+
+/// Why a bounded WAL frame scan stopped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WalScanStop {
+    Exhausted,
+    BeyondThrough,
+    VisitStopped,
+    TornTail,
+}
+
+struct WalScanOutcome {
+    last: u64,
+    segment: PathBuf,
+    byte_pos: u64,
+    stop: WalScanStop,
+}
+
+fn frame_total_len(buf: &[u8], off: usize) -> Option<std::result::Result<usize, ()>> {
+    if off + 8 > buf.len() {
+        return None;
+    }
+    let len = u32::from_le_bytes(buf[off..off + 4].try_into().unwrap()) as usize;
+    let end = off.checked_add(4)?.checked_add(len)?.checked_add(4)?;
+    if end > buf.len() {
+        return None;
+    }
+    Some(Ok(end - off))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn scan_wal_bounded(
+    dir: &Path,
+    start: Option<&WalScanCursor>,
+    after: u64,
+    through: u64,
+    read_chunk: usize,
+    wanted: impl Fn(u64) -> bool,
+    decode: Decode,
+    visit: &mut impl FnMut(JournalEntry, Option<&str>, usize) -> bool,
+) -> Result<WalScanOutcome, JournalError> {
+    let heads = segment_heads(dir)?;
+    let mut last = after;
+    let mut segment = PathBuf::new();
+    let mut byte_pos = 48u64;
+    let mut stop = WalScanStop::Exhausted;
+    let mut seen_start = start.is_none();
+    let chunk_size = read_chunk.clamp(1, usize::MAX);
+    for (i, (path, _)) in heads.iter().enumerate() {
+        if let Some(cur) = start {
+            if !seen_start {
+                if *path != cur.segment {
+                    if heads.get(i + 1).is_some_and(|(_, next)| *next <= after) {
+                        continue;
+                    }
+                    if path < &cur.segment {
+                        continue;
+                    }
+                }
+                seen_start = true;
+            }
+        }
+        if heads.get(i + 1).is_some_and(|(_, next)| *next <= after) {
+            continue;
+        }
+        let Ok(mut file) = File::open(path) else {
+            continue;
+        };
+        let mut header_buf = [0u8; 48];
+        if file.read_exact(&mut header_buf).is_err() {
+            continue;
+        }
+        let hdr = SegmentHeader::decode(&header_buf)?;
+        if hdr.first_offset > through {
+            break;
+        }
+        segment = path.clone();
+        let file_start = if start.is_some_and(|c| c.segment == *path) {
+            start.unwrap().byte_pos.max(48)
+        } else {
+            48
+        };
+        file.seek(SeekFrom::Start(file_start))?;
+        byte_pos = file_start;
+        let mut window_start = file_start;
+        let mut pending = Vec::new();
+        let mut scratch = vec![
+            0u8;
+            if read_chunk == usize::MAX {
+                0
+            } else {
+                chunk_size
+            }
+        ];
+        loop {
+            let mut buf = std::mem::take(&mut pending);
+            let mut eof = false;
+            if read_chunk == usize::MAX {
+                if buf.is_empty() {
+                    file.read_to_end(&mut buf)?;
+                    eof = true;
+                }
+            } else {
+                let read = file.read(&mut scratch)?;
+                eof = read == 0;
+                if eof && buf.is_empty() {
+                    break;
+                }
+                buf.extend_from_slice(&scratch[..read]);
+            }
+            match scan_wal_buffer(
+                &buf,
+                window_start,
+                after,
+                through,
+                &wanted,
+                decode,
+                visit,
+                &mut last,
+                &mut byte_pos,
+            )? {
+                BufferScan::Drained => {
+                    window_start += buf.len() as u64;
+                }
+                BufferScan::Halt { reason } => {
+                    stop = reason;
+                    return Ok(WalScanOutcome {
+                        last,
+                        segment,
+                        byte_pos,
+                        stop,
+                    });
+                }
+                BufferScan::Partial { consumed } => {
+                    pending.extend_from_slice(&buf[consumed..]);
+                    window_start += consumed as u64;
+                    if eof {
+                        stop = WalScanStop::TornTail;
+                        return Ok(WalScanOutcome {
+                            last,
+                            segment,
+                            byte_pos,
+                            stop,
+                        });
+                    }
+                    if read_chunk == usize::MAX {
+                        stop = WalScanStop::TornTail;
+                        return Ok(WalScanOutcome {
+                            last,
+                            segment,
+                            byte_pos,
+                            stop,
+                        });
+                    }
+                }
+            }
+            if eof || read_chunk == usize::MAX {
+                break;
+            }
+        }
+        if stop != WalScanStop::Exhausted {
+            return Ok(WalScanOutcome {
+                last,
+                segment,
+                byte_pos,
+                stop,
+            });
+        }
+    }
+    Ok(WalScanOutcome {
+        last,
+        segment,
+        byte_pos,
+        stop,
+    })
+}
+
+enum BufferScan {
+    Drained,
+    Halt { reason: WalScanStop },
+    Partial { consumed: usize },
+}
+
+/// Decode frames in `buf` whose first byte lives at `window_start` in the segment file.
+#[allow(clippy::too_many_arguments)]
+fn scan_wal_buffer(
+    buf: &[u8],
+    window_start: u64,
+    after: u64,
+    through: u64,
+    wanted: &impl Fn(u64) -> bool,
+    decode: Decode,
+    visit: &mut impl FnMut(JournalEntry, Option<&str>, usize) -> bool,
+    last: &mut u64,
+    byte_pos: &mut u64,
+) -> Result<BufferScan, JournalError> {
+    let mut off = 0usize;
+    while off + 8 <= buf.len() {
+        let frame_len = match frame_total_len(buf, off) {
+            Some(Ok(len)) => len,
+            Some(Err(())) => {
+                return Ok(BufferScan::Halt {
+                    reason: WalScanStop::TornTail,
+                });
+            }
+            None => {
+                return Ok(BufferScan::Partial { consumed: off });
+            }
+        };
+        let frame_start = window_start + off as u64;
+        let frame = &buf[off..off + frame_len];
+        let Ok(payload) = unwrap_record(frame) else {
+            return Ok(BufferScan::Halt {
+                reason: WalScanStop::TornTail,
+            });
+        };
+        off += frame_len;
+        if let Some(o) = peek_offset(payload) {
+            if o > through.max(*last) {
+                *byte_pos = frame_start;
+                return Ok(BufferScan::Halt {
+                    reason: WalScanStop::BeyondThrough,
+                });
+            }
+            if o <= after {
+                *byte_pos = frame_start + frame_len as u64;
+                continue;
+            }
+        }
+        if let Some(o) = peek_offset(payload) {
+            if !wanted(o) {
+                continue;
+            }
+        }
+        let Some((entry, doc)) = decode(payload) else {
+            return Ok(BufferScan::Halt {
+                reason: WalScanStop::TornTail,
+            });
+        };
+        if entry.offset <= after {
+            *byte_pos = frame_start + frame_len as u64;
+            continue;
+        }
+        if entry.offset > through {
+            *byte_pos = frame_start;
+            return Ok(BufferScan::Halt {
+                reason: WalScanStop::BeyondThrough,
+            });
+        }
+        *last = (*last).max(entry.offset);
+        *byte_pos = frame_start + frame_len as u64;
+        if !visit(entry, doc, frame.len()) {
+            *byte_pos = frame_start;
+            return Ok(BufferScan::Halt {
+                reason: WalScanStop::VisitStopped,
+            });
+        }
+    }
+    // A short prefix of the next frame belongs to the next read window.
+    if off < buf.len() {
+        return Ok(BufferScan::Partial { consumed: off });
+    }
+    Ok(BufferScan::Drained)
 }
 
 /// The committed entries at `offsets`, in offset order. The entries between them are not
@@ -895,7 +1983,7 @@ pub fn read_entries_at(
         *last,
         wanted,
         decode_entry,
-        |entry, _| {
+        |entry, _, _| {
             if wanted(entry.offset) {
                 visit(entry);
             }
@@ -906,14 +1994,97 @@ pub fn read_entries_at(
 }
 
 /// [`scan_entries_after`], with each payload handed over as its journaled JSON text (the
-/// entry's own `payload` is left `None`).
+/// entry's own `payload` is left `None`). The third callback argument is the on-disk frame
+/// size (length prefix, payload and trailer).
 pub fn scan_entries_after_text(
     dir: &Path,
     after: u64,
     through: u64,
-    visit: impl FnMut(JournalEntry, Option<&str>) -> bool,
+    visit: impl FnMut(JournalEntry, Option<&str>, usize) -> bool,
 ) -> Result<u64, JournalError> {
-    scan_with(dir, after, through, |_| true, decode_entry_text, visit)
+    scan_entries_after_text_cursor(dir, None, after, through, visit).map(|(last, _)| last)
+}
+
+/// [`scan_entries_after_text`], updating a byte cursor for the next bounded scan.
+pub fn scan_entries_after_text_cursor(
+    dir: &Path,
+    cursor: Option<WalScanCursor>,
+    after: u64,
+    through: u64,
+    visit: impl FnMut(JournalEntry, Option<&str>, usize) -> bool,
+) -> Result<(u64, WalScanCursor), JournalError> {
+    scan_entries_after_text_cursor_chunk(dir, cursor, after, through, 256 * 1024, visit)
+}
+
+#[cfg(test)]
+pub(crate) fn scan_entries_after_text_cursor_chunk(
+    dir: &Path,
+    cursor: Option<WalScanCursor>,
+    after: u64,
+    through: u64,
+    read_chunk: usize,
+    visit: impl FnMut(JournalEntry, Option<&str>, usize) -> bool,
+) -> Result<(u64, WalScanCursor), JournalError> {
+    scan_entries_after_text_cursor_chunk_impl(dir, cursor, after, through, read_chunk, visit)
+}
+
+#[cfg(not(test))]
+fn scan_entries_after_text_cursor_chunk(
+    dir: &Path,
+    cursor: Option<WalScanCursor>,
+    after: u64,
+    through: u64,
+    read_chunk: usize,
+    visit: impl FnMut(JournalEntry, Option<&str>, usize) -> bool,
+) -> Result<(u64, WalScanCursor), JournalError> {
+    scan_entries_after_text_cursor_chunk_impl(dir, cursor, after, through, read_chunk, visit)
+}
+
+fn scan_entries_after_text_cursor_chunk_impl(
+    dir: &Path,
+    cursor: Option<WalScanCursor>,
+    after: u64,
+    through: u64,
+    read_chunk: usize,
+    mut visit: impl FnMut(JournalEntry, Option<&str>, usize) -> bool,
+) -> Result<(u64, WalScanCursor), JournalError> {
+    if through <= after {
+        let cur = cursor.unwrap_or(WalScanCursor {
+            segment: PathBuf::new(),
+            byte_pos: 48,
+            last_offset: after,
+            generation: [0; 16],
+        });
+        return Ok((after, cur));
+    }
+    if let Some(cur) = cursor.filter(|c| wal_scan_cursor_valid(dir, c, after)) {
+        let outcome = scan_wal_bounded(
+            dir,
+            Some(&cur),
+            after,
+            through,
+            read_chunk,
+            |_| true,
+            decode_entry_text,
+            &mut visit,
+        )?;
+        // The visitor can mutate caller state. Replaying the same prefix after
+        // a torn tail would offer those records twice. Return verified progress.
+        if outcome.stop != WalScanStop::TornTail || outcome.last > after {
+            return Ok((outcome.last, wal_cursor_from_outcome(&outcome, after)));
+        }
+    }
+    let outcome = scan_wal_bounded(
+        dir,
+        None,
+        after,
+        through,
+        usize::MAX,
+        |_| true,
+        decode_entry_text,
+        &mut visit,
+    )?;
+    Ok((outcome.last, wal_cursor_from_outcome(&outcome, after)))
 }
 
 type Decode = for<'a> fn(&'a [u8]) -> Option<(JournalEntry, Option<&'a str>)>;
@@ -936,69 +2107,19 @@ fn scan_with(
     through: u64,
     wanted: impl Fn(u64) -> bool,
     decode: Decode,
-    mut visit: impl FnMut(JournalEntry, Option<&str>) -> bool,
+    mut visit: impl FnMut(JournalEntry, Option<&str>, usize) -> bool,
 ) -> Result<u64, JournalError> {
-    let mut last = after;
-    let heads = segment_heads(dir)?;
-    for (i, (path, _)) in heads.iter().enumerate() {
-        // Every entry here precedes the next segment's first offset (with one entry of
-        // slack for headers written one low by older builds).
-        if heads.get(i + 1).is_some_and(|(_, next)| *next <= after) {
-            continue;
-        }
-        let Ok(mut file) = File::open(path) else {
-            continue;
-        };
-        let mut header_buf = [0u8; 48];
-        if file.read_exact(&mut header_buf).is_err() {
-            continue;
-        }
-        let hdr = SegmentHeader::decode(&header_buf)?;
-        if hdr.first_offset > through {
-            break;
-        }
-        let mut rest = Vec::new();
-        file.read_to_end(&mut rest)?;
-        let mut off = 0usize;
-        while off + 8 <= rest.len() {
-            let len = u32::from_le_bytes(rest[off..off + 4].try_into().unwrap()) as usize;
-            if off + 4 + len + 4 > rest.len() {
-                break;
-            }
-            let frame = &rest[off..off + 4 + len + 4];
-            off += 4 + len + 4;
-            let Ok(payload) = unwrap_record(frame) else {
-                return Ok(last);
-            };
-            // NoOp records can share an offset with the next applied record, so filter by
-            // bounds only and let the visitor inspect `outcome`.
-            if let Some(o) = peek_offset(payload) {
-                if o <= after {
-                    continue;
-                }
-                if o > through {
-                    return Ok(last);
-                }
-                if !wanted(o) {
-                    continue;
-                }
-            }
-            let Some((entry, doc)) = decode(payload) else {
-                return Ok(last);
-            };
-            if entry.offset <= after {
-                continue;
-            }
-            if entry.offset > through {
-                return Ok(last);
-            }
-            last = last.max(entry.offset);
-            if !visit(entry, doc) {
-                return Ok(last);
-            }
-        }
-    }
-    Ok(last)
+    let outcome = scan_wal_bounded(
+        dir,
+        None,
+        after,
+        through,
+        usize::MAX,
+        wanted,
+        decode,
+        &mut visit,
+    )?;
+    Ok(outcome.last)
 }
 
 /// The WAL no longer reaches back to the offset a [`WalTailer`] needs.
@@ -1016,6 +2137,20 @@ pub struct WalTailer {
     segment: Option<PathBuf>,
     pos: u64,
     last: u64,
+    /// Prefix of an in-flight frame kept across polls (avoids rereading from disk).
+    pending: Vec<u8>,
+    scratch: Vec<u8>,
+    file: Option<File>,
+    repl_topic: Option<(String, String)>,
+    #[cfg(test)]
+    io: WalTailerIoStats,
+}
+
+#[cfg(test)]
+#[derive(Debug, Default, Clone, Copy)]
+pub struct WalTailerIoStats {
+    pub opens: u64,
+    pub seeks: u64,
 }
 
 impl WalTailer {
@@ -1028,7 +2163,31 @@ impl WalTailer {
             segment: None,
             pos: 0,
             last: after,
+            pending: Vec::new(),
+            scratch: Vec::with_capacity(256 * 1024),
+            file: None,
+            repl_topic: None,
+            #[cfg(test)]
+            io: WalTailerIoStats::default(),
         }
+    }
+
+    /// Whether the reader holds a validated on-disk segment lease (no open/seek on next poll).
+    pub fn segment_lease_valid(&self) -> bool {
+        self.segment.is_some() && self.file.is_some()
+    }
+
+    #[cfg(test)]
+    pub fn io_stats(&self) -> WalTailerIoStats {
+        self.io
+    }
+
+    /// Drop cached segment state (generation replacement, compaction, reconnect).
+    pub fn invalidate_lease(&mut self) {
+        self.pending.clear();
+        self.segment = None;
+        self.file = None;
+        self.pos = 48;
     }
 
     /// Offset of the newest entry yielded (or the starting offset).
@@ -1097,53 +2256,169 @@ impl WalTailer {
         Ok(taken)
     }
 
+    /// [`Self::poll_text`], formatting a `REPL_ENTRIES` frame into `out` in one grow step.
+    pub fn poll_repl_envelope(
+        &mut self,
+        topic: &str,
+        epoch: u64,
+        max_entries: usize,
+        max_bytes: usize,
+        out: &mut String,
+    ) -> Result<u64, WalGap> {
+        out.clear();
+        let topic_json = self.repl_topic_json(topic);
+        let head_reserve = topic_json.len() + 48;
+        out.reserve(head_reserve + max_bytes);
+        let _ = std::fmt::Write::write_fmt(
+            out,
+            format_args!(
+                r#"{{"op":"REPL_ENTRIES","topic":{topic_json},"epoch":{epoch},"entries":["#
+            ),
+        );
+        let head_len = out.len();
+        let budget = max_bytes.saturating_sub(head_len + 2);
+        let mut taken = 0usize;
+        let read_ahead = max_entries.saturating_mul(512).min(budget).max(64 << 10);
+        self.advance(read_ahead as u64, |last, payload| {
+            if taken >= max_entries
+                || (taken > 0 && out.len() + 1 + payload.len() > head_len + budget)
+            {
+                return Next::Full;
+            }
+            let Ok(text) = std::str::from_utf8(payload) else {
+                return Next::Skipped;
+            };
+            #[derive(Deserialize)]
+            struct Head<'a> {
+                offset: u64,
+                #[serde(borrow)]
+                outcome: &'a RawValue,
+            }
+            match serde_json::from_str::<Head>(text) {
+                Ok(e) if e.offset > last && e.outcome.get().starts_with("{\"applied\"") => {
+                    if taken > 0 {
+                        out.push(',');
+                    }
+                    out.push_str(text);
+                    taken += 1;
+                    Next::Taken(e.offset)
+                }
+                _ => Next::Skipped,
+            }
+        })?;
+        if taken == 0 {
+            out.clear();
+            return Ok(0);
+        }
+        out.push_str("]}");
+        Ok(taken as u64)
+    }
+
+    fn repl_topic_json(&mut self, topic: &str) -> &str {
+        if self.repl_topic.as_ref().is_none_or(|(t, _)| t != topic) {
+            let escaped = serde_json::to_string(topic).unwrap_or_else(|_| "\"\"".into());
+            self.repl_topic = Some((topic.to_string(), escaped));
+        }
+        &self.repl_topic.as_ref().unwrap().1
+    }
+
+    fn resolve_segment(&mut self) -> Result<Option<PathBuf>, WalGap> {
+        if let Some(ref path) = self.segment {
+            if path.is_file()
+                && segment_heads(&self.dir)
+                    .unwrap_or_default()
+                    .iter()
+                    .any(|(p, _)| p == path)
+            {
+                return Ok(Some(path.clone()));
+            }
+            self.invalidate_lease();
+        }
+        let heads = segment_heads(&self.dir).unwrap_or_default();
+        let Some(&(_, earliest)) = heads.first() else {
+            return Ok(None);
+        };
+        if earliest > self.last + 1 {
+            return Err(WalGap {
+                needed: self.last + 1,
+                earliest,
+            });
+        }
+        let idx = heads
+            .iter()
+            .rposition(|(_, first)| *first <= self.last)
+            .unwrap_or(0);
+        self.pos = 48;
+        self.pending.clear();
+        let path = heads[idx].0.clone();
+        self.segment = Some(path.clone());
+        Ok(Some(path))
+    }
+
+    fn open_segment(&mut self, path: &Path) -> Result<(), ()> {
+        let needs_open = self
+            .file
+            .as_ref()
+            .is_none_or(|_| self.segment.as_ref() != Some(&path.to_path_buf()));
+        if needs_open {
+            self.file = None;
+            let Ok(file) = File::open(path) else {
+                self.invalidate_lease();
+                return Err(());
+            };
+            #[cfg(test)]
+            {
+                self.io.opens += 1;
+            }
+            self.file = Some(file);
+        }
+        Ok(())
+    }
+
     /// Hand the records after the current position to `visit` until it is full, the end of
-    /// the journal, or about `read_bytes` of one segment.
+    /// the journal, or about `read_bytes` of new I/O on one segment.
     fn advance(
         &mut self,
         read_bytes: u64,
         mut visit: impl FnMut(u64, &[u8]) -> Next,
     ) -> Result<(), WalGap> {
+        let read_bytes = read_bytes.clamp(64 * 1024, 4 << 20);
         for _ in 0..64 {
-            let current = match self.segment.clone() {
-                Some(p) => p,
-                None => {
-                    let heads = segment_heads(&self.dir).unwrap_or_default();
-                    let Some(&(_, earliest)) = heads.first() else {
-                        return Ok(());
-                    };
-                    if earliest > self.last + 1 {
-                        return Err(WalGap {
-                            needed: self.last + 1,
-                            earliest,
-                        });
-                    }
-                    // `first <= last` (not `last + 1`) tolerates headers written one low.
-                    let idx = heads
-                        .iter()
-                        .rposition(|(_, first)| *first <= self.last)
-                        .unwrap_or(0);
-                    self.pos = 48;
-                    self.segment = Some(heads[idx].0.clone());
-                    heads[idx].0.clone()
-                }
+            let Some(current) = self.resolve_segment()? else {
+                return Ok(());
             };
+            if self.open_segment(&current).is_err() {
+                continue;
+            }
             let next = segment_id_of(&current)
                 .map(|id| self.dir.join(format!("segment-{:08}.log", id + 1)));
-            // Checked before reading: once the next segment exists this one is complete.
             let has_next = next.as_ref().is_some_and(|p| p.exists());
-            let Ok(mut file) = File::open(&current) else {
-                self.segment = None;
-                continue;
-            };
-            if file.seek(SeekFrom::Start(self.pos)).is_err() {
-                return Ok(());
+            let file = self.file.as_mut().expect("open_segment");
+            let chunk = usize::try_from(read_bytes).unwrap_or(usize::MAX);
+            if self.scratch.len() < chunk {
+                self.scratch.resize(chunk, 0);
             }
-            let mut buf = Vec::new();
-            if (&mut file).take(read_bytes).read_to_end(&mut buf).is_err() {
-                return Ok(());
+            let file_start = self.pos;
+            let mut buf = std::mem::take(&mut self.pending);
+            let mut io_budget = read_bytes.saturating_sub(buf.len() as u64);
+            let mut eof = false;
+            if io_budget > 0 {
+                let read_at = file_start + buf.len() as u64;
+                if file.seek(SeekFrom::Start(read_at)).is_err() {
+                    self.invalidate_lease();
+                    continue;
+                }
+                #[cfg(test)]
+                {
+                    self.io.seeks += 1;
+                }
+                let cap = chunk.min(io_budget as usize);
+                let read = file.read(&mut self.scratch[..cap]).unwrap_or(0);
+                eof = read == 0;
+                io_budget = io_budget.saturating_sub(read as u64);
+                buf.extend_from_slice(&self.scratch[..read]);
             }
-            let partial = buf.len() as u64 == read_bytes;
+            let partial = buf.len() as u64 >= read_bytes || io_budget == 0 && !buf.is_empty();
             let mut off = 0usize;
             let mut full = false;
             loop {
@@ -1166,10 +2441,9 @@ impl WalTailer {
                     }
                     off = end;
                 }
-                // A frame larger than what was read: read the rest of the segment once.
-                if off == 0 && !full && buf.len() as u64 == read_bytes {
+                if off == 0 && !full && partial && !eof {
                     if file.read_to_end(&mut buf).is_err() {
-                        return Ok(());
+                        break;
                     }
                     if buf.len() as u64 > read_bytes {
                         continue;
@@ -1177,15 +2451,17 @@ impl WalTailer {
                 }
                 break;
             }
-            // Advance past complete, consumed records only. A partial
-            // frame or a visitor with no room must see the same prefix on
-            // the next poll, even if the writer has rotated by then.
-            self.pos += off as u64;
+            self.pos = file_start + off as u64;
+            if off < buf.len() {
+                self.pending.extend_from_slice(&buf[off..]);
+            }
             if full || off < buf.len() || partial || !has_next {
                 return Ok(());
             }
             self.segment = next;
             self.pos = 48;
+            self.file = None;
+            self.pending.clear();
         }
         Ok(())
     }
@@ -1197,6 +2473,862 @@ enum Next {
     Skipped,
     /// No room: the record is offered again next time.
     Full,
+}
+
+#[cfg(test)]
+mod wal_rotation {
+    use super::*;
+    use tempfile::TempDir;
+    use volts_model::StateMutation;
+
+    fn entry(offset: u64) -> JournalEntry {
+        JournalEntry {
+            offset,
+            ingest_ns: offset,
+            event_ns: 0,
+            producer_id: "p".into(),
+            producer_seq: offset,
+            request_digest: "d".into(),
+            mutation: StateMutation::Delete {
+                key: format!("k{offset}"),
+            },
+            outcome: JournalOutcome::Applied { row: None },
+            payload: None,
+            prev_version: None,
+            expire_at_ns: None,
+        }
+    }
+
+    fn open_wal(dir: &Path, max_segment: u64) -> JournalWriter {
+        let mut wal = JournalWriter::open_or_create(dir, [7; 16], 0, 0).unwrap();
+        wal.set_max_segment_bytes(max_segment);
+        wal.configure_group_commit(max_segment);
+        wal.set_async_successor_prepare(true);
+        wal
+    }
+
+    fn check_resumed_visitors(dir: &Path, chunk: usize, expected: &[u64]) {
+        let (last, cursor) = scan_entries_after_cursor(dir, None, 0, 1, |_| true).unwrap();
+        assert_eq!(last, 1);
+        assert!(wal_scan_cursor_valid(dir, &cursor, 1));
+        let mut seen = Vec::new();
+        let (last, _) =
+            scan_entries_after_cursor_chunk(dir, Some(cursor.clone()), 1, 3, chunk, |e| {
+                seen.push(e.offset);
+                true
+            })
+            .unwrap();
+        assert_eq!(seen.as_slice(), expected, "typed reader chunk {chunk}");
+        assert_eq!(last, *expected.last().unwrap());
+        seen.clear();
+        let (last, _) =
+            scan_entries_after_text_cursor_chunk(dir, Some(cursor), 1, 3, chunk, |e, _, _| {
+                seen.push(e.offset);
+                true
+            })
+            .unwrap();
+        assert_eq!(seen.as_slice(), expected, "text reader chunk {chunk}");
+        assert_eq!(last, *expected.last().unwrap());
+    }
+
+    #[test]
+    fn wal_scan_resumed_split_prefix_keeps_every_byte() {
+        let dir = TempDir::new().unwrap();
+        let mut wal = open_wal(dir.path(), 1 << 20);
+        for offset in 1..=3 {
+            wal.append_entry(&entry(offset)).unwrap();
+        }
+        wal.sync().unwrap();
+        let len = serde_json::to_vec(&entry(2)).unwrap().len() + 8;
+        for prefix in 1..=7 {
+            check_resumed_visitors(dir.path(), len + prefix, &[2, 3]);
+        }
+        for chunk in [1, 7, 8, 17, 256 * 1024] {
+            check_resumed_visitors(dir.path(), chunk, &[2, 3]);
+        }
+    }
+
+    #[test]
+    fn wal_scan_resumed_torn_tail_never_reoffers_a_verified_prefix() {
+        let dir = TempDir::new().unwrap();
+        let mut wal = open_wal(dir.path(), 1 << 20);
+        for offset in 1..=3 {
+            wal.append_entry(&entry(offset)).unwrap();
+        }
+        wal.sync().unwrap();
+        drop(wal);
+        let path = sorted_segments(dir.path()).unwrap().remove(0);
+        let size = std::fs::metadata(&path).unwrap().len();
+        OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(size - 1)
+            .unwrap();
+        check_resumed_visitors(dir.path(), 256 * 1024, &[2]);
+    }
+
+    #[test]
+    fn wal_scan_cursor_resumes_across_rotations_without_duplicates() {
+        let dir = TempDir::new().unwrap();
+        let mut wal = open_wal(dir.path(), 900);
+        let n = 800u64;
+        for offset in 1..=n {
+            wal.append_entry(&entry(offset)).unwrap();
+            wal.sync().unwrap();
+        }
+        let segments = sorted_segments(dir.path()).unwrap();
+        assert!(
+            segments.len() >= 2,
+            "expected multiple segments, got {}",
+            segments.len()
+        );
+        let mut seen = std::collections::BTreeSet::new();
+        let mut cursor = None;
+        let mut after = 0u64;
+        let page = 40usize;
+        while after < n {
+            let through = after.saturating_add(page as u64).min(n);
+            let (last, next) = scan_entries_after_cursor_chunk(
+                dir.path(),
+                cursor.take(),
+                after,
+                through,
+                512,
+                |e| {
+                    assert!(seen.insert(e.offset), "duplicate offset {}", e.offset);
+                    true
+                },
+            )
+            .unwrap();
+            assert!(last >= after);
+            after = last;
+            cursor = Some(next);
+            if last >= n {
+                break;
+            }
+        }
+        assert_eq!(seen.len(), n as usize);
+        assert_eq!(*seen.iter().next_back().unwrap(), n);
+    }
+
+    #[test]
+    fn hundred_natural_rotations_commit_monotonic_offsets() {
+        let dir = TempDir::new().unwrap();
+        let mut wal = open_wal(dir.path(), 900);
+        let n = 2_500u64;
+        for offset in 1..=n {
+            wal.append_entry(&entry(offset)).unwrap();
+            wal.sync().unwrap();
+        }
+        assert!(sorted_segments(dir.path()).unwrap().len() >= 100);
+        let mut last = 0u64;
+        scan_entries_after(dir.path(), 0, n, |e| {
+            assert!(e.offset > last);
+            last = e.offset;
+            true
+        })
+        .unwrap();
+        assert_eq!(last, n);
+        let stats = wal.rotation_stall_stats();
+        assert!(
+            stats.inline.async_hits + stats.inline.sync_fallbacks >= 100,
+            "expected rotation activity: {stats:?}"
+        );
+    }
+
+    #[test]
+    fn async_successor_prepare_hits_dominate_when_rotations_keep_up() {
+        let dir = TempDir::new().unwrap();
+        let mut wal = open_wal(dir.path(), 512);
+        wal.set_async_successor_prepare(true);
+        for offset in 1..=800u64 {
+            wal.append_entry(&entry(offset)).unwrap();
+        }
+        wal.sync().unwrap();
+        let stats = wal.rotation_stall_stats();
+        assert!(stats.inline.prepare_attempts >= 1);
+        assert!(stats.inline.async_hits >= 1 || stats.inline.sync_fallbacks >= 1);
+    }
+
+    fn count_log_part_files(dir: &Path) -> usize {
+        std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".log.part"))
+            .count()
+    }
+
+    #[test]
+    fn rapid_rotations_with_slow_prepare_do_not_block_owner() {
+        let dir = TempDir::new().unwrap();
+        let mut wal = open_wal(dir.path(), 400);
+        wal.test_set_successor_prepare_delay_ms(80);
+        let start = Instant::now();
+        let n = 60u64;
+        for offset in 1..=n {
+            wal.append_entry(&entry(offset)).unwrap();
+        }
+        wal.sync().unwrap();
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "owner thread blocked on prepare joins: {:?}",
+            start.elapsed()
+        );
+        let stats = wal.rotation_stall_stats();
+        assert!(
+            stats.inline.sync_fallbacks >= 1,
+            "expected sync fallbacks when prepare lags: {stats:?}"
+        );
+        drop(wal);
+        std::thread::sleep(Duration::from_millis(150));
+        assert_eq!(
+            count_log_part_files(dir.path()),
+            0,
+            "stale .part files leaked"
+        );
+        let mut last = 0u64;
+        scan_entries_after(dir.path(), 0, n, |e| {
+            assert!(e.offset > last);
+            last = e.offset;
+            true
+        })
+        .unwrap();
+        assert_eq!(last, n);
+        let reopened = JournalWriter::open_or_create(dir.path(), [7; 16], 0, n).unwrap();
+        assert_eq!(reopened.sync_stats().appended_through, n);
+    }
+
+    #[test]
+    fn prepare_fail_closed_does_not_retry_every_append_before_rotation() {
+        let dir = TempDir::new().unwrap();
+        let mut wal = open_wal(dir.path(), 1_000_000);
+        wal.set_async_successor_prepare(false);
+        wal.test_set_prepare_fail_closed(true);
+        wal.test_set_segment_bytes(1_000_000 * 9 / 10 + 1);
+        let attempts_before = wal.rotation_stall_stats().inline.prepare_attempts;
+        for offset in 1..=5u64 {
+            wal.append_entry(&entry(offset)).unwrap();
+        }
+        assert_eq!(
+            wal.rotation_stall_stats().inline.prepare_attempts,
+            attempts_before
+        );
+    }
+}
+
+#[cfg(test)]
+mod wal_sync_safety {
+    use super::*;
+    use tempfile::TempDir;
+    use volts_model::StateMutation;
+
+    fn entry(offset: u64) -> JournalEntry {
+        JournalEntry {
+            offset,
+            ingest_ns: offset,
+            event_ns: 0,
+            producer_id: "p".into(),
+            producer_seq: offset,
+            request_digest: "d".into(),
+            mutation: StateMutation::Delete {
+                key: format!("k{offset}"),
+            },
+            outcome: JournalOutcome::Applied { row: None },
+            payload: None,
+            prev_version: None,
+            expire_at_ns: None,
+        }
+    }
+
+    fn open_bg(dir: &Path, max_segment: u64) -> JournalWriter {
+        let mut wal = JournalWriter::open_or_create(dir, [9; 16], 0, 0).unwrap();
+        wal.set_background_sync(true);
+        wal.set_max_segment_bytes(max_segment);
+        wal.configure_group_commit(max_segment);
+        wal
+    }
+
+    fn rotate_once(wal: &mut JournalWriter) {
+        for offset in 1..=40u64 {
+            wal.append_entry(&entry(offset)).unwrap();
+        }
+    }
+
+    #[test]
+    fn failed_idle_sync_claim_retains_retired_segments_for_retry() {
+        let dir = TempDir::new().unwrap();
+        let mut wal = open_bg(dir.path(), 256);
+        rotate_once(&mut wal);
+        assert!(
+            wal.test_retired_segment_count() >= 1,
+            "rotation should leave a retired segment"
+        );
+        wal.test_set_active_file_try_clone_failures(1);
+        let idle = Duration::ZERO;
+        assert!(matches!(wal.take_idle_sync(idle), Err(JournalError::Io(_))));
+        let retired_after_fail = wal.test_retired_segment_count();
+        assert!(retired_after_fail >= 1);
+        assert!(!wal.sync_stats().in_flight);
+        wal.test_set_active_file_try_clone_failures(0);
+        let job = wal.take_idle_sync(idle).unwrap().expect("retry claim");
+        assert!(job.files.len() > retired_after_fail);
+        job.run().unwrap();
+        wal.complete_sync(job.through, Ok(()));
+        assert_eq!(wal.sync_stats().synced_through, 40);
+    }
+
+    #[test]
+    fn inline_sync_restores_retired_on_fsync_failure_and_fences() {
+        let dir = TempDir::new().unwrap();
+        let mut wal = open_bg(dir.path(), 256);
+        rotate_once(&mut wal);
+        wal.set_background_sync(false);
+        assert!(wal.test_retired_segment_count() >= 1);
+        let synced_before = wal.sync_stats().synced_through;
+        wal.test_set_fsync_failures(1);
+        let err = wal.sync().unwrap_err();
+        assert!(err.to_string().contains("injected fsync"));
+        assert!(wal.test_retired_segment_count() >= 1);
+        assert!(wal.sync_stats().fenced.is_some());
+        assert_eq!(wal.sync_stats().synced_through, synced_before);
+    }
+
+    #[test]
+    fn inline_sync_blocked_while_background_job_is_in_flight() {
+        let dir = TempDir::new().unwrap();
+        let mut wal = open_bg(dir.path(), 4 * 1024);
+        for offset in 1..=3 {
+            wal.append_entry(&entry(offset)).unwrap();
+        }
+        let job = wal.take_idle_sync(Duration::ZERO).unwrap().unwrap();
+        wal.append_entry(&entry(4)).unwrap();
+        assert!(wal.sync().is_err());
+        assert_eq!(wal.sync_stats().synced_through, 0);
+        job.run().unwrap();
+        wal.complete_sync(job.through, Ok(()));
+        wal.sync().unwrap();
+        assert_eq!(wal.sync_stats().synced_through, 4);
+    }
+
+    #[test]
+    fn strict_demand_wakes_idle_sync_before_periodic_timer() {
+        std::env::set_var("VOLTS_WAL_STRICT_SYNC_BATCH", "4");
+        std::env::set_var("VOLTS_WAL_STRICT_SYNC_MAX_WAIT_US", "100");
+        let dir = TempDir::new().unwrap();
+        let mut wal = open_bg(dir.path(), 64 * 1024);
+        wal.set_background_sync(true);
+        wal.configure_group_commit(64 * 1024);
+        for offset in 1..=3u64 {
+            wal.append_entry(&entry(offset)).unwrap();
+        }
+        assert!(!wal.idle_sync_due(Duration::from_secs(8)));
+        assert!(!wal.note_strict_demand(3, 2));
+        assert!(wal.note_strict_demand(3, 2));
+        assert!(wal.idle_sync_due(Duration::from_secs(8)));
+        std::env::remove_var("VOLTS_WAL_STRICT_SYNC_BATCH");
+        std::env::remove_var("VOLTS_WAL_STRICT_SYNC_MAX_WAIT_US");
+    }
+
+    #[test]
+    fn proven_synced_offset_never_passes_unsynced_retired_while_job_outstanding() {
+        let dir = TempDir::new().unwrap();
+        let mut wal = open_bg(dir.path(), 2_048);
+        for offset in 1..=5 {
+            wal.append_entry(&entry(offset)).unwrap();
+        }
+        let job = wal.take_idle_sync(Duration::ZERO).unwrap().unwrap();
+        let claimed = job.through;
+        wal.append_entry(&entry(6)).unwrap();
+        assert_eq!(wal.sync_stats().synced_through, 0);
+        wal.set_background_sync(false);
+        assert!(wal.sync().is_err());
+        job.run().unwrap();
+        wal.complete_sync(claimed, Ok(()));
+        assert_eq!(wal.sync_stats().synced_through, claimed);
+        wal.sync().unwrap();
+        assert_eq!(wal.sync_stats().synced_through, 6);
+    }
+}
+
+#[cfg(test)]
+mod wal_tailer {
+    use super::*;
+    use crate::partition::{generation_from_str, DurablePartition};
+    use volts_model::{OrderRow, StateMutation};
+
+    use tempfile::TempDir;
+
+    fn write_rows(part: &mut DurablePartition, range: std::ops::Range<u64>) {
+        for i in range {
+            let row = OrderRow {
+                key: format!("k{}", i % 5),
+                region: "EMEA".into(),
+                status: "WORKING".into(),
+                filled: Some(i as i64),
+            };
+            part.durable_write(StateMutation::Replace(row), "test", 1, i + 1, i, i)
+                .expect("write");
+        }
+    }
+
+    #[test]
+    fn wal_tailer_reuses_segment_handle_across_polls() {
+        let dir = TempDir::new().expect("tmpdir");
+        let gen = generation_from_str("tail-reuse");
+        let mut part = DurablePartition::open(dir.path(), gen).expect("open");
+        write_rows(&mut part, 0..8);
+        let mut tail = WalTailer::new(dir.path(), 0);
+        assert!(!tail.segment_lease_valid());
+        let first = tail.poll(3).expect("poll");
+        assert_eq!(first.len(), 3);
+        assert!(tail.segment_lease_valid());
+        let stats_after_first = tail.io_stats();
+        let second = tail.poll(3).expect("poll2");
+        assert_eq!(second.len(), 3);
+        let stats_after_second = tail.io_stats();
+        assert_eq!(
+            stats_after_second.opens, stats_after_first.opens,
+            "segment file stayed open across polls"
+        );
+        assert!(
+            stats_after_second.seeks <= stats_after_first.seeks + 1,
+            "second poll should not reopen from segment start"
+        );
+    }
+
+    #[test]
+    fn wal_tailer_next_full_preserves_partial_frame() {
+        let dir = TempDir::new().expect("tmpdir");
+        let gen = generation_from_str("tail-full");
+        let mut part = DurablePartition::open(dir.path(), gen).expect("open");
+        write_rows(&mut part, 0..20);
+        let mut tail = WalTailer::new(dir.path(), 0);
+        let mut out = String::new();
+        let budget = 1 << 20;
+        let n = tail
+            .poll_repl_envelope("orders", 1, 1, budget, &mut out)
+            .expect("one");
+        assert_eq!(n, 1);
+        let off = tail.last_offset();
+        let mut out2 = String::new();
+        let n2 = tail
+            .poll_repl_envelope("orders", 1, 50, budget, &mut out2)
+            .expect("rest");
+        assert!(n2 >= 1);
+        assert!(tail.last_offset() > off);
+    }
+
+    #[test]
+    fn wal_tailer_baseline_envelope_bytes() {
+        let dir = TempDir::new().expect("tmpdir");
+        let gen = generation_from_str("tail-env");
+        let mut part = DurablePartition::open(dir.path(), gen).expect("open");
+        write_rows(&mut part, 0..4);
+        let mut tail = WalTailer::new(dir.path(), 0);
+        let mut msg = String::new();
+        let n = tail
+            .poll_repl_envelope("orders", 7, 8, 1 << 20, &mut msg)
+            .expect("poll");
+        assert_eq!(n, 4);
+        assert!(msg.starts_with("{\"op\":\"REPL_ENTRIES\",\"topic\":\"orders\""));
+        assert!(msg.ends_with("]}"));
+        tail.poll_repl_envelope("orders", 7, 8, 1 << 20, &mut msg)
+            .expect("same topic");
+        assert_eq!(tail.io_stats().opens, 1);
+    }
+}
+
+#[cfg(test)]
+mod wal_entry_encode_tests {
+    use super::*;
+    use crate::format::{EncodedJson, EntryHead};
+    use serde::de::Error as _;
+    use tempfile::TempDir;
+    use volts_model::{OrderRow, StateMutation};
+
+    fn entry_ref<'a>(
+        owned: &'a JournalEntry,
+        payload: Option<&'a EncodedJson>,
+    ) -> JournalEntryRef<'a> {
+        JournalEntryRef {
+            head: EntryHead {
+                offset: owned.offset,
+                ingest_ns: owned.ingest_ns,
+                event_ns: owned.event_ns,
+                producer_id: &owned.producer_id,
+                producer_seq: owned.producer_seq,
+                request_digest: &owned.request_digest,
+                mutation: &owned.mutation,
+                outcome: &owned.outcome,
+            },
+            payload,
+            prev_version: owned.prev_version,
+            expire_at_ns: owned.expire_at_ns,
+        }
+    }
+
+    fn replace_row(key: &str, filled: Option<i64>) -> StateMutation {
+        StateMutation::Replace(OrderRow {
+            key: key.into(),
+            region: "EMEA".into(),
+            status: "WORKING".into(),
+            filled,
+        })
+    }
+
+    fn reference_bytes(entry: &JournalEntryRef<'_>) -> Vec<u8> {
+        let mut out = Vec::new();
+        entry.encode_into(&mut out).unwrap();
+        out
+    }
+
+    fn specialized_bytes(entry: &JournalEntryRef<'_>) -> Vec<u8> {
+        let mut out = Vec::new();
+        encode_wal_entry_ref(entry, WalEntryEncoding::Specialized, &mut out).unwrap();
+        out
+    }
+
+    fn assert_specialized_matches_reference(entry: &JournalEntryRef<'_>) {
+        assert_eq!(
+            specialized_bytes(entry),
+            reference_bytes(entry),
+            "byte mismatch for offset {}",
+            entry.head.offset
+        );
+    }
+
+    #[test]
+    fn t09_canonical_fixture_matches_reference_oracle() {
+        let doc = EncodedJson::already_checked(r#"{"px":125}"#.into());
+        let owned = JournalEntry {
+            offset: 9,
+            ingest_ns: 1,
+            event_ns: 2,
+            producer_id: "broker".into(),
+            producer_seq: 3,
+            request_digest: String::new(),
+            mutation: replace_row("K0", None),
+            outcome: JournalOutcome::Applied { row: None },
+            payload: Some(serde_json::from_str(doc.as_str()).unwrap()),
+            prev_version: Some(0),
+            expire_at_ns: None,
+        };
+        let entry = entry_ref(&owned, Some(&doc));
+        let expected = concat!(
+            r#"{"offset":9,"ingest_ns":1,"event_ns":2,"producer_id":"broker","#,
+            r#""producer_seq":3,"request_digest":"","mutation":{"Replace":{"key":"K0","#,
+            r#""region":"EMEA","status":"WORKING"}},"outcome":{"applied":{"row":null}},"#,
+            r#""payload":{"px":125},"prev_version":0}"#
+        );
+        assert_eq!(specialized_bytes(&entry), expected.as_bytes());
+        assert_specialized_matches_reference(&entry);
+    }
+
+    #[test]
+    fn t09_optional_field_combinations_match_reference() {
+        let doc = EncodedJson::encode(&serde_json::json!({"px": 1.25})).unwrap();
+        for (payload, prev_version, expire_at_ns) in [
+            (Some(&doc), Some(4_u64), Some(5_u64)),
+            (None, Some(4), None),
+            (None, None, Some(5)),
+            (None, None, None),
+            (Some(&doc), None, None),
+            (Some(&doc), Some(0), None),
+            (None, Some(u64::MAX), None),
+            (Some(&doc), None, Some(u64::MAX)),
+        ] {
+            let owned = JournalEntry {
+                offset: 7,
+                ingest_ns: 1,
+                event_ns: 2,
+                producer_id: "broker".into(),
+                producer_seq: 3,
+                request_digest: String::new(),
+                mutation: replace_row("K\"\\/\n", Some(-1)),
+                outcome: JournalOutcome::Applied { row: None },
+                payload: payload.map(|d| serde_json::from_str(d.as_str()).unwrap()),
+                prev_version,
+                expire_at_ns,
+            };
+            let entry = entry_ref(&owned, payload);
+            assert_specialized_matches_reference(&entry);
+            let back: JournalEntry = serde_json::from_slice(&specialized_bytes(&entry)).unwrap();
+            let owned: JournalEntry = serde_json::from_slice(&reference_bytes(&entry)).unwrap();
+            assert_eq!(back, owned);
+        }
+    }
+
+    #[test]
+    fn t09_filled_extremes_and_fallback_shapes() {
+        for filled in [Some(0), Some(-1), Some(i64::MIN), Some(i64::MAX)] {
+            let owned = JournalEntry {
+                offset: 1,
+                ingest_ns: 1,
+                event_ns: 2,
+                producer_id: "broker".into(),
+                producer_seq: 3,
+                request_digest: String::new(),
+                mutation: replace_row("k", filled),
+                outcome: JournalOutcome::Applied { row: None },
+                payload: None,
+                prev_version: None,
+                expire_at_ns: None,
+            };
+            assert_specialized_matches_reference(&entry_ref(&owned, None));
+        }
+        for mutation in [
+            StateMutation::Delete { key: "k".into() },
+            StateMutation::ReplaceIf {
+                row: OrderRow::default(),
+                expected_version: None,
+            },
+        ] {
+            let owned = JournalEntry {
+                offset: 2,
+                ingest_ns: 1,
+                event_ns: 2,
+                producer_id: "p".into(),
+                producer_seq: 1,
+                request_digest: String::new(),
+                mutation,
+                outcome: JournalOutcome::Applied { row: None },
+                payload: None,
+                prev_version: None,
+                expire_at_ns: None,
+            };
+            assert_specialized_matches_reference(&entry_ref(&owned, None));
+        }
+    }
+
+    #[test]
+    fn t09_seeded_records_reference_parity() {
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut next = || {
+            seed ^= seed << 7;
+            seed ^= seed >> 9;
+            seed
+        };
+        for i in 0..5_000 {
+            let use_fallback = i % 5 == 0;
+            let mutation = if use_fallback {
+                StateMutation::Delete {
+                    key: format!("k{i}"),
+                }
+            } else {
+                replace_row(
+                    &format!("key-{i}"),
+                    match next() % 4 {
+                        0 => None,
+                        1 => Some(0),
+                        2 => Some(-(next() as i64 % 1000)),
+                        _ => Some(next() as i64 % 10_000),
+                    },
+                )
+            };
+            let outcome = if i % 17 == 0 {
+                JournalOutcome::Rejected { code: "x".into() }
+            } else {
+                JournalOutcome::Applied { row: None }
+            };
+            let doc = if next() % 3 == 0 {
+                Some(
+                    EncodedJson::encode(&serde_json::json!({
+                        "n": next(),
+                        "s": format!("v{}", next() % 7),
+                    }))
+                    .unwrap(),
+                )
+            } else {
+                None
+            };
+            let owned = JournalEntry {
+                offset: i + 10,
+                ingest_ns: 1,
+                event_ns: 2,
+                producer_id: "broker".into(),
+                producer_seq: 3,
+                request_digest: String::new(),
+                mutation,
+                outcome,
+                payload: doc
+                    .as_ref()
+                    .map(|d| serde_json::from_str(d.as_str()).unwrap()),
+                prev_version: (next() % 3 != 1).then_some(next()),
+                expire_at_ns: (next() % 5 == 0).then_some(next()),
+            };
+            assert_specialized_matches_reference(&entry_ref(&owned, doc.as_ref()));
+        }
+    }
+
+    #[test]
+    fn t09_wal_round_trip_and_scanners_match_reference_appends() {
+        let dir = TempDir::new().unwrap();
+        let doc = EncodedJson::encode(&serde_json::json!({"tags": ["a", "b"]})).unwrap();
+
+        let mut ref_wal = JournalWriter::open_or_create(dir.path(), [3; 16], 0, 0).unwrap();
+        ref_wal.set_wal_entry_encoding(WalEntryEncoding::Reference);
+        let mut spec_wal =
+            JournalWriter::open_or_create(dir.path().join("spec"), [3; 16], 0, 0).unwrap();
+        spec_wal.set_wal_entry_encoding(WalEntryEncoding::Specialized);
+
+        for offset in 1..=32 {
+            let mutation = replace_row(&format!("K{offset}"), Some(offset as i64));
+            let entry = JournalEntryRef {
+                head: EntryHead {
+                    offset,
+                    ingest_ns: offset * 10,
+                    event_ns: offset,
+                    producer_id: "broker",
+                    producer_seq: offset,
+                    request_digest: "",
+                    mutation: &mutation,
+                    outcome: &JournalOutcome::Applied { row: None },
+                },
+                payload: (offset % 3 != 0).then_some(&doc),
+                prev_version: (offset % 2 == 0).then_some(offset - 1),
+                expire_at_ns: None,
+            };
+            ref_wal.append_borrowed_entry(&entry).unwrap();
+            spec_wal.append_borrowed_entry(&entry).unwrap();
+        }
+        ref_wal.sync().unwrap();
+        spec_wal.sync().unwrap();
+
+        let ref_dir = dir.path();
+        let spec_dir = dir.path().join("spec");
+        let mut ref_seen = Vec::new();
+        scan_entries_after(ref_dir, 0, 100, |e| {
+            ref_seen.push((e.offset, e.clone()));
+            true
+        })
+        .unwrap();
+        let mut spec_seen = Vec::new();
+        scan_entries_after(&spec_dir, 0, 100, |e| {
+            spec_seen.push((e.offset, e.clone()));
+            true
+        })
+        .unwrap();
+        assert_eq!(ref_seen, spec_seen);
+
+        let mut text_seen = Vec::new();
+        scan_entries_after_text(&spec_dir, 0, 100, |e, doc, len| {
+            text_seen.push((e.offset, doc.map(str::to_owned), len));
+            true
+        })
+        .unwrap();
+        assert_eq!(text_seen.len(), ref_seen.len());
+    }
+
+    #[test]
+    fn t09_torn_tail_and_recovery_parity_with_reference_wal() {
+        let dir = TempDir::new().unwrap();
+        let mutation = replace_row("K0", None);
+        let entry = JournalEntryRef {
+            head: EntryHead {
+                offset: 1,
+                ingest_ns: 1,
+                event_ns: 1,
+                producer_id: "p",
+                producer_seq: 1,
+                request_digest: "",
+                mutation: &mutation,
+                outcome: &JournalOutcome::Applied { row: None },
+            },
+            payload: None,
+            prev_version: None,
+            expire_at_ns: None,
+        };
+        let mut wal = JournalWriter::open_or_create(dir.path(), [5; 16], 0, 0).unwrap();
+        wal.set_wal_entry_encoding(WalEntryEncoding::Specialized);
+        wal.append_borrowed_entry(&entry).unwrap();
+        wal.sync().unwrap();
+        drop(wal);
+
+        let (last, cursor) = scan_entries_after_cursor(dir.path(), None, 0, 4, |_| true).unwrap();
+        assert_eq!(last, 1);
+        let payload_len = specialized_bytes(&entry).len();
+        for extra in 1..=7 {
+            check_resumed_visitor_torn_tail(dir.path(), &cursor, payload_len + extra);
+        }
+
+        let mut store = OwnerStore::default();
+        let stats = replay_dir(dir.path(), &mut store, 0).unwrap();
+        assert_eq!(stats.entries, 1);
+        assert!(!stats.torn_tail);
+        assert_eq!(stats.last_offset, 1);
+    }
+
+    fn check_resumed_visitor_torn_tail(dir: &Path, cursor: &WalScanCursor, chunk: usize) {
+        let mut seen = Vec::new();
+        let (last, _) =
+            scan_entries_after_cursor_chunk(dir, Some(cursor.clone()), 0, 3, chunk, |e| {
+                seen.push(e.offset);
+                true
+            })
+            .unwrap();
+        assert_eq!(seen, [1]);
+        assert_eq!(last, 1);
+    }
+
+    #[test]
+    fn t09_encode_error_does_not_poison_prior_record() {
+        let dir = TempDir::new().unwrap();
+        let mut wal = JournalWriter::open_or_create(dir.path(), [1; 16], 0, 0).unwrap();
+        wal.set_wal_entry_encoding(WalEntryEncoding::Specialized);
+        let ok = replace_row("a", None);
+        let good = JournalEntryRef {
+            head: EntryHead {
+                offset: 1,
+                ingest_ns: 1,
+                event_ns: 1,
+                producer_id: "p",
+                producer_seq: 1,
+                request_digest: "",
+                mutation: &ok,
+                outcome: &JournalOutcome::Applied { row: None },
+            },
+            payload: None,
+            prev_version: None,
+            expire_at_ns: None,
+        };
+        wal.append_borrowed_entry(&good).unwrap();
+
+        let err = wal
+            .append_with(2, |out| {
+                out.push(b'{');
+                Err(serde_json::Error::custom("stop"))
+            })
+            .unwrap_err();
+        assert!(err.to_string().contains("stop"));
+
+        wal.append_borrowed_entry(&JournalEntryRef {
+            head: EntryHead {
+                offset: 3,
+                ingest_ns: 1,
+                event_ns: 1,
+                producer_id: "p",
+                producer_seq: 3,
+                request_digest: "",
+                mutation: &ok,
+                outcome: &JournalOutcome::Applied { row: None },
+            },
+            payload: None,
+            prev_version: None,
+            expire_at_ns: None,
+        })
+        .unwrap();
+        wal.sync().unwrap();
+
+        let mut offsets = Vec::new();
+        scan_entries_after(dir.path(), 0, 10, |e| {
+            offsets.push(e.offset);
+            true
+        })
+        .unwrap();
+        assert_eq!(offsets, vec![1, 3]);
+    }
 }
 
 /// Observations from a recovery scan. The last decoded offset can lie

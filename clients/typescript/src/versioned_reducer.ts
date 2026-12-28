@@ -49,7 +49,8 @@ interface Held {
  * that key, holds its frames (byte-bounded), and asks for one key repair.
  */
 export class VersionedSnapshotEpoch extends SnapshotEpoch {
-  private readonly versions = new Map<string, bigint>();
+  private versions = new Map<string, bigint>();
+  private stagedVersions = new Map<string, bigint>();
   private readonly paused = new Set<string>();
   private readonly repaired = new Set<string>();
   private readonly pending = new Map<string, Held[]>();
@@ -90,16 +91,29 @@ export class VersionedSnapshotEpoch extends SnapshotEpoch {
     if (!this.acceptDseq(msg)) {
       return;
     }
-    if (op === "ROWS" || op === "SNAPSHOT_END") {
-      super.applyCurrent(msg);
-      if (op === "SNAPSHOT_END" && this.isComplete()) {
-        this.versions.clear();
-        for (const [key, row] of this.rows) {
+    if (op === "ROWS") {
+      if (Number(msg.epoch) === this.snapshotEpoch()) {
+        for (const row of msg.rows ?? []) {
+          if (!row.key) {
+            continue;
+          }
           const v = parseVersion(row.version);
           if (v !== undefined) {
-            this.versions.set(key, v);
+            this.stagedVersions.set(row.key, v);
+          } else {
+            this.stagedVersions.delete(row.key);
           }
         }
+      }
+      super.applyCurrent(msg);
+      return;
+    }
+    if (op === "SNAPSHOT_END") {
+      super.applyCurrent(msg);
+      if (this.isComplete()) {
+        const published = this.stagedVersions;
+        this.stagedVersions = new Map();
+        this.versions = published;
       }
       return;
     }
@@ -134,6 +148,7 @@ export class VersionedSnapshotEpoch extends SnapshotEpoch {
 
   private reset(): void {
     this.versions.clear();
+    this.stagedVersions = new Map();
     this.paused.clear();
     this.repaired.clear();
     this.pending.clear();

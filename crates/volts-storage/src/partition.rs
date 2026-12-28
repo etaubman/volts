@@ -20,7 +20,10 @@ use crate::failpoint::{check, FailPoint};
 use crate::format::{
     EncodedJson, EntryExtras, EntryHead, JournalEntry, JournalEntryRef, JournalOutcome, Manifest,
 };
-use crate::journal::{apply_entry_to_store, replay_dir_visit, scan_entries_after, JournalWriter};
+use crate::journal::{
+    apply_entry_to_store, replay_dir_visit, scan_entries_after, scan_entries_after_cursor,
+    JournalWriter, WalScanCursor,
+};
 use crate::producer::{ProducerKey, ProducerLedger, ProducerLookup, ProducerOutcome};
 
 /// Local progress in increasing order. [`Self::satisfies`] relies on this
@@ -67,7 +70,7 @@ impl ReceiptLevel {
     pub fn for_wal_offset(stats: &crate::journal::WalSyncStats, offset: u64) -> Self {
         if stats.synced_through >= offset {
             Self::Durable
-        } else if stats.appended_through >= offset {
+        } else if stats.written_through >= offset {
             Self::Written
         } else {
             Self::Applied
@@ -192,12 +195,13 @@ impl DurablePartition {
             Some(x) => x,
             None => rebuild_extras(&dir, &checkpoints, cut)?,
         };
-        let stats = replay_dir_visit(&dir, &mut store, cut, |entry, doc| {
+        let replayed = replay_dir_visit(&dir, &mut store, cut, |entry, doc| {
             extras.apply_text(entry, doc)
         })?;
+        let stats = replayed.stats;
         // Opened after replay so a segment created here names the true next offset.
         let start = store.committed_offset().max(cut).max(stats.last_offset);
-        let journal = JournalWriter::open_or_create(&dir, generation, 0, start)?;
+        let journal = JournalWriter::open_with_resume(&dir, generation, 0, start, replayed.resume)?;
         if stats.quarantined {
             recovery_status = "quarantined_interior".into();
         } else if let Some(offset) = stats.missing_after {
@@ -256,7 +260,8 @@ impl DurablePartition {
         extras: &RowExtras,
     ) -> Result<(), DurableError> {
         let cut = store.committed_offset();
-        let path = write_checkpoint_with_high_water(&self.dir, store, &[], Some(extras), cut)?;
+        let written = write_checkpoint_with_high_water(&self.dir, store, &[], Some(extras), cut)?;
+        let path = written.path;
         self.journal.restart_at(cut)?;
         let file_name = path
             .file_name()
@@ -352,8 +357,29 @@ impl DurablePartition {
         self.journal.sync_behind()
     }
 
+    /// Whether a background sync job could be claimed now (without claiming it).
+    pub fn wal_idle_sync_due(&self, max_wait: std::time::Duration) -> bool {
+        self.journal.idle_sync_due(max_wait)
+    }
+
     pub fn wal_sync_stats(&self) -> crate::journal::WalSyncStats {
         self.journal.sync_stats()
+    }
+
+    /// Record strict durable demand for installed offsets not yet synced.
+    pub fn note_strict_wal_demand(&mut self, max_offset: u64, count: u64) -> bool {
+        self.journal.note_strict_demand(max_offset, count)
+    }
+
+    /// The change token of the same snapshot as `wal_receipt_progress`.
+    /// This is not a watermark and cannot classify an offset.
+    pub fn wal_receipt_version(&self) -> u64 {
+        self.journal.receipt_progress_version()
+    }
+
+    /// WAL watermarks for classifying receipts while the partition lock is held.
+    pub fn wal_receipt_progress(&self) -> crate::journal::WalReceiptProgress {
+        self.journal.receipt_progress_snapshot()
     }
 
     pub fn flush_wal(&mut self) -> Result<(), DurableError> {
@@ -454,7 +480,11 @@ impl DurablePartition {
                 "durable_write_entry is unavailable in journal-only mode",
             ));
         }
-        let digest = ProducerLedger::digest_mutation(&mutation);
+        let digest = if producer_id.starts_with(crate::extras::CLIENT_PRODUCER_PREFIX) {
+            ProducerLedger::digest_mutation(&mutation)
+        } else {
+            String::new()
+        };
         let key = ProducerKey {
             producer_id: producer_id.into(),
             session_epoch,
@@ -579,6 +609,38 @@ impl DurablePartition {
         ingest_ns: u64,
         event_ns: u64,
     ) -> Result<WriteAck, DurableError> {
+        self.append_applied_journal(
+            offset,
+            mutation,
+            extras,
+            producer_id,
+            session_epoch,
+            sequence,
+            ingest_ns,
+            event_ns,
+            None,
+        )?;
+        Ok(WriteAck {
+            offset,
+            level: ReceiptLevel::for_wal_offset(&self.wal_sync_stats(), offset),
+        })
+    }
+
+    /// Journal-only append without building a [`WriteAck`]. Callers that compute receipt
+    /// level separately (the broker inside a WAL batch) should use this path.
+    #[allow(clippy::too_many_arguments)]
+    pub fn append_applied_journal(
+        &mut self,
+        offset: u64,
+        mutation: &StateMutation,
+        extras: &EntryExtras,
+        producer_id: &str,
+        session_epoch: u64,
+        sequence: u64,
+        ingest_ns: u64,
+        event_ns: u64,
+        precomputed_request_digest: Option<&str>,
+    ) -> Result<(), DurableError> {
         if !self.journal_only {
             return Err(journal_only_error(
                 "append_applied requires journal-only mode",
@@ -608,6 +670,19 @@ impl DurablePartition {
             }
             (None, None, None) => None,
         };
+        let computed_digest;
+        let request_digest: &str = if producer_id.starts_with(crate::extras::CLIENT_PRODUCER_PREFIX)
+        {
+            match precomputed_request_digest {
+                Some(d) => d,
+                None => {
+                    computed_digest = ProducerLedger::digest_mutation(mutation);
+                    &computed_digest
+                }
+            }
+        } else {
+            ""
+        };
         let entry = JournalEntryRef {
             head: EntryHead {
                 offset,
@@ -615,7 +690,7 @@ impl DurablePartition {
                 event_ns,
                 producer_id,
                 producer_seq: sequence,
-                request_digest: "",
+                request_digest,
                 mutation,
                 outcome: &JournalOutcome::Applied { row: None },
             },
@@ -646,10 +721,7 @@ impl DurablePartition {
                 ));
             }
         }
-        Ok(WriteAck {
-            offset,
-            level: ReceiptLevel::for_wal_offset(&self.wal_sync_stats(), offset),
-        })
+        Ok(())
     }
 
     /// Hold appended entries in memory until [`DurablePartition::write_buffered`] so a run
@@ -731,6 +803,7 @@ impl DurablePartition {
             extras: None,
             high_water: self.ledger.export_high_water(),
             cut: self.store.committed_offset(),
+            wal_cursor: None,
         }
     }
 
@@ -854,6 +927,7 @@ pub struct CheckpointJob {
     extras: Option<RowExtras>,
     high_water: Vec<(ProducerKey, u64)>,
     pub cut: u64,
+    wal_cursor: Option<WalScanCursor>,
 }
 
 /// Newest readable checkpoint in `dir` with its extras filled in (rebuilt from the WAL
@@ -879,10 +953,12 @@ pub fn rebuild_shadow(dir: &Path) -> Result<ShadowState, DurableError> {
         Some(body) => ShadowState {
             store: body.store,
             extras: body.extras,
+            wal_cursor: None,
         },
         None => ShadowState {
             store: OwnerStore::default(),
             extras: Some(RowExtras::default()),
+            wal_cursor: None,
         },
     })
 }
@@ -917,6 +993,7 @@ fn rebuild_extras(
 pub struct ShadowState {
     pub store: OwnerStore,
     pub extras: Option<RowExtras>,
+    pub wal_cursor: Option<WalScanCursor>,
 }
 
 /// Cut metadata for a checkpoint built from a shadow store (see [`shadow_checkpoint_job`]).
@@ -937,22 +1014,26 @@ pub fn shadow_checkpoint_job(
     let ShadowState {
         store: mut shadow,
         mut extras,
+        wal_cursor,
     } = shadow;
     // A checkpoint needs rows, versions and extras; replay history comes from the WAL.
     if shadow.keeps_history() {
         shadow.disable_history();
     }
     let from = shadow.committed_offset();
+    let mut next_cursor = wal_cursor.filter(|c| c.last_offset == from);
     if from < cut.cut {
-        scan_entries_after(&cut.dir, from, cut.cut, |entry| {
-            if matches!(entry.outcome, JournalOutcome::Applied { .. }) {
-                apply_entry_to_store(&mut shadow, &entry);
-                if let Some(x) = extras.as_mut() {
-                    x.apply(&entry);
+        let (_, cursor) =
+            scan_entries_after_cursor(&cut.dir, next_cursor.take(), from, cut.cut, |entry| {
+                if matches!(entry.outcome, JournalOutcome::Applied { .. }) {
+                    apply_entry_to_store(&mut shadow, &entry);
+                    if let Some(x) = extras.as_mut() {
+                        x.apply(&entry);
+                    }
                 }
-            }
-            true
-        })?;
+                true
+            })?;
+        next_cursor = Some(cursor);
     }
     shadow.prune_history_before(cut.floor);
     let reached = shadow.committed_offset();
@@ -968,6 +1049,7 @@ pub fn shadow_checkpoint_job(
         extras,
         high_water: cut.high_water,
         cut: cut.cut,
+        wal_cursor: next_cursor,
     })
 }
 
@@ -987,21 +1069,22 @@ impl CheckpointJob {
     /// lock. The owner still needs to call [`DurablePartition::install_checkpoint`]
     /// or [`DurablePartition::finish_checkpoint`] to update its bookkeeping.
     pub fn write(&self) -> Result<WrittenCheckpoint, DurableError> {
-        let path = write_checkpoint_with_high_water(
+        let written = write_checkpoint_with_high_water(
             &self.dir,
             &self.store,
             &self.high_water,
             self.extras.as_ref(),
             self.cut,
         )?;
-        let file_name = path
+        let file_name = written
+            .path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| format!("checkpoint-{}.snap", self.cut));
         Ok(WrittenCheckpoint {
             cut: self.cut,
             file_name,
-            digest: self.store.state_digest(),
+            digest: written.digest,
             has_extras: self.extras.is_some(),
         })
     }
@@ -1011,6 +1094,7 @@ impl CheckpointJob {
         ShadowState {
             store: self.store,
             extras: self.extras,
+            wal_cursor: self.wal_cursor,
         }
     }
 }
@@ -1130,6 +1214,28 @@ mod tests {
             part.durable_write(StateMutation::Replace(row), "test", 1, i + 1, i, i)
                 .expect("write");
         }
+    }
+
+    #[test]
+    fn wal_tailer_builds_repl_envelope_and_resumes_live_tail() {
+        let dir = TempDir::new().expect("tmpdir");
+        let gen = generation_from_str("repl-env");
+        let mut part = DurablePartition::open(dir.path(), gen).expect("open");
+        write_rows(&mut part, 0..3);
+        let mut tail = crate::journal::WalTailer::new(dir.path(), 0);
+        let mut msg = String::new();
+        let n = tail
+            .poll_repl_envelope("orders", 1, 8, 1 << 20, &mut msg)
+            .expect("poll");
+        assert_eq!(n, 3);
+        assert!(msg.starts_with("{\"op\":\"REPL_ENTRIES\""));
+        write_rows(&mut part, 3..5);
+        msg.clear();
+        let n2 = tail
+            .poll_repl_envelope("orders", 1, 8, 1 << 20, &mut msg)
+            .expect("poll2");
+        assert_eq!(n2, 2);
+        assert_eq!(tail.last_offset(), 5);
     }
 
     #[test]
@@ -1476,6 +1582,49 @@ mod tests {
         }
     }
 
+    fn assert_wal_receipt_version_matches_progress(part: &DurablePartition) {
+        let progress = part.wal_receipt_progress();
+        assert_eq!(
+            part.wal_receipt_version(),
+            progress.version,
+            "token must match snapshot version (synced_through={})",
+            progress.stats.synced_through
+        );
+    }
+
+    #[test]
+    fn wal_receipt_version_tracks_receipt_progress_token() {
+        let dir = TempDir::new().expect("tmpdir");
+        let gen = generation_from_str("wal-receipt-ver");
+        let mut part = DurablePartition::open(dir.path(), gen).expect("open");
+        assert_wal_receipt_version_matches_progress(&part);
+
+        write_rows(&mut part, 0..5);
+        assert_wal_receipt_version_matches_progress(&part);
+
+        part.set_wal_segment_bytes(400);
+        write_rows(&mut part, 5..25);
+        assert_wal_receipt_version_matches_progress(&part);
+
+        part.flush_wal().expect("flush");
+        assert_wal_receipt_version_matches_progress(&part);
+
+        part.configure_group_commit(64 * 1024 * 1024);
+        part.set_background_wal_sync(true);
+        write_n(&mut part, 25, 5, 64);
+        let job = part
+            .take_idle_wal_sync(std::time::Duration::ZERO)
+            .unwrap()
+            .expect("owed");
+        assert_wal_receipt_version_matches_progress(&part);
+        job.run().unwrap();
+        part.complete_wal_sync(job.through, Ok(()));
+        assert_wal_receipt_version_matches_progress(&part);
+
+        part.fence_wal("unit-test".into());
+        assert_wal_receipt_version_matches_progress(&part);
+    }
+
     #[test]
     fn background_wal_sync_tracks_submitted_and_synced_offsets() {
         let dir = TempDir::new().expect("tmpdir");
@@ -1500,23 +1649,17 @@ mod tests {
         // A delayed job lets unsynced bytes cross the backstop: the writer syncs inline.
         write_n(&mut part, 5, 40, 1_024);
         let stats = part.wal_sync_stats();
-        assert!(stats.inline_syncs >= 1, "{stats:?}");
-        let inline_through = stats.synced_through;
-        assert!(inline_through > 3, "{stats:?}");
+        assert_eq!(
+            (stats.synced_through, stats.inline_syncs),
+            (0, 0),
+            "inline must not overtake background job holding retired segments"
+        );
         job.run().unwrap();
         part.complete_wal_sync(job.through, Ok(()));
         let stats = part.wal_sync_stats();
-        assert_eq!(
-            stats.synced_through, inline_through,
-            "a late job never moves synced back"
-        );
+        assert_eq!(stats.synced_through, 3);
         assert!(!stats.in_flight);
-        if inline_through < 45 {
-            let rest = part.take_idle_wal_sync(now).unwrap().expect("tail owed");
-            assert_eq!(rest.through, 45);
-            rest.run().unwrap();
-            part.complete_wal_sync(rest.through, Ok(()));
-        }
+        part.flush_wal().unwrap();
         assert_eq!(part.wal_sync_stats().synced_through, 45);
         assert!(
             part.take_idle_wal_sync(now).unwrap().is_none(),
@@ -1611,6 +1754,35 @@ mod tests {
     }
 
     #[test]
+    fn recovery_resume_hands_off_valid_tail_to_journal_open() {
+        let dir = TempDir::new().expect("tmpdir");
+        let gen = generation_from_str("resume");
+        let mut part = DurablePartition::open(dir.path(), gen).expect("open");
+        write_rows(&mut part, 0..40);
+        part.flush_wal().expect("flush");
+        let digest = part.state_digest();
+        drop(part);
+
+        let mut store = OwnerStore::default();
+        let replayed =
+            crate::journal::replay_dir_visit(dir.path(), &mut store, 0, |_, _| {}).expect("replay");
+        let resume = replayed.resume.expect("resume");
+        crate::journal::JournalWriter::open_with_resume(
+            dir.path(),
+            gen,
+            0,
+            store.committed_offset(),
+            Some(resume),
+        )
+        .expect("open_with_resume");
+        let mut part = DurablePartition::open(dir.path(), gen).expect("reopen");
+        assert_eq!(part.state_digest(), digest);
+        assert_eq!(part.committed_offset(), 40);
+        write_rows(&mut part, 40..45);
+        assert_eq!(part.committed_offset(), 45);
+    }
+
+    #[test]
     fn restart_recovers_from_checkpoint_and_journal() {
         let dir = TempDir::new().expect("tmpdir");
         let gen = generation_from_str("recover");
@@ -1642,5 +1814,195 @@ mod tests {
         let restored = DurablePartition::open(dir.path(), gen).expect("reopen");
         assert_eq!(restored.store.committed_offset(), offset);
         assert_eq!(restored.state_digest(), digest);
+    }
+
+    #[test]
+    fn wal_scan_cursor_agrees_with_full_scan_at_many_chunk_sizes() {
+        let dir = TempDir::new().expect("tmpdir");
+        let gen = generation_from_str("wal-chunk-scan");
+        let mut part = DurablePartition::open(dir.path(), gen).expect("open");
+        write_rows(&mut part, 0..24);
+        part.flush_wal().expect("flush");
+        let through = part.committed_offset();
+        let mut oracle_offsets = Vec::new();
+        crate::journal::scan_entries_after(dir.path(), 0, through, |e| {
+            oracle_offsets.push(e.offset);
+            true
+        })
+        .expect("oracle");
+
+        for chunk in [1_usize, 7, 48, 255, 256, 257, 1024, 256 * 1024] {
+            let mut seen = Vec::new();
+            let (last, cursor) = crate::journal::scan_entries_after_cursor_chunk(
+                dir.path(),
+                None,
+                0,
+                through,
+                chunk,
+                |e| {
+                    seen.push(e.offset);
+                    true
+                },
+            )
+            .expect("chunked");
+            assert_eq!(last, through, "chunk {chunk}");
+            assert_eq!(seen, oracle_offsets, "chunk {chunk}");
+            assert_eq!(
+                cursor.last_offset, through,
+                "cursor last_offset at chunk {chunk}"
+            );
+            assert!(cursor.segment.is_file(), "cursor segment at chunk {chunk}");
+        }
+    }
+
+    #[test]
+    fn wal_scan_reads_frames_larger_than_one_chunk() {
+        let dir = TempDir::new().expect("tmpdir");
+        let gen = generation_from_str("wal-big-frame");
+        let mut part = DurablePartition::open(dir.path(), gen).expect("open");
+        let blob = "x".repeat(300 * 1024);
+        let row = OrderRow {
+            key: "big".into(),
+            region: "EMEA".into(),
+            status: "WORKING".into(),
+            filled: Some(1),
+        };
+        part.durable_write_with_payload(
+            StateMutation::Replace(row),
+            Some(json!({ "blob": blob })),
+            "test",
+            1,
+            1,
+            0,
+            0,
+        )
+        .expect("write");
+        write_rows(&mut part, 1..8);
+        part.flush_wal().expect("flush");
+        let through = part.committed_offset();
+        let (last, _) = crate::journal::scan_entries_after_cursor_chunk(
+            dir.path(),
+            None,
+            0,
+            through,
+            256,
+            |_| true,
+        )
+        .expect("scan");
+        assert_eq!(last, through);
+    }
+
+    #[test]
+    fn wal_scan_visitor_stop_leaves_resumable_cursor() {
+        let dir = TempDir::new().expect("tmpdir");
+        let gen = generation_from_str("wal-stop");
+        let mut part = DurablePartition::open(dir.path(), gen).expect("open");
+        write_rows(&mut part, 0..20);
+        part.flush_wal().expect("flush");
+        let stop_at = 10u64;
+        let (last, cursor) = crate::journal::scan_entries_after_cursor_chunk(
+            dir.path(),
+            None,
+            0,
+            part.committed_offset(),
+            1,
+            |e| e.offset < stop_at,
+        )
+        .expect("first");
+        assert_eq!(
+            last, stop_at,
+            "last includes the record where visit returned false"
+        );
+        assert!(cursor.byte_pos >= 48);
+        let mut tail = Vec::new();
+        let (last2, cursor2) = crate::journal::scan_entries_after_cursor_chunk(
+            dir.path(),
+            None,
+            last - 1,
+            part.committed_offset(),
+            1,
+            |e| {
+                tail.push(e.offset);
+                true
+            },
+        )
+        .expect("resume");
+        assert_eq!(last2, part.committed_offset());
+        assert!(tail.iter().all(|&o| o >= stop_at));
+        assert_eq!(cursor2.last_offset, part.committed_offset());
+    }
+
+    #[test]
+    fn wal_scan_chunked_reads_survive_segment_rotation() {
+        let dir = TempDir::new().expect("tmpdir");
+        let gen = generation_from_str("wal-rotate-scan");
+        let mut part = DurablePartition::open(dir.path(), gen).expect("open");
+        part.set_wal_segment_bytes(512);
+        write_rows(&mut part, 0..40);
+        part.flush_wal().expect("flush");
+        assert!(
+            crate::journal::sorted_segments(dir.path())
+                .expect("segments")
+                .len()
+                > 1,
+            "rotation"
+        );
+        let through = part.committed_offset();
+        let mut oracle = Vec::new();
+        crate::journal::scan_entries_after(dir.path(), 0, through, |e| {
+            oracle.push(e.offset);
+            true
+        })
+        .expect("oracle");
+        let mut chunked = Vec::new();
+        let (last, _) =
+            crate::journal::scan_entries_after_cursor_chunk(dir.path(), None, 0, through, 1, |e| {
+                chunked.push(e.offset);
+                true
+            })
+            .expect("chunked");
+        assert_eq!(last, through);
+        assert_eq!(chunked, oracle);
+    }
+
+    #[test]
+    fn hundred_shadow_checkpoints_keep_wal_cursor_without_gaps() {
+        let dir = TempDir::new().expect("tmpdir");
+        let gen = generation_from_str("wal-100cp");
+        let mut part = DurablePartition::open(dir.path(), gen).expect("open");
+        let mut shadow = rebuild_shadow(dir.path()).expect("shadow");
+        let row = |k: u64| OrderRow {
+            key: format!("k{k}"),
+            region: "EMEA".into(),
+            status: "WORKING".into(),
+            filled: Some(k as i64),
+        };
+        for n in 0..100u64 {
+            for i in 0..5u64 {
+                let off = n * 5 + i;
+                part.durable_write(
+                    StateMutation::Replace(row(off)),
+                    "test",
+                    1,
+                    off + 1,
+                    off,
+                    off,
+                )
+                .expect("write");
+            }
+            let cut = part.begin_shadow_checkpoint();
+            let job = shadow_checkpoint_job(shadow, cut).expect("shadow job");
+            assert_eq!(job.cut, part.committed_offset());
+            assert_eq!(job.store.state_digest(), part.state_digest());
+            shadow = job.into_shadow();
+            assert!(
+                shadow.wal_cursor.is_some(),
+                "checkpoint {n} should carry wal cursor"
+            );
+            assert_eq!(
+                shadow.wal_cursor.as_ref().unwrap().last_offset,
+                shadow.store.committed_offset()
+            );
+        }
     }
 }

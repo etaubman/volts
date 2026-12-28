@@ -88,6 +88,14 @@ docker compose up --build
 
 Open [the console](http://127.0.0.1:8080), select **Live Stream** and inspect an order. Run `docker compose down` to remove the containers. For a local Vite setup, follow the [console guide](docs/console.md).
 
+## What's new in v0.0.0-f17
+
+- **Sorted viewports:** `SUBSCRIBE_VIEWPORT` and `MOVE_VIEWPORT` share incremental indexes and deliver overlap-preserving `VIEWPORT_DELTA` frames when you scroll a blotter window.
+- **Timed wire conflation:** `conflationScope:"replaceable_state"` (default 250 ms) coalesces replaceable updates on the wire, distinct from queue-full backpressure; fills, cancels and rejects bypass the window.
+- **Multi-topic subscriptions:** `topics[]` sets and `md.*` prefix expansion fan out partitioned market-data topics on one subscription.
+- **Strict pipelined receipts:** demand-driven WAL group sync lets you pipeline durable writes while honoring `receipt:"durable"` floors in order.
+- **Safer version guards:** blank or malformed `expectedVersion` and `baseVersion` values are rejected with `BAD_SCHEMA` instead of being treated as absent or zero.
+
 ## Learn more
 
 - [Run the user guide locally](docs/website.md) with search, screenshots and the interactive message lab.

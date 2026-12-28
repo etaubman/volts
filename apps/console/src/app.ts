@@ -3,7 +3,7 @@ import {
   type WireMessage,
   type WireRow,
   SnapshotEpoch,
-  windowStats,
+  allWindowStats,
   type TradeEvent,
 } from "@volts/client";
 import StoreWorker from "./worker?worker";
@@ -16,6 +16,15 @@ import {
   type MetricCategory,
 } from "./metrics_table.js";
 import { RingBuffer } from "./ring_buffer.js";
+import { collectNewestTapeMatches } from "./tape_collect.js";
+import { collectVisibleSowRows, normalizeSowGridQuery } from "./sow_grid.js";
+import { InspectorAutoRender } from "./inspector_schedule.js";
+import { ConsoleWorkerBridge } from "./worker_bridge.js";
+import {
+  formatSqlPageLabel,
+  sqlPageCount,
+  sqlPageSlice,
+} from "./sql_result_page.js";
 import { patchTableBody, sortRows, type SortDir } from "./table_patch.js";
 import {
   cycleThemeMode,
@@ -84,6 +93,8 @@ import { liveTapeCells } from "./tape_cells.js";
 const TAPE_CAP = 400;
 const WS_PRESETS_KEY = "volts-console-ws-presets";
 const WS_ACTIVE_KEY = "volts-console-ws-active";
+const VIEWS_PIN_KEY = "volts-console-views-pin";
+const JOINED_UI_LIMIT = 200;
 const adminBase = brokerConfig.adminBase;
 
 type TapeRow = {
@@ -140,6 +151,9 @@ export function bootConsole(): void {
   const sqlPresetChips = document.getElementById("sql-preset-chips")!;
   const sqlHead = document.getElementById("sql-result-head")!;
   const sqlResultBody = document.getElementById("sql-result-body")!;
+  const sqlPagePrev = document.getElementById("sql-page-prev") as HTMLButtonElement | null;
+  const sqlPageNext = document.getElementById("sql-page-next") as HTMLButtonElement | null;
+  const sqlPageStatus = document.getElementById("sql-page-status");
   const sqlHistory = document.getElementById("sql-history")!;
   const liveTapeBadge = document.getElementById("live-tape-badge");
   const sowLiveBadge = document.getElementById("sow-live-badge");
@@ -192,8 +206,25 @@ export function bootConsole(): void {
   const envPill = document.getElementById("env-pill")!;
 
   // The grid reads the local SnapshotEpoch synchronously. The worker runs a
-  // separate SDK reducer and sends progress back after processing each frame.
+  // separate SDK reducer and batches wire frames before reporting progress.
   const worker = new StoreWorker();
+  const workerBridge = new ConsoleWorkerBridge(worker, (stats) => {
+    statusEl.textContent = `live · rev ${stats.revision} · ${latencyMs}ms`;
+    statusEl.classList.add("ok");
+  });
+  const sowGridCellCache = new Map<string, string[]>();
+  let sowGridSearchNorm = "";
+  let sqlResultPage = 0;
+  let sqlResultGeneration = 0;
+  const inspectorAuto = new InspectorAutoRender(
+    (msg) => {
+      const theme = resolvedTheme(themeMode);
+      inspectorEl.innerHTML = renderInspectorBody(msg, theme);
+    },
+    () =>
+      !document.getElementById("inspector")?.classList.contains("closed") &&
+      !document.querySelector(".workspace")?.classList.contains("inspector-closed"),
+  );
   let sow = new SnapshotEpoch();
   let session: VoltsSession | undefined;
   const tapeBuffer = new RingBuffer<TapeRow>(TAPE_CAP);
@@ -241,6 +272,13 @@ export function bootConsole(): void {
   let lastMetricsOkAt: number | null = null;
   let adminFetchAbort: AbortController | null = null;
   let totalMsgsOnActiveTopic = 0;
+  let viewsPinRefresh = localStorage.getItem(VIEWS_PIN_KEY) === "1";
+  let viewsTopicGeneration = "";
+  let viewsFetchInflight: { topic: string; generation: string } | null = null;
+  let viewsAbort: AbortController | null = null;
+  let viewsLineageDelayed = false;
+  let tradeEventsRevision = 0;
+  let analyticsCache: { revision: number; text: string } | null = null;
 
   function brokerPathHealth(): BrokerPathHealth {
     return {
@@ -290,6 +328,9 @@ export function bootConsole(): void {
     latencyP99Samples.length = 0;
     lastMsgCount = 0;
     sow = new SnapshotEpoch();
+    workerBridge.reset();
+    sowGridCellCache.clear();
+    sowGridSearchNorm = "";
     wsLinkState = "connecting";
     if (clearEndpointDisplay) {
       statusEl.textContent = "connecting…";
@@ -302,21 +343,19 @@ export function bootConsole(): void {
     subscribersTableBody.innerHTML =
       '<tr><td colspan="7" class="empty-state">Subscribers loading…</td></tr>';
     policyEl.textContent = "Loading admin…";
-    joinLineageEl.textContent = "Loading views…";
+    joinLineageEl.textContent = "Views idle — open Views & Joins to activate";
+    viewsTopicGeneration = "";
+    viewsFetchInflight = null;
+    viewsAbort?.abort();
+    viewsAbort = null;
     paintClusterTopology();
     uiFlush.flushNow();
   }
 
-  worker.onmessage = (ev) => {
-    if (ev.data?.type === "stats") {
-      statusEl.textContent = `live · rev ${ev.data.revision} · ${latencyMs}ms`;
-      statusEl.classList.add("ok");
-    }
-  };
-
   // Both tapes share the inspector lookup. Paint the filtered live tape first
   // to rebuild the map, then add the overview's independent, unfiltered slice.
   const uiFlush = new BatchedFlush(() => {
+    workerBridge.commitStatsOnPaint();
     paintTape();
     if (!livePaused) {
       paintGrid();
@@ -336,6 +375,15 @@ export function bootConsole(): void {
     return `${adminBase}${path}`;
   }
 
+  function joinsPanelVisible(): boolean {
+    const panel = document.getElementById("panel-joins");
+    return !!panel && !panel.hidden && panel.classList.contains("active");
+  }
+
+  function shouldPollLiveViews(): boolean {
+    return joinsPanelVisible() || viewsPinRefresh;
+  }
+
   function showPanel(panelId: string): void {
     document.querySelectorAll(".view-panel").forEach((p) => {
       const el = p as HTMLElement;
@@ -346,14 +394,16 @@ export function bootConsole(): void {
     document.querySelectorAll(".nav-item").forEach((btn) => {
       btn.classList.toggle("active", btn.getAttribute("data-panel") === panelId);
     });
+    if (panelId === "panel-joins") {
+      void refreshViews();
+    }
   }
 
   function openInspector(): void {
     document.querySelector(".workspace")?.classList.remove("inspector-closed");
     document.getElementById("inspector")?.classList.remove("closed");
     if (lastInspectorMsg) {
-      const theme = resolvedTheme(themeMode);
-      inspectorEl.innerHTML = renderInspectorBody(lastInspectorMsg, theme);
+      inspectorAuto.renderIfVisible(lastInspectorMsg);
     } else {
       inspectorEl.innerHTML =
         '<p class="inspector-empty muted">Select a tape or SOW row to inspect payload JSON.</p>';
@@ -392,7 +442,7 @@ export function bootConsole(): void {
       paintBrokerHealth();
       paintOverviewChart();
       if (lastInspectorMsg) {
-        setInspector(lastInspectorMsg);
+        inspectorAuto.renderIfVisible(lastInspectorMsg);
       }
     });
     wireSystemThemeListener(() => {
@@ -652,17 +702,16 @@ export function bootConsole(): void {
   // older than the newest 120 events, even while the display is paused.
   function paintTape(): void {
     wireTapeDelegation();
-    const rows = tapeFrozen ?? tapeBuffer.toArray();
+    const source: RingBuffer<TapeRow> | TapeRow[] = tapeFrozen ?? tapeBuffer;
     const showProg = showProgress.checked;
     const streamQ = streamFilterInput?.value ?? "";
     tapeRowByKey.clear();
-    const filtered = rows.filter((r) => {
+    const slice = collectNewestTapeMatches(source, 120, (r) => {
       if (!showProg && r.op === "PROGRESS") {
         return false;
       }
       return streamMatchesFilter(r, streamQ);
     });
-    const slice = filtered.slice(-120);
     syncTapeRowKeys(slice);
     if (!slice.length) {
       const kind = classifyStreamEmpty({
@@ -702,47 +751,42 @@ export function bootConsole(): void {
     sowLiveBadge && (sowLiveBadge.textContent = livePaused ? "PAUSED" : "LIVE");
   }
 
-  function sowGridMatchesSearch(r: WireRow, query: string): boolean {
-    const q = query.trim().toLowerCase();
-    if (!q) {
-      return true;
-    }
-    const hay = `${r.key} ${r.data.region ?? ""} ${r.data.status ?? ""} ${r.data.desk ?? ""} ${r.data.filled ?? ""}`;
-    return hay.toLowerCase().includes(q);
-  }
-
   function paintGrid(): void {
     const searchQ = sowGridSearch?.value ?? "";
-    const allRows = Array.from(sow.rows.values()) as WireRow[];
-    const rows = allRows.filter((r) => sowGridMatchesSearch(r, searchQ));
+    const normQ = normalizeSowGridQuery(searchQ);
+    if (normQ !== sowGridSearchNorm) {
+      sowGridCellCache.clear();
+      sowGridSearchNorm = normQ;
+    }
     const subscriptionFilter = filterInput.value.trim();
-    if (!rows.length) {
+    const { visible } = collectVisibleSowRows(
+      sow.rows as Map<string, WireRow>,
+      normQ,
+      800,
+      (r) => [
+        escapeHtml(r.key),
+        escapeHtml(String(r.data.region ?? "")),
+        escapeHtml(String(r.data.status ?? "")),
+        escapeHtml(String(r.data.filled ?? "")),
+        cellOrDash(r.data.desk),
+      ],
+      selectedSowKey,
+      sowGridCellCache,
+    );
+    if (!visible.length) {
       const filterActive = Boolean(subscriptionFilter || searchQ.trim());
       const kind = classifyStreamEmpty({
         wsState: wsLinkState,
         hasMessagesOnTopic: totalMsgsOnActiveTopic > 0,
         filterActive,
-        sowRowCount: allRows.length,
+        sowRowCount: sow.rows.size,
         tableFilteredEmpty: true,
       });
       const filterLabel = subscriptionFilter || searchQ.trim();
       gridBody.innerHTML = streamEmptyRowHtml(5, kind, activeTopic, filterLabel);
       return;
     }
-    patchTableBody(
-      gridBody,
-      rows.slice(0, 800).map((r) => ({
-        key: r.key,
-        className: r.key === selectedSowKey ? "selected" : "",
-        cellsHtml: [
-          escapeHtml(r.key),
-          escapeHtml(String(r.data.region ?? "")),
-          escapeHtml(String(r.data.status ?? "")),
-          escapeHtml(String(r.data.filled ?? "")),
-          cellOrDash(r.data.desk),
-        ],
-      })),
-    );
+    patchTableBody(gridBody, visible);
   }
 
   if (!gridBody.dataset.wired) {
@@ -932,9 +976,10 @@ export function bootConsole(): void {
 
   function paintOverviewTapeTable(): void {
     wireOverviewTapeDelegation();
-    const source = tapeFrozen ?? tapeBuffer.toArray();
-    const tapeRows = buildOverviewTapeRows(source, 48);
-    syncTapeRowKeys(source.slice(-48));
+    const source: RingBuffer<TapeRow> | TapeRow[] = tapeFrozen ?? tapeBuffer;
+    const newest = Array.isArray(source) ? source.slice(-48) : source.newestChronological(48);
+    const tapeRows = buildOverviewTapeRows(newest, 48);
+    syncTapeRowKeys(newest);
     if (overviewTapeKbdIndex >= tapeRows.length) {
       overviewTapeKbdIndex = tapeRows.length - 1;
     }
@@ -1015,10 +1060,13 @@ export function bootConsole(): void {
     brokerQueueTelemetry.textContent = lines.join("\n");
   }
 
-  function setInspector(msg: WireMessage): void {
+  function setInspector(msg: WireMessage, immediate = true): void {
     lastInspectorMsg = msg;
-    const theme = resolvedTheme(themeMode);
-    inspectorEl.innerHTML = renderInspectorBody(msg, theme);
+    if (immediate) {
+      inspectorAuto.renderExplicit(msg);
+    } else {
+      inspectorAuto.noteAuto(msg);
+    }
   }
 
   function ingestTradeFromMessage(msg: WireMessage): void {
@@ -1043,16 +1091,25 @@ export function bootConsole(): void {
       price: priceN,
       quantity: qtyN,
     });
+    tradeEventsRevision += 1;
     if (tradeEvents.length > 5_000) {
       tradeEvents.splice(0, tradeEvents.length - 4_000);
     }
   }
 
   function handleMessage(msg: WireMessage): void {
-    worker.postMessage({ type: "wire", payload: msg });
+    const op = String(msg.op);
+    const boundary =
+      op === "SNAPSHOT_BEGIN" || op === "SNAPSHOT_END" || op === "REPLAY_BEGIN";
+    workerBridge.enqueue(msg, boundary);
     // Apply every frame before honoring display pause. ROWS stays staged until
     // SNAPSHOT_END swaps the grid, even when the pause spans that boundary.
     sow.apply(msg);
+    if (op === "SNAPSHOT_END") {
+      sowGridCellCache.clear();
+    } else if (msg.key && (op === "UPSERT" || op === "REMOVE" || op === "DELTA")) {
+      sowGridCellCache.delete(String(msg.key));
+    }
     ingestTradeFromMessage(msg);
     lastMsgCount += 1;
     const msgTopic = String((msg as { topic?: string }).topic ?? activeTopic);
@@ -1061,7 +1118,6 @@ export function bootConsole(): void {
       totalMsgsOnActiveTopic += 1;
     }
 
-    const op = String(msg.op);
     tapeBuffer.push({
       t: Date.now(),
       op,
@@ -1073,7 +1129,7 @@ export function bootConsole(): void {
     if (livePaused) return;
 
     if (["UPSERT", "REMOVE", "ROWS", "PROGRESS", "PUBLISH", "DELTA", "OOF"].includes(op)) {
-      setInspector(msg);
+      setInspector(msg, false);
     }
 
     uiFlush.schedule();
@@ -1124,10 +1180,13 @@ export function bootConsole(): void {
   }
 
   function paintAnalytics(): void {
-    const symbols = new Set(tradeEvents.map((e) => e.symbol));
+    if (analyticsCache?.revision === tradeEventsRevision) {
+      analyticsSummary.textContent = analyticsCache.text;
+      return;
+    }
+    const statsBySymbol = allWindowStats(tradeEvents, 3600);
     const lines: string[] = [];
-    for (const sym of symbols) {
-      const stats = windowStats(tradeEvents, sym, 3600);
+    for (const [sym, stats] of statsBySymbol) {
       const vwap =
         stats.vwapMilli !== undefined
           ? (Number(stats.vwapMilli) / 10_000).toFixed(4)
@@ -1148,7 +1207,9 @@ export function bootConsole(): void {
           ).toFixed(1)
         : "—";
     lines.unshift(`fill_rate_pct=${fillRate} trades=${tradeEvents.length} vwap_window=3600s`);
-    analyticsSummary.textContent = lines.join("\n");
+    const text = lines.join("\n");
+    analyticsCache = { revision: tradeEventsRevision, text };
+    analyticsSummary.textContent = text;
   }
 
   function paintMetricsTable(): void {
@@ -1346,16 +1407,101 @@ export function bootConsole(): void {
     }
   }
 
-  async function refreshViews(): Promise<void> {
+  function paintPassiveViewsStatus(body: Record<string, unknown>): void {
+    const maintenance = String(body.maintenance ?? "unknown");
+    const joinedRows = body.joinedRows;
+    const stale = body.joinStale === true;
+    viewsLineageDelayed = stale || maintenance === "building";
+    const summary = {
+      passive: true,
+      maintenance,
+      generation: body.generation,
+      committedOffset: body.committedOffset,
+      joinedRows,
+      joinFeedLag: body.joinFeedLag,
+      joinStale: body.joinStale,
+      joinLineage: body.joinLineage ?? null,
+      delayed: viewsLineageDelayed,
+    };
+    joinLineageEl.textContent = JSON.stringify(summary, null, 2);
+  }
+
+  async function refreshViewsStatus(): Promise<void> {
+    if (shouldPollLiveViews()) {
+      return;
+    }
     try {
       const res = await fetch(
-        adminUrl(`/admin/v1/views?topic=${encodeURIComponent(activeTopic)}`),
+        adminUrl(`/admin/v1/views/status?topic=${encodeURIComponent(activeTopic)}`),
         adminFetchInit(),
       );
       const body = (await readJsonResponse(res)) as Record<string, unknown>;
       adminPathOk = true;
       lastAdminOkAt = Date.now();
-      joinLineageEl.textContent = JSON.stringify(body.joinLineage ?? {}, null, 2);
+      const gen = String(body.generation ?? "");
+      if (gen) {
+        viewsTopicGeneration = gen;
+      }
+      paintPassiveViewsStatus(body);
+    } catch (e) {
+      if ((e as Error).name === "AbortError") {
+        return;
+      }
+      adminPathOk = false;
+      joinLineageEl.textContent = "views status unavailable";
+    }
+  }
+
+  async function refreshViews(): Promise<void> {
+    if (!shouldPollLiveViews()) {
+      return;
+    }
+    const topic = activeTopic;
+    const statusRes = await fetch(
+      adminUrl(`/admin/v1/views/status?topic=${encodeURIComponent(topic)}`),
+      adminFetchInit(),
+    ).catch(() => null);
+    let generation = viewsTopicGeneration;
+    if (statusRes?.ok) {
+      const statusBody = (await readJsonResponse(statusRes)) as Record<string, unknown>;
+      generation = String(statusBody.generation ?? generation);
+      viewsTopicGeneration = generation;
+    }
+    if (
+      viewsFetchInflight &&
+      viewsFetchInflight.topic === topic &&
+      viewsFetchInflight.generation === generation
+    ) {
+      return;
+    }
+    viewsAbort?.abort();
+    viewsAbort = new AbortController();
+    const signal = viewsAbort.signal;
+    viewsFetchInflight = { topic, generation };
+    try {
+      const res = await fetch(
+        adminUrl(
+          `/admin/v1/views?topic=${encodeURIComponent(topic)}&joinedLimit=${JOINED_UI_LIMIT}`,
+        ),
+        { ...adminFetchInit(), signal },
+      );
+      const body = (await readJsonResponse(res)) as Record<string, unknown>;
+      if (topic !== activeTopic) {
+        return;
+      }
+      const responseGen = String(body.generation ?? generation);
+      if (responseGen !== viewsTopicGeneration && viewsTopicGeneration) {
+        viewsLineageDelayed = true;
+      }
+      adminPathOk = true;
+      lastAdminOkAt = Date.now();
+      const lineage = {
+        ...(body.joinLineage as Record<string, unknown>),
+        delayed: viewsLineageDelayed,
+        joinedRows: body.joinedRows,
+        joinedLimit: body.joinedLimit ?? JOINED_UI_LIMIT,
+      };
+      joinLineageEl.textContent = JSON.stringify(lineage, null, 2);
       const grouped = (body.grouped ?? []) as Record<string, unknown>[];
       patchTableBody(
         joinsGroupedBody,
@@ -1375,7 +1521,7 @@ export function bootConsole(): void {
       const joined = (body.joined ?? []) as Record<string, unknown>[];
       patchTableBody(
         joinedRowsBody,
-        joined.slice(0, 200).map((j, i) => ({
+        joined.map((j, i) => ({
           key: String(j.orderKey ?? i),
           cellsHtml: [
             esc(j.orderKey),
@@ -1386,12 +1532,17 @@ export function bootConsole(): void {
           ],
         })),
       );
+      viewsLineageDelayed = false;
     } catch (e) {
       if ((e as Error).name === "AbortError") {
         return;
       }
       adminPathOk = false;
       joinLineageEl.textContent = "views unavailable";
+    } finally {
+      if (viewsFetchInflight?.topic === topic && viewsFetchInflight.generation === generation) {
+        viewsFetchInflight = null;
+      }
     }
   }
 
@@ -1461,8 +1612,23 @@ export function bootConsole(): void {
   // A new run supersedes the old one. Abort can race with reading the body,
   // so check the signal after parsing and let only the current request release
   // the Cancel button in finally.
+  function updateSqlPageControls(rowCount: number): void {
+    const pages = sqlPageCount(rowCount);
+    if (sqlPageStatus) {
+      sqlPageStatus.textContent = formatSqlPageLabel(sqlResultPage, rowCount);
+    }
+    if (sqlPagePrev) {
+      sqlPagePrev.disabled = rowCount === 0 || sqlResultPage <= 0;
+    }
+    if (sqlPageNext) {
+      sqlPageNext.disabled = rowCount === 0 || sqlResultPage >= pages - 1;
+    }
+  }
+
   async function runSql(explain: boolean): Promise<void> {
     sqlAbort?.abort();
+    sqlResultGeneration += 1;
+    const resultGeneration = sqlResultGeneration;
     const request = new AbortController();
     sqlAbort = request;
     sqlCancelBtn.disabled = false;
@@ -1489,7 +1655,8 @@ export function bootConsole(): void {
       lastSqlElapsedMs =
         body.timingMs !== undefined ? Number(body.timingMs) : performance.now() - started;
       lastSqlRows = (body.rows ?? []) as Record<string, unknown>[];
-      const rowCount = body.rowCount ?? lastSqlRows.length;
+      const rowCount = Number(body.rowCount ?? lastSqlRows.length);
+      sqlResultPage = 0;
       sqlElapsedEl.textContent = `elapsed ${lastSqlElapsedMs.toFixed(2)} ms`;
       sqlRowCountEl.textContent = `rows ${rowCount}`;
       if (explain && body.plan) {
@@ -1501,7 +1668,9 @@ export function bootConsole(): void {
         sqlPlanEl.classList.add("hidden");
         sqlPlanEl.hidden = true;
       }
-      renderSqlResults(lastSqlRows);
+      if (resultGeneration === sqlResultGeneration) {
+        renderSqlResults(lastSqlRows, resultGeneration);
+      }
       sqlOutEl.textContent = explain ? "EXPLAIN" : "OK";
       const pill = document.createElement("button");
       pill.type = "button";
@@ -1530,21 +1699,28 @@ export function bootConsole(): void {
     }
   }
 
-  function renderSqlResults(rows: Record<string, unknown>[]): void {
+  function renderSqlResults(rows: Record<string, unknown>[], generation = sqlResultGeneration): void {
+    if (generation !== sqlResultGeneration) {
+      return;
+    }
     if (!rows.length) {
       sqlHead.innerHTML = "";
       sqlResultBody.innerHTML = "";
+      updateSqlPageControls(0);
       return;
     }
     const cols = Object.keys(rows[0]);
-    sqlHead.innerHTML = cols.map((c) => `<th>${escapeHtml(c)}</th>`).join("");
-    sqlResultBody.innerHTML = rows
+    const { start, slice } = sqlPageSlice(rows, sqlResultPage);
+    sqlHead.innerHTML = cols.map((c) => `<th scope="col">${escapeHtml(c)}</th>`).join("");
+    sqlResultBody.innerHTML = slice
       .map((r, rowIdx) => {
-        return `<tr data-key="${rowIdx}">${cols
+        const absIdx = start + rowIdx;
+        return `<tr data-key="${absIdx}" tabindex="0">${cols
           .map((c) => `<td>${escapeHtml(String(r[c] ?? ""))}</td>`)
           .join("")}</tr>`;
       })
       .join("");
+    updateSqlPageControls(rows.length);
   }
 
   function scheduleReconnect(): void {
@@ -1663,9 +1839,11 @@ export function bootConsole(): void {
       blob = new Blob([lines.join("\n")], { type: "text/csv" });
     }
     const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
+    const url = URL.createObjectURL(blob);
+    a.href = url;
     a.download = `volts-query.${fmt}`;
     a.click();
+    URL.revokeObjectURL(url);
   }
 
   document.addEventListener("keydown", (ev) => {
@@ -1709,6 +1887,19 @@ export function bootConsole(): void {
   closeInspector();
   wireEndpoints();
   wireNavigation();
+  const viewsPinInput = document.getElementById("views-pin-refresh") as HTMLInputElement | null;
+  if (viewsPinInput) {
+    viewsPinInput.checked = viewsPinRefresh;
+    viewsPinInput.addEventListener("change", () => {
+      viewsPinRefresh = viewsPinInput.checked;
+      localStorage.setItem(VIEWS_PIN_KEY, viewsPinRefresh ? "1" : "0");
+      if (viewsPinRefresh) {
+        void refreshViews();
+      } else if (!joinsPanelVisible()) {
+        void refreshViewsStatus();
+      }
+    });
+  }
   wireCommandPalette();
   wireMetricCategoryChips();
 
@@ -1729,7 +1920,7 @@ export function bootConsole(): void {
       liveIndicator.classList.remove("paused");
       uiFlush.flushNow();
       if (lastInspectorMsg) {
-        setInspector(lastInspectorMsg);
+        inspectorAuto.renderIfVisible(lastInspectorMsg);
       }
     }
     syncPanelLiveBadges();
@@ -1777,7 +1968,11 @@ export function bootConsole(): void {
       void refreshMonitor();
       void refreshAdminStats();
       void refreshAdminPanels();
-      void refreshViews();
+      if (shouldPollLiveViews()) {
+        void refreshViews();
+      } else {
+        void refreshViewsStatus();
+      }
     });
     localStorage.setItem(WS_PRESETS_KEY, JSON.stringify(presets));
   }
@@ -1848,7 +2043,15 @@ export function bootConsole(): void {
     totalMsgsOnActiveTopic = 0;
     sow = new SnapshotEpoch();
     void connect();
-    void refreshViews();
+    viewsTopicGeneration = "";
+    viewsFetchInflight = null;
+    viewsAbort?.abort();
+    viewsAbort = null;
+    if (shouldPollLiveViews()) {
+      void refreshViews();
+    } else {
+      void refreshViewsStatus();
+    }
   });
 
   wireSqlPresets();
@@ -1865,6 +2068,18 @@ export function bootConsole(): void {
   sowGridSearch?.addEventListener("input", () => paintGrid());
   document.getElementById("sql-export-csv")?.addEventListener("click", () => exportSql("csv"));
   document.getElementById("sql-export-json")?.addEventListener("click", () => exportSql("json"));
+  sqlPagePrev?.addEventListener("click", () => {
+    if (sqlResultPage > 0) {
+      sqlResultPage -= 1;
+      renderSqlResults(lastSqlRows);
+    }
+  });
+  sqlPageNext?.addEventListener("click", () => {
+    if (sqlResultPage < sqlPageCount(lastSqlRows.length) - 1) {
+      sqlResultPage += 1;
+      renderSqlResults(lastSqlRows);
+    }
+  });
   metricsFilter.addEventListener("input", () => {
     paintMetricsTable();
   });
@@ -1965,8 +2180,11 @@ export function bootConsole(): void {
 
   wireKbdTbody(
     overviewTapeBody,
-    () =>
-      buildOverviewTapeRows(tapeFrozen ?? tapeBuffer.toArray(), 48).map((r) => r.rowKey),
+    () => {
+      const source: RingBuffer<TapeRow> | TapeRow[] = tapeFrozen ?? tapeBuffer;
+      const newest = Array.isArray(source) ? source.slice(-48) : source.newestChronological(48);
+      return buildOverviewTapeRows(newest, 48).map((r) => r.rowKey);
+    },
     () => overviewTapeKbdIndex,
     (n) => {
       overviewTapeKbdIndex = n;
@@ -2200,7 +2418,11 @@ export function bootConsole(): void {
     void refreshMetrics();
     void refreshMonitor();
     void refreshAdminStats();
-    void refreshViews();
+    if (shouldPollLiveViews()) {
+      void refreshViews();
+    } else {
+      void refreshViewsStatus();
+    }
   }, 1000);
 
   adminFetchAbort = new AbortController();
@@ -2213,7 +2435,7 @@ export function bootConsole(): void {
   setInterval(() => void refreshAdminPanels(), 8000);
   void refreshParityEvidence();
   setInterval(() => void refreshParityEvidence(), 12000);
-  void refreshViews();
+  void refreshViewsStatus();
   uiFlush.flushNow();
 }
 

@@ -9,8 +9,11 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::Instant;
 
 use volts_model::{EqualityHint, RowDoc};
+
+use crate::doc::IndexTouch;
 
 /// Below this many SOW records a full scan is cheap enough that no index is built.
 pub(crate) const MEMO_INDEX_MIN_ROWS: usize = 4_096;
@@ -22,11 +25,46 @@ const PROMOTE_AFTER: u32 = 2;
 const MAX_TRACKED_FIELDS: usize = 64;
 /// Keys a lookup may visit per key it may return.
 const VISITS_PER_RESULT: usize = 4;
+/// Reassess a rejected skewed path after this many promotion attempts (E11).
+const REJECT_COOLDOWN: u32 = 8;
+const BUILD_TIME_CHECK_EVERY: usize = 64;
 
 struct FieldIndex {
     path: Vec<String>,
-    by_value: HashMap<Box<str>, HashSet<Arc<str>>>,
-    value_of: HashMap<Arc<str>, Box<str>>,
+    by_value: HashMap<Arc<str>, HashSet<Arc<str>>>,
+    value_of: HashMap<Arc<str>, Arc<str>>,
+    intern: HashMap<Arc<str>, ()>,
+}
+
+fn finish_field_index(
+    mut index: FieldIndex,
+    max_keys: usize,
+    demand: &HashMap<(Vec<String>, String), u32>,
+) -> Option<FieldIndex> {
+    let skewed = index.value_of.len() > index.by_value.len().saturating_mul(max_keys);
+    if !skewed {
+        return Some(index);
+    }
+    let path = index.path.clone();
+    let mut kept = FieldIndex::new(path.clone());
+    for (value, keys) in std::mem::take(&mut index.by_value) {
+        let queried = demand
+            .get(&(path.clone(), value.to_string()))
+            .copied()
+            .unwrap_or(0)
+            > 0;
+        if keys.len() <= max_keys && queried {
+            kept.intern.insert(value.clone(), ());
+            kept.by_value
+                .entry(value.clone())
+                .or_default()
+                .extend(keys.iter().cloned());
+            for k in keys {
+                kept.value_of.insert(k, value.clone());
+            }
+        }
+    }
+    (!kept.by_value.is_empty()).then_some(kept)
 }
 
 impl FieldIndex {
@@ -35,7 +73,17 @@ impl FieldIndex {
             path,
             by_value: HashMap::new(),
             value_of: HashMap::new(),
+            intern: HashMap::new(),
         }
+    }
+
+    fn intern_value(&mut self, v: &str) -> Arc<str> {
+        if let Some(existing) = self.intern.keys().find(|k| &***k == v) {
+            return existing.clone();
+        }
+        let arc: Arc<str> = Arc::from(v);
+        self.intern.insert(arc.clone(), ());
+        arc
     }
 
     fn set(&mut self, key: &str, value: Option<&str>) {
@@ -46,21 +94,27 @@ impl FieldIndex {
         }
         self.remove(key);
         if let Some(v) = value {
-            let key: Arc<str> = Arc::from(key);
+            let row_key: Arc<str> = Arc::from(key);
+            let val = self.intern_value(v);
             self.by_value
-                .entry(v.into())
+                .entry(val.clone())
                 .or_default()
-                .insert(key.clone());
-            self.value_of.insert(key, v.into());
+                .insert(row_key.clone());
+            self.value_of.insert(row_key, val);
         }
     }
 
     fn remove(&mut self, key: &str) {
-        if let Some(old) = self.value_of.remove(key) {
-            if let Some(set) = self.by_value.get_mut(&old) {
-                set.remove(key);
-                if set.is_empty() {
-                    self.by_value.remove(&old);
+        let Some(old) = self.value_of.remove(key) else {
+            return;
+        };
+        if let Some(set) = self.by_value.get_mut(&old) {
+            set.remove(key);
+            if set.is_empty() {
+                self.by_value.remove(&old);
+                let last = self.value_of.values().any(|v| Arc::ptr_eq(v, &old));
+                if !last {
+                    self.intern.remove(&old);
                 }
             }
         }
@@ -80,6 +134,16 @@ pub(crate) struct SowIndexes {
     building: Option<Building>,
     /// Queries that wanted a field and had to scan; `None` once an index proved useless.
     demand: HashMap<Vec<String>, Option<u32>>,
+    /// Selective lookups that named a concrete value (E11).
+    value_demand: HashMap<(Vec<String>, String), u32>,
+    /// Cooldown before retrying a rejected path.
+    reject_cooldown: HashMap<Vec<String>, u32>,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct BuildSliceOutcome {
+    pub index_complete: bool,
+    pub timed_out: bool,
 }
 
 impl SowIndexes {
@@ -104,9 +168,21 @@ impl SowIndexes {
     /// A query with these hints had to scan. Starts an index once its most selective-looking
     /// field has been asked for often enough.
     pub fn note_scan(&mut self, hints: &[EqualityHint]) {
+        for hint in hints {
+            for v in &hint.values {
+                *self
+                    .value_demand
+                    .entry((hint.path.clone(), v.clone()))
+                    .or_insert(0) += 1;
+            }
+        }
         let Some(hint) = hints
             .iter()
-            .filter(|h| !self.has(&h.path) && self.demand.get(&h.path) != Some(&None))
+            .filter(|h| {
+                !self.has(&h.path)
+                    && self.demand.get(&h.path) != Some(&None)
+                    && self.reject_cooldown.get(&h.path).copied().unwrap_or(0) == 0
+            })
             .min_by_key(|h| h.values.len())
         else {
             return;
@@ -135,35 +211,54 @@ impl SowIndexes {
 
     /// Index the next rows, in key order from [`Self::build_after`]; `last` when no key
     /// follows them. An index whose values select too many keys on average to answer a
-    /// query of `max_keys` is dropped and not tried again.
+    /// query of `max_keys` is dropped unless small queried buckets are retained (E11).
     pub fn build_slice<'a>(
         &mut self,
         rows: impl Iterator<Item = (&'a str, RowDoc<'a>)>,
         last: bool,
         max_keys: usize,
-    ) {
+        budget: Option<Instant>,
+    ) -> BuildSliceOutcome {
         let Some(b) = self.building.as_mut() else {
-            return;
+            return BuildSliceOutcome::default();
         };
+        let path = b.index.path.clone();
         let mut through = None;
-        for (key, doc) in rows {
-            b.index.set(key, doc.str_field(&b.index.path));
+        let mut timed_out = false;
+        for (n, (key, doc)) in rows.enumerate() {
+            if let Some(deadline) = budget {
+                if n > 0 && n % BUILD_TIME_CHECK_EVERY == 0 && Instant::now() >= deadline {
+                    timed_out = true;
+                    break;
+                }
+            }
+            b.index.set(key, doc.str_field(&path));
             through = Some(key);
         }
         if let Some(key) = through {
             b.through = Some(key.to_string());
         }
-        if !last {
-            return;
+        if !last || timed_out {
+            return BuildSliceOutcome {
+                index_complete: false,
+                timed_out,
+            };
         }
         let Some(Building { index, .. }) = self.building.take() else {
-            return;
+            return BuildSliceOutcome::default();
         };
-        if index.value_of.len() > index.by_value.len().saturating_mul(max_keys) {
-            self.demand.insert(index.path, None);
+        let path = index.path.clone();
+        if let Some(kept) = finish_field_index(index, max_keys, &self.value_demand) {
+            self.demand.remove(&kept.path);
+            self.reject_cooldown.remove(&kept.path);
+            self.fields.push(kept);
         } else {
-            self.demand.remove(&index.path);
-            self.fields.push(index);
+            self.demand.insert(path.clone(), None);
+            self.reject_cooldown.insert(path, REJECT_COOLDOWN);
+        }
+        BuildSliceOutcome {
+            index_complete: true,
+            timed_out: false,
         }
     }
 
@@ -179,8 +274,11 @@ impl SowIndexes {
     }
 
     /// Record `key`'s new document (`None` when the record left the SOW).
-    pub fn update(&mut self, key: &str, after: Option<&RowDoc<'_>>) {
+    pub fn update(&mut self, key: &str, after: Option<&RowDoc<'_>>, touch: IndexTouch<'_>) {
         for f in self.covering(key) {
+            if after.is_some() && !touch.touches_path(&f.path) {
+                continue;
+            }
             f.set(key, after.and_then(|d| d.str_field(&f.path)));
         }
     }
@@ -195,11 +293,28 @@ impl SowIndexes {
         *self = Self::default();
     }
 
+    pub fn decay_reject_cooldowns(&mut self) {
+        self.reject_cooldown.retain(|_, n| {
+            *n = n.saturating_sub(1);
+            *n > 0
+        });
+    }
+
     /// Keys (sorted) that satisfy every indexed hint of `hints` (conjuncts of one filter),
     /// when at least one is indexed and no more than `max_keys` remain. Starts from the
     /// indexed hint matching the fewest keys and intersects with the others only when that
     /// alone is over `max_keys`, as long as that visits a bounded number of keys.
-    pub fn lookup(&self, hints: &[EqualityHint], max_keys: usize) -> Option<Vec<Arc<str>>> {
+    pub fn lookup(&mut self, hints: &[EqualityHint], max_keys: usize) -> Option<Vec<Arc<str>>> {
+        for hint in hints {
+            for v in &hint.values {
+                if self.has(&hint.path) {
+                    *self
+                        .value_demand
+                        .entry((hint.path.clone(), v.clone()))
+                        .or_insert(0) += 1;
+                }
+            }
+        }
         let mut indexed: Vec<Selection<'_>> = hints
             .iter()
             .filter_map(|h| {
@@ -245,7 +360,13 @@ impl<'a> Selection<'a> {
         values.dedup();
         let sets: Vec<&HashSet<Arc<str>>> = values
             .iter()
-            .filter_map(|v| field.by_value.get(*v))
+            .filter_map(|v| {
+                field
+                    .by_value
+                    .iter()
+                    .find(|(k, _)| &***k == *v)
+                    .map(|(_, set)| set)
+            })
             .collect();
         // Each key holds one value, so the sets are disjoint.
         let total = sets.iter().map(|s| s.len()).sum();
@@ -291,7 +412,7 @@ mod tests {
             assert!(!idx.is_building());
             idx.note_scan(std::slice::from_ref(&hint));
         }
-        idx.build_slice(rows, true, usize::MAX);
+        idx.build_slice(rows, true, usize::MAX, None);
         assert!(idx.has(&hint.path));
     }
 
@@ -338,6 +459,7 @@ mod tests {
                 row: &a,
                 doc: Some(&moved),
             }),
+            IndexTouch::All,
         );
         assert!(idx.lookup(&[hint("X")], usize::MAX).unwrap().is_empty());
         assert_eq!(idx.lookup(&[hint("Y")], usize::MAX).unwrap().len(), 2);
@@ -356,7 +478,7 @@ mod tests {
         );
 
         idx.remove("b");
-        idx.update("a", None);
+        idx.update("a", None, IndexTouch::All);
         assert!(idx.lookup(&[hint("Y")], usize::MAX).unwrap().is_empty());
         let other = EqualityHint {
             path: vec!["venue".into()],
@@ -453,6 +575,7 @@ mod tests {
                 }),
                 last,
                 usize::MAX,
+                None,
             );
             if last {
                 break;
@@ -466,6 +589,7 @@ mod tests {
                         row: &r,
                         doc: Some(&d),
                     }),
+                    IndexTouch::All,
                 );
                 live.insert(key.into(), d);
             }
@@ -483,6 +607,44 @@ mod tests {
             let got = idx.lookup(&[hint(value)], usize::MAX).unwrap();
             assert!(got.iter().map(|k| &**k).eq(want.iter().map(|k| k.as_str())));
         }
+    }
+
+    #[test]
+    fn queried_rare_bucket_survives_skewed_field() {
+        let path = vec!["side".to_string()];
+        let rare = "RARE";
+        let common = "COMMON";
+        let rows: Vec<(String, serde_json::Value)> = (0..40)
+            .map(|i| {
+                let k = format!("k{i:02}");
+                let side = if i == 0 { rare } else { common };
+                (k, json!({ "side": side }))
+            })
+            .collect();
+        let r = row("");
+        let hint = EqualityHint {
+            path: path.clone(),
+            values: vec![rare.into()],
+        };
+        let mut idx = SowIndexes::default();
+        for _ in 0..PROMOTE_AFTER {
+            idx.note_scan(std::slice::from_ref(&hint));
+        }
+        let docs = rows.iter().map(|(k, doc)| {
+            (
+                k.as_str(),
+                RowDoc {
+                    row: &r,
+                    doc: Some(doc),
+                },
+            )
+        });
+        idx.build_slice(docs, true, 5, None);
+        assert!(
+            idx.lookup(&[hint.clone()], usize::MAX).is_some(),
+            "rare bucket stays indexed under skew"
+        );
+        assert_eq!(idx.lookup(&[hint], usize::MAX).unwrap().len(), 1);
     }
 
     #[test]
@@ -506,7 +668,7 @@ mod tests {
                 },
             )
         });
-        idx.build_slice(docs, true, 10);
+        idx.build_slice(docs, true, 10, None);
         assert!(!idx.is_live());
         for _ in 0..10 {
             idx.note_scan(std::slice::from_ref(&hint));

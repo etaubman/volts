@@ -6,12 +6,17 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
+use crate::latency::TailExact;
 use crate::suite::CaseResult;
 
 /// Version 4 leaves out (`null`) percentiles that the sample count does not support.
 /// Version 3 records the intended arrival of each fixed-rate message (see
 /// [`crate::publisher`]). Version 2 recorded the send time.
 pub(crate) const SCHEMA: &str = "volts-stress-bench/v4";
+
+fn pct_unsampled(p: &Pct) -> bool {
+    p.n == 0
+}
 
 /// Early reports used different benchmark names. The version determines the timing rule.
 fn latency_starts_at_send(schema: Option<&str>) -> bool {
@@ -31,6 +36,8 @@ pub(crate) struct Pct {
     pub p99_ms: Option<f64>,
     #[serde(alias = "p999Ms", deserialize_with = "nullable")]
     pub p999_ms: Option<f64>,
+    #[serde(alias = "p9999Ms", default, deserialize_with = "nullable")]
+    pub p9999_ms: Option<f64>,
     #[serde(alias = "maxMs")]
     pub max_ms: f64,
 }
@@ -70,6 +77,7 @@ impl Pct {
             p90_ms: pick(0.90),
             p99_ms: pick(0.99),
             p999_ms: pick(0.999),
+            p9999_ms: pick(0.9999),
             max_ms,
         }
     }
@@ -99,11 +107,13 @@ impl Pct {
             p90_ms: keep(0.90, self.p90_ms),
             p99_ms: keep(0.99, self.p99_ms),
             p999_ms: keep(0.999, self.p999_ms),
+            p9999_ms: keep(0.9999, self.p9999_ms),
             ..self
         }
     }
 }
 
+#[allow(dead_code)] // legacy u32 reports and unit tests in this module
 pub(crate) fn percentiles(samples: &mut [u32], max_ns: u64) -> Pct {
     if samples.is_empty() {
         return Pct::default();
@@ -115,6 +125,29 @@ pub(crate) fn percentiles(samples: &mut [u32], max_ns: u64) -> Pct {
     })
 }
 
+/// Zero-based p99 rank among `n` valid delivery samples.
+pub(crate) fn p99_rank(n: u64) -> u64 {
+    ((n.saturating_sub(1)) as f64 * 0.99).round() as u64
+}
+
+/// Exact p99≤400 µs gate from counted exceedances (`d > 400_000` ns), not the log histogram.
+pub(crate) fn p99_le_400us_exact(valid_samples: u64, over_400us: u64) -> bool {
+    let n = valid_samples;
+    if n == 0 {
+        return false;
+    }
+    let r = p99_rank(n);
+    r < n.saturating_sub(over_400us)
+}
+
+/// Reader with the most deliveries above 400 µs (pooled histograms can hide one slow reader).
+pub(crate) fn worst_reader_tail(readers: impl IntoIterator<Item = TailExact>) -> TailExact {
+    readers
+        .into_iter()
+        .max_by_key(|t| (t.over_400us, t.valid_samples))
+        .unwrap_or_default()
+}
+
 /// The reader whose own p99 (or maximum) is highest; a pooled distribution hides a single slow one.
 pub(crate) fn worst_reader(readers: impl IntoIterator<Item = Pct>) -> Pct {
     readers
@@ -123,9 +156,51 @@ pub(crate) fn worst_reader(readers: impl IntoIterator<Item = Pct>) -> Pct {
         .unwrap_or_default()
 }
 
+/// Independent maxima of reader tail percentiles; `None` when any reader lacks samples.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct ReaderTails {
+    pub max_p999_ms: Option<f64>,
+    pub max_p9999_ms: Option<f64>,
+    pub min_samples: u64,
+}
+
+fn max_reader_percentile(readers: &[Pct], q: f64, at: impl Fn(&Pct) -> Option<f64>) -> Option<f64> {
+    let mut max = None::<f64>;
+    for r in readers {
+        rank(r.n, q)?;
+        let v = at(r)?;
+        max = Some(max.map_or(v, |m| m.max(v)));
+    }
+    max
+}
+
+/// After readers settle, take the worst p99.9 and p99.99 across readers separately (not
+/// the p99-selected reader's tails). Requires every reader to support the quantile.
+pub(crate) fn reader_tails(readers: impl IntoIterator<Item = Pct>) -> ReaderTails {
+    let readers: Vec<Pct> = readers.into_iter().collect();
+    if readers.is_empty() {
+        return ReaderTails::default();
+    }
+    let min_samples = readers.iter().map(|r| r.n).min().unwrap_or(0);
+    ReaderTails {
+        max_p999_ms: max_reader_percentile(&readers, 0.999, |p| p.p999_ms),
+        max_p9999_ms: max_reader_percentile(&readers, 0.9999, |p| p.p9999_ms),
+        min_samples,
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Ramp
 // ---------------------------------------------------------------------------
+
+/// Undelivered fanout frames at the end of the send window that count as material backlog.
+pub(crate) fn material_drain_debt(drain_debt: u64, acked: u64, subscribers: usize) -> bool {
+    let expected = acked.saturating_mul(subscribers.max(1) as u64);
+    if drain_debt == 0 || expected == 0 {
+        return false;
+    }
+    drain_debt > 100 && (drain_debt as f64) > expected as f64 * 0.005
+}
 
 #[derive(Debug, Clone, Default, serde::Serialize)]
 pub(crate) struct LoadStep {
@@ -134,16 +209,52 @@ pub(crate) struct LoadStep {
     pub intended: u64,
     pub submitted: u64,
     pub published: u64,
+    /// Same as `published` (broker `APPLIED` count); camelCase alias for reports.
+    #[serde(rename = "acked")]
+    pub acked: u64,
     pub refused: u64,
     pub unresolved: u64,
     pub observed: u64,
+    /// Total subscriber deliveries (`observed`); camelCase alias for reports.
+    #[serde(rename = "drained")]
+    pub drained: u64,
     pub achieved_in: f64,
+    #[serde(rename = "achievedIngressRate")]
+    pub achieved_ingress_rate: f64,
     pub fanout_out: f64,
+    #[serde(rename = "totalFanoutRate")]
+    pub total_fanout_rate: f64,
+    #[serde(rename = "actualDurationSecs")]
+    pub actual_duration_secs: f64,
+    #[serde(rename = "drainSecs")]
+    pub drain_secs: f64,
+    #[serde(rename = "drainDebt")]
+    pub drain_debt: u64,
+    /// Fixed-rate step achieved at least 95% of offered ingress and has no material drain debt.
+    #[serde(rename = "steadyStateHealthy")]
+    pub steady_state_healthy: bool,
     /// Intended arrival to delivery (submission to delivery when unthrottled), all readers.
     pub latency: Pct,
     pub worst_reader: Pct,
     /// Intended arrival to submission: how much of `latency` was spent waiting to send.
     pub send_lag: Pct,
+    /// Intended schedule stamp to broker `APPLIED` reply (publisher ack path).
+    #[serde(skip_serializing_if = "pct_unsampled")]
+    pub scheduled_to_ack: Pct,
+    /// Intended schedule stamp to subscriber delivery (e2e across readers).
+    #[serde(skip_serializing_if = "pct_unsampled")]
+    pub scheduled_to_reader: Pct,
+    /// p99.9 of schedule-to-delivery on the slowest reader (by p99, see [`worst_reader`]).
+    pub due_to_reader_p999_ms: Option<f64>,
+    /// Worst reader p99.9 when every reader has at least 1,000 samples.
+    pub max_reader_p999_ms: Option<f64>,
+    /// Worst reader p99.99 when every reader has at least 10,000 samples.
+    pub max_reader_p9999_ms: Option<f64>,
+    /// Smallest per-reader sample count in the step.
+    pub min_reader_samples: u64,
+    /// Age of the oldest in-flight publisher while the window was saturated.
+    #[serde(skip_serializing_if = "pct_unsampled")]
+    pub window_oldest_age: Pct,
     pub window_blocked_ms: f64,
     pub drops: u64,
     pub broker_rejected: u64,
@@ -155,9 +266,45 @@ pub(crate) struct LoadStep {
     pub duplicates: u64,
     /// Out of order, unannounced or altered deliveries.
     pub mismatched: u64,
+    /// Deliveries with a usable `_ts` stamp (all readers pooled).
+    #[serde(rename = "validSamples")]
+    pub valid_samples: u64,
+    /// Pooled deliveries with latency strictly above 400 µs.
+    #[serde(rename = "over400us")]
+    pub over_400us: u64,
+    /// Exact p99≤400 µs qualification from `validSamples` / `over400us`.
+    #[serde(rename = "p99Le400usExact")]
+    pub p99_le_400us_exact: bool,
+    /// Slowest reader by counted >400 µs deliveries.
+    #[serde(rename = "worstReaderValidSamples")]
+    pub worst_reader_valid_samples: u64,
+    #[serde(rename = "worstReaderOver400us")]
+    pub worst_reader_over_400us: u64,
+    #[serde(rename = "worstReaderP99Le400usExact")]
+    pub worst_reader_p99_le_400us_exact: bool,
 }
 
 impl LoadStep {
+    pub(crate) fn fill_comparable_fields(
+        &mut self,
+        subscribers: usize,
+        drain_secs: f64,
+        actual_duration_secs: f64,
+    ) {
+        self.acked = self.published;
+        self.drained = self.observed;
+        self.achieved_ingress_rate = self.achieved_in;
+        self.total_fanout_rate = self.fanout_out;
+        self.actual_duration_secs = actual_duration_secs;
+        self.drain_secs = drain_secs;
+        self.steady_state_healthy = if self.offered_rate > 0.0 {
+            self.achieved_in >= 0.95 * self.offered_rate
+                && !material_drain_debt(self.drain_debt, self.published, subscribers)
+        } else {
+            true
+        };
+    }
+
     fn lossless(&self) -> bool {
         self.drops == 0
             && self.errors == 0
@@ -166,12 +313,27 @@ impl LoadStep {
             && self.mismatched == 0
     }
 
-    /// Lossless at the offered rate with p99 under `limit_ms`.
+    /// Lossless at the offered rate with p99 under `limit_ms` at a healthy steady-state step.
     fn qualifies(&self, limit_ms: f64) -> bool {
         self.lossless()
             && self.latency.p99_ms.is_some_and(|p99| p99 < limit_ms)
-            && self.achieved_in >= 0.95 * self.offered_rate
+            && self.steady_state_healthy
+            && (self.offered_rate == 0.0 || self.achieved_in >= 0.95 * self.offered_rate)
     }
+}
+
+/// Headline numbers from the lossless peak step (distinct from the 1 ms / 5 ms operating points).
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RampPeakSummary {
+    pub winning_step: String,
+    pub achieved_ingress_rate: f64,
+    pub acked: u64,
+    pub total_fanout_rate: f64,
+    pub drained: u64,
+    pub actual_duration_secs: f64,
+    pub drain_debt: u64,
+    pub drain_secs: f64,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -181,6 +343,10 @@ pub(crate) struct RampConfigResult {
     pub steps: Vec<LoadStep>,
     pub healthy_1ms: Option<f64>,
     pub healthy_5ms: Option<f64>,
+    #[serde(rename = "winningStep")]
+    pub winning_step: Option<String>,
+    #[serde(rename = "peak")]
+    pub peak: Option<RampPeakSummary>,
     pub knee: Option<String>,
     pub breaking_point: Option<String>,
     pub max_sustained_in: f64,
@@ -197,7 +363,49 @@ fn operating_point(steps: &[LoadStep], limit_ms: f64) -> Option<&LoadStep> {
         .max_by(|a, b| a.offered_rate.total_cmp(&b.offered_rate))
 }
 
-pub(crate) fn analyze_ramp(mode: &str, subs: usize, steps: Vec<LoadStep>) -> RampConfigResult {
+fn peak_lossless_step(steps: &[LoadStep]) -> Option<&LoadStep> {
+    steps
+        .iter()
+        .filter(|s| s.lossless())
+        .max_by(|a, b| a.achieved_in.total_cmp(&b.achieved_in))
+}
+
+pub(crate) fn analyze_ramp(mode: &str, subs: usize, mut steps: Vec<LoadStep>) -> RampConfigResult {
+    let mut audit_failures = Vec::new();
+    for s in &mut steps {
+        if s.offered_rate > 0.0 {
+            if s.achieved_in < 0.95 * s.offered_rate {
+                audit_failures.push(format!(
+                    "step {}: achieved ingress {:.0}/s below 95% of offered {:.0}/s",
+                    s.offered, s.achieved_in, s.offered_rate
+                ));
+            }
+            if material_drain_debt(s.drain_debt, s.published, subs) {
+                audit_failures.push(format!(
+                    "step {}: material drain debt {} before steady-state latency",
+                    s.offered, s.drain_debt
+                ));
+            }
+        }
+    }
+    let peak_step = peak_lossless_step(&steps);
+    let (winning_step, peak) = peak_step
+        .map(|s| {
+            (
+                Some(s.offered.clone()),
+                Some(RampPeakSummary {
+                    winning_step: s.offered.clone(),
+                    achieved_ingress_rate: s.achieved_ingress_rate,
+                    acked: s.acked,
+                    total_fanout_rate: s.total_fanout_rate,
+                    drained: s.drained,
+                    actual_duration_secs: s.actual_duration_secs,
+                    drain_debt: s.drain_debt,
+                    drain_secs: s.drain_secs,
+                }),
+            )
+        })
+        .unwrap_or((None, None));
     let mut knee = None;
     for w in steps.windows(2) {
         let (a, b) = (&w[0], &w[1]);
@@ -231,12 +439,14 @@ pub(crate) fn analyze_ramp(mode: &str, subs: usize, steps: Vec<LoadStep>) -> Ram
         subscribers: subs,
         healthy_1ms: operating_point(&steps, 1.0).map(|s| s.achieved_in),
         healthy_5ms: operating_point(&steps, 5.0).map(|s| s.achieved_in),
+        winning_step,
+        peak,
         knee,
         breaking_point,
         max_sustained_in: lossless().map(|s| s.achieved_in).fold(0.0, f64::max),
         max_fanout_out: lossless().map(|s| s.fanout_out).fold(0.0, f64::max),
         steps,
-        audit_failures: Vec::new(),
+        audit_failures,
         peak_rss_mb: 0.0,
     }
 }
@@ -294,10 +504,13 @@ pub(crate) fn analyze_ramp_case(r: &RampConfigResult) -> CaseResult {
         "operatingPoint": point,
         "healthy1ms": r.healthy_1ms,
         "healthy5ms": r.healthy_5ms,
+        "winningStep": r.winning_step,
+        "peak": r.peak,
         "maxSustainedIn": r.max_sustained_in,
         "maxFanoutOut": r.max_fanout_out,
         "knee": r.knee,
         "breakingPoint": r.breaking_point,
+        "steps": r.steps,
     });
     c
 }
@@ -323,14 +536,25 @@ pub(crate) fn ramp_markdown(label: &str, configs: &[RampConfigResult]) -> String
             "\n#### Ramp — `{label}` — {} mode, {} subscriber(s)\n\n",
             c.mode, c.subscribers
         ));
-        md.push_str("| Offered (msg/s) | Achieved in (msg/s) | Fanout out (msg/s) | p50 (ms) | p99 (ms) | p99.9 (ms) | max (ms) | Worst reader p99 (ms) | Send lag p99 (ms) | Intended | Submitted | Acked | Refused | Unresolved | Drops | Broker CPU | Broker RSS (MB) |\n");
-        md.push_str("|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n");
+        md.push_str("| Offered (msg/s) | Achieved in (msg/s) | Fanout out (msg/s) | Duration (s) | Drain debt | Drain (s) | Steady | p50 (ms) | p99 (ms) | p99.9 (ms) | max (ms) | Worst reader p99 (ms) | Send lag p99 (ms) | Intended | Submitted | Acked | Refused | Unresolved | Drops | Broker CPU | Broker RSS (MB) |\n");
+        md.push_str("|---:|---:|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n");
         for s in &c.steps {
+            let steady = if s.offered_rate == 0.0 {
+                "—"
+            } else if s.steady_state_healthy {
+                "ok"
+            } else {
+                "**no**"
+            };
             md.push_str(&format!(
-                "| {} | {:.0} | {:.0} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {:.0}% | {:.0} |\n",
+                "| {} | {:.0} | {:.0} | {:.2} | {} | {:.2} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {:.0}% | {:.0} |\n",
                 s.offered,
                 s.achieved_in,
                 s.fanout_out,
+                s.actual_duration_secs,
+                s.drain_debt,
+                s.drain_secs,
+                steady,
                 cell(s.latency.p50_ms, s.latency.n),
                 cell(s.latency.p99_ms, s.latency.n),
                 cell(s.latency.p999_ms, s.latency.n),
@@ -348,9 +572,10 @@ pub(crate) fn ramp_markdown(label: &str, configs: &[RampConfigResult]) -> String
             ));
         }
         md.push_str(&format!(
-            "\n- Healthy SLA ceiling (lossless, p99 < 1 ms): **{}**; (p99 < 5 ms): **{}**\n- Knee: {}\n- Breaking point: {}\n- Max lossless ingress {:.0} msg/s; max fanout egress {:.0} msg/s\n",
+            "\n- Healthy SLA ceiling (lossless, p99 < 1 ms): **{}**; (p99 < 5 ms): **{}**\n- Lossless peak step: **{}**; knee: {}\n- Breaking point: {}\n- Max lossless ingress {:.0} msg/s; max fanout egress {:.0} msg/s\n",
             fmt_rate(c.healthy_1ms),
             fmt_rate(c.healthy_5ms),
+            c.winning_step.as_deref().unwrap_or("none"),
             c.knee.as_deref().unwrap_or("not reached"),
             c.breaking_point
                 .as_deref()
@@ -358,6 +583,18 @@ pub(crate) fn ramp_markdown(label: &str, configs: &[RampConfigResult]) -> String
             c.max_sustained_in,
             c.max_fanout_out
         ));
+        if let Some(p) = &c.peak {
+            md.push_str(&format!(
+                "- Peak comparability: ingress {:.0}/s ({} acked), fanout {:.0}/s ({} drained), duration {:.2}s, drain debt {}, drain {:.2}s\n",
+                p.achieved_ingress_rate,
+                p.acked,
+                p.total_fanout_rate,
+                p.drained,
+                p.actual_duration_secs,
+                p.drain_debt,
+                p.drain_secs
+            ));
+        }
     }
     md
 }
@@ -561,6 +798,7 @@ mod tests {
             p90_ms: Some(0.4),
             p99_ms: Some(p99_ms),
             p999_ms: Some(p99_ms * 2.0),
+            p9999_ms: Some(p99_ms * 2.5),
             max_ms: p99_ms * 3.0,
         };
         c.ingress_per_sec = ingress;
@@ -640,7 +878,13 @@ mod tests {
 
     #[test]
     fn a_percentile_needs_a_sample_beyond_it() {
-        for (q, least) in [(0.5, 3), (0.9, 10), (0.99, 100), (0.999, 1_000)] {
+        for (q, least) in [
+            (0.5, 3),
+            (0.9, 10),
+            (0.99, 100),
+            (0.999, 1_000),
+            (0.9999, 10_000),
+        ] {
             assert_eq!(rank(least - 1, q), None, "p{q} of {}", least - 1);
             let rank = rank(least, q).unwrap();
             assert!(rank + 1 < least, "p{q} of {least} is the maximum");
@@ -679,7 +923,7 @@ mod tests {
     }
 
     fn step(offered: f64, achieved: f64, p99_ms: f64) -> LoadStep {
-        LoadStep {
+        let mut s = LoadStep {
             offered: if offered > 0.0 {
                 offered.to_string()
             } else {
@@ -696,7 +940,9 @@ mod tests {
                 ..Default::default()
             },
             ..Default::default()
-        }
+        };
+        s.fill_comparable_fields(1, 0.0, 1.0);
+        s
     }
 
     #[test]
@@ -727,7 +973,7 @@ mod tests {
         let c = analyze_ramp_case(&analyze_ramp("durable", 10, steps));
         assert_eq!(c.latency_metric, "no qualifying step");
         assert_eq!((c.latency.n, c.ingress_per_sec), (0, 0.0));
-        assert_eq!(c.failures.len(), 1);
+        assert!(!c.failures.is_empty());
     }
 
     #[test]
@@ -751,5 +997,131 @@ mod tests {
         let slow = percentiles(&mut [5_000_000; 100], 5_000_000);
         let fast = percentiles(&mut [100_000; 100], 100_000);
         assert_eq!(worst_reader([fast, slow, fast]).p99_ms, Some(5.0));
+    }
+
+    #[test]
+    fn material_drain_debt_flags_backlog_not_noise() {
+        assert!(!material_drain_debt(50, 10_000, 1));
+        assert!(!material_drain_debt(0, 10_000, 10));
+        assert!(material_drain_debt(600, 10_000, 10));
+    }
+
+    #[test]
+    fn winning_step_and_peak_track_lossless_max_not_operating_point() {
+        let steps = vec![
+            step(1_000.0, 1_000.0, 0.4),
+            step(10_000.0, 10_000.0, 3.0),
+            step(0.0, 90_000.0, 200.0),
+        ];
+        let r = analyze_ramp("volatile", 1, steps);
+        assert_eq!(r.winning_step.as_deref(), Some("max"));
+        assert_eq!(r.healthy_5ms, Some(10_000.0));
+        let peak = r.peak.as_ref().unwrap();
+        assert_eq!(peak.acked, 90_000);
+        assert_eq!(peak.achieved_ingress_rate, 90_000.0);
+        let json = serde_json::to_value(&r).unwrap();
+        assert_eq!(json["winningStep"], "max");
+        assert_eq!(json["peak"]["drainDebt"], 0);
+        assert!(json["steps"][1]["steadyStateHealthy"].as_bool().unwrap());
+        assert_eq!(json["steps"][1]["achievedIngressRate"], 10_000.0);
+        assert_eq!(json["steps"][1]["acked"], 10_000);
+    }
+
+    #[test]
+    fn drain_debt_accounting_marks_unsteady_fixed_rate_steps() {
+        let mut bad = step(10_000.0, 9_000.0, 2.0);
+        bad.drain_debt = 5_000;
+        bad.fill_comparable_fields(10, 0.5, 3.0);
+        assert!(!bad.steady_state_healthy);
+        assert!(!bad.qualifies(5.0));
+        let r = analyze_ramp("volatile", 10, vec![bad]);
+        assert!(r.audit_failures.iter().any(|f| f.contains("drain debt")));
+    }
+
+    #[test]
+    fn exact_400us_tail_counts_and_p99_gate() {
+        use crate::latency::{TailExact, TAIL_THRESHOLD_NS};
+
+        let mut t = TailExact::default();
+        t.record_sample(TAIL_THRESHOLD_NS - 1);
+        assert_eq!(t.over_400us, 0);
+        t.record_sample(TAIL_THRESHOLD_NS);
+        assert_eq!(t.over_400us, 0);
+        t.record_sample(TAIL_THRESHOLD_NS + 1);
+        assert_eq!(t.over_400us, 1);
+
+        let n = 600_000u64;
+        assert_eq!(p99_rank(n), 593_999);
+        assert!(p99_le_400us_exact(n, 6_000));
+        assert!(!p99_le_400us_exact(n, 6_001));
+        assert!(!p99_le_400us_exact(0, 0));
+
+        let fast = TailExact {
+            valid_samples: n,
+            over_400us: 0,
+        };
+        let slow = TailExact {
+            valid_samples: n,
+            over_400us: 9_000,
+        };
+        assert_eq!(worst_reader_tail([fast, slow, fast]).over_400us, 9_000);
+        assert!(p99_le_400us_exact(fast.valid_samples, fast.over_400us));
+        assert!(!p99_le_400us_exact(slow.valid_samples, slow.over_400us));
+    }
+
+    #[test]
+    fn reader_tails_rank_each_percentile_and_require_every_reader() {
+        use crate::latency::{latency_pct, LatencyAcc};
+
+        const N: u64 = 10_000;
+        let fast_ns = 100_000u64;
+        let mk = |fast_count: u64, tail_ns: u64, tail_count: u64| -> Pct {
+            assert_eq!(fast_count + tail_count, N);
+            let mut acc = LatencyAcc::default();
+            for _ in 0..fast_count {
+                acc.record_exact(fast_ns);
+            }
+            for _ in 0..tail_count {
+                acc.record_exact(tail_ns);
+            }
+            latency_pct(&acc)
+        };
+        // Slowest p99, p99.9 and p99.99 on different readers (histogram bucket lower bounds).
+        let r0 = mk(9_899, 2_048_000, 101);
+        let r1 = mk(9_989, 8_192_000, 11);
+        let r2 = mk(9_998, 16_384_000, 2);
+        assert!((r0.p99_ms.unwrap() - 2.048).abs() < 0.001);
+        assert!((r1.p999_ms.unwrap() - 8.192).abs() < 0.001);
+        assert!((r2.p9999_ms.unwrap() - 16.384).abs() < 0.001);
+        assert_eq!(worst_reader([r0, r1, r2]).p99_ms, r0.p99_ms);
+        let tails = reader_tails([r0, r1, r2]);
+        assert_eq!(tails.min_samples, N);
+        assert_eq!(tails.max_p999_ms, Some(8.192), "{tails:?}");
+        assert_eq!(tails.max_p9999_ms, Some(16.384), "{tails:?}");
+        assert!(
+            worst_reader([r0, r1, r2]).p999_ms.unwrap() < tails.max_p999_ms.unwrap(),
+            "p99-selected reader must not hide a worse p99.9"
+        );
+
+        let mut few = LatencyAcc::default();
+        for _ in 0..999 {
+            few.record_exact(fast_ns);
+        }
+        let tails_short = reader_tails([mk(9_899, 2_048_000, 101), latency_pct(&few)]);
+        assert_eq!(tails_short.max_p999_ms, None);
+        assert_eq!(tails_short.max_p9999_ms, None);
+
+        assert_eq!(reader_tails([]), ReaderTails::default());
+
+        let legacy: Pct = serde_json::from_value(json!({
+            "n": 50_000,
+            "p50_ms": 0.1,
+            "p90_ms": 0.2,
+            "p99_ms": 1.0,
+            "p999_ms": 2.0,
+            "max_ms": 3.0,
+        }))
+        .unwrap();
+        assert_eq!(legacy.p9999_ms, None);
     }
 }

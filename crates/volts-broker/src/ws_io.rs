@@ -1,7 +1,8 @@
 //! Server-side WebSocket egress: frames are encoded straight into one coalescing buffer per
 //! session and written with as few syscalls as possible. Large bodies (SOW `ROWS` chunks,
 //! big documents) are written from their shared buffers with vectored writes instead of
-//! being copied. Inbound frames are still parsed by tungstenite.
+//! being copied. WebSocket framing is handled by tungstenite; application text
+//! payloads are decoded by [`crate::ws_inbound::decode_inbound_message`].
 
 use std::io::IoSlice;
 use std::sync::Arc;
@@ -17,7 +18,8 @@ use tokio_tungstenite::WebSocketStream;
 
 use crate::ack::Ack;
 use crate::frame::{
-    ws_header, OutFrame, WsChunk, OPCODE_CLOSE, OPCODE_PONG, OPCODE_TEXT, VECTORED_BODY_BYTES,
+    write_upsert_change_ws, ws_header, OutFrame, SubscriptionWireIdentity, WsChunk, BODY_REF_16K,
+    BODY_REF_4K, BODY_REF_64K, OPCODE_CLOSE, OPCODE_PONG, OPCODE_TEXT,
 };
 use crate::server::AppState;
 
@@ -26,12 +28,154 @@ pub(crate) type WsStream = WebSocketStream<hyper_util::rt::TokioIo<hyper::upgrad
 /// Max IO slices handed to one `writev` (well under `IOV_MAX`).
 const MAX_IOVECS: usize = 64;
 
+/// How a session encodes bodies and issues socket writes (D6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct EgressWritePlan {
+    /// Bodies at least this large may be referenced for a separate write after the header.
+    pub body_reference_bytes: usize,
+    /// Whether the writer should batch multiple parts into one `write_vectored` call.
+    pub socket_vectored: bool,
+}
+
+/// Bounds for coalescing contiguous already-ready frames before one socket write (D3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ReadyPrefixBudget {
+    pub max_frames: usize,
+    pub max_bytes: usize,
+}
+
+impl ReadyPrefixBudget {
+    pub(crate) fn from_runtime() -> Self {
+        Self {
+            max_frames: crate::runtime_tuning::ws_ready_prefix_max_frames(),
+            max_bytes: crate::runtime_tuning::ws_ready_prefix_max_bytes(),
+        }
+    }
+}
+
+/// Outcome of draining a ready-prefix batch into a [`WsOut`] buffer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ReadyPrefixCoalesce {
+    pub frames: u64,
+    pub trace_flush_keys: Vec<crate::stage_trace::TraceFlushKey>,
+}
+
+fn push_with_trace(
+    out: &mut WsOut,
+    frame: OutFrame,
+    keys: &mut Vec<crate::stage_trace::TraceFlushKey>,
+    collect: bool,
+    topic_for: &mut impl FnMut(&OutFrame) -> Option<String>,
+) {
+    if collect {
+        let offset = frame.offset();
+        if offset > 0 {
+            if let Some(topic) = topic_for(&frame) {
+                keys.push(crate::stage_trace::TraceFlushKey { topic, offset });
+            }
+        }
+    }
+    out.push(frame);
+}
+
+/// Push `first` and, when `batch` is enabled, every contiguous ready frame up to `budget`.
+pub(crate) fn coalesce_ready_prefix(
+    out: &mut WsOut,
+    first: OutFrame,
+    budget: ReadyPrefixBudget,
+    batch: bool,
+    mut topic_for: impl FnMut(&OutFrame) -> Option<String>,
+    mut recv_ready: impl FnMut() -> Option<OutFrame>,
+) -> ReadyPrefixCoalesce {
+    let collect = crate::stage_trace::recording_global().is_some();
+    let mut trace_flush_keys = Vec::new();
+    push_with_trace(out, first, &mut trace_flush_keys, collect, &mut topic_for);
+    let mut frames = 1u64;
+    if batch {
+        while (frames as usize) < budget.max_frames && out.buffered_bytes() < budget.max_bytes {
+            let Some(frame) = recv_ready() else {
+                break;
+            };
+            push_with_trace(out, frame, &mut trace_flush_keys, collect, &mut topic_for);
+            frames += 1;
+        }
+    }
+    ReadyPrefixCoalesce {
+        frames,
+        trace_flush_keys,
+    }
+}
+
+/// Drain up to `budget` ready frames when no leading frame was received asynchronously.
+pub(crate) fn drain_ready_prefix(
+    out: &mut WsOut,
+    budget: ReadyPrefixBudget,
+    batch: bool,
+    mut topic_for: impl FnMut(&OutFrame) -> Option<String>,
+    mut recv_ready: impl FnMut() -> Option<OutFrame>,
+) -> ReadyPrefixCoalesce {
+    let collect = crate::stage_trace::recording_global().is_some();
+    let mut trace_flush_keys = Vec::new();
+    let mut frames = 0u64;
+    let frame_cap = if batch { budget.max_frames } else { 1 };
+    while (frames as usize) < frame_cap && out.buffered_bytes() < budget.max_bytes {
+        let Some(frame) = recv_ready() else {
+            break;
+        };
+        push_with_trace(out, frame, &mut trace_flush_keys, collect, &mut topic_for);
+        frames += 1;
+    }
+    ReadyPrefixCoalesce {
+        frames,
+        trace_flush_keys,
+    }
+}
+
+impl EgressWritePlan {
+    /// Select thresholds from transport class and the socket's vectored capability.
+    pub fn for_session(tls: bool, write_vectored: bool) -> Self {
+        match (tls, write_vectored) {
+            (false, true) => Self {
+                body_reference_bytes: BODY_REF_4K,
+                socket_vectored: true,
+            },
+            (false, false) => Self {
+                body_reference_bytes: usize::MAX,
+                socket_vectored: false,
+            },
+            (true, true) => Self {
+                body_reference_bytes: BODY_REF_16K,
+                socket_vectored: false,
+            },
+            (true, false) => Self {
+                body_reference_bytes: BODY_REF_64K,
+                socket_vectored: false,
+            },
+        }
+    }
+}
+
+/// Whether `stream` advertises efficient `write_vectored` support.
+pub(crate) fn socket_write_vectored<S: tokio::io::AsyncWrite + ?Sized>(stream: &S) -> bool {
+    stream.is_write_vectored()
+}
+
 /// After a write, a coalescing buffer that grew past this (a replay or snapshot burst)
 /// is shrunk back to [`RETAINED_BUF_BYTES`], so idle sessions do not pin burst memory.
 const SHRINK_ABOVE_BYTES: usize = 1024 * 1024;
 const RETAINED_BUF_BYTES: usize = 64 * 1024;
 const RETAINED_LARGE_SLOTS: usize = 256;
 const RETAINED_CLASS_SLOTS: usize = 4_096;
+
+fn coalescing_buf_retain_capacity(wrote: usize, capacity: usize) -> usize {
+    if capacity <= SHRINK_ABOVE_BYTES {
+        return capacity;
+    }
+    wrote
+        .max(RETAINED_BUF_BYTES)
+        .next_power_of_two()
+        .clamp(RETAINED_BUF_BYTES, SHRINK_ABOVE_BYTES)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FrameClass {
@@ -55,8 +199,8 @@ impl Large {
 }
 
 /// Outbound frames waiting for the next socket write, strictly in the order pushed.
-#[derive(Default)]
 pub struct WsOut {
+    plan: EgressWritePlan,
     buf: Vec<u8>,
     /// Bodies written after `buf[..pos]`, in order.
     large: Vec<(usize, Large)>,
@@ -70,6 +214,28 @@ pub struct WsOut {
     scratch: Vec<u8>,
     /// Since the last [`WsOut::take_stats`].
     stats: EgressStats,
+}
+
+impl Default for WsOut {
+    fn default() -> Self {
+        Self::with_plan(EgressWritePlan::for_session(false, true))
+    }
+}
+
+impl WsOut {
+    pub(crate) fn with_plan(plan: EgressWritePlan) -> Self {
+        Self {
+            plan,
+            buf: Vec::new(),
+            large: Vec::new(),
+            large_bytes: 0,
+            classes: Vec::new(),
+            close_queued: false,
+            refused_after_close: 0,
+            scratch: Vec::new(),
+            stats: EgressStats::default(),
+        }
+    }
 }
 
 /// How frames reached the socket.
@@ -98,7 +264,7 @@ impl WsOut {
     }
 
     pub fn push(&mut self, frame: OutFrame) {
-        self.push_referencing(frame, VECTORED_BODY_BYTES);
+        self.push_referencing(frame, self.plan.body_reference_bytes);
     }
 
     /// Push a frame, referencing its body if it has at least `threshold` bytes.
@@ -121,6 +287,53 @@ impl WsOut {
         self.push(OutFrame::from_text(text));
     }
 
+    /// Encode one direct-replay UPSERT without an intermediate `Arc<str>` body (F17.3 R2).
+    pub(crate) fn push_direct_replay_upsert(
+        &mut self,
+        wire: &Arc<SubscriptionWireIdentity>,
+        dseq: u64,
+        offset: u64,
+        key_json: &[u8],
+        payload: &[u8],
+    ) {
+        let threshold = self.plan.body_reference_bytes;
+        let tail_len =
+            crate::frame::upsert_change_tail_len(offset, key_json.len(), payload.len(), None);
+        if tail_len >= threshold {
+            let key_json = std::str::from_utf8(key_json).unwrap_or("\"\"");
+            let body = crate::frame::upsert_body_raw(
+                offset,
+                key_json,
+                std::str::from_utf8(payload).unwrap_or("null"),
+                false,
+            );
+            self.push(OutFrame::spliced_wire("UPSERT", wire.clone(), dseq, body));
+            return;
+        }
+        if !self.admit(FrameClass::Application) {
+            return;
+        }
+        match write_upsert_change_ws(
+            &mut self.buf,
+            threshold,
+            wire,
+            dseq,
+            offset,
+            key_json,
+            payload,
+        ) {
+            WsChunk::Copied => {}
+            WsChunk::Shared(b) => {
+                self.large_bytes += b.len();
+                self.large.push((self.buf.len(), Large::Shared(b)));
+            }
+            WsChunk::Owned(t) => {
+                self.large_bytes += t.len();
+                self.large.push((self.buf.len(), Large::Owned(t)));
+            }
+        }
+    }
+
     /// WebSocket PONG.
     pub fn push_pong(&mut self, payload: &[u8]) {
         if self.admit(FrameClass::Control) {
@@ -131,6 +344,22 @@ impl WsOut {
 
     pub fn push_ack(&mut self, rid: &str, ack: Ack) {
         if !self.admit(FrameClass::Application) {
+            return;
+        }
+        if Ack::rid_fits_unescaped(rid) {
+            let body_len = ack.plain_json_len(rid);
+            let hdr_len = if body_len < 126 {
+                2
+            } else if body_len <= u16::MAX as usize {
+                4
+            } else {
+                10
+            };
+            self.buf.reserve(hdr_len + body_len);
+            ws_header(&mut self.buf, OPCODE_TEXT, body_len);
+            let start = self.buf.len();
+            ack.write_json(rid, &mut self.buf);
+            debug_assert_eq!(self.buf.len() - start, body_len);
             return;
         }
         self.scratch.clear();
@@ -156,6 +385,16 @@ impl WsOut {
         self.classes.len()
     }
 
+    /// Serialized WebSocket bytes queued in `out` (tests only).
+    #[cfg(test)]
+    pub(crate) fn test_wire_bytes(&self) -> Vec<u8> {
+        let mut v = self.buf.clone();
+        for (_, body) in &self.large {
+            v.extend_from_slice(body.bytes());
+        }
+        v
+    }
+
     /// Bytes waiting for the next write (copied and referenced bodies).
     pub fn buffered_bytes(&self) -> usize {
         self.buf.len() + self.large_bytes
@@ -175,6 +414,7 @@ impl WsOut {
     /// caller flushes `w`. An error can follow a partial write, so continuing
     /// the session or retrying the entire batch risks corrupting framing.
     pub async fn write_to<W: AsyncWrite + Unpin>(&mut self, w: &mut W) -> std::io::Result<()> {
+        let wrote = self.buf.len();
         let result = self.write_all(w).await;
         self.stats.copied_bytes += self.buf.len() as u64;
         self.stats.referenced_bytes += self.large_bytes as u64;
@@ -182,8 +422,9 @@ impl WsOut {
         self.large.clear();
         self.large_bytes = 0;
         self.classes.clear();
-        if self.buf.capacity() > SHRINK_ABOVE_BYTES {
-            self.buf.shrink_to(RETAINED_BUF_BYTES);
+        let retain = coalescing_buf_retain_capacity(wrote, self.buf.capacity());
+        if self.buf.capacity() > retain {
+            self.buf.shrink_to(retain);
         }
         if self.large.capacity() > RETAINED_LARGE_SLOTS {
             self.large.shrink_to(RETAINED_LARGE_SLOTS);
@@ -210,46 +451,96 @@ impl WsOut {
     }
 
     async fn write_all<W: AsyncWrite + Unpin>(&mut self, w: &mut W) -> std::io::Result<()> {
-        // A short vectored write may stop inside a header or a shared body.
-        // Track the part and the byte within it so rebuilding the slice list
-        // never resends a prefix that the socket already accepted.
+        if self.large.is_empty() {
+            let mut off = 0usize;
+            while off < self.buf.len() {
+                let n = w.write(&self.buf[off..]).await?;
+                self.stats.writes += 1;
+                if n == 0 {
+                    return Err(std::io::ErrorKind::WriteZero.into());
+                }
+                self.stats.short_writes += u64::from(n < self.buf.len() - off);
+                off += n;
+            }
+            return Ok(());
+        }
+        if self.plan.socket_vectored && w.is_write_vectored() {
+            self.write_interleaved(w, true).await
+        } else {
+            self.write_interleaved(w, false).await
+        }
+    }
+
+    /// Write buffered and referenced parts in order. With `vectored`, batch slices into one
+    /// syscall when possible; otherwise each part uses contiguous `write` calls only.
+    async fn write_interleaved<W: AsyncWrite + Unpin>(
+        &mut self,
+        w: &mut W,
+        vectored: bool,
+    ) -> std::io::Result<()> {
         let (mut at, mut off) = (0usize, 0usize);
         loop {
-            let mut slices = [IoSlice::new(&[]); MAX_IOVECS];
-            let mut used = 0;
-            let mut offered = 0;
-            let mut i = at;
-            while let Some(part) = self.part(i).filter(|_| used < MAX_IOVECS) {
-                let part = if i == at { &part[off..] } else { part };
-                if !part.is_empty() {
-                    slices[used] = IoSlice::new(part);
-                    used += 1;
-                    offered += part.len();
+            if vectored {
+                let mut slices = [IoSlice::new(&[]); MAX_IOVECS];
+                let mut used = 0;
+                let mut offered = 0;
+                let mut i = at;
+                while let Some(part) = self.part(i).filter(|_| used < MAX_IOVECS) {
+                    let part = if i == at { &part[off..] } else { part };
+                    if !part.is_empty() {
+                        slices[used] = IoSlice::new(part);
+                        used += 1;
+                        offered += part.len();
+                    }
+                    i += 1;
                 }
-                i += 1;
-            }
-            if offered == 0 {
-                return Ok(());
-            }
-            let mut n = match &slices[..used] {
-                [one] => w.write(one).await?,
-                many => w.write_vectored(many).await?,
-            };
-            self.stats.writes += 1;
-            self.stats.short_writes += u64::from(n < offered);
-            if n == 0 {
-                return Err(std::io::ErrorKind::WriteZero.into());
-            }
-            while let Some(part) = self.part(at) {
-                let rest = part.len() - off;
-                if n < rest {
-                    off += n;
-                    break;
+                if offered == 0 {
+                    return Ok(());
                 }
-                n -= rest;
-                at += 1;
-                off = 0;
+                let n = match &slices[..used] {
+                    [one] => w.write(one).await?,
+                    many => w.write_vectored(many).await?,
+                };
+                self.stats.writes += 1;
+                self.stats.short_writes += u64::from(n < offered);
+                if n == 0 {
+                    return Err(std::io::ErrorKind::WriteZero.into());
+                }
+                self.advance_parts(n, &mut at, &mut off);
+            } else {
+                let (slice_len, n) = match self.part(at) {
+                    None => return Ok(()),
+                    Some(part) if off >= part.len() => {
+                        at += 1;
+                        off = 0;
+                        continue;
+                    }
+                    Some(part) => {
+                        let slice_len = part.len() - off;
+                        let n = w.write(&part[off..]).await?;
+                        (slice_len, n)
+                    }
+                };
+                self.stats.writes += 1;
+                if n == 0 {
+                    return Err(std::io::ErrorKind::WriteZero.into());
+                }
+                self.stats.short_writes += u64::from(n < slice_len);
+                self.advance_parts(n, &mut at, &mut off);
             }
+        }
+    }
+
+    fn advance_parts(&self, mut n: usize, at: &mut usize, off: &mut usize) {
+        while let Some(part) = self.part(*at) {
+            let rest = part.len() - *off;
+            if n < rest {
+                *off += n;
+                break;
+            }
+            n -= rest;
+            *at += 1;
+            *off = 0;
         }
     }
 }
@@ -368,6 +659,480 @@ mod tests {
         }
     }
 
+    /// Like [`Trickle`] but advertises no `write_vectored` support (plain contiguous sockets).
+    struct TrickleContiguous {
+        inner: Trickle,
+    }
+
+    impl AsyncWrite for TrickleContiguous {
+        fn poll_write(
+            self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+            buf: &[u8],
+        ) -> std::task::Poll<std::io::Result<usize>> {
+            std::pin::Pin::new(&mut self.get_mut().inner).poll_write(cx, buf)
+        }
+
+        fn poll_write_vectored(
+            self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+            bufs: &[IoSlice<'_>],
+        ) -> std::task::Poll<std::io::Result<usize>> {
+            std::pin::Pin::new(&mut self.get_mut().inner).poll_write_vectored(cx, bufs)
+        }
+
+        fn is_write_vectored(&self) -> bool {
+            false
+        }
+
+        fn poll_flush(
+            self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::pin::Pin::new(&mut self.get_mut().inner).poll_flush(cx)
+        }
+
+        fn poll_shutdown(
+            self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::pin::Pin::new(&mut self.get_mut().inner).poll_shutdown(cx)
+        }
+    }
+
+    fn sized_text_frame(payload_kib: usize) -> OutFrame {
+        let pad = "p".repeat(payload_kib * 1024);
+        OutFrame::from_text(format!("{{\"pad\":\"{pad}\"}}"))
+    }
+
+    fn decode_ws_frames(data: &[u8]) -> Vec<Vec<u8>> {
+        let mut frames = Vec::new();
+        let mut off = 0;
+        while off < data.len() {
+            let opcode = data[off] & 0x0f;
+            assert_eq!(opcode, OPCODE_TEXT, "expected text at {off}");
+            let (len, at) = match data[off + 1] & 0x7f {
+                126 => (
+                    u16::from_be_bytes([data[off + 2], data[off + 3]]) as usize,
+                    off + 4,
+                ),
+                127 => (
+                    u64::from_be_bytes(data[off + 2..off + 10].try_into().unwrap()) as usize,
+                    off + 10,
+                ),
+                n => (n as usize, off + 2),
+            };
+            let end = at + len;
+            assert!(end <= data.len());
+            frames.push(data[at..end].to_vec());
+            off = end;
+        }
+        frames
+    }
+
+    #[test]
+    fn no_topic_lookup_for_untraced_push() {
+        let mut calls = 0u32;
+        let mut topic_for = |_frame: &OutFrame| -> Option<String> {
+            calls += 1;
+            Some("should-not-run".into())
+        };
+        let mut out = WsOut::default();
+        let frame = OutFrame::from_text(r#"{"x":1}"#.into()).at_offset(5, false);
+        let mut keys = Vec::new();
+        push_with_trace(&mut out, frame, &mut keys, false, &mut topic_for);
+        assert_eq!(calls, 0);
+        assert!(keys.is_empty());
+        assert_eq!(out.frame_count(), 1);
+    }
+
+    #[test]
+    fn trace_gate_changes_only_offset_collection() {
+        let budget = ReadyPrefixBudget {
+            max_frames: 8,
+            max_bytes: 256 * 1024,
+        };
+        let frames: Vec<_> = (1..=4)
+            .map(|i| OutFrame::from_text(format!(r#"{{"burst":{i}}}"#)).at_offset(i as u64, false))
+            .collect();
+        let encode_wire = |frames: &[OutFrame]| -> Vec<u8> {
+            let mut buf = Vec::new();
+            let reference = EgressWritePlan::for_session(false, true).body_reference_bytes;
+            for f in frames {
+                match f.clone().write_ws(&mut buf, reference) {
+                    WsChunk::Copied => {}
+                    WsChunk::Shared(b) => buf.extend_from_slice(b.as_bytes()),
+                    WsChunk::Owned(t) => buf.extend_from_slice(t.as_bytes()),
+                }
+            }
+            buf
+        };
+        let wire = encode_wire(&frames);
+
+        let mut iter = frames.clone().into_iter();
+        let mut out = WsOut::default();
+        let coalesced = coalesce_ready_prefix(
+            &mut out,
+            iter.next().unwrap(),
+            budget,
+            true,
+            |_| None,
+            || iter.next(),
+        );
+        assert_eq!(coalesced.trace_flush_keys.capacity(), 0);
+        assert!(coalesced.trace_flush_keys.is_empty());
+        assert_eq!(wire, encode_wire(&frames));
+    }
+
+    #[test]
+    fn ready_prefix_isolated_frame_does_not_drain_followers_when_disabled() {
+        let budget = ReadyPrefixBudget {
+            max_frames: 64,
+            max_bytes: 64 * 1024,
+        };
+        let mut out = WsOut::default();
+        let mut pending = (1..4).map(|i| OutFrame::from_text(format!("{{\"n\":{i}}}")));
+        let coalesced = coalesce_ready_prefix(
+            &mut out,
+            pending.next().unwrap(),
+            budget,
+            false,
+            |_| None,
+            || pending.next(),
+        );
+        assert_eq!(coalesced.frames, 1);
+        assert_eq!(out.frame_count(), 1);
+        assert_eq!(pending.count(), 2);
+    }
+
+    #[test]
+    fn ready_prefix_burst_coalesces_contiguous_ready_frames() {
+        let budget = ReadyPrefixBudget {
+            max_frames: 8,
+            max_bytes: 256 * 1024,
+        };
+        let mut out = WsOut::default();
+        let frames: Vec<_> = (0..6)
+            .map(|i| OutFrame::from_text(format!("{{\"burst\":{i}}}")))
+            .collect();
+        let mut iter = frames.into_iter();
+        let coalesced = coalesce_ready_prefix(
+            &mut out,
+            iter.next().unwrap(),
+            budget,
+            true,
+            |_| None,
+            || iter.next(),
+        );
+        assert_eq!(coalesced.frames, 6);
+        assert_eq!(out.frame_count(), 6);
+    }
+
+    #[test]
+    fn ready_prefix_stops_at_byte_budget() {
+        let budget = ReadyPrefixBudget {
+            max_frames: 1024,
+            max_bytes: 2_004,
+        };
+        let mut out = WsOut::default();
+        let body = "z".repeat(1_000);
+        let frames: Vec<_> = (0..3).map(|_| OutFrame::from_text(body.clone())).collect();
+        let mut iter = frames.into_iter();
+        let coalesced = coalesce_ready_prefix(
+            &mut out,
+            iter.next().unwrap(),
+            budget,
+            true,
+            |_| None,
+            || iter.next(),
+        );
+        assert_eq!(coalesced.frames, 2);
+        assert!(
+            out.buffered_bytes() >= budget.max_bytes,
+            "filled at least one full frame under the cap"
+        );
+        assert!(iter.next().is_some(), "remaining frame stays ready");
+    }
+
+    #[test]
+    fn ready_prefix_control_barrier_after_application_batch() {
+        let budget = ReadyPrefixBudget {
+            max_frames: 4,
+            max_bytes: 32 * 1024,
+        };
+        let mut out = WsOut::default();
+        let mut iter = (0..3)
+            .map(|i| OutFrame::from_text(format!("{{\"i\":{i}}}")))
+            .collect::<Vec<_>>()
+            .into_iter();
+        coalesce_ready_prefix(
+            &mut out,
+            iter.next().unwrap(),
+            budget,
+            true,
+            |_| None,
+            || iter.next(),
+        );
+        out.push_pong(b"ping");
+        assert_eq!(
+            out.frame_classes(),
+            vec![
+                FrameClass::Application,
+                FrameClass::Application,
+                FrameClass::Application,
+                FrameClass::Control,
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn ready_prefix_coalesced_burst_survives_partial_writes() {
+        let budget = ReadyPrefixBudget {
+            max_frames: 16,
+            max_bytes: 256 * 1024,
+        };
+        let frames: Vec<_> = (0..8)
+            .map(|i| OutFrame::from_text(format!("{{\"p\":{i}}}")))
+            .collect();
+        let mut expected = Vec::new();
+        let reference = EgressWritePlan::for_session(false, true).body_reference_bytes;
+        for f in &frames {
+            match f.clone().write_ws(&mut expected, reference) {
+                WsChunk::Copied => {}
+                WsChunk::Shared(b) => expected.extend_from_slice(b.as_bytes()),
+                WsChunk::Owned(t) => expected.extend_from_slice(t.as_bytes()),
+            }
+        }
+        let mut out = WsOut::default();
+        let mut iter = frames.into_iter();
+        coalesce_ready_prefix(
+            &mut out,
+            iter.next().unwrap(),
+            budget,
+            true,
+            |_| None,
+            || iter.next(),
+        );
+        for max in [1usize, 3, 64] {
+            let mut w = Trickle {
+                out: Vec::new(),
+                max,
+            };
+            out.write_to(&mut w).await.unwrap();
+            assert_eq!(w.out, expected, "max {max}");
+            // Rebuild `out` for next partial-write size.
+            let mut iter2 = (0..8)
+                .map(|i| OutFrame::from_text(format!("{{\"p\":{i}}}")))
+                .collect::<Vec<_>>()
+                .into_iter();
+            out = WsOut::default();
+            coalesce_ready_prefix(
+                &mut out,
+                iter2.next().unwrap(),
+                budget,
+                true,
+                |_| None,
+                || iter2.next(),
+            );
+        }
+    }
+
+    #[test]
+    fn drain_ready_prefix_respects_slow_close_style_single_step_when_disabled() {
+        let budget = ReadyPrefixBudget {
+            max_frames: 256,
+            max_bytes: 256 * 1024,
+        };
+        let mut out = WsOut::default();
+        let mut pending = (0..4)
+            .map(|i| OutFrame::from_text(format!("{{\"d\":{i}}}")))
+            .collect::<Vec<_>>()
+            .into_iter();
+        let slice = drain_ready_prefix(&mut out, budget, false, |_| None, || pending.next());
+        assert_eq!(slice.frames, 1);
+        let slice2 = drain_ready_prefix(&mut out, budget, false, |_| None, || pending.next());
+        assert_eq!(slice2.frames, 1);
+        assert_eq!(out.frame_count(), 2);
+    }
+
+    #[test]
+    fn egress_write_plan_matches_transport_and_capability() {
+        assert_eq!(
+            EgressWritePlan::for_session(false, true),
+            EgressWritePlan {
+                body_reference_bytes: BODY_REF_4K,
+                socket_vectored: true,
+            }
+        );
+        assert_eq!(
+            EgressWritePlan::for_session(false, false),
+            EgressWritePlan {
+                body_reference_bytes: usize::MAX,
+                socket_vectored: false,
+            }
+        );
+        assert_eq!(
+            EgressWritePlan::for_session(true, true),
+            EgressWritePlan {
+                body_reference_bytes: BODY_REF_16K,
+                socket_vectored: false,
+            }
+        );
+        assert_eq!(
+            EgressWritePlan::for_session(true, false),
+            EgressWritePlan {
+                body_reference_bytes: BODY_REF_64K,
+                socket_vectored: false,
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn non_vectored_socket_uses_contiguous_parts_without_corruption() {
+        let big = sized_text_frame(20);
+        let mut expected = Vec::new();
+        let reference = EgressWritePlan::for_session(false, false).body_reference_bytes;
+        match big.clone().write_ws(&mut expected, reference) {
+            WsChunk::Copied => {}
+            WsChunk::Shared(b) => expected.extend_from_slice(b.as_bytes()),
+            WsChunk::Owned(t) => expected.extend_from_slice(t.as_bytes()),
+        }
+        for max in [1usize, 17, 4096] {
+            let mut out = WsOut::with_plan(EgressWritePlan::for_session(false, false));
+            out.push(big.clone());
+            let mut w = TrickleContiguous {
+                inner: Trickle {
+                    out: Vec::new(),
+                    max,
+                },
+            };
+            out.write_to(&mut w).await.unwrap();
+            assert_eq!(w.inner.out, expected, "max {max}");
+            assert_eq!(out.take_stats().referenced_bytes, 0);
+        }
+    }
+
+    #[derive(Clone)]
+    struct LoopbackTls {
+        acceptor: tokio_rustls::TlsAcceptor,
+        connector: tokio_rustls::TlsConnector,
+    }
+
+    async fn loopback_write_all(
+        tls: Option<LoopbackTls>,
+        plan: EgressWritePlan,
+        sizes_kib: &[usize],
+    ) -> (Vec<u8>, EgressStats) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let sizes: Vec<usize> = sizes_kib.to_vec();
+        let tls_server = tls.clone();
+
+        let server = tokio::spawn(async move {
+            let (mut tcp, _) = listener.accept().await.unwrap();
+            let mut out = WsOut::with_plan(plan);
+            for kib in sizes {
+                out.push(sized_text_frame(kib));
+            }
+            if let Some(tls) = tls_server {
+                let mut tls_stream = tls.acceptor.accept(tcp).await.unwrap();
+                out.write_to(&mut tls_stream).await.unwrap();
+                let _ = tls_stream.shutdown().await;
+            } else {
+                out.write_to(&mut tcp).await.unwrap();
+                let _ = tcp.shutdown().await;
+            }
+            out.take_stats()
+        });
+
+        let mut buf = Vec::new();
+        if let Some(tls) = tls {
+            let tcp = tokio::net::TcpStream::connect(addr).await.unwrap();
+            let name = tokio_rustls::rustls::pki_types::ServerName::try_from("localhost").unwrap();
+            let mut tls_stream = tls.connector.connect(name, tcp).await.unwrap();
+            let _ = tls_stream.read_to_end(&mut buf).await;
+        } else {
+            let mut tcp = tokio::net::TcpStream::connect(addr).await.unwrap();
+            tcp.read_to_end(&mut buf).await.unwrap();
+        }
+        let stats = server.await.unwrap();
+        (buf, stats)
+    }
+
+    fn loopback_tls() -> LoopbackTls {
+        use std::sync::Arc;
+
+        use rustls_pki_types::pem::PemObject;
+        use rustls_pki_types::{CertificateDer, PrivateKeyDer};
+        use tokio_rustls::rustls::{ClientConfig, RootCertStore, ServerConfig};
+        use tokio_rustls::{TlsAcceptor, TlsConnector};
+
+        let ca_key = rcgen::KeyPair::generate().unwrap();
+        let mut ca_params = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
+        ca_params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+        let ca = ca_params.self_signed(&ca_key).unwrap();
+        let leaf_key = rcgen::KeyPair::generate().unwrap();
+        let leaf = rcgen::CertificateParams::new(vec!["localhost".to_string()])
+            .unwrap()
+            .signed_by(&leaf_key, &ca, &ca_key)
+            .unwrap();
+        let pem = leaf.pem();
+        let certs: Vec<CertificateDer<'static>> = CertificateDer::pem_slice_iter(pem.as_bytes())
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let key = PrivateKeyDer::from_pem_slice(leaf_key.serialize_pem().as_bytes()).unwrap();
+        #[allow(deprecated)]
+        let provider = Arc::new(tokio_rustls::rustls::crypto::ring::default_provider());
+        let server = ServerConfig::builder_with_provider(provider.clone())
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(certs, key)
+            .unwrap();
+        let mut roots = RootCertStore::empty();
+        roots.add(ca.der().clone()).unwrap();
+        let client = ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        LoopbackTls {
+            acceptor: TlsAcceptor::from(Arc::new(server)),
+            connector: TlsConnector::from(Arc::new(client)),
+        }
+    }
+
+    #[tokio::test]
+    async fn plain_loopback_egress_frames_1k_4k_16k_64k() {
+        let sizes = [1usize, 4, 16, 64];
+        let plan = EgressWritePlan::for_session(false, true);
+        let (wire, stats) = loopback_write_all(None, plan, &sizes).await;
+        let payloads = decode_ws_frames(&wire);
+        assert_eq!(payloads.len(), sizes.len());
+        for (kib, body) in sizes.into_iter().zip(payloads) {
+            assert_eq!(body.len(), sized_text_frame(kib).len());
+        }
+        assert!(stats.referenced_bytes >= (16 + 64) * 1024);
+        assert!(stats.copied_bytes > 0);
+    }
+
+    #[tokio::test]
+    async fn tls_loopback_egress_frames_1k_4k_16k_64k() {
+        let sizes = [1usize, 4, 16, 64];
+        let plan = EgressWritePlan::for_session(true, true);
+        let (wire, stats) = loopback_write_all(Some(loopback_tls()), plan, &sizes).await;
+        let payloads = decode_ws_frames(&wire);
+        assert_eq!(payloads.len(), sizes.len());
+        for (kib, body) in sizes.into_iter().zip(payloads) {
+            assert_eq!(body.len(), sized_text_frame(kib).len());
+        }
+        assert!(stats.referenced_bytes >= 64 * 1024);
+        assert!(stats.copied_bytes > 0);
+        assert!(!plan.socket_vectored);
+    }
+
     #[tokio::test]
     async fn coalesced_and_vectored_writes_preserve_frame_bytes() {
         let small = OutFrame::from_text("{\"op\":\"A\"}".into());
@@ -376,8 +1141,9 @@ mod tests {
             "z".repeat(40_000)
         ));
         let mut expected = Vec::new();
+        let reference = EgressWritePlan::for_session(false, true).body_reference_bytes;
         for f in [&small, &big, &small, &big, &small] {
-            match f.clone().write_ws(&mut expected, VECTORED_BODY_BYTES) {
+            match f.clone().write_ws(&mut expected, reference) {
                 WsChunk::Copied => {}
                 WsChunk::Shared(b) => expected.extend_from_slice(b.as_bytes()),
                 WsChunk::Owned(t) => expected.extend_from_slice(t.as_bytes()),
@@ -425,13 +1191,13 @@ mod tests {
         out.write_to(&mut w).await.unwrap();
         assert_eq!(out.buffered_bytes(), 0);
         assert!(
-            out.capacity_bytes() <= RETAINED_BUF_BYTES,
+            out.capacity_bytes() <= SHRINK_ABOVE_BYTES,
             "{}",
             out.capacity_bytes()
         );
         out.push(row.clone());
         out.write_to(&mut w).await.unwrap();
-        assert!(out.capacity_bytes() <= RETAINED_BUF_BYTES);
+        assert!(out.capacity_bytes() <= SHRINK_ABOVE_BYTES);
     }
 
     #[tokio::test]
@@ -485,6 +1251,7 @@ mod tests {
             });
             let body: Arc<str> = "d".repeat(kib * 1024).into();
             let sid: Arc<str> = Arc::from("\"s\"");
+            let delivery_sid: Arc<str> = Arc::from("s");
             let mut row = format!("{kib:>3} KiB bodies:");
             for per_write in [1usize, 8] {
                 for (name, threshold) in [("copied", usize::MAX), ("referenced", 1)] {
@@ -494,7 +1261,14 @@ mod tests {
                     let frames = TOTAL / body.len();
                     let started = std::time::Instant::now();
                     for n in 0..frames {
-                        let f = OutFrame::spliced("UPSERT", &sid, 1, n as u64, body.clone());
+                        let f = OutFrame::spliced(
+                            "UPSERT",
+                            &sid,
+                            &delivery_sid,
+                            1,
+                            n as u64,
+                            body.clone(),
+                        );
                         out.push_referencing(f, threshold);
                         if (n + 1) % per_write == 0 {
                             out.write_to(&mut tcp).await.unwrap();
@@ -508,6 +1282,25 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn unescaped_ack_rid_encodes_without_scratch() {
+        use crate::ack::{Ack, AckLevel};
+        use volts_storage::ReceiptLevel;
+
+        let mut out = WsOut::default();
+        out.push_ack(
+            "req-42",
+            Ack::new(AckLevel::Applied, 99, ReceiptLevel::Written),
+        );
+        assert_eq!(out.scratch.len(), 0);
+        let mut w = Trickle {
+            out: Vec::new(),
+            max: usize::MAX,
+        };
+        out.write_to(&mut w).await.unwrap();
+        assert!(w.out.windows(6).any(|s| s == b"req-42"));
+    }
+
     #[test]
     fn application_after_close_is_refused() {
         let mut out = WsOut::default();
@@ -515,5 +1308,113 @@ mod tests {
         out.push_text("{\"op\":\"LATE\"}".into());
         assert_eq!(out.refused_after_close, 1);
         assert_eq!(out.frame_count(), 1);
+    }
+
+    #[test]
+    fn ack_frames_match_serde_at_ws_length_boundaries() {
+        use crate::ack::{Ack, AckLevel};
+        use volts_storage::ReceiptLevel;
+
+        fn rid_sized_for_payload(ack: Ack, target_body: usize) -> String {
+            let unit = ack.plain_json_len("a");
+            let rid_len = target_body + 1 - unit;
+            assert!(
+                rid_len >= 1,
+                "target {target_body} too small for ack {ack:?}"
+            );
+            let rid: String = "a".repeat(rid_len);
+            assert!(Ack::rid_fits_unescaped(&rid));
+            assert_eq!(ack.plain_json_len(&rid), target_body, "rid_len {rid_len}");
+            rid
+        }
+
+        fn ws_header_len(payload: usize) -> usize {
+            let mut h = Vec::new();
+            ws_header(&mut h, OPCODE_TEXT, payload);
+            h.len()
+        }
+
+        fn payload_from_frame(frame: &[u8]) -> &[u8] {
+            let hlen = ws_header_len(if frame[1] < 126 {
+                usize::from(frame[1])
+            } else if frame[1] == 126 {
+                u16::from_be_bytes([frame[2], frame[3]]) as usize
+            } else {
+                u64::from_be_bytes([
+                    frame[2], frame[3], frame[4], frame[5], frame[6], frame[7], frame[8], frame[9],
+                ]) as usize
+            });
+            assert_eq!(
+                frame.len(),
+                hlen + if frame[1] < 126 {
+                    usize::from(frame[1])
+                } else if frame[1] == 126 {
+                    u16::from_be_bytes([frame[2], frame[3]]) as usize
+                } else {
+                    u64::from_be_bytes([
+                        frame[2], frame[3], frame[4], frame[5], frame[6], frame[7], frame[8],
+                        frame[9],
+                    ]) as usize
+                }
+            );
+            &frame[hlen..]
+        }
+
+        const BOUNDARIES: [usize; 4] = [125, 126, 65535, 65536];
+        let levels = [AckLevel::Applied, AckLevel::Rejected, AckLevel::Unchanged];
+        let achieved = [
+            ReceiptLevel::Received,
+            ReceiptLevel::Applied,
+            ReceiptLevel::Written,
+            ReceiptLevel::Durable,
+        ];
+
+        for &target in &BOUNDARIES {
+            for &level in &levels {
+                for &ach in &achieved {
+                    for duplicate in [false, true] {
+                        let ack = if duplicate {
+                            Ack::duplicate_of(42, ach)
+                        } else {
+                            Ack::new(level, 42, ach)
+                        };
+                        let rid = rid_sized_for_payload(ack, target);
+                        let mut out = WsOut::default();
+                        out.push_ack(&rid, ack);
+                        assert_eq!(out.scratch.len(), 0);
+                        let mut frame = Vec::new();
+                        ws_header(&mut frame, OPCODE_TEXT, target);
+                        ack.write_json(&rid, &mut frame);
+                        assert_eq!(out.buf, frame, "target {target} ack {ack:?}");
+                        let body = payload_from_frame(&out.buf);
+                        let expect = serde_json::to_vec(&ack.to_value(&rid)).unwrap();
+                        assert_eq!(body, expect.as_slice(), "target {target} ack {ack:?}");
+                        assert_eq!(ws_header_len(target) + target, out.buf.len());
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn escaped_ack_rid_uses_scratch_not_splice() {
+        use crate::ack::{Ack, AckLevel};
+        use volts_storage::ReceiptLevel;
+
+        let rid = "needs\"quote";
+        assert!(!Ack::rid_fits_unescaped(rid));
+        let ack = Ack::new(AckLevel::Applied, 7, ReceiptLevel::Written);
+        let mut out = WsOut::default();
+        out.push_ack(rid, ack);
+        let mut expect = Vec::new();
+        let body_len = {
+            let mut body = Vec::new();
+            ack.write_json(rid, &mut body);
+            ws_header(&mut expect, OPCODE_TEXT, body.len());
+            expect.extend_from_slice(&body);
+            body.len()
+        };
+        assert_eq!(out.buf, expect);
+        assert_eq!(out.scratch.len(), body_len);
     }
 }

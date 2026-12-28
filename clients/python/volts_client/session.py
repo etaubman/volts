@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 from dataclasses import dataclass, field
 from typing import Any, Callable
@@ -11,6 +12,19 @@ from uuid import uuid4
 import websockets
 
 Frame = dict[str, Any]
+
+_COMPACT = (",", ":")
+
+
+def encode_frame(frame: Frame) -> str:
+    """Serialize a command frame with compact JSON and UTF-8 text where valid."""
+    kwargs: dict[str, Any] = {"allow_nan": False, "separators": _COMPACT}
+    text = json.dumps(frame, ensure_ascii=False, **kwargs)
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return json.dumps(frame, ensure_ascii=True, **kwargs)
+    return text
 
 
 class VoltsError(RuntimeError):
@@ -27,6 +41,22 @@ class _Snapshot:
     started: bool = False
     epoch: int | None = None
     rows: list[Frame] = field(default_factory=list)
+
+
+@dataclass
+class _SnapshotSink:
+    result: asyncio.Future
+    consume: Callable[[list[Frame]], Any]
+    max_staged_bytes: int
+    started: bool = False
+    epoch: int | None = None
+    row_count: int = 0
+    consumed_rows: int = 0
+    staged_bytes: int = 0
+    page_queue: asyncio.Queue = field(default_factory=asyncio.Queue)
+    drain: asyncio.Task | None = None
+    published: bool = False
+    aborted: BaseException | None = None
 
 
 class VoltsSession:
@@ -51,8 +81,9 @@ class VoltsSession:
         self._ws = None
         self._reader: asyncio.Task | None = None
         self._pending: dict[str, asyncio.Future] = {}
-        self._snapshots: dict[str, _Snapshot] = {}
+        self._snapshots: dict[str, _Snapshot | _SnapshotSink] = {}
         self._epochs: dict[str, int] = {}
+        self._fenced: dict[str, list[Frame]] = {}
         self._events: asyncio.Queue[Frame | None] = asyncio.Queue(maxsize=1025)
         self._failure: Exception | None = None
 
@@ -131,27 +162,96 @@ class VoltsSession:
             if snapshot.epoch is not None and msg.get("epoch", snapshot.epoch) != snapshot.epoch:
                 return
             if op in ("ERROR", "END", "GAP"):
-                snapshot.result.set_exception(VoltsError(msg))
+                self._abort_snapshot(snapshot, VoltsError(msg))
                 return
             if snapshot.epoch is not None and msg.get("epoch") == snapshot.epoch:
                 if op == "SNAPSHOT_BEGIN":
                     snapshot.started = True
                     return
                 if snapshot.started and op == "ROWS":
-                    snapshot.rows.extend(msg["rows"])
+                    if isinstance(snapshot, _SnapshotSink):
+                        self._stage_sink_page(snapshot, msg["rows"])
+                    else:
+                        snapshot.rows.extend(msg["rows"])
                     return
                 if snapshot.started and op == "SNAPSHOT_END":
-                    if int(msg["count"]) != len(snapshot.rows):
-                        raise ValueError("incomplete snapshot")
-                    self._epochs[msg["sid"]] = snapshot.epoch
-                    snapshot.result.set_result(snapshot.rows)
+                    if isinstance(snapshot, _SnapshotSink):
+                        self._finish_sink_snapshot(snapshot, msg)
+                    else:
+                        if int(msg["count"]) != len(snapshot.rows):
+                            raise ValueError("incomplete snapshot")
+                        self._epochs[msg["sid"]] = snapshot.epoch
+                        snapshot.result.set_result(snapshot.rows)
                     return
+
+        snap = self._snapshots.get(msg.get("sid"))
+        if isinstance(snap, _SnapshotSink) and not snap.published:
+            self._fenced.setdefault(msg["sid"], []).append(msg)
+            return
 
         # A full delivery queue must not block the reader and starve publisher ACKs.
         # Reserve its final slot for the shutdown marker.
         if self._events.qsize() >= self._events.maxsize - 1:
             raise BufferError("live queue full, reconnect and take a fresh snapshot")
         self._events.put_nowait(msg)
+
+    def _abort_snapshot(self, snapshot: _Snapshot | _SnapshotSink, error: BaseException) -> None:
+        if isinstance(snapshot, _SnapshotSink):
+            snapshot.aborted = error
+            snapshot.page_queue.put_nowait(None)
+        if not snapshot.result.done():
+            snapshot.result.set_exception(error)
+
+    def _estimate_row_bytes(self, rows: list[Frame]) -> int:
+        return len(encode_frame({"op": "ROWS", "rows": rows}))
+
+    def _stage_sink_page(self, snapshot: _SnapshotSink, rows: list[Frame]) -> None:
+        if snapshot.aborted is not None:
+            return
+        page_bytes = self._estimate_row_bytes(rows)
+        if snapshot.staged_bytes + page_bytes > snapshot.max_staged_bytes:
+            self._abort_snapshot(snapshot, BufferError("snapshot staging full, reconnect and retry"))
+            return
+        snapshot.row_count += len(rows)
+        snapshot.staged_bytes += page_bytes
+        snapshot.page_queue.put_nowait((rows, page_bytes))
+
+    def _finish_sink_snapshot(self, snapshot: _SnapshotSink, end: Frame) -> None:
+        expected = int(end["count"])
+        if expected != snapshot.row_count:
+            self._abort_snapshot(snapshot, ValueError("incomplete snapshot"))
+            return
+        if snapshot.consumed_rows > expected:
+            self._abort_snapshot(snapshot, ValueError("snapshot over-consumed"))
+            return
+        snapshot.page_queue.put_nowait(None)
+
+    async def _drain_snapshot_sink(self, snapshot: _SnapshotSink, sid: str) -> None:
+        try:
+            while snapshot.aborted is None:
+                item = await snapshot.page_queue.get()
+                if item is None:
+                    break
+                page, page_bytes = item
+                result = snapshot.consume(page)
+                if inspect.isawaitable(result):
+                    await result
+                snapshot.staged_bytes -= page_bytes
+                snapshot.consumed_rows += len(page)
+            if snapshot.aborted is not None:
+                return
+            if snapshot.consumed_rows != snapshot.row_count:
+                raise ValueError("incomplete snapshot drain")
+            self._epochs[sid] = snapshot.epoch
+            snapshot.published = True
+            for deferred in self._fenced.pop(sid, []):
+                if self._events.qsize() >= self._events.maxsize - 1:
+                    raise BufferError("live queue full, reconnect and take a fresh snapshot")
+                self._events.put_nowait(deferred)
+            snapshot.result.set_result(snapshot.consumed_rows)
+        except BaseException as error:
+            if not snapshot.result.done():
+                snapshot.result.set_exception(error)
 
     async def _request(self, frame: Frame, expected: str) -> Any:
         if self._reader is None or self._reader.done():
@@ -170,7 +270,7 @@ class VoltsSession:
         self._pending[rid] = future
         try:
             async with asyncio.timeout(self._timeout):
-                await self._ws.send(json.dumps(frame, allow_nan=False))
+                await self._ws.send(encode_frame(frame))
                 result = await future
             if isinstance(result, list):
                 return result
@@ -199,11 +299,58 @@ class VoltsSession:
             frame["where"] = where
         return await self._request(frame, "SNAPSHOT_END")
 
+    async def subscribe_sow_sink(
+        self,
+        sid: str,
+        consume: Callable[[list[Frame]], Any],
+        *,
+        topic: str = "orders",
+        where: str | None = None,
+        rid: str | None = None,
+        max_staged_bytes: int = 4 * 1024 * 1024,
+    ) -> int:
+        """Drain snapshot pages through ``consume`` with bounded staging memory.
+
+        The reader never awaits application code. Live deliveries for this
+        subscription are fenced until every page is consumed and counts match
+        ``SNAPSHOT_END``. Returns the row count on success.
+        """
+        if self._reader is None or self._reader.done():
+            raise self._failure or ConnectionError("Volts session is not open")
+        frame = {
+            "op": "SUBSCRIBE", "rid": uuid4().hex if rid is None else rid, "sid": sid,
+            "topic": topic, "mode": "snapshot_live",
+        }
+        if where is not None:
+            frame["where"] = where
+        rid_value = frame["rid"]
+        if not rid_value or rid_value in self._pending:
+            raise ValueError("request ID must be nonempty and unique")
+        if sid in self._snapshots:
+            raise ValueError("snapshot already in progress")
+        future: asyncio.Future[int] = asyncio.get_running_loop().create_future()
+        sink = _SnapshotSink(future, consume, max_staged_bytes)
+        self._snapshots[sid] = sink
+        self._pending[rid_value] = future
+        sink.drain = asyncio.create_task(self._drain_snapshot_sink(sink, sid))
+        try:
+            async with asyncio.timeout(self._timeout):
+                await self._ws.send(encode_frame(frame))
+                return await future
+        finally:
+            self._pending.pop(rid_value, None)
+            self._snapshots.pop(sid, None)
+            self._fenced.pop(sid, None)
+            if sink.drain is not None and not sink.drain.done():
+                sink.aborted = ConnectionError("snapshot sink closed")
+                sink.page_queue.put_nowait(None)
+                await sink.drain
+
     async def unsubscribe(self, sid: str) -> Frame:
         """Stop a completed snapshot's live feed and return the request ACK.
 
         The reader routes END through the event queue. The request uses the
-        epoch saved by `subscribe_sow` so it targets that subscription generation.
+        epoch saved by `subscribe_sow` or `subscribe_sow_sink` so it targets that generation.
         """
         if sid not in self._epochs:
             raise ValueError("unknown subscription")

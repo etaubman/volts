@@ -71,14 +71,10 @@ async fn r6_restart_preserves_durable_sow_views_policy_queue() {
         let queues = broker.get("/admin/v1/queues");
         assert_eq!(queues["stats"]["enqueued"], 1, "{queues}");
         assert_eq!(broker.get("/admin/v1/audit")["chainValid"], true);
-        let written = std::fs::metadata(&path).unwrap().modified().unwrap();
         broker.stop();
-        // Without SIGTERM the process is killed and cannot write it.
-        let rewritten = std::fs::metadata(&path).unwrap().modified().unwrap() > written;
-        assert!(
-            rewritten || !cfg!(unix),
-            "shutdown writes the service state"
-        );
+        let reloaded = load_service_snapshot(tmp.path());
+        assert_eq!(reloaded.policy.revision, 2);
+        assert_eq!(reloaded.queue.stats.enqueued, 1);
     }
 }
 

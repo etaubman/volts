@@ -1,6 +1,7 @@
 //! Client listener: plain TCP or TLS (rustls with ring), with a bounded TLS handshake and
 //! request-header read, and certificate reload that only affects new connections.
 
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -29,11 +30,30 @@ pub struct TlsFiles {
     pub key_path: PathBuf,
 }
 
+/// Concurrent TLS/plain handshakes and HTTP upgrades allowed (R06).
+pub const MAX_CONCURRENT_HANDSHAKES: usize = 512;
+
+#[derive(Debug, Clone)]
+pub struct TransportAdmission {
+    permits: Arc<tokio::sync::Semaphore>,
+}
+
+impl Default for TransportAdmission {
+    fn default() -> Self {
+        Self {
+            permits: Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_HANDSHAKES)),
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct TransportCounters {
     pub accepted: AtomicU64,
     pub tls_handshake_failures: AtomicU64,
     pub handshake_timeouts: AtomicU64,
+    pub handshake_admission_denied: AtomicU64,
+    pub accept_transient_errors: AtomicU64,
+    pub accept_resource_errors: AtomicU64,
 }
 
 #[derive(Debug, Serialize)]
@@ -42,6 +62,9 @@ pub struct TransportCounterSnapshot {
     pub accepted: u64,
     pub tls_handshake_failures: u64,
     pub handshake_timeouts: u64,
+    pub handshake_admission_denied: u64,
+    pub accept_transient_errors: u64,
+    pub accept_resource_errors: u64,
 }
 
 impl TransportCounters {
@@ -50,6 +73,9 @@ impl TransportCounters {
             accepted: self.accepted.load(Ordering::Relaxed),
             tls_handshake_failures: self.tls_handshake_failures.load(Ordering::Relaxed),
             handshake_timeouts: self.handshake_timeouts.load(Ordering::Relaxed),
+            handshake_admission_denied: self.handshake_admission_denied.load(Ordering::Relaxed),
+            accept_transient_errors: self.accept_transient_errors.load(Ordering::Relaxed),
+            accept_resource_errors: self.accept_resource_errors.load(Ordering::Relaxed),
         }
     }
 }
@@ -205,6 +231,7 @@ pub async fn serve(
     tls: Option<Arc<TlsReloader>>,
     timeouts: Timeouts,
     counters: Arc<TransportCounters>,
+    admission: Arc<TransportAdmission>,
     shutdown: impl std::future::Future<Output = ()>,
 ) -> std::io::Result<()> {
     tokio::pin!(shutdown);
@@ -215,11 +242,36 @@ pub async fn serve(
         };
         let stream = match accepted {
             Ok((stream, _)) => stream,
-            // Out of descriptors or a connection reset before accept: keep serving.
-            Err(_) => {
-                tokio::time::sleep(Duration::from_millis(10)).await;
+            Err(e) => {
+                match e.kind() {
+                    ErrorKind::WouldBlock | ErrorKind::Interrupted => {
+                        counters
+                            .accept_transient_errors
+                            .fetch_add(1, Ordering::Relaxed);
+                        tokio::time::sleep(Duration::from_millis(1)).await;
+                    }
+                    ErrorKind::OutOfMemory | ErrorKind::PermissionDenied => {
+                        counters
+                            .accept_resource_errors
+                            .fetch_add(1, Ordering::Relaxed);
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                    }
+                    _ => {
+                        counters
+                            .accept_transient_errors
+                            .fetch_add(1, Ordering::Relaxed);
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                }
                 continue;
             }
+        };
+        let Ok(permit) = admission.permits.clone().try_acquire_owned() else {
+            counters
+                .handshake_admission_denied
+                .fetch_add(1, Ordering::Relaxed);
+            drop(stream);
+            continue;
         };
         let _ = stream.set_nodelay(true);
         counters.accepted.fetch_add(1, Ordering::Relaxed);
@@ -227,6 +279,7 @@ pub async fn serve(
         let acceptor = tls.as_ref().map(|t| t.acceptor());
         let counters = counters.clone();
         tokio::spawn(async move {
+            let _permit = permit;
             match acceptor {
                 None => serve_connection(stream, app, timeouts.header_read).await,
                 Some(acceptor) => {

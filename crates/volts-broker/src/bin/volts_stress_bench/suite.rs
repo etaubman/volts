@@ -10,7 +10,8 @@ use serde_json::{json, Value};
 use crate::manifest::Verdict;
 use crate::scoreboard::{analyze_ramp_case, cell as ms_cell, insufficient};
 use crate::{
-    run_conflation, run_engine_profile, run_qos, run_ramp, run_replication, run_slow, Cli, Pct,
+    run_conflation, run_engine_profile, run_qos, run_ramp, run_replication, run_slow,
+    run_trading_floor, Cli, Pct,
 };
 
 /// Uniform result of one scenario. `latency` is the case's primary latency distribution;
@@ -133,7 +134,7 @@ pub(crate) struct CaseDef {
 }
 
 /// Group execution order (cheap and self-contained first).
-pub(crate) const GROUPS: [&str; 16] = [
+pub(crate) const GROUPS: [&str; 17] = [
     "engine",
     "ramp",
     "fanout",
@@ -144,6 +145,7 @@ pub(crate) const GROUPS: [&str; 16] = [
     "delta",
     "oof",
     "qos",
+    "trading_floor",
     "views",
     "bookmark",
     "replication",
@@ -153,13 +155,14 @@ pub(crate) const GROUPS: [&str; 16] = [
 ];
 
 /// Scenario names of the suite before this expansion (`--scenarios` still accepts them).
-pub(crate) const LEGACY_SCENARIOS: [&str; 9] = [
+pub(crate) const LEGACY_SCENARIOS: [&str; 10] = [
     "engine",
     "ramp",
     "sow",
     "slow",
     "replay",
     "conflation",
+    "trading_floor",
     "qos",
     "views",
     "replication",
@@ -188,6 +191,12 @@ pub(crate) const SOW_SIZES: [(&str, u64); 4] = [
 ];
 pub(crate) const WAL_SIZES: [(&str, u64); 3] =
     [("10k", 10_000), ("50k", 50_000), ("200k", 200_000)];
+
+/// Large view baseline workloads: listed in the catalog and runnable via an explicit case id
+/// or `views.baseline.no-view.*` prefix. They are omitted from the `views` group and `all`
+/// so default full/quick suites stay bounded.
+pub(crate) const OPT_IN_CASES: [&str; 2] =
+    ["views.baseline.no-view.1m", "views.baseline.no-view.5m"];
 
 /// Every case the suite can run. Ids are stable across `--quick` and full runs; quick
 /// runs scale sizes down and report the actual sizes in each case's details.
@@ -271,6 +280,11 @@ pub(crate) fn catalog() -> Vec<CaseDef> {
         "oof.filter-exit-churn".into(),
         "OOF churn: keys repeatedly leave and re-enter a content filter (FILTER_EXIT)",
     ));
+    c.push(def(
+        "trading_floor",
+        "trading_floor.desktop".into(),
+        "Trading floor: concurrent viewport users, partitioned topics, replaceable conflation, scroll and critical fills",
+    ));
     for (id, title) in [
         (
             "qos.conflate.1-stalled",
@@ -299,6 +313,14 @@ pub(crate) fn catalog() -> Vec<CaseDef> {
         (
             "views.baseline.no-view",
             "Order commit rate with no live view (reference)",
+        ),
+        (
+            "views.baseline.no-view.1m",
+            "Order commit rate with no live view, 1M commits (opt-in: not in `all` / `views` group)",
+        ),
+        (
+            "views.baseline.no-view.5m",
+            "Order commit rate with no live view, 5M commits (opt-in: not in `all` / `views` group)",
         ),
         (
             "views.join.churn",
@@ -454,6 +476,10 @@ pub(crate) struct Sel {
     tokens: Vec<String>,
 }
 
+fn opt_in_case(id: &str) -> bool {
+    OPT_IN_CASES.contains(&id)
+}
+
 impl Sel {
     pub fn parse(spec: &str) -> Self {
         let mut tokens = Vec::new();
@@ -462,6 +488,7 @@ impl Sel {
                 "sow" => &["sow", "query", "delta", "oof"],
                 "slow" => &["qos.slow-consumer*"],
                 "conflation" => &["qos.conflation*"],
+                "trading_floor" => &["trading_floor*"],
                 "replay" => &["bookmark.replay*"],
                 _ => &[],
             };
@@ -476,6 +503,12 @@ impl Sel {
 
     pub fn case(&self, id: &str) -> bool {
         let group = id.split('.').next().unwrap_or(id);
+        if opt_in_case(id) {
+            return self
+                .tokens
+                .iter()
+                .any(|t| t == id || t.strip_suffix('*').is_some_and(|p| id.starts_with(p)));
+        }
         self.tokens.iter().any(|t| {
             t == "all"
                 || t == group
@@ -534,6 +567,7 @@ async fn run_group(group: &'static str, ctx: Ctx) -> GroupOutput {
         "oof" => crate::cases_data::oof(&ctx).await,
         "qos" => legacy_qos(&ctx).await,
         "views" => crate::cases_data::views(&ctx).await,
+        "trading_floor" => legacy_trading_floor(&ctx).await,
         "bookmark" => crate::cases_ha::bookmarks(&ctx).await,
         "replication" => legacy_replication(&ctx).await,
         "transport" => crate::cases_stream::transport(&ctx).await,
@@ -780,6 +814,57 @@ fn copies(c: &mut CaseResult, sow: &Value) {
         sow == "exact",
         format!("replica rows: {}", sow.as_str().unwrap_or("not compared")),
     );
+}
+
+async fn legacy_trading_floor(ctx: &Ctx) -> GroupOutput {
+    let mut out = GroupOutput::default();
+    if !ctx.want("trading_floor.desktop") {
+        return out;
+    }
+    let started = Instant::now();
+    let v = run_trading_floor(&ctx.cli, &ctx.exe).await;
+    let mut c = CaseResult::new(
+        "trading_floor.desktop",
+        "concurrent viewport users with replaceable_state conflation and critical bypass",
+    );
+    c.latency = pct_of(&v["criticalLatency"]);
+    c.latency_metric = "critical fill/cancel E2E (publish stamp to viewport delivery)".into();
+    c.published = u(&v, "/published");
+    c.delivered = u(&v, "/viewportFrames");
+    c.ingress_per_sec = f(&v, "/ingestPerSec");
+    c.egress_per_sec = f(&v, "/egressPerSec");
+    c.peak_rss_mb = f(&v, "/peakRssMb");
+    c.check(
+        u(&v, "/criticalMissed") == 0,
+        format!(
+            "lost {} critical events on the trading floor",
+            u(&v, "/criticalMissed")
+        ),
+    );
+    let crit_lat = pct_of(&v["criticalLatency"]);
+    c.check(
+        crit_lat.p99_ms.is_some_and(|p| p < 250.0),
+        format!(
+            "critical p99 {} exceeds 250 ms gate (milliseconds-class; pre-fix was 16–47 s)",
+            crit_lat.p99()
+        ),
+    );
+    c.check(
+        pct_of(&v["moveViewport"]).max_ms < 500.0,
+        "MOVE_VIEWPORT max above 500 ms smoke bound",
+    );
+    c.summary = format!(
+        "{} users, {:.0} msg/s ingest, {:.1}% wire reduction, move p99 {}, critical p99 {}, overlap reuse {}",
+        u(&v, "/users"),
+        f(&v, "/ingestPerSec"),
+        f(&v, "/wireReductionPct"),
+        pct_of(&v["moveViewport"]).p99(),
+        pct_of(&v["criticalLatency"]).p99(),
+        u(&v, "/overlapReuseRows"),
+    );
+    c.details = v;
+    out.cases.push(c.finish(started));
+    out
 }
 
 async fn legacy_replication(ctx: &Ctx) -> GroupOutput {
@@ -1179,6 +1264,15 @@ mod tests {
             assert!(GROUPS.contains(&d.group), "{} has unknown group", d.id);
             assert!(d.id.starts_with(&format!("{}.", d.group)), "{}", d.id);
         }
+    }
+
+    #[test]
+    fn opt_in_cases_require_an_explicit_id_or_prefix() {
+        assert!(!Sel::parse("all").case("views.baseline.no-view.1m"));
+        assert!(!Sel::parse("views").case("views.baseline.no-view.5m"));
+        assert!(Sel::parse("views.baseline.no-view.1m").case("views.baseline.no-view.1m"));
+        assert!(Sel::parse("views.baseline.no-view.*").case("views.baseline.no-view.5m"));
+        assert!(Sel::parse("all").case("views.baseline.no-view"));
     }
 
     #[test]

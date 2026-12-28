@@ -4,6 +4,8 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
+use volts_model::encode_compact_json;
+
 use volts_agent::{
     build_safety_telemetry, is_escalation_topic, is_live_ai_topic,
     validate_adversarial_agent_publish, validate_copilot_query_publish,
@@ -49,13 +51,28 @@ impl SafetyGate {
 
     /// [`Self::check_agent_publish`] for a parsed document, encoded only if it is checked.
     pub fn check_document(&self, topic: &str, key: &str, data: &Value) -> Option<&'static str> {
+        self.check_document_prepared(topic, key, data).err()
+    }
+
+    /// Like [`Self::check_document`], returning canonical JSON for checked paths so callers
+    /// need not serialize the value again.
+    pub fn check_document_prepared(
+        &self,
+        topic: &str,
+        key: &str,
+        data: &Value,
+    ) -> Result<Option<String>, &'static str> {
         let agent_id = header_field(data, "agentId", "agent_id");
         if !Self::covers(topic, key, agent_id) {
-            return None;
+            return Ok(None);
         }
-        let payload_json = serde_json::to_string(data).ok()?;
+        let payload_json = encode_compact_json(data, crate::runtime_tuning::prepared_doc_enabled())
+            .map_err(|_| "ADVERSARIAL_BLOCKED")?;
         let correlation_id = header_field(data, "correlationId", "correlation_id");
-        self.check_agent_publish(topic, key, &payload_json, agent_id, correlation_id)
+        match self.check_agent_publish(topic, key, &payload_json, agent_id, correlation_id) {
+            Some(code) => Err(code),
+            None => Ok(Some(payload_json)),
+        }
     }
 
     /// Returns `Some(error_code)` when the publish must be rejected.

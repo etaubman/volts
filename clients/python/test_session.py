@@ -6,7 +6,7 @@ import unittest
 
 import websockets
 
-from volts_client import VoltsError, VoltsSession
+from volts_client import VoltsError, VoltsSession, encode_frame
 from volts_client.session import run_live_smoke
 
 
@@ -353,6 +353,87 @@ class SessionTest(unittest.IsolatedAsyncioTestCase):
                 else:
                     with self.assertRaisesRegex(RuntimeError, "offset differs"):
                         await asyncio.to_thread(run_live_smoke, url)
+
+
+    def test_compact_encoding_uses_utf8_and_falls_back_for_surrogates(self):
+        unicode_payload = {"op": "PUBLISH", "key": "東京", "data": {"name": "東京"}}
+        compact = encode_frame(unicode_payload)
+        self.assertNotIn(" ", compact)
+        self.assertIn("東京", compact)
+        self.assertLess(len(compact), len(json.dumps(unicode_payload, allow_nan=False)))
+        fallback = encode_frame({"op": "PUBLISH", "key": "bad\uD800"})
+        self.assertIn("\\u", fallback)
+
+    async def test_snapshot_sink_drains_pages_with_bounded_staging(self):
+        gate = asyncio.Event()
+
+        async def handler(ws):
+            sub = await receive(ws)
+            sid = sub["sid"]
+            await send(ws, op="ACCEPTED", rid=sub["rid"], sid=sid, epoch=1)
+            await send(ws, op="SNAPSHOT_BEGIN", sid=sid, epoch=1)
+            for index in range(3):
+                await send(ws, op="ROWS", sid=sid, epoch=1, rows=[{"key": str(index)}])
+            await ws.send(json.dumps({"op": "UPSERT", "sid": sid, "key": "live"}))
+            await send(ws, op="SNAPSHOT_END", sid=sid, epoch=1, count="3")
+            await gate.wait()
+            await send(ws, op="UPSERT", sid=sid, key="live", epoch=1)
+
+        session = await self.connect(handler)
+        seen: list[list[dict]] = []
+
+        async def consume(page):
+            seen.append(page)
+            await asyncio.sleep(0)
+
+        count = await session.subscribe_sow_sink("book", consume, max_staged_bytes=1024)
+        self.assertEqual(count, 3)
+        self.assertEqual([row["key"] for batch in seen for row in batch], ["0", "1", "2"])
+        gate.set()
+        self.assertEqual((await session.receive())["key"], "live")
+
+    async def test_snapshot_sink_aborts_on_count_mismatch_and_staging_overflow(self):
+        async def handler_mismatch(ws):
+            sub = await receive(ws)
+            sid = sub["sid"]
+            await send(ws, op="ACCEPTED", rid=sub["rid"], sid=sid, epoch=1)
+            await send(ws, op="SNAPSHOT_BEGIN", sid=sid, epoch=1)
+            await send(ws, op="ROWS", sid=sid, epoch=1, rows=[{"key": "A"}])
+            await send(ws, op="SNAPSHOT_END", sid=sid, epoch=1, count="2")
+
+        session = await self.connect(handler_mismatch)
+        with self.assertRaisesRegex(ValueError, "incomplete snapshot"):
+            await session.subscribe_sow_sink("book", lambda rows: None, max_staged_bytes=4096)
+
+        async def handler_overflow(ws):
+            sub = await receive(ws)
+            sid = sub["sid"]
+            await send(ws, op="ACCEPTED", rid=sub["rid"], sid=sid, epoch=1)
+            await send(ws, op="SNAPSHOT_BEGIN", sid=sid, epoch=1)
+            huge = [{"key": "x", "payload": "y" * 512} for _ in range(8)]
+            await send(ws, op="ROWS", sid=sid, epoch=1, rows=huge)
+
+        session = await self.connect(handler_overflow)
+        with self.assertRaisesRegex(BufferError, "staging full"):
+            await session.subscribe_sow_sink("tiny", lambda rows: None, max_staged_bytes=128)
+
+    async def test_stale_epoch_rows_do_not_pollute_sink_snapshot(self):
+        async def handler(ws):
+            sub = await receive(ws)
+            sid = sub["sid"]
+            await send(ws, op="ACCEPTED", rid=sub["rid"], sid=sid, epoch=2)
+            await send(ws, op="SNAPSHOT_BEGIN", sid=sid, epoch=2)
+            await send(ws, op="ROWS", sid=sid, epoch=1, rows=[{"key": "stale"}])
+            await send(ws, op="ROWS", sid=sid, epoch=2, rows=[{"key": "fresh"}])
+            await send(ws, op="SNAPSHOT_END", sid=sid, epoch=2, count="1")
+
+        session = await self.connect(handler)
+        rows: list[str] = []
+        self.assertEqual(
+            await session.subscribe_sow_sink("book", lambda page: rows.extend(r["key"] for r in page)),
+            1,
+        )
+        self.assertEqual(rows, ["fresh"])
 
 
 if __name__ == "__main__":

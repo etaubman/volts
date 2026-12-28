@@ -76,6 +76,40 @@ impl Ack {
         v
     }
 
+    /// Request ids that can be embedded without JSON escaping (typical publish `rid`s).
+    pub(crate) fn rid_fits_unescaped(rid: &str) -> bool {
+        !rid.is_empty()
+            && rid
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    }
+
+    /// Exact UTF-8 length of [`Self::write_json`] when `rid` satisfies [`Self::rid_fits_unescaped`].
+    pub(crate) fn plain_json_len(self, rid: &str) -> usize {
+        debug_assert!(Self::rid_fits_unescaped(rid));
+        const PREFIX: &[u8] = b"{\"achieved\":\"";
+        const AFTER_ACHIEVED: &[u8] = b"\",";
+        const DUPLICATE: &[u8] = b"\"duplicate\":true,";
+        const BEFORE_LEVEL: &[u8] = b"\"level\":\"";
+        const BEFORE_OFFSET: &[u8] = b"\",\"offset\":\"";
+        const BEFORE_RID: &[u8] = b"\",\"op\":\"ACK\",\"rid\":";
+        const QUOTED_RID_OVERHEAD: usize = 2;
+
+        let offset_len = itoa::Buffer::new().format(self.offset).len();
+        PREFIX.len()
+            + self.achieved.wire_name().len()
+            + AFTER_ACHIEVED.len()
+            + if self.duplicate { DUPLICATE.len() } else { 0 }
+            + BEFORE_LEVEL.len()
+            + self.level.as_str().len()
+            + BEFORE_OFFSET.len()
+            + offset_len
+            + BEFORE_RID.len()
+            + QUOTED_RID_OVERHEAD
+            + rid.len()
+            + 1
+    }
+
     /// Append the `ACK` frame for request `rid`: the bytes of [`Self::to_value`] encoded.
     pub(crate) fn write_json(self, rid: &str, out: &mut Vec<u8>) {
         out.extend_from_slice(b"{\"achieved\":\"");
@@ -89,7 +123,13 @@ impl Ack {
         out.extend_from_slice(b"\",\"offset\":\"");
         out.extend_from_slice(itoa::Buffer::new().format(self.offset).as_bytes());
         out.extend_from_slice(b"\",\"op\":\"ACK\",\"rid\":");
-        let _ = serde_json::to_writer(&mut *out, rid);
+        if Self::rid_fits_unescaped(rid) {
+            out.push(b'"');
+            out.extend_from_slice(rid.as_bytes());
+            out.push(b'"');
+        } else {
+            let _ = serde_json::to_writer(&mut *out, rid);
+        }
         out.push(b'}');
     }
 }
@@ -121,6 +161,9 @@ mod tests {
                     ack.write_json(rid, &mut out);
                     let value = serde_json::to_vec(&ack.to_value(rid)).unwrap();
                     assert_eq!(out, value);
+                    if Ack::rid_fits_unescaped(rid) {
+                        assert_eq!(ack.plain_json_len(rid), out.len());
+                    }
                 }
             }
         }

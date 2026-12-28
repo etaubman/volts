@@ -3,6 +3,7 @@ use serde_json::Value;
 use volts_types::{ErrorCode, VoltsError};
 
 use crate::limits::ProtocolLimits;
+use crate::scan::ingress_scan;
 
 /// Typed fields used by the common command handlers. A session may handle
 /// additional operations and inspect fields such as bookmarks or tokens
@@ -52,6 +53,8 @@ pub enum Command {
             skip_serializing_if = "Option::is_none"
         )]
         producer_seq: Option<u64>,
+        #[serde(default)]
+        receipt: Option<String>,
     },
     Patch {
         rid: String,
@@ -118,7 +121,7 @@ fn check_text(limits: &ProtocolLimits, text: &str) -> Result<(), FrameError> {
     limits
         .check_frame_size(text.len())
         .map_err(|_| FrameError::TooLarge)?;
-    if nesting_depth(text) > limits.limits.max_nesting {
+    if ingress_scan(text).max_depth > limits.limits.max_nesting {
         return Err(FrameError::TooLarge);
     }
     Ok(())
@@ -169,22 +172,48 @@ pub enum Decoded {
     Value(Value),
 }
 
+/// One ingress scan of a text frame, reusable for routing hints and decode.
+pub struct ScannedText<'a> {
+    text: &'a str,
+    scan: crate::scan::IngressScan,
+}
+
+impl<'a> ScannedText<'a> {
+    pub fn new(limits: &ProtocolLimits, text: &'a str) -> Result<Self, FrameError> {
+        limits
+            .check_frame_size(text.len())
+            .map_err(|_| FrameError::TooLarge)?;
+        let scan = ingress_scan(text);
+        if scan.max_depth > limits.limits.max_nesting {
+            return Err(FrameError::TooLarge);
+        }
+        Ok(Self { text, scan })
+    }
+
+    pub fn hint(&self) -> crate::scan::IngressScan {
+        self.scan
+    }
+
+    pub fn decode(self) -> Result<Decoded, FrameError> {
+        // The literal is only a cheap hint. A document can contain the word
+        // PUBLISH in its data, and an escaped operation can miss this fast path.
+        if self.scan.publish_literal {
+            if let Ok(p) = serde_json::from_str::<PublishFrame>(self.text) {
+                if p.op == "PUBLISH" {
+                    return Ok(Decoded::Publish(Box::new(p)));
+                }
+            }
+        }
+        decode_value(self.text).map(Decoded::Value)
+    }
+}
+
 /// [`decode_frame`] for text, reading a `PUBLISH` straight into a [`PublishFrame`] instead
 /// of a `Value` tree that [`parse_command_owned`] then copies through serde's buffered
 /// tagged-enum pass. A `PUBLISH` the typed read refuses (a missing or mistyped field, a
 /// duplicate key) is decoded as JSON, so it is answered exactly as before.
 pub fn decode_message(limits: &ProtocolLimits, text: &str) -> Result<Decoded, FrameError> {
-    check_text(limits, text)?;
-    // The substring is only a cheap hint. A document can contain the word
-    // PUBLISH in its data, and an escaped operation can miss this fast path.
-    if text.contains("\"PUBLISH\"") {
-        if let Ok(p) = serde_json::from_str::<PublishFrame>(text) {
-            if p.op == "PUBLISH" {
-                return Ok(Decoded::Publish(Box::new(p)));
-            }
-        }
-    }
-    decode_value(text).map(Decoded::Value)
+    ScannedText::new(limits, text)?.decode()
 }
 
 pub fn encode_frame(value: &Value) -> Result<String, VoltsError> {
@@ -199,6 +228,29 @@ pub fn encode_frame(value: &Value) -> Result<String, VoltsError> {
 /// invalid field shapes both map to [`FrameError::UnsupportedOp`].
 pub fn parse_command(value: &Value) -> Result<Command, FrameError> {
     serde_json::from_value(value.clone()).map_err(|_| FrameError::UnsupportedOp)
+}
+
+/// Parse `expectedVersion` the same on fast (`PublishFrame`) and generic (`Command`) paths.
+pub fn parse_expected_version(raw: Option<&str>) -> Result<Option<u64>, &'static str> {
+    match raw {
+        None => Ok(None),
+        Some(s) if s.trim().is_empty() => Err("expectedVersion must be a non-negative integer"),
+        Some(s) => s
+            .trim()
+            .parse::<u64>()
+            .map(Some)
+            .map_err(|_| "expectedVersion must be a non-negative integer"),
+    }
+}
+
+/// Parse `baseVersion` on `PATCH` the same way as conditional publish guards.
+pub fn parse_base_version(raw: &str) -> Result<u64, &'static str> {
+    let s = raw.trim();
+    if s.is_empty() {
+        return Err("baseVersion must be a non-negative integer");
+    }
+    s.parse::<u64>()
+        .map_err(|_| "baseVersion must be a non-negative integer")
 }
 
 /// Decimal strings preserve the full producer sequence for clients whose
@@ -227,27 +279,6 @@ where
 /// Read session-specific fields that the enum omits before calling this.
 pub fn parse_command_owned(value: Value) -> Result<Command, FrameError> {
     serde_json::from_value(value).map_err(|_| FrameError::UnsupportedOp)
-}
-
-/// Count ASCII brackets before allocating a JSON tree. Brackets inside
-/// strings also affect this heuristic. Serde remains responsible for
-/// validating the actual JSON syntax.
-fn nesting_depth(text: &str) -> usize {
-    let mut depth = 0usize;
-    let mut max = 0usize;
-    for b in text.bytes() {
-        match b {
-            b'{' | b'[' => {
-                depth += 1;
-                max = max.max(depth);
-            }
-            b'}' | b']' => {
-                depth = depth.saturating_sub(1);
-            }
-            _ => {}
-        }
-    }
-    max
 }
 
 #[cfg(test)]
@@ -310,6 +341,7 @@ mod tests {
                 expected_version,
                 producer_id,
                 producer_seq,
+                receipt: _,
             }) = parse_command_owned(value)
             else {
                 panic!("command refused {text}");
@@ -348,6 +380,30 @@ mod tests {
             decode_message(&limits, &deep).unwrap_err(),
             decode_frame(&limits, deep.as_bytes()).unwrap_err()
         );
+    }
+
+    #[test]
+    fn version_field_parsers_accept_omit_valid_and_reject_blank_or_malformed() {
+        assert_eq!(parse_expected_version(None), Ok(None));
+        assert_eq!(parse_expected_version(Some("42")), Ok(Some(42)));
+        assert_eq!(parse_expected_version(Some(" 7 ")), Ok(Some(7)));
+        for bad in ["", "   ", "not-a-number", "-1", "3.5"] {
+            assert_eq!(
+                parse_expected_version(Some(bad)),
+                Err("expectedVersion must be a non-negative integer"),
+                "{bad}"
+            );
+        }
+
+        assert_eq!(parse_base_version("0"), Ok(0));
+        assert_eq!(parse_base_version(" 15 "), Ok(15));
+        for bad in ["", "   ", "x", "-2", "1.0"] {
+            assert_eq!(
+                parse_base_version(bad),
+                Err("baseVersion must be a non-negative integer"),
+                "{bad}"
+            );
+        }
     }
 
     #[test]

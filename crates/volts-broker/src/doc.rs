@@ -9,12 +9,23 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use serde_json::{Map, Value};
-use volts_model::{json_field, FieldRef, FieldSource, OrderRow, RowDoc};
+use volts_model::{json_field, FieldRef, FieldSource, OrderRow, PreparedDocument, RowDoc};
+
+use crate::projection::FieldSelect;
+use crate::runtime_tuning::prepared_doc_enabled;
 
 /// Documents whose text is shorter than this are rebuilt rather than amended.
 const AMEND_MIN_BYTES: usize = 1_024;
 
 const ROW_FIELDS: [&str; 4] = ["orderId", "filled", "status", "region"];
+
+fn document_text(value: &Value) -> Arc<str> {
+    PreparedDocument::from_value(value, prepared_doc_enabled())
+        .map(PreparedDocument::into_arc)
+        .unwrap_or_else(|_| {
+            Arc::<str>::from(serde_json::to_string(value).unwrap_or_else(|_| "null".into()))
+        })
+}
 
 /// A key's latest delivered document: parsed (filters, deltas, views) and as the compact
 /// JSON that was journaled and fanned out, which snapshot rows splice instead of
@@ -39,8 +50,12 @@ impl StoredDoc {
     }
 
     fn encode(map: Map<String, Value>) -> Self {
-        let text = serde_json::to_string(&map).unwrap_or_else(|_| "null".into());
-        Self::restored(Value::Object(map), text.into())
+        let value = Arc::new(Value::Object(map));
+        Self {
+            value: Arc::clone(&value),
+            text: document_text(&value),
+            member_ends: None,
+        }
     }
 
     /// Like [`Self::encode`], for a document of about `bytes` that amendments are arriving for.
@@ -125,7 +140,37 @@ pub(crate) enum Prior {
     },
 }
 
+/// Which document members changed on the last write (E10).
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum IndexTouch<'a> {
+    All,
+    Amend(&'a Replaced),
+}
+
+impl<'a> IndexTouch<'a> {
+    pub fn from_prior(prior: &'a Prior) -> Self {
+        match prior {
+            Prior::Amended { replaced, .. } => Self::Amend(replaced),
+            _ => Self::All,
+        }
+    }
+
+    pub fn touches_path(self, path: &[String]) -> bool {
+        match self {
+            Self::All => true,
+            Self::Amend(map) => path.first().is_none_or(|p| map.contains_key(p)),
+        }
+    }
+}
+
 impl Prior {
+    pub(crate) fn amended_keys(&self) -> Option<&Replaced> {
+        match self {
+            Prior::Amended { replaced, .. } => Some(replaced),
+            _ => None,
+        }
+    }
+
     /// The previous version for filters. `new` is the version that replaced it.
     pub fn image<'a>(&'a self, row: &'a OrderRow, new: Option<&'a StoredDoc>) -> PriorImage<'a> {
         let (doc, replaced) = match self {
@@ -143,25 +188,68 @@ impl Prior {
     }
 
     /// Fields of `new` that differ from the previous version (the key always included).
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn delta(&self, new: &StoredDoc) -> Option<Value> {
-        let new = new.value.as_object()?;
-        let changed = |k: &String, v: &Value, old: Option<&Value>| {
-            (k == "orderId" || old != Some(v)).then(|| (k.clone(), v.clone()))
-        };
-        let fields = match self {
-            Prior::Absent => return None,
-            Prior::Whole(old) => {
-                let old = old.value.as_object()?;
-                new.iter()
-                    .filter_map(|(k, v)| changed(k, v, old.get(k)))
-                    .collect()
+        let mut out = Vec::new();
+        self.write_delta_json(new, None, &mut out).ok()?;
+        serde_json::from_slice(&out).ok()
+    }
+
+    /// Stream a compact JSON object of changed members into `out` without cloning unchanged values.
+    pub fn write_delta_json(
+        &self,
+        new: &StoredDoc,
+        select: Option<&FieldSelect>,
+        out: &mut Vec<u8>,
+    ) -> Result<(), ()> {
+        let new = new.value.as_object().ok_or(())?;
+        let include = |k: &str| select.is_none_or(|s| s.includes(k));
+        out.push(b'{');
+        let mut first = true;
+        let mut member = |k: &str, v: &Value| -> Result<(), ()> {
+            if !include(k) {
+                return Ok(());
             }
-            Prior::Amended { replaced, .. } => replaced
-                .iter()
-                .filter_map(|(k, old)| changed(k, new.get(k)?, old.as_ref()))
-                .collect(),
+            if !first {
+                out.push(b',');
+            } else {
+                first = false;
+            }
+            serde_json::to_writer(&mut *out, k).map_err(|_| ())?;
+            out.push(b':');
+            serde_json::to_writer(&mut *out, v).map_err(|_| ())?;
+            Ok(())
         };
-        Some(Value::Object(fields))
+        match self {
+            Prior::Absent => return Err(()),
+            Prior::Whole(old) => {
+                let old = old.value.as_object().ok_or(())?;
+                for (k, v) in new {
+                    let old_v = old.get(k);
+                    if k == "orderId" || old_v != Some(v) {
+                        member(k, v)?;
+                    }
+                }
+            }
+            Prior::Amended { replaced, .. } => {
+                for (k, old) in replaced {
+                    let v = new.get(k).ok_or(())?;
+                    if k == "orderId" || old.as_ref() != Some(v) {
+                        member(k, v)?;
+                    }
+                }
+            }
+        }
+        if first {
+            return Err(());
+        }
+        out.push(b'}');
+        Ok(())
+    }
+
+    /// Document at the snapshot cut (the state before this commit).
+    pub(crate) fn at_cut(&self, new: Option<&StoredDoc>) -> Option<StoredDoc> {
+        self.stored(new)
     }
 
     /// A copy of the previous version.
@@ -318,6 +406,8 @@ fn amend(
 
 /// Encode `map`, copying the members that `replaced` left alone from the previous `text`.
 /// Both maps iterate in key order.
+/// Encode `map`, copying the members that `replaced` left alone from the previous `text`.
+/// Both maps iterate in key order.
 fn splice(map: &Map<String, Value>, replaced: &Replaced, text: &str, ends: &[u32]) -> Text {
     let mut out = Text::with_capacity(text.len(), map.len());
     let mut replaced = replaced.iter().peekable();
@@ -363,6 +453,17 @@ mod tests {
         map.extend(data.as_object().cloned().unwrap_or_default());
         apply_row_fields(&mut map, "K", row);
         Value::Object(map)
+    }
+
+    #[test]
+    fn prepared_doc_switch_preserves_wire_text() {
+        let seed = json!({"m": 9, "note": "a\"\\", "u": "\u{e9}"});
+        for flag in ["1", "0"] {
+            std::env::set_var("VOLTS_PREPARED_DOC", flag);
+            let (doc, _) = merge("K", &row("NEW"), None, Some(seed.clone()));
+            assert_eq!(*doc.text, serde_json::to_string(&*doc.value).unwrap());
+        }
+        std::env::remove_var("VOLTS_PREPARED_DOC");
     }
 
     #[test]
@@ -472,6 +573,45 @@ mod tests {
         let (new, _) = merge("K", &row("NEW"), Some(doc), Some(json!(7)));
         assert_eq!(new.value.as_object().unwrap().len(), ROW_FIELDS.len());
         assert_eq!(*new.text, serde_json::to_string(&*new.value).unwrap());
+    }
+
+    /// `cargo test --release -p volts-broker --lib delta_stream_bench -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn delta_stream_bench() {
+        use std::collections::BTreeMap;
+        let mut map: BTreeMap<String, Value> = BTreeMap::new();
+        for i in 0..1024 {
+            map.insert(format!("f{i:04}"), json!(format!("value-{i}")));
+        }
+        map.insert("orderId".into(), json!("K"));
+        map.insert("qty".into(), json!(0));
+        let row = row("NEW");
+        let (doc, _) = merge(
+            "K",
+            &row,
+            None,
+            Some(Value::Object(map.into_iter().collect())),
+        );
+        let _ = merge("K", &row, Some(doc.clone()), Some(json!({"f0007": 1})));
+        let (new_doc, prior) = merge("K", &row, Some(doc), Some(json!({"f0007": 2})));
+        let clone_us = {
+            let started = std::time::Instant::now();
+            for _ in 0..5_000 {
+                let fields = prior.delta(&new_doc).unwrap();
+                std::hint::black_box(serde_json::to_vec(&fields).unwrap());
+            }
+            started.elapsed().as_nanos() as f64 / 5e6
+        };
+        let stream_us = {
+            let started = std::time::Instant::now();
+            for _ in 0..5_000 {
+                let mut buf = Vec::new();
+                std::hint::black_box(prior.write_delta_json(&new_doc, None, &mut buf).ok());
+            }
+            started.elapsed().as_nanos() as f64 / 5e6
+        };
+        println!("delta_stream_bench: clone+encode {clone_us:.2} us, stream {stream_us:.2} us");
     }
 
     /// `cargo test --release -p volts-broker --lib amend_cost -- --ignored --nocapture`

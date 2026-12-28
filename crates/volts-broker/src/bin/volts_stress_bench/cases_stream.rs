@@ -7,33 +7,17 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+use crate::latency::{latency_pct, LogHist};
 use crate::manifest::{Expected, Ledger};
 use crate::publisher::arrivals;
-use crate::scoreboard::show_ms;
+use crate::publisher_credit::PublisherCredit;
+use crate::scoreboard::{show_ms, ReaderTails};
 use crate::suite::{CaseResult, Ctx, GroupOutput, FANOUT_SUBS, PAYLOADS};
 use crate::{
-    bench_tmp_dir, cpu_pct, now_ns, percentiles, proc_sample, proc_status_kb, register_endpoint,
-    run_load, run_publishers, spawn_reader, subscribe, ws_connect, ws_open, BodyFn, Broker,
-    EndpointAuth, LatSink, LoadCfg, Loaded, Manifest, Pct, Plan, PubCfg, PubResult, Verdict,
-    WsWrite, VENUES,
+    bench_tmp_dir, cpu_pct, now_ns, proc_sample, proc_status_kb, register_endpoint, run_load,
+    run_publishers, spawn_reader, stream_body, subscribe, ws_connect, ws_open, Broker,
+    EndpointAuth, LatSink, LoadCfg, Loaded, Pct, Plan, PubCfg, PubResult, Verdict, WsWrite,
 };
-
-/// Document with its identity and send stamp, padded to roughly `pad` bytes.
-pub(crate) fn stream_body(p: usize, keys_per_pub: u64, pad: Arc<str>, m: Manifest) -> BodyFn {
-    Arc::new(move |n, ts| {
-        let k = p as u64 * keys_per_pub + n % keys_per_pub;
-        (
-            format!("K{k}"),
-            format!(
-                "{{\"symbol\":\"SYM{}\",\"venue\":\"{}\",\"qty\":{},\"pad\":\"{pad}\",{},\"_ts\":{ts}}}",
-                k % 500,
-                VENUES[(k % 4) as usize],
-                n % 1000,
-                m.member(n)
-            ),
-        )
-    })
-}
 
 /// Padding that brings a [`stream_body`] document to about `target` bytes.
 pub(crate) fn pad_for(target: usize) -> Arc<str> {
@@ -50,6 +34,7 @@ pub(crate) struct StreamCfg {
     pub pad: Arc<str>,
     pub keys: u64,
     pub track_ack: bool,
+    pub credit: PublisherCredit,
 }
 
 impl StreamCfg {
@@ -62,6 +47,7 @@ impl StreamCfg {
             pad: pad_for(280),
             keys: 10_000,
             track_ack: true,
+            credit: PublisherCredit::default(),
         }
     }
 }
@@ -72,6 +58,7 @@ pub(crate) struct StreamStats {
     pub verdict: Verdict,
     pub e2e: Pct,
     pub worst_reader: Pct,
+    pub reader_tails: ReaderTails,
     pub send_lag: Pct,
     pub ack: Pct,
     pub ingress: f64,
@@ -135,16 +122,22 @@ pub(crate) async fn drive(url: &str, pid: u32, subs: &Subs, cfg: &StreamCfg) -> 
         publishers: pubs,
         rate: (cfg.rate > 0.0).then(|| cfg.rate / pubs as f64),
         secs: cfg.secs,
-        window: if cfg.rate > 0.0 { 16_384 } else { 2_048 },
+        window: 0,
         track_ack: cfg.track_ack,
-    };
+        send_batch_frames: cfg.credit.send_batch_frames,
+        send_batch_bytes: cfg.credit.send_batch_bytes,
+        send_batch_age: cfg.credit.send_batch_age,
+    }
+    .with_publisher_credit(cfg.credit, cfg.rate);
     let Loaded {
         res,
         verdict,
         e2e,
         worst_reader,
+        reader_tails,
         drain_secs,
         cpu,
+        ..
     } = run_load(url, pid, &subs.sinks, &load, |p, m| {
         stream_body(p, keys_per_pub, cfg.pad.clone(), m)
     })
@@ -153,12 +146,11 @@ pub(crate) async fn drive(url: &str, pid: u32, subs: &Subs, cfg: &StreamCfg) -> 
         cpu,
         e2e,
         worst_reader,
+        reader_tails,
         ..Default::default()
     };
-    let mut send_lag = res.send_lag_ns.clone();
-    st.send_lag = percentiles(&mut send_lag, res.send_lag_max_ns);
-    let mut ack = res.ack_lat_ns.clone();
-    st.ack = percentiles(&mut ack, res.ack_max_ns);
+    st.send_lag = latency_pct(&res.send_lag);
+    st.ack = latency_pct(&res.ack_lat);
     st.ingress = res.acked as f64 / res.ack_secs.max(1e-6);
     let span = (res.ack_secs + drain_secs).max(1e-6);
     st.egress = verdict.received as f64 / span;
@@ -197,6 +189,9 @@ pub(crate) fn fill(c: &mut CaseResult, st: &StreamStats) {
         "sendLag": st.send_lag,
         "windowBlockedMs": r.blocked.as_secs_f64() * 1e3,
         "worstReader": st.worst_reader,
+        "maxReaderP999Ms": st.reader_tails.max_p999_ms,
+        "maxReaderP9999Ms": st.reader_tails.max_p9999_ms,
+        "minReaderSamples": st.reader_tails.min_samples,
     });
 }
 
@@ -228,7 +223,8 @@ pub(crate) async fn fanout(ctx: &Ctx) -> GroupOutput {
             let data = (mode == "durable").then(|| bench_tmp_dir("fanout"));
             let broker = Broker::spawn(&ctx.exe, &ctx.cli.memory_profile, data, vec![]);
             let rate = base_rate.min(budget / subs as f64).floor();
-            let cfg = StreamCfg::new("bench.fanout", rate, secs);
+            let mut cfg = StreamCfg::new("bench.fanout", rate, secs);
+            cfg.credit = ctx.cli.publisher_credit();
             let s = Subs::connect(&broker.ws_url, &cfg.topic, subs, &Value::Null).await;
             let rej = broker.enqueue_rejected();
             let st = drive(&broker.ws_url, broker.pid(), &s, &cfg).await;
@@ -270,6 +266,7 @@ pub(crate) async fn payload(ctx: &Ctx) -> GroupOutput {
         let broker = Broker::spawn(&ctx.exe, &ctx.cli.memory_profile, None, vec![]);
         let rate = max_rate.min(mb_budget / (bytes * subs) as f64).floor();
         let mut cfg = StreamCfg::new("bench.payload", rate, secs);
+        cfg.credit = ctx.cli.publisher_credit();
         cfg.pad = pad_for(bytes);
         let s = Subs::connect(&broker.ws_url, &cfg.topic, subs, &Value::Null).await;
         let rej = broker.enqueue_rejected();
@@ -325,6 +322,7 @@ pub(crate) async fn isolation(ctx: &Ctx) -> GroupOutput {
         let started = Instant::now();
         let broker = Broker::spawn(&ctx.exe, &ctx.cli.memory_profile, None, vec![]);
         let mut cold = StreamCfg::new("bench.cold", 1_000.0, secs);
+        cold.credit = ctx.cli.publisher_credit();
         cold.publishers = 1;
         let cs = Subs::connect(&broker.ws_url, &cold.topic, 1, &Value::Null).await;
         let hot_subs = if hot {
@@ -332,19 +330,26 @@ pub(crate) async fn isolation(ctx: &Ctx) -> GroupOutput {
         } else {
             None
         };
-        let hot_task = hot.then(|| {
-            let (url, pid) = (broker.ws_url.clone(), broker.pid());
-            let sinks = hot_subs.as_ref().map(|s| s.sinks.clone());
+        let hot_sinks = hot_subs.as_ref().map(|s| s.sinks.clone());
+        let credit = ctx.cli.publisher_credit();
+        let (hot_url, hot_pid) = (broker.ws_url.clone(), broker.pid());
+        let hot_task = hot.then(move || {
+            let (url, pid) = (hot_url, hot_pid);
+            let sinks = hot_sinks.unwrap_or_default();
             tokio::spawn(async move {
                 let cfg = LoadCfg {
                     topic: "bench.hot".into(),
                     publishers: 2,
                     rate: None,
                     secs: secs + 1.0,
-                    window: 2_048,
+                    window: 0,
                     track_ack: false,
-                };
-                run_load(&url, pid, &sinks.unwrap_or_default(), &cfg, |p, m| {
+                    send_batch_frames: 0,
+                    send_batch_bytes: 0,
+                    send_batch_age: Duration::ZERO,
+                }
+                .with_publisher_credit(credit, 0.0);
+                run_load(&url, pid, &sinks, &cfg, |p, m| {
                     stream_body(p, 5_000, pad_for(280), m)
                 })
                 .await
@@ -548,7 +553,8 @@ pub(crate) async fn transport(ctx: &Ctx) -> GroupOutput {
         }
         let started = Instant::now();
         let (broker, _dir) = transport_broker(ctx, tls, token);
-        let cfg = StreamCfg::new("bench.transport", rate, secs);
+        let mut cfg = StreamCfg::new("bench.transport", rate, secs);
+        cfg.credit = ctx.cli.publisher_credit();
         let s = Subs::connect(&broker.ws_url, &cfg.topic, 1, &Value::Null).await;
         let rej = broker.enqueue_rejected();
         let st = drive(&broker.ws_url, broker.pid(), &s, &cfg).await;
@@ -583,75 +589,6 @@ pub(crate) async fn transport(ctx: &Ctx) -> GroupOutput {
 // ---------------------------------------------------------------------------
 // soak.mixed
 // ---------------------------------------------------------------------------
-
-/// Log-linear latency histogram (64 sub-buckets per power of two of microseconds,
-/// <1.6% relative error), so long soaks do not keep every sample.
-#[derive(Clone)]
-pub(crate) struct LogHist {
-    counts: Vec<u64>,
-    n: u64,
-    max_ns: u64,
-}
-
-const SUB: u64 = 64;
-
-impl Default for LogHist {
-    fn default() -> Self {
-        Self {
-            counts: vec![0; (SUB * 40) as usize],
-            n: 0,
-            max_ns: 0,
-        }
-    }
-}
-
-impl LogHist {
-    fn index(us: u64) -> usize {
-        if us < SUB {
-            return us as usize;
-        }
-        let exp = 63 - us.leading_zeros() as u64;
-        let shift = exp - 6;
-        let sub = (us >> shift) - SUB;
-        ((shift + 1) * SUB + sub) as usize
-    }
-
-    fn lower_bound_us(idx: usize) -> u64 {
-        let idx = idx as u64;
-        if idx < SUB {
-            return idx;
-        }
-        let shift = idx / SUB - 1;
-        let sub = idx % SUB;
-        (SUB + sub) << shift
-    }
-
-    pub fn record(&mut self, ns: u64) {
-        let i = Self::index(ns / 1_000).min(self.counts.len() - 1);
-        self.counts[i] += 1;
-        self.n += 1;
-        self.max_ns = self.max_ns.max(ns);
-    }
-
-    pub fn merge(&mut self, o: &LogHist) {
-        for (a, b) in self.counts.iter_mut().zip(&o.counts) {
-            *a += *b;
-        }
-        self.n += o.n;
-        self.max_ns = self.max_ns.max(o.max_ns);
-    }
-
-    pub fn pct(&self) -> Pct {
-        Pct::of(self.n, self.max_ns as f64 / 1e6, |rank| {
-            let mut seen = 0;
-            let bucket = self.counts.iter().position(|c| {
-                seen += c;
-                seen > rank
-            });
-            bucket.map_or(0.0, |i| Self::lower_bound_us(i) as f64 / 1e3)
-        })
-    }
-}
 
 struct SoakAcc {
     windows: Vec<LogHist>,
@@ -791,6 +728,9 @@ pub(crate) async fn soak(ctx: &Ctx) -> GroupOutput {
                 window: 16_384,
                 body: plan.body(p),
                 track_ack: true,
+                send_batch_frames: 0,
+                send_batch_bytes: 0,
+                send_batch_age: Duration::ZERO,
             })
             .await
         }));
@@ -882,15 +822,13 @@ pub(crate) async fn soak(ctx: &Ctx) -> GroupOutput {
     }
     let mut ack = LogHist::default();
     for r in &results {
-        for &ns in &r.ack_lat_ns {
-            ack.record(ns as u64);
-        }
+        r.ack_lat.merge_into(&mut ack);
     }
     c.summary = format!(
         "{secs:.0} s at {:.0} msg/s total: per-second p99 median {}, worst {}; RSS {warm:.0} MB at 10% -> {last:.0} MB at end (peak {peak:.0} MB); ack p99 {}",
         rate_per_topic * 2.0,
-        show_ms(median_window_p99, all.n),
-        show_ms(worst_window_p99, all.n),
+        show_ms(median_window_p99, all.n()),
+        show_ms(worst_window_p99, all.n()),
         ack.pct().p99()
     );
     c.details = json!({
@@ -908,29 +846,4 @@ pub(crate) async fn soak(ctx: &Ctx) -> GroupOutput {
     });
     out.cases.push(c.finish(started));
     out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn log_histogram_buckets_round_trip_within_two_percent() {
-        for us in [0u64, 1, 63, 64, 65, 100, 1_000, 12_345, 987_654, 10_000_000] {
-            let lb = LogHist::lower_bound_us(LogHist::index(us));
-            assert!(lb <= us, "{us}: lower bound {lb}");
-            assert!(us - lb <= us / 60 + 1, "{us}: lower bound {lb} too coarse");
-        }
-        let mut h = LogHist::default();
-        for i in 1..=1000u64 {
-            h.record(i * 1_000_000);
-        }
-        let p = h.pct();
-        assert_eq!(p.n, 1000);
-        let near = |v: Option<f64>, want: f64| (v.unwrap() - want).abs() / want < 0.02;
-        assert!(near(p.p50_ms, 500.0), "{}", p.p50());
-        assert!(near(p.p99_ms, 990.0), "{}", p.p99());
-        assert_eq!(p.max_ms, 1000.0);
-        assert_eq!(LogHist::default().pct().p50_ms, None);
-    }
 }

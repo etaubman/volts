@@ -30,10 +30,13 @@ pub struct Counters {
     /// Checkpoints the background scheduler took.
     pub checkpoints: AtomicU64,
     pub checkpoint_failures: AtomicU64,
+    /// Service snapshots skipped because the revision vector matched the last save (S24).
+    pub service_snapshot_skipped: AtomicU64,
     pub egress: EgressCounters,
     pub ai_topics: AiTopicCounters,
     /// Application frames refused after a close frame was queued on the session egress.
     pub egress_after_close_refused: AtomicU64,
+    pub direct_single_reader: DirectSingleReaderCounters,
 }
 
 /// How session output reached the sockets, added up once per flush.
@@ -183,6 +186,60 @@ pub struct SlowClientSnapshot {
     pub coalesced: u64,
 }
 
+/// F17.3 D2.1 direct single-reader UPSERT wire fast path (per broker).
+#[derive(Debug, Default)]
+pub struct DirectSingleReaderCounters {
+    pub attempts: AtomicU64,
+    pub emitted: AtomicU64,
+    pub fallback_disabled: AtomicU64,
+    pub fallback_multi_subscriber: AtomicU64,
+    pub fallback_non_eligible_shape: AtomicU64,
+    pub fallback_not_caught_up_or_backlog: AtomicU64,
+    pub fallback_queue_full: AtomicU64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DirectSingleReaderSnapshot {
+    pub attempts: u64,
+    pub emitted: u64,
+    pub fallback: DirectSingleReaderFallbackSnapshot,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DirectSingleReaderFallbackSnapshot {
+    pub disabled: u64,
+    pub multi_subscriber: u64,
+    pub non_eligible_shape: u64,
+    pub not_caught_up_or_backlog: u64,
+    pub queue_full: u64,
+}
+
+impl Default for DirectSingleReaderSnapshot {
+    fn default() -> Self {
+        DirectSingleReaderCounters::default().snapshot()
+    }
+}
+
+impl DirectSingleReaderCounters {
+    pub fn snapshot(&self) -> DirectSingleReaderSnapshot {
+        DirectSingleReaderSnapshot {
+            attempts: self.attempts.load(Ordering::Relaxed),
+            emitted: self.emitted.load(Ordering::Relaxed),
+            fallback: DirectSingleReaderFallbackSnapshot {
+                disabled: self.fallback_disabled.load(Ordering::Relaxed),
+                multi_subscriber: self.fallback_multi_subscriber.load(Ordering::Relaxed),
+                non_eligible_shape: self.fallback_non_eligible_shape.load(Ordering::Relaxed),
+                not_caught_up_or_backlog: self
+                    .fallback_not_caught_up_or_backlog
+                    .load(Ordering::Relaxed),
+                queue_full: self.fallback_queue_full.load(Ordering::Relaxed),
+            },
+        }
+    }
+}
+
 impl SlowClientCounters {
     pub fn snapshot(&self) -> SlowClientSnapshot {
         SlowClientSnapshot {
@@ -216,9 +273,11 @@ impl Default for Counters {
             wal: WalSyncCounters::default(),
             checkpoints: AtomicU64::new(0),
             checkpoint_failures: AtomicU64::new(0),
+            service_snapshot_skipped: AtomicU64::new(0),
             egress: EgressCounters::default(),
             ai_topics: AiTopicCounters::default(),
             egress_after_close_refused: AtomicU64::new(0),
+            direct_single_reader: DirectSingleReaderCounters::default(),
         }
     }
 }
@@ -252,6 +311,7 @@ impl Counters {
             egress: self.egress.snapshot(),
             ai_topics: self.ai_topics.snapshot(),
             egress_after_close_refused: self.egress_after_close_refused.load(Ordering::Relaxed),
+            direct_single_reader: self.direct_single_reader.snapshot(),
             generation: generation.to_string(),
             retention_floor,
             recovery_status: recovery_status.to_string(),
@@ -337,6 +397,8 @@ pub struct CounterSnapshot {
     pub ai_topics: volts_agent::AiTopicMetricsSnapshot,
     #[serde(default)]
     pub egress_after_close_refused: u64,
+    #[serde(default)]
+    pub direct_single_reader: DirectSingleReaderSnapshot,
     pub generation: String,
     pub retention_floor: u64,
     pub recovery_status: String,

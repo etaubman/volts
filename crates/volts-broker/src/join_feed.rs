@@ -109,40 +109,45 @@ impl JoinFeed {
 
     /// Up to `max` changes after `cursor`, and the cursor to resume from.
     pub fn since(&self, cursor: FeedCursor, max: usize) -> (FeedCursor, FeedDelta) {
-        let st = crate::sync::lock_unpoisoned(&self.inner);
-        let now = FeedCursor {
-            generation: st.generation,
-            seq: self.seq(),
+        let (now, covered, mut by_key, through) = {
+            let st = crate::sync::lock_unpoisoned(&self.inner);
+            let now = FeedCursor {
+                generation: st.generation,
+                seq: self.seq(),
+            };
+            if cursor.generation != st.generation {
+                let all = st.rows.values().cloned().collect::<Vec<_>>();
+                return (now, FeedDelta::Resync(all));
+            }
+            let covered = match st.log.front() {
+                Some((first, _)) => *first <= cursor.seq + 1,
+                None => cursor.seq == now.seq,
+            };
+            if !covered {
+                let all = st.rows.values().cloned().collect::<Vec<_>>();
+                return (now, FeedDelta::Resync(all));
+            }
+            // Log sequences are contiguous, so the first change to read is found by position.
+            let start = match st.log.front() {
+                Some((first, _)) => (cursor.seq + 1 - first) as usize,
+                None => 0,
+            };
+            let taken = st.log.range(start.min(st.log.len())..).take(max.max(1));
+            let mut through = cursor.seq;
+            let mut by_key: std::collections::HashMap<String, (u64, SecurityRef)> =
+                std::collections::HashMap::new();
+            for (seq, key) in taken {
+                through = *seq;
+                if let Some(row) = st.rows.get(key) {
+                    by_key.insert(key.clone(), row.clone());
+                }
+            }
+            (now, true, by_key, through)
         };
-        let all = || st.rows.values().cloned().collect::<Vec<_>>();
-        if cursor.generation != st.generation {
-            return (now, FeedDelta::Resync(all()));
-        }
-        let covered = match st.log.front() {
-            Some((first, _)) => *first <= cursor.seq + 1,
-            None => cursor.seq == now.seq,
-        };
-        if !covered {
-            return (now, FeedDelta::Resync(all()));
-        }
-        // Log sequences are contiguous, so the first change to read is found by position.
-        let start = match st.log.front() {
-            Some((first, _)) => (cursor.seq + 1 - first) as usize,
-            None => 0,
-        };
-        let taken = st.log.range(start.min(st.log.len())..).take(max.max(1));
-        let mut through = cursor.seq;
-        let mut keys: Vec<&String> = Vec::new();
-        for (seq, key) in taken {
-            through = *seq;
-            keys.push(key);
-        }
+        let _ = covered;
+        let mut keys: Vec<String> = by_key.keys().cloned().collect();
         keys.sort_unstable();
-        keys.dedup();
-        let changes = keys
-            .into_iter()
-            .filter_map(|k| st.rows.get(k).cloned())
-            .collect();
+        let changes = keys.into_iter().filter_map(|k| by_key.remove(&k)).collect();
         let next = FeedCursor {
             seq: through,
             ..now

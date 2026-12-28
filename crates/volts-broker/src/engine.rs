@@ -4,9 +4,11 @@
 //! equality-indexed candidate lookup, and one borrowed filter evaluation (before/after) per
 //! candidate. Frames are pre-serialized text; slow subscribers never block the publisher.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -25,21 +27,62 @@ use crate::ack::{Ack, AckLevel};
 use crate::ai_wiring::{note_ai_publish, note_ai_slow_drop, slow_client_for_topic};
 use crate::bookmarks::CommitTimes;
 use crate::conflation::Conflator;
-use crate::doc::{self, apply_row_fields, Prior, StoredDoc};
+use crate::doc::{self, apply_row_fields, IndexTouch, Prior, StoredDoc};
 use crate::durable_lane::DurableLane;
 use crate::frame::{
-    delta_body, json_string, remove_body, splice, upsert_body, upsert_body_raw, ChangeBody,
-    LazyChecksum, OutFrame,
+    delta_body_raw, json_string, key_json_wire, remove_body, shared_u64_digits, splice,
+    upsert_body, upsert_body_raw, ChangeBody, LazyChecksum, OutFrame, SubscriptionWireIdentity,
 };
 use crate::join_feed::{FeedCursor, FeedDelta, JoinFeed};
 use crate::metrics::Counters;
+use crate::projection::{
+    rewrite_upsert_data, FieldSelect, ShapeEncodeCache, ShapeId, ShapeRegistry,
+};
 use crate::routing::SubscriptionRouter;
+use crate::runtime_tuning::{
+    bounded_commit_runs, foreground_hold_budget, ready_only_scheduling, shared_foreground_budget,
+    topic_owner_recv_max_items, topic_owner_turn_max_hold,
+};
+use crate::shared_ordered_fanout::{
+    fanout_mode, policy_is_non_lossy, shared_fanout_range_lease_enabled, FanoutMode,
+    SharedChangeEntry, SharedFanoutRangeItem, SharedOrderedFanout,
+};
 use crate::sow_index::{SowIndexes, MEMO_INDEX_MIN_ROWS};
 use crate::subscriber_delivery::{
-    held_change_bytes, is_protected_topic, CatchupSegment, DeliverySink, HeldChange, HoldBudget,
-    SlowClientKick, SlowClientPolicy, SlowClientState, SlowOutcome, SubscriberOutbound,
+    held_change_bytes, is_protected_topic, is_quote_topic, CatchupSegment, DeliverySink,
+    DrainBudget, HeldChange, HoldBudget, SessionWireSink, SlowClientKick, SlowClientPolicy,
+    SlowClientState, SlowOutcome, SubscriberOutbound,
 };
+use crate::subscriber_schedule::{slot_drain_runnable, slot_tick_work, SubscriberSchedule};
 use crate::view_build::{RightSide, ViewBuild};
+mod direct_live_config;
+#[cfg(test)]
+mod direct_live_wire;
+mod direct_range_replay;
+mod direct_replay_batch;
+mod memory_replay;
+#[allow(dead_code)]
+mod range_index;
+mod replay_config;
+mod replay_reference;
+mod replay_trace;
+#[cfg(test)]
+mod replay_wire;
+use crate::frame::JsonKeyEscapeBuf;
+use crate::view_filter;
+use crate::viewport::SharedViewportIndex;
+use crate::wire_conflation::{change_is_critical, ConflationScope};
+use direct_live_config::direct_single_reader_wire_enabled;
+use direct_replay_batch::{
+    capture_direct_chunk as capture_direct_batch, emit_upsert_slice, pinned_bytes,
+    DirectReplayDrainStep, DirectReplayPending,
+};
+use memory_replay::{
+    build_memory_replay_frames, capture_memory_chunk, entry_memory_fast_eligible,
+    subscription_memory_replay_fast, MemoryReplayOp, ReplayMembership, MEMORY_REPLAY_CHUNK_BYTES,
+    MEMORY_REPLAY_SCAN_CHUNK,
+};
+use replay_config::direct_range_replay_enabled;
 use volts_storage::extras::{ProducerCheck, ProducerWindow, RowExtras, CLIENT_PRODUCER_PREFIX};
 use volts_storage::format::{EncodedJson, EntryExtras, JournalEntry, JournalOutcome};
 use volts_storage::partition::ShadowState;
@@ -52,6 +95,10 @@ pub const SNAPSHOT_CHUNK_ROWS: usize = 1_000;
 /// Document bytes after which a `ROWS` frame is sent short of its row limit. The row that
 /// crosses it is the frame's last, so one oversized row travels in a frame of its own size.
 pub const SNAPSHOT_CHUNK_BYTES: usize = 512 * 1024;
+/// Largest row-vector capacity kept in the snapshot chunk free list.
+const SNAPSHOT_CHUNK_POOL_MAX_CAP: usize = SNAPSHOT_CHUNK_ROWS + 64;
+/// Snapshot `ROWS` chunk vectors retained for reuse after render or cancel.
+const SNAPSHOT_CHUNK_POOL_MAX_LEN: usize = 16;
 /// Right-side changes read from the join feed at a time.
 const JOIN_FEED_STEP: usize = 1_024;
 /// Keys added to the eviction order by each commit in the last eighth before the key cap.
@@ -59,6 +106,8 @@ const JOIN_FEED_STEP: usize = 1_024;
 const EVICTION_ORDER_KEYS_PER_COMMIT: usize = 16;
 /// Orders rejoined after a security changed, by one commit and by one tick.
 const JOIN_ORDERS_PER_COMMIT: usize = 256;
+/// Security fan-out passes started per commit besides the row budget.
+const JOIN_PASSES_PER_COMMIT: usize = 32;
 const JOIN_ORDERS_PER_TICK: usize = 4_096;
 /// SOW keys added to an unfinished memo index per tick.
 const INDEX_BUILD_SLICE_KEYS: usize = 1_024;
@@ -78,6 +127,8 @@ pub struct ConflationOptions {
     pub key_paths: Option<Vec<String>>,
     /// Distinct keys held in one window; reaching it flushes the window early.
     pub max_keys: usize,
+    /// Interned path list for sharing conflation keys across subscribers.
+    pub(crate) paths_id: u32,
 }
 
 impl Default for ConflationOptions {
@@ -85,11 +136,40 @@ impl Default for ConflationOptions {
         Self {
             key_paths: None,
             max_keys: DEFAULT_CONFLATION_MAX_KEYS,
+            paths_id: 0,
         }
     }
 }
 
+type ConflationKeyCache = HashMap<(u32, bool, Arc<str>), Arc<str>>;
+
+static PATH_INTERN: std::sync::LazyLock<std::sync::Mutex<HashMap<Vec<String>, u32>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
+static NEXT_PATH_ID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+
+fn intern_conflation_paths(paths: &Option<Vec<String>>) -> u32 {
+    let Some(paths) = paths else {
+        return 0;
+    };
+    let mut guard = crate::sync::lock_unpoisoned(&*PATH_INTERN);
+    if let Some(&id) = guard.get(paths) {
+        return id;
+    }
+    let id = NEXT_PATH_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    guard.insert(paths.clone(), id);
+    id
+}
+
+thread_local! {
+    static CONFLATION_KEY_SCRATCH: RefCell<String> = const { RefCell::new(String::new()) };
+}
+
 impl ConflationOptions {
+    pub(crate) fn prepare(mut self) -> Self {
+        self.paths_id = intern_conflation_paths(&self.key_paths);
+        self
+    }
+
     /// Conflation key of a change to `key` whose document is `doc`.
     fn key_for(&self, key: &Arc<str>, doc: Option<&Value>, upsert: bool) -> Option<Arc<str>> {
         let paths = self.key_paths.as_ref()?;
@@ -97,17 +177,23 @@ impl ConflationOptions {
             return Some(Arc::from(format!("\u{0}{key}")));
         }
         let doc = doc?;
-        let mut out = String::new();
-        for (i, path) in paths.iter().enumerate() {
-            if i > 0 {
-                out.push('\u{1f}');
+        CONFLATION_KEY_SCRATCH.with(|cell| {
+            let mut out = cell.borrow_mut();
+            out.clear();
+            for (i, path) in paths.iter().enumerate() {
+                if i > 0 {
+                    out.push('\u{1f}');
+                }
+                match doc.pointer(path)? {
+                    Value::String(v) => out.push_str(v),
+                    other => {
+                        use std::fmt::Write;
+                        write!(out, "{other}").ok()?;
+                    }
+                }
             }
-            match doc.pointer(path)? {
-                Value::String(v) => out.push_str(v),
-                other => out.push_str(&other.to_string()),
-            }
-        }
-        Some(Arc::from(out))
+            Some(Arc::from(out.as_str()))
+        })
     }
 }
 
@@ -176,6 +262,7 @@ impl Bookmark {
 ///
 /// The default streams a snapshot followed by individual changes. Supplying
 /// a bookmark selects replay, even when the snapshot flag is still set.
+#[allow(private_interfaces)]
 #[derive(Debug, Clone)]
 pub struct SubscribeOptions {
     pub delivery: DeliveryMode,
@@ -191,6 +278,12 @@ pub struct SubscribeOptions {
     pub slow_client_kick: Option<Arc<SlowClientKick>>,
     /// Conflation key and window bound for `LatestOnly` delivery.
     pub conflation: ConflationOptions,
+    /// Explicit wire conflation scope (distinct from backlog coalescing).
+    pub conflation_scope: ConflationScope,
+    /// Optional subscription predicate for critical-event bypass.
+    pub critical_predicate: Option<Value>,
+    /// Deliver only these top-level document fields (`None`: full rows).
+    pub select: Option<FieldSelect>,
 }
 
 impl Default for SubscribeOptions {
@@ -203,6 +296,9 @@ impl Default for SubscribeOptions {
             slow_client: SlowClientPolicy::default(),
             slow_client_kick: None,
             conflation: ConflationOptions::default(),
+            conflation_scope: ConflationScope::default(),
+            critical_predicate: None,
+            select: None,
         }
     }
 }
@@ -234,7 +330,7 @@ struct ReplayItem {
 #[derive(Debug, Clone)]
 struct PendingExit {
     item: usize,
-    key: String,
+    key: Arc<str>,
     offset: u64,
     prev_version: u64,
 }
@@ -242,6 +338,19 @@ struct PendingExit {
 /// Replay frames read from the WAL at a time, so a long replay does not have to fit in
 /// memory.
 const REPLAY_PAGE_BYTES: usize = 16 << 20;
+/// Bound one WAL replay page by journal work as well as buffered output bytes.
+const REPLAY_PAGE_RECORDS: usize = 512 * 1024;
+const REPLAY_PAGE_SOURCE_BYTES: usize = 128 * 1024 * 1024;
+const REPLAY_PAGE_PENDING_EXITS: usize = 64 * 1024;
+const REPLAY_PAGE_DEADLINE: Duration = Duration::from_millis(25);
+
+fn replay_page_deadline() -> Duration {
+    if cfg!(test) {
+        Duration::from_secs(30)
+    } else {
+        REPLAY_PAGE_DEADLINE
+    }
+}
 
 /// Replay progress carried from an out-of-lock WAL scan into [`Engine::subscribe`].
 #[derive(Debug, Default)]
@@ -250,20 +359,35 @@ pub struct ReplayCursor {
     /// Size of the bodies in `items`.
     bytes: usize,
     through: u64,
-    /// Filter membership of keys touched in the replay window.
-    held: HashMap<String, bool>,
+    membership: ReplayMembership,
+    /// Bodies for the last captured volatile chunk, built on the next step after scanning.
+    pending_memory_emit: Option<Vec<MemoryReplayOp>>,
+    /// Direct replay captured under the lock; rendered on the session writer (#171, R2).
+    pending_direct_emit: Option<DirectReplayPending>,
+    /// Payload bytes held in [`Self::pending_direct_emit`] charged to the topic hold budget.
+    direct_pinned_bytes: usize,
     pending: Vec<PendingExit>,
     /// A page has been read, so running past retention is no longer the bookmark's fault.
     resumed: bool,
+    /// Volatile-log capture uses match-all removal tracking and deferred framing.
+    memory_fast: bool,
+    /// Resumable physical position in the WAL for the next page (when contiguous).
+    pub(crate) wal_scan: Option<volts_storage::journal::WalScanCursor>,
 }
 
 impl ReplayCursor {
     /// Begin scanning strictly after the last offset already consumed.
-    pub fn starting_at(after: u64) -> Self {
+    pub fn starting_at(after: u64, memory_fast: bool) -> Self {
         Self {
             through: after,
+            membership: ReplayMembership::for_subscription(memory_fast),
+            memory_fast,
             ..Default::default()
         }
+    }
+
+    fn memory_fast_active(&self, filter: &Filter, slot_delta: bool, slot_select: bool) -> bool {
+        self.memory_fast && subscription_memory_replay_fast(filter, slot_delta, slot_select)
     }
 
     /// Last offset examined. Filtered-out entries can advance this position
@@ -287,6 +411,11 @@ impl ReplayCursor {
         self.items.push_back(ReplayItem { kind });
     }
 
+    /// Update membership for `key`, allocating storage only on first touch.
+    fn set_held(&mut self, key: &str, held: bool) -> Option<bool> {
+        self.membership.set_general(key, held)
+    }
+
     fn offer(
         &mut self,
         filter: &Filter,
@@ -295,21 +424,39 @@ impl ReplayCursor {
         payload: Option<&str>,
         prev_version: Option<u64>,
     ) {
-        self.through = self.through.max(offset);
         let Some(key) = mutation.key() else {
             return;
         };
         let key_json = json_string(key);
+        if matches!(
+            mutation,
+            StateMutation::Patch { .. } | StateMutation::PatchIf { .. }
+        ) && filter.is_match_all()
+            && self.membership.match_all_fast_active()
+        {
+            if let Some(t) = payload {
+                self.through = self.through.max(offset);
+                self.membership.match_all_upsert(key);
+                self.push(ReplayKind::Upsert(upsert_body_raw(
+                    offset, &key_json, t, false,
+                )));
+                return;
+            }
+        }
         if mutation.is_removal() {
-            let held = match self.held.insert(key.to_string(), false) {
-                Some(held) => held,
-                // A removal journals the removed document, which is the key's state at
-                // the bookmark; without one, err toward a REMOVE (a no-op for the client).
-                None => {
-                    filter.is_match_all()
-                        || payload
-                            .and_then(|t| serde_json::from_str::<Value>(t).ok())
-                            .is_none_or(|doc| doc_matches(filter, key, &doc))
+            let held = if filter.is_match_all() && self.membership.match_all_fast_active() {
+                self.membership.match_all_remove(key)
+            } else {
+                match self.set_held(key, false) {
+                    Some(held) => held,
+                    // A removal journals the removed document, which is the key's state at
+                    // the bookmark; without one, err toward a REMOVE (a no-op for the client).
+                    None => {
+                        filter.is_match_all()
+                            || payload
+                                .and_then(|t| serde_json::from_str::<Value>(t).ok())
+                                .is_none_or(|doc| doc_matches(filter, key, &doc))
+                    }
                 }
             };
             if held {
@@ -320,6 +467,7 @@ impl ReplayCursor {
                 };
                 self.push(ReplayKind::Remove(remove_body(offset, &key_json, reason)));
             }
+            self.through = self.through.max(offset);
             return;
         }
         let is_patch = matches!(
@@ -345,8 +493,13 @@ impl ReplayCursor {
                 None => return,
             },
         };
+        self.through = self.through.max(offset);
         if filter.matches_doc(row, doc) {
-            self.held.insert(key.to_string(), true);
+            if filter.is_match_all() && self.membership.match_all_fast_active() {
+                self.membership.match_all_upsert(key);
+            } else {
+                self.set_held(key, true);
+            }
             let body = match (payload, doc) {
                 (Some(t), _) => upsert_body_raw(offset, &key_json, t, false),
                 (_, Some(doc)) => upsert_body(offset, &key_json, doc, false),
@@ -355,7 +508,7 @@ impl ReplayCursor {
             self.push(ReplayKind::Upsert(body));
             return;
         }
-        match self.held.insert(key.to_string(), false) {
+        match self.set_held(key, false) {
             Some(true) => self.push(ReplayKind::Remove(remove_body(
                 offset,
                 &key_json,
@@ -366,7 +519,7 @@ impl ReplayCursor {
                 if let Some(prev_version) = prev_version.filter(|v| *v > 0) {
                     self.pending.push(PendingExit {
                         item: self.items.len(),
-                        key: key.to_string(),
+                        key: Arc::from(key),
                         offset,
                         prev_version,
                     });
@@ -390,21 +543,30 @@ impl ReplayCursor {
         }
     }
 
-    /// The first `n` replay items as `UPSERT`/`REMOVE` bodies, removed from the cursor
-    /// (exits must be resolved first).
-    fn take_frames(&mut self, n: usize) -> Vec<(&'static str, Arc<str>)> {
+    /// Drain `n` input items. An unresolved placeholder consumes budget but emits no frame.
+    fn drain_frames(&mut self, n: usize, mut emit: impl FnMut(&'static str, Arc<str>)) {
         debug_assert!(self.pending.is_empty());
         let n = n.min(self.items.len());
-        let bytes = &mut self.bytes;
-        self.items
-            .drain(..n)
-            .inspect(|item| *bytes -= item.kind.size())
-            .filter_map(|item| match item.kind {
-                ReplayKind::Upsert(body) => Some(("UPSERT", body)),
-                ReplayKind::Remove(body) => Some(("REMOVE", body)),
-                ReplayKind::Unresolved => None,
-            })
-            .collect()
+        for item in self.items.drain(..n) {
+            self.bytes -= item.kind.size();
+            match item.kind {
+                ReplayKind::Upsert(body) => emit("UPSERT", body),
+                ReplayKind::Remove(body) => emit("REMOVE", body),
+                ReplayKind::Unresolved => {}
+            }
+        }
+    }
+
+    #[cfg(test)]
+    fn take_frames(&mut self, n: usize) -> Vec<(&'static str, Arc<str>)> {
+        let mut frames = Vec::new();
+        self.drain_frames(n, |op, body| frames.push((op, body)));
+        frames
+    }
+
+    #[cfg(test)]
+    fn membership_len(&self) -> usize {
+        self.membership.general_len()
     }
 
     /// Replayed `UPSERT`/`REMOVE` bodies in order (resolved exits only).
@@ -451,21 +613,42 @@ impl ReplayPage {
             &self.dir,
             &self.filter,
             self.through,
-            self.max_bytes,
+            ReplayPageLimits::from_output_bytes(self.max_bytes),
             &mut self.cursor,
         )?;
         Ok(self.cursor)
     }
 }
 
-/// Scan journal entries after `cursor.through`, up to `through` or until about `max_bytes`
-/// of frames are waiting in `cursor`, then resolve filter exits against the documents the
-/// WAL holds at earlier versions.
+/// Limits how much journal work one replay page may do before yielding progress.
+#[derive(Debug, Clone, Copy)]
+struct ReplayPageLimits {
+    output_bytes: usize,
+    scanned_records: usize,
+    source_bytes: usize,
+    pending_exits: usize,
+    deadline: Duration,
+}
+
+impl ReplayPageLimits {
+    fn from_output_bytes(output_bytes: usize) -> Self {
+        Self {
+            output_bytes,
+            scanned_records: REPLAY_PAGE_RECORDS,
+            source_bytes: REPLAY_PAGE_SOURCE_BYTES,
+            pending_exits: REPLAY_PAGE_PENDING_EXITS,
+            deadline: replay_page_deadline(),
+        }
+    }
+}
+
+/// Scan journal entries after `cursor.through`, up to `through` or until a page budget is
+/// met, then resolve filter exits against the documents the WAL holds at earlier versions.
 fn replay_page(
     dir: &Path,
     filter: &Filter,
     through: u64,
-    max_bytes: usize,
+    limits: ReplayPageLimits,
     cursor: &mut ReplayCursor,
 ) -> Result<(), VoltsError> {
     let after = cursor.through;
@@ -492,28 +675,51 @@ fn replay_page(
     if let Some(e) = compacted_past() {
         return Err(e);
     }
-    let mut full = false;
-    volts_storage::journal::scan_entries_after_text(dir, after, through, |entry, doc| {
-        if matches!(
-            entry.outcome,
-            volts_storage::format::JournalOutcome::Applied { .. }
-        ) {
-            cursor.offer(
-                filter,
-                entry.offset,
-                &entry.mutation,
-                doc,
-                entry.prev_version,
-            );
-            full = cursor.bytes >= max_bytes;
-        }
-        !full
-    })
+    let started = Instant::now();
+    let mut scanned = 0usize;
+    let mut source_bytes = 0usize;
+    let mut budget_hit = false;
+    let page_done =
+        |cursor: &ReplayCursor, scanned: usize, source_bytes: usize, started: Instant| {
+            cursor.bytes >= limits.output_bytes
+                || scanned >= limits.scanned_records
+                || source_bytes >= limits.source_bytes
+                || cursor.pending.len() >= limits.pending_exits
+                || started.elapsed() >= limits.deadline
+        };
+    let wal_hint = cursor.wal_scan.take();
+    let (_, wal_scan) = volts_storage::journal::scan_entries_after_text_cursor(
+        dir,
+        wal_hint,
+        after,
+        through,
+        |entry, doc, frame_bytes| {
+            if matches!(
+                entry.outcome,
+                volts_storage::format::JournalOutcome::Applied { .. }
+            ) {
+                scanned += 1;
+                source_bytes += frame_bytes;
+                cursor.offer(
+                    filter,
+                    entry.offset,
+                    &entry.mutation,
+                    doc,
+                    entry.prev_version,
+                );
+                budget_hit = page_done(cursor, scanned, source_bytes, started);
+            }
+            !budget_hit
+        },
+    )
     .map_err(wal_err)?;
+    if wal_scan.segment.is_file() && wal_scan.last_offset == cursor.through {
+        cursor.wal_scan = Some(wal_scan);
+    }
     if let Some(e) = compacted_past() {
         return Err(e);
     }
-    if !full && cursor.through < through {
+    if !budget_hit && cursor.through < through {
         return Err(expired(format!(
             "journal ends at {} before {through}",
             cursor.through
@@ -546,12 +752,133 @@ fn replay_page(
     Ok(())
 }
 
+/// Payloads smaller than this are merged under the engine lock only (I5).
+pub(crate) const WIDE_REPLACE_MIN_BYTES: usize = 256;
+/// Upper bound for speculative wide full-row encoding (I5).
+pub(crate) const WIDE_REPLACE_MAX_BYTES: usize = 64 * 1024;
+/// Admit frame bytes below this to bypass speculative encoding (lab control; not validation).
+pub(crate) const I5_INPUT_SKIP_BYTES: usize = 320;
+
+/// Cheap gate before cloning payload fields for I5 (on by default; see `i5-preencode-ungated`).
+pub(crate) fn i5_small_row_gate_enabled() -> bool {
+    !cfg!(feature = "i5-preencode-ungated")
+}
+
+/// Whether the topic lane may speculatively pre-encode wide replaces (off with `i5-preencode-off`).
+pub(crate) fn i5_wide_preencode_enabled() -> bool {
+    !cfg!(feature = "i5-preencode-off")
+}
+
+/// O(1) frame-size check before the lane reserves speculative credits (I5).
+pub(crate) fn i5_lane_input_may_speculate(bytes: usize) -> bool {
+    bytes >= I5_INPUT_SKIP_BYTES
+}
+
+/// Fused runs per topic-lane recv when bounded commit runs are on (issue #151).
+pub(crate) fn topic_lane_recv_limit() -> usize {
+    if bounded_commit_runs() {
+        topic_owner_recv_max_items()
+    } else {
+        crate::topic_commit::MAX_COMBINED_SESSIONS
+    }
+}
+
+/// Topic-lock hold duration for `commit_run` slices (legacy default 500 µs).
+pub(crate) fn topic_commit_hold_time() -> Duration {
+    if bounded_commit_runs() {
+        topic_owner_turn_max_hold()
+    } else {
+        Duration::from_micros(500)
+    }
+}
+
+fn json_string_encoded_len(s: &str) -> usize {
+    let mut len = 2;
+    for c in s.chars() {
+        len += match c {
+            '"' | '\\' => 2,
+            c if c.is_control() => 6,
+            c => c.len_utf8(),
+        }
+    }
+    len
+}
+
+fn json_value_encoded_len(value: &Value) -> usize {
+    struct Count(usize);
+    impl Write for Count {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0 += buf.len();
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut count = Count(0);
+    let _ = serde_json::to_writer(&mut count, value);
+    count.0
+}
+
+fn merged_row_field_value(
+    key: &str,
+    row: &OrderRow,
+    body: &serde_json::Map<String, Value>,
+    field: &str,
+) -> Value {
+    match field {
+        "orderId" => Value::String(key.to_string()),
+        "filled" => Value::String(row.filled_qty().to_string()),
+        "status" => Value::String(row.status.clone()),
+        "region" => Value::String(row.region.clone()),
+        other => body.get(other).cloned().unwrap_or(Value::Null),
+    }
+}
+
+/// Exact compact JSON length of `body` with authoritative row fields applied (no allocations).
+fn estimated_merged_row_json_len(
+    key: &str,
+    row: &OrderRow,
+    body: &serde_json::Map<String, Value>,
+) -> usize {
+    let mut keys = BTreeSet::new();
+    keys.extend(body.keys().map(|k| k.as_str()));
+    keys.extend(["orderId", "filled", "status", "region"]);
+    let mut len = 2;
+    let mut first = true;
+    for field in keys {
+        if !first {
+            len += 1;
+        }
+        first = false;
+        len += json_string_encoded_len(field) + 1;
+        len += json_value_encoded_len(&merged_row_field_value(key, row, body, field));
+    }
+    len
+}
+
+fn merged_row_below_wide_min(
+    key: &str,
+    row: &OrderRow,
+    body: &serde_json::Map<String, Value>,
+) -> bool {
+    estimated_merged_row_json_len(key, row, body) < WIDE_REPLACE_MIN_BYTES
+}
+
+/// Normalize+encode done before the topic lock for a wide full-row replacement.
+#[derive(Debug, Clone)]
+pub(crate) struct WideReplaceCandidate {
+    pub(crate) fields: serde_json::Map<String, Value>,
+    pub(crate) doc: StoredDoc,
+}
+
 /// A client write checked and shaped before the topic is locked for it.
 #[derive(Debug)]
 pub struct PreparedWrite {
     mutation: StateMutation,
     data: Option<Value>,
     expiration: Option<Duration>,
+    wide_preencode: Option<WideReplaceCandidate>,
 }
 
 impl PreparedWrite {
@@ -594,6 +921,7 @@ impl PreparedWrite {
             mutation,
             data,
             expiration,
+            wide_preencode: None,
         })
     }
 
@@ -620,8 +948,111 @@ impl PreparedWrite {
             mutation,
             data: None,
             expiration: None,
+            wide_preencode: None,
         }
     }
+
+    /// Speculatively normalize and encode a wide full-row replacement (I5). Patches,
+    /// deletes, and non-object payloads are ignored. Returns charged candidate bytes.
+    pub(crate) fn speculate_wide_replace(&mut self) -> usize {
+        if self.wide_preencode.is_some() {
+            return 0;
+        }
+        let row = match &self.mutation {
+            StateMutation::Replace(row) => row,
+            StateMutation::ReplaceIf { row, .. } => row,
+            _ => return 0,
+        };
+        let Some(Value::Object(body)) = self.data.as_ref() else {
+            return 0;
+        };
+        if i5_small_row_gate_enabled() {
+            let est = estimated_merged_row_json_len(&row.key, row, body);
+            if !(WIDE_REPLACE_MIN_BYTES..=WIDE_REPLACE_MAX_BYTES).contains(&est) {
+                return 0;
+            }
+        } else if merged_row_below_wide_min(&row.key, row, body) {
+            return 0;
+        }
+        let mut fields = body.clone();
+        apply_row_fields(&mut fields, &row.key, row);
+        let Ok(encoded) = volts_model::encode_compact_object(
+            &fields,
+            crate::runtime_tuning::prepared_doc_enabled(),
+        ) else {
+            return 0;
+        };
+        if !(WIDE_REPLACE_MIN_BYTES..=WIDE_REPLACE_MAX_BYTES).contains(&encoded.len()) {
+            return 0;
+        }
+        let doc = StoredDoc::restored(Value::Object(fields.clone()), encoded.into());
+        let charged = doc.text.len();
+        self.wide_preencode = Some(WideReplaceCandidate { fields, doc });
+        charged
+    }
+
+    pub(crate) fn clear_wide_preencode(&mut self) {
+        self.wide_preencode = None;
+    }
+
+    pub(crate) fn wide_preencode_charge(&self) -> usize {
+        self.wide_preencode
+            .as_ref()
+            .map(|c| c.doc.text.len())
+            .unwrap_or(0)
+    }
+
+    fn take_wide_preencode(&mut self) -> Option<WideReplaceCandidate> {
+        self.wide_preencode.take()
+    }
+
+    pub(crate) fn i5_may_speculate(&self) -> bool {
+        let row = match &self.mutation {
+            StateMutation::Replace(row) => row,
+            StateMutation::ReplaceIf { row, .. } => row,
+            _ => return false,
+        };
+        let Some(Value::Object(body)) = self.data.as_ref() else {
+            return false;
+        };
+        let est = estimated_merged_row_json_len(&row.key, row, body);
+        (WIDE_REPLACE_MIN_BYTES..=WIDE_REPLACE_MAX_BYTES).contains(&est)
+    }
+}
+
+pub(crate) fn i5_prepared_may_speculate(write: &PreparedWrite) -> bool {
+    write.i5_may_speculate()
+}
+
+fn full_row_coverage(prev: &StoredDoc, fields: &serde_json::Map<String, Value>) -> bool {
+    prev.value
+        .as_object()
+        .is_none_or(|old| old.keys().all(|k| fields.contains_key(k)))
+}
+
+fn try_consume_wide_replace(
+    row: &OrderRow,
+    prev: Option<StoredDoc>,
+    data: Option<&Value>,
+    candidate: Option<WideReplaceCandidate>,
+) -> Result<(StoredDoc, Prior), Option<StoredDoc>> {
+    let Some(cand) = candidate else {
+        return Err(prev);
+    };
+    let Some(Value::Object(body)) = data else {
+        return Err(prev);
+    };
+    let mut expected = body.clone();
+    apply_row_fields(&mut expected, &row.key, row);
+    if expected != cand.fields {
+        return Err(prev);
+    }
+    let prior = match prev {
+        None => Prior::Absent,
+        Some(p) if full_row_coverage(&p, &cand.fields) => Prior::Whole(p),
+        Some(p) => return Err(Some(p)),
+    };
+    Ok((cand.doc, prior))
 }
 
 /// A snapshot row's `data`.
@@ -644,6 +1075,37 @@ impl RowData {
     }
 }
 
+type SnapshotRowChunk = Vec<(Arc<str>, u64, RowData)>;
+
+thread_local! {
+    static SNAPSHOT_ROW_CHUNK_POOL: RefCell<Vec<SnapshotRowChunk>> = const { RefCell::new(Vec::new()) };
+}
+
+fn take_snapshot_row_chunk(capacity_hint: usize) -> SnapshotRowChunk {
+    SNAPSHOT_ROW_CHUNK_POOL.with(|pool| {
+        if let Some(mut chunk) = pool.borrow_mut().pop() {
+            chunk.clear();
+            return chunk;
+        }
+        SnapshotRowChunk::with_capacity(
+            capacity_hint.clamp(SNAPSHOT_CHUNK_ROWS, SNAPSHOT_CHUNK_POOL_MAX_CAP),
+        )
+    })
+}
+
+fn recycle_snapshot_row_chunk(mut chunk: SnapshotRowChunk) {
+    if chunk.capacity() > SNAPSHOT_CHUNK_POOL_MAX_CAP {
+        return;
+    }
+    chunk.clear();
+    SNAPSHOT_ROW_CHUNK_POOL.with(|pool| {
+        let mut pool = pool.borrow_mut();
+        if pool.len() < SNAPSHOT_CHUNK_POOL_MAX_LEN {
+            pool.push(chunk);
+        }
+    });
+}
+
 /// Frames returned from subscribe; `Rows` are rendered by the caller outside the topic lock.
 #[derive(Debug)]
 pub enum PendingFrame {
@@ -652,7 +1114,17 @@ pub enum PendingFrame {
         sid_json: Arc<str>,
         epoch: u32,
         dseq: u64,
-        rows: Vec<(String, u64, RowData)>,
+        /// Lower bound on encoded row bytes accumulated while building the chunk.
+        row_bytes_hint: usize,
+        rows: SnapshotRowChunk,
+    },
+    /// Match-all direct replay UPSERT slice (rendered into [`crate::ws_io::WsOut`], not [`OutFrame`]).
+    #[doc(hidden)]
+    DirectReplay {
+        wire: Arc<SubscriptionWireIdentity>,
+        start_dseq: u64,
+        batch: Arc<direct_replay_batch::DirectReplayBatch>,
+        entries: std::ops::Range<usize>,
     },
 }
 
@@ -665,54 +1137,96 @@ impl PendingFrame {
                 sid_json,
                 epoch,
                 dseq,
+                row_bytes_hint,
                 rows,
+            } => render_snapshot_rows(&sid_json, epoch, dseq, row_bytes_hint, rows),
+            PendingFrame::DirectReplay {
+                wire,
+                start_dseq,
+                batch,
+                entries,
             } => {
-                let size: usize = rows
-                    .iter()
-                    .map(|(key, _, data)| 48 + key.len() + data.size_hint())
-                    .sum();
-                let mut buf: Vec<u8> = Vec::with_capacity(64 + sid_json.len() + size);
-                buf.extend_from_slice(b"{\"op\":\"ROWS\",\"sid\":");
-                buf.extend_from_slice(sid_json.as_bytes());
-                buf.extend_from_slice(b",\"epoch\":");
-                buf.extend_from_slice(itoa::Buffer::new().format(epoch).as_bytes());
-                buf.extend_from_slice(b",\"dseq\":\"");
-                buf.extend_from_slice(itoa::Buffer::new().format(dseq).as_bytes());
-                buf.extend_from_slice(b"\",\"rows\":[");
-                for (i, (key, version, data)) in rows.iter().enumerate() {
-                    if i > 0 {
-                        buf.push(b',');
-                    }
-                    buf.extend_from_slice(b"{\"key\":");
-                    let _ = serde_json::to_writer(&mut buf, key);
-                    buf.extend_from_slice(b",\"version\":\"");
-                    buf.extend_from_slice(itoa::Buffer::new().format(*version).as_bytes());
-                    buf.extend_from_slice(b"\",\"data\":");
-                    match data {
-                        RowData::Text(t) => buf.extend_from_slice(t.as_bytes()),
-                        RowData::Doc(d) => {
-                            let _ = serde_json::to_writer(&mut buf, d.as_ref());
-                        }
-                        RowData::Joined(row) => {
-                            let _ = serde_json::to_writer(&mut buf, &joined_row_doc(row));
-                        }
-                        RowData::Group(key, agg) => {
-                            let _ = serde_json::to_writer(&mut buf, &group_row_doc(key, agg));
-                        }
-                    }
-                    buf.push(b'}');
+                #[cfg(test)]
+                {
+                    let u = &batch.entries[entries.start];
+                    let key_json =
+                        std::str::from_utf8(&batch.key_arena[u.key.clone()]).unwrap_or("\"\"");
+                    let body = upsert_body_raw(u.offset, key_json, u.payload.as_ref(), false);
+                    OutFrame::spliced_wire("UPSERT", wire, start_dseq, body)
                 }
-                buf.extend_from_slice(b"]}");
-                OutFrame::from_text(String::from_utf8(buf).unwrap_or_default())
+                #[cfg(not(test))]
+                {
+                    let _ = (wire, start_dseq, batch, entries);
+                    panic!("direct replay frames are emitted on the session writer");
+                }
             }
         }
     }
+
+    /// Render a direct replay slice into `out` (session task only).
+    pub(crate) fn emit_direct_replay(self, out: &mut crate::ws_io::WsOut) {
+        let PendingFrame::DirectReplay {
+            wire,
+            start_dseq,
+            batch,
+            entries,
+        } = self
+        else {
+            panic!("not a direct replay frame");
+        };
+        emit_upsert_slice(out, &wire, start_dseq, &batch, entries);
+    }
+}
+
+fn render_snapshot_rows(
+    sid_json: &Arc<str>,
+    epoch: u32,
+    dseq: u64,
+    row_bytes_hint: usize,
+    rows: SnapshotRowChunk,
+) -> OutFrame {
+    let mut buf: Vec<u8> = Vec::with_capacity(64 + sid_json.len() + row_bytes_hint);
+    buf.extend_from_slice(b"{\"op\":\"ROWS\",\"sid\":");
+    buf.extend_from_slice(sid_json.as_bytes());
+    buf.extend_from_slice(b",\"epoch\":");
+    buf.extend_from_slice(itoa::Buffer::new().format(epoch).as_bytes());
+    buf.extend_from_slice(b",\"dseq\":\"");
+    buf.extend_from_slice(itoa::Buffer::new().format(dseq).as_bytes());
+    buf.extend_from_slice(b"\",\"rows\":[");
+    for (i, (key, version, data)) in rows.iter().enumerate() {
+        if i > 0 {
+            buf.push(b',');
+        }
+        buf.extend_from_slice(b"{\"key\":");
+        let _ = serde_json::to_writer(&mut buf, key.as_ref());
+        buf.extend_from_slice(b",\"version\":\"");
+        buf.extend_from_slice(itoa::Buffer::new().format(*version).as_bytes());
+        buf.extend_from_slice(b"\",\"data\":");
+        match data {
+            RowData::Text(t) => buf.extend_from_slice(t.as_bytes()),
+            RowData::Doc(d) => {
+                let _ = serde_json::to_writer(&mut buf, d.as_ref());
+            }
+            RowData::Joined(row) => {
+                let _ = serde_json::to_writer(&mut buf, &joined_row_doc(row));
+            }
+            RowData::Group(key, agg) => {
+                let _ = serde_json::to_writer(&mut buf, &group_row_doc(key, agg));
+            }
+        }
+        buf.push(b'}');
+    }
+    buf.extend_from_slice(b"]}");
+    recycle_snapshot_row_chunk(rows);
+    OutFrame::from_text(String::from_utf8(buf).unwrap_or_default())
 }
 
 /// Expirations per [`Engine::tick`]; the rest stay queued for the next one.
 pub const MAX_EXPIRIES_PER_TICK: usize = 256;
 /// Conflated and backlogged frames sent per [`Engine::tick`], across subscriptions.
 const MAX_FRAMES_PER_TICK: usize = 4_096;
+/// Backlogged wire bytes sent per [`Engine::tick`], across subscriptions.
+const MAX_BACKLOG_DRAIN_BYTES_PER_TICK: usize = 4 * 1024 * 1024;
 /// Conflated frames of one subscription sent per tick, and per commit that reaches it.
 const CONFLATED_PER_TICK: usize = 1_024;
 const CONFLATED_PER_COMMIT: usize = 64;
@@ -724,8 +1238,15 @@ pub const SOW_HISTORY_PRUNE_BUDGET: usize = 2_048;
 /// replicas alike (replicas keep the primary's deadlines but never fire them).
 #[derive(Debug, Default)]
 struct ExpiryTimers {
-    by_key: HashMap<String, (Instant, u64)>,
-    due: std::collections::BTreeSet<(Instant, u64, String)>,
+    by_key: HashMap<Arc<str>, (Instant, u64)>,
+    due: std::collections::BTreeSet<ExpiryTimer>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct ExpiryTimer {
+    at: Instant,
+    version: u64,
+    key: Arc<str>,
 }
 
 impl ExpiryTimers {
@@ -733,7 +1254,6 @@ impl ExpiryTimers {
         self.by_key.len()
     }
 
-    #[cfg(test)]
     fn is_empty(&self) -> bool {
         self.by_key.is_empty()
     }
@@ -743,39 +1263,68 @@ impl ExpiryTimers {
         self.due.clear();
     }
 
-    fn set(&mut self, key: &str, at: Instant, version: u64) {
-        if let Some((old_at, old_version)) = self.by_key.insert(key.to_string(), (at, version)) {
-            self.due.remove(&(old_at, old_version, key.to_string()));
+    fn intern_key(&mut self, key: &str) -> Arc<str> {
+        if let Some(entry) = self.by_key.get_key_value(key) {
+            return entry.0.clone();
         }
-        self.due.insert((at, version, key.to_string()));
+        Arc::from(key)
     }
 
-    fn cancel(&mut self, key: &str) {
-        if let Some((at, version)) = self.by_key.remove(key) {
-            self.due.remove(&(at, version, key.to_string()));
+    fn set(&mut self, key: &str, at: Instant, version: u64) -> bool {
+        let key = self.intern_key(key);
+        let changed = if let Some(&(old_at, old_version)) = self.by_key.get(key.as_ref()) {
+            old_at != at || old_version != version
+        } else {
+            true
+        };
+        if let Some((old_at, old_version)) = self.by_key.insert(key.clone(), (at, version)) {
+            self.due.remove(&ExpiryTimer {
+                at: old_at,
+                version: old_version,
+                key: key.clone(),
+            });
+        }
+        self.due.insert(ExpiryTimer { at, version, key });
+        changed
+    }
+
+    fn cancel(&mut self, key: &str) -> bool {
+        if let Some((k, (at, version))) = self.by_key.remove_entry(key) {
+            self.due.remove(&ExpiryTimer {
+                at,
+                version,
+                key: k,
+            });
+            true
+        } else {
+            false
         }
     }
 
     fn next_due(&self, now: Instant) -> bool {
-        self.due.first().is_some_and(|(at, _, _)| *at <= now)
+        self.due.first().is_some_and(|t| t.at <= now)
+    }
+
+    fn earliest_deadline(&self) -> Option<Instant> {
+        self.due.first().map(|t| t.at)
     }
 
     /// Up to `limit` due `(key, version)` timers, earliest first, removed from the set.
     fn take_due(&mut self, now: Instant, limit: usize) -> Vec<(String, u64)> {
         let mut out = Vec::new();
         while out.len() < limit && self.next_due(now) {
-            let Some((_, version, key)) = self.due.pop_first() else {
+            let Some(entry) = self.due.pop_first() else {
                 break;
             };
-            self.by_key.remove(&key);
-            out.push((key, version));
+            self.by_key.remove(entry.key.as_ref());
+            out.push((entry.key.to_string(), entry.version));
         }
         out
     }
 
     #[cfg(test)]
     fn peek(&self) -> Option<(Instant, u64, &str)> {
-        self.due.first().map(|(at, v, k)| (*at, *v, k.as_str()))
+        self.due.first().map(|t| (t.at, t.version, t.key.as_ref()))
     }
 }
 
@@ -827,7 +1376,7 @@ impl SnapshotScan {
 struct SnapshotRows {
     sid_json: Arc<str>,
     epoch: u32,
-    chunk: Vec<(String, u64, RowData)>,
+    chunk: SnapshotRowChunk,
     chunk_bytes: usize,
     count: usize,
 }
@@ -837,7 +1386,7 @@ impl SnapshotRows {
         Self {
             sid_json,
             epoch,
-            chunk: Vec::new(),
+            chunk: take_snapshot_row_chunk(SNAPSHOT_CHUNK_ROWS),
             chunk_bytes: 0,
             count: 0,
         }
@@ -846,45 +1395,58 @@ impl SnapshotRows {
     /// Add `key` if it matches; returns whether a full chunk is ready.
     fn offer(
         &mut self,
-        key: &str,
+        key: Arc<str>,
         row: &OrderRow,
         filter: &Filter,
         store: &volts_model::OwnerStore,
-        payloads: &HashMap<String, StoredDoc>,
+        payloads: &HashMap<Arc<str>, StoredDoc>,
+        select: Option<&FieldSelect>,
     ) -> bool {
-        let doc = payloads.get(key);
+        let key_ref = key.as_ref();
+        let doc = payloads.get(key_ref);
         if !filter.matches_doc(row, doc.map(|d| d.value.as_ref())) {
             return false;
         }
-        let version = store.versions.get(key).copied().unwrap_or(0);
-        self.add(key, row, doc, version)
+        let version = store.versions.get(key_ref).copied().unwrap_or(0);
+        self.add(key, row, doc, version, select)
     }
 
     /// Add `key` as `row` / `doc` at `version` if it matches.
     fn offer_image(
         &mut self,
-        key: &str,
+        key: Arc<str>,
         row: &OrderRow,
         doc: Option<&StoredDoc>,
         version: u64,
         filter: &Filter,
+        select: Option<&FieldSelect>,
     ) -> bool {
         if !filter.matches_doc(row, doc.map(|d| d.value.as_ref())) {
             return false;
         }
-        self.add(key, row, doc, version)
+        self.add(key, row, doc, version, select)
     }
 
-    fn add(&mut self, key: &str, row: &OrderRow, doc: Option<&StoredDoc>, version: u64) -> bool {
+    fn add(
+        &mut self,
+        key: Arc<str>,
+        row: &OrderRow,
+        doc: Option<&StoredDoc>,
+        version: u64,
+        select: Option<&FieldSelect>,
+    ) -> bool {
         let data = match doc {
-            Some(d) => RowData::Text(d.text.clone()),
-            None => RowData::Doc(Arc::new(wire_doc(key, row, None))),
+            Some(d) => RowData::Text(match select {
+                None => d.text.clone(),
+                Some(s) => s.project_text(d),
+            }),
+            None => RowData::Doc(Arc::new(wire_doc(key.as_ref(), row, None))),
         };
-        self.push(key.to_string(), version, data)
+        self.push(key, version, data)
     }
 
     /// Add an already-rendered row; returns whether a full chunk is ready.
-    fn push(&mut self, key: String, version: u64, data: RowData) -> bool {
+    fn push(&mut self, key: Arc<str>, version: u64, data: RowData) -> bool {
         self.chunk_bytes += key.len() + data.size_hint();
         self.chunk.push((key, version, data));
         self.count += 1;
@@ -892,11 +1454,17 @@ impl SnapshotRows {
     }
 
     fn take_chunk(&mut self, dseq: &mut u64) -> PendingFrame {
+        let row_bytes_hint = self.chunk_bytes;
+        let rows = std::mem::replace(
+            &mut self.chunk,
+            take_snapshot_row_chunk(SNAPSHOT_CHUNK_ROWS),
+        );
         let frame = PendingFrame::Rows {
             sid_json: self.sid_json.clone(),
             epoch: self.epoch,
             dseq: *dseq,
-            rows: std::mem::take(&mut self.chunk),
+            row_bytes_hint,
+            rows,
         };
         self.chunk_bytes = 0;
         *dseq += 1;
@@ -939,7 +1507,7 @@ struct SnapshotProgress {
     /// `preimages`.
     reserved: usize,
     /// State at the cut of unscanned keys changed since (`None`: absent at the cut).
-    preimages: BTreeMap<String, Option<Preimage>>,
+    preimages: BTreeMap<Arc<str>, SharedPreimage>,
     /// More accumulated than may be held; the next step fails.
     overrun: Option<Overrun>,
     /// A replay barrier: every key is past the cut, so changes are held without preimages.
@@ -969,17 +1537,19 @@ impl SnapshotProgress {
     }
 
     /// The scan has read every key up to `key`; returns the bytes its images held.
-    fn pass(&mut self, key: String) -> usize {
-        let mut rest = self.preimages.split_off(key.as_str());
-        let last = rest.remove_entry(key.as_str());
+    fn pass(&mut self, key: Arc<str>) -> usize {
+        let mut rest = self.preimages.split_off(key.as_ref());
+        let last = rest.remove_entry(key.as_ref());
         let read = std::mem::replace(&mut self.preimages, rest);
-        let bytes = read
+        let mut bytes = read
             .iter()
-            .chain(last.iter().map(|(k, image)| (k, image)))
-            .map(|(k, image)| preimage_bytes(k, image.as_ref()))
-            .sum();
+            .map(|(k, image)| preimage_bytes(k.as_ref(), image.as_ref().as_ref()))
+            .sum::<usize>();
+        if let Some((k, image)) = last.as_ref() {
+            bytes += preimage_bytes(k.as_ref(), image.as_ref().as_ref());
+        }
         self.reserved -= bytes;
-        self.cursor = Some(key);
+        self.cursor = Some(key.to_string());
         bytes
     }
 
@@ -1002,33 +1572,60 @@ enum Overrun {
 }
 
 /// A key's row, document and version at a snapshot's cut.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 struct Preimage {
     row: OrderRow,
     doc: Option<StoredDoc>,
     version: u64,
 }
 
+type SharedPreimage = Arc<Option<Preimage>>;
+
 fn preimage_bytes(key: &str, image: Option<&Preimage>) -> usize {
     let doc = image.and_then(|i| i.doc.as_ref());
     std::mem::size_of::<Preimage>() + key.len() + doc.map_or(0, |d| d.text.len())
 }
 
+fn make_cut_preimage(
+    row: &OrderRow,
+    prior: &Prior,
+    new_doc: Option<&StoredDoc>,
+    version: u64,
+) -> Option<Preimage> {
+    Some(Preimage {
+        row: row.clone(),
+        doc: prior.at_cut(new_doc),
+        version,
+    })
+}
+
 #[derive(Debug)]
 struct SubSlot {
     sid: String,
+    /// Strong wire identity for this subscription generation; queued frames keep their own Arc.
+    wire: Arc<SubscriptionWireIdentity>,
+    delivery_sid: Arc<str>,
     sid_json: Arc<str>,
     epoch: u32,
     filter: Filter,
     dseq: u64,
     is_view: bool,
     delta: bool,
+    select: Option<FieldSelect>,
+    select_shape: ShapeId,
     conflate: Option<Conflator>,
     sink: Option<DeliverySink>,
     outbound: SubscriberOutbound,
     slow: SlowClientState,
     dropped: u64,
     snapshot: Option<SnapshotProgress>,
+    /// Subscription generation token for shared ordered fanout (invalidates queued ranges on reuse).
+    wire_gen: u64,
+    fanout_eligible: bool,
+    /// Static direct single-reader wire shape (match-all, unprojected, unconflated, non-delta).
+    direct_wire_shape: bool,
+    conflation_scope: ConflationScope,
+    critical_predicate: Option<Value>,
 }
 
 /// Single-writer state for one topic.
@@ -1055,6 +1652,7 @@ pub struct Engine {
     delivery_capacity: usize,
     quote_ring_capacity: usize,
     slots: Vec<Option<SubSlot>>,
+    live_subscriptions: AtomicUsize,
     free_slots: Vec<usize>,
     slot_by_sid: HashMap<String, usize>,
     view_slots: Vec<usize>,
@@ -1075,17 +1673,24 @@ pub struct Engine {
     /// commits skip them and their checksum is empty.
     views_active: bool,
     router: SubscriptionRouter,
+    shape_registry: ShapeRegistry,
     candidates: Vec<usize>,
     durable: Option<Arc<DurableLane>>,
     replay_page_bytes: usize,
     /// Inside [`Engine::begin_wal_batch`]: journal entries are buffered, not yet written.
     wal_batch: bool,
+    /// Wire batch lanes touched during the open WAL hold (flushed in [`Engine::end_wal_batch`]).
+    hold_wire_lanes: Vec<Arc<crate::subscriber_delivery::WireQueueLane>>,
     /// See [`Engine::wal_sync_behind`].
     wal_behind: bool,
+    /// WAL installs deferred from [`Self::tick`] expiry batches (completed in order).
+    pending_wal_installs: Vec<crate::wal_writer::WalInstallHandle>,
     /// Commit times over the replay window, for timestamp bookmarks.
     commit_times: CommitTimes,
     /// Latest delivered document per live key, shared with snapshot frames.
-    payloads: HashMap<String, StoredDoc>,
+    payloads: HashMap<Arc<str>, StoredDoc>,
+    /// One canonical `Arc` handle per live SOW key (shared with snapshots and held changes).
+    key_handles: HashMap<Arc<str>, ()>,
     sow_index: SowIndexes,
     expiry: ExpiryTimers,
     /// Bumped whenever the topic state is replaced wholesale (snapshot install, generation
@@ -1094,6 +1699,8 @@ pub struct Engine {
     next_scan_id: u64,
     /// Recent client producer writes, so a retried publish is acknowledged, not reapplied.
     producers: ProducerWindow,
+    /// Reused `client/…` journal producer id string for the active client producer.
+    client_producer_id: String,
     /// Live changes and saved cut images one stepped snapshot may hold before it fails.
     snapshot_held_limit: usize,
     /// Bytes of live changes one snapshot or replay may hold, and then queue as its
@@ -1106,6 +1713,24 @@ pub struct Engine {
     /// This topic is the join's right side: its commits are recorded in `join_feed`.
     join_right: bool,
     join_cursor: FeedCursor,
+    /// Bumped when timer-driven work or its next deadline may have changed.
+    timer_schedule_gen: u64,
+    /// Row docs for view keys before the live view apply at the current cut.
+    view_row_preimages: HashMap<Arc<str>, Option<Value>>,
+    shared_fanout: SharedOrderedFanout,
+    subscriber_schedule: SubscriberSchedule,
+    /// Subscriptions with [`SubSlot::direct_wire_shape`] on this topic.
+    direct_wire_shape_count: u32,
+    /// Set when [`Self::direct_wire_shape_count`] is exactly one.
+    direct_wire_shape_only: Option<usize>,
+}
+
+fn shared_delivery_foreground() -> Option<DrainBudget> {
+    if shared_foreground_budget() {
+        Some(foreground_hold_budget())
+    } else {
+        None
+    }
 }
 
 /// Client producer identity of a write (`producerId`, `producerSeq`).
@@ -1176,6 +1801,7 @@ impl Engine {
             delivery_capacity,
             quote_ring_capacity,
             slots: Vec::new(),
+            live_subscriptions: AtomicUsize::new(0),
             free_slots: Vec::new(),
             slot_by_sid: HashMap::new(),
             view_slots: Vec::new(),
@@ -1189,25 +1815,132 @@ impl Engine {
             view_build: None,
             views_active: false,
             router: SubscriptionRouter::default(),
+            shape_registry: ShapeRegistry::default(),
             candidates: Vec::new(),
             durable: None,
             replay_page_bytes: REPLAY_PAGE_BYTES,
             wal_batch: false,
+            hold_wire_lanes: Vec::new(),
             wal_behind: false,
+            pending_wal_installs: Vec::new(),
             commit_times: CommitTimes::default(),
             payloads: HashMap::new(),
+            key_handles: HashMap::new(),
             sow_index: SowIndexes::default(),
             expiry: ExpiryTimers::default(),
             state_epoch: 0,
             next_scan_id: 0,
             producers: ProducerWindow::default(),
+            client_producer_id: String::new(),
             snapshot_held_limit: DEFAULT_SNAPSHOT_HELD_LIMIT,
             snapshot_held_bytes: volts_model::DEFAULT_SNAPSHOT_CATCHUP_BYTES,
             hold_budget: Arc::new(HoldBudget::default()),
             join_feed: None,
             join_right: false,
             join_cursor: FeedCursor::default(),
+            timer_schedule_gen: 0,
+            view_row_preimages: HashMap::new(),
+            shared_fanout: SharedOrderedFanout::default(),
+            subscriber_schedule: SubscriberSchedule::default(),
+            direct_wire_shape_count: 0,
+            direct_wire_shape_only: None,
         }
+    }
+
+    fn note_timer_schedule_change(&mut self) {
+        self.timer_schedule_gen = self.timer_schedule_gen.wrapping_add(1);
+    }
+
+    fn expiry_set(&mut self, key: &str, at: Instant, version: u64) {
+        if self.expiry.set(key, at, version) {
+            self.note_timer_schedule_change();
+        }
+    }
+
+    fn expiry_cancel(&mut self, key: &str) {
+        if self.expiry.cancel(key) {
+            self.note_timer_schedule_change();
+        }
+    }
+
+    fn expiry_clear(&mut self) {
+        if !self.expiry.is_empty() {
+            self.expiry.clear();
+            self.note_timer_schedule_change();
+        }
+    }
+
+    /// Generation for the deadline-driven engine ticker; rechecked after arming.
+    pub(crate) fn timer_schedule_generation(&self) -> u64 {
+        self.timer_schedule_gen
+    }
+
+    /// When [`Engine::tick`] next has timer-related work, or `None` when idle.
+    pub(crate) fn scheduled_tick_at(&self, now: Instant) -> Option<Instant> {
+        let mut next = None;
+        let mut note = |t: Instant| {
+            if t <= now {
+                next = Some(now);
+            } else {
+                next = Some(next.map_or(t, |n: Instant| n.min(t)));
+            }
+        };
+        if self.join_feed_pending() || self.sow_index.is_building() {
+            return Some(now);
+        }
+        let topic = self.topic_name.as_str();
+        if ready_only_scheduling() {
+            for slot in self.slots.iter().flatten() {
+                if slot_drain_runnable(
+                    slot.snapshot.is_some(),
+                    slot.sink.as_ref(),
+                    &slot.outbound,
+                    topic,
+                    slot.conflate.as_ref(),
+                    slot.slow.backlog_len(),
+                ) {
+                    return Some(now);
+                }
+                if slot.snapshot.is_none() {
+                    if let Some(c) = slot.conflate.as_ref() {
+                        if c.is_close_in_progress() {
+                            return Some(now);
+                        }
+                        if let Some(at) = c.window_closes_at() {
+                            note(at);
+                        }
+                    }
+                }
+            }
+            if let Some(at) = self.subscriber_schedule.earliest_timed() {
+                note(at);
+            }
+        } else {
+            for slot in self.slots.iter().flatten() {
+                if slot.slow.backlog_len() > 0 {
+                    return Some(now);
+                }
+                if slot.snapshot.is_none() {
+                    if let Some(c) = slot.conflate.as_ref() {
+                        if c.is_closed() || c.len() > 0 {
+                            return Some(now);
+                        }
+                        if let Some(at) = c.window_closes_at() {
+                            note(at);
+                        }
+                    }
+                }
+            }
+        }
+        if !self.follower {
+            if self.expiry.next_due(now) {
+                return Some(now);
+            }
+            if let Some(at) = self.expiry.earliest_deadline() {
+                note(at);
+            }
+        }
+        next
     }
 
     /// Attach the shared join right side. The right topic records every commit in the
@@ -1236,7 +1969,7 @@ impl Engine {
             (
                 store.versions.get(k).copied().unwrap_or(0),
                 k.as_str(),
-                self.payloads.get(k).map(|d| d.value.as_ref()),
+                self.payloads.get(k.as_str()).map(|d| d.value.as_ref()),
             )
         }));
     }
@@ -1258,6 +1991,9 @@ impl Engine {
                     let joined = |views: &LiveViewStack| {
                         views.join.joined().keys().cloned().collect::<Vec<_>>()
                     };
+                    if self.live_view_subscribers_need_row_preimages() {
+                        self.remember_all_joined_view_rows();
+                    }
                     changes.joined.extend(joined(&self.live_views));
                     self.rebuild_views_with(rows);
                     changes.joined.extend(joined(&self.live_views));
@@ -1271,7 +2007,13 @@ impl Engine {
                 }
             }
         }
-        changes.merge(self.live_views.fan_out_securities(max_orders));
+        if self.live_views.join.is_stale() && self.live_view_subscribers_need_row_preimages() {
+            self.remember_all_joined_view_rows();
+        }
+        changes.merge(
+            self.live_views
+                .fan_out_securities(max_orders, JOIN_PASSES_PER_COMMIT),
+        );
         changes
     }
 
@@ -1354,20 +2096,35 @@ impl Engine {
     /// Rebuild the document cache, live views and pending expirations after restart.
     fn restore_extras(&mut self, extras: RowExtras) {
         self.producers = extras.producers;
-        let store = self.state.inner();
-        for (key, text) in extras.docs {
-            let (Some(_), Ok(doc)) = (store.primary.get(&key), serde_json::from_str(&text)) else {
-                continue;
-            };
-            let doc = StoredDoc::restored(doc, text.into());
-            self.payloads.insert(key, doc);
+        let restored: Vec<(String, StoredDoc)> = {
+            let store = self.state.inner();
+            extras
+                .docs
+                .into_iter()
+                .filter_map(|(key, text)| {
+                    let _row = store.primary.get(&key)?;
+                    let doc: Value = serde_json::from_str(&text).ok()?;
+                    Some((key, StoredDoc::restored(doc, text.into())))
+                })
+                .collect()
+        };
+        for (key, doc) in restored {
+            let handle = self.key_handle(&key);
+            self.payloads.insert(handle, doc);
         }
         let (now, now_ns) = (Instant::now(), DurableLane::now_ns());
-        for (key, at_ns) in extras.expire_at_ns {
-            if let Some(&version) = store.versions.get(&key) {
+        let store = self.state.inner();
+        let restore_expiry: Vec<_> = extras
+            .expire_at_ns
+            .into_iter()
+            .filter_map(|(key, at_ns)| {
+                let version = *store.versions.get(&key)?;
                 let wait = Duration::from_nanos(at_ns.saturating_sub(now_ns));
-                self.expiry.set(&key, now + wait, version);
-            }
+                Some((key, now + wait, version))
+            })
+            .collect();
+        for (key, at, version) in restore_expiry {
+            self.expiry_set(&key, at, version);
         }
         if self.views_active {
             self.rebuild_live_views();
@@ -1479,19 +2236,189 @@ impl Engine {
         self.state.primary_key_count()
     }
 
+    /// JSON document for a live SOW key (payload when present).
+    pub(crate) fn viewport_row_json(&self, key: &str) -> Option<Value> {
+        if let Some(doc) = self.payloads.get(key) {
+            return Some(doc.value.as_ref().clone());
+        }
+        self.state
+            .row(key)
+            .map(|row| serde_json::to_value(row).unwrap_or(Value::Null))
+    }
+
+    /// Fill a shared viewport index from the current SOW snapshot (`clear` only on first topic).
+    pub(crate) fn viewport_populate_index(
+        &self,
+        topic: &str,
+        index: &mut SharedViewportIndex,
+        clear: bool,
+    ) {
+        if clear {
+            index.clear();
+        }
+        let store = self.state.inner();
+        for key in store.primary.keys() {
+            if let Some(doc) = self.viewport_row_json(key) {
+                index.upsert_row(topic, key, &doc);
+            }
+        }
+    }
+
     pub fn active_subscription_count(&self) -> usize {
-        self.slots.iter().flatten().count()
+        self.live_subscriptions.load(Ordering::Acquire)
+    }
+
+    /// Reconcile the cached live count with a full slot scan (R17 background check).
+    pub fn reconcile_live_subscription_count(&self) -> usize {
+        let scanned = self.slots.iter().flatten().count();
+        self.live_subscriptions.store(scanned, Ordering::Release);
+        scanned
+    }
+
+    fn note_subscription_added(&self) {
+        self.live_subscriptions.fetch_add(1, Ordering::AcqRel);
+    }
+
+    fn note_subscription_removed(&self) {
+        self.live_subscriptions.fetch_sub(1, Ordering::AcqRel);
+    }
+
+    fn slot_direct_wire_shape_eligible(topic_name: &str, slot: &SubSlot) -> bool {
+        if is_protected_topic(topic_name) || is_quote_topic(topic_name) {
+            return false;
+        }
+        if slot.is_view {
+            return false;
+        }
+        if !slot.filter.is_match_all()
+            || slot.select.is_some()
+            || slot.conflate.is_some()
+            || slot.delta
+        {
+            return false;
+        }
+        slot.snapshot.is_none() && slot.sink.is_some()
+    }
+
+    fn reconcile_direct_wire_shape_only(&mut self) {
+        self.direct_wire_shape_only = match self.direct_wire_shape_count {
+            0 => None,
+            1 => self
+                .slots
+                .iter()
+                .enumerate()
+                .find_map(|(i, s)| s.as_ref().filter(|s| s.direct_wire_shape).map(|_| i)),
+            _ => None,
+        };
+    }
+
+    fn set_slot_direct_wire_shape(&mut self, idx: usize, eligible: bool) {
+        let Some(slot) = self.slots.get_mut(idx).and_then(|s| s.as_mut()) else {
+            return;
+        };
+        if slot.direct_wire_shape == eligible {
+            return;
+        }
+        slot.direct_wire_shape = eligible;
+        if eligible {
+            self.direct_wire_shape_count += 1;
+        } else {
+            self.direct_wire_shape_count = self.direct_wire_shape_count.saturating_sub(1);
+        }
+        self.reconcile_direct_wire_shape_only();
+    }
+
+    fn refresh_slot_direct_wire_shape(&mut self, idx: usize) {
+        let eligible = self
+            .slots
+            .get(idx)
+            .and_then(|s| s.as_ref())
+            .is_some_and(|slot| Self::slot_direct_wire_shape_eligible(&self.topic_name, slot));
+        self.set_slot_direct_wire_shape(idx, eligible);
+    }
+
+    fn resolve_direct_live_only_slot(
+        &self,
+        prepared: &PreparedMutation,
+        new_doc: Option<&StoredDoc>,
+    ) -> Option<usize> {
+        if !direct_single_reader_wire_enabled() {
+            return None;
+        }
+        if !matches!(prepared, PreparedMutation::Replace(_)) || new_doc.is_none() {
+            return None;
+        }
+        let live = self.live_subscriptions.load(Ordering::Relaxed);
+        if live != 1 {
+            let ctr = &self.counters.direct_single_reader;
+            if live > 1 {
+                ctr.fallback_multi_subscriber
+                    .fetch_add(1, Ordering::Relaxed);
+            } else {
+                ctr.fallback_non_eligible_shape
+                    .fetch_add(1, Ordering::Relaxed);
+            }
+            return None;
+        }
+        if self.direct_wire_shape_count != 1 {
+            self.counters
+                .direct_single_reader
+                .fallback_non_eligible_shape
+                .fetch_add(1, Ordering::Relaxed);
+            return None;
+        }
+        let idx = self.direct_wire_shape_only.or_else(|| {
+            self.slots
+                .iter()
+                .enumerate()
+                .find_map(|(i, s)| s.as_ref().filter(|s| s.direct_wire_shape).map(|_| i))
+        })?;
+        let slot = self.slots.get(idx).and_then(|s| s.as_ref())?;
+        self.counters
+            .direct_single_reader
+            .attempts
+            .fetch_add(1, Ordering::Relaxed);
+        if !Self::slot_direct_live_upsert_dynamic(slot, &self.topic_name) {
+            self.counters
+                .direct_single_reader
+                .fallback_not_caught_up_or_backlog
+                .fetch_add(1, Ordering::Relaxed);
+            return None;
+        }
+        Some(idx)
     }
 
     pub fn durable_lane(&self) -> Option<&Arc<DurableLane>> {
         self.durable.as_ref()
     }
 
+    fn journal_client_producer_id(&mut self, client_id: &str) -> &str {
+        let prefix_len = CLIENT_PRODUCER_PREFIX.len();
+        let matches = self.client_producer_id.len() == prefix_len + client_id.len()
+            && self.client_producer_id.starts_with(CLIENT_PRODUCER_PREFIX)
+            && self.client_producer_id[prefix_len..] == *client_id;
+        if !matches {
+            self.client_producer_id.clear();
+            self.client_producer_id.push_str(CLIENT_PRODUCER_PREFIX);
+            self.client_producer_id.push_str(client_id);
+        }
+        &self.client_producer_id
+    }
+
     /// How durable the commit at `offset` is by now. Inside a journal batch nothing counts
     /// as written yet; whoever ends the batch asks again.
     fn receipt_at(&self, offset: u64) -> ReceiptLevel {
-        match &self.durable {
-            Some(lane) if !self.wal_batch => {
+        self.receipt_at_with_progress(offset, None)
+    }
+
+    fn receipt_at_with_progress(
+        &self,
+        offset: u64,
+        progress: Option<&volts_storage::journal::WalReceiptProgress>,
+    ) -> ReceiptLevel {
+        match (&self.durable, progress) {
+            (Some(lane), Some(p)) if !self.wal_batch => lane.receipt_level_for_offset(p, offset),
+            (Some(lane), None) if !self.wal_batch => {
                 ReceiptLevel::for_wal_offset(&lane.wal_sync_stats(), offset)
             }
             _ => ReceiptLevel::Applied,
@@ -1512,26 +2439,35 @@ impl Engine {
     /// acknowledge any of its commits, before releasing the topic lock.
     pub fn begin_wal_batch(&mut self) {
         self.wal_batch = self.durable.is_some();
+        self.hold_wire_lanes.clear();
         self.wal_behind = false;
     }
 
-    /// Write the batch's journal entries. On failure the lane refuses further writes, and
-    /// the batch's commits (already applied in memory) must be reported as failed.
-    pub fn end_wal_batch(&mut self) -> Result<(), VoltsError> {
-        if !std::mem::take(&mut self.wal_batch) {
-            return Ok(());
+    /// Prepare the WAL install for the commits in this batch (prepare/install split W1).
+    ///
+    /// The topic owner buffers journal entries during the batch; installation
+    /// (`write_buffered`) runs on the dedicated writer when enabled, or inline otherwise.
+    pub(crate) fn end_wal_batch(&mut self) -> Option<crate::wal_writer::WalInstallHandle> {
+        if !self.wal_batch {
+            return None;
         }
-        let Some(lane) = &self.durable else {
-            return Ok(());
-        };
-        let mut part = lane
-            .partition
-            .lock()
-            .map_err(|e| durable_write_error(e.to_string()))?;
-        part.write_buffered()
-            .map_err(|e| durable_write_error(e.to_string()))?;
-        lane.note_written(&part);
-        Ok(())
+        crate::subscriber_delivery::WireQueueLane::flush_hold_lanes(&self.hold_wire_lanes);
+        self.hold_wire_lanes.clear();
+        self.wal_batch = false;
+        let lane = self.durable.clone()?;
+        let through = crate::sync::lock_unpoisoned(&lane.partition).committed_offset();
+        Some(crate::wal_writer::queue_install(lane, through))
+    }
+
+    /// Complete a WAL install and return receipt progress for the hold.
+    pub(crate) async fn finish_wal_install(
+        handle: crate::wal_writer::WalInstallHandle,
+    ) -> Result<Option<volts_storage::journal::WalReceiptProgress>, VoltsError> {
+        handle.finish().await
+    }
+
+    pub(crate) fn take_pending_wal_installs(&mut self) -> Vec<crate::wal_writer::WalInstallHandle> {
+        std::mem::take(&mut self.pending_wal_installs)
     }
 
     /// Whether, as of the last commit, unsynced writes are close to where the next one runs
@@ -1556,6 +2492,51 @@ impl Engine {
 
     pub fn live_views_active(&self) -> bool {
         self.views_active
+    }
+
+    /// Admin metadata without starting or advancing a live-view build.
+    pub(crate) fn views_passive_status(&self) -> serde_json::Value {
+        use serde_json::json;
+        let maintenance = if self.views_active {
+            "live"
+        } else if self.view_build.is_some() {
+            "building"
+        } else {
+            "inactive"
+        };
+        let join_feed_seq = self.join_feed.as_ref().map(|f| f.seq());
+        let join_cursor_seq = self.join_cursor.seq;
+        let join_feed_lag = if self.views_active && !self.join_right {
+            join_feed_seq.map(|s| s.saturating_sub(join_cursor_seq))
+        } else {
+            None
+        };
+        let join_lineage = if self.views_active {
+            json!({
+                "sourceWatermark": self.live_views.join.source_watermark(),
+                "publishedWatermark": self.live_views.join.published_watermark(),
+                "stale": self.live_views.join.is_stale(),
+                "groupedCompletedWatermark": self.live_views.grouped.completed_watermark(),
+                "groupedSourceWatermark": self.live_views.grouped.source_watermark(),
+            })
+        } else {
+            json!(null)
+        };
+        json!({
+            "generation": self.generation,
+            "maintenance": maintenance,
+            "committedOffset": self.state.committed_offset(),
+            "joinFeedSeq": join_feed_seq,
+            "joinCursorSeq": join_cursor_seq,
+            "joinFeedLag": join_feed_lag,
+            "joinStale": self.views_active && self.live_views.join.is_stale(),
+            "joinedRows": if self.views_active {
+                self.live_views.join.joined().len()
+            } else {
+                0usize
+            },
+            "joinLineage": join_lineage,
+        })
     }
 
     /// Start maintaining live views, built from the current SOW within this call.
@@ -1623,7 +2604,7 @@ impl Engine {
             let _ = views.apply_security_versioned(0, version, sec);
         }
         for (version, key, row) in rows {
-            if let Some(doc) = self.payloads.get(key) {
+            if let Some(doc) = self.payloads.get(key.as_str()) {
                 let _ = views.apply_order(version, trade_from_publish(key, &doc.value, row));
             }
         }
@@ -1657,7 +2638,7 @@ impl Engine {
 
     /// Attach a sink for pre-encoded wire frames using the same ID rules as [`Self::register_delivery`].
     pub fn register_wire_delivery(&mut self, sid: &str, tx: mpsc::Sender<OutFrame>) {
-        self.attach_sink(sid, DeliverySink::Wire(tx));
+        self.attach_sink(sid, DeliverySink::Wire(SessionWireSink::single(tx)));
     }
 
     fn attach_sink(&mut self, sid: &str, sink: DeliverySink) {
@@ -1666,6 +2647,7 @@ impl Engine {
                 if let Some(slot) = self.slots[i].as_mut() {
                     slot.sink = Some(sink);
                 }
+                self.refresh_slot_direct_wire_shape(i);
             }
             None => {
                 self.pending_sinks.insert(sid.to_string(), sink);
@@ -1680,15 +2662,20 @@ impl Engine {
         self.generation = new_generation;
         self.volatile_log = self.fresh_volatile_log();
         self.slots.clear();
+        self.live_subscriptions.store(0, Ordering::Release);
         self.free_slots.clear();
         self.slot_by_sid.clear();
         self.view_slots.clear();
         self.pending_sinks.clear();
         self.router.clear();
         self.payloads.clear();
+        self.key_handles.clear();
         self.sow_index.clear();
-        self.expiry.clear();
+        self.expiry_clear();
         self.commit_times.clear();
+        self.shared_fanout = SharedOrderedFanout::default();
+        self.direct_wire_shape_count = 0;
+        self.direct_wire_shape_only = None;
     }
 
     /// Tear down a subscription when its WebSocket session ends (no END frame on wire).
@@ -1713,7 +2700,59 @@ impl Engine {
             if let Some(slot) = self.slots[i].as_mut() {
                 slot.sink = None;
             }
+            self.refresh_slot_direct_wire_shape(i);
         }
+    }
+
+    /// Swap the live sink for a session subscription (batch promotion/demotion fence).
+    pub fn replace_delivery_sink(&mut self, sid: &str, sink: DeliverySink) {
+        let Some(i) = self.slot_by_sid.get(sid).copied() else {
+            return;
+        };
+        let Some(slot) = self.slots[i].as_mut() else {
+            return;
+        };
+        if let Some(old) = slot.sink.take() {
+            old.flush_wire_queue();
+        }
+        slot.sink = Some(sink);
+        let snapshot_active = slot.snapshot.is_some();
+        slot.fanout_eligible = SharedOrderedFanout::slot_eligible(
+            &self.topic_name,
+            &self.generation,
+            slot.is_view,
+            slot.delta,
+            slot.select.is_some(),
+            slot.conflate.is_some(),
+            snapshot_active,
+            &slot.slow,
+            &slot.sink,
+            slot.filter.is_match_all(),
+        );
+        self.shared_fanout
+            .register_slot(i, slot.wire_gen, slot.fanout_eligible);
+        self.refresh_slot_direct_wire_shape(i);
+    }
+
+    /// Ready to promote a snapshot-first subscription onto the session batch lane.
+    pub fn subscription_batch_promotion_ready(&self, sid: &str) -> bool {
+        let Some(i) = self.slot_by_sid.get(sid).copied() else {
+            return false;
+        };
+        let Some(slot) = self.slots[i].as_ref() else {
+            return false;
+        };
+        crate::subscriber_delivery::session_batch_slot_ready(
+            &self.topic_name,
+            &self.generation,
+            slot.is_view,
+            slot.delta,
+            slot.select.is_some(),
+            slot.conflate.is_some(),
+            slot.snapshot.is_some(),
+            &slot.slow,
+            slot.filter.is_match_all(),
+        )
     }
 
     /// Latest commit on this topic, including changes hidden by a subscriber’s filter.
@@ -1731,6 +2770,21 @@ impl Engine {
         Some((&doc.value, &doc.text))
     }
 
+    /// Canonical shared handle for a SOW key (one allocation per distinct key).
+    fn key_handle(&mut self, key: &str) -> Arc<str> {
+        if let Some(handle) = self.key_handles.get_key_value(key) {
+            return handle.0.clone();
+        }
+        let handle: Arc<str> = Arc::from(key);
+        self.key_handles.insert(handle.clone(), ());
+        handle
+    }
+
+    #[cfg(test)]
+    fn key_handle_count(&self) -> usize {
+        self.key_handles.len()
+    }
+
     pub fn payload_cache_len(&self) -> usize {
         self.payloads.len()
     }
@@ -1746,13 +2800,33 @@ impl Engine {
 
     /// Whether [`Engine::tick`] has work (conflation windows, coalesced quotes, expirations).
     pub fn needs_tick(&self) -> bool {
-        self.join_feed_pending()
-            || self.sow_index.is_building()
-            || (!self.follower && self.expiry.next_due(Instant::now()))
-            || self.slots.iter().flatten().any(|s| {
-                s.slow.backlog_len() > 0
-                    || (s.snapshot.is_none() && s.conflate.as_ref().is_some_and(|c| c.len() > 0))
-            })
+        let now = Instant::now();
+        if self.join_feed_pending() || self.sow_index.is_building() {
+            return true;
+        }
+        if !self.follower && self.expiry.next_due(now) {
+            return true;
+        }
+        if ready_only_scheduling() {
+            return self.slots.iter().any(|slot| {
+                let Some(s) = slot.as_ref() else {
+                    return false;
+                };
+                slot_tick_work(
+                    s.snapshot.is_some(),
+                    s.sink.as_ref(),
+                    &s.outbound,
+                    self.topic_name.as_str(),
+                    s.conflate.as_ref(),
+                    s.slow.backlog_len(),
+                    now,
+                ) || (s.snapshot.is_none() && s.conflate.as_ref().is_some_and(|c| c.len() > 0))
+            });
+        }
+        self.slots.iter().flatten().any(|s| {
+            s.slow.backlog_len() > 0
+                || (s.snapshot.is_none() && s.conflate.as_ref().is_some_and(|c| c.len() > 0))
+        })
     }
 
     fn join_feed_pending(&self) -> bool {
@@ -1783,26 +2857,132 @@ impl Engine {
     /// subscription the last call stopped at. `true` when some are left that could go now.
     fn drain_subscribers(&mut self, now: Instant) -> bool {
         let topic = self.topic_name.as_str();
-        let mut delivery = Delivery::new(topic, &self.counters);
-        let mut left = MAX_FRAMES_PER_TICK;
+        let mut delivery = Delivery::new(topic, &self.counters, None, None);
+        let mut frames_left = MAX_FRAMES_PER_TICK;
+        let mut bytes_left = MAX_BACKLOG_DRAIN_BYTES_PER_TICK;
         let mut more = false;
         let slots = self.slots.len();
-        for i in 0..slots {
-            let idx = (self.drain_from + i) % slots;
-            if left == 0 {
+        self.subscriber_schedule.ensure_blocked_gens(slots);
+
+        if ready_only_scheduling() {
+            let topic_name = self.topic_name.clone();
+            self.subscriber_schedule.rebuild_ready(slots, |idx| {
+                self.slots
+                    .get(idx)
+                    .and_then(|s| s.as_ref())
+                    .is_some_and(|s| {
+                        slot_tick_work(
+                            s.snapshot.is_some(),
+                            s.sink.as_ref(),
+                            &s.outbound,
+                            topic_name.as_str(),
+                            s.conflate.as_ref(),
+                            s.slow.backlog_len(),
+                            now,
+                        )
+                    })
+            });
+            for idx in 0..slots {
+                if let (Some(slot), Some(sink)) = (
+                    self.slots.get(idx).and_then(|s| s.as_ref()),
+                    self.slots
+                        .get(idx)
+                        .and_then(|s| s.as_ref())
+                        .and_then(|s| s.sink.as_ref()),
+                ) {
+                    if self.subscriber_schedule.refresh_capacity_blocked(
+                        idx,
+                        sink,
+                        &slot.outbound,
+                        topic,
+                    ) {
+                        more = true;
+                    }
+                }
+            }
+        }
+
+        let mut visits = 0usize;
+        while visits < slots {
+            visits += 1;
+            let idx = if ready_only_scheduling() {
+                match self.subscriber_schedule.pop_ready() {
+                    Some(i) => i,
+                    None => break,
+                }
+            } else {
+                let i = (self.drain_from + visits - 1) % slots.max(1);
+                if visits == 1 {
+                    self.drain_from = i;
+                }
+                i
+            };
+            if frames_left == 0 || bytes_left == 0 {
+                self.subscriber_schedule.requeue_ready(idx);
                 self.drain_from = idx;
                 return true;
             }
             let Some(slot) = self.slots[idx].as_mut() else {
                 continue;
             };
-            let sent = flush_conflated(slot, now, CONFLATED_PER_TICK.min(left), &mut delivery);
-            left -= sent;
+            let sink_full = slot
+                .sink
+                .as_ref()
+                .is_some_and(|sink| !slot.outbound.has_room_reserving(topic, sink, 0));
+            if sink_full {
+                if let Some(sink) = slot.sink.as_ref() {
+                    self.subscriber_schedule
+                        .note_capacity_blocked(idx, sink, slots);
+                }
+                more |= slot.slow.backlog_len() > 0
+                    || slot.conflate.as_ref().is_some_and(|c| c.has_sendable());
+                continue;
+            }
+            let sent = flush_conflated(
+                slot,
+                now,
+                CONFLATED_PER_TICK.min(frames_left),
+                &mut delivery,
+            );
+            frames_left = frames_left.saturating_sub(sent);
             more |= sent > 0 && slot.conflate.as_ref().is_some_and(|c| c.is_closed());
             if slot.slow.backlog_len() > 0 {
                 if let Some(sink) = slot.sink.as_ref() {
-                    left = left.saturating_sub(slot.slow.drain(&mut slot.outbound, topic, sink));
+                    let budget = DrainBudget {
+                        max_frames: frames_left,
+                        max_bytes: bytes_left,
+                        deadline: None,
+                    };
+                    let moved = slot
+                        .slow
+                        .drain_limited(&mut slot.outbound, topic, sink, budget, 0);
+                    frames_left = frames_left.saturating_sub(moved.frames);
+                    bytes_left = bytes_left.saturating_sub(moved.bytes);
+                    more |= moved.frames > 0 && slot.slow.backlog_len() > 0;
+                    if moved.frames == 0 && slot.slow.backlog_len() > 0 {
+                        self.subscriber_schedule
+                            .note_capacity_blocked(idx, sink, slots);
+                    }
                 }
+            }
+            let still = slot_tick_work(
+                slot.snapshot.is_some(),
+                slot.sink.as_ref(),
+                &slot.outbound,
+                topic,
+                slot.conflate.as_ref(),
+                slot.slow.backlog_len(),
+                now,
+            );
+            if still {
+                self.subscriber_schedule.requeue_ready(idx);
+                more = true;
+            } else if slot
+                .conflate
+                .as_ref()
+                .is_some_and(|c| c.len() > 0 || c.is_close_in_progress())
+            {
+                more = true;
             }
         }
         more
@@ -1814,6 +2994,7 @@ impl Engine {
         if due.is_empty() {
             return;
         }
+        self.note_timer_schedule_change();
         self.begin_wal_batch();
         for (key, version) in due {
             if self.state.version_of(&key) != Some(version) {
@@ -1824,14 +3005,14 @@ impl Engine {
                 key,
                 scheduled_version: version,
             };
-            let expired = self.commit_mutation(offset, expire, None, None, None);
+            let expired = self.commit_mutation(offset, expire, None, None, None, None, None);
             if expired.is_ok() && self.state.committed_offset() >= offset {
                 self.counters.expired.fetch_add(1, Ordering::Relaxed);
                 self.expired += 1;
             }
         }
-        if let Err(e) = self.end_wal_batch() {
-            tracing::error!(topic = %self.topic_name, error = %e, "expirations not journaled");
+        if let Some(install) = self.end_wal_batch() {
+            self.pending_wal_installs.push(install);
         }
     }
 
@@ -1875,7 +3056,9 @@ impl Engine {
             "cursor": { "0": cursor.to_string() },
             "through": { "0": hw.to_string() }
         })];
-        let mut rc = ReplayCursor::starting_at(cursor);
+        let memory_fast =
+            subscription_memory_replay_fast(&slot.filter, slot.delta, slot.select.is_some());
+        let mut rc = ReplayCursor::starting_at(cursor, memory_fast);
         for entry in &replay {
             rc.offer(
                 &slot.filter,
@@ -1980,10 +3163,11 @@ impl Engine {
             });
         }
         let epoch = 1u32;
+        let delivery_sid: Arc<str> = Arc::from(sid.as_str());
         let sid_json: Arc<str> = json_string(&sid).into();
         let cut = self.state.committed_offset();
         let mut dseq = 1u64;
-        let mut frames = vec![PendingFrame::Ready(OutFrame::from_value(&json!({
+        let mut accepted = json!({
             "op": "ACCEPTED",
             "rid": rid,
             "sid": sid,
@@ -1991,10 +3175,43 @@ impl Engine {
             "topicId": self.topic_id,
             "generation": self.generation,
             "partitions": [0]
-        })))];
+        });
+        if let Some(sel) = &opts.select {
+            accepted["select"] = json!(sel.echo_paths());
+        }
+        let mut frames = vec![PendingFrame::Ready(OutFrame::from_value(&accepted))];
 
         let is_view = sid.starts_with("view:");
         if is_view {
+            if opts.bookmark.is_some() {
+                return Err(VoltsError::Coded {
+                    code: ErrorCode::BadSchema,
+                    message: "view subscriptions cannot use bookmarks".into(),
+                    retryable: false,
+                });
+            }
+            if opts.delta {
+                return Err(VoltsError::Coded {
+                    code: ErrorCode::BadSchema,
+                    message: "view subscriptions do not support delta delivery".into(),
+                    retryable: false,
+                });
+            }
+            if opts.select.is_some() {
+                return Err(VoltsError::Coded {
+                    code: ErrorCode::BadSchema,
+                    message: "view subscriptions do not support field selection".into(),
+                    retryable: false,
+                });
+            }
+            if matches!(opts.delivery, DeliveryMode::LatestOnly { .. }) {
+                return Err(VoltsError::Coded {
+                    code: ErrorCode::BadSchema,
+                    message: "view subscriptions cannot be conflated".into(),
+                    retryable: false,
+                });
+            }
+            view_filter::validate_view_filter(&sid, &filter)?;
             // A view's rows are taken under the topic lock at the cut, so the deltas that
             // follow start exactly after it; they are encoded once the lock is released.
             self.activate_live_views();
@@ -2011,9 +3228,30 @@ impl Engine {
             let mut count = 0;
             if opts.snapshot {
                 let mut rows = SnapshotRows::new(sid_json.clone(), epoch);
-                for (key, row) in self.view_snapshot(is_join_view(&sid)) {
-                    if rows.push(key, cut, row) {
-                        frames.push(rows.take_chunk(&mut dseq));
+                let join = is_join_view(&sid);
+                if join {
+                    for (k, row) in self.live_views.join.joined().iter() {
+                        let doc = joined_row_doc(row);
+                        if !view_filter::view_row_matches(&filter, &doc) {
+                            continue;
+                        }
+                        if rows.push(Arc::from(k.as_str()), cut, RowData::Joined(row.clone())) {
+                            frames.push(rows.take_chunk(&mut dseq));
+                        }
+                    }
+                } else {
+                    for (g, a) in self.live_views.grouped.groups_in_order() {
+                        let doc = group_row_doc(g, &a);
+                        if !view_filter::view_row_matches(&filter, &doc) {
+                            continue;
+                        }
+                        if rows.push(
+                            Arc::from(group_row_key(g)),
+                            cut,
+                            RowData::Group(g.clone(), a),
+                        ) {
+                            frames.push(rows.take_chunk(&mut dseq));
+                        }
                     }
                 }
                 count = rows.finish(&mut frames, &mut dseq);
@@ -2021,9 +3259,20 @@ impl Engine {
             frames.push(snapshot_end(&sid, epoch, &mut dseq, cut, count));
         } else if let Some(bookmark) = opts.bookmark {
             let after = self.bookmark_after(bookmark);
+            let memory_fast =
+                subscription_memory_replay_fast(&filter, opts.delta, opts.select.is_some());
             let mut cursor = prefetched
                 .filter(|c| c.through >= after)
-                .unwrap_or_else(|| ReplayCursor::starting_at(after));
+                .unwrap_or_else(|| ReplayCursor::starting_at(after, memory_fast));
+            if memory_fast
+                && cursor.through == after
+                && cursor.is_empty()
+                && !cursor.membership.match_all_fast_active()
+            {
+                cursor = ReplayCursor::starting_at(after, true);
+            } else if !memory_fast || !cursor.membership.match_all_fast_active() {
+                cursor.memory_fast = false;
+            }
             if !cursor.resumed && self.replay_leaves_memory(&cursor, cut) {
                 // Before the subscription is accepted, so a bookmark older than what is
                 // retained is refused outright.
@@ -2038,7 +3287,13 @@ impl Engine {
                     });
                 };
                 let through = self.replay_wal_end(&cursor, cut);
-                replay_page(&dir, &filter, through, self.replay_page_bytes, &mut cursor)?;
+                replay_page(
+                    &dir,
+                    &filter,
+                    through,
+                    ReplayPageLimits::from_output_bytes(self.replay_page_bytes),
+                    &mut cursor,
+                )?;
             }
             frames.push(PendingFrame::Ready(OutFrame::from_value(&json!({
                 "op": "REPLAY_BEGIN",
@@ -2067,7 +3322,15 @@ impl Engine {
                         let mut rows = SnapshotRows::new(sid_json.clone(), epoch);
                         for key in &keys {
                             if let Some((key, row)) = store.primary.get_key_value(key.as_ref()) {
-                                if rows.offer(key, row, &filter, store, &self.payloads) {
+                                let handle = Arc::from(key.as_str());
+                                if rows.offer(
+                                    handle,
+                                    row,
+                                    &filter,
+                                    store,
+                                    &self.payloads,
+                                    opts.select.as_ref(),
+                                ) {
                                     frames.push(rows.take_chunk(&mut dseq));
                                 }
                             }
@@ -2088,7 +3351,8 @@ impl Engine {
                 let options = ConflationOptions {
                     max_keys: opts.conflation.max_keys.max(1),
                     ..opts.conflation.clone()
-                };
+                }
+                .prepare();
                 let window = Duration::from_millis(flush_ms.max(1));
                 Some(Conflator::new(window, options))
             }
@@ -2121,14 +3385,37 @@ impl Engine {
         .with_catchup_limit(self.snapshot_held_bytes);
         slow.set_delivered_through(cut);
         let sink = sink.or_else(|| self.pending_sinks.remove(&sid));
+        let select_shape = opts
+            .select
+            .as_ref()
+            .map(|s| self.shape_registry.intern(s))
+            .unwrap_or(ShapeId::NONE);
+        let wire_gen = SharedOrderedFanout::alloc_wire_gen();
+        let snapshot_active = scan.is_some();
+        let fanout_eligible = SharedOrderedFanout::slot_eligible(
+            &self.topic_name,
+            &self.generation,
+            is_view,
+            opts.delta,
+            opts.select.is_some(),
+            conflate.is_some(),
+            snapshot_active,
+            &slow,
+            &sink,
+            filter.is_match_all(),
+        );
         let slot = SubSlot {
             sid: sid.clone(),
+            wire: SubscriptionWireIdentity::new(sid_json.clone(), delivery_sid.clone(), epoch),
+            delivery_sid,
             sid_json,
             epoch,
             filter,
             dseq,
             is_view,
             delta: opts.delta,
+            select: opts.select.clone(),
+            select_shape,
             conflate,
             sink,
             outbound: SubscriberOutbound::new(self.quote_ring_capacity),
@@ -2137,6 +3424,11 @@ impl Engine {
             snapshot: scan
                 .as_ref()
                 .map(|s| SnapshotProgress::new(s.id, matches!(s.kind, ScanKind::Replay { .. }))),
+            wire_gen,
+            fanout_eligible,
+            direct_wire_shape: false,
+            conflation_scope: opts.conflation_scope,
+            critical_predicate: opts.critical_predicate.clone(),
         };
         let idx = match self.free_slots.pop() {
             Some(i) => i,
@@ -2151,7 +3443,11 @@ impl Engine {
             self.router.insert(idx, &slot.filter);
         }
         self.slots[idx] = Some(slot);
+        self.shared_fanout
+            .register_slot(idx, wire_gen, fanout_eligible);
         self.slot_by_sid.insert(sid, idx);
+        self.note_subscription_added();
+        self.refresh_slot_direct_wire_shape(idx);
         self.counters
             .eligible
             .fetch_add(frames.len() as u64, Ordering::Relaxed);
@@ -2177,6 +3473,7 @@ impl Engine {
         if !self.sow_index.is_building() {
             return;
         }
+        self.sow_index.decay_reject_cooldowns();
         let store = self.state.inner();
         let after = match self.sow_index.build_after() {
             Some(k) => std::ops::Bound::Excluded(k),
@@ -2189,11 +3486,13 @@ impl Engine {
         let last = range.next().is_none();
         let payloads = &self.payloads;
         let rows = rows.into_iter().map(|(k, row)| {
-            let doc = payloads.get(k).map(|d| d.value.as_ref());
+            let doc = payloads.get(k.as_str()).map(|d| d.value.as_ref());
             (k.as_str(), RowDoc { row, doc })
         });
-        self.sow_index
-            .build_slice(rows, last, INDEXED_SNAPSHOT_MAX_KEYS);
+        let budget = Some(Instant::now() + std::time::Duration::from_millis(2));
+        let _ = self
+            .sow_index
+            .build_slice(rows, last, INDEXED_SNAPSHOT_MAX_KEYS, budget);
     }
 
     /// Advance a full-scan SOW snapshot by up to `max_keys` keys in key order, returning
@@ -2331,7 +3630,7 @@ impl Engine {
             .range::<str, _>((after, std::ops::Bound::Unbounded))
             .peekable();
         let mut visited = 0usize;
-        let mut last: Option<&str> = None;
+        let mut last: Option<Arc<str>> = None;
         while visited < max_keys {
             // Merge the live keys with keys that existed at the cut but changed since;
             // a saved image wins over the live row.
@@ -2339,29 +3638,46 @@ impl Engine {
                 (None, None) => break,
                 (Some(_), None) => false,
                 (None, Some(_)) => true,
-                (Some((lk, _)), Some((sk, _))) => sk.as_str() <= lk.as_str(),
+                (Some((lk, _)), Some((sk, _))) => sk.as_ref() <= lk.as_str(),
             };
             visited += 1;
             let full = if from_saved {
                 let (key, image) = saved.next().expect("peeked");
-                if live.peek().is_some_and(|(lk, _)| *lk == key) {
+                if live
+                    .peek()
+                    .is_some_and(|(lk, _)| lk.as_str() == key.as_ref())
+                {
                     live.next();
                 }
-                last = Some(key);
-                image.as_ref().is_some_and(|img| {
-                    rows.offer_image(key, &img.row, img.doc.as_ref(), img.version, &slot.filter)
+                last = Some(key.clone());
+                image.as_ref().as_ref().is_some_and(|img| {
+                    rows.offer_image(
+                        key.clone(),
+                        &img.row,
+                        img.doc.as_ref(),
+                        img.version,
+                        &slot.filter,
+                        slot.select.as_ref(),
+                    )
                 })
             } else {
                 let (key, row) = live.next().expect("peeked");
-                last = Some(key);
-                rows.offer(key, row, &slot.filter, store, &self.payloads)
+                let handle: Arc<str> = Arc::from(key.as_str());
+                last = Some(handle.clone());
+                rows.offer(
+                    handle,
+                    row,
+                    &slot.filter,
+                    store,
+                    &self.payloads,
+                    slot.select.as_ref(),
+                )
             };
             if full {
                 frames.push(rows.take_chunk(&mut dseq));
             }
         }
         let done = live.peek().is_none() && saved.peek().is_none();
-        let last = last.map(str::to_owned);
         drop(live);
         drop(saved);
         if let Some(k) = last {
@@ -2388,13 +3704,26 @@ impl Engine {
         let mut last = None;
         for key in keys.by_ref().take(max_keys) {
             let full = match progress.preimages.get(key.as_ref()) {
-                Some(image) => image.as_ref().is_some_and(|img| {
-                    rows.offer_image(&key, &img.row, img.doc.as_ref(), img.version, &slot.filter)
+                Some(image) => image.as_ref().as_ref().is_some_and(|img| {
+                    rows.offer_image(
+                        key.clone(),
+                        &img.row,
+                        img.doc.as_ref(),
+                        img.version,
+                        &slot.filter,
+                        slot.select.as_ref(),
+                    )
                 }),
-                None => store
-                    .primary
-                    .get(key.as_ref())
-                    .is_some_and(|row| rows.offer(&key, row, &slot.filter, store, &self.payloads)),
+                None => store.primary.get(key.as_ref()).is_some_and(|row| {
+                    rows.offer(
+                        key.clone(),
+                        row,
+                        &slot.filter,
+                        store,
+                        &self.payloads,
+                        slot.select.as_ref(),
+                    )
+                }),
             };
             if full {
                 frames.push(rows.take_chunk(&mut dseq));
@@ -2402,7 +3731,7 @@ impl Engine {
             last = Some(key);
         }
         if let Some(k) = last {
-            slot.slow.release(progress.pass(k.to_string()));
+            slot.slow.release(progress.pass(k));
         }
         slot.dseq = dseq;
         (frames, keys.len() == 0)
@@ -2450,7 +3779,7 @@ impl Engine {
     /// The first page of a replay after `after`, if the volatile log does not reach back
     /// that far.
     pub fn first_replay_page(&self, after: u64, filter: &Filter) -> Option<ReplayPage> {
-        let cursor = ReplayCursor::starting_at(after);
+        let cursor = ReplayCursor::starting_at(after, filter.is_match_all());
         let cut = self.state.committed_offset();
         if !self.replay_leaves_memory(&cursor, cut) {
             return None;
@@ -2485,27 +3814,146 @@ impl Engine {
         let wal_dir = self.wal_dir();
         let wal_end = self.replay_wal_end(cursor, cut);
         let slot = self.slots[idx].as_mut().expect("checked slot");
+        let filter = slot.filter.clone();
+        let slot_delta = slot.delta;
+        let slot_select = slot.select.clone();
         let log = &self.volatile_log;
         let mut dseq = slot.dseq;
         let mut frames = Vec::new();
         let mut budget = max_items;
+        fn replay_push_ready(
+            op: &'static str,
+            body: Arc<str>,
+            slot_select: &Option<FieldSelect>,
+            wire: &Arc<SubscriptionWireIdentity>,
+            dseq: &mut u64,
+            emitted: &mut usize,
+            frames: &mut Vec<PendingFrame>,
+        ) {
+            let body = if op == "UPSERT" {
+                slot_select
+                    .as_ref()
+                    .map(|s| project_upsert_body(&body, s))
+                    .unwrap_or(body)
+            } else {
+                body
+            };
+            frames.push(PendingFrame::Ready(OutFrame::spliced_wire(
+                op,
+                wire.clone(),
+                *dseq,
+                body,
+            )));
+            *dseq += 1;
+            *emitted += 1;
+        }
         let done = loop {
+            if let Some(mut pending) = cursor.pending_direct_emit.take() {
+                let steps = pending.drain(budget);
+                let mut n = 0usize;
+                for step in steps {
+                    match step {
+                        DirectReplayDrainStep::Reference(op, body) => {
+                            let body = if op == "UPSERT" {
+                                slot_select
+                                    .as_ref()
+                                    .map(|s| project_upsert_body(&body, s))
+                                    .unwrap_or(body)
+                            } else {
+                                body
+                            };
+                            frames.push(PendingFrame::Ready(OutFrame::spliced_wire(
+                                op,
+                                slot.wire.clone(),
+                                dseq,
+                                body,
+                            )));
+                            dseq += 1;
+                            *emitted += 1;
+                            n += 1;
+                        }
+                        DirectReplayDrainStep::UpsertSlice { batch, entries } => {
+                            let count = entries.len();
+                            for i in 0..count {
+                                let idx = entries.start + i;
+                                frames.push(PendingFrame::DirectReplay {
+                                    wire: slot.wire.clone(),
+                                    start_dseq: dseq + i as u64,
+                                    batch: batch.clone(),
+                                    entries: idx..idx + 1,
+                                });
+                            }
+                            dseq += count as u64;
+                            *emitted += count;
+                            n += count;
+                        }
+                    }
+                }
+                if pending.is_empty() {
+                    if cursor.direct_pinned_bytes > 0 {
+                        self.hold_budget.release(cursor.direct_pinned_bytes);
+                        cursor.direct_pinned_bytes = 0;
+                    }
+                } else {
+                    cursor.pending_direct_emit = Some(pending);
+                }
+                budget = budget.saturating_sub(n);
+                if budget == 0 {
+                    break cursor.items.is_empty()
+                        && cursor.pending_memory_emit.is_none()
+                        && cursor.pending_direct_emit.is_none()
+                        && cursor.through >= cut;
+                }
+                continue;
+            }
+            if let Some(mut ops) = cursor.pending_memory_emit.take() {
+                let n = budget.min(ops.len());
+                let pending = if n < ops.len() {
+                    let tail = ops.split_off(n);
+                    Some(tail)
+                } else {
+                    None
+                };
+                for (op, body) in build_memory_replay_frames(ops) {
+                    replay_push_ready(
+                        op,
+                        body,
+                        &slot_select,
+                        &slot.wire,
+                        &mut dseq,
+                        emitted,
+                        &mut frames,
+                    );
+                }
+                cursor.pending_memory_emit = pending;
+                budget = budget.saturating_sub(n);
+                if budget == 0 {
+                    break cursor.items.is_empty()
+                        && cursor.pending_memory_emit.is_none()
+                        && cursor.pending_direct_emit.is_none()
+                        && cursor.through >= cut;
+                }
+                continue;
+            }
             if !cursor.items.is_empty() {
                 let n = budget.min(cursor.items.len());
-                for (op, body) in cursor.take_frames(n) {
-                    frames.push(PendingFrame::Ready(OutFrame::spliced(
+                cursor.drain_frames(n, |op, body| {
+                    replay_push_ready(
                         op,
-                        &slot.sid_json,
-                        slot.epoch,
-                        dseq,
                         body,
-                    )));
-                    dseq += 1;
-                    *emitted += 1;
-                }
+                        &slot_select,
+                        &slot.wire,
+                        &mut dseq,
+                        emitted,
+                        &mut frames,
+                    );
+                });
                 budget -= n;
                 if budget == 0 {
-                    break cursor.items.is_empty() && cursor.through >= cut;
+                    break cursor.items.is_empty()
+                        && cursor.pending_memory_emit.is_none()
+                        && cursor.pending_direct_emit.is_none()
+                        && cursor.through >= cut;
                 }
                 continue;
             }
@@ -2518,7 +3966,16 @@ impl Engine {
                     if !frames.is_empty() {
                         break false;
                     }
-                    replay_page(dir, &slot.filter, wal_end, self.replay_page_bytes, cursor)?;
+                    replay_page(
+                        dir,
+                        &filter,
+                        wal_end,
+                        ReplayPageLimits::from_output_bytes(self.replay_page_bytes),
+                        cursor,
+                    )?;
+                    if direct_range_replay_enabled() {
+                        replay_trace::note_wal_bridge_page();
+                    }
                     continue;
                 }
                 slot.dseq = dseq;
@@ -2531,10 +3988,111 @@ impl Engine {
                     retryable: true,
                 });
             }
+            if cursor.memory_fast_active(&filter, slot_delta, slot_select.is_some()) {
+                let scan_cap = 1.max(budget.min(MEMORY_REPLAY_SCAN_CHUNK));
+                let mut key_buf = JsonKeyEscapeBuf::new();
+                let used_direct = direct_range_replay_enabled()
+                    && capture_direct_batch(
+                        log,
+                        &mut cursor.membership,
+                        cursor.through,
+                        cut,
+                        scan_cap,
+                        &mut key_buf,
+                    )
+                    .map(|chunk| {
+                        cursor.through = if chunk.scanned > 0 {
+                            chunk.through
+                        } else if chunk.through == cut {
+                            cut
+                        } else {
+                            cursor.through
+                        };
+                        if !chunk.items.is_empty() {
+                            let pin = pinned_bytes(&chunk.items);
+                            if pin > 0 && !self.hold_budget.try_reserve(pin) {
+                                cursor.pending_direct_emit = Some(DirectReplayPending::from_items(
+                                    direct_replay_batch::flatten_items_to_references(chunk.items),
+                                ));
+                            } else {
+                                cursor.direct_pinned_bytes =
+                                    cursor.direct_pinned_bytes.saturating_add(pin);
+                                cursor.pending_direct_emit =
+                                    Some(DirectReplayPending::from_items(chunk.items));
+                            }
+                        } else {
+                            budget = budget.saturating_sub(chunk.scanned);
+                        }
+                        true
+                    })
+                    .unwrap_or(false);
+                if used_direct {
+                    if budget == 0 {
+                        break cursor.items.is_empty()
+                            && cursor.pending_memory_emit.is_none()
+                            && cursor.pending_direct_emit.is_none()
+                            && cursor.through >= cut;
+                    }
+                    continue;
+                }
+                if direct_range_replay_enabled() {
+                    replay_trace::note_legacy_fallback();
+                }
+                let chunk = capture_memory_chunk(
+                    &mut cursor.membership,
+                    log,
+                    cursor.through,
+                    cut,
+                    scan_cap,
+                    MEMORY_REPLAY_CHUNK_BYTES,
+                );
+                if chunk.scanned == 0 {
+                    let first = log.range_after(cursor.through, cut).next();
+                    if first.is_none() {
+                        cursor.through = cut;
+                        continue;
+                    }
+                    if first.is_some_and(|e| !entry_memory_fast_eligible(e)) {
+                        let mut legacy = 0usize;
+                        for entry in log.range_after(cursor.through, cut).take(budget) {
+                            cursor.offer(
+                                &filter,
+                                entry.offset,
+                                &entry.mutation,
+                                entry.payload.as_deref(),
+                                Some(entry.prev_version),
+                            );
+                            legacy += 1;
+                        }
+                        cursor.resolve(&filter, |v| retained_doc(log, v));
+                        budget = budget.saturating_sub(legacy);
+                        if budget == 0 {
+                            break false;
+                        }
+                        continue;
+                    }
+                }
+                cursor.through = if chunk.scanned > 0 {
+                    chunk.through
+                } else {
+                    cursor.through
+                };
+                budget = budget.saturating_sub(chunk.scanned);
+                if !chunk.ops.is_empty() {
+                    cursor.pending_memory_emit = Some(chunk.ops);
+                }
+                if budget == 0 {
+                    break cursor.items.is_empty()
+                        && cursor.pending_memory_emit.is_none()
+                        && cursor.pending_direct_emit.is_none()
+                        && cursor.through >= cut;
+                }
+                continue;
+            }
             let mut taken = 0usize;
             for entry in log.range_after(cursor.through, cut).take(budget) {
                 cursor.offer(
-                    &slot.filter,
+                    &filter,
                     entry.offset,
                     &entry.mutation,
                     entry.payload.as_deref(),
@@ -2542,7 +4100,7 @@ impl Engine {
                 );
                 taken += 1;
             }
-            cursor.resolve(&slot.filter, |v| retained_doc(log, v));
+            cursor.resolve(&filter, |v| retained_doc(log, v));
             budget = budget.saturating_sub(taken);
             if budget == 0 {
                 break false;
@@ -2566,17 +4124,26 @@ impl Engine {
         slot.dseq += n;
         let Some(sink) = slot.sink.as_ref().filter(|_| n > 0) else {
             slot.slow.release(progress.reserved);
+            self.refresh_slot_direct_wire_shape(idx);
             return;
         };
         let segment = CatchupSegment {
             changes: progress.held,
             sid_json: slot.sid_json.clone(),
+            delivery_sid: slot.delivery_sid.clone(),
             epoch: slot.epoch,
             dseq,
         };
         slot.slow.begin_catchup(segment, progress.reserved);
         self.counters.enqueued.fetch_add(n, Ordering::Relaxed);
-        slot.slow.drain(&mut slot.outbound, &self.topic_name, sink);
+        slot.slow.drain_limited(
+            &mut slot.outbound,
+            &self.topic_name,
+            sink,
+            DrainBudget::foreground_offer(),
+            0,
+        );
+        self.refresh_slot_direct_wire_shape(idx);
     }
 
     /// Remove a matching subscription and return its terminal `END` frame.
@@ -2596,6 +4163,8 @@ impl Engine {
             });
         }
         self.slot_by_sid.remove(sid);
+        self.shared_fanout.invalidate_slot(idx);
+        self.set_slot_direct_wire_shape(idx, false);
         if let Some(slot) = self.slots[idx].take() {
             if slot.is_view {
                 self.view_slots.retain(|v| *v != idx);
@@ -2603,7 +4172,9 @@ impl Engine {
                 self.router.remove(idx);
             }
         }
+        self.subscriber_schedule.clear_slot(idx);
         self.free_slots.push(idx);
+        self.note_subscription_removed();
         self.pending_sinks.remove(sid);
         Ok(Some(json!({
             "op": "END",
@@ -2651,15 +4222,22 @@ impl Engine {
         producer: Producer<'_>,
     ) -> Result<Ack, VoltsError> {
         let offset = self.state.committed_offset() + 1;
+        let producer_prep =
+            producer.map(|_| volts_storage::PreparedProducerWrite::new(&write.mutation));
+        let mut write = write;
+        let wide = write.take_wide_preencode();
         self.commit_mutation(
             offset,
             write.mutation,
             write.data,
             write.expiration,
             producer,
+            producer_prep.as_ref().map(|p| p.digest()),
+            wide,
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn commit_mutation(
         &mut self,
         offset: u64,
@@ -2667,6 +4245,8 @@ impl Engine {
         data: Option<Value>,
         expiration: Option<Duration>,
         producer: Producer<'_>,
+        precomputed_digest: Option<&str>,
+        wide_preencode: Option<WideReplaceCandidate>,
     ) -> Result<Ack, VoltsError> {
         if self.follower {
             return Err(VoltsError::Coded {
@@ -2678,11 +4258,16 @@ impl Engine {
                 retryable: true,
             });
         }
+        let op_digest = match (producer, precomputed_digest) {
+            (Some(_), Some(d)) => d.to_string(),
+            (Some(_), None) => volts_storage::ProducerLedger::digest_mutation(&mutation),
+            (None, _) => String::new(),
+        };
         let produced =
             producer.map(|(id, seq)| (id, seq, mutation.key().unwrap_or_default().to_string()));
         if let Some((id, seq, key)) = &produced {
             let (id, seq) = (*id, *seq);
-            match self.producers.check(id, seq, key) {
+            match self.producers.check(id, seq, key, &op_digest) {
                 ProducerCheck::New => {}
                 ProducerCheck::Duplicate(original) => {
                     self.counters.deduplicated.fetch_add(1, Ordering::Relaxed);
@@ -2692,8 +4277,8 @@ impl Engine {
                     return Err(VoltsError::Coded {
                         code: ErrorCode::SequenceConflict,
                         message: format!(
-                            "producer {id} sequence {seq} was applied at offset {original} \
-                             for a different key"
+                            "producer {id} sequence {seq} conflicts with outcome at offset \
+                             {original} (key or payload)"
                         ),
                         retryable: false,
                     });
@@ -2710,10 +4295,20 @@ impl Engine {
                 }
             }
         }
-        let ack = self.commit_one(offset, mutation, data, expiration, producer, None)?;
+        let journal_digest = producer.map(|_| op_digest.as_str());
+        let ack = self.commit_one(
+            offset,
+            mutation,
+            data,
+            expiration,
+            producer,
+            None,
+            journal_digest,
+            wide_preencode,
+        )?;
         if let Some((id, seq, key)) = produced {
             if self.state.committed_offset() == offset {
-                self.producers.record(id, seq, offset, &key);
+                self.producers.record(id, seq, offset, &key, &op_digest);
             }
         }
         self.evict_over_cap();
@@ -2736,6 +4331,11 @@ impl Engine {
     /// Apply one entry from the primary's journal at the primary's offset. Returns whether
     /// it was applied (`false` for non-applied records and offsets already held).
     pub fn apply_replicated(&mut self, entry: &JournalEntry) -> Result<bool, VoltsError> {
+        self.apply_replicated_owned(entry.clone())
+    }
+
+    /// Apply one journaled entry from the primary, taking ownership of payload and mutation.
+    pub fn apply_replicated_owned(&mut self, entry: JournalEntry) -> Result<bool, VoltsError> {
         if !matches!(entry.outcome, JournalOutcome::Applied { .. }) {
             return Ok(false);
         }
@@ -2753,47 +4353,55 @@ impl Engine {
         let ttl = entry
             .expire_at_ns
             .map(|at| Duration::from_nanos(at.saturating_sub(DurableLane::now_ns())));
-        let data = match entry.mutation {
+        let is_expire = matches!(entry.mutation, StateMutation::Expire { .. });
+        let is_evict = matches!(entry.mutation, StateMutation::Evict { .. });
+        let mutation = entry.mutation;
+        let producer_key = mutation.key().map(|k| k.to_string());
+        let data = match &mutation {
             StateMutation::Delete { .. }
             | StateMutation::DeleteIf { .. }
             | StateMutation::Expire { .. }
             | StateMutation::Evict { .. } => None,
-            _ => entry.payload.clone(),
+            _ => entry.payload,
         };
         let producer = entry
             .producer_id
             .strip_prefix(CLIENT_PRODUCER_PREFIX)
             .map(|id| (id, entry.producer_seq));
-        // The primary's commit time, so timestamp bookmarks resolve the same way on a
-        // promoted replica (including one that caught up long after the writes).
+        let producer_digest = if entry.request_digest.is_empty() {
+            volts_storage::ProducerLedger::digest_mutation(&mutation)
+        } else {
+            entry.request_digest
+        };
+        let ingest_ns = entry.ingest_ns;
+        let offset = entry.offset;
         self.commit_one(
-            entry.offset,
-            entry.mutation.clone(),
+            offset,
+            mutation,
             data,
             ttl,
             producer,
-            Some(entry.ingest_ns).filter(|t| *t > 0),
+            Some(ingest_ns).filter(|t| *t > 0),
+            producer.map(|_| producer_digest.as_str()),
+            None,
         )?;
-        if let (Some((id, seq)), Some(key)) = (producer, entry.mutation.key()) {
-            self.producers.record(id, seq, entry.offset, key);
+        if let (Some((id, seq)), Some(key)) = (producer, producer_key.as_deref()) {
+            self.producers
+                .record(id, seq, offset, key, &producer_digest);
         }
-        if self.state.committed_offset() != entry.offset {
+        if self.state.committed_offset() != offset {
             return Err(VoltsError::Coded {
                 code: ErrorCode::CorruptLog,
-                message: format!("replica could not apply primary offset {}", entry.offset),
+                message: format!("replica could not apply primary offset {offset}"),
                 retryable: false,
             });
         }
-        match entry.mutation {
-            StateMutation::Expire { .. } => {
-                self.counters.expired.fetch_add(1, Ordering::Relaxed);
-                self.expired += 1;
-            }
-            StateMutation::Evict { .. } => {
-                self.counters.evicted.fetch_add(1, Ordering::Relaxed);
-                self.evicted += 1;
-            }
-            _ => {}
+        if is_expire {
+            self.counters.expired.fetch_add(1, Ordering::Relaxed);
+            self.expired += 1;
+        } else if is_evict {
+            self.counters.evicted.fetch_add(1, Ordering::Relaxed);
+            self.evicted += 1;
         }
         Ok(true)
     }
@@ -2828,16 +4436,18 @@ impl Engine {
             st.shadow = Some(ShadowState {
                 store: store.clone(),
                 extras: Some(extras.clone()),
+                wal_cursor: None,
             });
         }
         self.state_epoch += 1;
         self.state = OracleState::from_store(store);
         self.prepare_evictions();
         self.payloads.clear();
+        self.key_handles.clear();
         self.live_views = LiveViewStack::default();
         self.view_build = None;
         self.sow_index = SowIndexes::default();
-        self.expiry.clear();
+        self.expiry_clear();
         self.volatile_log = self.fresh_volatile_log();
         self.restore_extras(extras);
         Ok(())
@@ -2854,7 +4464,7 @@ impl Engine {
             let before = self.state.committed_offset();
             let mutation = StateMutation::Evict { key, version };
             if self
-                .commit_one(before + 1, mutation, None, None, None, None)
+                .commit_one(before + 1, mutation, None, None, None, None, None, None)
                 .is_err()
                 || self.state.committed_offset() == before
             {
@@ -2874,6 +4484,8 @@ impl Engine {
         expiration: Option<Duration>,
         producer: Producer<'_>,
         commit_ns: Option<u64>,
+        journal_request_digest: Option<&str>,
+        wide_preencode: Option<WideReplaceCandidate>,
     ) -> Result<Ack, VoltsError> {
         if self.state.has_applied_offset(offset) {
             self.counters.deduplicated.fetch_add(1, Ordering::Relaxed);
@@ -2895,16 +4507,21 @@ impl Engine {
             return Ok(Ack::new(level, committed, ReceiptLevel::Applied));
         };
         let key = match &prepared {
-            PreparedMutation::Replace(row) => row.key.clone(),
+            PreparedMutation::Replace(row) => self.key_handle(&row.key),
             PreparedMutation::Delete { key }
             | PreparedMutation::Expire { key }
-            | PreparedMutation::Evict { key } => key.clone(),
+            | PreparedMutation::Evict { key } => self.key_handle(key),
         };
-        let (doc_key, prev) = self.payloads.remove_entry(&key).unzip();
+        let prev = self.payloads.remove(&key);
         let (new_doc, prior) = match &prepared {
             PreparedMutation::Replace(row) => {
-                let (new, prior) = doc::merge(&key, row, prev, data);
-                (Some(new), prior)
+                match try_consume_wide_replace(row, prev, data.as_ref(), wide_preencode) {
+                    Ok((new, prior)) => (Some(new), prior),
+                    Err(prev) => {
+                        let (new, prior) = doc::merge(key.as_ref(), row, prev, data);
+                        (Some(new), prior)
+                    }
+                }
             }
             _ => (None, prev.map_or(Prior::Absent, Prior::Whole)),
         };
@@ -2913,7 +4530,7 @@ impl Engine {
                 if self.views_active
                     || self.view_build.as_ref().is_some_and(|b| b.has_passed(&key)) =>
             {
-                Some(trade_from_publish(&key, &d.value, row))
+                Some(trade_from_publish(key.as_ref(), &d.value, row))
             }
             _ => None,
         };
@@ -2929,18 +4546,17 @@ impl Engine {
 
         let now = DurableLane::now_ns();
         let committed_at = commit_ns.unwrap_or(now);
-        if let Some(lane) = &self.durable {
-            let (producer_id, seq) = match producer {
-                Some((id, seq)) => (
-                    std::borrow::Cow::Owned(format!("{CLIENT_PRODUCER_PREFIX}{id}")),
-                    seq,
-                ),
-                None => (
-                    std::borrow::Cow::Borrowed("broker"),
-                    lane.producer_seq.fetch_add(1, Ordering::Relaxed),
-                ),
-            };
+        let mut wal_receipt = None;
+        if let Some(lane) = self.durable.clone() {
             let floor = self.volatile_log.retention_floor();
+            let seq = match producer {
+                Some((_, seq)) => seq,
+                None => lane.producer_seq.fetch_add(1, Ordering::Relaxed),
+            };
+            let producer_id = match producer {
+                Some((id, _)) => self.journal_client_producer_id(id),
+                None => "broker",
+            };
             let mut part = crate::sync::lock_unpoisoned(&lane.partition);
             let extras = EntryExtras {
                 payload: None,
@@ -2951,18 +4567,17 @@ impl Engine {
                     .filter(|_| !removed)
                     .map(|ttl| now.saturating_add(ttl.as_nanos() as u64)),
             };
-            let mut written = part
-                .append_applied_ref(
-                    offset,
-                    &mutation,
-                    &extras,
-                    &producer_id,
-                    1,
-                    seq,
-                    committed_at,
-                    committed_at,
-                )
-                .map(drop);
+            let mut written = part.append_applied_journal(
+                offset,
+                &mutation,
+                &extras,
+                producer_id,
+                1,
+                seq,
+                committed_at,
+                committed_at,
+                journal_request_digest,
+            );
             if written.is_ok() && !self.wal_batch {
                 written = part.write_buffered();
                 if written.is_ok() {
@@ -2974,28 +4589,48 @@ impl Engine {
             if let Err(e) = written {
                 drop(part);
                 if let Some(prev) = prior.restore(new_doc) {
-                    self.payloads.insert(key, prev);
+                    self.payloads.insert(key.clone(), prev);
                 }
                 return Err(durable_write_error(e.to_string()));
+            }
+            if self.wal_batch {
+                // Keep publishing version changes from mid-hold installs and rotations.
+                // The install handle provides a full snapshot before ACK classification.
+                lane.publish_receipt_progress(part.wal_receipt_version());
+            } else {
+                let progress = part.wal_receipt_progress();
+                lane.publish_receipt_progress(progress.version);
+                wal_receipt = Some(progress);
             }
             part.trim(floor);
         }
 
-        self.fan_out(offset, &key, &prepared, &prior, new_doc.as_ref());
+        self.fan_out(
+            offset,
+            &key,
+            &prepared,
+            &prior,
+            new_doc.as_ref(),
+            prev_version,
+        );
 
         if self.sow_index.is_live() {
+            let touch = crate::doc::IndexTouch::from_prior(&prior);
             match &prepared {
                 PreparedMutation::Replace(row) => self.sow_index.update(
-                    &key,
+                    key.as_ref(),
                     Some(&RowDoc {
                         row,
                         doc: new_doc.as_ref().map(|d| d.value.as_ref()),
                     }),
+                    touch,
                 ),
-                _ => self.sow_index.remove(&key),
+                _ => self.sow_index.remove(key.as_ref()),
             }
         }
-        self.state.inner_mut().apply_prepared(offset, prepared);
+        self.state
+            .inner_mut()
+            .apply_prepared_for_broker_discarding_event(offset, prepared);
         // The order costs every write, so it is built only once evictions are near, and in
         // steps that end well before the first.
         if !self.state.inner().eviction_order_ready() && self.near_key_cap() {
@@ -3015,14 +4650,24 @@ impl Engine {
 
         if self.join_right {
             if let Some(feed) = &self.join_feed {
-                feed.record(offset, &key, new_doc.as_ref().map(|d| d.value.as_ref()));
+                feed.record(
+                    offset,
+                    key.as_ref(),
+                    new_doc.as_ref().map(|d| d.value.as_ref()),
+                );
             }
         }
         if self.views_active {
+            self.view_row_preimages.clear();
             let mut changes = self.pull_join_feed(JOIN_ORDERS_PER_COMMIT);
+            if let Some(ref trade) = trade {
+                self.remember_order_view_preimages(trade);
+            } else if removed {
+                self.remember_delete_view_preimages(key.as_ref());
+            }
             let applied = match trade {
                 Some(trade) => self.live_views.apply_order_tracked(offset, trade),
-                None if removed => self.live_views.remove_order(offset, &key),
+                None if removed => self.live_views.remove_order(offset, key.as_ref()),
                 None => Ok(ViewChanges::default()),
             };
             if let Ok(c) = applied {
@@ -3030,17 +4675,20 @@ impl Engine {
             }
             self.fan_out_live_views(offset, &changes, true);
         } else if let Some(build) = &mut self.view_build {
-            if (trade.is_some() || removed) && build.has_passed(&key) {
-                build.apply(offset, &key, trade);
+            if (trade.is_some() || removed) && build.has_passed(key.as_ref()) {
+                build.apply(offset, key.as_ref(), trade);
             }
         }
         if let Some(doc) = new_doc {
-            self.payloads
-                .insert(doc_key.unwrap_or_else(|| key.clone()), doc);
+            self.payloads.insert(key.clone(), doc);
+        } else if removed {
+            self.key_handles.remove(&key);
         }
         match expiration {
-            Some(ttl) if !removed => self.expiry.set(&key, Instant::now() + ttl, offset),
-            _ => self.expiry.cancel(&key),
+            Some(ttl) if !removed => {
+                self.expiry_set(key.as_ref(), Instant::now() + ttl, offset);
+            }
+            _ => self.expiry_cancel(key.as_ref()),
         }
         self.counters.committed.fetch_add(1, Ordering::Relaxed);
         note_ai_publish(
@@ -3050,21 +4698,39 @@ impl Engine {
             payload_bytes,
             self.sow_len() as u64,
         );
-        Ok(Ack::new(AckLevel::Applied, offset, self.receipt_at(offset)))
+        Ok(Ack::new(
+            AckLevel::Applied,
+            offset,
+            self.receipt_at_with_progress(offset, wal_receipt.as_ref()),
+        ))
+    }
+
+    fn notify_viewport_commit(
+        &self,
+        key: &str,
+        new_doc: Option<&StoredDoc>,
+        row_removed: bool,
+        offset: u64,
+    ) {
+        let registry = crate::viewport::global_registry();
+        if !registry.topic_has_feeds(&self.topic_name) {
+            return;
+        }
+        registry.on_commit(&self.topic_name, key, new_doc, row_removed, offset);
     }
 
     fn fan_out(
         &mut self,
         offset: u64,
-        key: &str,
+        key: &Arc<str>,
         prepared: &PreparedMutation,
         prior: &Prior,
         new_doc: Option<&StoredDoc>,
+        prev_version: u64,
     ) {
-        if self.router.is_empty() {
-            return;
-        }
-        let before = self.state.row(key).map(|row| prior.image(row, new_doc));
+        let key_ref = key.clone();
+        let key_str = key.as_ref();
+        let before = self.state.row(key_str).map(|row| prior.image(row, new_doc));
         let after = match prepared {
             PreparedMutation::Replace(row) => Some(RowDoc {
                 row,
@@ -3072,158 +4738,396 @@ impl Engine {
             }),
             _ => None,
         };
-        let mut cands = std::mem::take(&mut self.candidates);
-        self.router
-            .candidates(before.as_ref(), after.as_ref(), &mut cands);
-        if cands.is_empty() {
-            self.candidates = cands;
+        let row_removed = after.is_none();
+        if self.router.is_empty() {
+            self.notify_viewport_commit(key_str, new_doc, row_removed, offset);
             return;
         }
+        let mut cands = std::mem::take(&mut self.candidates);
+        self.router.candidates(
+            before.as_ref(),
+            after.as_ref(),
+            IndexTouch::from_prior(prior),
+            &mut cands,
+        );
+        if cands.is_empty() {
+            self.candidates = cands;
+            self.notify_viewport_commit(key_str, new_doc, row_removed, offset);
+            return;
+        }
+        let direct_live_only = if direct_single_reader_wire_enabled() {
+            self.resolve_direct_live_only_slot(prepared, new_doc)
+        } else {
+            None
+        };
         let removal = match prepared {
             PreparedMutation::Replace(_) => RemovalReason::FilterExit,
             PreparedMutation::Delete { .. } => RemovalReason::Delete,
             PreparedMutation::Expire { .. } => RemovalReason::Expire,
             PreparedMutation::Evict { .. } => RemovalReason::Evict,
         };
-        let key_json = json_string(key);
-        let key_arc: Arc<str> = Arc::from(key);
+        let mut quoted_key: Option<String> = None;
         let mut full_body: Option<Arc<str>> = None;
         let mut delta_cache: Option<Option<Arc<str>>> = None;
-        let prev_version = self.state.inner().versions.get(key).copied();
+        let mut shape_cache = ShapeEncodeCache::default();
         let mut rm_body: Option<Arc<str>> = None;
         let mut now: Option<Instant> = None;
-        let mut cut_image: Option<Option<Preimage>> = None;
-        let mut delivery = Delivery::new(&self.topic_name, &self.counters);
+        let mut cut_image: Option<SharedPreimage> = None;
+        let topic_name = self.topic_name.clone();
+        let counters = self.counters.clone();
+        let mut local_hold = Vec::new();
+        let hold_ref = if self.wal_batch {
+            Some(&mut local_hold)
+        } else {
+            None
+        };
+        let fg = shared_delivery_foreground();
+        let mut delivery = Delivery::new(&topic_name, &counters, hold_ref, fg);
+        let mut conflation_keys: Option<ConflationKeyCache> = None;
+        let mut direct_live_key_buf = JsonKeyEscapeBuf::new();
+        let mut direct_live_key_json: Option<Arc<[u8]>> = None;
         // Subscriptions with one filter share its evaluation.
         let router = &self.router;
-        let matched = cands.iter().flat_map(|&id| {
-            let (filter, slots) = router.predicate(id);
-            let was = before.as_ref().is_some_and(|d| filter.matches_source(d));
+        let amended = prior.amended_keys();
+        for &id in &cands {
+            let filter = router.predicate_filter(id);
+            let reuse = amended.is_some_and(|m| filter.amendment_dependencies_unchanged(m));
             let is = after.as_ref().is_some_and(|d| filter.matches_source(d));
-            let slots = if was || is { slots } else { &[] };
-            slots.iter().map(move |&idx| (idx, was, is))
-        });
-
-        for (idx, was, is) in matched {
-            let Some(slot) = self.slots.get_mut(idx).and_then(|s| s.as_mut()) else {
-                continue;
-            };
-            delivery.eligible += 1;
-            let change = if is {
-                let full = || {
-                    let doc = new_doc.map_or("", |d| &d.text);
-                    upsert_body_raw(offset, &key_json, doc, false)
-                };
-                // A delta is only safe where nothing can replace it before delivery: a
-                // subscription holding latest-by-key gets full rows.
-                let delta_ok =
-                    was && slot.delta && slot.conflate.is_none() && !slot.slow.holds_latest();
-                let delta = if delta_ok {
-                    delta_cache
-                        .get_or_insert_with(|| {
-                            let fields = prior.delta(new_doc?)?;
-                            let prev = prev_version.unwrap_or(0);
-                            Some(delta_body(offset, &key_json, &fields, prev))
-                        })
-                        .clone()
-                } else {
-                    None
-                };
-                match delta {
-                    Some(body) => ChangeBody {
-                        offset,
-                        upsert: true,
-                        delta: true,
-                        body,
-                    },
-                    None => ChangeBody {
-                        offset,
-                        upsert: true,
-                        delta: false,
-                        body: full_body.get_or_insert_with(full).clone(),
-                    },
-                }
+            let was = if reuse {
+                is
             } else {
-                let body = rm_body
-                    .get_or_insert_with(|| remove_body(offset, &key_json, reason_str(removal)))
-                    .clone();
-                ChangeBody {
-                    offset,
-                    upsert: false,
-                    delta: false,
-                    body,
-                }
+                before.as_ref().is_some_and(|d| filter.matches_source(d))
             };
-            let ckey = slot.conflate.as_ref().and_then(|c| {
-                let doc = if is {
-                    after.as_ref().and_then(|d| d.doc)
-                } else {
-                    None
-                };
-                c.options.key_for(&key_arc, doc, is)
-            });
-            if let Some(progress) = slot.snapshot.as_mut() {
-                if progress.overrun.is_some() {
-                    continue;
-                }
-                let mut bytes = held_change_bytes(key, &change);
-                if !progress.covers(key) && !progress.preimages.contains_key(key) {
-                    let image = cut_image.get_or_insert_with(|| {
-                        before.as_ref().map(|b| Preimage {
-                            row: b.base.row.clone(),
-                            doc: prior.stored(new_doc),
-                            version: self.state.inner().versions.get(key).copied().unwrap_or(0),
-                        })
-                    });
-                    bytes += preimage_bytes(key, image.as_ref());
-                    progress.preimages.insert(key.to_string(), image.clone());
-                }
-                let fits = slot.slow.reserve(bytes);
-                if fits {
-                    progress.reserved += bytes;
-                }
-                let waiting = match slot.conflate.as_mut() {
-                    Some(conf) => {
-                        let t = *now.get_or_insert_with(Instant::now);
-                        let ckey = ckey.as_ref().unwrap_or(&key_arc);
-                        if let Some(old) = conf.hold(ckey, &key_arc, change, t) {
-                            let freed = held_change_bytes(key, &old).min(progress.reserved);
-                            progress.reserved -= freed;
-                            slot.slow.release(freed);
-                        }
-                        conf.len()
-                    }
-                    None => {
-                        progress.held.push_back(HeldChange {
-                            key: key_arc.clone(),
-                            change,
-                        });
-                        progress.held.len()
-                    }
-                };
-                let limit = self.snapshot_held_bytes;
-                let overrun = if waiting + progress.preimages.len() > self.snapshot_held_limit {
-                    Some(Overrun::Changes)
-                } else if !fits || (limit > 0 && progress.reserved > limit) {
-                    Some(Overrun::Bytes)
-                } else {
-                    None
-                };
-                if let Some(cause) = overrun {
-                    slot.slow.release(progress.abandon(cause));
-                }
+            if !was && !is {
                 continue;
             }
-            emit_change(
-                slot,
-                &key_arc,
-                ckey.as_ref(),
-                change,
-                &mut now,
-                &mut delivery,
-            );
+            for idx in router.predicate_slots(id) {
+                if self.slots.get(idx).and_then(|s| s.as_ref()).is_none() {
+                    continue;
+                }
+                Self::deliver_fanout_slot(
+                    &mut self.shared_fanout,
+                    &topic_name,
+                    idx,
+                    &mut self.slots,
+                    offset,
+                    key_str,
+                    &key_ref,
+                    was,
+                    is,
+                    prepared,
+                    prior,
+                    new_doc,
+                    after.as_ref(),
+                    prev_version,
+                    removal,
+                    &mut quoted_key,
+                    &mut full_body,
+                    &mut delta_cache,
+                    &mut shape_cache,
+                    &mut rm_body,
+                    &mut now,
+                    &mut cut_image,
+                    &before,
+                    &mut conflation_keys,
+                    &mut delivery,
+                    self.snapshot_held_limit,
+                    self.snapshot_held_bytes,
+                    direct_live_only,
+                    &mut direct_live_key_json,
+                    &mut direct_live_key_buf,
+                );
+            }
         }
         self.candidates = cands;
+        self.shared_fanout.seal_open_block(false);
+        flush_all_shared_fanout_slots(
+            &mut self.shared_fanout,
+            &topic_name,
+            &mut self.slots,
+            &mut delivery,
+        );
+        let tick_more = delivery.tick_continuation;
+        crate::stage_trace::g_note_fan_out_enqueued(
+            &self.topic_name,
+            offset,
+            delivery.enqueued > 0,
+        );
+        drop(delivery);
+        if tick_more {
+            self.note_timer_schedule_change();
+        }
+        if self.wal_batch {
+            crate::subscriber_delivery::WireQueueLane::merge_touch_lanes(
+                &mut self.hold_wire_lanes,
+                &local_hold,
+            );
+        }
+        self.notify_viewport_commit(key_str, new_doc, row_removed, offset);
+    }
+
+    fn slot_direct_live_upsert_dynamic(slot: &SubSlot, topic_name: &str) -> bool {
+        if is_protected_topic(topic_name) || is_quote_topic(topic_name) {
+            return false;
+        }
+        if !slot.filter.is_match_all()
+            || slot.select.is_some()
+            || slot.conflate.is_some()
+            || slot.delta
+            || slot.snapshot.is_some()
+        {
+            return false;
+        }
+        if slot.slow.catchup_len() > 0 || slot.slow.backlog_len() > 0 {
+            return false;
+        }
+        slot.sink.is_some()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn deliver_fanout_slot(
+        fanout: &mut SharedOrderedFanout,
+        topic_name: &str,
+        slot_idx: usize,
+        slots: &mut [Option<SubSlot>],
+        offset: u64,
+        key: &str,
+        key_ref: &Arc<str>,
+        was: bool,
+        is: bool,
+        _prepared: &PreparedMutation,
+        prior: &Prior,
+        new_doc: Option<&StoredDoc>,
+        after: Option<&RowDoc<'_>>,
+        prev_version: u64,
+        removal: RemovalReason,
+        quoted_key: &mut Option<String>,
+        full_body: &mut Option<Arc<str>>,
+        delta_cache: &mut Option<Option<Arc<str>>>,
+        shape_cache: &mut ShapeEncodeCache,
+        rm_body: &mut Option<Arc<str>>,
+        now: &mut Option<Instant>,
+        cut_image: &mut Option<SharedPreimage>,
+        before: &Option<crate::doc::PriorImage<'_>>,
+        conflation_keys: &mut Option<ConflationKeyCache>,
+        delivery: &mut Delivery<'_>,
+        snapshot_held_limit: usize,
+        snapshot_held_bytes: usize,
+        direct_live_only: Option<usize>,
+        direct_live_key_json: &mut Option<Arc<[u8]>>,
+        direct_live_key_buf: &mut JsonKeyEscapeBuf,
+    ) {
+        let Some(slot) = slots[slot_idx].as_mut() else {
+            return;
+        };
+        delivery.eligible += 1;
+        let change = if is {
+            // A delta is only safe where nothing can replace it before delivery: a
+            // subscription holding latest-by-key gets full rows.
+            let delta_ok =
+                was && slot.delta && slot.conflate.is_none() && !slot.slow.holds_latest();
+            let mut delta_body_cached = None;
+            if delta_ok {
+                if let Some(doc) = new_doc {
+                    let qk = quoted_key.get_or_insert_with(|| json_string(key));
+                    if let Some(sel) = &slot.select {
+                        let shape = slot.select_shape;
+                        delta_body_cached = shape_cache.get(shape, true).or_else(|| {
+                            let body = delta_body_for_subscription(
+                                offset,
+                                qk,
+                                prior,
+                                doc,
+                                prev_version,
+                                Some(sel),
+                            );
+                            if let Some(ref b) = body {
+                                shape_cache.put(shape, true, b.clone());
+                            }
+                            body
+                        });
+                    } else if delta_cache.is_none() {
+                        *delta_cache = Some(delta_body_for_subscription(
+                            offset,
+                            qk,
+                            prior,
+                            doc,
+                            prev_version,
+                            None,
+                        ));
+                    }
+                    if delta_body_cached.is_none() && slot.select.is_none() {
+                        delta_body_cached = delta_cache.as_ref().and_then(|cached| cached.clone());
+                    }
+                }
+            }
+            if let Some(body) = delta_body_cached {
+                ChangeBody {
+                    offset,
+                    upsert: true,
+                    delta: true,
+                    body,
+                }
+            } else if direct_live_only == Some(slot_idx) && slot.select.is_none() {
+                if let Some(sink) = slot.sink.as_ref() {
+                    if slot.outbound.has_room_reserving(topic_name, sink, 0) {
+                        let doc = new_doc.expect("direct live upsert");
+                        let key_json = direct_live_key_json
+                            .get_or_insert_with(|| key_json_wire(key, direct_live_key_buf));
+                        let dseq = slot.dseq;
+                        slot.dseq += 1;
+                        let frame = OutFrame::direct_live_upsert(
+                            slot.wire.clone(),
+                            dseq,
+                            offset,
+                            key_ref.clone(),
+                            key_json.clone(),
+                            doc.text.clone(),
+                        );
+                        deliver(slot, frame, delivery);
+                        delivery
+                            .counters
+                            .direct_single_reader
+                            .emitted
+                            .fetch_add(1, Ordering::Relaxed);
+                        return;
+                    }
+                    delivery
+                        .counters
+                        .direct_single_reader
+                        .fallback_queue_full
+                        .fetch_add(1, Ordering::Relaxed);
+                } else {
+                    delivery
+                        .counters
+                        .direct_single_reader
+                        .fallback_not_caught_up_or_backlog
+                        .fetch_add(1, Ordering::Relaxed);
+                }
+                let doc = new_doc.map_or("", |d| &d.text);
+                let qk = quoted_key.get_or_insert_with(|| json_string(key));
+                ChangeBody {
+                    offset,
+                    upsert: true,
+                    delta: false,
+                    body: full_body
+                        .get_or_insert_with(|| upsert_body_raw(offset, qk, doc, false))
+                        .clone(),
+                }
+            } else {
+                let doc = new_doc.map_or("", |d| &d.text);
+                let qk = quoted_key.get_or_insert_with(|| json_string(key));
+                ChangeBody {
+                    offset,
+                    upsert: true,
+                    delta: false,
+                    body: if let Some(sel) = &slot.select {
+                        let doc = new_doc.expect("upsert change");
+                        let shape = slot.select_shape;
+                        shape_cache.get(shape, false).unwrap_or_else(|| {
+                            let projected = sel.project_text(doc);
+                            let body = upsert_body_raw(offset, qk, &projected, false);
+                            shape_cache.put(shape, false, body.clone());
+                            body
+                        })
+                    } else {
+                        full_body
+                            .get_or_insert_with(|| upsert_body_raw(offset, qk, doc, false))
+                            .clone()
+                    },
+                }
+            }
+        } else {
+            let body = rm_body
+                .get_or_insert_with(|| {
+                    let qk = quoted_key.get_or_insert_with(|| json_string(key));
+                    remove_body(offset, qk, reason_str(removal))
+                })
+                .clone();
+            ChangeBody {
+                offset,
+                upsert: false,
+                delta: false,
+                body,
+            }
+        };
+        let ckey = slot.conflate.as_ref().and_then(|c| {
+            let doc = if is { after.and_then(|d| d.doc) } else { None };
+            let cache_key = (c.options.paths_id, is, key_ref.clone());
+            let map = conflation_keys.get_or_insert_with(HashMap::new);
+            if let Some(hit) = map.get(&cache_key) {
+                return Some(hit.clone());
+            }
+            let computed = c.options.key_for(key_ref, doc, is)?;
+            map.insert(cache_key, computed.clone());
+            Some(computed)
+        });
+        if let Some(progress) = slot.snapshot.as_mut() {
+            if progress.overrun.is_some() {
+                return;
+            }
+            let mut bytes = held_change_bytes(key, &change);
+            if !progress.covers(key) && !progress.preimages.contains_key(key) {
+                let image = cut_image
+                    .get_or_insert_with(|| {
+                        Arc::new(before.as_ref().map(|b| {
+                            make_cut_preimage(b.base.row, prior, new_doc, prev_version)
+                                .expect("cut image with row")
+                        }))
+                    })
+                    .clone();
+                bytes += preimage_bytes(key, image.as_ref().as_ref());
+                progress.preimages.insert(key_ref.clone(), image);
+            }
+            let fits = slot.slow.reserve(bytes);
+            if fits {
+                progress.reserved += bytes;
+            }
+            let waiting = match slot.conflate.as_mut() {
+                Some(conf) => {
+                    let t = *now.get_or_insert_with(Instant::now);
+                    let ckey = ckey.as_ref().unwrap_or(key_ref);
+                    if let Some(old) = conf.hold(ckey, key_ref, change, t) {
+                        let freed = held_change_bytes(key, &old).min(progress.reserved);
+                        progress.reserved -= freed;
+                        slot.slow.release(freed);
+                    }
+                    conf.len()
+                }
+                None => {
+                    progress.held.push_back(HeldChange {
+                        key: key_ref.clone(),
+                        change,
+                    });
+                    progress.held.len()
+                }
+            };
+            let overrun = if waiting + progress.preimages.len() > snapshot_held_limit {
+                Some(Overrun::Changes)
+            } else if !fits || (snapshot_held_bytes > 0 && progress.reserved > snapshot_held_bytes)
+            {
+                Some(Overrun::Bytes)
+            } else {
+                None
+            };
+            if let Some(cause) = overrun {
+                slot.slow.release(progress.abandon(cause));
+            }
+            return;
+        }
+        let _ = &slot;
+        if try_emit_shared_change(
+            fanout, topic_name, slot_idx, slots, key_ref, &change, delivery,
+        ) {
+            return;
+        }
+        if fanout_mode() != FanoutMode::Disabled {
+            fanout.bump_block_generation();
+        }
+        let Some(slot) = slots[slot_idx].as_mut() else {
+            return;
+        };
+        emit_change(slot, key_ref, ckey.as_ref(), change, now, delivery);
     }
 
     fn apply_retention_bounds(&mut self) {
@@ -3248,13 +5152,23 @@ impl Engine {
     fn fan_out_live_views(&mut self, offset: u64, changes: &ViewChanges, committed: bool) {
         if self.view_slots.is_empty() {
             self.live_views.grouped.drop_image();
+            self.view_row_preimages.clear();
             return;
         }
         let join_wm = self.live_views.join.published_watermark();
+        let offset_digits = shared_u64_digits(offset);
+        let watermark_digits = shared_u64_digits(join_wm);
         let mut grouped_sum: Option<Arc<LazyChecksum>> = None;
-        let mut join_bodies: Option<Vec<ViewDelta>> = None;
-        let mut group_bodies: Option<Vec<ViewDelta>> = None;
-        let mut delivery = Delivery::new(&self.topic_name, &self.counters);
+        let mut encode_cache = ViewCutEncodeCache::default();
+        let preimages = std::mem::take(&mut self.view_row_preimages);
+        let mut local_hold = Vec::new();
+        let hold_ref = if self.wal_batch {
+            Some(&mut local_hold)
+        } else {
+            None
+        };
+        let fg = shared_delivery_foreground();
+        let mut delivery = Delivery::new(&self.topic_name, &self.counters, hold_ref, fg);
         for &idx in &self.view_slots {
             let Some(slot) = self.slots.get_mut(idx).and_then(|s| s.as_mut()) else {
                 continue;
@@ -3263,54 +5177,57 @@ impl Engine {
             if !join && !committed && changes.groups.is_empty() {
                 continue;
             }
-            let bodies = if join {
-                join_bodies.get_or_insert_with(|| {
-                    let rows = self.live_views.join.joined();
-                    changes
-                        .joined
-                        .iter()
-                        .map(|k| {
-                            view_delta(offset, k.clone(), rows.get(k).map(|r| joined_row_doc(r)))
-                        })
-                        .collect()
-                })
+            let filter_key = Arc::from(slot.filter.source());
+            let marker = if join {
+                for k in &changes.joined {
+                    let key = Arc::from(k.as_str());
+                    let new_doc = self
+                        .live_views
+                        .join
+                        .joined()
+                        .get(k)
+                        .map(|r| joined_row_doc(r));
+                    let old_doc = preimages.get(&key).and_then(|d| d.as_ref());
+                    deliver_view_row_change(
+                        slot,
+                        &filter_key,
+                        offset,
+                        key,
+                        old_doc,
+                        new_doc.as_ref(),
+                        &mut encode_cache,
+                        &mut delivery,
+                    );
+                }
+                OutFrame::view_join_marker(
+                    slot.sid_json.clone(),
+                    slot.delivery_sid.clone(),
+                    slot.epoch,
+                    slot.dseq,
+                    offset_digits.clone(),
+                    watermark_digits.clone(),
+                )
             } else {
-                group_bodies.get_or_insert_with(|| {
-                    let grouped = &self.live_views.grouped;
-                    changes
-                        .groups
-                        .iter()
-                        .map(|g| {
-                            view_delta(
-                                offset,
-                                group_row_key(g),
-                                grouped.group(g).map(|a| group_row_doc(g, &a)),
-                            )
-                        })
-                        .collect()
-                })
-            };
-            for (upsert, key, body) in bodies.iter() {
-                let change = ChangeBody {
-                    offset,
-                    upsert: *upsert,
-                    delta: false,
-                    body: body.clone(),
-                };
-                let frame = change_frame(slot, slot.dseq, change, key.clone());
-                slot.dseq += 1;
-                deliver(slot, frame, &mut delivery);
-            }
-            let frame = if join {
-                OutFrame::from_value(&json!({
-                    "op": "VIEW_JOIN",
-                    "sid": slot.sid,
-                    "epoch": slot.epoch,
-                    "dseq": slot.dseq.to_string(),
-                    "watermark": join_wm.to_string(),
-                    "offset": offset.to_string(),
-                }))
-            } else {
+                for g in &changes.groups {
+                    let row_key = group_row_key(g);
+                    let key = Arc::from(row_key.as_str());
+                    let new_doc = self
+                        .live_views
+                        .grouped
+                        .group(g)
+                        .map(|a| group_row_doc(g, &a));
+                    let old_doc = preimages.get(&key).and_then(|d| d.as_ref());
+                    deliver_view_row_change(
+                        slot,
+                        &filter_key,
+                        offset,
+                        key,
+                        old_doc,
+                        new_doc.as_ref(),
+                        &mut encode_cache,
+                        &mut delivery,
+                    );
+                }
                 let sum = grouped_sum.get_or_insert_with(|| {
                     let sum = if self.live_views.grouped.is_small() {
                         self.live_views.grouped.drop_image();
@@ -3320,19 +5237,122 @@ impl Engine {
                     };
                     Arc::new(sum)
                 });
-                OutFrame::checksummed(
+                OutFrame::view_grouped_marker(
                     sum.clone(),
-                    &json!({
-                        "op": "VIEW_GROUPED",
-                        "sid": slot.sid,
-                        "epoch": slot.epoch,
-                        "dseq": slot.dseq.to_string(),
-                        "offset": offset.to_string(),
-                    }),
+                    slot.sid_json.clone(),
+                    slot.delivery_sid.clone(),
+                    slot.epoch,
+                    slot.dseq,
+                    offset_digits.clone(),
                 )
             };
             slot.dseq += 1;
-            deliver(slot, frame, &mut delivery);
+            deliver(slot, marker, &mut delivery);
+        }
+        let tick_more = delivery.tick_continuation;
+        drop(delivery);
+        if tick_more {
+            self.note_timer_schedule_change();
+        }
+        if self.wal_batch {
+            crate::subscriber_delivery::WireQueueLane::merge_touch_lanes(
+                &mut self.hold_wire_lanes,
+                &local_hold,
+            );
+        }
+    }
+
+    /// Row preimages are needed only when a live view subscriber applies a filter
+    /// predicate (FILTER_EXIT correctness); unfiltered subscribers compare new docs alone.
+    fn live_view_subscribers_need_row_preimages(&self) -> bool {
+        self.view_slots.iter().any(|&idx| {
+            self.slots
+                .get(idx)
+                .and_then(|s| s.as_ref())
+                .is_some_and(|slot| !slot.filter.is_match_all())
+        })
+    }
+
+    fn remember_view_row(&mut self, key: Arc<str>, doc: Option<Value>) {
+        use std::collections::hash_map::Entry;
+        match self.view_row_preimages.entry(key) {
+            Entry::Vacant(e) => {
+                e.insert(doc);
+            }
+            Entry::Occupied(_) => {}
+        }
+    }
+
+    fn remember_all_joined_view_rows(&mut self) {
+        let rows: Vec<(String, Value)> = self
+            .live_views
+            .join
+            .joined()
+            .iter()
+            .map(|(k, row)| (k.clone(), joined_row_doc(row)))
+            .collect();
+        for (k, doc) in rows {
+            self.remember_view_row(Arc::from(k.as_str()), Some(doc));
+        }
+    }
+
+    fn remember_order_view_preimages(&mut self, trade: &TradeOrder) {
+        if let Some(old_g) = self.live_views.grouped.group_of(&trade.order_key) {
+            let g = old_g.clone();
+            let key = Arc::from(group_row_key(&g).as_str());
+            self.remember_view_row(
+                key,
+                self.live_views
+                    .grouped
+                    .group(&g)
+                    .map(|a| group_row_doc(&g, &a)),
+            );
+        }
+        if !trade.deleted {
+            let g = GroupKey {
+                desk: trade.desk.clone(),
+                currency: trade.currency.clone(),
+            };
+            let key = Arc::from(group_row_key(&g).as_str());
+            self.remember_view_row(
+                key,
+                self.live_views
+                    .grouped
+                    .group(&g)
+                    .map(|a| group_row_doc(&g, &a)),
+            );
+        }
+        let key = Arc::from(trade.order_key.as_str());
+        self.remember_view_row(
+            key,
+            self.live_views
+                .join
+                .joined()
+                .get(&trade.order_key)
+                .map(|r| joined_row_doc(r)),
+        );
+    }
+
+    fn remember_delete_view_preimages(&mut self, order_key: &str) {
+        let key = Arc::from(order_key);
+        self.remember_view_row(
+            key,
+            self.live_views
+                .join
+                .joined()
+                .get(order_key)
+                .map(|r| joined_row_doc(r)),
+        );
+        if let Some(old_g) = self.live_views.grouped.group_of(order_key) {
+            let g = old_g.clone();
+            let gkey = Arc::from(group_row_key(&g).as_str());
+            self.remember_view_row(
+                gkey,
+                self.live_views
+                    .grouped
+                    .group(&g)
+                    .map(|a| group_row_doc(&g, &a)),
+            );
         }
     }
 
@@ -3360,27 +5380,143 @@ impl Engine {
         } else {
             self.live_views
                 .grouped
-                .group_aggs()
-                .into_iter()
-                .map(|(g, a)| (group_row_key(&g), RowData::Group(g, a)))
+                .groups_in_order()
+                .map(|(g, a)| (group_row_key(g), RowData::Group(g.clone(), a)))
                 .collect()
         }
     }
 }
 
-/// One view row change: (upsert, key, spliced body).
-type ViewDelta = (bool, Arc<str>, Arc<str>);
+const VIEW_CUT_ENCODE_BYTE_CAP: usize = 256 * 1024;
 
-fn view_delta(offset: u64, key: String, doc: Option<Value>) -> ViewDelta {
-    let key_json = json_string(&key);
-    match doc {
-        Some(doc) => (
-            true,
-            key.into(),
-            upsert_body(offset, &key_json, &doc, false),
-        ),
-        None => (false, key.into(), remove_body(offset, &key_json, "VIEW")),
+#[derive(Debug, Default)]
+struct ViewCutEncodeCache {
+    bytes: usize,
+    bodies: HashMap<ViewBodyKey, Arc<str>>,
+}
+
+#[derive(Debug, Clone, Hash, PartialEq, Eq)]
+struct ViewBodyKey {
+    filter: Arc<str>,
+    row_key: Arc<str>,
+    upsert: bool,
+    remove_reason: &'static str,
+}
+
+#[cfg(test)]
+thread_local! {
+    static VIEW_BODY_ENCODE_COUNT: RefCell<usize> = const { RefCell::new(0) };
+}
+
+#[cfg(test)]
+fn reset_view_body_encode_count() -> usize {
+    VIEW_BODY_ENCODE_COUNT.with(|n| {
+        let prev = *n.borrow();
+        *n.borrow_mut() = 0;
+        prev
+    })
+}
+
+#[cfg(test)]
+fn note_view_body_encode() {
+    VIEW_BODY_ENCODE_COUNT.with(|n| *n.borrow_mut() += 1);
+}
+
+impl ViewCutEncodeCache {
+    fn body_for(
+        &mut self,
+        filter_key: &Arc<str>,
+        row_key: &Arc<str>,
+        upsert: bool,
+        remove_reason: &'static str,
+        encode: impl FnOnce() -> Arc<str>,
+    ) -> Arc<str> {
+        let cache_key = ViewBodyKey {
+            filter: filter_key.clone(),
+            row_key: row_key.clone(),
+            upsert,
+            remove_reason,
+        };
+        if let Some(hit) = self.bodies.get(&cache_key) {
+            return hit.clone();
+        }
+        #[cfg(test)]
+        note_view_body_encode();
+        let body = encode();
+        let add = body.len();
+        if self.bytes.saturating_add(add) <= VIEW_CUT_ENCODE_BYTE_CAP {
+            self.bytes += add;
+            self.bodies.insert(cache_key, body.clone());
+        }
+        body
     }
+}
+
+enum ViewRowEmit {
+    Upsert(Value),
+    Remove(&'static str),
+}
+
+fn view_row_emit(
+    filter: &Filter,
+    old_doc: Option<&Value>,
+    new_doc: Option<&Value>,
+) -> Option<ViewRowEmit> {
+    let was = old_doc.is_some_and(|d| view_filter::view_row_matches(filter, d));
+    let is = new_doc.is_some_and(|d| view_filter::view_row_matches(filter, d));
+    match (was, is) {
+        (false, false) => None,
+        (true, false) => Some(ViewRowEmit::Remove(if new_doc.is_some() {
+            reason_str(RemovalReason::FilterExit)
+        } else {
+            "VIEW"
+        })),
+        (_, true) => Some(ViewRowEmit::Upsert(new_doc.expect("member row").clone())),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn deliver_view_row_change(
+    slot: &mut SubSlot,
+    filter_key: &Arc<str>,
+    offset: u64,
+    key: Arc<str>,
+    old_doc: Option<&Value>,
+    new_doc: Option<&Value>,
+    encode_cache: &mut ViewCutEncodeCache,
+    delivery: &mut Delivery<'_>,
+) {
+    let Some(emit) = view_row_emit(&slot.filter, old_doc, new_doc) else {
+        return;
+    };
+    let key_json = json_string(key.as_ref());
+    let change = match emit {
+        ViewRowEmit::Upsert(doc) => {
+            let body = encode_cache.body_for(filter_key, &key, true, "", || {
+                upsert_body(offset, &key_json, &doc, false)
+            });
+            ChangeBody {
+                offset,
+                upsert: true,
+                delta: false,
+                body,
+            }
+        }
+        ViewRowEmit::Remove(reason) => {
+            let body = encode_cache.body_for(filter_key, &key, false, reason, || {
+                remove_body(offset, &key_json, reason)
+            });
+            ChangeBody {
+                offset,
+                upsert: false,
+                delta: false,
+                body,
+            }
+        }
+    };
+    let frame = change_frame(slot, slot.dseq, change, key);
+    slot.dseq += 1;
+    deliver(slot, frame, delivery);
 }
 
 /// `view:join*` subscriptions receive the joined rows; other `view:*` the grouped rows.
@@ -3416,6 +5552,292 @@ fn joined_row_doc(row: &JoinedOrder) -> Value {
     })
 }
 
+fn try_emit_shared_change(
+    fanout: &mut SharedOrderedFanout,
+    topic_name: &str,
+    idx: usize,
+    slots: &mut [Option<SubSlot>],
+    key: &Arc<str>,
+    change: &ChangeBody,
+    delivery: &mut Delivery<'_>,
+) -> bool {
+    let mode = fanout_mode();
+    if mode == FanoutMode::Disabled {
+        return false;
+    }
+    let Some(slot) = slots[idx].as_ref() else {
+        return false;
+    };
+    if !slot.fanout_eligible {
+        fanout.bump_block_generation();
+        return false;
+    }
+    let snap = slot.snapshot.is_some();
+    let confl = slot.conflate.is_some();
+    let sel = slot.select.is_some();
+    let delta = slot.delta;
+    let catchup = slot.slow.catchup_len();
+    let backlog = slot.slow.backlog_len();
+    let policy = slot.slow.policy;
+    let wire_gen = slot.wire_gen;
+    let dseq = slot.dseq;
+    if !matches!(slot.sink.as_ref(), Some(DeliverySink::WireQueue(_)))
+        || snap
+        || confl
+        || sel
+        || delta
+        || catchup > 0
+        || backlog > 0
+        || !policy_is_non_lossy(policy)
+    {
+        if let Some(slot) = slots[idx].as_mut() {
+            slot.fanout_eligible = false;
+        }
+        fanout.bump_block_generation();
+        return false;
+    }
+    let Some(sink) = slot.sink.as_ref() else {
+        return false;
+    };
+    #[cfg(test)]
+    crate::shared_ordered_fanout::fanout_test_hooks::note_capacity_probe();
+    if !slot.outbound.has_room_reserving(topic_name, sink, 0) {
+        return false;
+    }
+    if mode == FanoutMode::Shadow {
+        if let Some(slot) = slots[idx].as_ref() {
+            fanout.record_shadow(&slot.sid, wire_gen, slot.epoch, dseq, change);
+        }
+        return false;
+    }
+    if let Some(slot) = slots[idx].as_mut() {
+        slot.dseq += 1;
+    }
+    let entry = SharedChangeEntry::from_change(change, key.clone());
+    let entry_idx = if fanout
+        .open_last_entry()
+        .is_some_and(|e| e.offset == entry.offset && e.key == entry.key)
+    {
+        fanout.open_entry_count().saturating_sub(1)
+    } else {
+        fanout.push_open_entry(entry)
+    };
+    fanout.begin_open_admission(idx, entry_idx, dseq, wire_gen);
+    flush_shared_fanout_slot(fanout, topic_name, idx, slots, delivery);
+    true
+}
+
+fn flush_all_shared_fanout_slots(
+    fanout: &mut SharedOrderedFanout,
+    topic_name: &str,
+    slots: &mut [Option<SubSlot>],
+    delivery: &mut Delivery<'_>,
+) {
+    if fanout.skip_idle_flush() {
+        #[cfg(test)]
+        crate::shared_ordered_fanout::fanout_test_hooks::note_flush_sweep_skipped();
+        fanout.finish_flush_sweep();
+        return;
+    }
+    #[cfg(test)]
+    crate::shared_ordered_fanout::fanout_test_hooks::note_flush_index_collect();
+    let indices: Vec<_> = fanout.slots.keys().copied().collect();
+    for idx in indices {
+        flush_shared_fanout_slot(fanout, topic_name, idx, slots, delivery);
+    }
+    fanout.finish_flush_sweep();
+}
+
+fn flush_shared_fanout_slot(
+    fanout: &mut SharedOrderedFanout,
+    topic_name: &str,
+    idx: usize,
+    slots: &mut [Option<SubSlot>],
+    delivery: &mut Delivery<'_>,
+) {
+    let wire_gen = match slots[idx].as_ref() {
+        Some(s) => s.wire_gen,
+        None => {
+            fanout.invalidate_slot(idx);
+            return;
+        }
+    };
+    fanout.seal_slot_open(idx);
+    loop {
+        let Some(range) = fanout.peek_range(idx, wire_gen) else {
+            break;
+        };
+        let span = range.end.saturating_sub(range.start);
+        if span == 0 {
+            fanout.pop_range(idx);
+            continue;
+        }
+        let sent = if shared_fanout_range_lease_enabled() {
+            handoff_fanout_shared_range(fanout, topic_name, idx, slots, &range, delivery)
+        } else {
+            let mut batch: Vec<(SharedChangeEntry, u64)> = Vec::with_capacity(span as usize);
+            for i in range.start..range.end {
+                let Some(entry) = fanout.resolve_range_entry(&range, i) else {
+                    break;
+                };
+                let dseq = range.base_dseq + (i - range.start) as u64;
+                batch.push((entry, dseq));
+            }
+            handoff_fanout_batch(fanout, topic_name, idx, slots, &batch, delivery)
+        };
+        if sent == 0 {
+            break;
+        }
+        if sent as u16 >= span {
+            fanout.pop_range(idx);
+        } else {
+            fanout.advance_range(idx, sent as u16);
+            break;
+        }
+    }
+}
+
+fn handoff_fanout_shared_range(
+    fanout: &mut SharedOrderedFanout,
+    topic_name: &str,
+    idx: usize,
+    slots: &mut [Option<SubSlot>],
+    range: &crate::shared_ordered_fanout::FanoutRange,
+    delivery: &mut Delivery<'_>,
+) -> usize {
+    let Some(slot) = slots[idx].as_ref() else {
+        return 0;
+    };
+    let Some(sink) = slot.sink.as_ref() else {
+        return 0;
+    };
+    if range.wire_gen != slot.wire_gen {
+        if let Some(slot) = slots[idx].as_mut() {
+            slot.fanout_eligible = false;
+        }
+        return 0;
+    }
+    if !slot.outbound.has_room_reserving(topic_name, sink, 0) {
+        return 0;
+    }
+    let wire = slot.wire.clone();
+    let Some(block) = fanout.block_for_range(range) else {
+        return handoff_fanout_legacy_slice(fanout, topic_name, idx, slots, range, delivery);
+    };
+    let item = SharedFanoutRangeItem::new(
+        block,
+        range.start,
+        range.end,
+        range.base_dseq,
+        range.wire_gen,
+        wire,
+    );
+    let logical = item.logical_frames();
+    let lane = match sink {
+        DeliverySink::WireQueue(lane) => lane.clone(),
+        _ => return handoff_fanout_legacy_slice(fanout, topic_name, idx, slots, range, delivery),
+    };
+    if lane.free_admission_slots(0) < logical {
+        return handoff_fanout_partial_legacy(fanout, topic_name, idx, slots, range, delivery, 0);
+    }
+    let resume_offset = item.last_admitted_offset();
+    let send = {
+        let Some(sink) = slots[idx].as_ref().and_then(|s| s.sink.as_ref()) else {
+            return 0;
+        };
+        delivery.note_sink(sink);
+        match sink.try_send_shared_range(item) {
+            Ok(()) => {
+                let depth = sink.logical_queue_depth() as u64;
+                delivery.depth = delivery.depth.max(Some(depth));
+                true
+            }
+            Err(_) => false,
+        }
+    };
+    if send {
+        delivery.enqueued += logical as u64;
+        if let Some(offset) = resume_offset {
+            if let Some(slot) = slots[idx].as_mut() {
+                if let Some(sink) = slot.sink.as_ref() {
+                    slot.slow.note_shared_range_admitted(sink, offset);
+                }
+            }
+        }
+        logical
+    } else {
+        handoff_fanout_partial_legacy(fanout, topic_name, idx, slots, range, delivery, 0)
+    }
+}
+
+fn handoff_fanout_legacy_slice(
+    fanout: &mut SharedOrderedFanout,
+    topic_name: &str,
+    idx: usize,
+    slots: &mut [Option<SubSlot>],
+    range: &crate::shared_ordered_fanout::FanoutRange,
+    delivery: &mut Delivery<'_>,
+) -> usize {
+    let mut batch: Vec<(SharedChangeEntry, u64)> = Vec::new();
+    for i in range.start..range.end {
+        let Some(entry) = fanout.resolve_range_entry(range, i) else {
+            break;
+        };
+        let dseq = range.base_dseq + (i - range.start) as u64;
+        batch.push((entry, dseq));
+    }
+    handoff_fanout_batch(fanout, topic_name, idx, slots, &batch, delivery)
+}
+
+fn handoff_fanout_partial_legacy(
+    fanout: &mut SharedOrderedFanout,
+    topic_name: &str,
+    idx: usize,
+    slots: &mut [Option<SubSlot>],
+    range: &crate::shared_ordered_fanout::FanoutRange,
+    delivery: &mut Delivery<'_>,
+    skip: u16,
+) -> usize {
+    let mut batch: Vec<(SharedChangeEntry, u64)> = Vec::new();
+    for i in range.start.saturating_add(skip)..range.end {
+        let Some(entry) = fanout.resolve_range_entry(range, i) else {
+            break;
+        };
+        let dseq = range.base_dseq + (i - range.start) as u64;
+        batch.push((entry, dseq));
+    }
+    handoff_fanout_batch(fanout, topic_name, idx, slots, &batch, delivery)
+}
+
+fn handoff_fanout_batch(
+    _fanout: &mut SharedOrderedFanout,
+    topic_name: &str,
+    idx: usize,
+    slots: &mut [Option<SubSlot>],
+    batch: &[(SharedChangeEntry, u64)],
+    delivery: &mut Delivery<'_>,
+) -> usize {
+    let mut sent = 0;
+    for (entry, dseq) in batch {
+        let Some(slot) = slots[idx].as_mut() else {
+            break;
+        };
+        let Some(sink) = slot.sink.as_ref() else {
+            break;
+        };
+        if !slot.outbound.has_room_reserving(topic_name, sink, 0) {
+            break;
+        }
+        let wire = slot.wire.clone();
+        let frame = entry
+            .to_change_body()
+            .into_frame_wire(&wire, *dseq, entry.key.clone());
+        deliver(slot, frame, delivery);
+        sent += 1;
+    }
+    sent
+}
+
 /// Deliver one change to a live subscription (through its conflation window, if any).
 #[allow(clippy::too_many_arguments)]
 fn emit_change(
@@ -3428,6 +5850,17 @@ fn emit_change(
 ) {
     if let Some(conf) = slot.conflate.as_mut() {
         let t = *now.get_or_insert_with(Instant::now);
+        if change_is_critical(
+            &change,
+            slot.conflation_scope,
+            slot.critical_predicate.as_ref(),
+        ) {
+            let dseq = slot.dseq;
+            slot.dseq += 1;
+            let frame = change_frame(slot, dseq, change, key.clone()).with_priority(true);
+            deliver(slot, frame, delivery);
+            return;
+        }
         conf.hold(ckey.unwrap_or(key), key, change, t);
         flush_conflated(slot, t, CONFLATED_PER_COMMIT, delivery);
         return;
@@ -3439,7 +5872,7 @@ fn emit_change(
 }
 
 fn change_frame(slot: &SubSlot, dseq: u64, change: ChangeBody, key: Arc<str>) -> OutFrame {
-    change.into_frame(&slot.sid_json, slot.epoch, dseq, key)
+    change.into_frame_wire(&slot.wire, dseq, key)
 }
 
 /// Frames offered to subscribers for one commit, tick or scan. Counters that only describe
@@ -3451,22 +5884,53 @@ struct Delivery<'a> {
     enqueued: u64,
     /// Deepest session queue seen, in frames.
     depth: Option<u64>,
+    wire_flush: Vec<Arc<crate::subscriber_delivery::WireQueueLane>>,
+    /// When set, defer a forced lane seal until the owner hold ends (WAL batch).
+    hold_wire_lanes: Option<&'a mut Vec<Arc<crate::subscriber_delivery::WireQueueLane>>>,
+    /// Shared old-work budget for one owner hold (issue #129).
+    foreground: Option<DrainBudget>,
+    tick_continuation: bool,
 }
 
 impl<'a> Delivery<'a> {
-    fn new(topic: &'a str, counters: &'a Counters) -> Self {
+    fn new(
+        topic: &'a str,
+        counters: &'a Counters,
+        hold_wire_lanes: Option<&'a mut Vec<Arc<crate::subscriber_delivery::WireQueueLane>>>,
+        foreground: Option<DrainBudget>,
+    ) -> Self {
         Self {
             topic,
             counters,
             eligible: 0,
             enqueued: 0,
             depth: None,
+            wire_flush: Vec::new(),
+            hold_wire_lanes,
+            foreground,
+            tick_continuation: false,
+        }
+    }
+
+    fn note_sink(&mut self, sink: &DeliverySink) {
+        if let Some(lane) = sink.wire_queue_lane() {
+            if !self.wire_flush.iter().any(|l| Arc::ptr_eq(l, lane)) {
+                self.wire_flush.push(lane.clone());
+            }
         }
     }
 }
 
 impl Drop for Delivery<'_> {
     fn drop(&mut self) {
+        // Always force-seal staged frames so subscribers see them during an open WAL hold;
+        // deferring until `end_wal_batch` inflated durable tail latency (issue #148 / D1).
+        for lane in &self.wire_flush {
+            lane.flush_staged(true);
+        }
+        if let Some(hold) = &mut self.hold_wire_lanes {
+            crate::subscriber_delivery::WireQueueLane::merge_touch_lanes(hold, &self.wire_flush);
+        }
         let add = |counter: &AtomicU64, n: u64| {
             if n > 0 {
                 counter.fetch_add(n, Ordering::Relaxed);
@@ -3484,11 +5948,18 @@ fn deliver(slot: &mut SubSlot, frame: OutFrame, delivery: &mut Delivery<'_>) {
     let Some(sink) = slot.sink.as_ref() else {
         return;
     };
-    let depth = sink.max_capacity().saturating_sub(sink.capacity()) as u64;
+    delivery.note_sink(sink);
+    let depth = sink.logical_queue_depth() as u64;
     delivery.depth = delivery.depth.max(Some(depth));
     let (topic, counters) = (delivery.topic, delivery.counters);
     let slow = &counters.slow_clients;
-    match slot.slow.offer(&mut slot.outbound, topic, frame, sink) {
+    match slot.slow.offer(
+        &mut slot.outbound,
+        topic,
+        frame,
+        sink,
+        delivery.foreground.as_mut(),
+    ) {
         SlowOutcome::Delivered => delivery.enqueued += 1,
         SlowOutcome::Backlogged => {
             delivery.enqueued += 1;
@@ -3522,6 +5993,11 @@ fn deliver(slot: &mut SubSlot, frame: OutFrame, delivery: &mut Delivery<'_>) {
         }
         SlowOutcome::Closed => {}
     }
+    if let Some(b) = delivery.foreground.as_ref() {
+        if b.exhausted() {
+            delivery.tick_continuation = true;
+        }
+    }
 }
 
 /// Send up to `max` changes of a conflation window that is due or full; returns how many.
@@ -3538,6 +6014,19 @@ fn flush_conflated(
     }
     let mut sent = 0;
     while sent < max {
+        if delivery.foreground.as_ref().is_some_and(|b| b.exhausted()) {
+            delivery.tick_continuation = true;
+            break;
+        }
+        let frame_cap = delivery
+            .foreground
+            .as_ref()
+            .map(|b| b.max_frames)
+            .unwrap_or(max);
+        if sent >= max.min(frame_cap) {
+            delivery.tick_continuation = true;
+            break;
+        }
         let Some((key, change)) = slot.conflate.as_mut().and_then(Conflator::next) else {
             break;
         };
@@ -3546,6 +6035,13 @@ fn flush_conflated(
         let frame = change_frame(slot, dseq, change, key);
         deliver(slot, frame, delivery);
         sent += 1;
+    }
+    if slot
+        .conflate
+        .as_ref()
+        .is_some_and(|c| c.is_closed() || c.is_close_in_progress())
+    {
+        delivery.tick_continuation |= slot.conflate.as_ref().is_some_and(|c| c.has_sendable());
     }
     sent
 }
@@ -3634,11 +6130,96 @@ fn trade_from_publish(key: &str, data: &Value, row: &OrderRow) -> TradeOrder {
     }
 }
 
+fn delta_body_for_subscription(
+    offset: u64,
+    key_json: &str,
+    prior: &Prior,
+    new_doc: &StoredDoc,
+    prev: u64,
+    select: Option<&FieldSelect>,
+) -> Option<Arc<str>> {
+    let mut data = Vec::new();
+    match select {
+        None if prior.write_delta_json(new_doc, None, &mut data).is_ok() => {}
+        Some(sel) if sel.write_delta(prior, new_doc, &mut data) => {}
+        _ => return None,
+    }
+    Some(delta_body_raw(offset, key_json, &data, prev))
+}
+
+fn project_upsert_body(body: &Arc<str>, select: &FieldSelect) -> Arc<str> {
+    let Some(marker) = body.find("\"data\":") else {
+        return body.clone();
+    };
+    let data_start = marker + 7;
+    let data = &body[data_start..body.len().saturating_sub(1)];
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(data) else {
+        return body.clone();
+    };
+    let projected = serde_json::to_string(&select.project_value(&value)).unwrap_or_default();
+    rewrite_upsert_data(body, &projected)
+}
+
 pub type SharedEngine = Arc<tokio::sync::RwLock<Engine>>;
+
+#[cfg(test)]
+impl Engine {
+    fn test_fanout_may_have_ranges(&self) -> bool {
+        self.shared_fanout.test_may_have_ranges_flag()
+    }
+
+    fn test_set_fanout_eligible(&mut self, sid: &str, eligible: bool) {
+        let idx = *self.slot_by_sid.get(sid).expect("sid");
+        self.slots[idx].as_mut().expect("slot").fanout_eligible = eligible;
+    }
+
+    fn test_direct_wire_shape_count(&self) -> u32 {
+        self.direct_wire_shape_count
+    }
+
+    fn test_direct_wire_shape_only(&self) -> Option<usize> {
+        self.direct_wire_shape_only
+    }
+
+    fn test_queue_fanout_range(
+        &mut self,
+        sid: &str,
+        range: crate::shared_ordered_fanout::FanoutRange,
+    ) {
+        let idx = *self.slot_by_sid.get(sid).expect("sid");
+        self.shared_fanout.test_queue_range(idx, range);
+    }
+
+    fn test_push_fanout_open(&mut self, entry: SharedChangeEntry) {
+        self.shared_fanout.push_open_entry(entry);
+    }
+
+    fn test_fanout_block_generation(&self) -> u64 {
+        self.shared_fanout.block_generation
+    }
+
+    fn test_flush_shared_fanout(&mut self) {
+        let topic = self.topic_name.clone();
+        let mut delivery = Delivery::new(&topic, &self.counters, None, None);
+        flush_all_shared_fanout_slots(
+            &mut self.shared_fanout,
+            &topic,
+            &mut self.slots,
+            &mut delivery,
+        );
+    }
+
+    fn test_fanout_slots_idle(&self) -> bool {
+        self.shared_fanout.slots_idle()
+    }
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::doc::merge;
+    use crate::subscriber_delivery::SlowClientAction;
+    use serde_json::Map;
 
     fn engine(retention: usize) -> Engine {
         Engine::new(
@@ -3652,12 +6233,893 @@ mod tests {
         )
     }
 
+    fn finish_wal_batch(eng: &mut Engine) {
+        if let Some(handle) = eng.end_wal_batch() {
+            handle.finish_blocking().unwrap();
+        }
+    }
+
     fn drain(rx: &mut mpsc::Receiver<OutFrame>) -> Vec<Value> {
         let mut out = Vec::new();
         while let Ok(f) = rx.try_recv() {
             out.push(f.to_value());
         }
         out
+    }
+
+    fn drain_wire_lane(
+        lane: &std::sync::Arc<crate::subscriber_delivery::WireQueueLane>,
+        rx: &mut crate::subscriber_delivery::WireQueueHandoffRx,
+    ) -> Vec<Value> {
+        DeliverySink::WireQueue(lane.clone()).flush_wire_queue();
+        let mut out = Vec::new();
+        while let Ok(item) = rx.try_recv() {
+            let frames = item.expand_frames();
+            for f in frames {
+                let v = f.to_value();
+                if v["op"] == "UPSERT" || v["op"] == "REMOVE" {
+                    out.push(v);
+                }
+            }
+        }
+        out
+    }
+
+    type FanoutTuple = (String, u32, u64, u64, String, String);
+
+    fn fanout_tuples(frames: &[Value]) -> Vec<FanoutTuple> {
+        frames
+            .iter()
+            .map(|v| {
+                (
+                    v["sid"].as_str().unwrap_or("").to_string(),
+                    v["epoch"].as_u64().unwrap_or(0) as u32,
+                    v["dseq"].as_str().and_then(|s| s.parse().ok()).unwrap_or(0),
+                    v["offset"]["0"]
+                        .as_str()
+                        .and_then(|s| s.parse().ok())
+                        .unwrap_or(0),
+                    v["op"].as_str().unwrap().to_string(),
+                    v.get("data").map(|d| d.to_string()).unwrap_or_default(),
+                )
+            })
+            .collect()
+    }
+
+    fn run_fanout_pair(mode: &str) -> (Vec<FanoutTuple>, Vec<FanoutTuple>) {
+        std::env::set_var("VOLTS_SHARED_ORDERED_FANOUT", mode);
+        std::env::set_var("VOLTS_SESSION_BATCH_HANDOFF", "1");
+        let mut eng = engine(4096);
+        let (lane_a, mut rx_a) = crate::subscriber_delivery::WireQueueLane::pair(
+            256,
+            crate::subscriber_delivery::DEFAULT_TOPIC_HOLD_BYTES,
+        );
+        let (lane_b, mut rx_b) = crate::subscriber_delivery::WireQueueLane::pair(
+            256,
+            crate::subscriber_delivery::DEFAULT_TOPIC_HOLD_BYTES,
+        );
+        let opts = SubscribeOptions {
+            snapshot: false,
+            slow_client: SlowClientPolicy::new(SlowClientAction::Disconnect, Some(4096)),
+            ..SubscribeOptions::default()
+        };
+        eng.subscribe(
+            "reader-a".into(),
+            Filter::match_all(),
+            opts.clone(),
+            "r",
+            Some(DeliverySink::WireQueue(lane_a.clone())),
+            None,
+        )
+        .unwrap();
+        eng.subscribe(
+            "reader-b".into(),
+            Filter::match_all(),
+            opts,
+            "r",
+            Some(DeliverySink::WireQueue(lane_b.clone())),
+            None,
+        )
+        .unwrap();
+        for n in 0..24u64 {
+            eng.publish(
+                format!("k{n}"),
+                Some(json!({"n": n, "desk": "A"})),
+                false,
+                None,
+                "p",
+            )
+            .unwrap();
+        }
+        eng.publish("k3".into(), None, true, None, "d").unwrap();
+        let a = fanout_tuples(&drain_wire_lane(&lane_a, &mut rx_a));
+        let b = fanout_tuples(&drain_wire_lane(&lane_b, &mut rx_b));
+        std::env::remove_var("VOLTS_SHARED_ORDERED_FANOUT");
+        (a, b)
+    }
+
+    #[test]
+    fn shared_ordered_fanout_matches_legacy_byte_for_byte() {
+        let (legacy_a, legacy_b) = run_fanout_pair("0");
+        let (shared_a, shared_b) = run_fanout_pair("1");
+        assert_eq!(legacy_a, shared_a);
+        assert_eq!(legacy_b, shared_b);
+    }
+
+    #[test]
+    fn shared_fanout_range_lease_matches_legacy_expansion() {
+        std::env::set_var("VOLTS_SHARED_ORDERED_FANOUT", "1");
+        std::env::set_var("VOLTS_SESSION_BATCH_HANDOFF", "1");
+        let (lease_a, lease_b) = {
+            std::env::set_var("VOLTS_SHARED_FANOUT_RANGE_LEASE", "1");
+            let p = run_fanout_pair_range_only();
+            std::env::remove_var("VOLTS_SHARED_FANOUT_RANGE_LEASE");
+            p
+        };
+        let (flat_a, flat_b) = {
+            std::env::set_var("VOLTS_SHARED_FANOUT_RANGE_LEASE", "0");
+            let p = run_fanout_pair_range_only();
+            std::env::remove_var("VOLTS_SHARED_FANOUT_RANGE_LEASE");
+            p
+        };
+        assert_eq!(lease_a, flat_a);
+        assert_eq!(lease_b, flat_b);
+        std::env::remove_var("VOLTS_SHARED_ORDERED_FANOUT");
+        std::env::remove_var("VOLTS_SESSION_BATCH_HANDOFF");
+    }
+
+    #[test]
+    fn shared_fanout_lease_resume_cursor_survives_disconnect_and_bookmark() {
+        std::env::set_var("VOLTS_SHARED_ORDERED_FANOUT", "1");
+        std::env::set_var("VOLTS_SESSION_BATCH_HANDOFF", "1");
+        std::env::set_var("VOLTS_SHARED_FANOUT_RANGE_LEASE", "1");
+        let mut eng = engine(4096);
+        let (lane, mut rx) = crate::subscriber_delivery::WireQueueLane::pair(
+            256,
+            crate::subscriber_delivery::DEFAULT_TOPIC_HOLD_BYTES,
+        );
+        let opts = SubscribeOptions {
+            snapshot: false,
+            slow_client: SlowClientPolicy::new(SlowClientAction::Disconnect, Some(4096)),
+            ..SubscribeOptions::default()
+        };
+        eng.subscribe(
+            "reader".into(),
+            Filter::match_all(),
+            opts.clone(),
+            "r",
+            Some(DeliverySink::WireQueue(lane.clone())),
+            None,
+        )
+        .unwrap();
+        let batch = crate::subscriber_delivery::SESSION_BATCH_FRAME_TARGET as u64;
+        for n in 0..batch {
+            eng.publish(format!("k{n}"), Some(json!({"n": n})), false, None, "p")
+                .unwrap();
+        }
+        let stats = eng.memory_stats();
+        let subs = stats["subscriptions"].as_array().expect("subscriptions");
+        let delivered = subs
+            .iter()
+            .find(|s| s["sid"] == "reader")
+            .expect("reader subscription")["slowClient"]["deliveredThrough"]
+            .as_str()
+            .expect("deliveredThrough")
+            .parse::<u64>()
+            .expect("offset");
+        assert_eq!(delivered, eng.committed_offset());
+        assert!(
+            delivered > 0,
+            "shared-range handoff must advance resume cursor"
+        );
+        let first = fanout_tuples(&drain_wire_lane(&lane, &mut rx));
+        assert_eq!(first.len(), batch as usize);
+        eng.unsubscribe("reader", 1).unwrap();
+        let replay = eng
+            .subscribe(
+                "reader2".into(),
+                Filter::match_all(),
+                SubscribeOptions {
+                    snapshot: false,
+                    bookmark: Some(Bookmark::After(delivered)),
+                    slow_client: SlowClientPolicy::new(SlowClientAction::Disconnect, Some(4096)),
+                    ..SubscribeOptions::default()
+                },
+                "r",
+                Some(DeliverySink::WireQueue(lane.clone())),
+                None,
+            )
+            .unwrap();
+        let replay_offsets: Vec<u64> = replay
+            .into_iter()
+            .map(|f| f.render().to_value())
+            .filter(|v| v["op"] == "UPSERT")
+            .filter_map(|v| {
+                v["offset"]["0"]
+                    .as_str()
+                    .or_else(|| v["offset"].as_str())
+                    .and_then(|s| s.parse().ok())
+            })
+            .collect();
+        assert!(
+            replay_offsets.iter().all(|o| *o > delivered),
+            "bookmark replay must not repeat delivered offsets: {replay_offsets:?}"
+        );
+        eng.publish(
+            "live".into(),
+            Some(json!({"live": true})),
+            false,
+            None,
+            "p2",
+        )
+        .unwrap();
+        let live = fanout_tuples(&drain_wire_lane(&lane, &mut rx));
+        assert_eq!(live.len(), 1);
+        assert!(eng.committed_offset() > delivered);
+        std::env::remove_var("VOLTS_SHARED_ORDERED_FANOUT");
+        std::env::remove_var("VOLTS_SESSION_BATCH_HANDOFF");
+        std::env::remove_var("VOLTS_SHARED_FANOUT_RANGE_LEASE");
+    }
+
+    fn run_fanout_pair_range_only() -> (Vec<FanoutTuple>, Vec<FanoutTuple>) {
+        let mut eng = engine(4096);
+        let (lane_a, mut rx_a) = crate::subscriber_delivery::WireQueueLane::pair(
+            256,
+            crate::subscriber_delivery::DEFAULT_TOPIC_HOLD_BYTES,
+        );
+        let (lane_b, mut rx_b) = crate::subscriber_delivery::WireQueueLane::pair(
+            256,
+            crate::subscriber_delivery::DEFAULT_TOPIC_HOLD_BYTES,
+        );
+        let opts = SubscribeOptions {
+            snapshot: false,
+            slow_client: SlowClientPolicy::new(SlowClientAction::Disconnect, Some(4096)),
+            ..SubscribeOptions::default()
+        };
+        eng.subscribe(
+            "reader-a".into(),
+            Filter::match_all(),
+            opts.clone(),
+            "r",
+            Some(DeliverySink::WireQueue(lane_a.clone())),
+            None,
+        )
+        .unwrap();
+        eng.subscribe(
+            "reader-b".into(),
+            Filter::match_all(),
+            opts,
+            "r",
+            Some(DeliverySink::WireQueue(lane_b.clone())),
+            None,
+        )
+        .unwrap();
+        for n in 0..(crate::subscriber_delivery::SESSION_BATCH_FRAME_TARGET as u64) * 3 {
+            eng.publish(
+                format!("k{n}"),
+                Some(json!({"n": n, "desk": "A"})),
+                false,
+                None,
+                "p",
+            )
+            .unwrap();
+        }
+        eng.publish("k3".into(), None, true, None, "d").unwrap();
+        let a = fanout_tuples(&drain_wire_lane(&lane_a, &mut rx_a));
+        let b = fanout_tuples(&drain_wire_lane(&lane_b, &mut rx_b));
+        (a, b)
+    }
+
+    #[test]
+    fn wal_batch_hold_flushes_wire_lane_before_end() {
+        use crate::durable_lane::DurableLane;
+        std::env::set_var("VOLTS_SESSION_BATCH_HANDOFF", "1");
+        let tmp = tempfile::tempdir().expect("tmpdir");
+        let mut eng = engine(256);
+        eng.attach_durable(DurableLane::open(tmp.path(), "g", 1 << 20).unwrap());
+        let (lane, mut rx) = crate::subscriber_delivery::WireQueueLane::pair(
+            256,
+            crate::subscriber_delivery::DEFAULT_TOPIC_HOLD_BYTES,
+        );
+        let opts = SubscribeOptions {
+            snapshot: false,
+            slow_client: SlowClientPolicy::new(SlowClientAction::Disconnect, Some(4096)),
+            ..SubscribeOptions::default()
+        };
+        eng.subscribe(
+            "s".into(),
+            Filter::match_all(),
+            opts,
+            "r",
+            Some(DeliverySink::WireQueue(lane.clone())),
+            None,
+        )
+        .unwrap();
+        eng.begin_wal_batch();
+        eng.publish("k0".into(), Some(json!({"n": 0})), false, None, "p")
+            .unwrap();
+        assert!(
+            rx.try_recv().is_ok(),
+            "first commit must reach the session lane during the WAL hold"
+        );
+        eng.publish("k1".into(), Some(json!({"n": 1})), false, None, "p")
+            .unwrap();
+        assert!(
+            rx.try_recv().is_ok(),
+            "each commit must flush to the session lane before end_wal_batch"
+        );
+        finish_wal_batch(&mut eng);
+        std::env::remove_var("VOLTS_SESSION_BATCH_HANDOFF");
+    }
+
+    #[test]
+    fn wal_batch_hold_seals_session_wire_lane_once() {
+        use crate::durable_lane::DurableLane;
+        std::env::set_var("VOLTS_SESSION_BATCH_HANDOFF", "1");
+        let tmp = tempfile::tempdir().expect("tmpdir");
+        let mut eng = engine(256);
+        eng.attach_durable(DurableLane::open(tmp.path(), "g", 1 << 20).unwrap());
+        let (lane, mut rx) = crate::subscriber_delivery::WireQueueLane::pair(
+            256,
+            crate::subscriber_delivery::DEFAULT_TOPIC_HOLD_BYTES,
+        );
+        let opts = SubscribeOptions {
+            snapshot: false,
+            slow_client: SlowClientPolicy::new(SlowClientAction::Disconnect, Some(4096)),
+            ..SubscribeOptions::default()
+        };
+        eng.subscribe(
+            "s".into(),
+            Filter::match_all(),
+            opts,
+            "r",
+            Some(DeliverySink::WireQueue(lane.clone())),
+            None,
+        )
+        .unwrap();
+        eng.begin_wal_batch();
+        for n in 0..16u64 {
+            eng.publish(format!("k{n}"), Some(json!({"n": n})), false, None, "p")
+                .unwrap();
+        }
+        finish_wal_batch(&mut eng);
+        lane.flush_staged(true);
+        let items: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+        let batch_sizes: Vec<usize> = items.iter().map(|i| i.logical_frames()).collect();
+        assert_eq!(
+            batch_sizes.iter().sum::<usize>(),
+            16,
+            "items: {batch_sizes:?}"
+        );
+        std::env::remove_var("VOLTS_SESSION_BATCH_HANDOFF");
+    }
+
+    #[test]
+    fn snapshot_first_subscription_promotes_to_batch_lane_in_order() {
+        std::env::set_var("VOLTS_SESSION_BATCH_HANDOFF", "1");
+        let mut eng = engine(4096);
+        let (lane, mut batch_rx) = crate::subscriber_delivery::WireQueueLane::pair(
+            256,
+            crate::subscriber_delivery::DEFAULT_TOPIC_HOLD_BYTES,
+        );
+        let (wire_tx, mut wire_rx) = mpsc::channel(256);
+        let opts = SubscribeOptions {
+            slow_client: SlowClientPolicy::new(SlowClientAction::Disconnect, Some(4096)),
+            ..SubscribeOptions::default()
+        };
+        for n in 0..4u64 {
+            eng.publish(format!("k{n}"), Some(json!({"n": n})), false, None, "seed")
+                .unwrap();
+        }
+        let (_, mut scan) = eng
+            .subscribe_begin(
+                "reader".into(),
+                Filter::match_all(),
+                opts,
+                "r",
+                Some(DeliverySink::Wire(SessionWireSink::single(wire_tx))),
+                None,
+            )
+            .unwrap();
+        let Some(mut scan) = scan.take() else {
+            panic!("expected a stepped snapshot");
+        };
+        loop {
+            let (_, done) = eng.snapshot_step(&mut scan, 10_000).unwrap();
+            if done {
+                break;
+            }
+        }
+        while eng.tick(Instant::now()) {}
+        drain(&mut wire_rx);
+        assert!(
+            eng.subscription_batch_promotion_ready("reader"),
+            "snapshot and catch-up must finish before promotion"
+        );
+        eng.replace_delivery_sink("reader", DeliverySink::WireQueue(lane.clone()));
+        for n in 0..10u64 {
+            eng.publish(
+                format!("live{n}"),
+                Some(json!({"live": n})),
+                false,
+                None,
+                "live",
+            )
+            .unwrap();
+        }
+        lane.flush_staged(true);
+        let mut flat = Vec::new();
+        while let Ok(item) = batch_rx.try_recv() {
+            let frames = item.expand_frames();
+            for f in frames {
+                let v = f.to_value();
+                if v["op"] == "UPSERT" {
+                    flat.extend(fanout_tuples(&[v]));
+                }
+            }
+        }
+        assert_eq!(flat.len(), 10);
+        let mut last_dseq = None;
+        for (i, row) in flat.iter().enumerate() {
+            assert_eq!(row.0, "reader");
+            assert_eq!(row.4, "UPSERT");
+            assert!(row.5.contains(&format!("\"live\":{i}")));
+            let dseq = row.2;
+            if let Some(prev) = last_dseq {
+                assert_eq!(dseq, prev + 1, "dseq must stay contiguous after promotion");
+            }
+            last_dseq = Some(dseq);
+        }
+        std::env::remove_var("VOLTS_SESSION_BATCH_HANDOFF");
+    }
+
+    fn env_fanout_enabled(test: impl FnOnce()) {
+        std::env::set_var("VOLTS_SHARED_ORDERED_FANOUT", "1");
+        std::env::set_var("VOLTS_SESSION_BATCH_HANDOFF", "1");
+        test();
+        std::env::remove_var("VOLTS_SHARED_ORDERED_FANOUT");
+        std::env::remove_var("VOLTS_SESSION_BATCH_HANDOFF");
+    }
+
+    #[test]
+    fn d1a_ineligible_subscriptions_skip_capacity_probe_and_flush_collect() {
+        use crate::shared_ordered_fanout::fanout_test_hooks;
+        env_fanout_enabled(|| {
+            fanout_test_hooks::reset();
+            let mut eng = engine(4096);
+            let (lane, mut rx) = crate::subscriber_delivery::WireQueueLane::pair(
+                256,
+                crate::subscriber_delivery::DEFAULT_TOPIC_HOLD_BYTES,
+            );
+            let opts = SubscribeOptions {
+                snapshot: false,
+                delta: true,
+                slow_client: SlowClientPolicy::new(SlowClientAction::Disconnect, Some(4096)),
+                ..SubscribeOptions::default()
+            };
+            eng.subscribe(
+                "delta-only".into(),
+                Filter::match_all(),
+                opts,
+                "r",
+                Some(DeliverySink::WireQueue(lane.clone())),
+                None,
+            )
+            .unwrap();
+            eng.publish("k".into(), Some(json!({"n": 1})), false, None, "p")
+                .unwrap();
+            let _ = drain_wire_lane(&lane, &mut rx);
+            assert_eq!(
+                fanout_test_hooks::TRY_EMIT_CAPACITY_PROBES.load(Ordering::Relaxed),
+                0,
+                "ineligible subscriptions must not probe queue capacity on shared path"
+            );
+            assert_eq!(
+                fanout_test_hooks::FLUSH_INDEX_COLLECTS.load(Ordering::Relaxed),
+                0,
+                "idle fanout must skip all-slot index collection"
+            );
+            assert!(
+                fanout_test_hooks::FLUSH_SWEEP_SKIPS.load(Ordering::Relaxed) >= 1,
+                "idle fanout must record at least one skipped sweep"
+            );
+            assert!(
+                crate::shared_ordered_fanout::FINISH_SCANS.load(Ordering::Relaxed) >= 1,
+                "idle fanout must clear may_have_ranges via finish_flush_sweep"
+            );
+        });
+    }
+
+    fn fanout_eligible_delivery(oracle: bool) -> Vec<FanoutTuple> {
+        use crate::shared_ordered_fanout::fanout_test_hooks;
+        fanout_test_hooks::reset();
+        if oracle {
+            std::env::set_var("VOLTS_TEST_FANOUT_ALWAYS_SWEEP", "1");
+        } else {
+            std::env::remove_var("VOLTS_TEST_FANOUT_ALWAYS_SWEEP");
+        }
+        let mut eng = engine(4096);
+        let (lane, mut rx) = crate::subscriber_delivery::WireQueueLane::pair(
+            128,
+            crate::subscriber_delivery::DEFAULT_TOPIC_HOLD_BYTES,
+        );
+        let wire_opts = SubscribeOptions {
+            snapshot: false,
+            slow_client: SlowClientPolicy::new(SlowClientAction::Disconnect, Some(4096)),
+            ..SubscribeOptions::default()
+        };
+        eng.subscribe(
+            "eligible".into(),
+            Filter::match_all(),
+            wire_opts.clone(),
+            "r",
+            Some(DeliverySink::WireQueue(lane.clone())),
+            None,
+        )
+        .unwrap();
+        eng.subscribe(
+            "filtered".into(),
+            Filter::parse("/desk = 'NYC'").unwrap(),
+            wire_opts,
+            "r",
+            Some(DeliverySink::WireQueue(lane.clone())),
+            None,
+        )
+        .unwrap();
+        for n in [0_usize, 1, 10] {
+            eng.publish(
+                format!("k{n}"),
+                Some(json!({"n": n, "desk": "NYC"})),
+                false,
+                None,
+                "p",
+            )
+            .unwrap();
+        }
+        let eligible_frames: Vec<Value> = drain_wire_lane(&lane, &mut rx)
+            .into_iter()
+            .filter(|v| v["sid"] == "eligible")
+            .collect();
+        fanout_tuples(&eligible_frames)
+    }
+
+    #[test]
+    fn d1_oracle_matches_always_sweep_with_mixed_readers() {
+        env_fanout_enabled(|| {
+            let optimized = fanout_eligible_delivery(false);
+            let oracle = fanout_eligible_delivery(true);
+            assert_eq!(optimized, oracle);
+        });
+        std::env::remove_var("VOLTS_TEST_FANOUT_ALWAYS_SWEEP");
+    }
+
+    #[test]
+    fn d1_may_have_ranges_holds_until_blocked_queue_drains() {
+        use crate::shared_ordered_fanout::{FanoutRange, SharedChangeEntry};
+        env_fanout_enabled(|| {
+            let mut eng = engine(4096);
+            let (lane, mut rx) = crate::subscriber_delivery::WireQueueLane::pair(
+                64,
+                crate::subscriber_delivery::DEFAULT_TOPIC_HOLD_BYTES,
+            );
+            let opts = SubscribeOptions {
+                snapshot: false,
+                slow_client: SlowClientPolicy::new(SlowClientAction::Disconnect, Some(4096)),
+                ..SubscribeOptions::default()
+            };
+            eng.subscribe(
+                "reader".into(),
+                Filter::match_all(),
+                opts,
+                "r",
+                Some(DeliverySink::WireQueue(lane.clone())),
+                None,
+            )
+            .unwrap();
+            let idx = *eng.slot_by_sid.get("reader").expect("sid");
+            let slot_wire_gen = eng.slots[idx].as_ref().expect("slot").wire_gen;
+            eng.test_push_fanout_open(SharedChangeEntry {
+                offset: 1,
+                upsert: true,
+                delta: false,
+                body: Arc::from("{\"n\":1}"),
+                key: Arc::from("k0"),
+            });
+            eng.test_push_fanout_open(SharedChangeEntry {
+                offset: 1,
+                upsert: true,
+                delta: false,
+                body: Arc::from("{\"n\":2}"),
+                key: Arc::from("k1"),
+            });
+            eng.test_queue_fanout_range(
+                "reader",
+                FanoutRange {
+                    block: None,
+                    generation: eng.test_fanout_block_generation(),
+                    start: 0,
+                    end: 2,
+                    base_dseq: 1,
+                    wire_gen: slot_wire_gen,
+                },
+            );
+            assert!(
+                eng.test_fanout_may_have_ranges(),
+                "queued shared ranges must keep may_have_ranges set"
+            );
+            eng.test_set_fanout_eligible("reader", false);
+            assert!(
+                eng.test_fanout_may_have_ranges(),
+                "ineligible reader must not clear may_have_ranges while a range is pending"
+            );
+            eng.test_flush_shared_fanout();
+            let _ = drain_wire_lane(&lane, &mut rx);
+            assert!(
+                eng.test_fanout_slots_idle(),
+                "shared flush must drain queued ranges for ineligible readers"
+            );
+            assert!(
+                !eng.test_fanout_may_have_ranges(),
+                "may_have_ranges must clear after all slot ranges drain"
+            );
+        });
+    }
+
+    #[test]
+    fn shared_ordered_fanout_wire_gen_invalidates_sid_reuse() {
+        std::env::set_var("VOLTS_SHARED_ORDERED_FANOUT", "1");
+        let mut eng = engine(1024);
+        let (lane, mut rx) = crate::subscriber_delivery::WireQueueLane::pair(
+            64,
+            crate::subscriber_delivery::DEFAULT_TOPIC_HOLD_BYTES,
+        );
+        let opts = SubscribeOptions {
+            snapshot: false,
+            slow_client: SlowClientPolicy::new(SlowClientAction::Disconnect, Some(512)),
+            ..SubscribeOptions::default()
+        };
+        eng.subscribe(
+            "s".into(),
+            Filter::match_all(),
+            opts.clone(),
+            "r",
+            Some(DeliverySink::WireQueue(lane.clone())),
+            None,
+        )
+        .unwrap();
+        eng.publish("k".into(), Some(json!({"n": 1})), false, None, "p")
+            .unwrap();
+        let _ = drain_wire_lane(&lane, &mut rx);
+        eng.unsubscribe("s", 1).unwrap();
+        eng.subscribe(
+            "s".into(),
+            Filter::match_all(),
+            opts,
+            "r",
+            Some(DeliverySink::WireQueue(lane.clone())),
+            None,
+        )
+        .unwrap();
+        eng.publish("k".into(), Some(json!({"n": 2})), false, None, "p2")
+            .unwrap();
+        let frames = drain_wire_lane(&lane, &mut rx);
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0]["data"]["n"], json!(2));
+        std::env::remove_var("VOLTS_SHARED_ORDERED_FANOUT");
+    }
+
+    #[test]
+    fn grouped_view_subscription_honors_output_filters() {
+        let mut eng = engine(1_000);
+        let doc = |desk: &str| json!({"desk": desk, "currency": "USD", "instrument_id": "I1", "quantity": 10});
+        eng.publish("o-lon".into(), Some(doc("LON")), false, None, "p")
+            .unwrap();
+        eng.publish("o-nyc".into(), Some(doc("NYC")), false, None, "p")
+            .unwrap();
+        let filter = Filter::parse("/desk = 'NYC'").unwrap();
+        let frames = eng
+            .subscribe(
+                "view:grouped".into(),
+                filter,
+                SubscribeOptions::default(),
+                "r",
+                None,
+                None,
+            )
+            .unwrap();
+        let rows: Vec<Value> = frames
+            .into_iter()
+            .filter_map(|f| {
+                let v = f.render().to_value();
+                match v["op"].as_str() {
+                    Some("ROWS") => v["rows"].as_array().cloned(),
+                    _ => None,
+                }
+            })
+            .flatten()
+            .map(|r| r["data"].clone())
+            .collect();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["desk"], "NYC");
+        assert!(!rows.iter().any(|d| d["desk"] == "LON"));
+    }
+
+    fn filtered_grouped_oracle(eng: &Engine, filter: &Filter) -> BTreeMap<String, Value> {
+        eng.view_rows(false)
+            .into_iter()
+            .filter_map(|(k, doc)| {
+                if view_filter::view_row_matches(filter, &doc) {
+                    Some((k, doc))
+                } else {
+                    None
+                }
+            })
+            .collect()
+    }
+
+    fn subscribe_grouped_filtered(
+        eng: &mut Engine,
+        sid: &str,
+        filter: Filter,
+    ) -> mpsc::Receiver<OutFrame> {
+        let (tx, rx) = mpsc::channel(1 << 16);
+        eng.subscribe(
+            sid.into(),
+            filter,
+            SubscribeOptions::default(),
+            "r",
+            Some(DeliverySink::Wire(SessionWireSink::single(tx))),
+            None,
+        )
+        .unwrap();
+        rx
+    }
+
+    fn replica_from_view_frames(filter: &Filter, frames: &[Value]) -> BTreeMap<String, Value> {
+        let mut replica = BTreeMap::new();
+        apply_view_frames(&mut replica, frames.to_vec());
+        replica
+            .into_iter()
+            .filter(|(_, d)| view_filter::view_row_matches(filter, d))
+            .collect()
+    }
+
+    #[test]
+    fn grouped_view_filter_exit_sum_qty_and_removal_on_threshold_cross() {
+        let mut eng = engine(4_000);
+        let filter = Filter::parse("/sumQty > 100").unwrap();
+        let mut rx = subscribe_grouped_filtered(&mut eng, "view:grouped", filter.clone());
+        let order = |qty: i64| json!({"desk": "D1", "currency": "USD", "instrument_id": "I1", "quantity": qty});
+        eng.publish("o1".into(), Some(order(120)), false, None, "p")
+            .unwrap();
+        let mut replica = BTreeMap::new();
+        apply_view_frames(&mut replica, drain(&mut rx));
+        assert_eq!(replica.get("D1|USD").unwrap()["sumQty"], 120);
+
+        eng.publish("o1".into(), Some(order(80)), false, None, "p")
+            .unwrap();
+        let live = drain(&mut rx);
+        assert!(
+            live.iter()
+                .any(|f| f["op"] == "REMOVE" && f["key"] == "D1|USD"),
+            "filter exit must remove the row: {live:?}"
+        );
+        assert!(live.iter().any(|f| f["reason"] == "FILTER_EXIT"));
+        apply_view_frames(&mut replica, live);
+        assert!(!replica.contains_key("D1|USD"));
+
+        eng.publish("o1".into(), Some(order(110)), false, None, "p")
+            .unwrap();
+        let live = drain(&mut rx);
+        assert!(
+            live.iter()
+                .any(|f| f["op"] == "UPSERT" && f["key"] == "D1|USD"),
+            "row re-enters when the filter matches again: {live:?}"
+        );
+        apply_view_frames(&mut replica, live);
+        assert_eq!(replica.get("D1|USD").unwrap()["sumQty"], 110);
+        assert_eq!(replica, filtered_grouped_oracle(&eng, &filter));
+    }
+
+    #[test]
+    fn grouped_view_membership_oracle_tracks_each_subscriber_replay() {
+        let mut eng = engine(8_000);
+        let filter = Filter::parse("/sumQty > 50").unwrap();
+        let mut rng = Churn(92);
+        let mut publish = |eng: &mut Engine, i: u64| {
+            let qty = rng.next(140) as i64 + 1;
+            let desk = rng.next(4);
+            eng.publish(
+                format!("o{i:03}"),
+                Some(json!({
+                    "desk": format!("desk-{desk}"),
+                    "currency": "USD",
+                    "instrument_id": "I1",
+                    "quantity": qty,
+                })),
+                false,
+                None,
+                "p",
+            )
+            .unwrap();
+        };
+        for i in 0..120u64 {
+            publish(&mut eng, i);
+        }
+        let cut = eng.committed_offset();
+        let mut heavy = subscribe_grouped_filtered(&mut eng, "view:heavy", filter.clone());
+        let mut light = subscribe_grouped_filtered(&mut eng, "view:light", filter.clone());
+        for i in 120..240u64 {
+            publish(&mut eng, i);
+            if i % 17 == 0 {
+                eng.publish(format!("o{:03}", i % 120), None, true, None, "d")
+                    .unwrap();
+            }
+        }
+        let heavy_frames = drain(&mut heavy);
+        let light_frames = drain(&mut light);
+        assert_eq!(
+            replica_from_view_frames(&filter, &heavy_frames),
+            filtered_grouped_oracle(&eng, &filter)
+        );
+        assert_eq!(
+            replica_from_view_frames(&filter, &light_frames),
+            filtered_grouped_oracle(&eng, &filter)
+        );
+        assert!(eng.live_views.join.published_watermark() <= cut || cut > 0);
+    }
+
+    #[test]
+    fn grouped_view_row_bodies_encode_once_per_filter_for_many_groups() {
+        let order = |desk: u32, qty: i64| {
+            json!({
+                "desk": format!("desk-{desk}"),
+                "currency": "USD",
+                "instrument_id": "I1",
+                "quantity": qty,
+            })
+        };
+        for groups in [32usize, 33, 1_000, 10_000] {
+            for readers in [1usize, 8] {
+                reset_view_body_encode_count();
+                let mut eng = engine(groups.saturating_mul(4).max(8_000));
+                for g in 0..groups as u32 {
+                    eng.publish(format!("o{g}"), Some(order(g, 10)), false, None, "p")
+                        .unwrap();
+                }
+                let filter = Filter::match_all();
+                let mut receivers = Vec::new();
+                for i in 0..readers {
+                    receivers.push(subscribe_grouped_filtered(
+                        &mut eng,
+                        &format!("view-{groups}-{readers}-{i}"),
+                        filter.clone(),
+                    ));
+                }
+                reset_view_body_encode_count();
+                eng.publish(
+                    format!("o{}", groups / 2),
+                    Some(order((groups / 2) as u32, 99)),
+                    false,
+                    None,
+                    "p",
+                )
+                .unwrap();
+                let encodes = reset_view_body_encode_count();
+                assert!(
+                    encodes <= 1,
+                    "groups={groups} readers={readers}: expected <=1 shared body encode, got {encodes}"
+                );
+                for mut rx in receivers {
+                    let frames = drain(&mut rx);
+                    let ops: Vec<&str> = frames.iter().map(|f| f["op"].as_str().unwrap()).collect();
+                    assert!(
+                        ops.contains(&"UPSERT"),
+                        "groups={groups} readers={readers}: missing upsert in {ops:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
@@ -3732,7 +7194,7 @@ mod tests {
         let mut rx = HashMap::new();
         for sid in ["view:join", "view:grouped"] {
             let (tx, r) = mpsc::channel(1 << 16);
-            let sink = Some(DeliverySink::Wire(tx));
+            let sink = Some(DeliverySink::Wire(SessionWireSink::single(tx)));
             let opts = SubscribeOptions::default();
             orders
                 .subscribe(sid.into(), Filter::match_all(), opts, "r", sink, None)
@@ -3764,10 +7226,9 @@ mod tests {
         orders
             .publish("o00001".into(), Some(order(9)), false, None, "p")
             .unwrap();
-        let value = last.to_value();
-        assert_eq!(value["checksum"], json!(sum));
         let text = last.clone().into_text();
-        assert_eq!(text, serde_json::to_string(&value).unwrap());
+        let value: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(value["checksum"], json!(sum));
         assert_eq!(text.len(), last.len());
         assert_eq!(last.sid().as_deref(), Some("view:grouped"));
 
@@ -3870,7 +7331,7 @@ mod tests {
                 Filter::match_all(),
                 SubscribeOptions::default(),
                 "r",
-                Some(DeliverySink::Wire(tx)),
+                Some(DeliverySink::Wire(SessionWireSink::single(tx))),
                 None,
             )
             .unwrap()
@@ -3911,7 +7372,7 @@ mod tests {
             .primary
             .iter()
             .filter_map(|(k, row)| {
-                let doc = orders.payloads.get(k)?;
+                let doc = orders.payloads.get(k.as_str())?;
                 Some((k.clone(), trade_from_publish(k, &doc.value, row)))
             })
             .collect();
@@ -3920,9 +7381,9 @@ mod tests {
             .iter()
             .map(|(k, d)| {
                 (
-                    k.clone(),
+                    k.as_ref().to_string(),
                     SecurityRef {
-                        instrument_id: k.clone(),
+                        instrument_id: k.as_ref().into(),
                         symbol: d.value["symbol"].as_str().unwrap_or_default().into(),
                         price: d.value["price"].as_i64().unwrap_or(0),
                         deleted: false,
@@ -4097,7 +7558,7 @@ mod tests {
             Filter::match_all(),
             SubscribeOptions::default(),
             "r",
-            Some(DeliverySink::Wire(tx)),
+            Some(DeliverySink::Wire(SessionWireSink::single(tx))),
             None,
         )
         .unwrap();
@@ -4135,7 +7596,7 @@ mod tests {
             Filter::parse("/venue = 'XNAS' AND /px > 10").unwrap(),
             SubscribeOptions::default(),
             "r",
-            Some(DeliverySink::Wire(tx)),
+            Some(DeliverySink::Wire(SessionWireSink::single(tx))),
             None,
         )
         .unwrap();
@@ -4179,6 +7640,182 @@ mod tests {
     }
 
     #[test]
+    fn projected_bodies_encode_once_per_shared_shape() {
+        use crate::projection::reset_projection_encode_count;
+
+        let doc = |n: i64| {
+            json!({
+                "orderId": "k",
+                "symbol": "AAA",
+                "quantity": n,
+                "px": 10,
+                "venue": "XNAS",
+                "notes": "x".repeat(64),
+            })
+        };
+        for n in [1usize, 10, 100, 1_000] {
+            reset_projection_encode_count();
+            let mut eng = engine(20_000);
+            let select =
+                FieldSelect::negotiate(&["/symbol".into(), "/quantity".into()], true).unwrap();
+            let mut receivers = Vec::new();
+            for i in 0..n {
+                let (tx, rx) = mpsc::channel(32);
+                eng.subscribe(
+                    format!("shared-{i}"),
+                    Filter::match_all(),
+                    SubscribeOptions {
+                        snapshot: false,
+                        select: Some(select.clone()),
+                        ..SubscribeOptions::default()
+                    },
+                    "r",
+                    Some(DeliverySink::Wire(SessionWireSink::single(tx))),
+                    None,
+                )
+                .unwrap();
+                receivers.push(rx);
+            }
+            eng.publish("k".into(), Some(doc(1)), false, None, "1")
+                .unwrap();
+            let encodes = reset_projection_encode_count();
+            assert!(
+                encodes <= 1,
+                "shared shape: n={n} expected <=1 body encode, got {encodes}"
+            );
+            for mut rx in receivers {
+                let frame = drain(&mut rx)
+                    .into_iter()
+                    .find(|f| f["op"] == "UPSERT")
+                    .expect("upsert");
+                let data = &frame["data"];
+                assert_eq!(data["symbol"], "AAA");
+                assert_eq!(data["quantity"], 1);
+                assert!(data.get("notes").is_none());
+            }
+
+            reset_projection_encode_count();
+            let mut eng = engine(20_000);
+            let shapes = ["/symbol", "/quantity", "/px", "/venue"];
+            let mut unique_rx = Vec::new();
+            for i in 0..n {
+                let (tx, rx) = mpsc::channel(32);
+                let path = shapes[i % shapes.len()];
+                let sel = FieldSelect::negotiate(&[path.into()], true).unwrap();
+                eng.subscribe(
+                    format!("uniq-{i}"),
+                    Filter::match_all(),
+                    SubscribeOptions {
+                        snapshot: false,
+                        select: Some(sel),
+                        ..SubscribeOptions::default()
+                    },
+                    "r",
+                    Some(DeliverySink::Wire(SessionWireSink::single(tx))),
+                    None,
+                )
+                .unwrap();
+                unique_rx.push(rx);
+            }
+            eng.publish("k".into(), Some(doc(2)), false, None, "2")
+                .unwrap();
+            let unique_encodes = reset_projection_encode_count();
+            let unique_shapes = n.min(shapes.len());
+            assert!(
+                unique_encodes <= unique_shapes,
+                "n={n} expected <={unique_shapes} encodes, got {unique_encodes}"
+            );
+            for mut rx in unique_rx {
+                let frame = drain(&mut rx)
+                    .into_iter()
+                    .find(|f| f["op"] == "UPSERT")
+                    .expect("upsert");
+                assert!(frame["data"].get("orderId").is_some());
+            }
+        }
+    }
+
+    #[test]
+    fn field_select_projects_snapshot_and_live_updates() {
+        let mut eng = engine(1000);
+        let (tx, mut rx) = mpsc::channel(64);
+        let accepted = eng
+            .subscribe(
+                "s".into(),
+                Filter::match_all(),
+                SubscribeOptions {
+                    select: Some(
+                        FieldSelect::negotiate(&["/symbol".into(), "/quantity".into()], true)
+                            .unwrap(),
+                    ),
+                    ..SubscribeOptions::default()
+                },
+                "r",
+                Some(DeliverySink::Wire(SessionWireSink::single(tx))),
+                None,
+            )
+            .unwrap()
+            .into_iter()
+            .map(|f| f.render().to_value())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            accepted[0]["select"],
+            json!(["/orderId", "/symbol", "/quantity"])
+        );
+        let padding = "x".repeat(4096);
+        eng.publish(
+            "k".into(),
+            Some(json!({
+                "orderId": "k",
+                "symbol": "AAA",
+                "quantity": 10,
+                "notes": padding,
+            })),
+            false,
+            None,
+            "1",
+        )
+        .unwrap();
+        let live = drain(&mut rx)
+            .into_iter()
+            .find(|f| f["op"] == "UPSERT")
+            .unwrap();
+        let data = &live["data"];
+        assert_eq!(data["symbol"], "AAA");
+        assert_eq!(data["quantity"], 10);
+        assert!(data.get("notes").is_none());
+        let bytes = serde_json::to_string(&live).unwrap();
+        assert!(bytes.len() < 300, "projected frame was {bytes}");
+    }
+
+    #[test]
+    fn delta_stream_matches_value_delta_bytes() {
+        let mut base = Map::new();
+        for i in 0..128 {
+            base.insert(format!("f{i:03}"), json!(format!("v{i}")));
+        }
+        base.insert("orderId".into(), json!("K"));
+        base.insert("qty".into(), json!(1));
+        let row = OrderRow {
+            key: "K".into(),
+            region: "EMEA".into(),
+            status: "NEW".into(),
+            filled: Some(0),
+        };
+        let (doc, _) = merge("K", &row, None, Some(Value::Object(base)));
+        let (doc2, prior2) = merge(
+            "K",
+            &row,
+            Some(doc),
+            Some(json!({"f007": "changed", "qty": 2})),
+        );
+        let baseline = serde_json::to_vec(&prior2.delta(&doc2).unwrap()).unwrap();
+        let mut streamed = Vec::new();
+        prior2.write_delta_json(&doc2, None, &mut streamed).unwrap();
+        assert_eq!(streamed, baseline);
+    }
+
+    #[test]
     fn delta_subscription_sends_changed_fields_only() {
         let mut eng = engine(1000);
         let (tx, mut rx) = mpsc::channel(64);
@@ -4190,7 +7827,7 @@ mod tests {
                 ..SubscribeOptions::default()
             },
             "r",
-            Some(DeliverySink::Wire(tx)),
+            Some(DeliverySink::Wire(SessionWireSink::single(tx))),
             None,
         )
         .unwrap();
@@ -4217,7 +7854,7 @@ mod tests {
                 ..SubscribeOptions::default()
             },
             "r",
-            Some(DeliverySink::Wire(tx)),
+            Some(DeliverySink::Wire(SessionWireSink::single(tx))),
             None,
         )
         .unwrap();
@@ -4256,7 +7893,7 @@ mod tests {
                 ..SubscribeOptions::default()
             },
             "r",
-            Some(DeliverySink::Wire(tx)),
+            Some(DeliverySink::Wire(SessionWireSink::single(tx))),
             None,
         )
         .unwrap();
@@ -4323,7 +7960,7 @@ mod tests {
                 delivery: DeliveryMode::LatestOnly { flush_ms: 10_000 },
                 ..SubscribeOptions::default()
             };
-            let sink = Some(DeliverySink::Wire(tx));
+            let sink = Some(DeliverySink::Wire(SessionWireSink::single(tx)));
             eng.subscribe(format!("s{i}"), Filter::match_all(), opts, "r", sink, None)
                 .unwrap();
             rxs.push(r);
@@ -4375,7 +8012,7 @@ mod tests {
                 delivery: DeliveryMode::LatestOnly { flush_ms: 1 },
                 ..SubscribeOptions::default()
             };
-            let sink = Some(DeliverySink::Wire(tx));
+            let sink = Some(DeliverySink::Wire(SessionWireSink::single(tx)));
             let (_, scan) = eng
                 .subscribe_begin("s".into(), Filter::match_all(), opts, "r", sink, None)
                 .unwrap();
@@ -4457,7 +8094,7 @@ mod tests {
                     ..SubscribeOptions::default()
                 },
                 "r",
-                Some(DeliverySink::Wire(tx)),
+                Some(DeliverySink::Wire(SessionWireSink::single(tx))),
                 None,
             )
             .unwrap();
@@ -4522,6 +8159,504 @@ mod tests {
     }
 
     #[test]
+    fn bounded_per_tick_backlog_drain_does_not_starve_other_subscribers() {
+        use crate::subscriber_delivery::FOREGROUND_DRAIN_FRAMES;
+
+        let mut eng = engine(1_000_000);
+        let (slow_tx, mut slow_rx) = mpsc::channel(1);
+        let (fast_tx, mut fast_rx) = mpsc::channel(8_192);
+        eng.subscribe(
+            "slow".into(),
+            Filter::match_all(),
+            SubscribeOptions {
+                slow_client: SlowClientPolicy::new(
+                    crate::SlowClientAction::DropNewest,
+                    Some(20_000),
+                ),
+                ..SubscribeOptions::default()
+            },
+            "r",
+            Some(DeliverySink::Wire(SessionWireSink::single(slow_tx))),
+            None,
+        )
+        .unwrap();
+        eng.subscribe(
+            "fast".into(),
+            Filter::match_all(),
+            SubscribeOptions::default(),
+            "r",
+            Some(DeliverySink::Wire(SessionWireSink::single(fast_tx))),
+            None,
+        )
+        .unwrap();
+        const PUBLISHES: u64 = 5_000;
+        for i in 0..PUBLISHES {
+            put(&mut eng, &format!("k{i:05}"), json!({"v": i}), None);
+        }
+        let fast_live = drain(&mut fast_rx).len() as u64;
+        let slow_live = drain(&mut slow_rx).len();
+        assert!(slow_live <= 1);
+        assert_eq!(fast_live, PUBLISHES);
+
+        let slow_before_tick = eng.stats()["subscriptions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["sid"] == "slow")
+            .and_then(|s| s["slowClient"]["backlog"].as_u64())
+            .unwrap_or(0);
+        assert!(slow_before_tick > MAX_FRAMES_PER_TICK as u64);
+
+        eng.tick(Instant::now());
+
+        let slow_tick_frames = drain(&mut slow_rx).len();
+        let _fast_tick_frames = drain(&mut fast_rx).len();
+        assert_eq!(
+            fast_live, PUBLISHES,
+            "fast reader kept up during publishes before the bounded slow drain"
+        );
+        assert!(
+            slow_tick_frames <= MAX_FRAMES_PER_TICK + FOREGROUND_DRAIN_FRAMES,
+            "slow drain bounded in one tick ({slow_tick_frames})"
+        );
+        let slow_backlog = eng.stats()["subscriptions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["sid"] == "slow")
+            .and_then(|s| s["slowClient"]["backlog"].as_u64())
+            .unwrap_or(0);
+        assert!(slow_backlog > 0);
+        assert_eq!(eng.dropped_for("fast"), 0);
+    }
+
+    #[test]
+    fn replay_hit_and_drain_preserve_membership_budget_and_bytes() {
+        let mut cursor = ReplayCursor::starting_at(9, false);
+        assert_eq!(cursor.set_held("key", true), None);
+        assert_eq!(cursor.set_held("key", false), Some(true));
+        assert_eq!(cursor.set_held("key", true), Some(false));
+        assert_eq!(cursor.membership_len(), 1);
+
+        cursor.push(ReplayKind::Upsert(Arc::from("abc")));
+        cursor.push(ReplayKind::Unresolved);
+        cursor.push(ReplayKind::Remove(Arc::from("xyz123")));
+        assert_eq!(cursor.bytes, 9);
+        cursor.drain_frames(0, |_, _| panic!("zero budget"));
+        let first = cursor.take_frames(2);
+        assert_eq!(first, vec![("UPSERT", Arc::<str>::from("abc"))]);
+        assert_eq!(cursor.len(), 1);
+        assert_eq!(cursor.bytes, 6);
+        let last = cursor.take_frames(usize::MAX);
+        assert_eq!(last, vec![("REMOVE", Arc::<str>::from("xyz123"))]);
+        assert_eq!(cursor.bytes, 0);
+        assert!(cursor.is_empty());
+        assert_eq!(cursor.through(), 9);
+    }
+
+    fn replay_frame_digest(frames: &[Value]) -> Vec<String> {
+        frames
+            .iter()
+            .filter(|f| f["op"] == "UPSERT" || f["op"] == "REMOVE")
+            .map(|f| {
+                let reason = f["reason"]
+                    .as_str()
+                    .map(|r| format!(":{r}"))
+                    .unwrap_or_default();
+                format!(
+                    "{}:{}{}",
+                    f["offset"].as_str().unwrap_or(""),
+                    f["op"].as_str().unwrap(),
+                    f["key"]
+                        .as_str()
+                        .map(|k| format!("{k}{reason}"))
+                        .unwrap_or_default()
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn memory_fast_chunked_replay_matches_full_replay_oracle() {
+        let mut eng = engine(20_000);
+        for i in 0..2_500u64 {
+            let key = format!("k{i:04}");
+            if i % 200 == 0 && i > 0 {
+                eng.publish(key, None, true, None, "d").unwrap();
+            } else {
+                put(&mut eng, &key, json!({"i": i}), None);
+            }
+        }
+        for round in 0..5u64 {
+            let key = format!("re{round}");
+            put(&mut eng, &key, json!({"round": round}), None);
+            eng.publish(key.clone(), None, true, None, "d").unwrap();
+            put(&mut eng, &key, json!({"round": round, "back": true}), None);
+        }
+        let after = eng.committed_offset() - 800;
+        let opts = SubscribeOptions {
+            bookmark: Some(Bookmark::After(after)),
+            ..SubscribeOptions::default()
+        };
+        let whole: Vec<Value> = eng
+            .subscribe(
+                "whole".into(),
+                Filter::match_all(),
+                opts.clone(),
+                "r",
+                None,
+                None,
+            )
+            .unwrap()
+            .into_iter()
+            .map(|f| f.render().to_value())
+            .collect();
+        let (begin, scan) = eng
+            .subscribe_begin("step".into(), Filter::match_all(), opts, "r", None, None)
+            .unwrap();
+        let mut stepped: Vec<Value> = begin.into_iter().map(|f| f.render().to_value()).collect();
+        let mut scan = scan.expect("stepped replay");
+        loop {
+            let (out, done) = eng.snapshot_step(&mut scan, 37).unwrap();
+            stepped.extend(out.into_iter().map(|f| f.render().to_value()));
+            if done {
+                break;
+            }
+        }
+        assert_eq!(replay_frame_digest(&whole), replay_frame_digest(&stepped));
+        assert!(
+            stepped.iter().any(|f| f["op"] == "REPLAY_END"),
+            "stepped replay ends with REPLAY_END"
+        );
+    }
+
+    fn stepped_replay_digest(eng: &mut Engine, sid: &str, after: u64, step: usize) -> Vec<String> {
+        let opts = SubscribeOptions {
+            bookmark: Some(Bookmark::After(after)),
+            ..SubscribeOptions::default()
+        };
+        let (begin, scan) = eng
+            .subscribe_begin(sid.into(), Filter::match_all(), opts, "r", None, None)
+            .unwrap();
+        let mut stepped: Vec<Value> = begin.into_iter().map(|f| f.render().to_value()).collect();
+        let mut scan = scan.expect("stepped replay");
+        loop {
+            let (out, done) = eng.snapshot_step(&mut scan, step).unwrap();
+            stepped.extend(out.into_iter().map(|f| f.render().to_value()));
+            if done {
+                break;
+            }
+        }
+        replay_frame_digest(&stepped)
+    }
+
+    #[test]
+    fn direct_range_replay_matches_legacy_oracle_with_switch_on_and_off() {
+        use replay_config::{
+            clear_direct_range_replay_test_override, force_direct_range_replay_for_test,
+        };
+        let mut eng = engine(20_000);
+        for i in 0..2_500u64 {
+            let key = format!("k{i:04}");
+            if i % 200 == 0 && i > 0 {
+                eng.publish(key, None, true, None, "d").unwrap();
+            } else {
+                put(&mut eng, &key, json!({"i": i}), None);
+            }
+        }
+        for round in 0..5u64 {
+            let key = format!("re{round}");
+            put(&mut eng, &key, json!({"round": round}), None);
+            eng.publish(key.clone(), None, true, None, "d").unwrap();
+            put(&mut eng, &key, json!({"round": round, "back": true}), None);
+        }
+        let after = eng.committed_offset() - 800;
+        let whole = {
+            let opts = SubscribeOptions {
+                bookmark: Some(Bookmark::After(after)),
+                ..SubscribeOptions::default()
+            };
+            replay_frame_digest(
+                &eng.subscribe("whole".into(), Filter::match_all(), opts, "r", None, None)
+                    .unwrap()
+                    .into_iter()
+                    .map(|f| f.render().to_value())
+                    .collect::<Vec<_>>(),
+            )
+        };
+        force_direct_range_replay_for_test(true);
+        let direct_on = stepped_replay_digest(&mut eng, "step-direct-on", after, 37);
+        force_direct_range_replay_for_test(false);
+        let direct_off = stepped_replay_digest(&mut eng, "step-direct-off", after, 37);
+        clear_direct_range_replay_test_override();
+        assert_eq!(whole, direct_on);
+        assert_eq!(whole, direct_off);
+    }
+
+    #[test]
+    fn direct_replay_through_replace_patch_replace_matches_oracle() {
+        use replay_config::{
+            clear_direct_range_replay_test_override, force_direct_range_replay_for_test,
+        };
+        use volts_model::PatchOp;
+
+        let mut eng = engine(64);
+        put(
+            &mut eng,
+            "k",
+            json!({"status": "WORKING", "filled": 1, "region": "EMEA"}),
+            None,
+        );
+        let after = eng.committed_offset();
+        eng.write(
+            PreparedWrite::patch(
+                "k".into(),
+                1,
+                vec![PatchOp::Increment {
+                    field: "filled".into(),
+                    delta: 1,
+                }],
+                None,
+            ),
+            None,
+        )
+        .unwrap();
+        put(
+            &mut eng,
+            "k",
+            json!({"status": "FILLED", "filled": 99, "region": "EMEA"}),
+            None,
+        );
+
+        let whole = {
+            let opts = SubscribeOptions {
+                bookmark: Some(Bookmark::After(after)),
+                ..SubscribeOptions::default()
+            };
+            replay_frame_digest(
+                &eng.subscribe("whole".into(), Filter::match_all(), opts, "r", None, None)
+                    .unwrap()
+                    .into_iter()
+                    .map(|f| f.render().to_value())
+                    .collect::<Vec<_>>(),
+            )
+        };
+        force_direct_range_replay_for_test(true);
+        let direct_on = stepped_replay_digest(&mut eng, "patch-direct-on", after, 1);
+        force_direct_range_replay_for_test(false);
+        let direct_off = stepped_replay_digest(&mut eng, "patch-direct-off", after, 1);
+        clear_direct_range_replay_test_override();
+        assert_eq!(
+            whole, direct_on,
+            "direct replay must not skip PATCH offsets"
+        );
+        assert_eq!(whole, direct_off);
+        assert!(
+            whole.iter().any(|line| line.contains("UPSERT")),
+            "expected upsert frames after PATCH sequence"
+        );
+    }
+
+    #[test]
+    fn replay_delete_patch_returns_committed_prefix() {
+        use std::sync::Arc;
+        use volts_model::{OrderRow, PatchOp, RetainedEntry, StateMutation, VolatilePartitionLog};
+
+        fn replace(off: u64, key: &str, filled: i64) -> RetainedEntry {
+            RetainedEntry {
+                offset: off,
+                mutation: StateMutation::Replace(OrderRow {
+                    key: key.into(),
+                    region: "EMEA".into(),
+                    status: "WORKING".into(),
+                    filled: Some(filled),
+                }),
+                payload: Some(Arc::from(format!(
+                    r#"{{"orderId":"{key}","filled":"{filled}","status":"WORKING","region":"EMEA"}}"#
+                ))),
+                prev_version: 0,
+            }
+        }
+
+        let mut log = VolatilePartitionLog::with_capacity(16);
+        for e in [
+            replace(1, "A", 1),
+            replace(2, "B", 1),
+            RetainedEntry {
+                offset: 3,
+                mutation: StateMutation::Delete { key: "A".into() },
+                payload: None,
+                prev_version: 1,
+            },
+            RetainedEntry {
+                offset: 4,
+                mutation: StateMutation::Patch {
+                    key: "B".into(),
+                    base_version: 1,
+                    ops: vec![PatchOp::Increment {
+                        field: "filled".into(),
+                        delta: 1,
+                    }],
+                },
+                payload: None,
+                prev_version: 1,
+            },
+        ] {
+            log.append_with_payload(
+                e.offset,
+                e.mutation.clone(),
+                e.payload.clone(),
+                e.prev_version,
+            );
+        }
+
+        let mut membership = ReplayMembership::for_subscription(true);
+        let mut key_buf = JsonKeyEscapeBuf::new();
+        let chunk = capture_direct_batch(&log, &mut membership, 2, 4, 2, &mut key_buf)
+            .expect("prefix before patch");
+        assert_eq!(chunk.scanned, 1);
+        assert_eq!(chunk.through, 3);
+        assert_eq!(chunk.items.len(), 1);
+        assert!(matches!(
+            &chunk.items[0],
+            direct_replay_batch::DirectReplayItem::Reference("REMOVE", _),
+        ));
+        assert!(capture_direct_batch(&log, &mut membership, 3, 4, 2, &mut key_buf).is_none());
+        assert!(!membership.match_all_remove("A"));
+        assert!(membership.match_all_remove("B"));
+    }
+
+    #[test]
+    fn replay_delete_patch_preserves_frames_and_end() {
+        use replay_config::{
+            clear_direct_range_replay_test_override, force_direct_range_replay_for_test,
+        };
+        use volts_model::PatchOp;
+
+        let mut eng = engine(64);
+        put(&mut eng, "A", json!({"filled": "1"}), None);
+        put(&mut eng, "B", json!({"filled": "1"}), None);
+        eng.publish("A".into(), None, true, None, "d").unwrap();
+        let b_version = eng.state.version_of(&Arc::from("B")).expect("B version");
+        let ack = eng
+            .write(
+                PreparedWrite::patch(
+                    "B".into(),
+                    b_version,
+                    vec![PatchOp::Increment {
+                        field: "filled".into(),
+                        delta: 1,
+                    }],
+                    None,
+                ),
+                None,
+            )
+            .unwrap();
+        assert_eq!(ack.applied_offset(), Some(4));
+
+        force_direct_range_replay_for_test(true);
+        for step in [1usize, 2, 3, 256] {
+            let opts = SubscribeOptions {
+                bookmark: Some(Bookmark::After(2)),
+                ..SubscribeOptions::default()
+            };
+            let (begin, scan) = eng
+                .subscribe_begin(
+                    format!("s{step}"),
+                    Filter::match_all(),
+                    opts,
+                    "r",
+                    None,
+                    None,
+                )
+                .unwrap();
+            let mut frames: Vec<Value> = begin.into_iter().map(|f| f.render().to_value()).collect();
+            let mut scan = scan.expect("stepped replay");
+            loop {
+                let (out, done) = eng.snapshot_step(&mut scan, step).unwrap();
+                frames.extend(out.into_iter().map(|f| f.render().to_value()));
+                if done {
+                    break;
+                }
+            }
+            assert_eq!(frames.len(), 5, "step {step}");
+            assert_eq!(frames[0]["op"], "ACCEPTED");
+            assert_eq!(frames[1]["op"], "REPLAY_BEGIN");
+            assert_eq!(frames[1]["from"]["0"], "2");
+            assert_eq!(frames[1]["through"]["0"], "4");
+            assert_eq!(frames[2]["op"], "REMOVE");
+            assert_eq!(frames[2]["key"], "A");
+            assert_eq!(frames[2]["offset"], "3");
+            assert_eq!(frames[2]["reason"], "DELETE");
+            assert_eq!(frames[3]["op"], "UPSERT");
+            assert_eq!(frames[3]["key"], "B");
+            assert_eq!(frames[3]["offset"], "4");
+            let filled = &frames[3]["data"]["filled"];
+            assert!(
+                filled.as_str() == Some("2") || filled.as_i64() == Some(2),
+                "unexpected filled {filled:?}"
+            );
+            assert_eq!(frames[4]["op"], "REPLAY_END");
+            assert_eq!(frames[4]["count"], "2");
+            assert_eq!(frames[4]["through"]["0"], "4");
+            let mut dseq = 0u64;
+            for f in frames.iter().skip(1) {
+                let d: u64 = f["dseq"].as_str().unwrap().parse().unwrap();
+                assert_eq!(d, dseq + 1, "step {step}");
+                dseq = d;
+            }
+        }
+        clear_direct_range_replay_test_override();
+    }
+
+    #[test]
+    fn wal_backed_replay_matches_direct_and_legacy_paths() {
+        use replay_config::{
+            clear_direct_range_replay_test_override, force_direct_range_replay_for_test,
+        };
+        let tmp = tempfile::TempDir::new().unwrap();
+        let mut eng = engine(48);
+        eng.attach_durable(DurableLane::open(tmp.path(), "g", 1 << 20).unwrap());
+        for i in 0..500u64 {
+            put(&mut eng, &format!("k{i}"), json!({"v": i}), None);
+        }
+        let floor = eng.volatile_log.earliest_retained().unwrap_or(1);
+        assert!(
+            floor > 80,
+            "volatile retention should have evicted early offsets"
+        );
+        let after = floor.saturating_sub(40);
+        let baseline = stepped_replay_digest(&mut eng, "wal-base", after, 23);
+        force_direct_range_replay_for_test(true);
+        let with_index = stepped_replay_digest(&mut eng, "wal-direct", after, 23);
+        force_direct_range_replay_for_test(false);
+        let without_index = stepped_replay_digest(&mut eng, "wal-legacy", after, 23);
+        clear_direct_range_replay_test_override();
+        assert_eq!(baseline, with_index);
+        assert_eq!(baseline, without_index);
+    }
+
+    #[test]
+    fn memory_fast_replay_suppresses_duplicate_removes_until_reinsert() {
+        let mut eng = engine(64);
+        put(&mut eng, "x", json!({"v": 1}), None);
+        let after = eng.committed_offset();
+        eng.publish("x".into(), None, true, None, "d").unwrap();
+        eng.publish("x".into(), None, true, None, "d").unwrap();
+        put(&mut eng, "x", json!({"v": 2}), None);
+        eng.publish("x".into(), None, true, None, "d").unwrap();
+        let ops: Vec<String> = replay_ops(&mut eng, "s", "1 = 1", after);
+        assert_eq!(
+            ops,
+            vec![
+                String::from("REMOVE:x:DELETE"),
+                String::from("UPSERT:x"),
+                String::from("REMOVE:x:DELETE"),
+            ]
+        );
+    }
+
+    #[test]
     fn bookmark_replay_from_memory_and_expired_cursor() {
         let mut eng = engine(8);
         for i in 1..=6u64 {
@@ -4577,7 +8712,7 @@ mod tests {
             Filter::match_all(),
             SubscribeOptions::default(),
             "r",
-            Some(DeliverySink::Wire(tx)),
+            Some(DeliverySink::Wire(SessionWireSink::single(tx))),
             None,
         )
         .unwrap();
@@ -4604,6 +8739,48 @@ mod tests {
             .filter(|f| f["op"] == "REMOVE" && f["reason"] == "EXPIRE")
             .map(|f| f["key"].as_str().unwrap().to_string())
             .collect()
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn consecutive_expiry_ticks_queue_pending_wal_installs() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let mut eng = durable_engine(tmp.path(), 8, 0);
+        let ms = |n: u64| Some(Duration::from_millis(n));
+        put(&mut eng, "a", json!({}), ms(5));
+        put(&mut eng, "b", json!({}), ms(5));
+        std::thread::sleep(Duration::from_millis(8));
+        eng.tick(Instant::now());
+        put(&mut eng, "c", json!({}), ms(5));
+        put(&mut eng, "d", json!({}), ms(5));
+        std::thread::sleep(Duration::from_millis(8));
+        eng.tick(Instant::now());
+        let pending = eng.take_pending_wal_installs();
+        assert_eq!(pending.len(), 2);
+        for handle in pending {
+            Engine::finish_wal_install(handle).await.unwrap();
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn failed_expiry_install_does_not_drop_remaining_handles() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let mut eng = durable_engine(tmp.path(), 8, 0);
+        let ms = |n: u64| Some(Duration::from_millis(n));
+        put(&mut eng, "a", json!({}), ms(5));
+        put(&mut eng, "b", json!({}), ms(5));
+        std::thread::sleep(Duration::from_millis(8));
+        eng.tick(Instant::now());
+        put(&mut eng, "c", json!({}), ms(5));
+        put(&mut eng, "d", json!({}), ms(5));
+        std::thread::sleep(Duration::from_millis(8));
+        eng.tick(Instant::now());
+        let mut pending = eng.take_pending_wal_installs();
+        assert_eq!(pending.len(), 2);
+        if let Some(lane) = eng.durable.clone() {
+            crate::sync::lock_unpoisoned(&lane.partition).fence_wal("injected".into());
+        }
+        assert!(Engine::finish_wal_install(pending.remove(0)).await.is_err());
+        assert_eq!(pending.len(), 1);
     }
 
     #[test]
@@ -4649,7 +8826,7 @@ mod tests {
                 Filter::match_all(),
                 SubscribeOptions::default(),
                 "r",
-                Some(DeliverySink::Wire(tx)),
+                Some(DeliverySink::Wire(SessionWireSink::single(tx))),
                 None,
             )
             .unwrap();
@@ -4672,6 +8849,163 @@ mod tests {
     }
 
     #[test]
+    fn expiry_ttl_refresh_reuses_key_storage_and_keeps_one_timer() {
+        let mut eng = engine(1000);
+        let ms = |n| Some(Duration::from_millis(n));
+        put(&mut eng, "busy", json!({}), ms(50));
+        let key_ptr = eng.expiry.peek().map(|(_, _, k)| k as *const str);
+        put(&mut eng, "busy", json!({"n": 1}), ms(40));
+        put(&mut eng, "busy", json!({"n": 2}), ms(30));
+        assert_eq!(eng.expiry.len(), 1);
+        assert!(
+            eng.expiry
+                .peek()
+                .is_some_and(|(_, _, k)| Some(k as *const str) == key_ptr),
+            "refresh should reuse the interned key"
+        );
+        put(&mut eng, "other", json!({}), ms(10));
+        assert_eq!(eng.expiry.len(), 2);
+        eng.publish("busy".into(), None, true, None, "d").unwrap();
+        assert_eq!(eng.expiry.len(), 1);
+        let soon = Instant::now() + Duration::from_millis(15);
+        assert!(eng.scheduled_tick_at(Instant::now()).unwrap() <= soon);
+        assert!(eng.scheduled_tick_at(soon).unwrap() <= soon);
+    }
+
+    #[test]
+    fn scheduled_tick_idle_when_no_timers_or_conflation() {
+        let eng = engine(1000);
+        assert!(eng.scheduled_tick_at(Instant::now()).is_none());
+        assert!(!eng.needs_tick());
+    }
+
+    #[test]
+    fn ready_only_idle_when_backlog_cannot_drain_yet() {
+        std::env::set_var("VOLTS_READY_ONLY_SCHEDULING", "1");
+        let mut eng = engine(10_000);
+        let (tx, mut rx) = mpsc::channel(1);
+        eng.subscribe(
+            "s".into(),
+            Filter::match_all(),
+            SubscribeOptions {
+                slow_client: SlowClientPolicy::new(
+                    crate::SlowClientAction::DropNewest,
+                    Some(5_000),
+                ),
+                ..SubscribeOptions::default()
+            },
+            "r",
+            Some(DeliverySink::Wire(SessionWireSink::single(tx))),
+            None,
+        )
+        .unwrap();
+        drain(&mut rx);
+        for i in 0..500u64 {
+            put(&mut eng, &format!("k{i:04}"), json!({"v": i}), None);
+        }
+        let backlog = eng.stats()["subscriptions"]
+            .as_array()
+            .unwrap()
+            .first()
+            .and_then(|s| s["slowClient"]["backlog"].as_u64())
+            .unwrap_or(0);
+        assert!(backlog > 100);
+        assert!(
+            !eng.needs_tick(),
+            "backlog behind a full sink is not runnable yet"
+        );
+        assert!(
+            eng.scheduled_tick_at(Instant::now()).is_none(),
+            "no timed work on a plain subscription"
+        );
+        while rx.try_recv().is_ok() {}
+        eng.tick(Instant::now());
+        assert!(drain(&mut rx).len() <= MAX_FRAMES_PER_TICK);
+        std::env::remove_var("VOLTS_READY_ONLY_SCHEDULING");
+    }
+
+    #[test]
+    fn shared_foreground_budget_caps_backlog_drain_per_commit() {
+        std::env::set_var("VOLTS_SHARED_FOREGROUND_BUDGET", "1");
+        std::env::set_var("VOLTS_FOREGROUND_HOLD_FRAMES", "8");
+        std::env::set_var("VOLTS_FOREGROUND_HOLD_BYTES", "65536");
+        let mut eng = engine(50_000);
+        let (tx, mut rx) = mpsc::channel(1);
+        eng.subscribe(
+            "s".into(),
+            Filter::match_all(),
+            SubscribeOptions {
+                slow_client: SlowClientPolicy::new(
+                    crate::SlowClientAction::DropNewest,
+                    Some(20_000),
+                ),
+                ..SubscribeOptions::default()
+            },
+            "r",
+            Some(DeliverySink::Wire(SessionWireSink::single(tx))),
+            None,
+        )
+        .unwrap();
+        drain(&mut rx);
+        for i in 0..80u64 {
+            put(&mut eng, &format!("k{i:04}"), json!({"v": i}), None);
+        }
+        let _held = rx.try_recv().ok();
+        let backlog = eng.stats()["subscriptions"]
+            .as_array()
+            .unwrap()
+            .first()
+            .and_then(|s| s["slowClient"]["backlog"].as_u64())
+            .unwrap_or(0);
+        assert!(backlog > 20, "{backlog}");
+        let n_before = drain(&mut rx).len();
+        put(&mut eng, "k9999", json!({"v": 9999}), None);
+        let n_after = drain(&mut rx).len();
+        assert!(
+            n_after.saturating_sub(n_before) <= 9,
+            "one commit should move at most budget+live: before={n_before} after={n_after}"
+        );
+        std::env::remove_var("VOLTS_SHARED_FOREGROUND_BUDGET");
+        std::env::remove_var("VOLTS_FOREGROUND_HOLD_FRAMES");
+        std::env::remove_var("VOLTS_FOREGROUND_HOLD_BYTES");
+    }
+
+    #[test]
+    fn capacity_wake_unblocks_ready_drain_after_reader_progress() {
+        std::env::set_var("VOLTS_READY_ONLY_SCHEDULING", "1");
+        let mut eng = engine(10_000);
+        let (tx, mut rx) = mpsc::channel(2);
+        eng.subscribe(
+            "s".into(),
+            Filter::match_all(),
+            SubscribeOptions {
+                slow_client: SlowClientPolicy::new(
+                    crate::SlowClientAction::DropNewest,
+                    Some(5_000),
+                ),
+                ..SubscribeOptions::default()
+            },
+            "r",
+            Some(DeliverySink::Wire(SessionWireSink::single(tx))),
+            None,
+        )
+        .unwrap();
+        drain(&mut rx);
+        for i in 0..50u64 {
+            put(&mut eng, &format!("k{i:04}"), json!({"v": i}), None);
+        }
+        assert!(!eng.needs_tick());
+        assert_eq!(rx.try_recv().ok().map(|_| 1).unwrap_or(0), 1);
+        eng.tick(Instant::now());
+        let after = drain(&mut rx).len();
+        assert!(
+            after > 0,
+            "capacity wake should drain after the reader frees a slot"
+        );
+        std::env::remove_var("VOLTS_READY_ONLY_SCHEDULING");
+    }
+
+    #[test]
     fn expiry_drains_due_work_in_bounded_batches() {
         let mut eng = engine(20_000);
         let (tx, mut rx) = mpsc::channel(20_000);
@@ -4680,7 +9014,7 @@ mod tests {
             Filter::match_all(),
             SubscribeOptions::default(),
             "r",
-            Some(DeliverySink::Wire(tx)),
+            Some(DeliverySink::Wire(SessionWireSink::single(tx))),
             None,
         )
         .unwrap();
@@ -4709,7 +9043,7 @@ mod tests {
             Filter::match_all(),
             SubscribeOptions::default(),
             "r",
-            Some(DeliverySink::Wire(tx)),
+            Some(DeliverySink::Wire(SessionWireSink::single(tx))),
             None,
         )
         .unwrap();
@@ -4837,7 +9171,7 @@ mod tests {
             Filter::parse("/status = 'WORKING'").unwrap(),
             SubscribeOptions::default(),
             "r",
-            Some(DeliverySink::Wire(tx)),
+            Some(DeliverySink::Wire(SessionWireSink::single(tx))),
             None,
         )
         .unwrap();
@@ -4855,6 +9189,57 @@ mod tests {
             })
             .collect();
         assert_eq!(ops, EXITS);
+    }
+
+    #[test]
+    fn replay_page_stops_on_record_budget_before_a_sparse_match() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let mut eng = engine(10);
+        eng.attach_durable(DurableLane::open(tmp.path(), "g", 1 << 20).unwrap());
+        for i in 0..250 {
+            put(
+                &mut eng,
+                &format!("n{i}"),
+                json!({"status": "WORKING", "i": i}),
+                None,
+            );
+        }
+        put(&mut eng, "hit", json!({"status": "SPECIAL"}), None);
+        for i in 250..4_000 {
+            put(
+                &mut eng,
+                &format!("m{i}"),
+                json!({"status": "WORKING", "i": i}),
+                None,
+            );
+        }
+        let cut = eng.state.committed_offset();
+        let filter = Filter::parse("/status = 'SPECIAL'").unwrap();
+        let mut cursor = ReplayCursor::starting_at(0, false);
+        let limits = ReplayPageLimits {
+            output_bytes: usize::MAX,
+            scanned_records: 200,
+            source_bytes: usize::MAX,
+            pending_exits: usize::MAX,
+            deadline: Duration::from_secs(30),
+        };
+        let dir = eng.wal_dir().unwrap();
+        replay_page(&dir, &filter, cut, limits, &mut cursor).unwrap();
+        assert!(cursor.is_empty(), "no match in first budget window");
+        assert!(
+            cursor.through() > 0 && cursor.through() < cut,
+            "{}",
+            cursor.through()
+        );
+        replay_page(
+            &dir,
+            &filter,
+            cut,
+            ReplayPageLimits::from_output_bytes(usize::MAX),
+            &mut cursor,
+        )
+        .unwrap();
+        assert!(!cursor.is_empty());
     }
 
     #[test]
@@ -4967,6 +9352,152 @@ mod tests {
     }
 
     #[test]
+    fn replay_wal_scan_cursor_matches_full_scan_at_many_selectivities() {
+        let frac = |pct: u64, i: u64| i * 100 % 100 < pct;
+        for pct in [0, 1, 10, 100] {
+            let tmp = tempfile::TempDir::new().unwrap();
+            let mut eng = engine(50);
+            eng.attach_durable(DurableLane::open(tmp.path(), "g", 1 << 20).unwrap());
+            for i in 0..2_000u64 {
+                let key = format!("k{i}");
+                let side = if frac(pct, i) { "MATCH" } else { "SKIP" };
+                put(&mut eng, &key, json!({"side": side}), None);
+            }
+            let cut = eng.state.committed_offset();
+            let filter = Filter::parse("/side = 'MATCH'").unwrap();
+            let dir = eng.wal_dir().unwrap();
+            let whole = replay_frames(
+                &dir,
+                &filter,
+                cut,
+                ReplayPageLimits::from_output_bytes(usize::MAX),
+            );
+            let paged = replay_frames(
+                &dir,
+                &filter,
+                cut,
+                ReplayPageLimits {
+                    output_bytes: 4_096,
+                    scanned_records: 100,
+                    source_bytes: 128 * 1024,
+                    pending_exits: usize::MAX,
+                    deadline: Duration::from_secs(30),
+                },
+            );
+            assert_eq!(paged, whole, "selectivity {pct}%");
+        }
+    }
+
+    fn replay_frames(
+        dir: &std::path::Path,
+        filter: &Filter,
+        cut: u64,
+        limits: ReplayPageLimits,
+    ) -> Vec<Arc<str>> {
+        let mut cursor = ReplayCursor::starting_at(0, false);
+        let mut frames = Vec::new();
+        while cursor.through() < cut {
+            replay_page(dir, filter, cut, limits, &mut cursor).unwrap();
+            frames.extend(
+                cursor
+                    .take_frames(cursor.len())
+                    .into_iter()
+                    .map(|(_, body)| body),
+            );
+        }
+        frames
+    }
+
+    #[test]
+    fn replay_wal_resume_advances_physical_cursor_across_pages() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let mut eng = engine(100);
+        eng.attach_durable(DurableLane::open(tmp.path(), "g", 1 << 20).unwrap());
+        for i in 0..3_000u64 {
+            put(&mut eng, &format!("n{i}"), json!({"i": i}), None);
+        }
+        let cut = eng.state.committed_offset();
+        let filter = Filter::match_all();
+        let dir = eng.wal_dir().unwrap();
+        let limits = ReplayPageLimits {
+            output_bytes: 8_192,
+            scanned_records: 80,
+            source_bytes: 32 * 1024,
+            pending_exits: usize::MAX,
+            deadline: Duration::from_secs(30),
+        };
+        let mut cursor = ReplayCursor::starting_at(0, false);
+        replay_page(&dir, &filter, cut, limits, &mut cursor).unwrap();
+        let hint = cursor
+            .wal_scan
+            .as_ref()
+            .expect("resume hint after first replay page");
+        assert!(
+            hint.byte_pos > 48,
+            "physical byte cursor should advance into the segment, got {}",
+            hint.byte_pos
+        );
+        assert_eq!(hint.last_offset, cursor.through());
+        let pos1 = hint.byte_pos;
+        replay_page(&dir, &filter, cut, limits, &mut cursor).unwrap();
+        let pos2 = cursor.wal_scan.as_ref().map(|h| h.byte_pos).unwrap_or(0);
+        assert!(
+            pos2 > pos1,
+            "cursor advances on subsequent pages ({pos2} > {pos1})"
+        );
+    }
+
+    #[test]
+    fn concurrent_replay_readers_match_oracle() {
+        use std::sync::Arc;
+        use std::thread;
+
+        let tmp = tempfile::TempDir::new().unwrap();
+        let mut eng = engine(80);
+        eng.attach_durable(DurableLane::open(tmp.path(), "g", 1 << 20).unwrap());
+        for i in 0..1_500u64 {
+            put(&mut eng, &format!("k{i}"), json!({"v": i}), None);
+        }
+        let cut = eng.state.committed_offset();
+        let dir = Arc::new(eng.wal_dir().unwrap());
+        let filter = Arc::new(Filter::match_all());
+        let mut handles = Vec::new();
+        for _ in 0..16 {
+            let dir = Arc::clone(&dir);
+            let filter = Arc::clone(&filter);
+            handles.push(thread::spawn(move || {
+                let mut cursor = ReplayCursor::starting_at(0, false);
+                let mut frames = 0usize;
+                while cursor.through() < cut {
+                    replay_page(
+                        &dir,
+                        &filter,
+                        cut,
+                        ReplayPageLimits::from_output_bytes(6_144),
+                        &mut cursor,
+                    )
+                    .unwrap();
+                    frames += cursor.take_frames(cursor.len()).len();
+                }
+                frames
+            }));
+        }
+        let mut oracle = ReplayCursor::starting_at(0, false);
+        replay_page(
+            dir.as_path(),
+            &filter,
+            cut,
+            ReplayPageLimits::from_output_bytes(usize::MAX),
+            &mut oracle,
+        )
+        .unwrap();
+        let oracle_count = oracle.take_frames(oracle.len()).len();
+        for h in handles {
+            assert_eq!(h.join().unwrap(), oracle_count);
+        }
+    }
+
+    #[test]
     fn a_replay_that_falls_behind_wal_retention_can_be_retried() {
         let tmp = tempfile::TempDir::new().unwrap();
         let mut eng = engine(4);
@@ -5049,14 +9580,14 @@ mod tests {
 
         let mut eng = durable_engine(tmp.path(), 1000, 0);
         assert_eq!(eng.sow_len(), 4);
-        assert_eq!(eng.payloads["cleared"].value["v"], 5);
+        assert_eq!(eng.payloads.get("cleared").unwrap().value["v"], 5);
         let (tx, mut rx) = mpsc::channel(64);
         eng.subscribe(
             "s".into(),
             Filter::match_all(),
             SubscribeOptions::default(),
             "r",
-            Some(DeliverySink::Wire(tx)),
+            Some(DeliverySink::Wire(SessionWireSink::single(tx))),
             None,
         )
         .unwrap();
@@ -5116,7 +9647,10 @@ mod tests {
         let mut eng = durable_engine(tmp.path(), 30, 10);
         assert_eq!(eng.sow_len(), 20);
         for k in 0..20u64 {
-            assert_eq!(eng.payloads[&format!("k{k}")].value["i"], 180 + k);
+            assert_eq!(
+                eng.payloads.get(format!("k{k}").as_str()).unwrap().value["i"],
+                180 + k
+            );
         }
         assert_eq!(eng.expiry.len(), 1);
         assert_eq!(eng.expiry.peek().unwrap().2, "k0");
@@ -5143,7 +9677,7 @@ mod tests {
             Filter::parse("/k = 'c'").unwrap(),
             SubscribeOptions::default(),
             "r",
-            Some(DeliverySink::Wire(tx)),
+            Some(DeliverySink::Wire(SessionWireSink::single(tx))),
             None,
         )
         .unwrap();
@@ -5183,7 +9717,7 @@ mod tests {
         let mut rows: Vec<(String, Value)> = eng
             .payloads
             .iter()
-            .map(|(k, v)| (k.clone(), (*v.value).clone()))
+            .map(|(k, v)| (k.as_ref().to_string(), (*v.value).clone()))
             .collect();
         rows.sort_by(|a, b| a.0.cmp(&b.0));
         rows
@@ -5223,7 +9757,7 @@ mod tests {
                 Filter::match_all(),
                 SubscribeOptions::default(),
                 "r",
-                Some(DeliverySink::Wire(tx)),
+                Some(DeliverySink::Wire(SessionWireSink::single(tx))),
                 None,
             )
             .unwrap();
@@ -5423,7 +9957,7 @@ mod tests {
                 Filter::match_all(),
                 SubscribeOptions::default(),
                 "r",
-                Some(DeliverySink::Wire(tx)),
+                Some(DeliverySink::Wire(SessionWireSink::single(tx))),
                 None,
             )
             .unwrap();
@@ -5470,7 +10004,7 @@ mod tests {
             "l",
         )
         .unwrap();
-        frames.extend(drain(&mut rx));
+        frames.extend(drain_until_idle(&mut eng, "s", &mut rx));
 
         let mut view: std::collections::BTreeMap<String, Value> = Default::default();
         let mut seen_rows = std::collections::BTreeSet::new();
@@ -5535,7 +10069,7 @@ mod tests {
                 .iter()
                 .filter(|(_, d)| symbols.iter().any(|s| d.value["symbol"] == *s))
                 .filter(|(_, d)| venue.is_none_or(|v| d.value["venue"] == v))
-                .map(|(k, _)| k.clone())
+                .map(|(k, _)| k.as_ref().to_string())
                 .collect();
             keys.sort();
             keys
@@ -5670,7 +10204,7 @@ mod tests {
                 filter.clone(),
                 SubscribeOptions::default(),
                 "r",
-                Some(DeliverySink::Wire(tx)),
+                Some(DeliverySink::Wire(SessionWireSink::single(tx))),
                 None,
             )
             .unwrap();
@@ -5796,10 +10330,14 @@ mod tests {
             .primary
             .iter()
             .filter(|(k, row)| {
-                filter.matches_doc(row, eng.payloads.get(*k).map(|d| d.value.as_ref()))
+                filter.matches_doc(row, eng.payloads.get(k.as_str()).map(|d| d.value.as_ref()))
             })
             .map(|(k, _)| {
-                let doc = eng.payloads.get(k).map(|d| (*d.value).clone()).unwrap();
+                let doc = eng
+                    .payloads
+                    .get(k.as_str())
+                    .map(|d| (*d.value).clone())
+                    .unwrap();
                 (k.clone(), (store.versions[k], doc))
             })
             .collect()
@@ -5867,7 +10405,7 @@ mod tests {
                 filter.clone(),
                 opts,
                 "r",
-                Some(DeliverySink::Wire(tx)),
+                Some(DeliverySink::Wire(SessionWireSink::single(tx))),
                 None,
             )
             .unwrap();
@@ -5999,7 +10537,7 @@ mod tests {
                 Filter::match_all(),
                 SubscribeOptions::default(),
                 "r",
-                Some(DeliverySink::Wire(tx)),
+                Some(DeliverySink::Wire(SessionWireSink::single(tx))),
                 None,
             )
             .unwrap();
@@ -6028,7 +10566,7 @@ mod tests {
                 Filter::match_all(),
                 SubscribeOptions::default(),
                 "r2",
-                Some(DeliverySink::Wire(tx)),
+                Some(DeliverySink::Wire(SessionWireSink::single(tx))),
                 None,
             )
             .unwrap();
@@ -6060,7 +10598,7 @@ mod tests {
                     Filter::match_all(),
                     SubscribeOptions::default(),
                     "r",
-                    Some(DeliverySink::Wire(tx)),
+                    Some(DeliverySink::Wire(SessionWireSink::single(tx))),
                     None,
                 )
                 .unwrap();
@@ -6129,7 +10667,7 @@ mod tests {
                 ..SubscribeOptions::default()
             },
             "r",
-            Some(DeliverySink::Wire(tx)),
+            Some(DeliverySink::Wire(SessionWireSink::single(tx))),
             None,
         )
         .unwrap();
@@ -6211,7 +10749,7 @@ mod tests {
                 ..SubscribeOptions::default()
             },
             "r",
-            Some(DeliverySink::Wire(tx)),
+            Some(DeliverySink::Wire(SessionWireSink::single(tx))),
             None,
         )?;
         let mut frames: Vec<Value> = begin.into_iter().map(|f| f.render().to_value()).collect();
@@ -6376,5 +10914,565 @@ mod tests {
             "the subscription is removed"
         );
         assert_eq!(eng.hold_budget().used(), 0);
+    }
+
+    fn snapshot_preimage(eng: &Engine, sid: &str, key: &str) -> Option<SharedPreimage> {
+        let idx = *eng.slot_by_sid.get(sid)?;
+        eng.slots[idx]
+            .as_ref()?
+            .snapshot
+            .as_ref()?
+            .preimages
+            .get(key)
+            .cloned()
+    }
+
+    #[test]
+    fn live_keys_share_one_handle_across_repeated_publishes() {
+        let mut eng = engine(1_000);
+        for i in 0..8u64 {
+            eng.publish("hot".into(), Some(json!({"i": i})), false, None, "p")
+                .unwrap();
+        }
+        assert_eq!(eng.key_handle_count(), 1);
+        assert!(eng.payloads.contains_key("hot"));
+        eng.publish("hot".into(), None, true, None, "d").unwrap();
+        assert!(!eng.payloads.contains_key("hot"));
+        assert_eq!(eng.key_handle_count(), 0);
+    }
+
+    #[test]
+    fn live_delivery_skips_wire_identity_interner() {
+        use crate::frame::{
+            reset_wire_identity_intern_locks_for_test, wire_identity_intern_locks_for_test,
+        };
+
+        reset_wire_identity_intern_locks_for_test();
+        let mut eng = engine(512);
+        let filter = Filter::parse("/desk = 'A'").unwrap();
+        let (tx, mut rx) = mpsc::channel(256);
+        eng.subscribe(
+            "s".into(),
+            filter,
+            SubscribeOptions::default(),
+            "r",
+            Some(DeliverySink::Wire(SessionWireSink::single(tx))),
+            None,
+        )
+        .unwrap();
+        drain(&mut rx);
+        assert_eq!(wire_identity_intern_locks_for_test(), 0);
+        for n in 0..12u64 {
+            put(&mut eng, "hot", json!({"desk": "A", "n": n}), None);
+        }
+        let upserts = drain(&mut rx)
+            .into_iter()
+            .filter(|f| f["op"] == "UPSERT")
+            .count();
+        assert_eq!(upserts, 12);
+        assert_eq!(
+            wire_identity_intern_locks_for_test(),
+            0,
+            "live UPSERT frames must not take the wire interner"
+        );
+        eng.publish("hot".into(), None, true, None, "d").unwrap();
+        assert!(drain(&mut rx).iter().any(|f| f["op"] == "REMOVE"));
+        assert_eq!(wire_identity_intern_locks_for_test(), 0);
+    }
+
+    #[test]
+    fn slot_wire_survives_reuse_and_matches_legacy_frames() {
+        let mut eng = engine(512);
+        let sid = r#"s"注文\x"#;
+        let open = |eng: &mut Engine| {
+            eng.subscribe(
+                sid.into(),
+                Filter::match_all(),
+                SubscribeOptions::default(),
+                "r",
+                None,
+                None,
+            )
+            .unwrap();
+            eng.slot_by_sid[sid]
+        };
+        let idx = open(&mut eng);
+        let slot = eng.slots[idx].as_ref().unwrap();
+        let first = Arc::downgrade(&slot.wire);
+        let mut pending = Vec::new();
+        for (dseq, upsert) in [(9, true), (10, false), (u64::MAX, true)] {
+            let body = if upsert {
+                upsert_body(7, r#""k""#, &json!({"n": 1}), true)
+            } else {
+                remove_body(7, r#""k""#, "DELETE")
+            };
+            let change = ChangeBody {
+                offset: 7,
+                upsert,
+                delta: upsert,
+                body,
+            };
+            let legacy = change.clone().into_frame(
+                &slot.sid_json,
+                &slot.delivery_sid,
+                slot.epoch,
+                dseq,
+                "k".into(),
+            );
+            let frame = change_frame(slot, dseq, change, "k".into());
+            assert_eq!(frame.delivery_sid(), Some(sid));
+            assert_eq!(frame.change_key(), legacy.change_key());
+            assert_eq!(frame.offset(), legacy.offset());
+            assert_eq!(frame.is_delta(), legacy.is_delta());
+            assert_eq!(frame.len(), legacy.len());
+            pending.push((frame, legacy.into_text()));
+        }
+        assert_eq!(first.strong_count(), 1 + pending.len());
+        assert!(eng.unsubscribe(sid, 1).unwrap().is_some());
+        assert_eq!(open(&mut eng), idx);
+        let next = &eng.slots[idx].as_ref().unwrap().wire;
+        assert!(!Arc::ptr_eq(next, &first.upgrade().unwrap()));
+        for (frame, expected) in pending {
+            assert_eq!(frame.into_text(), expected);
+        }
+        assert!(first.upgrade().is_none());
+    }
+
+    #[test]
+    fn wire_frames_reuse_hot_key_until_removal() {
+        let mut eng = engine(1_000);
+        let filter = Filter::parse("/desk = 'A'").unwrap();
+        let (tx, mut rx) = mpsc::channel(256);
+        eng.subscribe(
+            "s".into(),
+            filter,
+            SubscribeOptions::default(),
+            "r",
+            Some(DeliverySink::Wire(SessionWireSink::single(tx))),
+            None,
+        )
+        .unwrap();
+        drain(&mut rx);
+        for _ in 0..6 {
+            put(&mut eng, "hot", json!({"desk": "A"}), None);
+        }
+        assert_eq!(eng.key_handle_count(), 1);
+        let upserts: Vec<_> = drain(&mut rx)
+            .into_iter()
+            .filter(|f| f["op"] == "UPSERT")
+            .collect();
+        assert_eq!(upserts.len(), 6);
+        assert!(upserts.iter().all(|f| f["key"] == "hot"));
+        eng.publish("hot".into(), None, true, None, "d").unwrap();
+        assert_eq!(eng.key_handle_count(), 0);
+        assert!(drain(&mut rx)
+            .iter()
+            .any(|f| f["op"] == "REMOVE" && f["key"] == "hot"));
+    }
+
+    #[test]
+    fn live_shared_filter_keeps_survivor_order_through_slot_reuse() {
+        let filter = Filter::parse("/desk = 'A'").unwrap();
+        let mut eng = engine(512);
+        let mut rx = Vec::new();
+        let mut epochs = Vec::new();
+        for i in 0..4u32 {
+            let (tx, r) = mpsc::channel(256);
+            eng.subscribe(
+                format!("s{i}"),
+                filter.clone(),
+                SubscribeOptions::default(),
+                "r",
+                Some(DeliverySink::Wire(SessionWireSink::single(tx))),
+                None,
+            )
+            .unwrap();
+            epochs.push(1);
+            rx.push(r);
+        }
+        for r in &mut rx {
+            drain(r);
+        }
+        eng.unsubscribe("s0", epochs[0]).unwrap();
+        eng.unsubscribe("s2", epochs[2]).unwrap();
+        let recv_sids = |rx: &mut [mpsc::Receiver<OutFrame>], expected: &[&str]| {
+            let mut got = Vec::new();
+            for (i, r) in rx.iter_mut().enumerate() {
+                let frames = drain(r);
+                if frames.is_empty() {
+                    continue;
+                }
+                for f in &frames {
+                    if f["op"] == "UPSERT" || f["op"] == "REMOVE" {
+                        got.push(format!("s{i}"));
+                    }
+                }
+            }
+            assert_eq!(got, expected, "delivery order mismatch");
+        };
+        put(&mut eng, "k1", json!({"desk": "A"}), None);
+        recv_sids(&mut rx, &["s1", "s3"]);
+        put(&mut eng, "k1", json!({"desk": "A", "n": 2}), None);
+        recv_sids(&mut rx, &["s1", "s3"]);
+        put(&mut eng, "k1", json!({"desk": "Z"}), None);
+        recv_sids(&mut rx, &["s1", "s3"]);
+        let (tx, r4) = mpsc::channel(256);
+        eng.subscribe(
+            "s4".into(),
+            filter,
+            SubscribeOptions::default(),
+            "r",
+            Some(DeliverySink::Wire(SessionWireSink::single(tx))),
+            None,
+        )
+        .unwrap();
+        rx.push(r4);
+        put(&mut eng, "k2", json!({"desk": "A"}), None);
+        recv_sids(&mut rx, &["s1", "s3", "s4"]);
+    }
+
+    #[test]
+    fn cut_preimages_are_shared_across_overlapping_snapshot_scans() {
+        let mut eng = engine(10_000);
+        for i in 0..200u64 {
+            eng.publish(format!("k{i:03}"), Some(json!({"i": i})), false, None, "p")
+                .unwrap();
+        }
+        let begin = |eng: &mut Engine, sid: &str| {
+            eng.subscribe_begin(
+                sid.into(),
+                Filter::match_all(),
+                SubscribeOptions::default(),
+                "r",
+                None,
+                None,
+            )
+            .unwrap()
+            .1
+            .unwrap()
+        };
+        let mut a = begin(&mut eng, "a");
+        let mut b = begin(&mut eng, "b");
+        eng.snapshot_step(&mut a, 30).unwrap();
+        eng.snapshot_step(&mut b, 30).unwrap();
+        eng.publish(
+            "k150".into(),
+            Some(json!({"i": 9_999})),
+            false,
+            None,
+            "ahead",
+        )
+        .unwrap();
+        let pa = snapshot_preimage(&eng, "a", "k150").expect("scan a cut image");
+        let pb = snapshot_preimage(&eng, "b", "k150").expect("scan b cut image");
+        assert!(Arc::ptr_eq(&pa, &pb), "one shared cut image per mutation");
+        let rendered_a = eng
+            .snapshot_step(&mut a, 500)
+            .unwrap()
+            .0
+            .into_iter()
+            .find_map(|f| match f {
+                PendingFrame::Rows { rows, .. } => {
+                    rows.into_iter().find(|(k, _, _)| k.as_ref() == "k150")
+                }
+                _ => None,
+            })
+            .expect("k150 in scan a");
+        assert_eq!(rendered_a.1, 151, "version at the snapshot cut for k150");
+    }
+
+    #[test]
+    fn detached_snapshot_rows_carry_encode_hints_and_render() {
+        let mut eng = engine(5_000);
+        for i in 0..80u64 {
+            eng.publish(
+                format!("k{i:02}"),
+                Some(json!({"payload": "x".repeat(48)})),
+                false,
+                None,
+                "p",
+            )
+            .unwrap();
+        }
+        let mut scan = eng
+            .subscribe_begin(
+                "s".into(),
+                Filter::match_all(),
+                SubscribeOptions::default(),
+                "r",
+                None,
+                None,
+            )
+            .unwrap()
+            .1
+            .unwrap();
+        let (frames, _) = eng.snapshot_step(&mut scan, 80).unwrap();
+        let mut saw_rows = false;
+        for frame in frames {
+            let PendingFrame::Rows {
+                row_bytes_hint,
+                rows,
+                ..
+            } = frame
+            else {
+                continue;
+            };
+            saw_rows = true;
+            assert!(!rows.is_empty());
+            assert!(row_bytes_hint > 0);
+            let encoded = PendingFrame::Rows {
+                sid_json: Arc::from("\"s\""),
+                epoch: 0,
+                dseq: 1,
+                row_bytes_hint,
+                rows,
+            }
+            .render();
+            assert!(encoded.len() >= 64 + row_bytes_hint);
+        }
+        assert!(saw_rows);
+    }
+
+    fn wal_applied_doc_texts(dir: &std::path::Path) -> Vec<String> {
+        use volts_storage::format::JournalOutcome;
+        let mut texts = Vec::new();
+        volts_storage::journal::scan_entries_after_text(dir, 0, u64::MAX, |entry, doc, _| {
+            if matches!(entry.outcome, JournalOutcome::Applied { .. }) {
+                if let Some(t) = doc {
+                    texts.push(t.to_string());
+                }
+            }
+            true
+        })
+        .unwrap();
+        texts
+    }
+
+    fn wide_publish_map(target_bytes: usize) -> Map<String, Value> {
+        let mut m = Map::new();
+        m.insert("touch".into(), json!(0));
+        let mut lo = 0usize;
+        let mut hi = target_bytes.saturating_add(64);
+        let mut pad;
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            pad = "z".repeat(mid);
+            m.insert("pad".into(), json!(pad));
+            let len = serde_json::to_string(&m).unwrap().len();
+            if len < target_bytes {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        pad = "z".repeat(lo.saturating_sub(1));
+        m.insert("pad".into(), json!(pad));
+        m
+    }
+
+    /// `field_presence_pct`: share of prior document members repeated in the amendment.
+    fn amendment_map(
+        full: &Map<String, Value>,
+        field_presence_pct: u8,
+        seq: u64,
+    ) -> Map<String, Value> {
+        let mut m = Map::new();
+        m.insert("touch".into(), json!(seq));
+        let data_keys: Vec<_> = full
+            .keys()
+            .filter(|k| !matches!(k.as_str(), "orderId" | "filled" | "status" | "region"))
+            .cloned()
+            .collect();
+        let include = (data_keys.len() * field_presence_pct as usize).div_ceil(100);
+        for (i, k) in data_keys.iter().enumerate() {
+            if i < include {
+                m.insert(k.clone(), full[k].clone());
+            }
+        }
+        m
+    }
+
+    fn write_prepared(
+        eng: &mut Engine,
+        key: &str,
+        map: Map<String, Value>,
+        expected: Option<u64>,
+        speculate: bool,
+    ) {
+        let mut prep =
+            PreparedWrite::publish(key.into(), Some(Value::Object(map)), false, expected, None)
+                .unwrap();
+        if speculate {
+            prep.speculate_wide_replace();
+        }
+        eng.write(prep, None).unwrap();
+    }
+
+    fn wide_wal_trace(target: usize, field_presence_pct: u8, speculate: bool) -> Vec<String> {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let mut eng = durable_engine(tmp.path(), 8, 0);
+        let key = "w";
+        let seed = wide_publish_map(target);
+        write_prepared(&mut eng, key, seed.clone(), None, speculate);
+        if field_presence_pct < 100 {
+            let prev = eng
+                .payloads
+                .get(&Arc::from(key))
+                .unwrap()
+                .value
+                .as_object()
+                .unwrap()
+                .clone();
+            let amend = amendment_map(&prev, field_presence_pct, 1);
+            write_prepared(&mut eng, key, amend, None, speculate);
+        }
+        let dir = eng.wal_dir().unwrap();
+        shut_down(eng);
+        wal_applied_doc_texts(&dir)
+    }
+
+    fn assert_wide_wal_parity(target: usize, field_presence_pct: u8) {
+        let baseline = wide_wal_trace(target, field_presence_pct, false);
+        let speculative = wide_wal_trace(target, field_presence_pct, true);
+        assert_eq!(
+            baseline, speculative,
+            "target={target} field_presence_pct={field_presence_pct}"
+        );
+    }
+
+    fn merged_json_len(key: &str, map: &Map<String, Value>) -> usize {
+        let row = order_from_json(key, &Value::Object(map.clone())).unwrap();
+        let mut merged = map.clone();
+        apply_row_fields(&mut merged, key, &row);
+        serde_json::to_string(&merged).unwrap().len()
+    }
+
+    fn map_for_merged_len(key: &str, min_len: usize) -> Map<String, Value> {
+        let mut pad = 0usize;
+        loop {
+            let mut m = Map::new();
+            m.insert("touch".into(), json!(0));
+            m.insert("pad".into(), json!("z".repeat(pad)));
+            if merged_json_len(key, &m) >= min_len {
+                return m;
+            }
+            pad += 1;
+            assert!(
+                pad <= min_len.saturating_add(8192),
+                "pad search for {min_len}"
+            );
+        }
+    }
+
+    fn wal_for_map(map: Map<String, Value>, speculate: bool) -> Vec<String> {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let mut eng = durable_engine(tmp.path(), 4, 0);
+        write_prepared(&mut eng, "w", map, None, speculate);
+        let dir = eng.wal_dir().unwrap();
+        shut_down(eng);
+        wal_applied_doc_texts(&dir)
+    }
+
+    #[test]
+    fn i5_merged_length_estimate_is_exact() {
+        for target in [64usize, 200, 255, 256, 257, 320, 4096] {
+            let map = map_for_merged_len("e", target);
+            let row = order_from_json("e", &Value::Object(map.clone())).unwrap();
+            let est = estimated_merged_row_json_len("e", &row, &map);
+            assert_eq!(est, merged_json_len("e", &map), "target {target}");
+        }
+    }
+
+    #[test]
+    fn i5_small_row_speculate_skips_without_candidate() {
+        let prep =
+            PreparedWrite::publish("small".into(), Some(json!({"qty": 1})), false, None, None)
+                .unwrap();
+        assert!(!prep.i5_may_speculate());
+        let mut prep = prep;
+        assert_eq!(prep.speculate_wide_replace(), 0);
+        assert_eq!(prep.wide_preencode_charge(), 0);
+    }
+
+    #[test]
+    fn wide_preencode_boundary_merged_sizes_preserve_wal() {
+        let mut last = 0usize;
+        for min in [255usize, 256, 257] {
+            let map = map_for_merged_len("b", min);
+            let merged = merged_json_len("b", &map);
+            assert!(merged >= min, "merged={merged} min={min}");
+            assert!(merged > last, "merged={merged} last={last}");
+            last = merged;
+            assert_eq!(wal_for_map(map.clone(), false), wal_for_map(map, true));
+        }
+    }
+
+    #[test]
+    fn i5_small_row_gate_skips_candidate_without_changing_wal() {
+        fn small_wal(speculate: bool) -> Vec<String> {
+            let tmp = tempfile::TempDir::new().unwrap();
+            let mut eng = durable_engine(tmp.path(), 4, 0);
+            let key = "small";
+            let data = json!({"qty": 1});
+            let mut prep =
+                PreparedWrite::publish(key.into(), Some(data), false, None, None).unwrap();
+            if speculate {
+                prep.speculate_wide_replace();
+                assert_eq!(prep.wide_preencode_charge(), 0);
+            }
+            eng.write(prep, None).unwrap();
+            let dir = eng.wal_dir().unwrap();
+            shut_down(eng);
+            wal_applied_doc_texts(&dir)
+        }
+        assert_eq!(small_wal(false), small_wal(true));
+    }
+
+    #[test]
+    fn wide_preencode_wal_bytes_match_baseline_across_sizes_and_sparsity() {
+        for &target in &[256usize, 4 * 1024, 64 * 1024] {
+            for presence in [100u8, 50, 5] {
+                assert_wide_wal_parity(target, presence);
+            }
+        }
+    }
+
+    #[test]
+    fn wide_preencode_stale_version_falls_back_without_extra_wal_rows() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let mut eng = durable_engine(tmp.path(), 4, 0);
+        let key = "k";
+        let seed = wide_publish_map(2 * 1024);
+        write_prepared(&mut eng, key, seed.clone(), None, true);
+        let ver = eng.state.version_of(&Arc::from(key)).unwrap();
+        let mut prep = PreparedWrite::publish(
+            key.into(),
+            Some(Value::Object(wide_publish_map(2 * 1024))),
+            false,
+            Some(ver + 99),
+            None,
+        )
+        .unwrap();
+        prep.speculate_wide_replace();
+        let ack = eng.write(prep, None).unwrap();
+        assert_eq!(ack.level, AckLevel::Rejected);
+        let after_first = eng.payloads.get(&Arc::from(key)).unwrap().text.clone();
+        let dir = eng.wal_dir().unwrap();
+        shut_down(eng);
+        let texts = wal_applied_doc_texts(&dir);
+        assert_eq!(texts.len(), 1);
+        assert_eq!(texts[0], after_first.as_ref());
+    }
+
+    #[test]
+    fn wide_preencode_coverage_mismatch_uses_merge_path() {
+        let target = 4 * 1024;
+        let baseline = wide_wal_trace(target, 5, false);
+        let speculative = wide_wal_trace(target, 5, true);
+        assert_eq!(baseline, speculative);
+        assert!(
+            speculative[1].len() >= WIDE_REPLACE_MIN_BYTES,
+            "sparse amend still produces a wide WAL document"
+        );
     }
 }

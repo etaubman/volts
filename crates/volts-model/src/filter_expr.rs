@@ -10,6 +10,8 @@ pub const MAX_EXPR_BYTES: usize = 4096;
 pub const MAX_AST_NODES: usize = 128;
 pub const MAX_NESTING: usize = 16;
 pub const MAX_IN_VALUES: usize = 256;
+/// Homogeneous string `IN` lists at or above this length use a sorted table (E27).
+pub const IN_SORTED_CROSSOVER: usize = 8;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Expr {
@@ -840,7 +842,36 @@ pub(crate) fn compare_ref_prepared(f: FieldRef<'_>, op: CmpOp, p: &PreparedLit) 
     compare_ref_with(f, op, &p.lit, p)
 }
 
+/// Homogeneous string membership set prepared at compile time (E27).
+#[derive(Debug, Clone)]
+pub enum PreparedInSet {
+    Mixed(Vec<PreparedLit>),
+    SortedStr(Box<[Box<[u8]>]>),
+}
+
+impl PreparedInSet {
+    pub fn prepare(values: &[Literal]) -> Self {
+        let mut strs: Vec<&[u8]> = Vec::new();
+        for lit in values {
+            match lit {
+                Literal::Str(s) => strs.push(s.as_bytes()),
+                _ => {
+                    return Self::Mixed(values.iter().map(PreparedLit::new).collect());
+                }
+            }
+        }
+        strs.sort_unstable();
+        strs.dedup();
+        if strs.len() < IN_SORTED_CROSSOVER {
+            return Self::Mixed(values.iter().map(PreparedLit::new).collect());
+        }
+        let table: Box<[Box<[u8]>]> = strs.into_iter().map(Box::from).collect();
+        Self::SortedStr(table)
+    }
+}
+
 /// `IN` semantics: missing is false, null unknown, otherwise any equal literal.
+#[allow(dead_code)]
 pub(crate) fn in_prepared(f: FieldRef<'_>, set: &[PreparedLit]) -> TriBool {
     match f {
         FieldRef::Missing => TriBool::False,
@@ -851,6 +882,34 @@ pub(crate) fn in_prepared(f: FieldRef<'_>, set: &[PreparedLit]) -> TriBool {
                 CmpOrder::Ord(std::cmp::Ordering::Equal)
             )
         })),
+    }
+}
+
+pub(crate) fn in_prepared_set(f: FieldRef<'_>, set: &PreparedInSet) -> TriBool {
+    match f {
+        FieldRef::Missing => TriBool::False,
+        FieldRef::Null => TriBool::Unknown,
+        FieldRef::Str(s) => match set {
+            PreparedInSet::Mixed(items) => bool_to_tri(items.iter().any(|p| {
+                matches!(
+                    compare_ref_core(f, &p.lit, p),
+                    CmpOrder::Ord(std::cmp::Ordering::Equal)
+                )
+            })),
+            PreparedInSet::SortedStr(table) => {
+                let bytes = s.as_bytes();
+                bool_to_tri(table.binary_search_by(|e| e.as_ref().cmp(bytes)).is_ok())
+            }
+        },
+        f => match set {
+            PreparedInSet::Mixed(items) => bool_to_tri(items.iter().any(|p| {
+                matches!(
+                    compare_ref_core(f, &p.lit, p),
+                    CmpOrder::Ord(std::cmp::Ordering::Equal)
+                )
+            })),
+            PreparedInSet::SortedStr(_) => TriBool::False,
+        },
     }
 }
 

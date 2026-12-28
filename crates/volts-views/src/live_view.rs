@@ -227,7 +227,9 @@ impl LiveViewStack {
         }
         self.join.enqueue_security(offset, sec);
         while self.join.is_stale() {
-            changes.joined.extend(self.join.fan_out(usize::MAX));
+            changes
+                .joined
+                .extend(self.join.fan_out(usize::MAX, usize::MAX));
         }
         Ok(changes)
     }
@@ -243,10 +245,14 @@ impl LiveViewStack {
         }
     }
 
-    /// Rejoin up to `max_orders` orders of changed securities.
-    pub fn fan_out_securities(&mut self, max_orders: usize) -> ViewChanges {
+    /// Rejoin up to `max_orders` orders across at most `max_passes` security passes.
+    pub fn fan_out_securities(&mut self, max_orders: usize, max_passes: usize) -> ViewChanges {
         ViewChanges {
-            joined: self.join.fan_out(max_orders).into_iter().collect(),
+            joined: self
+                .join
+                .fan_out(max_orders, max_passes)
+                .into_iter()
+                .collect(),
             ..ViewChanges::default()
         }
     }
@@ -409,7 +415,7 @@ mod tests {
                 .unwrap();
         }
         stack.enqueue_security_versioned(100, 1, sec("I1", 7, false));
-        let first = stack.fan_out_securities(30).joined;
+        let first = stack.fan_out_securities(30, usize::MAX).joined;
         assert_eq!(first.len(), 30);
         assert!(stack.join.is_stale());
 
@@ -423,7 +429,7 @@ mod tests {
         let mut turns = 0;
         let mut touched = BTreeSet::new();
         while stack.join.is_stale() {
-            let turn = stack.fan_out_securities(30).joined;
+            let turn = stack.fan_out_securities(30, usize::MAX).joined;
             assert!(turn.len() <= 30);
             touched.extend(turn);
             turns += 1;

@@ -37,6 +37,7 @@ Compare counters over the same interval, accounting for process restarts. One co
 | `gauges.replicationEpoch`, `gauges.replicas[]` | Leader epoch, and one row per replica stream with `replica` (connection), `node`, `epoch`, `topic`, `stream`, `head`, `sent`, `acked`, `replicaLagEntries`, `replicaLagBytes`, `replicaAckLevel`, `replicaLastAckAgeMs`, `state` (`live`, `catching_up`, `stalled`) and the last batch's entries and byte budget |
 | `wal.syncRetries`, `wal.syncFailures`, `wal.fencedLanes` | Local sync retries, failed syncs and fenced write lanes |
 | `checkpoints`, `checkpoint_failures` | Checkpoints written and failed. The reason is `checkpointError` per topic in `/admin/v1/stats` |
+| `commitLanes[]` in `/admin/v1/stats` | One row per published topic: `queuedRuns` waiting behind the commit in progress, `lastFusedRuns` committed together, `lastQueueAgeUs` and `maxQueueAgeUs` from submission to commit start, and `failed` when the topic refuses writes until a restart |
 | `instrumentation` | Queue telemetry. `allocation` is `null` because the broker does not measure its allocator (use `gauges.processRssBytes` for memory) |
 
 ## Health

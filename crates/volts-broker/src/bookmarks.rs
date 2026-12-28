@@ -6,12 +6,13 @@
 //! broker restarts. Timestamp bookmarks resolve to the first offset committed at or after
 //! the time.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 use crate::engine::Bookmark;
 
@@ -203,25 +204,74 @@ pub struct StoredBookmark {
 /// topic → bookmark name → bookmark.
 pub type BookmarkTopics = BTreeMap<String, BTreeMap<String, StoredBookmark>>;
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
 struct BookmarkFile {
     topics: BookmarkTopics,
+    /// Store version captured when this base was written (0 on legacy bases).
+    #[serde(default)]
+    store_version: u64,
 }
 
 /// Changes kept for replicas that already hold an earlier version. A replica that is
 /// further behind gets the whole set.
 const MAX_RECENT_CHANGES: usize = 4_096;
+const BOOKMARK_DELTA_FILE: &str = "bookmarks.delta.jsonl";
+const BOOKMARK_MANIFEST_FILE: &str = "bookmarks.manifest.json";
+const BOOKMARK_FORMAT_VERSION: u32 = 2;
+const LEGACY_BASE_FILE: &str = "bookmarks.json";
+/// Compact deltas are compacted into the base after this many bytes (S13).
+const MAX_DELTA_BYTES: usize = 256 * 1024;
+const _MAX_DELTA_LINES: usize = 64;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct BookmarkDeltaEntry {
+    topic: String,
+    name: String,
+    bookmark: StoredBookmark,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct BookmarkDeltaBatch {
+    from_version: u64,
+    to_version: u64,
+    changes: Vec<BookmarkDeltaEntry>,
+    checksum: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct BookmarkManifest {
+    format_version: u32,
+    base_generation: u64,
+    /// Version encoded in the authoritative base snapshot.
+    base_version: u64,
+    /// Highest version recorded as durable (base plus contiguous deltas).
+    saved_version: u64,
+    /// Earliest delta batch generation still on disk (equals `saved_version` when empty).
+    delta_from_version: u64,
+    base_checksum: String,
+    checksum: String,
+}
 
 #[derive(Debug, Default)]
 struct Inner {
     file: BookmarkFile,
     version: u64,
     written: u64,
+    base_generation: u64,
+    /// First store version represented by the on-disk delta file (after the base).
+    delta_from_version: u64,
+    /// Bytes appended since the last base compaction.
+    delta_bytes: usize,
+    /// Next persist must rewrite the base file (leader replace / merge).
+    force_base: bool,
     /// `(version, topic, name)` of every change after `recent_from`, oldest first.
     recent: VecDeque<(u64, String, String)>,
     recent_from: u64,
     #[cfg(test)]
     writes: u64,
+    #[cfg(test)]
+    delta_writes: u64,
 }
 
 /// What a replica needs to reach `version`.
@@ -233,28 +283,393 @@ pub struct BookmarkUpdate {
     pub topics: BookmarkTopics,
 }
 
-/// Named bookmarks, persisted to `bookmarks.json` in the data directory (atomic replace).
+/// Named bookmarks, persisted under the broker data directory (manifest + base + deltas).
 #[derive(Debug, Default)]
 pub struct BookmarkStore {
-    path: Option<PathBuf>,
+    data_dir: Option<PathBuf>,
     inner: Mutex<Inner>,
     write: Mutex<()>,
     /// Tasks waiting for their turn to write.
     turn: tokio::sync::Mutex<()>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BookmarkFailPoint {
+    AfterBaseWrite,
+    AfterBaseSync,
+    AfterManifestWrite,
+    AfterManifestSync,
+    BeforeDeltaRemove,
+    AfterDeltaAppend,
+    AfterDeltaSync,
+}
+
+thread_local! {
+    static BOOKMARK_FAILPOINT: std::cell::Cell<Option<BookmarkFailPoint>> =
+        const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+struct BookmarkFailpointGuard {
+    _private: (),
+}
+
+#[cfg(test)]
+impl BookmarkFailpointGuard {
+    fn arm(point: BookmarkFailPoint) -> Self {
+        BOOKMARK_FAILPOINT.with(|fp| fp.set(Some(point)));
+        Self { _private: () }
+    }
+}
+
+#[cfg(test)]
+impl Drop for BookmarkFailpointGuard {
+    fn drop(&mut self) {
+        BOOKMARK_FAILPOINT.with(|fp| fp.set(None));
+    }
+}
+
+fn bookmark_failpoint(point: BookmarkFailPoint) -> std::io::Result<()> {
+    if BOOKMARK_FAILPOINT.with(|fp| fp.get()) == Some(point) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::Interrupted,
+            format!("bookmark failpoint {point:?}"),
+        ));
+    }
+    Ok(())
+}
+
+fn delta_path(data_dir: &Path) -> PathBuf {
+    data_dir.join(BOOKMARK_DELTA_FILE)
+}
+
+fn manifest_path(data_dir: &Path) -> PathBuf {
+    data_dir.join(BOOKMARK_MANIFEST_FILE)
+}
+
+fn base_path(data_dir: &Path, generation: u64) -> PathBuf {
+    data_dir.join(format!("bookmarks.base.{generation}.json"))
+}
+
+fn legacy_base_path(data_dir: &Path) -> PathBuf {
+    data_dir.join(LEGACY_BASE_FILE)
+}
+
+fn on_disk_base_path(data_dir: &Path, generation: u64) -> PathBuf {
+    if generation == 0 {
+        legacy_base_path(data_dir)
+    } else {
+        base_path(data_dir, generation)
+    }
+}
+
+fn file_sha256(bytes: &[u8]) -> String {
+    hex::encode(Sha256::digest(bytes))
+}
+
+fn manifest_body_checksum(manifest: &BookmarkManifest) -> String {
+    let body = serde_json::json!({
+        "formatVersion": manifest.format_version,
+        "baseGeneration": manifest.base_generation,
+        "baseVersion": manifest.base_version,
+        "savedVersion": manifest.saved_version,
+        "deltaFromVersion": manifest.delta_from_version,
+        "baseChecksum": manifest.base_checksum,
+    });
+    hex::encode(Sha256::digest(
+        serde_json::to_vec(&body).unwrap_or_default(),
+    ))
+}
+
+fn sync_dir(dir: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        let _ = std::fs::File::open(dir)?.sync_all();
+    }
+    #[cfg(not(unix))]
+    let _ = dir;
+    Ok(())
+}
+
+fn cleanup_bookmark_temps(data_dir: &Path) -> std::io::Result<()> {
+    for ent in std::fs::read_dir(data_dir)? {
+        let ent = ent?;
+        let name = ent.file_name().to_string_lossy().into_owned();
+        if name.ends_with(".tmp") && name.contains("bookmarks") {
+            let _ = std::fs::remove_file(ent.path());
+        }
+    }
+    Ok(())
+}
+
+fn apply_delta_batch(file: &mut BookmarkFile, batch: &BookmarkDeltaBatch) -> std::io::Result<()> {
+    if batch.checksum != delta_checksum(&batch.changes) {
+        return Err(std::io::Error::other("bookmark delta checksum mismatch"));
+    }
+    for change in &batch.changes {
+        file.topics
+            .entry(change.topic.clone())
+            .or_default()
+            .insert(change.name.clone(), change.bookmark.clone());
+    }
+    Ok(())
+}
+
+fn load_bookmark_base(path: &Path) -> std::io::Result<BookmarkFile> {
+    if path.exists() {
+        serde_json::from_slice(&std::fs::read(path)?)
+            .map_err(|e| std::io::Error::other(format!("{}: {e}", path.display())))
+    } else {
+        Ok(BookmarkFile::default())
+    }
+}
+
+fn delta_checksum(changes: &[BookmarkDeltaEntry]) -> String {
+    let body = serde_json::to_vec(changes).unwrap_or_default();
+    hex::encode(Sha256::digest(body))
+}
+
+fn apply_delta_lines(
+    file: &mut BookmarkFile,
+    deltas: &Path,
+    mut applied: u64,
+    base_version: u64,
+    saved_version: u64,
+) -> std::io::Result<(u64, usize)> {
+    if !deltas.exists() {
+        return Ok((applied, 0));
+    }
+    let contents = std::fs::read_to_string(deltas)?;
+    let mut delta_bytes = 0usize;
+    for line in contents.lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let batch: BookmarkDeltaBatch = serde_json::from_str(line)
+            .map_err(|e| std::io::Error::other(format!("{}: {e}", deltas.display())))?;
+        if batch.to_version <= base_version {
+            continue;
+        }
+        if batch.from_version < applied {
+            return Err(std::io::Error::other(format!(
+                "{}: overlapping bookmark delta (from {} applied {})",
+                deltas.display(),
+                batch.from_version,
+                applied
+            )));
+        }
+        if batch.from_version > applied {
+            return Err(std::io::Error::other(format!(
+                "{}: gap in bookmark delta (from {} applied {})",
+                deltas.display(),
+                batch.from_version,
+                applied
+            )));
+        }
+        apply_delta_batch(file, &batch)?;
+        applied = batch.to_version;
+        delta_bytes += line.len();
+    }
+    if applied > saved_version {
+        // Recovered an fsynced delta batch whose manifest update did not land.
+    } else if applied < saved_version {
+        return Err(std::io::Error::other(format!(
+            "bookmark manifest saved_version {saved_version} ahead of applied {applied}"
+        )));
+    }
+    Ok((applied, delta_bytes))
+}
+
+fn read_manifest(path: &Path) -> std::io::Result<BookmarkManifest> {
+    let manifest: BookmarkManifest = serde_json::from_slice(&std::fs::read(path)?)
+        .map_err(|e| std::io::Error::other(format!("{}: {e}", path.display())))?;
+    if manifest.format_version != BOOKMARK_FORMAT_VERSION {
+        return Err(std::io::Error::other(format!(
+            "{}: unsupported bookmark manifest version {}",
+            path.display(),
+            manifest.format_version
+        )));
+    }
+    if manifest.checksum != manifest_body_checksum(&manifest) {
+        return Err(std::io::Error::other(format!(
+            "{}: bookmark manifest checksum mismatch",
+            path.display()
+        )));
+    }
+    if manifest.base_version > manifest.saved_version
+        || manifest.delta_from_version > manifest.saved_version
+    {
+        return Err(std::io::Error::other(format!(
+            "{}: invalid bookmark version bounds",
+            path.display()
+        )));
+    }
+    Ok(manifest)
+}
+
+fn write_manifest(data_dir: &Path, manifest: &BookmarkManifest) -> std::io::Result<()> {
+    let path = manifest_path(data_dir);
+    let tmp = path.with_extension("json.tmp");
+    let mut body = manifest.clone();
+    body.checksum = manifest_body_checksum(&body);
+    let bytes = serde_json::to_vec_pretty(&body).map_err(std::io::Error::other)?;
+    {
+        use std::io::Write;
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(&bytes)?;
+        f.sync_all()?;
+    }
+    bookmark_failpoint(BookmarkFailPoint::AfterManifestWrite)?;
+    std::fs::rename(&tmp, &path)?;
+    sync_dir(data_dir)?;
+    bookmark_failpoint(BookmarkFailPoint::AfterManifestSync)?;
+    Ok(())
+}
+
+fn load_from_disk(data_dir: &Path) -> std::io::Result<(BookmarkFile, u64, u64, usize, u64, u64)> {
+    cleanup_bookmark_temps(data_dir)?;
+    let manifest_file = manifest_path(data_dir);
+    if manifest_file.exists() {
+        let manifest = read_manifest(&manifest_file)?;
+        let base = on_disk_base_path(data_dir, manifest.base_generation);
+        let bytes = if base.exists() {
+            std::fs::read(&base)?
+        } else if manifest.base_generation == 0 {
+            Vec::new()
+        } else {
+            return Err(std::io::Error::other(format!(
+                "{base:?}: missing bookmark base"
+            )));
+        };
+        if file_sha256(&bytes) != manifest.base_checksum {
+            return Err(std::io::Error::other(format!(
+                "{base:?}: bookmark base checksum mismatch"
+            )));
+        }
+        let mut file = if bytes.is_empty() {
+            BookmarkFile::default()
+        } else {
+            serde_json::from_slice(&bytes)
+                .map_err(|e| std::io::Error::other(format!("{base:?}: {e}")))?
+        };
+        let applied = manifest.base_version;
+        let (applied, delta_bytes) = apply_delta_lines(
+            &mut file,
+            &delta_path(data_dir),
+            applied,
+            manifest.base_version,
+            manifest.saved_version,
+        )?;
+        file.store_version = applied;
+        return Ok((
+            file,
+            applied,
+            applied,
+            delta_bytes,
+            manifest.base_generation,
+            manifest.delta_from_version,
+        ));
+    }
+
+    let legacy = legacy_base_path(data_dir);
+    let mut file = load_bookmark_base(&legacy)?;
+    let base_version = file.store_version;
+    let applied = base_version;
+    let (applied, delta_bytes) = apply_delta_lines(
+        &mut file,
+        &delta_path(data_dir),
+        applied,
+        base_version,
+        u64::MAX,
+    )?;
+    file.store_version = applied;
+    let delta_from = if delta_bytes == 0 {
+        applied
+    } else {
+        first_delta_from_version(&delta_path(data_dir)).unwrap_or(base_version)
+    };
+    Ok((file, applied, applied, delta_bytes, 0, delta_from))
+}
+
+fn first_delta_from_version(deltas: &Path) -> Option<u64> {
+    let contents = std::fs::read_to_string(deltas).ok()?;
+    for line in contents.lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let batch: BookmarkDeltaBatch = serde_json::from_str(line).ok()?;
+        return Some(batch.from_version);
+    }
+    None
+}
+
+fn write_base_snapshot(
+    data_dir: &Path,
+    generation: u64,
+    file: &BookmarkFile,
+    store_version: u64,
+) -> std::io::Result<(Vec<u8>, String)> {
+    let mut on_disk = file.clone();
+    on_disk.store_version = store_version;
+    let bytes = serde_json::to_vec_pretty(&on_disk).map_err(std::io::Error::other)?;
+    let checksum = file_sha256(&bytes);
+    let path = base_path(data_dir, generation);
+    let tmp = path.with_extension("json.tmp");
+    {
+        use std::io::Write;
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(&bytes)?;
+        f.sync_all()?;
+    }
+    bookmark_failpoint(BookmarkFailPoint::AfterBaseWrite)?;
+    std::fs::rename(&tmp, &path)?;
+    sync_dir(data_dir)?;
+    bookmark_failpoint(BookmarkFailPoint::AfterBaseSync)?;
+    // Operators and older tooling still read bookmarks.json.
+    let legacy = legacy_base_path(data_dir);
+    let legacy_tmp = legacy.with_extension("json.tmp");
+    std::fs::write(&legacy_tmp, &bytes)?;
+    std::fs::rename(&legacy_tmp, &legacy)?;
+    Ok((bytes, checksum))
+}
+
+fn retire_obsolete_bases(data_dir: &Path, keep_generation: u64) -> std::io::Result<()> {
+    for ent in std::fs::read_dir(data_dir)? {
+        let ent = ent?;
+        let name = ent.file_name().to_string_lossy().into_owned();
+        let Some(gen_str) = name
+            .strip_prefix("bookmarks.base.")
+            .and_then(|s| s.strip_suffix(".json"))
+        else {
+            continue;
+        };
+        let Ok(gen) = gen_str.parse::<u64>() else {
+            continue;
+        };
+        if gen < keep_generation {
+            let _ = std::fs::remove_file(ent.path());
+        }
+    }
+    Ok(())
+}
+
 impl BookmarkStore {
     pub fn open(data_dir: Option<&Path>) -> std::io::Result<Self> {
-        let path = data_dir.map(|d| d.join("bookmarks.json"));
-        let file = match &path {
-            Some(p) if p.exists() => serde_json::from_slice(&std::fs::read(p)?)
-                .map_err(|e| std::io::Error::other(format!("{}: {e}", p.display())))?,
-            _ => BookmarkFile::default(),
-        };
+        let data_dir = data_dir.map(Path::to_path_buf);
+        let (file, written, version, delta_bytes, base_generation, delta_from_version) =
+            match data_dir.as_deref() {
+                Some(dir) => load_from_disk(dir)?,
+                None => (BookmarkFile::default(), 0, 0, 0, 0, 0),
+            };
         Ok(Self {
-            path,
+            data_dir,
             inner: Mutex::new(Inner {
                 file,
+                version,
+                written,
+                delta_bytes,
+                base_generation,
+                delta_from_version,
                 ..Inner::default()
             }),
             write: Mutex::new(()),
@@ -358,6 +773,7 @@ impl BookmarkStore {
         inner.version += 1;
         inner.recent.clear();
         inner.recent_from = inner.version;
+        inner.force_base = true;
         true
     }
 
@@ -370,12 +786,35 @@ impl BookmarkStore {
         inner.version += 1;
         inner.recent.clear();
         inner.recent_from = inner.version;
+        inner.force_base = true;
+    }
+
+    fn pending_delta_entries(inner: &Inner) -> Vec<BookmarkDeltaEntry> {
+        let mut seen = HashSet::new();
+        let mut changes = Vec::new();
+        for (v, topic, name) in inner.recent.iter().rev() {
+            if *v <= inner.written {
+                break;
+            }
+            if !seen.insert((topic.clone(), name.clone())) {
+                continue;
+            }
+            if let Some(bookmark) = inner.file.topics.get(topic).and_then(|m| m.get(name)) {
+                changes.push(BookmarkDeltaEntry {
+                    topic: topic.clone(),
+                    name: name.clone(),
+                    bookmark: bookmark.clone(),
+                });
+            }
+        }
+        changes.reverse();
+        changes
     }
 
     /// Wait until change `version` is on disk. One write covers everyone who waited for it,
     /// and only the task writing occupies a blocking thread.
     pub async fn persisted(self: &Arc<Self>, version: u64) -> std::io::Result<()> {
-        if self.path.is_none() {
+        if self.data_dir.is_none() {
             return Ok(());
         }
         let written = || crate::sync::lock_unpoisoned(&self.inner).written;
@@ -402,14 +841,23 @@ impl BookmarkStore {
     /// Write pending changes (blocking; fsyncs before the rename). Concurrent callers
     /// coalesce: whoever writes covers every change recorded before its snapshot.
     pub fn persist(&self) -> std::io::Result<()> {
-        let Some(path) = &self.path else {
+        let Some(data_dir) = self.data_dir.clone() else {
             return Ok(());
         };
         let _writer = self
             .write
             .lock()
             .map_err(|e| std::io::Error::other(e.to_string()))?;
-        let (bytes, version) = {
+        let (
+            from_version,
+            to_version,
+            compact,
+            batch_line,
+            file_snapshot,
+            base_generation,
+            delta_from_version,
+            delta_bytes_before,
+        ) = {
             let inner = self
                 .inner
                 .lock()
@@ -417,29 +865,134 @@ impl BookmarkStore {
             if inner.written == inner.version {
                 return Ok(());
             }
+            let changes = Self::pending_delta_entries(&inner);
+            let compact = inner.force_base
+                || inner.delta_bytes > MAX_DELTA_BYTES
+                || inner.written == 0 && changes.len() > 256
+                || inner.written < inner.recent_from
+                || changes.is_empty();
+            let batch_line = if compact {
+                None
+            } else {
+                let batch = BookmarkDeltaBatch {
+                    from_version: inner.written,
+                    to_version: inner.version,
+                    changes,
+                    checksum: String::new(),
+                };
+                let checksum = delta_checksum(&batch.changes);
+                let batch = BookmarkDeltaBatch { checksum, ..batch };
+                let line = serde_json::to_string(&batch).map_err(std::io::Error::other)?;
+                Some(line)
+            };
             (
-                serde_json::to_vec_pretty(&inner.file).map_err(std::io::Error::other)?,
+                inner.written,
                 inner.version,
+                compact,
+                batch_line,
+                inner.file.clone(),
+                inner.base_generation,
+                inner.delta_from_version,
+                inner.delta_bytes,
             )
         };
-        let tmp = path.with_extension("json.tmp");
-        {
-            use std::io::Write;
-            let mut f = std::fs::File::create(&tmp)?;
-            f.write_all(&bytes)?;
-            f.sync_all()?;
-        }
-        std::fs::rename(&tmp, path)?;
-        if let Some(dir) = path.parent() {
-            if let Ok(d) = std::fs::File::open(dir) {
-                let _ = d.sync_all();
+        let new_base_generation = if compact {
+            base_generation.saturating_add(1)
+        } else {
+            base_generation
+        };
+        if compact {
+            let (_, base_checksum) =
+                write_base_snapshot(&data_dir, new_base_generation, &file_snapshot, to_version)?;
+            let manifest = BookmarkManifest {
+                format_version: BOOKMARK_FORMAT_VERSION,
+                base_generation: new_base_generation,
+                base_version: to_version,
+                saved_version: to_version,
+                delta_from_version: to_version,
+                base_checksum,
+                checksum: String::new(),
+            };
+            write_manifest(&data_dir, &manifest)?;
+            bookmark_failpoint(BookmarkFailPoint::BeforeDeltaRemove)?;
+            let delta = delta_path(&data_dir);
+            if delta.exists() {
+                std::fs::remove_file(&delta)?;
             }
+            retire_obsolete_bases(&data_dir, new_base_generation)?;
+        } else if let Some(ref line) = batch_line {
+            use std::io::Write;
+            let delta = delta_path(&data_dir);
+            let mut f = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&delta)?;
+            f.write_all(line.as_bytes())?;
+            f.write_all(b"\n")?;
+            f.sync_all()?;
+            bookmark_failpoint(BookmarkFailPoint::AfterDeltaAppend)?;
+            bookmark_failpoint(BookmarkFailPoint::AfterDeltaSync)?;
+            let base_gen = if manifest_path(&data_dir).exists() {
+                base_generation
+            } else {
+                0
+            };
+            let (base_version, base_checksum) = if base_gen == 0 {
+                let legacy = legacy_base_path(&data_dir);
+                let bytes = std::fs::read(&legacy).unwrap_or_default();
+                let base_version = serde_json::from_slice::<BookmarkFile>(&bytes)
+                    .map(|f| f.store_version)
+                    .unwrap_or(0);
+                (base_version, file_sha256(&bytes))
+            } else {
+                let path = base_path(&data_dir, base_gen);
+                let bytes = std::fs::read(&path)?;
+                let base_version = serde_json::from_slice::<BookmarkFile>(&bytes)
+                    .map(|f| f.store_version)
+                    .unwrap_or(from_version);
+                (base_version, file_sha256(&bytes))
+            };
+            let next_delta_from = if delta_bytes_before == 0 {
+                from_version
+            } else {
+                delta_from_version
+            };
+            let manifest = BookmarkManifest {
+                format_version: BOOKMARK_FORMAT_VERSION,
+                base_generation: base_gen,
+                base_version,
+                saved_version: to_version,
+                delta_from_version: next_delta_from,
+                base_checksum,
+                checksum: String::new(),
+            };
+            write_manifest(&data_dir, &manifest)?;
         }
+        let appended = batch_line.as_ref().map(|l| l.len() + 1).unwrap_or(0);
+        sync_dir(&data_dir)?;
         if let Ok(mut inner) = self.inner.lock() {
-            inner.written = inner.written.max(version);
+            if compact {
+                inner.delta_bytes = 0;
+                inner.force_base = false;
+                inner.base_generation = new_base_generation;
+                inner.file.store_version = to_version;
+                inner.delta_from_version = to_version;
+            } else {
+                if inner.delta_bytes == 0 {
+                    inner.delta_from_version = from_version;
+                }
+                inner.delta_bytes += appended;
+                if inner.delta_bytes > MAX_DELTA_BYTES {
+                    inner.force_base = true;
+                }
+            }
+            inner.written = inner.written.max(to_version);
             #[cfg(test)]
             {
                 inner.writes += 1;
+                if !compact {
+                    inner.delta_writes += 1;
+                }
             }
         }
         Ok(())
@@ -555,7 +1108,7 @@ mod tests {
     async fn a_failed_write_is_reported_and_the_next_one_covers_it() {
         let dir = tempfile::TempDir::new().unwrap();
         let store = Arc::new(BookmarkStore::open(Some(dir.path())).unwrap());
-        let in_the_way = dir.path().join("bookmarks.json.tmp");
+        let in_the_way = dir.path().join(BOOKMARK_DELTA_FILE);
         std::fs::create_dir(&in_the_way).unwrap();
         store.record("orders", "risk", "g", 5, 1);
         let version = store.version();
@@ -661,6 +1214,33 @@ mod tests {
     }
 
     #[test]
+    fn delta_persist_appends_instead_of_rewriting_the_whole_file() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let store = BookmarkStore::open(Some(dir.path())).unwrap();
+        // Establish a base on disk (large first batch compacts to bookmarks.json).
+        for i in 1..=300 {
+            store.record("orders", &format!("b{i}"), "g", i, i);
+        }
+        store.persist().unwrap();
+        let base_path = dir.path().join("bookmarks.json");
+        assert!(base_path.exists());
+        let base_bytes = std::fs::metadata(&base_path).map(|m| m.len()).unwrap_or(0);
+        store.record("orders", "hot", "g", 99, 99);
+        store.persist().unwrap();
+        let inner = store.inner.lock().unwrap();
+        assert!(inner.delta_writes >= 1, "expected a delta append");
+        drop(inner);
+        let delta_path = dir.path().join(BOOKMARK_DELTA_FILE);
+        assert!(delta_path.exists());
+        assert!(
+            std::fs::metadata(&delta_path).unwrap().len() < base_bytes.max(1),
+            "delta should be smaller than a full rewrite for one bookmark"
+        );
+        let reopened = BookmarkStore::open(Some(dir.path())).unwrap();
+        assert_eq!(reopened.get("orders", "hot", "g"), Some(99));
+    }
+
+    #[test]
     fn store_survives_reopen_and_ignores_other_generations() {
         let dir = tempfile::TempDir::new().unwrap();
         let store = BookmarkStore::open(Some(dir.path())).unwrap();
@@ -683,5 +1263,104 @@ mod tests {
             2,
             "new generation restarts"
         );
+    }
+
+    fn sequential_topics(store: &BookmarkStore) -> BookmarkTopics {
+        store.export(None).topics
+    }
+
+    #[test]
+    fn distinct_key_ring_overflow_matches_sequential_model() {
+        for &distinct in &[4_095u64, 4_096, 4_097, 8_192] {
+            let dir = tempfile::TempDir::new().unwrap();
+            let store = BookmarkStore::open(Some(dir.path())).unwrap();
+            for i in 1..=300 {
+                store.record("orders", &format!("seed{i}"), "g", i, i);
+            }
+            store.persist().unwrap();
+            for offset in 1..=distinct {
+                store.record("orders", &format!("n{offset}"), "g", offset, offset);
+                if offset % 512 == 0 {
+                    store.persist().unwrap();
+                }
+            }
+            store.persist().unwrap();
+            let expected = sequential_topics(&store);
+            let reopened = BookmarkStore::open(Some(dir.path())).unwrap();
+            assert_eq!(
+                reopened.export(None).topics,
+                expected,
+                "distinct keys {distinct}"
+            );
+        }
+    }
+
+    #[test]
+    fn manifest_rejects_gapped_delta_batches() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let store = BookmarkStore::open(Some(dir.path())).unwrap();
+        store.record("orders", "a", "g", 1, 1);
+        store.persist().unwrap();
+        store.record("orders", "b", "g", 2, 2);
+        store.persist().unwrap();
+        drop(store);
+        let delta = delta_path(dir.path());
+        let mut lines: Vec<String> = std::fs::read_to_string(&delta)
+            .unwrap()
+            .lines()
+            .map(str::to_string)
+            .collect();
+        lines.push(lines[0].clone());
+        std::fs::write(&delta, lines.join("\n")).unwrap();
+        let err = BookmarkStore::open(Some(dir.path())).unwrap_err();
+        assert!(
+            err.to_string().contains("overlap") || err.to_string().contains("gap"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn crash_after_manifest_before_delta_remove_stays_consistent() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let store = BookmarkStore::open(Some(dir.path())).unwrap();
+        for i in 1..=300 {
+            store.record("orders", &format!("seed{i}"), "g", i, i);
+        }
+        store.persist().unwrap();
+        store.record("orders", "warm", "g", 1, 1);
+        store.persist().unwrap();
+        for i in 1..=4_500 {
+            store.record("orders", &format!("n{i}"), "g", i, i);
+        }
+        let want = sequential_topics(&store);
+        {
+            let _fp = BookmarkFailpointGuard::arm(BookmarkFailPoint::BeforeDeltaRemove);
+            assert!(store.persist().is_err());
+        }
+        assert!(
+            delta_path(dir.path()).exists(),
+            "stale delta survives crash window"
+        );
+        let reopened = BookmarkStore::open(Some(dir.path())).unwrap();
+        assert_eq!(reopened.export(None).topics, want);
+        store.persist().unwrap();
+        assert!(!delta_path(dir.path()).exists());
+    }
+
+    #[test]
+    fn delta_fsynced_before_manifest_recovers_on_reopen() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let store = BookmarkStore::open(Some(dir.path())).unwrap();
+        for i in 1..=300 {
+            store.record("orders", &format!("b{i}"), "g", i, i);
+        }
+        store.persist().unwrap();
+        store.record("orders", "live", "g", 50, 50);
+        {
+            let _fp = BookmarkFailpointGuard::arm(BookmarkFailPoint::AfterManifestWrite);
+            assert!(store.persist().is_err());
+        }
+        let reopened = BookmarkStore::open(Some(dir.path())).unwrap();
+        assert_eq!(reopened.get("orders", "live", "g"), Some(50));
     }
 }

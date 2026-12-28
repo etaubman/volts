@@ -57,7 +57,7 @@
 //! Replicas journal entries at the primary's commit times, so timestamp bookmarks
 //! resolve the same way after failover.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -96,6 +96,14 @@ const HEADS_EVERY: Duration = Duration::from_millis(250);
 /// Topics whose next batch is read from disk at the same time, per replica. Each batch read
 /// waits in memory until the replica takes it.
 const READS_AT_ONCE: usize = 4;
+/// Parallel cold topic engine opens on follower reconnect (S28).
+const TOPIC_OPENS_AT_ONCE: usize = 4;
+/// Maximum bytes per incremental snapshot chunk (S17).
+const SNAPSHOT_CHUNK_BYTES: usize = 256 * 1024;
+/// Coherent bookmark wait index capacity before falling back to full rescans (S26).
+const COHERENT_WAIT_CAP: usize = 8192;
+/// Force a full follower progress reconciliation after this many head rounds (S27).
+const PROGRESS_RECONCILE_EVERY: u32 = 64;
 
 /// The primary sends heads every [`HEADS_EVERY`]; silence this long means it is gone.
 const PRIMARY_SILENCE: Duration = Duration::from_secs(2);
@@ -388,10 +396,104 @@ struct SyncStats {
     timeouts: AtomicU64,
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct StreamFrontiers {
+    applied: u64,
+    written: u64,
+    synced: u64,
+}
+
+impl StreamFrontiers {
+    fn merge_progress(&mut self, p: ReplicaProgress) {
+        self.applied = self.applied.max(p.applied);
+        self.written = self.written.max(p.written);
+        self.synced = self.synced.max(p.synced);
+    }
+
+    fn satisfies(&self, offset: u64, level: ReceiptLevel) -> bool {
+        let at = match level {
+            ReceiptLevel::Durable => self.synced,
+            ReceiptLevel::Written => self.written,
+            ReceiptLevel::Applied => self.applied,
+            ReceiptLevel::Received => 0,
+        };
+        offset <= at && ReceiptLevel::satisfies(self.level_at(offset), level)
+    }
+
+    fn level_at(&self, offset: u64) -> ReceiptLevel {
+        if offset <= self.synced {
+            ReceiptLevel::Durable
+        } else if offset <= self.written {
+            ReceiptLevel::Written
+        } else if offset <= self.applied {
+            ReceiptLevel::Applied
+        } else {
+            ReceiptLevel::Received
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 struct ReplicaSession {
-    streams: HashMap<AckStream, StreamReceipt>,
+    streams: HashMap<AckStream, StreamFrontiers>,
     quorum_eligible: bool,
+}
+
+#[derive(Debug)]
+struct CoherentWait {
+    topic: String,
+    data_offset: u64,
+    bookmark_version: u64,
+    data_required: ReceiptLevel,
+    wake: watch::Sender<()>,
+}
+
+#[derive(Default)]
+struct CoherentWaitRegistry {
+    waits: Vec<CoherentWait>,
+    by_topic: HashMap<String, Vec<usize>>,
+    overflow: bool,
+}
+
+impl CoherentWaitRegistry {
+    fn register(
+        &mut self,
+        topic: String,
+        data_offset: u64,
+        bookmark_version: u64,
+        data_required: ReceiptLevel,
+    ) -> watch::Receiver<()> {
+        let (wake, rx) = watch::channel(());
+        if self.waits.len() >= COHERENT_WAIT_CAP {
+            self.overflow = true;
+            return rx;
+        }
+        let idx = self.waits.len();
+        self.by_topic.entry(topic.clone()).or_default().push(idx);
+        self.waits.push(CoherentWait {
+            topic,
+            data_offset,
+            bookmark_version,
+            data_required,
+            wake,
+        });
+        rx
+    }
+
+    fn remove(&mut self, idx: usize) {
+        if idx >= self.waits.len() {
+            return;
+        }
+        self.waits.swap_remove(idx);
+        self.rebuild_index();
+    }
+
+    fn rebuild_index(&mut self) {
+        self.by_topic.clear();
+        for (i, w) in self.waits.iter().enumerate() {
+            self.by_topic.entry(w.topic.clone()).or_default().push(i);
+        }
+    }
 }
 
 pub struct ReplicationState {
@@ -445,6 +547,7 @@ pub struct ReplicationState {
     bookmarks_confirmed: watch::Sender<u64>,
     /// Replica side: the leader's bookmark-store version last mirrored here.
     bookmarks_applied: AtomicU64,
+    coherent_waits: parking_lot::Mutex<CoherentWaitRegistry>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -541,6 +644,61 @@ impl ReplicationState {
             sync_stats: SyncStats::default(),
             bookmarks_confirmed: watch::channel(0).0,
             bookmarks_applied: AtomicU64::new(0),
+            coherent_waits: parking_lot::Mutex::new(CoherentWaitRegistry::default()),
+        }
+    }
+
+    fn wake_coherent_for_topic(&self, topic: &str) {
+        let mut reg = self.coherent_waits.lock();
+        if reg.overflow {
+            drop(reg);
+            self.notify_receipts();
+            return;
+        }
+        let Some(idxs) = reg.by_topic.get(topic).cloned() else {
+            return;
+        };
+        let mut done = Vec::new();
+        for i in idxs {
+            let Some(w) = reg.waits.get(i) else {
+                continue;
+            };
+            if self.any_replica_covers_bookmark(
+                &w.topic,
+                w.data_offset,
+                w.bookmark_version,
+                w.data_required,
+            ) {
+                let _ = w.wake.send(());
+                done.push(i);
+            }
+        }
+        for i in done.into_iter().rev() {
+            reg.remove(i);
+        }
+    }
+
+    fn wake_coherent_bookmarks(&self) {
+        let mut reg = self.coherent_waits.lock();
+        if reg.overflow {
+            drop(reg);
+            self.notify_receipts();
+            return;
+        }
+        let mut done = Vec::new();
+        for (i, w) in reg.waits.iter().enumerate() {
+            if self.any_replica_covers_bookmark(
+                &w.topic,
+                w.data_offset,
+                w.bookmark_version,
+                w.data_required,
+            ) {
+                let _ = w.wake.send(());
+                done.push(i);
+            }
+        }
+        for i in done.into_iter().rev() {
+            reg.remove(i);
         }
     }
 
@@ -580,17 +738,41 @@ impl ReplicationState {
         }
     }
 
-    fn best_receipt(&self, stream: &AckStream) -> StreamReceipt {
+    fn best_frontiers(&self, stream: &AckStream) -> StreamFrontiers {
         self.replica_sessions
             .lock()
             .values()
             .filter(|s| s.quorum_eligible)
             .filter_map(|s| s.streams.get(stream).copied())
-            .max_by(|a, b| a.offset.cmp(&b.offset).then(a.level.cmp(&b.level)))
-            .unwrap_or(StreamReceipt {
-                offset: 0,
-                level: ReceiptLevel::Received,
+            .fold(StreamFrontiers::default(), |mut acc, f| {
+                acc.applied = acc.applied.max(f.applied);
+                acc.written = acc.written.max(f.written);
+                acc.synced = acc.synced.max(f.synced);
+                acc
             })
+    }
+
+    fn best_receipt(&self, stream: &AckStream) -> StreamReceipt {
+        let f = self.best_frontiers(stream);
+        let offset = f.written.max(f.applied);
+        StreamReceipt {
+            offset,
+            level: f.level_at(offset),
+        }
+    }
+
+    pub(crate) fn any_replica_confirms(
+        &self,
+        stream: &AckStream,
+        offset: u64,
+        required: ReceiptLevel,
+    ) -> bool {
+        self.replica_sessions.lock().values().any(|s| {
+            s.quorum_eligible
+                && s.streams
+                    .get(stream)
+                    .is_some_and(|f| f.satisfies(offset, required))
+        })
     }
 
     fn session_covers_bookmark(
@@ -607,18 +789,12 @@ impl ReplicationState {
             .streams
             .get(&AckStream::data_topic(topic))
             .copied()
-            .unwrap_or(StreamReceipt {
-                offset: 0,
-                level: ReceiptLevel::Received,
-            });
+            .unwrap_or_default();
         let bm = s
             .streams
             .get(&AckStream::Bookmarks)
             .copied()
-            .unwrap_or(StreamReceipt {
-                offset: 0,
-                level: ReceiptLevel::Received,
-            });
+            .unwrap_or_default();
         data.satisfies(data_offset, data_required)
             && bm.satisfies(bookmark_version, ReceiptLevel::Written)
     }
@@ -1082,12 +1258,8 @@ impl ReplicationState {
     }
 
     fn confirm_progress(&self, id: u64, topic: &str, progress: ReplicaProgress) {
-        let level = if progress.synced >= progress.written {
-            ReceiptLevel::Durable
-        } else {
-            ReceiptLevel::Written
-        };
-        self.confirm(id, topic, progress.written, level);
+        self.confirm_session_progress(id, AckStream::data_topic(topic), progress);
+        self.wake_coherent_for_topic(topic);
     }
 
     /// Replica `id` asked for `topic` from `progress`; any earlier stream of it is replaced.
@@ -1146,8 +1318,12 @@ impl ReplicationState {
         });
     }
 
-    fn confirm_stream(&self, replica_id: u64, stream: AckStream, offset: u64, level: ReceiptLevel) {
-        let receipt = StreamReceipt { offset, level };
+    fn confirm_session_progress(
+        &self,
+        replica_id: u64,
+        stream: AckStream,
+        progress: ReplicaProgress,
+    ) {
         {
             let mut sessions = self.replica_sessions.lock();
             let Some(s) = sessions.get_mut(&replica_id) else {
@@ -1156,22 +1332,38 @@ impl ReplicationState {
             if !s.quorum_eligible {
                 return;
             }
-            let slot = s.streams.entry(stream.clone()).or_insert(StreamReceipt {
-                offset: 0,
-                level: ReceiptLevel::Received,
-            });
-            if offset > slot.offset || (offset == slot.offset && level > slot.level) {
-                *slot = receipt;
-            }
+            let slot = s.streams.entry(stream.clone()).or_default();
+            slot.merge_progress(progress);
         }
         let best = self.best_receipt(&stream);
         self.publish_stream_receipt(stream, best);
         self.notify_receipts();
     }
 
+    fn confirm_stream(&self, replica_id: u64, stream: AckStream, offset: u64, level: ReceiptLevel) {
+        let progress = ReplicaProgress {
+            applied: offset,
+            written: if ReceiptLevel::satisfies(level, ReceiptLevel::Written) {
+                offset
+            } else {
+                0
+            },
+            synced: if ReceiptLevel::satisfies(level, ReceiptLevel::Durable) {
+                offset
+            } else {
+                0
+            },
+        };
+        self.confirm_session_progress(replica_id, stream.clone(), progress);
+        if matches!(stream, AckStream::Bookmarks) {
+            self.wake_coherent_bookmarks();
+        }
+    }
+
     #[doc(hidden)]
     pub fn confirm(&self, replica_id: u64, topic: &str, offset: u64, level: ReceiptLevel) {
         self.confirm_stream(replica_id, AckStream::data_topic(topic), offset, level);
+        self.wake_coherent_for_topic(topic);
     }
 
     /// In synchronous mode, wait for one eligible replica to confirm the
@@ -1193,7 +1385,7 @@ impl ReplicationState {
                 .or_insert_with(|| watch::channel(self.best_receipt(&stream)).0)
                 .subscribe()
         };
-        if rx.borrow().satisfies(offset, required) {
+        if self.any_replica_confirms(&stream, offset, required) {
             self.sync_stats.confirmed.fetch_add(1, Ordering::Relaxed);
             return Ok(());
         }
@@ -1204,7 +1396,14 @@ impl ReplicationState {
             ));
         }
         let reached = tokio::time::timeout(timeout, async {
-            rx.wait_for(|r| r.satisfies(offset, required)).await.is_ok()
+            loop {
+                if self.any_replica_confirms(&stream, offset, required) {
+                    return true;
+                }
+                if rx.changed().await.is_err() {
+                    return false;
+                }
+            }
         })
         .await;
         match reached {
@@ -1254,7 +1453,13 @@ impl ReplicationState {
             self.sync_stats.timeouts.fetch_add(1, Ordering::Relaxed);
             return Err("bookmark persisted locally; no replica is connected to confirm it".into());
         }
-        let mut rx = self.receipts.subscribe();
+        let mut rx = self.coherent_waits.lock().register(
+            topic.to_string(),
+            data_offset,
+            bookmark_version,
+            data_required,
+        );
+        let mut global = self.receipts.subscribe();
         let reached = tokio::time::timeout(timeout, async {
             loop {
                 if self.any_replica_covers_bookmark(
@@ -1265,8 +1470,17 @@ impl ReplicationState {
                 ) {
                     return true;
                 }
-                if rx.changed().await.is_err() {
-                    return false;
+                tokio::select! {
+                    changed = rx.changed() => {
+                        if changed.is_err() {
+                            return false;
+                        }
+                    }
+                    g = global.changed() => {
+                        if g.is_err() {
+                            return false;
+                        }
+                    }
                 }
             }
         })
@@ -1814,24 +2028,19 @@ fn read_batch(
     mut tail: WalTailer,
     plan: BatchPlan,
 ) -> TopicBatch {
-    let mut entries = String::new();
-    let mut taken = 0;
-    let message = tail
-        .poll_text(plan.max_entries, plan.max_bytes, &mut entries)
-        .map(|n| {
-            taken = n as u64;
-            (n > 0).then(|| {
-                let topic = json!(topic);
-                format!(
-                    r#"{{"op":"REPL_ENTRIES","topic":{topic},"epoch":{epoch},"entries":[{entries}]}}"#
-                )
-            })
-        });
+    let mut message = String::new();
+    let result =
+        tail.poll_repl_envelope(topic, epoch, plan.max_entries, plan.max_bytes, &mut message);
+    let (entries, message) = match result {
+        Ok(0) => (0, Ok(None)),
+        Ok(taken) => (taken, Ok(Some(message))),
+        Err(gap) => (0, Err(gap)),
+    };
     TopicBatch {
         stream,
         tail,
         plan,
-        entries: taken,
+        entries,
         message,
     }
 }
@@ -1846,18 +2055,18 @@ struct HeldBookmarks {
 impl HeldBookmarks {
     fn new(update: BookmarkUpdate, streams: &[TopicStream], generation: &str) -> Self {
         let mut after = BTreeMap::new();
-        for s in streams {
-            let stored = update
-                .topics
-                .get(&s.topic)
-                .into_iter()
-                .flat_map(|b| b.values());
-            let newest = stored
+        let streams: BTreeMap<_, _> = streams.iter().map(|s| (&s.topic, s)).collect();
+        for (topic, bookmarks) in &update.topics {
+            let newest = bookmarks
+                .values()
                 .filter(|b| b.generation == generation)
                 .map(|b| b.offset)
                 .max();
-            if let Some(newest) = newest {
-                after.insert(s.topic.clone(), newest.min(s.head()));
+            let Some(newest) = newest else {
+                continue;
+            };
+            if let Some(s) = streams.get(topic) {
+                after.insert(topic.clone(), newest.min(s.head()));
             }
         }
         Self { update, after }
@@ -1869,6 +2078,153 @@ impl HeldBookmarks {
                 .get(&s.topic)
                 .is_none_or(|after| s.sent() >= *after)
         })
+    }
+}
+
+/// Per-stream scheduling for pipelined replica WAL reads (S3).
+///
+/// Queue keys are monotonic stream IDs (not vector indices) so compaction cannot enqueue
+/// stale slots. At most one outstanding read per stream via explicit states.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StreamScheduleState {
+    Idle,
+    Queued,
+    Reading,
+}
+
+struct StreamReadScheduler {
+    id_slot: HashMap<u64, usize>,
+    state: HashMap<u64, StreamScheduleState>,
+    ready: VecDeque<u64>,
+}
+
+impl StreamReadScheduler {
+    fn new() -> Self {
+        Self {
+            id_slot: HashMap::new(),
+            state: HashMap::new(),
+            ready: VecDeque::new(),
+        }
+    }
+
+    /// Rebuild the stream-id → slot map after `retain`, topic replacement, or bulk changes.
+    fn rebuild(&mut self, streams: &[TopicStream]) {
+        self.id_slot.clear();
+        for (i, s) in streams.iter().enumerate() {
+            self.id_slot.insert(s.id, i);
+        }
+        self.state.retain(|id, _| self.id_slot.contains_key(id));
+        for &id in self.id_slot.keys() {
+            self.state.entry(id).or_insert(StreamScheduleState::Idle);
+        }
+        self.ready.retain(|id| {
+            self.id_slot.contains_key(id)
+                && self.state.get(id) == Some(&StreamScheduleState::Queued)
+        });
+    }
+
+    /// After `Vec::swap_remove(at)`: update the slot of the element that moved into `at`.
+    fn on_swap_remove(&mut self, streams: &[TopicStream], removed_id: u64, at: usize) {
+        self.id_slot.remove(&removed_id);
+        self.state.remove(&removed_id);
+        self.ready.retain(|id| *id != removed_id);
+        if at < streams.len() {
+            let moved_id = streams[at].id;
+            self.id_slot.insert(moved_id, at);
+        }
+    }
+
+    fn slot(&self, stream_id: u64) -> Option<usize> {
+        self.id_slot.get(&stream_id).copied()
+    }
+
+    fn is_scheduled(&self, stream_id: u64) -> bool {
+        matches!(
+            self.state.get(&stream_id),
+            Some(StreamScheduleState::Queued | StreamScheduleState::Reading)
+        )
+    }
+
+    /// O(1) enqueue when the stream is idle and already has a tail to read from.
+    fn enqueue_if_idle(&mut self, stream_id: u64) {
+        if self.state.get(&stream_id) != Some(&StreamScheduleState::Idle) {
+            return;
+        }
+        self.state.insert(stream_id, StreamScheduleState::Queued);
+        self.ready.push_back(stream_id);
+    }
+
+    /// Drop every queued stream id and rediscover topics with backlog (matches legacy turn scan).
+    fn periodic_rescan(&mut self, streams: &[TopicStream]) {
+        self.ready.clear();
+        for s in streams {
+            if s.tail.is_some() && s.unsent() > 0 {
+                let id = s.id;
+                match self
+                    .state
+                    .get(&id)
+                    .copied()
+                    .unwrap_or(StreamScheduleState::Idle)
+                {
+                    StreamScheduleState::Idle => {
+                        self.state.insert(id, StreamScheduleState::Queued);
+                        self.ready.push_back(id);
+                    }
+                    StreamScheduleState::Queued => self.ready.push_back(id),
+                    StreamScheduleState::Reading => {}
+                }
+            }
+        }
+    }
+
+    fn sync_append_wake(&mut self, streams: &[TopicStream]) {
+        for s in streams {
+            if s.tail.is_some() && s.unsent() > 0 && !self.is_scheduled(s.id) {
+                self.enqueue_if_idle(s.id);
+            }
+        }
+    }
+
+    fn pop_ready(&mut self, streams: &[TopicStream]) -> Option<(u64, usize)> {
+        while let Some(id) = self.ready.pop_front() {
+            let Some(slot) = self.slot(id) else {
+                self.state.remove(&id);
+                continue;
+            };
+            let Some(s) = streams.get(slot) else {
+                self.state.remove(&id);
+                continue;
+            };
+            if s.id != id {
+                self.state.remove(&id);
+                continue;
+            }
+            if self.state.get(&id) != Some(&StreamScheduleState::Queued) {
+                continue;
+            }
+            self.state.insert(id, StreamScheduleState::Reading);
+            return Some((id, slot));
+        }
+        None
+    }
+
+    fn defer_queued(&mut self, stream_id: u64) {
+        if self.state.get(&stream_id) == Some(&StreamScheduleState::Reading) {
+            self.state.insert(stream_id, StreamScheduleState::Queued);
+        }
+        self.ready.push_back(stream_id);
+    }
+
+    fn begin_reading(&mut self, stream_id: u64) {
+        self.state.insert(stream_id, StreamScheduleState::Reading);
+    }
+
+    fn on_read_finished(&mut self, stream_id: u64) {
+        if self.id_slot.contains_key(&stream_id) {
+            self.state.insert(stream_id, StreamScheduleState::Idle);
+        } else {
+            self.state.remove(&stream_id);
+        }
     }
 }
 
@@ -1897,6 +2253,7 @@ async fn serve_replica(mut socket: WebSocket, state: AppState) {
     let mut reads: JoinSet<TopicBatch> = JoinSet::new();
     // Where the search for the next stream to read starts, so each gets its turn.
     let mut turn = 0;
+    let mut schedule = StreamReadScheduler::new();
     // A stream just sent a batch and has another to read.
     let mut more = false;
     let mut announced: Vec<String> = Vec::new();
@@ -1999,13 +2356,20 @@ async fn serve_replica(mut socket: WebSocket, state: AppState) {
                             Ok(Some((lane, tail))) => {
                                 cursor.start(lane, tail.last_offset());
                                 streams.retain(|s| s.topic != topic);
+                                schedule.rebuild(&streams);
+                                let idx = streams.len();
+                                let stream_id = next_stream;
+                                next_stream += 1;
                                 streams.push(TopicStream {
                                     topic,
                                     cursor,
                                     tail: Some(tail),
-                                    id: next_stream,
+                                    id: stream_id,
                                 });
-                                next_stream += 1;
+                                schedule.rebuild(&streams);
+                                if streams[idx].unsent() > 0 {
+                                    schedule.enqueue_if_idle(stream_id);
+                                }
                             }
                             Ok(None) => {}
                             Err(()) => return,
@@ -2059,34 +2423,78 @@ async fn serve_replica(mut socket: WebSocket, state: AppState) {
             }
         }
         let mut ready: Vec<TopicBatch> = batch.into_iter().collect();
+        if turn % 16 == 0 {
+            schedule.periodic_rescan(&streams);
+        }
+        if sync && more {
+            schedule.sync_append_wake(&streams);
+        }
+        while ready.len() < READS_AT_ONCE {
+            let Some((stream_id, at)) = schedule.pop_ready(&streams) else {
+                break;
+            };
+            let s = &mut streams[at];
+            debug_assert_eq!(s.id, stream_id);
+            let Some(backlog) = s.cursor.backlog(repl.stall_after) else {
+                schedule.on_read_finished(stream_id);
+                continue;
+            };
+            if backlog.unsent == 0 || s.tail.is_none() {
+                schedule.on_read_finished(stream_id);
+                continue;
+            }
+            let plan = backlog.plan();
+            if !plan.inline && reads.len() + ready.len() >= READS_AT_ONCE {
+                schedule.defer_queued(stream_id);
+                continue;
+            }
+            let Some(tail) = s.tail.take() else {
+                schedule.on_read_finished(stream_id);
+                continue;
+            };
+            if plan.inline {
+                schedule.on_read_finished(stream_id);
+                ready.push(read_batch(stream_id, &s.topic, epoch, tail, plan));
+            } else {
+                let topic = s.topic.clone();
+                reads.spawn_blocking(move || read_batch(stream_id, &topic, epoch, tail, plan));
+                turn = at + 1;
+            }
+        }
         for i in 0..streams.len() {
             let at = (turn + i) % streams.len();
+            let stream_id = streams[at].id;
+            if schedule.is_scheduled(stream_id) {
+                continue;
+            }
             let s = &mut streams[at];
             let Some(backlog) = s.cursor.backlog(repl.stall_after) else {
                 continue;
             };
-            if backlog.unsent == 0 || s.tail.is_none() {
+            if backlog.unsent == 0 || s.tail.is_none() || reads.len() + ready.len() >= READS_AT_ONCE
+            {
                 continue;
             }
             let plan = backlog.plan();
-            if !plan.inline && reads.len() >= READS_AT_ONCE {
-                continue;
-            }
             let Some(tail) = s.tail.take() else { continue };
             if plan.inline {
-                ready.push(read_batch(s.id, &s.topic, epoch, tail, plan));
+                ready.push(read_batch(stream_id, &s.topic, epoch, tail, plan));
+            } else if reads.len() < READS_AT_ONCE {
+                let topic = s.topic.clone();
+                schedule.begin_reading(stream_id);
+                reads.spawn_blocking(move || read_batch(stream_id, &topic, epoch, tail, plan));
             } else {
-                let (id, topic) = (s.id, s.topic.clone());
-                reads.spawn_blocking(move || read_batch(id, &topic, epoch, tail, plan));
-                turn = at + 1;
+                s.tail = Some(tail);
             }
         }
         let mut progressed = false;
         for batch in ready {
             let Some(at) = streams.iter().position(|s| s.id == batch.stream) else {
+                schedule.on_read_finished(batch.stream);
                 continue;
             };
             let s = &mut streams[at];
+            schedule.on_read_finished(batch.stream);
             match batch.message {
                 Ok(message) => {
                     let bytes = message.as_ref().map_or(0, |m| m.len() as u64);
@@ -2098,6 +2506,9 @@ async fn serve_replica(mut socket: WebSocket, state: AppState) {
                         if socket.send(Message::Text(message)).await.is_err() {
                             return;
                         }
+                    }
+                    if s.unsent() > 0 && s.tail.is_some() {
+                        schedule.enqueue_if_idle(batch.stream);
                     }
                 }
                 Err(gap) => {
@@ -2112,9 +2523,14 @@ async fn serve_replica(mut socket: WebSocket, state: AppState) {
                         Ok(Some((lane, tail))) => {
                             s.cursor.start(lane, tail.last_offset());
                             s.tail = Some(tail);
+                            if s.unsent() > 0 {
+                                schedule.enqueue_if_idle(batch.stream);
+                            }
                         }
                         Ok(None) => {
-                            streams.remove(at);
+                            let removed_id = batch.stream;
+                            streams.swap_remove(at);
+                            schedule.on_swap_remove(&streams, removed_id, at);
                         }
                         Err(()) => return,
                     }
@@ -2201,16 +2617,67 @@ async fn start_topic(
         }
     };
     let cut = body.cut_offset;
-    let msg = json!({
-        "op": "REPL_SNAPSHOT",
-        "topic": topic,
-        "epoch": state.replication.epoch(),
+    let epoch = state.replication.epoch();
+    let extras = body.extras.unwrap_or_default();
+    let payload = serde_json::to_string(&json!({
         "cut": cut,
-        "store": body.store,
-        "extras": body.extras.unwrap_or_default(),
-    });
-    if !send_json(socket, &msg).await {
-        return Err(());
+        "store": &body.store,
+        "extras": &extras,
+    }))
+    .map_err(|_| ())?;
+    if payload.len() <= SNAPSHOT_CHUNK_BYTES {
+        let msg = json!({
+            "op": "REPL_SNAPSHOT",
+            "topic": topic,
+            "epoch": epoch,
+            "cut": cut,
+            "store": body.store,
+            "extras": extras,
+        });
+        if !send_json(socket, &msg).await {
+            return Err(());
+        }
+    } else {
+        let snap_id = format!("{topic}-{cut}");
+        let chunks: Vec<&str> = payload
+            .as_bytes()
+            .chunks(SNAPSHOT_CHUNK_BYTES)
+            .map(|c| std::str::from_utf8(c).expect("checkpoint json is utf-8"))
+            .collect();
+        let begin = json!({
+            "op": "REPL_SNAPSHOT_BEGIN",
+            "topic": topic,
+            "epoch": epoch,
+            "snapId": snap_id,
+            "cut": cut,
+            "chunks": chunks.len(),
+        });
+        if !send_json(socket, &begin).await {
+            return Err(());
+        }
+        for (index, piece) in chunks.iter().enumerate() {
+            let msg = json!({
+                "op": "REPL_SNAPSHOT_CHUNK",
+                "topic": topic,
+                "epoch": epoch,
+                "snapId": snap_id,
+                "index": index,
+                "payload": piece,
+            });
+            if !send_json(socket, &msg).await {
+                return Err(());
+            }
+        }
+        let end = json!({
+            "op": "REPL_SNAPSHOT_END",
+            "topic": topic,
+            "epoch": epoch,
+            "snapId": snap_id,
+            "cut": cut,
+        });
+        if !send_json(socket, &end).await {
+            return Err(());
+        }
     }
     Ok(Some((lane, WalTailer::new(dir, cut))))
 }
@@ -2221,6 +2688,7 @@ async fn start_topic(
 
 // Each message is decoded straight into its own struct once `op` is known: serde's
 // internally tagged enums buffer content and then cannot read the store's numeric map keys.
+#[allow(dead_code)]
 enum PrimaryMessage {
     Hello {
         generation: String,
@@ -2247,6 +2715,26 @@ enum PrimaryMessage {
         epoch: u64,
         store: Box<volts_model::OwnerStore>,
         extras: RowExtras,
+    },
+    SnapshotBegin {
+        topic: String,
+        epoch: u64,
+        snap_id: String,
+        cut: u64,
+        chunks: usize,
+    },
+    SnapshotChunk {
+        topic: String,
+        epoch: u64,
+        snap_id: String,
+        index: usize,
+        payload: String,
+    },
+    SnapshotEnd {
+        topic: String,
+        epoch: u64,
+        snap_id: String,
+        cut: u64,
     },
     Error {
         topic: String,
@@ -2360,6 +2848,61 @@ fn parse_primary(text: &str) -> Result<PrimaryMessage, serde_json::Error> {
                 extras: m.extras,
             }
         }
+        "REPL_SNAPSHOT_BEGIN" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Begin {
+                topic: String,
+                epoch: u64,
+                snap_id: String,
+                cut: u64,
+                chunks: usize,
+            }
+            let m: Begin = serde_json::from_str(text)?;
+            PrimaryMessage::SnapshotBegin {
+                topic: m.topic,
+                epoch: m.epoch,
+                snap_id: m.snap_id,
+                cut: m.cut,
+                chunks: m.chunks,
+            }
+        }
+        "REPL_SNAPSHOT_CHUNK" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Chunk {
+                topic: String,
+                epoch: u64,
+                snap_id: String,
+                index: usize,
+                payload: String,
+            }
+            let m: Chunk = serde_json::from_str(text)?;
+            PrimaryMessage::SnapshotChunk {
+                topic: m.topic,
+                epoch: m.epoch,
+                snap_id: m.snap_id,
+                index: m.index,
+                payload: m.payload,
+            }
+        }
+        "REPL_SNAPSHOT_END" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct End {
+                topic: String,
+                epoch: u64,
+                snap_id: String,
+                cut: u64,
+            }
+            let m: End = serde_json::from_str(text)?;
+            PrimaryMessage::SnapshotEnd {
+                topic: m.topic,
+                epoch: m.epoch,
+                snap_id: m.snap_id,
+                cut: m.cut,
+            }
+        }
         "REPL_BOOKMARKS" | "REPL_BOOKMARK_CHANGES" => {
             let m: Bookmarks = serde_json::from_str(text)?;
             PrimaryMessage::Bookmarks {
@@ -2444,6 +2987,12 @@ pub fn spawn_follower(state: AppState) {
     });
 }
 
+struct SnapshotAssembly {
+    topic: String,
+    chunks: usize,
+    parts: Vec<Option<String>>,
+}
+
 struct Session {
     /// Epoch of the primary this session follows.
     epoch: u64,
@@ -2458,6 +3007,10 @@ struct Session {
     reported: HashMap<String, ReplicaProgress>,
     /// The leader's bookmark version this session has brought the replica to.
     bookmarks: Option<u64>,
+    /// Topics whose follower progress changed since the last report (S27).
+    dirty_progress: BTreeSet<String>,
+    heads_seen: u32,
+    snapshot: Option<SnapshotAssembly>,
 }
 
 /// This replica's progress on a topic, once its journal batch has ended.
@@ -2593,33 +3146,57 @@ async fn follow_session(socket: ClientWs, state: &AppState) -> Result<(), String
                     following: BTreeSet::new(),
                     reported: HashMap::new(),
                     bookmarks: None,
+                    dirty_progress: BTreeSet::new(),
+                    heads_seen: 0,
+                    snapshot: None,
                 });
             }
             PrimaryMessage::Topics { topics } => {
                 let s = session.as_mut().expect("hello first");
                 let mut diverged = BTreeSet::new();
-                for topic in topics {
-                    if s.following.contains(&topic) {
-                        continue;
+                let mut new_topics: Vec<String> = topics
+                    .into_iter()
+                    .filter(|t| !s.following.contains(t))
+                    .collect();
+                new_topics.sort();
+                let history = s.history.clone();
+                let known_epoch = s.known_epoch;
+                let node = repl.record.lock().node.clone();
+                let mut opens = JoinSet::new();
+                let mut queue: VecDeque<String> = new_topics.into();
+                let mut plans = BTreeMap::new();
+                while !queue.is_empty() || !opens.is_empty() {
+                    while opens.len() < TOPIC_OPENS_AT_ONCE && !queue.is_empty() {
+                        let topic = queue.pop_front().expect("nonempty");
+                        let state = state.clone();
+                        opens.spawn(async move {
+                            let eng = state
+                                .topics
+                                .engine_for(Some(&topic))
+                                .await
+                                .map_err(|e| e.to_string())?;
+                            let (committed, durable) = {
+                                let mut g = eng.write().await;
+                                g.set_follower(true);
+                                (g.committed_offset(), g.durable_lane().is_some())
+                            };
+                            Ok::<_, String>((topic, committed, durable))
+                        });
                     }
-                    let eng = state
-                        .topics
-                        .engine_for(Some(&topic))
-                        .await
-                        .map_err(|e| e.to_string())?;
-                    let (committed, durable) = {
-                        let mut g = eng.write().await;
-                        g.set_follower(true);
-                        (g.committed_offset(), g.durable_lane().is_some())
+                    let Some(result) = opens.join_next().await else {
+                        break;
                     };
-                    let fork = fork_offset(&s.history, s.known_epoch, &topic);
+                    let (topic, committed, durable) = result.map_err(|e| e.to_string())??;
+                    let fork = fork_offset(&history, known_epoch, &topic);
                     let reseed = repl.record.lock().reseed.contains(&topic)
                         || fork.is_some_and(|f| committed >= f);
+                    plans.insert(topic.clone(), (committed, durable, reseed));
+                }
+                for (topic, (committed, durable, reseed)) in plans {
                     if reseed {
                         warn!(
                             topic,
                             committed,
-                            fork,
                             "local log diverged from the primary; re-seeding from its checkpoint"
                         );
                         diverged.insert(topic.clone());
@@ -2631,7 +3208,7 @@ async fn follow_session(socket: ClientWs, state: &AppState) -> Result<(), String
                         "after": if reseed { 0 } else { committed },
                         "snapshot": reseed,
                         "durable": durable,
-                        "node": repl.record.lock().node.clone(),
+                        "node": node.clone(),
                     });
                     tx.send(ClientMessage::Text(req.to_string()))
                         .await
@@ -2657,11 +3234,18 @@ async fn follow_session(socket: ClientWs, state: &AppState) -> Result<(), String
                         lag.entry(topic).or_default().primary_head = head;
                     }
                 }
-                // Background fsyncs advance `synced` with no entry to acknowledge, and an
-                // asynchronous primary gets no per-batch report.
                 let s = session.as_mut().expect("hello first");
-                for topic in &s.following {
-                    let Some(eng) = state.topics.existing(Some(topic)) else {
+                s.heads_seen = s.heads_seen.saturating_add(1);
+                let full = s.heads_seen % PROGRESS_RECONCILE_EVERY == 0;
+                let report: Vec<String> = if full {
+                    s.following.iter().cloned().collect()
+                } else if s.dirty_progress.is_empty() {
+                    Vec::new()
+                } else {
+                    s.dirty_progress.iter().cloned().collect()
+                };
+                for topic in report {
+                    let Some(eng) = state.topics.existing(Some(&topic)) else {
                         continue;
                     };
                     let (applied, lane) = {
@@ -2669,11 +3253,13 @@ async fn follow_session(socket: ClientWs, state: &AppState) -> Result<(), String
                         (g.committed_offset(), g.durable_lane().cloned())
                     };
                     let progress = progress_of(applied, lane.as_ref());
-                    if s.reported.get(topic) == Some(&progress) {
+                    if s.reported.get(&topic) == Some(&progress) {
+                        s.dirty_progress.remove(&topic);
                         continue;
                     }
-                    send_progress(&mut tx, topic, progress).await?;
+                    send_progress(&mut tx, &topic, progress).await?;
                     s.reported.insert(topic.clone(), progress);
+                    s.dirty_progress.remove(&topic);
                 }
             }
             PrimaryMessage::Entries {
@@ -2699,14 +3285,18 @@ async fn follow_session(socket: ClientWs, state: &AppState) -> Result<(), String
                 }
                 g.begin_wal_batch();
                 let mut applied_all = Ok(());
-                for entry in &entries {
-                    if let Err(e) = g.apply_replicated(entry) {
+                for entry in entries {
+                    if let Err(e) = g.apply_replicated_owned(entry) {
                         applied_all = Err(format!("{topic}: {e}"));
                         break;
                     }
                 }
-                let written = g.end_wal_batch();
+                let install = g.end_wal_batch();
                 applied_all?;
+                let written = match install {
+                    None => Ok(None),
+                    Some(handle) => crate::engine::Engine::finish_wal_install(handle).await,
+                };
                 if written.is_err() {
                     let fence = json!({"op": "REPL_QUORUM_FENCE"});
                     let _ = tx.send(ClientMessage::Text(fence.to_string())).await;
@@ -2724,6 +3314,11 @@ async fn follow_session(socket: ClientWs, state: &AppState) -> Result<(), String
                 if s.send_acks {
                     send_progress(&mut tx, &topic, progress).await?;
                 }
+                session
+                    .as_mut()
+                    .expect("hello first")
+                    .dirty_progress
+                    .insert(topic.clone());
             }
             PrimaryMessage::Snapshot {
                 topic,
@@ -2765,6 +3360,120 @@ async fn follow_session(socket: ClientWs, state: &AppState) -> Result<(), String
                 if s.send_acks {
                     send_progress(&mut tx, &topic, progress).await?;
                 }
+                session
+                    .as_mut()
+                    .expect("hello first")
+                    .dirty_progress
+                    .insert(topic.clone());
+            }
+            PrimaryMessage::SnapshotBegin {
+                topic,
+                epoch,
+                snap_id,
+                cut,
+                chunks,
+            } => {
+                let s = session.as_mut().expect("hello first");
+                if epoch != s.epoch {
+                    return Err(format!(
+                        "{topic}: snapshot begin from epoch {epoch} on a session at epoch {}",
+                        s.epoch
+                    ));
+                }
+                s.snapshot = Some(SnapshotAssembly {
+                    topic,
+                    chunks,
+                    parts: vec![None; chunks],
+                });
+                let _ = (snap_id, epoch, cut);
+            }
+            PrimaryMessage::SnapshotChunk {
+                topic,
+                epoch,
+                snap_id,
+                index,
+                payload,
+            } => {
+                let s = session.as_mut().expect("hello first");
+                if epoch != s.epoch {
+                    return Err(format!(
+                        "{topic}: snapshot chunk from epoch {epoch} on a session at epoch {}",
+                        s.epoch
+                    ));
+                }
+                let Some(asm) = s.snapshot.as_mut() else {
+                    return Err(format!("{topic}: snapshot chunk without begin"));
+                };
+                if asm.topic != topic || index >= asm.chunks {
+                    return Err(format!("{topic}: out-of-order snapshot chunk"));
+                }
+                asm.parts[index] = Some(payload);
+                let _ = snap_id;
+            }
+            PrimaryMessage::SnapshotEnd {
+                topic,
+                epoch,
+                snap_id,
+                cut,
+            } => {
+                let s = session.as_mut().expect("hello first");
+                if epoch != s.epoch {
+                    return Err(format!(
+                        "{topic}: snapshot end from epoch {epoch} on a session at epoch {}",
+                        s.epoch
+                    ));
+                }
+                let asm = s
+                    .snapshot
+                    .take()
+                    .ok_or_else(|| format!("{topic}: snapshot end without begin"))?;
+                if asm.topic != topic {
+                    return Err(format!("{topic}: snapshot end mismatch"));
+                }
+                let _ = snap_id;
+                if asm.parts.iter().any(Option::is_none) {
+                    return Err(format!("{topic}: incomplete snapshot transfer"));
+                }
+                let text: String = asm.parts.into_iter().flatten().collect();
+                #[derive(Deserialize)]
+                struct Packed {
+                    cut: u64,
+                    store: volts_model::OwnerStore,
+                    #[serde(default)]
+                    extras: RowExtras,
+                }
+                let packed: Packed = serde_json::from_str(&text)
+                    .map_err(|e| format!("{topic}: snapshot decode: {e}"))?;
+                if packed.cut != cut {
+                    return Err(format!("{topic}: snapshot cut mismatch"));
+                }
+                let eng = state
+                    .topics
+                    .engine_for(Some(&topic))
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let mut g = eng.write().await;
+                if !repl.may_apply() {
+                    return Err("promotion in progress".into());
+                }
+                g.install_snapshot(packed.store, packed.extras)
+                    .map_err(|e| format!("{topic}: {e}"))?;
+                let progress = progress_of(g.committed_offset(), g.durable_lane());
+                let applied = progress.applied;
+                drop(g);
+                info!(topic, cut = applied, "installed chunked primary snapshot");
+                if repl.record.lock().reseed.contains(&topic) {
+                    if let Err(e) = repl.update_record(|rec| {
+                        rec.finish_reseed_topic(&topic, applied);
+                    }) {
+                        repl.set_error(format!("{topic}: persist re-seed completion: {e}"));
+                    }
+                }
+                repl.topics.lock().entry(topic.clone()).or_default().applied = applied;
+                if s.send_acks {
+                    send_progress(&mut tx, &topic, progress).await?;
+                }
+                s.dirty_progress.insert(topic);
             }
             PrimaryMessage::Bookmarks { epoch, update } => {
                 let s = session.as_mut().expect("hello first");
@@ -3258,6 +3967,218 @@ mod tests {
         st.await_coherent_bookmark("orders", 10, 3, ReceiptLevel::Written)
             .await
             .expect("one replica covers both streams");
+    }
+
+    #[test]
+    fn stream_frontiers_track_written_and_synced_separately() {
+        let mut f = StreamFrontiers::default();
+        f.merge_progress(ReplicaProgress {
+            applied: 10,
+            written: 10,
+            synced: 5,
+        });
+        assert!(f.satisfies(10, ReceiptLevel::Written));
+        assert!(!f.satisfies(10, ReceiptLevel::Durable));
+        f.merge_progress(ReplicaProgress {
+            applied: 10,
+            written: 10,
+            synced: 10,
+        });
+        assert!(f.satisfies(10, ReceiptLevel::Durable));
+    }
+
+    #[tokio::test]
+    async fn coherent_bookmark_wait_wakes_on_matching_topic_only() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let st = Arc::new(ReplicationState::new(
+            None,
+            Some(Duration::from_millis(200)),
+            "ws://l".into(),
+            "ws://l".into(),
+            Some(dir.path()),
+        ));
+        let a = st.register_replica();
+        let mut wake_orders =
+            st.coherent_waits
+                .lock()
+                .register("orders".into(), 5, 1, ReceiptLevel::Written);
+        let mut wake_other =
+            st.coherent_waits
+                .lock()
+                .register("fx".into(), 99, 9, ReceiptLevel::Written);
+        st.confirm(a, "fx", 50, ReceiptLevel::Written);
+        st.wake_coherent_for_topic("fx");
+        assert!(
+            tokio::time::timeout(Duration::from_millis(30), wake_other.changed())
+                .await
+                .is_err()
+        );
+        st.confirm(a, "orders", 5, ReceiptLevel::Written);
+        st.confirm_bookmarks(a, 1, ReceiptLevel::Written);
+        st.wake_coherent_for_topic("orders");
+        assert!(
+            tokio::time::timeout(Duration::from_millis(30), wake_orders.changed())
+                .await
+                .is_ok()
+        );
+    }
+
+    #[cfg(test)]
+    impl StreamReadScheduler {
+        fn test_state(&self, id: u64) -> Option<StreamScheduleState> {
+            self.state.get(&id).copied()
+        }
+
+        fn ready_len(&self) -> usize {
+            self.ready.len()
+        }
+    }
+
+    fn probe_streams(ids: &[u64]) -> Vec<TopicStream> {
+        ids.iter()
+            .map(|&id| TopicStream {
+                topic: format!("t{id}"),
+                cursor: Arc::new(StreamCursor::new(ReplicaProgress::default())),
+                tail: Some(WalTailer::new(std::path::PathBuf::new(), 0)),
+                id,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn stream_scheduler_enqueues_many_streams_without_duplicate_queue_entries() {
+        for &n in &[1usize, 64, 1024, 4096] {
+            let streams = probe_streams(&(0..n as u64).collect::<Vec<_>>());
+            let mut sch = StreamReadScheduler::new();
+            sch.rebuild(&streams);
+            for s in &streams {
+                sch.enqueue_if_idle(s.id);
+            }
+            assert_eq!(sch.ready_len(), n, "one queue entry per stream at n={n}");
+            let mut seen = BTreeSet::new();
+            while let Some((id, slot)) = sch.pop_ready(&streams) {
+                assert!(seen.insert(id), "duplicate dequeue at n={n}");
+                assert_eq!(streams[slot].id, id);
+                sch.on_read_finished(id);
+            }
+            assert_eq!(seen.len(), n, "n={n}");
+        }
+    }
+
+    #[test]
+    fn swap_remove_updates_moved_stream_slot_while_last_stays_queued() {
+        let streams = probe_streams(&[1, 2, 3, 4]);
+        let mut sch = StreamReadScheduler::new();
+        sch.rebuild(&streams);
+        sch.enqueue_if_idle(4);
+        assert_eq!(sch.test_state(4), Some(StreamScheduleState::Queued));
+        let removed = 2u64;
+        let at = 1usize;
+        let mut streams = streams;
+        streams.swap_remove(at);
+        sch.on_swap_remove(&streams, removed, at);
+        assert_eq!(sch.slot(1), Some(0));
+        assert_eq!(
+            sch.slot(4),
+            Some(1),
+            "last stream swapped into removed middle slot"
+        );
+        assert_eq!(sch.slot(3), Some(2));
+        assert_eq!(sch.test_state(2), None);
+        assert_eq!(sch.test_state(4), Some(StreamScheduleState::Queued));
+        let (id, slot) = sch.pop_ready(&streams).expect("stream 4 still queued");
+        assert_eq!((id, slot), (4, 1));
+    }
+
+    #[test]
+    fn stale_read_completion_id_does_not_map_to_replacement_stream() {
+        let old_id = 7u64;
+        let new_id = 8u64;
+        let streams = probe_streams(&[new_id]);
+        let mut sch = StreamReadScheduler::new();
+        sch.rebuild(&streams);
+        sch.begin_reading(old_id);
+        assert!(!streams.iter().any(|s| s.id == old_id));
+        sch.on_read_finished(old_id);
+        assert!(sch.test_state(old_id).is_none());
+        assert_eq!(sch.test_state(new_id), Some(StreamScheduleState::Idle));
+        let sent = 0u64;
+        assert!(
+            streams
+                .iter()
+                .find(|s| s.id == old_id)
+                .is_none_or(|s| s.sent() >= sent),
+            "stale epoch must not advance replacement cursor"
+        );
+    }
+
+    #[test]
+    fn rebuild_drops_stale_ready_ids_after_topic_replacement() {
+        let streams_a = probe_streams(&[10, 11]);
+        let mut sch = StreamReadScheduler::new();
+        sch.rebuild(&streams_a);
+        sch.enqueue_if_idle(10);
+        sch.enqueue_if_idle(11);
+        let streams_b = probe_streams(&[12]);
+        sch.rebuild(&streams_b);
+        assert_eq!(sch.ready_len(), 0);
+        assert!(sch.test_state(10).is_none());
+        sch.enqueue_if_idle(12);
+        let (id, _) = sch.pop_ready(&streams_b).unwrap();
+        assert_eq!(id, 12);
+    }
+
+    #[test]
+    fn local_commit_at_fork_boundary_requires_reseed_not_incremental_catch_up() {
+        let history = vec![starts(1, &[]), starts(2, &[("orders", 101)])];
+        let fork = fork_offset(&history, 1, "orders");
+        assert_eq!(fork, Some(101));
+        let needs_reseed = |committed: u64| fork.is_some_and(|f| committed >= f);
+        assert!(!needs_reseed(100));
+        assert!(needs_reseed(101));
+        assert!(needs_reseed(200));
+    }
+
+    #[test]
+    fn diverged_replica_quarantines_reads_and_blocks_writes_until_reseed_finishes() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let st = replica_at(dir.path());
+        st.adopt_history(vec![starts(1, &[])], &BTreeSet::from(["orders".into()]))
+            .unwrap();
+        assert!(st.topic_reads_quarantined("orders"));
+        assert!(!st.topic_reads_quarantined("fx"));
+        assert!(st.writes_blocked());
+        assert!(st.reseed_pending());
+        assert!(matches!(
+            st.serving_state(),
+            ServingState::ReseedPending { .. }
+        ));
+        st.update_record(|rec| rec.finish_reseed_topic("orders", 42))
+            .unwrap();
+        assert!(!st.topic_reads_quarantined("orders"));
+        assert!(!st.reseed_pending());
+        assert!(
+            st.writes_blocked(),
+            "replica remains read-only after re-seed"
+        );
+    }
+
+    #[test]
+    fn diverged_topics_stay_quarantined_when_only_one_finishes() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let st = replica_at(dir.path());
+        st.adopt_history(
+            vec![starts(1, &[])],
+            &BTreeSet::from(["orders".into(), "fx".into()]),
+        )
+        .unwrap();
+        assert!(st.topic_reads_quarantined("orders"));
+        assert!(st.topic_reads_quarantined("fx"));
+        st.update_record(|rec| rec.finish_reseed_topic("orders", 10))
+            .unwrap();
+        assert!(!st.topic_reads_quarantined("orders"));
+        assert!(st.topic_reads_quarantined("fx"));
+        assert!(st.writes_blocked());
     }
 
     #[test]

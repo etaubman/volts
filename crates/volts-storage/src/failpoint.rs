@@ -1,10 +1,12 @@
 //! Deterministic crash injection via `VOLTS_FAILPOINT`.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::OnceLock;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(u8)]
 pub enum FailPoint {
-    BeforeAppend,
+    BeforeAppend = 0,
     AfterAppend,
     BeforeSync,
     AfterSync,
@@ -58,8 +60,12 @@ impl FailPoint {
 #[error("failpoint simulated crash at {0:?}")]
 pub struct FailPointCrash(pub FailPoint);
 
+const UNINITIALIZED: u8 = u8::MAX;
+const DISABLED: u8 = u8::MAX - 1;
+
 static FAILPOINT_ARMED: AtomicBool = AtomicBool::new(false);
-static FAILPOINT_NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+static FAILPOINT_NAME: OnceLock<String> = OnceLock::new();
+static ENV_FAILPOINT: AtomicU8 = AtomicU8::new(UNINITIALIZED);
 
 pub fn arm_failpoint(name: &str) {
     let _ = FAILPOINT_NAME.set(name.to_string());
@@ -74,16 +80,48 @@ pub fn active_failpoint_from_env() -> Option<String> {
     std::env::var("VOLTS_FAILPOINT").ok()
 }
 
+fn read_env_tag() -> u8 {
+    let Some(name) = std::env::var("VOLTS_FAILPOINT").ok() else {
+        return DISABLED;
+    };
+    for point in FailPoint::all() {
+        if point.name() == name {
+            return (*point) as u8;
+        }
+    }
+    DISABLED
+}
+
+/// Re-read `VOLTS_FAILPOINT` from the environment (tests that mutate it in-process).
+pub fn reload_env_failpoint() {
+    ENV_FAILPOINT.store(read_env_tag(), Ordering::Release);
+}
+
+#[cold]
+fn initialize_env_tag() -> u8 {
+    let tag = read_env_tag();
+    match ENV_FAILPOINT.compare_exchange(UNINITIALIZED, tag, Ordering::AcqRel, Ordering::Acquire) {
+        Ok(_) => tag,
+        Err(current) => current,
+    }
+}
+
+fn cached_env_tag() -> u8 {
+    let tag = ENV_FAILPOINT.load(Ordering::Acquire);
+    if tag == UNINITIALIZED {
+        return initialize_env_tag();
+    }
+    tag
+}
+
 pub fn check(point: FailPoint) -> Result<(), FailPointCrash> {
-    if !FAILPOINT_ARMED.load(Ordering::SeqCst) {
-        if let Ok(env) = std::env::var("VOLTS_FAILPOINT") {
-            if env == point.name() {
-                return Err(FailPointCrash(point));
-            }
+    if FAILPOINT_ARMED.load(Ordering::SeqCst) {
+        if FAILPOINT_NAME.get().is_some_and(|n| n == point.name()) {
+            return Err(FailPointCrash(point));
         }
         return Ok(());
     }
-    if FAILPOINT_NAME.get().is_some_and(|n| n == point.name()) {
+    if cached_env_tag() == point as u8 {
         return Err(FailPointCrash(point));
     }
     Ok(())

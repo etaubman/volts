@@ -7,25 +7,41 @@
 //! The session writer renders the descriptor and WebSocket header straight into its socket
 //! buffer ([`OutFrame::write_ws`]).
 
-use std::sync::{Arc, Mutex, OnceLock};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock, Weak};
+
+#[cfg(test)]
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::Value;
 use volts_views::{view_checksum, GroupImage};
 
-/// Bodies at least this large are written from the shared buffer with a vectored write
-/// instead of being copied into the session's coalescing buffer.
+use crate::wire_pool;
+
+/// Legacy fixed body-reference threshold used by unit tests and backwards-compatible paths.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) const VECTORED_BODY_BYTES: usize = 16 * 1024;
+
+/// Body-reference sweep points for per-transport egress (issue D6).
+pub(crate) const BODY_REF_4K: usize = 4 * 1024;
+pub(crate) const BODY_REF_16K: usize = 16 * 1024;
+pub(crate) const BODY_REF_64K: usize = 64 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct OutFrame {
     repr: Repr,
-    upsert_key: Option<Arc<str>>,
+    /// Subscription id when known without materializing the frame body.
+    delivery_sid: Option<Arc<str>>,
     /// SOW key of a keyed change (UPSERT or REMOVE), for latest-by-key slow-client holds.
     change_key: Option<Arc<str>>,
     /// Commit offset of a change frame (`0`: not a change), for resume cursors.
     offset: u64,
     /// The body is a delta against the subscriber's previous version of the key.
     delta: bool,
+    /// Live direct UPSERT payload (F17.3 D2); boxed so the frame descriptor stays small.
+    direct_live: Option<Box<DirectLiveUpsert>>,
+    /// Preempt ordinary wire batches on the session priority lane (set at emit time).
+    priority: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -33,31 +49,225 @@ enum Repr {
     Text(String),
     Spliced {
         op: &'static str,
-        sid_json: Arc<str>,
-        epoch: u32,
+        wire: Arc<SubscriptionWireIdentity>,
         dseq: u64,
         body: Arc<str>,
     },
     /// `{"checksum":"<sum>",` followed by `rest`.
+    #[allow(dead_code)]
     Checksummed {
         sum: Arc<LazyChecksum>,
         rest: String,
     },
+    /// Grouped view marker with shared numeric tails.
+    ViewGrouped {
+        sum: Arc<LazyChecksum>,
+        sid_json: Arc<str>,
+        epoch: u32,
+        dseq: u64,
+        offset: Arc<str>,
+    },
+    ViewJoin {
+        sid_json: Arc<str>,
+        epoch: u32,
+        dseq: u64,
+        offset: Arc<str>,
+        watermark: Arc<str>,
+    },
+}
+
+fn direct_live_stub_body() -> Arc<str> {
+    static STUB: OnceLock<Arc<str>> = OnceLock::new();
+    Arc::clone(STUB.get_or_init(|| Arc::from("")))
+}
+
+/// Commit-time immutable UPSERT payload for the direct single-reader wire path.
+#[derive(Debug, Clone)]
+pub(crate) struct DirectLiveUpsert {
+    pub wire: Arc<SubscriptionWireIdentity>,
+    pub dseq: u64,
+    pub offset: u64,
+    pub key_json: Arc<[u8]>,
+    pub text: Arc<str>,
+}
+
+/// Whether `key` can be wrapped in quotes without JSON escaping.
+pub(crate) fn is_plain_json_string_key(key: &str) -> bool {
+    !key.bytes().any(|b| b == b'"' || b == b'\\' || b < 0x20)
+}
+
+/// JSON string form of `key` (including quotes), using a fast plain-key path when safe.
+pub(crate) fn key_json_wire(key: &str, escape_buf: &mut JsonKeyEscapeBuf) -> Arc<[u8]> {
+    if is_plain_json_string_key(key) {
+        let mut out = Vec::with_capacity(key.len() + 2);
+        out.push(b'"');
+        out.extend_from_slice(key.as_bytes());
+        out.push(b'"');
+        out.into()
+    } else {
+        escape_buf.escape(key).to_vec().into()
+    }
 }
 
 const CHECKSUM_HEX: usize = 64;
+
+/// Cached wire prefix for one subscription generation through the opening `dseq` quote.
+#[derive(Debug)]
+#[doc(hidden)]
+pub struct SubscriptionWireIdentity {
+    delivery_sid: Arc<str>,
+    sid_json: Arc<str>,
+    #[allow(dead_code)]
+    epoch: u32,
+    upsert_prefix: Arc<[u8]>,
+    remove_prefix: Arc<[u8]>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct WireIdentityKey {
+    delivery_ptr: usize,
+    epoch: u32,
+}
+
+fn wire_prefix_tail(op: &str, sid_json: &str, epoch: u32) -> Vec<u8> {
+    let mut out = Vec::with_capacity(40 + op.len() + sid_json.len());
+    out.extend_from_slice(b"{\"op\":\"");
+    out.extend_from_slice(op.as_bytes());
+    out.extend_from_slice(b"\",\"sid\":");
+    out.extend_from_slice(sid_json.as_bytes());
+    out.extend_from_slice(b",\"epoch\":");
+    out.extend_from_slice(itoa::Buffer::new().format(epoch).as_bytes());
+    out.extend_from_slice(b",\"dseq\":\"");
+    out
+}
+
+#[cfg(test)]
+static WIRE_IDENTITY_INTERN_LOCKS: AtomicUsize = AtomicUsize::new(0);
+
+#[cfg(test)]
+pub(crate) fn reset_wire_identity_intern_locks_for_test() {
+    WIRE_IDENTITY_INTERN_LOCKS.store(0, Ordering::SeqCst);
+}
+
+#[cfg(test)]
+pub(crate) fn wire_identity_intern_locks_for_test() -> usize {
+    WIRE_IDENTITY_INTERN_LOCKS.load(Ordering::SeqCst)
+}
+
+impl SubscriptionWireIdentity {
+    pub(crate) fn new(sid_json: Arc<str>, delivery_sid: Arc<str>, epoch: u32) -> Arc<Self> {
+        let sid = sid_json.as_ref();
+        let upsert_prefix = wire_prefix_tail("UPSERT", sid, epoch);
+        let remove_prefix = wire_prefix_tail("REMOVE", sid, epoch);
+        Arc::new(Self {
+            delivery_sid,
+            sid_json,
+            epoch,
+            upsert_prefix: upsert_prefix.into(),
+            remove_prefix: remove_prefix.into(),
+        })
+    }
+
+    pub(crate) fn intern(sid_json: &Arc<str>, delivery_sid: &Arc<str>, epoch: u32) -> Arc<Self> {
+        let key = WireIdentityKey {
+            delivery_ptr: Arc::as_ptr(delivery_sid).cast::<()>() as usize,
+            epoch,
+        };
+        #[cfg(test)]
+        WIRE_IDENTITY_INTERN_LOCKS.fetch_add(1, Ordering::SeqCst);
+        let mut guard = wire_identity_intern()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        guard.retain(|_, weak| weak.strong_count() > 0);
+        if let Some(strong) = guard.get(&key).and_then(|w| w.upgrade()) {
+            return strong;
+        }
+        let created = Self::new(sid_json.clone(), delivery_sid.clone(), epoch);
+        guard.insert(key, Arc::downgrade(&created));
+        created
+    }
+
+    pub(crate) fn delivery_sid(&self) -> &str {
+        &self.delivery_sid
+    }
+
+    pub(crate) fn sid_json(&self) -> &Arc<str> {
+        &self.sid_json
+    }
+
+    fn prefix_for(&self, op: &str) -> &[u8] {
+        if op == "REMOVE" {
+            &self.remove_prefix
+        } else {
+            &self.upsert_prefix
+        }
+    }
+
+    pub(crate) fn upsert_prefix_bytes(&self) -> &[u8] {
+        &self.upsert_prefix
+    }
+}
+
+fn wire_identity_intern() -> &'static Mutex<HashMap<WireIdentityKey, Weak<SubscriptionWireIdentity>>>
+{
+    static INTERN: OnceLock<Mutex<HashMap<WireIdentityKey, Weak<SubscriptionWireIdentity>>>> =
+        OnceLock::new();
+    INTERN.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Drop cached wire identity for a subscription generation after unsubscribe.
+pub(crate) fn retire_subscription_wire_identity(delivery_sid: &str, epoch: u32) {
+    #[cfg(test)]
+    WIRE_IDENTITY_INTERN_LOCKS.fetch_add(1, Ordering::SeqCst);
+    let mut guard = wire_identity_intern()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    guard.retain(|key, weak| {
+        if key.epoch != epoch {
+            return true;
+        }
+        match weak.upgrade() {
+            Some(id) if id.delivery_sid.as_ref() == delivery_sid => false,
+            Some(_) => true,
+            None => false,
+        }
+    });
+}
+
+/// UTF-8 byte length of `n` in decimal (matches `itoa` / JSON number encoding).
+#[inline(always)]
+const fn u64_decimal_utf8_len(n: u64) -> usize {
+    match n.checked_ilog10() {
+        None => 1,
+        Some(d) => d as usize + 1,
+    }
+}
+
+fn dseq_utf8_len(dseq: u64) -> usize {
+    u64_decimal_utf8_len(dseq)
+}
+
+fn write_spliced_head(out: &mut Vec<u8>, prefix: &[u8], dseq: u64) {
+    out.extend_from_slice(prefix);
+    out.extend_from_slice(itoa::Buffer::new().format(dseq).as_bytes());
+    out.extend_from_slice(b"\",");
+}
+
+fn spliced_head_len(prefix: &[u8], dseq: u64) -> usize {
+    prefix.len() + dseq_utf8_len(dseq) + 2
+}
 
 /// A grouped view's checksum at one cut. For all but small views it is computed by the first
 /// session that writes it rather than by the commit.
 #[derive(Debug)]
 pub(crate) struct LazyChecksum {
     cut: u64,
-    image: Mutex<Option<GroupImage>>,
+    image: Mutex<Option<Arc<GroupImage>>>,
     text: OnceLock<String>,
 }
 
 impl LazyChecksum {
-    pub fn new(cut: u64, image: GroupImage) -> Self {
+    pub fn new(cut: u64, image: Arc<GroupImage>) -> Self {
         Self {
             cut,
             image: Mutex::new(Some(image)),
@@ -79,6 +289,16 @@ impl LazyChecksum {
             view_checksum(self.cut, &image.unwrap_or_default().digest())
         })
     }
+
+    /// Length of the checksum field without materializing a cold lazy checksum.
+    fn text_len(&self) -> usize {
+        self.text.get().map(String::len).unwrap_or(CHECKSUM_HEX)
+    }
+
+    #[cfg(test)]
+    fn is_text_materialized(&self) -> bool {
+        self.text.get().is_some()
+    }
 }
 
 /// One committed change's shared frame body.
@@ -93,11 +313,33 @@ pub(crate) struct ChangeBody {
 
 impl ChangeBody {
     /// The change to `key` as a subscription's frame number `dseq`.
-    pub fn into_frame(self, sid_json: &Arc<str>, epoch: u32, dseq: u64, key: Arc<str>) -> OutFrame {
+    #[cfg(test)]
+    pub fn into_frame(
+        self,
+        sid_json: &Arc<str>,
+        delivery_sid: &Arc<str>,
+        epoch: u32,
+        dseq: u64,
+        key: Arc<str>,
+    ) -> OutFrame {
         let frame = if self.upsert {
-            OutFrame::upsert(sid_json, epoch, dseq, self.body, key)
+            OutFrame::upsert(sid_json, delivery_sid, epoch, dseq, self.body, key)
         } else {
-            OutFrame::remove(sid_json, epoch, dseq, self.body, key)
+            OutFrame::remove(sid_json, delivery_sid, epoch, dseq, self.body, key)
+        };
+        frame.at_offset(self.offset, self.delta)
+    }
+
+    pub fn into_frame_wire(
+        self,
+        wire: &Arc<SubscriptionWireIdentity>,
+        dseq: u64,
+        key: Arc<str>,
+    ) -> OutFrame {
+        let frame = if self.upsert {
+            OutFrame::upsert_wire(wire, dseq, self.body, key)
+        } else {
+            OutFrame::remove_wire(wire, dseq, self.body, key)
         };
         frame.at_offset(self.offset, self.delta)
     }
@@ -115,82 +357,222 @@ impl OutFrame {
     pub fn from_text(text: String) -> Self {
         Self {
             repr: Repr::Text(text),
-            upsert_key: None,
+            delivery_sid: None,
             change_key: None,
             offset: 0,
             delta: false,
+            direct_live: None,
+            priority: false,
         }
     }
 
     pub fn from_value(value: &Value) -> Self {
-        Self::from_text(serde_json::to_string(value).unwrap_or_else(|_| "{}".into()))
+        let delivery_sid = value.get("sid").and_then(|v| v.as_str()).map(Arc::from);
+        let mut frame =
+            Self::from_text(serde_json::to_string(value).unwrap_or_else(|_| "{}".into()));
+        frame.delivery_sid = delivery_sid;
+        frame
+    }
+
+    pub(crate) fn view_join_marker(
+        sid_json: Arc<str>,
+        delivery_sid: Arc<str>,
+        epoch: u32,
+        dseq: u64,
+        offset: Arc<str>,
+        watermark: Arc<str>,
+    ) -> Self {
+        Self {
+            repr: Repr::ViewJoin {
+                sid_json,
+                epoch,
+                dseq,
+                offset,
+                watermark,
+            },
+            delivery_sid: Some(delivery_sid),
+            change_key: None,
+            offset: 0,
+            delta: false,
+            direct_live: None,
+            priority: false,
+        }
+    }
+
+    pub(crate) fn view_grouped_marker(
+        sum: Arc<LazyChecksum>,
+        sid_json: Arc<str>,
+        delivery_sid: Arc<str>,
+        epoch: u32,
+        dseq: u64,
+        offset: Arc<str>,
+    ) -> Self {
+        Self {
+            repr: Repr::ViewGrouped {
+                sum,
+                sid_json,
+                epoch,
+                dseq,
+                offset,
+            },
+            delivery_sid: Some(delivery_sid),
+            change_key: None,
+            offset: 0,
+            delta: false,
+            direct_live: None,
+            priority: false,
+        }
     }
 
     /// `{"op":"<op>","sid":<sid>,"epoch":<e>,"dseq":"<d>",` followed by the shared `body`.
+    #[cfg(test)]
     pub(crate) fn spliced(
         op: &'static str,
         sid_json: &Arc<str>,
+        delivery_sid: &Arc<str>,
         epoch: u32,
+        dseq: u64,
+        body: Arc<str>,
+    ) -> Self {
+        let wire = SubscriptionWireIdentity::intern(sid_json, delivery_sid, epoch);
+        Self::spliced_wire(op, wire, dseq, body)
+    }
+
+    pub(crate) fn spliced_wire(
+        op: &'static str,
+        wire: Arc<SubscriptionWireIdentity>,
         dseq: u64,
         body: Arc<str>,
     ) -> Self {
         Self {
             repr: Repr::Spliced {
                 op,
-                sid_json: sid_json.clone(),
-                epoch,
+                wire,
                 dseq,
                 body,
             },
-            upsert_key: None,
+            delivery_sid: None,
             change_key: None,
             offset: 0,
             delta: false,
+            direct_live: None,
+            priority: false,
         }
     }
 
     /// The object `rest` with `sum` as its first member, `checksum`.
+    #[allow(dead_code)]
     pub(crate) fn checksummed(sum: Arc<LazyChecksum>, rest: &Value) -> Self {
+        let sid = rest.get("sid").and_then(|v| v.as_str()).map(Arc::from);
         let mut frame = Self::from_value(rest);
         if let Repr::Text(text) = frame.repr {
             let rest = text.get(1..).unwrap_or("}").to_string();
             frame.repr = Repr::Checksummed { sum, rest };
         }
+        frame.delivery_sid = sid;
         frame
     }
 
     /// Give up what the frame holds beyond its text, before it is kept in a backlog.
     pub(crate) fn settle(&mut self) {
-        if let Repr::Checksummed { .. } = self.repr {
+        if let Some(inner) = self.direct_live.take() {
+            let key_json = std::str::from_utf8(&inner.key_json).unwrap_or("\"\"");
+            let body = upsert_body_raw(inner.offset, key_json, inner.text.as_ref(), false);
+            self.repr = Repr::Spliced {
+                op: "UPSERT",
+                wire: inner.wire,
+                dseq: inner.dseq,
+                body,
+            };
+            return;
+        }
+        if matches!(
+            self.repr,
+            Repr::Checksummed { .. } | Repr::ViewGrouped { .. } | Repr::ViewJoin { .. }
+        ) {
             let mut out = Vec::with_capacity(self.len());
             self.write_json(&mut out);
             self.repr = Repr::Text(String::from_utf8(out).unwrap_or_default());
         }
     }
 
+    /// Unprojected live UPSERT for a single direct reader (caller enforces eligibility).
+    pub(crate) fn direct_live_upsert(
+        wire: Arc<SubscriptionWireIdentity>,
+        dseq: u64,
+        offset: u64,
+        key: Arc<str>,
+        key_json: Arc<[u8]>,
+        text: Arc<str>,
+    ) -> Self {
+        Self {
+            repr: Repr::Spliced {
+                op: "UPSERT",
+                wire: wire.clone(),
+                dseq,
+                body: direct_live_stub_body(),
+            },
+            delivery_sid: Some(wire.delivery_sid.clone()),
+            change_key: Some(key.clone()),
+            offset,
+            delta: false,
+            direct_live: Some(Box::new(DirectLiveUpsert {
+                wire,
+                dseq,
+                offset,
+                key_json,
+                text,
+            })),
+            priority: false,
+        }
+    }
+
     /// An UPSERT frame keyed by `key` (used for latest-by-key coalescing).
+    #[cfg(test)]
     pub(crate) fn upsert(
         sid_json: &Arc<str>,
+        delivery_sid: &Arc<str>,
         epoch: u32,
         dseq: u64,
         body: Arc<str>,
         key: Arc<str>,
     ) -> Self {
-        let mut f = Self::spliced("UPSERT", sid_json, epoch, dseq, body);
-        f.upsert_key = Some(key.clone());
+        let wire = SubscriptionWireIdentity::intern(sid_json, delivery_sid, epoch);
+        Self::upsert_wire(&wire, dseq, body, key)
+    }
+
+    pub(crate) fn upsert_wire(
+        wire: &Arc<SubscriptionWireIdentity>,
+        dseq: u64,
+        body: Arc<str>,
+        key: Arc<str>,
+    ) -> Self {
+        let mut f = Self::spliced_wire("UPSERT", wire.clone(), dseq, body);
         f.change_key = Some(key);
         f
     }
 
     /// A REMOVE frame for `key`.
+    #[cfg(test)]
     pub(crate) fn remove(
         sid_json: &Arc<str>,
+        delivery_sid: &Arc<str>,
         epoch: u32,
         dseq: u64,
         body: Arc<str>,
         key: Arc<str>,
     ) -> Self {
-        let mut f = Self::spliced("REMOVE", sid_json, epoch, dseq, body);
+        let wire = SubscriptionWireIdentity::intern(sid_json, delivery_sid, epoch);
+        Self::remove_wire(&wire, dseq, body, key)
+    }
+
+    pub(crate) fn remove_wire(
+        wire: &Arc<SubscriptionWireIdentity>,
+        dseq: u64,
+        body: Arc<str>,
+        key: Arc<str>,
+    ) -> Self {
+        let mut f = Self::spliced_wire("REMOVE", wire.clone(), dseq, body);
         f.change_key = Some(key);
         f
     }
@@ -207,6 +589,16 @@ impl OutFrame {
         self
     }
 
+    pub(crate) fn with_priority(mut self, priority: bool) -> Self {
+        self.priority = priority;
+        self
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn set_priority(&mut self, priority: bool) {
+        self.priority = priority;
+    }
+
     /// Commit offset of a change frame (`0` for other frames).
     pub fn offset(&self) -> u64 {
         self.offset
@@ -220,8 +612,12 @@ impl OutFrame {
     /// The frame as JSON text (allocates for spliced frames).
     pub fn into_text(self) -> String {
         match self.repr {
-            Repr::Text(t) => t,
-            Repr::Spliced { .. } | Repr::Checksummed { .. } => {
+            Repr::Text(t) if self.direct_live.is_none() => t,
+            Repr::Text(_)
+            | Repr::Spliced { .. }
+            | Repr::Checksummed { .. }
+            | Repr::ViewGrouped { .. }
+            | Repr::ViewJoin { .. } => {
                 let mut out = Vec::with_capacity(self.len());
                 self.write_json(&mut out);
                 String::from_utf8(out).unwrap_or_default()
@@ -230,18 +626,34 @@ impl OutFrame {
     }
 
     pub fn len(&self) -> usize {
+        if let Some(live) = self.direct_live.as_deref() {
+            return direct_live_json_len(live);
+        }
         match &self.repr {
             Repr::Text(t) => t.len(),
             Repr::Spliced {
                 op,
-                sid_json,
-                epoch,
+                wire,
                 dseq,
                 body,
-            } => head_len(op, sid_json, *epoch, *dseq) + body.len(),
+            } => spliced_head_len(wire.prefix_for(op), *dseq) + body.len(),
             Repr::Checksummed { rest, .. } => {
                 CHECKSUM_OPEN.len() + CHECKSUM_HEX + CHECKSUM_CLOSE.len() + rest.len()
             }
+            Repr::ViewGrouped {
+                sum,
+                sid_json,
+                epoch,
+                dseq,
+                offset,
+            } => view_grouped_marker_len(sum, sid_json, *epoch, *dseq, offset),
+            Repr::ViewJoin {
+                sid_json,
+                epoch,
+                dseq,
+                offset,
+                watermark,
+            } => view_join_marker_len(sid_json, *epoch, *dseq, offset, watermark),
         }
     }
 
@@ -249,25 +661,61 @@ impl OutFrame {
         self.len() == 0
     }
 
+    /// Subscription id without parsing grouped-view checksum bodies.
+    pub fn delivery_sid(&self) -> Option<&str> {
+        self.delivery_sid.as_deref().or_else(|| match &self.repr {
+            Repr::Spliced { wire, .. } => Some(wire.delivery_sid()),
+            _ => None,
+        })
+    }
+
     /// The subscription a frame belongs to, if any.
     pub fn sid(&self) -> Option<String> {
-        match &self.repr {
-            Repr::Spliced { sid_json, .. } => serde_json::from_str(sid_json).ok(),
-            Repr::Text(_) | Repr::Checksummed { .. } => {
-                self.to_value().get("sid")?.as_str().map(str::to_string)
-            }
-        }
+        self.delivery_sid()
+            .map(str::to_string)
+            .or_else(|| match &self.repr {
+                Repr::Spliced { wire, .. } => serde_json::from_str(wire.sid_json()).ok(),
+                Repr::ViewGrouped { sid_json, .. } | Repr::ViewJoin { sid_json, .. } => {
+                    serde_json::from_str(sid_json).ok()
+                }
+                Repr::Text(_) | Repr::Checksummed { .. } => {
+                    self.to_value().get("sid")?.as_str().map(str::to_string)
+                }
+            })
     }
 
     /// Key of an UPSERT frame (used for latest-by-key coalescing).
     pub fn upsert_key(&self) -> Option<&Arc<str>> {
-        self.upsert_key.as_ref()
+        match &self.repr {
+            Repr::Spliced { op, .. } if *op == "UPSERT" => self.change_key.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// Whether this frame must end an in-progress session wire batch.
+    pub(crate) fn closes_session_batch(&self) -> bool {
+        if self.direct_live.is_some() {
+            return false;
+        }
+        match &self.repr {
+            Repr::Spliced { op, .. } => !matches!(*op, "UPSERT" | "REMOVE"),
+            Repr::ViewGrouped { .. } | Repr::ViewJoin { .. } => true,
+            Repr::Text(_) | Repr::Checksummed { .. } => true,
+        }
+    }
+
+    /// Safety-critical keyed change that must preempt ordinary replaceable wire batches.
+    pub(crate) fn is_priority_wire_frame(&self) -> bool {
+        self.priority
     }
 
     pub fn to_value(&self) -> Value {
         match &self.repr {
             Repr::Text(t) => serde_json::from_str(t).unwrap_or(Value::Null),
-            Repr::Spliced { .. } | Repr::Checksummed { .. } => {
+            Repr::Spliced { .. }
+            | Repr::Checksummed { .. }
+            | Repr::ViewGrouped { .. }
+            | Repr::ViewJoin { .. } => {
                 let mut out = Vec::with_capacity(self.len());
                 self.write_json(&mut out);
                 serde_json::from_slice(&out).unwrap_or(Value::Null)
@@ -277,19 +725,36 @@ impl OutFrame {
 
     /// Append the frame's JSON text to `out`.
     pub fn write_json(&self, out: &mut Vec<u8>) {
+        if let Some(live) = self.direct_live.as_deref() {
+            write_direct_live_json(out, live);
+            return;
+        }
         match &self.repr {
             Repr::Text(t) => out.extend_from_slice(t.as_bytes()),
             Repr::Spliced {
                 op,
-                sid_json,
-                epoch,
+                wire,
                 dseq,
                 body,
             } => {
-                write_head(out, op, sid_json, *epoch, *dseq);
+                write_spliced_head(out, wire.prefix_for(op), *dseq);
                 out.extend_from_slice(body.as_bytes());
             }
-            Repr::Checksummed { sum, rest } => write_checksummed(out, sum, rest),
+            Repr::Checksummed { sum, rest, .. } => write_checksummed(out, sum, rest),
+            Repr::ViewGrouped {
+                sum,
+                sid_json,
+                epoch,
+                dseq,
+                offset,
+            } => write_view_grouped_marker(out, sum, sid_json, *epoch, *dseq, offset),
+            Repr::ViewJoin {
+                sid_json,
+                epoch,
+                dseq,
+                offset,
+                watermark,
+            } => write_view_join_marker(out, sid_json, *epoch, *dseq, offset, watermark),
         }
     }
 
@@ -298,22 +763,33 @@ impl OutFrame {
     /// and JSON head go into `out` and the body is returned for the caller to write after
     /// them.
     pub(crate) fn write_ws(self, out: &mut Vec<u8>, reference_from: usize) -> WsChunk {
-        let len = self.len();
-        ws_header(out, OPCODE_TEXT, len);
+        if let Some(live) = self.direct_live.as_deref() {
+            return write_direct_live_ws(out, reference_from, live);
+        }
         match self.repr {
-            Repr::Text(t) if t.len() >= reference_from => WsChunk::Owned(t),
             Repr::Text(t) => {
-                out.extend_from_slice(t.as_bytes());
-                WsChunk::Copied
+                ws_header(out, OPCODE_TEXT, t.len());
+                if t.len() >= reference_from {
+                    WsChunk::Owned(t)
+                } else {
+                    out.extend_from_slice(t.as_bytes());
+                    WsChunk::Copied
+                }
             }
             Repr::Spliced {
                 op,
-                sid_json,
-                epoch,
+                wire,
                 dseq,
                 body,
             } => {
-                write_head(out, op, &sid_json, epoch, dseq);
+                let prefix = wire.prefix_for(op);
+                let mut buf = itoa::Buffer::new();
+                let digits = buf.format(dseq).as_bytes();
+                let len = prefix.len() + digits.len() + 2 + body.len();
+                ws_header(out, OPCODE_TEXT, len);
+                out.extend_from_slice(prefix);
+                out.extend_from_slice(digits);
+                out.extend_from_slice(b"\",");
                 if body.len() >= reference_from {
                     WsChunk::Shared(body)
                 } else {
@@ -321,8 +797,19 @@ impl OutFrame {
                     WsChunk::Copied
                 }
             }
-            Repr::Checksummed { sum, rest } => {
-                write_checksummed(out, &sum, &rest);
+            repr
+            @ (Repr::Checksummed { .. } | Repr::ViewGrouped { .. } | Repr::ViewJoin { .. }) => {
+                let frame = OutFrame {
+                    repr,
+                    delivery_sid: self.delivery_sid,
+                    change_key: self.change_key,
+                    offset: self.offset,
+                    delta: self.delta,
+                    direct_live: None,
+                    priority: self.priority,
+                };
+                ws_header(out, OPCODE_TEXT, frame.len());
+                frame.write_json(out);
                 WsChunk::Copied
             }
         }
@@ -332,10 +819,116 @@ impl OutFrame {
 const CHECKSUM_OPEN: &str = "{\"checksum\":\"";
 const CHECKSUM_CLOSE: &str = "\",";
 
+const VIEW_JOIN_WATERMARK_KEY: &[u8] = b"\"watermark\":\"";
+const VIEW_JOIN_OFFSET_KEY: &[u8] = b"\",\"offset\":\"";
+const VIEW_JOIN_TAIL_CLOSE: &[u8] = b"\"}";
+
+const VIEW_GROUPED_REST_PREFIX: &[u8] = b"\"op\":\"VIEW_GROUPED\",\"sid\":";
+const VIEW_GROUPED_EPOCH_KEY: &[u8] = b",\"epoch\":";
+const VIEW_GROUPED_DSEQ_KEY: &[u8] = b",\"dseq\":\"";
+const VIEW_GROUPED_OFFSET_KEY: &[u8] = b"\",\"offset\":\"";
+const VIEW_GROUPED_REST_CLOSE: &[u8] = b"\"}";
+
+fn write_checksummed_prefix(out: &mut Vec<u8>, sum: &LazyChecksum) {
+    out.extend_from_slice(CHECKSUM_OPEN.as_bytes());
+    out.extend_from_slice(sum.text().as_bytes());
+    out.extend_from_slice(CHECKSUM_CLOSE.as_bytes());
+}
+
 fn write_checksummed(out: &mut Vec<u8>, sum: &LazyChecksum, rest: &str) {
-    for part in [CHECKSUM_OPEN, sum.text(), CHECKSUM_CLOSE, rest] {
-        out.extend_from_slice(part.as_bytes());
-    }
+    write_checksummed_prefix(out, sum);
+    out.extend_from_slice(rest.as_bytes());
+}
+
+fn view_join_marker_len(
+    sid_json: &str,
+    epoch: u32,
+    dseq: u64,
+    offset: &str,
+    watermark: &str,
+) -> usize {
+    head_len("VIEW_JOIN", sid_json, epoch, dseq)
+        + VIEW_JOIN_WATERMARK_KEY.len()
+        + watermark.len()
+        + VIEW_JOIN_OFFSET_KEY.len()
+        + offset.len()
+        + VIEW_JOIN_TAIL_CLOSE.len()
+}
+
+fn write_view_join_marker(
+    out: &mut Vec<u8>,
+    sid_json: &str,
+    epoch: u32,
+    dseq: u64,
+    offset: &str,
+    watermark: &str,
+) {
+    write_head(out, "VIEW_JOIN", sid_json, epoch, dseq);
+    out.extend_from_slice(VIEW_JOIN_WATERMARK_KEY);
+    out.extend_from_slice(watermark.as_bytes());
+    out.extend_from_slice(VIEW_JOIN_OFFSET_KEY);
+    out.extend_from_slice(offset.as_bytes());
+    out.extend_from_slice(VIEW_JOIN_TAIL_CLOSE);
+}
+
+fn view_grouped_marker_rest_len(sid_json: &str, epoch: u32, dseq: u64, offset: &str) -> usize {
+    VIEW_GROUPED_REST_PREFIX.len()
+        + sid_json.len()
+        + VIEW_GROUPED_EPOCH_KEY.len()
+        + itoa::Buffer::new().format(epoch).len()
+        + VIEW_GROUPED_DSEQ_KEY.len()
+        + itoa::Buffer::new().format(dseq).len()
+        + VIEW_GROUPED_OFFSET_KEY.len()
+        + offset.len()
+        + VIEW_GROUPED_REST_CLOSE.len()
+}
+
+fn view_grouped_marker_len(
+    sum: &LazyChecksum,
+    sid_json: &str,
+    epoch: u32,
+    dseq: u64,
+    offset: &str,
+) -> usize {
+    CHECKSUM_OPEN.len()
+        + sum.text_len()
+        + CHECKSUM_CLOSE.len()
+        + view_grouped_marker_rest_len(sid_json, epoch, dseq, offset)
+}
+
+fn write_view_grouped_marker_rest(
+    out: &mut Vec<u8>,
+    sid_json: &str,
+    epoch: u32,
+    dseq: u64,
+    offset: &str,
+) {
+    out.extend_from_slice(VIEW_GROUPED_REST_PREFIX);
+    out.extend_from_slice(sid_json.as_bytes());
+    out.extend_from_slice(VIEW_GROUPED_EPOCH_KEY);
+    out.extend_from_slice(itoa::Buffer::new().format(epoch).as_bytes());
+    out.extend_from_slice(VIEW_GROUPED_DSEQ_KEY);
+    out.extend_from_slice(itoa::Buffer::new().format(dseq).as_bytes());
+    out.extend_from_slice(VIEW_GROUPED_OFFSET_KEY);
+    out.extend_from_slice(offset.as_bytes());
+    out.extend_from_slice(VIEW_GROUPED_REST_CLOSE);
+}
+
+fn write_view_grouped_marker(
+    out: &mut Vec<u8>,
+    sum: &LazyChecksum,
+    sid_json: &str,
+    epoch: u32,
+    dseq: u64,
+    offset: &str,
+) {
+    write_checksummed_prefix(out, sum);
+    write_view_grouped_marker_rest(out, sid_json, epoch, dseq, offset);
+}
+
+/// JSON digits for a commit offset, shared across subscribers at the same cut.
+pub(crate) fn shared_u64_digits(n: u64) -> Arc<str> {
+    Arc::from(itoa::Buffer::new().format(n))
 }
 
 pub const OPCODE_TEXT: u8 = 0x1;
@@ -384,6 +977,7 @@ pub(crate) fn json_string(s: &str) -> String {
     serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into())
 }
 
+#[allow(dead_code)]
 pub(crate) fn push_u64(out: &mut String, n: u64) {
     out.push_str(itoa::Buffer::new().format(n));
 }
@@ -401,21 +995,25 @@ pub(crate) fn upsert_body(offset: u64, key_json: &str, doc: &Value, delta: bool)
     let mut buf = upsert_head(offset, key_json, delta.then_some(0), 0);
     let _ = serde_json::to_writer(&mut buf, doc);
     buf.push(b'}');
-    String::from_utf8(buf)
-        .unwrap_or_else(|_| "\"data\":null}".into())
-        .into()
+    wire_pool::freeze_utf8(buf, "\"data\":null}")
 }
 
 /// Delta UPSERT tail naming the version it applies to:
 /// `"p":0,"offset":"<o>","key":<k>,"version":"<o>","prev":"<p>","delta":true,"data":<fields>}`.
 /// A client whose version of the key is not `prev` must not apply it.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn delta_body(offset: u64, key_json: &str, doc: &Value, prev: u64) -> Arc<str> {
-    let mut buf = upsert_head(offset, key_json, Some(prev), 0);
-    let _ = serde_json::to_writer(&mut buf, doc);
+    let mut data = Vec::new();
+    let _ = serde_json::to_writer(&mut data, doc);
+    delta_body_raw(offset, key_json, &data, prev)
+}
+
+/// [`delta_body`] with `data` already serialized as a JSON object.
+pub(crate) fn delta_body_raw(offset: u64, key_json: &str, data: &[u8], prev: u64) -> Arc<str> {
+    let mut buf = upsert_head(offset, key_json, Some(prev), data.len());
+    buf.extend_from_slice(data);
     buf.push(b'}');
-    String::from_utf8(buf)
-        .unwrap_or_else(|_| "\"data\":null}".into())
-        .into()
+    wire_pool::freeze_utf8(buf, "\"data\":null}")
 }
 
 /// [`upsert_body`] for a document already serialized as compact JSON.
@@ -428,20 +1026,132 @@ pub(crate) fn upsert_body_raw(
     let mut buf = upsert_head(offset, key_json, delta.then_some(0), doc_json.len());
     buf.extend_from_slice(doc_json.as_bytes());
     buf.push(b'}');
-    String::from_utf8(buf)
-        .unwrap_or_else(|_| "\"data\":null}".into())
-        .into()
+    wire_pool::freeze_utf8(buf, "\"data\":null}")
 }
 
-/// `prev`: `Some` for a delta; a non-zero value names the version the delta applies to.
-fn upsert_head(offset: u64, key_json: &str, prev: Option<u64>, extra: usize) -> Vec<u8> {
-    let mut buf: Vec<u8> = Vec::with_capacity(96 + key_json.len() + extra);
+/// Byte length of the shared UPSERT change tail (including `data` and closing `}`).
+fn direct_live_tail_len(live: &DirectLiveUpsert) -> usize {
+    upsert_change_tail_len(live.offset, live.key_json.len(), live.text.len(), None)
+}
+
+fn direct_live_json_len(live: &DirectLiveUpsert) -> usize {
+    spliced_head_len(live.wire.upsert_prefix_bytes(), live.dseq) + direct_live_tail_len(live)
+}
+
+fn write_direct_live_json(out: &mut Vec<u8>, live: &DirectLiveUpsert) {
+    write_spliced_head(out, live.wire.upsert_prefix_bytes(), live.dseq);
+    let mut digits = itoa::Buffer::new();
+    append_upsert_change_tail(
+        out,
+        live.offset,
+        &live.key_json,
+        live.text.as_bytes(),
+        None,
+        &mut digits,
+    );
+}
+
+/// Session-buffer encoding for a direct live UPSERT (shared with replay fast path).
+pub(crate) fn write_upsert_change_ws(
+    out: &mut Vec<u8>,
+    reference_from: usize,
+    wire: &SubscriptionWireIdentity,
+    dseq: u64,
+    offset: u64,
+    key_json: &[u8],
+    payload: &[u8],
+) -> WsChunk {
+    let tail_len = upsert_change_tail_len(offset, key_json.len(), payload.len(), None);
+    let prefix = wire.upsert_prefix_bytes();
+    if tail_len >= reference_from {
+        let key_json_str = std::str::from_utf8(key_json).unwrap_or("\"\"");
+        let payload_str = std::str::from_utf8(payload).unwrap_or("null");
+        let body = upsert_body_raw(offset, key_json_str, payload_str, false);
+        let mut dseq_buf = itoa::Buffer::new();
+        let digits = dseq_buf.format(dseq).as_bytes();
+        let len = prefix.len() + digits.len() + 2 + body.len();
+        ws_header(out, OPCODE_TEXT, len);
+        out.extend_from_slice(prefix);
+        out.extend_from_slice(digits);
+        out.extend_from_slice(b"\",");
+        return WsChunk::Shared(body);
+    }
+    let mut dseq_buf = itoa::Buffer::new();
+    let dseq_digits = dseq_buf.format(dseq);
+    let frame_len = prefix.len() + dseq_digits.len() + 2 + tail_len;
+    ws_header(out, OPCODE_TEXT, frame_len);
+    out.extend_from_slice(prefix);
+    out.extend_from_slice(dseq_digits.as_bytes());
+    out.extend_from_slice(b"\",");
+    let mut off_digits = itoa::Buffer::new();
+    append_upsert_change_tail(out, offset, key_json, payload, None, &mut off_digits);
+    WsChunk::Copied
+}
+
+fn write_direct_live_ws(
+    out: &mut Vec<u8>,
+    reference_from: usize,
+    live: &DirectLiveUpsert,
+) -> WsChunk {
+    write_upsert_change_ws(
+        out,
+        reference_from,
+        &live.wire,
+        live.dseq,
+        live.offset,
+        &live.key_json,
+        live.text.as_bytes(),
+    )
+}
+
+/// Exact byte length of [`append_upsert_change_tail`] output (no serialization).
+#[inline(always)]
+pub(crate) const fn upsert_change_tail_len(
+    offset: u64,
+    key_json_len: usize,
+    data_len: usize,
+    prev: Option<u64>,
+) -> usize {
+    const PREFIX: usize = 16; // b"\"p\":0,\"offset\":\""
+    const MID_KEY: usize = 8; // b"\",\"key\":"
+    const MID_VERSION: usize = 12; // b",\"version\":\""
+    const SUFFIX_FULL: usize = 9; // b"\",\"data\":"
+    const SUFFIX_DELTA: usize = 22; // b"\",\"delta\":true,\"data\":"
+    const MID_PREV: usize = 10; // b"\",\"prev\":\""
+    const CLOSE: usize = 1; // '}'
+
+    let off_len = u64_decimal_utf8_len(offset);
+    let mut len = PREFIX + off_len + MID_KEY + key_json_len + MID_VERSION + off_len;
+    match prev {
+        None => {
+            len += SUFFIX_FULL + data_len + CLOSE;
+        }
+        Some(prev) => {
+            len += SUFFIX_DELTA + data_len + CLOSE;
+            if prev > 0 {
+                len += MID_PREV + u64_decimal_utf8_len(prev);
+            }
+        }
+    }
+    len
+}
+
+/// Append the shared UPSERT change object tail (after `dseq`) to `buf`.
+pub(crate) fn append_upsert_change_tail(
+    buf: &mut Vec<u8>,
+    offset: u64,
+    key_json: &[u8],
+    data: &[u8],
+    prev: Option<u64>,
+    offset_digits: &mut itoa::Buffer,
+) {
+    let off = offset_digits.format(offset).as_bytes();
     buf.extend_from_slice(b"\"p\":0,\"offset\":\"");
-    buf.extend_from_slice(itoa::Buffer::new().format(offset).as_bytes());
+    buf.extend_from_slice(off);
     buf.extend_from_slice(b"\",\"key\":");
-    buf.extend_from_slice(key_json.as_bytes());
+    buf.extend_from_slice(key_json);
     buf.extend_from_slice(b",\"version\":\"");
-    buf.extend_from_slice(itoa::Buffer::new().format(offset).as_bytes());
+    buf.extend_from_slice(off);
     if let Some(prev) = prev {
         if prev > 0 {
             buf.extend_from_slice(b"\",\"prev\":\"");
@@ -451,19 +1161,90 @@ fn upsert_head(offset: u64, key_json: &str, prev: Option<u64>, extra: usize) -> 
     } else {
         buf.extend_from_slice(b"\",\"data\":");
     }
+    buf.extend_from_slice(data);
+    buf.push(b'}');
+}
+
+/// Prefix of [`append_upsert_change_tail`] before the JSON `data` payload.
+pub(crate) fn append_upsert_change_open(
+    buf: &mut Vec<u8>,
+    offset: u64,
+    key_json: &[u8],
+    prev: Option<u64>,
+    offset_digits: &mut itoa::Buffer,
+) {
+    let off = offset_digits.format(offset).as_bytes();
+    buf.extend_from_slice(b"\"p\":0,\"offset\":\"");
+    buf.extend_from_slice(off);
+    buf.extend_from_slice(b"\",\"key\":");
+    buf.extend_from_slice(key_json);
+    buf.extend_from_slice(b",\"version\":\"");
+    buf.extend_from_slice(off);
+    if let Some(prev) = prev {
+        if prev > 0 {
+            buf.extend_from_slice(b"\",\"prev\":\"");
+            buf.extend_from_slice(itoa::Buffer::new().format(prev).as_bytes());
+        }
+        buf.extend_from_slice(b"\",\"delta\":true,\"data\":");
+    } else {
+        buf.extend_from_slice(b"\",\"data\":");
+    }
+}
+
+/// Reusable buffer for JSON-escaped keys (`serde_json::to_writer`), cleared between keys.
+#[derive(Debug, Default)]
+pub(crate) struct JsonKeyEscapeBuf {
+    inner: Vec<u8>,
+    max_capacity: usize,
+}
+
+impl JsonKeyEscapeBuf {
+    pub(crate) fn new() -> Self {
+        Self {
+            inner: Vec::new(),
+            max_capacity: JSON_KEY_ESCAPE_MAX_CAPACITY,
+        }
+    }
+
+    /// JSON string form of `key` including quotes; reuses `inner` between calls.
+    pub(crate) fn escape(&mut self, key: &str) -> &[u8] {
+        self.inner.clear();
+        let _ = serde_json::to_writer(&mut self.inner, key);
+        if self.inner.capacity() > self.max_capacity {
+            self.inner.shrink_to(self.max_capacity);
+        }
+        &self.inner
+    }
+}
+
+/// After JSON escaping, retained capacity for the reusable key buffer.
+const JSON_KEY_ESCAPE_MAX_CAPACITY: usize = 8 * 1024;
+
+/// `prev`: `Some` for a delta; a non-zero value names the version the delta applies to.
+fn upsert_head(offset: u64, key_json: &str, prev: Option<u64>, extra: usize) -> Vec<u8> {
+    let mut buf: Vec<u8> = wire_pool::acquire(96 + key_json.len() + extra);
+    let mut offset_digits = itoa::Buffer::new();
+    append_upsert_change_open(
+        &mut buf,
+        offset,
+        key_json.as_bytes(),
+        prev,
+        &mut offset_digits,
+    );
     buf
 }
 
 pub(crate) fn remove_body(offset: u64, key_json: &str, reason: &str) -> Arc<str> {
-    let mut s = String::with_capacity(64 + key_json.len());
-    s.push_str("\"p\":0,\"offset\":\"");
-    push_u64(&mut s, offset);
-    s.push_str("\",\"key\":");
-    s.push_str(key_json);
-    s.push_str(",\"reason\":\"");
-    s.push_str(reason);
-    s.push_str("\"}");
-    s.into()
+    let cap = 64 + key_json.len() + reason.len();
+    let mut buf = wire_pool::acquire(cap);
+    buf.extend_from_slice(b"\"p\":0,\"offset\":\"");
+    buf.extend_from_slice(itoa::Buffer::new().format(offset).as_bytes());
+    buf.extend_from_slice(b"\",\"key\":");
+    buf.extend_from_slice(key_json.as_bytes());
+    buf.extend_from_slice(b",\"reason\":\"");
+    buf.extend_from_slice(reason.as_bytes());
+    buf.extend_from_slice(b"\"}");
+    wire_pool::freeze_utf8(buf, "\"reason\":\"error\"}")
 }
 
 #[cfg(test)]
@@ -489,11 +1270,42 @@ mod tests {
     }
 
     #[test]
+    fn checksummed_delivery_sid_without_parsing_checksum_body() {
+        let sum = LazyChecksum::ready("abc".repeat(64));
+        let rest = json!({
+            "op": "VIEW_GROUPED",
+            "sid": "sub-77",
+            "epoch": 1,
+            "dseq": "2",
+            "offset": "9",
+        });
+        let frame = OutFrame::checksummed(Arc::new(sum), &rest);
+        assert_eq!(frame.delivery_sid(), Some("sub-77"));
+    }
+
+    #[test]
+    fn priority_wire_frame_flag_without_body_scan() {
+        use crate::wire_conflation::body_indicates_critical;
+
+        let sid: Arc<str> = json_string("sub-pri").into();
+        let delivery_sid: Arc<str> = Arc::from("sub-pri");
+        let body = upsert_body(1, "\"k\"", &json!({"status": "FILLED"}), false);
+        assert!(body_indicates_critical(body.as_ref()));
+
+        let ordinary = OutFrame::spliced("UPSERT", &sid, &delivery_sid, 1, 1, body.clone());
+        assert!(!ordinary.is_priority_wire_frame());
+
+        let marked = ordinary.clone().with_priority(true);
+        assert!(marked.is_priority_wire_frame());
+    }
+
+    #[test]
     fn spliced_frame_shares_its_body_and_renders_like_splice() {
         let sid: Arc<str> = json_string("sub-42").into();
         let body = upsert_body(3, "\"k\"", &json!({"a": 1}), false);
-        let a = OutFrame::upsert(&sid, 1, 12_345, body.clone(), "k".into());
-        let b = OutFrame::spliced("UPSERT", &sid, 1, 12_346, body.clone());
+        let delivery_sid: Arc<str> = Arc::from("sub-42");
+        let a = OutFrame::upsert(&sid, &delivery_sid, 1, 12_345, body.clone(), "k".into());
+        let b = OutFrame::spliced("UPSERT", &sid, &delivery_sid, 1, 12_346, body.clone());
         assert_eq!(Arc::strong_count(&body), 3);
         let expected = splice("UPSERT", &sid, 1, 12_345, &body);
         assert_eq!(a.len(), expected.len());
@@ -516,6 +1328,129 @@ mod tests {
         assert!(v.get("prev").is_none() && v.get("delta").is_none());
     }
 
+    fn oracle_upsert_change_tail_len(
+        offset: u64,
+        key_json: &[u8],
+        data: &[u8],
+        prev: Option<u64>,
+    ) -> usize {
+        let mut buf = Vec::new();
+        let mut digits = itoa::Buffer::new();
+        append_upsert_change_tail(&mut buf, offset, key_json, data, prev, &mut digits);
+        buf.len()
+    }
+
+    #[test]
+    fn u64_decimal_utf8_len_matches_itoa() {
+        let samples = [0_u64, 1, 9, 10, 99, 100, 999_999, u64::MAX];
+        for n in samples {
+            assert_eq!(
+                u64_decimal_utf8_len(n),
+                itoa::Buffer::new().format(n).len(),
+                "n={n}"
+            );
+        }
+    }
+
+    #[test]
+    fn upsert_change_tail_len_is_const_pure_arithmetic() {
+        const LEN: usize = upsert_change_tail_len(42, 4, 11, None);
+        assert_eq!(LEN, 46 + 2 * 2 + 4 + 11);
+    }
+
+    #[test]
+    fn upsert_change_tail_len_matches_oracle_on_numeric_boundaries() {
+        for offset in [0_u64, 1, 9, 10, 99, 100, 999_999, u64::MAX] {
+            for prev in [None, Some(0_u64), Some(7), Some(u64::MAX)] {
+                let key_json = json_string("k");
+                let data = br#"{"n":1}"#;
+                let got = upsert_change_tail_len(offset, key_json.len(), data.len(), prev);
+                let oracle = oracle_upsert_change_tail_len(offset, key_json.as_bytes(), data, prev);
+                assert_eq!(got, oracle, "offset={offset} prev={prev:?}");
+                let pooled_len = match prev {
+                    None => upsert_body_raw(
+                        offset,
+                        &key_json,
+                        std::str::from_utf8(data).unwrap(),
+                        false,
+                    )
+                    .len(),
+                    Some(0) => {
+                        upsert_body_raw(offset, &key_json, std::str::from_utf8(data).unwrap(), true)
+                            .len()
+                    }
+                    Some(p) => delta_body_raw(offset, &key_json, data, p).len(),
+                };
+                assert_eq!(got, pooled_len, "offset={offset} prev={prev:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn upsert_change_tail_len_matches_oracle_on_escaped_keys_and_payloads() {
+        let keys = [
+            "",
+            "k\"1",
+            "line\nbreak",
+            "back\\slash",
+            "注",
+            "\u{0001}control",
+        ];
+        let payloads: &[&[u8]] = &[b"{}", b"null", br#"{"x":"y\"z"}"#, "日本".as_bytes(), &[]];
+        for key in keys {
+            let key_json = json_string(key);
+            for data in payloads {
+                for prev in [None, Some(7_u64)] {
+                    let got = upsert_change_tail_len(12345, key_json.len(), data.len(), prev);
+                    let oracle =
+                        oracle_upsert_change_tail_len(12345, key_json.as_bytes(), data, prev);
+                    assert_eq!(got, oracle, "key={key:?} data_len={}", data.len());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn direct_live_and_ws_len_match_encoded_bytes() {
+        let sid: Arc<str> = json_string("sub-ws").into();
+        let delivery: Arc<str> = Arc::from("sub-ws");
+        let wire = SubscriptionWireIdentity::intern(&sid, &delivery, 3);
+        let key = Arc::from(r#"k"注"#);
+        let key_json: Arc<[u8]> = json_string(&key).into_bytes().into();
+        let text: Arc<str> = Arc::from(r#"{"i":9}"#);
+        for (offset, dseq) in [(0_u64, 0_u64), (999_999, 12_345_678_901_234_567)] {
+            let live_frame = OutFrame::direct_live_upsert(
+                wire.clone(),
+                dseq,
+                offset,
+                key.clone(),
+                key_json.clone(),
+                text.clone(),
+            );
+            let mut json = Vec::new();
+            live_frame.write_json(&mut json);
+            assert_eq!(live_frame.len(), json.len());
+            let mut ws = Vec::new();
+            let chunk = live_frame.write_ws(&mut ws, usize::MAX);
+            assert!(matches!(chunk, WsChunk::Copied));
+            let tail_got = upsert_change_tail_len(offset, key_json.len(), text.len(), None);
+            let tail_oracle =
+                oracle_upsert_change_tail_len(offset, &key_json, text.as_bytes(), None);
+            assert_eq!(tail_got, tail_oracle);
+            let mut ws2 = Vec::new();
+            write_upsert_change_ws(
+                &mut ws2,
+                usize::MAX,
+                &wire,
+                dseq,
+                offset,
+                &key_json,
+                text.as_bytes(),
+            );
+            assert_eq!(ws.len(), ws2.len());
+        }
+    }
+
     /// Decode one unmasked server frame: (opcode, payload, bytes consumed).
     fn parse_ws(buf: &[u8]) -> (u8, Vec<u8>, usize) {
         let opcode = buf[0] & 0x0f;
@@ -533,12 +1468,297 @@ mod tests {
     }
 
     #[test]
+    fn typed_view_grouped_marker_matches_json_value() {
+        let sid: Arc<str> = json_string("view:grouped").into();
+        let sum = Arc::new(LazyChecksum::ready("ab".repeat(32)));
+        let delivery_sid: Arc<str> = Arc::from("view:grouped");
+        let frame =
+            OutFrame::view_grouped_marker(sum, sid, delivery_sid, 1, 9, shared_u64_digits(42));
+        let mut raw = Vec::new();
+        frame.clone().write_json(&mut raw);
+        let text = frame.clone().into_text();
+        let value: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(value["op"], "VIEW_GROUPED");
+        assert_eq!(value["offset"], "42");
+        assert_eq!(value["checksum"].as_str().unwrap().len(), 64);
+        assert_eq!(serde_json::from_str::<Value>(&text).unwrap(), value);
+    }
+
+    fn render_frame_bytes(frame: &OutFrame) -> Vec<u8> {
+        let mut out = Vec::new();
+        frame.write_json(&mut out);
+        out
+    }
+
+    #[test]
+    fn view_marker_len_matches_rendered_bytes() {
+        let cases = [
+            (
+                "join-escaped",
+                OutFrame::view_join_marker(
+                    json_string(r#"s"ub\line"#).into(),
+                    Arc::from(r#"s"ub\line"#),
+                    3,
+                    99_999,
+                    shared_u64_digits(0),
+                    Arc::from(""),
+                ),
+            ),
+            (
+                "join-unicode",
+                OutFrame::view_join_marker(
+                    json_string("注文🔔").into(),
+                    Arc::from("注文🔔"),
+                    1,
+                    7,
+                    shared_u64_digits(12),
+                    Arc::from("水💧印"),
+                ),
+            ),
+            (
+                "grouped-ready-64",
+                OutFrame::view_grouped_marker(
+                    Arc::new(LazyChecksum::ready("cd".repeat(32))),
+                    json_string("v:g").into(),
+                    Arc::from("v:g"),
+                    2,
+                    1,
+                    shared_u64_digits(5),
+                ),
+            ),
+            (
+                "grouped-ready-empty",
+                OutFrame::view_grouped_marker(
+                    Arc::new(LazyChecksum::ready(String::new())),
+                    json_string("v").into(),
+                    Arc::from("v"),
+                    0,
+                    0,
+                    shared_u64_digits(1),
+                ),
+            ),
+            (
+                "grouped-escaped-sid",
+                OutFrame::view_grouped_marker(
+                    Arc::new(LazyChecksum::ready("ef".repeat(32))),
+                    json_string(r#"a"b"#).into(),
+                    Arc::from(r#"a"b"#),
+                    9,
+                    8_765,
+                    shared_u64_digits(77),
+                ),
+            ),
+        ];
+        for (name, frame) in cases {
+            let rendered = render_frame_bytes(&frame);
+            assert_eq!(frame.len(), rendered.len(), "{name}: len vs render");
+            assert_eq!(frame.len(), frame.len(), "{name}: len idempotent");
+            let again = render_frame_bytes(&frame);
+            assert_eq!(rendered, again, "{name}: stable render");
+            serde_json::from_slice::<Value>(&rendered).unwrap_or_else(|e| panic!("{name}: {e}"));
+        }
+    }
+
+    #[test]
+    fn view_grouped_len_does_not_materialize_cold_checksum() {
+        use std::sync::Arc as StdArc;
+
+        use volts_views::GroupImage;
+
+        let sum = StdArc::new(LazyChecksum::new(42, StdArc::new(GroupImage::default())));
+        assert!(!sum.is_text_materialized());
+        let sid: Arc<str> = json_string("cold").into();
+        let frame = OutFrame::view_grouped_marker(
+            sum.clone(),
+            sid,
+            Arc::from("cold"),
+            1,
+            2,
+            shared_u64_digits(3),
+        );
+        let len_a = frame.len();
+        let len_b = frame.len();
+        assert_eq!(len_a, len_b);
+        assert!(
+            !sum.is_text_materialized(),
+            "repeated len() must not populate cold checksum"
+        );
+        let rendered = render_frame_bytes(&frame);
+        assert_eq!(len_a, rendered.len());
+        assert!(
+            sum.is_text_materialized(),
+            "write_json may materialize checksum"
+        );
+    }
+
+    fn legacy_head_bytes(op: &str, sid_json: &str, epoch: u32, dseq: u64) -> Vec<u8> {
+        let mut out = Vec::new();
+        write_head(&mut out, op, sid_json, epoch, dseq);
+        out
+    }
+
+    #[test]
+    fn spliced_wire_head_matches_legacy_encoder() {
+        let long_sid = "k".repeat(200);
+        let cases: &[(&str, &str, &str, u32, &[u64])] = &[
+            (
+                "standard",
+                "UPSERT",
+                "sub-42",
+                1,
+                &[1, 9, 12_345, 99_999_999_999_999],
+            ),
+            ("escaped-sid", "REMOVE", r#"quote"and\slash"#, 2, &[1, 42]),
+            ("unicode-sid", "UPSERT", "注文🔔", 1, &[7]),
+            ("long-sid", "UPSERT", long_sid.as_str(), 3, &[100]),
+        ];
+        for (name, op, sid, epoch, dseqs) in cases {
+            let sid_json = json_string(sid);
+            let delivery: Arc<str> = Arc::from(*sid);
+            let sid_arc: Arc<str> = sid_json.clone().into();
+            let wire = SubscriptionWireIdentity::intern(&sid_arc, &delivery, *epoch);
+            let prefix = wire.prefix_for(op);
+            for &dseq in *dseqs {
+                let mut fast = Vec::new();
+                write_spliced_head(&mut fast, prefix, dseq);
+                let legacy = legacy_head_bytes(op, &sid_json, *epoch, dseq);
+                assert_eq!(fast, legacy, "{name} dseq={dseq}");
+                assert_eq!(
+                    spliced_head_len(prefix, dseq),
+                    head_len(op, &sid_json, *epoch, dseq),
+                    "{name} len dseq={dseq}"
+                );
+            }
+        }
+        let shared_sid: Arc<str> = json_string("multi").into();
+        let shared_delivery: Arc<str> = Arc::from("multi");
+        let shared_wire = SubscriptionWireIdentity::intern(&shared_sid, &shared_delivery, 1);
+        for (op, dseq) in [("UPSERT", 1_u64), ("REMOVE", 2), ("UPSERT", 3)] {
+            let body: Arc<str> = Arc::from("\"n\":1}");
+            let frame = OutFrame::spliced_wire(op, shared_wire.clone(), dseq, body);
+            let expected = splice(op, &shared_sid, 1, dseq, "\"n\":1}");
+            assert_eq!(frame.len(), expected.len(), "multi {op} {dseq}");
+            assert_eq!(frame.into_text(), expected, "multi {op} {dseq}");
+        }
+    }
+
+    #[test]
+    fn live_wire_path_avoids_interner_and_matches_oracle() {
+        reset_wire_identity_intern_locks_for_test();
+        let raw: Arc<str> = Arc::from(r#"s"注文\x"#);
+        let sid: Arc<str> = json_string(&raw).into();
+        let wire = SubscriptionWireIdentity::new(sid.clone(), raw.clone(), 7);
+        let key: Arc<str> = Arc::from("k");
+        for (upsert, dseq, offset) in [(true, 9u64, 3), (false, 10, 11), (true, u64::MAX, 99)] {
+            let body = if upsert {
+                upsert_body(offset, r#""k""#, &serde_json::json!({"n": 1}), true)
+            } else {
+                remove_body(offset, r#""k""#, "DELETE")
+            };
+            let change = ChangeBody {
+                offset,
+                upsert,
+                delta: upsert,
+                body,
+            };
+            let frame = change.clone().into_frame_wire(&wire, dseq, key.clone());
+            let legacy = change.into_frame(&sid, &raw, 7, dseq, key.clone());
+            assert_eq!(frame.len(), legacy.len());
+            assert_eq!(frame.delivery_sid(), Some(raw.as_ref()));
+            assert_eq!(frame.offset(), offset);
+            assert_eq!(frame.is_delta(), upsert);
+            assert_eq!(frame.into_text(), legacy.into_text());
+        }
+        reset_wire_identity_intern_locks_for_test();
+        for (upsert, dseq) in [(true, 1u64), (false, 2)] {
+            let body = if upsert {
+                upsert_body(1, r#""k""#, &serde_json::json!({}), false)
+            } else {
+                remove_body(1, r#""k""#, "X")
+            };
+            let _ = ChangeBody {
+                offset: 1,
+                upsert,
+                delta: false,
+                body,
+            }
+            .into_frame_wire(&wire, dseq, key.clone());
+        }
+        assert_eq!(wire_identity_intern_locks_for_test(), 0);
+    }
+
+    #[test]
+    fn spliced_ws_digits_and_exact_payload_boundaries() {
+        let raw: Arc<str> = Arc::from("A\"\\🦀");
+        let sid: Arc<str> = json_string(&raw).into();
+        for (epoch, dseq) in [(1u32, 9u64), (10, 10), (u32::MAX, u64::MAX)] {
+            let wire = SubscriptionWireIdentity::new(sid.clone(), raw.clone(), epoch);
+            for op in ["UPSERT", "REMOVE"] {
+                let prefix = format!(
+                    "{{\"op\":\"{op}\",\"sid\":{sid},\"epoch\":{epoch},\"dseq\":\"{dseq}\","
+                );
+                for payload_len in [125usize, 126, 65_535, 65_536] {
+                    let empty_tail = "\"value\":\"\"}";
+                    let pad = "a".repeat(payload_len - prefix.len() - empty_tail.len());
+                    let body: Arc<str> = format!("\"value\":\"{pad}\"}}").into();
+                    let expected = format!("{prefix}{body}");
+                    assert_eq!(expected.len(), payload_len);
+                    for cut in [body.len(), body.len() + 1] {
+                        let frame = OutFrame::spliced_wire(op, wire.clone(), dseq, body.clone());
+                        assert_eq!(frame.len(), payload_len);
+                        let mut out = vec![0xaa];
+                        match frame.write_ws(&mut out, cut) {
+                            WsChunk::Shared(b) => {
+                                assert_eq!(cut, body.len());
+                                assert!(Arc::ptr_eq(&b, &body));
+                                out.extend_from_slice(b.as_bytes());
+                            }
+                            WsChunk::Copied => assert!(cut > body.len()),
+                            WsChunk::Owned(_) => panic!("unexpected owned body"),
+                        }
+                        assert_eq!(out[0], 0xaa);
+                        let (opcode, payload, used) = parse_ws(&out[1..]);
+                        assert_eq!(opcode, OPCODE_TEXT);
+                        assert_eq!(used + 1, out.len());
+                        assert_eq!(payload.as_slice(), expected.as_bytes());
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn ws_payload_oracle_at_header_length_boundaries() {
+        let sid: Arc<str> = json_string("s").into();
+        let delivery: Arc<str> = Arc::from("s");
+        let wire = SubscriptionWireIdentity::intern(&sid, &delivery, 1);
+        for pad in [100usize, 125, 126, 200, 65_535, 70_000] {
+            let doc = json!({"pad": "x".repeat(pad)});
+            let body = upsert_body(1, "\"k\"", &doc, false);
+            let frame = OutFrame::upsert_wire(&wire, 1, body.clone(), "k".into());
+            let legacy = OutFrame::upsert(&sid, &delivery, 1, 1, body, "k".into());
+            let expected = legacy.into_text();
+            let mut out = Vec::new();
+            let chunk = frame.write_ws(&mut out, VECTORED_BODY_BYTES);
+            match chunk {
+                WsChunk::Copied => {}
+                WsChunk::Shared(b) => out.extend_from_slice(b.as_bytes()),
+                WsChunk::Owned(t) => out.extend_from_slice(t.as_bytes()),
+            }
+            let (op, payload, _) = parse_ws(&out);
+            assert_eq!(op, OPCODE_TEXT);
+            assert_eq!(String::from_utf8(payload).unwrap(), expected, "pad {pad}");
+        }
+    }
+
+    #[test]
     fn ws_frames_carry_the_exact_json_at_every_length_class() {
         let sid: Arc<str> = json_string("s").into();
         for size in [10usize, 125, 126, 200, 65_535, 70_000] {
             let doc = json!({"pad": "x".repeat(size)});
             let body = upsert_body(1, "\"k\"", &doc, false);
-            let frame = OutFrame::upsert(&sid, 1, 1, body.clone(), "k".into());
+            let delivery_sid: Arc<str> = Arc::from("s");
+            let frame = OutFrame::upsert(&sid, &delivery_sid, 1, 1, body.clone(), "k".into());
             let expected = frame.clone().into_text();
             let mut out = Vec::new();
             let chunk = frame.write_ws(&mut out, VECTORED_BODY_BYTES);
@@ -558,5 +1778,41 @@ mod tests {
             OutFrame::from_text(text.clone()).write_ws(&mut out, VECTORED_BODY_BYTES),
             WsChunk::Owned(t) if t == text
         ));
+    }
+
+    #[test]
+    fn wire_body_pool_preserves_frame_bytes() {
+        use crate::wire_pool;
+
+        fn build_bodies() -> [Arc<str>; 3] {
+            [
+                upsert_body(42, "\"k\"", &json!({"z": 1}), false),
+                delta_body_raw(9, "\"k\"", br#"{"px":2}"#, 7),
+                remove_body(5, "\"k\"", "FILTER_EXIT"),
+            ]
+        }
+
+        wire_pool::set_pool_enabled_for_test(Some(true));
+        wire_pool::reset_for_test();
+        let pooled = build_bodies();
+
+        wire_pool::set_pool_enabled_for_test(Some(false));
+        wire_pool::reset_for_test();
+        let direct = build_bodies();
+
+        for (i, name) in ["upsert", "delta", "remove"].iter().enumerate() {
+            assert_eq!(&*pooled[i], &*direct[i], "{name}: body parity");
+            let sid: Arc<str> = json_string("s").into();
+            let delivery: Arc<str> = Arc::from("s");
+            let wire = SubscriptionWireIdentity::intern(&sid, &delivery, 1);
+            let frame_pool = OutFrame::upsert_wire(&wire, 3, pooled[i].clone(), "k".into());
+            let frame_direct = OutFrame::upsert_wire(&wire, 3, direct[i].clone(), "k".into());
+            assert_eq!(
+                frame_pool.into_text(),
+                frame_direct.into_text(),
+                "{name}: frame"
+            );
+        }
+        wire_pool::reset_for_test();
     }
 }
