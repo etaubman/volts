@@ -15,7 +15,9 @@ try {
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   page.on("console", (msg) => {
-    if (msg.type() === "error") errors.push(`${msg.location().url} ${msg.text()}`);
+    if (msg.type() === "error" || msg.type() === "warning") {
+      errors.push(`${msg.type()} ${msg.location().url} ${msg.text()}`);
+    }
   });
 
   // Intercept every request before it leaves Chromium. Only static files below /guide/ may load.
@@ -49,12 +51,15 @@ try {
   const guideHtml = await readFile(new URL("index.html", root), "utf8");
   assert.ok(!/Choose a path/i.test(guideHtml));
   assert.ok(!/TMP/.test(guideHtml), "Corrupt print index: stray TMP token");
+  assert.ok(!/private repository/i.test(index), "Stale private-repo wording in llms.txt");
+  assert.ok(!/private repository/i.test(full), "Stale private-repo wording in llms-full.txt");
   const paperIndex = guideHtml.match(/<div class="paper-index">[\s\S]*?<\/div>/);
   assert.ok(paperIndex, "Missing .paper-index block");
-  const printLinks = [...paperIndex[0].matchAll(/<a href="(#page-[^"]+)"><b>(\d+)<\/b>/g)];
+  const printLinks = [...paperIndex[0].matchAll(/<a href="(#[^"]+)"><b>(\d+)<\/b>/g)];
   assert.equal(printLinks.length, 33, "Print contents index should list 33 chapters");
   printLinks.forEach(([, href, num], i) => {
-    assert.match(href, /^#page-[a-z0-9-]+$/);
+    assert.match(href, /^#[a-z0-9-]+$/);
+    assert.ok(!href.startsWith("#page-"));
     assert.equal(num, String(i + 1).padStart(2, "0"));
   });
   assert.ok(await page.locator(".globalnav a").count() >= 5);
@@ -103,6 +108,17 @@ try {
     assert.equal(layout.hubVisible, false, `home hub blocks should be hidden on #${chapter}`);
     assert.equal(layout.stray, false, `no visible home chrome above #page-${chapter}`);
   }
+  for (const [, href] of printLinks) {
+    const slug = href.slice(1);
+    await page.goto(base + href);
+    await page.locator("#page-" + slug).waitFor();
+    assert.equal(await page.evaluate(() => document.body.dataset.page), slug, href);
+    assert.equal(await page.locator("#page-" + slug).evaluate((el) => el.hidden), false);
+  }
+  await page.goto(base + "#page-architecture");
+  await page.locator("#page-architecture").waitFor();
+  assert.equal(await page.evaluate(() => document.body.dataset.page), "architecture");
+  assert.equal(await page.evaluate(() => location.hash), "#page-architecture");
   assert.match(await page.locator("#page-home h1").innerText(), /Real-time messaging/i);
   assert.ok((await page.locator(".ack-boundary").allTextContents()).length >= 2);
   const hashes = (s) => Array.from(s.matchAll(/\]\(https:\/\/volts\.ethantaubman\.com\/(#[^)]+)\)/g), m => m[1]);
