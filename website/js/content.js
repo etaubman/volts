@@ -5,6 +5,11 @@ window.VOLTS_CONTENT = {
       "terminal",
       "Overview"
     ],
+    "why-volts": [
+      "Get started",
+      "terminal",
+      "Why Volts?"
+    ],
     "quickstart": [
       "Get started",
       "terminal",

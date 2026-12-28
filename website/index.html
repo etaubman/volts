@@ -49,7 +49,7 @@
 <div class="toptools"><button aria-label="Search the guide" id="search"><svg fill="none" height="17" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" width="17"><circle cx="10.5" cy="10.5" r="7.2"></circle><path d="m16 16 5 5"></path></svg><span>Search the guide</span><kbd>Ctrl K</kbd></button>
 <div class="top-end"><button id="ai-open" type="button" data-ai-open="" aria-haspopup="dialog" aria-controls="ai-dialog" title="Copy for AI"><span>Copy for AI</span></button><button aria-label="Switch theme" id="theme" title="Switch theme">☼</button><button id="print">Print <span>⌄</span></button></div></div></header>
 <div hidden="" id="veil"></div><aside class="rail"><nav aria-label="Guide chapters">
-<div class="menu-group"><button type="button" class="menu-toggle caps" data-nav-group="start" aria-expanded="true">Get started</button><div class="menu-panel"><a data-nav="home" href="#home">Overview</a><a data-nav="quickstart" href="#quickstart">Start a local broker</a><a data-nav="first-order" href="#first-order">Follow one order</a><a data-nav="lab" href="#lab">Playground</a><a data-nav="concepts" href="#concepts">How live state works</a></div></div>
+<div class="menu-group"><button type="button" class="menu-toggle caps" data-nav-group="start" aria-expanded="true">Get started</button><div class="menu-panel"><a data-nav="home" href="#home">Overview</a><a data-nav="why-volts" href="#why-volts">Why Volts?</a><a data-nav="quickstart" href="#quickstart">Start a local broker</a><a data-nav="first-order" href="#first-order">Follow one order</a><a data-nav="lab" href="#lab">Playground</a><a data-nav="concepts" href="#concepts">How live state works</a></div></div>
 <div class="menu-group"><button type="button" class="menu-toggle caps" data-nav-group="architecture" aria-expanded="true">Architecture</button><div class="menu-panel"><a data-nav="architecture" href="#architecture">System overview</a><a data-nav="write-path" href="#write-path">Inside a publish</a><a data-nav="read-path" href="#read-path">Snapshots and fan-out</a></div></div>
 <div class="menu-group"><button type="button" class="menu-toggle caps" data-nav-group="reliability" aria-expanded="true">Reliability</button><div class="menu-panel"><a data-nav="guarantees" href="#guarantees">Guarantees and limitations</a><a data-nav="recovery" href="#recovery">Storage and failover</a><a data-nav="durability" href="#durability">Durability and restart</a><a data-nav="reconnect" href="#reconnect">Replay and recovery</a><a data-nav="clustering" href="#clustering">Replication and failover</a></div></div>
 <div class="menu-group"><button type="button" class="menu-toggle caps" data-nav-group="messaging" aria-expanded="true">Messaging</button><div class="menu-panel"><a data-nav="publishing" href="#publishing">Publish and amend</a><a data-nav="subscriptions" href="#subscriptions">Snapshots and streams</a><a data-nav="filters" href="#filters">Filters</a><a data-nav="views" href="#views">Views, joins and SQL</a><a data-nav="queues" href="#queues">Work queues</a></div></div>
@@ -61,7 +61,7 @@
 </nav><a class="version" href="#about"><span>About this guide</span><span>→</span></a></aside>
 <main id="main" tabindex="-1">
 
-<section class="page home product-home" data-key="home" id="page-home"><div class="product-layout"><div class="product-intro"><p class="product-kicker"># VOLTS</p><h1>Real-time messaging and state distribution</h1><p class="lead product-lead">Volts is a messaging engine written in Rust. Subscribe to the current records that match a filter, then receive changes on the same subscription. Clients can publish updates and recover interrupted subscriptions.</p><p class="product-actions"><a class="btn primary" href="#lab">Try the playground</a> <a class="product-secondary" href="#architecture">Read the architecture</a></p></div><div class="product-demo-wrap"><h2 class="product-demo-title">One order, two subscriptions</h2><div class="home-demo"></div></div></div><section class="product-below"><h2>Architecture at a glance</h2><p>Volts separates client ingress, ordered topic engines, journal persistence, and per-subscriber delivery. <a href="#architecture">Explore the interactive system map</a> and <a href="#write-path">follow a publish</a>.</p><div class="product-bench"><p class="ack-boundary"><strong>APPLIED</strong> acknowledges application of the write. Disk sync may still be pending. The latency below measures delivery to subscribers.</p><p><strong>7.556 ms</strong> p99 delivery latency · <strong>75,778</strong> applied publishes/s (128 in-flight per publisher, ten subscribers, local WebSockets). <a href="#performance">Full benchmark catalog</a></p></div><p><a href="#screens">Preview console investigations</a> — delivery lag, persistence evidence, filter exit, and restart recovery.</p><ul class="product-links"><li><a href="#reconnect">Recover a subscription</a></li><li><a href="#monitoring">Inspect delivery lag</a></li><li><a href="#guarantees">Guarantees and limitations</a></li><li><a href="#examples">Run an SDK example</a></li><li><a href="#roadmap">Weekly release roadmap</a></li></ul></section><div class="paths"><section class="path"><svg aria-hidden="true" fill="none" height="26" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" viewBox="0 0 24 24" width="26" xmlns="http://www.w3.org/2000/svg">
+<section class="page home product-home" data-key="home" id="page-home"><div class="product-layout"><div class="product-intro"><p class="product-kicker"># VOLTS</p><h1>Real-time messaging and state distribution</h1><p class="lead product-lead">Volts is a messaging engine written in Rust. Subscribe to the current records that match a filter, then receive changes on the same subscription. Clients can publish updates and recover interrupted subscriptions.</p><p class="product-actions"><a class="btn primary" href="#lab">Try the playground</a> <a class="product-secondary" href="#architecture">Read the architecture</a></p></div><div class="product-demo-wrap"><h2 class="product-demo-title">One order, two subscriptions</h2><div class="home-demo"></div></div></div><section class="product-below home-why-volts" id="home-why-volts"><h2>Why Volts?</h2><p>Most real-time state apps combine a pub/sub broker, a snapshot store and hand-written sync. Volts is one Rust engine: atomic snapshot-and-stream on one subscription, server-side filters and views, and journaled replay from a single binary.</p><ul class="product-links"><li>Snapshot then stream without gaps (<code>SNAPSHOT_BEGIN</code> → <code>ROWS</code> → <code>SNAPSHOT_END</code> → deltas)</li><li>Filtered fan-out — <strong>96–97% wire reduction</strong> on 30–40 user trading-floor view workloads (<a href="#roadmap">roadmap</a>)</li><li><strong>75,778</strong> applied publishes/s, <strong>757,781</strong> deliveries/s, <strong>7.556&nbsp;ms</strong> p99 delivery (<a href="#performance">benchmarks</a>)</li></ul><p><a href="#why-volts">Read Why Volts? →</a></p></section><section class="product-below"><h2>Architecture at a glance</h2><p>Volts separates client ingress, ordered topic engines, journal persistence, and per-subscriber delivery. <a href="#architecture">Explore the interactive system map</a> and <a href="#write-path">follow a publish</a>.</p><div class="product-bench"><p class="ack-boundary"><strong>APPLIED</strong> acknowledges application of the write. Disk sync may still be pending. The latency below measures delivery to subscribers.</p><p><strong>7.556 ms</strong> p99 delivery latency · <strong>75,778</strong> applied publishes/s (128 in-flight per publisher, ten subscribers, local WebSockets). <a href="#performance">Full benchmark catalog</a></p></div><p><a href="#screens">Preview console investigations</a> — delivery lag, persistence evidence, filter exit, and restart recovery.</p><ul class="product-links"><li><a href="#reconnect">Recover a subscription</a></li><li><a href="#monitoring">Inspect delivery lag</a></li><li><a href="#guarantees">Guarantees and limitations</a></li><li><a href="#examples">Run an SDK example</a></li><li><a href="#roadmap">Weekly release roadmap</a></li></ul></section><div class="paths"><section class="path"><svg aria-hidden="true" fill="none" height="26" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" viewBox="0 0 24 24" width="26" xmlns="http://www.w3.org/2000/svg">
 <circle cx="9" cy="9" r="3.5"></circle>
 <path d="M2.5 20.5v-.75c0-2.8 2.7-4.75 6.5-4.75s6.5 1.95 6.5 4.75v.75M16 6a5 5 0 0 1 0 6m2.75-9a9.1 9.1 0 0 1 0 12"></path>
 </svg>
@@ -72,7 +72,7 @@
 <div class="homeheading"><h2>All chapters</h2><a class="small" href="#about">About this guide →</a></div><div class="hub"><section class="hub-group"><h3><svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" viewBox="0 0 24 24" width="20" xmlns="http://www.w3.org/2000/svg">
 <rect height="16" rx="2.5" width="19" x="2.5" y="4"></rect>
 <path d="m6.5 8.5 3.5 3.5-3.5 3.5m6.5 0h4.5"></path>
-</svg> Get started</h3><a href="#quickstart">Start a local broker<span>→</span></a><a href="#first-order">Follow one order<span>→</span></a><a href="#lab">Playground<span>→</span></a><a href="#concepts">How live state works<span>→</span></a></section><section class="hub-group"><h3><svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24" width="20"><rect height="6" rx="1" width="8" x="8" y="2"></rect><rect height="6" rx="1" width="7" x="2" y="16"></rect><rect height="6" rx="1" width="7" x="15" y="16"></rect><path d="M12 8v4m-6.5 4v-4h13v4"></path></svg> Architecture</h3><a href="#architecture">System overview<span>→</span></a><a href="#write-path">Inside a publish<span>→</span></a><a href="#read-path">Snapshots and fan-out<span>→</span></a><a href="#recovery">Storage and failover<span>→</span></a></section><section class="hub-group"><h3><svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" viewBox="0 0 24 24" width="20" xmlns="http://www.w3.org/2000/svg">
+</svg> Get started</h3><a href="#why-volts">Why Volts?<span>→</span></a><a href="#quickstart">Start a local broker<span>→</span></a><a href="#first-order">Follow one order<span>→</span></a><a href="#lab">Playground<span>→</span></a><a href="#concepts">How live state works<span>→</span></a></section><section class="hub-group"><h3><svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24" width="20"><rect height="6" rx="1" width="8" x="8" y="2"></rect><rect height="6" rx="1" width="7" x="2" y="16"></rect><rect height="6" rx="1" width="7" x="15" y="16"></rect><path d="M12 8v4m-6.5 4v-4h13v4"></path></svg> Architecture</h3><a href="#architecture">System overview<span>→</span></a><a href="#write-path">Inside a publish<span>→</span></a><a href="#read-path">Snapshots and fan-out<span>→</span></a><a href="#recovery">Storage and failover<span>→</span></a></section><section class="hub-group"><h3><svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" viewBox="0 0 24 24" width="20" xmlns="http://www.w3.org/2000/svg">
 <path d="M3 10.5v3M7.5 6v12M12 2.5v19M16.5 8v8M21 10.5v3"></path>
 </svg> Messaging</h3><a href="#publishing">Publish and amend<span>→</span></a><a href="#subscriptions">Snapshots and streams<span>→</span></a><a href="#filters">Filters<span>→</span></a><a href="#reconnect">Replay and recovery<span>→</span></a><a href="#views">Views, joins and SQL<span>→</span></a><a href="#queues">Work queues<span>→</span></a></section><section class="hub-group"><h3><svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" viewBox="0 0 24 24" width="20" xmlns="http://www.w3.org/2000/svg">
 <circle cx="9" cy="9" r="3.5"></circle>
@@ -84,10 +84,56 @@
 </svg> Operate Volts</h3><a href="#console">Operations Console<span>→</span></a><a href="#screens">Console walkthrough<span>→</span></a><a href="#configuration">Broker configuration<span>→</span></a><a href="#monitoring">Health and metrics<span>→</span></a><a href="#durability">Durability and restart<span>→</span></a><a href="#clustering">Replication and failover<span>→</span></a><a href="#incidents">Troubleshooting<span>→</span></a></section><section class="hub-group"><h3><svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" viewBox="0 0 24 24" width="20" xmlns="http://www.w3.org/2000/svg">
 <circle cx="10" cy="10" r="7.25"></circle>
 <path d="m15.2 15.2 6 6M7 8.25h6m-6 3.5h3.5"></path>
-</svg> Reference</h3><a href="#wire">WebSocket commands<span>→</span></a><a href="#http">HTTP endpoints<span>→</span></a><a href="#errors">Error codes<span>→</span></a><a href="#tools">Tools and verification<span>→</span></a><a href="#about">About this guide<span>→</span></a></section></div><div class="paper-index"><h2>Contents</h2><a href="#quickstart"><b>01</b>Start a local broker</a><a href="#first-order"><b>02</b>Follow one order</a><a href="#lab"><b>03</b>Playground</a><a href="#concepts"><b>04</b>How live state works</a><a href="#architecture"><b>05</b>System overview</a><a href="#write-path"><b>06</b>Inside a publish</a><a href="#read-path"><b>07</b>Snapshots and fan-out</a><a href="#recovery"><b>08</b>Storage and failover</a><a href="#publishing"><b>09</b>Publish and amend</a><a href="#subscriptions"><b>10</b>Snapshots and streams</a><a href="#filters"><b>11</b>Filters</a><a href="#reconnect"><b>12</b>Replay and recovery</a><a href="#views"><b>13</b>Views, joins and SQL</a><a href="#queues"><b>14</b>Work queues</a><a href="#sdks"><b>15</b>Choose a client</a><a href="#examples"><b>16</b>SDK examples</a><a href="#typescript"><b>17</b>TypeScript</a><a href="#rust"><b>18</b>Rust</a><a href="#binary"><b>19</b>Binary frames</a><a href="#performance"><b>20</b>Performance benchmarks</a><a href="#roadmap"><b>21</b>Release roadmap</a><a href="#console"><b>22</b>Operations Console</a><a href="#screens"><b>23</b>Console walkthrough</a><a href="#configuration"><b>24</b>Broker configuration</a><a href="#monitoring"><b>25</b>Health and metrics</a><a href="#durability"><b>26</b>Durability and restart</a><a href="#clustering"><b>27</b>Replication and failover</a><a href="#incidents"><b>28</b>Troubleshooting</a><a href="#wire"><b>29</b>WebSocket commands</a><a href="#http"><b>30</b>HTTP endpoints</a><a href="#errors"><b>31</b>Error codes</a><a href="#tools"><b>32</b>Tools and verification</a><a href="#about"><b>33</b>About this guide</a></div></section>
+</svg> Reference</h3><a href="#wire">WebSocket commands<span>→</span></a><a href="#http">HTTP endpoints<span>→</span></a><a href="#errors">Error codes<span>→</span></a><a href="#tools">Tools and verification<span>→</span></a><a href="#about">About this guide<span>→</span></a></section></div><div class="paper-index"><h2>Contents</h2><a href="#why-volts"><b>01</b>Why Volts?</a><a href="#quickstart"><b>02</b>Start a local broker</a><a href="#first-order"><b>03</b>Follow one order</a><a href="#lab"><b>04</b>Playground</a><a href="#concepts"><b>05</b>How live state works</a><a href="#architecture"><b>06</b>System overview</a><a href="#write-path"><b>07</b>Inside a publish</a><a href="#read-path"><b>08</b>Snapshots and fan-out</a><a href="#recovery"><b>09</b>Storage and failover</a><a href="#publishing"><b>10</b>Publish and amend</a><a href="#subscriptions"><b>11</b>Snapshots and streams</a><a href="#filters"><b>12</b>Filters</a><a href="#reconnect"><b>13</b>Replay and recovery</a><a href="#views"><b>14</b>Views, joins and SQL</a><a href="#queues"><b>15</b>Work queues</a><a href="#sdks"><b>16</b>Choose a client</a><a href="#examples"><b>17</b>SDK examples</a><a href="#typescript"><b>18</b>TypeScript</a><a href="#rust"><b>19</b>Rust</a><a href="#binary"><b>20</b>Binary frames</a><a href="#performance"><b>21</b>Performance benchmarks</a><a href="#roadmap"><b>22</b>Release roadmap</a><a href="#console"><b>23</b>Operations Console</a><a href="#screens"><b>24</b>Console walkthrough</a><a href="#configuration"><b>25</b>Broker configuration</a><a href="#monitoring"><b>26</b>Health and metrics</a><a href="#durability"><b>27</b>Durability and restart</a><a href="#clustering"><b>28</b>Replication and failover</a><a href="#incidents"><b>29</b>Troubleshooting</a><a href="#wire"><b>30</b>WebSocket commands</a><a href="#http"><b>31</b>HTTP endpoints</a><a href="#errors"><b>32</b>Error codes</a><a href="#tools"><b>33</b>Tools and verification</a><a href="#about"><b>34</b>About this guide</a></div></section>
+
+<section class="page articlepage" data-key="why-volts" hidden="" id="page-why-volts"><article>
+<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Get started <span>/</span> 01</div>
+<h1 tabindex="-1">Why Volts?</h1>
+<div class="prose"><p class="lead">Real-time state applications usually stitch together a pub/sub broker, a cache or database for snapshots, and custom reconciliation so reconnecting clients and filtered views do not drop or duplicate updates. Volts is one Rust engine that serves atomic snapshot-and-stream subscriptions, server-side filters and views, and journaled replay from a single binary.</p>
+
+<h2 id="why-volts-gap">The gap three separate systems leave<a aria-label="Link to The gap three separate systems leave" class="anchor" href="#why-volts/why-volts-gap">#</a></h2>
+<div class="tablewrap gap-compare" tabindex="0"><table class="gap-compare-table">
+<thead><tr><th>Approach</th><th>What it does well</th><th>What it does not combine</th></tr></thead>
+<tbody>
+<tr><td>Pub/sub broker</td><td data-label="What it does well">Ordered streaming fan-out</td><td data-label="What it does not combine">Atomic <em>snapshot then stream</em> over live filtered state without gaps or races</td></tr>
+<tr><td>Cache or database</td><td data-label="What it does well">Current-state snapshots and queries</td><td data-label="What it does not combine">Sub-10&nbsp;ms p99 delivery across hundreds of thousands of updates per second to many filtered subscribers</td></tr>
+<tr><td>Custom glue</td><td data-label="What it does well">Bridges two stores after the fact</td><td data-label="What it does not combine">Deterministic reconnect: sequence bookmarks that resume without full reloads or duplicate application</td></tr>
+</tbody>
+</table></div>
+<p>Message queues alone do not expose snapshot-then-stream on one subscription. Caches do not give durable, ordered, low-latency fan-out per client filter. General-purpose databases are not tuned for the delivery shape dense trading and operations screens need. Volts targets that combined problem.</p>
+
+<h2 id="why-volts-delivers">What one engine delivers<a aria-label="Link to What one engine delivers" class="anchor" href="#why-volts/why-volts-delivers">#</a></h2>
+<ul>
+<li><strong>Atomic snapshot and live stream.</strong> One subscription runs <code>SNAPSHOT_BEGIN</code> → <code>ROWS</code> → <code>SNAPSHOT_END</code> → ordered deltas with no gap between the image and subsequent changes. See <a href="#subscriptions">Snapshots and streams</a>.</li>
+<li><strong>Filtered fan-out and server-side views.</strong> Each client receives only rows that match its filter or derived view, including joins and grouped projections. On multi-user trading-floor view workloads the project recorded <strong>96–97% wire reduction</strong> with 30–40 users (<a href="#roadmap">release roadmap</a>).</li>
+<li><strong>Deterministic reconnect and replay.</strong> Journaled topics and sequence bookmarks let clients resume after disconnect without reloading entire panels. See <a href="#reconnect">Replay and recovery</a>.</li>
+<li><strong>Single-binary operations.</strong> WebSocket JSON and binary framing, multi-language SDKs, and a built-in operations console on one process. See <a href="#quickstart">Start a local broker</a> and <a href="#console">Operations Console</a>.</li>
+</ul>
+
+<h2 id="why-volts-measured">Evidence from archived benchmarks<a aria-label="Link to Evidence from archived benchmarks" class="anchor" href="#why-volts/why-volts-measured">#</a></h2>
+<p class="ack-boundary"><strong>APPLIED</strong> acknowledges application of the write. Disk sync may still be pending. The figures below measure delivery to subscribers on one host; they are not WAN or GUI rendering guarantees.</p>
+<div class="scoreboard"><div><b>75,778</b><span>Applied publishes/s</span></div><div><b>757,781</b><span>Deliveries/s across ten readers</span></div><div><b>7.556 ms</b><span>p99 delivery latency</span></div></div>
+<p>Four publishers, 128 outstanding writes each, one journaled topic, ten matching subscribers, local WebSockets — details in <a href="#performance">Performance benchmarks</a>.</p>
+
+<h2 id="why-volts-use-cases">Typical use cases<a aria-label="Link to Typical use cases" class="anchor" href="#why-volts/why-volts-use-cases">#</a></h2>
+<ul>
+<li><strong>High-performance trader desktops and live blotters.</strong> Orders, executions, positions, risk limits and live P&amp;L across dense multi-panel screens that must stay consistent after reconnect.</li>
+<li><strong>Real-time operational consoles and work queues.</strong> Live state tables, alerts and durable lease-backed queues where workers claim, extend and acknowledge items.</li>
+<li><strong>Stateful event-driven microservices.</strong> Services that need current keyed state plus ordered change streams without operating separate broker, cache and sync layers.</li>
+</ul>
+
+<h2 id="why-volts-next">Continue from here<a aria-label="Link to Continue from here" class="anchor" href="#why-volts/why-volts-next">#</a></h2>
+<p><a href="#quickstart">Start a local broker</a> · <a href="#concepts">How live state works</a> · <a href="#architecture">System overview</a></p>
+</div>
+
+<div class="pager"><a href="#home"><small>← Previous</small>Real-time messaging and state distribution</a><a href="#quickstart"><small>Next →</small>Start a local broker</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#why-volts/why-volts-gap">The gap three separate systems leave</a><a href="#why-volts/why-volts-delivers">What one engine delivers</a><a href="#why-volts/why-volts-measured">Evidence from archived benchmarks</a><a href="#why-volts/why-volts-use-cases">Typical use cases</a><a href="#why-volts/why-volts-next">Continue from here</a><hr/><a href="#architecture">System map →</a><button class="print-current"><svg aria-hidden="true" fill="none" height="16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" viewBox="0 0 24 24" width="16" xmlns="http://www.w3.org/2000/svg">
+<circle cx="10" cy="10" r="7.25"></circle>
+<path d="m15.2 15.2 6 6M7 8.25h6m-6 3.5h3.5"></path>
+</svg>
+ Print chapter</button></aside></section>
 
 <section class="page articlepage" data-key="quickstart" hidden="" id="page-quickstart"><article>
-<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Get started <span>/</span> 01</div>
+<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Get started <span>/</span> 02</div>
 <h1 tabindex="-1">Start a local broker</h1>
 <div class="prose"><p class="lead">Run a local development broker from the public <a href="https://github.com/etaubman/volts">Volts repository</a>, verify that it is ready, and send one order through the full snapshot and live update cycle. No local toolchain? <a href="#lab">Use the browser playground</a> first.</p><p class="consolejump"><a href="#screens">Explore the console in screenshots</a>   ·   <a href="#performance">Read the performance results</a></p>
 
@@ -131,14 +177,14 @@ Unsubscribed. The filled order remains on the topic.</code></pre></div>
 <p>The playground runs in your browser. The sample client connects to a broker only when you run it separately.</p>
 </blockquote></div>
 
-<div class="pager"><a href="#home"><small>← Previous</small>Real-time messaging and state distribution</a><a href="#first-order"><small>Next →</small>Follow one order</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#quickstart/quickstart-choose-your-starting-point">Choose your starting point</a><a href="#quickstart/quickstart-1-check-the-toolchain">1. Check the toolchain</a><a href="#quickstart/quickstart-2-start-the-server">2. Start the server</a><a href="#quickstart/quickstart-3-verify-both-surfaces">3. Verify both surfaces</a><a href="#quickstart/quickstart-4-inspect-or-stop">4. Inspect or stop</a><hr/><a href="#architecture">System map →</a><button class="print-current"><svg aria-hidden="true" fill="none" height="16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" viewBox="0 0 24 24" width="16" xmlns="http://www.w3.org/2000/svg">
+<div class="pager"><a href="#why-volts"><small>← Previous</small>Why Volts?</a><a href="#first-order"><small>Next →</small>Follow one order</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#quickstart/quickstart-choose-your-starting-point">Choose your starting point</a><a href="#quickstart/quickstart-1-check-the-toolchain">1. Check the toolchain</a><a href="#quickstart/quickstart-2-start-the-server">2. Start the server</a><a href="#quickstart/quickstart-3-verify-both-surfaces">3. Verify both surfaces</a><a href="#quickstart/quickstart-4-inspect-or-stop">4. Inspect or stop</a><hr/><a href="#architecture">System map →</a><button class="print-current"><svg aria-hidden="true" fill="none" height="16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" viewBox="0 0 24 24" width="16" xmlns="http://www.w3.org/2000/svg">
 <circle cx="10" cy="10" r="7.25"></circle>
 <path d="m15.2 15.2 6 6M7 8.25h6m-6 3.5h3.5"></path>
 </svg>
  Print chapter</button></aside></section>
 
 <section class="page articlepage" data-key="first-order" hidden="" id="page-first-order"><article>
-<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Get started <span>/</span> 02</div>
+<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Get started <span>/</span> 03</div>
 <h1 tabindex="-1">Follow one order</h1>
 <div class="prose"><p class="lead">This small Node.js program verifies three distinct outcomes on a disposable broker using just the standard WebSocket API.</p>
 
@@ -218,7 +264,7 @@ assert.equal(String(UPSERT.data.filled), "54000");</code></pre></div>
  Print chapter</button></aside></section>
 
 <section class="page articlepage" data-key="lab" hidden="" id="page-lab"><article>
-<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Get started <span>/</span> 03</div>
+<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Get started <span>/</span> 04</div>
 <h1 tabindex="-1">Playground</h1>
 <div class="prose"><p class="lead">Local simulation in the browser — no broker connection. Walk through a six-step order lifecycle—connect, publish, subscribe, snapshot, partial fill, and final fill—with two subscription views and optional delta updates. Switch between <strong>Working orders</strong> and <strong>All orders</strong>, toggle <strong>Delta updates</strong>, and inspect each wire frame.</p>
 <div class="lab-slot"></div>
@@ -258,7 +304,7 @@ assert.equal(String(UPSERT.data.filled), "54000");</code></pre></div>
  Print chapter</button></aside></section>
 
 <section class="page articlepage" data-key="concepts" hidden="" id="page-concepts"><article>
-<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Get started <span>/</span> 04</div>
+<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Get started <span>/</span> 05</div>
 <h1 tabindex="-1">How live state works</h1>
 <div class="prose"><p class="lead">A Volts topic can answer two different questions at once. Which rows match now, and what changes after that point?</p>
 
@@ -427,7 +473,7 @@ assert.equal(String(UPSERT.data.filled), "54000");</code></pre></div>
 </svg>
  Print chapter</button></aside></section>
 
-<section class="page articlepage" data-key="architecture" hidden="" id="page-architecture"><article><div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Architecture <span>/</span> 05</div><h1 tabindex="-1">How Volts works</h1><div class="prose"><p class="lead">Volts keeps the latest document for each key and sends changes to interested readers. A new reader can start with the current state and stay up to date on the same subscription.</p><div aria-label="Volts system map" class="system-map" role="group">
+<section class="page articlepage" data-key="architecture" hidden="" id="page-architecture"><article><div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Architecture <span>/</span> 06</div><h1 tabindex="-1">How Volts works</h1><div class="prose"><p class="lead">Volts keeps the latest document for each key and sends changes to interested readers. A new reader can start with the current state and stay up to date on the same subscription.</p><div aria-label="Volts system map" class="system-map" role="group">
 <div class="map-head"><span class="caps">System map</span><span>Select a component</span></div>
 <div class="map-row"><button aria-controls="component-detail" aria-pressed="false" class="component" data-component="0"><small>Publish + subscribe</small><b>Applications</b></button><button aria-controls="component-detail" aria-pressed="false" class="component" data-component="1"><small>Browser</small><b>Operations Console</b></button></div>
 <div class="map-row channels"><span>↕ WebSocket</span><span>↕ HTTP + WebSocket</span></div>
@@ -457,7 +503,7 @@ assert.equal(String(UPSERT.data.filled), "54000");</code></pre></div>
 </svg>
  Print chapter</button></aside></section>
 
-<section class="page articlepage" data-key="write-path" hidden="" id="page-write-path"><article><div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Architecture <span>/</span> 06</div><h1 tabindex="-1">Inside a publish</h1><div class="prose"><p class="lead">Follow an order from the publisher’s socket to a committed change. See where Volts checks the write, how competing updates are ordered and what the receipt proves.</p><div class="pathline"><div><small>01</small><strong>Session</strong><span>Authorize</span></div><div><small>02</small><strong>Topic</strong><span>Find engine</span></div><div><small>03</small><strong>Mutation</strong><span>Check and apply</span></div><div><small>04</small><strong>Outputs</strong><span>Reply and deliver</span></div></div>
+<section class="page articlepage" data-key="write-path" hidden="" id="page-write-path"><article><div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Architecture <span>/</span> 07</div><h1 tabindex="-1">Inside a publish</h1><div class="prose"><p class="lead">Follow an order from the publisher’s socket to a committed change. See where Volts checks the write, how competing updates are ordered and what the receipt proves.</p><div class="pathline"><div><small>01</small><strong>Session</strong><span>Authorize</span></div><div><small>02</small><strong>Topic</strong><span>Find engine</span></div><div><small>03</small><strong>Mutation</strong><span>Check and apply</span></div><div><small>04</small><strong>Outputs</strong><span>Reply and deliver</span></div></div>
 <h2 id="write-path-socket">From socket to topic<a aria-label="Link to From socket to topic" class="anchor" href="#write-path/write-path-socket">#</a></h2>
 <p>A client upgrades to a WebSocket, negotiates <code>flux.json.v1</code> and sends <code>HELLO</code>. A successful <code>WELCOME</code> identifies the generation, role and leadership epoch. Check them before submitting work. An echoed capability alone does not establish that the server implements the requested operation.</p>
 <p>The session handles inbound commands, outbound deliveries, heartbeats and changes to authorization or leadership. It checks whether it has consumed 256 operations, 1 MiB or 2 ms of work before yielding for a flush. An individual operation can cross a threshold. These are scheduling checks, not response-time guarantees.</p>
@@ -484,7 +530,7 @@ assert.equal(String(UPSERT.data.filled), "54000");</code></pre></div>
 </svg>
  Print chapter</button></aside></section>
 
-<section class="page articlepage" data-key="read-path" hidden="" id="page-read-path"><article><div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Architecture <span>/</span> 07</div><h1 tabindex="-1">Snapshots and fan-out</h1><div class="prose"><p class="lead">The broker preserves a snapshot at a chosen position while publishers keep writing. It holds newer changes until the starting image is complete.</p>
+<section class="page articlepage" data-key="read-path" hidden="" id="page-read-path"><article><div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Architecture <span>/</span> 08</div><h1 tabindex="-1">Snapshots and fan-out</h1><div class="prose"><p class="lead">The broker preserves a snapshot at a chosen position while publishers keep writing. It holds newer changes until the starting image is complete.</p>
 <h2 id="read-path-cut">What happens during a snapshot<a aria-label="Link to What happens during a snapshot" class="anchor" href="#read-path/read-path-cut">#</a></h2>
 <p>A reader selects <code>P-1048</code> while it is <code>WORKING</code>. The topic is at offset 41. Publishers continue to write while the broker scans. Step through the example to compare the current row, the initial snapshot and what the reader is allowed to display.</p><section aria-label="Snapshot handover example" class="cut-demo"><div class="cut-top"><span class="caps">P-1048   /   Cut 41</span><span id="cut-counter">1 / 7</span></div>
 <div aria-label="Choose a step" class="cut-track" role="group"><button aria-label="Step 1, Snapshot starts" aria-pressed="true" data-point="0">1</button><button aria-label="Step 2, Another key changes" aria-pressed="false" data-point="1">2</button><button aria-label="Step 3, A partial fill arrives" aria-pressed="false" data-point="2">3</button><button aria-label="Step 4, The order completes" aria-pressed="false" data-point="3">4</button><button aria-label="Step 5, The snapshot completes" aria-pressed="false" data-point="4">5</button><button aria-label="Step 6, The held update arrives" aria-pressed="false" data-point="5">6</button><button aria-label="Step 7, The key leaves the filter" aria-pressed="false" data-point="6">7</button></div><div aria-live="polite" class="trace-body"><div class="trace-point" data-step="0"><div class="state-strip"><div><small>Broker · 41</small><b>WORKING · 0 filled</b></div><div><small>Snapshot</small><b>Scanning</b></div><div><small>Reader</small><b>Waiting</b></div></div><span class="trace-code">SNAPSHOT_BEGIN</span><h3>Snapshot starts</h3><p>The broker accepts the subscription at offset 41. The scan has not reached P-1048 yet. The reader builds its snapshot in a staging map.</p></div><div class="trace-point" data-step="1" hidden=""><div class="state-strip"><div><small>Broker · 42</small><b>WORKING · 0 filled</b></div><div><small>Snapshot</small><b>Scanning</b></div><div><small>Reader</small><b>Waiting</b></div></div><span class="trace-code">No matching row</span><h3>Another key changes</h3><p>An unrelated order changes at offset 42. This reader filters by key and receives no row for it. Topic offsets can skip without a delivery gap.</p></div><div class="trace-point" data-step="2" hidden=""><div class="state-strip"><div><small>Broker · 43</small><b>WORKING · 54,000</b></div><div><small>Snapshot</small><b>WORKING · 0 filled</b></div><div><small>Reader</small><b>Waiting</b></div></div><span class="trace-code">ROWS · version 41</span><h3>A partial fill arrives</h3><p>The writer saves P-1048’s image from the cut before replacing it. The snapshot scan reads that earlier image. The new fill waits behind the snapshot.</p></div><div class="trace-point" data-step="3" hidden=""><div class="state-strip"><div><small>Broker · 44</small><b>FILLED · 120,000</b></div><div><small>Snapshot</small><b>WORKING · 0 filled</b></div><div><small>Reader</small><b>Waiting</b></div></div><span class="trace-code">Two changes held</span><h3>The order completes</h3><p>The key is now FILLED at the broker. The snapshot still describes the earlier working row. The broker queues a filter exit behind the partial fill.</p></div><div class="trace-point" data-step="4" hidden=""><div class="state-strip"><div><small>Broker · 44</small><b>FILLED · 120,000</b></div><div><small>Snapshot</small><b>Installed</b></div><div><small>Reader</small><b>WORKING · 0 filled</b></div></div><span class="trace-code">SNAPSHOT_END · cut 41</span><h3>The snapshot completes</h3><p>The reader validates the end marker and swaps the staging map into view. The value is correct as of 41. The two later changes can now follow.</p></div><div class="trace-point" data-step="5" hidden=""><div class="state-strip"><div><small>Broker · 44</small><b>FILLED · 120,000</b></div><div><small>Snapshot</small><b>Complete</b></div><div><small>Reader</small><b>WORKING · 54,000</b></div></div><span class="trace-code">UPSERT · offset 43</span><h3>The held update arrives</h3><p>The working-orders reader receives the partial fill at offset 43. No row was delivered for offset 42, which changed a different key.</p></div><div class="trace-point" data-step="6" hidden=""><div class="state-strip"><div><small>Broker · 44</small><b>FILLED · 120,000</b></div><div><small>Snapshot</small><b>Complete</b></div><div><small>Reader</small><b>Absent from view</b></div></div><span class="trace-code">REMOVE · FILTER_EXIT</span><h3>The key leaves the filter</h3><p>The reader removes P-1048. The broker still holds the completed order at offset 44. Both sides now agree about membership in the working set.</p></div></div><div class="cut-tools"><button class="btn" disabled="" id="earlier">← Back</button><button class="btn primary" id="later">Next step →</button></div></section>
@@ -525,7 +571,7 @@ assert.equal(String(UPSERT.data.filled), "54000");</code></pre></div>
 </tbody></table></div>
 <p>Use this matrix with the <a href="#architecture">architecture traces</a>, <a href="#examples">SDK examples</a>, and operator guides. When a cell reads <strong>Not documented</strong>, plan an isolated measurement before relying on the behavior.</p></div><div class="pager"><a href="#read-path"><small>← Previous</small>Snapshots and fan-out</a><a href="#recovery"><small>Next →</small>Storage and failover</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#guarantees">Summary matrix</a><hr/><a href="#performance">Benchmarks →</a><button class="print-current">Print chapter</button></aside></section>
 
-<section class="page articlepage" data-key="recovery" hidden="" id="page-recovery"><article><div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Architecture <span>/</span> 08</div><h1 tabindex="-1">Storage and failover</h1><div class="prose"><p class="lead">A restart, a subscriber reconnect and a change of primary solve three different problems. Each needs a different record of where processing stopped.</p>
+<section class="page articlepage" data-key="recovery" hidden="" id="page-recovery"><article><div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Architecture <span>/</span> 09</div><h1 tabindex="-1">Storage and failover</h1><div class="prose"><p class="lead">A restart, a subscriber reconnect and a change of primary solve three different problems. Each needs a different record of where processing stopped.</p>
 <h2 id="recovery-positions">Which position matters?<a aria-label="Link to Which position matters?" class="anchor" href="#recovery/recovery-positions">#</a></h2>
 <p>An order reaches offset 50. The broker, operating system, replica and reader can all be at different points. Record both the topic and generation with the offset. A higher number on another topic says nothing about this one.</p>
 <div class="watermarks"><div class="caps">Illustrative positions   /   orders · partition 0</div><div class="wm"><span>Primary applied</span><div class="wm-line"><i class="w50"></i></div><b>50</b></div><div class="wm"><span>Local file written</span><div class="wm-line"><i class="w50"></i></div><b>50</b></div><div class="wm"><span>Local sync complete</span><div class="wm-line"><i class="w48"></i></div><b>48</b></div><div class="wm"><span>Replica written</span><div class="wm-line"><i class="w47"></i></div><b>47</b></div><div class="wm"><span>Reader processed</span><div class="wm-line"><i class="w42"></i></div><b>42</b></div>
@@ -558,7 +604,7 @@ assert.equal(String(UPSERT.data.filled), "54000");</code></pre></div>
  Print chapter</button></aside></section>
 
 <section class="page articlepage" data-key="publishing" hidden="" id="page-publishing"><article>
-<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Messaging <span>/</span> 09</div>
+<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Messaging <span>/</span> 10</div>
 <h1 tabindex="-1">Publish and amend records</h1>
 <div class="prose"><p class="lead">Choose a key that survives the life of a record. Track the outcome of each write separately from the resulting subscriber events.</p>
 
@@ -697,7 +743,7 @@ assert.equal(String(UPSERT.data.filled), "54000");</code></pre></div>
  Print chapter</button></aside></section>
 
 <section class="page articlepage" data-key="subscriptions" hidden="" id="page-subscriptions"><article>
-<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Messaging <span>/</span> 10</div>
+<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Messaging <span>/</span> 11</div>
 <h1 tabindex="-1">Subscribe to current and future state</h1>
 <div class="prose"><p class="lead">Build a consistent local view by taking a snapshot at a known position, then applying changes in delivery order.</p>
 
@@ -902,7 +948,7 @@ assert.equal(String(UPSERT.data.filled), "54000");</code></pre></div>
  Print chapter</button></aside></section>
 
 <section class="page articlepage" data-key="filters" hidden="" id="page-filters"><article>
-<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Messaging <span>/</span> 11</div>
+<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Messaging <span>/</span> 12</div>
 <h1 tabindex="-1">Filter a subscription</h1>
 <div class="prose"><p class="lead">A filter defines which rows belong in a subscriber’s view. It also determines when an update should remove a row from that view.</p>
 
@@ -1077,7 +1123,7 @@ assert.equal(String(UPSERT.data.filled), "54000");</code></pre></div>
  Print chapter</button></aside></section>
 
 <section class="page articlepage" data-key="reconnect" hidden="" id="page-reconnect"><article>
-<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Messaging <span>/</span> 12</div>
+<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Messaging <span>/</span> 13</div>
 <h1 tabindex="-1">Recover a subscription</h1>
 <div class="prose"><p class="lead">Keep a processed position alongside the data it describes so a reconnect can recover missed work without silently skipping it.</p>
 
@@ -1196,7 +1242,7 @@ assert.equal(String(UPSERT.data.filled), "54000");</code></pre></div>
  Print chapter</button></aside></section>
 
 <section class="page articlepage" data-key="views" hidden="" id="page-views"><article>
-<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Messaging <span>/</span> 13</div>
+<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Messaging <span>/</span> 14</div>
 <h1 tabindex="-1">Views, joins and SQL Studio</h1>
 <div class="prose"><p class="lead">Build a desk total and enrich orders with security reference data, then use a bounded admin query to check the underlying keys.</p>
 
@@ -1320,7 +1366,7 @@ assert.equal(String(UPSERT.data.filled), "54000");</code></pre></div>
  Print chapter</button></aside></section>
 
 <section class="page articlepage" data-key="queues" hidden="" id="page-queues"><article>
-<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Messaging <span>/</span> 14</div>
+<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Messaging <span>/</span> 15</div>
 <h1 tabindex="-1">Work queues and dead letters</h1>
 <div class="prose"><p class="lead">Use the queue monitor to inspect work-item counters and the Rust library to exercise claims, retries and acknowledgement rules.</p>
 
@@ -1456,7 +1502,7 @@ cargo<span class="w"> </span>run<span class="w"> </span>--locked<span class="w">
  Print chapter</button></aside></section>
 
 <section class="page articlepage" data-key="sdks" hidden="" id="page-sdks"><article>
-<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Developers <span>/</span> 15</div>
+<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Developers <span>/</span> 16</div>
 <h1 tabindex="-1">Choose a client and check compatibility</h1>
 <div class="prose"><p class="lead">Match the code in your checkout to the job you need it to perform, from a live order subscription to a binary fixture check.</p>
 
@@ -1500,7 +1546,7 @@ mono<span class="w"> </span>target/release/WireConformance.exe</code></pre></div
  Print chapter</button></aside></section>
 
 <section class="page articlepage" data-key="examples" hidden="" id="page-examples"><article>
-<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Developers <span>/</span> 16</div>
+<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Developers <span>/</span> 17</div>
 <h1 tabindex="-1">SDK examples</h1>
 <div class="prose"><p class="lead">Choose a language and a task. Each program runs against a fresh broker and checks what it receives.</p>
 <div class="languages" role="navigation" aria-label="Example language"></div>
@@ -3512,7 +3558,7 @@ try {
 <div class="pager"><a href="#sdks"><small>← Previous</small>Choose a client and check compatibility</a><a href="#typescript"><small>Next →</small>Build a TypeScript subscriber</a></div></article></section>
 
 <section class="page articlepage" data-key="typescript" hidden="" id="page-typescript"><article>
-<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Developers <span>/</span> 17</div>
+<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Developers <span>/</span> 18</div>
 <h1 tabindex="-1">Build a TypeScript subscriber</h1>
 <div class="prose"><p class="lead">Use the local TypeScript client to publish one synthetic order, take a filtered snapshot and prove that the same order changes in the live stream.</p>
 
@@ -3548,7 +3594,7 @@ assert.equal(view.rows.get(key)?.version, seed.offset);</code></pre></div>
  Print chapter</button></aside></section>
 
 <section class="page articlepage" data-key="rust" hidden="" id="page-rust"><article>
-<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Developers <span>/</span> 18</div>
+<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Developers <span>/</span> 19</div>
 <h1 tabindex="-1">Publish and follow changes in Rust</h1>
 <div class="prose"><p class="lead">Use <code>volts_client::failover</code> to open a JSON session, publish an order and match the resulting event to the committed offset.</p>
 
@@ -3623,7 +3669,7 @@ assert.equal(view.rows.get(key)?.version, seed.offset);</code></pre></div>
  Print chapter</button></aside></section>
 
 <section class="page articlepage" data-key="binary" hidden="" id="page-binary"><article>
-<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Developers <span>/</span> 19</div>
+<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Developers <span>/</span> 20</div>
 <h1 tabindex="-1">Decode a binary frame</h1>
 <div class="prose"><p class="lead">Check a decoder against a known Volts frame before using it in a transport adapter.</p>
 
@@ -3739,7 +3785,7 @@ JS</code></pre></div>
  Print chapter</button></aside></section>
 
 <section class="page articlepage" data-key="performance" hidden="" id="page-performance"><article>
-<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Performance <span>/</span> 20</div>
+<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Performance <span>/</span> 21</div>
 <h1 tabindex="-1">Throughput and delivery latency</h1>
 <div class="prose"><p class="lead">How many publishes should a client leave unanswered? A local test with ten subscribers measured both the rate of accepted writes and the time messages took to reach readers.</p><div class="bench-banner"><p class="ack-boundary"><strong>APPLIED</strong> acknowledges application of the write. Disk sync may still be pending. The latency below measures delivery to subscribers.</p><div class="caps">Recorded benchmark   /   23 Dec 2026</div>
 <div class="scoreboard"><div><b>75,778</b><span>Applied publishes/s</span></div><div><b>757,781</b><span>Deliveries/s across ten readers</span></div><div><b>7.556 ms</b><span>p99 delivery latency</span></div></div>
@@ -3775,7 +3821,7 @@ JS</code></pre></div>
  Print chapter</button></aside></section>
 
 <section class="page articlepage" data-key="roadmap" hidden="" id="page-roadmap"><article>
-<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Roadmap <span>/</span> 21</div>
+<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Roadmap <span>/</span> 22</div>
 <h1 tabindex="-1">Release roadmap</h1>
 <div class="prose"><p class="lead">Volts ships at least one pinned weekly tag every week. Each tag includes release notes and reproducible benchmark deltas on the same harnesses, focused on low-latency, high-throughput primitives for real-time trading desktops and live state engines: State-of-the-World (SOW) and live view servers, durable Raft HA, multi-language SDKs, and reproducible benchmarks.</p>
 <p class="consolejump"><a href="https://github.com/etaubman/volts/blob/main/ROADMAP.md">Read ROADMAP.md on GitHub ↗</a>   ·   <a href="#performance">Current benchmark catalog</a></p>
@@ -3812,7 +3858,7 @@ JS</code></pre></div>
  Print chapter</button></aside></section>
 
 <section class="page articlepage" data-key="console" hidden="" id="page-console"><article>
-<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Operate Volts <span>/</span> 22</div>
+<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Operate Volts <span>/</span> 23</div>
 <h1 tabindex="-1">Volts Operations Console</h1>
 <div class="prose"><p class="lead">Follow a single order from its WebSocket message into the current state grid, then check the same order through the admin listener.</p><p class="consolejump"><a class="btn" href="#screens">View 8 console screenshots ↗</a>   <a href="#screens/screens-recreate">Recreate the sample feed</a></p>
 
@@ -3980,7 +4026,7 @@ curl<span class="w"> </span>-fsS<span class="w"> </span>http://127.0.0.1:8080/ad
  Print chapter</button></aside></section>
 
 <section class="page articlepage" data-key="screens" hidden="" id="page-screens"><article>
-<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Operate Volts <span>/</span> 23</div>
+<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Operate Volts <span>/</span> 24</div>
 <h1 tabindex="-1">Console walkthrough</h1>
 <div class="prose"><p class="lead">Follow a synthetic order through the running console. Select any screenshot to enlarge it, view it at actual size or save the full 1920 × 1280 PNG.</p><div class="visit"><div class="caps">Dark mode   /   8 screens</div>
 <p>Captured from the Volts web console connected to a local development broker. Orders, prices and desks are synthetic. Counters reflect separate moments during two demonstration runs.</p>
@@ -4109,7 +4155,7 @@ try {
  Print chapter</button></aside></section>
 
 <section class="page articlepage" data-key="configuration" hidden="" id="page-configuration"><article>
-<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Operate Volts <span>/</span> 24</div>
+<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Operate Volts <span>/</span> 25</div>
 <h1 tabindex="-1">Configure the broker</h1>
 <div class="prose"><p class="lead">Choose a launch mode, set the two listeners explicitly and check the resulting process before connecting clients.</p>
 
@@ -4326,7 +4372,7 @@ curl<span class="w"> </span>-fsS<span class="w"> </span><span class="s2">"</span
  Print chapter</button></aside></section>
 
 <section class="page articlepage" data-key="monitoring" hidden="" id="page-monitoring"><article>
-<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Operate Volts <span>/</span> 25</div>
+<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Operate Volts <span>/</span> 26</div>
 <h1 tabindex="-1">Read broker health and activity</h1>
 <div class="prose"><p class="lead">Follow one publish from the process probes through the topic, its current rows and the queues feeding subscribers.</p><p class="consolejump"><a href="#screens/screens-metrics">See the metrics panel</a>   ·   <a href="#performance">View measured latency and throughput</a></p>
 
@@ -4506,7 +4552,7 @@ jq<span class="w"> </span>-n<span class="w"> </span>--argjson<span class="w"> </
  Print chapter</button></aside></section>
 
 <section class="page articlepage" data-key="durability" hidden="" id="page-durability"><article>
-<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Operate Volts <span>/</span> 26</div>
+<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Operate Volts <span>/</span> 27</div>
 <h1 tabindex="-1">Keep state across restarts</h1>
 <div class="prose"><p class="lead">Run a controlled restart, compare a recovered row with its publish receipt and verify a copy of the data before relying on it.</p>
 
@@ -4628,7 +4674,7 @@ curl<span class="w"> </span>-fsS<span class="w"> </span><span class="s2">"</span
  Print chapter</button></aside></section>
 
 <section class="page articlepage" data-key="clustering" hidden="" id="page-clustering"><article>
-<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Operate Volts <span>/</span> 27</div>
+<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Operate Volts <span>/</span> 28</div>
 <h1 tabindex="-1">Replicate a broker and rehearse failover</h1>
 <div class="prose"><p class="lead">Set up a primary and a replica on one machine, prove that a specific offset arrived and promote the replica in an isolated exercise.</p>
 
@@ -4761,7 +4807,7 @@ curl<span class="w"> </span>-fsS<span class="w"> </span>-X<span class="w"> </spa
  Print chapter</button></aside></section>
 
 <section class="page articlepage" data-key="incidents" hidden="" id="page-incidents"><article>
-<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Operate Volts <span>/</span> 28</div>
+<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Operate Volts <span>/</span> 29</div>
 <h1 tabindex="-1">Troubleshoot a running system</h1>
 <div class="prose"><p class="lead">Identify the first point where the observed state diverges from the expected state, then retest that point after each change.</p>
 
@@ -4942,7 +4988,7 @@ curl<span class="w"> </span>-fsSG<span class="w"> </span><span class="s2">"</spa
  Print chapter</button></aside></section>
 
 <section class="page articlepage" data-key="wire" hidden="" id="page-wire"><article>
-<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reference <span>/</span> 29</div>
+<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reference <span>/</span> 30</div>
 <h1 tabindex="-1">WebSocket command reference</h1>
 <div class="prose"><p class="lead">This reference covers the standalone Volts JSON listener, including commands dispatched separately from the basic command parser.</p>
 
@@ -5162,7 +5208,7 @@ curl<span class="w"> </span>-fsSG<span class="w"> </span><span class="s2">"</spa
  Print chapter</button></aside></section>
 
 <section class="page articlepage" data-key="http" hidden="" id="page-http"><article>
-<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reference <span>/</span> 30</div>
+<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reference <span>/</span> 31</div>
 <h1 tabindex="-1">HTTP endpoint reference</h1>
 <div class="prose"><p class="lead">Look up the broker's 37 admin-listener routes and the separate client WebSocket upgrade, including the reads that can open a topic or advance a sampling interval.</p>
 
@@ -5494,7 +5540,7 @@ curl<span class="w"> </span>-fsSG<span class="w"> </span><span class="s2">"</spa
  Print chapter</button></aside></section>
 
 <section class="page articlepage" data-key="errors" hidden="" id="page-errors"><article>
-<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reference <span>/</span> 31</div>
+<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reference <span>/</span> 32</div>
 <h1 tabindex="-1">Errors and acknowledgements</h1>
 <div class="prose"><p class="lead">Decide whether a failure affected the connection, a single write or the subscriber’s local copy before choosing a recovery action.</p>
 
@@ -5556,7 +5602,7 @@ curl<span class="w"> </span>-fsSG<span class="w"> </span><span class="s2">"</spa
  Print chapter</button></aside></section>
 
 <section class="page articlepage" data-key="tools" hidden="" id="page-tools"><article>
-<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reference <span>/</span> 32</div>
+<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reference <span>/</span> 33</div>
 <h1 tabindex="-1">Generate data and verify an integration</h1>
 <div class="prose"><p class="lead">Use reproducible fixtures to check your code, then test a real subscriber against an isolated development broker.</p>
 
@@ -5680,7 +5726,7 @@ cargo<span class="w"> </span>run<span class="w"> </span>--locked<span class="w">
  Print chapter</button></aside></section>
 
 
-<section class="page articlepage" data-key="about" hidden="" id="page-about"><article><div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reference <span>/</span> 33</div><h1 tabindex="-1">About this guide</h1><div class="prose"><p class="lead">A field guide to Volts JSON v1 for application developers and broker operators.</p>
+<section class="page articlepage" data-key="about" hidden="" id="page-about"><article><div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reference <span>/</span> 34</div><h1 tabindex="-1">About this guide</h1><div class="prose"><p class="lead">A field guide to Volts JSON v1 for application developers and broker operators.</p>
 
 <h2 id="about-use">How to use the guide<a aria-label="Link to How to use the guide" class="anchor" href="#about/about-use">#</a></h2><p>Use <strong>Ctrl K</strong>, <strong>⌘ K</strong> or the slash key to search chapters, commands and error messages. Select Print to save the current chapter or the full guide. Each chapter and section has a shareable address.</p>
 <p>The <a href="#architecture">system map</a>, <a href="#lab">playground</a>, filter builder and snapshot exercise run locally in the browser. The console walkthrough contains eight 1920 × 1280 screenshots from an isolated development broker with synthetic orders. The site never connects to a broker.</p>
@@ -5977,7 +6023,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 </svg>
  Print chapter</button></aside></section><footer>Volts   /   User guide <span>JSON v1   ·   Volts</span></footer></main>
 <dialog aria-label="Guide search" id="find"><div class="qline"><input aria-label="Search text" autocomplete="off" id="q" placeholder="Search topics, code or error messages…" type="search"/><button class="dismiss">Esc</button></div><div id="results"></div><div class="hint">↑ ↓ Navigate   ·   Enter to open</div></dialog>
-<dialog id="printer"><div class="qline"><strong>Print or save as PDF</strong><button class="dismiss">Close</button></div><button class="print-current">Current page <span>→</span></button><button id="printall">Full guide · 33 chapters <span>→</span></button></dialog>
+<dialog id="printer"><div class="qline"><strong>Print or save as PDF</strong><button class="dismiss">Close</button></div><button class="print-current">Current page <span>→</span></button><button id="printall">Full guide · 34 chapters <span>→</span></button></dialog>
 <dialog aria-labelledby="svtitle" id="screenview"><div class="svtop"><div><small id="svcount"></small><strong id="svtitle"></strong></div><div class="svtools"><button aria-label="Previous screenshot" id="svprev">←</button><button aria-label="Next screenshot" id="svnext">→</button><button aria-label="Toggle actual pixels" id="svzoom">1:1</button><a download="" id="svfile">Save PNG</a><button aria-label="Close screenshot viewer" autofocus="" class="dismiss">Close ×</button></div></div><div class="svstage" tabindex="0"><img alt="" height="1280" hidden width="1920"/></div><div class="svfoot"></div></dialog><dialog class="ai-dialog" id="ai-dialog" role="dialog" aria-modal="true" aria-labelledby="ai-title"><div class="qline"><strong id="ai-title">Use Volts with AI</strong><button class="dismiss" id="ai-close" type="button" aria-label="Close">Esc</button></div><div class="ai-body"><p class="ai-intro">Give your AI assistant the whole Volts User Guide as clean Markdown, so it can help you start a broker, build a client or operate Volts.</p>
 <section class="ai-option"><h3><span>01</span>Copy AI prompt</h3><p>Paste this starter prompt into ChatGPT, Claude, Cursor or another assistant that can open links.</p><pre class="ai-prompt" id="ai-prompt"></pre><div class="ai-actions"><button class="btn primary" id="ai-copy-prompt" type="button">Copy AI prompt</button></div></section>
 <section class="ai-option"><h3><span>02</span>Copy full guide (Markdown)</h3><p id="ai-size">Full guide: Markdown export of every chapter.</p><p>For assistants without web access, or to paste into Cursor, Claude or ChatGPT.</p><div class="ai-actions"><button class="btn primary" id="ai-copy-full" type="button">Copy full guide</button></div></section>
