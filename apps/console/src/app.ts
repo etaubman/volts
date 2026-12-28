@@ -249,6 +249,7 @@ export function bootConsole(): void {
   let overviewTopicKbdIndex = -1;
   let overviewTapeKbdIndex = -1;
   let lastClusterRaw: Record<string, unknown> = { cluster: "disabled" };
+  let clusterPollOk = true;
   let brokerSessionStarted = Date.now();
   let overviewTopicSortKey: keyof OverviewTopicRow = "msgps";
   let overviewTopicSortDir: SortDir = "desc";
@@ -309,6 +310,7 @@ export function bootConsole(): void {
     metricsText = "";
     lastMonitor = null;
     lastClusterRaw = { cluster: "disabled" };
+    clusterPollOk = true;
     adminPathOk = false;
     metricsPathOk = false;
     lastAdminOkAt = null;
@@ -898,6 +900,7 @@ export function bootConsole(): void {
       monitor: lastMonitor,
       uptimeSec,
       paths: brokerPathHealth(),
+      clusterPollOk,
     });
     clusterHealth.innerHTML = renderClusterTopologyHtml(vm);
   }
@@ -1380,28 +1383,53 @@ export function bootConsole(): void {
   async function refreshAdminPanels(): Promise<void> {
     try {
       const init = adminFetchInit();
-      const [policy, queues, diag, cluster] = await Promise.all([
+      const [policyR, queuesR, diagR, clusterR] = await Promise.allSettled([
         fetch(adminUrl("/admin/v1/policy"), init).then((r) => readJsonResponse(r)),
         fetch(adminUrl("/admin/v1/queues"), init).then((r) => readJsonResponse(r)),
         fetch(adminUrl("/admin/v1/diagnostics"), init).then((r) => readJsonResponse(r)),
         fetch(adminUrl("/admin/v1/cluster"), init).then((r) => readJsonResponse(r)),
       ]);
-      adminPathOk = true;
-      lastAdminOkAt = Date.now();
-      policyEl.textContent = JSON.stringify({ policy, audit_hint: "GET /admin/v1/audit" }, null, 2);
-      paintQueueTable(queues as Record<string, unknown>);
-      diagnosticsEl.textContent = JSON.stringify(diag, null, 2);
-      lastClusterRaw = cluster as Record<string, unknown>;
+      if (
+        policyR.status === "rejected" &&
+        queuesR.status === "rejected" &&
+        diagR.status === "rejected" &&
+        clusterR.status === "rejected"
+      ) {
+        throw policyR.reason;
+      }
+      if (policyR.status === "fulfilled") {
+        adminPathOk = true;
+        lastAdminOkAt = Date.now();
+        const policy = policyR.value;
+        policyEl.textContent = JSON.stringify(
+          { policy, audit_hint: "GET /admin/v1/audit" },
+          null,
+          2,
+        );
+        envPill.textContent = String((policy as Record<string, unknown>).profile ?? "dev").replace(
+          /.*::/,
+          "",
+        );
+      }
+      if (queuesR.status === "fulfilled") {
+        paintQueueTable(queuesR.value as Record<string, unknown>);
+      }
+      if (diagR.status === "fulfilled") {
+        diagnosticsEl.textContent = JSON.stringify(diagR.value, null, 2);
+      }
+      if (clusterR.status === "fulfilled") {
+        clusterPollOk = true;
+        lastClusterRaw = clusterR.value as Record<string, unknown>;
+      } else {
+        clusterPollOk = false;
+      }
       paintClusterTopology();
-      envPill.textContent = String((policy as Record<string, unknown>).profile ?? "dev").replace(
-        /.*::/,
-        "",
-      );
     } catch (e) {
       if ((e as Error).name === "AbortError") {
         return;
       }
       adminPathOk = false;
+      clusterPollOk = false;
       policyEl.textContent = "admin unavailable — start volts-broker admin listener";
       paintClusterTopology();
     }
