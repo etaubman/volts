@@ -9,6 +9,7 @@
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <Compile Include="../BinaryWire.cs" />
+    <Compile Include="../StrictWireJson.cs" />
     <Compile Include="../WireConformance.cs" />
     <Compile Include="../WireFixtureHarness.cs" />
     <ProjectReference Include="../Volts/Volts.csproj" />

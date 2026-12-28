@@ -23,7 +23,8 @@
         "op": "WELCOME",
         "sessionId": "bin-fixture",
         "version": 1
-      }
+      },
+      "payloadWire": "{\"op\":\"WELCOME\",\"version\":1,\"sessionId\":\"bin-fixture\",\"limits\":{\"maxFrameBytes\":1048576}}"
     },
     {
       "expect": "complete",
@@ -48,7 +49,8 @@
         "versions": [
           1
         ]
-      }
+      },
+      "payloadWire": "{\"op\":\"HELLO\",\"rid\":\"1\",\"versions\":[1],\"client\":\"p02-fixture\"}"
     },
     {
       "expect": "complete",
@@ -75,7 +77,8 @@
         "op": "PUBLISH",
         "rid": "pub-1",
         "topic": "orders"
-      }
+      },
+      "payloadWire": "{\"op\":\"PUBLISH\",\"rid\":\"pub-1\",\"topic\":\"orders\",\"key\":\"a\\\"b\\\\u0000c\",\"data\":{\"qty\":0,\"label\":\"\u6771\u4eac\"}}"
     },
     {
       "expect": "complete",
@@ -98,7 +101,8 @@
         "offset": "9007199254740993",
         "op": "ACK",
         "rid": "pub-1"
-      }
+      },
+      "payloadWire": "{\"op\":\"ACK\",\"rid\":\"pub-1\",\"offset\":\"9007199254740993\",\"level\":\"APPLIED\"}"
     },
     {
       "expect": "complete",
@@ -120,7 +124,8 @@
         "op": "ROWS",
         "rows": [],
         "sid": "s1"
-      }
+      },
+      "payloadWire": "{\"op\":\"ROWS\",\"sid\":\"s1\",\"rows\":[]}"
     },
     {
       "expect": "complete",
@@ -143,7 +148,8 @@
         "op": "ERROR",
         "retryable": false,
         "rid": "1"
-      }
+      },
+      "payloadWire": "{\"op\":\"ERROR\",\"rid\":\"1\",\"code\":\"UNSUPPORTED_VERSION\",\"retryable\":false}"
     },
     {
       "expect": "complete",
@@ -177,7 +183,8 @@
         "op": "WELCOME",
         "sessionId": "ext",
         "version": 1
-      }
+      },
+      "payloadWire": "{\"op\":\"WELCOME\",\"version\":1,\"sessionId\":\"ext\",\"limits\":{\"maxFrameBytes\":65536}}"
     },
     {
       "expect": "complete",
@@ -199,21 +206,68 @@
         "op": "WELCOME",
         "sessionId": "max",
         "version": 1
-      }
+      },
+      "payloadWire": "{\"op\":\"WELCOME\",\"version\":1,\"sessionId\":\"max\"}"
     },
     {
       "expect": "complete",
       "file": "bin/valid/concat_two_welcome.bin",
-      "frames": 2,
-      "id": "concat_two_welcome",
-      "payload": {
-        "limits": {
-          "maxFrameBytes": 1048576
+      "frameDetails": [
+        {
+          "expect": "complete",
+          "extensions": [],
+          "file": "bin/valid/welcome_golden.bin",
+          "header": {
+            "command": 2,
+            "correlation": "42",
+            "flags": 0,
+            "ingestNs": "9007199254740993",
+            "major": 1,
+            "sourceOffset": "0",
+            "subHandle": 0,
+            "topicHandle": 1,
+            "totalLen": 133
+          },
+          "id": "welcome_golden",
+          "payload": {
+            "limits": {
+              "maxFrameBytes": 1048576
+            },
+            "op": "WELCOME",
+            "sessionId": "bin-fixture",
+            "version": 1
+          },
+          "payloadWire": "{\"op\":\"WELCOME\",\"version\":1,\"sessionId\":\"bin-fixture\",\"limits\":{\"maxFrameBytes\":1048576}}"
         },
-        "op": "WELCOME",
-        "sessionId": "bin-fixture",
-        "version": 1
-      }
+        {
+          "expect": "complete",
+          "extensions": [],
+          "file": "bin/valid/welcome_golden.bin",
+          "header": {
+            "command": 2,
+            "correlation": "42",
+            "flags": 0,
+            "ingestNs": "9007199254740993",
+            "major": 1,
+            "sourceOffset": "0",
+            "subHandle": 0,
+            "topicHandle": 1,
+            "totalLen": 133
+          },
+          "id": "welcome_golden",
+          "payload": {
+            "limits": {
+              "maxFrameBytes": 1048576
+            },
+            "op": "WELCOME",
+            "sessionId": "bin-fixture",
+            "version": 1
+          },
+          "payloadWire": "{\"op\":\"WELCOME\",\"version\":1,\"sessionId\":\"bin-fixture\",\"limits\":{\"maxFrameBytes\":1048576}}"
+        }
+      ],
+      "frames": 2,
+      "id": "concat_two_welcome"
     },
     {
       "code": "TOO_SHORT",
@@ -324,6 +378,335 @@
       "expect": "error",
       "file": "bin/reject/payload_embedded_nul.bin",
       "id": "payload_embedded_nul"
+    },
+    {
+      "code": "INVALID_JSON",
+      "expect": "error",
+      "file": "bin/reject/json_trailing_comma.bin",
+      "id": "json_trailing_comma"
+    },
+    {
+      "code": "INVALID_JSON",
+      "expect": "error",
+      "file": "bin/reject/json_missing_comma.bin",
+      "id": "json_missing_comma"
+    },
+    {
+      "code": "INVALID_JSON",
+      "expect": "error",
+      "file": "bin/reject/json_invalid_escape.bin",
+      "id": "json_invalid_escape"
+    },
+    {
+      "code": "INVALID_JSON",
+      "expect": "error",
+      "file": "bin/reject/json_bareword_value.bin",
+      "id": "json_bareword_value"
+    },
+    {
+      "code": "INVALID_JSON",
+      "expect": "error",
+      "file": "bin/reject/json_trailing_junk.bin",
+      "id": "json_trailing_junk"
+    },
+    {
+      "code": "INVALID_JSON",
+      "expect": "error",
+      "file": "bin/reject/json_array_top_level.bin",
+      "id": "json_array_top_level"
+    },
+    {
+      "code": "INVALID_JSON",
+      "expect": "error",
+      "file": "bin/reject/json_duplicate_keys.bin",
+      "id": "json_duplicate_keys"
+    },
+    {
+      "code": "FIELD_REQUIRED",
+      "expect": "error",
+      "file": "bin/reject/publish_nested_rid_spoof.bin",
+      "id": "publish_nested_rid_spoof",
+      "note": "rid only inside data object"
+    },
+    {
+      "code": "INVALID_JSON",
+      "expect": "error",
+      "file": "bin/reject/hello_rid_wrong_type.bin",
+      "id": "hello_rid_wrong_type"
+    },
+    {
+      "code": "INVALID_JSON",
+      "expect": "error",
+      "file": "bin/reject/publish_topic_wrong_type.bin",
+      "id": "publish_topic_wrong_type"
+    },
+    {
+      "code": "FIELD_REQUIRED",
+      "expect": "error",
+      "file": "bin/reject/rows_missing_rows.bin",
+      "id": "rows_missing_rows"
+    },
+    {
+      "expect": "complete",
+      "extensions": [],
+      "file": "bin/valid/welcome_string_with_keylike_escape.bin",
+      "header": {
+        "command": 2,
+        "correlation": "0",
+        "flags": 0,
+        "ingestNs": "0",
+        "major": 1,
+        "sourceOffset": "0",
+        "subHandle": 0,
+        "topicHandle": 0,
+        "totalLen": 149
+      },
+      "id": "welcome_string_with_keylike_escape",
+      "payload": {
+        "limits": {
+          "maxFrameBytes": 65536
+        },
+        "op": "WELCOME",
+        "sessionId": "text \"rid\":\"spoof\" inside",
+        "version": 1
+      },
+      "payloadWire": "{\"op\":\"WELCOME\",\"version\":1,\"sessionId\":\"text \\\"rid\\\":\\\"spoof\\\" inside\",\"limits\":{\"maxFrameBytes\":65536}}"
+    },
+    {
+      "expect": "complete",
+      "extensions": [],
+      "file": "bin/valid/hello_whitespace_padded_json.bin",
+      "header": {
+        "command": 1,
+        "correlation": "0",
+        "flags": 0,
+        "ingestNs": "0",
+        "major": 1,
+        "sourceOffset": "0",
+        "subHandle": 0,
+        "topicHandle": 0,
+        "totalLen": 107
+      },
+      "id": "hello_whitespace_padded_json",
+      "payload": {
+        "client": "ws",
+        "op": "HELLO",
+        "rid": "pad",
+        "versions": [
+          1
+        ]
+      },
+      "payloadWire": "  \t\r\n{\"op\":\"HELLO\",\"rid\":\"pad\",\"versions\":[1],\"client\":\"ws\"}\n  "
+    },
+    {
+      "code": "INVALID_UTF8",
+      "expect": "error",
+      "file": "bin/reject/utf8_overlong_nul.bin",
+      "id": "utf8_overlong_nul"
+    },
+    {
+      "code": "INVALID_UTF8",
+      "expect": "error",
+      "file": "bin/reject/utf8_lone_surrogate.bin",
+      "id": "utf8_lone_surrogate"
+    },
+    {
+      "code": "INVALID_UTF8",
+      "expect": "error",
+      "file": "bin/reject/utf8_above_unicode_max.bin",
+      "id": "utf8_above_unicode_max"
+    },
+    {
+      "expect": "complete",
+      "extensions": [],
+      "file": "bin/valid/publish_large_payload.bin",
+      "header": {
+        "command": 10,
+        "correlation": "99",
+        "flags": 0,
+        "ingestNs": "0",
+        "major": 1,
+        "sourceOffset": "0",
+        "subHandle": 0,
+        "topicHandle": 0,
+        "totalLen": 4519
+      },
+      "id": "publish_large_payload",
+      "payload": {
+        "data": {
+          "blob": "ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ"
+        },
+        "key": "k0",
+        "op": "PUBLISH",
+        "rid": "large",
+        "topic": "bulk"
+      },
+      "payloadWire": "{\"op\":\"PUBLISH\",\"rid\":\"large\",\"topic\":\"bulk\",\"key\":\"k0\",\"data\":{\"blob\":\"ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ\"}}"
+    },
+    {
+      "expect": "complete",
+      "extensions": [
+        {
+          "type": 1,
+          "valueHex": "a101"
+        },
+        {
+          "type": 2,
+          "valueHex": "a202"
+        },
+        {
+          "type": 3,
+          "valueHex": "a303"
+        },
+        {
+          "type": 4,
+          "valueHex": "a404"
+        },
+        {
+          "type": 5,
+          "valueHex": "a505"
+        },
+        {
+          "type": 6,
+          "valueHex": "a606"
+        },
+        {
+          "type": 7,
+          "valueHex": "a707"
+        },
+        {
+          "type": 8,
+          "valueHex": "a808"
+        },
+        {
+          "type": 9,
+          "valueHex": "a909"
+        },
+        {
+          "type": 10,
+          "valueHex": "aa0a"
+        }
+      ],
+      "file": "bin/valid/welcome_ten_extensions.bin",
+      "header": {
+        "command": 2,
+        "correlation": "10",
+        "flags": 0,
+        "ingestNs": "0",
+        "major": 1,
+        "sourceOffset": "0",
+        "subHandle": 0,
+        "topicHandle": 0,
+        "totalLen": 189
+      },
+      "id": "welcome_ten_extensions",
+      "payload": {
+        "limits": {
+          "maxFrameBytes": 1048576
+        },
+        "op": "WELCOME",
+        "sessionId": "ten-ext",
+        "version": 1
+      },
+      "payloadWire": "{\"op\":\"WELCOME\",\"version\":1,\"sessionId\":\"ten-ext\",\"limits\":{\"maxFrameBytes\":1048576}}"
+    },
+    {
+      "expect": "complete",
+      "file": "bin/valid/concat_two_mixed_extensions.bin",
+      "frameDetails": [
+        {
+          "expect": "complete",
+          "extensions": [
+            {
+              "type": 1,
+              "valueHex": "01"
+            }
+          ],
+          "file": "bin/valid/_a.bin",
+          "header": {
+            "command": 2,
+            "correlation": "1",
+            "flags": 0,
+            "ingestNs": "0",
+            "major": 1,
+            "sourceOffset": "0",
+            "subHandle": 0,
+            "topicHandle": 0,
+            "totalLen": 132
+          },
+          "id": "_a",
+          "payload": {
+            "limits": {
+              "maxFrameBytes": 4096
+            },
+            "op": "WELCOME",
+            "sessionId": "concat-a",
+            "version": 1
+          },
+          "payloadWire": "{\"op\":\"WELCOME\",\"version\":1,\"sessionId\":\"concat-a\",\"limits\":{\"maxFrameBytes\":4096}}"
+        },
+        {
+          "expect": "complete",
+          "extensions": [
+            {
+              "type": 2,
+              "valueHex": "0203"
+            },
+            {
+              "type": 32770,
+              "valueHex": "73696e676c652d62"
+            }
+          ],
+          "file": "bin/valid/_b.bin",
+          "header": {
+            "command": 2,
+            "correlation": "2",
+            "flags": 0,
+            "ingestNs": "0",
+            "major": 1,
+            "sourceOffset": "0",
+            "subHandle": 0,
+            "topicHandle": 0,
+            "totalLen": 145
+          },
+          "id": "_b",
+          "payload": {
+            "limits": {
+              "maxFrameBytes": 8192
+            },
+            "op": "WELCOME",
+            "sessionId": "concat-b",
+            "version": 1
+          },
+          "payloadWire": "{\"op\":\"WELCOME\",\"version\":1,\"sessionId\":\"concat-b\",\"limits\":{\"maxFrameBytes\":8192}}"
+        }
+      ],
+      "frames": 2,
+      "id": "concat_two_mixed_extensions"
+    },
+    {
+      "code": "FIELD_BOUNDARY",
+      "expect": "error",
+      "file": "bin/reject/publish_topic_520_chars.bin",
+      "id": "publish_topic_520_chars"
+    },
+    {
+      "code": "FIELD_BOUNDARY",
+      "expect": "error",
+      "file": "bin/reject/publish_empty_rid.bin",
+      "id": "publish_empty_rid"
+    },
+    {
+      "code": "FIELD_BOUNDARY",
+      "expect": "error",
+      "file": "bin/reject/publish_empty_topic.bin",
+      "id": "publish_empty_topic"
+    },
+    {
+      "code": "FIELD_BOUNDARY",
+      "expect": "error",
+      "file": "bin/reject/payload_over_max_bytes.bin",
+      "id": "payload_over_max_bytes"
     }
   ],
   "protocol": "flux.bin.v1",

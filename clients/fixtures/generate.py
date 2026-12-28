@@ -127,9 +127,14 @@ def valid_case(
     sub_handle: int = 0,
     source_offset: int = 0,
     extensions: list[tuple[int, bytes]] | None = None,
+    payload_bytes: bytes | None = None,
 ) -> Case:
     cmd = COMMANDS[op]
-    payload = json.dumps(payload_obj, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    payload = (
+        payload_bytes
+        if payload_bytes is not None
+        else json.dumps(payload_obj, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    )
     frame = encode_frame(
         cmd,
         flags=flags,
@@ -159,8 +164,22 @@ def valid_case(
             {"type": ty, "valueHex": val.hex()} for ty, val in (extensions or [])
         ],
         "payload": payload_obj,
+        "payloadWire": payload.decode("utf-8"),
     }
     return Case(f"valid/{name}.bin", frame, meta)
+
+
+def reject_payload_frame(
+    name: str,
+    op: str,
+    payload: bytes,
+    code: str,
+    *,
+    note: str = "",
+) -> Case:
+    cmd = COMMANDS[op]
+    data = encode_frame(cmd, payload=payload)
+    return reject_case(name, data, code, note=note)
 
 
 def reject_case(name: str, data: bytes, code: str, *, note: str = "") -> Case:
@@ -299,7 +318,7 @@ def build_cases() -> list[Case]:
                 "file": "bin/valid/concat_two_welcome.bin",
                 "expect": "complete",
                 "frames": 2,
-                "payload": cases[0].meta["payload"],
+                "frameDetails": [cases[0].meta, cases[0].meta],
             },
         )
     )
@@ -416,6 +435,303 @@ def build_cases() -> list[Case]:
     )
     cases.append(reject_case("payload_embedded_nul", embedded_nul, "INVALID_UTF8"))
 
+    # --- strict JSON rejects ---
+    cases.append(
+        reject_payload_frame(
+            "json_trailing_comma",
+            "WELCOME",
+            b'{"op":"WELCOME","version":1,"sessionId":"x","limits":{"maxFrameBytes":1},}',
+            "INVALID_JSON",
+        )
+    )
+    cases.append(
+        reject_payload_frame(
+            "json_missing_comma",
+            "WELCOME",
+            b'{"op":"WELCOME","version":1 "sessionId":"x","limits":{"maxFrameBytes":1}}',
+            "INVALID_JSON",
+        )
+    )
+    cases.append(
+        reject_payload_frame(
+            "json_invalid_escape",
+            "WELCOME",
+            b'{"op":"WELCOME","version":1,"sessionId":"\\q","limits":{"maxFrameBytes":1}}',
+            "INVALID_JSON",
+        )
+    )
+    cases.append(
+        reject_payload_frame(
+            "json_bareword_value",
+            "WELCOME",
+            b'{"op":abc,"version":1,"sessionId":"x","limits":{"maxFrameBytes":1}}',
+            "INVALID_JSON",
+        )
+    )
+    cases.append(
+        reject_payload_frame(
+            "json_trailing_junk",
+            "WELCOME",
+            b'{"op":"WELCOME","version":1,"sessionId":"x","limits":{"maxFrameBytes":1}} extra',
+            "INVALID_JSON",
+        )
+    )
+    cases.append(
+        reject_payload_frame(
+            "json_array_top_level",
+            "WELCOME",
+            b'[1,2,3]',
+            "INVALID_JSON",
+        )
+    )
+    cases.append(
+        reject_payload_frame(
+            "json_duplicate_keys",
+            "WELCOME",
+            b'{"op":"WELCOME","op":"HELLO","version":1,"sessionId":"x","limits":{"maxFrameBytes":1}}',
+            "INVALID_JSON",
+        )
+    )
+
+    # --- nested spoofing / wrong types / ROWS shape ---
+    cases.append(
+        reject_payload_frame(
+            "publish_nested_rid_spoof",
+            "PUBLISH",
+            json.dumps(
+                {
+                    "op": "PUBLISH",
+                    "topic": "t",
+                    "key": "k",
+                    "data": {"rid": "nested", "payload": 1},
+                },
+                separators=(",", ":"),
+            ).encode(),
+            "FIELD_REQUIRED",
+            note="rid only inside data object",
+        )
+    )
+    cases.append(
+        reject_payload_frame(
+            "hello_rid_wrong_type",
+            "HELLO",
+            b'{"op":"HELLO","rid":99,"versions":[1]}',
+            "INVALID_JSON",
+        )
+    )
+    cases.append(
+        reject_payload_frame(
+            "publish_topic_wrong_type",
+            "PUBLISH",
+            b'{"op":"PUBLISH","rid":"1","topic":123,"key":"k","data":{}}',
+            "INVALID_JSON",
+        )
+    )
+    cases.append(
+        reject_payload_frame(
+            "rows_missing_rows",
+            "ROWS",
+            b'{"op":"ROWS","sid":"s1"}',
+            "FIELD_REQUIRED",
+        )
+    )
+
+    # --- valid JSON edge cases ---
+    cases.append(
+        valid_case(
+            "welcome_string_with_keylike_escape",
+            "WELCOME",
+            {
+                "op": "WELCOME",
+                "version": 1,
+                "sessionId": 'text \"rid\":\"spoof\" inside',
+                "limits": {"maxFrameBytes": 65536},
+            },
+        )
+    )
+    hello_inner = json.dumps(
+        {"op": "HELLO", "rid": "pad", "versions": [1], "client": "ws"},
+        separators=(",", ":"),
+    ).encode("utf-8")
+    cases.append(
+        valid_case(
+            "hello_whitespace_padded_json",
+            "HELLO",
+            {"op": "HELLO", "rid": "pad", "versions": [1], "client": "ws"},
+            payload_bytes=b"  \t\r\n" + hello_inner + b"\n  ",
+        )
+    )
+
+    # --- invalid UTF-8 sequences (RFC 3629) in payload ---
+    welcome_prefix = b'{"op":"WELCOME","version":1,"sessionId":"'
+    welcome_suffix = b'","limits":{"maxFrameBytes":1}}'
+    cases.append(
+        reject_payload_frame(
+            "utf8_overlong_nul",
+            "WELCOME",
+            welcome_prefix + b"\xc0\x80" + welcome_suffix,
+            "INVALID_UTF8",
+        )
+    )
+    cases.append(
+        reject_payload_frame(
+            "utf8_lone_surrogate",
+            "WELCOME",
+            welcome_prefix + b"\xed\xa0\x80" + welcome_suffix,
+            "INVALID_UTF8",
+        )
+    )
+    cases.append(
+        reject_payload_frame(
+            "utf8_above_unicode_max",
+            "WELCOME",
+            welcome_prefix + b"\xf4\x90\x80\x80" + welcome_suffix,
+            "INVALID_UTF8",
+        )
+    )
+
+    # --- large valid publish and extension stress ---
+    blob_len = 4400
+    large_pub = {
+        "op": "PUBLISH",
+        "rid": "large",
+        "topic": "bulk",
+        "key": "k0",
+        "data": {"blob": "Z" * blob_len},
+    }
+    cases.append(valid_case("publish_large_payload", "PUBLISH", large_pub, correlation=99))
+
+    ten_ext = [(i, bytes([0xA0 + i, i])) for i in range(1, 11)]
+    cases.append(
+        valid_case(
+            "welcome_ten_extensions",
+            "WELCOME",
+            {
+                "op": "WELCOME",
+                "version": 1,
+                "sessionId": "ten-ext",
+                "limits": {"maxFrameBytes": 1048576},
+            },
+            extensions=ten_ext,
+            correlation=10,
+        )
+    )
+
+    f1 = encode_frame(
+        COMMANDS["WELCOME"],
+        payload=json.dumps(
+            {
+                "op": "WELCOME",
+                "version": 1,
+                "sessionId": "concat-a",
+                "limits": {"maxFrameBytes": 4096},
+            },
+            separators=(",", ":"),
+        ).encode(),
+        extensions=[(1, b"\x01")],
+        correlation=1,
+    )
+    f2 = encode_frame(
+        COMMANDS["WELCOME"],
+        payload=json.dumps(
+            {
+                "op": "WELCOME",
+                "version": 1,
+                "sessionId": "concat-b",
+                "limits": {"maxFrameBytes": 8192},
+            },
+            separators=(",", ":"),
+        ).encode(),
+        extensions=[(2, b"\x02\x03"), (0x8002, b"single-b")],
+        correlation=2,
+    )
+    mixed_concat = f1 + f2
+    cases.append(
+        Case(
+            "valid/concat_two_mixed_extensions.bin",
+            mixed_concat,
+            {
+                "id": "concat_two_mixed_extensions",
+                "file": "bin/valid/concat_two_mixed_extensions.bin",
+                "expect": "complete",
+                "frames": 2,
+                "frameDetails": [
+                    valid_case(
+                        "_a",
+                        "WELCOME",
+                        {
+                            "op": "WELCOME",
+                            "version": 1,
+                            "sessionId": "concat-a",
+                            "limits": {"maxFrameBytes": 4096},
+                        },
+                        extensions=[(1, b"\x01")],
+                        correlation=1,
+                    ).meta,
+                    valid_case(
+                        "_b",
+                        "WELCOME",
+                        {
+                            "op": "WELCOME",
+                            "version": 1,
+                            "sessionId": "concat-b",
+                            "limits": {"maxFrameBytes": 8192},
+                        },
+                        extensions=[(2, b"\x02\x03"), (0x8002, b"single-b")],
+                        correlation=2,
+                    ).meta,
+                ],
+            },
+        )
+    )
+
+    cases.append(
+        reject_payload_frame(
+            "publish_topic_520_chars",
+            "PUBLISH",
+            json.dumps(
+                {
+                    "op": "PUBLISH",
+                    "rid": "1",
+                    "topic": "t" * 520,
+                    "key": "k",
+                    "data": {},
+                },
+                separators=(",", ":"),
+            ).encode(),
+            "FIELD_BOUNDARY",
+        )
+    )
+    cases.append(
+        reject_payload_frame(
+            "publish_empty_rid",
+            "PUBLISH",
+            b'{"op":"PUBLISH","rid":"","topic":"t","key":"k","data":{}}',
+            "FIELD_BOUNDARY",
+        )
+    )
+    cases.append(
+        reject_payload_frame(
+            "publish_empty_topic",
+            "PUBLISH",
+            b'{"op":"PUBLISH","rid":"1","topic":"","key":"k","data":{}}',
+            "FIELD_BOUNDARY",
+        )
+    )
+    oversize_inner = json.dumps(
+        {"op": "PUBLISH", "rid": "big", "topic": "t", "key": "k", "data": {"x": "y" * 262100}},
+        separators=(",", ":"),
+    ).encode("utf-8")
+    if len(oversize_inner) <= 262144:
+        oversize_inner = oversize_inner + b" " * (262145 - len(oversize_inner))
+    cases.append(
+        reject_case(
+            "payload_over_max_bytes",
+            encode_frame(COMMANDS["PUBLISH"], payload=oversize_inner),
+            "FIELD_BOUNDARY",
+        )
+    )
+
     return cases
 
 
@@ -427,6 +743,112 @@ def c_escape(s: str) -> str:
         .replace("\r", "\\r")
         .replace("\t", "\\t")
     )
+
+
+def write_fixture_expectations(cases: list[Case]) -> None:
+    static_parts: list[str] = []
+    case_rows: list[str] = []
+    for ci, case in enumerate(cases):
+        meta = case.meta
+        expect = 1 if meta["expect"] == "complete" else 0
+        code = c_escape(meta.get("code", ""))
+        if meta.get("expect") == "complete":
+            frames_meta: list[dict[str, Any]] = meta.get("frameDetails") or [meta]
+        else:
+            frames_meta = []
+        frame_rows: list[str] = []
+        frames_ptr = "NULL"
+        for fi, fm in enumerate(frames_meta):
+            ext_name = f"VOLTS_FE_{ci}_EXT_{fi}"
+            exts = fm.get("extensions") or []
+            if exts:
+                ext_items = ",\n    ".join(
+                    f'{{(uint16_t){e["type"]}, "{c_escape(e["valueHex"])}"}}' for e in exts
+                )
+                static_parts.append(
+                    f"static const volts_fixture_ext_expect {ext_name}[] = {{\n    {ext_items}\n}};"
+                )
+                ext_ptr = ext_name
+            else:
+                ext_ptr = "NULL"
+            h = fm.get("header")
+            has_h = 1 if h else 0
+            wire_json = fm.get("payloadWire")
+            if not wire_json and fm.get("payload") is not None:
+                wire_json = json.dumps(fm["payload"], separators=(",", ":"), ensure_ascii=False)
+            pj_s = c_escape(wire_json or "")
+            if h:
+                so = int(h["sourceOffset"])
+                ingest = int(h["ingestNs"])
+                corr = int(h["correlation"])
+                frame_rows.append(
+                    f"  {{ {has_h}, {h['command']}, {h['flags']}, {h['topicHandle']}, "
+                    f"{h['subHandle']}, {so}ULL, {ingest}ULL, {corr}ULL, "
+                    f'"{pj_s}", {ext_ptr}, {len(exts)} }}'
+                )
+            else:
+                frame_rows.append(
+                    f'  {{ 0, 0, 0, 0, 0, 0ULL, 0ULL, 0ULL, "{pj_s}", {ext_ptr}, {len(exts)} }}'
+                )
+        if frame_rows:
+            frames_name = f"VOLTS_FE_{ci}_FRAMES"
+            static_parts.append(
+                f"static const volts_fixture_frame_expect {frames_name}[] = {{\n"
+                + ",\n".join(frame_rows)
+                + "\n};"
+            )
+            frames_ptr = frames_name
+        case_rows.append(
+            f'  {{"{c_escape(meta["id"])}", "{c_escape(meta["file"])}", {expect}, "{code}", '
+            f"{len(frames_meta)}, {frames_ptr} }}"
+        )
+    text = f"""/* Generated by clients/fixtures/generate.py — do not edit. */
+#ifndef VOLTS_FIXTURE_EXPECTATIONS_H
+#define VOLTS_FIXTURE_EXPECTATIONS_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+typedef struct volts_fixture_ext_expect {{
+  uint16_t type;
+  const char *value_hex;
+}} volts_fixture_ext_expect;
+
+typedef struct volts_fixture_frame_expect {{
+  int has_header;
+  uint8_t command;
+  uint16_t flags;
+  uint32_t topic_handle;
+  uint32_t sub_handle;
+  unsigned long long source_offset;
+  unsigned long long ingest_ns;
+  unsigned long long correlation;
+  const char *payload_json;
+  const volts_fixture_ext_expect *extensions;
+  uint8_t extension_count;
+}} volts_fixture_frame_expect;
+
+typedef struct volts_fixture_expect {{
+  const char *id;
+  const char *file;
+  int expect_complete;
+  const char *error_code;
+  uint8_t frame_count;
+  const volts_fixture_frame_expect *frames;
+}} volts_fixture_expect;
+
+{chr(10).join(static_parts)}
+
+static const volts_fixture_expect VOLTS_FIXTURE_EXPECTS[] = {{
+{",\n".join(case_rows)}
+}};
+
+static const size_t VOLTS_FIXTURE_EXPECT_COUNT =
+    sizeof(VOLTS_FIXTURE_EXPECTS) / sizeof(VOLTS_FIXTURE_EXPECTS[0]);
+
+#endif
+"""
+    (ROOT.parent / "c" / "fixture_expectations.h").write_text(text, encoding="utf-8")
 
 
 def write_c_registry(cases: list[Case]) -> None:
@@ -484,6 +906,7 @@ def write_outputs(cases: list[Case]) -> None:
     lines.append(f"catalog.json\t{hashlib.sha256(catalog_bytes).hexdigest()}")
     (ROOT / "MANIFEST.sha256").write_text("\n".join(sorted(lines)) + "\n", encoding="utf-8")
     write_c_registry(cases)
+    write_fixture_expectations(cases)
 
 
 def main() -> None:
