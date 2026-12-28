@@ -35,6 +35,15 @@ pub struct RequestVote {
 pub struct RequestVoteResponse {
     pub term: Term,
     pub vote_granted: bool,
+    /// Responder identity. Candidates count grants per voter in this term only.
+    pub voter_id: NodeId,
+}
+
+/// Durable election state restored after a node restart.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct RaftPersistedState {
+    pub current_term: Term,
+    pub voted_for: Option<NodeId>,
 }
 
 /// One replication probe. `prev_log_index` and `prev_log_term` identify

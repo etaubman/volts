@@ -142,7 +142,11 @@ fn voting_checks_log_freshness_and_resets_only_for_new_terms() {
     assert_eq!(node.role, RaftRole::Candidate);
     for (term, vote_granted) in [(4, true), (5, false), (6, true)] {
         assert!(node
-            .handle_request_vote_response(RequestVoteResponse { term, vote_granted })
+            .handle_request_vote_response(RequestVoteResponse {
+                term,
+                vote_granted,
+                voter_id: 3,
+            })
             .is_none());
     }
     assert_eq!(node.role, RaftRole::Follower);
