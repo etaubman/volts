@@ -5,6 +5,7 @@ import json
 import unittest
 
 import websockets
+from websockets.exceptions import ConnectionClosed
 
 from volts_client import (
     VoltsDisconnectError,
@@ -615,6 +616,94 @@ class SessionTest(unittest.IsolatedAsyncioTestCase):
             await session.subscribe_sow("book")
         await session.close()
         self.assertTrue(session._reader.done())
+        self.assertEqual(session._pending, {})
+        self.assertEqual(session._snapshots, {})
+
+
+    def _writable_session(self, ws, *, timeout: float = 0.2) -> VoltsSession:
+        session = VoltsSession("ws://127.0.0.1:0/v1/ws", timeout=timeout)
+        session._ws = ws
+        session._reader = asyncio.create_task(asyncio.sleep(3600))
+
+        async def settle():
+            if session._reader is not None:
+                session._reader.cancel()
+                try:
+                    await session._reader
+                except asyncio.CancelledError:
+                    pass
+            if session._ws is not None:
+                close = getattr(session._ws, "close", None)
+                if close is not None:
+                    await close()
+
+        self.addAsyncCleanup(settle)
+        return session
+
+    async def test_stalled_send_times_out_for_publish_subscribe_and_sink(self):
+        class StallOnSend:
+            async def send(self, _data):
+                await asyncio.Event().wait()
+
+            async def close(self):
+                return
+
+        stall = StallOnSend()
+        session = self._writable_session(stall, timeout=0.15)
+
+        with self.assertRaises(VoltsTimeoutError) as timed_out:
+            await session.publish("A", {"v": 1}, rid="pub-1")
+        error = timed_out.exception
+        self.assertEqual(error.code, "TIMEOUT")
+        self.assertEqual(error.op, "ACK")
+        self.assertEqual(error.rid, "pub-1")
+        self.assertEqual(error.stage, "send")
+        self.assertEqual(session._pending, {})
+
+        session = self._writable_session(stall, timeout=0.15)
+        with self.assertRaises(VoltsTimeoutError) as timed_out:
+            await session.subscribe_sow("book", rid="sub-1")
+        error = timed_out.exception
+        self.assertEqual(error.op, "SNAPSHOT_END")
+        self.assertEqual(error.sid, "book")
+        self.assertEqual(error.rid, "sub-1")
+        self.assertEqual(error.stage, "send")
+        self.assertEqual(session._pending, {})
+        self.assertEqual(session._snapshots, {})
+
+        session = self._writable_session(stall, timeout=0.15)
+        with self.assertRaises(VoltsTimeoutError) as timed_out:
+            await session.subscribe_sow_sink("sink", lambda _rows: None, rid="sink-1")
+        error = timed_out.exception
+        self.assertEqual(error.op, "SNAPSHOT_END")
+        self.assertEqual(error.sid, "sink")
+        self.assertEqual(error.rid, "sink-1")
+        self.assertEqual(error.stage, "send")
+        self.assertEqual(session._pending, {})
+        self.assertEqual(session._snapshots, {})
+
+    async def test_send_connection_closed_raises_structured_disconnect_and_cleans_routes(self):
+        class ClosedOnSend:
+            async def send(self, _data):
+                raise ConnectionClosed(None, None)
+
+            async def close(self):
+                return
+
+        session = self._writable_session(ClosedOnSend())
+        with self.assertRaises(VoltsDisconnectError) as disconnected:
+            await session.publish("A", {"v": 1}, rid="write-1")
+        error = disconnected.exception
+        self.assertEqual(error.code, "DISCONNECTED")
+        self.assertEqual(error.op, "ACK")
+        self.assertEqual(error.rid, "write-1")
+        self.assertEqual(error.stage, "send")
+        self.assertEqual(error.rows_received, 0)
+        self.assertEqual(session._pending, {})
+
+        session = self._writable_session(ClosedOnSend())
+        with self.assertRaises(VoltsDisconnectError):
+            await session.subscribe_sow_sink("book", lambda _rows: None, rid="sink-2")
         self.assertEqual(session._pending, {})
         self.assertEqual(session._snapshots, {})
 

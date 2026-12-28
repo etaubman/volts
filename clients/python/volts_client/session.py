@@ -11,6 +11,7 @@ from typing import Any, Callable
 from uuid import uuid4
 
 import websockets
+from websockets.exceptions import ConnectionClosed
 
 Frame = dict[str, Any]
 
@@ -298,6 +299,39 @@ class VoltsSession:
             cause=base,
         )
 
+    async def _send_frame(self, route: _PendingRequest, frame: Frame) -> None:
+        remaining = route.deadline - time.monotonic()
+        if remaining <= 0:
+            raise VoltsTimeoutError(
+                op=route.expected,
+                rid=route.rid,
+                sid=route.sid,
+                stage="send",
+                deadline=route.deadline,
+            )
+        try:
+            async with asyncio.timeout(remaining):
+                await self._ws.send(encode_frame(frame))
+        except TimeoutError as error:
+            raise VoltsTimeoutError(
+                op=route.expected,
+                rid=route.rid,
+                sid=route.sid,
+                stage="send",
+                deadline=route.deadline,
+                cause=error,
+            ) from error
+        except (ConnectionClosed, OSError) as error:
+            raise VoltsDisconnectError(
+                "Volts session closed during send",
+                op=route.expected,
+                rid=route.rid,
+                sid=route.sid,
+                stage="send",
+                rows_received=0,
+                cause=error,
+            ) from error
+
     async def _await_reply(self, route: _PendingRequest) -> Any:
         remaining = route.deadline - time.monotonic()
         if remaining <= 0:
@@ -466,14 +500,14 @@ class VoltsSession:
         # the whole snapshot before the sending coroutine runs again.
         self._pending[rid] = route
         try:
-            await self._ws.send(encode_frame(frame))
+            await self._send_frame(route, frame)
             result = await self._await_reply(route)
             if isinstance(result, list):
                 return result
             if result["op"] == expected and sid is None:
                 return result
             raise RuntimeError(f"expected {expected}, got {result['op']}")
-        except VoltsTimeoutError as error:
+        except (VoltsTimeoutError, VoltsDisconnectError) as error:
             if not future.done():
                 future.cancel()
             if sid is not None and error.sid is None:
@@ -538,9 +572,9 @@ class VoltsSession:
         self._pending[rid_value] = route
         sink.drain = asyncio.create_task(self._drain_snapshot_sink(sink, sid))
         try:
-            await self._ws.send(encode_frame(frame))
+            await self._send_frame(route, frame)
             return await self._await_reply(route)
-        except VoltsTimeoutError as error:
+        except (VoltsTimeoutError, VoltsDisconnectError) as error:
             if not future.done():
                 future.cancel()
             if error.sid is None:
