@@ -67,7 +67,9 @@ pub fn verify_x11() -> Result<()> {
     }
 
     match sandbox.run_transform(&wat_module(INFINITE_LOOP), 1) {
-        Err(SandboxError::FuelExhausted) | Err(SandboxError::Trap(_)) => {}
+        Err(SandboxError::FuelExhausted)
+        | Err(SandboxError::WallTimeout)
+        | Err(SandboxError::Trap(_)) => {}
         other => bail!("X11 FAIL: infinite loop must fail closed, got {other:?}"),
     }
 
