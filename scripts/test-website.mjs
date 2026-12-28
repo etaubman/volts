@@ -145,6 +145,13 @@ try {
   await openChapter("guarantees");
   assert.match(await page.locator("#page-guarantees h1").innerText(), /Guarantees/i);
 
+  await openChapter("roadmap");
+  const roadmapHtml = await page.locator("#page-roadmap").innerHTML();
+  assert.ok(roadmapHtml.includes("releases/tag/v0.1.3"), "roadmap should link the v0.1.3 release");
+  assert.ok(roadmapHtml.includes("checkpoint_crash_consistency"), "roadmap should list v0.1.4 CI stabilization");
+  assert.ok(full.includes("Shipped releases (v0.1.0 – v0.1.3)"), "llms-full.txt shipped roadmap range");
+  assert.ok(!full.includes("Shipped foundation"), "stale Shipped foundation heading in llms-full.txt");
+
   await openChapter("about");
   // Fetch the linked text in the guide's page so the browser stays under /guide/.
   const link = page.getByRole("link", { name: "MIT License", exact: true });

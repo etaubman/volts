@@ -6,7 +6,7 @@ That cadence targets low-latency, high-throughput primitives for real-time tradi
 
 Browse the same roadmap on the [user guide](https://volts.ethantaubman.com/#roadmap).
 
-## Shipped foundation (`v0.1.0` – `v0.1.2`)
+## Shipped releases (`v0.1.0` – `v0.1.3`)
 
 ### v0.1.0
 
@@ -36,20 +36,16 @@ Additional verified result: 96–97% wire reduction on 30–40 user Trading Floo
 - Broker-backed CLI mode
 - Full durable work-queue snapshot and lease recovery
 
-## Upcoming weekly releases (`v0.1.3` → `v0.2.0`)
+### [v0.1.3](https://github.com/etaubman/volts/releases/tag/v0.1.3)
 
-### v0.1.3 — Consensus and client wire hardening _(in progress)_
+Raft/cluster joint-consensus hardening; Python and multi-language binding hardening; public roadmap; documentation site fixes.
 
-- Strict Raft pending-vs-committed request separation
-- Cross-leader idempotent retries
-- Fail-closed atomic on-disk vote persistence
-- Cluster fault-model election and joint voter-set membership transitions
-- Python client monotonic send/snapshot deadlines and structured disconnect recovery
-- Strict JSON, UTF-8, and fixture validation across C, C++, Java, and C# bindings
+## Upcoming weekly releases (`v0.1.4` → `v0.2.0`)
 
-### v0.1.4 — Next throughput and tail-latency milestone
+### v0.1.4 — Next throughput and tail-latency milestone _(in progress)_
 
-Paced-driver latency diagnostics, batch-coalescing and lock-free fan-out tuning targeting the **Next** performance bar:
+- `checkpoint_crash_consistency` integration-test CI stabilization
+- Paced-driver latency diagnostics, batch-coalescing and lock-free fan-out tuning targeting the **Next** performance bar
 
 | Scenario | Target |
 | --- | --- |
