@@ -9,6 +9,7 @@ fi
 javac --release 17 -cp 'target/java/*' -d target/java/test \
   clients/java/src/VoltsWireConformance.java clients/java/tests/*.java
 classpath='target/java/*:target/java/test'
+java -ea -cp "$classpath" WireFixtureTest
 java -ea -cp "$classpath" WireTest
 if [[ $# == 0 ]]; then
   exec java -ea -cp "$classpath" volts.client.SessionTest
