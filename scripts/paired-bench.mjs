@@ -7,10 +7,10 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { access } from "node:fs/promises";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { constants } from "node:fs";
+import { mkdir, readFile, writeFile, access as accessFile } from "node:fs/promises";
+import { constants, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 export const PAIRED_SCHEMA = "volts-paired-bench/v1";
@@ -114,33 +114,52 @@ function numField(obj, ...keys) {
   return null;
 }
 
-/** Headline metrics from one stress-bench JSON report. */
-export function extractMetrics(report, focusCaseId = "ramp.volatile.1sub") {
-  let focus = (report.cases ?? []).find((c) => c.id === focusCaseId);
-  if (!focus) {
-    focus = (report.cases ?? []).find((c) => String(c.id ?? "").startsWith("ramp."));
+/** Fail-closed checks on stress-bench JSON before metrics are trusted. */
+export function validateStressReport(report, focusCaseId) {
+  const errors = [];
+  if (report?.schema !== STRESS_SCHEMA) {
+    errors.push(
+      `expected schema ${STRESS_SCHEMA}, got ${String(report?.schema ?? "missing")}`,
+    );
   }
+  const cases = report?.cases;
+  if (!Array.isArray(cases) || cases.length === 0) {
+    errors.push("stress report has missing or empty cases");
+    return errors;
+  }
+  const focus = cases.find((c) => c.id === focusCaseId);
+  if (!focus) {
+    errors.push(`focus case ${focusCaseId} not found in report`);
+    return errors;
+  }
+  const p99Ms = latencyMs(focus);
+  if (!Number.isFinite(p99Ms)) {
+    errors.push(`focus case ${focusCaseId} has no finite p99 latency`);
+  }
+  return errors;
+}
+
+/** Headline metrics from one stress-bench JSON report (call after validateStressReport). */
+export function extractMetrics(report, focusCaseId = "ramp.volatile.1sub") {
+  const focus = (report.cases ?? []).find((c) => c.id === focusCaseId);
   const op = focus?.details?.operatingPoint ?? null;
-  const p99Us =
-    latencyMs(focus) != null ? latencyMs(focus) * 1000 : null;
+  const p99Ms = latencyMs(focus);
+  const p99Us = Number.isFinite(p99Ms) ? p99Ms * 1000 : null;
   const healthy5ms = numField(focus?.details, "healthy5ms", "healthy_5ms");
   const p99Le400 =
     op?.p99Le400usExact ?? op?.p99_le_400us_exact ?? null;
   const worstReaderP99Le400 =
     op?.worstReaderP99Le400usExact ?? op?.worst_reader_p99_le_400us_exact ?? null;
-  const thresholdPass =
-    p99Le400 === true ||
-    (p99Us != null && p99Us <= 400 && op?.steadyStateHealthy !== false);
   return {
-    focusCaseId: focus?.id ?? focusCaseId,
-    p99Ms: latencyMs(focus),
+    focusCaseId,
+    p99Ms,
     p99Us,
     ingressPerSec: numField(focus, "ingressPerSec", "ingress_per_sec"),
     egressPerSec: numField(focus, "egressPerSec", "egress_per_sec"),
     healthy5msMsgPerSec: healthy5ms,
     p99Le400usExact: p99Le400,
     worstReaderP99Le400usExact: worstReaderP99Le400,
-    thresholdPass,
+    thresholdPass: p99Le400 === true,
     correctness: correctnessTotals(report),
   };
 }
@@ -149,6 +168,7 @@ export function aggregatePairedRounds(roundRows, latencyThresholdUs) {
   const byVariant = { A: [], B: [] };
   const correctness = [];
   for (const row of roundRows) {
+    if (!row.metrics) continue;
     byVariant[row.variant].push(row.metrics);
     correctness.push(row.metrics.correctness);
   }
@@ -165,27 +185,15 @@ export function aggregatePairedRounds(roundRows, latencyThresholdUs) {
     const sumB = summarizeNumeric(byVariant.B.map((m) => m[field]));
     metrics[outKey] = { A: sumA, B: sumB, delta: deltaBvsA(sumA, sumB) };
   }
-  const gateA = countBooleanExceedance(
-    byVariant.A.map((m) => ({ thresholdPass: m.thresholdPass })),
-    "thresholdPass",
-  );
-  const gateB = countBooleanExceedance(
-    byVariant.B.map((m) => ({ thresholdPass: m.thresholdPass })),
-    "thresholdPass",
-  );
   const exactA = countBooleanExceedance(byVariant.A, "p99Le400usExact");
   const exactB = countBooleanExceedance(byVariant.B, "p99Le400usExact");
   return {
     metrics,
     exceedance: {
       latencyThresholdUs,
-      byP99Ms: {
-        A: exceedanceLabel(gateA.pass, gateA.total, latencyThresholdUs),
-        B: exceedanceLabel(gateB.pass, gateB.total, latencyThresholdUs),
-      },
       p99Le400usExact: {
-        A: `${exactA.pass}/${exactA.total}`,
-        B: `${exactB.pass}/${exactB.total}`,
+        A: exceedanceLabel(exactA.pass, exactA.total, latencyThresholdUs),
+        B: exceedanceLabel(exactB.pass, exactB.total, latencyThresholdUs),
       },
     },
     correctnessGatePassed: correctnessGatePassed(correctness),
@@ -207,10 +215,7 @@ export function practicalSummary(aggregate, variantLabels = { A: "A", B: "B" }) 
   }
   const ex = aggregate.exceedance;
   parts.push(
-    `Tail gate (≤ ${ex.latencyThresholdUs} µs): ${variantLabels.A} ${ex.byP99Ms.A}, ${variantLabels.B} ${ex.byP99Ms.B}.`,
-  );
-  parts.push(
-    `Exact p99≤400 µs flag: ${variantLabels.A} ${ex.p99Le400usExact.A}, ${variantLabels.B} ${ex.p99Le400usExact.B}.`,
+    `Exact p99≤${ex.latencyThresholdUs} µs (p99Le400usExact): ${variantLabels.A} ${ex.p99Le400usExact.A}, ${variantLabels.B} ${ex.p99Le400usExact.B}.`,
   );
   if (!aggregate.correctnessGatePassed) {
     parts.push("Correctness gate **failed** (loss or failed cases in at least one round).");
@@ -253,8 +258,9 @@ export function renderMarkdown(report) {
   lines.push("");
   lines.push("### Tail exceedance");
   lines.push("");
-  lines.push(`- By focus p99 ≤ ${report.latencyThresholdUs} µs: A ${report.aggregate.exceedance.byP99Ms.A}, B ${report.aggregate.exceedance.byP99Ms.B}`);
-  lines.push(`- Exact \`p99Le400usExact\` at operating point: A ${report.aggregate.exceedance.p99Le400usExact.A}, B ${report.aggregate.exceedance.p99Le400usExact.B}`);
+  lines.push(
+    `- Exact \`p99Le400usExact\` (≤ ${report.latencyThresholdUs} µs): A ${report.aggregate.exceedance.p99Le400usExact.A}, B ${report.aggregate.exceedance.p99Le400usExact.B}`,
+  );
   lines.push("");
   lines.push("### Practical summary");
   lines.push("");
@@ -262,12 +268,20 @@ export function renderMarkdown(report) {
   lines.push("");
   lines.push("### Rounds");
   lines.push("");
-  lines.push("| Round | Order | Variant | Focus p99 (ms) | ≤ threshold | Loss events |");
+  lines.push("| Round | Order | Variant | Focus p99 (ms) | p99Le400usExact | Loss events |");
   lines.push("|---:|---|---|---:|---|---:|");
   for (const r of report.roundResults) {
     const m = r.metrics;
+    const exact =
+      m == null
+        ? "—"
+        : m.p99Le400usExact === true
+          ? "yes"
+          : m.p99Le400usExact === false
+            ? "no"
+            : "—";
     lines.push(
-      `| ${r.round} | ${r.order.join("→")} | ${r.variant} (${r.label}) | ${fmtNum(m.p99Ms)} | ${m.thresholdPass ? "yes" : "no"} | ${m.correctness.lossEvents} |`,
+      `| ${r.round} | ${r.order.join("→")} | ${r.variant} (${r.label}) | ${m ? fmtNum(m.p99Ms) : "—"} | ${exact} | ${m?.correctness?.lossEvents ?? "—"} |`,
     );
   }
   lines.push("");
@@ -281,6 +295,7 @@ export function buildFinalReport({
   focusCaseId,
   roundResults,
   dryRun,
+  validationGatePassed = true,
 }) {
   const aggregate = aggregatePairedRounds(roundResults, latencyThresholdUs);
   const practical = practicalSummary(aggregate, {
@@ -298,7 +313,8 @@ export function buildFinalReport({
     roundResults,
     aggregate,
     practicalSummary: practical,
-    passed: aggregate.correctnessGatePassed,
+    validationGatePassed,
+    passed: aggregate.correctnessGatePassed && validationGatePassed,
   };
 }
 
@@ -397,7 +413,8 @@ export async function runStressBench({
   if (warmupSecs != null && warmupSecs > 0) {
     args.push("--step-secs", String(Math.max(1, Math.min(warmupSecs, 30))));
   }
-  args.push(...extraArgs);
+  args.push(...(extraArgs ?? []));
+  rmSync(jsonOut, { force: true });
   let cmd = bench;
   let spawnArgs = args;
   if (brokerCpus && (await tasksetAvailable())) {
@@ -408,6 +425,13 @@ export async function runStressBench({
   if (code !== 0) {
     const msg = stderr.trim() || stdout.trim() || `exit ${code}`;
     throw new Error(`volts_stress_bench failed for ${label}: ${msg}`);
+  }
+  try {
+    await accessFile(jsonOut, constants.F_OK);
+  } catch {
+    throw new Error(
+      `volts_stress_bench exited 0 but did not write JSON at ${jsonOut} (${label})`,
+    );
   }
   const text = await readFile(jsonOut, "utf8");
   return JSON.parse(text);
@@ -482,9 +506,13 @@ export function parseArgs(argv) {
       return v;
     };
     switch (a) {
-      case "--rounds":
-        opts.rounds = Number(need(a));
+      case "--rounds": {
+        const raw = need(a);
+        const n = Number(raw);
+        assert(Number.isInteger(n) && n >= 1, "--rounds must be a positive integer");
+        opts.rounds = n;
         break;
+      }
       case "--a-broker":
         opts.aBroker = need(a);
         break;
@@ -532,7 +560,6 @@ export function parseArgs(argv) {
         break;
     }
   }
-  assert(Number.isFinite(opts.rounds) && opts.rounds >= 1, "--rounds must be ≥ 1");
   assert(
     Number.isFinite(opts.latencyThresholdUs) && opts.latencyThresholdUs > 0,
     "--latency-threshold-us must be > 0",
@@ -540,8 +567,22 @@ export function parseArgs(argv) {
   return opts;
 }
 
+/** Resolve filesystem paths before spawning with a different cwd. */
+export function resolveCliPaths(opts, cwd = process.cwd()) {
+  const abs = (p) => (p == null ? null : resolve(cwd, p));
+  return {
+    ...opts,
+    bench: abs(opts.bench),
+    aBroker: abs(opts.aBroker),
+    bBroker: abs(opts.bBroker),
+    workDir: opts.workDir ? abs(opts.workDir) : null,
+    outJson: abs(opts.outJson),
+    outMd: abs(opts.outMd),
+  };
+}
+
 async function main() {
-  const opts = parseArgs(process.argv.slice(2));
+  const opts = resolveCliPaths(parseArgs(process.argv.slice(2)));
   if (opts.help) {
     printHelp();
     return;
@@ -557,6 +598,7 @@ async function main() {
     B: { label: opts.bLabel, broker: opts.bBroker ?? "(dry-run)" },
   };
   const roundResults = [];
+  let validationGatePassed = true;
 
   for (let r = 0; r < opts.rounds; r += 1) {
     const order = alternatingOrder(r);
@@ -565,27 +607,50 @@ async function main() {
       const label = `${v.label}-r${r + 1}`;
       const jsonOut = join(workDir, `${variant.toLowerCase()}-round-${r + 1}.json`);
       let stress;
+      let validationErrors = [];
       if (opts.dryRun) {
         stress = mockStressReport({ label, variant, round: r });
+        rmSync(jsonOut, { force: true });
         await writeFile(jsonOut, JSON.stringify(stress, null, 2));
       } else {
-        stress = await runStressBench({
-          bench: opts.bench,
-          broker: v.broker,
-          brokerCpus: opts.brokerCpus,
-          driverCpus: opts.driverCpus,
-          scenarios: opts.scenarios,
-          warmupSecs: opts.warmupSecs,
-          quick: opts.quick,
-          extraArgs: opts.extraArgs,
-          workDir,
-          label,
-          jsonOut,
-        });
+        try {
+          stress = await runStressBench({
+            bench: opts.bench,
+            broker: v.broker,
+            brokerCpus: opts.brokerCpus,
+            driverCpus: opts.driverCpus,
+            scenarios: opts.scenarios,
+            warmupSecs: opts.warmupSecs,
+            quick: opts.quick,
+            extraArgs: opts.extraArgs,
+            workDir,
+            label,
+            jsonOut,
+          });
+        } catch (err) {
+          validationGatePassed = false;
+          validationErrors = [String(err.message ?? err)];
+          roundResults.push({
+            round: r + 1,
+            order,
+            variant,
+            label: v.label,
+            stressLabel: label,
+            jsonPath: jsonOut,
+            metrics: null,
+            validationErrors,
+          });
+          continue;
+        }
       }
-      const metrics = extractMetrics(stress, opts.focusCaseId);
-      metrics.thresholdPass =
-        metrics.p99Us != null && metrics.p99Us <= opts.latencyThresholdUs;
+      validationErrors = validateStressReport(stress, opts.focusCaseId);
+      if (validationErrors.length > 0) {
+        validationGatePassed = false;
+      }
+      const metrics =
+        validationErrors.length === 0
+          ? extractMetrics(stress, opts.focusCaseId)
+          : null;
       roundResults.push({
         round: r + 1,
         order,
@@ -594,6 +659,7 @@ async function main() {
         stressLabel: label,
         jsonPath: jsonOut,
         metrics,
+        validationErrors,
       });
     }
   }
@@ -605,6 +671,7 @@ async function main() {
     focusCaseId: opts.focusCaseId,
     roundResults,
     dryRun: opts.dryRun,
+    validationGatePassed,
   });
   const md = renderMarkdown(finalReport);
   if (opts.outJson) {
@@ -615,7 +682,12 @@ async function main() {
   }
   console.log(md);
   if (!finalReport.passed) {
-    console.error("paired-bench: correctness gate failed");
+    if (!finalReport.validationGatePassed) {
+      console.error("paired-bench: stress report validation failed");
+    }
+    if (!finalReport.aggregate.correctnessGatePassed) {
+      console.error("paired-bench: correctness gate failed");
+    }
     process.exitCode = 1;
   }
 }
