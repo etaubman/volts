@@ -14,11 +14,13 @@
 
 mod log;
 mod node;
+mod persist;
 mod quorum_commit;
 mod types;
 
 pub use log::RaftLog;
 pub use node::{NodeAction, RaftNode, RaftRole};
+pub use persist::FileVoteStore;
 pub use types::{
     AppendEntries, AppendEntriesResponse, ClientRedirect, ClientWrite, Command, LogEntry, NodeId,
     RaftPersistedState, RequestVote, RequestVoteResponse, Term,

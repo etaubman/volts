@@ -3,6 +3,10 @@ use serde::{Deserialize, Serialize};
 pub type NodeId = u32;
 pub type Term = u64;
 
+fn is_zero_u64(value: &u64) -> bool {
+    *value == 0
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct LogEntry {
     pub term: Term,
@@ -13,7 +17,13 @@ pub struct LogEntry {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub enum Command {
     /// Replicated state-machine payload (opaque to raft).
-    Apply { payload: Vec<u8> },
+    Apply {
+        payload: Vec<u8>,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        client_id: String,
+        #[serde(default, skip_serializing_if = "is_zero_u64")]
+        idempotency_key: u64,
+    },
     /// Joint-config change marker.
     ConfigChange {
         old_voters: Vec<NodeId>,
