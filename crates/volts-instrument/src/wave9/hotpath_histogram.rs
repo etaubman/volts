@@ -3,6 +3,11 @@
 use serde::Serialize;
 use std::time::{Duration, Instant};
 
+use crate::alloc::{
+    assert_zero_heap_on_thread, measure_on_thread, measured_thread_allocator_active,
+    MeasuredThreadSnapshot,
+};
+
 use super::latency_budget::{percentiles_us, LatencyPercentiles};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
@@ -12,6 +17,19 @@ pub enum HotPathStage {
     SowUpsert,
     FanOut,
     AgentBusDispatch,
+}
+
+/// Enforces the zero-allocation gate for a stage sample when heap measurement is linked.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn assert_stage_zero_heap(
+    sample: &MeasuredThreadSnapshot,
+    stage: HotPathStage,
+) -> Result<(), String> {
+    if !measured_thread_allocator_active() {
+        return Ok(());
+    }
+    assert_zero_heap_on_thread(sample)
+        .map_err(|e| format!("{stage:?} {e}"))
 }
 
 #[derive(Debug, Default)]
@@ -28,6 +46,18 @@ impl StageRecorder {
 
     pub fn record(&mut self, d: Duration) {
         self.samples_ns.push(d.as_nanos() as u64);
+    }
+
+    /// Times one hot-path closure, records latency, and returns measured-thread heap usage when the
+    /// counting allocator is active in the current binary.
+    pub fn record_measured<F>(&mut self, f: F) -> MeasuredThreadSnapshot
+    where
+        F: FnOnce(),
+    {
+        let start = Instant::now();
+        let (_, heap) = measure_on_thread(f);
+        self.record(start.elapsed());
+        heap
     }
 
     pub fn record_instant(&mut self, start: Instant) {
@@ -89,5 +119,38 @@ impl HotPathTelemetryBuilder {
             fan_out: self.fan_out.snapshot(),
             agent_bus_dispatch: self.agent_bus_dispatch.snapshot(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fastpath::{FastRoute, FixedSchemaMessage};
+    use std::hint::black_box;
+
+    #[test]
+    fn record_measured_hot_path_passes_zero_heap_gate() {
+        let mut route = FastRoute::new(32);
+        for i in 0..32 {
+            let _ = route.route_one(&FixedSchemaMessage::encode(i));
+        }
+        let mut recorder = StageRecorder::with_capacity(4);
+        let heap = recorder.record_measured(|| {
+            for i in 0..256 {
+                route.route_one(&FixedSchemaMessage::encode(i % 32)).unwrap();
+            }
+        });
+        assert_stage_zero_heap(&heap, HotPathStage::Publish).unwrap();
+        assert_eq!(recorder.len(), 1);
+    }
+
+    #[test]
+    fn record_measured_detects_injected_allocation() {
+        let mut recorder = StageRecorder::with_capacity(1);
+        let heap = recorder.record_measured(|| {
+            let _ = black_box(Box::new(7u64));
+        });
+        assert!(heap.allocations > 0);
+        assert!(assert_stage_zero_heap(&heap, HotPathStage::FanOut).is_err());
     }
 }
