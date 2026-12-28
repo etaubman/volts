@@ -3,7 +3,9 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::alloc::AllocationStats;
+use crate::alloc::{
+    assert_zero_heap_on_thread, measure_on_thread, measured_thread_allocator_active, AllocationStats,
+};
 
 #[derive(Debug, Clone, Copy, thiserror::Error)]
 #[error("fast route rejected")]
@@ -196,19 +198,22 @@ pub fn verify_x01() -> anyhow::Result<()> {
     verify_route(100_000, 10_000_000)
 }
 
-fn verify_route(warmup: u64, events: u64) -> anyhow::Result<()> {
-    let mut route = FastRoute::new(4096);
+fn verify_steady_route_heap(route: &mut FastRoute, warmup: u64, events: u64, label: &str) -> anyhow::Result<()> {
     for warm in 0..warmup {
         let msg = FixedSchemaMessage::encode(warm % 4096);
         let _ = route.route_one(&msg);
     }
     let baseline_alloc = route.stats().snapshot().allocations;
-    for i in warmup..warmup + events {
-        let msg = FixedSchemaMessage::encode(i % 4096);
-        route
-            .route_one(&msg)
-            .map_err(|_| anyhow::anyhow!("X01 route failed: pool or slot"))?;
-    }
+    let (_, heap) = measure_on_thread(|| {
+        for i in warmup..warmup + events {
+            let msg = FixedSchemaMessage::encode(i % 4096);
+            route
+                .route_one(&msg)
+                .map_err(|_| anyhow::anyhow!("X01 {label} failed: pool or slot"))?;
+        }
+        Ok::<(), anyhow::Error>(())
+    });
+    heap_gate_or_skip(&heap, label)?;
     let after = route.stats().snapshot();
     if after.allocations != baseline_alloc {
         anyhow::bail!(
@@ -217,21 +222,43 @@ fn verify_route(warmup: u64, events: u64) -> anyhow::Result<()> {
             baseline_alloc
         );
     }
+    Ok(())
+}
 
-    // 32-recipient cohort over stable keys (reference delivery).
-    let mut fanout = FastRoute::new(512);
+fn verify_fanout_route_heap(fanout: &mut FastRoute, warmup: u64, events: u64) -> anyhow::Result<()> {
     for warm in 0..warmup {
         let _ = fanout.route_one(&FixedSchemaMessage::encode(warm % 32));
     }
     let base = fanout.stats().snapshot().allocations;
-    for i in warmup..warmup + events {
-        fanout
-            .route_one(&FixedSchemaMessage::encode(i % 32))
-            .map_err(|_| anyhow::anyhow!("X01 fanout failed"))?;
-    }
+    let (_, heap) = measure_on_thread(|| {
+        for i in warmup..warmup + events {
+            fanout
+                .route_one(&FixedSchemaMessage::encode(i % 32))
+                .map_err(|_| anyhow::anyhow!("X01 fanout failed"))?;
+        }
+        Ok::<(), anyhow::Error>(())
+    });
+    heap_gate_or_skip(&heap, "fanout")?;
     if fanout.stats().snapshot().allocations != base {
         anyhow::bail!("X01 FAIL: fanout route allocated on hot path");
     }
+    Ok(())
+}
+
+fn heap_gate_or_skip(heap: &crate::alloc::MeasuredThreadSnapshot, label: &str) -> anyhow::Result<()> {
+    if !measured_thread_allocator_active() {
+        return Ok(());
+    }
+    assert_zero_heap_on_thread(heap).map_err(|e| anyhow::anyhow!("X01 FAIL ({label}): {e}"))
+}
+
+fn verify_route(warmup: u64, events: u64) -> anyhow::Result<()> {
+    let mut route = FastRoute::new(4096);
+    verify_steady_route_heap(&mut route, warmup, events, "route")?;
+
+    // 32-recipient cohort over stable keys (reference delivery).
+    let mut fanout = FastRoute::new(512);
+    verify_fanout_route_heap(&mut fanout, warmup, events)?;
 
     // Pool exhaustion + recovery
     let mut tiny = FastRoute::new(2);
@@ -252,6 +279,38 @@ fn verify_route(warmup: u64, events: u64) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::hint::black_box;
+
+    #[test]
+    fn hot_path_route_passes_zero_heap_gate() {
+        let mut route = FastRoute::new(64);
+        for warm in 0..512 {
+            let _ = route.route_one(&FixedSchemaMessage::encode(warm % 64));
+        }
+        let (_, heap) = measure_on_thread(|| {
+            for i in 0..4_096 {
+                route
+                    .route_one(&FixedSchemaMessage::encode(i % 64))
+                    .unwrap();
+            }
+        });
+        assert_zero_heap_on_thread(&heap).unwrap();
+    }
+
+    #[test]
+    fn hot_path_injected_allocation_fails_zero_heap_gate() {
+        let mut route = FastRoute::new(8);
+        for warm in 0..8 {
+            let _ = route.route_one(&FixedSchemaMessage::encode(warm));
+        }
+        let (_, heap) = measure_on_thread(|| {
+            let _ = route.route_one(&FixedSchemaMessage::encode(0));
+            let _ = black_box(Vec::<u8>::with_capacity(256));
+        });
+        let err = assert_zero_heap_on_thread(&heap).unwrap_err();
+        assert!(heap.allocations > 0);
+        assert!(err.contains("zero-allocation gate failed"));
+    }
 
     #[test]
     fn warm_route_reuses_slots_and_recovers_from_exhaustion() {
