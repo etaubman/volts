@@ -6,11 +6,13 @@ use serde_json::json;
 
 use crate::{
     digest_strings, generate_ffi_h, generate_rust, generate_typescript, load_trade_order_schema,
+    parse_record_schema, validate_record_json, SchemaGenerationError,
 };
 
 pub fn verify_x09() -> anyhow::Result<()> {
     let root = Path::new(".");
     let schema = load_trade_order_schema(root)?;
+    gate_supported_subset_contract()?;
     let out_dir = Path::new("target/schema-gen/x09");
     std::fs::create_dir_all(out_dir)?;
 
@@ -68,11 +70,7 @@ fn roundtrip_wire_fixtures(schema: &crate::RecordSchema) -> anyhow::Result<()> {
     let fixture = Path::new("fixtures/schema/sample-order.json");
     let raw = std::fs::read_to_string(fixture)?;
     let v: serde_json::Value = serde_json::from_str(&raw)?;
-    for field in &schema.fields {
-        if !field.optional && v.get(&field.json_name).is_none() {
-            anyhow::bail!("X09 FAIL: fixture missing {}", field.json_name);
-        }
-    }
+    validate_record_json(&v, schema).map_err(|e| anyhow::anyhow!("X09 FAIL: {e}"))?;
     let qty = v
         .get("quantity")
         .and_then(|q| q.as_str())
@@ -81,4 +79,94 @@ fn roundtrip_wire_fixtures(schema: &crate::RecordSchema) -> anyhow::Result<()> {
         anyhow::bail!("X09 FAIL: quantity not i64 string");
     }
     Ok(())
+}
+
+/// Gate-level negative controls: unsupported schema features fail before codegen.
+fn gate_supported_subset_contract() -> anyhow::Result<()> {
+    let reject = |label: &str, v: serde_json::Value| -> anyhow::Result<()> {
+        match parse_record_schema(&v) {
+            Ok(_) => anyhow::bail!("X09 FAIL: expected rejection for {label}"),
+            Err(SchemaGenerationError { code, detail, .. }) => {
+                if code != "UNSUPPORTED_KEYWORD" && code != "UNSUPPORTED_TYPE" {
+                    anyhow::bail!("X09 FAIL: {label} wrong code {code}: {detail}");
+                }
+                Ok(())
+            }
+        }
+    };
+
+    reject(
+        "oneOf",
+        json!({
+            "type": "object",
+            "additionalProperties": false,
+            "oneOf": [{ "type": "object" }],
+            "properties": { "a": { "type": "string" } }
+        }),
+    )?;
+    reject(
+        "patternProperties",
+        json!({
+            "type": "object",
+            "additionalProperties": false,
+            "patternProperties": { "^x": { "type": "string" } }
+        }),
+    )?;
+    reject(
+        "field $ref",
+        json!({
+            "type": "object",
+            "additionalProperties": false,
+            "properties": { "a": { "$ref": "#/defs/A" } }
+        }),
+    )?;
+
+    let semantics = parse_record_schema(&json!({
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["need"],
+        "properties": {
+            "need": { "type": "string" },
+            "opt": { "type": "string" },
+            "withDefault": { "type": "boolean", "default": false },
+            "nullable": { "type": ["string", "null"] }
+        }
+    }))?;
+    let by_name: std::collections::BTreeMap<_, _> = semantics
+        .fields
+        .iter()
+        .map(|f| (f.json_name.as_str(), f))
+        .collect();
+    assert!(by_name["need"].required && !by_name["need"].nullable);
+    assert!(!by_name["opt"].required && !by_name["opt"].nullable);
+    assert!(!by_name["withDefault"].required && by_name["withDefault"].default.is_some());
+    assert!(!by_name["nullable"].required && by_name["nullable"].nullable);
+
+    validate_record_json(
+        &json!({ "need": "x", "nullable": null }),
+        &semantics,
+    )
+    .map_err(|e| anyhow::anyhow!("X09 FAIL: semantics fixture: {e}"))?;
+
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn x09_gate_subset_contract() {
+        gate_supported_subset_contract().expect("gate contract");
+    }
+
+    #[test]
+    fn x09_roundtrip_sample_fixture() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let schema = load_trade_order_schema(&root).expect("load trade order");
+        let fixture = root.join("fixtures/schema/sample-order.json");
+        let raw = std::fs::read_to_string(&fixture).expect("read sample fixture");
+        let v: serde_json::Value = serde_json::from_str(&raw).expect("parse sample");
+        validate_record_json(&v, &schema).expect("validate sample");
+    }
 }
