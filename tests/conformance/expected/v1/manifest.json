@@ -1,0 +1,27 @@
+{
+  "fixture_version": 1,
+  "description": "Independent conformance expectations (not computed inside the tests that consume them).",
+  "artifacts": [
+    {
+      "id": "hand-worked-summary",
+      "path": "hand-worked-summary.json",
+      "sha256": "12c1365269cb500cd0dfe01db64388569eccec4c49863344248073721a15ee39"
+    },
+    {
+      "id": "v02-seed42",
+      "path": "v02-seed42.json",
+      "sha256": "cbfcd64994eb1f4ca29ca7e028309f13a9fdd0043ca488c04118a719fa9f4f9d"
+    },
+    {
+      "id": "v02-seed99",
+      "path": "v02-seed99.json",
+      "sha256": "4a9c3a87b6811c499a69f6b57597882297acc61362cedcc072115b97249a2358"
+    }
+  ],
+  "tracked_jsonl": [
+    {
+      "path": "fixtures/hand-worked/f0-accepted.jsonl",
+      "sha256": "15e36dbc0cc386fae204ce39bd7f9e2c51442569bbb6d49b55b7dce94d11d26e"
+    }
+  ]
+}
