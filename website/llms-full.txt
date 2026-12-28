@@ -73,7 +73,7 @@ Machine-readable index: https://volts.ethantaubman.com/llms.txt
 
 Volts is a messaging engine written in Rust. Subscribe to the current records that match a filter, then receive changes on the same subscription. Clients can publish updates and recover interrupted subscriptions.
 
-[Try the message lab](https://volts.ethantaubman.com/#lab) · [Read the architecture](https://volts.ethantaubman.com/#architecture)
+[Try the playground](https://volts.ethantaubman.com/#lab) · [Read the architecture](https://volts.ethantaubman.com/#architecture)
 
 **APPLIED** acknowledges application of the write. Disk sync may still be pending. Measured **7.556 ms** p99 delivery latency at **75,778** applied publishes/s — see [Performance benchmarks](https://volts.ethantaubman.com/#performance).
 
@@ -99,7 +99,7 @@ Look for `ACK` and `UPSERT` with the same order key and offset. The first confir
 
 | Goal | Start here |
 | --- | --- |
-| Watch a working order leave a filtered view without installing anything | [Message lab](https://volts.ethantaubman.com/#lab) |
+| Watch a working order leave a filtered view without installing anything | [Playground](https://volts.ethantaubman.com/#lab) |
 | Read and run a complete client | [SDK examples](https://volts.ethantaubman.com/#examples) |
 | Inspect the broker’s current rows | [Volts Operations Console](https://volts.ethantaubman.com/#console) |
 | Keep records through a restart | [Durability and restart](https://volts.ethantaubman.com/#durability) |
@@ -167,7 +167,7 @@ The snapshot contains the original order. A partial fill changes it. The final f
 
 For the cleanest test, leave the simulator off until the one-order example passes. Then open the [Operations Console](https://volts.ethantaubman.com/#console) or try [synthetic traffic](https://volts.ethantaubman.com/#tools). To finish, stop any publishers, close the client and press Ctrl+C in terminal A. A new in-memory broker starts without the previous run’s records.
 
-> The message lab runs in your browser. The sample client connects to a broker only when you run it separately.
+> The playground runs in your browser. The sample client connects to a broker only when you run it separately.
 
 ---
 
@@ -218,7 +218,7 @@ assert.equal(String(UPSERT.data.filled), "54000");
 
 The subscription and publisher share a socket. The broker can deliver the change before its receipt. By collecting both messages in either order, the program can compare the row version with the write offset without missing a fast update.
 
-Compare the [message lab](https://volts.ethantaubman.com/#lab) with the code. The lab uses a fixed key so you can replay it. The program uses a fresh `JS-` key each time.
+Compare the [playground](https://volts.ethantaubman.com/#lab) with the code. The lab uses a fixed key so you can replay it. The program uses a fresh `JS-` key each time.
 
 ### Why the checks work
 
@@ -249,7 +249,7 @@ Add `AND /status = 'WORKING'` and subscribe again. The completed order disappear
 
 ## Playground
 
-Local simulation in the browser — no broker connection. Step through a publisher, a broker, and subscribers.
+Local simulation in the browser — no broker connection. Walk through a six-step order lifecycle—connect, publish, subscribe, snapshot, partial fill, and final fill—with two subscription views and optional delta updates. Switch between **Working orders** and **All orders**, toggle **Delta updates**, and inspect each wire frame.
 
 ### Three things to try
 
@@ -339,7 +339,7 @@ Imagine updates to keys A, B, then A again at topic offsets 41, 42 and 43. A sub
 | `version` | A key | Identify the specific record image |
 | `dseq` | One subscription stream | Detect a missing delivered frame |
 | `epoch` on `ACCEPTED` | Subscription | Address the correct instance when unsubscribing |
-| `epoch` on `WELCOME` | Broker leadership | Recognise an older leader during failover |
+| `epoch` on `WELCOME` | Broker leadership | Recognize an older leader during failover |
 
 Record the topic ID, generation, filter and cursor alongside any persisted replica. Keep 64-bit decimal strings intact when moving between JSON and a database. Use a numeric type with sufficient precision when comparing positions.
 
@@ -423,7 +423,7 @@ An order service writes `P-1048` to `orders`. It has filled 54,000 of 120,000 sh
 
 The same publication produces two different deliveries. A new reader can still find the completed order in an unfiltered snapshot. It cannot reconstruct every fill from that row. If each execution matters, store executions under distinct keys and define how long to retain the history.
 
-Try the final fill in the [message lab](https://volts.ethantaubman.com/#lab). Switch between **Working orders** and **All orders** without changing the step.
+Try the final fill in the [playground](https://volts.ethantaubman.com/#lab). Switch between **Working orders** and **All orders** without changing the step.
 
 ### Who owns the state?
 
@@ -457,7 +457,7 @@ Read [Inside a publish](https://volts.ethantaubman.com/#write-path) to see how c
 
 Follow an order from the publisher’s socket to a committed change. See where Volts checks the write, how competing updates are ordered and what the receipt proves.
 
-01**Session**Authorise
+01**Session**Authorize
 
 02**Topic**Find engine
 
@@ -469,7 +469,7 @@ Follow an order from the publisher’s socket to a committed change. See where V
 
 A client upgrades to a WebSocket, negotiates `flux.json.v1` and sends `HELLO`. A successful `WELCOME` identifies the generation, role and leadership epoch. Check them before submitting work. An echoed capability alone does not establish that the server implements the requested operation.
 
-The session handles inbound commands, outbound deliveries, heartbeats and changes to authorisation or leadership. It checks whether it has consumed 256 operations, 1 MiB or 2 ms of work before yielding for a flush. An individual operation can cross a threshold. These are scheduling checks, not response-time guarantees.
+The session handles inbound commands, outbound deliveries, heartbeats and changes to authorization or leadership. It checks whether it has consumed 256 operations, 1 MiB or 2 ms of work before yielding for a flush. An individual operation can cross a threshold. These are scheduling checks, not response-time guarantees.
 
 The default `orders` topic exists at startup. For additional topics a directory split into 16 shards resolves each name to an engine. Requests for the same cold topic share one open operation. Disk recovery happens outside the directory lock. A failed durable open returns an error instead of creating an empty in-memory topic.
 
@@ -633,7 +633,7 @@ What the Volts v1 contracts document, what archived tests have observed on isola
 | Disconnect and replay | Resume after last processed position when history remains. | Replay chapter and reconnect examples. | CURSOR_EXPIRED when history pruned. |
 | Slow consumer policy | Configurable buffer, coalesce, drop, or disconnect. | Documented SLOW_CLIENT and related errors. | Thresholds depend on configuration. |
 | Storage full | Writes fail when journal cannot extend. | Not documented | Size journals before production limits. |
-| Snapshot consistency | SNAPSHOT_BEGIN … SNAPSHOT_END publish one cut. | Message lab and fixtures. | Mid-snapshot rows are not visible. |
+| Snapshot consistency | SNAPSHOT_BEGIN … SNAPSHOT_END publish one cut. | Playground and fixtures. | Mid-snapshot rows are not visible. |
 | Failover | Asynchronous replication; explicit promotion steps. | Two-node exercise on one machine. | No default majority vote. |
 | Experimental maturity | Views, joins, WASM, clustering profiles versioned separately. | Verification matrix in tools chapter. | Treat unlisted APIs as unstable. |
 | Verified evidence | volts-xtask verify phases and parity fixtures. | Archived Dec 2026 sweep on one Windows host. | Not a multi-site guarantee. |
@@ -666,12 +666,12 @@ In this asynchronous example, the primary can serve row 50. A local sync is conf
 
 Without a data directory, current records and recent history live in memory. With a data directory, each topic has its own journal and checkpoint state for partition 0. On open, the topic engine takes ownership of recovered records. The storage layer thereafter journals changes while the engine maintains the live map.
 
-A journal frame contains a four-byte little-endian payload length, a serialised entry and a CRC32C checksum. The entry carries the change and recovery metadata. Sealed segments allow old history to be pruned in whole files. The usual rollover target is 8 MiB.
+A journal frame contains a four-byte little-endian payload length, a serialized entry and a CRC32C checksum. The entry carries the change and recovery metadata. Sealed segments allow old history to be pruned in whole files. The usual rollover target is 8 MiB.
 
 | Evidence | What it establishes | Remaining risk |
 | --- | --- | --- |
 | `ACK.level = APPLIED` | The primary accepted and applied the mutation at an offset. | Check `achieved` to determine the completed storage work. |
-| `achieved = WRITTEN` | The local journal file write reached the offset. | A power failure can lose unsynchronised writes. |
+| `achieved = WRITTEN` | The local journal file write reached the offset. | A power failure can lose unsynchronized writes. |
 | `achieved = DURABLE` | A local sync covered that position. | The follower and the consuming application can still be behind. |
 | Replica written confirmation | An eligible follower has applied and written the change. | Disk sync on either host and application processing are independent. |
 
@@ -687,7 +687,7 @@ In the default background mode, the flusher groups work by elapsed time or accum
 
 04**Verify**Offset and sample rows
 
-A checkpoint captures a position and the state through that position. The broker can advance a separate checkpoint image from the journal and perform serialisation and sync outside the partition lock. Defaults trigger work on dirty topics at 30 seconds or 5,000 commits, with at least two seconds between count-triggered checkpoints. Two checkpoints are retained by default.
+A checkpoint captures a position and the state through that position. The broker can advance a separate checkpoint image from the journal and perform serialization and sync outside the partition lock. Defaults trigger work on dirty topics at 30 seconds or 5,000 commits, with at least two seconds between count-triggered checkpoints. Two checkpoints are retained by default.
 
 Recovery tries the newest readable checkpoint and can fall back to an older one. It applies entries strictly after the chosen cut and restores the information needed for retries and pending expiries. Activated views must reflect the recovered records. If a checkpoint is missing, the required journal prefix becomes longer.
 
@@ -756,7 +756,7 @@ A reply from a volatile broker might look like this.
 | Response | How to proceed |
 | --- | --- |
 | `APPLIED` | Record the offset. Check `achieved` against the storage guarantee your workflow requires. |
-| `APPLIED` and `duplicate:true` | The broker recognised a previous producer write. Record the original offset once. |
+| `APPLIED` and `duplicate:true` | The broker recognized a previous producer write. Record the original offset once. |
 | `REJECTED` | Refresh the key before deciding whether the edit still makes sense. The returned offset can be the topic head. |
 | `UNCHANGED` | Nothing changed. Check whether the intended end state already holds. |
 | `ERROR` or lost reply | Classify the failure and reconcile uncertain outcomes before sending more writes. |
@@ -767,12 +767,12 @@ A reply from a volatile broker might look like this.
 
 The broker has special handling for an order-shaped core. Treat this as part of the contract even when experimenting with other kinds of records.
 
-| Field | Behaviour in this build |
+| Field | Behavior in this build |
 | --- | --- |
 | `key` | Envelope identity. Delivered `data.orderId` is set from the key. |
 | `region` | Missing or non-string input falls back to `EMEA`. |
 | `status` | Missing or non-string input falls back to `WORKING`. |
-| `filled` | Accepts a signed integer or parseable integer string. The wire document serialises a decimal string. An absent internal value displays as `"0"`. |
+| `filled` | Accepts a signed integer or parseable integer string. The wire document serializes a decimal string. An absent internal value displays as `"0"`. |
 | Extra document members | Previously stored top-level members can survive a later publish that omits them. A supplied nested object replaces that member as a whole. |
 
 Publish the authoritative values for all core fields on each replacement. Never infer that omission clears an extension field. A missing internal `filled` can satisfy a different filter than an explicit zero, even if their displayed strings look identical.
@@ -807,7 +807,7 @@ If the previous write produced version 43, this example takes filled quantity fr
 }
 ~~~
 
-Use `SET` with a `value` for `region`, `status` or `filled`. `UNSET` can remove the internal filled value. Only `filled` supports `INCREMENT`. Values use checked integer arithmetic. The patch model also recognises `note`, but the core order row has no note field. Use a full document publish for extension fields and verify the result.
+Use `SET` with a `value` for `region`, `status` or `filled`. `UNSET` can remove the internal filled value. Only `filled` supports `INCREMENT`. Values use checked integer arithmetic. The patch model also recognizes `note`, but the core order row has no note field. Use a full document publish for extension fields and verify the result.
 
 > Validate every operation on the client. The current WebSocket handler filters out operations it cannot decode before passing the remaining list to the model. A malformed entry can therefore disappear from the request. Check the returned image and retain the original intended change.
 
@@ -904,7 +904,7 @@ The wire property for the predicate is **`where`**. The broker handler accepts `
 | `UPSERT` | Insert a new key or replace an existing image. Handle a delta only against its named base. |
 | `REMOVE` | Remove the key from this view. Store the reason if the user needs an audit trail. |
 
-Snapshot chunks are bounded at 1,000 rows or approximately 512 KiB. An empty result still has begin and end markers. A snapshot that never finishes is incomplete. Keep the previous display visibly stale or clear it if authorisation changed.
+Snapshot chunks are bounded at 1,000 rows or approximately 512 KiB. An empty result still has begin and end markers. A snapshot that never finishes is incomplete. Keep the previous display visibly stale or clear it if authorization changed.
 
 A cut such as `{"0":"41"}` means the snapshot describes partition 0 through position 41. The broker holds later changes for that subscription behind the snapshot. Responses and deliveries for **other** subscriptions can still arrive. Dispatch by `sid` and `rid` rather than assuming adjacent frames belong together.
 
@@ -1385,7 +1385,7 @@ The group should still contain two keys. Its total rises by 500 to 4,500 and its
 
 ### Understand the mapping
 
-| Source | View behaviour |
+| Source | View behavior |
 | --- | --- |
 | Order key | Identifies the left-hand record, exposed as `orderKey` in the join. |
 | `desk` and `currency` | Group dimensions. Missing values default to `desk-1` and `USD`. |
@@ -1393,7 +1393,7 @@ The group should still contain two keys. Its total rises by 500 to 4,500 and its
 | `instrument_id` | Matches the security's record key. Defaults to `INS-DEFAULT`. |
 | Security `symbol` and `price` | Exposed as `securitySymbol` and `securityPrice`. An unmatched security can leave null fields. A present reference with a missing price can yield zero. |
 
-A nested `order.qty` does not populate the top-level quantity field. Normalise source records before using this fixed view for a desk report.
+A nested `order.qty` does not populate the top-level quantity field. Normalize source records before using this fixed view for a desk report.
 
 The first view read or view subscription can build the view from existing records. Set `VOLTS_LIVE_VIEW_TOPICS=orders` before broker startup to build it before readiness. `VOLTS_JOIN_RIGHT_TOPIC` chooses the reference topic. An empty value disables the shared reference feed.
 
@@ -1557,7 +1557,7 @@ The expected counters are one enqueue, two deliveries, one negative acknowledgem
 
 1. Retain the item ID, consumer name and nonce from the lease. Use a consistent increasing clock in nanoseconds. The implementation uses the claim time as the nonce.
 2. Call `renew_lease` while the lease is still valid. The default visibility period is 30 seconds. Drive expiry through `expire_leases` or subsequent calls to `receive`. The in-process queue has no independent timer.
-3. Store the business result idempotently using the item ID. A repeated acknowledgement can be recognised even if the worker already performed a business operation twice.
+3. Store the business result idempotently using the item ID. A repeated acknowledgement can be recognized even if the worker already performed a business operation twice.
 4. Acknowledge success. If the work failed, `nack` releases the lease. A negative acknowledgement or expiry at the default fifth delivery routes the item to `dlq`.
 
 ### Know what survives
@@ -4336,7 +4336,7 @@ Check a decoder against a known Volts frame before using it in a transport adapt
 
 ### Establish the transport boundary
 
-The broker's `/v1/ws` upgrade handler recognises `flux.json.v1`. The Rust and TypeScript packages also expose `flux.bin.v1` codecs. A successful fixture decode establishes agreement on those bytes. It does not establish a binary socket endpoint on port 9000. Use the JSON listener for the live walkthrough.
+The broker's `/v1/ws` upgrade handler recognizes `flux.json.v1`. The Rust and TypeScript packages also expose `flux.bin.v1` codecs. A successful fixture decode establishes agreement on those bytes. It does not establish a binary socket endpoint on port 9000. Use the JSON listener for the live walkthrough.
 
 ### Read the first 44 bytes
 
@@ -4958,7 +4958,7 @@ For the last launch expect `demo: false`, `durable: true`, generation `g1` and `
 | `--auth-file`, `--tls-cert` and `--tls-key` | CLI paths precede `VOLTS_AUTH_FILE`, `VOLTS_TLS_CERT` and `VOLTS_TLS_KEY`. Supply certificate and key together through the same interface. |
 | `VOLTS_ADMIN_TOKEN_FILE` | A nonempty path takes priority over `VOLTS_ADMIN_TOKEN`. Use a protected file with a nonempty secret. |
 
-Some invalid numeric environment values fall back to the flag or default. An unrecognised slow-client policy stops startup. Check the actual values in the process environment without printing credentials.
+Some invalid numeric environment values fall back to the flag or default. An unrecognized slow-client policy stops startup. Check the actual values in the process environment without printing credentials.
 
 ### Size memory by workload
 
@@ -4973,11 +4973,11 @@ Some invalid numeric environment values fall back to the flag or default. An unr
 
 These values size buffers. Actual resident memory also depends on open topics, key counts, row sizes, subscriber fan-out and simultaneous snapshots. A logical budget is no guarantee of a process memory ceiling.
 
-The named CLI preset wins over `VOLTS_MEMORY_PROFILE`, then `VOLTS_MEMORY_BUDGET_MB` selects a scaled profile if no recognised name applies. Setting the budget to `8192` can give a different entry cap from choosing the named preset. Apply per-limit overrides after choosing the profile.
+The named CLI preset wins over `VOLTS_MEMORY_PROFILE`, then `VOLTS_MEMORY_BUDGET_MB` selects a scaled profile if no recognized name applies. Setting the budget to `8192` can give a different entry cap from choosing the named preset. Apply per-limit overrides after choosing the profile.
 
 | Variable | Practical effect |
 | --- | --- |
-| `VOLTS_VOLATILE_RETENTION_ENTRIES` | In-memory replay window, minimum 64. This override leaves the separately initialised key cap alone. |
+| `VOLTS_VOLATILE_RETENTION_ENTRIES` | In-memory replay window, minimum 64. This override leaves the separately initialized key cap alone. |
 | `VOLTS_SOW_MAX_KEYS` | Limit on current keys per topic, minimum 1 for this override. Watch evictions. |
 | `VOLTS_RETENTION_BYTES_PER_TOPIC` | Adds an in-memory replay byte bound. Zero uses only the entry limit. |
 | `VOLTS_SNAPSHOT_CATCHUP_BYTES` | Bounds changes held while a snapshot or replay catches up. Zero removes this bound. |
@@ -4988,7 +4988,7 @@ The named CLI preset wins over `VOLTS_MEMORY_PROFILE`, then `VOLTS_MEMORY_BUDGET
 
 ### Check the listener boundaries
 
-The production profile selects a policy. The actual WebSocket TLS listener depends on certificate and key files. Session authentication depends on configured principals. The admin bearer token is a third, independent setting. Verify all three on an isolated host before authorising any wider access.
+The production profile selects a policy. The actual WebSocket TLS listener depends on certificate and key files. Session authentication depends on configured principals. The admin bearer token is a third, independent setting. Verify all three on an isolated host before authorizing any wider access.
 
 *Shell*
 
@@ -5117,7 +5117,7 @@ curl -fsS "$ADMIN/admin/v1/monitor" |
   jq '{generatedAtMs,generation,sowTopicCount,sowRowCount,activeSubscribers,latencyUs}'
 ~~~
 
-The Volts Operations Console can show convenient latency estimates. The monitor derives the values labelled p50 from cumulative queue delay divided by committed messages, and p99 from three times that average, converted to microseconds. Obtain actual percentile distributions from a measured workload before setting a service target.
+The Volts Operations Console can show convenient latency estimates. The monitor derives the values labeled p50 from cumulative queue delay divided by committed messages, and p99 from three times that average, converted to microseconds. Obtain actual percentile distributions from a measured workload before setting a service target.
 
 | GET route under `/admin/v1/` | Use |
 | --- | --- |
@@ -5202,7 +5202,7 @@ VOLTS_WAL_SYNC_MODE=inline cargo run --locked -p volts-broker --bin volts-broker
 
 ### Choose a replay window
 
-The default WAL mode is background sync. `VOLTS_WAL_SYNC_MODE=inline` requests sync on the writer and requires `--data-dir`. Measure publish latency and unsynced age with representative traffic when choosing between these behaviours.
+The default WAL mode is background sync. `VOLTS_WAL_SYNC_MODE=inline` requests sync on the writer and requires `--data-dir`. Measure publish latency and unsynced age with representative traffic when choosing between these behaviors.
 
 | Control | Effect |
 | --- | --- |
@@ -5239,7 +5239,7 @@ After stopping the exercise broker cleanly, create a private backup and a separa
 )
 ~~~
 
-`backup-meta` checks for a manifest. `digest` opens a partition, which can clean temporary files and initialise journal state. Run it only on a disposable copy. Compare its `digest` and `offset` with a trusted baseline from the same cut. Repeat for each required partition. The CLI's `recover-verify` command expects the qualification fixture's `expected.json` and fixed generation.
+`backup-meta` checks for a manifest. `digest` opens a partition, which can clean temporary files and initialize journal state. Run it only on a disposable copy. Compare its `digest` and `offset` with a trusted baseline from the same cut. Repeat for each required partition. The CLI's `recover-verify` command expects the qualification fixture's `expected.json` and fixed generation.
 
 For a restore rehearsal, start a fresh copy with the matching binary and generation on isolated ports. Reopen each required topic, compare offsets and rows, and test bookmark resumption. Reconcile ownership, auth and revocations before admitting traffic. Keep the original and the backup intact until the restored copy passes.
 
@@ -5406,7 +5406,7 @@ curl -fsSG "$ADMIN/admin/v1/stats" --data-urlencode "topic=$TOPIC" |
 
 1. Check the URL and transport. The client connects to `/v1/ws` and uses `flux.json.v1`. A successful HTTP probe on the admin port does not test that connection.
 2. Wait for `WELCOME` before sending commands. `HELLO_TIMEOUT` points to the initial deadline. `UNSUPPORTED_VERSION` requires a compatible version list including `1`.
-3. On `AUTH_FAILED`, `AUTH_REVOKED` or `AUTH_EXPIRED`, obtain an appropriate current credential. Test the authorised topic and action. Retrying an invalid credential in a loop adds noise.
+3. On `AUTH_FAILED`, `AUTH_REVOKED` or `AUTH_EXPIRED`, obtain an appropriate current credential. Test the authorized topic and action. Retrying an invalid credential in a loop adds noise.
 4. Compare publisher and subscriber topic spelling, generation and filter. A live-only subscriber needs a new matching change. A snapshot can legitimately be empty. Use a known matching key, then change one field to test filter exit.
 5. Check the actual subscription ID under `topics[].subscriptions`. If its queue drains but the screen is stale, inspect client decoding, the application cache and rendering separately.
 
@@ -5474,7 +5474,7 @@ Connect to `ws://127.0.0.1:9000/v1/ws` for the standard local profile. Offer `fl
 {"op":"HELLO","rid":"h1","versions":[1],"client":"orders-screen","capabilities":["snapshot","progress"]}
 ~~~
 
-Wait for `WELCOME` before any application command. Keep the accepted version, session ID, generation, limits, role and leadership epoch. Where configured, provide the authorised token through the configured connection mechanism. Never log credentials or store them in client examples. A returned capability list is insufficient evidence that a particular feature works.
+Wait for `WELCOME` before any application command. Keep the accepted version, session ID, generation, limits, role and leadership epoch. Where configured, provide the authorized token through the configured connection mechanism. Never log credentials or store them in client examples. A returned capability list is insufficient evidence that a particular feature works.
 
 *JSON*
 
@@ -5516,14 +5516,14 @@ See [publishing](https://volts.ethantaubman.com/#publishing) for producer identi
 | `conflationMaxKeys` | Positive integer | Bound the number of grouped keys |
 | `conflationScope` | String | `replaceable_state` enables timed wire conflation (default 250 ms). Critical fills and cancels bypass the window. |
 | `topics` | String array | Explicit multi-topic set; combine with `topic:"md.*"` prefix expansion |
-| `slowClient` | String or object | Configure backlog and overflow behaviour |
+| `slowClient` | String or object | Configure backlog and overflow behavior |
 | `bookmark` | Offset map or supported bookmark value | Begin from a prior position instead of a normal snapshot |
 | `bookmarkName` | String | Identify the named cursor for a most-recent request |
 | `select` | Array of strings | Parsed, then ignored by this listener. Apply projection locally. |
 
 ### Read a complete stream
 
-These abbreviated frames belong to a single subscription. Select the **Message lab** to inspect the corresponding writes and observe their effect.
+These abbreviated frames belong to a single subscription. Select the **Playground** to inspect the corresponding writes and observe their effect.
 
 *JSON Lines*
 
@@ -5601,7 +5601,7 @@ When an admin token is configured, `/admin/` and `/replication/` requests requir
 | GET | `/admin/v1/bookmarks` | Read | Named bookmark positions grouped under `topics`. |
 | GET | `/admin/v1/queues` | Read | `stats` for the service queue and `dlqLen` for dead letters. |
 
-A cold read may initialise a topic. A failed open can return HTTP 503 with `code`, `error` and `retryable`. The console filter parser can treat an invalid predicate as a match-all filter. Confirm returned rows with a small limit. See [monitoring](https://volts.ethantaubman.com/#monitoring) for a worked example.
+A cold read may initialize a topic. A failed open can return HTTP 503 with `code`, `error` and `retryable`. The console filter parser can treat an invalid predicate as a match-all filter. Confirm returned rows with a small limit. See [monitoring](https://volts.ethantaubman.com/#monitoring) for a worked example.
 
 ### Diagnostics and policy
 
@@ -5693,7 +5693,7 @@ The table combines names from the v1 error inventory with runtime-specific error
 
 Filter error codes
 
-- `AUTH_EXPIRED` (v1 inventory): Stop affected deliveries, remove data the principal can no longer view and reauthorise.
+- `AUTH_EXPIRED` (v1 inventory): Stop affected deliveries, remove data the principal can no longer view and reauthorize.
 - `AUTH_FAILED` (Runtime): Check the session credentials and configured identity source. Keep secrets out of logs.
 - `AUTH_REVOKED` (Runtime): Stop the affected session or subscription and clear the revoked data.
 - `BAD_FILTER` (v1 inventory): Validate the record shape, key, field type and filter. Preserve the last valid image.
@@ -5701,7 +5701,7 @@ Filter error codes
 - `BUSY` (v1 inventory): Check load, reader capacity or leader identity. Back off and retry only operations with a safe identity.
 - `CORRUPT_LOG` (v1 inventory): Treat the write as unresolved. Inspect the journal, leadership and peer progress. Avoid automatic resubmission.
 - `CURSOR_EXPIRED` (v1 inventory): Rebuild a current snapshot. Record the missing interval separately if history matters.
-- `DENIED` (v1 inventory): Stop affected deliveries, remove data the principal can no longer view and reauthorise.
+- `DENIED` (v1 inventory): Stop affected deliveries, remove data the principal can no longer view and reauthorize.
 - `DISK_PRESSURE` (Runtime): Pause writes and check disk-pressure state, free space and journal progress before retrying.
 - `GENERATION_CHANGED` (v1 inventory): Rebuild a current snapshot. Record the missing interval separately if history matters.
 - `HELLO_TIMEOUT` (Runtime): Send HELLO promptly after opening the socket. Check client startup and any proxy delays.
@@ -5715,7 +5715,7 @@ Filter error codes
 - `OUTCOME_UNKNOWN` (v1 inventory): Treat the write as unresolved. Inspect the journal, leadership and peer progress. Avoid automatic resubmission.
 - `OVERFLOW` (v1 inventory): Validate the record shape, key, field type and filter. Preserve the last valid image.
 - `PLAN_CHANGED` (v1 inventory): Rebuild a current snapshot. Record the missing interval separately if history matters.
-- `POLICY_CHANGED` (v1 inventory): Stop affected deliveries, remove data the principal can no longer view and reauthorise.
+- `POLICY_CHANGED` (v1 inventory): Stop affected deliveries, remove data the principal can no longer view and reauthorize.
 - `REPLICATION_TIMEOUT` (v1 inventory): Treat the write as unresolved. Inspect the journal, leadership and peer progress. Avoid automatic resubmission.
 - `SEQUENCE_CONFLICT` (v1 inventory): Read the current version and reconcile the producer sequence before deciding whether to write again.
 - `SEQUENCE_GAP` (v1 inventory): Read the current version and reconcile the producer sequence before deciding whether to write again.
@@ -5727,13 +5727,13 @@ Filter error codes
 
 ### Handle three common failures
 
-**Snapshot aborted.** Throw away the staging map. Keep any previous authorised image visibly stale. Back off before requesting a new snapshot. Never join an incomplete snapshot to a later stream.
+**Snapshot aborted.** Throw away the staging map. Keep any previous authorized image visibly stale. Back off before requesting a new snapshot. Never join an incomplete snapshot to a later stream.
 
 **Publication timed out.** Keep the original intent and identity. Inspect the current record, receipt history and replication progress. If the outcome remains ambiguous, escalate it. A second increment could change the position twice.
 
 **Consumer fell behind.** Stop applying frames after the first delivery discontinuity. If you hold a consistent image plus a usable cursor, replay. Otherwise rebuild the complete matching set. Distinguish a UI that only needs the current value from an audit consumer that must account for every event.
 
-See the [incident procedures](https://volts.ethantaubman.com/#incidents) for operator commands and [recovery](https://volts.ethantaubman.com/#reconnect) for client behaviour.
+See the [incident procedures](https://volts.ethantaubman.com/#incidents) for operator commands and [recovery](https://volts.ethantaubman.com/#reconnect) for client behavior.
 
 ---
 
@@ -5787,7 +5787,7 @@ curl -fsS "$stats_url" | jq '.topics[] | {committedOffset,sowRecords,subscriptio
 
 ### Try the offline CLI
 
-The CLI constructs its own examples. `topics` prints a fixed catalogue, `explain` uses ten orders and `query` uses one hundred. These commands work with the broker stopped.
+The CLI constructs its own examples. `topics` prints a fixed catalog, `explain` uses ten orders and `query` uses one hundred. These commands work with the broker stopped.
 
 *Shell*
 
@@ -5839,7 +5839,7 @@ cargo run --locked -p volts-xtask --bin volts-xtask --release -- verify --id X10
 | --- | --- |
 | `V02` | Matching seeds, distinct seeds, sequence continuity and golden rows |
 | `X10` | Protobuf, Arrow and Parquet round trips, cancellation and CLI exit codes. Inspect `target/evidence/X10/manifest.json`. |
-| `V20` and `V21` | Incremental view results and work-queue lease behaviour |
+| `V20` and `V21` | Incremental view results and work-queue lease behavior |
 | `R6_E2E` | Broker tests matching `r6_restart` and `r6_issue79` |
 | `W10_TURNKEY` | Selected demo startup, socket and admin tests |
 
@@ -5857,7 +5857,7 @@ A field guide to Volts JSON v1 for application developers and broker operators.
 
 Use **Ctrl K**, **⌘ K** or the slash key to search chapters, commands and error messages. Select Print to save the current chapter or the full guide. Each chapter and section has a shareable address.
 
-The [system map](https://volts.ethantaubman.com/#architecture), [message lab](https://volts.ethantaubman.com/#lab), filter builder and snapshot exercise run locally in the browser. The console walkthrough contains eight 1920 × 1280 screenshots from an isolated development broker with synthetic orders. The site never connects to a broker.
+The [system map](https://volts.ethantaubman.com/#architecture), [playground](https://volts.ethantaubman.com/#lab), filter builder and snapshot exercise run locally in the browser. The console walkthrough contains eight 1920 × 1280 screenshots from an isolated development broker with synthetic orders. The site never connects to a broker.
 
 ### Version and verification
 
@@ -5865,7 +5865,7 @@ Use the guide from the same checkout as your broker. Run `git rev-parse HEAD` to
 
 The [SDK examples](https://volts.ethantaubman.com/#examples) come from the programs under `examples/`. Run `./scripts/test-sdks.sh` to exercise all seven SDKs and the JavaScript walkthrough against temporary brokers. Run `node scripts/sync-examples.mjs --check` to compare those files with the examples in this guide and its Markdown export.
 
-The [benchmark results](https://volts.ethantaubman.com/#performance) come from separate archived release measurements on 23 December 2026 at build `f320d36d`. The diagrams explain implementation behaviour. Test failover, durability and operating limits on the intended deployment.
+The [benchmark results](https://volts.ethantaubman.com/#performance) come from separate archived release measurements on 23 December 2026 at build `f320d36d`. The diagrams explain implementation behavior. Test failover, durability and operating limits on the intended deployment.
 
 ### Project license
 

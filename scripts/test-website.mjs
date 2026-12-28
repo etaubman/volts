@@ -315,7 +315,7 @@ try {
     assert.equal(value, expected);
   }
   assert.deepEqual(errors, []);
-  console.log(`Verified ${chapters.length} guide pages, ${programs} example sources and commands, mobile navigation, search, filters, theme, message lab, screenshots and local downloads.`);
+  console.log(`Verified ${chapters.length} guide pages, ${programs} example sources and commands, mobile navigation, search, filters, theme, playground, screenshots and local downloads.`);
 } finally {
   await browser.close();
 }

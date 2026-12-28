@@ -17,7 +17,7 @@ This is the user guide for Volts, published at https://volts.ethantaubman.com/. 
 
 - [Start a local broker](https://volts.ethantaubman.com/#quickstart): Run a local development broker from the public Volts repository, verify that it is ready, and send one order through the full snapshot and live update cycle. No local toolchain? Use the browser playground first.
 - [Follow one order](https://volts.ethantaubman.com/#first-order): This small Node.js program verifies three distinct outcomes on a disposable broker using just the standard WebSocket API.
-- [Playground](https://volts.ethantaubman.com/#lab): Local simulation in the browser — no broker connection. Step through a publisher, a broker, and subscribers. Scenarios: Publish, Snapshot, Filter change, Amend, Filter exit, Delta vs full, Disconnect, Sequence gap, Slow consumer, Acknowledgements, Restart, Fan-out, Conflation, and Dynamic Viewport (labelled simulations).
+- [Playground](https://volts.ethantaubman.com/#lab): Local simulation in the browser — no broker connection. Walk through a six-step order lifecycle—connect, publish, subscribe, snapshot, partial fill, and final fill—with two subscription views and optional delta updates. Switch between Working orders and All orders, toggle Delta updates, and inspect each wire frame.
 - [How live state works](https://volts.ethantaubman.com/#concepts): A Volts topic can answer two different questions at once. Which rows match now, and what changes after that point?
 
 ## Architecture

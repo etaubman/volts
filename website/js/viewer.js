@@ -31,12 +31,19 @@
     stage.scrollTo(0, 0)
   }
 
+  function closeViewer() {
+    target.hidden = true;
+    target.removeAttribute('src');
+    target.alt = '';
+  }
+
   function open(idx) {
     i = (idx + frames.length) % frames.length;
     const el = frames[i],
       im = el.querySelector('img');
     $('#svcount').textContent = (i + 1) + ' / ' + frames.length;
     $('#svtitle').textContent = el.dataset.title;
+    target.hidden = false;
     target.src = im.src;
     target.alt = im.alt;
     $('#svfile').href = im.src;
@@ -71,6 +78,7 @@
     if (e.key === '/' || ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k')) e.preventDefault();
     e.stopPropagation()
   });
+  modal.addEventListener('close', closeViewer);
   window.addEventListener('hashchange', () => {
     if (modal.open) modal.close()
   });
