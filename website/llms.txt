@@ -2,7 +2,7 @@
 
 > Run Volts SDK examples, explore snapshots and live updates in the playground, and learn how to operate a broker and recover a subscription. Volts is a Rust messaging engine for filtered subscriptions and live change streams.
 
-This is the user guide for Volts, published at https://volts.ethantaubman.com/. The full guide text, converted to Markdown (all 34 chapters plus the overview, including code examples, tables and the benchmark data), is at https://volts.ethantaubman.com/llms-full.txt.
+This is the user guide for Volts, published at https://volts.ethantaubman.com/. The full guide text, converted to Markdown (all 35 chapters plus the overview, including code examples, tables and the benchmark data), is at https://volts.ethantaubman.com/llms-full.txt.
 
 ## Full guide
 
@@ -53,6 +53,10 @@ This is the user guide for Volts, published at https://volts.ethantaubman.com/. 
 ## Performance
 
 - [Performance benchmarks](https://volts.ethantaubman.com/#performance): How many publishes should a client leave unanswered? A local test with ten subscribers measured both the rate of accepted writes and the time messages took to reach readers.
+
+## Roadmap
+
+- [Release roadmap](https://volts.ethantaubman.com/#roadmap): Volts ships at least one release every week, focused on low-latency, high-throughput primitives for real-time trading desktops and live state engines: State-of-the-World (SOW) and live view servers, durable Raft HA, multi-language SDKs, and reproducible benchmarks.
 
 ## Operate Volts
 

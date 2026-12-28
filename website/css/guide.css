@@ -3505,9 +3505,11 @@ body[data-page=home] main {
   }
 
   body.menu-open .globalnav {
-    display: flex;
-    flex-direction: column;
-    margin: 12px 0 0;
+    display: none;
+  }
+
+  body.menu-open .rail {
+    z-index: 210;
   }
 }
 

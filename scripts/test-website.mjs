@@ -42,7 +42,7 @@ try {
   await page.goto(base);
   const chapters = await page.locator("nav a[data-nav]").evaluateAll((links) =>
     links.map((a) => a.dataset.nav));
-  assert.equal(chapters.length, 34);
+  assert.equal(chapters.length, 35);
   assert.deepEqual(await page.evaluate(() => Object.keys(window.VOLTS_CONTENT.pages)), chapters);
   const index = await readFile(new URL("llms.txt", root), "utf8");
   const full = await readFile(new URL("llms-full.txt", root), "utf8");

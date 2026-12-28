@@ -46,7 +46,7 @@
 <a class="skip" href="#main">Skip to content</a>
 <header class="top"><button aria-expanded="false" aria-label="Open chapter list" class="mobilemenu">☰</button>
 <a aria-label="Volts user guide" class="brand" href="#home"><img alt="Volts" class="logo-dark" height="96" src="images/volts-on-dark.svg" width="549"/><img alt="Volts" class="logo-light" height="96" src="images/volts-on-light.svg" width="549"/></a>
-<nav class="globalnav" aria-label="Primary"><a href="#home" data-global-nav="product">Product</a><a href="#architecture" data-global-nav="architecture">Architecture</a><a href="#performance" data-global-nav="performance">Performance</a><a href="#quickstart" data-global-nav="documentation">Documentation</a><a href="#lab" data-global-nav="playground">Playground</a></nav>
+<nav class="globalnav" aria-label="Primary"><a href="#home" data-global-nav="product">Product</a><a href="#architecture" data-global-nav="architecture">Architecture</a><a href="#performance" data-global-nav="performance">Performance</a><a href="#roadmap" data-global-nav="roadmap">Roadmap</a><a href="#quickstart" data-global-nav="documentation">Documentation</a><a href="#lab" data-global-nav="playground">Playground</a></nav>
 <div class="toptools"><button aria-label="Search the guide" id="search"><svg fill="none" height="17" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" width="17"><circle cx="10.5" cy="10.5" r="7.2"></circle><path d="m16 16 5 5"></path></svg><span>Search the guide</span><kbd>Ctrl K</kbd></button>
 <div class="top-end"><button id="ai-open" type="button" data-ai-open="" aria-haspopup="dialog" aria-controls="ai-dialog" title="Copy for AI"><span>Copy for AI</span></button><button aria-label="Switch theme" id="theme" title="Switch theme">☼</button><button id="print">Print <span>⌄</span></button></div></div></header>
 <div hidden="" id="veil"></div><aside class="rail"><nav aria-label="Guide chapters">
@@ -56,12 +56,13 @@
 <div class="menu-group"><button type="button" class="menu-toggle caps" data-nav-group="messaging" aria-expanded="true">Messaging</button><div class="menu-panel"><a data-nav="publishing" href="#publishing">Publish and amend</a><a data-nav="subscriptions" href="#subscriptions">Snapshots and streams</a><a data-nav="filters" href="#filters">Filters</a><a data-nav="views" href="#views">Views, joins and SQL</a><a data-nav="queues" href="#queues">Work queues</a></div></div>
 <div class="menu-group"><button type="button" class="menu-toggle caps" data-nav-group="developers" aria-expanded="true">Developers</button><div class="menu-panel"><a data-nav="sdks" href="#sdks">Choose a client</a><a data-nav="examples" href="#examples">SDK examples</a><div class="nav-examples" aria-label="SDK example languages"><a href="#examples/rust-orders">Rust</a><a href="#examples/typescript-orders">TypeScript</a><a href="#examples/python-orders">Python</a><a href="#examples/c-orders">C</a><a href="#examples/cpp-orders">C++</a><a href="#examples/java-orders">Java</a><a href="#examples/csharp-orders">C#</a><a href="#examples/javascript-orders">JavaScript</a></div><a data-nav="typescript" href="#typescript">TypeScript</a><a data-nav="rust" href="#rust">Rust</a><a data-nav="binary" href="#binary">Binary frames</a></div></div>
 <div class="menu-group"><button type="button" class="menu-toggle caps" data-nav-group="performance" aria-expanded="true">Performance</button><div class="menu-panel"><a data-nav="performance" href="#performance">Performance benchmarks</a></div></div>
+<div class="menu-group"><button type="button" class="menu-toggle caps" data-nav-group="roadmap" aria-expanded="true">Roadmap</button><div class="menu-panel"><a data-nav="roadmap" href="#roadmap">Release roadmap</a></div></div>
 <div class="menu-group"><button type="button" class="menu-toggle caps" data-nav-group="operate" aria-expanded="true">Operate Volts</button><div class="menu-panel"><a data-nav="console" href="#console">Operations Console</a><a data-nav="screens" href="#screens">Console walkthrough</a><a data-nav="configuration" href="#configuration">Broker configuration</a><a data-nav="monitoring" href="#monitoring">Health and metrics</a><a data-nav="incidents" href="#incidents">Troubleshooting</a></div></div>
 <div class="menu-group"><button type="button" class="menu-toggle caps" data-nav-group="reference" aria-expanded="true">Reference</button><div class="menu-panel"><a data-nav="wire" href="#wire">WebSocket commands</a><a data-nav="http" href="#http">HTTP endpoints</a><a data-nav="errors" href="#errors">Error codes</a><a data-nav="tools" href="#tools">Tools and verification</a><a data-nav="about" href="#about">About this guide</a></div></div>
 </nav><a class="version" href="#about"><span>About this guide</span><span>→</span></a></aside>
 <main id="main" tabindex="-1">
 
-<section class="page home product-home" data-key="home" id="page-home"><div class="product-layout"><div class="product-intro"><p class="product-kicker"># VOLTS</p><h1>Real-time messaging and state distribution</h1><p class="lead product-lead">Volts is a messaging engine written in Rust. Subscribe to the current records that match a filter, then receive changes on the same subscription. Clients can publish updates and recover interrupted subscriptions.</p><p class="product-actions"><a class="btn primary" href="#lab">Try the message lab</a> <a class="product-secondary" href="#architecture">Read the architecture</a></p></div><div class="product-demo-wrap"><h2 class="product-demo-title">One order, two subscriptions</h2><div class="home-demo"></div></div></div><section class="product-below"><h2>Architecture at a glance</h2><p>Volts separates client ingress, ordered topic engines, journal persistence, and per-subscriber delivery. <a href="#architecture">Explore the interactive system map</a> and <a href="#write-path">follow a publish</a>.</p><div class="product-bench"><p class="ack-boundary"><strong>APPLIED</strong> acknowledges application of the write. Disk sync may still be pending. The latency below measures delivery to subscribers.</p><p><strong>7.556 ms</strong> p99 delivery latency · <strong>75,778</strong> applied publishes/s (128 in-flight per publisher, ten subscribers, local WebSockets). <a href="#performance">Full benchmark catalogue</a></p></div><p><a href="#screens">Preview console investigations</a> — delivery lag, persistence evidence, filter exit, and restart recovery.</p><ul class="product-links"><li><a href="#reconnect">Recover a subscription</a></li><li><a href="#monitoring">Inspect delivery lag</a></li><li><a href="#guarantees">Guarantees and limitations</a></li><li><a href="#examples">Run an SDK example</a></li></ul></section></section><section class="path"><svg aria-hidden="true" fill="none" height="26" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" viewBox="0 0 24 24" width="26" xmlns="http://www.w3.org/2000/svg">
+<section class="page home product-home" data-key="home" id="page-home"><div class="product-layout"><div class="product-intro"><p class="product-kicker"># VOLTS</p><h1>Real-time messaging and state distribution</h1><p class="lead product-lead">Volts is a messaging engine written in Rust. Subscribe to the current records that match a filter, then receive changes on the same subscription. Clients can publish updates and recover interrupted subscriptions.</p><p class="product-actions"><a class="btn primary" href="#lab">Try the message lab</a> <a class="product-secondary" href="#architecture">Read the architecture</a></p></div><div class="product-demo-wrap"><h2 class="product-demo-title">One order, two subscriptions</h2><div class="home-demo"></div></div></div><section class="product-below"><h2>Architecture at a glance</h2><p>Volts separates client ingress, ordered topic engines, journal persistence, and per-subscriber delivery. <a href="#architecture">Explore the interactive system map</a> and <a href="#write-path">follow a publish</a>.</p><div class="product-bench"><p class="ack-boundary"><strong>APPLIED</strong> acknowledges application of the write. Disk sync may still be pending. The latency below measures delivery to subscribers.</p><p><strong>7.556 ms</strong> p99 delivery latency · <strong>75,778</strong> applied publishes/s (128 in-flight per publisher, ten subscribers, local WebSockets). <a href="#performance">Full benchmark catalogue</a></p></div><p><a href="#screens">Preview console investigations</a> — delivery lag, persistence evidence, filter exit, and restart recovery.</p><ul class="product-links"><li><a href="#reconnect">Recover a subscription</a></li><li><a href="#monitoring">Inspect delivery lag</a></li><li><a href="#guarantees">Guarantees and limitations</a></li><li><a href="#examples">Run an SDK example</a></li><li><a href="#roadmap">Weekly release roadmap</a></li></ul></section></section><section class="path"><svg aria-hidden="true" fill="none" height="26" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" viewBox="0 0 24 24" width="26" xmlns="http://www.w3.org/2000/svg">
 <circle cx="9" cy="9" r="3.5"></circle>
 <path d="M2.5 20.5v-.75c0-2.8 2.7-4.75 6.5-4.75s6.5 1.95 6.5 4.75v.75M16 6a5 5 0 0 1 0 6m2.75-9a9.1 9.1 0 0 1 0 12"></path>
 </svg>
@@ -77,14 +78,14 @@
 </svg> Messaging</h3><a href="#publishing">Publish and amend<span>→</span></a><a href="#subscriptions">Snapshots and streams<span>→</span></a><a href="#filters">Filters<span>→</span></a><a href="#reconnect">Replay and recovery<span>→</span></a><a href="#views">Views, joins and SQL<span>→</span></a><a href="#queues">Work queues<span>→</span></a></section><section class="hub-group"><h3><svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" viewBox="0 0 24 24" width="20" xmlns="http://www.w3.org/2000/svg">
 <circle cx="9" cy="9" r="3.5"></circle>
 <path d="M2.5 20.5v-.75c0-2.8 2.7-4.75 6.5-4.75s6.5 1.95 6.5 4.75v.75M16 6a5 5 0 0 1 0 6m2.75-9a9.1 9.1 0 0 1 0 12"></path>
-</svg> Developers</h3><a href="#sdks">Choose a client<span>→</span></a><a href="#examples">SDK examples<span>→</span></a><a href="#typescript">TypeScript<span>→</span></a><a href="#rust">Rust<span>→</span></a><a href="#binary">Binary frames<span>→</span></a><a href="#performance">Performance benchmarks<span>→</span></a></section><section class="hub-group"><h3><svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" viewBox="0 0 24 24" width="20" xmlns="http://www.w3.org/2000/svg">
+</svg> Developers</h3><a href="#sdks">Choose a client<span>→</span></a><a href="#examples">SDK examples<span>→</span></a><a href="#typescript">TypeScript<span>→</span></a><a href="#rust">Rust<span>→</span></a><a href="#binary">Binary frames<span>→</span></a><a href="#performance">Performance benchmarks<span>→</span></a><a href="#roadmap">Release roadmap<span>→</span></a></section><section class="hub-group"><h3><svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" viewBox="0 0 24 24" width="20" xmlns="http://www.w3.org/2000/svg">
 <rect height="13" rx="2.5" width="13" x="5.5" y="5.5"></rect>
 <path d="M9 2v3.5M15 2v3.5M9 18.5V22m6-3.5V22M2 9h3.5M2 15h3.5M18.5 9H22m-3.5 6H22"></path>
 <path d="m9 10 3 5 3-5"></path>
 </svg> Operate Volts</h3><a href="#console">Operations Console<span>→</span></a><a href="#screens">Console walkthrough<span>→</span></a><a href="#configuration">Broker configuration<span>→</span></a><a href="#monitoring">Health and metrics<span>→</span></a><a href="#durability">Durability and restart<span>→</span></a><a href="#clustering">Replication and failover<span>→</span></a><a href="#incidents">Troubleshooting<span>→</span></a></section><section class="hub-group"><h3><svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" viewBox="0 0 24 24" width="20" xmlns="http://www.w3.org/2000/svg">
 <circle cx="10" cy="10" r="7.25"></circle>
 <path d="m15.2 15.2 6 6M7 8.25h6m-6 3.5h3.5"></path>
-</svg> Reference</h3><a href="#wire">WebSocket commands<span>→</span></a><a href="#http">HTTP endpoints<span>→</span></a><a href="#errors">Error codes<span>→</span></a><a href="#tools">Tools and verification<span>→</span></a><a href="#about">About this guide<span>→</span></a></section></div><div class="paper-index"><h2>Contents</h2><a href="#page-quickstart"><b>01</b>Start a local broker</a><a href="#page-first-order"><b>02</b>Follow one order</a><a href="#page-lab"><b>03</b>Message lab</a><a href="#page-concepts"><b>04</b>How live state works</a><a href="#page-architecture"><b>05</b>System overview</a><a href="#page-write-path"><b>06</b>Inside a publish</a><a href="#page-read-path"><b>07</b>Snapshots and fan-out</a><a href="#page-recovery"><b>08</b>Storage and failover</a><a href="#page-publishing"><b>09</b>Publish and amend</a><a href="#page-subscriptions"><b>10</b>Snapshots and streams</a><a href="#page-filters"><b>11</b>Filters</a><a href="#page-reconnect"><b>12</b>Replay and recovery</a><a href="#page-views"><b>13</b>Views, joins and SQL</a><a href="#page-queues"><b>14</b>Work queues</a><a href="#page-sdks"><b>15</b>Choose a client</a><a href="#page-examples"><b>16</b>SDK examples</a><a href="#page-typescript"><b>17</b>TypeScript</a><a href="#page-rust"><b>18</b>Rust</a><a href="#page-binary"><b>19</b>Binary frames</a><a href="#page-performance"><b>20</b>Performance benchmarks</a><a href="#page-console"><b>21</b>Operations Console</a><a href="#page-screens"><b>22</b>Console walkthrough</a><a href="#page-configuration"><b>23</b>Broker configuration</a><a href="#page-monitoring"><b>24</b>Health and metrics</a><a href="#page-durability"><b>25</b>Durability and restart</a><a href="#page-clustering"><b>26</b>Replication and failover</a><a href="#page-incidents"><b>27</b>Troubleshooting</a><a href="#page-wire"><b>28</b>WebSocket commands</a><a href="#page-http"><b>29</b>HTTP endpoints</a><a href="#page-errors"><b>30</b>Error codes</a><a href="#page-tools"><b>31</b>Tools and verification</a><a href="#page-about"><b>32</b>About this guide</a></div></section>
+</svg> Reference</h3><a href="#wire">WebSocket commands<span>→</span></a><a href="#http">HTTP endpoints<span>→</span></a><a href="#errors">Error codes<span>→</span></a><a href="#tools">Tools and verification<span>→</span></a><a href="#about">About this guide<span>→</span></a></section></div><div class="paper-index"><h2>Contents</h2>TMPquickstart"><b>01</b>Start a local broker</a>TMPfirst-order"><b>02</b>Follow one order</a>TMPlab"><b>03</b>Message lab</a>TMPconcepts"><b>04</b>How live state works</a>TMParchitecture"><b>05</b>System overview</a>TMPwrite-path"><b>06</b>Inside a publish</a>TMPread-path"><b>07</b>Snapshots and fan-out</a>TMPrecovery"><b>08</b>Storage and failover</a>TMPpublishing"><b>09</b>Publish and amend</a>TMPsubscriptions"><b>10</b>Snapshots and streams</a>TMPfilters"><b>11</b>Filters</a><a href="#page-reconnect"><b>12</b>Replay and recovery</a><a href="#page-views"><b>13</b>Views, joins and SQL</a><a href="#page-queues"><b>14</b>Work queues</a><a href="#page-sdks"><b>15</b>Choose a client</a><a href="#page-examples"><b>16</b>SDK examples</a><a href="#page-typescript"><b>17</b>TypeScript</a><a href="#page-rust"><b>18</b>Rust</a><a href="#page-binary"><b>19</b>Binary frames</a><a href="#page-performance"><b>20</b>Performance benchmarks</a><a href="#page-roadmap"><b>21</b>Release roadmap</a><a href="#page-console"><b>22</b>Operations Console</a><a href="#page-screens"><b>23</b>Console walkthrough</a><a href="#page-configuration"><b>24</b>Broker configuration</a><a href="#page-monitoring"><b>25</b>Health and metrics</a><a href="#page-durability"><b>26</b>Durability and restart</a><a href="#page-clustering"><b>27</b>Replication and failover</a><a href="#page-incidents"><b>28</b>Troubleshooting</a><a href="#page-wire"><b>29</b>WebSocket commands</a><a href="#page-http"><b>30</b>HTTP endpoints</a><a href="#page-errors"><b>31</b>Error codes</a><a href="#page-tools"><b>32</b>Tools and verification</a><a href="#page-about"><b>33</b>About this guide</a></div></section>
 
 <section class="page articlepage" data-key="quickstart" hidden="" id="page-quickstart"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Get started <span>/</span> 01</div>
@@ -3768,14 +3769,50 @@ JS</code></pre></div>
 <p>Keep the two sweeps separate. The median of six p99 values describes a typical test step. Pooling every delivery first would answer a different question.</p>
 <p>For a fresh measurement, match the build and acknowledgement level on an isolated machine. Then repeat with representative message sizes, filters and network paths. Include a fixed arrival rate test so sender backpressure cannot hide time waiting upstream.</p></div>
 
-<div class="pager"><a href="#binary"><small>← Previous</small>Decode a binary frame</a><a href="#console"><small>Next →</small>Volts Operations Console</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#performance/performance-window">How the in-flight limit changed delivery</a><a href="#performance/performance-wait">When to send the next request</a><a href="#performance/performance-method">What the test measured</a><a href="#performance/performance-verify">Check the results</a><hr/><a href="#architecture">System map →</a><button class="print-current"><svg aria-hidden="true" fill="none" height="16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" viewBox="0 0 24 24" width="16" xmlns="http://www.w3.org/2000/svg">
+<div class="pager"><a href="#binary"><small>← Previous</small>Decode a binary frame</a><a href="#roadmap"><small>Next →</small>Release roadmap</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#performance/performance-window">How the in-flight limit changed delivery</a><a href="#performance/performance-wait">When to send the next request</a><a href="#performance/performance-method">What the test measured</a><a href="#performance/performance-verify">Check the results</a><hr/><a href="#architecture">System map →</a><button class="print-current"><svg aria-hidden="true" fill="none" height="16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" viewBox="0 0 24 24" width="16" xmlns="http://www.w3.org/2000/svg">
+<circle cx="10" cy="10" r="7.25"></circle>
+<path d="m15.2 15.2 6 6M7 8.25h6m-6 3.5h3.5"></path>
+</svg>
+ Print chapter</button></aside></section>
+
+<section class="page articlepage" data-key="roadmap" hidden="" id="page-roadmap"><article>
+<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Roadmap <span>/</span> 21</div>
+<h1 tabindex="-1">Release roadmap</h1>
+<div class="prose"><p class="lead">Volts ships at least one release every week, focused on low-latency, high-throughput primitives for real-time trading desktops and live state engines: State-of-the-World (SOW) and live view servers, durable Raft HA, multi-language SDKs, and reproducible benchmarks.</p>
+<p class="consolejump"><a href="https://github.com/etaubman/volts/blob/main/ROADMAP.md">Read ROADMAP.md on GitHub ↗</a>   ·   <a href="#performance">Current benchmark catalogue</a></p>
+<h2 id="roadmap-cadence">Vision and weekly cadence<a aria-label="Link to Vision and weekly cadence" class="anchor" href="#roadmap/roadmap-cadence">#</a></h2>
+<p>Each weekly release narrows the gap between verified primitives and production trading desktops. The roadmap prioritises reproducible measurements, wire-stable SDK behaviour, and operator-visible cluster health over feature breadth without benchmarks.</p>
+<h2 id="roadmap-shipped">Shipped foundation (v0.1.0 – v0.1.2)<a aria-label="Link to Shipped foundation" class="anchor" href="#roadmap/roadmap-shipped">#</a></h2>
+<h3 id="roadmap-v010">v0.1.0<a aria-label="Link to v0.1.0" class="anchor" href="#roadmap/roadmap-v010">#</a></h3>
+<p>Standalone broker plus SOW/view-server engine, zero-scan priority framing, and verified benchmarks.</p>
+<div class="tablewrap" tabindex="0"><table><thead><tr><th>Scenario</th><th>Throughput</th></tr></thead><tbody><tr><td>Raw publish</td><td>640.5k/s</td></tr><tr><td>Lossless volatile, 1 subscriber</td><td>310.3k/s</td></tr><tr><td>Lossless volatile, 10 subscribers</td><td>238.4k/s</td></tr><tr><td>Durable, 1 subscriber</td><td>213.0k/s</td></tr></tbody></table></div>
+<p>Additional verified results: ~0.1&nbsp;ms virtualized scroll; 96–97% wire reduction on 30–40 user Trading Floor view workloads.</p>
+<h3 id="roadmap-v011">v0.1.1<a aria-label="Link to v0.1.1" class="anchor" href="#roadmap/roadmap-v011">#</a></h3>
+<ul><li>Multiplexed Python session client (<code>rid</code>/<code>sid</code> dispatch, per-stream <code>SNAPSHOT_END</code>)</li><li>Wasmtime epoch-interrupted wall timeouts and module cache</li><li>Explicit cluster leader health polling</li></ul>
+<h3 id="roadmap-v012">v0.1.2<a aria-label="Link to v0.1.2" class="anchor" href="#roadmap/roadmap-v012">#</a></h3>
+<ul><li>Independent conformance and parity seed traces</li><li>Thread-local zero-allocation benchmark gating</li><li>Strict JSON Schema codegen subset</li><li>Scoped shared-memory handoff and embedded subscriptions</li><li>Broker-backed CLI mode</li><li>Full durable work-queue snapshot and lease recovery</li></ul>
+<h2 id="roadmap-upcoming">Upcoming weekly releases (v0.1.3 → v0.2.0)<a aria-label="Link to Upcoming weekly releases" class="anchor" href="#roadmap/roadmap-upcoming">#</a></h2>
+<h3 id="roadmap-v013">v0.1.3 — Consensus and client wire hardening<a aria-label="Link to v0.1.3" class="anchor" href="#roadmap/roadmap-v013">#</a></h3>
+<p><strong>In progress.</strong> Strict Raft pending-vs-committed request separation; cross-leader idempotent retries; fail-closed atomic on-disk vote persistence; cluster fault-model election and joint voter-set membership transitions; Python client monotonic send/snapshot deadlines and structured disconnect recovery; strict JSON, UTF-8, and fixture validation across C, C++, Java, and C# bindings.</p>
+<h3 id="roadmap-v014">v0.1.4 — Next throughput and tail-latency milestone<a aria-label="Link to v0.1.4" class="anchor" href="#roadmap/roadmap-v014">#</a></h3>
+<p>Paced-driver latency diagnostics, batch-coalescing and lock-free fan-out tuning targeting the <strong>Next</strong> performance bar with reproducible paired-round benchmark harnesses.</p>
+<div class="tablewrap" tabindex="0"><table><thead><tr><th>Scenario</th><th>Target</th></tr></thead><tbody><tr><td>Raw publish</td><td>750k/s</td></tr><tr><td>Volatile, 1 subscriber</td><td>400k/s</td></tr><tr><td>Durable, 1 subscriber</td><td>300k/s</td></tr><tr><td>Volatile, 10 subscribers</td><td>250k/s</td></tr><tr><td>Durable, 10 subscribers</td><td>225k/s</td></tr><tr><td>Volatile 200k p99</td><td>≤400&nbsp;µs</td></tr><tr><td>Memory replay</td><td>2.5M/s</td></tr></tbody></table></div>
+<h3 id="roadmap-v015">v0.1.5 — Live view-server and desktop primitives<a aria-label="Link to v0.1.5" class="anchor" href="#roadmap/roadmap-v015">#</a></h3>
+<ul><li>Incremental server-side aggregations and group-by views</li><li>Viewport-scoped delta subscriptions with coalesced frame caps</li><li>Snapshot-to-live handoff cursors</li><li>Backpressure-isolated slow-consumer shedding for high-density multi-panel desktops</li></ul>
+<h3 id="roadmap-v016">v0.1.6 — Multi-language SDK parity and developer experience<a aria-label="Link to v0.1.6" class="anchor" href="#roadmap/roadmap-v016">#</a></h3>
+<ul><li>Full async session parity across Rust, TypeScript/WebSocket, Python, C/C++, Java, and C#</li><li>Packaged Linux, macOS, and Windows release binaries</li><li>Quickstart templates and interactive docs examples</li></ul>
+<h3 id="roadmap-v020">v0.2.0 — Production HA and stretch performance bar<a aria-label="Link to v0.2.0" class="anchor" href="#roadmap/roadmap-v020">#</a></h3>
+<p>Multi-node Raft snapshot compaction and follower catch-up; rolling upgrades; Prometheus and OpenTelemetry observability dashboards; <strong>Stretch</strong> benchmark targets:</p>
+<div class="tablewrap" tabindex="0"><table><thead><tr><th>Scenario</th><th>Target</th></tr></thead><tbody><tr><td>Raw publish</td><td>1.0M/s</td></tr><tr><td>Volatile, 1 subscriber</td><td>600k/s</td></tr><tr><td>Durable, 1 subscriber</td><td>500k/s</td></tr><tr><td>Volatile 200k p99</td><td>≤150&nbsp;µs</td></tr><tr><td>Memory replay</td><td>5.0M/s</td></tr></tbody></table></div>
+<blockquote><p>Targets are engineering bars for reproducible harnesses, not production SLAs. Measure on your hardware and workload before setting operational limits.</p></blockquote></div>
+<div class="pager"><a href="#performance"><small>← Previous</small>Throughput and delivery latency</a><a href="#console"><small>Next →</small>Volts Operations Console</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#roadmap/roadmap-cadence">Vision and weekly cadence</a><a href="#roadmap/roadmap-shipped">Shipped foundation</a><a href="#roadmap/roadmap-upcoming">Upcoming weekly releases</a><hr/><a href="#performance">Benchmarks →</a><button class="print-current"><svg aria-hidden="true" fill="none" height="16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" viewBox="0 0 24 24" width="16" xmlns="http://www.w3.org/2000/svg">
 <circle cx="10" cy="10" r="7.25"></circle>
 <path d="m15.2 15.2 6 6M7 8.25h6m-6 3.5h3.5"></path>
 </svg>
  Print chapter</button></aside></section>
 
 <section class="page articlepage" data-key="console" hidden="" id="page-console"><article>
-<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Operate Volts <span>/</span> 21</div>
+<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Operate Volts <span>/</span> 22</div>
 <h1 tabindex="-1">Volts Operations Console</h1>
 <div class="prose"><p class="lead">Follow a single order from its WebSocket message into the current state grid, then check the same order through the admin listener.</p><p class="consolejump"><a class="btn" href="#screens">View 8 console screenshots ↗</a>   <a href="#screens/screens-recreate">Recreate the sample feed</a></p>
 
@@ -3936,14 +3973,14 @@ curl<span class="w"> </span>-fsS<span class="w"> </span>http://127.0.0.1:8080/ad
 <p>The endpoint selector changes the WebSocket and remembers the choice in browser storage. The HTTP routes are configured separately. If the tape and admin counts disagree, compare the actual requests in browser developer tools. The build-time settings are <code>VITE_BROKER_WS</code>, <code>VITE_BROKER_ADMIN</code> and <code>VITE_BROKER_METRICS</code>. The metrics setting needs the metrics path, while the admin setting takes the base URL.</p>
 <p>The bundled static server hosts the compiled files. For a deployed console, arrange a same-origin reverse proxy for the HTTP and WebSocket paths or configure those addresses at build time. The local example assumes an isolated development broker. The standard console connection does not supply a HELLO token or an admin bearer header.</p></div>
 
-<div class="pager"><a href="#performance"><small>← Previous</small>Throughput and delivery latency</a><a href="#screens"><small>Next →</small>Console walkthrough</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#console/console-start-the-local-console">Start the local console</a><a href="#console/console-find-one-test-order">Find one test order</a><a href="#console/console-compare-two-different-filters">Compare two different filters</a><a href="#console/console-pause-without-losing-your-place">Pause without losing your place</a><a href="#console/console-put-activity-on-the-tape">Put activity on the tape</a><a href="#console/console-choose-the-right-panel">Choose the right panel</a><a href="#console/console-shortcuts-and-connection-settings">Shortcuts and connection settings</a><hr/><a href="#architecture">System map →</a><button class="print-current"><svg aria-hidden="true" fill="none" height="16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" viewBox="0 0 24 24" width="16" xmlns="http://www.w3.org/2000/svg">
+<div class="pager"><a href="#roadmap"><small>← Previous</small>Release roadmap</a><a href="#screens"><small>Next →</small>Console walkthrough</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#console/console-start-the-local-console">Start the local console</a><a href="#console/console-find-one-test-order">Find one test order</a><a href="#console/console-compare-two-different-filters">Compare two different filters</a><a href="#console/console-pause-without-losing-your-place">Pause without losing your place</a><a href="#console/console-put-activity-on-the-tape">Put activity on the tape</a><a href="#console/console-choose-the-right-panel">Choose the right panel</a><a href="#console/console-shortcuts-and-connection-settings">Shortcuts and connection settings</a><hr/><a href="#architecture">System map →</a><button class="print-current"><svg aria-hidden="true" fill="none" height="16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" viewBox="0 0 24 24" width="16" xmlns="http://www.w3.org/2000/svg">
 <circle cx="10" cy="10" r="7.25"></circle>
 <path d="m15.2 15.2 6 6M7 8.25h6m-6 3.5h3.5"></path>
 </svg>
  Print chapter</button></aside></section>
 
 <section class="page articlepage" data-key="screens" hidden="" id="page-screens"><article>
-<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Operate Volts <span>/</span> 22</div>
+<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Operate Volts <span>/</span> 23</div>
 <h1 tabindex="-1">Console walkthrough</h1>
 <div class="prose"><p class="lead">Follow a synthetic order through the running console. Select any screenshot to enlarge it, view it at actual size or save the full 1920 × 1280 PNG.</p><div class="visit"><div class="caps">Dark mode   /   8 screens</div>
 <p>Captured from the Volts web console connected to a local development broker. Orders, prices and desks are synthetic. Counters reflect separate moments during two demonstration runs.</p>
@@ -4072,7 +4109,7 @@ try {
  Print chapter</button></aside></section>
 
 <section class="page articlepage" data-key="configuration" hidden="" id="page-configuration"><article>
-<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Operate Volts <span>/</span> 23</div>
+<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Operate Volts <span>/</span> 24</div>
 <h1 tabindex="-1">Configure the broker</h1>
 <div class="prose"><p class="lead">Choose a launch mode, set the two listeners explicitly and check the resulting process before connecting clients.</p>
 
@@ -4289,7 +4326,7 @@ curl<span class="w"> </span>-fsS<span class="w"> </span><span class="s2">"</span
  Print chapter</button></aside></section>
 
 <section class="page articlepage" data-key="monitoring" hidden="" id="page-monitoring"><article>
-<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Operate Volts <span>/</span> 24</div>
+<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Operate Volts <span>/</span> 25</div>
 <h1 tabindex="-1">Read broker health and activity</h1>
 <div class="prose"><p class="lead">Follow one publish from the process probes through the topic, its current rows and the queues feeding subscribers.</p><p class="consolejump"><a href="#screens/screens-metrics">See the metrics panel</a>   ·   <a href="#performance">View measured latency and throughput</a></p>
 
@@ -4469,7 +4506,7 @@ jq<span class="w"> </span>-n<span class="w"> </span>--argjson<span class="w"> </
  Print chapter</button></aside></section>
 
 <section class="page articlepage" data-key="durability" hidden="" id="page-durability"><article>
-<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Operate Volts <span>/</span> 25</div>
+<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Operate Volts <span>/</span> 26</div>
 <h1 tabindex="-1">Keep state across restarts</h1>
 <div class="prose"><p class="lead">Run a controlled restart, compare a recovered row with its publish receipt and verify a copy of the data before relying on it.</p>
 
@@ -4591,7 +4628,7 @@ curl<span class="w"> </span>-fsS<span class="w"> </span><span class="s2">"</span
  Print chapter</button></aside></section>
 
 <section class="page articlepage" data-key="clustering" hidden="" id="page-clustering"><article>
-<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Operate Volts <span>/</span> 26</div>
+<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Operate Volts <span>/</span> 27</div>
 <h1 tabindex="-1">Replicate a broker and rehearse failover</h1>
 <div class="prose"><p class="lead">Set up a primary and a replica on one machine, prove that a specific offset arrived and promote the replica in an isolated exercise.</p>
 
@@ -4724,7 +4761,7 @@ curl<span class="w"> </span>-fsS<span class="w"> </span>-X<span class="w"> </spa
  Print chapter</button></aside></section>
 
 <section class="page articlepage" data-key="incidents" hidden="" id="page-incidents"><article>
-<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Operate Volts <span>/</span> 27</div>
+<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Operate Volts <span>/</span> 28</div>
 <h1 tabindex="-1">Troubleshoot a running system</h1>
 <div class="prose"><p class="lead">Identify the first point where the observed state diverges from the expected state, then retest that point after each change.</p>
 
@@ -4905,7 +4942,7 @@ curl<span class="w"> </span>-fsSG<span class="w"> </span><span class="s2">"</spa
  Print chapter</button></aside></section>
 
 <section class="page articlepage" data-key="wire" hidden="" id="page-wire"><article>
-<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reference <span>/</span> 28</div>
+<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reference <span>/</span> 29</div>
 <h1 tabindex="-1">WebSocket command reference</h1>
 <div class="prose"><p class="lead">This reference covers the standalone Volts JSON listener, including commands dispatched separately from the basic command parser.</p>
 
@@ -5125,7 +5162,7 @@ curl<span class="w"> </span>-fsSG<span class="w"> </span><span class="s2">"</spa
  Print chapter</button></aside></section>
 
 <section class="page articlepage" data-key="http" hidden="" id="page-http"><article>
-<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reference <span>/</span> 29</div>
+<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reference <span>/</span> 30</div>
 <h1 tabindex="-1">HTTP endpoint reference</h1>
 <div class="prose"><p class="lead">Look up the broker's 37 admin-listener routes and the separate client WebSocket upgrade, including the reads that can open a topic or advance a sampling interval.</p>
 
@@ -5457,7 +5494,7 @@ curl<span class="w"> </span>-fsSG<span class="w"> </span><span class="s2">"</spa
  Print chapter</button></aside></section>
 
 <section class="page articlepage" data-key="errors" hidden="" id="page-errors"><article>
-<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reference <span>/</span> 30</div>
+<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reference <span>/</span> 31</div>
 <h1 tabindex="-1">Errors and acknowledgements</h1>
 <div class="prose"><p class="lead">Decide whether a failure affected the connection, a single write or the subscriber’s local copy before choosing a recovery action.</p>
 
@@ -5519,7 +5556,7 @@ curl<span class="w"> </span>-fsSG<span class="w"> </span><span class="s2">"</spa
  Print chapter</button></aside></section>
 
 <section class="page articlepage" data-key="tools" hidden="" id="page-tools"><article>
-<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reference <span>/</span> 31</div>
+<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reference <span>/</span> 32</div>
 <h1 tabindex="-1">Generate data and verify an integration</h1>
 <div class="prose"><p class="lead">Use reproducible fixtures to check your code, then test a real subscriber against an isolated development broker.</p>
 
@@ -5643,7 +5680,7 @@ cargo<span class="w"> </span>run<span class="w"> </span>--locked<span class="w">
  Print chapter</button></aside></section>
 
 
-<section class="page articlepage" data-key="about" hidden="" id="page-about"><article><div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reference <span>/</span> 32</div><h1 tabindex="-1">About this guide</h1><div class="prose"><p class="lead">A field guide to Volts JSON v1 for application developers and broker operators.</p>
+<section class="page articlepage" data-key="about" hidden="" id="page-about"><article><div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reference <span>/</span> 33</div><h1 tabindex="-1">About this guide</h1><div class="prose"><p class="lead">A field guide to Volts JSON v1 for application developers and broker operators.</p>
 
 <h2 id="about-use">How to use the guide<a aria-label="Link to How to use the guide" class="anchor" href="#about/about-use">#</a></h2><p>Use <strong>Ctrl K</strong>, <strong>⌘ K</strong> or the slash key to search chapters, commands and error messages. Select Print to save the current chapter or the full guide. Each chapter and section has a shareable address.</p>
 <p>The <a href="#architecture">system map</a>, <a href="#lab">message lab</a>, filter builder and snapshot exercise run locally in the browser. The console walkthrough contains eight 1920 × 1280 screenshots from an isolated development broker with synthetic orders. The site never connects to a broker.</p>
@@ -5940,7 +5977,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 </svg>
  Print chapter</button></aside></section><footer>Volts   /   User guide <span>JSON v1   ·   Volts</span></footer></main>
 <dialog aria-label="Guide search" id="find"><div class="qline"><input aria-label="Search text" autocomplete="off" id="q" placeholder="Search topics, code or error messages…" type="search"/><button class="dismiss">Esc</button></div><div id="results"></div><div class="hint">↑ ↓ Navigate   ·   Enter to open</div></dialog>
-<dialog id="printer"><div class="qline"><strong>Print or save as PDF</strong><button class="dismiss">Close</button></div><button class="print-current">Current page <span>→</span></button><button id="printall">Full guide · 32 chapters <span>→</span></button></dialog>
+<dialog id="printer"><div class="qline"><strong>Print or save as PDF</strong><button class="dismiss">Close</button></div><button class="print-current">Current page <span>→</span></button><button id="printall">Full guide · 33 chapters <span>→</span></button></dialog>
 <dialog aria-labelledby="svtitle" id="screenview"><div class="svtop"><div><small id="svcount"></small><strong id="svtitle"></strong></div><div class="svtools"><button aria-label="Previous screenshot" id="svprev">←</button><button aria-label="Next screenshot" id="svnext">→</button><button aria-label="Toggle actual pixels" id="svzoom">1:1</button><a download="" id="svfile">Save PNG</a><button aria-label="Close screenshot viewer" autofocus="" class="dismiss">Close ×</button></div></div><div class="svstage" tabindex="0"><img alt="" height="1280" width="1920"/></div><div class="svfoot"></div></dialog><dialog class="ai-dialog" id="ai-dialog" role="dialog" aria-modal="true" aria-labelledby="ai-title"><div class="qline"><strong id="ai-title">Use Volts with AI</strong><button class="dismiss" id="ai-close" type="button" aria-label="Close">Esc</button></div><div class="ai-body"><p class="ai-intro">Give your AI assistant the whole Volts User Guide as clean Markdown, so it can help you start a broker, build a client or operate Volts.</p>
 <section class="ai-option"><h3><span>01</span>Copy AI prompt</h3><p>Paste this starter prompt into ChatGPT, Claude, Cursor or another assistant that can open links.</p><pre class="ai-prompt" id="ai-prompt"></pre><div class="ai-actions"><button class="btn primary" id="ai-copy-prompt" type="button">Copy AI prompt</button></div></section>
 <section class="ai-option"><h3><span>02</span>Copy full guide (Markdown)</h3><p id="ai-size">Full guide: Markdown export of every chapter.</p><p>For assistants without web access, or to paste into Cursor, Claude or ChatGPT.</p><div class="ai-actions"><button class="btn primary" id="ai-copy-full" type="button">Copy full guide</button></div></section>
