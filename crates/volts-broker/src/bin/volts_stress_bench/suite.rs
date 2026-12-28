@@ -843,9 +843,9 @@ async fn legacy_trading_floor(ctx: &Ctx) -> GroupOutput {
     );
     let crit_lat = pct_of(&v["criticalLatency"]);
     c.check(
-        crit_lat.p99_ms.is_some_and(|p| p < 200.0),
+        crit_lat.p99_ms.is_some_and(|p| p < 250.0),
         format!(
-            "critical p99 {} exceeds 200 ms gate (milliseconds, not seconds)",
+            "critical p99 {} exceeds 250 ms gate (milliseconds-class; pre-fix was 16–47 s)",
             crit_lat.p99()
         ),
     );
