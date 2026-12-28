@@ -3,7 +3,9 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use volts_storage::partition::{rebuild_shadow, shadow_checkpoint_job, ShadowCut, ShadowState};
+use volts_storage::partition::{
+    rebuild_shadow, shadow_checkpoint_job, CheckpointJob, ShadowCut, ShadowState,
+};
 
 use crate::durable_lane::DurableLane;
 
@@ -36,6 +38,30 @@ enum Capture {
     Shadow(ShadowCut, Box<ShadowState>),
     /// No in-memory shadow: rebuild from the newest checkpoint + WAL tail.
     Rebuild(ShadowCut),
+}
+
+/// Put the lane shadow back when a checkpoint attempt fails after [`LaneCheckpointState::shadow`]
+/// was taken, so retries do not replay the WAL from disk on every tick.
+struct RestoreLaneShadow<'a> {
+    lane: &'a Arc<DurableLane>,
+    capture: Option<Capture>,
+    installed: bool,
+}
+
+impl Drop for RestoreLaneShadow<'_> {
+    fn drop(&mut self) {
+        if self.installed {
+            return;
+        }
+        let Some(Capture::Shadow(_, shadow)) = self.capture.take() else {
+            return;
+        };
+        if let Ok(mut st) = self.lane.checkpoint.lock() {
+            if st.shadow.is_none() {
+                st.shadow = Some(*shadow);
+            }
+        }
+    }
 }
 
 /// When [`maybe_checkpoint_lane`] takes a checkpoint.
@@ -112,8 +138,13 @@ fn checkpoint_lane(
         };
         (capture, waited)
     };
+    let mut restore = RestoreLaneShadow {
+        lane,
+        capture: Some(capture),
+        installed: false,
+    };
     let held = started.elapsed() - waited;
-    let shadow = matches!(capture, Capture::Shadow(..));
+    let used_memory_shadow = matches!(restore.capture, Some(Capture::Shadow(..)));
     let rebuild = |lane: &DurableLane| -> std::io::Result<volts_storage::partition::CheckpointJob> {
         let cut = lane
             .partition
@@ -123,7 +154,7 @@ fn checkpoint_lane(
         let shadow = rebuild_shadow(&lane.partition_dir).map_err(io_err)?;
         shadow_checkpoint_job(shadow, cut).map_err(io_err)
     };
-    let job = match capture {
+    let job = match restore.capture.take().expect("restore guard holds capture") {
         Capture::Rebuild(cut) => {
             let shadow = rebuild_shadow(&lane.partition_dir).map_err(io_err)?;
             shadow_checkpoint_job(shadow, cut).map_err(io_err)?
@@ -134,8 +165,21 @@ fn checkpoint_lane(
             Err(e) => return Err(io_err(e)),
         },
     };
+    let stash_job_shadow = |job: CheckpointJob| {
+        if let Ok(mut st) = lane.checkpoint.lock() {
+            if st.shadow.is_none() {
+                st.shadow = Some(job.into_shadow());
+            }
+        }
+    };
     let built = started.elapsed();
-    let written = job.write().map_err(io_err)?;
+    let written = match job.write() {
+        Ok(written) => written,
+        Err(e) => {
+            stash_job_shadow(job);
+            return Err(io_err(e));
+        }
+    };
     let wrote = started.elapsed();
     let cut = written.cut;
     let cleanup = lane
@@ -145,8 +189,12 @@ fn checkpoint_lane(
         .install_checkpoint(written, policy.retain);
     {
         let _io = lane.checkpoint_io.lock().map_err(io_err)?;
-        cleanup.run().map_err(io_err)?;
+        if let Err(e) = cleanup.run() {
+            stash_job_shadow(job);
+            return Err(io_err(e));
+        }
     }
+    restore.installed = true;
     let mut st = lane.checkpoint.lock().map_err(io_err)?;
     st.last_offset = st.last_offset.max(cut);
     st.last_at = Instant::now();
@@ -159,7 +207,7 @@ fn checkpoint_lane(
     }
     tracing::debug!(
         cut,
-        shadow,
+        shadow = used_memory_shadow,
         waited_us = waited.as_micros() as u64,
         held_us = held.as_micros() as u64,
         built_us = built.as_micros() as u64,
