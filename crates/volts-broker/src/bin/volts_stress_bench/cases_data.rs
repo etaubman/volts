@@ -504,17 +504,23 @@ pub(crate) async fn delta(ctx: &Ctx) -> GroupOutput {
                 g.merge_violations += 1;
             }
         });
-        let res = run_publishers(&broker.ws_url, 2, |p| PubCfg {
-            topic: topic.into(),
-            rate: Some(rate / 2.0),
-            duration: Duration::from_secs_f64(secs),
-            total: None,
-            window: 16_384,
-            body: plan.body(p),
-            track_ack: false,
-            send_batch_frames: 0,
-            send_batch_bytes: 0,
-            send_batch_age: Duration::ZERO,
+        let res = run_publishers(&broker.ws_url, 2, |p| {
+            PubCfg {
+                topic: topic.into(),
+                rate: Some(rate / 2.0),
+                duration: Duration::from_secs_f64(secs),
+                total: None,
+                window: 16_384,
+                body: plan.body(p),
+                track_ack: false,
+                send_batch_frames: 0,
+                send_batch_bytes: 0,
+                send_batch_age: Duration::ZERO,
+                publisher_index: 0,
+                publisher_count: 1,
+                stamp_submit_ts: false,
+            }
+            .publisher_slots(p, 2)
         })
         .await;
         let deadline = Instant::now() + Duration::from_secs(30);
@@ -593,6 +599,9 @@ pub(crate) async fn oof(ctx: &Ctx) -> GroupOutput {
         send_batch_frames: 0,
         send_batch_bytes: 0,
         send_batch_age: Duration::ZERO,
+        publisher_index: 0,
+        publisher_count: 1,
+        stamp_submit_ts: false,
         body: Arc::new(move |n, ts, key, data| {
             key.clear();
             key.push('O');
@@ -672,6 +681,9 @@ pub(crate) async fn oof(ctx: &Ctx) -> GroupOutput {
             send_batch_frames: 0,
             send_batch_bytes: 0,
             send_batch_age: Duration::ZERO,
+            publisher_index: 0,
+            publisher_count: 1,
+            stamp_submit_ts: false,
             body: Arc::new(move |n, ts, key, data| {
                 let k = n % keys;
                 let status = if (n / keys) % 2 == 0 {
@@ -688,6 +700,7 @@ pub(crate) async fn oof(ctx: &Ctx) -> GroupOutput {
             }),
             track_ack: false,
         }
+        .publisher_slots(0, 1)
     })
     .await;
     let exits = keys * rounds.div_ceil(2);
@@ -873,6 +886,9 @@ pub(crate) async fn views(ctx: &Ctx) -> GroupOutput {
             send_batch_frames: 0,
             send_batch_bytes: 0,
             send_batch_age: Duration::ZERO,
+            publisher_index: 0,
+            publisher_count: 1,
+            stamp_submit_ts: false,
             body: Arc::new(move |n, _, key, data| {
                 key.clear();
                 key.push('I');
@@ -897,6 +913,9 @@ pub(crate) async fn views(ctx: &Ctx) -> GroupOutput {
                 send_batch_frames: 0,
                 send_batch_bytes: 0,
                 send_batch_age: Duration::ZERO,
+                publisher_index: 0,
+                publisher_count: 1,
+                stamp_submit_ts: false,
                 body: Arc::new(move |n, ts, key, data| {
                     let k = k_base + n % keys_here.max(1);
                     let instr = (k * 7 + n) % instruments;
@@ -914,6 +933,7 @@ pub(crate) async fn views(ctx: &Ctx) -> GroupOutput {
                 }),
                 track_ack: false,
             }
+            .publisher_slots(p, pubs)
         });
         let (sres, res) = tokio::join!(sec_pub, order_pub);
         let active_secs = res.ack_secs.max(1e-9);

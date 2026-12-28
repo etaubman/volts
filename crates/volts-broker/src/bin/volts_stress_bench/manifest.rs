@@ -436,7 +436,7 @@ impl Verdict {
 
 /// A document's identity and the digest of its value.
 pub(crate) struct Doc {
-    /// Covers the key and every member except the send stamp `_ts`, in any order.
+    /// Covers the key and every member except `_ts` / `_submit_ts`, in any order.
     pub digest: u32,
     pub tag: Option<Tag>,
     /// Bytes of the document in the text it was read from.
@@ -491,7 +491,7 @@ fn read_doc(key: &str, text: &str) -> Option<Doc> {
         if name == "_m" {
             tag = Tag::parse(value);
         }
-        if name != "_ts" && !is_default(key, name, value) {
+        if name != "_ts" && name != "_submit_ts" && !is_default(key, name, value) {
             sum = sum.wrapping_add(hash(&text.as_bytes()[start..at]));
         }
         if text[at..].starts_with(',') {

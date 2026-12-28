@@ -148,6 +148,99 @@ fn multi_publisher_views_and_ramp_max_are_lossless() {
 }
 
 #[test]
+fn paced_ramp_steps_emit_paced_driver_and_submit_to_reader() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = benchmark()
+        .current_dir(dir.path())
+        .args([
+            "--scenarios",
+            "ramp.volatile.1sub",
+            "--steps",
+            "5000",
+            "--step-secs",
+            "0.25",
+            "--publishers",
+            "1",
+            "--data-root",
+            ".",
+            "--json",
+            "results.json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let report: Value =
+        serde_json::from_slice(&fs::read(dir.path().join("results.json")).unwrap()).unwrap();
+    let ramp = report["legacy"]["ramp"].as_array().unwrap();
+    assert_eq!(ramp.len(), 1);
+    let step = ramp[0]["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["offered_rate"].as_f64() == Some(5_000.0))
+        .or_else(|| ramp[0]["steps"].as_array().unwrap().first())
+        .expect("ramp step");
+    let paced = step["paced_driver"]
+        .as_object()
+        .expect("paced_driver on fixed-rate step");
+    for key in [
+        "deadlineErrorUs",
+        "pacerDeadlineErrorUs",
+        "sendLagUs",
+        "oldestOutstandingUs",
+        "initialPhase",
+        "pacerMode",
+    ] {
+        assert!(paced.contains_key(key), "missing paced_driver.{key}");
+    }
+    assert_eq!(paced["pacerMode"], "stock");
+    assert_eq!(paced["initialPhase"], "sync");
+    assert!(step["submit_to_reader"].is_object());
+    assert!(step["scheduled_to_reader"].is_object());
+    let env = &report["environment"];
+    assert_eq!(env["pacer"]["mode"], "stock");
+}
+
+#[test]
+fn pacer_cli_and_env_overrides_are_recorded() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = benchmark()
+        .current_dir(dir.path())
+        .env("VOLTS_BENCH_PACER_MODE", "deadline")
+        .env("VOLTS_BENCH_PACER_SPIN_US", "2")
+        .env("VOLTS_BENCH_PACER_PHASE", "staggered")
+        .args([
+            "--scenarios",
+            "ramp.volatile.1sub",
+            "--steps",
+            "2000",
+            "--step-secs",
+            "0.2",
+            "--publishers",
+            "2",
+            "--pacer-mode",
+            "stock",
+            "--data-root",
+            ".",
+            "--env-only",
+            "--env-json",
+            "environment.json",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let env: Value =
+        serde_json::from_slice(&fs::read(dir.path().join("environment.json")).unwrap()).unwrap();
+    assert_eq!(env["pacer"]["mode"], "deadline");
+    assert_eq!(env["pacer"]["spinUs"], 2);
+    assert_eq!(env["pacer"]["phase"], "staggered");
+}
+
+#[test]
 #[ignore = "longer loopback workloads for extended coverage"]
 fn extended_loopback_workloads() {
     let report = run("engine,fanout.volatile.1sub,payload.256b,query,delta,oof,views,bookmark,transport,wal.recovery.10k,wal.torn-tail.10k,soak.mixed");

@@ -23,6 +23,7 @@ const PROBE_MESSAGES: u64 = 2_048;
 struct Account {
     ledger: Option<Ledger>,
     lat: LatencyAcc,
+    submit_lat: LatencyAcc,
     last_rx: Option<Instant>,
     /// Frames that arrived while no load was announced; charged to the next one.
     strays: u64,
@@ -58,6 +59,10 @@ impl LatSink {
         if let Some(ts) = find_u64(text, "\"_ts\":") {
             let d = now.saturating_sub(ts);
             a.lat.record(d);
+        }
+        if let Some(ts) = find_u64(text, "\"_submit_ts\":") {
+            let d = now.saturating_sub(ts);
+            a.submit_lat.record(d);
         }
         a.last_rx = Some(Instant::now());
     }
@@ -123,6 +128,9 @@ pub(crate) struct Loaded {
     pub tail: TailExact,
     pub worst_reader_tail: TailExact,
     pub reader_tails: ReaderTails,
+    /// WebSocket submit stamp to subscriber delivery (paced loads with `_submit_ts`).
+    pub submit_to_reader: Pct,
+    pub paced_driver: Option<crate::pacer::PacedDriverReport>,
     /// From the last reply to the last delivery.
     pub drain_secs: f64,
     /// Fanout deliveries still missing when publishing/acking finished (`subs * acked - received`).
@@ -162,7 +170,8 @@ pub(crate) async fn run_load(
 }
 
 async fn publish(url: &str, cfg: &LoadCfg, plan: &Plan) -> PubResult {
-    run_publishers(url, plan.manifests.len(), |p| PubCfg {
+    let publishers = plan.manifests.len();
+    run_publishers(url, publishers, |p| PubCfg {
         topic: cfg.topic.clone(),
         rate: cfg.rate,
         duration: Duration::from_secs_f64(cfg.secs),
@@ -173,6 +182,9 @@ async fn publish(url: &str, cfg: &LoadCfg, plan: &Plan) -> PubResult {
         send_batch_frames: cfg.send_batch_frames,
         send_batch_bytes: cfg.send_batch_bytes,
         send_batch_age: cfg.send_batch_age,
+        publisher_index: p,
+        publisher_count: publishers,
+        stamp_submit_ts: cfg.rate.is_some(),
     })
     .await
 }
@@ -219,8 +231,13 @@ pub(crate) async fn run_plan(
         cpu: cpu_pct(p0, p1),
         ..Default::default()
     };
-    let (mut lat, mut last_rx, mut readers, mut reader_tails_raw) =
-        (LatencyAcc::default(), None, Vec::new(), Vec::new());
+    let (mut lat, mut submit_lat, mut last_rx, mut readers, mut reader_tails_raw) = (
+        LatencyAcc::default(),
+        LatencyAcc::default(),
+        None,
+        Vec::new(),
+        Vec::new(),
+    );
     for s in sinks {
         let mut a = std::mem::take(&mut *s.account.lock().expect("sink"));
         if let Some(ledger) = &a.ledger {
@@ -229,12 +246,20 @@ pub(crate) async fn run_plan(
             out.verdict.absorb(v);
         }
         let taken = std::mem::take(&mut a.lat);
+        submit_lat.merge(std::mem::take(&mut a.submit_lat));
         reader_tails_raw.push(taken.tail);
         readers.push(latency_pct(&taken));
         lat.merge(taken);
         last_rx = last_rx.max(a.last_rx);
     }
     out.e2e = latency_pct(&lat);
+    out.submit_to_reader = latency_pct(&submit_lat);
+    if cfg.rate.is_some() {
+        out.paced_driver = Some(crate::pacer::PacedDriverReport::from_diag(
+            &res.paced_driver,
+            &res.send_lag,
+        ));
+    }
     out.tail = lat.tail;
     out.worst_reader = worst_reader(readers.iter().copied());
     out.worst_reader_tail = worst_reader_tail(reader_tails_raw);
