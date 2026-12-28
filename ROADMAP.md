@@ -1,6 +1,8 @@
 # Volts release roadmap
 
-Volts ships **at least one release every week**, focused on low-latency, high-throughput primitives for real-time trading desktops and live state engines: State-of-the-World (SOW) and live view servers, durable Raft HA, multi-language SDKs, and reproducible benchmarks.
+**Weekly release cadence:** Volts ships at least one **pinned weekly tag** every week. Each tag publishes **release notes** and **reproducible benchmark deltas** on the same harnesses, so you can see throughput and latency momentum week over week.
+
+That cadence targets low-latency, high-throughput primitives for real-time trading desktops and live state engines: State-of-the-World (SOW) and live view servers, durable Raft HA, multi-language SDKs, and reproducible benchmarks.
 
 Browse the same roadmap on the [user guide](https://volts.ethantaubman.com/#roadmap).
 
@@ -64,7 +66,9 @@ Reproducible paired-round benchmark harnesses.
 ### v0.1.5 — Live view-server and desktop primitives
 
 - Incremental server-side aggregations and group-by views
+- Deterministic sort-order stability
 - Viewport-scoped delta subscriptions with coalesced frame caps
+- Presentation-age and freshness metadata
 - Snapshot-to-live handoff cursors
 - Backpressure-isolated slow-consumer shedding for high-density multi-panel desktops
 

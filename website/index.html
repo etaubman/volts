@@ -3778,9 +3778,10 @@ JS</code></pre></div>
 <section class="page articlepage" data-key="roadmap" hidden="" id="page-roadmap"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Roadmap <span>/</span> 21</div>
 <h1 tabindex="-1">Release roadmap</h1>
-<div class="prose"><p class="lead">Volts ships at least one release every week, focused on low-latency, high-throughput primitives for real-time trading desktops and live state engines: State-of-the-World (SOW) and live view servers, durable Raft HA, multi-language SDKs, and reproducible benchmarks.</p>
+<div class="prose"><p class="lead">Volts ships at least one pinned weekly tag every week. Each tag includes release notes and reproducible benchmark deltas on the same harnesses, focused on low-latency, high-throughput primitives for real-time trading desktops and live state engines: State-of-the-World (SOW) and live view servers, durable Raft HA, multi-language SDKs, and reproducible benchmarks.</p>
 <p class="consolejump"><a href="https://github.com/etaubman/volts/blob/main/ROADMAP.md">Read ROADMAP.md on GitHub ↗</a>   ·   <a href="#performance">Current benchmark catalogue</a></p>
 <h2 id="roadmap-cadence">Vision and weekly cadence<a aria-label="Link to Vision and weekly cadence" class="anchor" href="#roadmap/roadmap-cadence">#</a></h2>
+<p><strong>Weekly release cadence.</strong> Expect pinned tags, published release notes, and benchmark deltas you can diff week over week—external visitors should see steady momentum, not a static wish list.</p>
 <p>Each weekly release narrows the gap between verified primitives and production trading desktops. The roadmap prioritises reproducible measurements, wire-stable SDK behaviour, and operator-visible cluster health over feature breadth without benchmarks.</p>
 <h2 id="roadmap-shipped">Shipped foundation (v0.1.0 – v0.1.2)<a aria-label="Link to Shipped foundation" class="anchor" href="#roadmap/roadmap-shipped">#</a></h2>
 <h3 id="roadmap-v010">v0.1.0<a aria-label="Link to v0.1.0" class="anchor" href="#roadmap/roadmap-v010">#</a></h3>
@@ -3798,7 +3799,7 @@ JS</code></pre></div>
 <p>Paced-driver latency diagnostics, batch-coalescing and lock-free fan-out tuning targeting the <strong>Next</strong> performance bar with reproducible paired-round benchmark harnesses.</p>
 <div class="tablewrap" tabindex="0"><table><thead><tr><th>Scenario</th><th>Target</th></tr></thead><tbody><tr><td>Raw publish</td><td>750k/s</td></tr><tr><td>Volatile, 1 subscriber</td><td>400k/s</td></tr><tr><td>Durable, 1 subscriber</td><td>300k/s</td></tr><tr><td>Volatile, 10 subscribers</td><td>250k/s</td></tr><tr><td>Durable, 10 subscribers</td><td>225k/s</td></tr><tr><td>Volatile 200k p99</td><td>≤400&nbsp;µs</td></tr><tr><td>Memory replay</td><td>2.5M/s</td></tr></tbody></table></div>
 <h3 id="roadmap-v015">v0.1.5 — Live view-server and desktop primitives<a aria-label="Link to v0.1.5" class="anchor" href="#roadmap/roadmap-v015">#</a></h3>
-<ul><li>Incremental server-side aggregations and group-by views</li><li>Viewport-scoped delta subscriptions with coalesced frame caps</li><li>Snapshot-to-live handoff cursors</li><li>Backpressure-isolated slow-consumer shedding for high-density multi-panel desktops</li></ul>
+<ul><li>Incremental server-side aggregations and group-by views</li><li>Deterministic sort-order stability</li><li>Viewport-scoped delta subscriptions with coalesced frame caps</li><li>Presentation-age and freshness metadata</li><li>Snapshot-to-live handoff cursors</li><li>Backpressure-isolated slow-consumer shedding for high-density multi-panel desktops</li></ul>
 <h3 id="roadmap-v016">v0.1.6 — Multi-language SDK parity and developer experience<a aria-label="Link to v0.1.6" class="anchor" href="#roadmap/roadmap-v016">#</a></h3>
 <ul><li>Full async session parity across Rust, TypeScript/WebSocket, Python, C/C++, Java, and C#</li><li>Packaged Linux, macOS, and Windows release binaries</li><li>Quickstart templates and interactive docs examples</li></ul>
 <h3 id="roadmap-v020">v0.2.0 — Production HA and stretch performance bar<a aria-label="Link to v0.2.0" class="anchor" href="#roadmap/roadmap-v020">#</a></h3>

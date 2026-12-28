@@ -56,7 +56,7 @@ This is the user guide for Volts, published at https://volts.ethantaubman.com/. 
 
 ## Roadmap
 
-- [Release roadmap](https://volts.ethantaubman.com/#roadmap): Volts ships at least one release every week, focused on low-latency, high-throughput primitives for real-time trading desktops and live state engines: State-of-the-World (SOW) and live view servers, durable Raft HA, multi-language SDKs, and reproducible benchmarks.
+- [Release roadmap](https://volts.ethantaubman.com/#roadmap): Volts ships at least one pinned weekly tag every week. Each tag includes release notes and reproducible benchmark deltas on the same harnesses, focused on low-latency, high-throughput primitives for real-time trading desktops and live state engines: State-of-the-World (SOW) and live view servers, durable Raft HA, multi-language SDKs, and reproducible benchmarks.
 
 ## Operate Volts
 
