@@ -10,7 +10,7 @@ pub mod transport;
 #[cfg(target_os = "linux")]
 pub use ring::{RingError, ShmRing};
 #[cfg(target_os = "linux")]
-pub use session::AuthorizedPeer;
+pub use session::{AuthorizedPeer, HandoffError, HandoffSession, LocalPeer, SessionError};
 pub use transport::{select_transport, TransportMode};
 
 pub fn verify_x12() -> anyhow::Result<()> {

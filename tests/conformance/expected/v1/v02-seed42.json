@@ -1,0 +1,12 @@
+{
+  "fixture_version": 1,
+  "seed": 42,
+  "count": 10000,
+  "golden_rows": 100,
+  "logical_digest": "58915292e696b704a15785bdd2b5f9dc5ffecd629c636645914858eedf269117",
+  "golden_digest": "77f3a8307808befb58003039a37e87fd7ab02cf13423ce9ec9b7cda618c4a34a",
+  "first_seq": 1,
+  "last_seq": 10000,
+  "first_key": "K5413",
+  "non_contiguous_probe_index": null
+}

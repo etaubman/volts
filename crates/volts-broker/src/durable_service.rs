@@ -201,3 +201,60 @@ impl ServiceState {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+    use volts_storage::queue::QueueItem;
+
+    #[test]
+    fn service_snapshot_round_trips_in_flight_queue_state() {
+        let dir = TempDir::new().unwrap();
+        let mut snap = ServiceSnapshot::default_seed();
+        snap.queue.stats.enqueued = 2;
+        snap.queue.pending.push(QueueItem {
+            id: "pending-1".into(),
+            queue: "work".into(),
+            priority: 1,
+            enqueue_offset: 10,
+            eligible_at_ns: 100,
+            payload_digest: "pd-pending".into(),
+            attempts: 0,
+        });
+        snap.queue.in_flight.push(QueueItem {
+            id: "leased-1".into(),
+            queue: "work".into(),
+            priority: 0,
+            enqueue_offset: 11,
+            eligible_at_ns: 0,
+            payload_digest: "pd-leased".into(),
+            attempts: 1,
+        });
+        snap.queue.leases.push(volts_storage::queue::Lease {
+            item_id: "leased-1".into(),
+            consumer: "worker".into(),
+            epoch: 1,
+            nonce: 100,
+            leased_at_ns: 50,
+        });
+        snap.queue.lease_expiry.insert("leased-1".into(), 80);
+        snap.queue.attempts.insert("leased-1".into(), 1);
+
+        let path = service_snapshot_path(dir.path());
+        persist_service_snapshot(&path, &snap).expect("persist");
+        let loaded = load_service_snapshot(dir.path());
+        assert_eq!(loaded.queue.pending.len(), 1);
+        assert_eq!(loaded.queue.in_flight.len(), 1);
+        assert_eq!(loaded.queue.in_flight[0].payload_digest, "pd-leased");
+        assert_eq!(loaded.queue.lease_expiry.get("leased-1"), Some(&80));
+
+        let state = ServiceState::from_snapshot(loaded.clone());
+        let rev = state.revision_vector("", 0);
+        assert_eq!(rev.queue_revision, loaded.queue.mutation_epoch);
+
+        let round_trip = state.to_snapshot("checksum");
+        assert_eq!(round_trip.queue.in_flight.len(), 1);
+        assert_eq!(round_trip.queue.pending[0].id, "pending-1");
+    }
+}
