@@ -30,7 +30,7 @@ use volts_model::{
     apply_mutation_to_store, transitions_for_mutation, Filter, OracleState, OrderRow,
     PartitionOracle, StateMutation,
 };
-use volts_types::VoltsError;
+use volts_types::{ErrorCode, VoltsError};
 
 /// Builder for an isolated in-process engine.
 #[derive(Debug, Default)]
@@ -108,17 +108,18 @@ impl VoltsEngine {
         self.filters.insert(sid.into(), filter);
     }
 
-    /// Preview the changes a mutation would produce against the current state.
-    /// The explicit filter controls the preview. The ID is reserved for callers
-    /// that also register named filters. This call leaves the store untouched.
+    /// Preview the changes a mutation would produce for one registered subscription.
+    /// Resolves the filter by subscription ID. This call leaves the store untouched.
     pub fn subscribe_transitions(
         &self,
-        _sid: &str,
-        filter: &Filter,
+        sid: &str,
         offset: u64,
         mutation: &StateMutation,
-    ) -> Vec<volts_model::AppliedTransition> {
-        transitions_for_mutation(&self.state, filter, offset, mutation)
+    ) -> Result<Vec<volts_model::AppliedTransition>, VoltsError> {
+        let filter = self.filters.get(sid).ok_or_else(|| {
+            VoltsError::coded(ErrorCode::Denied, "unknown subscription", false)
+        })?;
+        Ok(transitions_for_mutation(&self.state, filter, offset, mutation))
     }
 
     /// Return the topic, generation, committed offset and state digest.

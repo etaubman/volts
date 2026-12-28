@@ -14,7 +14,7 @@ use volts_protocol::{encode_binary_frame, CommandCode};
 #[cfg(target_os = "linux")]
 use crate::ring::{RingError, ShmRing};
 #[cfg(target_os = "linux")]
-use crate::session::local_peer_auth;
+use crate::session::{HandoffSession, LocalPeer};
 #[cfg(target_os = "linux")]
 use crate::transport::{fallback_ws_available, TransportMode};
 
@@ -33,13 +33,18 @@ fn write_evidence(body: serde_json::Value) -> Result<()> {
 
 #[cfg(target_os = "linux")]
 pub fn verify_x12() -> Result<()> {
-    let (token, peer) = local_peer_auth("v12-test", 42)?;
-    if peer.scope != "ingest" {
+    let session = HandoffSession::bind_local("v12-test", "x12-verify", "ingest")?;
+    let auth = session.authorized();
+    if auth.scope.access != "ingest" {
         bail!("X12 FAIL: auth scope");
     }
-    if token != peer.token {
-        bail!("X12 FAIL: auth token mismatch");
+    if auth.token == 0 {
+        bail!("X12 FAIL: auth token missing");
     }
+    let local = LocalPeer::current();
+    session
+        .verify(&local, "x12-verify", "ingest")
+        .map_err(|e| anyhow::anyhow!("X12 FAIL: handoff auth {e:?}"))?;
 
     let mut ring = ShmRing::create(8)?;
     let gen = ring.generation();
@@ -55,9 +60,12 @@ pub fn verify_x12() -> Result<()> {
         br#"{"op":"WELCOME"}"#,
     )
     .map_err(|e| anyhow::anyhow!("encode: {e}"))?;
-    ring.push(gen, &frame)
+    session
+        .push(&mut ring, &local, gen, &frame)
         .map_err(|e| anyhow::anyhow!("{e:?}"))?;
-    let read = ring.pop(gen).map_err(|e| anyhow::anyhow!("{e:?}"))?;
+    let read = session
+        .pop(&mut ring, &local, gen)
+        .map_err(|e| anyhow::anyhow!("{e:?}"))?;
     if read != frame {
         bail!("X12 FAIL: frame round-trip");
     }
@@ -66,9 +74,12 @@ pub fn verify_x12() -> Result<()> {
     ring.bump_generation();
     let new_gen = ring.generation();
     assert!(ring.push(gen, b"x").is_err());
-    ring.push(new_gen, b"ok")
+    session
+        .push(&mut ring, &local, new_gen, b"ok")
         .map_err(|e| anyhow::anyhow!("{e:?}"))?;
-    let got = ring.pop(new_gen).map_err(|e| anyhow::anyhow!("{e:?}"))?;
+    let got = session
+        .pop(&mut ring, &local, new_gen)
+        .map_err(|e| anyhow::anyhow!("{e:?}"))?;
     if got != b"ok" {
         bail!("X12 FAIL: post-restart frame");
     }
@@ -107,9 +118,12 @@ pub fn verify_x12() -> Result<()> {
             payload.as_bytes(),
         )
         .map_err(|e| anyhow::anyhow!("encode: {e}"))?;
-        ring.push(new_gen, &frm)
+        session
+            .push(&mut ring, &local, new_gen, &frm)
             .map_err(|e| anyhow::anyhow!("{e:?}"))?;
-        let _ = ring.pop(new_gen).map_err(|e| anyhow::anyhow!("{e:?}"))?;
+        let _ = session
+            .pop(&mut ring, &local, new_gen)
+            .map_err(|e| anyhow::anyhow!("{e:?}"))?;
         shm_bytes += frm.len();
         tcp_bytes += frm.len();
     }
