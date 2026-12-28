@@ -861,6 +861,14 @@ impl WireQueueLane {
         frame: OutFrame,
         stats: &mut Option<&mut WireQueueLaneStats>,
     ) -> Result<(), Option<OutFrame>> {
+        if frame.is_priority_wire_frame() {
+            self.flush_staged(true);
+            return match self.try_commit_item(WireQueueItem::Single(frame), stats, false) {
+                Ok(()) => Ok(()),
+                Err(WireQueueItem::Single(f)) => Err(Some(f)),
+                Err(_) => unreachable!("single frame handoff"),
+            };
+        }
         if Self::wire_barrier(&frame) {
             self.flush_staged(true);
         }
@@ -1072,13 +1080,57 @@ pub fn is_quote_topic(topic: &str) -> bool {
     topic == "td.quotes"
 }
 
+/// Session wire queues: ordinary frames and optional priority lane for safety-critical changes.
+#[derive(Debug, Clone)]
+pub struct SessionWireSink {
+    pub(crate) normal: mpsc::Sender<OutFrame>,
+    pub(crate) priority: Option<mpsc::Sender<OutFrame>>,
+}
+
+impl SessionWireSink {
+    pub fn single(normal: mpsc::Sender<OutFrame>) -> Self {
+        Self {
+            normal,
+            priority: None,
+        }
+    }
+
+    pub fn with_priority(normal: mpsc::Sender<OutFrame>, priority: mpsc::Sender<OutFrame>) -> Self {
+        Self {
+            normal,
+            priority: Some(priority),
+        }
+    }
+
+    fn target(&self, frame: &OutFrame) -> &mpsc::Sender<OutFrame> {
+        if frame.is_priority_wire_frame() {
+            self.priority.as_ref().unwrap_or(&self.normal)
+        } else {
+            &self.normal
+        }
+    }
+
+    fn queued_frames(&self) -> usize {
+        let normal = self
+            .normal
+            .max_capacity()
+            .saturating_sub(self.normal.capacity());
+        let priority = self
+            .priority
+            .as_ref()
+            .map(|p| p.max_capacity().saturating_sub(p.capacity()))
+            .unwrap_or(0);
+        normal + priority
+    }
+}
+
 /// Where a subscription's live frames go. `Wire` carries pre-serialized text (server path);
 /// `Json` decodes frames for in-process consumers.
 #[derive(Debug, Clone)]
 pub enum DeliverySink {
     Json(mpsc::Sender<Value>),
     /// Direct per-frame queue (in-process wire sink and legacy session path).
-    Wire(mpsc::Sender<OutFrame>),
+    Wire(SessionWireSink),
     /// Server session lane: batches admitted change frames before one queue send.
     #[allow(private_interfaces)]
     WireQueue(Arc<WireQueueLane>),
@@ -1088,7 +1140,7 @@ impl DeliverySink {
     pub fn capacity(&self) -> usize {
         match self {
             DeliverySink::Json(tx) => tx.capacity(),
-            DeliverySink::Wire(tx) => tx.capacity(),
+            DeliverySink::Wire(w) => w.normal.capacity(),
             DeliverySink::WireQueue(lane) => lane.physical_capacity(),
         }
     }
@@ -1096,7 +1148,7 @@ impl DeliverySink {
     pub fn max_capacity(&self) -> usize {
         match self {
             DeliverySink::Json(tx) => tx.max_capacity(),
-            DeliverySink::Wire(tx) => tx.max_capacity(),
+            DeliverySink::Wire(w) => w.normal.max_capacity(),
             DeliverySink::WireQueue(lane) => lane.physical_max_capacity(),
         }
     }
@@ -1110,7 +1162,7 @@ impl DeliverySink {
 
     pub(crate) fn logical_queue_depth(&self) -> usize {
         match self {
-            Self::Wire(tx) => tx.max_capacity().saturating_sub(tx.capacity()),
+            Self::Wire(w) => w.queued_frames(),
             Self::WireQueue(lane) => lane.logical_depth(),
             Self::Json(tx) => tx.max_capacity().saturating_sub(tx.capacity()),
         }
@@ -1124,7 +1176,7 @@ impl DeliverySink {
 
     pub(crate) fn capacity_generation(&self) -> u64 {
         match self {
-            DeliverySink::Wire(tx) => tx.max_capacity().saturating_sub(tx.capacity()) as u64,
+            DeliverySink::Wire(w) => w.queued_frames() as u64,
             DeliverySink::WireQueue(lane) => lane.writable_generation(),
             DeliverySink::Json(tx) => tx.max_capacity().saturating_sub(tx.capacity()) as u64,
         }
@@ -1148,7 +1200,7 @@ impl DeliverySink {
     #[allow(clippy::result_large_err)]
     pub(crate) fn try_send(&self, frame: OutFrame) -> Result<(), TrySendError<OutFrame>> {
         match self {
-            DeliverySink::Wire(tx) => tx.try_send(frame),
+            DeliverySink::Wire(w) => w.target(&frame).try_send(frame),
             DeliverySink::WireQueue(lane) => {
                 if lane.is_handoff_closed() {
                     return Err(TrySendError::Closed(frame));
@@ -2138,7 +2190,7 @@ mod tests {
         offered: u64,
     ) -> (Vec<SlowOutcome>, SlowClientState, Vec<u64>) {
         let (tx, mut rx) = mpsc::channel(2);
-        let sink = DeliverySink::Wire(tx);
+        let sink = DeliverySink::Wire(SessionWireSink::single(tx));
         let mut out = SubscriberOutbound::new(64);
         let mut slow = SlowClientState::new(policy, None);
         let outcomes = (0..offered)
@@ -2177,7 +2229,7 @@ mod tests {
     fn disconnect_fires_once_the_backlog_is_full_and_then_refuses() {
         let kick = Arc::new(SlowClientKick::default());
         let (tx, _rx) = mpsc::channel(1);
-        let sink = DeliverySink::Wire(tx);
+        let sink = DeliverySink::Wire(SessionWireSink::single(tx));
         let mut out = SubscriberOutbound::new(64);
         let policy = SlowClientPolicy::new(SlowClientAction::Disconnect, Some(2));
         let mut slow = SlowClientState::new(policy, Some(kick.clone()));
@@ -2201,7 +2253,7 @@ mod tests {
     #[test]
     fn backlog_drains_ahead_of_new_messages() {
         let (tx, mut rx) = mpsc::channel(1);
-        let sink = DeliverySink::Wire(tx);
+        let sink = DeliverySink::Wire(SessionWireSink::single(tx));
         let mut out = SubscriberOutbound::new(64);
         let mut slow = SlowClientState::new(
             SlowClientPolicy::new(SlowClientAction::DropNewest, Some(8)),
@@ -2271,7 +2323,7 @@ mod tests {
     #[test]
     fn conflate_keeps_the_latest_change_per_key_in_commit_order() {
         let (tx, mut rx) = mpsc::channel(2);
-        let sink = DeliverySink::Wire(tx);
+        let sink = DeliverySink::Wire(SessionWireSink::single(tx));
         let mut out = SubscriberOutbound::new(64);
         let mut slow = SlowClientState::new(
             SlowClientPolicy::new(SlowClientAction::Conflate, None),
@@ -2330,7 +2382,7 @@ mod tests {
     fn conflate_disconnects_once_it_cannot_keep_every_key() {
         let kick = Arc::new(SlowClientKick::default());
         let (tx, _rx) = mpsc::channel(1);
-        let sink = DeliverySink::Wire(tx);
+        let sink = DeliverySink::Wire(SessionWireSink::single(tx));
         let mut out = SubscriberOutbound::new(64);
         let mut slow = SlowClientState::new(
             SlowClientPolicy::new(SlowClientAction::Conflate, Some(2)),
@@ -2367,7 +2419,7 @@ mod tests {
                 )
                 .with_budget(budget.clone());
                 (
-                    DeliverySink::Wire(tx),
+                    DeliverySink::Wire(SessionWireSink::single(tx)),
                     rx,
                     state,
                     SubscriberOutbound::new(64),
@@ -2375,7 +2427,7 @@ mod tests {
             })
             .collect();
         let (fast_tx, mut fast_rx) = mpsc::channel(10_000);
-        let fast_sink = DeliverySink::Wire(fast_tx);
+        let fast_sink = DeliverySink::Wire(SessionWireSink::single(fast_tx));
         let mut fast =
             SlowClientState::new(SlowClientPolicy::default(), None).with_budget(budget.clone());
         let mut fast_out = SubscriberOutbound::new(64);
@@ -2433,7 +2485,7 @@ mod tests {
     fn quotes_queue_latest_by_key_behind_a_deep_ring_and_a_remove_supersedes() {
         // A queue of 128 with a 64-deep quote ring: quotes beyond 64 queued hold latest-by-key.
         let (tx, mut rx) = mpsc::channel(128);
-        let sink = DeliverySink::Wire(tx);
+        let sink = DeliverySink::Wire(SessionWireSink::single(tx));
         let mut out = SubscriberOutbound::new(64);
         let budget = Arc::new(HoldBudget::new(0));
         let mut slow =
@@ -2489,7 +2541,7 @@ mod tests {
     fn quote_overload_disconnects_at_the_key_or_byte_bound() {
         let kick = Arc::new(SlowClientKick::default());
         let (tx, _rx) = mpsc::channel(1);
-        let sink = DeliverySink::Wire(tx);
+        let sink = DeliverySink::Wire(SessionWireSink::single(tx));
         let mut out = SubscriberOutbound::new(64);
         let mut slow = SlowClientState::new(
             SlowClientPolicy::new(SlowClientAction::Conflate, Some(10)),
@@ -2515,7 +2567,7 @@ mod tests {
         let frame_len = quote("k1", 1, true).len();
         let budget = Arc::new(HoldBudget::new(frame_len * 3));
         let (tx, _rx) = mpsc::channel(1);
-        let sink = DeliverySink::Wire(tx);
+        let sink = DeliverySink::Wire(SessionWireSink::single(tx));
         let mut slow =
             SlowClientState::new(SlowClientPolicy::default(), None).with_budget(budget.clone());
         let outcomes: Vec<_> = (0..6u64)
@@ -2539,7 +2591,7 @@ mod tests {
     #[test]
     fn a_delta_never_replaces_a_held_change() {
         let (tx, _rx) = mpsc::channel(1);
-        let sink = DeliverySink::Wire(tx);
+        let sink = DeliverySink::Wire(SessionWireSink::single(tx));
         let mut out = SubscriberOutbound::new(64);
         let mut slow = SlowClientState::new(
             SlowClientPolicy::new(SlowClientAction::Conflate, None),
@@ -2585,7 +2637,7 @@ mod tests {
     #[test]
     fn disconnect_reports_the_offset_delivered_through() {
         let (tx, mut rx) = mpsc::channel(2);
-        let sink = DeliverySink::Wire(tx);
+        let sink = DeliverySink::Wire(SessionWireSink::single(tx));
         let mut out = SubscriberOutbound::new(64);
         let mut slow = SlowClientState::new(
             SlowClientPolicy::new(SlowClientAction::Disconnect, Some(2)),
@@ -2621,7 +2673,7 @@ mod tests {
             .map(|h| held_change_bytes(&h.key, &h.change))
             .sum();
         let (tx, mut rx) = mpsc::channel(4);
-        let sink = DeliverySink::Wire(tx);
+        let sink = DeliverySink::Wire(SessionWireSink::single(tx));
         let mut out = SubscriberOutbound::new(64);
         let budget = Arc::new(HoldBudget::new(0));
         let live = quote("k", 111, true);
@@ -2687,7 +2739,7 @@ mod tests {
         };
         tight.begin_catchup(segment, 2 * one_held);
         let (tx, _rx) = mpsc::channel(1);
-        let full = DeliverySink::Wire(tx);
+        let full = DeliverySink::Wire(SessionWireSink::single(tx));
         assert_eq!(
             tight.offer(&mut out, "orders", quote("k", 103, true), &full, None),
             SlowOutcome::Backlogged
@@ -2706,7 +2758,7 @@ mod tests {
     #[test]
     fn drain_limited_stops_at_frame_and_byte_budgets() {
         let (tx, _rx) = mpsc::channel(10_000);
-        let sink = DeliverySink::Wire(tx);
+        let sink = DeliverySink::Wire(SessionWireSink::single(tx));
         let mut out = SubscriberOutbound::new(64);
         let policy = SlowClientPolicy::new(SlowClientAction::DropNewest, Some(20_000));
         let mut slow = SlowClientState::new(policy, None);
@@ -2754,7 +2806,7 @@ mod tests {
     #[test]
     fn foreground_offer_drain_leaves_a_queue_slot_for_the_incoming_frame() {
         let (tx, mut rx) = mpsc::channel(3);
-        let sink = DeliverySink::Wire(tx);
+        let sink = DeliverySink::Wire(SessionWireSink::single(tx));
         let mut out = SubscriberOutbound::new(64);
         let mut slow = SlowClientState::new(
             SlowClientPolicy::new(SlowClientAction::DropNewest, Some(64)),
@@ -2896,7 +2948,7 @@ mod tests {
             .map(|h| held_change_bytes(&h.key, &h.change))
             .sum();
         let (tx, mut rx) = mpsc::channel(8);
-        let sink = DeliverySink::Wire(tx);
+        let sink = DeliverySink::Wire(SessionWireSink::single(tx));
         let mut out = SubscriberOutbound::new(64);
         let mut slow = SlowClientState::new(SlowClientPolicy::default(), None);
         assert!(slow.reserve(bytes));

@@ -1503,7 +1503,7 @@ async fn run_qos(
 // ---------------------------------------------------------------------------
 
 fn run_engine_profile(cli: &Cli) -> Value {
-    use volts_broker::{Counters, DeliverySink, Engine, SubscribeOptions};
+    use volts_broker::{Counters, DeliverySink, Engine, SessionWireSink, SubscribeOptions};
     use volts_model::Filter;
     let n: u64 = if cli.quick { 20_000 } else { 200_000 };
     let mut rows = Vec::new();
@@ -1526,7 +1526,7 @@ fn run_engine_profile(cli: &Cli) -> Value {
                 Filter::match_all(),
                 SubscribeOptions::default(),
                 "r",
-                Some(DeliverySink::Wire(tx)),
+                Some(DeliverySink::Wire(SessionWireSink::single(tx))),
                 None,
             )
             .expect("subscribe");

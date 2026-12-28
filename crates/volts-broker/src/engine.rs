@@ -50,8 +50,8 @@ use crate::shared_ordered_fanout::{
 use crate::sow_index::{SowIndexes, MEMO_INDEX_MIN_ROWS};
 use crate::subscriber_delivery::{
     held_change_bytes, is_protected_topic, is_quote_topic, CatchupSegment, DeliverySink,
-    DrainBudget, HeldChange, HoldBudget, SlowClientKick, SlowClientPolicy, SlowClientState,
-    SlowOutcome, SubscriberOutbound,
+    DrainBudget, HeldChange, HoldBudget, SessionWireSink, SlowClientKick, SlowClientPolicy,
+    SlowClientState, SlowOutcome, SubscriberOutbound,
 };
 use crate::subscriber_schedule::{slot_drain_runnable, slot_tick_work, SubscriberSchedule};
 use crate::view_build::{RightSide, ViewBuild};
@@ -2638,7 +2638,7 @@ impl Engine {
 
     /// Attach a sink for pre-encoded wire frames using the same ID rules as [`Self::register_delivery`].
     pub fn register_wire_delivery(&mut self, sid: &str, tx: mpsc::Sender<OutFrame>) {
-        self.attach_sink(sid, DeliverySink::Wire(tx));
+        self.attach_sink(sid, DeliverySink::Wire(SessionWireSink::single(tx)));
     }
 
     fn attach_sink(&mut self, sid: &str, sink: DeliverySink) {
@@ -6617,7 +6617,7 @@ mod tests {
                 Filter::match_all(),
                 opts,
                 "r",
-                Some(DeliverySink::Wire(wire_tx)),
+                Some(DeliverySink::Wire(SessionWireSink::single(wire_tx))),
                 None,
             )
             .unwrap();
@@ -6968,7 +6968,7 @@ mod tests {
             filter,
             SubscribeOptions::default(),
             "r",
-            Some(DeliverySink::Wire(tx)),
+            Some(DeliverySink::Wire(SessionWireSink::single(tx))),
             None,
         )
         .unwrap();
@@ -7194,7 +7194,7 @@ mod tests {
         let mut rx = HashMap::new();
         for sid in ["view:join", "view:grouped"] {
             let (tx, r) = mpsc::channel(1 << 16);
-            let sink = Some(DeliverySink::Wire(tx));
+            let sink = Some(DeliverySink::Wire(SessionWireSink::single(tx)));
             let opts = SubscribeOptions::default();
             orders
                 .subscribe(sid.into(), Filter::match_all(), opts, "r", sink, None)
@@ -7331,7 +7331,7 @@ mod tests {
                 Filter::match_all(),
                 SubscribeOptions::default(),
                 "r",
-                Some(DeliverySink::Wire(tx)),
+                Some(DeliverySink::Wire(SessionWireSink::single(tx))),
                 None,
             )
             .unwrap()
@@ -7558,7 +7558,7 @@ mod tests {
             Filter::match_all(),
             SubscribeOptions::default(),
             "r",
-            Some(DeliverySink::Wire(tx)),
+            Some(DeliverySink::Wire(SessionWireSink::single(tx))),
             None,
         )
         .unwrap();
@@ -7596,7 +7596,7 @@ mod tests {
             Filter::parse("/venue = 'XNAS' AND /px > 10").unwrap(),
             SubscribeOptions::default(),
             "r",
-            Some(DeliverySink::Wire(tx)),
+            Some(DeliverySink::Wire(SessionWireSink::single(tx))),
             None,
         )
         .unwrap();
@@ -7670,7 +7670,7 @@ mod tests {
                         ..SubscribeOptions::default()
                     },
                     "r",
-                    Some(DeliverySink::Wire(tx)),
+                    Some(DeliverySink::Wire(SessionWireSink::single(tx))),
                     None,
                 )
                 .unwrap();
@@ -7711,7 +7711,7 @@ mod tests {
                         ..SubscribeOptions::default()
                     },
                     "r",
-                    Some(DeliverySink::Wire(tx)),
+                    Some(DeliverySink::Wire(SessionWireSink::single(tx))),
                     None,
                 )
                 .unwrap();
@@ -7751,7 +7751,7 @@ mod tests {
                     ..SubscribeOptions::default()
                 },
                 "r",
-                Some(DeliverySink::Wire(tx)),
+                Some(DeliverySink::Wire(SessionWireSink::single(tx))),
                 None,
             )
             .unwrap()
@@ -7827,7 +7827,7 @@ mod tests {
                 ..SubscribeOptions::default()
             },
             "r",
-            Some(DeliverySink::Wire(tx)),
+            Some(DeliverySink::Wire(SessionWireSink::single(tx))),
             None,
         )
         .unwrap();
@@ -7854,7 +7854,7 @@ mod tests {
                 ..SubscribeOptions::default()
             },
             "r",
-            Some(DeliverySink::Wire(tx)),
+            Some(DeliverySink::Wire(SessionWireSink::single(tx))),
             None,
         )
         .unwrap();
@@ -7893,7 +7893,7 @@ mod tests {
                 ..SubscribeOptions::default()
             },
             "r",
-            Some(DeliverySink::Wire(tx)),
+            Some(DeliverySink::Wire(SessionWireSink::single(tx))),
             None,
         )
         .unwrap();
@@ -7960,7 +7960,7 @@ mod tests {
                 delivery: DeliveryMode::LatestOnly { flush_ms: 10_000 },
                 ..SubscribeOptions::default()
             };
-            let sink = Some(DeliverySink::Wire(tx));
+            let sink = Some(DeliverySink::Wire(SessionWireSink::single(tx)));
             eng.subscribe(format!("s{i}"), Filter::match_all(), opts, "r", sink, None)
                 .unwrap();
             rxs.push(r);
@@ -8012,7 +8012,7 @@ mod tests {
                 delivery: DeliveryMode::LatestOnly { flush_ms: 1 },
                 ..SubscribeOptions::default()
             };
-            let sink = Some(DeliverySink::Wire(tx));
+            let sink = Some(DeliverySink::Wire(SessionWireSink::single(tx)));
             let (_, scan) = eng
                 .subscribe_begin("s".into(), Filter::match_all(), opts, "r", sink, None)
                 .unwrap();
@@ -8094,7 +8094,7 @@ mod tests {
                     ..SubscribeOptions::default()
                 },
                 "r",
-                Some(DeliverySink::Wire(tx)),
+                Some(DeliverySink::Wire(SessionWireSink::single(tx))),
                 None,
             )
             .unwrap();
@@ -8176,7 +8176,7 @@ mod tests {
                 ..SubscribeOptions::default()
             },
             "r",
-            Some(DeliverySink::Wire(slow_tx)),
+            Some(DeliverySink::Wire(SessionWireSink::single(slow_tx))),
             None,
         )
         .unwrap();
@@ -8185,7 +8185,7 @@ mod tests {
             Filter::match_all(),
             SubscribeOptions::default(),
             "r",
-            Some(DeliverySink::Wire(fast_tx)),
+            Some(DeliverySink::Wire(SessionWireSink::single(fast_tx))),
             None,
         )
         .unwrap();
@@ -8712,7 +8712,7 @@ mod tests {
             Filter::match_all(),
             SubscribeOptions::default(),
             "r",
-            Some(DeliverySink::Wire(tx)),
+            Some(DeliverySink::Wire(SessionWireSink::single(tx))),
             None,
         )
         .unwrap();
@@ -8826,7 +8826,7 @@ mod tests {
                 Filter::match_all(),
                 SubscribeOptions::default(),
                 "r",
-                Some(DeliverySink::Wire(tx)),
+                Some(DeliverySink::Wire(SessionWireSink::single(tx))),
                 None,
             )
             .unwrap();
@@ -8895,7 +8895,7 @@ mod tests {
                 ..SubscribeOptions::default()
             },
             "r",
-            Some(DeliverySink::Wire(tx)),
+            Some(DeliverySink::Wire(SessionWireSink::single(tx))),
             None,
         )
         .unwrap();
@@ -8942,7 +8942,7 @@ mod tests {
                 ..SubscribeOptions::default()
             },
             "r",
-            Some(DeliverySink::Wire(tx)),
+            Some(DeliverySink::Wire(SessionWireSink::single(tx))),
             None,
         )
         .unwrap();
@@ -8986,7 +8986,7 @@ mod tests {
                 ..SubscribeOptions::default()
             },
             "r",
-            Some(DeliverySink::Wire(tx)),
+            Some(DeliverySink::Wire(SessionWireSink::single(tx))),
             None,
         )
         .unwrap();
@@ -9014,7 +9014,7 @@ mod tests {
             Filter::match_all(),
             SubscribeOptions::default(),
             "r",
-            Some(DeliverySink::Wire(tx)),
+            Some(DeliverySink::Wire(SessionWireSink::single(tx))),
             None,
         )
         .unwrap();
@@ -9043,7 +9043,7 @@ mod tests {
             Filter::match_all(),
             SubscribeOptions::default(),
             "r",
-            Some(DeliverySink::Wire(tx)),
+            Some(DeliverySink::Wire(SessionWireSink::single(tx))),
             None,
         )
         .unwrap();
@@ -9171,7 +9171,7 @@ mod tests {
             Filter::parse("/status = 'WORKING'").unwrap(),
             SubscribeOptions::default(),
             "r",
-            Some(DeliverySink::Wire(tx)),
+            Some(DeliverySink::Wire(SessionWireSink::single(tx))),
             None,
         )
         .unwrap();
@@ -9587,7 +9587,7 @@ mod tests {
             Filter::match_all(),
             SubscribeOptions::default(),
             "r",
-            Some(DeliverySink::Wire(tx)),
+            Some(DeliverySink::Wire(SessionWireSink::single(tx))),
             None,
         )
         .unwrap();
@@ -9677,7 +9677,7 @@ mod tests {
             Filter::parse("/k = 'c'").unwrap(),
             SubscribeOptions::default(),
             "r",
-            Some(DeliverySink::Wire(tx)),
+            Some(DeliverySink::Wire(SessionWireSink::single(tx))),
             None,
         )
         .unwrap();
@@ -9757,7 +9757,7 @@ mod tests {
                 Filter::match_all(),
                 SubscribeOptions::default(),
                 "r",
-                Some(DeliverySink::Wire(tx)),
+                Some(DeliverySink::Wire(SessionWireSink::single(tx))),
                 None,
             )
             .unwrap();
@@ -9957,7 +9957,7 @@ mod tests {
                 Filter::match_all(),
                 SubscribeOptions::default(),
                 "r",
-                Some(DeliverySink::Wire(tx)),
+                Some(DeliverySink::Wire(SessionWireSink::single(tx))),
                 None,
             )
             .unwrap();
@@ -10204,7 +10204,7 @@ mod tests {
                 filter.clone(),
                 SubscribeOptions::default(),
                 "r",
-                Some(DeliverySink::Wire(tx)),
+                Some(DeliverySink::Wire(SessionWireSink::single(tx))),
                 None,
             )
             .unwrap();
@@ -10405,7 +10405,7 @@ mod tests {
                 filter.clone(),
                 opts,
                 "r",
-                Some(DeliverySink::Wire(tx)),
+                Some(DeliverySink::Wire(SessionWireSink::single(tx))),
                 None,
             )
             .unwrap();
@@ -10537,7 +10537,7 @@ mod tests {
                 Filter::match_all(),
                 SubscribeOptions::default(),
                 "r",
-                Some(DeliverySink::Wire(tx)),
+                Some(DeliverySink::Wire(SessionWireSink::single(tx))),
                 None,
             )
             .unwrap();
@@ -10566,7 +10566,7 @@ mod tests {
                 Filter::match_all(),
                 SubscribeOptions::default(),
                 "r2",
-                Some(DeliverySink::Wire(tx)),
+                Some(DeliverySink::Wire(SessionWireSink::single(tx))),
                 None,
             )
             .unwrap();
@@ -10598,7 +10598,7 @@ mod tests {
                     Filter::match_all(),
                     SubscribeOptions::default(),
                     "r",
-                    Some(DeliverySink::Wire(tx)),
+                    Some(DeliverySink::Wire(SessionWireSink::single(tx))),
                     None,
                 )
                 .unwrap();
@@ -10667,7 +10667,7 @@ mod tests {
                 ..SubscribeOptions::default()
             },
             "r",
-            Some(DeliverySink::Wire(tx)),
+            Some(DeliverySink::Wire(SessionWireSink::single(tx))),
             None,
         )
         .unwrap();
@@ -10749,7 +10749,7 @@ mod tests {
                 ..SubscribeOptions::default()
             },
             "r",
-            Some(DeliverySink::Wire(tx)),
+            Some(DeliverySink::Wire(SessionWireSink::single(tx))),
             None,
         )?;
         let mut frames: Vec<Value> = begin.into_iter().map(|f| f.render().to_value()).collect();
@@ -10956,7 +10956,7 @@ mod tests {
             filter,
             SubscribeOptions::default(),
             "r",
-            Some(DeliverySink::Wire(tx)),
+            Some(DeliverySink::Wire(SessionWireSink::single(tx))),
             None,
         )
         .unwrap();
@@ -11048,7 +11048,7 @@ mod tests {
             filter,
             SubscribeOptions::default(),
             "r",
-            Some(DeliverySink::Wire(tx)),
+            Some(DeliverySink::Wire(SessionWireSink::single(tx))),
             None,
         )
         .unwrap();
@@ -11083,7 +11083,7 @@ mod tests {
                 filter.clone(),
                 SubscribeOptions::default(),
                 "r",
-                Some(DeliverySink::Wire(tx)),
+                Some(DeliverySink::Wire(SessionWireSink::single(tx))),
                 None,
             )
             .unwrap();
@@ -11122,7 +11122,7 @@ mod tests {
             filter,
             SubscribeOptions::default(),
             "r",
-            Some(DeliverySink::Wire(tx)),
+            Some(DeliverySink::Wire(SessionWireSink::single(tx))),
             None,
         )
         .unwrap();

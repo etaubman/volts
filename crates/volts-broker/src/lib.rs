@@ -103,7 +103,9 @@ pub use frame::{OutFrame, OPCODE_CLOSE, OPCODE_PONG, OPCODE_TEXT};
 pub use metrics::{CounterSnapshot, Counters, SlowClientCounters};
 pub use metrics_scrape::collect_counter_snapshot;
 pub use server::{await_os_shutdown, BrokerInitError, BrokerRuntime};
-pub use subscriber_delivery::{DeliverySink, HoldBudget, SlowClientAction, SlowClientPolicy};
+pub use subscriber_delivery::{
+    DeliverySink, HoldBudget, SessionWireSink, SlowClientAction, SlowClientPolicy,
+};
 pub use topic_registry::TopicRegistry;
 pub use ws_io::{FrameClass, WsOut};
 

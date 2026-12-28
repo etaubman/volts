@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
-use volts_broker::{Counters, DeliverySink, Engine, OutFrame, SubscribeOptions};
+use volts_broker::{Counters, DeliverySink, Engine, OutFrame, SessionWireSink, SubscribeOptions};
 use volts_model::Filter;
 
 #[global_allocator]
@@ -61,7 +61,7 @@ fn subscribe(eng: &mut Engine, sid: &str, filter: &str) -> mpsc::Receiver<OutFra
         "" => Filter::match_all(),
         text => Filter::parse(text).unwrap(),
     };
-    let sink = Some(DeliverySink::Wire(tx));
+    let sink = Some(DeliverySink::Wire(SessionWireSink::single(tx)));
     eng.subscribe(
         sid.into(),
         filter,

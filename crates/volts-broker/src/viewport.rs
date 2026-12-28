@@ -306,6 +306,7 @@ struct DeferredNotify {
     body: Option<Arc<Value>>,
     removed: bool,
     offset: u64,
+    critical: bool,
 }
 
 const VIEWPORT_NOTIFY_QUEUE: usize = 65_536;
@@ -319,6 +320,7 @@ pub struct ViewportRegistry {
     /// Non-zero when any topic has a viewport feed (skips `on_commit` mutex work when zero).
     topic_feed_bindings: AtomicUsize,
     notify_tx: OnceLock<mpsc::Sender<DeferredNotify>>,
+    critical_notify_tx: OnceLock<mpsc::Sender<DeferredNotify>>,
 }
 
 #[derive(Debug)]
@@ -337,6 +339,7 @@ impl ViewportRegistry {
             subs: Mutex::new(HashMap::new()),
             topic_feed_bindings: AtomicUsize::new(0),
             notify_tx: OnceLock::new(),
+            critical_notify_tx: OnceLock::new(),
         }
     }
 
@@ -353,15 +356,39 @@ impl ViewportRegistry {
     }
 
     fn ensure_notify_worker(&self) {
-        self.notify_tx.get_or_init(|| {
-            let (tx, mut rx) = mpsc::channel(VIEWPORT_NOTIFY_QUEUE);
-            tokio::spawn(async move {
-                while let Some(job) = rx.recv().await {
-                    global_registry().deliver_deferred_notify(job);
+        if self.notify_tx.get().is_some() {
+            return;
+        }
+        let (ordinary_tx, mut ordinary_rx) = mpsc::channel(VIEWPORT_NOTIFY_QUEUE);
+        let (critical_tx, mut critical_rx) = mpsc::channel(VIEWPORT_NOTIFY_QUEUE);
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    biased;
+                    job = critical_rx.recv() => {
+                        match job {
+                            Some(job) => {
+                                global_registry().deliver_deferred_notify(job);
+                                while let Ok(next) = critical_rx.try_recv() {
+                                    global_registry().deliver_deferred_notify(next);
+                                }
+                            }
+                            None if ordinary_rx.is_closed() => break,
+                            None => {}
+                        }
+                    }
+                    job = ordinary_rx.recv() => {
+                        match job {
+                            Some(job) => global_registry().deliver_deferred_notify(job),
+                            None if critical_rx.is_closed() => break,
+                            None => {}
+                        }
+                    }
                 }
-            });
-            tx
+            }
         });
+        let _ = self.notify_tx.set(ordinary_tx);
+        let _ = self.critical_notify_tx.set(critical_tx);
     }
 
     pub fn prepare_shared_index(&self, topics: &[String], filter: &Filter, order: &OrderBy) -> u64 {
@@ -553,20 +580,25 @@ impl ViewportRegistry {
         let body = doc.map(|d| Arc::clone(&d.value));
         let topic_arc: Arc<str> = Arc::from(topic);
         let key_arc: Arc<str> = Arc::from(key);
-        let tx = self.notify_tx.get().expect("notify worker");
+        let ordinary_tx = self.notify_tx.get().expect("notify worker");
         for index_id in touched_indexes {
             self.apply_index_update(index_id, topic, key, doc, removed);
-            if tx
-                .try_send(DeferredNotify {
-                    index_id,
-                    topic: Arc::clone(&topic_arc),
-                    key: Arc::clone(&key_arc),
-                    body: body.clone(),
-                    removed,
-                    offset,
-                })
-                .is_err()
-            {
+            let critical = Self::deferred_notify_is_critical(removed, doc);
+            let job = DeferredNotify {
+                index_id,
+                topic: Arc::clone(&topic_arc),
+                key: Arc::clone(&key_arc),
+                body: body.clone(),
+                removed,
+                offset,
+                critical,
+            };
+            let tx = if critical {
+                self.critical_notify_tx.get().expect("notify worker")
+            } else {
+                ordinary_tx
+            };
+            if tx.try_send(job).is_err() {
                 self.notify_subscribers(
                     index_id,
                     topic,
@@ -577,6 +609,14 @@ impl ViewportRegistry {
                 );
             }
         }
+    }
+
+    fn deferred_notify_is_critical(removed: bool, doc: Option<&StoredDoc>) -> bool {
+        if removed {
+            return true;
+        }
+        doc.and_then(|d| serde_json::to_string(d.value.as_ref()).ok())
+            .is_some_and(|s| crate::wire_conflation::body_indicates_critical(&s))
     }
 
     fn deliver_deferred_notify(&self, job: DeferredNotify) {

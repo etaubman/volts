@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
-use volts_broker::{Counters, DeliverySink, Engine, OutFrame, SubscribeOptions};
+use volts_broker::{Counters, DeliverySink, Engine, OutFrame, SessionWireSink, SubscribeOptions};
 use volts_model::Filter;
 
 const SYMS: [&str; 10] = [
@@ -170,7 +170,7 @@ fn live_subscription_enters_and_exits_on_computed_filter() {
             ..SubscribeOptions::default()
         },
         "r",
-        Some(DeliverySink::Wire(tx)),
+        Some(DeliverySink::Wire(SessionWireSink::single(tx))),
         None,
     )
     .expect("subscribe");

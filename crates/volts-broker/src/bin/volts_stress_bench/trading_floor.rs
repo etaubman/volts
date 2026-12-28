@@ -13,7 +13,7 @@ use tokio_tungstenite::tungstenite::Message;
 
 use crate::latency::{latency_pct, LatencyAcc};
 use crate::manifest::BodyFn;
-use crate::publisher::{now_ns, run_publishers, PubCfg};
+use crate::publisher::{now_ns, run_publishers, PubCfg, PubResult};
 use crate::publisher_credit::PublisherCredit;
 use crate::{spawn_reader, subscribe, ws_connect, Broker, Cli};
 
@@ -44,20 +44,23 @@ impl TfMetrics {
         let Some(seq) = find_json_u64(text, "critSeq") else {
             return;
         };
+        let mut rx_set = self.crit_received.lock().expect("crit_rx");
+        if !rx_set.insert(seq) {
+            return;
+        }
+        drop(rx_set);
         if let Some(pub_ns) = find_json_u64(text, "_pubNs") {
             if pub_ns > 0 {
                 let d = now_ns().saturating_sub(pub_ns);
                 self.crit_lat.lock().expect("crit_lat").record(d);
             }
         }
-        self.crit_received.lock().expect("crit_rx").insert(seq);
     }
 
-    fn note_viewport_wire(&self, text: &str) {
+    fn note_viewport_wire_without_critical(&self, text: &str) {
         if !self.measure.load(Ordering::Relaxed) {
             return;
         }
-        self.note_critical_wire(text);
         if text.contains("\"op\":\"UPSERT\"") || text.contains("\"op\":\"REMOVE\"") {
             self.viewport_updates.fetch_add(1, Ordering::Relaxed);
             self.viewport_frames.fetch_add(1, Ordering::Relaxed);
@@ -170,7 +173,7 @@ async fn run_viewport_mesh(
                     _ => {}
                 }
             }
-            ms.note_viewport_wire(t);
+            ms.note_viewport_wire_without_critical(t);
         }
     });
 
@@ -217,36 +220,65 @@ async fn run_viewport_mesh(
     reader.abort();
 }
 
-fn tf_body(topic_slot: usize, metrics: Arc<TfMetrics>, crit_seq: Arc<AtomicU64>) -> BodyFn {
-    Arc::new(move |n, pub_ns, key, data| {
+fn is_critical_seq(i: u64) -> bool {
+    i % 97 == 0 || i % 211 == 0
+}
+
+fn critical_indices(slot: usize, ingest_per_topic: u64) -> Vec<u64> {
+    let max_n = ingest_per_topic.div_ceil(3).saturating_add(1);
+    (0..max_n)
+        .filter(|n| {
+            let i = n.saturating_mul(3).saturating_add(slot as u64);
+            is_critical_seq(i)
+        })
+        .collect()
+}
+
+fn tf_replaceable_body(topic_slot: usize, metrics: Arc<TfMetrics>) -> BodyFn {
+    Arc::new(move |n, _pub_ns, key, data| {
         let i = n.saturating_mul(3).saturating_add(topic_slot as u64);
-        let critical = i % 97 == 0 || i % 211 == 0;
-        let status = if i % 97 == 0 {
-            "FILLED"
-        } else if i % 211 == 0 {
-            "CANCELED"
-        } else {
-            "WORKING"
-        };
-        if !critical && metrics.measure.load(Ordering::Relaxed) {
+        if metrics.measure.load(Ordering::Relaxed) {
             metrics
                 .replaceable_published
                 .fetch_add(1, Ordering::Relaxed);
         }
         key.clear();
         key.push_str(&format!("K-{}", i % 400));
-        let mut doc = json!({
+        let doc = json!({
+            "seq": i,
+            "status": "WORKING",
+            "px": 100.0 + (i % 50) as f64 * 0.01,
+        });
+        data.clear();
+        data.push_str(&doc.to_string());
+    })
+}
+
+fn tf_critical_body(
+    topic_slot: usize,
+    metrics: Arc<TfMetrics>,
+    crit_seq: Arc<AtomicU64>,
+    indices: Arc<Vec<u64>>,
+) -> BodyFn {
+    Arc::new(move |crit_n, _pub_ns, key, data| {
+        let n = *indices
+            .get(crit_n as usize)
+            .unwrap_or(indices.last().unwrap());
+        let i = n.saturating_mul(3).saturating_add(topic_slot as u64);
+        let status = if i % 97 == 0 { "FILLED" } else { "CANCELED" };
+        key.clear();
+        key.push_str(&format!("K-{}", i % 400));
+        let seq = crit_seq.fetch_add(1, Ordering::Relaxed) + 1;
+        let stamp = now_ns();
+        let doc = json!({
             "seq": i,
             "status": status,
             "px": 100.0 + (i % 50) as f64 * 0.01,
+            "critSeq": seq,
+            "_pubNs": stamp,
         });
-        if critical {
-            let seq = crit_seq.fetch_add(1, Ordering::Relaxed) + 1;
-            doc["critSeq"] = json!(seq);
-            doc["_pubNs"] = json!(pub_ns);
-            if metrics.measure.load(Ordering::Relaxed) {
-                metrics.crit_published.lock().expect("crit_pub").insert(seq);
-            }
+        if metrics.measure.load(Ordering::Relaxed) {
+            metrics.crit_published.lock().expect("crit_pub").insert(seq);
         }
         data.clear();
         data.push_str(&doc.to_string());
@@ -259,7 +291,7 @@ async fn run_tf_publisher(
     credit: PublisherCredit,
     rate: f64,
     secs: f64,
-    topics: &[&str; 3],
+    topics: [&'static str; 3],
 ) -> u64 {
     let crit_seq = Arc::new(AtomicU64::new(0));
     let per_rate = rate / 3.0;
@@ -268,23 +300,77 @@ async fn run_tf_publisher(
     let window = credit.window_for_offered_rate(per_rate);
     let duration = Duration::from_secs_f64(secs);
     let metrics2 = metrics.clone();
-    let res = run_publishers(url, 3, move |slot| PubCfg {
-        topic: topics[slot].to_string(),
-        rate: Some(per_rate),
-        duration,
-        total: Some(per_total),
-        window,
-        body: tf_body(slot, metrics2.clone(), crit_seq.clone()),
-        track_ack: true,
-        send_batch_frames: 0,
-        send_batch_bytes: 0,
-        send_batch_age: Duration::ZERO,
-    })
-    .await;
-    let elapsed = res.send_secs.max(0.001);
+    let crit_indices: Vec<Arc<Vec<u64>>> = (0..3)
+        .map(|slot| Arc::new(critical_indices(slot, per_total)))
+        .collect();
+    let replaceable_handle = {
+        let url = url.to_string();
+        let metrics2 = metrics2.clone();
+        tokio::spawn(async move {
+            run_publishers(&url, 3, move |slot| PubCfg {
+                topic: topics[slot].to_string(),
+                rate: Some(per_rate),
+                duration,
+                total: Some(per_total),
+                window,
+                body: tf_replaceable_body(slot, metrics2.clone()),
+                track_ack: true,
+                send_batch_frames: 0,
+                send_batch_bytes: 0,
+                send_batch_age: Duration::ZERO,
+            })
+            .await
+        })
+    };
+    let crit_handles: Vec<_> = (0..3)
+        .map(|slot| {
+            let url = url.to_string();
+            let metrics3 = metrics.clone();
+            let crit_seq = crit_seq.clone();
+            let indices = crit_indices[slot].clone();
+            let count = indices.len() as u64;
+            let topic = topics[slot].to_string();
+            tokio::spawn(async move {
+                if count == 0 {
+                    return PubResult::default();
+                }
+                let crit_rate = (count as f64 / secs).max(1.0);
+                run_publishers(&url, 1, {
+                    let metrics3 = metrics3.clone();
+                    let crit_seq = crit_seq.clone();
+                    let indices = indices.clone();
+                    let topic = topic.clone();
+                    move |_| PubCfg {
+                        topic: topic.clone(),
+                        rate: Some(crit_rate),
+                        duration,
+                        total: Some(count),
+                        window: 512,
+                        body: tf_critical_body(
+                            slot,
+                            metrics3.clone(),
+                            crit_seq.clone(),
+                            indices.clone(),
+                        ),
+                        track_ack: true,
+                        send_batch_frames: 0,
+                        send_batch_bytes: 0,
+                        send_batch_age: Duration::ZERO,
+                    }
+                })
+                .await
+            })
+        })
+        .collect();
+    let replaceable = replaceable_handle.await.expect("replaceable pub");
+    let mut crit_acked = 0u64;
+    for h in crit_handles {
+        crit_acked += h.await.expect("crit pub").acked;
+    }
+    let elapsed = replaceable.send_secs.max(0.001);
     *metrics.publish_elapsed_secs.lock().expect("pub_el") = Some(elapsed);
     metrics.pubs_done.notify_waiters();
-    res.acked
+    replaceable.acked.saturating_add(crit_acked)
 }
 
 /// Run the trading-floor scenario; returns JSON figures for the suite wrapper.
@@ -334,7 +420,7 @@ pub(crate) async fn run_trading_floor(cli: &Cli, exe: &Path) -> Value {
 
     let url = broker.ws_url.clone();
     let m = metrics.clone();
-    let published = run_tf_publisher(&url, m, credit, rate, secs, &topics).await;
+    let published = run_tf_publisher(&url, m, credit, rate, secs, topics).await;
 
     for h in user_handles {
         let _ = h.await;

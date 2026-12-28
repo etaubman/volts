@@ -687,6 +687,19 @@ impl OutFrame {
         }
     }
 
+    /// Safety-critical keyed change that must preempt ordinary replaceable wire batches.
+    pub(crate) fn is_priority_wire_frame(&self) -> bool {
+        if self.direct_live.is_some() {
+            return false;
+        }
+        match &self.repr {
+            Repr::Spliced { op, body, .. } => {
+                *op == "REMOVE" || crate::wire_conflation::body_indicates_critical(body)
+            }
+            _ => false,
+        }
+    }
+
     pub fn to_value(&self) -> Value {
         match &self.repr {
             Repr::Text(t) => serde_json::from_str(t).unwrap_or(Value::Null),
