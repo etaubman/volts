@@ -13,6 +13,7 @@ pub mod fault;
 pub mod gates;
 pub mod metadata;
 pub mod multisite;
+pub mod persist;
 pub mod sim;
 
 pub use fault::{FaultStats, LinkFaultConfig, SeededRng, SimNetwork};

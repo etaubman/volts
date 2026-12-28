@@ -29,6 +29,21 @@ fn request(term: u64, epoch: u64) -> ClientWrite {
 }
 
 #[test]
+fn joint_commit_requires_majorities_on_both_voter_sets() {
+    let mut node = leader(vec![1, 2, 3, 4, 5]);
+    node.set_joint_commit_quorum(vec![1, 2, 3], vec![1, 4, 5]);
+    node.handle_append_response(4, ack(1, 1));
+    node.handle_append_response(5, ack(1, 1));
+    assert_eq!(
+        node.commit_index, 0,
+        "C_new majority alone must not commit during joint configuration"
+    );
+    node.handle_append_response(2, ack(1, 1));
+    node.handle_append_response(3, ack(1, 1));
+    assert_eq!(node.commit_index, 1);
+}
+
+#[test]
 fn only_current_voters_in_this_term_can_complete_a_strict_majority() {
     let mut node = leader(vec![1, 2, 3, 4]);
     node.handle_append_response(2, ack(1, 1));
