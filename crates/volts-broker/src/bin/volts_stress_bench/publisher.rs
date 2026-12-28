@@ -105,9 +105,16 @@ impl PacedDriverDiag {
         self.credit_stalls += o.credit_stalls;
         self.oldest_outstanding_ns.merge(o.oldest_outstanding_ns);
         self.timer_wakeups += o.timer_wakeups;
+        self.phase = o.phase;
+        self.mode = o.mode;
+        self.spin_us = o.spin_us;
         if o.pacer_pin_attempted {
-            self.pacer_pin_attempted = true;
-            self.pacer_pin_ok &= o.pacer_pin_ok;
+            if self.pacer_pin_attempted {
+                self.pacer_pin_ok &= o.pacer_pin_ok;
+            } else {
+                self.pacer_pin_attempted = true;
+                self.pacer_pin_ok = o.pacer_pin_ok;
+            }
         }
     }
 }
@@ -628,6 +635,72 @@ mod tests {
         assert_eq!((r.sent, r.acked, r.unresolved), (3, 1, 2));
         assert_eq!(r.unsent(), 197);
         assert!(r.blocked >= Duration::from_millis(150), "{:?}", r.blocked);
+    }
+
+    #[test]
+    fn paced_driver_merge_preserves_non_default_pacer_settings() {
+        use crate::pacer::{PacerMode, PacerPhase};
+
+        let mut acc = PacedDriverDiag::default();
+        acc.merge(PacedDriverDiag {
+            phase: PacerPhase::Staggered,
+            mode: PacerMode::Deadline,
+            spin_us: 5,
+            ..Default::default()
+        });
+        acc.merge(PacedDriverDiag {
+            burst_wakeups: 2,
+            phase: PacerPhase::Staggered,
+            mode: PacerMode::Deadline,
+            spin_us: 5,
+            ..Default::default()
+        });
+        assert_eq!(acc.phase, PacerPhase::Staggered);
+        assert_eq!(acc.mode, PacerMode::Deadline);
+        assert_eq!(acc.spin_us, 5);
+        assert_eq!(acc.burst_wakeups, 2);
+    }
+
+    #[test]
+    fn paced_driver_merge_folds_pacer_pin_ok_across_publishers() {
+        let mut one_ok = PacedDriverDiag::default();
+        one_ok.merge(PacedDriverDiag {
+            pacer_pin_attempted: true,
+            pacer_pin_ok: true,
+            ..Default::default()
+        });
+        assert!(one_ok.pacer_pin_attempted);
+        assert!(one_ok.pacer_pin_ok);
+
+        let mut two_ok = PacedDriverDiag::default();
+        two_ok.merge(PacedDriverDiag {
+            pacer_pin_attempted: true,
+            pacer_pin_ok: true,
+            ..Default::default()
+        });
+        two_ok.merge(PacedDriverDiag {
+            pacer_pin_attempted: true,
+            pacer_pin_ok: true,
+            ..Default::default()
+        });
+        assert!(two_ok.pacer_pin_ok);
+
+        let mut mixed = PacedDriverDiag::default();
+        mixed.merge(PacedDriverDiag {
+            pacer_pin_attempted: true,
+            pacer_pin_ok: true,
+            ..Default::default()
+        });
+        mixed.merge(PacedDriverDiag {
+            pacer_pin_attempted: true,
+            pacer_pin_ok: false,
+            ..Default::default()
+        });
+        assert!(!mixed.pacer_pin_ok);
+
+        let none = PacedDriverDiag::default();
+        assert!(!none.pacer_pin_attempted);
+        assert!(!none.pacer_pin_ok);
     }
 
     #[test]
