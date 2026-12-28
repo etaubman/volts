@@ -13,7 +13,7 @@ Start with [one order in Rust](../README.md#run-your-first-order) or open the [i
 
 | I want to… | Run or inspect | Read next |
 |---|---|---|
-| Pick a client and install its local package | [Seven SDKs](../README.md#choose-a-client) | [Examples by language](../examples/README.md) |
+| Pick a client and install its local package | [Seven SDKs](../README.md#choose-a-client) | [Examples by language](../examples/README.md) · [Capability matrix](CLIENT_CAPABILITY_MATRIX.md) |
 | See the JSON exchange | [Plain JavaScript](../examples/javascript/first-order.mjs) | [Handshake, snapshot and live messages](wire-examples.md#session-lifecycle-json) |
 | Load the current rows before following changes | [TypeScript reducer](../examples/typescript/orders.mts) · [Python snapshot](../examples/python/snapshot.py) | [Subscription options](wire-examples.md#subscription-options) |
 | Handle a record leaving a filtered view | [Java filter exit](../examples/java/FilterExit.java) | [Filter builder](https://volts.ethantaubman.com/#filters) |

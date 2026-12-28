@@ -35,6 +35,45 @@ class VoltsError(RuntimeError):
         super().__init__(f"{frame['op']} {frame.get('code', '')}: {frame.get('message', '')}")
 
 
+class VoltsSessionError(RuntimeError):
+    """A local session failure such as a deadline or transport loss."""
+
+    def __init__(self, code: str, reason: str, *, cause: BaseException | None = None) -> None:
+        self.code = code
+        self.reason = reason
+        super().__init__(reason)
+        if cause is not None:
+            self.__cause__ = cause
+
+
+class VoltsTimeoutError(VoltsSessionError):
+    """A request or snapshot wait exceeded its deadline."""
+
+    def __init__(
+        self,
+        *,
+        op: str | None = None,
+        rid: str | None = None,
+        sid: str | None = None,
+        cause: BaseException | None = None,
+    ) -> None:
+        parts = [p for p in (op, f"rid={rid}" if rid else None, f"sid={sid}" if sid else None) if p]
+        label = " ".join(parts) if parts else "reply"
+        super().__init__("TIMEOUT", f"timed out waiting for {label}", cause=cause)
+
+
+class VoltsDisconnectError(VoltsSessionError):
+    """The socket closed or the reader failed while work was still pending."""
+
+    def __init__(
+        self, reason: str = "Volts session closed", *, cause: BaseException | None = None,
+    ) -> None:
+        super().__init__("DISCONNECTED", reason, cause=cause)
+
+
+_REQUEST_REPLY_OPS = frozenset({"WELCOME", "ACK", "PONG"})
+
+
 @dataclass
 class _Snapshot:
     result: asyncio.Future
@@ -130,16 +169,23 @@ class VoltsSession:
                 self._dispatch(msg)
         except Exception as error:
             # Keep the live reader coroutine out of exceptions sent across tasks.
-            self._failure = error.with_traceback(None)
+            if isinstance(error, (ValueError, BufferError, VoltsError, VoltsSessionError)):
+                self._failure = error.with_traceback(None)
+            else:
+                self._failure = VoltsDisconnectError(cause=error)
         finally:
-            error = self._failure or ConnectionError("Volts session closed")
+            error = self._failure or VoltsDisconnectError()
             for future in self._pending.values():
                 if not future.done():
                     future.set_exception(error)
+            for snapshot in self._snapshots.values():
+                if not snapshot.result.done():
+                    snapshot.result.set_exception(error)
             # Deliver earlier events before surfacing the terminal condition.
             # The reserved queue slot makes shutdown independent of consumers.
             self._events.put_nowait(None)
-            await self._ws.close()
+            if self._ws is not None:
+                await self._ws.close()
 
     def _dispatch(self, msg: Frame) -> None:
         op = msg["op"]
@@ -148,11 +194,13 @@ class VoltsSession:
         if pending and not pending.done():
             if op == "ERROR":
                 pending.set_exception(VoltsError(msg))
-            elif op == "ACCEPTED" and snapshot and snapshot.result is pending:
+                return
+            if op == "ACCEPTED" and snapshot and snapshot.result is pending:
                 # ACCEPTED binds the subscription generation. The waiting
                 # coroutine needs all rows, so resolve it only at SNAPSHOT_END.
                 snapshot.epoch = msg["epoch"]
-            else:
+                return
+            if op in _REQUEST_REPLY_OPS:
                 pending.set_result(msg)
             return
 
@@ -253,9 +301,16 @@ class VoltsSession:
             if not snapshot.result.done():
                 snapshot.result.set_exception(error)
 
-    async def _request(self, frame: Frame, expected: str) -> Any:
+    def _ensure_open(self) -> None:
+        if self._reader is None:
+            raise VoltsDisconnectError("Volts session is not open")
+
+    def _ensure_writable(self) -> None:
         if self._reader is None or self._reader.done():
-            raise self._failure or ConnectionError("Volts session is not open")
+            raise self._failure or VoltsDisconnectError("Volts session is not open")
+
+    async def _request(self, frame: Frame, expected: str) -> Any:
+        self._ensure_writable()
         rid = frame["rid"]
         if not rid or rid in self._pending:
             raise ValueError("request ID must be nonempty and unique")
@@ -269,16 +324,21 @@ class VoltsSession:
         # the whole snapshot before the sending coroutine runs again.
         self._pending[rid] = future
         try:
-            async with asyncio.timeout(self._timeout):
-                await self._ws.send(encode_frame(frame))
-                result = await future
+            try:
+                async with asyncio.timeout(self._timeout):
+                    await self._ws.send(encode_frame(frame))
+                    result = await future
+            except TimeoutError as error:
+                raise VoltsTimeoutError(
+                    op=expected, rid=rid, sid=sid, cause=error,
+                ) from error
             if isinstance(result, list):
                 return result
             if result["op"] == expected and sid is None:
                 return result
             raise RuntimeError(f"expected {expected}, got {result['op']}")
         finally:
-            self._pending.pop(rid)
+            self._pending.pop(rid, None)
             self._snapshots.pop(sid, None)
 
     async def subscribe_sow(
@@ -315,8 +375,7 @@ class VoltsSession:
         subscription are fenced until every page is consumed and counts match
         ``SNAPSHOT_END``. Returns the row count on success.
         """
-        if self._reader is None or self._reader.done():
-            raise self._failure or ConnectionError("Volts session is not open")
+        self._ensure_writable()
         frame = {
             "op": "SUBSCRIBE", "rid": uuid4().hex if rid is None else rid, "sid": sid,
             "topic": topic, "mode": "snapshot_live",
@@ -334,15 +393,20 @@ class VoltsSession:
         self._pending[rid_value] = future
         sink.drain = asyncio.create_task(self._drain_snapshot_sink(sink, sid))
         try:
-            async with asyncio.timeout(self._timeout):
-                await self._ws.send(encode_frame(frame))
-                return await future
+            try:
+                async with asyncio.timeout(self._timeout):
+                    await self._ws.send(encode_frame(frame))
+                    return await future
+            except TimeoutError as error:
+                raise VoltsTimeoutError(
+                    op="SNAPSHOT_END", rid=rid_value, sid=sid, cause=error,
+                ) from error
         finally:
             self._pending.pop(rid_value, None)
             self._snapshots.pop(sid, None)
             self._fenced.pop(sid, None)
             if sink.drain is not None and not sink.drain.done():
-                sink.aborted = ConnectionError("snapshot sink closed")
+                sink.aborted = VoltsDisconnectError("snapshot sink closed")
                 sink.page_queue.put_nowait(None)
                 await sink.drain
 
@@ -383,11 +447,11 @@ class VoltsSession:
         `BufferError`. Reconnect and take a fresh snapshot to restore the view.
         """
         if self._reader is None:
-            raise ConnectionError("Volts session is not open")
+            raise VoltsDisconnectError("Volts session is not open")
         msg = await self._events.get()
         if msg is None:
             self._events.put_nowait(None)
-            raise self._failure or ConnectionError("Volts session closed")
+            raise self._failure or VoltsDisconnectError()
         if msg["op"] == "ERROR":
             raise VoltsError(msg)
         return msg
@@ -401,7 +465,7 @@ class VoltsSession:
         while True:
             try:
                 msg = await self.receive()
-            except ConnectionError:
+            except VoltsDisconnectError:
                 if self._reader is None or self._failure is not None:
                     raise
                 return

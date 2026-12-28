@@ -25,6 +25,7 @@ export type ClusterTopologyVm = {
   topicCount: number | null;
   partitionHint: string;
   leader: string | null;
+  leaderWsBind: string | null;
   drops: number;
 };
 
@@ -35,7 +36,53 @@ export type ClusterTopologyInputs = {
   monitor: MonitorSnapshot | null;
   uptimeSec?: number;
   paths?: BrokerPathHealth;
+  /** When false, clustered topology must not report ok even if live paths are healthy. */
+  clusterPollOk?: boolean;
 };
+
+type ParsedLeader = {
+  leader: string | null;
+  leaderWsBind: string | null;
+};
+
+/** Parse leader id and ws bind without coercing objects to "[object Object]". */
+export function parseClusterLeader(clusterRaw: Record<string, unknown>): ParsedLeader {
+  if (clusterRaw.leaderId != null) {
+    const id = String(clusterRaw.leaderId).trim();
+    return { leader: id || null, leaderWsBind: null };
+  }
+  const raw = clusterRaw.leader;
+  if (raw == null) {
+    return { leader: null, leaderWsBind: null };
+  }
+  if (typeof raw === "string" || typeof raw === "number" || typeof raw === "boolean") {
+    const id = String(raw).trim();
+    return { leader: id || null, leaderWsBind: null };
+  }
+  if (typeof raw === "object") {
+    const o = raw as Record<string, unknown>;
+    const nodeId = o.node_id ?? o.nodeId;
+    const wsBind = o.ws_bind ?? o.wsBind;
+    const leader = nodeId != null ? String(nodeId).trim() : "";
+    const leaderWsBind = wsBind != null ? String(wsBind).trim() : "";
+    return {
+      leader: leader || null,
+      leaderWsBind: leaderWsBind || null,
+    };
+  }
+  return { leader: null, leaderWsBind: null };
+}
+
+function clusterLeaderIsValid(parsed: ParsedLeader, clusterRaw: Record<string, unknown>): boolean {
+  if (clusterRaw.leaderId != null && parsed.leader) {
+    return true;
+  }
+  const raw = clusterRaw.leader;
+  if (raw != null && (typeof raw === "string" || typeof raw === "number")) {
+    return !!parsed.leader;
+  }
+  return !!(parsed.leader && parsed.leaderWsBind);
+}
 
 function num(v: unknown): number | null {
   if (v === null || v === undefined) {
@@ -71,12 +118,9 @@ export function clusterTopologyFromInputs(input: ClusterTopologyInputs): Cluster
     (typeof clusterRaw.mode === "string" && clusterRaw.mode === "disabled");
   const mode: ClusterMode = disabled ? "standalone" : "clustered";
 
-  const leader =
-    clusterRaw.leaderId != null
-      ? String(clusterRaw.leaderId)
-      : clusterRaw.leader != null
-        ? String(clusterRaw.leader)
-        : null;
+  const { leader, leaderWsBind } = parseClusterLeader(clusterRaw);
+  const leaderValid = clusterLeaderIsValid({ leader, leaderWsBind }, clusterRaw);
+  const clusterPollOk = input.clusterPollOk !== false;
 
   let health: ClusterTopologyVm["health"] = "unknown";
   let healthDetail = "Awaiting connectivity samples";
@@ -95,6 +139,12 @@ export function clusterTopologyFromInputs(input: ClusterTopologyInputs): Cluster
     if (degradedParts.length) {
       health = "degraded";
       healthDetail = `DEGRADED — ${degradedParts.join("; ")} · admin ${formatFreshness(paths.lastAdminOkAt)} · metrics ${formatFreshness(paths.lastMetricsOkAt)}`;
+    } else if (mode === "clustered" && !clusterPollOk) {
+      health = "degraded";
+      healthDetail = `DEGRADED — cluster poll failed · admin ${formatFreshness(paths.lastAdminOkAt)} · metrics ${formatFreshness(paths.lastMetricsOkAt)}`;
+    } else if (mode === "clustered" && !leaderValid) {
+      health = "degraded";
+      healthDetail = `DEGRADED — no cluster leader · admin ${formatFreshness(paths.lastAdminOkAt)} · metrics ${formatFreshness(paths.lastMetricsOkAt)}`;
     } else {
       health = "ok";
       healthDetail = `HEALTH OK · admin ${formatFreshness(paths.lastAdminOkAt)} · metrics ${formatFreshness(paths.lastMetricsOkAt)}`;
@@ -154,6 +204,7 @@ export function clusterTopologyFromInputs(input: ClusterTopologyInputs): Cluster
     topicCount,
     partitionHint,
     leader,
+    leaderWsBind,
     drops: slowDropTotal(monitor),
   };
 }
@@ -244,7 +295,11 @@ export function renderClusterTopologyHtml(vm: ClusterTopologyVm): string {
   </div>
   <div class="topology-row">
     <span class="topology-k">Partitions / topics</span>
-    <span class="topology-v">${escapeHtml(vm.partitionHint)}${vm.leader ? ` · leader ${escapeHtml(vm.leader)}` : ""}</span>
+    <span class="topology-v">${escapeHtml(vm.partitionHint)}${
+    vm.leader
+      ? ` · leader ${escapeHtml(vm.leader)}${vm.leaderWsBind ? ` @ ${escapeHtml(vm.leaderWsBind)}` : ""}`
+      : ""
+  }</span>
   </div>
   <div class="topology-row">
     <span class="topology-k">Slow drops</span>

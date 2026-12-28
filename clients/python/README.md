@@ -44,7 +44,9 @@ The two numbers should match. Both calls default to the `orders` topic. Set `top
 
 Requests default to a 10-second timeout. Override it with `timeout=` on construction. Bound a live receive loop separately with `asyncio.timeout(...)`. The SDK never retries writes automatically. A timed-out write may have committed. Reconcile it before retrying.
 
-Inspect `VoltsError.frame` for broker refusals. If the reader queues 1,024 unsolicited frames and another arrives, it closes the connection with `BufferError`. On overflow, a delivery gap, a lost connection or an incomplete snapshot, create a fresh session and take another snapshot before trusting the view.
+Inspect `VoltsError.frame` for broker refusals. Deadline overruns raise `VoltsTimeoutError` (`code` `TIMEOUT`); socket loss while requests or snapshots are pending raises `VoltsDisconnectError` (`code` `DISCONNECTED`). If the reader queues 1,024 unsolicited frames and another arrives, it closes the connection with `BufferError`. On overflow, a delivery gap, a lost connection or an incomplete snapshot, create a fresh session and take another snapshot before trusting the view.
+
+See the [client capability matrix](../../docs/CLIENT_CAPABILITY_MATRIX.md) for how the Python session compares to Rust, TypeScript, and the native bindings.
 
 ## Measure test coverage
 
