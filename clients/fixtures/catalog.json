@@ -1,0 +1,331 @@
+{
+  "cases": [
+    {
+      "expect": "complete",
+      "extensions": [],
+      "file": "bin/valid/welcome_golden.bin",
+      "header": {
+        "command": 2,
+        "correlation": "42",
+        "flags": 0,
+        "ingestNs": "9007199254740993",
+        "major": 1,
+        "sourceOffset": "0",
+        "subHandle": 0,
+        "topicHandle": 1,
+        "totalLen": 133
+      },
+      "id": "welcome_golden",
+      "payload": {
+        "limits": {
+          "maxFrameBytes": 1048576
+        },
+        "op": "WELCOME",
+        "sessionId": "bin-fixture",
+        "version": 1
+      }
+    },
+    {
+      "expect": "complete",
+      "extensions": [],
+      "file": "bin/valid/hello_minimal.bin",
+      "header": {
+        "command": 1,
+        "correlation": "0",
+        "flags": 0,
+        "ingestNs": "0",
+        "major": 1,
+        "sourceOffset": "0",
+        "subHandle": 0,
+        "topicHandle": 0,
+        "totalLen": 106
+      },
+      "id": "hello_minimal",
+      "payload": {
+        "client": "p02-fixture",
+        "op": "HELLO",
+        "rid": "1",
+        "versions": [
+          1
+        ]
+      }
+    },
+    {
+      "expect": "complete",
+      "extensions": [],
+      "file": "bin/valid/publish_unicode_key.bin",
+      "header": {
+        "command": 10,
+        "correlation": "7",
+        "flags": 0,
+        "ingestNs": "0",
+        "major": 1,
+        "sourceOffset": "0",
+        "subHandle": 0,
+        "topicHandle": 0,
+        "totalLen": 146
+      },
+      "id": "publish_unicode_key",
+      "payload": {
+        "data": {
+          "label": "\u6771\u4eac",
+          "qty": 0
+        },
+        "key": "a\"b\\u0000c",
+        "op": "PUBLISH",
+        "rid": "pub-1",
+        "topic": "orders"
+      }
+    },
+    {
+      "expect": "complete",
+      "extensions": [],
+      "file": "bin/valid/ack_boundary_offset.bin",
+      "header": {
+        "command": 11,
+        "correlation": "0",
+        "flags": 0,
+        "ingestNs": "9223372036854775808",
+        "major": 1,
+        "sourceOffset": "18446744073709551615",
+        "subHandle": 0,
+        "topicHandle": 0,
+        "totalLen": 116
+      },
+      "id": "ack_boundary_offset",
+      "payload": {
+        "level": "APPLIED",
+        "offset": "9007199254740993",
+        "op": "ACK",
+        "rid": "pub-1"
+      }
+    },
+    {
+      "expect": "complete",
+      "extensions": [],
+      "file": "bin/valid/rows_empty.bin",
+      "header": {
+        "command": 20,
+        "correlation": "0",
+        "flags": 0,
+        "ingestNs": "0",
+        "major": 1,
+        "sourceOffset": "0",
+        "subHandle": 99,
+        "topicHandle": 0,
+        "totalLen": 78
+      },
+      "id": "rows_empty",
+      "payload": {
+        "op": "ROWS",
+        "rows": [],
+        "sid": "s1"
+      }
+    },
+    {
+      "expect": "complete",
+      "extensions": [],
+      "file": "bin/valid/error_version.bin",
+      "header": {
+        "command": 127,
+        "correlation": "0",
+        "flags": 0,
+        "ingestNs": "0",
+        "major": 1,
+        "sourceOffset": "0",
+        "subHandle": 0,
+        "topicHandle": 0,
+        "totalLen": 115
+      },
+      "id": "error_version",
+      "payload": {
+        "code": "UNSUPPORTED_VERSION",
+        "op": "ERROR",
+        "retryable": false,
+        "rid": "1"
+      }
+    },
+    {
+      "expect": "complete",
+      "extensions": [
+        {
+          "type": 1,
+          "valueHex": "dead"
+        },
+        {
+          "type": 32769,
+          "valueHex": "73696e676c65746f6e"
+        }
+      ],
+      "file": "bin/valid/welcome_with_extension.bin",
+      "header": {
+        "command": 2,
+        "correlation": "0",
+        "flags": 0,
+        "ingestNs": "0",
+        "major": 1,
+        "sourceOffset": "0",
+        "subHandle": 0,
+        "topicHandle": 0,
+        "totalLen": 142
+      },
+      "id": "welcome_with_extension",
+      "payload": {
+        "limits": {
+          "maxFrameBytes": 65536
+        },
+        "op": "WELCOME",
+        "sessionId": "ext",
+        "version": 1
+      }
+    },
+    {
+      "expect": "complete",
+      "extensions": [],
+      "file": "bin/valid/header_max_fields.bin",
+      "header": {
+        "command": 2,
+        "correlation": "18446744073709551615",
+        "flags": 65535,
+        "ingestNs": "18446744073709551615",
+        "major": 1,
+        "sourceOffset": "18446744073709551615",
+        "subHandle": 4294967295,
+        "topicHandle": 4294967295,
+        "totalLen": 90
+      },
+      "id": "header_max_fields",
+      "payload": {
+        "op": "WELCOME",
+        "sessionId": "max",
+        "version": 1
+      }
+    },
+    {
+      "expect": "complete",
+      "file": "bin/valid/concat_two_welcome.bin",
+      "frames": 2,
+      "id": "concat_two_welcome",
+      "payload": {
+        "limits": {
+          "maxFrameBytes": 1048576
+        },
+        "op": "WELCOME",
+        "sessionId": "bin-fixture",
+        "version": 1
+      }
+    },
+    {
+      "code": "TOO_SHORT",
+      "expect": "error",
+      "file": "bin/reject/truncated_header.bin",
+      "id": "truncated_header"
+    },
+    {
+      "code": "INVALID_LENGTH",
+      "expect": "error",
+      "file": "bin/reject/length_below_header.bin",
+      "id": "length_below_header"
+    },
+    {
+      "code": "TRAILING_BYTES",
+      "expect": "error",
+      "file": "bin/reject/length_mismatch_short.bin",
+      "id": "length_mismatch_short",
+      "note": "declared total shorter than file"
+    },
+    {
+      "code": "TOO_SHORT",
+      "expect": "error",
+      "file": "bin/reject/length_mismatch_long.bin",
+      "id": "length_mismatch_long"
+    },
+    {
+      "code": "UNSUPPORTED_VERSION",
+      "expect": "error",
+      "file": "bin/reject/version_zero.bin",
+      "id": "version_zero"
+    },
+    {
+      "code": "UNSUPPORTED_VERSION",
+      "expect": "error",
+      "file": "bin/reject/version_future.bin",
+      "id": "version_future",
+      "note": "major=2"
+    },
+    {
+      "code": "UNKNOWN_COMMAND",
+      "expect": "error",
+      "file": "bin/reject/unknown_command.bin",
+      "id": "unknown_command"
+    },
+    {
+      "code": "INVALID_LENGTH",
+      "expect": "error",
+      "file": "bin/reject/extension_length_overflow.bin",
+      "id": "extension_length_overflow"
+    },
+    {
+      "code": "TOO_SHORT",
+      "expect": "error",
+      "file": "bin/reject/extension_truncated.bin",
+      "id": "extension_truncated"
+    },
+    {
+      "code": "TOO_SHORT",
+      "expect": "error",
+      "file": "bin/reject/extension_field_overflow.bin",
+      "id": "extension_field_overflow"
+    },
+    {
+      "code": "TRAILING_BYTES",
+      "expect": "error",
+      "file": "bin/reject/trailing_garbage.bin",
+      "id": "trailing_garbage"
+    },
+    {
+      "code": "INVALID_UTF8",
+      "expect": "error",
+      "file": "bin/reject/payload_invalid_utf8.bin",
+      "id": "payload_invalid_utf8"
+    },
+    {
+      "code": "INVALID_JSON",
+      "expect": "error",
+      "file": "bin/reject/payload_invalid_json.bin",
+      "id": "payload_invalid_json"
+    },
+    {
+      "code": "OP_MISMATCH",
+      "expect": "error",
+      "file": "bin/reject/payload_op_mismatch.bin",
+      "id": "payload_op_mismatch"
+    },
+    {
+      "code": "FIELD_REQUIRED",
+      "expect": "error",
+      "file": "bin/reject/publish_missing_rid.bin",
+      "id": "publish_missing_rid"
+    },
+    {
+      "code": "FIELD_BOUNDARY",
+      "expect": "error",
+      "file": "bin/reject/hello_empty_rid.bin",
+      "id": "hello_empty_rid"
+    },
+    {
+      "code": "FIELD_BOUNDARY",
+      "expect": "error",
+      "file": "bin/reject/publish_oversized_topic.bin",
+      "id": "publish_oversized_topic"
+    },
+    {
+      "code": "INVALID_UTF8",
+      "expect": "error",
+      "file": "bin/reject/payload_embedded_nul.bin",
+      "id": "payload_embedded_nul"
+    }
+  ],
+  "protocol": "flux.bin.v1",
+  "version": 1
+}

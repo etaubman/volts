@@ -113,6 +113,7 @@ internal static partial class Program
 
     static async Task Main()
     {
+        WireFixtureHarness.Run();
         GoldenFrame();
         await CorrelatedReplies();
         await Subscriptions();

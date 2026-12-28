@@ -1,0 +1,77 @@
+#ifndef VOLTS_WIRE_H
+#define VOLTS_WIRE_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define VOLTS_WIRE_HEADER_LEN 40
+#define VOLTS_WIRE_MAJOR 1
+
+typedef struct volts_wire_header {
+    uint32_t total_len;
+    uint8_t major;
+    uint8_t command;
+    uint16_t flags;
+    uint32_t topic_handle;
+    uint32_t sub_handle;
+    uint64_t source_offset;
+    uint64_t ingest_ns;
+    uint64_t correlation;
+} volts_wire_header;
+
+/** One decoded extension field. */
+typedef struct volts_wire_extension {
+    uint16_t type;
+    const uint8_t *value;
+    size_t value_len;
+} volts_wire_extension;
+
+typedef struct volts_wire_frame {
+    volts_wire_header header;
+    const volts_wire_extension *extensions;
+    size_t extension_count;
+    const uint8_t *payload;
+    size_t payload_len;
+    size_t consumed;
+} volts_wire_frame;
+
+typedef enum volts_wire_outcome {
+    VOLTS_WIRE_OK = 0,
+    VOLTS_WIRE_INCOMPLETE = 1,
+    VOLTS_WIRE_ERROR = 2
+} volts_wire_outcome;
+
+typedef enum volts_wire_error {
+    VOLTS_WIRE_ERR_NONE = 0,
+    VOLTS_WIRE_ERR_TOO_SHORT,
+    VOLTS_WIRE_ERR_INVALID_LENGTH,
+    VOLTS_WIRE_ERR_UNSUPPORTED_VERSION,
+    VOLTS_WIRE_ERR_UNKNOWN_COMMAND,
+    VOLTS_WIRE_ERR_TRAILING_BYTES,
+    VOLTS_WIRE_ERR_INVALID_UTF8,
+    VOLTS_WIRE_ERR_INVALID_JSON,
+    VOLTS_WIRE_ERR_OP_MISMATCH,
+    VOLTS_WIRE_ERR_FIELD_REQUIRED,
+    VOLTS_WIRE_ERR_FIELD_BOUNDARY
+} volts_wire_error;
+
+const char *volts_wire_error_name(volts_wire_error err);
+
+/** Decode the first frame; set `frame->consumed` on success. */
+volts_wire_outcome volts_wire_decode(const uint8_t *data, size_t len, volts_wire_frame *frame);
+
+/** Strict buffer size check plus payload validation for fixture files. */
+volts_wire_error volts_wire_decode_exact(const uint8_t *data, size_t len, volts_wire_frame *frame);
+
+/** Structural JSON checks for the command carried in the header. */
+volts_wire_error volts_wire_validate_payload(const volts_wire_frame *frame);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* VOLTS_WIRE_H */
