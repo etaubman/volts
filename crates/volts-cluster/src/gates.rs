@@ -186,7 +186,7 @@ pub fn verify_f10_membership_disk_and_lag() -> Result<()> {
     for _ in 0..25 {
         sim.tick_cluster();
     }
-    sim.complete_membership_joint(vec![1, 2, 3, 4]);
+    sim.complete_membership_joint(vec![1, 2, 3, 4])?;
 
     if let Some(leader) = sim.leader_id() {
         sim.set_disk_pressure(leader, true);

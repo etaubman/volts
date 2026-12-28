@@ -59,6 +59,8 @@ pub struct RaftNode {
     /// Set when durable election fields change and the driver should run `NodeAction::Persist`.
     pub persist_due: bool,
     pub disk_pressure: bool,
+    /// When set, commit advancement requires a strict majority on both sets.
+    joint_commit_quorum: Option<(Vec<NodeId>, Vec<NodeId>)>,
 }
 
 impl RaftNode {
@@ -89,6 +91,7 @@ impl RaftNode {
             vote_state_path: None,
             persist_due: false,
             disk_pressure: false,
+            joint_commit_quorum: None,
         }
     }
 
@@ -180,6 +183,25 @@ impl RaftNode {
         {
             self.step_down(self.current_term);
         }
+    }
+
+    /// Require majorities on both `C_old` and `C_new` before advancing commit.
+    pub fn set_joint_commit_quorum(&mut self, old_voters: Vec<NodeId>, new_voters: Vec<NodeId>) {
+        self.joint_commit_quorum = Some((old_voters, new_voters));
+    }
+
+    pub fn clear_joint_commit_quorum(&mut self) {
+        self.joint_commit_quorum = None;
+    }
+
+    /// Step back from leader to candidate without starting a new term (joint election liveness).
+    pub fn demote_leader_to_candidate(&mut self) {
+        if self.role != RaftRole::Leader {
+            return;
+        }
+        self.role = RaftRole::Candidate;
+        self.leader_id = None;
+        self.election_ticks = 0;
     }
 
     /// Advance one logical clock tick. Leaders request an append every
@@ -458,14 +480,7 @@ impl RaftNode {
     }
 
     fn advance_commit(&mut self) {
-        let match_indices: Vec<u64> = self
-            .match_index
-            .iter()
-            .filter(|(id, _)| self.voters.contains(id))
-            .map(|(_, &index)| index)
-            .collect();
-        let Some(majority_idx) = majority_replicated_index(&match_indices, self.voters.len())
-        else {
+        let Some(majority_idx) = self.replicable_majority_index() else {
             return;
         };
         if let Some(commit) = commit_index_if_current_term(
@@ -477,6 +492,32 @@ impl RaftNode {
             self.commit_index = commit;
             self.apply_committed();
         }
+    }
+
+    fn replicable_majority_index(&self) -> Option<u64> {
+        if let Some((ref old, ref new)) = self.joint_commit_quorum {
+            let old_idx = self.majority_replicated_among(old)?;
+            let new_idx = self.majority_replicated_among(new)?;
+            return Some(old_idx.min(new_idx));
+        }
+        let match_indices: Vec<u64> = self
+            .match_index
+            .iter()
+            .filter(|(id, _)| self.voters.contains(id))
+            .map(|(_, &index)| index)
+            .collect();
+        majority_replicated_index(&match_indices, self.voters.len())
+    }
+
+    fn majority_replicated_among(&self, voters: &[NodeId]) -> Option<u64> {
+        if voters.is_empty() {
+            return None;
+        }
+        let match_indices: Vec<u64> = voters
+            .iter()
+            .map(|id| self.match_index.get(id).copied().unwrap_or(0))
+            .collect();
+        majority_replicated_index(&match_indices, voters.len())
     }
 
     fn apply_committed(&mut self) {

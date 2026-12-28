@@ -77,7 +77,7 @@ fn joint_replacement_persists_and_survives_full_cluster_restart() {
     for _ in 0..30 {
         sim.tick_cluster();
     }
-    sim.complete_membership_joint(vec![1, 2, 4]);
+    sim.complete_membership_joint(vec![1, 2, 4]).unwrap();
     assert_eq!(sim.effective_voters(), vec![1, 2, 4]);
     let term_before = sim.nodes.get(&1).map(|n| n.raft.current_term).unwrap_or(0);
     sim.restart_cluster_from_disk().unwrap();

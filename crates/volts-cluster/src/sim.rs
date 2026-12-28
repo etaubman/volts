@@ -120,7 +120,8 @@ impl ClusterSim {
         voters > 0 && grants * 2 > voters
     }
 
-    fn dual_quorum_met(&self, candidate: u32, term: u64) -> bool {
+    /// Whether `candidate` holds election grants from majorities of `C_old` and `C_new`.
+    pub fn dual_quorum_met(&self, candidate: u32, term: u64) -> bool {
         let Some((old, new)) = self.joint_quorum_sets() else {
             return true;
         };
@@ -155,10 +156,26 @@ impl ClusterSim {
         }
     }
 
+    fn canonical_voters(mut voters: Vec<u32>) -> Vec<u32> {
+        voters.sort_unstable();
+        voters.dedup();
+        voters
+    }
+
+    fn voters_match(a: &[u32], b: &[u32]) -> bool {
+        Self::canonical_voters(a.to_vec()) == Self::canonical_voters(b.to_vec())
+    }
+
     fn sync_raft_voters(&mut self) {
         let voters = self.raft_voters_from_metadata();
+        let joint_quorum = self.joint_quorum_sets();
         for node in self.nodes.values_mut() {
             node.raft.set_voters(voters.clone());
+            if let Some((old, new)) = &joint_quorum {
+                node.raft.set_joint_commit_quorum(old.clone(), new.clone());
+            } else {
+                node.raft.clear_joint_commit_quorum();
+            }
         }
     }
 
@@ -166,15 +183,18 @@ impl ClusterSim {
         if !matches!(self.metadata, ClusterMetadata::V2(_)) {
             return;
         }
-        let should_step_down = match self.nodes.get(&node_id) {
+        let should_demote = match self.nodes.get(&node_id) {
             Some(node) if node.raft.role == RaftRole::Leader => {
                 !self.dual_quorum_met(node_id, node.raft.current_term)
             }
             _ => false,
         };
-        if should_step_down {
-            let term = self.nodes.get(&node_id).unwrap().raft.current_term;
-            self.nodes.get_mut(&node_id).unwrap().raft.step_down(term);
+        if should_demote {
+            self.nodes
+                .get_mut(&node_id)
+                .unwrap()
+                .raft
+                .demote_leader_to_candidate();
         }
     }
 
@@ -303,7 +323,11 @@ impl ClusterSim {
                     if dual_ok {
                         self.broadcast_append(to);
                     } else {
-                        self.nodes.get_mut(&to).unwrap().raft.step_down(term);
+                        self.nodes
+                            .get_mut(&to)
+                            .unwrap()
+                            .raft
+                            .demote_leader_to_candidate();
                     }
                 }
             }
@@ -465,29 +489,41 @@ impl ClusterSim {
     /// Enter joint consensus: `C_old` stays in `voters`, `joint_voters` is the
     /// union of `C_old` and `new_voters`, and `transition_target` records `C_new`.
     pub fn begin_membership_joint_to(&mut self, new_voters: Vec<u32>) -> anyhow::Result<()> {
-        let ClusterMetadata::V2(ref mut m) = self.metadata else {
+        let new_voters = Self::canonical_voters(new_voters);
+        if new_voters.is_empty() {
+            anyhow::bail!("target voter set must not be empty");
+        }
+        let ClusterMetadata::V2(ref m) = self.metadata else {
             anyhow::bail!("membership changes require V2 metadata");
         };
         if m.joint_voters.is_some() {
             anyhow::bail!("already in joint configuration");
         }
+        let prev_metadata = self.metadata.clone();
+        let ClusterMetadata::V2(ref mut m) = self.metadata else {
+            unreachable!();
+        };
         let mut joint = m.voters.clone();
         for id in &new_voters {
             if !joint.contains(id) {
                 joint.push(*id);
             }
         }
-        joint.sort_unstable();
-        joint.dedup();
+        joint = Self::canonical_voters(joint);
         m.transition_target = Some(new_voters);
         m.joint_voters = Some(joint);
         m.cluster_epoch += 1;
         self.sync_raft_voters();
-        self.persist_metadata_all()
+        if let Err(err) = self.persist_metadata_all() {
+            self.metadata = prev_metadata;
+            self.sync_raft_voters();
+            return Err(err);
+        }
+        Ok(())
     }
 
     /// Stage one added voter as `C_new = C_old ∪ {add}`.
-    pub fn begin_membership_joint(&mut self, add: u32) {
+    pub fn begin_membership_joint(&mut self, add: u32) -> anyhow::Result<()> {
         let new = match &self.metadata {
             ClusterMetadata::V2(m) => {
                 let mut v = m.voters.clone();
@@ -496,12 +532,30 @@ impl ClusterSim {
                 }
                 v
             }
-            _ => vec![add],
+            _ => anyhow::bail!("membership changes require V2 metadata"),
         };
-        let _ = self.begin_membership_joint_to(new);
+        self.begin_membership_joint_to(new)
     }
 
-    pub fn complete_membership_joint(&mut self, new_voters: Vec<u32>) {
+    pub fn complete_membership_joint(&mut self, new_voters: Vec<u32>) -> anyhow::Result<()> {
+        let new_voters = Self::canonical_voters(new_voters);
+        if new_voters.is_empty() {
+            anyhow::bail!("new voter set must not be empty");
+        }
+        let ClusterMetadata::V2(ref m) = self.metadata else {
+            anyhow::bail!("membership changes require V2 metadata");
+        };
+        if m.joint_voters.is_none() {
+            anyhow::bail!("no joint transition is active");
+        }
+        let target = m
+            .transition_target
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("joint transition missing target voter set"))?;
+        if !Self::voters_match(target, &new_voters) {
+            anyhow::bail!("new_voters must match the staged transition_target");
+        }
+        let prev_metadata = self.metadata.clone();
         if let ClusterMetadata::V2(ref mut m) = self.metadata {
             m.voters = new_voters;
             m.joint_voters = None;
@@ -509,7 +563,12 @@ impl ClusterSim {
             m.cluster_epoch += 1;
         }
         self.sync_raft_voters();
-        let _ = self.persist_metadata_all();
+        if let Err(err) = self.persist_metadata_all() {
+            self.metadata = prev_metadata;
+            self.sync_raft_voters();
+            return Err(err);
+        }
+        Ok(())
     }
 
     /// Drop every in-memory node and rebuild from on-disk vote + membership state.
