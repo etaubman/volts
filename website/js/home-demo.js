@@ -27,7 +27,7 @@ ${stages.map((s, i) => `<button type="button" data-stage="${i}">${s.label}</butt
 <label class="home-demo-frames"><input type="checkbox" id="home-demo-frames-toggle"/> Inspect frames</label>
 <div class="home-demo-inspect" hidden>
   <div class="home-demo-frame-toolbar"><button type="button" class="home-demo-copy">Copy frame</button>
-  <a class="home-demo-lab" href="#lab">Open in message lab</a></div>
+  <a class="home-demo-lab" href="#lab">Open in playground</a></div>
   <pre class="home-demo-code" tabindex="0"></pre>
 </div>
 <details class="home-demo-fallback"><summary>Lifecycle table (static)</summary>
@@ -86,7 +86,7 @@ ${stages.map((s, i) => `<button type="button" data-stage="${i}">${s.label}</butt
       if (!frames.length) {
         code.textContent = JSON.stringify({
           op: 'ROWS',
-          note: 'Snapshot image at cut 1 after subscribe — open the message lab for the full handshake.',
+          note: 'Snapshot image at cut 1 after subscribe — open the playground for the full handshake.',
           rows: [{ key, version: '1', data: image(0) }]
         }, null, 2);
       } else {
