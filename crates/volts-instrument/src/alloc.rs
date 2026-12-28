@@ -51,10 +51,13 @@ pub struct MeasuredThreadAllocator;
 
 unsafe impl GlobalAlloc for MeasuredThreadAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        if MEASURED_THREAD_ACTIVE.try_with(|active| active.get()).unwrap_or(false) {
+        if MEASURED_THREAD_ACTIVE
+            .try_with(|active| active.get())
+            .unwrap_or(false)
+        {
             let _ = MEASURED_THREAD_ALLOCS.try_with(|c| c.set(c.get().saturating_add(1)));
-            let _ =
-                MEASURED_THREAD_BYTES.try_with(|c| c.set(c.get().saturating_add(layout.size() as u64)));
+            let _ = MEASURED_THREAD_BYTES
+                .try_with(|c| c.set(c.get().saturating_add(layout.size() as u64)));
         }
         System.alloc(layout)
     }
@@ -64,18 +67,25 @@ unsafe impl GlobalAlloc for MeasuredThreadAllocator {
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        if MEASURED_THREAD_ACTIVE.try_with(|active| active.get()).unwrap_or(false) {
+        if MEASURED_THREAD_ACTIVE
+            .try_with(|active| active.get())
+            .unwrap_or(false)
+        {
             let _ = MEASURED_THREAD_ALLOCS.try_with(|c| c.set(c.get().saturating_add(1)));
-            let _ =
-                MEASURED_THREAD_BYTES.try_with(|c| c.set(c.get().saturating_add(layout.size() as u64)));
+            let _ = MEASURED_THREAD_BYTES
+                .try_with(|c| c.set(c.get().saturating_add(layout.size() as u64)));
         }
         System.alloc_zeroed(layout)
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        if MEASURED_THREAD_ACTIVE.try_with(|active| active.get()).unwrap_or(false) {
+        if MEASURED_THREAD_ACTIVE
+            .try_with(|active| active.get())
+            .unwrap_or(false)
+        {
             let _ = MEASURED_THREAD_ALLOCS.try_with(|c| c.set(c.get().saturating_add(1)));
-            let _ = MEASURED_THREAD_BYTES.try_with(|c| c.set(c.get().saturating_add(new_size as u64)));
+            let _ =
+                MEASURED_THREAD_BYTES.try_with(|c| c.set(c.get().saturating_add(new_size as u64)));
         }
         System.realloc(ptr, layout, new_size)
     }
@@ -214,7 +224,10 @@ mod heap_gate_tests {
             let _ = black_box(Box::new([0u8; 64]));
         });
         let err = assert_zero_heap_on_thread(&snap).unwrap_err();
-        assert!(snap.allocations > 0, "expected counted allocation, got {snap:?}");
+        assert!(
+            snap.allocations > 0,
+            "expected counted allocation, got {snap:?}"
+        );
         assert!(
             err.contains("zero-allocation gate failed") && err.contains('1'),
             "{err}"

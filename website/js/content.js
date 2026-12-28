@@ -120,6 +120,11 @@ window.VOLTS_CONTENT = {
       "chart",
       "Performance benchmarks"
     ],
+    "roadmap": [
+      "Roadmap",
+      "chart",
+      "Release roadmap"
+    ],
     "console": [
       "Operate Volts",
       "broker",

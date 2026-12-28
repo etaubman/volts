@@ -5,11 +5,13 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 from uuid import uuid4
 
 import websockets
+from websockets.exceptions import ConnectionClosed
 
 Frame = dict[str, Any]
 
@@ -55,9 +57,19 @@ class VoltsTimeoutError(VoltsSessionError):
         op: str | None = None,
         rid: str | None = None,
         sid: str | None = None,
+        stage: str | None = None,
+        deadline: float | None = None,
         cause: BaseException | None = None,
     ) -> None:
-        parts = [p for p in (op, f"rid={rid}" if rid else None, f"sid={sid}" if sid else None) if p]
+        self.op = op
+        self.rid = rid
+        self.sid = sid
+        self.stage = stage
+        self.deadline = deadline
+        parts = [p for p in (
+            op, f"rid={rid}" if rid else None, f"sid={sid}" if sid else None,
+            f"stage={stage}" if stage else None,
+        ) if p]
         label = " ".join(parts) if parts else "reply"
         super().__init__("TIMEOUT", f"timed out waiting for {label}", cause=cause)
 
@@ -66,19 +78,51 @@ class VoltsDisconnectError(VoltsSessionError):
     """The socket closed or the reader failed while work was still pending."""
 
     def __init__(
-        self, reason: str = "Volts session closed", *, cause: BaseException | None = None,
+        self,
+        reason: str = "Volts session closed",
+        *,
+        op: str | None = None,
+        rid: str | None = None,
+        sid: str | None = None,
+        stage: str | None = None,
+        rows_received: int | None = None,
+        cause: BaseException | None = None,
     ) -> None:
-        super().__init__("DISCONNECTED", reason, cause=cause)
+        self.op = op
+        self.rid = rid
+        self.sid = sid
+        self.stage = stage
+        self.rows_received = rows_received
+        detail = [p for p in (
+            f"op={op}" if op else None,
+            f"rid={rid}" if rid else None,
+            f"sid={sid}" if sid else None,
+            f"stage={stage}" if stage else None,
+            f"rows_received={rows_received}" if rows_received is not None else None,
+        ) if p]
+        message = reason if not detail else f"{reason} ({', '.join(detail)})"
+        super().__init__("DISCONNECTED", message, cause=cause)
 
 
 _REQUEST_REPLY_OPS = frozenset({"WELCOME", "ACK", "PONG"})
 
 
 @dataclass
+class _PendingRequest:
+    future: asyncio.Future
+    expected: str
+    rid: str
+    sid: str | None = None
+    deadline: float = 0.0
+
+
+@dataclass
 class _Snapshot:
     result: asyncio.Future
+    rid: str | None = None
     started: bool = False
     epoch: int | None = None
+    stage: str = "subscribe"
     rows: list[Frame] = field(default_factory=list)
 
 
@@ -87,8 +131,10 @@ class _SnapshotSink:
     result: asyncio.Future
     consume: Callable[[list[Frame]], Any]
     max_staged_bytes: int
+    rid: str | None = None
     started: bool = False
     epoch: int | None = None
+    stage: str = "subscribe"
     row_count: int = 0
     consumed_rows: int = 0
     staged_bytes: int = 0
@@ -119,7 +165,7 @@ class VoltsSession:
         self._token = token
         self._ws = None
         self._reader: asyncio.Task | None = None
-        self._pending: dict[str, asyncio.Future] = {}
+        self._pending: dict[str, _PendingRequest] = {}
         self._snapshots: dict[str, _Snapshot | _SnapshotSink] = {}
         self._epochs: dict[str, int] = {}
         self._fenced: dict[str, list[Frame]] = {}
@@ -174,35 +220,160 @@ class VoltsSession:
             else:
                 self._failure = VoltsDisconnectError(cause=error)
         finally:
-            error = self._failure or VoltsDisconnectError()
-            for future in self._pending.values():
-                if not future.done():
-                    future.set_exception(error)
-            for snapshot in self._snapshots.values():
-                if not snapshot.result.done():
-                    snapshot.result.set_exception(error)
+            base = self._failure or VoltsDisconnectError()
+            cause = base if isinstance(base, BaseException) else None
+            for route in self._pending.values():
+                if route.future.done():
+                    continue
+                snap = self._snapshots.get(route.sid) if route.sid else None
+                if isinstance(base, VoltsDisconnectError):
+                    err: BaseException = self._disconnect_for_route(
+                        base, route, snap, cause=base.__cause__,
+                    )
+                elif isinstance(base, (ValueError, BufferError, VoltsError, VoltsSessionError)):
+                    err = base
+                else:
+                    err = self._disconnect_for_route(
+                        base, route, snap, cause=cause if isinstance(cause, BaseException) else None,
+                    )
+                route.future.set_exception(err)
+            for sid, snapshot in self._snapshots.items():
+                if snapshot.result.done():
+                    continue
+                if any(r.sid == sid for r in self._pending.values()):
+                    continue
+                if isinstance(base, (ValueError, BufferError, VoltsError, VoltsSessionError)):
+                    snapshot.result.set_exception(base)
+                else:
+                    snapshot.result.set_exception(VoltsDisconnectError(
+                        str(base),
+                        op="SNAPSHOT_END",
+                        sid=sid,
+                        stage=snapshot.stage,
+                        rows_received=self._rows_received(snapshot),
+                        cause=cause if isinstance(cause, Exception) else None,
+                    ))
+            error = base
             # Deliver earlier events before surfacing the terminal condition.
             # The reserved queue slot makes shutdown independent of consumers.
             self._events.put_nowait(None)
             if self._ws is not None:
                 await self._ws.close()
 
+    def _operation_deadline(self, timeout: float | None = None) -> float:
+        return time.monotonic() + (self._timeout if timeout is None else timeout)
+
+    def _rows_received(self, snapshot: _Snapshot | _SnapshotSink | None) -> int | None:
+        if snapshot is None:
+            return None
+        if isinstance(snapshot, _SnapshotSink):
+            return snapshot.row_count
+        return len(snapshot.rows)
+
+    def _disconnect_for_route(
+        self,
+        base: BaseException,
+        route: _PendingRequest,
+        snapshot: _Snapshot | _SnapshotSink | None,
+        *,
+        cause: BaseException | None,
+    ) -> VoltsDisconnectError:
+        reason = str(base)
+        if isinstance(base, VoltsDisconnectError):
+            return VoltsDisconnectError(
+                reason,
+                op=route.expected,
+                rid=route.rid,
+                sid=route.sid,
+                stage=snapshot.stage if snapshot is not None else None,
+                rows_received=self._rows_received(snapshot),
+                cause=cause or base.__cause__,
+            )
+        return VoltsDisconnectError(
+            reason,
+            op=route.expected,
+            rid=route.rid,
+            sid=route.sid,
+            stage=snapshot.stage if snapshot is not None else None,
+            rows_received=self._rows_received(snapshot),
+            cause=base,
+        )
+
+    async def _send_frame(self, route: _PendingRequest, frame: Frame) -> None:
+        remaining = route.deadline - time.monotonic()
+        if remaining <= 0:
+            raise VoltsTimeoutError(
+                op=route.expected,
+                rid=route.rid,
+                sid=route.sid,
+                stage="send",
+                deadline=route.deadline,
+            )
+        try:
+            async with asyncio.timeout(remaining):
+                await self._ws.send(encode_frame(frame))
+        except TimeoutError as error:
+            raise VoltsTimeoutError(
+                op=route.expected,
+                rid=route.rid,
+                sid=route.sid,
+                stage="send",
+                deadline=route.deadline,
+                cause=error,
+            ) from error
+        except (ConnectionClosed, OSError) as error:
+            raise VoltsDisconnectError(
+                "Volts session closed during send",
+                op=route.expected,
+                rid=route.rid,
+                sid=route.sid,
+                stage="send",
+                rows_received=0,
+                cause=error,
+            ) from error
+
+    async def _await_reply(self, route: _PendingRequest) -> Any:
+        remaining = route.deadline - time.monotonic()
+        if remaining <= 0:
+            snap = self._snapshots.get(route.sid) if route.sid else None
+            raise VoltsTimeoutError(
+                op=route.expected,
+                rid=route.rid,
+                sid=route.sid,
+                stage=snap.stage if snap is not None else None,
+                deadline=route.deadline,
+            )
+        try:
+            async with asyncio.timeout(remaining):
+                return await route.future
+        except TimeoutError as error:
+            snap = self._snapshots.get(route.sid) if route.sid else None
+            raise VoltsTimeoutError(
+                op=route.expected,
+                rid=route.rid,
+                sid=route.sid,
+                stage=snap.stage if snap is not None else None,
+                deadline=route.deadline,
+                cause=error,
+            ) from error
+
     def _dispatch(self, msg: Frame) -> None:
         op = msg["op"]
-        pending = self._pending.get(msg.get("rid"))
+        route = self._pending.get(msg.get("rid"))
         snapshot = self._snapshots.get(msg.get("sid"))
-        if pending and not pending.done():
+        if route and not route.future.done():
             if op == "ERROR":
-                pending.set_exception(VoltsError(msg))
+                route.future.set_exception(VoltsError(msg))
                 return
-            if op == "ACCEPTED" and snapshot and snapshot.result is pending:
+            if op == "ACCEPTED" and snapshot and snapshot.result is route.future:
                 # ACCEPTED binds the subscription generation. The waiting
                 # coroutine needs all rows, so resolve it only at SNAPSHOT_END.
                 snapshot.epoch = msg["epoch"]
+                snapshot.stage = "accepted"
                 return
             if op in _REQUEST_REPLY_OPS:
-                pending.set_result(msg)
-            return
+                route.future.set_result(msg)
+                return
 
         if snapshot and not snapshot.result.done():
             # Delayed rows or terminal frames from a prior use of this sid
@@ -215,14 +386,17 @@ class VoltsSession:
             if snapshot.epoch is not None and msg.get("epoch") == snapshot.epoch:
                 if op == "SNAPSHOT_BEGIN":
                     snapshot.started = True
+                    snapshot.stage = "snapshot_begin"
                     return
                 if snapshot.started and op == "ROWS":
+                    snapshot.stage = "rows"
                     if isinstance(snapshot, _SnapshotSink):
                         self._stage_sink_page(snapshot, msg["rows"])
                     else:
                         snapshot.rows.extend(msg["rows"])
                     return
                 if snapshot.started and op == "SNAPSHOT_END":
+                    snapshot.stage = "snapshot_end"
                     if isinstance(snapshot, _SnapshotSink):
                         self._finish_sink_snapshot(snapshot, msg)
                     else:
@@ -316,30 +490,33 @@ class VoltsSession:
             raise ValueError("request ID must be nonempty and unique")
         future = asyncio.get_running_loop().create_future()
         sid = frame["sid"] if frame["op"] == "SUBSCRIBE" else None
+        deadline = self._operation_deadline()
+        route = _PendingRequest(future, expected, rid=rid, sid=sid, deadline=deadline)
         if sid is not None:
             if sid in self._snapshots:
                 raise ValueError("snapshot already in progress")
-            self._snapshots[sid] = _Snapshot(future)
+            self._snapshots[sid] = _Snapshot(future, rid=rid)
         # Register both routes before yielding to send. A fast peer may finish
         # the whole snapshot before the sending coroutine runs again.
-        self._pending[rid] = future
+        self._pending[rid] = route
         try:
-            try:
-                async with asyncio.timeout(self._timeout):
-                    await self._ws.send(encode_frame(frame))
-                    result = await future
-            except TimeoutError as error:
-                raise VoltsTimeoutError(
-                    op=expected, rid=rid, sid=sid, cause=error,
-                ) from error
+            await self._send_frame(route, frame)
+            result = await self._await_reply(route)
             if isinstance(result, list):
                 return result
             if result["op"] == expected and sid is None:
                 return result
             raise RuntimeError(f"expected {expected}, got {result['op']}")
+        except (VoltsTimeoutError, VoltsDisconnectError) as error:
+            if not future.done():
+                future.cancel()
+            if sid is not None and error.sid is None:
+                error.sid = sid
+            raise
         finally:
             self._pending.pop(rid, None)
-            self._snapshots.pop(sid, None)
+            if sid is not None:
+                self._snapshots.pop(sid, None)
 
     async def subscribe_sow(
         self, sid: str, topic: str = "orders", *, where: str | None = None,
@@ -388,25 +565,34 @@ class VoltsSession:
         if sid in self._snapshots:
             raise ValueError("snapshot already in progress")
         future: asyncio.Future[int] = asyncio.get_running_loop().create_future()
-        sink = _SnapshotSink(future, consume, max_staged_bytes)
+        deadline = self._operation_deadline()
+        sink = _SnapshotSink(future, consume, max_staged_bytes, rid=rid_value)
+        route = _PendingRequest(future, "SNAPSHOT_END", rid=rid_value, sid=sid, deadline=deadline)
         self._snapshots[sid] = sink
-        self._pending[rid_value] = future
+        self._pending[rid_value] = route
         sink.drain = asyncio.create_task(self._drain_snapshot_sink(sink, sid))
         try:
-            try:
-                async with asyncio.timeout(self._timeout):
-                    await self._ws.send(encode_frame(frame))
-                    return await future
-            except TimeoutError as error:
-                raise VoltsTimeoutError(
-                    op="SNAPSHOT_END", rid=rid_value, sid=sid, cause=error,
-                ) from error
+            await self._send_frame(route, frame)
+            return await self._await_reply(route)
+        except (VoltsTimeoutError, VoltsDisconnectError) as error:
+            if not future.done():
+                future.cancel()
+            if error.sid is None:
+                error.sid = sid
+            raise
         finally:
             self._pending.pop(rid_value, None)
             self._snapshots.pop(sid, None)
             self._fenced.pop(sid, None)
             if sink.drain is not None and not sink.drain.done():
-                sink.aborted = VoltsDisconnectError("snapshot sink closed")
+                sink.aborted = VoltsDisconnectError(
+                    "snapshot sink closed",
+                    op="SNAPSHOT_END",
+                    rid=rid_value,
+                    sid=sid,
+                    stage=sink.stage,
+                    rows_received=sink.row_count,
+                )
                 sink.page_queue.put_nowait(None)
                 await sink.drain
 

@@ -46,6 +46,9 @@ Machine-readable index: https://volts.ethantaubman.com/llms.txt
 **Performance**
 - [Performance benchmarks](https://volts.ethantaubman.com/#performance)
 
+**Roadmap**
+- [Release roadmap](https://volts.ethantaubman.com/#roadmap)
+
 **Operate Volts**
 - [Operations Console](https://volts.ethantaubman.com/#console)
 - [Console walkthrough](https://volts.ethantaubman.com/#screens)
@@ -4466,6 +4469,103 @@ Download the original 42 steps, including warm-ups. Filter to `warmup = 0` and g
 Keep the two sweeps separate. The median of six p99 values describes a typical test step. Pooling every delivery first would answer a different question.
 
 For a fresh measurement, match the build and acknowledgement level on an isolated machine. Then repeat with representative message sizes, filters and network paths. Include a fixed arrival rate test so sender backpressure cannot hide time waiting upstream.
+
+---
+
+*Roadmap* · [Open this chapter on the site](https://volts.ethantaubman.com/#roadmap)
+
+## Release roadmap
+
+**Weekly release cadence:** Volts ships at least one pinned weekly tag every week. Each tag publishes release notes and reproducible benchmark deltas on the same harnesses, so you can see throughput and latency momentum week over week.
+
+Volts focuses that cadence on low-latency, high-throughput primitives for real-time trading desktops and live state engines: State-of-the-World (SOW) and live view servers, durable Raft HA, multi-language SDKs, and reproducible benchmarks.
+
+[Read ROADMAP.md on GitHub](https://github.com/etaubman/volts/blob/main/ROADMAP.md)   ·   [Current benchmark catalog](https://volts.ethantaubman.com/#performance)
+
+### Vision and weekly cadence
+
+**Weekly release cadence.** Expect pinned tags, published release notes, and benchmark deltas you can diff week over week—external visitors should see steady momentum, not a static wish list.
+
+Each weekly release narrows the gap between verified primitives and production trading desktops. The roadmap prioritizes reproducible measurements, wire-stable SDK behavior, and operator-visible cluster health over feature breadth without benchmarks.
+
+### Shipped foundation (v0.1.0 – v0.1.2)
+
+#### v0.1.0
+
+Standalone broker plus SOW/view-server engine, zero-scan priority framing, and verified benchmarks.
+
+| Scenario | Throughput |
+| --- | --- |
+| Raw publish | 640.5k/s |
+| Lossless volatile, 1 subscriber | 310.3k/s |
+| Lossless volatile, 10 subscribers | 238.4k/s |
+| Durable, 1 subscriber | 213.0k/s |
+
+Additional verified result: 96–97% wire reduction on 30–40 user Trading Floor view workloads.
+
+#### v0.1.1
+
+- Multiplexed Python session client (`rid`/`sid` dispatch, per-stream `SNAPSHOT_END`)
+- Wasmtime epoch-interrupted wall timeouts and module cache
+- Explicit cluster leader health polling
+
+#### v0.1.2
+
+- Independent conformance and parity seed traces
+- Thread-local zero-allocation benchmark gating
+- Strict JSON Schema codegen subset
+- Scoped shared-memory handoff and embedded subscriptions
+- Broker-backed CLI mode
+- Full durable work-queue snapshot and lease recovery
+
+### Upcoming weekly releases (v0.1.3 → v0.2.0)
+
+#### v0.1.3 — Consensus and client wire hardening
+
+**In progress.** Strict Raft pending-vs-committed request separation; cross-leader idempotent retries; fail-closed atomic on-disk vote persistence; cluster fault-model election and joint voter-set membership transitions; Python client monotonic send/snapshot deadlines and structured disconnect recovery; strict JSON, UTF-8, and fixture validation across C, C++, Java, and C# bindings.
+
+#### v0.1.4 — Next throughput and tail-latency milestone
+
+Paced-driver latency diagnostics, batch-coalescing and lock-free fan-out tuning targeting the **Next** performance bar with reproducible paired-round benchmark harnesses.
+
+| Scenario | Target |
+| --- | --- |
+| Raw publish | 750k/s |
+| Volatile, 1 subscriber | 400k/s |
+| Durable, 1 subscriber | 300k/s |
+| Volatile, 10 subscribers | 250k/s |
+| Durable, 10 subscribers | 225k/s |
+| Volatile 200k p99 | ≤400 µs |
+| Memory replay | 2.5M/s |
+
+#### v0.1.5 — Live view-server and desktop primitives
+
+- Incremental server-side aggregations and group-by views
+- Deterministic sort-order stability
+- Viewport-scoped delta subscriptions with coalesced frame caps
+- Presentation-age and freshness metadata
+- Snapshot-to-live handoff cursors
+- Backpressure-isolated slow-consumer shedding for high-density multi-panel desktops
+
+#### v0.1.6 — Multi-language SDK parity and developer experience
+
+- Full async session parity across Rust, JavaScript/TypeScript (WebSocket), Python, C/C++, Java, and C#
+- Packaged Linux, macOS, and Windows release binaries
+- Quickstart templates and interactive docs examples
+
+#### v0.2.0 — Production HA and stretch performance bar
+
+Multi-node Raft snapshot compaction and follower catch-up; rolling upgrades; Prometheus and OpenTelemetry observability dashboards; **Stretch** benchmark targets:
+
+| Scenario | Target |
+| --- | --- |
+| Raw publish | 1.0M/s |
+| Volatile, 1 subscriber | 600k/s |
+| Durable, 1 subscriber | 500k/s |
+| Volatile 200k p99 | ≤150 µs |
+| Memory replay | 5.0M/s |
+
+> Targets are engineering bars for reproducible harnesses, not production SLAs. Measure on your hardware and workload before setting operational limits.
 
 ---
 

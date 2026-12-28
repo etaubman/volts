@@ -2,7 +2,9 @@ use std::fs;
 use std::path::PathBuf;
 
 use serde::Deserialize;
-use volts_model::{run_hand_worked_f0_trace, Filter, PartitionOracle, OrderRow, StateMutation, f0_mutations};
+use volts_model::{
+    f0_mutations, run_hand_worked_f0_trace, Filter, OrderRow, PartitionOracle, StateMutation,
+};
 
 fn expected_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("expected/v1")
@@ -28,8 +30,7 @@ struct HandWorkedExpected {
 
 fn load_hand_worked_expected() -> HandWorkedExpected {
     let path = expected_root().join("hand-worked-summary.json");
-    let raw =
-        fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+    let raw = fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
     serde_json::from_str(&raw).expect("hand-worked-summary json")
 }
 
@@ -46,7 +47,10 @@ fn section_21_hand_worked_trace() {
         expected.idempotent_second_apply
     );
     assert_eq!(outcome.snapshot.rows.len(), expected.snapshot_rows);
-    assert_eq!(outcome.suffix_transitions.len(), expected.suffix_transition_count);
+    assert_eq!(
+        outcome.suffix_transitions.len(),
+        expected.suffix_transition_count
+    );
 
     let row = outcome
         .final_visible

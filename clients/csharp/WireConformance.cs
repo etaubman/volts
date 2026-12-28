@@ -14,18 +14,10 @@ public static class WireConformance
         return 0;
     }
 
-    // The golden WELCOME fixture has a 40-byte header followed by a zero extension length.
     internal static void Validate(byte[] frame)
     {
-        if (frame.Length < 44) throw new InvalidOperationException("frame too short");
-        int total = ReadBe32(frame, 0);
-        if (total != frame.Length) throw new InvalidOperationException("length mismatch");
-        if (frame[4] != 1 || frame[5] != 2) throw new InvalidOperationException("header mismatch");
-        if (ReadBe32(frame, 40) != 0) throw new InvalidOperationException("expected no extensions");
-        var payload = Encoding.UTF8.GetString(frame, 44, total - 44);
-        if (!payload.Contains("\"WELCOME\"")) throw new InvalidOperationException("missing WELCOME");
+        var decoded = new BinaryWire.Frame();
+        if (BinaryWire.DecodeExact(frame, decoded) is not null)
+            throw new InvalidOperationException("wire validation failed");
     }
-
-    static int ReadBe32(byte[] b, int o) =>
-        (b[o] << 24) | (b[o + 1] << 16) | (b[o + 2] << 8) | b[o + 3];
 }

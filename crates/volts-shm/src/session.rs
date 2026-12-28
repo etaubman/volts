@@ -111,8 +111,7 @@ impl HandoffSession {
     ) -> Result<u64, HandoffError> {
         self.verify(observed, &self.auth.scope.topic, &self.auth.scope.access)
             .map_err(HandoffError::Session)?;
-        ring.push(generation, payload)
-            .map_err(HandoffError::Ring)
+        ring.push(generation, payload).map_err(HandoffError::Ring)
     }
 
     pub fn pop(
@@ -212,8 +211,8 @@ mod test_fixtures {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::test_fixtures::local_peer_auth;
+    use super::*;
 
     #[test]
     fn fixture_token_matches_peer_record() {

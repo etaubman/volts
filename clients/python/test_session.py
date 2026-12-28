@@ -5,6 +5,7 @@ import json
 import unittest
 
 import websockets
+from websockets.exceptions import ConnectionClosed
 
 from volts_client import (
     VoltsDisconnectError,
@@ -514,6 +515,197 @@ class SessionTest(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(VoltsDisconnectError) as disconnected:
                 await pending
             self.assertEqual(disconnected.exception.code, "DISCONNECTED")
+
+    async def test_snapshot_rows_complete_only_on_matching_end_with_interleaved_traffic(self):
+        async def handler(ws):
+            sub = await receive(ws)
+            sid = sub["sid"]
+            other = "other-sub"
+            await send(ws, op="ACCEPTED", rid=sub["rid"], sid=sid, epoch=1)
+            await send(ws, op="SNAPSHOT_BEGIN", sid=sid, epoch=1)
+            await send(ws, op="ROWS", sid=sid, epoch=1, rows=[{"key": "r0"}])
+            await send(ws, op="SNAPSHOT_END", sid=other, epoch=1, count="0")
+            await send(ws, op="ROWS", sid=sid, epoch=1, rows=[{"key": "r1"}])
+            await send(ws, op="UPSERT", sid=other, key="noise", epoch=1)
+            await send(ws, op="SNAPSHOT_END", sid=sid, epoch=1, count="2")
+
+        session = await self.connect(handler)
+        rows = await session.subscribe_sow("target")
+        self.assertEqual(rows, [{"key": "r0"}, {"key": "r1"}])
+
+    async def test_missing_snapshot_end_hits_deadline_despite_unrelated_traffic(self):
+        hold = asyncio.Event()
+
+        async def handler(ws):
+            sub = await receive(ws)
+            sid = sub["sid"]
+            await send(ws, op="ACCEPTED", rid=sub["rid"], sid=sid, epoch=1)
+            await send(ws, op="SNAPSHOT_BEGIN", sid=sid, epoch=1)
+            await send(ws, op="ROWS", sid=sid, epoch=1, rows=[{"key": "partial"}])
+            index = 0
+            while not hold.is_set():
+                await send(ws, op="UPSERT", sid="noise", key=str(index))
+                index += 1
+                await asyncio.sleep(0.02)
+
+        session = await self.connect(handler, timeout=1)
+        with self.assertRaises(VoltsTimeoutError) as timed_out:
+            await session.subscribe_sow("book")
+        error = timed_out.exception
+        self.assertEqual(error.code, "TIMEOUT")
+        self.assertEqual(error.op, "SNAPSHOT_END")
+        self.assertEqual(error.sid, "book")
+        self.assertEqual(error.stage, "rows")
+        self.assertIsNotNone(error.deadline)
+        hold.set()
+
+    async def test_mid_snapshot_disconnect_carries_partial_row_metadata(self):
+        async def handler(ws):
+            sub = await receive(ws)
+            sid = sub["sid"]
+            await send(ws, op="ACCEPTED", rid=sub["rid"], sid=sid, epoch=1)
+            await send(ws, op="SNAPSHOT_BEGIN", sid=sid, epoch=1)
+            await send(ws, op="ROWS", sid=sid, epoch=1, rows=[{"key": "A"}, {"key": "B"}])
+            await ws.close()
+
+        session = await self.connect(handler)
+        with self.assertRaises(VoltsDisconnectError) as disconnected:
+            await session.subscribe_sow("book")
+        error = disconnected.exception
+        self.assertEqual(error.sid, "book")
+        self.assertEqual(error.stage, "rows")
+        self.assertEqual(error.rows_received, 2)
+        self.assertEqual(error.op, "SNAPSHOT_END")
+
+    async def test_mid_command_disconnect_carries_rid_and_stage(self):
+        async def handler(ws):
+            await receive(ws)
+            await ws.close()
+
+        session = await self.connect(handler)
+        with self.assertRaises(VoltsDisconnectError) as disconnected:
+            await session.publish("K", {"v": 1}, rid="write-9")
+        error = disconnected.exception
+        self.assertEqual(error.op, "ACK")
+        self.assertEqual(error.rid, "write-9")
+        self.assertIsNone(error.sid)
+
+    async def test_timeout_and_disconnect_leave_reader_and_tasks_settled(self):
+        hold = asyncio.Event()
+
+        async def handler_timeout(ws):
+            sub = await receive(ws)
+            await send(ws, op="ACCEPTED", rid=sub["rid"], sid=sub["sid"], epoch=1)
+            await send(ws, op="SNAPSHOT_BEGIN", sid=sub["sid"], epoch=1)
+            await hold.wait()
+
+        session = await self.connect(handler_timeout, timeout=1)
+        with self.assertRaises(VoltsTimeoutError):
+            await session.subscribe_sow("book")
+        hold.set()
+        await session.close()
+        self.assertTrue(session._reader.done())
+
+        async def handler_disconnect(ws):
+            sub = await receive(ws)
+            await send(ws, op="ACCEPTED", rid=sub["rid"], sid=sub["sid"], epoch=1)
+            await ws.close()
+
+        session = await self.connect(handler_disconnect)
+        with self.assertRaises(VoltsDisconnectError):
+            await session.subscribe_sow("book")
+        await session.close()
+        self.assertTrue(session._reader.done())
+        self.assertEqual(session._pending, {})
+        self.assertEqual(session._snapshots, {})
+
+
+    def _writable_session(self, ws, *, timeout: float = 0.2) -> VoltsSession:
+        session = VoltsSession("ws://127.0.0.1:0/v1/ws", timeout=timeout)
+        session._ws = ws
+        session._reader = asyncio.create_task(asyncio.sleep(3600))
+
+        async def settle():
+            if session._reader is not None:
+                session._reader.cancel()
+                try:
+                    await session._reader
+                except asyncio.CancelledError:
+                    pass
+            if session._ws is not None:
+                close = getattr(session._ws, "close", None)
+                if close is not None:
+                    await close()
+
+        self.addAsyncCleanup(settle)
+        return session
+
+    async def test_stalled_send_times_out_for_publish_subscribe_and_sink(self):
+        class StallOnSend:
+            async def send(self, _data):
+                await asyncio.Event().wait()
+
+            async def close(self):
+                return
+
+        stall = StallOnSend()
+        session = self._writable_session(stall, timeout=0.15)
+
+        with self.assertRaises(VoltsTimeoutError) as timed_out:
+            await session.publish("A", {"v": 1}, rid="pub-1")
+        error = timed_out.exception
+        self.assertEqual(error.code, "TIMEOUT")
+        self.assertEqual(error.op, "ACK")
+        self.assertEqual(error.rid, "pub-1")
+        self.assertEqual(error.stage, "send")
+        self.assertEqual(session._pending, {})
+
+        session = self._writable_session(stall, timeout=0.15)
+        with self.assertRaises(VoltsTimeoutError) as timed_out:
+            await session.subscribe_sow("book", rid="sub-1")
+        error = timed_out.exception
+        self.assertEqual(error.op, "SNAPSHOT_END")
+        self.assertEqual(error.sid, "book")
+        self.assertEqual(error.rid, "sub-1")
+        self.assertEqual(error.stage, "send")
+        self.assertEqual(session._pending, {})
+        self.assertEqual(session._snapshots, {})
+
+        session = self._writable_session(stall, timeout=0.15)
+        with self.assertRaises(VoltsTimeoutError) as timed_out:
+            await session.subscribe_sow_sink("sink", lambda _rows: None, rid="sink-1")
+        error = timed_out.exception
+        self.assertEqual(error.op, "SNAPSHOT_END")
+        self.assertEqual(error.sid, "sink")
+        self.assertEqual(error.rid, "sink-1")
+        self.assertEqual(error.stage, "send")
+        self.assertEqual(session._pending, {})
+        self.assertEqual(session._snapshots, {})
+
+    async def test_send_connection_closed_raises_structured_disconnect_and_cleans_routes(self):
+        class ClosedOnSend:
+            async def send(self, _data):
+                raise ConnectionClosed(None, None)
+
+            async def close(self):
+                return
+
+        session = self._writable_session(ClosedOnSend())
+        with self.assertRaises(VoltsDisconnectError) as disconnected:
+            await session.publish("A", {"v": 1}, rid="write-1")
+        error = disconnected.exception
+        self.assertEqual(error.code, "DISCONNECTED")
+        self.assertEqual(error.op, "ACK")
+        self.assertEqual(error.rid, "write-1")
+        self.assertEqual(error.stage, "send")
+        self.assertEqual(error.rows_received, 0)
+        self.assertEqual(session._pending, {})
+
+        session = self._writable_session(ClosedOnSend())
+        with self.assertRaises(VoltsDisconnectError):
+            await session.subscribe_sow_sink("book", lambda _rows: None, rid="sink-2")
+        self.assertEqual(session._pending, {})
+        self.assertEqual(session._snapshots, {})
 
 
 class LegacySequentialRecvTest(unittest.TestCase):

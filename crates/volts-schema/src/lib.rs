@@ -125,9 +125,9 @@ fn reject_unknown_keys(
 
 /// Parse a JSON value into a [`RecordSchema`], enforcing the supported subset.
 pub fn parse_record_schema(v: &Value) -> Result<RecordSchema, SchemaGenerationError> {
-    let root = v
-        .as_object()
-        .ok_or_else(|| SchemaGenerationError::new("INVALID_SCHEMA", "$", "root must be an object"))?;
+    let root = v.as_object().ok_or_else(|| {
+        SchemaGenerationError::new("INVALID_SCHEMA", "$", "root must be an object")
+    })?;
     reject_unknown_keys(root, ROOT_ALLOWED, "$")?;
 
     match root.get("type").and_then(|t| t.as_str()) {
@@ -147,9 +147,7 @@ pub fn parse_record_schema(v: &Value) -> Result<RecordSchema, SchemaGenerationEr
             return Err(SchemaGenerationError::new(
                 "UNSUPPORTED_KEYWORD",
                 "$.additionalProperties",
-                format!(
-                    "additionalProperties must be false when present, got {other}"
-                ),
+                format!("additionalProperties must be false when present, got {other}"),
             ));
         }
     }
@@ -158,7 +156,11 @@ pub fn parse_record_schema(v: &Value) -> Result<RecordSchema, SchemaGenerationEr
         .get("properties")
         .and_then(|p| p.as_object())
         .ok_or_else(|| {
-            SchemaGenerationError::new("INVALID_SCHEMA", "$.properties", "missing object properties")
+            SchemaGenerationError::new(
+                "INVALID_SCHEMA",
+                "$.properties",
+                "missing object properties",
+            )
         })?;
     for (name, spec) in props {
         let spec_obj = spec.as_object().ok_or_else(|| {
@@ -208,12 +210,13 @@ pub fn parse_record_schema(v: &Value) -> Result<RecordSchema, SchemaGenerationEr
     })
 }
 
-fn parse_required_array(
-    v: &Value,
-    path: &str,
-) -> Result<BTreeSet<String>, SchemaGenerationError> {
+fn parse_required_array(v: &Value, path: &str) -> Result<BTreeSet<String>, SchemaGenerationError> {
     let arr = v.as_array().ok_or_else(|| {
-        SchemaGenerationError::new("INVALID_SCHEMA", path, "required must be an array of strings")
+        SchemaGenerationError::new(
+            "INVALID_SCHEMA",
+            path,
+            "required must be an array of strings",
+        )
     })?;
     let mut out = BTreeSet::new();
     for (i, item) in arr.iter().enumerate() {
@@ -318,9 +321,8 @@ fn parse_field_type(
     v: Option<&Value>,
     path: &str,
 ) -> Result<(WireScalarType, bool), SchemaGenerationError> {
-    let v = v.ok_or_else(|| {
-        SchemaGenerationError::new("INVALID_SCHEMA", path, "missing field type")
-    })?;
+    let v =
+        v.ok_or_else(|| SchemaGenerationError::new("INVALID_SCHEMA", path, "missing field type"))?;
     if let Some(s) = v.as_str() {
         return Ok((parse_scalar_type_name(s, path)?, false));
     }
@@ -539,7 +541,8 @@ fn rust_field_lines(f: &FieldSpec) -> String {
         FieldBinding::RequiredNonNullable | FieldBinding::RequiredNullable => {}
     }
     let ty = match f.binding() {
-        FieldBinding::RequiredNonNullable | FieldBinding::OptionalWithDefault
+        FieldBinding::RequiredNonNullable
+        | FieldBinding::OptionalWithDefault
         | FieldBinding::RequiredWithDefault => f.rust_type.clone(),
         FieldBinding::RequiredNullable | FieldBinding::OptionalNonNullable => {
             format!("Option<{}>", f.rust_type)
@@ -778,10 +781,7 @@ mod tests {
             }
         }))
         .unwrap();
-        assert_eq!(
-            schema.fields[0].binding(),
-            FieldBinding::OptionalNullable
-        );
+        assert_eq!(schema.fields[0].binding(), FieldBinding::OptionalNullable);
         let rust = generate_rust(&schema);
         assert!(rust.contains("Option<Option<String>>"));
 
@@ -804,7 +804,9 @@ mod tests {
                 "additionalProperties": false,
                 "properties": { "a": { "type": "string" } }
             });
-            root.as_object_mut().unwrap().insert(extra_key.to_string(), extra_val);
+            root.as_object_mut()
+                .unwrap()
+                .insert(extra_key.to_string(), extra_val);
             let err = parse_record_schema(&root).unwrap_err();
             assert_eq!(err.code, "UNSUPPORTED_KEYWORD", "key={extra_key}");
             assert!(err.detail.contains(extra_key), "{err}");

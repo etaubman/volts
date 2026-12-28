@@ -116,10 +116,16 @@ impl VoltsEngine {
         offset: u64,
         mutation: &StateMutation,
     ) -> Result<Vec<volts_model::AppliedTransition>, VoltsError> {
-        let filter = self.filters.get(sid).ok_or_else(|| {
-            VoltsError::coded(ErrorCode::Denied, "unknown subscription", false)
-        })?;
-        Ok(transitions_for_mutation(&self.state, filter, offset, mutation))
+        let filter = self
+            .filters
+            .get(sid)
+            .ok_or_else(|| VoltsError::coded(ErrorCode::Denied, "unknown subscription", false))?;
+        Ok(transitions_for_mutation(
+            &self.state,
+            filter,
+            offset,
+            mutation,
+        ))
     }
 
     /// Return the topic, generation, committed offset and state digest.

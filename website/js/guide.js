@@ -244,6 +244,7 @@
       id('main').focus();
       return
     }
+    if (k.startsWith('page-')) k = k.slice(5);
     if (k === 'sources') k = 'about';
     if (!Object.hasOwn(pages, k)) k = 'home';
     key = k;
@@ -262,6 +263,7 @@
       recovery: 'architecture',
       guarantees: 'architecture',
       performance: 'performance',
+      roadmap: 'roadmap',
       quickstart: 'documentation',
       'first-order': 'documentation',
       concepts: 'documentation',

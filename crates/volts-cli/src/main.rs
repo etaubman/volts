@@ -191,10 +191,7 @@ fn query_cmd(mode: &DataMode, sql: &str, authorized: bool) -> anyhow::Result<()>
             if let Some(err) = body.get("error").and_then(|e| e.as_str()) {
                 anyhow::bail!("{err}");
             }
-            let row_count = body
-                .get("rowCount")
-                .and_then(|n| n.as_u64())
-                .unwrap_or(0);
+            let row_count = body.get("rowCount").and_then(|n| n.as_u64()).unwrap_or(0);
             if row_count == 0 && !explain {
                 std::process::exit(volt_cli_exit_empty());
             }
@@ -220,7 +217,9 @@ fn export_cmd(
     rows: usize,
 ) -> anyhow::Result<()> {
     match mode {
-        DataMode::Broker(_) => anyhow::bail!("export is only available in demo mode; omit --admin-url"),
+        DataMode::Broker(_) => {
+            anyhow::bail!("export is only available in demo mode; omit --admin-url")
+        }
         DataMode::Demo => {
             let orders = demo_orders(rows);
             let batch = rows_from_orders(&orders);

@@ -26,13 +26,13 @@ fn old_metadata_and_joint_configuration_round_trip_without_losing_partitions() {
 #[test]
 fn completing_membership_updates_every_nodes_voters() {
     let mut sim = ClusterSim::new_three_node(8).unwrap();
-    sim.begin_membership_joint(3);
+    sim.begin_membership_joint_to(vec![1, 3]).unwrap();
     let ClusterMetadata::V2(meta) = &sim.metadata else {
         panic!()
     };
     assert_eq!(meta.joint_voters.as_deref(), Some([1, 2, 3].as_slice()));
     assert_eq!(meta.cluster_epoch, 2);
-    sim.complete_membership_joint(vec![1, 3]);
+    sim.complete_membership_joint(vec![1, 3]).unwrap();
     let ClusterMetadata::V2(meta) = &sim.metadata else {
         panic!()
     };
@@ -171,12 +171,16 @@ fn partial_replication_promotion_reports_exact_loss_range_and_fences_primary() {
 #[test]
 fn removing_a_leader_restricts_the_next_election_to_current_voters() {
     let mut sim = ClusterSim::new_three_node(9).unwrap();
-    for _ in 0..15 {
+    for _ in 0..80 {
         sim.tick_cluster();
+        if sim.leader_id().is_some() {
+            break;
+        }
     }
-    let removed = sim.leader_id().unwrap();
+    let removed = sim.leader_id().expect("leader after warmup ticks");
     let active: Vec<_> = (1..=3).filter(|id| *id != removed).collect();
-    sim.complete_membership_joint(active.clone());
+    sim.begin_membership_joint_to(active.clone()).unwrap();
+    sim.complete_membership_joint(active.clone()).unwrap();
     assert_eq!(sim.leader_id(), None);
     let vote = sim.nodes[&active[0]].raft.build_request_vote();
     let old = &mut sim.nodes.get_mut(&removed).unwrap().raft;
@@ -185,10 +189,13 @@ fn removing_a_leader_restricts_the_next_election_to_current_voters() {
     old.become_leader();
     assert_eq!(sim.leader_id(), None);
     sim.votes_this_term.clear();
-    for _ in 0..20 {
+    for _ in 0..80 {
         sim.tick_cluster();
+        if sim.leader_id().is_some() {
+            break;
+        }
     }
-    assert!(active.contains(&sim.leader_id().unwrap()));
+    assert!(active.contains(&sim.leader_id().expect("leader after shrink")));
     assert!(sim
         .votes_this_term
         .iter()

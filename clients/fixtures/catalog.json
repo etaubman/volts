@@ -1,0 +1,851 @@
+{
+  "cases": [
+    {
+      "expect": "complete",
+      "extensions": [],
+      "file": "bin/valid/welcome_golden.bin",
+      "header": {
+        "command": 2,
+        "correlation": "42",
+        "flags": 0,
+        "ingestNs": "9007199254740993",
+        "major": 1,
+        "sourceOffset": "0",
+        "subHandle": 0,
+        "topicHandle": 1,
+        "totalLen": 133
+      },
+      "id": "welcome_golden",
+      "payload": {
+        "limits": {
+          "maxFrameBytes": 1048576
+        },
+        "op": "WELCOME",
+        "sessionId": "bin-fixture",
+        "version": 1
+      },
+      "payloadWire": "{\"op\":\"WELCOME\",\"version\":1,\"sessionId\":\"bin-fixture\",\"limits\":{\"maxFrameBytes\":1048576}}"
+    },
+    {
+      "expect": "complete",
+      "extensions": [],
+      "file": "bin/valid/hello_minimal.bin",
+      "header": {
+        "command": 1,
+        "correlation": "0",
+        "flags": 0,
+        "ingestNs": "0",
+        "major": 1,
+        "sourceOffset": "0",
+        "subHandle": 0,
+        "topicHandle": 0,
+        "totalLen": 106
+      },
+      "id": "hello_minimal",
+      "payload": {
+        "client": "p02-fixture",
+        "op": "HELLO",
+        "rid": "1",
+        "versions": [
+          1
+        ]
+      },
+      "payloadWire": "{\"op\":\"HELLO\",\"rid\":\"1\",\"versions\":[1],\"client\":\"p02-fixture\"}"
+    },
+    {
+      "expect": "complete",
+      "extensions": [],
+      "file": "bin/valid/publish_unicode_key.bin",
+      "header": {
+        "command": 10,
+        "correlation": "7",
+        "flags": 0,
+        "ingestNs": "0",
+        "major": 1,
+        "sourceOffset": "0",
+        "subHandle": 0,
+        "topicHandle": 0,
+        "totalLen": 146
+      },
+      "id": "publish_unicode_key",
+      "payload": {
+        "data": {
+          "label": "\u6771\u4eac",
+          "qty": 0
+        },
+        "key": "a\"b\\u0000c",
+        "op": "PUBLISH",
+        "rid": "pub-1",
+        "topic": "orders"
+      },
+      "payloadWire": "{\"op\":\"PUBLISH\",\"rid\":\"pub-1\",\"topic\":\"orders\",\"key\":\"a\\\"b\\\\u0000c\",\"data\":{\"qty\":0,\"label\":\"\u6771\u4eac\"}}"
+    },
+    {
+      "expect": "complete",
+      "extensions": [],
+      "file": "bin/valid/ack_boundary_offset.bin",
+      "header": {
+        "command": 11,
+        "correlation": "0",
+        "flags": 0,
+        "ingestNs": "9223372036854775808",
+        "major": 1,
+        "sourceOffset": "18446744073709551615",
+        "subHandle": 0,
+        "topicHandle": 0,
+        "totalLen": 116
+      },
+      "id": "ack_boundary_offset",
+      "payload": {
+        "level": "APPLIED",
+        "offset": "9007199254740993",
+        "op": "ACK",
+        "rid": "pub-1"
+      },
+      "payloadWire": "{\"op\":\"ACK\",\"rid\":\"pub-1\",\"offset\":\"9007199254740993\",\"level\":\"APPLIED\"}"
+    },
+    {
+      "expect": "complete",
+      "extensions": [],
+      "file": "bin/valid/rows_empty.bin",
+      "header": {
+        "command": 20,
+        "correlation": "0",
+        "flags": 0,
+        "ingestNs": "0",
+        "major": 1,
+        "sourceOffset": "0",
+        "subHandle": 99,
+        "topicHandle": 0,
+        "totalLen": 78
+      },
+      "id": "rows_empty",
+      "payload": {
+        "op": "ROWS",
+        "rows": [],
+        "sid": "s1"
+      },
+      "payloadWire": "{\"op\":\"ROWS\",\"sid\":\"s1\",\"rows\":[]}"
+    },
+    {
+      "expect": "complete",
+      "extensions": [],
+      "file": "bin/valid/error_version.bin",
+      "header": {
+        "command": 127,
+        "correlation": "0",
+        "flags": 0,
+        "ingestNs": "0",
+        "major": 1,
+        "sourceOffset": "0",
+        "subHandle": 0,
+        "topicHandle": 0,
+        "totalLen": 115
+      },
+      "id": "error_version",
+      "payload": {
+        "code": "UNSUPPORTED_VERSION",
+        "op": "ERROR",
+        "retryable": false,
+        "rid": "1"
+      },
+      "payloadWire": "{\"op\":\"ERROR\",\"rid\":\"1\",\"code\":\"UNSUPPORTED_VERSION\",\"retryable\":false}"
+    },
+    {
+      "expect": "complete",
+      "extensions": [
+        {
+          "type": 1,
+          "valueHex": "dead"
+        },
+        {
+          "type": 32769,
+          "valueHex": "73696e676c65746f6e"
+        }
+      ],
+      "file": "bin/valid/welcome_with_extension.bin",
+      "header": {
+        "command": 2,
+        "correlation": "0",
+        "flags": 0,
+        "ingestNs": "0",
+        "major": 1,
+        "sourceOffset": "0",
+        "subHandle": 0,
+        "topicHandle": 0,
+        "totalLen": 142
+      },
+      "id": "welcome_with_extension",
+      "payload": {
+        "limits": {
+          "maxFrameBytes": 65536
+        },
+        "op": "WELCOME",
+        "sessionId": "ext",
+        "version": 1
+      },
+      "payloadWire": "{\"op\":\"WELCOME\",\"version\":1,\"sessionId\":\"ext\",\"limits\":{\"maxFrameBytes\":65536}}"
+    },
+    {
+      "expect": "complete",
+      "extensions": [],
+      "file": "bin/valid/header_max_fields.bin",
+      "header": {
+        "command": 2,
+        "correlation": "18446744073709551615",
+        "flags": 65535,
+        "ingestNs": "18446744073709551615",
+        "major": 1,
+        "sourceOffset": "18446744073709551615",
+        "subHandle": 4294967295,
+        "topicHandle": 4294967295,
+        "totalLen": 90
+      },
+      "id": "header_max_fields",
+      "payload": {
+        "op": "WELCOME",
+        "sessionId": "max",
+        "version": 1
+      },
+      "payloadWire": "{\"op\":\"WELCOME\",\"version\":1,\"sessionId\":\"max\"}"
+    },
+    {
+      "expect": "complete",
+      "file": "bin/valid/concat_two_welcome.bin",
+      "frameDetails": [
+        {
+          "expect": "complete",
+          "extensions": [],
+          "file": "bin/valid/welcome_golden.bin",
+          "header": {
+            "command": 2,
+            "correlation": "42",
+            "flags": 0,
+            "ingestNs": "9007199254740993",
+            "major": 1,
+            "sourceOffset": "0",
+            "subHandle": 0,
+            "topicHandle": 1,
+            "totalLen": 133
+          },
+          "id": "welcome_golden",
+          "payload": {
+            "limits": {
+              "maxFrameBytes": 1048576
+            },
+            "op": "WELCOME",
+            "sessionId": "bin-fixture",
+            "version": 1
+          },
+          "payloadWire": "{\"op\":\"WELCOME\",\"version\":1,\"sessionId\":\"bin-fixture\",\"limits\":{\"maxFrameBytes\":1048576}}"
+        },
+        {
+          "expect": "complete",
+          "extensions": [],
+          "file": "bin/valid/welcome_golden.bin",
+          "header": {
+            "command": 2,
+            "correlation": "42",
+            "flags": 0,
+            "ingestNs": "9007199254740993",
+            "major": 1,
+            "sourceOffset": "0",
+            "subHandle": 0,
+            "topicHandle": 1,
+            "totalLen": 133
+          },
+          "id": "welcome_golden",
+          "payload": {
+            "limits": {
+              "maxFrameBytes": 1048576
+            },
+            "op": "WELCOME",
+            "sessionId": "bin-fixture",
+            "version": 1
+          },
+          "payloadWire": "{\"op\":\"WELCOME\",\"version\":1,\"sessionId\":\"bin-fixture\",\"limits\":{\"maxFrameBytes\":1048576}}"
+        }
+      ],
+      "frames": 2,
+      "id": "concat_two_welcome"
+    },
+    {
+      "code": "TOO_SHORT",
+      "expect": "error",
+      "file": "bin/reject/truncated_header.bin",
+      "id": "truncated_header"
+    },
+    {
+      "code": "INVALID_LENGTH",
+      "expect": "error",
+      "file": "bin/reject/length_below_header.bin",
+      "id": "length_below_header"
+    },
+    {
+      "code": "TRAILING_BYTES",
+      "expect": "error",
+      "file": "bin/reject/length_mismatch_short.bin",
+      "id": "length_mismatch_short",
+      "note": "declared total shorter than file"
+    },
+    {
+      "code": "TOO_SHORT",
+      "expect": "error",
+      "file": "bin/reject/length_mismatch_long.bin",
+      "id": "length_mismatch_long"
+    },
+    {
+      "code": "UNSUPPORTED_VERSION",
+      "expect": "error",
+      "file": "bin/reject/version_zero.bin",
+      "id": "version_zero"
+    },
+    {
+      "code": "UNSUPPORTED_VERSION",
+      "expect": "error",
+      "file": "bin/reject/version_future.bin",
+      "id": "version_future",
+      "note": "major=2"
+    },
+    {
+      "code": "UNKNOWN_COMMAND",
+      "expect": "error",
+      "file": "bin/reject/unknown_command.bin",
+      "id": "unknown_command"
+    },
+    {
+      "code": "INVALID_LENGTH",
+      "expect": "error",
+      "file": "bin/reject/extension_length_overflow.bin",
+      "id": "extension_length_overflow"
+    },
+    {
+      "code": "TOO_SHORT",
+      "expect": "error",
+      "file": "bin/reject/extension_truncated.bin",
+      "id": "extension_truncated"
+    },
+    {
+      "code": "TOO_SHORT",
+      "expect": "error",
+      "file": "bin/reject/extension_field_overflow.bin",
+      "id": "extension_field_overflow"
+    },
+    {
+      "code": "TRAILING_BYTES",
+      "expect": "error",
+      "file": "bin/reject/trailing_garbage.bin",
+      "id": "trailing_garbage"
+    },
+    {
+      "code": "INVALID_UTF8",
+      "expect": "error",
+      "file": "bin/reject/payload_invalid_utf8.bin",
+      "id": "payload_invalid_utf8"
+    },
+    {
+      "code": "INVALID_JSON",
+      "expect": "error",
+      "file": "bin/reject/payload_invalid_json.bin",
+      "id": "payload_invalid_json"
+    },
+    {
+      "code": "OP_MISMATCH",
+      "expect": "error",
+      "file": "bin/reject/payload_op_mismatch.bin",
+      "id": "payload_op_mismatch"
+    },
+    {
+      "code": "FIELD_REQUIRED",
+      "expect": "error",
+      "file": "bin/reject/publish_missing_rid.bin",
+      "id": "publish_missing_rid"
+    },
+    {
+      "code": "FIELD_BOUNDARY",
+      "expect": "error",
+      "file": "bin/reject/hello_empty_rid.bin",
+      "id": "hello_empty_rid"
+    },
+    {
+      "code": "FIELD_BOUNDARY",
+      "expect": "error",
+      "file": "bin/reject/publish_oversized_topic.bin",
+      "id": "publish_oversized_topic"
+    },
+    {
+      "code": "INVALID_UTF8",
+      "expect": "error",
+      "file": "bin/reject/payload_embedded_nul.bin",
+      "id": "payload_embedded_nul"
+    },
+    {
+      "code": "INVALID_JSON",
+      "expect": "error",
+      "file": "bin/reject/json_trailing_comma.bin",
+      "id": "json_trailing_comma"
+    },
+    {
+      "code": "INVALID_JSON",
+      "expect": "error",
+      "file": "bin/reject/json_missing_comma.bin",
+      "id": "json_missing_comma"
+    },
+    {
+      "code": "INVALID_JSON",
+      "expect": "error",
+      "file": "bin/reject/json_invalid_escape.bin",
+      "id": "json_invalid_escape"
+    },
+    {
+      "code": "INVALID_JSON",
+      "expect": "error",
+      "file": "bin/reject/json_bareword_value.bin",
+      "id": "json_bareword_value"
+    },
+    {
+      "code": "INVALID_JSON",
+      "expect": "error",
+      "file": "bin/reject/json_trailing_junk.bin",
+      "id": "json_trailing_junk"
+    },
+    {
+      "code": "INVALID_JSON",
+      "expect": "error",
+      "file": "bin/reject/json_array_top_level.bin",
+      "id": "json_array_top_level"
+    },
+    {
+      "code": "INVALID_JSON",
+      "expect": "error",
+      "file": "bin/reject/json_duplicate_keys.bin",
+      "id": "json_duplicate_keys"
+    },
+    {
+      "code": "FIELD_REQUIRED",
+      "expect": "error",
+      "file": "bin/reject/publish_nested_rid_spoof.bin",
+      "id": "publish_nested_rid_spoof",
+      "note": "rid only inside data object"
+    },
+    {
+      "code": "INVALID_JSON",
+      "expect": "error",
+      "file": "bin/reject/hello_rid_wrong_type.bin",
+      "id": "hello_rid_wrong_type"
+    },
+    {
+      "code": "INVALID_JSON",
+      "expect": "error",
+      "file": "bin/reject/publish_topic_wrong_type.bin",
+      "id": "publish_topic_wrong_type"
+    },
+    {
+      "code": "FIELD_REQUIRED",
+      "expect": "error",
+      "file": "bin/reject/rows_missing_rows.bin",
+      "id": "rows_missing_rows"
+    },
+    {
+      "expect": "complete",
+      "extensions": [],
+      "file": "bin/valid/welcome_string_with_keylike_escape.bin",
+      "header": {
+        "command": 2,
+        "correlation": "0",
+        "flags": 0,
+        "ingestNs": "0",
+        "major": 1,
+        "sourceOffset": "0",
+        "subHandle": 0,
+        "topicHandle": 0,
+        "totalLen": 149
+      },
+      "id": "welcome_string_with_keylike_escape",
+      "payload": {
+        "limits": {
+          "maxFrameBytes": 65536
+        },
+        "op": "WELCOME",
+        "sessionId": "text \"rid\":\"spoof\" inside",
+        "version": 1
+      },
+      "payloadWire": "{\"op\":\"WELCOME\",\"version\":1,\"sessionId\":\"text \\\"rid\\\":\\\"spoof\\\" inside\",\"limits\":{\"maxFrameBytes\":65536}}"
+    },
+    {
+      "expect": "complete",
+      "extensions": [],
+      "file": "bin/valid/hello_whitespace_padded_json.bin",
+      "header": {
+        "command": 1,
+        "correlation": "0",
+        "flags": 0,
+        "ingestNs": "0",
+        "major": 1,
+        "sourceOffset": "0",
+        "subHandle": 0,
+        "topicHandle": 0,
+        "totalLen": 107
+      },
+      "id": "hello_whitespace_padded_json",
+      "payload": {
+        "client": "ws",
+        "op": "HELLO",
+        "rid": "pad",
+        "versions": [
+          1
+        ]
+      },
+      "payloadWire": "  \t\r\n{\"op\":\"HELLO\",\"rid\":\"pad\",\"versions\":[1],\"client\":\"ws\"}\n  "
+    },
+    {
+      "code": "INVALID_UTF8",
+      "expect": "error",
+      "file": "bin/reject/utf8_overlong_nul.bin",
+      "id": "utf8_overlong_nul"
+    },
+    {
+      "code": "INVALID_UTF8",
+      "expect": "error",
+      "file": "bin/reject/utf8_lone_surrogate.bin",
+      "id": "utf8_lone_surrogate"
+    },
+    {
+      "code": "INVALID_UTF8",
+      "expect": "error",
+      "file": "bin/reject/utf8_above_unicode_max.bin",
+      "id": "utf8_above_unicode_max"
+    },
+    {
+      "expect": "complete",
+      "extensions": [],
+      "file": "bin/valid/publish_large_payload.bin",
+      "header": {
+        "command": 10,
+        "correlation": "99",
+        "flags": 0,
+        "ingestNs": "0",
+        "major": 1,
+        "sourceOffset": "0",
+        "subHandle": 0,
+        "topicHandle": 0,
+        "totalLen": 4519
+      },
+      "id": "publish_large_payload",
+      "payload": {
+        "data": {
+          "blob": "ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ"
+        },
+        "key": "k0",
+        "op": "PUBLISH",
+        "rid": "large",
+        "topic": "bulk"
+      },
+      "payloadWire": "{\"op\":\"PUBLISH\",\"rid\":\"large\",\"topic\":\"bulk\",\"key\":\"k0\",\"data\":{\"blob\":\"ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ\"}}"
+    },
+    {
+      "expect": "complete",
+      "extensions": [
+        {
+          "type": 1,
+          "valueHex": "a101"
+        },
+        {
+          "type": 2,
+          "valueHex": "a202"
+        },
+        {
+          "type": 3,
+          "valueHex": "a303"
+        },
+        {
+          "type": 4,
+          "valueHex": "a404"
+        },
+        {
+          "type": 5,
+          "valueHex": "a505"
+        },
+        {
+          "type": 6,
+          "valueHex": "a606"
+        },
+        {
+          "type": 7,
+          "valueHex": "a707"
+        },
+        {
+          "type": 8,
+          "valueHex": "a808"
+        },
+        {
+          "type": 9,
+          "valueHex": "a909"
+        },
+        {
+          "type": 10,
+          "valueHex": "aa0a"
+        }
+      ],
+      "file": "bin/valid/welcome_ten_extensions.bin",
+      "header": {
+        "command": 2,
+        "correlation": "10",
+        "flags": 0,
+        "ingestNs": "0",
+        "major": 1,
+        "sourceOffset": "0",
+        "subHandle": 0,
+        "topicHandle": 0,
+        "totalLen": 189
+      },
+      "id": "welcome_ten_extensions",
+      "payload": {
+        "limits": {
+          "maxFrameBytes": 1048576
+        },
+        "op": "WELCOME",
+        "sessionId": "ten-ext",
+        "version": 1
+      },
+      "payloadWire": "{\"op\":\"WELCOME\",\"version\":1,\"sessionId\":\"ten-ext\",\"limits\":{\"maxFrameBytes\":1048576}}"
+    },
+    {
+      "expect": "complete",
+      "file": "bin/valid/concat_two_mixed_extensions.bin",
+      "frameDetails": [
+        {
+          "expect": "complete",
+          "extensions": [
+            {
+              "type": 1,
+              "valueHex": "01"
+            }
+          ],
+          "file": "bin/valid/_a.bin",
+          "header": {
+            "command": 2,
+            "correlation": "1",
+            "flags": 0,
+            "ingestNs": "0",
+            "major": 1,
+            "sourceOffset": "0",
+            "subHandle": 0,
+            "topicHandle": 0,
+            "totalLen": 132
+          },
+          "id": "_a",
+          "payload": {
+            "limits": {
+              "maxFrameBytes": 4096
+            },
+            "op": "WELCOME",
+            "sessionId": "concat-a",
+            "version": 1
+          },
+          "payloadWire": "{\"op\":\"WELCOME\",\"version\":1,\"sessionId\":\"concat-a\",\"limits\":{\"maxFrameBytes\":4096}}"
+        },
+        {
+          "expect": "complete",
+          "extensions": [
+            {
+              "type": 2,
+              "valueHex": "0203"
+            },
+            {
+              "type": 32770,
+              "valueHex": "73696e676c652d62"
+            }
+          ],
+          "file": "bin/valid/_b.bin",
+          "header": {
+            "command": 2,
+            "correlation": "2",
+            "flags": 0,
+            "ingestNs": "0",
+            "major": 1,
+            "sourceOffset": "0",
+            "subHandle": 0,
+            "topicHandle": 0,
+            "totalLen": 145
+          },
+          "id": "_b",
+          "payload": {
+            "limits": {
+              "maxFrameBytes": 8192
+            },
+            "op": "WELCOME",
+            "sessionId": "concat-b",
+            "version": 1
+          },
+          "payloadWire": "{\"op\":\"WELCOME\",\"version\":1,\"sessionId\":\"concat-b\",\"limits\":{\"maxFrameBytes\":8192}}"
+        }
+      ],
+      "frames": 2,
+      "id": "concat_two_mixed_extensions"
+    },
+    {
+      "expect": "complete",
+      "extensions": [],
+      "file": "bin/valid/publish_nested_49_keys.bin",
+      "header": {
+        "command": 10,
+        "correlation": "50",
+        "flags": 0,
+        "ingestNs": "0",
+        "major": 1,
+        "sourceOffset": "0",
+        "subHandle": 0,
+        "topicHandle": 0,
+        "totalLen": 626
+      },
+      "id": "publish_nested_49_keys",
+      "payload": {
+        "data": {
+          "k0": "0",
+          "k1": "1",
+          "k10": "10",
+          "k11": "11",
+          "k12": "12",
+          "k13": "13",
+          "k14": "14",
+          "k15": "15",
+          "k16": "16",
+          "k17": "17",
+          "k18": "18",
+          "k19": "19",
+          "k2": "2",
+          "k20": "20",
+          "k21": "21",
+          "k22": "22",
+          "k23": "23",
+          "k24": "24",
+          "k25": "25",
+          "k26": "26",
+          "k27": "27",
+          "k28": "28",
+          "k29": "29",
+          "k3": "3",
+          "k30": "30",
+          "k31": "31",
+          "k32": "32",
+          "k33": "33",
+          "k34": "34",
+          "k35": "35",
+          "k36": "36",
+          "k37": "37",
+          "k38": "38",
+          "k39": "39",
+          "k4": "4",
+          "k40": "40",
+          "k41": "41",
+          "k42": "42",
+          "k43": "43",
+          "k44": "44",
+          "k45": "45",
+          "k46": "46",
+          "k47": "47",
+          "k48": "48",
+          "k5": "5",
+          "k6": "6",
+          "k7": "7",
+          "k8": "8",
+          "k9": "9"
+        },
+        "key": "k",
+        "op": "PUBLISH",
+        "rid": "many",
+        "topic": "bulk"
+      },
+      "payloadWire": "{\"op\":\"PUBLISH\",\"rid\":\"many\",\"topic\":\"bulk\",\"key\":\"k\",\"data\":{\"k0\":\"0\",\"k1\":\"1\",\"k2\":\"2\",\"k3\":\"3\",\"k4\":\"4\",\"k5\":\"5\",\"k6\":\"6\",\"k7\":\"7\",\"k8\":\"8\",\"k9\":\"9\",\"k10\":\"10\",\"k11\":\"11\",\"k12\":\"12\",\"k13\":\"13\",\"k14\":\"14\",\"k15\":\"15\",\"k16\":\"16\",\"k17\":\"17\",\"k18\":\"18\",\"k19\":\"19\",\"k20\":\"20\",\"k21\":\"21\",\"k22\":\"22\",\"k23\":\"23\",\"k24\":\"24\",\"k25\":\"25\",\"k26\":\"26\",\"k27\":\"27\",\"k28\":\"28\",\"k29\":\"29\",\"k30\":\"30\",\"k31\":\"31\",\"k32\":\"32\",\"k33\":\"33\",\"k34\":\"34\",\"k35\":\"35\",\"k36\":\"36\",\"k37\":\"37\",\"k38\":\"38\",\"k39\":\"39\",\"k40\":\"40\",\"k41\":\"41\",\"k42\":\"42\",\"k43\":\"43\",\"k44\":\"44\",\"k45\":\"45\",\"k46\":\"46\",\"k47\":\"47\",\"k48\":\"48\"}}"
+    },
+    {
+      "expect": "complete",
+      "extensions": [],
+      "file": "bin/valid/welcome_top_40_keys.bin",
+      "header": {
+        "command": 2,
+        "correlation": "51",
+        "flags": 0,
+        "ingestNs": "0",
+        "major": 1,
+        "sourceOffset": "0",
+        "subHandle": 0,
+        "topicHandle": 0,
+        "totalLen": 576
+      },
+      "id": "welcome_top_40_keys",
+      "payload": {
+        "extra0": 0,
+        "extra1": 1,
+        "extra10": 10,
+        "extra11": 11,
+        "extra12": 12,
+        "extra13": 13,
+        "extra14": 14,
+        "extra15": 15,
+        "extra16": 16,
+        "extra17": 17,
+        "extra18": 18,
+        "extra19": 19,
+        "extra2": 2,
+        "extra20": 20,
+        "extra21": 21,
+        "extra22": 22,
+        "extra23": 23,
+        "extra24": 24,
+        "extra25": 25,
+        "extra26": 26,
+        "extra27": 27,
+        "extra28": 28,
+        "extra29": 29,
+        "extra3": 3,
+        "extra30": 30,
+        "extra31": 31,
+        "extra32": 32,
+        "extra33": 33,
+        "extra34": 34,
+        "extra35": 35,
+        "extra4": 4,
+        "extra5": 5,
+        "extra6": 6,
+        "extra7": 7,
+        "extra8": 8,
+        "extra9": 9,
+        "limits": {
+          "maxFrameBytes": 4096
+        },
+        "op": "WELCOME",
+        "sessionId": "many-keys",
+        "version": 1
+      },
+      "payloadWire": "{\"op\":\"WELCOME\",\"version\":1,\"sessionId\":\"many-keys\",\"limits\":{\"maxFrameBytes\":4096},\"extra0\":0,\"extra1\":1,\"extra2\":2,\"extra3\":3,\"extra4\":4,\"extra5\":5,\"extra6\":6,\"extra7\":7,\"extra8\":8,\"extra9\":9,\"extra10\":10,\"extra11\":11,\"extra12\":12,\"extra13\":13,\"extra14\":14,\"extra15\":15,\"extra16\":16,\"extra17\":17,\"extra18\":18,\"extra19\":19,\"extra20\":20,\"extra21\":21,\"extra22\":22,\"extra23\":23,\"extra24\":24,\"extra25\":25,\"extra26\":26,\"extra27\":27,\"extra28\":28,\"extra29\":29,\"extra30\":30,\"extra31\":31,\"extra32\":32,\"extra33\":33,\"extra34\":34,\"extra35\":35}"
+    },
+    {
+      "code": "FIELD_BOUNDARY",
+      "expect": "error",
+      "file": "bin/reject/publish_topic_520_chars.bin",
+      "id": "publish_topic_520_chars"
+    },
+    {
+      "code": "FIELD_BOUNDARY",
+      "expect": "error",
+      "file": "bin/reject/publish_empty_rid.bin",
+      "id": "publish_empty_rid"
+    },
+    {
+      "code": "FIELD_BOUNDARY",
+      "expect": "error",
+      "file": "bin/reject/publish_empty_topic.bin",
+      "id": "publish_empty_topic"
+    },
+    {
+      "code": "FIELD_BOUNDARY",
+      "expect": "error",
+      "file": "bin/reject/payload_over_max_bytes.bin",
+      "id": "payload_over_max_bytes"
+    }
+  ],
+  "protocol": "flux.bin.v1",
+  "version": 1
+}
