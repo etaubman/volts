@@ -112,9 +112,13 @@
       stage < 2 ? { key, version, data: image(filled) } : null;
     const allRow = { key, version, data: image(filled) };
     const frames = [];
-    if (stage === 1) {
+    if (stage === 0) {
+      for (const sid of [sidWorking, sidAll]) {
+        frames.push({ ...frame('ROWS', '2', sid), rows: [{ key, version, data: broker.data }] });
+      }
+    } else if (stage === 1) {
       frames.push(change('4', '2', 54000, { working: true, delta, sid: sidWorking }));
-      frames.push(change('4b', '2', 54000, { working: false, delta, sid: sidAll }));
+      frames.push(change('4', '2', 54000, { working: false, delta, sid: sidAll }));
     } else if (stage === 2) {
       frames.push({ ...frame('REMOVE', '5'), p: 0, offset: '3', key, reason: 'FILTER_EXIT' });
       frames.push(change('5', '3', 120000, { working: false, delta, sid: sidAll }));

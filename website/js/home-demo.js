@@ -1,120 +1,84 @@
 (() => {
   'use strict';
   const root = document.querySelector('.home-demo');
-  if (!root || !window.VOLTS_LAB_TRACE) return;
-  const { key, dualDelivery, image } = window.VOLTS_LAB_TRACE;
-  const fmt = n => Number(n).toLocaleString('en-GB');
-  const stages = [
-    { label: 'Published', step: 0 },
-    { label: 'Partial fill', step: 1 },
-    { label: 'Final fill', step: 2 }
-  ];
-  let stage = 0;
-  let showFrames = false;
-  let frameIdx = 0;
-
-  root.innerHTML = `<p class="home-demo-label"><strong>Local simulation</strong> · Order ${key} · ${image(0).symbol} · qty ${fmt(120000)}</p>
-<div class="home-demo-stages" role="group" aria-label="Order lifecycle stage">
-${stages.map((s, i) => `<button type="button" data-stage="${i}">${s.label}</button>`).join('')}
-</div>
-<div class="home-demo-shift">
-  <button type="button" class="home-demo-prior">Previous</button>
-  <button type="button" class="home-demo-reset">Reset</button>
-  <button type="button" class="home-demo-next">Next</button>
-</div>
-<div class="home-demo-grid" aria-live="polite"></div>
-<p class="home-demo-note"></p>
-<label class="home-demo-frames"><input type="checkbox" id="home-demo-frames-toggle"/> Inspect frames</label>
-<div class="home-demo-inspect" hidden>
-  <div class="home-demo-frame-toolbar"><button type="button" class="home-demo-copy">Copy frame</button>
-  <a class="home-demo-lab" href="#lab">Open in playground</a></div>
-  <pre class="home-demo-code" tabindex="0"></pre>
-</div>
-<details class="home-demo-fallback"><summary>Lifecycle table (static)</summary>
-<table><thead><tr><th>Stage</th><th>Broker</th><th>Working orders</th><th>All orders</th></tr></thead>
-<tbody>
-<tr><td>Published</td><td>v1 · 0 filled</td><td>120,000 remaining</td><td>120,000 remaining</td></tr>
-<tr><td>Partial fill</td><td>v2 · 54,000 filled</td><td>66,000 remaining</td><td>66,000 remaining</td></tr>
-<tr><td>Final fill</td><td>v3 · 120,000 filled</td><td>REMOVE · FILTER_EXIT</td><td>Filled · 0 remaining</td></tr>
-</tbody></table>
-</details>`;
-  const live = document.createElement('div');
-  live.className = 'sr-only';
-  live.setAttribute('aria-live', 'polite');
-  live.setAttribute('aria-atomic', 'true');
-  root.prepend(live);
-
-  const grid = root.querySelector('.home-demo-grid');
-  const note = root.querySelector('.home-demo-note');
-  const inspect = root.querySelector('.home-demo-inspect');
-  const code = root.querySelector('.home-demo-code');
-  const prior = root.querySelector('.home-demo-prior');
-  const next = root.querySelector('.home-demo-next');
-  const reset = root.querySelector('.home-demo-reset');
-  const labLink = root.querySelector('.home-demo-lab');
-  const toggle = root.querySelector('#home-demo-frames-toggle');
-
-  function rowView(title, row, empty) {
-    if (!row) return `<section class="home-demo-view"><h3>${title}</h3><p class="home-demo-empty">${empty}</p></section>`;
-    const pct = Math.round((100 * Number(row.data.filled)) / row.data.qty);
-    const rem = row.data.qty - Number(row.data.filled);
-    return `<section class="home-demo-view"><h3>${title}</h3>
-      <p><strong>${row.key}</strong> · ${row.data.symbol} · v${row.version}</p>
-      <p class="home-demo-metrics"><span>${fmt(Number(row.data.filled))} filled</span> · <span>${fmt(rem)} remaining</span></p>
-      <p>${row.data.status} · ${pct}%</p></section>`;
-  }
-
+  const source = window.VOLTS_LAB_TRACE;
+  if (!root || !source) return;
+  const stages = ['Publish', 'Partial fill', 'Final fill'];
+  const names = ['Working orders', 'All orders'];
+  const find = selector => root.querySelector(selector);
+  const fmt = value => Number(value).toLocaleString('en-US');
+  const node = (title, index) => `<button type="button" class="flow-reader" data-reader="${index}" aria-controls="demo-inspector">
+    <span>${title}</span><strong></strong><small></small>
+  </button>`;
+  root.innerHTML = `
+    <div class="flow-title"><strong>One order, two subscriptions</strong><span>Simulation</span></div>
+    <div class="flow-steps" role="group" aria-label="Order lifecycle">
+      ${stages.map((label,i) => `<button type="button" data-stage="${i}">${label}</button>`).join('')}
+    </div>
+    <div class="flow-board">
+      <div class="flow-order">
+        <div><strong>${source.key}</strong> <small>${source.image(0).symbol} · orders</small><b id="demo-version"></b></div>
+        <div class="fill-line"><span></span></div>
+        <div><span id="demo-quantity"></span><strong id="demo-percent"></strong></div>
+      </div>
+      <svg class="flow-fork" viewBox="0 0 400 48" preserveAspectRatio="none" aria-hidden="true">
+        <path d="M200 0V12Q200 24 188 24H112Q100 24 100 36V48"/>
+        <path d="M200 0V12Q200 24 212 24H288Q300 24 300 36V48"/>
+        <circle cx="100" cy="44" r="3"/><circle cx="300" cy="44" r="3"/>
+      </svg>
+      <div class="flow-readers" role="group" aria-label="Inspect a delivery">${names.map(node).join('')}</div>
+    </div>
+    <div class="flow-note" aria-live="polite" aria-atomic="true"></div>
+    <div class="flow-foot">
+      <button type="button" aria-controls="demo-inspector" aria-expanded="false" class="flow-open">Inspect JSON</button>
+      <a href="#lab">Open playground →</a>
+    </div>
+    <div id="demo-inspector" hidden>
+      <div class="codebox"><div><span></span><button class="copy">Copy</button></div>
+        <pre tabindex="0"><code></code></pre></div>
+    </div>`;
+  let stage = 1;
+  let reader = 0;
+  const inspector = find('#demo-inspector');
   function render() {
-    const d = dualDelivery(stage);
-    grid.innerHTML =
-      rowView('Broker state', d.broker, 'No row') +
-      rowView('Working orders subscription', d.workingRow, 'No row · FILTER_EXIT') +
-      rowView('All orders subscription', d.allRow, 'No row');
-    const messages = [
-      `${key} published at version 1 with zero filled and 120,000 shares remaining on all views.`,
-      `Partial fill: version 2 with 54,000 filled and 66,000 remaining. Both subscriptions show the row.`,
-      `Final fill: broker retains version 3 with 120,000 filled. REMOVE applies only to the working-orders subscription; all orders still shows the filled record.`
-    ];
-    note.textContent = messages[stage];
-    live.textContent = stages[stage].label + '. ' + messages[stage];
-    root.querySelectorAll('[data-stage]').forEach((b, i) =>
-      b.setAttribute('aria-pressed', String(i === stage)));
-    prior.disabled = stage === 0;
-    next.disabled = stage === stages.length - 1;
-    if (showFrames) {
-      const frames = dualDelivery(stage).frames;
-      if (!frames.length) {
-        code.textContent = JSON.stringify({
-          op: 'ROWS',
-          note: 'Snapshot image at cut 1 after subscribe — open the playground for the full handshake.',
-          rows: [{ key, version: '1', data: image(0) }]
-        }, null, 2);
-      } else {
-        frameIdx = Math.min(frameIdx, frames.length - 1);
-        code.textContent = JSON.stringify(frames[frameIdx], null, 2);
-      }
-    }
+    const { broker, frames } = source.dualDelivery(stage);
+    const filled = Number(broker.data.filled);
+    const pct = Math.round(100 * filled / broker.data.qty);
+    root.dataset.stageIndex = String(stage);
+    find('#demo-version').textContent = 'v' + broker.version;
+    find('#demo-quantity').textContent = fmt(filled) + ' / ' + fmt(broker.data.qty) + ' filled';
+    find('#demo-percent').textContent = pct + '%';
+    find('.fill-line span').style.width = pct + '%';
+    root.querySelectorAll('[data-stage]').forEach((b,i) => b.setAttribute('aria-pressed',i === stage));
+    root.querySelectorAll('[data-reader]').forEach((b,i) => {
+      const exit = frames[i].op === 'REMOVE';
+      b.setAttribute('aria-pressed', i === reader && !inspector.hidden);
+      b.querySelector('strong').textContent = frames[i].op;
+      b.querySelector('small').textContent = exit ? 'FILTER_EXIT' : broker.data.status;
+      b.classList.toggle('exited', exit);
+    });
+    find('.flow-note').textContent = [
+      'Both snapshots include the new working order. Each reader starts at version 1.',
+      'Both readers see the partial fill. 66,000 shares remain open.',
+      'The order leaves the working set. The broker and the all-orders reader keep the filled row.'
+    ][stage];
+    find('.flow-open').setAttribute('aria-expanded', !inspector.hidden);
+    find('.flow-open').textContent = inspector.hidden ? 'Inspect JSON' : 'Hide JSON';
+    find('.codebox span').textContent = names[reader] + ' · ' + frames[reader].sid;
+    find('code').textContent = JSON.stringify(frames[reader], null, 2);
   }
-
-  function setStage(n) {
-    stage = Math.max(0, Math.min(stages.length - 1, n));
-    frameIdx = 0;
+  root.querySelectorAll('[data-stage]').forEach(b => b.onclick = () => {
+    stage = Number(b.dataset.stage);
     render();
-  }
-
-  root.querySelectorAll('[data-stage]').forEach(b => b.onclick = () => setStage(Number(b.dataset.stage)));
-  prior.onclick = () => setStage(stage - 1);
-  next.onclick = () => setStage(stage + 1);
-  reset.onclick = () => setStage(0);
-  toggle.onchange = () => {
-    showFrames = toggle.checked;
-    inspect.hidden = !showFrames;
+  });
+  root.querySelectorAll('[data-reader]').forEach(b => b.onclick = () => {
+    reader = Number(b.dataset.reader);
+    inspector.hidden = false;
+    render();
+  });
+  find('.flow-open').onclick = () => {
+    inspector.hidden = !inspector.hidden;
     render();
   };
-  root.querySelector('.home-demo-copy').onclick = () => {
-    const frames = dualDelivery(stage).frames;
-    const txt = frames.length ? JSON.stringify(frames[frameIdx], null, 2) : code.textContent;
-    window.guide?.copy(txt);
-  };
-  setStage(0);
+  render();
 })();

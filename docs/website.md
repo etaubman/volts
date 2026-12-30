@@ -28,11 +28,18 @@ The generator replaces only the marked example sections. Deep links use `#exampl
 
 - Maintain the chapter in [index.html](../website/index.html), including navigation, pager and print links. Keep IDs and ordering in sync with [content.js](../website/js/content.js). Use `#chapter` or `#chapter/section` for links.
 - Update the [chapter index](../website/llms.txt) and [full guide](../website/llms-full.txt) in the same change. **Use with AI** copies the local Markdown file. Its shareable URL and starter prompt point to the public site.
-- Keep scripts, images and fonts local. The site saves the theme preference in the browser and has no visitor tracking. The [benchmark data](../website/data/sweep_steps.csv) and broker metrics describe the software.
+- Keep scripts, images and fonts local. The site saves the theme preference in the browser and has no visitor tracking. Navigation also remembers collapsed groups. Keep the guide independent of a running broker.
+
+## Update benchmarks and diagrams
+
+- Start with the [WSL2 report](operations/wsl2-performance.md). Update the overview, Why Volts, Performance, Roadmap and both Markdown exports together. State the receipt level and distinguish measured results, published goals and the experimental subscriber budget. Keep the archived Windows sweep separate.
+- Copy [the sustained trials](operations/sustained-scaling.csv) into [the static directory](../website/data/sustained-scaling.csv). The chart reads the accessible table in `#performance/scaling`. The test recalculates its medians, ranges and limits from the CSV.
+- For [hardware tuning](../website/js/performance.js), check the Bash commands on Linux before publishing. Redetect the allowed sibling groups in the shell that will run the benchmark. Verify the process masks and the actual owner pin results after publishing. [Placement checks](../website/data/placement-checks.csv) are individual command checks. Keep them separate from the three-round subscriber study.
+- Match [diagram paths](../website/js/architecture.js) to the session, topic owner, engine and replication implementations. Keep the home demo and playground on [the same trace](../website/js/lab-trace.js). Confirm the two readers get different events on a final fill.
 
 ## Check the site
 
-The [browser test](../scripts/test-website.mjs) uses the console’s Playwright dependency. It serves files under a simulated subpath, checks navigation and interactive features, compares examples to source and rejects unexpected network requests.
+The [browser test](../scripts/test-website.mjs) uses the console’s Playwright dependency. It serves files under a simulated subpath, follows every guide route, checks local assets and GitHub file paths against the checkout, compares examples to source and rejects unexpected network requests. It also checks responsive layouts, print, chart data and hardware commands.
 
 ```sh
 npm ci --prefix apps/console

@@ -1,0 +1,4 @@
+revision,mode,subscribers,workers_per_process,broker_mask,client_mask,acks,deliveries,ingress_per_s,send_lag_p99_us,pooled_p99_us,worst_p99_us,max_reader_p999_us,broker_cpu_pct,window_blocked_ms,drops,duplicates,gaps,drain_debt,unresolved
+ee42afe,open,10,5,0-27,0-27,6000000,60000000,199999.114,30,242,252,416,436.28,0.0,0,0,0,0,0
+ee42afe,split,10,5,0-13,14-27,6000000,60000000,199999.061,31,248,256,568,434.67,0.0,0,0,0,0,0
+ee42afe,owner,10,5,0-27,0-27,6000000,60000000,199999.118,30,242,250,376,436.98,0.0,0,0,0,0,0

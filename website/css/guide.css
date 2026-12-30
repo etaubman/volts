@@ -3456,77 +3456,11 @@ body[data-page=home] main {
   color: var(--link);
 }
 
-.product-demo-title {
-  font-size: 15px;
-  font-weight: 600;
-  margin-bottom: 12px;
-}
-
 .home-demo {
   border: 1px solid var(--line);
   border-radius: var(--radius);
   padding: 16px;
   background: var(--surface);
-}
-
-.home-demo-stages {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin: 12px 0;
-}
-
-.home-demo-stages button,
-.home-demo-shift button {
-  font-size: 13px;
-  padding: 6px 10px;
-  border-radius: var(--radius);
-  border: 1px solid var(--line);
-  background: var(--panel);
-  transition: border-color 120ms ease, background 120ms ease;
-}
-
-.home-demo-stages button[aria-pressed=true] {
-  border-color: var(--mint);
-  color: var(--mint);
-}
-
-.home-demo-grid {
-  display: grid;
-  gap: 10px;
-  margin: 12px 0;
-}
-
-.home-demo-view {
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  padding: 10px 12px;
-  background: var(--panel);
-}
-
-.home-demo-view h3 {
-  font-size: 13px;
-  color: var(--muted);
-  margin-bottom: 6px;
-}
-
-.home-demo-metrics {
-  font-variant-numeric: tabular-nums;
-}
-
-.home-demo-note {
-  font-size: 14px;
-  color: var(--body);
-}
-
-.product-below {
-  margin-top: clamp(36px, 5vw, 64px);
-  max-width: 72ch;
-}
-
-.product-below h2 {
-  font-size: 22px;
-  margin-bottom: 10px;
 }
 
 .ack-boundary {
@@ -3535,11 +3469,6 @@ body[data-page=home] main {
   padding: 8px 12px;
   margin: 12px 0;
   background: color-mix(in srgb, var(--warn) 8%, var(--surface));
-}
-
-.product-links {
-  margin-top: 16px;
-  padding-left: 1.2em;
 }
 
 .menu-group .menu-toggle {
