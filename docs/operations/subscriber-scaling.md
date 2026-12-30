@@ -2,6 +2,8 @@
 
 A publisher sends one update to every connected subscriber. Measure the cost of increasing the subscriber count while keeping **total ingress at 200,000 writes/s**. A ten-subscriber run therefore requires two million deliveries/s. Use one frozen load generator, four publisher connections, identical worker placement and the same message mix for the entire curve. Run on a quiet host. Record hardware, guest CPU count and memory profile.
 
+[WSL2 results, limitations and proposed budgets](wsl2-performance.md) · [Trial data](sustained-scaling.csv)
+
 ## Reproduce a comparison
 
 Build the candidate broker and stress client in release mode. Retain the previous release broker at a separate path. Use Python 3.11 or later. Choose an unused output directory on the Linux filesystem.

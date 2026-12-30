@@ -95,5 +95,6 @@ Reproducible paired-round benchmark harnesses.
 
 ## Related reading
 
+- [WSL2 measurements and proposed subscriber scaling budgets](docs/operations/wsl2-performance.md)
 - [Performance benchmarks](https://volts.ethantaubman.com/#performance) in the user guide
 - [Requirements](docs/REQUIREMENTS.md) and [engineering addendum](docs/ADDENDUM-01.md) in this repository
