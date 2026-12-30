@@ -68,18 +68,19 @@ impl StrictReceiptQueue {
         !self.runs.is_empty()
     }
 
-    pub fn has_waiting(&self) -> bool {
-        self.runs
-            .front()
-            .is_some_and(|r| classify_pending_run(r) == StrictRunStatus::Waiting)
-    }
-
-    pub fn head_deadline(&self) -> Option<Instant> {
-        self.runs.front().map(|r| r.deadline)
-    }
-
-    pub fn head_lane(&self) -> Option<Arc<DurableLane>> {
-        self.runs.front().map(|r| r.lane.clone())
+    /// Register before reading the watermark. A WAL notification can race a
+    /// select turn or precede registration, and notifications are not a ledger.
+    pub async fn wait_for_head(&self) {
+        let Some(run) = self.runs.front() else {
+            return std::future::pending::<()>().await;
+        };
+        let progress = run.lane.receipt_progress().notified();
+        tokio::pin!(progress);
+        progress.as_mut().enable();
+        if classify_pending_run(run) == StrictRunStatus::Waiting {
+            let wake = run.deadline.min(Instant::now() + Duration::from_millis(50));
+            let _ = tokio::time::timeout_at(wake, progress).await;
+        }
     }
 
     pub fn can_park(&self, run: &PendingStrictRun) -> bool {
@@ -138,16 +139,21 @@ pub(crate) fn apply_strict_floors(run: &mut PendingStrictRun) -> bool {
 }
 
 pub(crate) fn classify_pending_run(run: &PendingStrictRun) -> StrictRunStatus {
-    let mut scratch = PendingStrictRun {
-        results: run.results.clone(),
-        receipt_floors: run.receipt_floors.clone(),
-        lane: run.lane.clone(),
-        install_progress: run.install_progress.clone(),
-        deadline: run.deadline,
-        outcome_bytes: run.outcome_bytes,
-        replicated: run.replicated,
-    };
-    if apply_strict_floors(&mut scratch) {
+    // A readiness check never needs to own, clone or mutate a reply.
+    let mut classifier = HoldReceiptClassifier::new(&run.lane, run.install_progress.clone());
+    let ready = run
+        .receipt_floors
+        .iter()
+        .zip(&run.results)
+        .all(|(floor, (_, result))| {
+            let (Some(required), Ok(ack)) = (floor, result) else {
+                return true;
+            };
+            ack.applied_offset().is_none_or(|offset| {
+                ReceiptLevel::satisfies(classifier.classify(offset), *required)
+            })
+        });
+    if ready {
         StrictRunStatus::Ready
     } else if Instant::now() >= run.deadline {
         StrictRunStatus::TimedOut
@@ -180,27 +186,6 @@ pub(crate) fn finalize_strict_timeouts(
         }
     }
     timeouts
-}
-
-/// Wait on WAL receipt progress, waking periodically before `deadline`.
-pub(crate) async fn wait_receipt_progress(lane: &Arc<DurableLane>, deadline: Instant) {
-    let progress = lane.receipt_progress().notified();
-    tokio::pin!(progress);
-    progress.as_mut().enable();
-    let mut wake = Instant::now() + Duration::from_millis(50);
-    loop {
-        if Instant::now() >= deadline {
-            return;
-        }
-        wake = wake.min(deadline);
-        tokio::select! {
-            biased;
-            _ = &mut progress => return,
-            _ = tokio::time::sleep_until(wake) => {
-                wake = Instant::now() + Duration::from_millis(50);
-            }
-        }
-    }
 }
 
 pub(crate) fn strict_pipeline_eligible(
@@ -238,6 +223,8 @@ pub(crate) fn record_strict_demand_for_run(
         }
     }
     if count > 0 {
+        #[cfg(test)]
+        tests::DEMAND_COUNT.with(|n| n.set(n.get() + count));
         lane.note_strict_receipt_demand(max_offset, count);
     }
 }
@@ -249,6 +236,74 @@ mod tests {
     use crate::durable_lane::DurableLane;
     use crate::engine::Engine;
     use crate::metrics::Counters;
+
+    thread_local! {
+        // Count the requests submitted to the lane independently of fsync timing.
+        pub(super) static DEMAND_COUNT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn strict_over_cap_run_registers_each_durable_write_once() {
+        use crate::config::BrokerConfig;
+        use crate::server::BrokerRuntime;
+        use futures_util::{SinkExt, StreamExt};
+        use serde_json::{json, Value};
+        use std::sync::atomic::AtomicBool;
+        use tokio_tungstenite::tungstenite::Message;
+
+        let dir = tempfile::tempdir().unwrap();
+        let broker = BrokerRuntime::new(BrokerConfig {
+            data_dir: Some(dir.path().to_path_buf()),
+            ..BrokerConfig::default()
+        })
+        .unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}/v1/ws", listener.local_addr().unwrap());
+        let state = broker.app_state(Arc::new(AtomicBool::new(true)), None);
+        let server = tokio::spawn(async move { broker.run_ws_on(listener, state).await });
+        let (mut ws, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+        let hello =
+            json!({"op":"HELLO","rid":"h","versions":[1],"capabilities":["strict_receipt"]});
+        ws.send(Message::Text(hello.to_string())).await.unwrap();
+        assert!(strict_pipeline_eligible(true, true, false, false));
+        // One ordinary parked run and one two-entry run above the queue byte
+        // cap. Each individual payload remains within the protocol limit.
+        for (count, size) in [(1, 8), (2, 132 * 1024)] {
+            let entries: Vec<_> = (0..count)
+                .map(|i| {
+                    json!({"op":"PUBLISH","topic":"orders","rid":format!("p{i}"),
+                        "key":format!("k{i}"),"receipt":"DURABLE","data":{"pad":"x".repeat(size)}})
+                })
+                .collect();
+            let batch = json!({"op":"BATCH","rid":"batch","entries":entries}).to_string();
+            assert_eq!(batch.len() > StrictReceiptQueue::max_bytes(), count == 2);
+            DEMAND_COUNT.with(|n| n.set(0));
+            ws.send(Message::Text(batch)).await.unwrap();
+            tokio::time::timeout(Duration::from_secs(10), async {
+                let mut seen = 0;
+                loop {
+                    let text = ws.next().await.unwrap().unwrap().into_text().unwrap();
+                    let msg: Value = serde_json::from_str(&text).unwrap();
+                    if msg["op"] == "HEARTBEAT" || msg["op"] == "WELCOME" {
+                        continue;
+                    }
+                    assert_eq!(msg["op"], "ACK", "{msg}");
+                    if msg["rid"] == "batch" {
+                        assert_eq!(msg["level"], "RECEIVED", "{msg}");
+                        break;
+                    }
+                    assert_eq!(msg["rid"], format!("p{seen}"));
+                    assert_eq!(msg["achieved"], "DURABLE", "{msg}");
+                    seen += 1;
+                }
+                assert_eq!(seen, count);
+            })
+            .await
+            .expect("durable replies before the batch receipt");
+            assert_eq!(DEMAND_COUNT.with(std::cell::Cell::get), count);
+        }
+        server.abort();
+    }
 
     fn lane_engine(dir: &std::path::Path) -> (Engine, Arc<DurableLane>) {
         let mut eng = Engine::new(
@@ -263,6 +318,47 @@ mod tests {
         let lane = DurableLane::open(dir, "g", 1 << 20).unwrap();
         eng.attach_durable(lane.clone());
         (eng, lane)
+    }
+
+    #[tokio::test]
+    async fn already_ready_head_needs_no_new_wal_notification() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut engine, lane) = lane_engine(dir.path());
+        engine.begin_wal_batch();
+        engine
+            .publish(
+                "k".into(),
+                Some(serde_json::json!({"i":1})),
+                false,
+                None,
+                "a",
+            )
+            .unwrap();
+        let install_progress = engine
+            .end_wal_batch()
+            .unwrap()
+            .finish()
+            .await
+            .unwrap()
+            .unwrap();
+        lane.complete_wal_sync(1, Ok(()));
+        let mut q = StrictReceiptQueue::new();
+        q.park(PendingStrictRun {
+            results: vec![(
+                "a".into(),
+                Ok(Ack::new(AckLevel::Applied, 1, ReceiptLevel::Written)),
+            )],
+            receipt_floors: vec![Some(ReceiptLevel::Durable)],
+            lane,
+            install_progress,
+            deadline: Instant::now() + Duration::from_secs(30),
+            outcome_bytes: 64,
+            replicated: false,
+        });
+        use futures_util::FutureExt;
+        assert!(q.peek_front_status() == Some(StrictRunStatus::Ready));
+        assert!(q.wait_for_head().now_or_never().is_some());
+        assert!(q.has_pending());
     }
 
     #[test]

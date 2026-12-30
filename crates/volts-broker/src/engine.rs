@@ -30,8 +30,8 @@ use crate::conflation::Conflator;
 use crate::doc::{self, apply_row_fields, IndexTouch, Prior, StoredDoc};
 use crate::durable_lane::DurableLane;
 use crate::frame::{
-    delta_body_raw, json_string, key_json_wire, remove_body, shared_u64_digits, splice,
-    upsert_body, upsert_body_raw, ChangeBody, LazyChecksum, OutFrame, SubscriptionWireIdentity,
+    delta_body_raw, json_string, remove_body, shared_u64_digits, splice, upsert_body,
+    upsert_body_raw, ChangeBody, LazyChecksum, OutFrame, SubscriptionWireIdentity,
 };
 use crate::join_feed::{FeedCursor, FeedDelta, JoinFeed};
 use crate::metrics::Counters;
@@ -68,7 +68,7 @@ mod replay_reference;
 mod replay_trace;
 #[cfg(test)]
 mod replay_wire;
-use crate::frame::JsonKeyEscapeBuf;
+mod wire_fanout;
 use crate::view_filter;
 use crate::viewport::SharedViewportIndex;
 use crate::wire_conflation::{change_is_critical, ConflationScope};
@@ -752,7 +752,7 @@ fn replay_page(
     Ok(())
 }
 
-/// Payloads smaller than this are merged under the engine lock only (I5).
+/// Lower bound for the wide candidate path (I5).
 pub(crate) const WIDE_REPLACE_MIN_BYTES: usize = 256;
 /// Upper bound for speculative wide full-row encoding (I5).
 pub(crate) const WIDE_REPLACE_MAX_BYTES: usize = 64 * 1024;
@@ -865,11 +865,43 @@ fn merged_row_below_wide_min(
     estimated_merged_row_json_len(key, row, body) < WIDE_REPLACE_MIN_BYTES
 }
 
-/// Normalize+encode done before the topic lock for a wide full-row replacement.
-#[derive(Debug, Clone)]
-pub(crate) struct WideReplaceCandidate {
-    pub(crate) fields: serde_json::Map<String, Value>,
-    pub(crate) doc: StoredDoc,
+/// Candidate text is charged to the lane until the owner consumes the run.
+#[derive(Debug)]
+enum EncodedReplace {
+    Wide {
+        fields: serde_json::Map<String, Value>,
+        doc: StoredDoc,
+    },
+    // Owns the original map. Only an unconditional replace can take this path.
+    Compact(StoredDoc),
+}
+
+/// Move destruction of small superseded JSON objects off the serial commit
+/// path. The reply itself owns the references until its receiver takes them.
+/// A stopped receiver cannot accumulate unbounded work. Across this process
+/// at most 128 replies can retain 64 objects each, each at most 256 JSON bytes.
+/// If the budget is busy, destroy in place without waiting for any consumer.
+#[derive(Default)]
+pub(crate) struct RetiredValues {
+    values: Vec<Arc<Value>>,
+    permit: Option<tokio::sync::SemaphorePermit<'static>>,
+}
+
+impl RetiredValues {
+    fn retire(&mut self, old: StoredDoc) {
+        static REPLIES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(128);
+        if old.text.len() > 256 || self.values.len() >= 64 {
+            return;
+        }
+        if self.permit.is_none() {
+            let Ok(permit) = REPLIES.try_acquire() else {
+                return;
+            };
+            self.permit = Some(permit);
+            self.values.reserve_exact(64);
+        }
+        self.values.push(old.value);
+    }
 }
 
 /// A client write checked and shaped before the topic is locked for it.
@@ -878,7 +910,7 @@ pub struct PreparedWrite {
     mutation: StateMutation,
     data: Option<Value>,
     expiration: Option<Duration>,
-    wide_preencode: Option<WideReplaceCandidate>,
+    encoded: Option<EncodedReplace>,
 }
 
 impl PreparedWrite {
@@ -921,7 +953,7 @@ impl PreparedWrite {
             mutation,
             data,
             expiration,
-            wide_preencode: None,
+            encoded: None,
         })
     }
 
@@ -948,14 +980,14 @@ impl PreparedWrite {
             mutation,
             data: None,
             expiration: None,
-            wide_preencode: None,
+            encoded: None,
         }
     }
 
     /// Speculatively normalize and encode a wide full-row replacement (I5). Patches,
     /// deletes, and non-object payloads are ignored. Returns charged candidate bytes.
     pub(crate) fn speculate_wide_replace(&mut self) -> usize {
-        if self.wide_preencode.is_some() {
+        if self.encoded.is_some() {
             return 0;
         }
         let row = match &self.mutation {
@@ -987,23 +1019,45 @@ impl PreparedWrite {
         }
         let doc = StoredDoc::restored(Value::Object(fields.clone()), encoded.into());
         let charged = doc.text.len();
-        self.wide_preencode = Some(WideReplaceCandidate { fields, doc });
+        self.encoded = Some(EncodedReplace::Wide { fields, doc });
         charged
     }
 
     pub(crate) fn clear_wide_preencode(&mut self) {
-        self.wide_preencode = None;
+        self.encoded = None;
     }
 
     pub(crate) fn wide_preencode_charge(&self) -> usize {
-        self.wide_preencode
+        self.encoded
             .as_ref()
-            .map(|c| c.doc.text.len())
+            .map(|c| match c {
+                EncodedReplace::Compact(doc) | EncodedReplace::Wide { doc, .. } => doc.text.len(),
+            })
             .unwrap_or(0)
     }
 
-    fn take_wide_preencode(&mut self) -> Option<WideReplaceCandidate> {
-        self.wide_preencode.take()
+    /// Move the publisher's object into the same normalized representation
+    /// used by merge. The owner alone can determine coverage at commit time.
+    pub(crate) fn encode_compact(&mut self, limit: usize, shape: &doc::CompactFields) -> usize {
+        let StateMutation::Replace(row) = &self.mutation else {
+            return 0;
+        };
+        if self.encoded.is_some() || !matches!(self.data, Some(Value::Object(_))) {
+            return 0;
+        }
+        let Some(Value::Object(mut fields)) = self.data.take() else {
+            unreachable!()
+        };
+        apply_row_fields(&mut fields, &row.key, row);
+        let mut doc = StoredDoc::encode(fields);
+        let len = doc.text.len();
+        if len > limit {
+            self.data = Some(Arc::unwrap_or_clone(doc.value));
+            return 0;
+        }
+        doc.mark_fields(shape);
+        self.encoded = Some(EncodedReplace::Compact(doc));
+        len
     }
 
     pub(crate) fn i5_may_speculate(&self) -> bool {
@@ -1034,9 +1088,9 @@ fn try_consume_wide_replace(
     row: &OrderRow,
     prev: Option<StoredDoc>,
     data: Option<&Value>,
-    candidate: Option<WideReplaceCandidate>,
+    candidate: Option<EncodedReplace>,
 ) -> Result<(StoredDoc, Prior), Option<StoredDoc>> {
-    let Some(cand) = candidate else {
+    let Some(EncodedReplace::Wide { fields, doc }) = candidate else {
         return Err(prev);
     };
     let Some(Value::Object(body)) = data else {
@@ -1044,15 +1098,15 @@ fn try_consume_wide_replace(
     };
     let mut expected = body.clone();
     apply_row_fields(&mut expected, &row.key, row);
-    if expected != cand.fields {
+    if expected != fields {
         return Err(prev);
     }
     let prior = match prev {
         None => Prior::Absent,
-        Some(p) if full_row_coverage(&p, &cand.fields) => Prior::Whole(p),
+        Some(p) if full_row_coverage(&p, &fields) => Prior::Whole(p),
         Some(p) => return Err(Some(p)),
     };
-    Ok((cand.doc, prior))
+    Ok((doc, prior))
 }
 
 /// A snapshot row's `data`.
@@ -1163,18 +1217,33 @@ impl PendingFrame {
         }
     }
 
-    /// Render a direct replay slice into `out` (session task only).
-    pub(crate) fn emit_direct_replay(self, out: &mut crate::ws_io::WsOut) {
-        let PendingFrame::DirectReplay {
+    pub(crate) fn logical_frames(&self) -> u64 {
+        match self {
+            Self::DirectReplay { entries, .. } => entries.len() as u64,
+            _ => 1,
+        }
+    }
+
+    /// Encode at most the remaining writer budget, keeping the rest detached
+    /// across a flush. The caller never holds the engine lock here.
+    pub(crate) fn write_pending(&mut self, out: &mut crate::ws_io::WsOut, limit: usize) -> bool {
+        let Self::DirectReplay {
             wire,
             start_dseq,
             batch,
             entries,
         } = self
         else {
-            panic!("not a direct replay frame");
+            unreachable!("only direct replay has a cursor")
         };
-        emit_upsert_slice(out, &wire, start_dseq, &batch, entries);
+        for i in entries.by_ref() {
+            emit_upsert_slice(out, wire, *start_dseq, batch, i..i + 1);
+            *start_dseq += 1;
+            if out.buffered_bytes() >= limit {
+                return entries.start == entries.end;
+            }
+        }
+        true
     }
 }
 
@@ -1681,6 +1750,7 @@ pub struct Engine {
     wal_batch: bool,
     /// Wire batch lanes touched during the open WAL hold (flushed in [`Engine::end_wal_batch`]).
     hold_wire_lanes: Vec<Arc<crate::subscriber_delivery::WireQueueLane>>,
+    wire_fanout: wire_fanout::WireFanout,
     /// See [`Engine::wal_sync_behind`].
     wal_behind: bool,
     /// WAL installs deferred from [`Self::tick`] expiry batches (completed in order).
@@ -1689,8 +1759,7 @@ pub struct Engine {
     commit_times: CommitTimes,
     /// Latest delivered document per live key, shared with snapshot frames.
     payloads: HashMap<Arc<str>, StoredDoc>,
-    /// One canonical `Arc` handle per live SOW key (shared with snapshots and held changes).
-    key_handles: HashMap<Arc<str>, ()>,
+    spare_row: Option<OrderRow>,
     sow_index: SowIndexes,
     expiry: ExpiryTimers,
     /// Bumped whenever the topic state is replaced wholesale (snapshot install, generation
@@ -1821,11 +1890,12 @@ impl Engine {
             replay_page_bytes: REPLAY_PAGE_BYTES,
             wal_batch: false,
             hold_wire_lanes: Vec::new(),
+            wire_fanout: wire_fanout::WireFanout::default(),
             wal_behind: false,
             pending_wal_installs: Vec::new(),
             commit_times: CommitTimes::default(),
             payloads: HashMap::new(),
-            key_handles: HashMap::new(),
+            spare_row: None,
             sow_index: SowIndexes::default(),
             expiry: ExpiryTimers::default(),
             state_epoch: 0,
@@ -2109,8 +2179,7 @@ impl Engine {
                 .collect()
         };
         for (key, doc) in restored {
-            let handle = self.key_handle(&key);
-            self.payloads.insert(handle, doc);
+            self.payloads.insert(Arc::from(key), doc);
         }
         let (now, now_ns) = (Instant::now(), DurableLane::now_ns());
         let store = self.state.inner();
@@ -2161,6 +2230,8 @@ impl Engine {
                     "delivered": slot.dseq,
                     "queueDepth": depth,
                     "queueCapacity": capacity,
+                    "sessionRingActive": slot.sink.as_ref().and_then(DeliverySink::wire_queue_lane)
+                        .is_some_and(|lane| lane.uses_ring_handoff() && lane.session_ring_producer_active()),
                     "dropped": slot.dropped,
                     "coalescedQuotes": slot.slow.coalesced,
                     "slowClient": {
@@ -2669,7 +2740,6 @@ impl Engine {
         self.pending_sinks.clear();
         self.router.clear();
         self.payloads.clear();
-        self.key_handles.clear();
         self.sow_index.clear();
         self.expiry_clear();
         self.commit_times.clear();
@@ -2768,21 +2838,6 @@ impl Engine {
     pub(crate) fn stored_doc(&self, key: &str) -> Option<(&Value, &str)> {
         let doc = self.payloads.get(key)?;
         Some((&doc.value, &doc.text))
-    }
-
-    /// Canonical shared handle for a SOW key (one allocation per distinct key).
-    fn key_handle(&mut self, key: &str) -> Arc<str> {
-        if let Some(handle) = self.key_handles.get_key_value(key) {
-            return handle.0.clone();
-        }
-        let handle: Arc<str> = Arc::from(key);
-        self.key_handles.insert(handle.clone(), ());
-        handle
-    }
-
-    #[cfg(test)]
-    fn key_handle_count(&self) -> usize {
-        self.key_handles.len()
     }
 
     pub fn payload_cache_len(&self) -> usize {
@@ -2948,6 +3003,9 @@ impl Engine {
             more |= sent > 0 && slot.conflate.as_ref().is_some_and(|c| c.is_closed());
             if slot.slow.backlog_len() > 0 {
                 if let Some(sink) = slot.sink.as_ref() {
+                    // A timer may move the last partial batch with no later
+                    // publish to seal it. Include this lane in Delivery::drop.
+                    delivery.note_sink(sink);
                     let budget = DrainBudget {
                         max_frames: frames_left,
                         max_bytes: bytes_left,
@@ -3005,7 +3063,7 @@ impl Engine {
                 key,
                 scheduled_version: version,
             };
-            let expired = self.commit_mutation(offset, expire, None, None, None, None, None);
+            let expired = self.commit_mutation(offset, expire, None, None, None, None, None, None);
             if expired.is_ok() && self.state.committed_offset() >= offset {
                 self.counters.expired.fetch_add(1, Ordering::Relaxed);
                 self.expired += 1;
@@ -3507,6 +3565,23 @@ impl Engine {
         scan: &mut SnapshotScan,
         max_keys: usize,
     ) -> Result<(Vec<PendingFrame>, bool), VoltsError> {
+        self.snapshot_step_impl::<false>(scan, max_keys)
+    }
+
+    /// Only WebSocket sessions can consume slices of logical frames.
+    pub(crate) fn session_step(
+        &mut self,
+        scan: &mut SnapshotScan,
+        max_keys: usize,
+    ) -> Result<(Vec<PendingFrame>, bool), VoltsError> {
+        self.snapshot_step_impl::<true>(scan, max_keys)
+    }
+
+    fn snapshot_step_impl<const GROUP: bool>(
+        &mut self,
+        scan: &mut SnapshotScan,
+        max_keys: usize,
+    ) -> Result<(Vec<PendingFrame>, bool), VoltsError> {
         let max_keys = max_keys.max(1);
         let idx = self
             .slot_by_sid
@@ -3559,7 +3634,7 @@ impl Engine {
             ScanKind::Sow(rows) => self.sow_step(idx, rows, max_keys),
             ScanKind::Indexed { rows, keys } => self.indexed_step(idx, rows, keys, max_keys),
             ScanKind::Replay { cursor, emitted } => {
-                match self.replay_step(idx, cursor, emitted, scan.cut, max_keys) {
+                match self.replay_step::<GROUP>(idx, cursor, emitted, scan.cut, max_keys) {
                     Ok(step) => step,
                     Err(e) => {
                         if let Some(epoch) = self.slots[idx].as_ref().map(|s| s.epoch) {
@@ -3571,9 +3646,10 @@ impl Engine {
             }
         };
         if !done {
-            self.counters
-                .eligible
-                .fetch_add(frames.len() as u64, Ordering::Relaxed);
+            self.counters.eligible.fetch_add(
+                frames.iter().map(PendingFrame::logical_frames).sum(),
+                Ordering::Relaxed,
+            );
             return Ok((frames, false));
         }
         let slot = self.slots[idx].as_mut().expect("checked slot");
@@ -3599,9 +3675,10 @@ impl Engine {
         }
         slot.dseq = dseq;
         self.start_catchup(idx);
-        self.counters
-            .eligible
-            .fetch_add(frames.len() as u64, Ordering::Relaxed);
+        self.counters.eligible.fetch_add(
+            frames.iter().map(PendingFrame::logical_frames).sum(),
+            Ordering::Relaxed,
+        );
         Ok((frames, true))
     }
 
@@ -3803,7 +3880,7 @@ impl Engine {
     /// read from the WAL, a page per step, unless the caller has done so
     /// ([`Engine::take_replay_page`]); a volatile topic fails retryably with
     /// `CURSOR_EXPIRED` instead.
-    fn replay_step(
+    fn replay_step<const GROUP: bool>(
         &mut self,
         idx: usize,
         cursor: &mut ReplayCursor,
@@ -3874,14 +3951,23 @@ impl Engine {
                         }
                         DirectReplayDrainStep::UpsertSlice { batch, entries } => {
                             let count = entries.len();
-                            for i in 0..count {
-                                let idx = entries.start + i;
+                            if GROUP {
                                 frames.push(PendingFrame::DirectReplay {
                                     wire: slot.wire.clone(),
-                                    start_dseq: dseq + i as u64,
-                                    batch: batch.clone(),
-                                    entries: idx..idx + 1,
+                                    start_dseq: dseq,
+                                    batch,
+                                    entries,
                                 });
+                            } else {
+                                for i in 0..count {
+                                    let idx = entries.start + i;
+                                    frames.push(PendingFrame::DirectReplay {
+                                        wire: slot.wire.clone(),
+                                        start_dseq: dseq + i as u64,
+                                        batch: batch.clone(),
+                                        entries: idx..idx + 1,
+                                    });
+                                }
                             }
                             dseq += count as u64;
                             *emitted += count;
@@ -3990,7 +4076,6 @@ impl Engine {
             }
             if cursor.memory_fast_active(&filter, slot_delta, slot_select.is_some()) {
                 let scan_cap = 1.max(budget.min(MEMORY_REPLAY_SCAN_CHUNK));
-                let mut key_buf = JsonKeyEscapeBuf::new();
                 let used_direct = direct_range_replay_enabled()
                     && capture_direct_batch(
                         log,
@@ -3998,7 +4083,6 @@ impl Engine {
                         cursor.through,
                         cut,
                         scan_cap,
-                        &mut key_buf,
                     )
                     .map(|chunk| {
                         cursor.through = if chunk.scanned > 0 {
@@ -4221,11 +4305,18 @@ impl Engine {
         write: PreparedWrite,
         producer: Producer<'_>,
     ) -> Result<Ack, VoltsError> {
+        self.write_inner(write, producer, None)
+    }
+
+    fn write_inner(
+        &mut self,
+        write: PreparedWrite,
+        producer: Producer<'_>,
+        retired: Option<&mut RetiredValues>,
+    ) -> Result<Ack, VoltsError> {
         let offset = self.state.committed_offset() + 1;
         let producer_prep =
             producer.map(|_| volts_storage::PreparedProducerWrite::new(&write.mutation));
-        let mut write = write;
-        let wide = write.take_wide_preencode();
         self.commit_mutation(
             offset,
             write.mutation,
@@ -4233,7 +4324,8 @@ impl Engine {
             write.expiration,
             producer,
             producer_prep.as_ref().map(|p| p.digest()),
-            wide,
+            write.encoded,
+            retired,
         )
     }
 
@@ -4246,7 +4338,8 @@ impl Engine {
         expiration: Option<Duration>,
         producer: Producer<'_>,
         precomputed_digest: Option<&str>,
-        wide_preencode: Option<WideReplaceCandidate>,
+        encoded: Option<EncodedReplace>,
+        retired: Option<&mut RetiredValues>,
     ) -> Result<Ack, VoltsError> {
         if self.follower {
             return Err(VoltsError::Coded {
@@ -4304,7 +4397,8 @@ impl Engine {
             producer,
             None,
             journal_digest,
-            wide_preencode,
+            encoded,
+            retired,
         )?;
         if let Some((id, seq, key)) = produced {
             if self.state.committed_offset() == offset {
@@ -4384,6 +4478,7 @@ impl Engine {
             Some(ingest_ns).filter(|t| *t > 0),
             producer.map(|_| producer_digest.as_str()),
             None,
+            None,
         )?;
         if let (Some((id, seq)), Some(key)) = (producer, producer_key.as_deref()) {
             self.producers
@@ -4443,7 +4538,6 @@ impl Engine {
         self.state = OracleState::from_store(store);
         self.prepare_evictions();
         self.payloads.clear();
-        self.key_handles.clear();
         self.live_views = LiveViewStack::default();
         self.view_build = None;
         self.sow_index = SowIndexes::default();
@@ -4464,7 +4558,17 @@ impl Engine {
             let before = self.state.committed_offset();
             let mutation = StateMutation::Evict { key, version };
             if self
-                .commit_one(before + 1, mutation, None, None, None, None, None, None)
+                .commit_one(
+                    before + 1,
+                    mutation,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
                 .is_err()
                 || self.state.committed_offset() == before
             {
@@ -4485,13 +4589,18 @@ impl Engine {
         producer: Producer<'_>,
         commit_ns: Option<u64>,
         journal_request_digest: Option<&str>,
-        wide_preencode: Option<WideReplaceCandidate>,
+        encoded: Option<EncodedReplace>,
+        retired: Option<&mut RetiredValues>,
     ) -> Result<Ack, VoltsError> {
         if self.state.has_applied_offset(offset) {
             self.counters.deduplicated.fetch_add(1, Ordering::Relaxed);
             return Ok(Ack::new(AckLevel::Applied, offset, self.receipt_at(offset)));
         }
-        let Some(prepared) = self.state.inner().try_prepare(&mutation)? else {
+        let Some(prepared) = self
+            .state
+            .inner()
+            .try_prepare_reusing(&mutation, &mut self.spare_row)?
+        else {
             let level = if matches!(
                 mutation,
                 StateMutation::ReplaceIf { .. }
@@ -4506,20 +4615,43 @@ impl Engine {
             let committed = self.state.committed_offset();
             return Ok(Ack::new(level, committed, ReceiptLevel::Applied));
         };
-        let key = match &prepared {
-            PreparedMutation::Replace(row) => self.key_handle(&row.key),
+        // A single lookup recovers both the canonical key and its old document.
+        // Reinsert the same Arc on replacement or WAL rollback.
+        let lookup = match &prepared {
+            PreparedMutation::Replace(row) => &row.key,
             PreparedMutation::Delete { key }
             | PreparedMutation::Expire { key }
-            | PreparedMutation::Evict { key } => self.key_handle(key),
+            | PreparedMutation::Evict { key } => key,
         };
-        let prev = self.payloads.remove(&key);
+        let (key, prev) = match self.payloads.remove_entry(lookup.as_str()) {
+            Some((key, doc)) => (key, Some(doc)),
+            None => (Arc::<str>::from(lookup.as_str()), None),
+        };
+        let mut slot_hint = prev.as_ref().and_then(|doc| doc.slot_hint);
+        let prev_version = prev
+            .as_ref()
+            .and_then(|doc| doc.installed_at)
+            .map_or_else(|| self.state.version_of(&key).unwrap_or(0), |v| v.get());
+        debug_assert_eq!(prev_version, self.state.version_of(&key).unwrap_or(0));
         let (new_doc, prior) = match &prepared {
             PreparedMutation::Replace(row) => {
-                match try_consume_wide_replace(row, prev, data.as_ref(), wide_preencode) {
-                    Ok((new, prior)) => (Some(new), prior),
-                    Err(prev) => {
+                if let Some(EncodedReplace::Compact(doc)) = encoded {
+                    debug_assert!(matches!(mutation, StateMutation::Replace(_)));
+                    if prev.as_ref().is_none_or(|old| doc.covers_previous(old)) {
+                        (Some(doc), prev.map_or(Prior::Absent, Prior::Whole))
+                    } else {
+                        // Another publisher may have added fields after preparation.
+                        let data = Some(Arc::unwrap_or_clone(doc.value));
                         let (new, prior) = doc::merge(key.as_ref(), row, prev, data);
                         (Some(new), prior)
+                    }
+                } else {
+                    match try_consume_wide_replace(row, prev, data.as_ref(), encoded) {
+                        Ok((new, prior)) => (Some(new), prior),
+                        Err(prev) => {
+                            let (new, prior) = doc::merge(key.as_ref(), row, prev, data);
+                            (Some(new), prior)
+                        }
                     }
                 }
             }
@@ -4542,8 +4674,6 @@ impl Engine {
             (None, Prior::Whole(old)) => Some(old.text.clone()),
             (None, _) => None,
         };
-        let prev_version = self.state.version_of(&key).unwrap_or(0);
-
         let now = DurableLane::now_ns();
         let committed_at = commit_ns.unwrap_or(now);
         let mut wal_receipt = None;
@@ -4628,9 +4758,12 @@ impl Engine {
                 _ => self.sow_index.remove(key.as_ref()),
             }
         }
-        self.state
-            .inner_mut()
-            .apply_prepared_for_broker_discarding_event(offset, prepared);
+        self.state.inner_mut().apply_prepared_recycling(
+            offset,
+            prepared,
+            &mut slot_hint,
+            &mut self.spare_row,
+        );
         // The order costs every write, so it is built only once evictions are near, and in
         // steps that end well before the first.
         if !self.state.inner().eviction_order_ready() && self.near_key_cap() {
@@ -4679,16 +4812,19 @@ impl Engine {
                 build.apply(offset, key.as_ref(), trade);
             }
         }
-        if let Some(doc) = new_doc {
-            self.payloads.insert(key.clone(), doc);
-        } else if removed {
-            self.key_handles.remove(&key);
-        }
         match expiration {
             Some(ttl) if !removed => {
                 self.expiry_set(key.as_ref(), Instant::now() + ttl, offset);
             }
             _ => self.expiry_cancel(key.as_ref()),
+        }
+        if let (Some(batch), Prior::Whole(old)) = (retired, prior) {
+            batch.retire(old);
+        }
+        if let Some(mut doc) = new_doc {
+            doc.slot_hint = slot_hint;
+            doc.installed_at = std::num::NonZeroU64::new(offset);
+            self.payloads.insert(key, doc);
         }
         self.counters.committed.fetch_add(1, Ordering::Relaxed);
         note_ai_publish(
@@ -4728,8 +4864,53 @@ impl Engine {
         new_doc: Option<&StoredDoc>,
         prev_version: u64,
     ) {
-        let key_ref = key.clone();
+        if self.wire_fanout.active
+            && !self.viewport_needs_wire_barrier(crate::viewport::global_registry())
+            && self.offer_wire_fanout(offset, key, prepared, new_doc)
+        {
+            return;
+        }
         let key_str = key.as_ref();
+        let row_removed = !matches!(prepared, PreparedMutation::Replace(_));
+        if self.router.is_empty() {
+            self.notify_viewport_commit(key_str, new_doc, row_removed, offset);
+            return;
+        }
+        let direct_live_only = self.resolve_direct_live_only_slot(prepared, new_doc);
+        if let (Some(idx), Some(doc)) = (direct_live_only, new_doc) {
+            if self.shared_fanout.skip_idle_flush() {
+                let slot = self.slots[idx].as_mut().expect("resolved subscription");
+                if slot
+                    .sink
+                    .as_ref()
+                    .is_some_and(|sink| slot.outbound.has_room_reserving(&self.topic_name, sink, 0))
+                {
+                    // A single live match-all subscription has no predicate or
+                    // preimage work. Keep normal credits, tracing and WAL seals.
+                    let mut delivery = Delivery::new(
+                        &self.topic_name,
+                        &self.counters,
+                        self.wal_batch.then_some(&mut self.hold_wire_lanes),
+                        shared_delivery_foreground(),
+                    );
+                    delivery.eligible = 1;
+                    Self::deliver_direct(slot, key, offset, doc, &mut delivery);
+                    let tick = delivery.tick_continuation;
+                    crate::stage_trace::g_note_fan_out_enqueued(
+                        &self.topic_name,
+                        offset,
+                        delivery.enqueued > 0,
+                    );
+                    drop(delivery);
+                    if tick {
+                        self.note_timer_schedule_change();
+                    }
+                    self.notify_viewport_commit(key_str, new_doc, false, offset);
+                    return;
+                }
+            }
+        }
+        let key_ref = key.clone();
         let before = self.state.row(key_str).map(|row| prior.image(row, new_doc));
         let after = match prepared {
             PreparedMutation::Replace(row) => Some(RowDoc {
@@ -4738,11 +4919,6 @@ impl Engine {
             }),
             _ => None,
         };
-        let row_removed = after.is_none();
-        if self.router.is_empty() {
-            self.notify_viewport_commit(key_str, new_doc, row_removed, offset);
-            return;
-        }
         let mut cands = std::mem::take(&mut self.candidates);
         self.router.candidates(
             before.as_ref(),
@@ -4755,11 +4931,6 @@ impl Engine {
             self.notify_viewport_commit(key_str, new_doc, row_removed, offset);
             return;
         }
-        let direct_live_only = if direct_single_reader_wire_enabled() {
-            self.resolve_direct_live_only_slot(prepared, new_doc)
-        } else {
-            None
-        };
         let removal = match prepared {
             PreparedMutation::Replace(_) => RemovalReason::FilterExit,
             PreparedMutation::Delete { .. } => RemovalReason::Delete,
@@ -4784,8 +4955,6 @@ impl Engine {
         let fg = shared_delivery_foreground();
         let mut delivery = Delivery::new(&topic_name, &counters, hold_ref, fg);
         let mut conflation_keys: Option<ConflationKeyCache> = None;
-        let mut direct_live_key_buf = JsonKeyEscapeBuf::new();
-        let mut direct_live_key_json: Option<Arc<[u8]>> = None;
         // Subscriptions with one filter share its evaluation.
         let router = &self.router;
         let amended = prior.amended_keys();
@@ -4834,8 +5003,6 @@ impl Engine {
                     self.snapshot_held_limit,
                     self.snapshot_held_bytes,
                     direct_live_only,
-                    &mut direct_live_key_json,
-                    &mut direct_live_key_buf,
                 );
             }
         }
@@ -4864,6 +5031,30 @@ impl Engine {
             );
         }
         self.notify_viewport_commit(key_str, new_doc, row_removed, offset);
+    }
+
+    fn deliver_direct(
+        slot: &mut SubSlot,
+        key_ref: &Arc<str>,
+        offset: u64,
+        doc: &StoredDoc,
+        delivery: &mut Delivery<'_>,
+    ) {
+        let dseq = slot.dseq;
+        slot.dseq += 1;
+        let frame = OutFrame::direct_live_upsert(
+            slot.wire.clone(),
+            dseq,
+            offset,
+            key_ref.clone(),
+            doc.text.clone(),
+        );
+        deliver(slot, frame, delivery);
+        delivery
+            .counters
+            .direct_single_reader
+            .emitted
+            .fetch_add(1, Ordering::Relaxed);
     }
 
     fn slot_direct_live_upsert_dynamic(slot: &SubSlot, topic_name: &str) -> bool {
@@ -4914,8 +5105,6 @@ impl Engine {
         snapshot_held_limit: usize,
         snapshot_held_bytes: usize,
         direct_live_only: Option<usize>,
-        direct_live_key_json: &mut Option<Arc<[u8]>>,
-        direct_live_key_buf: &mut JsonKeyEscapeBuf,
     ) {
         let Some(slot) = slots[slot_idx].as_mut() else {
             return;
@@ -4972,24 +5161,7 @@ impl Engine {
                 if let Some(sink) = slot.sink.as_ref() {
                     if slot.outbound.has_room_reserving(topic_name, sink, 0) {
                         let doc = new_doc.expect("direct live upsert");
-                        let key_json = direct_live_key_json
-                            .get_or_insert_with(|| key_json_wire(key, direct_live_key_buf));
-                        let dseq = slot.dseq;
-                        slot.dseq += 1;
-                        let frame = OutFrame::direct_live_upsert(
-                            slot.wire.clone(),
-                            dseq,
-                            offset,
-                            key_ref.clone(),
-                            key_json.clone(),
-                            doc.text.clone(),
-                        );
-                        deliver(slot, frame, delivery);
-                        delivery
-                            .counters
-                            .direct_single_reader
-                            .emitted
-                            .fetch_add(1, Ordering::Relaxed);
+                        Self::deliver_direct(slot, key_ref, offset, doc, delivery);
                         return;
                     }
                     delivery
@@ -6511,6 +6683,43 @@ mod tests {
     }
 
     #[test]
+    fn session_ring_tick_seals_the_last_backlogged_frame() {
+        use crate::subscriber_delivery::{
+            WireQueueBatchRx, WireQueueLane, DEFAULT_TOPIC_HOLD_BYTES,
+        };
+        let mut eng = engine(256);
+        let (lane, rx) = WireQueueLane::pair(1, DEFAULT_TOPIC_HOLD_BYTES);
+        lane.set_session_ring_producer(true);
+        let mut batch = WireQueueBatchRx::default();
+        batch.rx = Some(rx);
+        batch.lane = Some(lane.clone());
+        eng.subscribe(
+            "s".into(),
+            Filter::match_all(),
+            SubscribeOptions {
+                snapshot: false,
+                slow_client: SlowClientPolicy::new(SlowClientAction::Disconnect, Some(64)),
+                ..SubscribeOptions::default()
+            },
+            "r",
+            Some(DeliverySink::WireQueue(lane.clone())),
+            None,
+        )
+        .unwrap();
+        for n in 1..=2 {
+            put(&mut eng, &format!("k{n}"), json!({"n": n}), None);
+        }
+        assert_eq!(
+            eng.memory_stats()["subscriptions"][0]["slowClient"]["backlog"],
+            1
+        );
+        assert_eq!(batch.try_recv().expect("first frame").offset(), 1);
+        eng.tick(Instant::now());
+        assert_eq!(batch.try_recv().expect("idle tail").offset(), 2);
+        assert_eq!(lane.logical_depth(), 0);
+    }
+
+    #[test]
     fn wal_batch_hold_flushes_wire_lane_before_end() {
         use crate::durable_lane::DurableLane;
         std::env::set_var("VOLTS_SESSION_BATCH_HANDOFF", "1");
@@ -6710,21 +6919,21 @@ mod tests {
                 .unwrap();
             let _ = drain_wire_lane(&lane, &mut rx);
             assert_eq!(
-                fanout_test_hooks::TRY_EMIT_CAPACITY_PROBES.load(Ordering::Relaxed),
+                fanout_test_hooks::TRY_EMIT_CAPACITY_PROBES.get(),
                 0,
                 "ineligible subscriptions must not probe queue capacity on shared path"
             );
             assert_eq!(
-                fanout_test_hooks::FLUSH_INDEX_COLLECTS.load(Ordering::Relaxed),
+                fanout_test_hooks::FLUSH_INDEX_COLLECTS.get(),
                 0,
                 "idle fanout must skip all-slot index collection"
             );
             assert!(
-                fanout_test_hooks::FLUSH_SWEEP_SKIPS.load(Ordering::Relaxed) >= 1,
+                fanout_test_hooks::FLUSH_SWEEP_SKIPS.get() >= 1,
                 "idle fanout must record at least one skipped sweep"
             );
             assert!(
-                crate::shared_ordered_fanout::FINISH_SCANS.load(Ordering::Relaxed) >= 1,
+                fanout_test_hooks::FINISH_SCANS.get() >= 1,
                 "idle fanout must clear may_have_ranges via finish_flush_sweep"
             );
         });
@@ -6733,11 +6942,7 @@ mod tests {
     fn fanout_eligible_delivery(oracle: bool) -> Vec<FanoutTuple> {
         use crate::shared_ordered_fanout::fanout_test_hooks;
         fanout_test_hooks::reset();
-        if oracle {
-            std::env::set_var("VOLTS_TEST_FANOUT_ALWAYS_SWEEP", "1");
-        } else {
-            std::env::remove_var("VOLTS_TEST_FANOUT_ALWAYS_SWEEP");
-        }
+        fanout_test_hooks::ALWAYS_SWEEP.set(oracle);
         let mut eng = engine(4096);
         let (lane, mut rx) = crate::subscriber_delivery::WireQueueLane::pair(
             128,
@@ -6790,7 +6995,7 @@ mod tests {
             let oracle = fanout_eligible_delivery(true);
             assert_eq!(optimized, oracle);
         });
-        std::env::remove_var("VOLTS_TEST_FANOUT_ALWAYS_SWEEP");
+        crate::shared_ordered_fanout::fanout_test_hooks::ALWAYS_SWEEP.set(false);
     }
 
     #[test]
@@ -8511,9 +8716,8 @@ mod tests {
         }
 
         let mut membership = ReplayMembership::for_subscription(true);
-        let mut key_buf = JsonKeyEscapeBuf::new();
-        let chunk = capture_direct_batch(&log, &mut membership, 2, 4, 2, &mut key_buf)
-            .expect("prefix before patch");
+        let chunk =
+            capture_direct_batch(&log, &mut membership, 2, 4, 2).expect("prefix before patch");
         assert_eq!(chunk.scanned, 1);
         assert_eq!(chunk.through, 3);
         assert_eq!(chunk.items.len(), 1);
@@ -8521,7 +8725,7 @@ mod tests {
             &chunk.items[0],
             direct_replay_batch::DirectReplayItem::Reference("REMOVE", _),
         ));
-        assert!(capture_direct_batch(&log, &mut membership, 3, 4, 2, &mut key_buf).is_none());
+        assert!(capture_direct_batch(&log, &mut membership, 3, 4, 2).is_none());
         assert!(!membership.match_all_remove("A"));
         assert!(membership.match_all_remove("B"));
     }
@@ -10928,17 +11132,69 @@ mod tests {
     }
 
     #[test]
+    fn retired_values_are_bounded_and_release_on_reply_drop() {
+        let mut values = RetiredValues::default();
+        let doc = StoredDoc::restored(json!({}), Arc::from("{}"));
+        let weak = Arc::downgrade(&doc.value);
+        values.retire(doc);
+        let big = json!({"s":"x".repeat(300)});
+        values.retire(StoredDoc::restored(big.clone(), big.to_string().into()));
+        assert_eq!(values.values.len(), 1);
+        for _ in 0..128 {
+            values.retire(StoredDoc::restored(json!({}), Arc::from("{}")));
+        }
+        assert_eq!(values.values.len(), 64);
+        assert!(weak.upgrade().is_some());
+        drop(values);
+        assert!(weak.upgrade().is_none());
+    }
+
+    #[test]
+    fn recovered_docs_resolve_prior_versions_before_reuse() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let mut eng = durable_engine(dir.path(), 1000, 0);
+        put(&mut eng, "a", json!({"original":true}), None);
+        put(&mut eng, "b", json!({"value":22}), None);
+        shut_down(eng);
+        let mut eng = durable_engine(dir.path(), 1000, 0);
+        assert_eq!(eng.payloads["a"].installed_at, None);
+        put(&mut eng, "a", json!({"value":33}), None);
+        assert_eq!(eng.payloads["a"].value["original"], true);
+        let stale =
+            PreparedWrite::publish("a".into(), Some(json!({"value":0})), false, Some(1), None)
+                .unwrap();
+        eng.write(stale, None).unwrap();
+        assert_eq!(eng.committed_offset(), 3);
+        eng.publish("a".into(), None, true, None, "d").unwrap();
+        put(&mut eng, "a", json!({"value":55}), None);
+        put(&mut eng, "b", json!({"value":66}), None);
+        for (offset, previous) in [(3, 1), (4, 3), (5, 0), (6, 2)] {
+            assert_eq!(eng.volatile_log.get(offset).unwrap().prev_version, previous);
+        }
+        assert!(eng.payloads["a"].value.get("original").is_none());
+        shut_down(eng);
+    }
+
+    #[test]
     fn live_keys_share_one_handle_across_repeated_publishes() {
         let mut eng = engine(1_000);
+        let mut original = None;
         for i in 0..8u64 {
             eng.publish("hot".into(), Some(json!({"i": i})), false, None, "p")
                 .unwrap();
+            let (key, doc) = eng.payloads.get_key_value("hot").unwrap();
+            assert!(Arc::ptr_eq(
+                original.get_or_insert_with(|| key.clone()),
+                key
+            ));
+            assert_eq!(doc.installed_at.unwrap().get(), i + 1);
+            assert_eq!(eng.volatile_log.get(i + 1).unwrap().prev_version, i);
         }
-        assert_eq!(eng.key_handle_count(), 1);
+        assert_eq!(eng.payload_cache_len(), 1);
         assert!(eng.payloads.contains_key("hot"));
         eng.publish("hot".into(), None, true, None, "d").unwrap();
         assert!(!eng.payloads.contains_key("hot"));
-        assert_eq!(eng.key_handle_count(), 0);
+        assert_eq!(eng.payload_cache_len(), 0);
     }
 
     #[test]
@@ -11056,7 +11312,7 @@ mod tests {
         for _ in 0..6 {
             put(&mut eng, "hot", json!({"desk": "A"}), None);
         }
-        assert_eq!(eng.key_handle_count(), 1);
+        assert_eq!(eng.payload_cache_len(), 1);
         let upserts: Vec<_> = drain(&mut rx)
             .into_iter()
             .filter(|f| f["op"] == "UPSERT")
@@ -11064,7 +11320,7 @@ mod tests {
         assert_eq!(upserts.len(), 6);
         assert!(upserts.iter().all(|f| f["key"] == "hot"));
         eng.publish("hot".into(), None, true, None, "d").unwrap();
-        assert_eq!(eng.key_handle_count(), 0);
+        assert_eq!(eng.payload_cache_len(), 0);
         assert!(drain(&mut rx)
             .iter()
             .any(|f| f["op"] == "REMOVE" && f["key"] == "hot"));
@@ -11381,6 +11637,45 @@ mod tests {
             let est = estimated_merged_row_json_len("e", &row, &map);
             assert_eq!(est, merged_json_len("e", &map), "target {target}");
         }
+    }
+
+    #[test]
+    fn compact_encoding_matches_plain_wal_across_sparse_and_overlapping_writes() {
+        let trace = |limit: usize| {
+            let tmp = tempfile::TempDir::new().unwrap();
+            let mut eng = durable_engine(tmp.path(), 4, 0);
+            let mut writes = [
+                json!({"qty":1,"old":{"retain":true},"filled":7}),
+                json!({"qty":2,"orderId":"ignored","status":"quoted\"","region":"£"}),
+                json!({"qty":3,"old":null,"filled":"0004","region":"NY"}),
+                json!({"qty":4,"old":false,"filled":null,"region":"GB"}),
+            ]
+            .map(|data| PreparedWrite::publish("k".into(), Some(data), false, None, None).unwrap());
+            let fields = doc::CompactFields::default();
+            for w in &mut writes {
+                if limit > 0 {
+                    assert_eq!(w.encode_compact(limit, &fields) > 0, limit > 1);
+                }
+            }
+            for w in writes {
+                eng.write(w, None).unwrap();
+            }
+            let dir = eng.wal_dir().unwrap();
+            shut_down(eng);
+            wal_applied_doc_texts(&dir)
+        };
+        let plain = trace(0);
+        assert_eq!(plain.len(), 4);
+        assert!(plain[1].contains("retain"));
+        assert_eq!(trace(1024), plain);
+        assert_eq!(trace(1), plain);
+        let mut conditional =
+            PreparedWrite::publish("k".into(), Some(json!({})), false, Some(7), None).unwrap();
+        assert_eq!(
+            conditional.encode_compact(1024, &doc::CompactFields::default()),
+            0
+        );
+        assert_eq!(conditional.data, Some(json!({})));
     }
 
     #[test]

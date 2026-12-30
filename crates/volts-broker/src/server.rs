@@ -172,6 +172,8 @@ pub struct BrokerRuntime {
     pub safety: Arc<crate::safety_gate::SafetyGate>,
     disk_stats: Arc<crate::disk_stats_cache::DiskStatsCache>,
     reloader_started: Arc<AtomicBool>,
+    // Both listeners must see the same topic owners, including in diagnostics.
+    commit_lanes: Arc<TopicCommitLanes>,
 }
 
 impl BrokerRuntime {
@@ -314,6 +316,7 @@ impl BrokerRuntime {
             safety,
             disk_stats,
             reloader_started: Arc::new(AtomicBool::new(false)),
+            commit_lanes: Arc::new(TopicCommitLanes::default()),
             config,
             engine,
             topics,
@@ -461,7 +464,7 @@ impl BrokerRuntime {
             demo,
             safety: self.safety.clone(),
             disk_stats: Arc::clone(&self.disk_stats),
-            commit_lanes: Arc::new(TopicCommitLanes::default()),
+            commit_lanes: Arc::clone(&self.commit_lanes),
             publish_pipeline: {
                 let pipeline = Arc::new(PublishPipelineTelemetry::from_env());
                 pipeline.bind_recording_gate();
@@ -526,6 +529,17 @@ impl BrokerRuntime {
     /// This listener also starts the follower task when replication is configured.
     /// Keep the admin address private. WebSocket TLS applies to the client listener.
     pub async fn run_admin(&self, state: AppState) -> anyhow::Result<()> {
+        let listener = tokio::net::TcpListener::bind(self.config.admin_bind).await?;
+        self.run_admin_on(listener, state).await
+    }
+
+    /// Serve the admin API on a pre-bound private listener, including an
+    /// ephemeral loopback socket for an embedded broker.
+    pub async fn run_admin_on(
+        &self,
+        listener: tokio::net::TcpListener,
+        state: AppState,
+    ) -> anyhow::Result<()> {
         self.ensure_wal_group_commit_flusher();
         self.ensure_checkpoint_scheduler();
         self.ensure_engine_ticker();
@@ -538,8 +552,7 @@ impl BrokerRuntime {
             crate::replication::spawn_follower(state.clone());
         }
         let app = admin_router(state);
-        info!("admin listening on {}", self.config.admin_bind);
-        let listener = tokio::net::TcpListener::bind(self.config.admin_bind).await?;
+        info!("admin listening on {}", listener.local_addr()?);
         // The replication stream sends small frames and waits for replica acks; Nagle plus
         // delayed ACKs would add ~40 ms stalls.
         axum::serve(listener, app)
@@ -1023,7 +1036,16 @@ async fn admin_diagnostics(State(state): State<AppState>) -> Json<Value> {
             "turnMaxBytes": topic_owner_turn_max_bytes(),
             "turnMaxHoldUs": topic_owner_turn_max_hold().as_micros(),
             "postRunYield": topic_owner_post_run_yield(),
+            "scheduling": state.commit_lanes.scheduling(),
+            "spinUs": crate::runtime_tuning::owner_spin().as_micros(),
+            "busyPublishRun": crate::runtime_tuning::busy_run_limit(),
             "pinRequested": topic_owner_pin_enabled(),
+            "wireFanout": {
+                "prefixes": state.counters.wire_fanout.prefixes.load(Ordering::Relaxed),
+                "changes": state.counters.wire_fanout.changes.load(Ordering::Relaxed),
+                "reservedFrames": state.counters.wire_fanout.reserved_frames.load(Ordering::Relaxed),
+                "fallbackFrames": state.counters.wire_fanout.fallback_frames.load(Ordering::Relaxed),
+            },
         }),
         "wave10BackendMonitor": serde_json::to_value(&monitor).unwrap_or(json!({})),
         "directSingleReader": serde_json::to_value(
@@ -1454,8 +1476,9 @@ fn spawn_persist_app_state(state: &AppState) {
     state.persist.request(state);
 }
 
-/// In-memory bookmark replay steps (larger than SOW scan steps to cut p99 tail jitter).
-const MEMORY_REPLAY_STEP_KEYS: usize = 16_384;
+/// Let readers start consuming before the remaining replay is scanned.
+/// Two direct capture chunks fit one turn. No extra wait for a full batch.
+const MEMORY_REPLAY_STEP_KEYS: usize = 512;
 /// Slow-client close: bounded drain per session turn (count, bytes and time).
 const SLOW_CLOSE_DRAIN_FRAMES: usize = 256;
 const SLOW_CLOSE_DRAIN_BYTES: usize = 256 * 1024;
@@ -1512,6 +1535,57 @@ impl Turn {
     }
 }
 
+// Remember a contested drain for four submissions. A single empty pickup
+// between competing publishers must not immediately grow the next burst.
+// The session is the sole writer and uses the hint for this routed topic only.
+struct PublishRunBudget {
+    limit: usize,
+    remaining: u8,
+}
+
+impl Default for PublishRunBudget {
+    fn default() -> Self {
+        Self {
+            limit: MAX_PUBLISH_RUN,
+            remaining: 0,
+        }
+    }
+}
+
+impl PublishRunBudget {
+    fn on_reply(&mut self, contended: bool, preserve: bool) {
+        if preserve {
+            *self = Self::default();
+        } else if contended {
+            self.limit = crate::runtime_tuning::busy_run_limit();
+            self.remaining = 4;
+        } else if self.remaining != 0 {
+            self.remaining -= 1;
+            if self.remaining == 0 {
+                self.limit = MAX_PUBLISH_RUN;
+            }
+        }
+    }
+}
+
+#[test]
+fn publisher_run_hint_expires_and_never_shortens_strict_or_durable_work() {
+    let _guard = crate::runtime_tuning::tuning_env_lock();
+    std::env::set_var("VOLTS_BUSY_PUBLISH_RUN", "13");
+    let mut hint = PublishRunBudget::default();
+    assert_eq!(hint.limit, MAX_PUBLISH_RUN);
+    hint.on_reply(true, false);
+    for _ in 0..4 {
+        assert_eq!(hint.limit, 13);
+        hint.on_reply(false, false);
+    }
+    assert_eq!(hint.limit, MAX_PUBLISH_RUN);
+    hint.on_reply(true, false);
+    hint.on_reply(true, true);
+    assert_eq!(hint.limit, MAX_PUBLISH_RUN);
+    std::env::remove_var("VOLTS_BUSY_PUBLISH_RUN");
+}
+
 struct PublishJob {
     rid: String,
     key: String,
@@ -1564,6 +1638,7 @@ fn commit_hold_byte_cap() -> usize {
 pub(crate) struct CoalescedCommitRun<'a> {
     pub writes: &'a mut Vec<QueuedWriteSlot>,
     pub results: &'a mut Vec<WriteResult>,
+    pub retired: &'a mut crate::engine::RetiredValues,
     /// Index of the next unconsumed write; the `writes` vec stays stationary across holds.
     pub head: &'a mut usize,
 }
@@ -1632,6 +1707,16 @@ pub(crate) async fn commit_coalesced_one_hold(
     replied: &mut [bool],
     scratch: &mut CommitHoldScratch,
 ) -> (bool, Vec<usize>) {
+    commit_hold(engine, runs, replied, scratch, true).await
+}
+
+async fn commit_hold(
+    engine: &SharedEngine,
+    runs: &mut [CoalescedCommitRun<'_>],
+    replied: &mut [bool],
+    scratch: &mut CommitHoldScratch,
+    collect_completed: bool,
+) -> (bool, Vec<usize>) {
     assert_eq!(runs.len(), replied.len());
     let stage_trace = crate::stage_trace::recording_global();
     let hold_byte_cap = commit_hold_byte_cap();
@@ -1639,10 +1724,19 @@ pub(crate) async fn commit_coalesced_one_hold(
     if !runs.iter().any(|r| run_write_pending(r.writes, *r.head)) {
         return (false, Vec::new());
     }
-    scratch.hold_starts.clear();
-    scratch
-        .hold_starts
-        .extend(runs.iter().map(|r| r.results.len()));
+    // The one-run path needs one index and never consumes a completion list.
+    // Keep that index in the future instead of allocating two Vecs per run.
+    let single;
+    let hold_starts: &[usize] = if runs.len() == 1 {
+        single = [runs[0].results.len()];
+        &single
+    } else {
+        scratch.hold_starts.clear();
+        scratch
+            .hold_starts
+            .extend(runs.iter().map(|r| r.results.len()));
+        &scratch.hold_starts
+    };
     scratch.hold_tokens.clear();
     let mut bytes = 0usize;
     let mut writes_in_hold = 0usize;
@@ -1654,6 +1748,7 @@ pub(crate) async fn commit_coalesced_one_hold(
     eng.begin_wal_batch();
     let apply_start = std::time::Instant::now();
     'hold: {
+        let mut owner = eng.owner_delivery();
         for run in runs.iter_mut() {
             while run_write_pending(run.writes, *run.head) {
                 let w = take_run_write(run);
@@ -1670,14 +1765,16 @@ pub(crate) async fn commit_coalesced_one_hold(
                     bytes: write_bytes,
                     ..
                 } = w;
-                run.results
-                    .push((rid, write.and_then(|prep| eng.write(prep, producer))));
+                run.results.push((
+                    rid,
+                    write.and_then(|prep| owner.write_queued(prep, producer, run.retired)),
+                ));
                 bytes += write_bytes;
                 writes_in_hold += 1;
                 if bytes >= hold_byte_cap
                     || writes_in_hold >= hold_write_cap
                     || started.elapsed() >= topic_commit_hold_time()
-                    || eng.wal_sync_behind()
+                    || owner.wal_sync_behind()
                 {
                     break 'hold;
                 }
@@ -1695,7 +1792,7 @@ pub(crate) async fn commit_coalesced_one_hold(
         match install {
             None => Ok(None),
             Some(handle) => Engine::finish_wal_install(handle).await.inspect_err(|e| {
-                for (run, hold_start) in runs.iter_mut().zip(&scratch.hold_starts) {
+                for (run, hold_start) in runs.iter_mut().zip(hold_starts) {
                     for (_, r) in run.results[*hold_start..]
                         .iter_mut()
                         .filter(|(_, r)| r.is_ok())
@@ -1711,7 +1808,7 @@ pub(crate) async fn commit_coalesced_one_hold(
     }
     if let (Some(hub), Some(topic_name)) = (stage_trace, topic_name) {
         let mut tokens = scratch.hold_tokens.iter();
-        for (run, hold_start) in runs.iter().zip(&scratch.hold_starts) {
+        for (run, hold_start) in runs.iter().zip(hold_starts) {
             for (_, result) in &run.results[*hold_start..] {
                 if let Some(token) = tokens.next().and_then(|t| *t) {
                     crate::stage_trace::mark_wal_complete(hub, token);
@@ -1736,7 +1833,7 @@ pub(crate) async fn commit_coalesced_one_hold(
     if let (Some(lane_ref), Some(progress)) = (lane.as_ref(), wal_receipt.as_ref()) {
         let mut classifier =
             crate::durable_lane::HoldReceiptClassifier::new(lane_ref, progress.clone());
-        for (run, hold_start) in runs.iter_mut().zip(&scratch.hold_starts) {
+        for (run, hold_start) in runs.iter_mut().zip(hold_starts) {
             for ack in run.results[*hold_start..]
                 .iter_mut()
                 .filter_map(|(_, r)| r.as_mut().ok())
@@ -1748,7 +1845,7 @@ pub(crate) async fn commit_coalesced_one_hold(
         }
     } else if let Some(lane_ref) = lane.as_ref() {
         let journal = lane_ref.wal_sync_stats();
-        for (run, hold_start) in runs.iter_mut().zip(&scratch.hold_starts) {
+        for (run, hold_start) in runs.iter_mut().zip(hold_starts) {
             for ack in run.results[*hold_start..]
                 .iter_mut()
                 .filter_map(|(_, r)| r.as_mut().ok())
@@ -1771,7 +1868,9 @@ pub(crate) async fn commit_coalesced_one_hold(
         if !run_writes_remaining(run.writes, *run.head) && !replied[i] {
             recycle_completed_run_writes(run.writes, run.head);
             replied[i] = true;
-            completed.push(i);
+            if collect_completed {
+                completed.push(i);
+            }
         }
     }
     shrink_commit_hold_scratch(scratch, runs.len());
@@ -1787,7 +1886,7 @@ pub(crate) async fn commit_coalesced_runs(
     let mut durable = false;
     let mut scratch = CommitHoldScratch::default();
     while runs.iter().any(|r| run_writes_remaining(r.writes, *r.head)) {
-        let (d, _) = commit_coalesced_one_hold(engine, runs, replied, &mut scratch).await;
+        let (d, _) = commit_hold(engine, runs, replied, &mut scratch, false).await;
         durable = d;
     }
     for run in runs.iter_mut() {
@@ -1800,14 +1899,25 @@ pub(crate) async fn commit_coalesced_runs(
 /// journaled. The topic is released, and other writers and readers let in, whenever one hold
 /// reaches [`MAX_HOLD_BYTES`] or [`topic_commit_hold_time`]. The journal write that ends a hold covers
 /// that hold's commits only.
+#[cfg(test)]
 pub(crate) async fn commit_run(
     engine: &SharedEngine,
     writes: &mut Vec<QueuedWriteSlot>,
     results: &mut Vec<WriteResult>,
 ) -> bool {
+    commit_run_for_reply(engine, writes, results, &mut Default::default()).await
+}
+
+pub(crate) async fn commit_run_for_reply(
+    engine: &SharedEngine,
+    writes: &mut Vec<QueuedWriteSlot>,
+    results: &mut Vec<WriteResult>,
+    retired: &mut crate::engine::RetiredValues,
+) -> bool {
     let mut head = 0usize;
     let mut replied = [false];
     let mut slot = [CoalescedCommitRun {
+        retired,
         writes,
         results,
         head: &mut head,
@@ -1862,6 +1972,8 @@ struct Session {
     topic_intern: HashSet<Arc<str>>,
     run_topic: Option<Arc<str>>,
     run_results: Vec<WriteResult>,
+    // Feedback for the most recently routed topic, never an admission credit.
+    run_budget: PublishRunBudget,
     run: Vec<QueuedWriteSlot>,
     pipeline: PipelineSample,
     trace_conn_id: u64,
@@ -2024,6 +2136,7 @@ pub(crate) async fn handle_socket(ws: WsStream, state: AppState) {
         topic_intern: HashSet::new(),
         run_topic: None,
         run_results: Vec::new(),
+        run_budget: PublishRunBudget::default(),
         run: Vec::new(),
         pipeline: PipelineSample::inactive(),
         trace_conn_id,
@@ -2118,26 +2231,17 @@ pub(crate) async fn handle_socket(ws: WsStream, state: AppState) {
                         }
                     }
                 }
-                () = async {
-                    if let (Some(lane), Some(deadline)) = (
-                        s.strict_pending.head_lane(),
-                        s.strict_pending.head_deadline(),
+                () = s.strict_pending.wait_for_head(), if s.strict_pending.has_pending() => {
+                    // Only the ready FIFO prefix can leave the session. Flush it
+                    // here even if the client sends no more requests.
+                    while matches!(
+                        s.strict_pending.peek_front_status(),
+                        Some(crate::strict_receipt::StrictRunStatus::Ready
+                            | crate::strict_receipt::StrictRunStatus::TimedOut)
                     ) {
-                        crate::strict_receipt::wait_receipt_progress(&lane, deadline).await;
-                    } else {
-                        std::future::pending::<()>().await;
+                        s.advance_strict_pending_head().await;
                     }
-                }, if s.strict_pending.has_pending() => {
-                    s.advance_strict_pending_head().await;
-                }
-                _ = async {
-                    if let Some(deadline) = s.strict_pending.head_deadline() {
-                        tokio::time::sleep_until(deadline).await;
-                    } else {
-                        std::future::pending::<()>().await;
-                    }
-                }, if s.strict_pending.has_waiting() => {
-                    s.advance_strict_pending_head().await;
+                    s.flush_ready_replies().await;
                 }
                 msg = s.ws.next(), if !s.strict_pending.is_full() => {
                     if s.inbound_turn(msg).await == Flow::Close {
@@ -2258,8 +2362,7 @@ impl DeliveryRx {
     fn queued_len(&self) -> usize {
         self.critical.len()
             + self.normal.len()
-            + self.batch.channel_len()
-            + self.batch.pending_len()
+            + self.batch.queued_len()
             + usize::from(self.pending_critical.is_some())
             + usize::from(self.pending_normal.is_some())
     }
@@ -2447,7 +2550,7 @@ impl DeliveryRx {
                     Some(f) = self.normal.recv() => return Some(f),
                     item = async {
                         let rx = batch.rx.as_mut().expect("batch active");
-                        rx.recv_item().await
+                        rx.recv_item(batch.lane.as_deref()).await
                     } => match item {
                         Some(item) => {
                             if let Some(f) = batch.ingest_item(item) {
@@ -2662,7 +2765,7 @@ impl Session {
             let mut guard = eng.write().await;
             guard.replace_delivery_sink(sid, DeliverySink::WireQueue(lane.clone()));
         }
-        lane.flush_as_session_ring_producer(true);
+        lane.refill_session_ring();
         if let Some(batch) = &mut self.batch_handoff {
             batch.promoted = true;
         }
@@ -2677,7 +2780,7 @@ impl Session {
         else {
             return;
         };
-        lane.flush_as_session_ring_producer(true);
+        lane.refill_session_ring();
         if let Some(batch) = &mut self.batch_handoff {
             batch.promoted = false;
         }
@@ -2702,6 +2805,7 @@ impl Session {
             self.out.push(frame);
         }
         self.delivery_rx.batch = WireQueueBatchRx::default();
+        self.batch_handoff = None;
         self.flush().await;
     }
 
@@ -3024,7 +3128,7 @@ impl Session {
                 .as_ref()
                 .expect("batch handoff")
                 .lane
-                .flush_as_session_ring_producer(true);
+                .refill_session_ring();
         }
     }
 
@@ -3057,6 +3161,13 @@ impl Session {
         self.flush().await;
     }
 
+    /// Never hold already earned credits behind a later run's owner or WAL.
+    async fn flush_ready_replies(&mut self) {
+        if !self.out.is_empty() {
+            self.flush().await;
+        }
+    }
+
     /// Queue a validated publish; consecutive same-topic publishes from one read burst are
     /// committed under a single write lock by [`Session::flush_publishes`].
     /// Prepare payloads before acquiring the engine lock. Keep a preparation
@@ -3065,9 +3176,17 @@ impl Session {
         self.pipeline.mark(PublishPipelineStage::Preparation);
         if self.run_topic.as_deref() != Some(topic.as_ref()) {
             self.flush_publish_barrier().await;
+            self.flush_ready_replies().await;
+            if self.publish_hot.as_ref().is_none_or(|c| c.topic != topic) {
+                self.run_budget = PublishRunBudget::default();
+            }
             self.run_topic = Some(topic);
-        } else if self.run.len() >= MAX_PUBLISH_RUN {
+        } else if self.run.len() >= self.run_budget.limit {
             self.flush_publishes().await;
+            self.flush_ready_replies().await;
+            // A normal flush takes the previous run's topic. This job starts a
+            // new run even if it is the last publish before the next barrier.
+            self.run_topic = Some(topic);
         }
         let write =
             PreparedWrite::publish(job.key, job.data, job.delete, job.expected, job.expiration);
@@ -3082,8 +3201,10 @@ impl Session {
     }
 
     async fn flush_publish_barrier(&mut self) {
-        self.drain_all_strict_pending().await;
+        // The current run may itself park. Include it before emitting a
+        // schema error, a batch receipt, or a reply from another topic.
         self.flush_publishes().await;
+        self.drain_all_strict_pending().await;
     }
 
     async fn drain_all_strict_pending(&mut self) {
@@ -3094,19 +3215,15 @@ impl Session {
     }
 
     async fn await_strict_pending_head_progress(&mut self) {
-        while self
-            .strict_pending
-            .peek_front_status()
-            .is_some_and(|s| s == crate::strict_receipt::StrictRunStatus::Waiting)
+        while self.strict_pending.peek_front_status()
+            == Some(crate::strict_receipt::StrictRunStatus::Waiting)
         {
-            let (Some(lane), Some(deadline)) = (
-                self.strict_pending.head_lane(),
-                self.strict_pending.head_deadline(),
-            ) else {
-                break;
-            };
-            self.wait_strict_receipt_with_delivery(&lane, deadline)
-                .await;
+            self.flush_ready_replies().await;
+            tokio::select! {
+                biased;
+                _ = self.strict_pending.wait_for_head() => {}
+                Some(frame) = self.delivery_rx.recv() => self.deliver(frame).await,
+            }
         }
     }
 
@@ -3240,13 +3357,12 @@ impl Session {
             return HashMap::new();
         };
         let install_progress = crate::sync::lock_unpoisoned(&lane.partition).wal_receipt_progress();
-        crate::strict_receipt::record_strict_demand_for_run(
-            lane,
-            receipt_floors,
-            &results[results_base..],
-        );
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {
+            // Subscribe before classifying so a concurrent sync cannot be lost.
+            let progress = lane.receipt_progress().notified();
+            tokio::pin!(progress);
+            progress.as_mut().enable();
             let mut classifier =
                 crate::durable_lane::HoldReceiptClassifier::new(lane, install_progress.clone());
             let mut pending = false;
@@ -3288,36 +3404,12 @@ impl Session {
                 }
                 return timeouts;
             }
-            self.wait_strict_receipt_with_delivery(lane, deadline).await;
-        }
-    }
-
-    /// Await WAL receipt progress while pumping at most one delivery frame per select turn.
-    async fn wait_strict_receipt_with_delivery(
-        &mut self,
-        lane: &Arc<DurableLane>,
-        deadline: Instant,
-    ) {
-        let progress = lane.receipt_progress().notified();
-        tokio::pin!(progress);
-        progress.as_mut().enable();
-        let mut wake = Instant::now() + Duration::from_millis(50);
-        loop {
-            if Instant::now() >= deadline {
-                return;
-            }
-            wake = wake.min(deadline);
+            let wake = deadline.min(Instant::now() + Duration::from_millis(50));
             tokio::select! {
                 biased;
-                _ = &mut progress => return,
-                _ = tokio::time::sleep_until(wake) => {
-                    wake = Instant::now() + Duration::from_millis(50);
-                }
-                frame = self.delivery_rx.recv() => {
-                    if let Some(frame) = frame {
-                        self.deliver(frame).await;
-                    }
-                }
+                _ = &mut progress => {}
+                _ = tokio::time::sleep_until(wake) => {}
+                Some(frame) = self.delivery_rx.recv() => self.deliver(frame).await,
             }
         }
     }
@@ -3341,6 +3433,7 @@ impl Session {
         let (eng_arc, lane) = match self.publish_route(&topic).await {
             Ok(route) => route,
             Err(e) => {
+                self.drain_all_strict_pending().await;
                 for j in jobs.drain(..).flatten() {
                     self.state.counters.rejected.fetch_add(1, Ordering::Relaxed);
                     self.feed_value(&volts_error_frame(&j.rid, &e)).await;
@@ -3350,7 +3443,7 @@ impl Session {
             }
         };
         let mut results = std::mem::take(&mut self.run_results);
-        let receipt_floors: Vec<Option<ReceiptLevel>> =
+        let mut receipt_floors: Vec<Option<ReceiptLevel>> =
             if self.strict_receipt || jobs.iter().flatten().any(|j| j.receipt_floor.is_some()) {
                 jobs.iter().flatten().map(|j| j.receipt_floor).collect()
             } else {
@@ -3364,7 +3457,12 @@ impl Session {
                 Vec::new()
             };
         let outcome_bytes_estimate: usize = jobs.iter().flatten().map(|j| j.bytes).sum();
-        let committed = match lane.commit(&eng_arc, jobs).await {
+        let spare = if results_base == 0 {
+            std::mem::take(&mut results)
+        } else {
+            Vec::new()
+        };
+        let committed = match lane.commit_reusing(&eng_arc, jobs, spare).await {
             Ok(committed) => committed,
             Err(OutcomeUnknown) => {
                 // Closing without replies is how a client learns that a write may or may not
@@ -3382,6 +3480,8 @@ impl Session {
             results.extend(committed.results);
         }
         let durable = committed.journaled;
+        self.run_budget
+            .on_reply(committed.contended, durable || self.strict_receipt);
         if self.state.stage_trace.enabled() {
             let topic_name = topic.as_ref().to_string();
             for (token, (_, result)) in trace_tokens.iter().zip(results[results_base..].iter()) {
@@ -3402,6 +3502,15 @@ impl Session {
             self.strict_receipt || receipt_floors.iter().any(Option::is_some);
         let strict_receipt_timeouts = if enforce_receipt_floors {
             let lane_durable = eng_arc.read().await.durable_lane().cloned();
+            // Charge the committed run once, before it can wait for FIFO space.
+            // An over-cap run can fall back to inline resolution after this.
+            if let Some(lane) = &lane_durable {
+                crate::strict_receipt::record_strict_demand_for_run(
+                    lane,
+                    &receipt_floors,
+                    &results[results_base..],
+                );
+            }
             let pipeline_ok = crate::strict_receipt::strict_pipeline_eligible(
                 self.strict_receipt,
                 durable,
@@ -3418,15 +3527,14 @@ impl Session {
                         let install_progress =
                             crate::sync::lock_unpoisoned(&lane.partition).wal_receipt_progress();
                         let outcome_bytes = outcome_bytes_estimate;
-                        let run_slice = results.split_off(results_base);
-                        crate::strict_receipt::record_strict_demand_for_run(
-                            &lane,
-                            &receipt_floors,
-                            &run_slice,
-                        );
+                        let run_slice = if results_base == 0 {
+                            std::mem::take(&mut results)
+                        } else {
+                            results.split_off(results_base)
+                        };
                         let mut pending = crate::strict_receipt::PendingStrictRun {
                             results: run_slice,
-                            receipt_floors: receipt_floors.clone(),
+                            receipt_floors,
                             lane,
                             install_progress,
                             deadline: Instant::now() + Duration::from_secs(30),
@@ -3442,9 +3550,14 @@ impl Session {
                             return;
                         }
                         results.append(&mut pending.results);
+                        receipt_floors = pending.receipt_floors;
                     }
                 }
             }
+            // A run over the byte cap must go inline without jumping ahead
+            // of any previously parked replies.
+            self.drain_all_strict_pending().await;
+            self.flush_ready_replies().await;
             self.resolve_strict_local_floors(
                 lane_durable.as_ref(),
                 &mut results,
@@ -3668,6 +3781,7 @@ impl Session {
         match self.engine(topic).await {
             Ok(e) => Some(e),
             Err(e) => {
+                self.flush_publish_barrier().await;
                 self.state.counters.rejected.fetch_add(1, Ordering::Relaxed);
                 self.feed_value(&volts_error_frame(rid, &e)).await;
                 None
@@ -3752,6 +3866,19 @@ impl Session {
         }
         let topic = self.resolve_topic(&topic);
         if job.receipt_floor == Some(ReceiptLevel::Durable) {
+            // Opening or reading the next engine can block. Finish the old
+            // topic first, without assigning this job a run before admission.
+            if self.run_topic.as_deref() != Some(topic.as_ref())
+                && (!self.run.is_empty()
+                    || self.strict_pending.has_pending()
+                    || !self.out.is_empty())
+            {
+                self.flush_publish_barrier().await;
+                self.flush_ready_replies().await;
+                if self.broken {
+                    return Flow::Close;
+                }
+            }
             let Some(eng_arc) = self.engine_or_reply(&topic, &job.rid).await else {
                 return Flow::Continue;
             };
@@ -3887,6 +4014,9 @@ impl Session {
             return Flow::Close;
         }
         let op = value.get("op").and_then(|v| v.as_str()).unwrap_or("");
+        if op != "PUBLISH" {
+            self.flush_publish_barrier().await;
+        }
         if self.active && op == "SUBSCRIBE_VIEWPORT" {
             self.handle_subscribe_viewport(value).await;
             return Flow::Continue;
@@ -3894,9 +4024,6 @@ impl Session {
         if self.active && op == "MOVE_VIEWPORT" {
             self.handle_move_viewport(value).await;
             return Flow::Continue;
-        }
-        if op != "PUBLISH" {
-            self.flush_publish_barrier().await;
         }
         if self.active && op == "BOOKMARK_ACK" {
             self.handle_bookmark_ack(&value).await;
@@ -4063,6 +4190,7 @@ impl Session {
                 let expected = match parse_expected_version(expected_version.as_deref()) {
                     Ok(v) => v,
                     Err(why) => {
+                        self.flush_publish_barrier().await;
                         self.feed_value(&self.bad_schema(&rid, why)).await;
                         return Flow::Continue;
                     }
@@ -4071,6 +4199,7 @@ impl Session {
                 {
                     Ok(f) => f,
                     Err(err) => {
+                        self.flush_publish_barrier().await;
                         self.feed_value(&err).await;
                         return Flow::Continue;
                     }
@@ -4758,7 +4887,12 @@ impl Session {
                 None => break,
             }
         }
-        self.flush_publish_barrier().await;
+        // Merely reaching a read budget is not an ordering barrier. Leave
+        // strict receipts in the bounded FIFO across publisher-only turns.
+        self.flush_publishes().await;
+        if flow == Flow::Close {
+            self.drain_all_strict_pending().await;
+        }
         self.flush().await;
         flow
     }
@@ -4792,7 +4926,7 @@ impl Session {
                         c.page = Some(tokio::task::spawn_blocking(|| page.read()));
                         Ok((Vec::new(), false))
                     }
-                    None => eng.snapshot_step(&mut c.scan, budget),
+                    None => eng.session_step(&mut c.scan, budget),
                 },
             }
         };
@@ -4825,11 +4959,17 @@ impl Session {
     /// Render and send subscribe frames, flushing after each `ROWS` chunk and whenever
     /// replay frames have buffered [`SEND_PENDING_FLUSH_BYTES`].
     async fn send_pending(&mut self, frames: Vec<PendingFrame>) -> u64 {
-        let n = frames.len() as u64;
-        for f in frames {
+        let mut n = 0;
+        for mut f in frames {
+            n += f.logical_frames();
             let chunk = matches!(f, PendingFrame::Rows { .. });
             match f {
-                PendingFrame::DirectReplay { .. } => f.emit_direct_replay(&mut self.out),
+                PendingFrame::DirectReplay { .. } => {
+                    while !f.write_pending(&mut self.out, SEND_PENDING_FLUSH_BYTES) {
+                        self.flush().await;
+                        tokio::task::yield_now().await;
+                    }
+                }
                 other => self.out.push(other.render()),
             }
             if chunk || self.out.buffered_bytes() >= SEND_PENDING_FLUSH_BYTES {
@@ -5441,6 +5581,19 @@ mod tests {
         BrokerRuntime::new(config)
             .unwrap()
             .app_state(Arc::new(AtomicBool::new(true)), None)
+    }
+
+    #[tokio::test]
+    async fn admin_observes_the_websocket_owner_but_keeps_separate_reader_limits() {
+        let runtime = BrokerRuntime::new(BrokerConfig::default()).unwrap();
+        let ready = Arc::new(AtomicBool::new(true));
+        let admin = runtime.app_state(ready.clone(), None);
+        let ws = runtime.app_state(ready, None);
+        let topic = Arc::<str>::from("owner.test");
+        let owner = ws.commit_lanes.lane(&topic);
+        assert_eq!(admin.commit_lanes.stats(Some(&topic)).len(), 1);
+        assert!(Arc::ptr_eq(&owner, &admin.commit_lanes.lane(&topic)));
+        assert!(!Arc::ptr_eq(&admin.readers, &ws.readers));
     }
 
     fn queued(key: String, bytes: usize) -> QueuedWriteSlot {

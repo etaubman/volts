@@ -10,7 +10,7 @@ use crate::manifest::{BodyFn, Ledger, Manifest, Plan, Verdict};
 use crate::publisher::{arrivals, now_ns, run_publishers, PubCfg, PubResult};
 use crate::publisher_credit::PublisherCredit;
 use crate::scoreboard::{reader_tails, worst_reader, worst_reader_tail, Pct, ReaderTails};
-use crate::{cpu_pct, find_u64, proc_sample};
+use crate::{cpu_pct, proc_sample};
 
 /// Delivery that makes no progress for this long has ended.
 const STALLED: Duration = Duration::from_millis(1_500);
@@ -44,7 +44,7 @@ impl LatSink {
     pub fn record(&self, text: &str) {
         let now = now_ns();
         self.bytes.fetch_add(text.len() as u64, Ordering::Relaxed);
-        if !text.contains("\"op\":\"UPSERT\"") {
+        if !text.starts_with("{\"op\":\"UPSERT\"") && !text.contains("\"op\":\"UPSERT\"") {
             return;
         }
         let mut a = self.account.lock().expect("sink");
@@ -52,10 +52,10 @@ impl LatSink {
             a.strays += 1;
             return;
         };
-        if !ledger.observe(text) {
+        let Some(doc) = ledger.observe_upsert(text) else {
             return;
-        }
-        if let Some(ts) = find_u64(text, "\"_ts\":") {
+        };
+        if let Some(ts) = doc.stamp {
             let d = now.saturating_sub(ts);
             a.lat.record(d);
         }
@@ -122,6 +122,7 @@ pub(crate) struct Loaded {
     pub worst_reader: Pct,
     pub tail: TailExact,
     pub worst_reader_tail: TailExact,
+    pub worst_reader_tail_150: TailExact,
     pub reader_tails: ReaderTails,
     /// From the last reply to the last delivery.
     pub drain_secs: f64,
@@ -149,12 +150,24 @@ pub(crate) async fn run_load(
             let plan = Plan::new(&cfg.topic, cfg.publishers, PROBE_MESSAGES, &body);
             probe = run_plan(url, pid, sinks, cfg, &plan).await;
             let rate = probe.res.acked as f64 / probe.res.ack_secs.max(1e-3);
-            ((rate * cfg.secs / cfg.publishers as f64) as u64).max(PROBE_MESSAGES)
+            // Equal-work comparisons keep the same audited probe and only
+            // override the final unpaced ramp count. Paced steps retain every
+            // deadline from the original schedule.
+            match std::env::var("VOLTS_BENCH_FIXED_PER_PUBLISHER") {
+                Ok(n) if cfg.topic == "bench.ramp" => {
+                    let count = n.parse::<u64>().expect("invalid count");
+                    assert!((PROBE_MESSAGES..=10_000_000).contains(&count));
+                    eprintln!("[fixed] {count} messages per publisher");
+                    count
+                }
+                _ => ((rate * cfg.secs / cfg.publishers as f64) as u64).max(PROBE_MESSAGES),
+            }
         }
     };
     let plan = Plan::new(&cfg.topic, cfg.publishers, count, &body);
     let mut out = run_plan(url, pid, sinks, cfg, &plan).await;
     out.res.errors += probe.res.errors;
+    out.res.receipts.probe_errors = probe.res.errors;
     let (required, received) = (out.verdict.expected, out.verdict.received);
     out.verdict.absorb(probe.verdict);
     (out.verdict.expected, out.verdict.received) = (required, received);
@@ -237,6 +250,11 @@ pub(crate) async fn run_plan(
     out.e2e = latency_pct(&lat);
     out.tail = lat.tail;
     out.worst_reader = worst_reader(readers.iter().copied());
+    out.worst_reader_tail_150 = reader_tails_raw
+        .iter()
+        .copied()
+        .max_by_key(|t| (t.over_150us, t.valid_samples))
+        .unwrap_or_default();
     out.worst_reader_tail = worst_reader_tail(reader_tails_raw);
     out.reader_tails = reader_tails(readers);
     out.drain_secs = last_rx.map_or(0.0, |t: Instant| {

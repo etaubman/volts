@@ -6,7 +6,9 @@
 //! everything else, builds a new document.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::num::NonZeroU64;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use serde_json::{Map, Value};
 use volts_model::{json_field, FieldRef, FieldSource, OrderRow, PreparedDocument, RowDoc};
@@ -27,11 +29,44 @@ fn document_text(value: &Value) -> Arc<str> {
         })
 }
 
+/// One immutable field list per topic lane. Only a successful comparison
+/// of every normalized field name can confer this identity. A different
+/// lane (including a recreated lane for the same topic) has a different ID.
+#[derive(Default)]
+pub(crate) struct CompactFields(OnceLock<(Option<NonZeroU64>, Box<[String]>)>);
+
+impl CompactFields {
+    fn identify(&self, fields: &Map<String, Value>) -> Option<NonZeroU64> {
+        if fields.len() > 32 {
+            return None;
+        }
+        let (id, names) = self.0.get_or_init(|| {
+            // This RMW is paid only on lane initialization. Never recycle IDs.
+            static NEXT: AtomicU64 = AtomicU64::new(1);
+            let id = NEXT
+                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+                .ok()
+                .and_then(NonZeroU64::new);
+            (id, fields.keys().cloned().collect())
+        });
+        if fields.len() == names.len() && fields.keys().eq(names.iter()) {
+            *id
+        } else {
+            None
+        }
+    }
+}
+
 /// A key's latest delivered document: parsed (filters, deltas, views) and as the compact
 /// JSON that was journaled and fanned out, which snapshot rows splice instead of
 /// re-encoding the document.
 #[derive(Debug, Clone)]
 pub(crate) struct StoredDoc {
+    /// Set only when installed in the live cache. A restored or reconstructed
+    /// document has no stamp, so the next commit consults the authoritative store.
+    pub(crate) slot_hint: Option<volts_model::RowHandle>,
+    pub(crate) installed_at: Option<std::num::NonZeroU64>,
+    field_set: Option<NonZeroU64>,
     pub value: Arc<Value>,
     pub text: Arc<str>,
     /// Where each top-level member ends in `text`. Recorded once a large document has been
@@ -40,20 +75,40 @@ pub(crate) struct StoredDoc {
 }
 
 impl StoredDoc {
+    /// Called only for a compact full document after checking the byte cap.
+    pub(crate) fn mark_fields(&mut self, fields: &CompactFields) {
+        self.field_set = self.value.as_object().and_then(|map| fields.identify(map));
+    }
+
+    pub(crate) fn covers_previous(&self, old: &Self) -> bool {
+        if self.field_set.is_some() && self.field_set == old.field_set {
+            debug_assert!(covers(old, self.value.as_object().expect("compact object")));
+            return true;
+        }
+        covers(old, self.value.as_object().expect("compact object"))
+    }
+
     /// `text` must be `value` encoded.
     pub fn restored(value: Value, text: Arc<str>) -> Self {
         Self {
             value: Arc::new(value),
             text,
+            slot_hint: None,
+            installed_at: None,
+            field_set: None,
             member_ends: None,
         }
     }
 
-    fn encode(map: Map<String, Value>) -> Self {
-        let value = Arc::new(Value::Object(map));
+    pub(crate) fn encode(map: Map<String, Value>) -> Self {
+        let value = Value::Object(map);
+        let text = document_text(&value);
         Self {
-            value: Arc::clone(&value),
-            text: document_text(&value),
+            value: Arc::new(value),
+            text,
+            slot_hint: None,
+            installed_at: None,
+            field_set: None,
             member_ends: None,
         }
     }
@@ -119,6 +174,9 @@ impl Text {
             text: String::from_utf8(self.out)
                 .unwrap_or_else(|_| "null".into())
                 .into(),
+            slot_hint: None,
+            installed_at: None,
+            field_set: None,
             member_ends: amendable.then(|| self.ends.into()),
         }
     }
@@ -265,6 +323,9 @@ impl Prior {
                 let mut value = new?.value.as_ref().clone();
                 put_back(&mut value, replaced.clone());
                 Some(StoredDoc {
+                    slot_hint: None,
+                    installed_at: None,
+                    field_set: None,
                     value: Arc::new(value),
                     text: text.clone(),
                     member_ends: member_ends.clone(),
@@ -286,6 +347,9 @@ impl Prior {
                 let mut value = new?.value;
                 put_back(Arc::make_mut(&mut value), replaced);
                 Some(StoredDoc {
+                    slot_hint: None,
+                    installed_at: None,
+                    field_set: None,
                     value,
                     text,
                     member_ends,
@@ -328,6 +392,14 @@ impl FieldSource for PriorImage<'_> {
     }
 }
 
+/// Both maps iterate in key order. An omitted key requires a merge.
+pub(crate) fn covers(prev: &StoredDoc, fields: &Map<String, Value>) -> bool {
+    let mut keys = fields.keys();
+    prev.value
+        .as_object()
+        .is_none_or(|old| old.len() <= fields.len() && old.keys().all(|k| keys.any(|new| new == k)))
+}
+
 /// Delivered document after a publish to `key`: previous fields merged with the published
 /// ones, SOW row fields authoritative.
 pub(crate) fn merge(
@@ -351,10 +423,7 @@ pub(crate) fn merge(
     let Some(prev) = prev else {
         return (StoredDoc::encode(fields), Prior::Absent);
     };
-    let old = prev.value.as_object();
-    // Both iterate in key order, so one pass over each finds a field that is kept.
-    let mut new_keys = fields.keys();
-    if old.is_none_or(|old| old.keys().all(|k| new_keys.any(|new| new == k))) {
+    if covers(&prev, &fields) {
         return (StoredDoc::encode(fields), Prior::Whole(prev));
     }
     let (prev, fields) = match amend(prev, fields) {
@@ -453,6 +522,32 @@ mod tests {
         map.extend(data.as_object().cloned().unwrap_or_default());
         apply_row_fields(&mut map, "K", row);
         Value::Object(map)
+    }
+
+    #[test]
+    fn compact_field_identity_never_equates_different_or_restored_maps() {
+        let fields = CompactFields::default();
+        let doc = |value: Value, shape: &CompactFields| {
+            let mut d = StoredDoc::encode(value.as_object().unwrap().clone());
+            d.mark_fields(shape);
+            d
+        };
+        let old = doc(json!({"key": 1, "qty": 2}), &fields);
+        let same = doc(json!({"qty": 0, "key": "new"}), &fields);
+        assert!(old.field_set.is_some());
+        assert_eq!(old.field_set, same.field_set);
+        assert!(same.covers_previous(&old));
+        let sparse = doc(json!({"key": 1, "price": 2}), &fields);
+        assert_eq!(sparse.field_set, None);
+        assert!(!sparse.covers_previous(&old));
+        assert!(!same.covers_previous(&sparse));
+        let other = doc(json!({"key": 1, "price": 2}), &CompactFields::default());
+        assert_ne!(other.field_set, old.field_set);
+        assert!(!other.covers_previous(&old));
+        let restored = StoredDoc::restored((*old.value).clone(), old.text.clone());
+        assert!(restored.field_set.is_none());
+        assert!(same.covers_previous(&restored));
+        assert!(doc(json!({"qty":1,"key":2,"extra":3}), &fields).covers_previous(&old));
     }
 
     #[test]

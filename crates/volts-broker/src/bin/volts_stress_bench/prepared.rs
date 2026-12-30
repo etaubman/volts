@@ -16,7 +16,7 @@ fn write_u64(out: &mut String, n: u64) {
 
 /// Ramp-style JSON document with static spans and in-buffer formatting for ids and timestamps.
 pub(crate) fn ramp_body(publisher: usize, key_slice: u64, m: Manifest) -> BodyFn {
-    let member_fn = move |n: u64| m.member(n);
+    let member_prefix = format!(",\"_m\":\"{}:", m.epoch);
     Arc::new(move |n, ts, key, data| {
         let k = publisher as u64 * key_slice + n % key_slice;
         key.clear();
@@ -31,8 +31,9 @@ pub(crate) fn ramp_body(publisher: usize, key_slice: u64, m: Manifest) -> BodyFn
             "\",\"status\":\"WORKING\",\"venue\":\"XNAS\",\"bid\":100.25,\"ask\":100.27,\"qty\":",
         );
         write_u64(data, n % 1000);
-        data.push(',');
-        data.push_str(&member_fn(n));
+        data.push_str(&member_prefix);
+        write_u64(data, m.first_id + n);
+        data.push('"');
         data.push_str(",\"_ts\":");
         write_u64(data, ts);
         data.push('}');
@@ -131,7 +132,14 @@ impl Default for PubFrameBuf {
 }
 
 impl PubFrameBuf {
-    pub fn publish_json(&mut self, n: u64, topic: &str, key: &str, data: &str) -> &str {
+    pub fn publish_json(
+        &mut self,
+        n: u64,
+        topic: &str,
+        key: &str,
+        data: &str,
+        strict: bool,
+    ) -> &str {
         self.frame.clear();
         self.frame.push_str("{\"op\":\"PUBLISH\",\"rid\":\"");
         write_u64(&mut self.frame, n);
@@ -141,7 +149,26 @@ impl PubFrameBuf {
         self.frame.push_str(key);
         self.frame.push_str("\",\"data\":");
         self.frame.push_str(data);
+        if strict {
+            self.frame.push_str(",\"receipt\":\"DURABLE\"");
+        }
         self.frame.push('}');
         &self.frame
+    }
+}
+
+#[test]
+fn ramp_ids_match_the_announced_stream() {
+    let m = Manifest::new("t", 123, 5000, 100);
+    let body = ramp_body(2, 2500, m.clone());
+    let (mut key, mut data) = (String::new(), String::new());
+    for i in [0, 9, 10, 99] {
+        body(i, 123456, &mut key, &mut data);
+        assert!(data.contains(&m.member(i)));
+        assert_eq!(key, format!("K{}", 5000 + i));
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&data).unwrap()["_ts"],
+            123456
+        );
     }
 }

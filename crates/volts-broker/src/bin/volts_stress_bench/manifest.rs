@@ -238,31 +238,41 @@ impl Ledger {
     /// Account for one `UPSERT` frame. Returns whether it is the first delivery of an
     /// announced message; nothing else counts as received.
     pub fn observe(&mut self, frame: &str) -> bool {
-        let doc = upsert(frame).and_then(|(key, data)| read_doc(key, data));
+        self.record_doc(frame, upsert(frame)).is_some()
+    }
+
+    /// Called after the sink has checked the opcode. Keep digest and sequence
+    /// checks on the same path; avoid a second frame scan for the timestamp.
+    pub fn observe_upsert(&mut self, frame: &str) -> Option<Doc> {
+        self.record_doc(frame, keyed_doc(frame))
+    }
+
+    fn record_doc(&mut self, frame: &str, parts: Option<(&str, &str)>) -> Option<Doc> {
+        let doc = parts.and_then(|(key, data)| read_doc(key, data));
         let Some((tag, doc)) = doc.and_then(|d| Some((d.tag?, d))) else {
             self.found.unexpected += 1;
             self.found.example(|| format!("unidentified frame {frame}"));
-            return false;
+            return None;
         };
         if self.manifests.iter().all(|m| m.epoch != tag.epoch) {
             self.found.foreign += 1;
             self.found
                 .example(|| format!("id {} from epoch {}", tag.id, tag.epoch));
-            return false;
+            return None;
         }
         let mut streams = self.manifests.iter().enumerate();
         let Some((s, n)) = streams.find_map(|(s, m)| Some((s, m.position(tag)?))) else {
             self.found.unexpected += 1;
             self.found
                 .example(|| format!("id {} was not announced", tag.id));
-            return false;
+            return None;
         };
         let seen = &mut self.seen[s][n as usize];
         if *seen != ABSENT {
             self.found.duplicates += 1;
             self.found
                 .example(|| format!("id {} delivered again", tag.id));
-            return false;
+            return None;
         }
         *seen = doc.digest;
         self.received += 1;
@@ -273,7 +283,7 @@ impl Ledger {
         } else {
             self.newest[s] = Some(n);
         }
-        true
+        Some(doc)
     }
 
     /// Unique announced messages received so far.
@@ -436,6 +446,7 @@ impl Verdict {
 
 /// A document's identity and the digest of its value.
 pub(crate) struct Doc {
+    pub stamp: Option<u64>,
     /// Covers the key and every member except the send stamp `_ts`, in any order.
     pub digest: u32,
     pub tag: Option<Tag>,
@@ -460,7 +471,7 @@ fn upsert(frame: &str) -> Option<(&str, &str)> {
 fn keyed_doc(text: &str) -> Option<(&str, &str)> {
     let after = |text: &'_ str, pat: &str| text.find(pat).map(|i| i + pat.len());
     let text = &text[after(text, "\"key\":\"")?..];
-    let key = &text[..text.find('"')?];
+    let key = &text[..text.as_bytes().iter().position(|&b| b == b'"')?];
     Some((key, &text[after(text, "\"data\":")?..]))
 }
 
@@ -477,13 +488,14 @@ fn is_default(key: &str, name: &str, value: &str) -> bool {
 
 /// Read the compact JSON object at the start of `text`.
 fn read_doc(key: &str, text: &str) -> Option<Doc> {
+    let mut stamp = None;
     let mut sum = hash(key.as_bytes());
     let mut tag = None;
     let mut at = text.strip_prefix('{').map(|_| 1)?;
     while !text[at..].starts_with('}') {
         let start = at;
         let name = text[at..].strip_prefix('"')?;
-        let name = &name[..name.find('"')?];
+        let name = &name[..name.as_bytes().iter().position(|&b| b == b'"')?];
         at += name.len() + 2;
         let value = text[at..].strip_prefix(':')?;
         let value = &value[..value_len(value)?];
@@ -491,7 +503,9 @@ fn read_doc(key: &str, text: &str) -> Option<Doc> {
         if name == "_m" {
             tag = Tag::parse(value);
         }
-        if name != "_ts" && !is_default(key, name, value) {
+        if name == "_ts" {
+            stamp = value.trim_matches('"').parse().ok();
+        } else if !is_default(key, name, value) {
             sum = sum.wrapping_add(hash(&text.as_bytes()[start..at]));
         }
         if text[at..].starts_with(',') {
@@ -501,6 +515,7 @@ fn read_doc(key: &str, text: &str) -> Option<Doc> {
         }
     }
     Some(Doc {
+        stamp,
         digest: ((sum ^ (sum >> 32)) as u32).max(MALFORMED + 1),
         tag,
         len: at + 1,
@@ -511,7 +526,7 @@ fn value_len(text: &str) -> Option<usize> {
     let string_len = |text: &str| {
         let mut end = 1;
         loop {
-            end += text[end..].find('"')? + 1;
+            end += text.as_bytes()[end..].iter().position(|&b| b == b'"')? + 1;
             let body = &text.as_bytes()[1..end - 1];
             let slashes = body.iter().rev().take_while(|b| **b == b'\\').count();
             if slashes % 2 == 0 {
@@ -536,7 +551,12 @@ fn value_len(text: &str) -> Option<usize> {
                 }
             }
         }
-        _ => text.find([',', '}']).filter(|n| *n > 0),
+        // Both delimiters are ASCII and cannot occur inside a UTF-8 code point.
+        _ => text
+            .as_bytes()
+            .iter()
+            .position(|b| matches!(b, b',' | b'}'))
+            .filter(|n| *n > 0),
     }
 }
 
@@ -554,4 +574,27 @@ fn hash(bytes: &[u8]) -> u64 {
     h = mix(h, u64::from_le_bytes(last));
     h = (h ^ (h >> 33)).wrapping_mul(0xff51_afd7_ed55_8ccd);
     h ^ (h >> 33)
+}
+
+#[cfg(test)]
+mod timestamp_tests {
+    use super::*;
+
+    #[test]
+    fn schedule_stamp_is_top_level_and_outside_the_digest() {
+        let a = read_doc("k", r#"{"v":{"_ts":11},"_ts":123}"#).unwrap();
+        let b = read_doc("k", r#"{"v":{"_ts":11},"_ts":"456"}"#).unwrap();
+        let c = read_doc("k", r#"{"v":{"_ts":11}}"#).unwrap();
+        assert_eq!((a.stamp, b.stamp, c.stamp), (Some(123), Some(456), None));
+        assert_eq!((a.digest, b.digest), (c.digest, c.digest));
+    }
+
+    #[test]
+    fn byte_scans_preserve_utf8_and_escaped_quotes() {
+        let text = r#"{"a":"λ\"x","b":42,"_ts":17}"#;
+        let doc = read_doc("k", text).unwrap();
+        assert_eq!(doc.stamp, Some(17));
+        assert_eq!(doc.len, text.len());
+        assert!(read_doc("k", r#"{"a":"λ\"x"#).is_none());
+    }
 }

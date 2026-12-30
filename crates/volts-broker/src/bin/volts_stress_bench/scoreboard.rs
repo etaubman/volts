@@ -125,6 +125,10 @@ pub(crate) fn percentiles(samples: &mut [u32], max_ns: u64) -> Pct {
     })
 }
 
+pub(crate) fn p99_le_150us_exact(n: u64, over: u64) -> bool {
+    n > 0 && p99_rank(n) < n.saturating_sub(over)
+}
+
 /// Zero-based p99 rank among `n` valid delivery samples.
 pub(crate) fn p99_rank(n: u64) -> u64 {
     ((n.saturating_sub(1)) as f64 * 0.99).round() as u64
@@ -204,6 +208,8 @@ pub(crate) fn material_drain_debt(drain_debt: u64, acked: u64, subscribers: usiz
 
 #[derive(Debug, Clone, Default, serde::Serialize)]
 pub(crate) struct LoadStep {
+    #[serde(rename = "receiptAudit")]
+    pub receipt_audit: crate::receipt_audit::ReceiptAudit,
     pub offered: String,
     pub offered_rate: f64,
     pub intended: u64,
@@ -269,6 +275,18 @@ pub(crate) struct LoadStep {
     /// Deliveries with a usable `_ts` stamp (all readers pooled).
     #[serde(rename = "validSamples")]
     pub valid_samples: u64,
+    #[serde(rename = "over150us")]
+    pub over_150us: u64,
+    #[serde(rename = "p99Le150usExact")]
+    pub p99_le_150us_exact: bool,
+    #[serde(rename = "worstReaderValidSamples150us")]
+    pub worst_reader_valid_samples_150us: u64,
+    #[serde(rename = "worstReaderOver150us")]
+    pub worst_reader_over_150us: u64,
+    #[serde(rename = "worstReaderP99Le150usExact")]
+    pub worst_reader_p99_le_150us_exact: bool,
+    #[serde(rename = "captureFlagCached")]
+    pub capture_flag_cached: bool,
     /// Pooled deliveries with latency strictly above 400 µs.
     #[serde(rename = "over400us")]
     pub over_400us: u64,
@@ -456,8 +474,22 @@ pub(crate) fn analyze_ramp(mode: &str, subs: usize, mut steps: Vec<LoadStep>) ->
 pub(crate) fn analyze_ramp_case(r: &RampConfigResult) -> CaseResult {
     let id = format!("ramp.{}.{}sub", r.mode, r.subscribers);
     let mut c = CaseResult::new(&id, "E2E at the operating point");
-    let point = operating_point(&r.steps, 5.0);
+    let point = if r.subscribers == 0 {
+        peak_lossless_step(&r.steps)
+    } else {
+        operating_point(&r.steps, 5.0)
+    };
     match point {
+        Some(s) if r.subscribers == 0 => {
+            c.latency_metric = "raw publish, no reader latency".into();
+            c.published = s.published;
+            c.ingress_per_sec = s.achieved_in;
+            c.broker_cpu_pct = s.cpu_pct;
+            c.check(
+                s.published > 0 && s.observed == 0,
+                "raw publish volume mismatch",
+            );
+        }
         Some(s) => {
             c.latency = s.latency;
             c.latency_metric = format!("intended arrival to delivery at {} msg/s", s.offered);
@@ -1039,6 +1071,21 @@ mod tests {
     }
 
     #[test]
+    fn exact_150us_boundary_and_merge() {
+        let mut a = TailExact::default();
+        a.record_sample(150_000);
+        assert_eq!(a.over_150us, 0);
+        a.record_sample(150_001);
+        let mut b = TailExact::default();
+        b.record_sample(400_001);
+        a.merge(b);
+        assert_eq!((a.valid_samples, a.over_150us, a.over_400us), (3, 2, 1));
+        assert!(!p99_le_150us_exact(0, 0));
+        assert!(p99_le_150us_exact(2_000_000, 20_000));
+        assert!(!p99_le_150us_exact(2_000_000, 20_001));
+    }
+
+    #[test]
     fn exact_400us_tail_counts_and_p99_gate() {
         use crate::latency::{TailExact, TAIL_THRESHOLD_NS};
 
@@ -1057,10 +1104,12 @@ mod tests {
         assert!(!p99_le_400us_exact(0, 0));
 
         let fast = TailExact {
+            over_150us: 0,
             valid_samples: n,
             over_400us: 0,
         };
         let slow = TailExact {
+            over_150us: 9_000,
             valid_samples: n,
             over_400us: 9_000,
         };

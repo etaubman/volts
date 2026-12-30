@@ -2,12 +2,11 @@
 
 use std::collections::{HashMap, HashSet};
 
-use serde_json::json;
 use sha2::{Digest, Sha256};
 use volts_model::{OrderRow, StateMutation};
 use volts_raft::{
-    AppendEntries, AppendEntriesResponse, ClientRedirect, ClientWrite, NodeAction, RaftNode,
-    RaftPersistedState, RaftRole, RequestVote, RequestVoteResponse,
+    AppendEntries, AppendEntriesResponse, ClientRedirect, ClientWrite, Command, NodeAction,
+    RaftNode, RaftPersistedState, RaftRole, RequestVote, RequestVoteResponse,
 };
 use volts_storage::partition::{generation_from_str, DurablePartition};
 
@@ -28,11 +27,71 @@ pub struct ClusterNode {
     pub partition_dir: tempfile::TempDir,
     pub partition: DurablePartition,
     pub snapshot_install_interrupted: bool,
+    /// Absolute log cursor of the local durable fixture, including no-ops.
+    pub partition_applied: u64,
+    /// A failed application must fence this replica before any further replies.
+    pub application_error: Option<String>,
+}
+
+impl ClusterNode {
+    fn apply_partition(&mut self) -> anyhow::Result<()> {
+        let before = self.partition.store.committed_offset();
+        while self.partition_applied < self.raft.commit_index {
+            let index = self.partition_applied + 1;
+            let entry = self
+                .raft
+                .log
+                .entry_at(index)
+                .ok_or_else(|| anyhow::anyhow!("missing partition command at {index}"))?;
+            if let Command::Apply {
+                payload,
+                client_id,
+                idempotency_key,
+            } = &entry.command
+            {
+                let row: OrderRow = serde_json::from_slice(payload)?;
+                let next = self.partition.store.committed_offset() + 1;
+                let ack = self.partition.durable_write(
+                    StateMutation::Replace(row),
+                    client_id,
+                    1,
+                    *idempotency_key,
+                    index,
+                    index,
+                )?;
+                anyhow::ensure!(
+                    ack.offset == next,
+                    "unexpected duplicate at log position {index}"
+                );
+            }
+            self.partition_applied = index;
+        }
+        if self.partition.store.committed_offset() != before {
+            self.raft.push_applied_digest(self.partition.state_digest());
+        }
+        Ok(())
+    }
+
+    fn apply_or_fence(&mut self) {
+        if self.raft.crashed
+            || self.application_error.is_some()
+            || self.snapshot_install_interrupted
+        {
+            return;
+        }
+        if let Err(err) = self.apply_partition() {
+            self.application_error = Some(err.to_string());
+            self.raft.crashed = true;
+            self.raft.role = RaftRole::Follower;
+            self.raft.leader_id = None;
+        }
+    }
 }
 
 /// Driver for a simulated election and replication run. Each node owns
 /// a temporary storage fixture and a separate in-memory Raft log. The
-/// network carries proposals containing state digests between models.
+/// network carries the original row and retry identity. Each node applies
+/// only its locally committed prefix.
 pub struct ClusterSim {
     pub metadata: ClusterMetadata,
     pub nodes: HashMap<u32, ClusterNode>,
@@ -79,6 +138,8 @@ impl ClusterSim {
                     partition_dir: dir,
                     partition: part,
                     snapshot_install_interrupted: false,
+                    partition_applied: 0,
+                    application_error: None,
                 },
             );
         }
@@ -212,7 +273,8 @@ impl ClusterSim {
     pub fn leader_id(&self) -> Option<u32> {
         self.nodes
             .values()
-            .find(|n| n.raft.role == RaftRole::Leader)
+            .filter(|n| n.raft.role == RaftRole::Leader && !n.raft.crashed)
+            .max_by_key(|n| (n.raft.current_term, std::cmp::Reverse(n.raft.id)))
             .map(|n| n.raft.id)
     }
 
@@ -238,7 +300,9 @@ impl ClusterSim {
         for id in ids {
             let actions = {
                 let node = self.nodes.get_mut(&id).unwrap();
-                node.raft.tick()
+                let actions = node.raft.tick();
+                node.apply_or_fence();
+                actions
             };
             if actions
                 .iter()
@@ -306,29 +370,27 @@ impl ClusterSim {
                     .get(&to)
                     .map(|n| n.raft.voters().contains(&from))
                     .unwrap_or(false);
-                if !in_voters {
+                if !in_voters || resp.voter_id != from {
                     return;
                 }
                 let term = resp.term;
-                let granted = resp.vote_granted;
+                let node = &self.nodes[&to].raft;
+                let granted = resp.vote_granted
+                    && !node.crashed
+                    && node.role == RaftRole::Candidate
+                    && term == node.current_term;
                 self.record_vote_grant(to, term, from, granted);
-                let dual_ok = self.dual_quorum_met(to, term);
                 let action = self
                     .nodes
                     .get_mut(&to)
                     .unwrap()
                     .raft
                     .handle_request_vote_response_from(from, resp);
+                self.nodes.get_mut(&to).unwrap().apply_or_fence();
                 if matches!(action, Some(NodeAction::BroadcastAppend)) {
-                    if dual_ok {
-                        self.broadcast_append(to);
-                    } else {
-                        self.nodes
-                            .get_mut(&to)
-                            .unwrap()
-                            .raft
-                            .demote_leader_to_candidate();
-                    }
+                    // The Raft core has already checked both voter sets.
+                    debug_assert!(self.dual_quorum_met(to, term));
+                    self.broadcast_append(to);
                 }
             }
             RaftMsg::Append(ae) => {
@@ -338,7 +400,11 @@ impl ClusterSim {
                     .unwrap()
                     .raft
                     .handle_append_entries(ae);
-                self.net.send(to, from, RaftMsg::AppendResp(resp));
+                let node = self.nodes.get_mut(&to).unwrap();
+                node.apply_or_fence();
+                if node.application_error.is_none() {
+                    self.net.send(to, from, RaftMsg::AppendResp(resp));
+                }
             }
             RaftMsg::AppendResp(resp) => {
                 self.nodes
@@ -346,8 +412,10 @@ impl ClusterSim {
                     .unwrap()
                     .raft
                     .handle_append_response(from, resp);
+                self.nodes.get_mut(&to).unwrap().apply_or_fence();
             }
         }
+        self.nodes.get_mut(&to).unwrap().apply_or_fence();
         self.drain_persist_actions();
     }
 
@@ -374,63 +442,52 @@ impl ClusterSim {
                 partition_dir: dir,
                 partition: part,
                 snapshot_install_interrupted: false,
+                partition_applied: 0,
+                application_error: None,
             },
         );
         Ok(())
     }
 
-    /// Write a row to a local partition fixture, then propose its digest
-    /// through Raft. A local write can therefore precede a rejected proposal.
-    ///
-    /// Return `None` if no leader was found. Otherwise the returned response
-    /// reflects the initial proposal, before the four network steps below.
-    /// Inspect node commit positions to observe subsequent progress.
+    /// Replicate an order before writing any local fixture. A pending
+    /// proposal keeps its original response until the caller retries.
     pub fn client_write_on_leader(
         &mut self,
         row: OrderRow,
         client_id: &str,
         seq: u64,
     ) -> anyhow::Result<Option<ClientRedirect>> {
-        let leader = match self.leader_id() {
-            Some(l) => l,
-            None => return Ok(None),
+        let Some(leader) = self.leader_id() else {
+            return Ok(None);
         };
-        let mut part = DurablePartition::open(
-            self.nodes.get(&leader).unwrap().partition_dir.path(),
-            self.nodes.get(&leader).unwrap().partition.generation,
-        )?;
-        let off = part.store.committed_offset() + 1;
-        part.durable_write(
-            StateMutation::Replace(row.clone()),
-            client_id,
-            1,
-            seq,
-            off,
-            off,
-        )?;
-        let digest = part.state_digest();
-        let payload = serde_json::to_vec(&json!({
-            "key": row.key,
-            "digest": digest,
-            "offset": off,
-        }))?;
-        drop(part);
-        let resp = {
-            let leader_node = self.nodes.get_mut(&leader).unwrap();
-            leader_node.raft.client_write(ClientWrite {
-                client_id: client_id.into(),
-                idempotency_key: seq,
-                payload,
-                observed_term: leader_node.raft.current_term,
-                observed_leader_epoch: leader_node.raft.leader_epoch,
-            })
-        };
-        self.broadcast_append(leader);
-        for _ in 0..4 {
-            let deliveries = self.net.step();
-            for (from, to, msg) in deliveries {
-                self.dispatch(to, from, msg);
-            }
+        anyhow::ensure!(!client_id.is_empty(), "missing client identity");
+        let payload = serde_json::to_vec(&row)?;
+        let node = self.nodes.get_mut(&leader).unwrap();
+        anyhow::ensure!(
+            !node.snapshot_install_interrupted,
+            "partition install pending"
+        );
+        if let Some(previous) = node.raft.retained_payload(client_id, seq) {
+            anyhow::ensure!(previous == payload, "SEQUENCE_CONFLICT");
+        }
+        let resp = node.raft.client_write(ClientWrite {
+            client_id: client_id.into(),
+            idempotency_key: seq,
+            payload,
+            observed_term: node.raft.current_term,
+            observed_leader_epoch: node.raft.leader_epoch,
+        });
+        node.apply_or_fence();
+        if node.application_error.is_none() {
+            self.broadcast_append(leader);
+            self.deliver_pending(4);
+        }
+        let node = &self.nodes[&leader];
+        if let Some(error) = &node.application_error {
+            anyhow::bail!("node {leader} cannot apply committed rows: {error}");
+        }
+        if let ClientRedirect::Ok { log_index, .. } = &resp {
+            anyhow::ensure!(*log_index <= node.partition_applied, "local apply pending");
         }
         Ok(Some(resp))
     }
@@ -447,6 +504,13 @@ impl ClusterSim {
     /// Resume the existing in-memory node after a simulated crash. Its log
     /// stays in the model throughout this operation.
     pub fn restart_node(&mut self, id: u32) {
+        if self
+            .nodes
+            .get(&id)
+            .is_some_and(|n| n.application_error.is_some())
+        {
+            return;
+        }
         self.net.crash_node(id, false);
         if let Some(n) = self.nodes.get_mut(&id) {
             n.raft.crashed = false;
@@ -463,7 +527,11 @@ impl ClusterSim {
             ClusterMetadata::V1(m) => &m.voters,
             ClusterMetadata::V2(m) => &m.voters,
         };
-        for n in self.nodes.values().filter(|n| voters.contains(&n.raft.id)) {
+        for n in self.nodes.values().filter(|n| {
+            voters.contains(&n.raft.id)
+                && n.application_error.is_none()
+                && !n.snapshot_install_interrupted
+        }) {
             if let Some(d) = n.raft.committed_digest_chain().last() {
                 *counts.entry(d.clone()).or_default() += 1;
             }
@@ -474,12 +542,12 @@ impl ClusterSim {
             .map(|(d, _)| d)
     }
 
-    /// Count digest entries accumulated by the selected node. Compare
+    /// Count durable business writes on the selected node. Compare
     /// samples before and after isolation to measure changes during a fault.
     pub fn minority_authoritative_writes(&self, minority: u32) -> usize {
         self.nodes
             .get(&minority)
-            .map(|n| n.raft.committed_digest_chain().len())
+            .map(|n| n.partition.store.committed_offset() as usize)
             .unwrap_or(0)
     }
 
@@ -615,6 +683,8 @@ impl ClusterSim {
                     partition_dir: dir,
                     partition: part,
                     snapshot_install_interrupted: false,
+                    partition_applied: 0,
+                    application_error: None,
                 },
             );
         }
@@ -654,19 +724,12 @@ impl ClusterSim {
         }
     }
 
-    /// Clear the simulated interruption and copy the leader's latest digest
-    /// when available. Actual checkpoint transfer is outside this model.
+    /// Resume from locally committed log entries. The harness has no
+    /// checkpoint transport and must not substitute a leader's digest.
     pub fn resume_snapshot_install(&mut self, node: u32) {
-        let leader_digest = self.leader_id().and_then(|leader| {
-            self.nodes
-                .get(&leader)
-                .and_then(|l| l.raft.committed_digest_chain().last().cloned())
-        });
         if let Some(n) = self.nodes.get_mut(&node) {
             n.snapshot_install_interrupted = false;
-            if let Some(d) = leader_digest {
-                n.raft.push_applied_digest(d);
-            }
+            n.apply_or_fence();
         }
     }
 

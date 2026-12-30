@@ -5,7 +5,7 @@ use std::ops::RangeBounds;
 
 use serde::{Deserialize, Serialize};
 
-use crate::key_store::RowDirectory;
+use crate::key_store::{RowDirectory, RowHandle};
 use crate::record::OrderRow;
 
 #[derive(Debug, Clone)]
@@ -66,6 +66,20 @@ impl PrimaryTable {
         match &mut self.0 {
             PrimaryBacking::Reference(m) => m.get_mut(key),
             PrimaryBacking::Slotted(d) => d.get_mut(key),
+        }
+    }
+
+    pub(crate) fn get_mut_with_hint(
+        &mut self,
+        key: &str,
+        hint: &mut Option<RowHandle>,
+    ) -> Option<&mut OrderRow> {
+        match &mut self.0 {
+            PrimaryBacking::Reference(m) => {
+                *hint = None;
+                m.get_mut(key)
+            }
+            PrimaryBacking::Slotted(d) => d.get_mut_with_hint(key, hint),
         }
     }
 

@@ -25,9 +25,15 @@ impl RaftLog {
         if index == 0 {
             return Some(0);
         }
-        // A snapshot keeps its original index as the first entry.
+        self.entry_at(index).map(|e| e.term)
+    }
+
+    /// Borrow one retained entry by absolute index without cloning its suffix.
+    pub fn entry_at(&self, index: u64) -> Option<&LogEntry> {
         let pos = index.checked_sub(self.entries.first()?.index)?;
-        self.entries.get(usize::try_from(pos).ok()?).map(|e| e.term)
+        self.entries
+            .get(usize::try_from(pos).ok()?)
+            .filter(|e| e.index == index)
     }
 
     /// Assign consecutive indices after the current tail. The returned

@@ -198,6 +198,17 @@ pub(crate) const WAL_SIZES: [(&str, u64); 3] =
 pub(crate) const OPT_IN_CASES: [&str; 2] =
     ["views.baseline.no-view.1m", "views.baseline.no-view.5m"];
 
+/// Additional exact-ID-only cases. Existing groups, wildcards and the
+/// default ramp keep their historical subscriber counts and duration.
+const SCALING_SUBS: [usize; 7] = [2, 4, 5, 8, 16, 20, 32];
+
+fn scaling_case(id: &str) -> bool {
+    id.strip_prefix("ramp.volatile.")
+        .and_then(|s| s.strip_suffix("sub"))
+        .and_then(|n| n.parse::<usize>().ok())
+        .is_some_and(|n| SCALING_SUBS.contains(&n))
+}
+
 /// Every case the suite can run. Ids are stable across `--quick` and full runs; quick
 /// runs scale sizes down and report the actual sizes in each case's details.
 pub(crate) fn catalog() -> Vec<CaseDef> {
@@ -211,6 +222,11 @@ pub(crate) fn catalog() -> Vec<CaseDef> {
             ),
         ));
     }
+    c.push(def(
+        "ramp",
+        "ramp.volatile.0sub".into(),
+        "Raw volatile WebSocket publish with verified receipts, no subscribers",
+    ));
     for mode in ["volatile", "durable"] {
         for subs in [1, 10] {
             c.push(def(
@@ -219,6 +235,13 @@ pub(crate) fn catalog() -> Vec<CaseDef> {
                 format!("Step-ramp breakpoint (fixed rates then unthrottled), {mode}, {subs} subscriber(s)"),
             ));
         }
+    }
+    for subs in SCALING_SUBS {
+        c.push(def(
+            "ramp",
+            format!("ramp.volatile.{subs}sub"),
+            format!("Subscriber scaling, volatile, {subs} subscribers (select exact ID and --subs {subs})"),
+        ));
     }
     for mode in ["volatile", "durable"] {
         for subs in FANOUT_SUBS {
@@ -477,7 +500,7 @@ pub(crate) struct Sel {
 }
 
 fn opt_in_case(id: &str) -> bool {
-    OPT_IN_CASES.contains(&id)
+    id == "ramp.volatile.0sub" || OPT_IN_CASES.contains(&id)
 }
 
 impl Sel {
@@ -503,6 +526,9 @@ impl Sel {
 
     pub fn case(&self, id: &str) -> bool {
         let group = id.split('.').next().unwrap_or(id);
+        if scaling_case(id) {
+            return self.tokens.iter().any(|t| t == id);
+        }
         if opt_in_case(id) {
             return self
                 .tokens
@@ -1273,6 +1299,30 @@ mod tests {
         assert!(Sel::parse("views.baseline.no-view.1m").case("views.baseline.no-view.1m"));
         assert!(Sel::parse("views.baseline.no-view.*").case("views.baseline.no-view.5m"));
         assert!(Sel::parse("all").case("views.baseline.no-view"));
+    }
+
+    #[test]
+    fn scaling_cases_preserve_existing_ramp_selection() {
+        for readers in SCALING_SUBS {
+            let id = format!("ramp.volatile.{readers}sub");
+            assert!(catalog_entry(&id).is_some());
+            assert!(Sel::parse(&id).group("ramp"));
+            assert!(Sel::parse(&id).case(&id));
+            for spec in [
+                "all",
+                "ramp",
+                "ramp.*",
+                "ramp.volatile.*",
+                "ramp.volatile.1sub",
+            ] {
+                assert!(!Sel::parse(spec).case(&id));
+            }
+        }
+        for spec in ["all", "ramp", "ramp.*", "ramp.volatile.*"] {
+            for readers in [1, 10] {
+                assert!(Sel::parse(spec).case(&format!("ramp.volatile.{readers}sub")));
+            }
+        }
     }
 
     #[test]

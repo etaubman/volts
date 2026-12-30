@@ -7,9 +7,7 @@ use volts_model::VolatilePartitionLog;
 
 use super::memory_replay::{entry_memory_fast_eligible, ReplayMembership};
 use super::replay_trace;
-use crate::frame::{
-    json_string, remove_body, upsert_body_raw, JsonKeyEscapeBuf, SubscriptionWireIdentity,
-};
+use crate::frame::{json_string, remove_body, upsert_body_raw, SubscriptionWireIdentity};
 use volts_model::StateMutation;
 
 /// One captured volatile-log chunk: UPSERT batches plus reference-path REMOVE bodies.
@@ -46,25 +44,30 @@ pub struct DirectReplayUpsert {
 }
 
 impl DirectReplayBatch {
-    fn new() -> Self {
+    fn new(cap: usize) -> Self {
         Self {
-            entries: Vec::new(),
-            key_arena: Vec::new(),
+            entries: Vec::with_capacity(cap),
+            key_arena: Vec::with_capacity(12 * cap),
             pinned_bytes: 0,
         }
     }
 
-    fn push_upsert(&mut self, offset: u64, key_json: &[u8], raw_key_len: usize, payload: Arc<str>) {
+    fn push_upsert(&mut self, offset: u64, key: &str, payload: &Arc<str>) {
         let key_start = self.key_arena.len();
-        self.key_arena.extend_from_slice(key_json);
+        // Write directly into the batch. Each range includes its JSON quotes.
+        if crate::frame::is_plain_json_string_key(key) {
+            self.key_arena.push(b'"');
+            self.key_arena.extend_from_slice(key.as_bytes());
+            self.key_arena.push(b'"');
+        } else {
+            serde_json::to_writer(&mut self.key_arena, key).expect("writing a string into Vec");
+        }
         self.entries.push(DirectReplayUpsert {
             offset,
             key: key_start..self.key_arena.len(),
-            payload: payload.clone(),
+            payload: Arc::clone(payload),
         });
-        self.pinned_bytes = self
-            .pinned_bytes
-            .saturating_add(payload.len() + raw_key_len);
+        self.pinned_bytes = self.pinned_bytes.saturating_add(payload.len() + key.len());
     }
 }
 
@@ -76,13 +79,12 @@ pub(crate) fn capture_direct_chunk(
     cursor_through: u64,
     cut: u64,
     max_entries: usize,
-    key_buf: &mut JsonKeyEscapeBuf,
 ) -> Option<DirectReplayChunk> {
     if max_entries == 0 {
         return Some(DirectReplayChunk::default());
     }
     let mut chunk = DirectReplayChunk::default();
-    let mut batch = DirectReplayBatch::new();
+    let mut batch = DirectReplayBatch::new(max_entries.min(256));
     let mut entries_emitted = 0usize;
     for entry in log.range_after(cursor_through, cut) {
         if chunk.scanned >= max_entries {
@@ -114,9 +116,8 @@ pub(crate) fn capture_direct_chunk(
             continue;
         }
         membership.match_all_upsert(key);
-        let payload = entry.payload.as_deref().expect("eligible replace");
-        let key_json = key_buf.escape(key);
-        batch.push_upsert(entry.offset, key_json, key.len(), Arc::from(payload));
+        let payload = entry.payload.as_ref().expect("eligible replace");
+        batch.push_upsert(entry.offset, key, payload);
         entries_emitted += 1;
     }
     flush_batch(&mut chunk, &mut batch);
@@ -280,6 +281,7 @@ pub(crate) fn reference_upsert_body(
 }
 
 /// Write a slice of direct replay UPSERT rows into the session buffer.
+#[inline]
 pub(crate) fn emit_upsert_slice(
     out: &mut crate::ws_io::WsOut,
     wire: &Arc<SubscriptionWireIdentity>,
@@ -335,6 +337,53 @@ mod tests {
     }
 
     #[test]
+    fn replay_key_arena_matches_json_across_reallocations() {
+        let mut batch = DirectReplayBatch::new(1);
+        let long = "s".repeat(16_384);
+        let keys = ["", "X.N", "注", "\"\\", "a\n\t\u{0}", &long, "last"];
+        let payload: Arc<str> = Arc::from("{}");
+        for (i, key) in keys.iter().enumerate() {
+            batch.push_upsert(i as u64 + 1, key, &payload);
+        }
+        let mut end = 0;
+        for (u, key) in batch.entries.iter().zip(keys) {
+            assert_eq!(u.key.start, end);
+            assert_eq!(
+                &batch.key_arena[u.key.clone()],
+                serde_json::to_vec(key).unwrap()
+            );
+            assert!(Arc::ptr_eq(&u.payload, &payload));
+            end = u.key.end;
+        }
+        assert_eq!(batch.entries.len(), keys.len());
+        assert_eq!(end, batch.key_arena.len());
+        assert_eq!(
+            batch.pinned_bytes,
+            keys.iter().map(|k| k.len() + payload.len()).sum::<usize>()
+        );
+    }
+
+    #[test]
+    fn replay_shares_retained_text_after_log_eviction() {
+        let mut log = VolatilePartitionLog::with_capacity(1);
+        let first = replace_entry(1, "quoted\"key", r#"{"v":1}"#);
+        let original = first.payload.unwrap();
+        log.append_with_payload(1, first.mutation, Some(original.clone()), 0);
+        let chunk =
+            capture_direct_chunk(&log, &mut ReplayMembership::for_subscription(true), 0, 1, 1)
+                .unwrap();
+        let second = replace_entry(2, "other", "{}");
+        log.append_with_payload(2, second.mutation, second.payload, 0);
+        assert_eq!(log.earliest_retained(), Some(2));
+        let DirectReplayItem::UpsertBatch(batch) = &chunk.items[0] else {
+            panic!("missing batch")
+        };
+        assert!(Arc::ptr_eq(&batch.entries[0].payload, &original));
+        drop(original);
+        assert_eq!(batch.entries[0].payload.as_ref(), r#"{"v":1}"#);
+    }
+
+    #[test]
     fn shared_tail_writer_matches_upsert_body_raw() {
         let key = r#"k\"注"#;
         let payload = r#"{"n":1}"#;
@@ -365,9 +414,7 @@ mod tests {
         let mut m1 = ReplayMembership::for_subscription(true);
         let mut m2 = ReplayMembership::for_subscription(true);
         let legacy = capture_memory_chunk(&mut m1, &log, after, cut, 100, 0);
-        let mut key_buf = JsonKeyEscapeBuf::new();
-        let direct =
-            capture_direct_chunk(&log, &mut m2, after, cut, 100, &mut key_buf).expect("direct");
+        let direct = capture_direct_chunk(&log, &mut m2, after, cut, 100).expect("direct");
         let legacy_ops: Vec<_> = build_memory_replay_frames(legacy.ops);
         let mut direct_ops = Vec::new();
         for item in direct.items {

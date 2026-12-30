@@ -6,7 +6,7 @@ mod tests {
     use super::super::memory_replay::{
         build_memory_replay_frames, capture_memory_chunk, ReplayMembership,
     };
-    use crate::frame::{upsert_body_raw, JsonKeyEscapeBuf};
+    use crate::frame::upsert_body_raw;
     use std::sync::Arc;
     use volts_model::{OrderRow, RetainedEntry, StateMutation, VolatilePartitionLog};
 
@@ -41,9 +41,7 @@ mod tests {
         let mut m1 = ReplayMembership::for_subscription(true);
         let mut m2 = ReplayMembership::for_subscription(true);
         let legacy = capture_memory_chunk(&mut m1, &log, after, cut, 100, 0);
-        let mut key_buf = JsonKeyEscapeBuf::new();
-        let direct = capture_direct_chunk(&log, &mut m2, after, cut, 100, &mut key_buf)
-            .expect("direct coverage");
+        let direct = capture_direct_chunk(&log, &mut m2, after, cut, 100).expect("direct coverage");
         let mut legacy_ops = Vec::new();
         for op in legacy.ops {
             legacy_ops.extend(build_memory_replay_frames([op]));

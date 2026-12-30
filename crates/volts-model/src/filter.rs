@@ -450,7 +450,7 @@ pub(crate) mod tests {
     #[global_allocator]
     static GLOBAL: CountingAlloc = CountingAlloc;
 
-    fn allocations_during(f: impl FnOnce()) -> u64 {
+    pub(crate) fn allocations_during(f: impl FnOnce()) -> u64 {
         let before = ALLOCS.with(Cell::get);
         f();
         ALLOCS.with(Cell::get) - before

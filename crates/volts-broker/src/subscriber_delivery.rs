@@ -108,13 +108,19 @@ fn session_ring_handoff_enabled() -> bool {
 /// Compile-time default for the session ring handoff (set from local stress bench A/B).
 const SESSION_RING_HANDOFF_DEFAULT: bool = true;
 
+// Producer and consumer publish their own sequence on separate cache lines.
+// Round up for adjacent-line prefetch on the desktop target.
+#[derive(Debug)]
+#[repr(align(128))]
+struct RingCursor(AtomicUsize);
+
 /// Bounded single-producer / single-consumer handoff queue for session wire lanes (issue #160).
 #[derive(Debug)]
 pub(crate) struct SessionWireRing {
     slots: Box<[UnsafeCell<Option<WireQueueItem>>]>,
     capacity: usize,
-    head: AtomicUsize,
-    tail: AtomicUsize,
+    head: RingCursor,
+    tail: RingCursor,
     closed: AtomicBool,
     wake: Notify,
 }
@@ -133,16 +139,16 @@ impl SessionWireRing {
         Self {
             slots,
             capacity: cap,
-            head: AtomicUsize::new(0),
-            tail: AtomicUsize::new(0),
+            head: RingCursor(AtomicUsize::new(0)),
+            tail: RingCursor(AtomicUsize::new(0)),
             closed: AtomicBool::new(false),
             wake: Notify::new(),
         }
     }
 
     fn occupied(&self) -> usize {
-        let tail = self.tail.load(Ordering::Acquire);
-        let head = self.head.load(Ordering::Acquire);
+        let tail = self.tail.0.load(Ordering::Acquire);
+        let head = self.head.0.load(Ordering::Acquire);
         tail.wrapping_sub(head)
     }
 
@@ -154,8 +160,8 @@ impl SessionWireRing {
         if self.closed.load(Ordering::Acquire) {
             return Err(item);
         }
-        let head = self.head.load(Ordering::Acquire);
-        let tail = self.tail.load(Ordering::Relaxed);
+        let head = self.head.0.load(Ordering::Acquire);
+        let tail = self.tail.0.load(Ordering::Relaxed);
         if tail.wrapping_sub(head) >= self.capacity {
             return Err(item);
         }
@@ -164,21 +170,21 @@ impl SessionWireRing {
         unsafe {
             *self.slots[idx].get() = Some(item);
         }
-        self.tail.store(tail.wrapping_add(1), Ordering::Release);
+        self.tail.0.store(tail.wrapping_add(1), Ordering::Release);
         self.wake.notify_one();
         Ok(())
     }
 
     fn try_pop(&self) -> Option<WireQueueItem> {
-        let tail = self.tail.load(Ordering::Acquire);
-        let head = self.head.load(Ordering::Relaxed);
+        let tail = self.tail.0.load(Ordering::Acquire);
+        let head = self.head.0.load(Ordering::Relaxed);
         if head == tail {
             return None;
         }
         let idx = head % self.capacity;
         // SAFETY: `head` is owned by the consumer; the slot was published by the producer.
         let item = unsafe { (*self.slots[idx].get()).take() };
-        self.head.store(head.wrapping_add(1), Ordering::Release);
+        self.head.0.store(head.wrapping_add(1), Ordering::Release);
         item
     }
 
@@ -269,7 +275,11 @@ impl WireQueueHandoffRx {
             Self::Mpsc(rx) => rx.try_recv(),
             Self::Ring(ring) => match ring.try_pop() {
                 Some(item) => Ok(item),
-                None if ring.is_closed() => Err(mpsc::error::TryRecvError::Disconnected),
+                // Closing can race the first empty read. Drain the last publication
+                // after acquiring the producer's close before declaring EOF.
+                None if ring.is_closed() => ring
+                    .try_pop()
+                    .ok_or(mpsc::error::TryRecvError::Disconnected),
                 None => Err(mpsc::error::TryRecvError::Empty),
             },
         }
@@ -282,30 +292,42 @@ impl WireQueueHandoffRx {
         }
     }
 
-    pub(crate) fn is_closed(&self) -> bool {
-        match self {
-            Self::Mpsc(rx) => rx.is_closed(),
-            Self::Ring(ring) => ring.is_closed(),
+    // A promoted lane wakes the session for *sealed work*, not necessarily for
+    // a physical ring slot. Only the session may publish those slots. Refill on
+    // empty for both ready-prefix drains and the async wait, in FIFO order.
+    fn try_recv_session(
+        &mut self,
+        lane: Option<&WireQueueLane>,
+    ) -> Result<WireQueueItem, mpsc::error::TryRecvError> {
+        match self.try_recv() {
+            Err(mpsc::error::TryRecvError::Empty) if matches!(self, Self::Ring(_)) => {
+                if let Some(lane) = lane {
+                    lane.refill_session_ring();
+                }
+                self.try_recv()
+            }
+            result => result,
         }
     }
 
-    pub(crate) async fn recv_item(&mut self) -> Option<WireQueueItem> {
+    pub(crate) async fn recv_item(
+        &mut self,
+        lane: Option<&WireQueueLane>,
+    ) -> Option<WireQueueItem> {
+        if let Self::Mpsc(rx) = self {
+            return rx.recv().await;
+        }
         loop {
-            match self.try_recv() {
+            match self.try_recv_session(lane) {
                 Ok(item) => return Some(item),
                 Err(mpsc::error::TryRecvError::Disconnected) => return None,
                 Err(mpsc::error::TryRecvError::Empty) => {}
             }
-            let wake = match self {
-                Self::Mpsc(rx) => {
-                    if rx.is_closed() {
-                        return None;
-                    }
-                    return rx.recv().await;
-                }
-                Self::Ring(ring) => ring.wake(),
-            };
-            wake.notified().await;
+            // There is one waiter. notify_one stores a permit if the topic
+            // seals a batch between the empty check and polling notified().
+            if let Self::Ring(ring) = self {
+                ring.wake().notified().await;
+            }
         }
     }
 }
@@ -437,8 +459,8 @@ impl WireQueueLane {
         let was = self.session_ring_producer.swap(session, Ordering::AcqRel);
         if was && !session {
             let mut stats = None;
-            let _ = self.drain_staging(true, &mut stats, true);
             self.drain_deferred_handoffs(&mut stats, true);
+            let _ = self.drain_staging(true, &mut stats, true);
         }
         self.writable_gen.fetch_add(1, Ordering::Release);
         self.handoff_ring_wake();
@@ -449,11 +471,12 @@ impl WireQueueLane {
         self.session_ring_producer.load(Ordering::Acquire)
     }
 
-    /// Sole ring producer path while the session batch lane is promoted.
-    pub(crate) fn flush_as_session_ring_producer(&self, force: bool) {
-        let mut stats = None;
-        let _ = self.drain_staging(force, &mut stats, true);
-        self.drain_deferred_handoffs(&mut stats, true);
+    /// The topic owner seals staging. A concurrent session must never take
+    /// newer staged frames ahead of the already sealed deferred FIFO.
+    pub(crate) fn refill_session_ring(&self) {
+        if self.ring_handoff && self.session_ring_producer_active() {
+            self.drain_deferred_handoffs(&mut None, true);
+        }
     }
 
     #[cfg_attr(not(test), allow(dead_code))]
@@ -936,16 +959,20 @@ impl WireQueueBatchRx {
         self.rx.is_some()
     }
 
-    pub(crate) fn channel_len(&self) -> usize {
-        self.rx
-            .as_ref()
-            .filter(|r| !r.is_closed())
-            .map(|r| r.len())
-            .unwrap_or(0)
+    pub(crate) fn queued_len(&self) -> usize {
+        // Credits remain charged until individual frames leave this receiver.
+        // Include deferred, partial and closed-but-buffered work during slow close.
+        self.lane.as_ref().map_or_else(
+            || self.rx.as_ref().map_or(0, WireQueueHandoffRx::len) + self.pending_len(),
+            |lane| lane.logical_depth(),
+        )
     }
 
     pub(crate) fn pending_len(&self) -> usize {
         self.pending.len()
+            + self.pending_shared.as_ref().map_or(0, |range| {
+                usize::from(range.end.saturating_sub(self.shared_cursor))
+            })
     }
 
     fn release_one(&self, frame: &OutFrame) {
@@ -1015,7 +1042,7 @@ impl WireQueueBatchRx {
         loop {
             let item = {
                 let rx = self.rx.as_mut()?;
-                rx.try_recv().ok()?
+                rx.try_recv_session(self.lane.as_deref()).ok()?
             };
             if let Some(frame) = self.ingest_item(item) {
                 return Some(frame);
@@ -3077,8 +3104,33 @@ mod tests {
         assert_eq!(batch.pending_len(), 0);
     }
 
+    // Other tests create lanes concurrently. Run configuration changes in a
+    // child containing only this test, so no other lane sees a transient mode.
+    fn run_handoff_test_in_child(name: &str) -> bool {
+        const CHILD: &str = "VOLTS_HANDOFF_TEST_CHILD";
+        if std::env::var(CHILD).as_deref() == Ok(name) {
+            return false;
+        }
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg(format!("subscriber_delivery::tests::{name}"))
+            .env(CHILD, name)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{name}: {stdout}{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        true
+    }
+
     #[test]
     fn session_batch_handoff_defaults_off() {
+        if run_handoff_test_in_child("session_batch_handoff_defaults_off") {
+            return;
+        }
         std::env::remove_var("VOLTS_SESSION_BATCH_HANDOFF");
         assert!(!WireQueueLane::session_batch_globally_enabled());
         std::env::set_var("VOLTS_SESSION_BATCH_HANDOFF", "1");
@@ -3088,6 +3140,9 @@ mod tests {
 
     #[test]
     fn session_ring_handoff_env_toggle() {
+        if run_handoff_test_in_child("session_ring_handoff_env_toggle") {
+            return;
+        }
         std::env::set_var("VOLTS_SESSION_RING_HANDOFF", "0");
         let (legacy, _) = WireQueueLane::pair(4, DEFAULT_TOPIC_HOLD_BYTES);
         assert!(!legacy.uses_ring_handoff());
@@ -3103,6 +3158,15 @@ mod tests {
         std::env::set_var("VOLTS_SESSION_RING_HANDOFF", "1");
         f();
         std::env::remove_var("VOLTS_SESSION_RING_HANDOFF");
+    }
+
+    #[test]
+    fn session_ring_sequences_do_not_share_a_cache_line() {
+        let ring = SessionWireRing::new(8);
+        let head = std::ptr::addr_of!(ring.head) as usize;
+        let tail = std::ptr::addr_of!(ring.tail) as usize;
+        assert_eq!((head % 128, tail % 128), (0, 0));
+        assert!(head.abs_diff(tail) >= 128);
     }
 
     #[test]
@@ -3217,10 +3281,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn session_ring_parked_receiver_drains_on_seal_without_socket_activity() {
+        use futures_util::FutureExt;
+
+        let (lane, mut rx) = WireQueueLane::pair(8, DEFAULT_TOPIC_HOLD_BYTES);
+        lane.set_session_ring_producer(true);
+        // Poll through the initial role-change wake and park before publishing.
+        // No heartbeat, socket traffic or manual session flush can rescue this.
+        let wait = rx.recv_item(Some(&lane));
+        tokio::pin!(wait);
+        assert!(wait.as_mut().now_or_never().is_none());
+        lane.stage(frame(7), &mut None).unwrap();
+        lane.flush_staged(true);
+        assert_eq!(lane.deferred_handoff_frames(), 1);
+        let item = tokio::time::timeout(std::time::Duration::from_secs(1), wait)
+            .await
+            .expect("sealed batch failed to wake the session")
+            .expect("lane closed");
+        let mut batch = WireQueueBatchRx {
+            lane: Some(lane.clone()),
+            ..Default::default()
+        };
+        assert_eq!(n_of(&batch.ingest_item(item).expect("single frame")), 7);
+        assert_eq!(lane.logical_depth(), 0);
+        assert_eq!(lane.bytes_queued.load(Ordering::Acquire), 0);
+    }
+
+    #[tokio::test]
     async fn session_ring_drop_lane_wakes_awaiting_recv_item() {
         std::env::set_var("VOLTS_SESSION_RING_HANDOFF", "1");
         let (lane, mut rx) = WireQueueLane::pair(4, DEFAULT_TOPIC_HOLD_BYTES);
-        let waiter = tokio::spawn(async move { rx.recv_item().await });
+        let waiter = tokio::spawn(async move { rx.recv_item(None).await });
         drop(lane);
         let got = tokio::time::timeout(std::time::Duration::from_secs(1), waiter)
             .await
@@ -3371,7 +3462,7 @@ mod tests {
             assert_eq!(lane.deferred_handoff_frames(), 6);
             assert_eq!(lane.staged_frame_count(), 0);
             assert!(rx.try_recv().is_err());
-            lane.flush_as_session_ring_producer(true);
+            lane.refill_session_ring();
             let mut batch = WireQueueBatchRx {
                 rx: Some(rx),
                 lane: Some(lane.clone()),
@@ -3385,6 +3476,30 @@ mod tests {
             }
             assert_eq!(order, (0..6).collect::<Vec<_>>());
             assert_eq!(lane.logical_depth(), 0);
+        });
+    }
+
+    #[test]
+    fn session_ring_ready_drain_preserves_sealed_fifo_and_credits() {
+        with_ring_handoff(|| {
+            let (lane, rx) = WireQueueLane::pair(8, DEFAULT_TOPIC_HOLD_BYTES);
+            lane.set_session_ring_producer(true);
+            let mut batch = WireQueueBatchRx {
+                rx: Some(rx),
+                lane: Some(lane.clone()),
+                ..Default::default()
+            };
+            lane.stage(frame(1), &mut None).unwrap();
+            lane.flush_staged(true);
+            lane.stage(frame(2), &mut None).unwrap();
+            assert_eq!(batch.queued_len(), 2);
+            assert_eq!(batch.try_recv().unwrap().to_value()["n"], 1);
+            assert_eq!(batch.queued_len(), 1);
+            lane.flush_staged(true);
+            assert_eq!(batch.try_recv().unwrap().to_value()["n"], 2);
+            assert!(batch.try_recv().is_none());
+            assert_eq!(batch.queued_len(), 0);
+            assert_eq!(lane.bytes_queued.load(Ordering::Acquire), 0);
         });
     }
 

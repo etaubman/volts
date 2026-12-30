@@ -70,11 +70,11 @@ fn roundtrip_wire_fixtures(schema: &crate::RecordSchema) -> anyhow::Result<()> {
     let fixture = Path::new("fixtures/schema/sample-order.json");
     let raw = std::fs::read_to_string(fixture)?;
     let v: serde_json::Value = serde_json::from_str(&raw)?;
-    validate_record_json(&v, schema).map_err(|e| anyhow::anyhow!("X09 FAIL: {e}"))?;
     let qty = v
         .get("quantity")
         .and_then(|q| q.as_str())
-        .ok_or_else(|| anyhow::anyhow!("quantity must be decimal string"))?;
+        .ok_or_else(|| anyhow::anyhow!("X09 FAIL: quantity must be a decimal string"))?;
+    validate_record_json(&v, schema).map_err(|e| anyhow::anyhow!("X09 FAIL: {e}"))?;
     if qty.parse::<i64>().is_err() {
         anyhow::bail!("X09 FAIL: quantity not i64 string");
     }

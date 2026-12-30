@@ -1,6 +1,6 @@
 # Volts for Java
 
-Use one blocking session to publish and consume JSON with the JDK WebSocket client and Gson. Run the [order example](../../examples/java/FirstOrder.java) from the repository root with JDK 17+, curl, `sha256sum` or `shasum`, and the [local broker build tools](../../examples/README.md).
+Use `VoltsSession` for one blocking caller or `VoltsPipelinedSession` for concurrent publishing and subscription routing with the JDK WebSocket client and Gson. Run the [order example](../../examples/java/FirstOrder.java) from the repository root with JDK 17+, curl, `sha256sum` or `shasum`, and the [local broker build tools](../../examples/README.md).
 
 ```sh
 ./examples/run java
@@ -19,7 +19,7 @@ The Bash build uses `curl` to download Gson 2.13.2 from Maven Central on the fir
 ./clients/java/test.sh
 ```
 
-Put `target/java/volts.jar` and `target/java/gson-2.13.2.jar` on your classpath. Save this example as `Publish.java`. Use one caller per session and close with try-with-resources.
+Put `target/java/volts.jar` and `target/java/gson-2.13.2.jar` on your classpath. Save this example as `Publish.java`. Use one caller per blocking session and close with try-with-resources.
 
 ```java
 import java.net.URI;
@@ -58,7 +58,36 @@ Supply a third argument to `connect` for `HELLO` authentication. Use `wss://` fo
 3. Call `publish(topic, key, data)` with the complete document. The SDK serializes it with Gson and waits for the matching `ACK`. If a delivery arrives first, `receive()` returns it from the queue.
 4. Stop the subscription with `unsubscribe(sid, epoch)`. Other subscriptions on the same session stay active.
 
-## Handle failures
+## Concurrent publishing and snapshots
+
+`VoltsPipelinedSession` has one writer and one reader per connection. Use the asynchronous methods to submit calls from multiple threads. In this example `uri` is the WebSocket URI and `timeout` is a positive `Duration`. The final waits belong on a caller thread. The returned stages can also be composed without blocking.
+
+```java
+var opening = volts.client.VoltsPipelinedSession.connectAsync(uri, timeout);
+try (var session = opening.toCompletableFuture().get()) {
+    var accepted = session.subscribeAsync("desk", "orders", null).toCompletableFuture().get();
+    int epoch = accepted.get("epoch").getAsInt();
+    var count = new java.util.concurrent.atomic.AtomicLong();
+    var end = session.readSnapshotAsync("desk", epoch, timeout, rows -> {
+        count.addAndGet(rows.size());
+    }).toCompletableFuture().get();
+    System.out.println("Rows " + count.get() + " at " + end.get("cut"));
+
+    var update = session.receiveAsync("desk", timeout);
+    var reply = session.publishAsync("orders", "K", java.util.Map.of("filled", "5"));
+    System.out.println(reply.toCompletableFuture().get());
+    System.out.println(update.toCompletableFuture().get());
+    session.unsubscribeAsync("desk", epoch).toCompletableFuture().get();
+}
+```
+
+Use a unique subscription ID per active stream. Run one read per ID at a time. The snapshot consumer receives one `ROWS` page at a time off the socket reader. Return promptly. It shares a single monotonic deadline across the snapshot and checks the epoch, delivery sequence, matching cut and final row count before returning `SNAPSHOT_END`. Keep rows provisional until completion. A callback already running cannot be interrupted by the deadline. Discard partial state on failure. After the snapshot, use `receiveAsync(sid, wait)` to read live frames. Check the operation, epoch, delivery sequence and key before acting. A subscription can see other writers' updates. Avoid a competing unfiltered `receive()` loop.
+
+The pipeline bounds outstanding commands at 256 and their combined serialized size at 4,194,304 UTF-16 code units. Async admission fails when full. Blocking submissions wait for credit within the command deadline. The split `submit` and `awaitReply` API also limits uncollected results to 256. Always collect a submitted ID once. Unclaimed deliveries have a separate limit of 1,024 frames and 4,194,304 UTF-16 code units. An overloaded inbox closes the session.
+
+A correlated `ERROR` fails its own command with `VoltsSession.BrokerException`. A command deadline or transport failure can leave the write outcome unknown. Reconcile before resending. A read deadline ends that wait only. Cancelling a derived future does not retract a submitted command or a reserved receive. There is no automatic replay or leader failover. See `tests/AsyncLiveTest.java` for two streams, 128 outstanding publishes and exact offset comparisons against a live broker.
+
+## Blocking session failures
 
 Drain the inbox regularly. It holds up to 1,024 interleaved messages or 4,194,304 UTF-16 code units. Overflow, a broker `ERROR`, transport failure or network timeout closes the session. Inspect `VoltsSession.BrokerException.frame` for a refusal.
 

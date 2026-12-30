@@ -12,8 +12,8 @@ mod tests {
         build_memory_replay_frames, capture_memory_chunk, ReplayMembership,
     };
     use crate::frame::{
-        json_string, splice, upsert_body_raw, JsonKeyEscapeBuf, OutFrame, SubscriptionWireIdentity,
-        WsChunk, OPCODE_TEXT,
+        json_string, splice, upsert_body_raw, OutFrame, SubscriptionWireIdentity, WsChunk,
+        OPCODE_TEXT,
     };
     use crate::ws_io::WsOut;
     use volts_model::{OrderRow, RetainedEntry, StateMutation, VolatilePartitionLog};
@@ -73,6 +73,48 @@ mod tests {
             }],
             key_arena: key_json.into_bytes(),
             pinned_bytes: 0,
+        }
+    }
+
+    #[test]
+    fn grouped_replay_resumes_with_exact_wire_and_sequence_at_each_flush() {
+        use super::super::PendingFrame;
+        let sid: Arc<str> = Arc::from("stream");
+        let wire = SubscriptionWireIdentity::intern(&json_string(&sid).into(), &sid, 2);
+        let mut batch = sample_batch(86, "quote\"字", "{}");
+        for offset in 87..=125 {
+            let mut u = batch.entries[0].clone();
+            u.offset = offset;
+            batch.entries.push(u);
+        }
+        let batch = Arc::new(batch);
+        let keys = std::str::from_utf8(&batch.key_arena).unwrap();
+        let expected: Vec<_> = (0..37)
+            .flat_map(|i| encode_reference_upsert(&wire, 2, 99 + i, 88 + i, keys, "{}"))
+            .collect();
+        for budget in [1, 400, 1024, usize::MAX] {
+            let mut staged = PendingFrame::DirectReplay {
+                wire: wire.clone(),
+                start_dseq: 99,
+                batch: batch.clone(),
+                entries: 2..39,
+            };
+            let mut actual = Vec::new();
+            assert_eq!(staged.logical_frames(), 37);
+            loop {
+                let mut out = WsOut::default();
+                let before = staged.logical_frames();
+                let done = staged.write_pending(&mut out, budget);
+                assert!(staged.logical_frames() < before);
+                let chunk = out.test_wire_bytes();
+                assert!(done || chunk.len() >= budget);
+                actual.extend_from_slice(&chunk);
+                if done {
+                    break;
+                }
+            }
+            assert_eq!(staged.logical_frames(), 0);
+            assert_eq!(actual, expected);
         }
     }
 
@@ -142,8 +184,7 @@ mod tests {
             }
         }
         let mut membership = ReplayMembership::for_subscription(true);
-        let mut key_buf = JsonKeyEscapeBuf::new();
-        let chunk = capture_direct_chunk(&log, &mut membership, 0, 3, 8, &mut key_buf).unwrap();
+        let chunk = capture_direct_chunk(&log, &mut membership, 0, 3, 8).unwrap();
         assert_eq!(chunk.items.len(), 3);
         assert!(matches!(
             chunk.items[1],
@@ -191,8 +232,7 @@ mod tests {
         let mut m1 = ReplayMembership::for_subscription(true);
         let mut m2 = ReplayMembership::for_subscription(true);
         let legacy = capture_memory_chunk(&mut m1, &log, 0, 12, 50, 0);
-        let mut key_buf = JsonKeyEscapeBuf::new();
-        let direct = capture_direct_chunk(&log, &mut m2, 0, 12, 50, &mut key_buf).expect("capture");
+        let direct = capture_direct_chunk(&log, &mut m2, 0, 12, 50).expect("capture");
         let sid_json: Arc<str> = json_string("replay-wire").into();
         let delivery: Arc<str> = Arc::from("replay-wire");
         let wire = SubscriptionWireIdentity::intern(&sid_json, &delivery, 4);
