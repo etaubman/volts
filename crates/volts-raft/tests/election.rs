@@ -1,7 +1,5 @@
 //! Term-bound voting, durable election state, and election safety.
 
-#[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
 use tempfile::tempdir;
@@ -252,12 +250,13 @@ fn vote_state_is_written_synchronously_without_manual_flush() {
     );
 }
 
-#[cfg(unix)]
 #[test]
 fn unwritable_vote_state_path_fails_closed_on_grant_and_election() {
     let dir = tempdir().unwrap();
-    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
-    let path = dir.path().join("vote.json");
+    // A regular file cannot be a parent directory, even on a privileged runner.
+    let parent = dir.path().join("blocked");
+    std::fs::write(&parent, b"sentinel").unwrap();
+    let path = parent.join("vote.json");
     let mut voter = RaftNode::new(2, vec![1, 2, 3]);
     voter.set_vote_state_path(&path);
     let resp = voter.handle_request_vote(RequestVote {
@@ -271,12 +270,13 @@ fn unwritable_vote_state_path_fails_closed_on_grant_and_election() {
     assert!(!path.exists());
 
     let mut candidate = RaftNode::new(1, vec![1, 2, 3]);
-    candidate.set_vote_state_path(path);
+    candidate.set_vote_state_path(&path);
     assert!(!candidate.start_election());
     assert_eq!(candidate.role, RaftRole::Follower);
     assert_eq!(candidate.current_term, 0);
 
-    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(!path.exists());
+    assert_eq!(std::fs::read(parent).unwrap(), b"sentinel");
 }
 
 #[test]
