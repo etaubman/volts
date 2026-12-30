@@ -156,7 +156,8 @@
     document.body.classList.toggle('menu-open', show);
     id('veil').hidden = !show;
     menu.setAttribute('aria-expanded', show);
-    if (show) $('aside.rail nav a[aria-current=page]')?.focus()
+    if (show) $(document.body.dataset.page === 'home'
+      ? '.globalnav a[aria-current=page]' : 'aside.rail nav a[aria-current=page]')?.focus()
   }
   menu.onclick = () => toggleMenu(!document.body.classList.contains('menu-open'));
   id('veil').onclick = () => toggleMenu(false);
@@ -257,10 +258,14 @@
     });
     const globalFor = {
       home: 'product',
+      'why-volts': 'product',
       architecture: 'architecture',
       'write-path': 'architecture',
       'read-path': 'architecture',
       recovery: 'architecture',
+      durability: 'architecture',
+      reconnect: 'architecture',
+      clustering: 'architecture',
       guarantees: 'architecture',
       performance: 'performance',
       roadmap: 'roadmap',
@@ -270,7 +275,7 @@
       lab: 'playground'
     };
     all('a[data-global-nav]').forEach(a => {
-      const match = globalFor[k] === a.dataset.globalNav;
+      const match = (globalFor[k] || 'documentation') === a.dataset.globalNav;
       if (match) a.setAttribute('aria-current', 'page');
       else a.removeAttribute('aria-current');
     });

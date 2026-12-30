@@ -72,7 +72,7 @@ Machine-readable index: https://volts.ethantaubman.com/llms.txt
 
 ## Real-time messaging and state distribution
 
-Volts is a messaging engine written in Rust. Subscribe to the current records that match a filter, then receive changes on the same subscription. Clients can publish updates and recover interrupted subscriptions.
+Subscribe to a filtered snapshot, then follow live changes on the same connection. Volts keeps the current state and replay history in one Rust messaging engine.
 
 [Try the playground](https://volts.ethantaubman.com/#lab) · [Read the architecture](https://volts.ethantaubman.com/#architecture)
 
@@ -82,6 +82,10 @@ Volts is a messaging engine written in Rust. Subscribe to the current records th
 - [Recover a subscription](https://volts.ethantaubman.com/#reconnect)
 - [Run an SDK example](https://volts.ethantaubman.com/#examples)
 - [Read Why Volts?](https://volts.ethantaubman.com/#why-volts)
+
+---
+
+*Get started* · [Open this chapter on the site](https://volts.ethantaubman.com/#why-volts)
 
 ## Why Volts?
 
@@ -102,17 +106,17 @@ Message queues alone do not expose snapshot-then-stream on one subscription. Cac
 - **Atomic snapshot and live stream.** One subscription runs `SNAPSHOT_BEGIN` → `ROWS` → `SNAPSHOT_END` → ordered deltas with no gap between the image and subsequent changes. See [Snapshots and streams](https://volts.ethantaubman.com/#subscriptions).
 - **Filtered fan-out and server-side views.** Each client receives only rows that match its filter or derived view, including joins and grouped projections. On multi-user trading-floor view workloads the project recorded **96–97% wire reduction** with 30–40 users ([release roadmap](https://volts.ethantaubman.com/#roadmap)).
 - **Deterministic reconnect and replay.** Journaled topics and sequence bookmarks let clients resume after disconnect without reloading entire panels. See [Replay and recovery](https://volts.ethantaubman.com/#reconnect).
-- **Single-binary operations.** WebSocket JSON and binary framing, multi-language SDKs, and a built-in operations console on one process. See [Start a local broker](https://volts.ethantaubman.com/#quickstart) and [Operations Console](https://volts.ethantaubman.com/#console).
+- **Separate client and admin endpoints.** The broker serves JSON over WebSocket and exposes HTTP endpoints for operations. Run the console separately. The binary codec is a library. See [Start a local broker](https://volts.ethantaubman.com/#quickstart) and [Operations Console](https://volts.ethantaubman.com/#console).
 
-### Evidence from archived benchmarks
+### Measured delivery on WSL2
 
-**APPLIED** acknowledges application of the write. Disk sync may still be pending. The figures below measure delivery to subscribers on one host; they are not WAN or GUI rendering guarantees.
+**APPLIED** acknowledges application of the write. Disk sync may still be pending. The figures measure delivery to subscribers on one host. They exclude WAN transit and GUI rendering.
 
-| Applied publishes/s | Deliveries/s (ten readers) | p99 delivery latency |
+| Scheduled writes/s | Scheduled deliveries/s (ten readers) | Median p99 delivery |
 | --- | --- | --- |
 | 200,000 | 2,000,000 | 256 µs |
 
-Four publishers, 128 outstanding writes each, one journaled topic, ten matching subscribers, local WebSockets — details in [Performance benchmarks](https://volts.ethantaubman.com/#performance).
+Four publishers, a 16,384-request window per publisher, one volatile topic and ten matching subscribers on WSL2 loopback. See [Performance benchmarks](https://volts.ethantaubman.com/#performance).
 
 ### Typical use cases
 
@@ -122,11 +126,22 @@ Four publishers, 128 outstanding writes each, one journaled topic, ten matching 
 
 [Start a local broker](https://volts.ethantaubman.com/#quickstart) · [How live state works](https://volts.ethantaubman.com/#concepts) · [System overview](https://volts.ethantaubman.com/#architecture)
 
+---
+
+*Get started* · [Open this chapter on the site](https://volts.ethantaubman.com/#quickstart)
+
 ## Start a local broker
 
-Run a local development broker from the public Volts repository, verify readiness, and send one order through the full snapshot and live update cycle. No local toolchain? Use the browser playground first.
+Run a local development broker from the public Volts repository, verify that it is ready, and send one order through the full snapshot and live update cycle. No local toolchain? Use the browser playground first.
 
 [Explore the console in screenshots](https://volts.ethantaubman.com/#screens)   ·   [Read the performance results](https://volts.ethantaubman.com/#performance)
+
+For a new checkout, run these commands once. If you already have Volts, open its root directory.
+
+```bash
+git clone https://github.com/etaubman/volts.git
+cd volts
+```
 
 ### Choose your starting point
 
@@ -396,6 +411,15 @@ The trading stack can publish projections into Volts for other processes to read
 
 Volts keeps the latest document for each key and sends changes to interested readers. A new reader can start with the current state and stay up to date on the same subscription.
 
+### System map
+
+| Path | Components and boundaries |
+| --- | --- |
+| Publish | Client → WebSocket → topic registry → topic owner and engine → delivery queues. The reply carries `rid` and matching deliveries carry `sid`. |
+| Subscribe | Client → WebSocket → topic registry → engine. The reader receives snapshot rows at a cut, then buffered changes after `SNAPSHOT_END`. |
+| Journal | For journaled topics, the file write precedes `WRITTEN` and a completed sync precedes a strict local `DURABLE` receipt. |
+| Replicate | Follower → primary admin WebSocket → retained changes or a fresh baseline. Check the follower’s position separately. |
+
 - Applications (Publish + subscribe)
 - Operations Console (Browser)
 
@@ -404,7 +428,7 @@ Volts keeps the latest document for each key and sends changes to interested rea
 Volts broker   /   one process
 
 - Client listener (9000 · /v1/ws)
-- Admin listener (9100 · HTTP)
+- Admin listener (9100 · HTTP + replication WebSocket)
 
 - Topic registry (Lookup)
 - Topic engine (Ordered writes)
@@ -450,6 +474,8 @@ With a data directory, the broker journals mutations and creates checkpoints. A 
 **Replica process**
 
 A follower requests history from the primary over the admin connection. It tracks its position per topic, can serve reads and rejects writes while it remains a follower.
+
+The client socket carries publishes, replies and subscribed events. The console uses that same client endpoint for rows and a separate admin connection for probes. Replication uses the admin listener on a separate WebSocket. A local journal sync never proves a replica has caught up.
 
 ### One order, two readers
 
@@ -506,6 +532,12 @@ Follow an order from the publisher’s socket to a committed change. See where V
 
 04**Outputs**Reply and deliver
 
+**Final fill of P-1048**
+
+Session → topic owner → topic engine. The publisher gets an ACK by request ID. The working set gets REMOVE with FILTER_EXIT and the all-orders subscription gets a FILLED UPSERT.
+
+A single publish can yield a reply and several independent events. The topic owner orders writes to one topic. Sessions can reuse the same encoded data for compatible readers, while each reader still has its own delivery sequence and backlog. The publisher can receive its ACK before or after the event reaches a subscriber.
+
 ### From socket to topic
 
 A client upgrades to a WebSocket, negotiates `flux.json.v1` and sends `HELLO`. A successful `WELCOME` identifies the generation, role and leadership epoch. Check them before submitting work. An echoed capability alone does not establish that the server implements the requested operation.
@@ -541,7 +573,7 @@ The publisher’s receipt and subscriber’s update take separate paths. A clien
 
 ### Why writes travel in groups
 
-Consecutive publications from a session to the same topic can form runs of up to 64. Preparing documents before taking the lock reduces the time other writers wait. The engine can release and reacquire the lock between writes when a hold reaches 256 KiB, 500 µs or a journal-pressure threshold.
+Consecutive publications from a session to the same topic can form runs of up to 64. Preparing documents before taking the lock reduces the time other writers wait. With bounded turns enabled, the default topic owner checks limits of 64 items, 128 KiB and 50 µs. A turn can end earlier under journal pressure. A single operation can cross a limit.
 
 Each entry has its own outcome. The first and third writes could succeed while the second conflicts. For an explicit `BATCH`, track each entry’s request ID. The outer `RECEIVED` confirms receipt of the envelope. It cannot establish atomic success.
 
@@ -659,8 +691,7 @@ A first view request can activate maintenance that later writes must pay for. A 
 
 ---
 
-*Architecture* · [Open this chapter on the site](https://volts.ethantaubman.com/#recovery)
-
+*Reliability* · [Open this chapter on the site](https://volts.ethantaubman.com/#guarantees)
 
 ## Guarantees and limitations
 
@@ -678,6 +709,10 @@ What the Volts v1 contracts document, what archived tests have observed on isola
 | Failover | Asynchronous replication; explicit promotion steps. | Two-node exercise on one machine. | No default majority vote. |
 | Experimental maturity | Views, joins, WASM, clustering profiles versioned separately. | Verification matrix in tools chapter. | Treat unlisted APIs as unstable. |
 | Verified evidence | volts-xtask verify phases and parity fixtures. | Archived Dec 2026 sweep on one Windows host. | Not a multi-site guarantee. |
+
+---
+
+*Reliability* · [Open this chapter on the site](https://volts.ethantaubman.com/#recovery)
 
 ## Storage and failover
 
@@ -759,6 +794,359 @@ Replication is asynchronous by default. With synchronous acknowledgement enabled
 4. **Repair readers.** A client can present the highest epoch it has seen. A shorter history on the new leader requires reconciliation. Discard incompatible caches and use a fresh image where necessary.
 
 > The two-node replication path has no majority vote. The separate file-lock election harness coordinates leadership without shipping data. Automatic promotion is disabled by default. See [Replication and failover](https://volts.ethantaubman.com/#clustering) for the isolated two-process exercise.
+
+---
+
+*Reliability* · [Open this chapter on the site](https://volts.ethantaubman.com/#durability)
+
+## Keep state across restarts
+
+Run a controlled restart, compare a recovered row with its publish receipt and verify a copy of the data before relying on it.
+
+### Understand the receipt
+
+The write-ahead log (WAL) records topic changes. A checkpoint captures state at a particular committed offset so a restart can replay the suffix instead of rebuilding every row from the beginning.
+
+| Field or event | What it proves |
+| --- | --- |
+| `ACK.level` | `APPLIED` means the change committed at the returned offset. `REJECTED` and `UNCHANGED` did not apply a new mutation. |
+| `ACK.achieved` | Reports the storage level reached so far. `WRITTEN` means the journal append has reached that offset. `DURABLE` means the local sync has covered it. |
+| `ACK.duplicate=true` | The producer retry refers to a previous application. Reconcile its original offset. |
+| `checkpointOffset` | A snapshot covers the partition through this offset. Later commits depend on the log. |
+
+The optional `receipt` field does not force the broker to wait for a sync. An applied mutation can still be waiting for local sync. A local durable receipt says nothing by itself about the follower's progress. Keep topic, generation, producer identity, producer sequence and offset with the business operation. Preserve wire offsets as decimal strings in clients that cannot represent every 64-bit integer exactly.
+
+### Exercise a durable restart
+
+Use an isolated instance with an empty directory, no demo mode and no other producers. Keep the first shell open. The commands below assume the standard local ports are free.
+
+*Shell*
+
+~~~sh
+DATA=$(mktemp -d)
+printf 'Data directory = %s\n' "$DATA"
+VOLTS_WAL_SYNC_MODE=inline cargo run --locked -p volts-broker --bin volts-broker -- \
+  --data-dir "$DATA" --checkpoint-interval-secs 5
+~~~
+
+From an established WebSocket session that has received `WELCOME`, publish one identifiable order. Send this JSON as a single text frame.
+
+*JSON*
+
+~~~json
+{"op":"PUBLISH","rid":"restart-1","topic":"orders","key":"restart-001","data":{"region":"EMEA","status":"WORKING","filled":125}}
+~~~
+
+Record `level`, `achieved` and `offset` from the matching `ACK`. In a second shell, check the current row and the underlying lane. Repeat after the checkpoint interval if the checkpoint is still pending.
+
+*Shell*
+
+~~~sh
+ADMIN=http://127.0.0.1:9100
+curl -fsS "$ADMIN/startupz" | jq '{generation,durable,demo}'
+curl -fsS "$ADMIN/admin/v1/sow?topic=orders&limit=5" |
+  jq '.rows[] | select(.key=="restart-001")'
+curl -fsS "$ADMIN/admin/v1/stats?topic=orders" |
+  jq '.topics[] | {topic,committedOffset,sowRecords,durable}'
+~~~
+
+1. Confirm generation `g1`, `durable=true`, `demo=false` and a row with `filled=125`. The committed offset on this isolated topic should equal the applied receipt.
+2. Stop the publisher and close the client. Press Ctrl+C in the broker terminal. Wait for the shutdown completion log and process exit. A durable shutdown flushes open topics and checkpoints changes still uncovered.
+3. In the **same** broker shell, run the following command without allocating a new directory.
+
+*Shell*
+
+~~~sh
+VOLTS_WAL_SYNC_MODE=inline cargo run --locked -p volts-broker --bin volts-broker -- \
+  --data-dir "$DATA" --checkpoint-interval-secs 5
+~~~
+
+4. Repeat the second-shell checks before writing anything else. Compare key, status, filled quantity, generation and offset. A checkpoint-based recovery typically shows `restored_checkpoint_` followed by the cut offset under `durable.recoveryStatus`.
+5. Subscribe again with a snapshot and confirm the same key appears exactly once. This exercise tests a graceful restart. Use separate fault tests for sudden power loss or corrupted media.
+
+### Choose a replay window
+
+The default WAL mode is background sync. `VOLTS_WAL_SYNC_MODE=inline` requests sync on the writer and requires `--data-dir`. Measure publish latency and unsynced age with representative traffic when choosing between these behaviors.
+
+| Control | Effect |
+| --- | --- |
+| `--checkpoint-interval-secs 30` | Time trigger when changes are waiting |
+| `--checkpoint-every-commits 5000` | Commit trigger, with at least two seconds between count-triggered checkpoints |
+| `--checkpoint-retain 2` | Keeps older checkpoint files available for fallback |
+| `VOLTS_WAL_RETAIN_ENTRIES` | Entries retained for replay behind a checkpoint. Zero keeps the WAL indefinitely. Monitor free space. |
+| `VOLTS_WAL_SEGMENT_BYTES` | Segment roll target, normally 8 MiB with a 4,096-byte minimum. Pruning removes whole eligible sealed segments. |
+
+Size the history against the **busiest topic**. At 2,000 committed changes per second, a 15-minute consumer outage spans 1.8 million entries. Allow extra capacity for bursts and catch-up. The configured entry count alone cannot guarantee a duration. Track `durable.walEarliestOffset` and compare it with the oldest required bookmark. Keep the volatile `replayWindow` separate from disk history.
+
+### Verify a stopped copy
+
+The default partition lives in `$DATA/partition`. Additional topics use `$DATA/topics/<topic>/partition`. A full recovery also depends on the service snapshot, named bookmarks, ownership history and any persisted authentication state. Protect the full directory as sensitive data.
+
+After stopping the exercise broker cleanly, create a private backup and a separate inspection copy. Use the generation observed in `/startupz`. The following commands use `g1` for the lab.
+
+*Shell*
+
+~~~sh
+(
+  set -eu
+  : "${DATA:?Set DATA to the stopped exercise directory}"
+  test -d "$DATA/partition"
+  BACKUP=$(mktemp -d)
+  CHECK=$(mktemp -d)
+  cp -a "$DATA/." "$BACKUP/"
+  cp -a "$BACKUP/." "$CHECK/"
+  printf 'Backup = %s\nInspection copy = %s\n' "$BACKUP" "$CHECK"
+  cargo run --locked -p volts-storage --bin volts-durable-cli -- \
+    backup-meta "$CHECK/partition"
+  cargo run --locked -p volts-storage --bin volts-durable-cli -- \
+    digest "$CHECK/partition" g1
+)
+~~~
+
+`backup-meta` checks for a manifest. `digest` opens a partition, which can clean temporary files and initialize journal state. Run it only on a disposable copy. Compare its `digest` and `offset` with a trusted baseline from the same cut. Repeat for each required partition. The CLI's `recover-verify` command expects the qualification fixture's `expected.json` and fixed generation.
+
+For a restore rehearsal, start a fresh copy with the matching binary and generation on isolated ports. Reopen each required topic, compare offsets and rows, and test bookmark resumption. Reconcile ownership, auth and revocations before admitting traffic. Keep the original and the backup intact until the restored copy passes.
+
+---
+
+*Reliability* · [Open this chapter on the site](https://volts.ethantaubman.com/#reconnect)
+
+## Recover a subscription
+
+Keep a processed position alongside the data it describes so a reconnect can recover missed work without silently skipping it.
+
+### Choose what you need to recover
+
+| Situation | Request | Completion marker |
+| --- | --- | --- |
+| Empty local cache or a changed filter | New `SUBSCRIBE` with `mode: "snapshot_live"` and no bookmark | `SNAPSHOT_END` |
+| State is intact through a known offset | New `SUBSCRIBE` with `bookmark` and the same topic and filter | `REPLAY_END` |
+| Only future changes matter | New `SUBSCRIBE` with `bookmark: "NOW"` | `REPLAY_END` after the empty replay |
+| Same connection and still-registered subscription | `RESUME` with `sid`, current generation and cursor | `RESUME_END` |
+
+A snapshot reconstructs the current matching rows. A replay applies changes to a prior state. If a dashboard loses its cache but keeps a bookmark, replay alone can miss orders that have remained unchanged since that position.
+
+### Try a disconnect in a disposable workspace
+
+Use two sessions after HELLO. On the reader, take a snapshot and retain its complete row map, `ACCEPTED.generation` and `SNAPSHOT_END.cut["0"]` together.
+
+*JSON*
+
+~~~json
+{"op":"SUBSCRIBE","rid":"a1","sid":"desk-first","topic":"orders","mode":"snapshot_live","where":"/region = 'EMEA'","slowClient":"disconnect"}
+~~~
+
+Close the reader. On the writer, publish a unique order and wait for an applied receipt. Keep its offset.
+
+*JSON*
+
+~~~json
+{"op":"PUBLISH","rid":"b1","topic":"orders","key":"GUIDE-REPLAY-1","data":{"region":"EMEA","status":"WORKING","filled":"30"}}
+~~~
+
+Open a new reader connection and complete HELLO. Replace `42` below with the **reader's saved cut**, not the writer's new offset. A cut of zero is valid in a fresh workspace.
+
+*JSON*
+
+~~~json
+{"op":"SUBSCRIBE","rid":"a2","sid":"desk-again","topic":"orders","where":"/region = 'EMEA'","bookmark":{"0":"42"},"slowClient":"disconnect"}
+~~~
+
+1. Compare the accepted topic and generation with the stored checkpoint. If they differ, discard the old state and rebuild.
+2. Inspect `REPLAY_BEGIN.from["0"]`. A start earlier than the saved position can indicate a shorter history. Reconcile it before applying changes.
+3. Apply the replayed `UPSERT` and `REMOVE` frames in order. The synthetic key should appear at the writer's offset.
+4. Advance to `REPLAY_END.through["0"]` only after processing the covered changes. Continue listening on the same subscription.
+
+### Store a named position
+
+Use a distinct name per consumer, topic and filter definition. After processing through offset `43` in this example, record that position. Replace the number with the actual processed offset.
+
+*JSON*
+
+~~~json
+{"op":"BOOKMARK_ACK","rid":"save-1","topic":"orders","name":"guide-emea-v1","bookmark":"43"}
+~~~
+
+Check for `ACK` with `level: "PERSISTED"` and inspect `bookmark`. The stored offset does not move backwards within a topic generation. Use a broker with `--data-dir` for persistence across restarts. Verify the stored entry on the local admin listener.
+
+*Shell*
+
+~~~sh
+curl -fsS http://127.0.0.1:9100/admin/v1/bookmarks
+~~~
+
+On a later connection, use the same name and restore the corresponding local state first.
+
+*JSON*
+
+~~~json
+{"op":"SUBSCRIBE","rid":"a3","sid":"desk-restart","topic":"orders","where":"/region = 'EMEA'","bookmark":"MOST_RECENT","bookmarkName":"guide-emea-v1","slowClient":"disconnect"}
+~~~
+
+An absent name falls back to `EPOCH`, the beginning of retained history. A time-based bookmark such as `"TS:2026-12-21T09:30:00Z"` can help investigate a window. The in-memory lookup has millisecond granularity, so de-duplicate the boundary. Use offsets for routine checkpoints.
+
+### Repair an active session
+
+A registered subscription can request a replay from the volatile log. Replace both the generation and offset below with the subscriber's own values. A new socket cannot recover an old session simply by recycling its `sid`.
+
+*JSON*
+
+~~~json
+{"op":"RESUME","rid":"r1","sid":"desk-again","generation":"g1","cursor":{"0":"43"}}
+~~~
+
+Wait for `RESUME_BEGIN` and `RESUME_END`. Replayed changes can overlap events the application already observed. Maintain idempotent processing. If the generation changed or the cursor expired, stop and decide whether you need a new snapshot or a historical reconciliation. A new snapshot alone cannot restore lost audit events.
+
+### Manage pressure and gaps
+
+| `slowClient.policy` | When the queue fills | Suitable for |
+| --- | --- | --- |
+| `disconnect` | Sends `SLOW_CLIENT` with a cursor and closes the session | Readers that can reconnect and replay |
+| `drop_newest` | Discards incoming frames when the backlog is full | Disposable sampling, with explicit gap detection |
+| `drop_oldest` | Removes the oldest waiting frame, normally with a 1,024-message backlog when unspecified | Bounded monitoring where freshness matters more than history |
+| `conflate` | Holds the latest change per distinct key, bounded by key count and memory | State displays that can skip intermediate values |
+
+The `orders` example topic and `td.orders` have different protections. The broker rejects lossy policies and conflation for `td.orders`, `td.executions`, `td.control` and `td.control_ack`. Under the standard default it switches them to disconnect with a 4,096-message backlog. An explicit positive disconnect backlog can override that size. A slow `td.quotes` subscriber can receive coalesced changes by key.
+
+- A jump in `dseq` indicates loss within that subscription. Filtered-out offsets and nonconsecutive key versions are normal. If `delta: true` carries a `prev` different from your held version, pause that key and repair or rebuild.
+- A `SLOW_CLIENT` cursor describes socket delivery. Replay from your last **processed** position if your application lagged behind that cursor.
+- `BUSY` during catch-up can reflect memory pressure or competing replay work. Retry with bounded backoff and jitter. Reduce simultaneous recoveries and inspect `/admin/v1/stats` before adding more readers.
+- On `CURSOR_EXPIRED` or `GENERATION_CHANGED`, stop advancing the checkpoint. After a fenced journal is recovered, rebuild the affected state from a fresh image.
+
+### Retry a write safely
+
+For an isolated retry exercise, assign a new producer ID for this run. Send the frame once and repeat it with only the request ID changed.
+
+*JSON*
+
+~~~json
+{"op":"PUBLISH","rid":"try-1","topic":"orders","key":"GUIDE-RETRY-1","producerId":"guide-publisher-01","producerSeq":"1","data":{"region":"EMEA","status":"WORKING","filled":"5"}}
+~~~
+
+The repeat should carry `duplicate: true` and the original offset. A request ID correlates replies. The producer ID and positive sequence identify one logical write. Keep the key and payload unchanged on retries. The broker checks the key for conflicts and can return the earlier receipt even if the payload was altered.
+
+The recent window covers 16,384 producer writes per topic. Older sequences at or below a recorded high-water mark can have an unknown outcome. Reconcile the original business operation before issuing another write. The same precaution applies to `REPLICATION_TIMEOUT` because the primary may already have committed it.
+
+---
+
+*Reliability* · [Open this chapter on the site](https://volts.ethantaubman.com/#clustering)
+
+## Replicate a broker and rehearse failover
+
+Set up a primary and a replica on one machine, prove that a specific offset arrived and promote the replica in an isolated exercise.
+
+### Choose the correct mechanism
+
+| Mechanism | Purpose | Boundary |
+| --- | --- | --- |
+| `--replicate-from` | Follow a primary over its admin listener. Ship journals and, when necessary, checkpoint state. | This is the broker's data replication path. Promotion can race an isolated old writer. |
+| `--cluster-dir` | Coordinate a multi-process election harness with `leader.lock` and `leader.json`. Only a node with a data directory can campaign. | File-lock leadership supplies no data copy. The CLI rejects combining it with `--replicate-from`. |
+| `volts-raft` and `volts-cluster` | Consensus components, simulations and qualification exercises | The presence of these crates does not turn the two-process replication example into a voting cluster. |
+
+Keep `--promote-after-ms` unset for the exercise. A communication failure alone cannot distinguish a dead primary from a network partition. Both processes on the same machine also share a failure domain.
+
+### Launch the pair
+
+Use separate terminals and clean local directories. Confirm that ports `9000`, `9100`, `9001` and `9101` are free. These examples assume the isolated development profile. If the admin listener has a bearer token, supply the matching credential to the replica process.
+
+**Terminal A · Primary**
+
+*Shell*
+
+~~~sh
+PRIMARY_DATA=$(mktemp -d)
+printf 'Primary directory = %s\n' "$PRIMARY_DATA"
+cargo run --locked -p volts-broker --bin volts-broker -- \
+  --data-dir "$PRIMARY_DATA" \
+  --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100
+~~~
+
+**Terminal B · Replica**
+
+*Shell*
+
+~~~sh
+REPLICA_DATA=$(mktemp -d)
+printf 'Replica directory = %s\n' "$REPLICA_DATA"
+cargo run --locked -p volts-broker --bin volts-broker -- \
+  --data-dir "$REPLICA_DATA" \
+  --ws-bind 127.0.0.1:9001 --admin-bind 127.0.0.1:9101 \
+  --replicate-from ws://127.0.0.1:9100
+~~~
+
+The source is the primary's **admin** WebSocket base URL. Volts adds `/replication/v1/stream`. Publishers and subscribers use `/v1/ws` on the separate client listeners.
+
+### Prove the transfer
+
+Use a third terminal. Inspect both nodes before publishing a test record.
+
+*Shell*
+
+~~~sh
+A=http://127.0.0.1:9100
+B=http://127.0.0.1:9101
+for node in "$A" "$B"; do
+  printf '%s\n' "$node"
+  curl -fsS "$node/admin/v1/replication" |
+    jq '{role,epoch,ownership,connected,replicasConnected,
+         replicaLag,topics,pendingReseed,lastError}'
+done
+~~~
+
+1. Expect A to report `primary` with a connected replica and B to report `replica` with `connected=true`. The `connected` field tracks an upstream connection, so a primary can report false there.
+2. Publish a unique key on `orders` through A. Keep its applied offset and the expected row values.
+3. On B, check `topics.orders.appliedOffset` against that offset. With publishers paused, `primaryHead` and `appliedOffset` should converge. Confirm the key and its values independently on B.
+4. A replica can serve reads while behind. Do not infer freshness from readiness, subscriber counts or an empty lag summary.
+
+*Shell*
+
+~~~sh
+curl -fsS "$B/admin/v1/replication" | jq '.topics.orders'
+curl -fsS "$B/admin/v1/sow?topic=orders&limit=5" | jq '.rows'
+~~~
+
+### Decide when to acknowledge
+
+Asynchronous replication is the default. A successful primary write can be missing from the follower if the primary fails early. To exercise synchronous acknowledgement, add `--replication-sync-ack --replication-sync-timeout-ms 1000` to A's launch command in a fresh run. Wait for B to connect before sending data.
+
+With this setting, A waits for one eligible replica to apply and write the durable offset to its journal. The reported sync level is `written`. Both machines can still have unsynced bytes. A timeout may occur after the local commit. Match the returned offset and producer identity against stored state before any retry.
+
+A connected replica counts as stalled when it is behind and makes no acknowledged progress for the configured interval, 5,000 ms by default. Inspect `replicaLag`, the individual `replicas` rows and `syncAck.timeouts` on A. Use the follower's `lastError` and `msSinceContact` to distinguish a disconnect from slow application.
+
+### Rehearse a planned promotion
+
+**Use only the throwaway pair above.** Promotion changes persistent ownership. Keep all other writers and automation out of this exercise.
+
+1. Pause publishers. Record A's epoch and final committed offset for each active topic. Wait for B to reach every recorded offset. Check `ownership=verified`, no pending reseed and any required named bookmarks.
+2. Stop A cleanly. Confirm process exit and prevent its automatic restart. If two independent writers could still accept traffic, stop the exercise.
+3. Use the following guarded request against B. The guard checks the destination role and ownership. It cannot determine whether another primary is running.
+
+*Shell*
+
+~~~sh
+curl -fsS "$B/admin/v1/replication" |
+  jq -e '.role == "replica" and .ownership == "verified"
+    and (.pendingReseed | length) == 0' &&
+curl -fsS -X POST "$B/admin/v1/replication/promote" \
+  -H 'Content-Type: application/json' -d '{}' |
+  jq '{promoted,role:.status.role,epoch:.status.epoch}'
+~~~
+
+4. Require `promoted=true` and a higher epoch. The detailed admin response can say `promoted` while the client-facing role is `primary`. HTTP 200 alone can also mean the call made no change.
+5. Connect a fresh client to `ws://127.0.0.1:9001/v1/ws`, inspect `WELCOME`, verify the original key and publish a second test key. Check the first write under the new epoch.
+6. Keep A stopped until you have preserved its data and reconciled the old and new histories. If a new follower is needed for the lab, use a fresh directory and point it at `ws://127.0.0.1:9101`. Confirm its state before restoring the exercise traffic.
+
+### Interpret refusal and fencing
+
+Volts persists epoch history in `replication_epoch.json`. A promoted node attempts to fence the old primary. The fence can only arrive once they can communicate. Clients can provide their highest observed `epoch` in `HELLO` to reject a stale leader.
+
+| Observation | Response |
+| --- | --- |
+| HTTP 409 on promotion | Inspect `promotionRefused`, `pendingReseed` and `ownershipUnknown`. Complete re-seeding or resolve ownership first. |
+| HTTP 503 on promotion | Epoch persistence failed. Preserve the data and diagnose storage before proceeding. |
+| `fenced` or `NOT_LEADER` | Stop writes to that node. Confirm the authoritative leader, epoch and endpoint before reconnecting. |
+| `read_only` or unknown ownership | Preserve the epoch file and logs. Reconcile the highest epoch across the fleet. Never guess an override or remove the file to force startup. |
+| `fenceUnpersisted=true` | In-memory fencing is insufficient after restart. Keep the node isolated until durable fencing is verified. |
 
 ---
 
@@ -1245,126 +1633,6 @@ The main expression parser caps a predicate at 4,096 bytes, 128 syntax nodes, 16
 
 ---
 
-*Messaging* · [Open this chapter on the site](https://volts.ethantaubman.com/#reconnect)
-
-## Recover a subscription
-
-Keep a processed position alongside the data it describes so a reconnect can recover missed work without silently skipping it.
-
-### Choose what you need to recover
-
-| Situation | Request | Completion marker |
-| --- | --- | --- |
-| Empty local cache or a changed filter | New `SUBSCRIBE` with `mode: "snapshot_live"` and no bookmark | `SNAPSHOT_END` |
-| State is intact through a known offset | New `SUBSCRIBE` with `bookmark` and the same topic and filter | `REPLAY_END` |
-| Only future changes matter | New `SUBSCRIBE` with `bookmark: "NOW"` | `REPLAY_END` after the empty replay |
-| Same connection and still-registered subscription | `RESUME` with `sid`, current generation and cursor | `RESUME_END` |
-
-A snapshot reconstructs the current matching rows. A replay applies changes to a prior state. If a dashboard loses its cache but keeps a bookmark, replay alone can miss orders that have remained unchanged since that position.
-
-### Try a disconnect in a disposable workspace
-
-Use two sessions after HELLO. On the reader, take a snapshot and retain its complete row map, `ACCEPTED.generation` and `SNAPSHOT_END.cut["0"]` together.
-
-*JSON*
-
-~~~json
-{"op":"SUBSCRIBE","rid":"a1","sid":"desk-first","topic":"orders","mode":"snapshot_live","where":"/region = 'EMEA'","slowClient":"disconnect"}
-~~~
-
-Close the reader. On the writer, publish a unique order and wait for an applied receipt. Keep its offset.
-
-*JSON*
-
-~~~json
-{"op":"PUBLISH","rid":"b1","topic":"orders","key":"GUIDE-REPLAY-1","data":{"region":"EMEA","status":"WORKING","filled":"30"}}
-~~~
-
-Open a new reader connection and complete HELLO. Replace `42` below with the **reader's saved cut**, not the writer's new offset. A cut of zero is valid in a fresh workspace.
-
-*JSON*
-
-~~~json
-{"op":"SUBSCRIBE","rid":"a2","sid":"desk-again","topic":"orders","where":"/region = 'EMEA'","bookmark":{"0":"42"},"slowClient":"disconnect"}
-~~~
-
-1. Compare the accepted topic and generation with the stored checkpoint. If they differ, discard the old state and rebuild.
-2. Inspect `REPLAY_BEGIN.from["0"]`. A start earlier than the saved position can indicate a shorter history. Reconcile it before applying changes.
-3. Apply the replayed `UPSERT` and `REMOVE` frames in order. The synthetic key should appear at the writer's offset.
-4. Advance to `REPLAY_END.through["0"]` only after processing the covered changes. Continue listening on the same subscription.
-
-### Store a named position
-
-Use a distinct name per consumer, topic and filter definition. After processing through offset `43` in this example, record that position. Replace the number with the actual processed offset.
-
-*JSON*
-
-~~~json
-{"op":"BOOKMARK_ACK","rid":"save-1","topic":"orders","name":"guide-emea-v1","bookmark":"43"}
-~~~
-
-Check for `ACK` with `level: "PERSISTED"` and inspect `bookmark`. The stored offset does not move backwards within a topic generation. Use a broker with `--data-dir` for persistence across restarts. Verify the stored entry on the local admin listener.
-
-*Shell*
-
-~~~sh
-curl -fsS http://127.0.0.1:9100/admin/v1/bookmarks
-~~~
-
-On a later connection, use the same name and restore the corresponding local state first.
-
-*JSON*
-
-~~~json
-{"op":"SUBSCRIBE","rid":"a3","sid":"desk-restart","topic":"orders","where":"/region = 'EMEA'","bookmark":"MOST_RECENT","bookmarkName":"guide-emea-v1","slowClient":"disconnect"}
-~~~
-
-An absent name falls back to `EPOCH`, the beginning of retained history. A time-based bookmark such as `"TS:2026-12-21T09:30:00Z"` can help investigate a window. The in-memory lookup has millisecond granularity, so de-duplicate the boundary. Use offsets for routine checkpoints.
-
-### Repair an active session
-
-A registered subscription can request a replay from the volatile log. Replace both the generation and offset below with the subscriber's own values. A new socket cannot recover an old session simply by recycling its `sid`.
-
-*JSON*
-
-~~~json
-{"op":"RESUME","rid":"r1","sid":"desk-again","generation":"g1","cursor":{"0":"43"}}
-~~~
-
-Wait for `RESUME_BEGIN` and `RESUME_END`. Replayed changes can overlap events the application already observed. Maintain idempotent processing. If the generation changed or the cursor expired, stop and decide whether you need a new snapshot or a historical reconciliation. A new snapshot alone cannot restore lost audit events.
-
-### Manage pressure and gaps
-
-| `slowClient.policy` | When the queue fills | Suitable for |
-| --- | --- | --- |
-| `disconnect` | Sends `SLOW_CLIENT` with a cursor and closes the session | Readers that can reconnect and replay |
-| `drop_newest` | Discards incoming frames when the backlog is full | Disposable sampling, with explicit gap detection |
-| `drop_oldest` | Removes the oldest waiting frame, normally with a 1,024-message backlog when unspecified | Bounded monitoring where freshness matters more than history |
-| `conflate` | Holds the latest change per distinct key, bounded by key count and memory | State displays that can skip intermediate values |
-
-The `orders` example topic and `td.orders` have different protections. The broker rejects lossy policies and conflation for `td.orders`, `td.executions`, `td.control` and `td.control_ack`. Under the standard default it switches them to disconnect with a 4,096-message backlog. An explicit positive disconnect backlog can override that size. A slow `td.quotes` subscriber can receive coalesced changes by key.
-
-- A jump in `dseq` indicates loss within that subscription. Filtered-out offsets and nonconsecutive key versions are normal. If `delta: true` carries a `prev` different from your held version, pause that key and repair or rebuild.
-- A `SLOW_CLIENT` cursor describes socket delivery. Replay from your last **processed** position if your application lagged behind that cursor.
-- `BUSY` during catch-up can reflect memory pressure or competing replay work. Retry with bounded backoff and jitter. Reduce simultaneous recoveries and inspect `/admin/v1/stats` before adding more readers.
-- On `CURSOR_EXPIRED` or `GENERATION_CHANGED`, stop advancing the checkpoint. After a fenced journal is recovered, rebuild the affected state from a fresh image.
-
-### Retry a write safely
-
-For an isolated retry exercise, assign a new producer ID for this run. Send the frame once and repeat it with only the request ID changed.
-
-*JSON*
-
-~~~json
-{"op":"PUBLISH","rid":"try-1","topic":"orders","key":"GUIDE-RETRY-1","producerId":"guide-publisher-01","producerSeq":"1","data":{"region":"EMEA","status":"WORKING","filled":"5"}}
-~~~
-
-The repeat should carry `duplicate: true` and the original offset. A request ID correlates replies. The producer ID and positive sequence identify one logical write. Keep the key and payload unchanged on retries. The broker checks the key for conflicts and can return the earlier receipt even if the payload was altered.
-
-The recent window covers 16,384 producer writes per topic. Older sequences at or below a recorded high-water mark can have an unknown outcome. Reconcile the original business operation before issuing another write. The same precaution applies to `REPLICATION_TIMEOUT` because the primary may already have committed it.
-
----
-
 *Messaging* · [Open this chapter on the site](https://volts.ethantaubman.com/#views)
 
 ## Views, joins and SQL Studio
@@ -1695,6 +1963,8 @@ Expected markers are `java_wire_conformance_ok` and `csharp_wire_conformance_ok`
 ## SDK examples
 
 Choose a language and a task. Each program runs against a fresh broker and checks what it receives. Direct links open Rust, TypeScript, Python, C, C++, Java, C# and JavaScript.
+
+Start with [Rust receipts](https://volts.ethantaubman.com/#examples/rust-orders), [Python snapshots](https://volts.ethantaubman.com/#examples/python-snapshot), [filter exits](https://volts.ethantaubman.com/#examples/python-filter-exit) or [C++ replay](https://volts.ethantaubman.com/#examples/cpp-replay).
 
 Run the command from the root of the Volts checkout on Linux with Bash, Rustup and a C compiler. The first run downloads dependencies. The launcher picks a free loopback port and stops the broker on exit.
 
@@ -4440,35 +4710,63 @@ Expected output is `133 9007199254740993 bin-fixture`. For a stream, keep unread
 
 ---
 
-*Developers* · [Open this chapter on the site](https://volts.ethantaubman.com/#performance)
+*Performance* · [Open this chapter on the site](https://volts.ethantaubman.com/#performance)
 
 ## Throughput and delivery latency
 
 **APPLIED** acknowledges application of the write. Disk sync may still be pending. The latency below measures delivery to subscribers.
 
-At a sustained 200,000 scheduled writes per second, four publishers and ten matching subscribers, the WSL2 harness measured median delivery p99 and reconciled every receipt and fan-out delivery. See [the full scorecard](https://github.com/etaubman/volts/blob/main/docs/operations/wsl2-performance.md) for all eight roadmap cases.
+At 200,000 scheduled writes per second, delivery p99 rose from 124 µs with one subscriber to 256 µs with ten. All 540 million expected deliveries arrived across 18 trials.
 
-Recorded benchmark   /   30 Dec 2026
+### Subscriber scaling
 
-- **200,000**: Scheduled writes/s
-- **2,000,000**: Deliveries/s across ten readers
-- **256 µs**: p99 delivery latency
+Ten times the delivery load raised median p99 by 2.06×. The largest increase for any measured doubling in a single round was 1.36×. The added cost fell from 21.5 µs per subscriber between one and five to 9.2 µs between five and ten.
 
-Four publishers · 128 outstanding writes each · One journaled topic · Local WebSockets
+| Subscribers | Median p99 | Range | p99.9¹ | Proposed limit |
+| --- | --- | --- | --- | --- |
+| 1 | 124 | 122–125 | 236 | 150 |
+| 2 | 166 | 164–170 | 344 | 201 |
+| 4 | 202 | 196–204 | 336 | 270 |
+| 5 | 210 | 208–212 | 364 | 297 |
+| 8 | 244 | 240–246 | 392 | 363 |
+| 10 | 256 | 256 | 392 | 400 |
+
+Latency starts at the scheduled send time and ends at receipt. Each run uses the larger of pooled and worst-reader p99. Each row summarizes three runs in different orders. All times are in microseconds. ¹ Median of the worst reader’s p99.9 across the three runs.
+
+Four publishers used local WebSockets on a Core i9-13900KF running WSL2. Each fresh broker served a volatile topic. After a 30-second warmup at 10,000 writes/s, each publisher could have up to 16,384 outstanding requests during 30 seconds at 200,000 writes/s in total. The client recorded zero time waiting for publisher credit.
+
+The proposed limit is 150 µs × n⁰·⁴²⁶, rounded down using the exact exponent log₁₀(400/150). It connects the 150 µs single-reader goal to the 400 µs ten-reader ceiling. All 18 measured points fit this exploratory budget. Three, six, seven and nine subscribers were not measured. These results describe this workload through ten subscribers.
+
+[Download all 18 trials](https://volts.ethantaubman.com/data/sustained-scaling.csv) · [Tune for your hardware](https://volts.ethantaubman.com/#configuration/hardware)
+
+### WSL2 scorecard · 30 Dec 2026
+
+Volts met all seven Next targets and four of five Stretch targets. This scorecard counts the roadmap’s latency goal once and requires both reader counts to pass. The ten-reader result missed 150 µs by 106 µs.
+
+| Workload | Measured | Next | Stretch |
+| --- | --- | --- | --- |
+| Raw · 0 readers | 1,019,361 | 750,000 | 1,000,000 |
+| Volatile · 1 | 1,004,045 | 400,000 | 600,000 |
+| Volatile · 10 | 668,022 | 250,000 | — |
+| Journaled · 1 | 541,729 | 300,000 | 500,000 |
+| Journaled · 10 | 409,338 | 225,000 | — |
+| Memory replay | 6,008,043 | 2,500,000 | 5,000,000 |
+| p99 · 1 reader | 124 µs | ≤400 µs | ≤150 µs |
+| p99 · 10 readers | 256 µs | ≤400 µs | ≤150 µs |
+
+Rates are writes/s except replay, which counts delivered records/s. These are separate runs. Journaled throughput uses WRITTEN receipts with background sync. A strict DURABLE receipt requires a completed sync. Replay through the end marker reached 6.01M/s, or 1.61M/s including client validation.
+
+[Full scorecard and reproduction](https://github.com/etaubman/volts/blob/main/docs/operations/wsl2-performance.md)
+
+### Archived publisher window sweep (23 Dec 2026)
+
+The Windows sweep used a journaled topic and a different clock. Keep it separate from the WSL2 trials.
 
 ### How the in-flight limit changed delivery
 
 The publisher window caps requests awaiting a reply. Reducing that limit from 2,048 to 128 per publisher cut median p99 latency by **91.9%** and increased the applied rate by **8.1%**. With four publishers, the smaller setting allowed 512 requests in flight across the test.
 
 | Limit per publisher | Applied publishes/s | Deliveries/s | p50 ms | p99 ms | p99.9 ms |
-| --- | --- | --- | --- | --- | --- |
-| 2,048 | 70,090 | 700,903 | 78.238 | 93.478 | 96.043 |
-| 512 | 71,446 | 714,455 | 22.102 | 30.741 | 31.932 |
-| 128 | 75,778 | 757,781 | 3.848 | 7.556 | 8.784 |
-
-Each bar starts at zero. The longest bar represents the highest observed median for the selected measure.
-
-| Limit each | Applied/s | Delivered/s | p50 ms | p99 ms | p99.9 ms |
 | --- | --- | --- | --- | --- | --- |
 | 2,048 | 70,090 | 700,903 | 78.238 | 93.478 | 96.043 |
 | 512 | 71,446 | 714,455 | 22.102 | 30.741 | 31.932 |
@@ -4505,7 +4803,7 @@ Use these settings as candidates for a local test. Measure the age of the oldest
 
 Download the original 42 steps, including warm-ups. Filter to `warmup = 0` and group by `sweep`, `window_per_sender` and `wait`. Take the median of each numeric rate and percentile column within each group.
 
-[Download benchmark CSV](https://volts.ethantaubman.com/data/sweep_steps.csv)
+[Download archived window sweep CSV](https://volts.ethantaubman.com/data/sweep_steps.csv)
 
 Keep the two sweeps separate. The median of six p99 values describes a typical test step. Pooling every delivery first would answer a different question.
 
@@ -4517,15 +4815,13 @@ For a fresh measurement, match the build and acknowledgement level on an isolate
 
 ## Release roadmap
 
-**Weekly release cadence:** Volts ships at least one pinned weekly tag every week. Each tag publishes release notes and reproducible benchmark deltas on the same harnesses, so you can see throughput and latency momentum week over week.
+Track what has shipped, what the broker can deliver on a single machine and which reliability goals still need production testing.
 
-Volts focuses that cadence on low-latency, high-throughput primitives for real-time trading desktops and live state engines: State-of-the-World (SOW) and live view servers, durable Raft HA, multi-language SDKs, and reproducible benchmarks.
-
-[Read ROADMAP.md on GitHub](https://github.com/etaubman/volts/blob/main/ROADMAP.md)   ·   [Current benchmark catalog](https://volts.ethantaubman.com/#performance)
+[Read ROADMAP.md on GitHub](https://github.com/etaubman/volts/blob/main/ROADMAP.md)   ·   [WSL2 scorecard](https://volts.ethantaubman.com/#performance/scorecard) · [Hardware tuning](https://volts.ethantaubman.com/#configuration/hardware)
 
 ### Vision and weekly cadence
 
-**Weekly release cadence.** Expect pinned tags, published release notes, and benchmark deltas you can diff week over week—external visitors should see steady momentum, not a static wish list.
+**Weekly release cadence.** The project aims to publish a pinned tag each week with release notes and comparable benchmark results.
 
 Each weekly release narrows the gap between verified primitives and production trading desktops. The roadmap prioritizes reproducible measurements, wire-stable SDK behavior, and operator-visible cluster health over feature breadth without benchmarks.
 
@@ -4573,9 +4869,9 @@ Paced-driver latency diagnostics, batch-coalescing and lock-free fan-out tuning 
 | --- | --- | --- |
 | Raw publish | 750k/s | 1,019k/s |
 | Volatile, 1 subscriber | 400k/s | 1,004k/s |
-| Durable, 1 subscriber | 300k/s | 542k/s |
+| Journaled (WRITTEN), 1 subscriber | 300k/s | 542k/s |
 | Volatile, 10 subscribers | 250k/s | 668k/s |
-| Durable, 10 subscribers | 225k/s | 409k/s |
+| Journaled (WRITTEN), 10 subscribers | 225k/s | 409k/s |
 | Delivery p99 · 1 reader · 200k/s | ≤400 µs | 124 µs |
 | Delivery p99 · 10 readers · 200k/s | ≤400 µs | 256 µs |
 | Memory replay | 2.5M/s | 6.0M/s |
@@ -4597,17 +4893,22 @@ Paced-driver latency diagnostics, batch-coalescing and lock-free fan-out tuning 
 
 #### v0.2.0 — Production HA and stretch performance bar
 
-Multi-node Raft snapshot compaction and follower catch-up; rolling upgrades; Prometheus and OpenTelemetry observability dashboards; **Stretch** benchmark targets:
+The release plan includes Raft snapshot compaction, follower catch-up, rolling upgrades and dashboards for Prometheus and OpenTelemetry.
 
-| Scenario | Target |
-| --- | --- |
-| Raw publish | 1.0M/s |
-| Volatile, 1 subscriber | 600k/s |
-| Durable, 1 subscriber | 500k/s |
-| Volatile 200k p99 | ≤150 µs |
-| Memory replay | 5.0M/s |
+| Scenario | Stretch | Measured on WSL2 | Result |
+| --- | --- | --- | --- |
+| Raw publish | 1.0M/s | 1,019,361/s | Met |
+| Volatile · 1 reader | 600k/s | 1,004,045/s | Met |
+| Journaled · 1 reader | 500k/s | 541,729/s | Met |
+| Memory replay | 5.0M/s | 6,008,043/s | Met |
+| p99 at 200k/s · 1 reader | ≤150 µs | 124 µs | Met |
+| p99 at 200k/s · 10 readers | ≤150 µs | 256 µs | 106 µs over |
 
-> Targets are engineering bars for reproducible harnesses, not production SLAs. Measure on your hardware and workload before setting operational limits.
+Four of five Stretch goals passed on this desktop. The latency goal requires both reader counts. The journaled test used WRITTEN receipts with background sync. A strict DURABLE receipt waits for local sync and needs its own throughput test.
+
+[Explore subscriber scaling](https://volts.ethantaubman.com/#performance/scaling) · [Try the hardware settings](https://volts.ethantaubman.com/#configuration/hardware)
+
+> Use these targets to compare benchmark runs. Measure your production workload on its deployment hardware before committing to a service level.
 
 ---
 
@@ -5002,6 +5303,100 @@ For the last launch expect `demo: false`, `durable: true`, generation `g1` and `
 
 Some invalid numeric environment values fall back to the flag or default. An unrecognized slow-client policy stops startup. Check the actual values in the process environment without printing credentials.
 
+### Tune for your hardware
+
+Start with core pinning off. The i9-13900KF host had 32 GiB of RAM and NVMe storage. WSL2 exposed 28 logical CPUs in 14 pairs. These are guest scheduling groups. Their numbers cannot reliably identify Windows performance cores or efficiency cores.
+
+#### Build and start a local broker
+
+Build on the Linux filesystem in WSL2 or on native Linux. These flags tune both binaries for the build CPU. Omit the first two lines when distributing binaries to other CPUs.
+
+```bash
+RUSTFLAGS="-Ctarget-cpu=native" CARGO_PROFILE_RELEASE_LTO=thin \
+CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 \
+cargo build --release --locked -p volts-broker \
+  --bin volts-broker --bin volts_stress_bench
+```
+
+For an in-memory broker, try five Tokio workers and a 32 µs topic-owner spin interval on this desktop. Each dedicated owner adds work outside the Tokio pool. On smaller or shared hosts start with the default zero spin and leave capacity for the OS, the client and storage. Compare idle CPU as well as latency. Stop this broker with Ctrl+C before launching the benchmark.
+
+```bash
+TOKIO_WORKER_THREADS=5 VOLTS_TOPIC_OWNER_SPIN_US=32 \
+  target/release/volts-broker --memory-profile desktop-8g \
+  --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100
+```
+
+#### Verify owner pinning
+
+To test pinning on the standalone broker, stop it and add `VOLTS_TOPIC_OWNER_PIN=1` before `TOKIO_WORKER_THREADS=5` in the launch command. From another terminal, publish an order with Node.js 24 and inspect the owner that handled it.
+
+```bash
+./examples/javascript/run.sh
+curl -fsS http://127.0.0.1:9100/admin/v1/diagnostics |
+  jq '.threadPlacement | {allowedCpus, topicOwnerPinRequested,
+      pinAttempts, pinSuccesses, pinFailures, recentPins}'
+```
+
+Look for `topicOwnerPinRequested` set to true, at least one success and zero failures. In `recentPins`, compare `requestedCpu` with `effectiveCpus`. On the test host, `volts-tpc-orders` ran with CPU 0 as its only allowed CPU. The workers kept their wider masks. The broker tries separate physical cores before sharing. It cannot reserve those cores against other processes. Restart without the variable to undo the setting.
+
+#### Compare CPU placement
+
+The benchmark starts its own broker. Use a clean Bash shell with no inherited CPU masks or Volts overrides. The detector prints the CPUs available to this process, with siblings separated by commas and groups by spaces. Keep siblings together and check socket and NUMA placement with lscpu -e=CPU,CORE,SOCKET,NODE. An allowed CPU can still be shared with other processes.
+
+```bash
+python3 - <<'PY'
+import os
+from pathlib import Path
+groups = {}
+for cpu in sorted(os.sched_getaffinity(0)):
+    path = Path(f"/sys/devices/system/cpu/cpu{cpu}/topology/thread_siblings_list")
+    groups.setdefault(path.read_text().strip(), []).append(str(cpu))
+print(" ".join(",".join(group) for group in groups.values()))
+PY
+```
+
+Process affinity limits where the broker and load generator may run. The separate VOLTS_TOPIC_OWNER_PIN=1 option asks the broker to place dedicated owner threads inside its allowed set. Try it as a separate experiment. Use taskset -apc PID on each live process to inspect thread masks. A mask shows where the thread is allowed to run. It gives no information about clock speed or how long the thread runs on each CPU.
+
+Unpinned control
+
+```bash
+out=$(mktemp -d)
+TOKIO_WORKER_THREADS=5 VOLTS_BENCH_BROKER_WORKERS=5 \
+VOLTS_BENCH_BATCH_RX=1 VOLTS_BENCH_CACHE_LAT=1 VOLTS_BENCH_LOCAL_US=22 \
+VOLTS_BENCH_READ_LOOPS=0 VOLTS_TOPIC_OWNER_SPIN_US=32 VOLTS_T09=on \
+VOLTS_WAL_SEGMENT_BYTES=67108864 VOLTS_BENCH_FIXED_PER_PUBLISHER=5000000 \
+target/release/volts_stress_bench --broker target/release/volts-broker \
+  --memory-profile desktop-8g --data-root "$out/data" --json "$out/report.json" \
+  --scenarios ramp.volatile.10sub --subs 10 --modes volatile --publishers 4 \
+  --publisher-window-paced 16384 --steps 10000,200000 --step-secs 30
+```
+
+For an owner-only trial, set `VOLTS_TOPIC_OWNER_PIN=1` on the benchmark command and leave the CPU masks unchanged. For a split trial, assign whole sibling groups to two disjoint CPU lists. Prefix the benchmark executable with `taskset -c "$CLIENT_CPUS"` and set `BROKER_CPUS` and `PUBLISHER_CPUS="$CLIENT_CPUS"` for that invocation. The [CPU placement tool](https://volts.ethantaubman.com/#configuration/hardware) builds the command from the detector output.
+
+#### Read the results
+
+Read the final step in the same shell before starting the next run. The table below uses the highest p99 and highest p99.9 across readers. Different readers can set each maximum. In the CPU column, 100% represents one logical CPU.
+
+```bash
+jq '.cases[0].details.steps[-1] |
+  {acked, observed, drops, duplicates, drainDebt, window_blocked_ms,
+   achievedIngressRate, cpu_pct, send_lag_us: (.send_lag.p99_ms * 1000),
+   p99_us: (.worst_reader.p99_ms * 1000),
+   p999_us: (.max_reader_p999_ms * 1000)}' "$out/report.json"
+```
+
+| Placement | p99 | p99.9 | Broker CPU |
+| --- | --- | --- | --- |
+| Unpinned | 252 µs | 416 µs | 436% |
+| Split groups | 256 µs | 568 µs | 435% |
+| Pin owners | 250 µs | 376 µs | 437% |
+
+On 30 December 2026 we ran each command once on WSL2 at revision `ee42afe`. Each run used five workers per process and ten subscribers. The split gave CPUs 0–13 to the broker and 14–27 to the client. Each run delivered 60 million updates with zero publisher credit wait. The 6 µs spread in p99 is too small to choose a winner from one run per mode. [Placement checks (CSV)](https://volts.ethantaubman.com/data/placement-checks.csv)
+
+In an earlier series of three-second tests at 200,000 writes/s with ten subscribers and three workers per process, the open scheduler measured 224 µs median p99 across three trials (214–352 µs). Splitting the broker and client across disjoint CPU groups measured 253 µs across eight trials (194–288 µs). The ranges overlap. Keep the five-worker sustained profile separate from this experiment.
+
+Repeat the baseline and candidate at least three times in alternating order. Check the final step in $out/report.json for six million acknowledgements, 60 million deliveries, zero drops, duplicates and drain debt. Compare achieved ingress, send lag, worst-reader p99, p99.9 and CPU use. Keep a change only when the improvement repeats at the same load without a throughput regression.
+
 ### Size memory by workload
 
 | Limit | Default profile | `--memory-profile desktop-8g` |
@@ -5172,239 +5567,6 @@ The Volts Operations Console can show convenient latency estimates. The monitor 
 | `replication`, `cluster` | Inspect replication separately from the file-lock election harness |
 | `multi-agent/monitor`, `copilot/snapshot` | Inspect agent activity and the operator summary |
 | `demo/telemetry` | Demo-only status. This route is absent in normal mode. |
-
----
-
-*Operate Volts* · [Open this chapter on the site](https://volts.ethantaubman.com/#durability)
-
-## Keep state across restarts
-
-Run a controlled restart, compare a recovered row with its publish receipt and verify a copy of the data before relying on it.
-
-### Understand the receipt
-
-The write-ahead log (WAL) records topic changes. A checkpoint captures state at a particular committed offset so a restart can replay the suffix instead of rebuilding every row from the beginning.
-
-| Field or event | What it proves |
-| --- | --- |
-| `ACK.level` | `APPLIED` means the change committed at the returned offset. `REJECTED` and `UNCHANGED` did not apply a new mutation. |
-| `ACK.achieved` | Reports the storage level reached so far. `WRITTEN` means the journal append has reached that offset. `DURABLE` means the local sync has covered it. |
-| `ACK.duplicate=true` | The producer retry refers to a previous application. Reconcile its original offset. |
-| `checkpointOffset` | A snapshot covers the partition through this offset. Later commits depend on the log. |
-
-The optional `receipt` field does not force the broker to wait for a sync. An applied mutation can still be waiting for local sync. A local durable receipt says nothing by itself about the follower's progress. Keep topic, generation, producer identity, producer sequence and offset with the business operation. Preserve wire offsets as decimal strings in clients that cannot represent every 64-bit integer exactly.
-
-### Exercise a durable restart
-
-Use an isolated instance with an empty directory, no demo mode and no other producers. Keep the first shell open. The commands below assume the standard local ports are free.
-
-*Shell*
-
-~~~sh
-DATA=$(mktemp -d)
-printf 'Data directory = %s\n' "$DATA"
-VOLTS_WAL_SYNC_MODE=inline cargo run --locked -p volts-broker --bin volts-broker -- \
-  --data-dir "$DATA" --checkpoint-interval-secs 5
-~~~
-
-From an established WebSocket session that has received `WELCOME`, publish one identifiable order. Send this JSON as a single text frame.
-
-*JSON*
-
-~~~json
-{"op":"PUBLISH","rid":"restart-1","topic":"orders","key":"restart-001","data":{"region":"EMEA","status":"WORKING","filled":125}}
-~~~
-
-Record `level`, `achieved` and `offset` from the matching `ACK`. In a second shell, check the current row and the underlying lane. Repeat after the checkpoint interval if the checkpoint is still pending.
-
-*Shell*
-
-~~~sh
-ADMIN=http://127.0.0.1:9100
-curl -fsS "$ADMIN/startupz" | jq '{generation,durable,demo}'
-curl -fsS "$ADMIN/admin/v1/sow?topic=orders&limit=5" |
-  jq '.rows[] | select(.key=="restart-001")'
-curl -fsS "$ADMIN/admin/v1/stats?topic=orders" |
-  jq '.topics[] | {topic,committedOffset,sowRecords,durable}'
-~~~
-
-1. Confirm generation `g1`, `durable=true`, `demo=false` and a row with `filled=125`. The committed offset on this isolated topic should equal the applied receipt.
-2. Stop the publisher and close the client. Press Ctrl+C in the broker terminal. Wait for the shutdown completion log and process exit. A durable shutdown flushes open topics and checkpoints changes still uncovered.
-3. In the **same** broker shell, run the following command without allocating a new directory.
-
-*Shell*
-
-~~~sh
-VOLTS_WAL_SYNC_MODE=inline cargo run --locked -p volts-broker --bin volts-broker -- \
-  --data-dir "$DATA" --checkpoint-interval-secs 5
-~~~
-
-4. Repeat the second-shell checks before writing anything else. Compare key, status, filled quantity, generation and offset. A checkpoint-based recovery typically shows `restored_checkpoint_` followed by the cut offset under `durable.recoveryStatus`.
-5. Subscribe again with a snapshot and confirm the same key appears exactly once. This exercise tests a graceful restart. Use separate fault tests for sudden power loss or corrupted media.
-
-### Choose a replay window
-
-The default WAL mode is background sync. `VOLTS_WAL_SYNC_MODE=inline` requests sync on the writer and requires `--data-dir`. Measure publish latency and unsynced age with representative traffic when choosing between these behaviors.
-
-| Control | Effect |
-| --- | --- |
-| `--checkpoint-interval-secs 30` | Time trigger when changes are waiting |
-| `--checkpoint-every-commits 5000` | Commit trigger, with at least two seconds between count-triggered checkpoints |
-| `--checkpoint-retain 2` | Keeps older checkpoint files available for fallback |
-| `VOLTS_WAL_RETAIN_ENTRIES` | Entries retained for replay behind a checkpoint. Zero keeps the WAL indefinitely. Monitor free space. |
-| `VOLTS_WAL_SEGMENT_BYTES` | Segment roll target, normally 8 MiB with a 4,096-byte minimum. Pruning removes whole eligible sealed segments. |
-
-Size the history against the **busiest topic**. At 2,000 committed changes per second, a 15-minute consumer outage spans 1.8 million entries. Allow extra capacity for bursts and catch-up. The configured entry count alone cannot guarantee a duration. Track `durable.walEarliestOffset` and compare it with the oldest required bookmark. Keep the volatile `replayWindow` separate from disk history.
-
-### Verify a stopped copy
-
-The default partition lives in `$DATA/partition`. Additional topics use `$DATA/topics/<topic>/partition`. A full recovery also depends on the service snapshot, named bookmarks, ownership history and any persisted authentication state. Protect the full directory as sensitive data.
-
-After stopping the exercise broker cleanly, create a private backup and a separate inspection copy. Use the generation observed in `/startupz`. The following commands use `g1` for the lab.
-
-*Shell*
-
-~~~sh
-(
-  set -eu
-  : "${DATA:?Set DATA to the stopped exercise directory}"
-  test -d "$DATA/partition"
-  BACKUP=$(mktemp -d)
-  CHECK=$(mktemp -d)
-  cp -a "$DATA/." "$BACKUP/"
-  cp -a "$BACKUP/." "$CHECK/"
-  printf 'Backup = %s\nInspection copy = %s\n' "$BACKUP" "$CHECK"
-  cargo run --locked -p volts-storage --bin volts-durable-cli -- \
-    backup-meta "$CHECK/partition"
-  cargo run --locked -p volts-storage --bin volts-durable-cli -- \
-    digest "$CHECK/partition" g1
-)
-~~~
-
-`backup-meta` checks for a manifest. `digest` opens a partition, which can clean temporary files and initialize journal state. Run it only on a disposable copy. Compare its `digest` and `offset` with a trusted baseline from the same cut. Repeat for each required partition. The CLI's `recover-verify` command expects the qualification fixture's `expected.json` and fixed generation.
-
-For a restore rehearsal, start a fresh copy with the matching binary and generation on isolated ports. Reopen each required topic, compare offsets and rows, and test bookmark resumption. Reconcile ownership, auth and revocations before admitting traffic. Keep the original and the backup intact until the restored copy passes.
-
----
-
-*Operate Volts* · [Open this chapter on the site](https://volts.ethantaubman.com/#clustering)
-
-## Replicate a broker and rehearse failover
-
-Set up a primary and a replica on one machine, prove that a specific offset arrived and promote the replica in an isolated exercise.
-
-### Choose the correct mechanism
-
-| Mechanism | Purpose | Boundary |
-| --- | --- | --- |
-| `--replicate-from` | Follow a primary over its admin listener. Ship journals and, when necessary, checkpoint state. | This is the broker's data replication path. Promotion can race an isolated old writer. |
-| `--cluster-dir` | Coordinate a multi-process election harness with `leader.lock` and `leader.json`. Only a node with a data directory can campaign. | File-lock leadership supplies no data copy. The CLI rejects combining it with `--replicate-from`. |
-| `volts-raft` and `volts-cluster` | Consensus components, simulations and qualification exercises | The presence of these crates does not turn the two-process replication example into a voting cluster. |
-
-Keep `--promote-after-ms` unset for the exercise. A communication failure alone cannot distinguish a dead primary from a network partition. Both processes on the same machine also share a failure domain.
-
-### Launch the pair
-
-Use separate terminals and clean local directories. Confirm that ports `9000`, `9100`, `9001` and `9101` are free. These examples assume the isolated development profile. If the admin listener has a bearer token, supply the matching credential to the replica process.
-
-**Terminal A · Primary**
-
-*Shell*
-
-~~~sh
-PRIMARY_DATA=$(mktemp -d)
-printf 'Primary directory = %s\n' "$PRIMARY_DATA"
-cargo run --locked -p volts-broker --bin volts-broker -- \
-  --data-dir "$PRIMARY_DATA" \
-  --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100
-~~~
-
-**Terminal B · Replica**
-
-*Shell*
-
-~~~sh
-REPLICA_DATA=$(mktemp -d)
-printf 'Replica directory = %s\n' "$REPLICA_DATA"
-cargo run --locked -p volts-broker --bin volts-broker -- \
-  --data-dir "$REPLICA_DATA" \
-  --ws-bind 127.0.0.1:9001 --admin-bind 127.0.0.1:9101 \
-  --replicate-from ws://127.0.0.1:9100
-~~~
-
-The source is the primary's **admin** WebSocket base URL. Volts adds `/replication/v1/stream`. Publishers and subscribers use `/v1/ws` on the separate client listeners.
-
-### Prove the transfer
-
-Use a third terminal. Inspect both nodes before publishing a test record.
-
-*Shell*
-
-~~~sh
-A=http://127.0.0.1:9100
-B=http://127.0.0.1:9101
-for node in "$A" "$B"; do
-  printf '%s\n' "$node"
-  curl -fsS "$node/admin/v1/replication" |
-    jq '{role,epoch,ownership,connected,replicasConnected,
-         replicaLag,topics,pendingReseed,lastError}'
-done
-~~~
-
-1. Expect A to report `primary` with a connected replica and B to report `replica` with `connected=true`. The `connected` field tracks an upstream connection, so a primary can report false there.
-2. Publish a unique key on `orders` through A. Keep its applied offset and the expected row values.
-3. On B, check `topics.orders.appliedOffset` against that offset. With publishers paused, `primaryHead` and `appliedOffset` should converge. Confirm the key and its values independently on B.
-4. A replica can serve reads while behind. Do not infer freshness from readiness, subscriber counts or an empty lag summary.
-
-*Shell*
-
-~~~sh
-curl -fsS "$B/admin/v1/replication" | jq '.topics.orders'
-curl -fsS "$B/admin/v1/sow?topic=orders&limit=5" | jq '.rows'
-~~~
-
-### Decide when to acknowledge
-
-Asynchronous replication is the default. A successful primary write can be missing from the follower if the primary fails early. To exercise synchronous acknowledgement, add `--replication-sync-ack --replication-sync-timeout-ms 1000` to A's launch command in a fresh run. Wait for B to connect before sending data.
-
-With this setting, A waits for one eligible replica to apply and write the durable offset to its journal. The reported sync level is `written`. Both machines can still have unsynced bytes. A timeout may occur after the local commit. Match the returned offset and producer identity against stored state before any retry.
-
-A connected replica counts as stalled when it is behind and makes no acknowledged progress for the configured interval, 5,000 ms by default. Inspect `replicaLag`, the individual `replicas` rows and `syncAck.timeouts` on A. Use the follower's `lastError` and `msSinceContact` to distinguish a disconnect from slow application.
-
-### Rehearse a planned promotion
-
-**Use only the throwaway pair above.** Promotion changes persistent ownership. Keep all other writers and automation out of this exercise.
-
-1. Pause publishers. Record A's epoch and final committed offset for each active topic. Wait for B to reach every recorded offset. Check `ownership=verified`, no pending reseed and any required named bookmarks.
-2. Stop A cleanly. Confirm process exit and prevent its automatic restart. If two independent writers could still accept traffic, stop the exercise.
-3. Use the following guarded request against B. The guard checks the destination role and ownership. It cannot determine whether another primary is running.
-
-*Shell*
-
-~~~sh
-curl -fsS "$B/admin/v1/replication" |
-  jq -e '.role == "replica" and .ownership == "verified"
-    and (.pendingReseed | length) == 0' &&
-curl -fsS -X POST "$B/admin/v1/replication/promote" \
-  -H 'Content-Type: application/json' -d '{}' |
-  jq '{promoted,role:.status.role,epoch:.status.epoch}'
-~~~
-
-4. Require `promoted=true` and a higher epoch. The detailed admin response can say `promoted` while the client-facing role is `primary`. HTTP 200 alone can also mean the call made no change.
-5. Connect a fresh client to `ws://127.0.0.1:9001/v1/ws`, inspect `WELCOME`, verify the original key and publish a second test key. Check the first write under the new epoch.
-6. Keep A stopped until you have preserved its data and reconciled the old and new histories. If a new follower is needed for the lab, use a fresh directory and point it at `ws://127.0.0.1:9101`. Confirm its state before restoring the exercise traffic.
-
-### Interpret refusal and fencing
-
-Volts persists epoch history in `replication_epoch.json`. A promoted node attempts to fence the old primary. The fence can only arrive once they can communicate. Clients can provide their highest observed `epoch` in `HELLO` to reject a stale leader.
-
-| Observation | Response |
-| --- | --- |
-| HTTP 409 on promotion | Inspect `promotionRefused`, `pendingReseed` and `ownershipUnknown`. Complete re-seeding or resolve ownership first. |
-| HTTP 503 on promotion | Epoch persistence failed. Preserve the data and diagnose storage before proceeding. |
-| `fenced` or `NOT_LEADER` | Stop writes to that node. Confirm the authoritative leader, epoch and endpoint before reconnecting. |
-| `read_only` or unknown ownership | Preserve the epoch file and logs. Reconcile the highest epoch across the fleet. Never guess an override or remove the file to force startup. |
-| `fenceUnpersisted=true` | In-memory fencing is insufficient after restart. Keep the node isolated until durable fencing is verified. |
 
 ---
 
@@ -5907,7 +6069,7 @@ Use the guide from the same checkout as your broker. Run `git rev-parse HEAD` to
 
 The [SDK examples](https://volts.ethantaubman.com/#examples) come from the programs under `examples/`. Run `./scripts/test-sdks.sh` to exercise all seven SDKs and the JavaScript walkthrough against temporary brokers. Run `node scripts/sync-examples.mjs --check` to compare those files with the examples in this guide and its Markdown export.
 
-The [benchmark results](https://volts.ethantaubman.com/#performance) come from separate archived release measurements on 30 December 2026 at build `a0301e5`. The diagrams explain implementation behavior. Test failover, durability and operating limits on the intended deployment.
+The [benchmark results](https://volts.ethantaubman.com/#performance) include a WSL2 run on 30 December 2026 and a separate Windows window sweep on 23 December. The WSL2 results are documented in `a0301e5`. The diagrams explain implementation behavior. Test failover, durability and operating limits on the intended deployment.
 
 ### Project license
 

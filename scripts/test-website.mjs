@@ -56,7 +56,7 @@ try {
   const paperIndex = guideHtml.match(/<div class="paper-index">[\s\S]*?<\/div>/);
   assert.ok(paperIndex, "Missing .paper-index block");
   const printLinks = [...paperIndex[0].matchAll(/<a href="(#[^"]+)"><b>(\d+)<\/b>/g)];
-  assert.equal(printLinks.length, 34, "Print contents index should list 34 chapters");
+  assert.equal(printLinks.length, chapters.length - 1);
   printLinks.forEach(([, href, num], i) => {
     assert.match(href, /^#[a-z0-9-]+$/);
     assert.ok(!href.startsWith("#page-"));
@@ -146,6 +146,50 @@ try {
       return !chapter || (section && !chapter.contains(document.getElementById(section)));
     }), hashes(full));
   assert.deepEqual(brokenLinks, []);
+
+  assert.deepEqual(printLinks.map(([, hash]) => hash), expected.slice(1));
+  assert.deepEqual(hashes(full.split("\n").filter(line => line.includes("Open this chapter")).join("\n")), expected.slice(1));
+  assert.deepEqual(await page.locator(".page").evaluateAll(nodes => nodes.map(n => n.dataset.key)), chapters);
+  assert.deepEqual(await page.locator(".hub a").evaluateAll(nodes => nodes.map(n => n.hash).sort()), expected.slice(1).sort());
+  const pagers = await page.locator(".articlepage .pager").evaluateAll(nodes =>
+    nodes.map(pager => [...pager.querySelectorAll("a")].map(a => a.hash)));
+  assert.deepEqual(pagers, expected.slice(1).map((_, i) => [expected[i], expected[i + 2] ?? "#home"]));
+
+  // Check HTML, generated navigation and both downloads without allowing external requests.
+  const ids = await page.locator("[id]").evaluateAll(nodes => nodes.map(node => node.id));
+  assert.deepEqual(ids.filter((id, i) => ids.indexOf(id) !== i), []);
+  const destinations = await page.locator('a[href],link[href],script[src],img[src],meta[property="og:image"]')
+    .evaluateAll(nodes => nodes.map(n => n.href || n.src || n.content));
+  const paths = new Set(destinations.map(url => url.replace("https://volts.ethantaubman.com/", base)));
+  for (const match of (index + full).matchAll(/\]\((https:\/\/[^)]+)\)/g)) {
+    paths.add(match[1].replace("https://volts.ethantaubman.com/", base));
+  }
+  const repo = "https://github.com/etaubman/volts";
+  const routes = [];
+  for (const path of paths) {
+    if (path === repo || path === base) continue;
+    if (path.startsWith(base + "#")) {
+      routes.push(path.slice(base.length));
+      continue;
+    }
+    const prefix = path.startsWith(base) ? base : repo + "/blob/main/";
+    assert.ok(path.startsWith(prefix), path);
+    const dir = prefix === base ? root : new URL("../", root);
+    const file = new URL(path.slice(prefix.length), dir);
+    assert.ok(file.href.startsWith(dir.href), path);
+    assert.ok((await readFile(file)).length, path);
+  }
+  const unreachable = await page.evaluate(hashes => hashes.filter(hash => {
+    history.replaceState(null, "", hash);
+    dispatchEvent(new HashChangeEvent("hashchange"));
+    const [key, fragment] = hash.slice(1).split("/");
+    if (key === "main") return document.activeElement.id !== "main";
+    const name = key === "sources" ? "about" : key;
+    const dest = document.getElementById(fragment || "page-" + name);
+    return document.body.dataset.page !== name || !dest?.getClientRects().length;
+  }), routes);
+  assert.deepEqual(unreachable, []);
+  console.log("Verified", paths.size, "unique destinations including", routes.length, "guide routes.");
 
   async function openChapter(name) {
     await page.goto(base + "#" + name);
@@ -251,6 +295,102 @@ try {
   await page.click('.sdk-index a[href="#examples/csharp-orders"]');
   await page.locator(".recipe.is-current #csharp-orders").waitFor();
 
+
+  await openChapter("home");
+  const frame = async () => JSON.parse(await page.textContent("#demo-inspector code"));
+  await page.click('[data-reader="0"]');
+  assert.equal((await frame()).dseq, "4");
+  await page.click('[data-stage="2"]');
+  assert.equal((await frame()).op, "REMOVE");
+  assert.equal((await frame()).reason, "FILTER_EXIT");
+  await page.click('[data-reader="1"]');
+  assert.equal((await frame()).op, "UPSERT");
+  assert.equal((await frame()).sid, "screen-all");
+  await page.click('[data-stage="0"]');
+  assert.equal((await frame()).op, "ROWS");
+  await page.click(".flow-open");
+  assert.ok(await page.locator("#demo-inspector").isHidden());
+
+  await openChapter("architecture");
+  for (const route of ["publish", "subscribe", "storage", "replica"]) {
+    await page.click('[data-route="' + route + '"]');
+    const steps = await page.locator("[data-component][data-step]").evaluateAll(
+      nodes => nodes.map(n => Number(n.dataset.step)).sort());
+    assert.ok(steps.length >= 4);
+    assert.deepEqual(steps, steps.map((_, i) => i + 1));
+  }
+  for (let i = 0; i < 9; i++) {
+    await page.click('[data-component="' + i + '"]');
+    assert.equal(await page.getAttribute("[data-detail]:visible", "data-detail"), String(i));
+    assert.equal(await page.locator("[data-detail]:visible a").count(), 1);
+  }
+  await openChapter("read-path");
+  for (let i = 0; i < 7; i++) {
+    assert.equal(await page.locator(".trace-point:visible").count(), 1);
+    assert.ok(await page.locator(".trace-point").nth(i).isVisible());
+    await page.click("#later");
+  }
+  assert.ok(await page.locator("#earlier").isDisabled());
+
+  await openChapter("performance");
+  const csv = await readFile(new URL("data/sustained-scaling.csv", root), "utf8");
+  assert.equal(csv, await readFile(new URL("../docs/operations/sustained-scaling.csv", root), "utf8"));
+  const [header, ...rows] = csv.trim().split(/\r?\n/).map(line => line.split(","));
+  assert.equal(rows.length, 18);
+  const counts = [...new Set(rows.map(row => +row[header.indexOf("subscribers")]))].sort((a,b) => a-b);
+  assert.equal(await page.locator("#scaling-points tbody tr").count(), counts.length);
+  for (const [i, n] of counts.entries()) {
+    const trials = rows.filter(row => +row[header.indexOf("subscribers")] === n);
+    assert.equal(trials.length, 3);
+    const values = key => trials.map(row => +row[header.indexOf(key)]).sort((a,b) => a-b);
+    const range = values("p99_us");
+    const median = range[1];
+    const limit = values("proposed_budget_us")[1];
+    const label = range[0] === range[2] ? String(median) : range[0] + "–" + range[2];
+    const cells = page.locator("#scaling-points tbody tr").nth(i).locator("th,td");
+    assert.deepEqual(await cells.allTextContents(), [n, median, label, values("worst_p999_us")[1], limit].map(String));
+    await page.click('.curve-controls [data-count="' + n + '"]');
+    assert.equal(await page.textContent(".curve-label"), String(median));
+    assert.equal(await page.textContent(".curve-inspect strong"), median + " µs p99");
+  }
+
+  await openChapter("configuration");
+  await page.click("#search");
+  await page.fill("#q", "core pinning");
+  await page.click('#results a[href="#configuration/hardware"]');
+  await page.waitForURL(base + "#configuration/hardware");
+  const placement = await readFile(new URL("data/placement-checks.csv", root), "utf8");
+  const [fields, ...runs] = placement.trim().split(/\r?\n/).map(line => line.split(","));
+  assert.equal(runs.length, 3);
+  for (const [i, run] of runs.entries()) {
+    const get = key => run[fields.indexOf(key)];
+    const row = page.locator("#placement-results tbody tr").nth(i);
+    const mode = page.locator('[data-placement="' + get("mode") + '"]');
+    assert.deepEqual(await row.locator("th,td").allTextContents(), [
+      await mode.textContent(), get("worst_p99_us") + " µs", get("max_reader_p999_us") + " µs",
+      Math.round(+get("broker_cpu_pct")) + "%",
+    ]);
+  }
+  const command = page.locator("#cpu-command code");
+  const baseline = await command.textContent();
+  assert.doesNotMatch(baseline, /taskset|TOPIC_OWNER_PIN/);
+  await page.click('[data-placement="owner"]');
+  assert.match(await command.textContent(), /VOLTS_TOPIC_OWNER_PIN=1/);
+  await page.click('[data-placement="split"]');
+  await page.fill("#core-groups", "3,15 4,16\n5,17 6,18");
+  assert.match(await command.textContent(), /BROKER_CPUS=3,15,4,16 PUBLISHER_CPUS=5,17,6,18 VOLTS_BENCH_CLIENT_CPUS=5,17,6,18/);
+  assert.match(await command.textContent(), /taskset -c 5,17,6,18 target/);
+  await page.click("#cpu-command button.copy");
+  await page.waitForFunction(async expected => await navigator.clipboard.readText() === expected,
+    await command.textContent());
+  for (const input of ["", "0", "1 1", "01 1", "0 1.5", "0-3 4-6", "0 2;echo", "0 $(id)"]) {
+    await page.fill("#core-groups", input);
+    assert.ok(await command.isHidden());
+    assert.equal(await command.textContent(), "");
+  }
+  await page.click('[data-placement="open"]');
+  assert.equal(await command.textContent(), baseline);
+
   await openChapter("lab");
   await page.click(".lab-next");
   await page.click(".lab-next");
@@ -331,13 +471,34 @@ try {
   const storageKeys = await page.evaluate(() => Object.keys(localStorage));
   assert.ok(storageKeys.includes("volts-guide-appearance"));
   assert.ok(storageKeys.every((k) => k.startsWith("volts-guide-")));
-  for (const resource of ["llms.txt", "llms-full.txt", "data/sweep_steps.csv"]) {
+  for (const resource of ["llms.txt", "llms-full.txt", "data/sweep_steps.csv", "data/sustained-scaling.csv", "data/placement-checks.csv"]) {
     const expected = await readFile(new URL(resource, root), "utf8");
     const value = await page.evaluate(async (path) => (await fetch(path)).text(), resource);
     assert.equal(value, expected);
   }
+
+  await page.evaluate(() => document.fonts.ready);
+  for (const width of [320, 390, 768, 931, 1024, 1280, 1440]) {
+    await page.setViewportSize({ width, height: 852 });
+    const overflow = await page.evaluate(names => names.filter(name => {
+      history.replaceState(null, "", "#" + name);
+      dispatchEvent(new HashChangeEvent("hashchange"));
+      return document.documentElement.scrollWidth > innerWidth + 1;
+    }), chapters);
+    assert.deepEqual(overflow, [], "Page overflow at " + width + "px " + overflow);
+  }
+
+  await openChapter("configuration");
+  await page.emulateMedia({ media: "print" });
+  assert.equal(await page.locator(".page:visible").count(), 1);
+  await page.evaluate(() => document.body.classList.add("entire"));
+  assert.equal(await page.locator(".page:visible").count(), chapters.length);
+  assert.equal(await page.locator(".paper-index a:visible").count(), chapters.length - 1);
+  assert.equal(await page.locator(".recipe:visible").count(), programs);
+  assert.equal(await page.locator(".trace-point:visible").count(), 7);
+  assert.equal(await page.locator("[data-detail]:visible").count(), 9);
   assert.deepEqual(errors, []);
-  console.log(`Verified ${chapters.length} guide pages, ${programs} example sources and commands, mobile navigation, search, filters, theme, playground, screenshots and local downloads.`);
+  console.log(`Verified ${chapters.length} guide pages, ${programs} example sources and commands, seven widths, print, search, filters, theme, playground, screenshots, diagrams, placement commands and benchmark data.`);
 } finally {
   await browser.close();
 }

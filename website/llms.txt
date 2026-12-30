@@ -2,16 +2,18 @@
 
 > Run Volts SDK examples, explore snapshots and live updates in the playground, and learn how to operate a broker and recover a subscription. Volts is a Rust messaging engine for filtered subscriptions and live change streams.
 
-This is the user guide for Volts, published at https://volts.ethantaubman.com/. The full guide text, converted to Markdown (all 36 chapters plus the overview, including code examples, tables and the benchmark data), is at https://volts.ethantaubman.com/llms-full.txt.
+This is the user guide for Volts, published at https://volts.ethantaubman.com/. The full guide text, converted to Markdown (36 pages with the overview, code examples, tables and benchmark data), is at https://volts.ethantaubman.com/llms-full.txt.
 
 ## Full guide
 
 - [Volts User Guide, full text (Markdown)](https://volts.ethantaubman.com/llms-full.txt): the complete guide in one plain-text file
-- [Benchmark data (CSV)](https://volts.ethantaubman.com/data/sweep_steps.csv): the per-step results behind the Performance benchmarks chapter
+- [WSL2 subscriber scaling (CSV)](https://volts.ethantaubman.com/data/sustained-scaling.csv) with all 18 measured trials
+- [CPU placement checks (CSV)](https://volts.ethantaubman.com/data/placement-checks.csv) comparing unpinned, split and owner-pinned runs
+- [Archived publisher window sweep (CSV)](https://volts.ethantaubman.com/data/sweep_steps.csv): the per-step results behind the Performance benchmarks chapter
 
 ## Overview
 
-- [Overview](https://volts.ethantaubman.com/#home): Real-time messaging and state distribution. Volts is a messaging engine written in Rust. Subscribe to the current records that match a filter, then receive changes on the same subscription. Clients can publish updates and recover interrupted subscriptions.
+- [Overview](https://volts.ethantaubman.com/#home): Real-time messaging and state distribution. Subscribe to a filtered snapshot, then follow live changes on the same connection. Volts keeps the current state and replay history in one Rust messaging engine.
 
 ## Get started
 
@@ -53,17 +55,17 @@ This is the user guide for Volts, published at https://volts.ethantaubman.com/. 
 
 ## Performance
 
-- [Performance benchmarks](https://volts.ethantaubman.com/#performance): At a sustained 200,000 scheduled writes per second, four publishers and ten matching subscribers, the WSL2 harness measured median delivery p99 and reconciled every receipt and fan-out delivery. See the full scorecard for all eight roadmap cases.
+- [Performance benchmarks](https://volts.ethantaubman.com/#performance): At 200,000 scheduled writes per second, delivery p99 rose from 124 µs with one subscriber to 256 µs with ten. All 540 million expected deliveries arrived across 18 trials.
 
 ## Roadmap
 
-- [Release roadmap](https://volts.ethantaubman.com/#roadmap): Volts ships at least one pinned weekly tag every week. Each tag includes release notes and reproducible benchmark deltas on the same harnesses, focused on low-latency, high-throughput primitives for real-time trading desktops and live state engines: State-of-the-World (SOW) and live view servers, durable Raft HA, multi-language SDKs, and reproducible benchmarks.
+- [Release roadmap](https://volts.ethantaubman.com/#roadmap): Track what has shipped, what the broker can deliver on a single machine and which reliability goals still need production testing.
 
 ## Operate Volts
 
 - [Operations Console](https://volts.ethantaubman.com/#console): Follow a single order from its WebSocket message into the current state grid, then check the same order through the admin listener.
 - [Console walkthrough](https://volts.ethantaubman.com/#screens): Follow a synthetic order through the running console. Select any screenshot to enlarge it, view it at actual size or save the full 1920 × 1280 PNG.
-- [Broker configuration](https://volts.ethantaubman.com/#configuration): Choose a launch mode, set the two listeners explicitly and check the resulting process before connecting clients.
+- [Broker configuration](https://volts.ethantaubman.com/#configuration): Choose a launch mode, set the two listeners explicitly and check the resulting process before connecting clients. Compare CPU placement, verify core pinning and size memory for your workload.
 - [Health and metrics](https://volts.ethantaubman.com/#monitoring): Follow one publish from the process probes through the topic, its current rows and the queues feeding subscribers.
 - [Troubleshooting](https://volts.ethantaubman.com/#incidents): Identify the first point where the observed state diverges from the expected state, then retest that point after each change.
 
