@@ -43,25 +43,27 @@ Additional verified result: 96–97% wire reduction on 30–40 user Trading Floo
 - Strict Raft pending-vs-committed request separation
 - Cross-leader idempotent retries
 - Fail-closed atomic on-disk vote persistence
-- Cluster fault-model election and joint voter-set membership transitions
+- Cluster fault-model election and joint voter-set membership transitions _(joint-quorum regressions and election fault tests landed in #253)_
+- Java pipelined async session coverage _(AsyncSession / AsyncLive tests in #253)_
 - Python client monotonic send/snapshot deadlines and structured disconnect recovery
 - Strict JSON, UTF-8, and fixture validation across C, C++, Java, and C# bindings
 
 ### v0.1.4 — Next throughput and tail-latency milestone
 
-Paced-driver latency diagnostics, batch-coalescing and lock-free fan-out tuning targeting the **Next** performance bar:
+Paced-driver latency diagnostics, batch-coalescing and lock-free fan-out tuning targeting the **Next** performance bar. WSL2 on an i9-13900KF cleared **7 of 7 Next** and **4 of 5 Stretch** targets in the December 2026 scorecard ([details](docs/operations/wsl2-performance.md)).
 
-| Scenario | Target |
-| --- | --- |
-| Raw publish | 750k/s |
-| Volatile, 1 subscriber | 400k/s |
-| Durable, 1 subscriber | 300k/s |
-| Volatile, 10 subscribers | 250k/s |
-| Durable, 10 subscribers | 225k/s |
-| Volatile 200k p99 | ≤400 µs |
-| Memory replay | 2.5M/s |
+| Scenario | Target (Next) | Measured (WSL2) |
+| --- | --- | --- |
+| Raw publish | 750k/s | 1,019k/s |
+| Volatile, 1 subscriber | 400k/s | 1,004k/s |
+| Durable, 1 subscriber | 300k/s | 542k/s |
+| Volatile, 10 subscribers | 250k/s | 668k/s |
+| Durable, 10 subscribers | 225k/s | 409k/s |
+| Delivery p99 · 1 reader · 200k/s | ≤400 µs | 124 µs |
+| Delivery p99 · 10 readers · 200k/s | ≤400 µs | 256 µs |
+| Memory replay | 2.5M/s | 6.0M/s |
 
-Reproducible paired-round benchmark harnesses.
+Reproducible paired-round benchmark harnesses ship in `scripts/roadmap_bench.py` and `scripts/roadmap_scale.py`.
 
 ### v0.1.5 — Live view-server and desktop primitives
 
@@ -95,6 +97,7 @@ Reproducible paired-round benchmark harnesses.
 
 ## Related reading
 
+- [Repository statistics](docs/REPOSITORY_STATS.md)
 - [WSL2 measurements and proposed subscriber scaling budgets](docs/operations/wsl2-performance.md)
 - [Performance benchmarks](https://volts.ethantaubman.com/#performance) in the user guide
 - [Requirements](docs/REQUIREMENTS.md) and [engineering addendum](docs/ADDENDUM-01.md) in this repository

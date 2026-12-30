@@ -76,7 +76,7 @@ Volts is a messaging engine written in Rust. Subscribe to the current records th
 
 [Try the playground](https://volts.ethantaubman.com/#lab) · [Read the architecture](https://volts.ethantaubman.com/#architecture)
 
-**APPLIED** acknowledges application of the write. Disk sync may still be pending. Measured **7.556 ms** p99 delivery latency at **75,778** applied publishes/s — see [Performance benchmarks](https://volts.ethantaubman.com/#performance).
+**APPLIED** acknowledges application of the write. Disk sync may still be pending. At **200,000** scheduled writes/s with ten readers, median p99 was **256 µs** — see [Performance benchmarks](https://volts.ethantaubman.com/#performance).
 
 - [Guarantees and limitations](https://volts.ethantaubman.com/#guarantees)
 - [Recover a subscription](https://volts.ethantaubman.com/#reconnect)
@@ -110,7 +110,7 @@ Message queues alone do not expose snapshot-then-stream on one subscription. Cac
 
 | Applied publishes/s | Deliveries/s (ten readers) | p99 delivery latency |
 | --- | --- | --- |
-| 75,778 | 757,781 | 7.556 ms |
+| 200,000 | 2,000,000 | 256 µs |
 
 Four publishers, 128 outstanding writes each, one journaled topic, ten matching subscribers, local WebSockets — details in [Performance benchmarks](https://volts.ethantaubman.com/#performance).
 
@@ -4446,13 +4446,13 @@ Expected output is `133 9007199254740993 bin-fixture`. For a stream, keep unread
 
 **APPLIED** acknowledges application of the write. Disk sync may still be pending. The latency below measures delivery to subscribers.
 
-How many publishes should a client leave unanswered? A local test with ten subscribers measured both the rate of accepted writes and the time messages took to reach readers.
+At a sustained 200,000 scheduled writes per second, four publishers and ten matching subscribers, the WSL2 harness measured median delivery p99 and reconciled every receipt and fan-out delivery. See [the full scorecard](https://github.com/etaubman/volts/blob/main/docs/operations/wsl2-performance.md) for all eight roadmap cases.
 
-Recorded benchmark   /   23 Dec 2026
+Recorded benchmark   /   30 Dec 2026
 
-- **75,778**: Applied publishes/s
-- **757,781**: Deliveries/s across ten readers
-- **7.556 ms**: p99 delivery latency
+- **200,000**: Scheduled writes/s
+- **2,000,000**: Deliveries/s across ten readers
+- **256 µs**: p99 delivery latency
 
 Four publishers · 128 outstanding writes each · One journaled topic · Local WebSockets
 
@@ -4567,17 +4567,18 @@ Additional verified result: 96–97% wire reduction on 30–40 user Trading Floo
 
 #### v0.1.4 — Next throughput and tail-latency milestone
 
-Paced-driver latency diagnostics, batch-coalescing and lock-free fan-out tuning targeting the **Next** performance bar with reproducible paired-round benchmark harnesses.
+Paced-driver latency diagnostics, batch-coalescing and lock-free fan-out tuning targeting the **Next** performance bar with reproducible paired-round benchmark harnesses. WSL2 on an i9-13900KF cleared **7 of 7 Next** and **4 of 5 Stretch** targets in the December 2026 scorecard ([details](https://github.com/etaubman/volts/blob/main/docs/operations/wsl2-performance.md)).
 
-| Scenario | Target |
-| --- | --- |
-| Raw publish | 750k/s |
-| Volatile, 1 subscriber | 400k/s |
-| Durable, 1 subscriber | 300k/s |
-| Volatile, 10 subscribers | 250k/s |
-| Durable, 10 subscribers | 225k/s |
-| Volatile 200k p99 | ≤400 µs |
-| Memory replay | 2.5M/s |
+| Scenario | Target (Next) | Measured (WSL2) |
+| --- | --- | --- |
+| Raw publish | 750k/s | 1,019k/s |
+| Volatile, 1 subscriber | 400k/s | 1,004k/s |
+| Durable, 1 subscriber | 300k/s | 542k/s |
+| Volatile, 10 subscribers | 250k/s | 668k/s |
+| Durable, 10 subscribers | 225k/s | 409k/s |
+| Delivery p99 · 1 reader · 200k/s | ≤400 µs | 124 µs |
+| Delivery p99 · 10 readers · 200k/s | ≤400 µs | 256 µs |
+| Memory replay | 2.5M/s | 6.0M/s |
 
 #### v0.1.5 — Live view-server and desktop primitives
 
@@ -5906,7 +5907,7 @@ Use the guide from the same checkout as your broker. Run `git rev-parse HEAD` to
 
 The [SDK examples](https://volts.ethantaubman.com/#examples) come from the programs under `examples/`. Run `./scripts/test-sdks.sh` to exercise all seven SDKs and the JavaScript walkthrough against temporary brokers. Run `node scripts/sync-examples.mjs --check` to compare those files with the examples in this guide and its Markdown export.
 
-The [benchmark results](https://volts.ethantaubman.com/#performance) come from separate archived release measurements on 23 December 2026 at build `f320d36d`. The diagrams explain implementation behavior. Test failover, durability and operating limits on the intended deployment.
+The [benchmark results](https://volts.ethantaubman.com/#performance) come from separate archived release measurements on 30 December 2026 at build `a0301e5`. The diagrams explain implementation behavior. Test failover, durability and operating limits on the intended deployment.
 
 ### Project license
 
