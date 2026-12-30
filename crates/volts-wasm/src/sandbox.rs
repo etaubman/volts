@@ -1,6 +1,5 @@
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Mutex};
 use std::time::Duration;
 
 use wasmtime::{Config, Engine, Linker, Module, Store, StoreLimits, StoreLimitsBuilder, Trap};
@@ -73,24 +72,25 @@ impl ModuleCache {
     }
 }
 
-/// Runs a background sleep then bumps the engine epoch unless cancelled.
+/// Interrupt the engine at the deadline. Dropping the sender wakes a waiting timer.
 struct WallDeadline {
-    cancelled: Arc<AtomicBool>,
+    cancel: Option<mpsc::Sender<()>>,
     handle: Option<std::thread::JoinHandle<()>>,
 }
 
 impl WallDeadline {
     fn start(engine: Engine, timeout: Duration) -> Self {
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let cancelled_for_thread = cancelled.clone();
+        let (cancel, timer) = mpsc::channel();
         let handle = std::thread::spawn(move || {
-            std::thread::sleep(timeout);
-            if !cancelled_for_thread.load(Ordering::Relaxed) {
+            if matches!(
+                timer.recv_timeout(timeout),
+                Err(mpsc::RecvTimeoutError::Timeout)
+            ) {
                 engine.increment_epoch();
             }
         });
         Self {
-            cancelled,
+            cancel: Some(cancel),
             handle: Some(handle),
         }
     }
@@ -98,7 +98,7 @@ impl WallDeadline {
 
 impl Drop for WallDeadline {
     fn drop(&mut self) {
-        self.cancelled.store(true, Ordering::Relaxed);
+        drop(self.cancel.take());
         if let Some(handle) = self.handle.take() {
             let _ = handle.join();
         }
@@ -271,10 +271,15 @@ mod tests {
             ..SandboxConfig::default()
         };
         let sandbox = TransformSandbox::new(cfg).expect("sandbox");
+        let start = Instant::now();
         let err = sandbox
             .run_transform(&wat_module(INFINITE_LOOP), 1)
             .expect_err("loop should exhaust fuel");
         assert_eq!(err, SandboxError::FuelExhausted);
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "waited for the unused 30-second wall timer"
+        );
     }
 
     #[test]

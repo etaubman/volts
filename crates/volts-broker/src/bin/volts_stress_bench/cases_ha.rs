@@ -184,6 +184,7 @@ pub(crate) async fn bookmarks(ctx: &Ctx) -> GroupOutput {
             c.peak_rss_mb = broker.peak_rss_mb();
             c.details["volatileRetention"] = json!(retention);
             out.cases.push(c.finish(started));
+            crate::save_bench_metrics(&ctx.cli, &broker, id, topic);
         }
         if ctx.want("bookmark.replay.post-crash") {
             let started = Instant::now();
@@ -242,6 +243,7 @@ pub(crate) async fn bookmarks(ctx: &Ctx) -> GroupOutput {
             c.details["sigkillToSnapshotMs"] = json!(recover_ms);
             c.details["recoveredRows"] = json!(recovered.rows);
             out.cases.push(c.finish(started));
+            crate::save_bench_metrics(&ctx.cli, &broker, "bookmark.replay.post-crash", topic);
         }
     }
 

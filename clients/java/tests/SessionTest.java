@@ -143,6 +143,7 @@ public final class SessionTest {
         }
         WebSocketTest.run();
         PipelinedSessionTest.run();
+        AsyncSessionTest.run();
         System.out.println("java_session_tests_ok");
     }
 }

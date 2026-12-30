@@ -187,6 +187,16 @@ impl OwnerStore {
         &self,
         mutation: &StateMutation,
     ) -> Result<Option<PreparedMutation>, VoltsError> {
+        self.try_prepare_reusing(mutation, &mut None)
+    }
+
+    /// Prepare with storage from a previously displaced row. The log still owns
+    /// its mutation, and validation runs before taking any scratch storage.
+    pub fn try_prepare_reusing(
+        &self,
+        mutation: &StateMutation,
+        spare: &mut Option<OrderRow>,
+    ) -> Result<Option<PreparedMutation>, VoltsError> {
         match mutation {
             StateMutation::Replace(row) => {
                 if row.key.is_empty() {
@@ -196,7 +206,22 @@ impl OwnerStore {
                         retryable: false,
                     });
                 }
-                Ok(Some(PreparedMutation::Replace(row.clone())))
+                let next = if let Some(mut old) = spare.take() {
+                    let OrderRow {
+                        key,
+                        region,
+                        status,
+                        filled,
+                    } = row;
+                    old.key.clone_from(key);
+                    old.region.clone_from(region);
+                    old.status.clone_from(status);
+                    old.filled = *filled;
+                    old
+                } else {
+                    row.clone()
+                };
+                Ok(Some(PreparedMutation::Replace(next)))
             }
             StateMutation::ReplaceIf {
                 row,
@@ -305,8 +330,8 @@ impl OwnerStore {
         if self.history_off && self.by_version_kept == VersionIndex::No {
             if let PreparedMutation::Replace(row) = prepared {
                 let key = row.key.clone();
-                match self.replace_broker_hot_existing(offset, row) {
-                    Ok(()) => {
+                match self.replace_broker_hot_existing(offset, row, &mut None) {
+                    Ok(_) => {
                         return EventRecord {
                             offset,
                             kind: EventKind::Replace,
@@ -331,10 +356,41 @@ impl OwnerStore {
         offset: u64,
         prepared: PreparedMutation,
     ) {
+        self.apply_prepared_for_broker_with_hint(offset, prepared, &mut None)
+    }
+
+    /// Use a previously returned primary slot for this key when it is still
+    /// live. The hint is local to the current store and never persisted.
+    pub fn apply_prepared_for_broker_with_hint(
+        &mut self,
+        offset: u64,
+        prepared: PreparedMutation,
+        hint: &mut Option<crate::RowHandle>,
+    ) {
+        self.apply_prepared_recycling(offset, prepared, hint, &mut None);
+    }
+
+    /// Return at most one small displaced row to the caller for the next
+    /// preparation. The scratch row never enters a snapshot or the replay log.
+    pub fn apply_prepared_recycling(
+        &mut self,
+        offset: u64,
+        prepared: PreparedMutation,
+        hint: &mut Option<crate::RowHandle>,
+        spare: &mut Option<OrderRow>,
+    ) {
         if self.history_off && self.by_version_kept == VersionIndex::No {
             if let PreparedMutation::Replace(row) = prepared {
-                match self.replace_broker_hot_existing(offset, row) {
-                    Ok(()) => return,
+                match self.replace_broker_hot_existing(offset, row, hint) {
+                    Ok(old) => {
+                        if old.key.capacity() <= 256
+                            && old.region.capacity() <= 256
+                            && old.status.capacity() <= 256
+                        {
+                            *spare = Some(old);
+                        }
+                        return;
+                    }
                     Err(row) => {
                         let _ =
                             self.apply_prepared_reference(offset, PreparedMutation::Replace(row));
@@ -343,6 +399,7 @@ impl OwnerStore {
                 }
             }
         }
+        *hint = None;
         let _ = self.apply_prepared_reference(offset, prepared);
     }
 
@@ -373,10 +430,15 @@ impl OwnerStore {
     /// History-off in-place replace when the key is already in `primary` (single
     /// btree lookup, no event). Returns `Err(row)` when the key is absent so the
     /// caller can fall back to the reference path (inserts and index maintenance).
-    fn replace_broker_hot_existing(&mut self, offset: u64, row: OrderRow) -> Result<(), OrderRow> {
+    fn replace_broker_hot_existing(
+        &mut self,
+        offset: u64,
+        row: OrderRow,
+        hint: &mut Option<crate::RowHandle>,
+    ) -> Result<OrderRow, OrderRow> {
         debug_assert!(self.history_off);
         debug_assert_eq!(self.by_version_kept, VersionIndex::No);
-        let Some(slot) = self.primary.get_mut(&row.key) else {
+        let Some(slot) = self.primary.get_mut_with_hint(&row.key, hint) else {
             return Err(row);
         };
         if !self.pending_expire.is_empty() {
@@ -388,9 +450,9 @@ impl OwnerStore {
             let key = row.key.clone();
             self.versions.insert(key, offset);
         }
-        *slot = row;
+        let old = std::mem::replace(slot, row);
         self.committed_offset = offset;
-        Ok(())
+        Ok(old)
     }
 
     fn remove_key(&mut self, offset: u64, kind: EventKind, key: String) -> EventRecord {
@@ -963,6 +1025,96 @@ mod broker_inplace_tests {
             status: ["WORKING", "FILLED", "CANCELLED"][((seed >> 3) % 3) as usize].into(),
             filled: Some(((seed >> 8) % 1000) as i64),
         }
+    }
+
+    #[test]
+    fn broker_reuses_displaced_buffers_without_aliasing_history() {
+        let mut store = OwnerStore::default().without_history();
+        let (mut spare, mut hint) = (None, None);
+        let mut reference = store.clone();
+        let mut log = Vec::new();
+        for offset in 1..=500 {
+            let key = if offset % 2 == 0 { "A" } else { "B" };
+            let mut next = row(key, offset);
+            if offset == 30 {
+                next.region = "wide".repeat(200);
+            }
+            let op = StateMutation::Replace(next);
+            let recycled = spare.as_ref().map(|r: &OrderRow| r.key.as_ptr());
+            let prepared = store.try_prepare_reusing(&op, &mut spare).unwrap().unwrap();
+            if let (Some(ptr), PreparedMutation::Replace(r)) = (recycled, &prepared) {
+                assert_eq!(r.key.as_ptr(), ptr);
+            }
+            let expected = reference.try_prepare(&op).unwrap().unwrap();
+            reference.apply_prepared_reference(offset, expected);
+            store.apply_prepared_recycling(offset, prepared, &mut hint, &mut spare);
+            assert_eq!(store.row(key), reference.row(key));
+            assert_eq!(store.version_of(key), Some(offset));
+            if offset >= 3 {
+                assert_eq!(spare.is_some(), offset != 32);
+            }
+            log.push(op);
+        }
+        assert!(store
+            .try_prepare_reusing(&StateMutation::Replace(row("", 1)), &mut spare)
+            .is_err());
+        assert!(spare.is_some());
+        assert!(matches!(&log[29], StateMutation::Replace(r) if r.region.len() == 800));
+    }
+
+    #[test]
+    fn broker_hint_rejects_wrong_key_and_reused_slot() {
+        let mut store = OwnerStore::default().without_history();
+        let mut hint = None;
+        for (offset, key) in [(1, "A"), (2, "A"), (3, "B"), (4, "B")] {
+            store.apply_prepared_for_broker_with_hint(
+                offset,
+                PreparedMutation::Replace(row(key, offset)),
+                &mut hint,
+            );
+        }
+        let old_b = hint.expect("second replace obtains the handle");
+        store.apply_prepared_for_broker_with_hint(
+            5,
+            PreparedMutation::Replace(row("A", 5)),
+            &mut hint,
+        );
+        assert_eq!(store.row("B"), Some(&row("B", 4)));
+        assert_ne!(hint, Some(old_b));
+        store.apply_prepared_for_broker_discarding_event(
+            6,
+            PreparedMutation::Delete { key: "B".into() },
+        );
+        store.apply_prepared_for_broker_discarding_event(7, PreparedMutation::Replace(row("C", 7)));
+        hint = Some(old_b);
+        store.apply_prepared_for_broker_with_hint(
+            8,
+            PreparedMutation::Replace(row("B", 8)),
+            &mut hint,
+        );
+        assert_eq!(store.row("C"), Some(&row("C", 7)));
+        assert_eq!(store.row("B"), Some(&row("B", 8)));
+        assert_eq!(store.version_of("B"), Some(8));
+        assert_eq!(store.version_of("C"), Some(7));
+        hint = Some(crate::RowHandle {
+            slot: u32::MAX,
+            generation: 0,
+        });
+        store.apply_prepared_for_broker_with_hint(
+            9,
+            PreparedMutation::Replace(row("B", 9)),
+            &mut hint,
+        );
+        assert_eq!(store.row("B"), Some(&row("B", 9)));
+        // Public table access can change the stored row independently of its lookup key.
+        store.primary.get_mut("B").unwrap().key = "C".into();
+        store.apply_prepared_for_broker_with_hint(
+            10,
+            PreparedMutation::Replace(row("C", 10)),
+            &mut hint,
+        );
+        assert_eq!(store.version_of("B"), Some(9));
+        assert_eq!(store.row("C"), Some(&row("C", 10)));
     }
 
     fn apply_reference(

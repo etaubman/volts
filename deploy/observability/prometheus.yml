@@ -1,0 +1,11 @@
+global:
+  scrape_interval: 10s
+  scrape_timeout: 5s
+scrape_configs:
+  - job_name: volts-direct
+    static_configs:
+      - targets: ["127.0.0.1:9186"]
+  - job_name: volts-collector
+    honor_labels: true
+    static_configs:
+      - targets: ["127.0.0.1:9187"]

@@ -42,6 +42,10 @@ pub(crate) struct Conflator {
     close_in_progress: bool,
     /// Changes up to this offset belong to the closed window being drained.
     closed_through: u64,
+    // The index must be maintained from the first hold through the final
+    // drain. Never change the close policy halfway through a window.
+    incremental_min_keys: Option<usize>,
+    close_slice: usize,
 }
 
 impl Conflator {
@@ -57,6 +61,8 @@ impl Conflator {
             active_order: BTreeMap::new(),
             close_in_progress: false,
             closed_through: 0,
+            incremental_min_keys: bounded_conflation_close().then(bounded_conflation_min_keys),
+            close_slice: conflation_close_slice(),
         }
     }
 
@@ -79,7 +85,7 @@ impl Conflator {
     }
 
     fn maintain_active_order(&mut self, ckey: &Arc<str>, offset: u64, replaced: Option<u64>) {
-        if !bounded_conflation_close() {
+        if self.incremental_min_keys.is_none() {
             return;
         }
         if let Some(old_off) = replaced {
@@ -133,7 +139,8 @@ impl Conflator {
     }
 
     fn use_incremental_close(&self) -> bool {
-        bounded_conflation_close() && self.open_keys() >= bounded_conflation_min_keys()
+        self.incremental_min_keys
+            .is_some_and(|min| self.open_keys() >= min)
     }
 
     fn begin_window_close(&mut self, full: bool) {
@@ -157,7 +164,7 @@ impl Conflator {
     }
 
     fn advance_incremental_close(&mut self) -> bool {
-        let slice = conflation_close_slice();
+        let slice = self.close_slice;
         let mut moved = 0usize;
         while moved < slice {
             let Some((&off, ckey)) = self.active_order.first_key_value() else {
@@ -317,9 +324,6 @@ mod tests {
 
     #[test]
     fn bounded_close_matches_whole_window_for_many_keys() {
-        std::env::set_var("VOLTS_BOUNDED_CONFLATION_CLOSE", "1");
-        std::env::set_var("VOLTS_BOUNDED_CONFLATION_MIN_KEYS", "64");
-        std::env::set_var("VOLTS_CONFLATION_CLOSE_SLICE", "128");
         for &keys in &[64usize, 4_096, 16_384] {
             let now = Instant::now();
             let window = Duration::from_millis(1);
@@ -329,28 +333,26 @@ mod tests {
             };
             let mut bounded = Conflator::new(window, options.clone());
             let mut legacy = Conflator::new(window, options);
+            bounded.incremental_min_keys = Some(64);
+            bounded.close_slice = 128;
+            legacy.incremental_min_keys = None;
             for i in 0..keys as u64 {
                 let key: Arc<str> = Arc::from(format!("k{i}"));
                 let ch = change(i + 1);
                 bounded.hold(&key, &key, ch.clone(), now);
                 legacy.hold(&key, &key, ch, now);
             }
-            std::env::set_var("VOLTS_BOUNDED_CONFLATION_CLOSE", "0");
+            assert!(bounded.use_incremental_close());
+            assert!(!legacy.use_incremental_close());
             let legacy_offsets = drain_window(&mut legacy, now + window);
-            std::env::set_var("VOLTS_BOUNDED_CONFLATION_CLOSE", "1");
             let bounded_offsets = drain_window(&mut bounded, now + window);
             assert_eq!(bounded_offsets, legacy_offsets, "keys={keys}");
             assert!(bounded_offsets.windows(2).all(|w| w[0] < w[1]));
         }
-        std::env::remove_var("VOLTS_BOUNDED_CONFLATION_CLOSE");
-        std::env::remove_var("VOLTS_BOUNDED_CONFLATION_MIN_KEYS");
-        std::env::remove_var("VOLTS_CONFLATION_CLOSE_SLICE");
     }
 
     #[test]
     fn bounded_close_repeated_keys_collapses_like_legacy() {
-        std::env::set_var("VOLTS_BOUNDED_CONFLATION_CLOSE", "1");
-        std::env::set_var("VOLTS_BOUNDED_CONFLATION_MIN_KEYS", "8");
         let now = Instant::now();
         let window = Duration::from_millis(1);
         let options = ConflationOptions {
@@ -358,6 +360,7 @@ mod tests {
             ..ConflationOptions::default()
         };
         let mut c = Conflator::new(window, options);
+        c.incremental_min_keys = Some(8);
         for round in 0..200 {
             for slot in 0..16usize {
                 let key: Arc<str> = Arc::from(format!("k{slot}"));
@@ -366,7 +369,5 @@ mod tests {
         }
         let sent = drain_window(&mut c, now + window);
         assert_eq!(sent.len(), 16);
-        std::env::remove_var("VOLTS_BOUNDED_CONFLATION_CLOSE");
-        std::env::remove_var("VOLTS_BOUNDED_CONFLATION_MIN_KEYS");
     }
 }

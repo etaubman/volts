@@ -607,15 +607,11 @@ mod tests {
     }
 
     fn coherent_env(on: bool) {
-        if on {
-            std::env::set_var("VOLTS_WAL_COHERENT_RECEIPTS", "1");
-        } else {
-            std::env::set_var("VOLTS_WAL_COHERENT_RECEIPTS", "0");
-        }
+        crate::wal_lane::TEST_COHERENT.set(Some(on));
     }
 
     fn clear_coherent_env() {
-        std::env::remove_var("VOLTS_WAL_COHERENT_RECEIPTS");
+        crate::wal_lane::TEST_COHERENT.set(None);
     }
 
     #[test]

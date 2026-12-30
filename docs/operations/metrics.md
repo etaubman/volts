@@ -63,6 +63,6 @@ Compare counters over the same interval, accounting for process restarts. One co
 
 ## Grafana / Prometheus
 
-The broker exports **JSON** metrics today. For Prometheus scrape, use a small JSON-to-exporter sidecar or transform in your agent. Map counter fields to Prometheus `counter` metrics with a `generation` label.
+Use the [loopback exporter and Grafana dashboards](../../deploy/observability/README.md) to collect the existing JSON snapshot with Prometheus or the OpenTelemetry Collector. The exporter runs separately and reads aggregate metrics from the admin listener.
 
 Instrument ID gates (`P01`–`P07`) write evidence under `target/evidence/<GATE>/` with histograms suitable for dashboards—re-run gates after tuning to capture fresh numbers (never copy stale values into docs).

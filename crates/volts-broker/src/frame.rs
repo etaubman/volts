@@ -38,14 +38,13 @@ pub struct OutFrame {
     offset: u64,
     /// The body is a delta against the subscriber's previous version of the key.
     delta: bool,
-    /// Live direct UPSERT payload (F17.3 D2); boxed so the frame descriptor stays small.
-    direct_live: Option<Box<DirectLiveUpsert>>,
     /// Preempt ordinary wire batches on the session priority lane (set at emit time).
     priority: bool,
 }
 
 #[derive(Debug, Clone)]
 enum Repr {
+    DirectLive(DirectLiveUpsert),
     Text(String),
     Spliced {
         op: &'static str,
@@ -76,37 +75,20 @@ enum Repr {
     },
 }
 
-fn direct_live_stub_body() -> Arc<str> {
-    static STUB: OnceLock<Arc<str>> = OnceLock::new();
-    Arc::clone(STUB.get_or_init(|| Arc::from("")))
-}
-
-/// Commit-time immutable UPSERT payload for the direct single-reader wire path.
+/// Immutable commit-time data. Plain keys reuse the change key's allocation.
+/// Escaped keys carry JSON string bytes, including their quotes.
 #[derive(Debug, Clone)]
-pub(crate) struct DirectLiveUpsert {
-    pub wire: Arc<SubscriptionWireIdentity>,
-    pub dseq: u64,
-    pub offset: u64,
-    pub key_json: Arc<[u8]>,
-    pub text: Arc<str>,
+struct DirectLiveUpsert {
+    wire: Arc<SubscriptionWireIdentity>,
+    dseq: u64,
+    offset: u64,
+    escaped: Option<Arc<str>>,
+    text: Arc<str>,
 }
 
 /// Whether `key` can be wrapped in quotes without JSON escaping.
 pub(crate) fn is_plain_json_string_key(key: &str) -> bool {
     !key.bytes().any(|b| b == b'"' || b == b'\\' || b < 0x20)
-}
-
-/// JSON string form of `key` (including quotes), using a fast plain-key path when safe.
-pub(crate) fn key_json_wire(key: &str, escape_buf: &mut JsonKeyEscapeBuf) -> Arc<[u8]> {
-    if is_plain_json_string_key(key) {
-        let mut out = Vec::with_capacity(key.len() + 2);
-        out.push(b'"');
-        out.extend_from_slice(key.as_bytes());
-        out.push(b'"');
-        out.into()
-    } else {
-        escape_buf.escape(key).to_vec().into()
-    }
 }
 
 const CHECKSUM_HEX: usize = 64;
@@ -361,7 +343,6 @@ impl OutFrame {
             change_key: None,
             offset: 0,
             delta: false,
-            direct_live: None,
             priority: false,
         }
     }
@@ -394,7 +375,6 @@ impl OutFrame {
             change_key: None,
             offset: 0,
             delta: false,
-            direct_live: None,
             priority: false,
         }
     }
@@ -419,7 +399,6 @@ impl OutFrame {
             change_key: None,
             offset: 0,
             delta: false,
-            direct_live: None,
             priority: false,
         }
     }
@@ -455,7 +434,6 @@ impl OutFrame {
             change_key: None,
             offset: 0,
             delta: false,
-            direct_live: None,
             priority: false,
         }
     }
@@ -475,14 +453,12 @@ impl OutFrame {
 
     /// Give up what the frame holds beyond its text, before it is kept in a backlog.
     pub(crate) fn settle(&mut self) {
-        if let Some(inner) = self.direct_live.take() {
-            let key_json = std::str::from_utf8(&inner.key_json).unwrap_or("\"\"");
-            let body = upsert_body_raw(inner.offset, key_json, inner.text.as_ref(), false);
+        if let Repr::DirectLive(live) = &self.repr {
             self.repr = Repr::Spliced {
                 op: "UPSERT",
-                wire: inner.wire,
-                dseq: inner.dseq,
-                body,
+                wire: live.wire.clone(),
+                dseq: live.dseq,
+                body: live.materialize_tail(self.change_key.as_deref()),
             };
             return;
         }
@@ -502,27 +478,21 @@ impl OutFrame {
         dseq: u64,
         offset: u64,
         key: Arc<str>,
-        key_json: Arc<[u8]>,
         text: Arc<str>,
     ) -> Self {
+        let escaped = (!is_plain_json_string_key(&key)).then(|| Arc::from(json_string(&key)));
         Self {
-            repr: Repr::Spliced {
-                op: "UPSERT",
-                wire: wire.clone(),
-                dseq,
-                body: direct_live_stub_body(),
-            },
-            delivery_sid: Some(wire.delivery_sid.clone()),
-            change_key: Some(key.clone()),
-            offset,
-            delta: false,
-            direct_live: Some(Box::new(DirectLiveUpsert {
+            repr: Repr::DirectLive(DirectLiveUpsert {
                 wire,
                 dseq,
                 offset,
-                key_json,
+                escaped,
                 text,
-            })),
+            }),
+            delivery_sid: None,
+            change_key: Some(key),
+            offset,
+            delta: false,
             priority: false,
         }
     }
@@ -612,8 +582,8 @@ impl OutFrame {
     /// The frame as JSON text (allocates for spliced frames).
     pub fn into_text(self) -> String {
         match self.repr {
-            Repr::Text(t) if self.direct_live.is_none() => t,
-            Repr::Text(_)
+            Repr::Text(t) => t,
+            Repr::DirectLive(_)
             | Repr::Spliced { .. }
             | Repr::Checksummed { .. }
             | Repr::ViewGrouped { .. }
@@ -626,10 +596,8 @@ impl OutFrame {
     }
 
     pub fn len(&self) -> usize {
-        if let Some(live) = self.direct_live.as_deref() {
-            return direct_live_json_len(live);
-        }
         match &self.repr {
+            Repr::DirectLive(live) => live.json_len(self.change_key.as_deref()),
             Repr::Text(t) => t.len(),
             Repr::Spliced {
                 op,
@@ -664,6 +632,7 @@ impl OutFrame {
     /// Subscription id without parsing grouped-view checksum bodies.
     pub fn delivery_sid(&self) -> Option<&str> {
         self.delivery_sid.as_deref().or_else(|| match &self.repr {
+            Repr::DirectLive(live) => Some(live.wire.delivery_sid()),
             Repr::Spliced { wire, .. } => Some(wire.delivery_sid()),
             _ => None,
         })
@@ -674,6 +643,7 @@ impl OutFrame {
         self.delivery_sid()
             .map(str::to_string)
             .or_else(|| match &self.repr {
+                Repr::DirectLive(live) => Some(live.wire.delivery_sid().to_owned()),
                 Repr::Spliced { wire, .. } => serde_json::from_str(wire.sid_json()).ok(),
                 Repr::ViewGrouped { sid_json, .. } | Repr::ViewJoin { sid_json, .. } => {
                     serde_json::from_str(sid_json).ok()
@@ -687,6 +657,7 @@ impl OutFrame {
     /// Key of an UPSERT frame (used for latest-by-key coalescing).
     pub fn upsert_key(&self) -> Option<&Arc<str>> {
         match &self.repr {
+            Repr::DirectLive(_) => self.change_key.as_ref(),
             Repr::Spliced { op, .. } if *op == "UPSERT" => self.change_key.as_ref(),
             _ => None,
         }
@@ -694,10 +665,8 @@ impl OutFrame {
 
     /// Whether this frame must end an in-progress session wire batch.
     pub(crate) fn closes_session_batch(&self) -> bool {
-        if self.direct_live.is_some() {
-            return false;
-        }
         match &self.repr {
+            Repr::DirectLive(_) => false,
             Repr::Spliced { op, .. } => !matches!(*op, "UPSERT" | "REMOVE"),
             Repr::ViewGrouped { .. } | Repr::ViewJoin { .. } => true,
             Repr::Text(_) | Repr::Checksummed { .. } => true,
@@ -712,7 +681,8 @@ impl OutFrame {
     pub fn to_value(&self) -> Value {
         match &self.repr {
             Repr::Text(t) => serde_json::from_str(t).unwrap_or(Value::Null),
-            Repr::Spliced { .. }
+            Repr::DirectLive(_)
+            | Repr::Spliced { .. }
             | Repr::Checksummed { .. }
             | Repr::ViewGrouped { .. }
             | Repr::ViewJoin { .. } => {
@@ -725,11 +695,8 @@ impl OutFrame {
 
     /// Append the frame's JSON text to `out`.
     pub fn write_json(&self, out: &mut Vec<u8>) {
-        if let Some(live) = self.direct_live.as_deref() {
-            write_direct_live_json(out, live);
-            return;
-        }
         match &self.repr {
+            Repr::DirectLive(live) => live.write_json(out, self.change_key.as_deref()),
             Repr::Text(t) => out.extend_from_slice(t.as_bytes()),
             Repr::Spliced {
                 op,
@@ -763,10 +730,24 @@ impl OutFrame {
     /// and JSON head go into `out` and the body is returned for the caller to write after
     /// them.
     pub(crate) fn write_ws(self, out: &mut Vec<u8>, reference_from: usize) -> WsChunk {
-        if let Some(live) = self.direct_live.as_deref() {
-            return write_direct_live_ws(out, reference_from, live);
-        }
         match self.repr {
+            Repr::DirectLive(live) => {
+                let key = self.change_key.as_deref();
+                let tail_len = live.tail_len(key);
+                let prefix = live.wire.upsert_prefix_bytes();
+                let mut digits = itoa::Buffer::new();
+                let dseq = digits.format(live.dseq).as_bytes();
+                ws_header(out, OPCODE_TEXT, prefix.len() + dseq.len() + 2 + tail_len);
+                out.extend_from_slice(prefix);
+                out.extend_from_slice(dseq);
+                out.extend_from_slice(b"\",");
+                if tail_len >= reference_from {
+                    WsChunk::Shared(live.materialize_tail(key))
+                } else {
+                    live.write_tail(out, key);
+                    WsChunk::Copied
+                }
+            }
             Repr::Text(t) => {
                 ws_header(out, OPCODE_TEXT, t.len());
                 if t.len() >= reference_from {
@@ -805,7 +786,6 @@ impl OutFrame {
                     change_key: self.change_key,
                     offset: self.offset,
                     delta: self.delta,
-                    direct_live: None,
                     priority: self.priority,
                 };
                 ws_header(out, OPCODE_TEXT, frame.len());
@@ -1016,6 +996,48 @@ pub(crate) fn delta_body_raw(offset: u64, key_json: &str, data: &[u8], prev: u64
     wire_pool::freeze_utf8(buf, "\"data\":null}")
 }
 
+/// A shared full UPSERT for a raw key. Plain keys are quoted directly
+/// in the pooled body buffer instead of allocating a temporary JSON string.
+pub(crate) fn shared_upsert_body(offset: u64, key: &str, doc: &str) -> Arc<str> {
+    if !is_plain_json_string_key(key) {
+        return upsert_body_raw(offset, &json_string(key), doc, false);
+    }
+    let mut buf = wire_pool::acquire(upsert_change_tail_len(
+        offset,
+        key.len() + 2,
+        doc.len(),
+        None,
+    ));
+    append_upsert_tail_parts(
+        &mut buf,
+        offset,
+        key.as_bytes(),
+        true,
+        doc.as_bytes(),
+        None,
+        &mut itoa::Buffer::new(),
+    );
+    wire_pool::freeze_utf8(buf, "\"data\":null}")
+}
+
+#[test]
+fn shared_upserts_preserve_exact_wire_bytes_for_raw_keys() {
+    let long = "a".repeat(65_536);
+    let doc = r#"{"name":"h\\i","data":[1,2,3]}"#;
+    for key in ["", "A123", "漢字🦀", "\"", "a\\b", "\0\n\u{1f}", &long] {
+        for offset in [1, 9, 10, 999, 1_000, u64::MAX] {
+            let encoded = json_string(key);
+            let reference = upsert_body_raw(offset, &encoded, doc, false);
+            let actual = shared_upsert_body(offset, key, doc);
+            assert_eq!(actual, reference);
+            assert_eq!(
+                actual.len(),
+                upsert_change_tail_len(offset, encoded.len(), doc.len(), None)
+            );
+        }
+    }
+}
+
 /// [`upsert_body`] for a document already serialized as compact JSON.
 pub(crate) fn upsert_body_raw(
     offset: u64,
@@ -1029,29 +1051,48 @@ pub(crate) fn upsert_body_raw(
     wire_pool::freeze_utf8(buf, "\"data\":null}")
 }
 
-/// Byte length of the shared UPSERT change tail (including `data` and closing `}`).
-fn direct_live_tail_len(live: &DirectLiveUpsert) -> usize {
-    upsert_change_tail_len(live.offset, live.key_json.len(), live.text.len(), None)
+impl DirectLiveUpsert {
+    fn key<'a>(&'a self, raw: Option<&'a str>) -> &'a str {
+        self.escaped
+            .as_deref()
+            .or(raw)
+            .expect("direct UPSERT always has a change key")
+    }
+
+    fn tail_len(&self, raw: Option<&str>) -> usize {
+        let len = self.key(raw).len() + if self.escaped.is_none() { 2 } else { 0 };
+        upsert_change_tail_len(self.offset, len, self.text.len(), None)
+    }
+
+    fn json_len(&self, raw: Option<&str>) -> usize {
+        spliced_head_len(self.wire.upsert_prefix_bytes(), self.dseq) + self.tail_len(raw)
+    }
+
+    fn write_tail(&self, out: &mut Vec<u8>, raw: Option<&str>) {
+        append_upsert_tail_parts(
+            out,
+            self.offset,
+            self.key(raw).as_bytes(),
+            self.escaped.is_none(),
+            self.text.as_bytes(),
+            None,
+            &mut itoa::Buffer::new(),
+        );
+    }
+
+    fn write_json(&self, out: &mut Vec<u8>, raw: Option<&str>) {
+        write_spliced_head(out, self.wire.upsert_prefix_bytes(), self.dseq);
+        self.write_tail(out, raw);
+    }
+
+    fn materialize_tail(&self, raw: Option<&str>) -> Arc<str> {
+        let mut buf = wire_pool::acquire(self.tail_len(raw));
+        self.write_tail(&mut buf, raw);
+        wire_pool::freeze_utf8(buf, "\"data\":null}")
+    }
 }
 
-fn direct_live_json_len(live: &DirectLiveUpsert) -> usize {
-    spliced_head_len(live.wire.upsert_prefix_bytes(), live.dseq) + direct_live_tail_len(live)
-}
-
-fn write_direct_live_json(out: &mut Vec<u8>, live: &DirectLiveUpsert) {
-    write_spliced_head(out, live.wire.upsert_prefix_bytes(), live.dseq);
-    let mut digits = itoa::Buffer::new();
-    append_upsert_change_tail(
-        out,
-        live.offset,
-        &live.key_json,
-        live.text.as_bytes(),
-        None,
-        &mut digits,
-    );
-}
-
-/// Session-buffer encoding for a direct live UPSERT (shared with replay fast path).
+/// Session-buffer encoding for a replay UPSERT with an already quoted key.
 pub(crate) fn write_upsert_change_ws(
     out: &mut Vec<u8>,
     reference_from: usize,
@@ -1086,22 +1127,6 @@ pub(crate) fn write_upsert_change_ws(
     let mut off_digits = itoa::Buffer::new();
     append_upsert_change_tail(out, offset, key_json, payload, None, &mut off_digits);
     WsChunk::Copied
-}
-
-fn write_direct_live_ws(
-    out: &mut Vec<u8>,
-    reference_from: usize,
-    live: &DirectLiveUpsert,
-) -> WsChunk {
-    write_upsert_change_ws(
-        out,
-        reference_from,
-        &live.wire,
-        live.dseq,
-        live.offset,
-        &live.key_json,
-        live.text.as_bytes(),
-    )
 }
 
 /// Exact byte length of [`append_upsert_change_tail`] output (no serialization).
@@ -1145,11 +1170,29 @@ pub(crate) fn append_upsert_change_tail(
     prev: Option<u64>,
     offset_digits: &mut itoa::Buffer,
 ) {
+    append_upsert_tail_parts(buf, offset, key_json, false, data, prev, offset_digits);
+}
+
+fn append_upsert_tail_parts(
+    buf: &mut Vec<u8>,
+    offset: u64,
+    key_json: &[u8],
+    quote_plain: bool,
+    data: &[u8],
+    prev: Option<u64>,
+    offset_digits: &mut itoa::Buffer,
+) {
     let off = offset_digits.format(offset).as_bytes();
     buf.extend_from_slice(b"\"p\":0,\"offset\":\"");
     buf.extend_from_slice(off);
     buf.extend_from_slice(b"\",\"key\":");
+    if quote_plain {
+        buf.push(b'"');
+    }
     buf.extend_from_slice(key_json);
+    if quote_plain {
+        buf.push(b'"');
+    }
     buf.extend_from_slice(b",\"version\":\"");
     buf.extend_from_slice(off);
     if let Some(prev) = prev {
@@ -1190,35 +1233,6 @@ pub(crate) fn append_upsert_change_open(
         buf.extend_from_slice(b"\",\"data\":");
     }
 }
-
-/// Reusable buffer for JSON-escaped keys (`serde_json::to_writer`), cleared between keys.
-#[derive(Debug, Default)]
-pub(crate) struct JsonKeyEscapeBuf {
-    inner: Vec<u8>,
-    max_capacity: usize,
-}
-
-impl JsonKeyEscapeBuf {
-    pub(crate) fn new() -> Self {
-        Self {
-            inner: Vec::new(),
-            max_capacity: JSON_KEY_ESCAPE_MAX_CAPACITY,
-        }
-    }
-
-    /// JSON string form of `key` including quotes; reuses `inner` between calls.
-    pub(crate) fn escape(&mut self, key: &str) -> &[u8] {
-        self.inner.clear();
-        let _ = serde_json::to_writer(&mut self.inner, key);
-        if self.inner.capacity() > self.max_capacity {
-            self.inner.shrink_to(self.max_capacity);
-        }
-        &self.inner
-    }
-}
-
-/// After JSON escaping, retained capacity for the reusable key buffer.
-const JSON_KEY_ESCAPE_MAX_CAPACITY: usize = 8 * 1024;
 
 /// `prev`: `Some` for a delta; a non-zero value names the version the delta applies to.
 fn upsert_head(offset: u64, key_json: &str, prev: Option<u64>, extra: usize) -> Vec<u8> {
@@ -1411,6 +1425,41 @@ mod tests {
     }
 
     #[test]
+    fn direct_live_plain_keys_reuse_storage_and_escaped_keys_keep_the_original() {
+        let sid: Arc<str> = Arc::from("s");
+        let wire = SubscriptionWireIdentity::new(json_string(&sid).into(), sid.clone(), 7);
+        let payload: Arc<str> = Arc::from(r#"{"n":10}"#);
+        for (name, needs_escape) in [("ABC.注", false), ("a\"\\\u{0}\n", true)] {
+            let key: Arc<str> = Arc::from(name);
+            let frame = OutFrame::direct_live_upsert(
+                wire.clone(),
+                u64::MAX,
+                u64::MAX,
+                key.clone(),
+                payload.clone(),
+            );
+            let Repr::DirectLive(live) = &frame.repr else {
+                panic!("expected a direct frame");
+            };
+            assert_eq!(live.escaped.is_some(), needs_escape);
+            assert!(Arc::ptr_eq(&live.wire, &wire));
+            assert!(Arc::ptr_eq(&live.text, &payload));
+            assert!(Arc::ptr_eq(frame.change_key().unwrap(), &key));
+            assert_eq!(Arc::strong_count(&key), 2);
+            assert_eq!(Arc::strong_count(&wire), 2);
+            assert_eq!(Arc::strong_count(&sid), 2);
+            let reference = OutFrame::upsert_wire(
+                &wire,
+                u64::MAX,
+                upsert_body_raw(u64::MAX, &json_string(name), &payload, false),
+                key.clone(),
+            );
+            assert_eq!(frame.to_value()["key"], name);
+            assert_eq!(frame.into_text(), reference.into_text());
+        }
+    }
+
+    #[test]
     fn direct_live_and_ws_len_match_encoded_bytes() {
         let sid: Arc<str> = json_string("sub-ws").into();
         let delivery: Arc<str> = Arc::from("sub-ws");
@@ -1419,14 +1468,8 @@ mod tests {
         let key_json: Arc<[u8]> = json_string(&key).into_bytes().into();
         let text: Arc<str> = Arc::from(r#"{"i":9}"#);
         for (offset, dseq) in [(0_u64, 0_u64), (999_999, 12_345_678_901_234_567)] {
-            let live_frame = OutFrame::direct_live_upsert(
-                wire.clone(),
-                dseq,
-                offset,
-                key.clone(),
-                key_json.clone(),
-                text.clone(),
-            );
+            let live_frame =
+                OutFrame::direct_live_upsert(wire.clone(), dseq, offset, key.clone(), text.clone());
             let mut json = Vec::new();
             live_frame.write_json(&mut json);
             assert_eq!(live_frame.len(), json.len());

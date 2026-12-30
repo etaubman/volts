@@ -26,10 +26,12 @@ use crate::runtime_tuning::{
     topic_owner_post_run_yield, topic_owner_recv_max_items, topic_owner_turn_max_items,
 };
 use crate::server::{
-    commit_run, run_writes_remaining, CoalescedCommitRun, CommitHoldScratch, QueuedWriteSlot,
-    WriteResult,
+    commit_run_for_reply, run_writes_remaining, CoalescedCommitRun, CommitHoldScratch,
+    QueuedWriteSlot, WriteResult,
 };
 use crate::topic_owner::spawn_topic_owner;
+
+mod schedule;
 
 /// Max publisher runs fused into one drain.
 pub const MAX_COMBINED_SESSIONS: usize = 16;
@@ -45,8 +47,11 @@ pub(crate) const RUN_WRITES_CAP: usize = crate::server::MAX_PUBLISH_RUN;
 
 /// Session-facing outcome of one publish run through a topic lane.
 pub(crate) struct CommitReply {
+    retired: crate::engine::RetiredValues,
     pub results: Vec<WriteResult>,
     pub journaled: bool,
+    // Informational only. A session may shorten its next run after sharing a drain.
+    pub contended: bool,
     /// Empty write buffer for reuse on the next run (capacity capped).
     pub writes: Vec<QueuedWriteSlot>,
 }
@@ -74,6 +79,8 @@ pub(crate) struct QueuedRun {
     /// and so that runs for two instances of a topic are never committed as one batch.
     engine: SharedEngine,
     writes: Vec<QueuedWriteSlot>,
+    // Reuse the session's empty outcome storage across owner handoffs.
+    results: Vec<WriteResult>,
     reply: oneshot::Sender<CommitReply>,
     _bytes: OwnedSemaphorePermit,
     // Dropped with this run on success, refusal, cancellation or unwind.
@@ -85,6 +92,7 @@ pub(crate) struct LaneStats {
     last_batch_sessions: std::sync::atomic::AtomicUsize,
     max_fused_runs: std::sync::atomic::AtomicUsize,
     bounded_yields: AtomicU64,
+    waits: schedule::WaitCounts,
     last_queue_age_us: AtomicU64,
     max_queue_age_us: AtomicU64,
     /// Admission-to-reply for the first run committed in the last fused drain.
@@ -112,6 +120,7 @@ pub struct TopicCommitLane {
     bytes: Arc<Semaphore>,
     stats: Arc<LaneStats>,
     speculative: Arc<Semaphore>,
+    compact_fields: crate::doc::CompactFields,
 }
 
 impl TopicCommitLane {
@@ -130,6 +139,7 @@ impl TopicCommitLane {
             bytes: Arc::new(Semaphore::new(MAX_LANE_QUEUED_BYTES)),
             stats,
             speculative,
+            compact_fields: Default::default(),
         })
     }
 
@@ -137,17 +147,33 @@ impl TopicCommitLane {
     ///
     /// Waits while the lane is full. Dropping the future before the run is enqueued leaves
     /// it uncommitted; after that the worker commits it whether or not anyone is waiting.
+    #[cfg(test)]
     pub async fn commit(
         &self,
         engine: &SharedEngine,
-        mut writes: Vec<QueuedWriteSlot>,
+        writes: Vec<QueuedWriteSlot>,
     ) -> Result<CommitReply, OutcomeUnknown> {
+        self.commit_reusing(engine, writes, Vec::new()).await
+    }
+
+    pub(crate) async fn commit_reusing(
+        &self,
+        engine: &SharedEngine,
+        mut writes: Vec<QueuedWriteSlot>,
+        mut results: Vec<WriteResult>,
+    ) -> Result<CommitReply, OutcomeUnknown> {
+        debug_assert!(results.is_empty());
+        if results.capacity() > RUN_WRITES_CAP {
+            results = Vec::new();
+        }
         let submitted = Instant::now();
         let base = writes
             .iter()
             .flatten()
             .fold(0usize, |n, w| n.saturating_add(w.bytes));
-        let speculative = charge_wide_preencode(&self.speculative, &mut writes, base);
+        let speculative =
+            charge_compact(&self.compact_fields, &self.speculative, &mut writes, base)
+                .or_else(|| charge_wide_preencode(&self.speculative, &mut writes, base));
         let extra = speculative.as_ref().map_or(0, |p| p.num_permits());
         let bytes = base.saturating_add(extra).clamp(1, MAX_LANE_QUEUED_BYTES);
         // Bytes first: whoever holds them needs only a queue slot, and the worker frees slots
@@ -166,11 +192,15 @@ impl TopicCommitLane {
             submitted,
             engine: engine.clone(),
             writes,
+            results,
             reply,
             _bytes: permit,
             _speculative: speculative,
         });
-        committed.await.map_err(|_| OutcomeUnknown)
+        let mut answer = committed.await.map_err(|_| OutcomeUnknown)?;
+        // Release even if downstream receipt processing stalls.
+        drop(std::mem::take(&mut answer.retired));
+        Ok(answer)
     }
 
     fn stats_json(&self, topic: &str) -> Value {
@@ -190,6 +220,8 @@ impl TopicCommitLane {
             "queuedRuns": self.runs.max_capacity() - self.runs.capacity(),
             "lastFusedRuns": self.stats.last_batch_sessions.load(Ordering::Relaxed),
             "boundedYields": self.stats.bounded_yields.load(Ordering::Relaxed),
+            "ownerSpinHits": self.stats.waits.hits.load(Ordering::Relaxed),
+            "ownerSpinMisses": self.stats.waits.misses.load(Ordering::Relaxed),
             "lastQueueAgeUs": self.stats.last_queue_age_us.load(Ordering::Relaxed),
             "maxQueueAgeUs": self.stats.max_queue_age_us.load(Ordering::Relaxed),
             "lastFirstRunReplyUs": self.stats.last_first_run_reply_us.load(Ordering::Relaxed),
@@ -209,7 +241,12 @@ pub(crate) async fn run_topic_owner_loop(
 ) {
     let mut taken = Vec::with_capacity(topic_lane_recv_limit().max(MAX_COMBINED_SESSIONS));
     let mut failed = false;
-    while !failed && queue.recv_many(&mut taken, topic_lane_recv_limit()).await > 0 {
+    let mut wait = schedule::OwnerWait::new(crate::runtime_tuning::owner_spin());
+    while !failed {
+        wait.before_receive(&queue, &stats.waits);
+        if queue.recv_many(&mut taken, topic_lane_recv_limit()).await == 0 {
+            break;
+        }
         while !taken.is_empty() {
             if failed {
                 let run = taken.remove(0);
@@ -228,7 +265,7 @@ pub(crate) async fn run_topic_owner_loop(
                     .await
                     .is_err();
             } else {
-                let batch = taken.drain(0..end).collect::<Vec<_>>();
+                let batch = taken.drain(0..end);
                 failed = AssertUnwindSafe(drain_batch(&engine, batch, &stats))
                     .catch_unwind()
                     .await
@@ -264,10 +301,45 @@ fn refuse(mut writes: Vec<QueuedWriteSlot>) -> CommitReply {
         })
         .collect();
     CommitReply {
+        retired: Default::default(),
         results: refused,
+        contended: false,
         journaled: false,
         writes: cap_run_writes_buffer(writes),
     }
+}
+
+/// Keep compact and wide reservations disjoint. Mixed runs use the wide path.
+/// Never wait for spare encoding capacity or charge beyond the lane limit.
+fn charge_compact(
+    shape: &crate::doc::CompactFields,
+    budget: &Arc<Semaphore>,
+    writes: &mut [QueuedWriteSlot],
+    base: usize,
+) -> Option<OwnedSemaphorePermit> {
+    const LIMIT: usize = 1024;
+    let reserve = writes.len().checked_mul(LIMIT)?;
+    if !i5_wide_preencode_enabled()
+        || reserve == 0
+        || reserve > MAX_LANE_QUEUED_BYTES.saturating_sub(base)
+        || writes
+            .iter()
+            .flatten()
+            .any(|w| i5_lane_input_may_speculate(w.bytes))
+    {
+        return None;
+    }
+    let mut permit = budget.clone().try_acquire_many_owned(reserve as u32).ok()?;
+    let used: usize = writes
+        .iter_mut()
+        .flatten()
+        .filter_map(|w| w.write.as_mut().ok())
+        .map(|prep| prep.encode_compact(LIMIT, shape))
+        .sum();
+    if used == 0 {
+        return None;
+    }
+    permit.split(used)
 }
 
 /// Reserve encoded text credits before constructing candidates. Track RSS separately.
@@ -335,7 +407,8 @@ fn charge_wide_preencode(
 async fn drain_one_run(engine: &SharedEngine, run: QueuedRun, stats: &LaneStats) {
     stats.last_batch_sessions.store(1, Ordering::Relaxed);
     stats.max_fused_runs.fetch_max(1, Ordering::Relaxed);
-    let age_us = run.submitted.elapsed().as_micros() as u64;
+    let started = Instant::now();
+    let age_us = started.duration_since(run.submitted).as_micros() as u64;
     stats.last_queue_age_us.store(age_us, Ordering::Relaxed);
     stats.max_queue_age_us.fetch_max(age_us, Ordering::Relaxed);
 
@@ -363,31 +436,40 @@ async fn drain_one_run(engine: &SharedEngine, run: QueuedRun, stats: &LaneStats)
             .collect();
         crate::stage_trace::mark_lane_dequeued(hub, &tokens);
     }
-    let mut results = Vec::with_capacity(writes.len());
-    let journaled = commit_run(engine, &mut writes, &mut results).await;
+    let mut results = run.results;
+    results.reserve_exact(writes.len());
+    let mut meta = run_meta(submitted, sample, reply);
+    let journaled =
+        commit_run_for_reply(engine, &mut writes, &mut results, &mut meta.retired).await;
     #[cfg(test)]
     assert!(results.iter().all(|(rid, _)| rid != PANIC_RID), "injected");
     let writes = cap_run_writes_buffer(writes);
     let mut first_reply_in_drain = true;
     send_run_reply(
-        run_meta(submitted, sample, reply),
+        meta,
         &mut first_reply_in_drain,
         stats,
         results,
         writes,
         journaled,
     );
-    if topic_owner_post_run_yield() && submitted.elapsed() >= topic_commit_hold_time() {
+    // A fairness yield is a scheduling boundary, not part of an admitted run.
+    drop((run._speculative, run._bytes));
+    if topic_owner_post_run_yield() && started.elapsed() >= topic_commit_hold_time() {
         tokio::task::yield_now().await;
         stats.bounded_yields.fetch_add(1, Ordering::Relaxed);
     }
 }
 
-async fn drain_batch(engine: &SharedEngine, batch: Vec<QueuedRun>, stats: &LaneStats) {
+async fn drain_batch(
+    engine: &SharedEngine,
+    batch: std::vec::Drain<'_, QueuedRun>,
+    stats: &LaneStats,
+) {
     let hold_deadline = topic_commit_hold_time();
     let mut hold_started = Instant::now();
     // Runs arrive in submission order, give or take a wait for admission.
-    let oldest = batch.iter().map(|r| r.submitted.elapsed()).max();
+    let oldest = batch.as_slice().iter().map(|r| r.submitted.elapsed()).max();
     let age_us = oldest.unwrap_or_default().as_micros() as u64;
     stats.last_queue_age_us.store(age_us, Ordering::Relaxed);
     stats.max_queue_age_us.fetch_max(age_us, Ordering::Relaxed);
@@ -433,19 +515,23 @@ async fn drain_batch(engine: &SharedEngine, batch: Vec<QueuedRun>, stats: &LaneS
                 .collect();
             crate::stage_trace::mark_lane_dequeued(hub, &tokens);
         }
-        let mut results = Vec::with_capacity(writes.len());
-        let journaled = commit_run(engine, &mut writes, &mut results).await;
+        let mut results = run.results;
+        results.reserve_exact(writes.len());
+        let mut meta = run_meta(submitted, sample, reply);
+        let journaled =
+            commit_run_for_reply(engine, &mut writes, &mut results, &mut meta.retired).await;
         #[cfg(test)]
         assert!(results.iter().all(|(rid, _)| rid != PANIC_RID), "injected");
         let writes = cap_run_writes_buffer(writes);
         send_run_reply(
-            run_meta(submitted, sample, reply),
+            meta,
             &mut first_reply_in_drain,
             stats,
             results,
             writes,
             journaled,
         );
+        drop((run._speculative, run._bytes));
         if topic_owner_post_run_yield() && hold_started.elapsed() >= hold_deadline {
             tokio::task::yield_now().await;
             stats.bounded_yields.fetch_add(1, Ordering::Relaxed);
@@ -455,6 +541,7 @@ async fn drain_batch(engine: &SharedEngine, batch: Vec<QueuedRun>, stats: &LaneS
 }
 
 struct RunReplyMeta {
+    retired: crate::engine::RetiredValues,
     submitted: Instant,
     sample: bool,
     reply: Option<oneshot::Sender<CommitReply>>,
@@ -464,6 +551,7 @@ fn run_meta(submitted: Instant, sample: bool, reply: oneshot::Sender<CommitReply
     RunReplyMeta {
         submitted,
         sample,
+        retired: Default::default(),
         reply: Some(reply),
     }
 }
@@ -492,8 +580,12 @@ fn send_run_reply(
     }
     if let Some(reply) = meta.reply {
         let _ = reply.send(CommitReply {
+            retired: meta.retired,
             results,
             journaled,
+            // Only this owner updates the current drain width. Piggyback the hint
+            // on its reply instead of making publishers poll a shared cache line.
+            contended: !journaled && stats.last_batch_sessions.load(Ordering::Relaxed) > 1,
             writes,
         });
     }
@@ -501,7 +593,7 @@ fn send_run_reply(
 
 async fn drain_batch_coalesced(
     engine: &SharedEngine,
-    batch: Vec<QueuedRun>,
+    batch: std::vec::Drain<'_, QueuedRun>,
     stats: &LaneStats,
     hold_started: Instant,
     hold_deadline: Duration,
@@ -511,6 +603,9 @@ async fn drain_batch_coalesced(
         writes: Vec<QueuedWriteSlot>,
         results: Vec<WriteResult>,
         head: usize,
+        // A fused run still owns its admitted writes across lock and WAL waits.
+        bytes: Option<OwnedSemaphorePermit>,
+        speculative: Option<OwnedSemaphorePermit>,
     }
     let mut pending: Vec<PendingRun> = Vec::with_capacity(batch.len());
     for run in batch {
@@ -536,12 +631,15 @@ async fn drain_batch_coalesced(
                 .collect();
             crate::stage_trace::mark_lane_dequeued(hub, &tokens);
         }
-        let cap = run.writes.len();
+        let mut results = run.results;
+        results.reserve_exact(run.writes.len());
         pending.push(PendingRun {
             meta: run_meta(run.submitted, sample, run.reply),
             writes: run.writes,
-            results: Vec::with_capacity(cap),
+            results,
             head: 0,
+            bytes: Some(run._bytes),
+            speculative: run._speculative,
         });
     }
     let mut first_reply_in_drain = true;
@@ -558,6 +656,7 @@ async fn drain_batch_coalesced(
                 Vec::with_capacity(coalesced_buf_capacity);
             for p in pending.iter_mut() {
                 coalesced.push(CoalescedCommitRun {
+                    retired: &mut p.meta.retired,
                     writes: &mut p.writes,
                     results: &mut p.results,
                     head: &mut p.head,
@@ -583,6 +682,7 @@ async fn drain_batch_coalesced(
             let meta = RunReplyMeta {
                 submitted: pending[i].meta.submitted,
                 sample: pending[i].meta.sample,
+                retired: std::mem::take(&mut pending[i].meta.retired),
                 reply: pending[i].meta.reply.take(),
             };
             send_run_reply(
@@ -593,6 +693,9 @@ async fn drain_batch_coalesced(
                 writes,
                 journaled,
             );
+            // Release this run alone. Cancellation and unwind drop any still held.
+            drop(pending[i].speculative.take());
+            drop(pending[i].bytes.take());
         }
     }
     debug_assert!(replied.iter().all(|r| *r));
@@ -618,6 +721,23 @@ impl TopicCommitLanes {
         let lane = TopicCommitLane::spawn(topic);
         map.insert(topic.clone(), lane.clone());
         lane
+    }
+
+    /// Aggregate scheduling counters on the diagnostic path. Never enumerate
+    /// topic names or format JSON under the map lock.
+    pub(crate) fn scheduling(&self) -> Value {
+        let mut hits = 0u64;
+        let mut misses = 0u64;
+        let mut shared = 0u64;
+        let mut yields = 0u64;
+        for lane in self.map.lock().values() {
+            let stats = &lane.stats;
+            hits = hits.saturating_add(stats.waits.hits.load(Ordering::Relaxed));
+            misses = misses.saturating_add(stats.waits.misses.load(Ordering::Relaxed));
+            shared = shared.saturating_add(stats.multi_run_drains.load(Ordering::Relaxed));
+            yields = yields.saturating_add(stats.bounded_yields.load(Ordering::Relaxed));
+        }
+        json!({"spinHits": hits, "spinMisses": misses, "multiRunDrains": shared, "boundedYields": yields})
     }
 
     /// Fusion width and queue age of `topic`'s lane, or of every lane ordered by topic.
@@ -699,6 +819,49 @@ mod tests {
             .collect()
     }
 
+    #[tokio::test]
+    async fn reused_outcome_capacity_stays_bounded_when_the_run_grows() {
+        let state = state();
+        let (engine, lane) = open(&state, "reuse-growth").await;
+        let mut storage = Vec::new();
+        let mut offset = 0u64;
+        for width in [40, 64, 1] {
+            let jobs = (0..width)
+                .map(|n| queued(&format!("w{width}-{n}"), "same"))
+                .collect();
+            let reply = lane.commit_reusing(&engine, jobs, storage).await.unwrap();
+            assert!(reply.results.capacity() <= RUN_WRITES_CAP);
+            for (i, (rid, result)) in reply.results.iter().enumerate() {
+                offset += 1;
+                assert_eq!(rid, &format!("w{width}-{i}"));
+                assert_eq!(result.as_ref().unwrap().offset, offset);
+            }
+            storage = reply.results;
+            storage.clear();
+        }
+        assert_eq!(offset, 105);
+    }
+
+    #[tokio::test]
+    async fn owner_returns_the_same_outcome_storage_with_a_fresh_ledger() {
+        let state = state();
+        let (engine, lane) = open(&state, "reuse").await;
+        let mut storage = Vec::with_capacity(16);
+        let address = storage.as_ptr() as usize;
+        for n in 1..=32 {
+            let rid = format!("r{n}");
+            let reply = lane
+                .commit_reusing(&engine, vec![queued(&rid, &rid)], storage)
+                .await
+                .unwrap();
+            assert_eq!(reply.results.as_ptr() as usize, address);
+            assert_eq!(offsets(&reply), vec![n]);
+            assert_eq!(reply.results[0].0, rid);
+            storage = reply.results;
+            storage.clear();
+        }
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn every_publisher_gets_its_own_results_in_order() {
         const ROUNDS: usize = 20;
@@ -745,7 +908,9 @@ mod tests {
         std::env::remove_var("VOLTS_DEDICATED_TOPIC_OWNER");
         std::env::set_var("VOLTS_BOUNDED_COMMIT_RUNS", "1");
         std::env::set_var("VOLTS_TOPIC_OWNER_RECV_MAX_ITEMS", "64");
-        const PUBLISHERS: usize = 100;
+        // The owner can take a full batch before blocking on the engine.
+        // Leave enough runs to fill the queue even in that schedule.
+        const PUBLISHERS: usize = 2 * MAX_LANE_QUEUED_RUNS + 1;
         let state = state();
         let (engine, lane) = open(&state, "hot").await;
         let hold = engine.write().await;
@@ -775,7 +940,12 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[allow(clippy::await_holding_lock)]
     async fn runs_queued_behind_a_drain_are_fused() {
+        // The owner reads its receive limit on another thread. Protect the
+        // whole drain against tests that temporarily narrow it to two runs.
+        let _guard = crate::runtime_tuning::tuning_env_lock();
+        assert!(topic_lane_recv_limit() >= MAX_COMBINED_SESSIONS);
         let state = state();
         let (engine, lane) = open(&state, "hot").await;
         let hold = engine.write().await;
@@ -1029,6 +1199,32 @@ mod tests {
     }
 
     #[test]
+    fn compact_credit_is_exact_and_falls_back_under_pressure() {
+        let budget = Arc::new(Semaphore::new(2048));
+        let mut writes = [queued("a", "a"), queued("b", "b")];
+        let blocker = budget.try_acquire().unwrap();
+        assert!(charge_compact(&Default::default(), &budget, &mut writes, 128).is_none());
+        drop(blocker);
+        assert!(charge_compact(
+            &Default::default(),
+            &budget,
+            &mut writes,
+            MAX_LANE_QUEUED_BYTES
+        )
+        .is_none());
+        let charge = charge_compact(&Default::default(), &budget, &mut writes, 128);
+        let bytes: usize = writes
+            .iter()
+            .flatten()
+            .map(|w| w.write.as_ref().unwrap().wide_preencode_charge())
+            .sum();
+        assert_eq!(bytes > 0, i5_wide_preencode_enabled());
+        assert_eq!(budget.available_permits() + bytes, 2048);
+        drop(charge);
+        assert_eq!(budget.available_permits(), 2048);
+    }
+
+    #[test]
     fn i5_gate_controls_candidate_construction() {
         let budget = Arc::new(Semaphore::new(MAX_LANE_SPECULATIVE_BYTES));
         let mut writes = vec![wide_queued("g", 2048)];
@@ -1161,6 +1357,62 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn durable_coalesced_runs_hold_admission_until_completion_or_cancellation() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = durable_state(dir.path());
+        let engine = state.topics.engine_for(Some("charges")).await.unwrap();
+        // Control dequeue explicitly so both real admissions reach the same drain.
+        let (runs, mut queue) = mpsc::channel(2);
+        let lane = TopicCommitLane {
+            runs,
+            bytes: Arc::new(Semaphore::new(MAX_LANE_QUEUED_BYTES)),
+            stats: Arc::new(LaneStats::default()),
+            speculative: Arc::new(Semaphore::new(MAX_LANE_SPECULATIVE_BYTES)),
+            compact_fields: Default::default(),
+        };
+        let available = || {
+            (
+                lane.bytes.available_permits(),
+                lane.speculative.available_permits(),
+            )
+        };
+        let full = (MAX_LANE_QUEUED_BYTES, MAX_LANE_SPECULATIVE_BYTES);
+        for cancel_drain in [true, false] {
+            let mut first = Box::pin(lane.commit(&engine, vec![wide_queued("a", 2048)]));
+            let mut second = Box::pin(lane.commit(&engine, vec![wide_queued("b", 2048)]));
+            assert!(first.as_mut().now_or_never().is_none());
+            assert!(second.as_mut().now_or_never().is_none());
+            let mut batch = vec![queue.try_recv().unwrap(), queue.try_recv().unwrap()];
+            let charged = available();
+            assert!(charged.0 < full.0);
+            assert_eq!(charged.1 < full.1, i5_wide_preencode_enabled());
+
+            // The durable-lane probe can read. The first write hold must wait.
+            let hold = engine.read().await;
+            assert!(hold.durable_lane().is_some());
+            let mut drain = Box::pin(drain_batch(&engine, batch.drain(..), &lane.stats));
+            assert!(drain.as_mut().now_or_never().is_none());
+            assert_eq!(available(), charged);
+            drop(first);
+            assert_eq!(available(), charged, "publisher drop cannot release a run");
+            drop(hold);
+            if cancel_drain {
+                drop(drain);
+                assert!(matches!(second.await, Err(OutcomeUnknown)));
+                assert_eq!(engine.read().await.committed_offset(), 0);
+            } else {
+                drain.await;
+                let reply = second.await.unwrap();
+                assert!(reply.journaled);
+                assert!(!reply.contended);
+                assert_eq!(offsets(&reply), vec![2]);
+                assert_eq!(engine.read().await.committed_offset(), 2);
+            }
+            assert_eq!(available(), full);
+        }
+    }
+
+    #[tokio::test]
     async fn i5_cancel_before_enqueue_and_refuse_after_close_return_once() {
         if !i5_wide_preencode_enabled() {
             return;
@@ -1173,6 +1425,7 @@ mod tests {
             bytes: Arc::new(Semaphore::new(MAX_LANE_QUEUED_BYTES)),
             stats: Arc::new(LaneStats::default()),
             speculative: Arc::new(Semaphore::new(MAX_LANE_SPECULATIVE_BYTES)),
+            compact_fields: Default::default(),
         };
         for block_bytes in [true, false] {
             let lock = if block_bytes {
@@ -1222,13 +1475,27 @@ mod tests {
             return;
         }
         let state = state();
-        let (engine, lane) = open(&state, "i5-panic").await;
+        // A worker may dequeue before waiting for the engine lock. Start it
+        // only after the publisher has dropped its still-queued request.
+        let engine = state.topics.engine_for(Some("i5-panic")).await.unwrap();
+        let (runs, queue) = mpsc::channel(MAX_LANE_QUEUED_RUNS);
+        let lane = TopicCommitLane {
+            runs,
+            bytes: Arc::new(Semaphore::new(MAX_LANE_QUEUED_BYTES)),
+            stats: Arc::new(LaneStats::default()),
+            speculative: Arc::new(Semaphore::new(MAX_LANE_SPECULATIVE_BYTES)),
+            compact_fields: Default::default(),
+        };
         let hold = engine.write().await;
         let mut pending = Box::pin(lane.commit(&engine, vec![wide_queued(PANIC_RID, 2048)]));
         assert!(pending.as_mut().now_or_never().is_none());
         assert_eq!(queued_runs(&lane), 1);
         drop(pending);
         assert!(lane.speculative.available_permits() < MAX_LANE_SPECULATIVE_BYTES);
+        spawn_topic_owner(
+            "volts-tpc-i5-panic".into(),
+            run_topic_owner_loop("i5-panic".into(), queue, lane.stats.clone()),
+        );
         drop(hold);
         eventually("worker to stop", || lane.runs.is_closed()).await;
         assert_eq!(
@@ -1648,7 +1915,7 @@ mod tests {
     #[allow(clippy::await_holding_lock)]
     async fn coalesced_hold_classifies_all_runs_with_shared_receipt_snapshot() {
         let _guard = crate::runtime_tuning::tuning_env_lock();
-        std::env::set_var("VOLTS_WAL_COHERENT_RECEIPTS", "1");
+        crate::wal_lane::TEST_COHERENT.set(Some(true));
         std::env::set_var("VOLTS_BOUNDED_COMMIT_RUNS", "1");
         std::env::set_var("VOLTS_TOPIC_OWNER_TURN_MAX_ITEMS", "16");
         std::env::set_var("VOLTS_TOPIC_OWNER_TURN_MAX_US", "1000000");
@@ -1667,11 +1934,13 @@ mod tests {
         let (_, done) = {
             let mut coalesced = [
                 CoalescedCommitRun {
+                    retired: &mut Default::default(),
                     writes: &mut first_writes,
                     results: &mut first_results,
                     head: &mut first_head,
                 },
                 CoalescedCommitRun {
+                    retired: &mut Default::default(),
                     writes: &mut second_writes,
                     results: &mut second_results,
                     head: &mut second_head,
@@ -1700,7 +1969,7 @@ mod tests {
             );
         }
         assert!(first_writes.is_empty() && second_writes.is_empty());
-        std::env::remove_var("VOLTS_WAL_COHERENT_RECEIPTS");
+        crate::wal_lane::TEST_COHERENT.set(None);
         std::env::remove_var("VOLTS_BOUNDED_COMMIT_RUNS");
         std::env::remove_var("VOLTS_TOPIC_OWNER_TURN_MAX_ITEMS");
         std::env::remove_var("VOLTS_TOPIC_OWNER_TURN_MAX_US");
@@ -1732,11 +2001,13 @@ mod tests {
         let (_, done0) = {
             let mut coalesced = [
                 CoalescedCommitRun {
+                    retired: &mut Default::default(),
                     writes: &mut first_writes,
                     results: &mut first_results,
                     head: &mut first_head,
                 },
                 CoalescedCommitRun {
+                    retired: &mut Default::default(),
                     writes: &mut second_writes,
                     results: &mut second_results,
                     head: &mut second_head,
@@ -1758,11 +2029,13 @@ mod tests {
         let (_, done1) = {
             let mut coalesced = [
                 CoalescedCommitRun {
+                    retired: &mut Default::default(),
                     writes: &mut first_writes,
                     results: &mut first_results,
                     head: &mut first_head,
                 },
                 CoalescedCommitRun {
+                    retired: &mut Default::default(),
                     writes: &mut second_writes,
                     results: &mut second_results,
                     head: &mut second_head,
@@ -1900,5 +2173,110 @@ mod tests {
         std::env::remove_var("VOLTS_TOPIC_OWNER_RECV_MAX_ITEMS");
         std::env::remove_var("VOLTS_TOPIC_OWNER_TURN_MAX_US");
         std::env::remove_var("VOLTS_DEDICATED_TOPIC_OWNER");
+    }
+
+    // Use a directly polled owner so we can inspect credits while yield_now is pending.
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn completed_runs_return_credits_before_fairness_yield() {
+        let _guard = crate::runtime_tuning::tuning_env_lock();
+        std::env::set_var("VOLTS_TOPIC_OWNER_TURN_MAX_US", "1");
+        std::env::set_var("VOLTS_TOPIC_OWNER_POST_RUN_YIELD", "1");
+        let state = state();
+        let engine = state.topics.engine_for(Some("credit-yield")).await.unwrap();
+        let (runs, mut rx) = mpsc::channel(2);
+        let lane = TopicCommitLane {
+            runs,
+            bytes: Arc::new(Semaphore::new(MAX_LANE_QUEUED_BYTES)),
+            stats: Arc::new(LaneStats::default()),
+            speculative: Arc::new(Semaphore::new(MAX_LANE_SPECULATIVE_BYTES)),
+            compact_fields: Default::default(),
+        };
+        let mut first = Box::pin(lane.commit(&engine, vec![wide_queued("first", 2048)]));
+        assert!(first.as_mut().now_or_never().is_none());
+        let run = rx.try_recv().unwrap();
+        let mut owner = Box::pin(drain_one_run(&engine, run, &lane.stats));
+        assert!(owner.as_mut().now_or_never().is_none());
+        let one = first
+            .as_mut()
+            .now_or_never()
+            .expect("reply sent before owner yield")
+            .unwrap();
+        assert!(!one.contended);
+        assert_eq!(offsets(&one), vec![1]);
+        let observed = (
+            lane.bytes.available_permits(),
+            lane.speculative.available_permits(),
+        );
+        owner.await;
+        let mut a = Box::pin(lane.commit(&engine, vec![wide_queued("a", 2048)]));
+        let mut b = Box::pin(lane.commit(&engine, vec![wide_queued("b", 2048)]));
+        assert!(a.as_mut().now_or_never().is_none());
+        assert!(b.as_mut().now_or_never().is_none());
+        let mut batch = vec![rx.try_recv().unwrap(), rx.try_recv().unwrap()];
+        let tail_bytes = batch[1]._bytes.num_permits();
+        let tail_spec = batch[1]
+            ._speculative
+            .as_ref()
+            .map_or(0, |v| v.num_permits());
+        let mut fused = Box::pin(drain_batch(&engine, batch.drain(..), &lane.stats));
+        assert!(fused.as_mut().now_or_never().is_none());
+        let early = a
+            .as_mut()
+            .now_or_never()
+            .expect("reply sent before owner yield")
+            .unwrap();
+        assert!(early.contended);
+        assert_eq!(offsets(&early), vec![2]);
+        assert!(b.as_mut().now_or_never().is_none());
+        let in_flight = (
+            lane.bytes.available_permits(),
+            lane.speculative.available_permits(),
+        );
+        fused.await;
+        std::env::remove_var("VOLTS_TOPIC_OWNER_POST_RUN_YIELD");
+        std::env::remove_var("VOLTS_TOPIC_OWNER_TURN_MAX_US");
+        let last = b.await.unwrap();
+        assert!(last.contended);
+        assert_eq!(offsets(&last), vec![3]);
+        assert_eq!(
+            observed,
+            (MAX_LANE_QUEUED_BYTES, MAX_LANE_SPECULATIVE_BYTES)
+        );
+        assert_eq!(
+            in_flight,
+            (
+                MAX_LANE_QUEUED_BYTES - tail_bytes,
+                MAX_LANE_SPECULATIVE_BYTES - tail_spec
+            )
+        );
+    }
+
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn queue_residence_is_not_a_spent_owner_turn() {
+        let _guard = crate::runtime_tuning::tuning_env_lock();
+        std::env::set_var("VOLTS_TOPIC_OWNER_TURN_MAX_US", "60000000");
+        std::env::set_var("VOLTS_TOPIC_OWNER_POST_RUN_YIELD", "1");
+        let state = state();
+        let engine = state.topics.engine_for(Some("spent-turn")).await.unwrap();
+        let (runs, mut rx) = mpsc::channel(1);
+        let lane = TopicCommitLane {
+            runs,
+            bytes: Arc::new(Semaphore::new(MAX_LANE_QUEUED_BYTES)),
+            stats: Arc::new(LaneStats::default()),
+            speculative: Arc::new(Semaphore::new(MAX_LANE_SPECULATIVE_BYTES)),
+            compact_fields: Default::default(),
+        };
+        let mut first = Box::pin(lane.commit(&engine, vec![queued("first", "a")]));
+        assert!(first.as_mut().now_or_never().is_none());
+        let mut run = rx.try_recv().unwrap();
+        run.submitted -= Duration::from_secs(90);
+        drain_one_run(&engine, run, &lane.stats).await;
+        std::env::remove_var("VOLTS_TOPIC_OWNER_POST_RUN_YIELD");
+        std::env::remove_var("VOLTS_TOPIC_OWNER_TURN_MAX_US");
+        assert_eq!(offsets(&first.await.unwrap()), vec![1]);
+        assert!(lane.stats.last_queue_age_us.load(Ordering::Relaxed) >= 90_000_000);
+        assert_eq!(lane.stats.bounded_yields.load(Ordering::Relaxed), 0);
     }
 }

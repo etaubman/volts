@@ -130,3 +130,48 @@ fn union_majority_without_dual_stays_candidate_in_joint_phase() {
         }
     }
 }
+
+#[test]
+fn isolated_new_voters_cannot_advance_epoch_or_log() {
+    let mut sim = ClusterSim::new_three_node(41).unwrap();
+    sim.ensure_node(4).unwrap();
+    sim.ensure_node(5).unwrap();
+    sim.begin_membership_joint_to(vec![1, 4, 5]).unwrap();
+    for id in [4, 5] {
+        sim.pause_node(id, true);
+        sim.nodes.get_mut(&id).unwrap().raft.paused = true;
+    }
+    let mut witnessed = false;
+    for _ in 0..40 {
+        sim.tick_cluster();
+        for node in sim.nodes.values() {
+            let n = &node.raft;
+            if let Some(grants) = sim.votes_this_term.get(&(n.id, n.current_term)) {
+                if grants.len() >= 3 {
+                    witnessed = true;
+                    assert!(!sim.dual_quorum_met(n.id, n.current_term));
+                }
+            }
+            assert_ne!(n.role, RaftRole::Leader);
+            assert_eq!((n.leader_epoch, n.log.last_index()), (0, 0));
+        }
+    }
+    assert!(
+        witnessed,
+        "the schedule must actually reach a union majority"
+    );
+    for id in [4, 5] {
+        sim.pause_node(id, false);
+        sim.nodes.get_mut(&id).unwrap().raft.paused = false;
+    }
+    for _ in 0..100 {
+        sim.tick_cluster();
+        if let Some(leader) = sim.leader_id() {
+            let n = &sim.nodes[&leader].raft;
+            assert!(sim.dual_quorum_met(leader, n.current_term));
+            assert_eq!((n.leader_epoch, n.log.last_index()), (1, 1));
+            return;
+        }
+    }
+    panic!("no joint leader after healing");
+}

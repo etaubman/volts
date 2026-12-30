@@ -4,16 +4,15 @@ use volts_agent::AiTopicCounters;
 use volts_instrument::{InstrumentationSnapshot, QueueTelemetry};
 
 /// Throughput counters per stage (requirements §4 step 7).
+// Keep the three hot writers on disjoint cache lines. repr(C) preserves
+// field order, while the aligned counter groups delimit each region.
+#[repr(C, align(128))]
 #[derive(Debug)]
 pub struct Counters {
     /// Client frames read off WebSocket sessions, whatever their op.
     pub received: AtomicU64,
     pub rejected: AtomicU64,
     pub deduplicated: AtomicU64,
-    pub committed: AtomicU64,
-    pub eligible: AtomicU64,
-    pub enqueued: AtomicU64,
-    pub transmitted: AtomicU64,
     pub sdk_applied: AtomicU64,
     pub rendered: AtomicU64,
     /// SOW rows removed by TTL expiry.
@@ -32,14 +31,30 @@ pub struct Counters {
     pub checkpoint_failures: AtomicU64,
     /// Service snapshots skipped because the revision vector matched the last save (S24).
     pub service_snapshot_skipped: AtomicU64,
-    pub egress: EgressCounters,
     pub ai_topics: AiTopicCounters,
     /// Application frames refused after a close frame was queued on the session egress.
     pub egress_after_close_refused: AtomicU64,
     pub direct_single_reader: DirectSingleReaderCounters,
+    pub wire_fanout: WireFanoutCounters,
+    pub committed: AtomicU64,
+    pub eligible: AtomicU64,
+    pub enqueued: AtomicU64,
+    pub egress: EgressCounters,
+    pub transmitted: AtomicU64,
+}
+
+/// Written together by topic owners, isolated from the socket write counters.
+#[repr(align(128))]
+#[derive(Debug, Default)]
+pub struct WireFanoutCounters {
+    pub prefixes: AtomicU64,
+    pub changes: AtomicU64,
+    pub reserved_frames: AtomicU64,
+    pub fallback_frames: AtomicU64,
 }
 
 /// How session output reached the sockets, added up once per flush.
+#[repr(align(128))]
 #[derive(Debug, Default)]
 pub struct EgressCounters {
     pub writes: AtomicU64,
@@ -278,6 +293,7 @@ impl Default for Counters {
             ai_topics: AiTopicCounters::default(),
             egress_after_close_refused: AtomicU64::new(0),
             direct_single_reader: DirectSingleReaderCounters::default(),
+            wire_fanout: WireFanoutCounters::default(),
         }
     }
 }
@@ -417,4 +433,17 @@ pub fn process_rss_bytes() -> u64 {
         })
         .map(|kb| kb * 1024)
         .unwrap_or(0)
+}
+
+#[test]
+fn ingress_commit_and_egress_counters_are_on_separate_lines() {
+    use std::mem::offset_of;
+    let ingress = offset_of!(Counters, received) / 128;
+    let owner = offset_of!(Counters, committed) / 128;
+    let socket = offset_of!(Counters, transmitted) / 128;
+    assert_ne!(ingress, owner);
+    assert_ne!(ingress, socket);
+    assert_ne!(owner, socket);
+    assert_eq!(owner, offset_of!(Counters, enqueued) / 128);
+    assert_eq!(owner, offset_of!(Counters, eligible) / 128);
 }

@@ -16,6 +16,8 @@ pub struct RowHandle {
 
 #[derive(Debug, Clone)]
 struct RowSlot {
+    // Arbitrary mutable access may change row.key independently of by_key.
+    canonical: bool,
     generation: u32,
     row: OrderRow,
 }
@@ -65,7 +67,41 @@ impl RowDirectory {
     }
 
     pub fn get_mut(&mut self, key: &str) -> Option<&mut OrderRow> {
-        let handle = *self.by_key.get(key)?;
+        let handle = self.by_key.get(key)?;
+        let slot = self.slots.get_mut(handle.slot as usize)?.as_mut()?;
+        if slot.generation != handle.generation {
+            return None;
+        }
+        slot.canonical = false;
+        Some(&mut slot.row)
+    }
+
+    /// Only the broker retains hints across writes. Check both the generation
+    /// and the canonical row key before using a slot, including after recovery.
+    pub(crate) fn get_mut_with_hint(
+        &mut self,
+        key: &str,
+        hint: &mut Option<RowHandle>,
+    ) -> Option<&mut OrderRow> {
+        let handle = match *hint {
+            Some(h)
+                if !key.is_empty()
+                    && self
+                        .slots
+                        .get(h.slot as usize)
+                        .and_then(Option::as_ref)
+                        .is_some_and(|s| {
+                            s.canonical && s.generation == h.generation && s.row.key == key
+                        }) =>
+            {
+                h
+            }
+            _ => {
+                *hint = self.by_key.get(key).copied();
+                (*hint)?
+            }
+        };
+        debug_assert_eq!(self.by_key.get(key), Some(&handle));
         self.slots
             .get_mut(handle.slot as usize)?
             .as_mut()
@@ -90,7 +126,11 @@ impl RowDirectory {
 
     fn insert_fresh(&mut self, key: String, row: OrderRow) {
         let (slot_idx, generation) = self.alloc_slot();
-        self.slots[slot_idx] = Some(RowSlot { generation, row });
+        self.slots[slot_idx] = Some(RowSlot {
+            canonical: row.key == key,
+            generation,
+            row,
+        });
         self.by_key.insert(
             key,
             RowHandle {
@@ -106,6 +146,7 @@ impl RowDirectory {
         debug_assert_eq!(slot.generation, handle.generation);
         let next_gen = slot.generation.wrapping_add(1);
         self.slots[handle.slot as usize] = Some(RowSlot {
+            canonical: false,
             generation: next_gen,
             row: OrderRow::default(),
         });

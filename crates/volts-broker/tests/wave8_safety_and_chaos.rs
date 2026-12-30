@@ -27,11 +27,12 @@ async fn http_get_admin(port: u16, path: &str) -> String {
 
 async fn broker_with_admin() -> (Arc<BrokerRuntime>, u16, u16) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let port = listener.local_addr().unwrap().port();
-    drop(listener);
+    let admin = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let ws_bind = listener.local_addr().unwrap();
+    let admin_bind = admin.local_addr().unwrap();
     let config = BrokerConfig {
-        ws_bind: format!("127.0.0.1:{port}").parse().unwrap(),
-        admin_bind: format!("127.0.0.1:{}", port + 1).parse().unwrap(),
+        ws_bind,
+        admin_bind,
         ..Default::default()
     };
     let rt = Arc::new(BrokerRuntime::new(config).unwrap());
@@ -40,21 +41,13 @@ async fn broker_with_admin() -> (Arc<BrokerRuntime>, u16, u16) {
     let admin_state = rt.app_state(ready, None);
     tokio::spawn({
         let rt = rt.clone();
-        async move { rt.run_ws(ws_state).await }
+        async move { rt.run_ws_on(listener, ws_state).await }
     });
     tokio::spawn({
         let rt = rt.clone();
-        async move { rt.run_admin(admin_state).await }
+        async move { rt.run_admin_on(admin, admin_state).await }
     });
-    let admin_addr: std::net::SocketAddr = format!("127.0.0.1:{}", port + 1).parse().unwrap();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while std::time::Instant::now() < deadline {
-        if tokio::net::TcpStream::connect(admin_addr).await.is_ok() {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-    }
-    (rt, port, port + 1)
+    (rt, ws_bind.port(), admin_bind.port())
 }
 
 #[tokio::test]

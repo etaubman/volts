@@ -23,7 +23,10 @@ final class WebSocketChannel implements WebSocket.Listener, VoltsSession.Channel
     // Leave one slot for a terminal error following the last complete message.
     private final ArrayBlockingQueue<Input> inbox;
     private final StringBuilder fragments = new StringBuilder();
-    private int queuedChars;
+    // One reservation spans demand, all fragments and the queued complete message.
+    // Queue size alone cannot account for callbacks already requested from the JDK.
+    private int reserved;
+    private long queuedChars;
     WebSocket socket;
 
     WebSocketChannel() {
@@ -49,9 +52,10 @@ final class WebSocketChannel implements WebSocket.Listener, VoltsSession.Channel
             if (last) {
                 String message = fragments.toString();
                 fragments.setLength(0);
-                queuedChars += message.length();
+                synchronized (this) {
+                    queuedChars += message.length();
+                }
                 inbox.add(new Input(message, null));
-                refillDemand(ws);
             } else {
                 ws.request(1);
             }
@@ -85,18 +89,23 @@ final class WebSocketChannel implements WebSocket.Listener, VoltsSession.Channel
         Input frame = remaining > 0 ? inbox.poll(remaining, TimeUnit.NANOSECONDS) : null;
         if (frame == null) throw new TimeoutException("No Volts response before deadline");
         if (frame.failure != null) throw frame.failure;
-        if (frame.text != null) queuedChars -= frame.text.length();
+        synchronized (this) {
+            queuedChars -= frame.text.length();
+            reserved--;
+        }
         refillDemand(socket);
         return frame.text;
     }
 
     private void refillDemand(WebSocket ws) {
         if (ws == null) return;
-        int budget = prefetchChars;
-        for (int n = inbox.size(); n < prefetchMessages; n++) {
-            if (budget > 0 && queuedChars >= budget) break;
-            ws.request(1);
+        int count;
+        synchronized (this) {
+            if (prefetchChars > 0 && queuedChars >= prefetchChars) return;
+            count = prefetchMessages - reserved;
+            reserved += count;
         }
+        if (count > 0) ws.request(count);
     }
 
     static <T> T await(CompletableFuture<T> future, long deadline)

@@ -8,8 +8,8 @@ mod tests {
         clear_direct_single_reader_wire_test_override, force_direct_single_reader_wire_for_test,
     };
     use crate::frame::{
-        json_string, key_json_wire, upsert_body_raw, write_upsert_change_ws, DirectLiveUpsert,
-        JsonKeyEscapeBuf, OutFrame, SubscriptionWireIdentity, WsChunk, OPCODE_TEXT,
+        json_string, upsert_body_raw, write_upsert_change_ws, OutFrame, SubscriptionWireIdentity,
+        WsChunk, OPCODE_TEXT,
     };
     use crate::metrics::Counters;
     use crate::ws_io::WsOut;
@@ -59,14 +59,11 @@ mod tests {
         key: &str,
         payload: &str,
     ) -> Vec<u8> {
-        let mut escape = JsonKeyEscapeBuf::new();
-        let key_json = key_json_wire(key, &mut escape);
         let frame = OutFrame::direct_live_upsert(
             wire.clone(),
             dseq,
             offset,
             Arc::from(key),
-            key_json,
             Arc::from(payload),
         );
         let mut out = WsOut::default();
@@ -77,15 +74,55 @@ mod tests {
     #[test]
     fn out_frame_size_unchanged_with_direct_live_variant() {
         assert!(
-            std::mem::size_of::<DirectLiveUpsert>()
-                > std::mem::size_of::<Option<Box<DirectLiveUpsert>>>(),
-            "DirectLiveUpsert must stay boxed behind OutFrame::direct_live"
-        );
-        assert!(
-            std::mem::size_of::<OutFrame>() <= 128,
+            std::mem::size_of::<OutFrame>() <= 112,
             "OutFrame descriptor grew unexpectedly to {} bytes",
             std::mem::size_of::<OutFrame>()
         );
+    }
+
+    #[test]
+    fn direct_live_exact_wire_boundaries_and_settle() {
+        let sid: Arc<str> = Arc::from("s");
+        let wire = SubscriptionWireIdentity::intern(&json_string(&sid).into(), &sid, 1);
+        for key in ["abc", "", "注", "a\"b\\\n"] {
+            let quoted = json_string(key);
+            let base = upsert_body_raw(1, &quoted, "{}", false);
+            let overhead = OutFrame::spliced_wire("UPSERT", wire.clone(), 1, base).len();
+            for target in [125usize, 126, 65_535, 65_536] {
+                let payload = format!("\"{}\"", "x".repeat(target - overhead));
+                let direct = OutFrame::direct_live_upsert(
+                    wire.clone(),
+                    1,
+                    1,
+                    key.into(),
+                    payload.as_str().into(),
+                );
+                assert_eq!(direct.len(), target);
+                assert_eq!(direct.delivery_sid(), Some("s"));
+                assert_eq!(direct.upsert_key().map(|k| &**k), Some(key));
+                assert!(!direct.closes_session_batch());
+                let reference = encode_reference(&wire, 1, 1, &quoted, &payload);
+                let mut settled = direct.clone();
+                settled.settle();
+                assert_eq!(settled.clone().into_text(), direct.clone().into_text());
+                assert_eq!(settled.delivery_sid(), Some("s"));
+                let tail_len = upsert_body_raw(1, &quoted, &payload, false).len();
+                for frame in [direct, settled] {
+                    for threshold in [tail_len, tail_len + 1] {
+                        let mut buf = Vec::new();
+                        match frame.clone().write_ws(&mut buf, threshold) {
+                            WsChunk::Shared(body) => {
+                                assert_eq!(threshold, tail_len);
+                                buf.extend_from_slice(body.as_bytes());
+                            }
+                            WsChunk::Copied => assert!(threshold > tail_len),
+                            WsChunk::Owned(_) => panic!("unexpected owned text"),
+                        }
+                        assert_eq!(buf, reference);
+                    }
+                }
+            }
+        }
     }
 
     #[test]
@@ -126,20 +163,12 @@ mod tests {
 
     #[test]
     fn settle_materializes_spliced_parity() {
-        let mut escape = JsonKeyEscapeBuf::new();
         let key = "a\"b";
-        let key_json = key_json_wire(key, &mut escape);
         let payload = r#"{"n":1}"#;
         let sid_json: Arc<str> = json_string("s").into();
         let wire = SubscriptionWireIdentity::intern(&sid_json, &Arc::from("s"), 1);
-        let direct = OutFrame::direct_live_upsert(
-            wire.clone(),
-            3,
-            9,
-            Arc::from(key),
-            key_json,
-            Arc::from(payload),
-        );
+        let direct =
+            OutFrame::direct_live_upsert(wire.clone(), 3, 9, Arc::from(key), Arc::from(payload));
         let mut settled = direct.clone();
         settled.settle();
         let reference = OutFrame::upsert_wire(
@@ -208,18 +237,10 @@ mod tests {
         let offset = 42u64;
         let key = "k\"\\";
         let payload = r#"{"z":1}"#;
-        let mut escape = JsonKeyEscapeBuf::new();
-        let key_json = key_json_wire(key, &mut escape);
         let sid_json: Arc<str> = json_string("s").into();
         let wire = SubscriptionWireIdentity::intern(&sid_json, &Arc::from("s"), 1);
-        let frame = OutFrame::direct_live_upsert(
-            wire,
-            2,
-            offset,
-            Arc::from(key),
-            key_json,
-            Arc::from(payload),
-        );
+        let frame =
+            OutFrame::direct_live_upsert(wire, 2, offset, Arc::from(key), Arc::from(payload));
         let mut shared = Vec::new();
         frame.write_json(&mut shared);
         let pooled = upsert_body_raw(offset, &json_string(key), payload, false);
@@ -512,8 +533,7 @@ mod tests {
         let payload = format!(r#"{{"pad":"{}"}}"#, "x".repeat(20_000));
         let sid_json: Arc<str> = json_string("big").into();
         let wire = SubscriptionWireIdentity::intern(&sid_json, &Arc::from("big"), 1);
-        let mut escape = JsonKeyEscapeBuf::new();
-        let key_json = key_json_wire("k", &mut escape);
+        let key_json = json_string("k");
         let threshold = 4 * 1024;
         let mut buf = Vec::new();
         match write_upsert_change_ws(
@@ -522,7 +542,7 @@ mod tests {
             &wire,
             1,
             1,
-            &key_json,
+            key_json.as_bytes(),
             payload.as_bytes(),
         ) {
             WsChunk::Shared(body) => {

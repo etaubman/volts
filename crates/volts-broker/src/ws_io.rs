@@ -287,7 +287,7 @@ impl WsOut {
         self.push(OutFrame::from_text(text));
     }
 
-    /// Encode one direct-replay UPSERT without an intermediate `Arc<str>` body (F17.3 R2).
+    /// The replay encoder decides once whether to copy or reference the UPSERT tail.
     pub(crate) fn push_direct_replay_upsert(
         &mut self,
         wire: &Arc<SubscriptionWireIdentity>,
@@ -297,19 +297,6 @@ impl WsOut {
         payload: &[u8],
     ) {
         let threshold = self.plan.body_reference_bytes;
-        let tail_len =
-            crate::frame::upsert_change_tail_len(offset, key_json.len(), payload.len(), None);
-        if tail_len >= threshold {
-            let key_json = std::str::from_utf8(key_json).unwrap_or("\"\"");
-            let body = crate::frame::upsert_body_raw(
-                offset,
-                key_json,
-                std::str::from_utf8(payload).unwrap_or("null"),
-                false,
-            );
-            self.push(OutFrame::spliced_wire("UPSERT", wire.clone(), dseq, body));
-            return;
-        }
         if !self.admit(FrameClass::Application) {
             return;
         }
@@ -346,8 +333,9 @@ impl WsOut {
         if !self.admit(FrameClass::Application) {
             return;
         }
-        if Ack::rid_fits_unescaped(rid) {
-            let body_len = ack.plain_json_len(rid);
+        let mut digits = itoa::Buffer::new();
+        let prepared = ack.prepare_json(rid, &mut digits);
+        if let Some(body_len) = prepared.plain_len() {
             let hdr_len = if body_len < 126 {
                 2
             } else if body_len <= u16::MAX as usize {
@@ -358,12 +346,12 @@ impl WsOut {
             self.buf.reserve(hdr_len + body_len);
             ws_header(&mut self.buf, OPCODE_TEXT, body_len);
             let start = self.buf.len();
-            ack.write_json(rid, &mut self.buf);
+            prepared.write_json(&mut self.buf);
             debug_assert_eq!(self.buf.len() - start, body_len);
             return;
         }
         self.scratch.clear();
-        ack.write_json(rid, &mut self.scratch);
+        prepared.write_json(&mut self.scratch);
         ws_header(&mut self.buf, OPCODE_TEXT, self.scratch.len());
         self.buf.extend_from_slice(&self.scratch);
     }
@@ -1302,6 +1290,89 @@ mod tests {
     }
 
     #[test]
+    fn prepared_acks_match_serde_across_mixed_ids_and_offsets() {
+        use crate::ack::AckLevel;
+        use volts_storage::ReceiptLevel;
+
+        let mut out = WsOut::default();
+        let mut expected = Vec::new();
+        for (rid, ack) in [
+            (
+                "a_B-42.9",
+                Ack::duplicate_of(u64::MAX, ReceiptLevel::Durable),
+            ),
+            (
+                "\"\\\n注",
+                Ack::new(AckLevel::Rejected, 0, ReceiptLevel::Received),
+            ),
+            (
+                "x",
+                Ack::new(AckLevel::Unchanged, 10, ReceiptLevel::Applied),
+            ),
+            ("", Ack::new(AckLevel::Applied, 9, ReceiptLevel::Written)),
+        ] {
+            let body = serde_json::to_vec(&ack.to_value(rid)).unwrap();
+            ws_header(&mut expected, OPCODE_TEXT, body.len());
+            expected.extend_from_slice(&body);
+            out.push_ack(rid, ack);
+        }
+        assert_eq!(out.buf, expected);
+        assert_eq!(out.frame_count(), 4);
+    }
+
+    #[tokio::test]
+    async fn direct_replay_matches_spliced_across_reference_cutoff_and_short_writes() {
+        use crate::frame::{json_string, upsert_body_raw};
+
+        let wire = SubscriptionWireIdentity::new(json_string("s").into(), "s".into(), 3);
+        let key = json_string("x\"\\\n注");
+        let offset = u64::MAX;
+        let threshold = upsert_body_raw(offset, &key, r#"{"v":"xx"}"#, false).len();
+        for socket_vectored in [false, true] {
+            let plan = EgressWritePlan {
+                body_reference_bytes: threshold,
+                socket_vectored,
+            };
+            let mut out = WsOut::with_plan(plan);
+            let mut expected = WsOut::with_plan(plan);
+            for (dseq, payload) in [
+                (9, r#"{"v":"x"}"#),
+                (10, r#"{"v":"xx"}"#),
+                (u64::MAX, r#"{"v":"xxx"}"#),
+            ] {
+                out.push_direct_replay_upsert(
+                    &wire,
+                    dseq,
+                    offset,
+                    key.as_bytes(),
+                    payload.as_bytes(),
+                );
+                let body = upsert_body_raw(offset, &key, payload, false);
+                expected.push(OutFrame::spliced_wire("UPSERT", wire.clone(), dseq, body));
+            }
+            assert_eq!(out.large.len(), 2);
+            assert_eq!(out.large_bytes, threshold * 2 + 1);
+            out.push_close(1000);
+            expected.push_close(1000);
+            out.push_direct_replay_upsert(&wire, 1, 1, key.as_bytes(), b"{}");
+            assert_eq!(out.refused_after_close, 1);
+            assert_eq!(out.frame_classes(), expected.frame_classes());
+            let mut actual = Trickle {
+                out: Vec::new(),
+                max: 7,
+            };
+            let mut reference = Trickle {
+                out: Vec::new(),
+                max: 7,
+            };
+            out.write_to(&mut actual).await.unwrap();
+            expected.write_to(&mut reference).await.unwrap();
+            assert_eq!(actual.out, reference.out);
+            assert_eq!(out.take_stats(), expected.take_stats());
+        }
+    }
+
+    #[test]
     fn application_after_close_is_refused() {
         let mut out = WsOut::default();
         out.push_close(1000);
@@ -1316,7 +1387,7 @@ mod tests {
         use volts_storage::ReceiptLevel;
 
         fn rid_sized_for_payload(ack: Ack, target_body: usize) -> String {
-            let unit = ack.plain_json_len("a");
+            let unit = serde_json::to_vec(&ack.to_value("a")).unwrap().len();
             let rid_len = target_body + 1 - unit;
             assert!(
                 rid_len >= 1,
@@ -1324,7 +1395,11 @@ mod tests {
             );
             let rid: String = "a".repeat(rid_len);
             assert!(Ack::rid_fits_unescaped(&rid));
-            assert_eq!(ack.plain_json_len(&rid), target_body, "rid_len {rid_len}");
+            assert_eq!(
+                ack.prepare_json(&rid, &mut itoa::Buffer::new()).plain_len(),
+                Some(target_body),
+                "rid_len {rid_len}"
+            );
             rid
         }
 
@@ -1384,10 +1459,10 @@ mod tests {
                         assert_eq!(out.scratch.len(), 0);
                         let mut frame = Vec::new();
                         ws_header(&mut frame, OPCODE_TEXT, target);
-                        ack.write_json(&rid, &mut frame);
+                        let expect = serde_json::to_vec(&ack.to_value(&rid)).unwrap();
+                        frame.extend_from_slice(&expect);
                         assert_eq!(out.buf, frame, "target {target} ack {ack:?}");
                         let body = payload_from_frame(&out.buf);
-                        let expect = serde_json::to_vec(&ack.to_value(&rid)).unwrap();
                         assert_eq!(body, expect.as_slice(), "target {target} ack {ack:?}");
                         assert_eq!(ws_header_len(target) + target, out.buf.len());
                     }
@@ -1408,8 +1483,7 @@ mod tests {
         out.push_ack(rid, ack);
         let mut expect = Vec::new();
         let body_len = {
-            let mut body = Vec::new();
-            ack.write_json(rid, &mut body);
+            let body = serde_json::to_vec(&ack.to_value(rid)).unwrap();
             ws_header(&mut expect, OPCODE_TEXT, body.len());
             expect.extend_from_slice(&body);
             body.len()

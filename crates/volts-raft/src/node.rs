@@ -59,7 +59,7 @@ pub struct RaftNode {
     /// Set when durable election fields change and the driver should run `NodeAction::Persist`.
     pub persist_due: bool,
     pub disk_pressure: bool,
-    /// When set, commit advancement requires a strict majority on both sets.
+    /// Elections and commit advancement both require a majority of each set.
     joint_commit_quorum: Option<(Vec<NodeId>, Vec<NodeId>)>,
 }
 
@@ -176,6 +176,7 @@ impl RaftNode {
     /// has left. Joint membership metadata lives in the cluster harness.
     pub fn set_voters(&mut self, voters: Vec<NodeId>) {
         self.voters = voters;
+        self.votes_granted.retain(|id| self.voters.contains(id));
         self.next_index.retain(|id, _| self.voters.contains(id));
         self.match_index.retain(|id, _| self.voters.contains(id));
         if !self.voters.contains(&self.id)
@@ -185,8 +186,17 @@ impl RaftNode {
         }
     }
 
-    /// Require majorities on both `C_old` and `C_new` before advancing commit.
-    pub fn set_joint_commit_quorum(&mut self, old_voters: Vec<NodeId>, new_voters: Vec<NodeId>) {
+    /// Require strict majorities of both `C_old` and `C_new` for new
+    /// elections and commits. A voter has one vote in each set it belongs to.
+    pub fn set_joint_commit_quorum(
+        &mut self,
+        mut old_voters: Vec<NodeId>,
+        mut new_voters: Vec<NodeId>,
+    ) {
+        old_voters.sort_unstable();
+        old_voters.dedup();
+        new_voters.sort_unstable();
+        new_voters.dedup();
         self.joint_commit_quorum = Some((old_voters, new_voters));
     }
 
@@ -257,7 +267,14 @@ impl RaftNode {
     /// peer progress and propose a no-op in the new term so a majority
     /// can commit the inherited prefix even when clients are idle.
     pub fn become_leader(&mut self) {
-        if !self.voters.contains(&self.id) {
+        if self.crashed || !self.voters.contains(&self.id) {
+            return;
+        }
+        // A premature transition appends a no-op and changes the epoch.
+        // Demoting a node afterwards cannot undo those side effects.
+        if self.joint_commit_quorum.is_some()
+            && (self.role != RaftRole::Candidate || !self.has_election_quorum())
+        {
             return;
         }
         self.role = RaftRole::Leader;
@@ -325,7 +342,7 @@ impl RaftNode {
         from: NodeId,
         resp: RequestVoteResponse,
     ) -> Option<NodeAction> {
-        if resp.voter_id != from {
+        if resp.voter_id != from || !self.voters.contains(&from) {
             return None;
         }
         self.handle_request_vote_response_inner(resp)
@@ -353,20 +370,30 @@ impl RaftNode {
         }
         if resp.term != self.current_term
             || !resp.vote_granted
-            || !self.voters.contains(&resp.voter_id)
+            || !self.votes_granted.insert(resp.voter_id)
         {
             return None;
         }
-        self.votes_granted.insert(resp.voter_id);
-        if self.is_majority(self.votes_granted.len()) {
+        if self.has_election_quorum() {
             self.become_leader();
             return Some(NodeAction::BroadcastAppend);
         }
         None
     }
 
-    fn is_majority(&self, votes: usize) -> bool {
-        votes * 2 > self.voters.len()
+    fn has_election_quorum(&self) -> bool {
+        if let Some((old, new)) = &self.joint_commit_quorum {
+            let majority = |voters: &[NodeId]| {
+                voters
+                    .iter()
+                    .filter(|id| self.votes_granted.contains(id))
+                    .count()
+                    > voters.len() / 2
+            };
+            majority(old) && majority(new)
+        } else {
+            self.votes_granted.len() > self.voters.len() / 2
+        }
     }
 
     /// Match the predecessor, replace a conflicting uncommitted suffix and
@@ -524,9 +551,8 @@ impl RaftNode {
         while self.last_applied < self.commit_index {
             self.last_applied += 1;
             let idx = self.last_applied;
-            let entries = self.log.entries_from(idx);
-            if let Some(e) = entries.first() {
-                self.record_committed_entry(e);
+            if let Some(e) = self.log.entry_at(idx).cloned() {
+                self.record_committed_entry(&e);
             }
         }
     }
@@ -594,11 +620,7 @@ impl RaftNode {
 
     fn pending_proposal_index(&self, key: &(String, u64)) -> Option<u64> {
         let idx = self.pending_proposals.get(key).copied()?;
-        let entries = self.log.entries_from(idx);
-        let entry = entries.first()?;
-        if entry.index != idx {
-            return None;
-        }
+        let entry = self.log.entry_at(idx)?;
         match &entry.command {
             Command::Apply {
                 client_id,
@@ -609,6 +631,25 @@ impl RaftNode {
             {
                 Some(idx)
             }
+            _ => None,
+        }
+    }
+
+    /// Look up the retained payload for an application-level retry check.
+    /// Appended and committed identities are both checked against the log,
+    /// since a new leader can replace an uncommitted suffix.
+    pub fn retained_payload(&self, client: &str, sequence: u64) -> Option<&[u8]> {
+        let key = (client.to_owned(), sequence);
+        let index = self
+            .committed_outcomes
+            .get(&key)
+            .or_else(|| self.pending_proposals.get(&key))?;
+        match &self.log.entry_at(*index)?.command {
+            Command::Apply {
+                client_id,
+                idempotency_key,
+                payload,
+            } if client_id == client && *idempotency_key == sequence => Some(payload),
             _ => None,
         }
     }

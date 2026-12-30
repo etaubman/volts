@@ -86,8 +86,17 @@ fn wal_lane_knobs() -> WalLaneKnobs {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static TEST_COHERENT: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
 /// Reuse partition-held WAL snapshots when acknowledging writes (issue #126).
 pub fn coherent_receipt_progress_enabled() -> bool {
+    #[cfg(test)]
+    if let Some(on) = TEST_COHERENT.get() {
+        return on;
+    }
     wal_lane_knobs().coherent_receipts
 }
 

@@ -10,7 +10,8 @@ For runnable programs per language, see [Examples by language](../examples/READM
 |---|---|---|
 | **Full session** | Rust (`volts-client`), TypeScript (`@volts/client`), Python (`volts_client`) | Async or Tokio sessions with multiplexed request and subscription routing, snapshot-of-world (SOW) plus live deltas, and automated loopback tests |
 | **Decode / framing** | C (`libvolts_ffi`), C++ (`volts.hpp`) | Blocking FFI session plus **binary** `flux.bin.v1` frame decode; application code reads frames explicitly |
-| **Wire fixtures / conformance** | Java, C# | Runnable examples and test harnesses that prove handshake, publish, subscribe, and framing against the same fixtures native code uses |
+| **Async JSON session** | Java (`VoltsPipelinedSession`) | Future-based commands, subscription reads and checked streaming snapshots with the JDK WebSocket client |
+| **Wire fixtures / conformance** | C# | Runnable examples and test harnesses that prove handshake, publish, subscribe, and framing against the same fixtures native code uses |
 
 ## Capability grid
 
@@ -18,19 +19,19 @@ For runnable programs per language, see [Examples by language](../examples/READM
 |---|---|---|---|---|---|---|---|
 | JSON WebSocket framing (`flux.json.v1`) | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
 | `HELLO` / `WELCOME` handshake | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
-| Multiplexed **request ID** (`rid`) dispatch | Yes | Yes | Yes | Partial¹ | Partial¹ | Partial¹ | Partial¹ |
-| Multiplexed **subscription ID** (`sid`) routing | Yes | Yes | Yes | Manual² | Manual² | Manual² | Manual² |
+| Multiplexed **request ID** (`rid`) dispatch | Yes | Yes | Yes | Partial¹ | Partial¹ | Yes⁷ | Partial¹ |
+| Multiplexed **subscription ID** (`sid`) routing | Yes | Yes | Yes | Manual² | Manual² | Yes⁷ | Manual² |
 | SOW snapshot + live `UPSERT` / `REMOVE` | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
-| Bounded snapshot sink (streaming pages) | No | Yes³ | Yes | No | No | No | No |
+| Bounded snapshot sink (streaming pages) | No | Yes³ | Yes | No | No | Yes⁷ | No |
 | Viewports / conflation (`VIEWPORT_*`, `CONFLATED`) | Via broker API | Via broker API | Via broker API | Via raw send | Via raw send | Via raw send | Via raw send |
 | Reconnect / cursor / bookmark recovery | **Yes**⁴ | Partial⁵ | No⁶ | Manual | Manual | Manual | Manual |
 | `flux.bin.v1` binary decode | Yes | Yes | No | Yes | Yes | No | No |
 | Failover across leader URLs | **Yes** | No | No | No | No | No | No |
-| In-session concurrent subs + pipelined writes | Yes | Yes | Yes | One caller/session | One caller/session | One caller/session | One caller/session |
+| In-session concurrent subs + pipelined writes | Yes | Yes | Yes | One caller/session | One caller/session | Yes⁷ | One caller/session |
 | Loopback unit tests (scripted peer) | `cargo test -p volts-client` | `npm test` | `python -m unittest discover -s clients/python` | `clients/c/test.sh` | C++ tests in tree | `clients/java/test.sh` | `clients/csharp/test.sh` |
 | Shared wire fixture conformance | Parity harness | Fixture tests | Native ABI + session tests | `test_volts.c` | `test_volts.cpp` | `VoltsWireConformance` | `WireConformance.cs` |
 
-¹ **Partial:** C, C++, Java, and C# expose blocking `send` / `receive` (or equivalent). The library queues deliveries for the application, but concurrent in-flight commands on one session are the caller's responsibility. Use distinct `rid` values and read until each reply arrives.
+¹ **Partial:** C, C++ and C# expose blocking `send` / `receive` (or equivalent). The library queues deliveries for the application, but concurrent in-flight commands on one session are the caller's responsibility. Use distinct `rid` values and read until each reply arrives.
 
 ² **Manual:** Route every incoming frame by `sid` and `op` in application code. The Python and TypeScript full sessions also expose a shared live queue (`receive` / `onData`) for unsolicited frames.
 
@@ -41,6 +42,8 @@ For runnable programs per language, see [Examples by language](../examples/READM
 ⁵ **TypeScript:** in-session multiplexing via `rid` and structured `waitForDelivery` by `sid` / `op` / `epoch`; reconnect requires a new `VoltsSession`. Examples document bookmark-style recovery at the application layer.
 
 ⁶ **Python:** one background reader demultiplexes by `rid` and `sid` on a **single** connection. Timeouts and disconnects raise `VoltsTimeoutError` / `VoltsDisconnectError`. There is no built-in leader failover or cross-connection cursor restore—open a new session and take a fresh snapshot after a gap.
+
+⁷ **Java:** `VoltsPipelinedSession` provides `CompletionStage` results, request ID correlation, a single in-flight read per subscription ID, and one-page callbacks through `readSnapshotAsync`. The original `VoltsSession` remains a separate blocking API. Recovery after disconnect is manual.
 
 ## What each full session verifies
 
@@ -57,7 +60,7 @@ For runnable programs per language, see [Examples by language](../examples/READM
 
 ## Java and C# positioning
 
-- **Java** (`clients/java/`): JDK WebSocket session class plus `VoltsWireConformance` and pipelined session tests tied to repository fixtures.
+- **Java** (`clients/java/`) supports blocking and asynchronous JSON sessions. See [the Java guide](../clients/java/README.md#concurrent-publishing-and-snapshots) for flow control, deadlines and failure handling.
 - **C#** (`clients/csharp/`): `ClientWebSocket` session, pipelined variant, and `WireConformance.cs` for offline framing checks.
 
 These are first-class SDKs for integrators who want examples and tests in their language, not drop-in replacements for the Rust failover client.

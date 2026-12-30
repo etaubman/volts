@@ -267,42 +267,38 @@ pub(crate) struct SharedOrderedFanout {
 }
 
 #[cfg(test)]
-pub static FINISH_SCANS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
-#[cfg(test)]
 pub mod fanout_test_hooks {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    pub static TRY_EMIT_CAPACITY_PROBES: AtomicUsize = AtomicUsize::new(0);
-    pub static FLUSH_INDEX_COLLECTS: AtomicUsize = AtomicUsize::new(0);
-    pub static FLUSH_SWEEP_SKIPS: AtomicUsize = AtomicUsize::new(0);
+    use std::cell::Cell;
+    thread_local! {
+        pub static TRY_EMIT_CAPACITY_PROBES: Cell<usize> = const { Cell::new(0) };
+        pub static FLUSH_INDEX_COLLECTS: Cell<usize> = const { Cell::new(0) };
+        pub static FLUSH_SWEEP_SKIPS: Cell<usize> = const { Cell::new(0) };
+        pub static FINISH_SCANS: Cell<usize> = const { Cell::new(0) };
+        pub static ALWAYS_SWEEP: Cell<bool> = const { Cell::new(false) };
+    }
 
     pub fn reset() {
-        TRY_EMIT_CAPACITY_PROBES.store(0, Ordering::Relaxed);
-        FLUSH_INDEX_COLLECTS.store(0, Ordering::Relaxed);
-        FLUSH_SWEEP_SKIPS.store(0, Ordering::Relaxed);
-        super::FINISH_SCANS.store(0, Ordering::Relaxed);
+        TRY_EMIT_CAPACITY_PROBES.set(0);
+        FLUSH_INDEX_COLLECTS.set(0);
+        FLUSH_SWEEP_SKIPS.set(0);
+        FINISH_SCANS.set(0);
+        ALWAYS_SWEEP.set(false);
     }
 
     pub fn always_sweep() -> bool {
-        matches!(
-            std::env::var("VOLTS_TEST_FANOUT_ALWAYS_SWEEP")
-                .ok()
-                .as_deref(),
-            Some("1")
-        )
+        ALWAYS_SWEEP.get()
     }
 
     pub fn note_capacity_probe() {
-        TRY_EMIT_CAPACITY_PROBES.fetch_add(1, Ordering::Relaxed);
+        TRY_EMIT_CAPACITY_PROBES.set(TRY_EMIT_CAPACITY_PROBES.get() + 1);
     }
 
     pub fn note_flush_index_collect() {
-        FLUSH_INDEX_COLLECTS.fetch_add(1, Ordering::Relaxed);
+        FLUSH_INDEX_COLLECTS.set(FLUSH_INDEX_COLLECTS.get() + 1);
     }
 
     pub fn note_flush_sweep_skipped() {
-        FLUSH_SWEEP_SKIPS.fetch_add(1, Ordering::Relaxed);
+        FLUSH_SWEEP_SKIPS.set(FLUSH_SWEEP_SKIPS.get() + 1);
     }
 }
 
@@ -365,7 +361,7 @@ impl SharedOrderedFanout {
 
     pub(crate) fn finish_flush_sweep(&mut self) {
         #[cfg(test)]
-        FINISH_SCANS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        fanout_test_hooks::FINISH_SCANS.with(|n| n.set(n.get() + 1));
         if self.slots_idle() {
             self.may_have_ranges = false;
         }

@@ -3,7 +3,7 @@
 //! Flat top-level objects (scalar values only) use a direct writer that matches
 //! [`serde_json::to_string`] byte-for-byte. Nested or non-object payloads fall back to Serde.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::sync::Arc;
 
 use serde::Serialize;
@@ -24,19 +24,16 @@ impl PreparedDocument {
 
     /// Encode `value` once. Output is valid JSON by construction (no re-parse on the hot path).
     pub fn from_value(value: &Value, specialized: bool) -> serde_json::Result<Self> {
-        let text = if specialized {
+        if specialized {
             if let Value::Object(map) = value {
-                match prepared_flat_text(map) {
-                    Some(text) => text,
-                    None => serde_json::to_string(value)?,
+                if let Some(text) = prepared_flat_text(map) {
+                    return Ok(Self { text });
                 }
-            } else {
-                encode_compact_json(value, specialized)?
             }
-        } else {
-            encode_compact_json(value, specialized)?
-        };
-        Ok(Self { text: text.into() })
+        }
+        Ok(Self {
+            text: serde_json::to_string(value)?.into(),
+        })
     }
 
     pub fn as_str(&self) -> &str {
@@ -54,7 +51,6 @@ impl PreparedDocument {
 
 thread_local! {
     static FLAT_SCRATCH: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
-    static FLAT_ENCODING: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Whether every value in a JSON object is a scalar (string, number, bool, or null).
@@ -132,25 +128,26 @@ fn try_encode_flat_object(map: &Map<String, Value>) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-fn prepared_flat_text(map: &Map<String, Value>) -> Option<String> {
-    if FLAT_ENCODING.with(Cell::get) {
-        return None;
-    }
-    FLAT_ENCODING.with(|flag| flag.set(true));
-    let encoded = FLAT_SCRATCH.with(|cell| {
-        let mut buf = cell.borrow_mut();
-        if buf.capacity() > 4096 {
+const MAX_FLAT_SCRATCH: usize = 4096;
+
+/// Copy the validated bytes into the immutable shared allocation while the
+/// scratch is borrowed. Keep small buffers for the next publish on this thread.
+/// A nested call uses the ordinary serializer without touching the outer bytes.
+fn prepared_flat_text(map: &Map<String, Value>) -> Option<Arc<str>> {
+    FLAT_SCRATCH.with(|cell| {
+        let mut buf = cell.try_borrow_mut().ok()?;
+        let encoded = if write_flat(map, &mut buf) {
+            std::str::from_utf8(&buf).ok().map(Arc::<str>::from)
+        } else {
+            None
+        };
+        if buf.capacity() > MAX_FLAT_SCRATCH {
             *buf = Vec::new();
         } else {
             buf.clear();
         }
-        if !write_flat(map, &mut buf) {
-            return None;
-        }
-        String::from_utf8(std::mem::take(&mut *buf)).ok()
-    });
-    FLAT_ENCODING.with(|flag| flag.set(false));
-    encoded
+        encoded
+    })
 }
 
 #[cfg(test)]
@@ -246,6 +243,64 @@ mod tests {
         assert!(PreparedDocument::already_validated("{".into()).is_err());
         let ok = PreparedDocument::already_validated(r#"{"a":1}"#.into()).unwrap();
         assert_eq!(ok.as_str(), r#"{"a":1}"#);
+    }
+
+    #[test]
+    fn small_buffers_are_reused_and_large_or_partial_buffers_released() {
+        let sample = json!({"key":"small", "n":42, "s":"λ😀\t\"\\\n"});
+        let retained = PreparedDocument::from_value(&sample, true).unwrap();
+        let storage = || {
+            FLAT_SCRATCH.with(|cell| {
+                let buf = cell.borrow();
+                assert!(buf.is_empty());
+                (buf.as_ptr(), buf.capacity())
+            })
+        };
+        let start = storage();
+        assert!(start.1 > 0 && start.1 <= MAX_FLAT_SCRATCH);
+        for i in 0..32 {
+            assert_parity(&json!({"n":i}));
+            assert_eq!(storage(), start);
+        }
+        let huge = "x".repeat(MAX_FLAT_SCRATCH + 1);
+        assert_parity(&json!({"a":huge}));
+        assert_eq!(storage().1, 0);
+        assert_parity(&json!({"a":huge,"z":[42]}));
+        assert_eq!(storage().1, 0);
+        assert_eq!(retained.as_str(), encode_reference(&sample).unwrap());
+    }
+
+    #[test]
+    fn recursive_preparation_preserves_borrowed_scratch() {
+        FLAT_SCRATCH.with(|cell| {
+            let mut outer = cell.borrow_mut();
+            outer.clear();
+            outer.extend_from_slice(b"unfinished");
+            assert_parity(&json!({"x":true,"limit":u64::MAX}));
+            assert_eq!(&*outer, b"unfinished");
+            outer.clear();
+        });
+        assert_parity(&json!({"x":false}));
+    }
+
+    #[test]
+    fn flat_publish_needs_only_the_returned_shared_allocation_after_warmup() {
+        use crate::filter::tests::allocations_during;
+        let value = json!({"symbol":"SYM1", "account":"ACC1","status":"WORKING",
+            "venue":"XNAS","bid":100.25,"ask":100.27,"qty":123,
+            "id":"123456789:1584","stamp":1234567890123456789_u64});
+        let prepare = || PreparedDocument::from_value(std::hint::black_box(&value), true).unwrap();
+        let expected = encode_reference(&value).unwrap();
+        assert_eq!(prepare().as_str(), expected);
+        let mut samples = Vec::with_capacity(1024);
+        let allocations = allocations_during(|| {
+            for _ in 0..1024 {
+                samples.push(prepare());
+            }
+        });
+        assert!(samples.iter().all(|d| d.as_str() == expected));
+        eprintln!("flat publishes {} allocations {allocations}", samples.len());
+        assert_eq!(allocations, 1024);
     }
 
     #[test]

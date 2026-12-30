@@ -16,7 +16,8 @@ use tokio_tungstenite::tungstenite::Message;
 use crate::latency::LatencyAcc;
 use crate::manifest::{BodyFn, Submitted};
 use crate::prepared::PubFrameBuf;
-use crate::{find_u64, spawn_reader, ws_connect};
+use crate::receipt_audit::{strict_requested, ReceiptAudit};
+use crate::{find_u64, spawn_reader, ws_connect_policy};
 
 static PUBLISHER_CPUS: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
 
@@ -60,6 +61,7 @@ pub(crate) struct PubCfg {
 /// `intended = unsent + sent` and `sent = acked + refused + unresolved`.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct PubResult {
+    pub receipts: ReceiptAudit,
     /// Arrivals the schedule asked for (equal to `sent` without a rate).
     pub intended: u64,
     /// Handed to the connection.
@@ -93,6 +95,7 @@ impl PubResult {
     }
 
     fn add(&mut self, mut r: PubResult) {
+        self.receipts.merge(r.receipts);
         self.intended += r.intended;
         self.sent += r.sent;
         self.acked += r.acked;
@@ -148,6 +151,8 @@ const REPLY_WAIT: Duration = Duration::from_secs(30);
 
 #[derive(Default)]
 struct Replies {
+    issued: AtomicU64,
+    receipts: Mutex<ReceiptAudit>,
     acked: AtomicU64,
     refused: AtomicU64,
     last_ack_ns: AtomicU64,
@@ -189,10 +194,40 @@ fn record_oldest_queue_age(
     acc.record(age_ns);
 }
 
+static BENCH_SPIN: LazyLock<bool> = LazyLock::new(|| {
+    let spin = match std::env::var("VOLTS_BENCH_SPIN").as_deref() {
+        Err(std::env::VarError::NotPresent) | Ok("0") => false,
+        Ok("1") => true,
+        _ => panic!("VOLTS_BENCH_SPIN must be 0 or 1"),
+    };
+    eprintln!(
+        "[pacer] fixed-rate wakeup={}",
+        if spin { "deadline-spin" } else { "stock-sleep" }
+    );
+    spin
+});
+
 fn spawn_pacer(rate: f64, start: Instant, stop: Arc<AtomicBool>, tick: Arc<Notify>) {
     std::thread::spawn(move || {
         if let Some(cpus) = publisher_cpus() {
             let _ = crate::driver::pin_current_thread(cpus);
+        }
+        if *BENCH_SPIN {
+            // Run only on this publisher's dedicated pacer thread. Recompute
+            // the next deadline from the original schedule after each wake.
+            // The sender's unchanged due() accounts for missed arrivals.
+            while !stop.load(Ordering::Relaxed) && Arc::strong_count(&stop) > 1 {
+                let next = due(rate, start.elapsed(), u64::MAX) as f64 / rate;
+                let deadline = Duration::from_secs_f64(next);
+                while start.elapsed() < deadline {
+                    if stop.load(Ordering::Relaxed) || Arc::strong_count(&stop) == 1 {
+                        return;
+                    }
+                    std::hint::spin_loop();
+                }
+                tick.notify_one();
+            }
+            return;
         }
         while !stop.load(Ordering::Relaxed) {
             let next = due(rate, start.elapsed(), u64::MAX) as f64 / rate;
@@ -208,12 +243,16 @@ async fn run_publisher(
     cfg: PubCfg,
     reply_wait: Duration,
     start_barrier: Option<Arc<Barrier>>,
+    shared_tick: Option<Arc<Notify>>,
 ) -> PubResult {
-    let (mut write, read) = ws_connect(&url, "stress-bench-pub").await;
+    let audit = cfg.topic == "bench.ramp";
+    let strict = audit && strict_requested();
+    let (mut write, read) = ws_connect_policy(&url, "stress-bench-pub", strict).await;
     if let Some(barrier) = start_barrier {
         barrier.wait().await;
     }
     let replies = Arc::new(Replies::default());
+    replies.receipts.lock().expect("receipt audit").strict = strict;
     let arrival_ns: Arc<Vec<AtomicU64>> = Arc::new(if cfg.track_ack {
         (0..ACK_RING).map(|_| AtomicU64::new(0)).collect()
     } else {
@@ -223,28 +262,52 @@ async fn run_publisher(
         Arc::new((0..SENT_RING).map(|_| AtomicU64::new(0)).collect());
     let start = Instant::now();
     let start_ns = now_ns();
-    let reader = {
+    let mut reader = {
         let (replies, arrival_ns, track) = (replies.clone(), arrival_ns.clone(), cfg.track_ack);
         let on_close = replies.clone();
+        let mut seen = Vec::new();
         let inner = spawn_reader(read, move |t| {
-            let applied = t.contains("\"op\":\"ACK\"") && t.contains("APPLIED");
+            let (rid, applied) = if audit {
+                let issued = replies.issued.load(Ordering::Acquire);
+                let result = replies
+                    .receipts
+                    .lock()
+                    .expect("receipt audit")
+                    .accept(t, issued, &mut seen);
+                match result {
+                    Ok(Some((n, ok))) => (Some(n), ok),
+                    Ok(None) => return,
+                    Err(()) => {
+                        replies.closed.store(true, Ordering::Release);
+                        replies.credit.notify_one();
+                        return;
+                    }
+                }
+            } else {
+                let applied = t.contains("\"op\":\"ACK\"") && t.contains("APPLIED");
+                if !applied && !t.contains("\"op\":\"ACK\"") && !t.contains("\"op\":\"ERROR\"") {
+                    return;
+                }
+                let rid = (track || !applied)
+                    .then(|| find_u64(t, "\"rid\":"))
+                    .flatten();
+                (rid, applied)
+            };
             if applied {
                 replies
                     .last_ack_ns
                     .store(start.elapsed().as_nanos() as u64, Ordering::Relaxed);
-                if let Some(n) = track.then(|| find_u64(t, "\"rid\":")).flatten() {
+                if let Some(n) = rid.filter(|_| track) {
                     let stamp = arrival_ns[(n as usize) % ACK_RING].load(Ordering::Relaxed);
                     let d = now_ns().saturating_sub(stamp);
                     replies.latency.lock().expect("ack latency").record(d);
                 }
                 replies.acked.fetch_add(1, Ordering::Release);
-            } else if t.contains("\"op\":\"ACK\"") || t.contains("\"op\":\"ERROR\"") {
-                if let Some(n) = find_u64(t, "\"rid\":") {
+            } else {
+                if let Some(n) = rid {
                     replies.refused_ids.lock().expect("refused").push(n);
                 }
                 replies.refused.fetch_add(1, Ordering::Release);
-            } else {
-                return;
             }
             replies.credit.notify_one();
         });
@@ -258,8 +321,10 @@ async fn run_publisher(
     let scheduled = cfg
         .rate
         .map(|r| (r, cfg.total.unwrap_or_else(|| arrivals(r, cfg.duration))));
-    let (tick, stop) = (Arc::new(Notify::new()), Arc::new(AtomicBool::new(false)));
-    if let Some((rate, _)) = scheduled {
+    let dedicated = shared_tick.is_none();
+    let tick = shared_tick.unwrap_or_default();
+    let stop = Arc::new(AtomicBool::new(false));
+    if let (true, Some((rate, _))) = (dedicated, scheduled) {
         spawn_pacer(rate, start, stop.clone(), tick.clone());
     }
 
@@ -327,7 +392,10 @@ async fn run_publisher(
                 arrival_ns[(n as usize) % ACK_RING].store(stamp, Ordering::Relaxed);
             }
             sent_ns[(n as usize) % SENT_RING].store(now, Ordering::Relaxed);
-            let frame = frame_buf.publish_json(n, &cfg.topic, &key_buf, &data_buf);
+            let frame = frame_buf.publish_json(n, &cfg.topic, &key_buf, &data_buf, strict);
+            if audit {
+                replies.issued.store(n + 1, Ordering::Release);
+            }
             let len = frame.len() as u64;
             if write.feed(Message::Text(frame.to_string())).await.is_err() {
                 failed = true;
@@ -361,12 +429,29 @@ async fn run_publisher(
         let _ = tokio::time::timeout(WAKE_RECHECK, replies.credit.notified()).await;
     }
     let _ = write.send(Message::Close(None)).await;
-    reader.abort();
+    if audit {
+        // Let the reader see trailing duplicate replies through the socket close.
+        if !matches!(
+            tokio::time::timeout(Duration::from_secs(2), &mut reader).await,
+            Ok(Ok(()))
+        ) {
+            reader.abort();
+            failed = true;
+        }
+        out.receipts = *replies.receipts.lock().expect("receipt audit");
+    } else {
+        reader.abort();
+    }
     out.intended = scheduled.map_or(out.sent, |(_, total)| total);
     out.acked = replies.acked.load(Ordering::Acquire);
     out.refused = replies.refused.load(Ordering::Acquire);
     out.unresolved = out.sent.saturating_sub(out.acked + out.refused);
-    out.errors = out.refused + out.unresolved + failed as u64;
+    out.errors = out.refused
+        + out.unresolved
+        + failed as u64
+        + out.receipts.invalid_id
+        + out.receipts.duplicate_id
+        + out.receipts.malformed;
     out.ack_secs = (replies.last_ack_ns.load(Ordering::Relaxed) as f64 / 1e9).max(out.send_secs);
     out.ack_lat = std::mem::take(&mut *replies.latency.lock().expect("ack latency"));
     out.submitted = vec![Submitted {
@@ -381,18 +466,145 @@ pub(crate) async fn run_publishers(
     n: usize,
     cfg_for: impl Fn(usize) -> PubCfg,
 ) -> PubResult {
+    LazyLock::force(&BENCH_SPIN);
     let start_barrier = (n > 1).then(|| Arc::new(Barrier::new(n)));
-    let handles: Vec<_> = (0..n)
-        .map(|i| {
+    // Use one wakeup source for a paced cohort. Each publisher retains an
+    // independent credit window, schedule, receipt ledger and Notify permit.
+    let interval = std::env::var("VOLTS_BENCH_PULSE_US")
+        .ok()
+        .and_then(|s| s.parse::<u64>().ok())
+        .filter(|&v| v > 0 && v <= 100);
+    // Explicit loopback experiments only. Group the four paced connections
+    // onto independent single-thread runtimes. Each group shares a clock
+    // while each writer keeps its own deadlines, receipts and credits.
+    let configs: Vec<_> = (0..n).map(cfg_for).collect();
+    if let Some(us) = std::env::var("VOLTS_BENCH_LOCAL_US")
+        .ok()
+        .and_then(|s| s.parse::<u64>().ok())
+        .filter(|us| (1..=100).contains(us) && n == 4 && url.starts_with("ws://127.0.0.1:"))
+    {
+        if configs.iter().all(|c| c.rate.is_some()) {
+            let url = url.to_owned();
+            let shards = std::env::var("VOLTS_BENCH_REACTORS")
+                .ok()
+                .and_then(|s| s.parse::<usize>().ok())
+                .filter(|k| matches!(k, 1 | 2 | 4))
+                .unwrap_or(1);
+            eprintln!("[pacer] {shards} local reactors at {us}us");
+            let mut parts: Vec<Vec<_>> = (0..shards).map(|_| Vec::new()).collect();
+            for (i, cfg) in configs.into_iter().enumerate() {
+                parts[i % shards].push(cfg);
+            }
+            let mut workers = Vec::new();
+            for part in parts {
+                let barrier = start_barrier.clone();
+                let url = url.clone();
+                workers.push(tokio::task::spawn_blocking(move || {
+                    let rt = tokio::runtime::Builder::new_current_thread()
+                        .event_interval(7)
+                        .enable_all()
+                        .build()
+                        .expect("publisher runtime");
+                    rt.block_on(async move {
+                        let mut pulses = Vec::new();
+                        let mut writers = Vec::new();
+                        for cfg in part {
+                            let tick = Arc::new(Notify::new());
+                            pulses.push(tick.clone());
+                            writers.push(tokio::spawn(run_publisher(
+                                url.clone(),
+                                cfg,
+                                REPLY_WAIT,
+                                barrier.clone(),
+                                Some(tick),
+                            )));
+                        }
+                        let clock = tokio::spawn(async move {
+                            let period = Duration::from_micros(us);
+                            let mut next = Instant::now() + period;
+                            loop {
+                                let now = Instant::now();
+                                if now >= next {
+                                    next += period;
+                                    if next <= now {
+                                        next = now + period;
+                                    }
+                                    for tick in &pulses {
+                                        tick.notify_one();
+                                    }
+                                }
+                                tokio::task::yield_now().await;
+                            }
+                        });
+                        let mut out = Vec::new();
+                        for writer in writers {
+                            out.push(writer.await.expect("publisher"));
+                        }
+                        clock.abort();
+                        out
+                    })
+                }));
+            }
+            let mut by_shard = Vec::new();
+            for h in workers {
+                by_shard.push(h.await.expect("publisher worker").into_iter());
+            }
+            let mut total = PubResult::default();
+            for i in 0..n {
+                total.add(by_shard[i % shards].next().expect("publisher ledger"));
+            }
+            return total;
+        }
+    }
+    let mut pulses = Vec::new();
+    let handles: Vec<_> = configs
+        .into_iter()
+        .map(|cfg| {
             let barrier = start_barrier.clone();
+            let tick = interval.filter(|_| cfg.rate.is_some()).map(|_| {
+                let tick = Arc::new(Notify::new());
+                pulses.push(tick.clone());
+                tick
+            });
             tokio::spawn(run_publisher(
                 url.to_string(),
-                cfg_for(i),
+                cfg,
                 REPLY_WAIT,
                 barrier,
+                tick,
             ))
         })
         .collect();
+    if let Some(us) = interval.filter(|_| !pulses.is_empty()) {
+        eprintln!("[pacer] shared wakeup sleep {us}us");
+        std::thread::spawn(move || {
+            if let Some(cpus) = publisher_cpus() {
+                let _ = crate::driver::pin_current_thread(cpus);
+            }
+            #[cfg(target_os = "linux")]
+            if std::env::var("VOLTS_BENCH_PRECISE").as_deref() == Ok("1") {
+                // SAFETY: PR_SET_TIMERSLACK accepts an integer nanosecond
+                // count. No pointers, process-wide settings or privileges.
+                // This thread has no children and exits with the paced step.
+                let rc =
+                    unsafe { libc::prctl(libc::PR_SET_TIMERSLACK, 1usize, 0usize, 0usize, 0usize) };
+                if rc != 0 {
+                    eprintln!(
+                        "[pacer] precision unavailable: {}",
+                        std::io::Error::last_os_error()
+                    );
+                } else {
+                    eprintln!("[pacer] timer slack 1 ns");
+                }
+            }
+            while pulses.iter().any(|t| Arc::strong_count(t) > 1) {
+                std::thread::sleep(Duration::from_micros(us));
+                for t in &pulses {
+                    t.notify_one();
+                }
+            }
+        });
+    }
     let mut total = PubResult::default();
     for h in handles {
         total.add(h.await.expect("publisher"));
@@ -517,6 +729,7 @@ mod tests {
             url,
             cfg(Some(1_000.0), None, 2),
             Duration::from_millis(50),
+            None,
             None,
         )
         .await;

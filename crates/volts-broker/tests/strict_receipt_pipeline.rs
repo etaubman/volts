@@ -55,11 +55,25 @@ async fn idle_drain_flushes_final_pipelined_strict_ack() {
     let broker = Broker::start("idle", 38910, 38911, Some(dir.path()), &[]);
     let (mut ws, _) = connect_async(broker.ws_url()).await.unwrap();
     hello_strict(&mut ws).await;
+    // Start just after a heartbeat. A later heartbeat must not be necessary
+    // to make a completed receipt visible on an otherwise idle socket.
+    tokio::time::timeout(Duration::from_secs(4), async {
+        loop {
+            let t = ws.next().await.unwrap().unwrap().into_text().unwrap();
+            let v: Value = serde_json::from_str(&t).unwrap();
+            if v["op"] == "HEARTBEAT" {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("initial heartbeat");
     publish_durable(&mut ws, "last", "k0", 0).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
     let ack: Value = loop {
-        let t = tokio::time::timeout(Duration::from_secs(10), ws.next())
+        let t = tokio::time::timeout_at(deadline, ws.next())
             .await
-            .expect("timeout")
+            .expect("the final strict ACK must not wait for another heartbeat")
             .unwrap()
             .unwrap()
             .into_text()
@@ -292,4 +306,50 @@ async fn hello_strict(ws: &mut node::Ws) {
 
 async fn publish_durable(ws: &mut node::Ws, rid: &str, key: &str, i: u64) {
     publish_durable_rid(ws, rid, key, i).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn strict_batch_schema_error_cannot_overtake_durable_acks() {
+    let dir = TempDir::new().unwrap();
+    let broker = Broker::start("strict-fifo", 38950, 38951, Some(dir.path()), &[]);
+    let (mut ws, _) = connect_async(broker.ws_url()).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(10), hello_strict(&mut ws))
+        .await
+        .expect("strict handshake");
+
+    // One WebSocket frame forces both barriers in the same inbound turn.
+    // The middle entry omits the mandatory receipt. It must consume no offset.
+    let batch = json!({
+        "op":"BATCH", "rid":"batch",
+        "entries":[
+            {"op":"PUBLISH","rid":"first","topic":"orders","key":"a",
+             "data":{"i":1},"receipt":"DURABLE"},
+            {"op":"PUBLISH","rid":"bad","topic":"orders","key":"b","data":{"i":2}},
+            {"op":"PUBLISH","rid":"last","topic":"orders","key":"c",
+             "data":{"i":3},"receipt":"DURABLE"}
+        ]
+    });
+    node::send(&mut ws, &batch).await;
+    // Read in wire order. Filtering by rid would hide an overtaking reply.
+    let durable = |ack: Value, rid: &str, offset: &str| {
+        assert_eq!(ack["rid"], rid, "{ack}");
+        assert_eq!(ack["op"], "ACK", "{ack}");
+        assert_eq!(ack["level"], "APPLIED", "{ack}");
+        assert_eq!(ack["achieved"], "DURABLE", "{ack}");
+        assert_eq!(ack["offset"], offset, "{ack}");
+    };
+    durable(node::next(&mut ws).await.unwrap(), "first", "1");
+    let error = node::next(&mut ws).await.unwrap();
+    assert_eq!(error["rid"], "bad", "{error}");
+    assert_eq!(error["op"], "ERROR", "{error}");
+    assert_eq!(error["code"], "BAD_SCHEMA", "{error}");
+    assert_eq!(error["retryable"], false, "{error}");
+    durable(node::next(&mut ws).await.unwrap(), "last", "2");
+    let fence = node::next(&mut ws).await.unwrap();
+    assert_eq!(fence["rid"], "batch", "{fence}");
+    assert_eq!(fence["op"], "ACK", "{fence}");
+    assert_eq!(fence["level"], "RECEIVED", "{fence}");
+    assert_eq!(broker.committed("orders"), 2);
+    drop(ws);
+    broker.stop();
 }

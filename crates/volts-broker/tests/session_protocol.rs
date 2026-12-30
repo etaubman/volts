@@ -368,8 +368,12 @@ async fn a_request_about_a_subscription_still_replaying_waits_for_it() {
         json!({"op": "UNSUBSCRIBE", "rid": "u", "sid": "all", "epoch": 1}),
     )
     .await;
-    let seen = read_until(&mut ws, |v| v["rid"] == "u").await;
+    let mut seen = read_until(&mut ws, |v| v["rid"] == "u").await;
+    // Session heartbeats can precede the response after the journal writes.
+    // Keep every other frame so a reply out of order still fails this test.
+    seen.retain(|v| v["op"] != "HEARTBEAT");
     assert_eq!(seen.first().unwrap()["op"], "ACCEPTED", "{seen:?}");
+    assert_eq!(seen[0]["rid"], "s", "{seen:?}");
     assert_eq!(seen.last().unwrap()["op"], "ACK", "{seen:?}");
 }
 
@@ -456,4 +460,193 @@ async fn a_replay_from_disk_answers_requests_between_pages_and_can_be_ended() {
         })
         .collect();
     assert_eq!(offsets, (1..=ENTRIES + 1).collect::<Vec<_>>());
+}
+
+// A single BATCH routes every entry through queue_publish before the final
+// barrier, independent of how the socket segments separate PUBLISH frames.
+async fn check_publish_run_boundary(orders: usize, switch_topic: bool) {
+    let (rt, url) = start(BrokerConfig::default()).await;
+    let mut ws = connect(&url).await;
+    let mut entries: Vec<_> = (1..=orders)
+        .map(|n| publish(&format!("a{n}"), &format!("ka{n}")))
+        .collect();
+    if switch_topic {
+        let mut other = publish("b1", "kb1");
+        other["topic"] = json!("fills");
+        entries.push(other);
+    }
+    let expected = entries.len();
+    send(
+        &mut ws,
+        json!({"op": "BATCH", "rid": "batch", "entries": entries}),
+    )
+    .await;
+    // No subsequent request may rescue a stranded tail. RECEIVED is a fence.
+    let mut replies = tokio::time::timeout(
+        Duration::from_secs(5),
+        read_until(&mut ws, |v| v["rid"] == "batch"),
+    )
+    .await
+    .expect("batch receipt without a follow-up request");
+    replies.retain(|v| v["op"] != "HEARTBEAT");
+    let receipt = replies.pop().expect("batch receipt");
+    assert_eq!(receipt["op"], "ACK", "{receipt}");
+    assert_eq!(receipt["level"], "RECEIVED", "{receipt}");
+    assert_eq!(replies.len(), expected, "entry replies before RECEIVED");
+    for (i, ack) in replies.iter().enumerate() {
+        let (rid, offset) = if i < orders {
+            (format!("a{}", i + 1), i + 1)
+        } else {
+            ("b1".to_string(), 1)
+        };
+        assert_eq!(ack["op"], "ACK", "{ack}");
+        assert_eq!(ack["rid"], rid, "{ack}");
+        assert_eq!(ack["level"], "APPLIED", "{ack}");
+        assert_eq!(ack["offset"], offset.to_string(), "{ack}");
+    }
+    assert_eq!(
+        rt.counters.committed.load(Ordering::Relaxed),
+        expected as u64
+    );
+    for (topic, count) in [("orders", orders), ("fills", usize::from(switch_topic))] {
+        if count > 0 {
+            let engine = rt.topics.existing(Some(topic)).expect("published topic");
+            let guard = engine.read().await;
+            assert_eq!(guard.committed_offset(), count as u64, "{topic}");
+            assert_eq!(guard.sow_len(), count, "{topic}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn publish_run_boundary_65_commits_the_idle_tail() {
+    check_publish_run_boundary(65, false).await;
+}
+
+#[tokio::test]
+async fn publish_run_boundary_65_keeps_the_tail_on_its_original_topic() {
+    check_publish_run_boundary(65, true).await;
+}
+
+#[tokio::test]
+async fn publish_run_boundary_129_commits_after_two_full_runs() {
+    check_publish_run_boundary(129, false).await;
+}
+
+#[tokio::test]
+async fn publish_run_boundary_controls() {
+    for n in [63, 64, 66] {
+        check_publish_run_boundary(n, false).await;
+    }
+}
+
+#[tokio::test]
+async fn publish_run_ready_acks_reach_the_socket_before_a_blocked_topic() {
+    let (rt, url) = start(BrokerConfig::default()).await;
+    let mut ws = connect(&url).await;
+    let fills = rt.topics.engine_for(Some("fills")).await.unwrap();
+    let blocked = fills.write().await;
+    // One frame keeps all entries in the same inbound turn. Entry 65 forces
+    // the first full orders run to commit before the fills run can start.
+    let mut entries: Vec<_> = (1..=65)
+        .map(|n| publish(&format!("a{n}"), &format!("ka{n}")))
+        .collect();
+    let mut other = publish("b1", "kb1");
+    other["topic"] = json!("fills");
+    entries.push(other);
+    send(
+        &mut ws,
+        json!({"op": "BATCH", "rid": "batch", "entries": entries}),
+    )
+    .await;
+
+    let check_applied = |ack: Value, rid: &str, offset: usize| {
+        assert_eq!(ack["op"], "ACK", "{ack}");
+        assert_eq!(ack["rid"], rid, "{ack}");
+        assert_eq!(ack["level"], "APPLIED", "{ack}");
+        assert_eq!(ack["offset"], offset.to_string(), "{ack}");
+    };
+    tokio::time::timeout(Duration::from_secs(3), async {
+        for n in 1..=64 {
+            check_applied(next(&mut ws).await, &format!("a{n}"), n);
+        }
+    })
+    .await
+    .expect("the 64 committed orders must be acknowledged while fills is blocked");
+
+    // The partial orders run may also have flushed on topic change. Neither
+    // the blocked entry nor the batch receipt may precede its commit.
+    let mut tail_seen = false;
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(50);
+    while let Ok(ack) = tokio::time::timeout_at(deadline, next(&mut ws)).await {
+        assert!(!tail_seen, "unexpected reply while fills is blocked {ack}");
+        check_applied(ack, "a65", 65);
+        tail_seen = true;
+    }
+    assert_eq!(blocked.committed_offset(), 0);
+    drop(blocked);
+
+    tokio::time::timeout(Duration::from_secs(3), async {
+        if !tail_seen {
+            check_applied(next(&mut ws).await, "a65", 65);
+        }
+        check_applied(next(&mut ws).await, "b1", 1);
+        let receipt = next(&mut ws).await;
+        assert_eq!(receipt["op"], "ACK", "{receipt}");
+        assert_eq!(receipt["rid"], "batch", "{receipt}");
+        assert_eq!(receipt["level"], "RECEIVED", "{receipt}");
+    })
+    .await
+    .expect("the remaining replies must follow the release of fills");
+    assert_eq!(rt.engine.read().await.committed_offset(), 65);
+    assert_eq!(fills.read().await.committed_offset(), 1);
+}
+
+#[tokio::test]
+async fn strict_mixed_topic_flushes_the_previous_run_before_durable_preflight() {
+    let dir = tempfile::tempdir().unwrap();
+    let (rt, url) = start(BrokerConfig {
+        data_dir: Some(dir.path().to_path_buf()),
+        ..BrokerConfig::default()
+    })
+    .await;
+    let mut ws = open(&url).await;
+    send(
+        &mut ws,
+        json!({"op":"HELLO","rid":"h","versions":[1],"capabilities":["strict_receipt"]}),
+    )
+    .await;
+    assert_eq!(next(&mut ws).await["op"], "WELCOME");
+    let fills = rt.topics.engine_for(Some("fills")).await.unwrap();
+    let blocked = fills.write().await;
+    // A single frame forces the topic switch before the inbound turn ends.
+    let mut a = publish("a", "ka");
+    let mut b = publish("b", "kb");
+    a["receipt"] = json!("DURABLE");
+    b["receipt"] = json!("DURABLE");
+    b["topic"] = json!("fills");
+    send(&mut ws, json!({"op":"BATCH","rid":"batch","entries":[a,b]})).await;
+    let check_ack = |ack: Value, rid: &str| {
+        assert_eq!(ack["op"], "ACK", "{ack}");
+        assert_eq!(ack["rid"], rid, "{ack}");
+        assert_eq!(ack["level"], "APPLIED", "{ack}");
+        assert_eq!(ack["achieved"], "DURABLE", "{ack}");
+        assert_eq!(ack["offset"], "1", "{ack}");
+    };
+    let first = tokio::time::timeout(Duration::from_secs(5), next(&mut ws))
+        .await
+        .expect("orders ACK while the fills preflight is blocked");
+    check_ack(first, "a");
+    assert_eq!(blocked.committed_offset(), 0);
+    drop(blocked);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        check_ack(next(&mut ws).await, "b");
+        let fence = next(&mut ws).await;
+        assert_eq!(fence["rid"], "batch", "{fence}");
+        assert_eq!(fence["level"], "RECEIVED", "{fence}");
+    })
+    .await
+    .expect("fills ACK and batch receipt after releasing fills");
+    assert_eq!(rt.engine.read().await.committed_offset(), 1);
+    assert_eq!(fills.read().await.committed_offset(), 1);
 }

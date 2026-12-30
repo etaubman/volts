@@ -1,6 +1,4 @@
-#[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
-
+use volts_cluster::persist::{ClusterMetadataStore, CLUSTER_METADATA_FILE};
 use volts_cluster::{ClusterMetadata, ClusterSim};
 
 #[test]
@@ -37,23 +35,33 @@ fn begin_empty_target_is_rejected() {
     assert!(err.to_string().contains("empty"));
 }
 
-#[cfg(unix)]
 #[test]
 fn metadata_persist_failure_leaves_joint_state_unchanged() {
     let mut sim = ClusterSim::new_three_node(5).unwrap();
     sim.begin_membership_joint_to(vec![1, 2, 4]).unwrap();
-    let dir = sim
+    let joint = sim.metadata.clone();
+    // A directory at the atomic writer's scratch path blocks File::create
+    // even as root. Block every node so the first write fails in any map order.
+    let stores: Vec<_> = sim
         .nodes
-        .get(&1)
-        .unwrap()
-        .partition_dir
-        .path()
-        .to_path_buf();
-    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+        .values()
+        .map(|node| {
+            let dir = node.partition_dir.path();
+            let scratch = dir.join(format!(".{CLUSTER_METADATA_FILE}.tmp"));
+            std::fs::create_dir(&scratch).unwrap();
+            (
+                ClusterMetadataStore::new(dir.join(CLUSTER_METADATA_FILE)),
+                scratch,
+            )
+        })
+        .collect();
     let err = sim.complete_membership_joint(vec![1, 2, 4]).unwrap_err();
-    assert!(
-        err.to_string().contains("Permission denied") || err.to_string().contains("permission")
-    );
+    assert!(err.is::<std::io::Error>(), "{err:?}");
+    assert_eq!(sim.metadata, joint);
+    for (store, scratch) in &stores {
+        assert_eq!(store.load().unwrap(), joint);
+        std::fs::remove_dir(scratch).unwrap();
+    }
     let ClusterMetadata::V2(meta) = &sim.metadata else {
         panic!()
     };
@@ -62,4 +70,9 @@ fn metadata_persist_failure_leaves_joint_state_unchanged() {
         meta.transition_target.as_deref(),
         Some([1, 2, 4].as_slice())
     );
+    sim.complete_membership_joint(vec![1, 2, 4]).unwrap();
+    assert_ne!(sim.metadata, joint);
+    for (store, _) in stores {
+        assert_eq!(store.load().unwrap(), sim.metadata);
+    }
 }

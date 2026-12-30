@@ -30,6 +30,8 @@ struct RuntimeTuning {
     topic_owner_turn_max_bytes: usize,
     topic_owner_turn_max_hold: Duration,
     topic_owner_post_run_yield: bool,
+    owner_spin: Duration,
+    busy_run_limit: usize,
 }
 
 fn env_truthy_default_true(name: &str) -> bool {
@@ -94,6 +96,14 @@ fn load_runtime_tuning() -> RuntimeTuning {
         topic_owner_turn_max_hold: Duration::from_micros(
             env_u64_positive("VOLTS_TOPIC_OWNER_TURN_MAX_US").unwrap_or(50),
         ),
+        owner_spin: Duration::from_micros(
+            std::env::var("VOLTS_TOPIC_OWNER_SPIN_US")
+                .ok()
+                .and_then(|s| s.parse::<u64>().ok())
+                .unwrap_or(0)
+                .min(32),
+        ),
+        busy_run_limit: env_usize("VOLTS_BUSY_PUBLISH_RUN", 64).min(crate::server::MAX_PUBLISH_RUN),
         topic_owner_post_run_yield: env_truthy_or_default(
             "VOLTS_TOPIC_OWNER_POST_RUN_YIELD",
             bounded_commit_runs,
@@ -195,6 +205,21 @@ pub(crate) fn topic_owner_turn_max_bytes() -> usize {
 /// Max topic-lock hold time on the dedicated owner path.
 pub(crate) fn topic_owner_turn_max_hold() -> Duration {
     with_tuning(|t| t.topic_owner_turn_max_hold)
+}
+
+/// Upper bound for polling after a burst. Never spin on a shared worker.
+pub(crate) fn owner_spin() -> Duration {
+    with_tuning(|t| {
+        if t.dedicated_topic_owner {
+            t.owner_spin
+        } else {
+            Duration::ZERO
+        }
+    })
+}
+
+pub(crate) fn busy_run_limit() -> usize {
+    with_tuning(|t| t.busy_run_limit)
 }
 
 /// Yield the topic owner after a fused drain when the hold budget is exhausted.
@@ -374,5 +399,29 @@ mod tests {
         assert_eq!(ws_ready_prefix_max_bytes(), 4096);
         std::env::remove_var("VOLTS_WS_READY_PREFIX_MAX_FRAMES");
         std::env::remove_var("VOLTS_WS_READY_PREFIX_MAX_BYTES");
+    }
+
+    #[test]
+    fn dedicated_wait_and_publisher_limits_are_bounded() {
+        let _guard = tuning_env_lock();
+        std::env::set_var("VOLTS_DEDICATED_TOPIC_OWNER", "1");
+        std::env::set_var("VOLTS_TOPIC_OWNER_SPIN_US", "5000");
+        std::env::set_var("VOLTS_BUSY_PUBLISH_RUN", "2000");
+        assert_eq!(owner_spin(), Duration::from_micros(32));
+        assert_eq!(busy_run_limit(), crate::server::MAX_PUBLISH_RUN);
+        std::env::set_var("VOLTS_DEDICATED_TOPIC_OWNER", "0");
+        assert_eq!(owner_spin(), Duration::ZERO);
+        std::env::set_var("VOLTS_DEDICATED_TOPIC_OWNER", "1");
+        std::env::set_var("VOLTS_TOPIC_OWNER_SPIN_US", "0");
+        std::env::set_var("VOLTS_BUSY_PUBLISH_RUN", "8");
+        assert_eq!(owner_spin(), Duration::ZERO);
+        assert_eq!(busy_run_limit(), 8);
+        for name in [
+            "VOLTS_DEDICATED_TOPIC_OWNER",
+            "VOLTS_TOPIC_OWNER_SPIN_US",
+            "VOLTS_BUSY_PUBLISH_RUN",
+        ] {
+            std::env::remove_var(name);
+        }
     }
 }

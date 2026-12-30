@@ -93,6 +93,7 @@ impl Default for LogHist {
 pub(crate) struct TailExact {
     pub valid_samples: u64,
     pub over_400us: u64,
+    pub over_150us: u64,
 }
 
 /// Subscriber delivery latency above this threshold (nanoseconds) counts against p99≤400 µs.
@@ -101,6 +102,9 @@ pub(crate) const TAIL_THRESHOLD_NS: u64 = 400_000;
 impl TailExact {
     pub fn record_sample(&mut self, ns: u64) {
         self.valid_samples += 1;
+        if ns > 150_000 {
+            self.over_150us += 1;
+        }
         if ns > TAIL_THRESHOLD_NS {
             self.over_400us += 1;
         }
@@ -109,6 +113,7 @@ impl TailExact {
     pub fn merge(&mut self, other: Self) {
         self.valid_samples += other.valid_samples;
         self.over_400us += other.over_400us;
+        self.over_150us += other.over_150us;
     }
 }
 
@@ -124,7 +129,23 @@ pub(crate) struct LatencyAcc {
 
 const EXACT_CAP: usize = 2_000_000;
 
+// Keep the default lookup on every sample. Cache only when explicitly enabled.
+static CACHED_CAPTURE: std::sync::LazyLock<Option<bool>> =
+    std::sync::LazyLock::new(|| match std::env::var("VOLTS_BENCH_CACHE_LAT").as_deref() {
+        Ok("1") => Some(read_capture_flag()),
+        Ok("0") | Err(std::env::VarError::NotPresent) => None,
+        _ => panic!("VOLTS_BENCH_CACHE_LAT must be 0 or 1"),
+    });
+
+pub(crate) fn capture_flag_cached() -> bool {
+    CACHED_CAPTURE.is_some()
+}
+
 fn capture_enabled() -> bool {
+    (*CACHED_CAPTURE).unwrap_or_else(read_capture_flag)
+}
+
+fn read_capture_flag() -> bool {
     std::env::var("VOLTS_BENCH_CAPTURE_LAT")
         .ok()
         .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))

@@ -84,51 +84,83 @@ impl Ack {
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
     }
 
-    /// Exact UTF-8 length of [`Self::write_json`] when `rid` satisfies [`Self::rid_fits_unescaped`].
-    pub(crate) fn plain_json_len(self, rid: &str) -> usize {
-        debug_assert!(Self::rid_fits_unescaped(rid));
-        const PREFIX: &[u8] = b"{\"achieved\":\"";
-        const AFTER_ACHIEVED: &[u8] = b"\",";
-        const DUPLICATE: &[u8] = b"\"duplicate\":true,";
-        const BEFORE_LEVEL: &[u8] = b"\"level\":\"";
-        const BEFORE_OFFSET: &[u8] = b"\",\"offset\":\"";
-        const BEFORE_RID: &[u8] = b"\",\"op\":\"ACK\",\"rid\":";
-        const QUOTED_RID_OVERHEAD: usize = 2;
+    /// Borrow the RID and stack-local digits for exactly one frame.
+    pub(crate) fn prepare_json<'a>(
+        self,
+        rid: &'a str,
+        digits: &'a mut itoa::Buffer,
+    ) -> AckJson<'a> {
+        AckJson {
+            rid,
+            plain: Self::rid_fits_unescaped(rid),
+            offset: digits.format(self.offset),
+            achieved: self.achieved.wire_name(),
+            level: self.level.as_str(),
+            duplicate: self.duplicate,
+        }
+    }
+}
 
-        let offset_len = itoa::Buffer::new().format(self.offset).len();
-        PREFIX.len()
-            + self.achieved.wire_name().len()
-            + AFTER_ACHIEVED.len()
-            + if self.duplicate { DUPLICATE.len() } else { 0 }
-            + BEFORE_LEVEL.len()
-            + self.level.as_str().len()
-            + BEFORE_OFFSET.len()
-            + offset_len
-            + BEFORE_RID.len()
-            + QUOTED_RID_OVERHEAD
-            + rid.len()
-            + 1
+pub(crate) struct AckJson<'a> {
+    rid: &'a str,
+    plain: bool,
+    offset: &'a str,
+    achieved: &'static str,
+    level: &'static str,
+    duplicate: bool,
+}
+
+impl AckJson<'_> {
+    const PREFIX: &'static [u8] = b"{\"achieved\":\"";
+    const AFTER_ACHIEVED: &'static [u8] = b"\",";
+    const DUPLICATE: &'static [u8] = b"\"duplicate\":true,";
+    const BEFORE_LEVEL: &'static [u8] = b"\"level\":\"";
+    const BEFORE_OFFSET: &'static [u8] = b"\",\"offset\":\"";
+    const BEFORE_RID: &'static [u8] = b"\",\"op\":\"ACK\",\"rid\":";
+
+    /// Escaped RIDs go through the session's scratch buffer to get their encoded length.
+    pub(crate) fn plain_len(&self) -> Option<usize> {
+        if !self.plain {
+            return None;
+        }
+        Some(
+            Self::PREFIX.len()
+                + self.achieved.len()
+                + Self::AFTER_ACHIEVED.len()
+                + if self.duplicate {
+                    Self::DUPLICATE.len()
+                } else {
+                    0
+                }
+                + Self::BEFORE_LEVEL.len()
+                + self.level.len()
+                + Self::BEFORE_OFFSET.len()
+                + self.offset.len()
+                + Self::BEFORE_RID.len()
+                + self.rid.len()
+                + 3,
+        ) // RID quotes and the closing brace
     }
 
-    /// Append the `ACK` frame for request `rid`: the bytes of [`Self::to_value`] encoded.
-    pub(crate) fn write_json(self, rid: &str, out: &mut Vec<u8>) {
-        out.extend_from_slice(b"{\"achieved\":\"");
-        out.extend_from_slice(self.achieved.wire_name().as_bytes());
-        out.extend_from_slice(b"\",");
+    /// Match the field order and escaping of the encoded Ack::to_value.
+    pub(crate) fn write_json(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(Self::PREFIX);
+        out.extend_from_slice(self.achieved.as_bytes());
+        out.extend_from_slice(Self::AFTER_ACHIEVED);
         if self.duplicate {
-            out.extend_from_slice(b"\"duplicate\":true,");
+            out.extend_from_slice(Self::DUPLICATE);
         }
-        out.extend_from_slice(b"\"level\":\"");
-        out.extend_from_slice(self.level.as_str().as_bytes());
-        out.extend_from_slice(b"\",\"offset\":\"");
-        out.extend_from_slice(itoa::Buffer::new().format(self.offset).as_bytes());
-        out.extend_from_slice(b"\",\"op\":\"ACK\",\"rid\":");
-        if Self::rid_fits_unescaped(rid) {
+        out.extend_from_slice(Self::BEFORE_LEVEL);
+        out.extend_from_slice(self.level.as_bytes());
+        out.extend_from_slice(Self::BEFORE_OFFSET);
+        out.extend_from_slice(self.offset.as_bytes());
+        out.extend_from_slice(Self::BEFORE_RID);
+        if self.plain {
             out.push(b'"');
-            out.extend_from_slice(rid.as_bytes());
+            out.extend_from_slice(self.rid.as_bytes());
             out.push(b'"');
         } else {
-            let _ = serde_json::to_writer(&mut *out, rid);
+            let _ = serde_json::to_writer(&mut *out, self.rid);
         }
         out.push(b'}');
     }
@@ -143,6 +175,7 @@ mod tests {
         let rids = [
             "",
             "42",
+            "a_Z-0.9",
             "quote\" back\\slash /",
             "tab\t nl\n nul\u{0} esc\u{1b} del\u{7f}",
             "h\u{e9}llo \u{65e5}\u{672c} \u{1f680} \u{2028}",
@@ -158,12 +191,15 @@ mod tests {
                     .chain([duplicate])
                 {
                     out.clear();
-                    ack.write_json(rid, &mut out);
+                    let mut digits = itoa::Buffer::new();
+                    let prepared = ack.prepare_json(rid, &mut digits);
+                    prepared.write_json(&mut out);
                     let value = serde_json::to_vec(&ack.to_value(rid)).unwrap();
                     assert_eq!(out, value);
-                    if Ack::rid_fits_unescaped(rid) {
-                        assert_eq!(ack.plain_json_len(rid), out.len());
-                    }
+                    assert_eq!(
+                        prepared.plain_len(),
+                        Ack::rid_fits_unescaped(rid).then_some(out.len())
+                    );
                 }
             }
         }

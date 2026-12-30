@@ -16,6 +16,10 @@
 //! groups, case ids, `prefix*` patterns and the pre-expansion names (`sow`, `slow`, `replay`,
 //! `conflation`, ...).
 
+// Use the same allocator as the broker for socket buffers and cross-task frees.
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::TcpStream as StdTcpStream;
@@ -36,6 +40,7 @@ use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::WebSocketStream;
 
+mod batch_socket;
 mod cases_data;
 mod cases_ha;
 mod cases_stream;
@@ -47,6 +52,7 @@ mod manifest;
 mod prepared;
 mod publisher;
 mod publisher_credit;
+mod receipt_audit;
 mod replay_client;
 mod scoreboard;
 mod suite;
@@ -69,8 +75,8 @@ trait Io: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send {}
 impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send> Io for T {}
 
 type Ws = WebSocketStream<Box<dyn Io>>;
-pub(crate) type WsWrite = SplitSink<Ws, Message>;
-pub(crate) type WsRead = SplitStream<Ws>;
+pub(crate) type WsWrite = SplitSink<batch_socket::Socket, Message>;
+pub(crate) type WsRead = SplitStream<batch_socket::Socket>;
 
 #[derive(Parser, Debug, Clone)]
 #[command(name = "volts_stress_bench", about = "Volts broker stress benchmark")]
@@ -267,11 +273,27 @@ struct Broker {
     spec: BrokerSpec,
 }
 
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .and_then(|l| l.local_addr())
-        .map(|a| a.port())
-        .unwrap_or(19_000)
+// Ask the kernel for two distinct ports and hold both until just before
+// spawn. Releasing the first listener before the second bind can hand the
+// same port back. The broker must still bind them after the handoff.
+fn reserve_ports() -> std::io::Result<[std::net::TcpListener; 2]> {
+    Ok([
+        std::net::TcpListener::bind("127.0.0.1:0")?,
+        std::net::TcpListener::bind("127.0.0.1:0")?,
+    ])
+}
+
+#[test]
+fn broker_ports_are_distinct_and_reserved_until_handoff() {
+    let ports = reserve_ports().unwrap();
+    let ws = ports[0].local_addr().unwrap();
+    let admin = ports[1].local_addr().unwrap();
+    assert_ne!(ws, admin);
+    for addr in [ws, admin] {
+        assert!(addr.ip().is_loopback());
+        assert_ne!(addr.port(), 0);
+        assert!(std::net::TcpListener::bind(addr).is_err());
+    }
 }
 
 fn bench_tmp_dir(tag: &str) -> PathBuf {
@@ -304,24 +326,36 @@ impl Broker {
         extra_args: Vec<String>,
         tls: bool,
     ) -> Self {
+        // Keep load-generator scheduling independent of the child broker.
+        // Explicit per-scenario settings still take precedence.
+        let mut extra_env = extra_env;
+        if let Ok(value) = std::env::var("VOLTS_BENCH_BROKER_WORKERS") {
+            let workers = value.parse::<usize>().expect("broker worker count");
+            assert!(workers > 0, "broker worker count must be positive");
+            if !extra_env.iter().any(|(k, _)| k == "TOKIO_WORKER_THREADS") {
+                extra_env.push(("TOKIO_WORKER_THREADS".into(), workers.to_string()));
+            }
+        }
+        let ports = reserve_ports().expect("reserve broker loopback ports");
         let spec = BrokerSpec {
             exe: exe.to_path_buf(),
-            ws_port: free_port(),
-            admin_port: free_port(),
+            ws_port: ports[0].local_addr().expect("WebSocket address").port(),
+            admin_port: ports[1].local_addr().expect("admin address").port(),
             data_dir,
             memory_profile: memory_profile.to_string(),
             extra_env,
             extra_args,
         };
+        drop(ports);
         let child = spec.launch();
         let scheme = if tls { "wss" } else { "ws" };
-        let b = Self {
+        let mut b = Self {
             child,
             ws_url: format!("{scheme}://127.0.0.1:{}/v1/ws", spec.ws_port),
             admin: format!("127.0.0.1:{}", spec.admin_port),
             spec,
         };
-        b.spec.wait_ready();
+        b.spec.wait_ready(&mut b.child);
         b
     }
 
@@ -339,7 +373,7 @@ impl Broker {
     fn restart(&mut self) -> Duration {
         let start = Instant::now();
         self.child = self.spec.launch();
-        self.spec.wait_ready();
+        self.spec.wait_ready(&mut self.child);
         start.elapsed()
     }
 
@@ -354,7 +388,7 @@ impl Broker {
         let _ = self.child.wait();
         let start = Instant::now();
         self.child = self.spec.launch();
-        self.spec.wait_ready();
+        self.spec.wait_ready(&mut self.child);
         start.elapsed()
     }
 
@@ -404,14 +438,20 @@ impl BrokerSpec {
         }
         record_launch(pinned, &self.extra_env, &args);
         cmd.stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(Stdio::inherit())
             .spawn()
             .expect("spawn volts-broker")
     }
 
-    fn wait_ready(&self) {
+    fn wait_ready(&self, child: &mut Child) {
         let start = Instant::now();
         while start.elapsed() < Duration::from_secs(30) {
+            if let Some(status) = child.try_wait().expect("query broker process") {
+                panic!(
+                    "volts-broker exited before readiness ({status}, ws={}, admin={})",
+                    self.ws_port, self.admin_port
+                );
+            }
             if StdTcpStream::connect(("127.0.0.1", self.ws_port)).is_ok()
                 && StdTcpStream::connect(("127.0.0.1", self.admin_port)).is_ok()
             {
@@ -419,7 +459,12 @@ impl BrokerSpec {
             }
             std::thread::sleep(Duration::from_millis(5));
         }
-        panic!("volts-broker did not become ready");
+        panic!(
+            "volts-broker did not become ready in 30s (pid={}, ws={}, admin={})",
+            child.id(),
+            self.ws_port,
+            self.admin_port
+        );
     }
 }
 
@@ -635,9 +680,16 @@ async fn ws_open(url: &str) -> Result<Ws, String> {
 }
 
 async fn ws_connect(url: &str, client: &str) -> (WsWrite, WsRead) {
+    ws_connect_policy(url, client, false).await
+}
+
+async fn ws_connect_policy(url: &str, client: &str, strict: bool) -> (WsWrite, WsRead) {
     let ws = ws_open(url).await.expect("ws connect");
-    let (mut write, mut read) = ws.split();
+    let (mut write, mut read) = batch_socket::Socket::new(ws, url, client).split();
     let mut hello = json!({"op":"HELLO","rid":"h","versions":[1],"client":client,"capabilities":["snapshot","progress"]});
+    if strict {
+        hello["capabilities"] = json!(["snapshot", "progress", "strict_receipt"]);
+    }
     if let Some(token) = endpoint(url).token {
         hello["token"] = json!(token);
     }
@@ -649,6 +701,18 @@ async fn ws_connect(url: &str, client: &str) -> (WsWrite, WsRead) {
         let msg = read.next().await.expect("welcome").expect("welcome frame");
         if let Message::Text(t) = msg {
             if t.contains("WELCOME") {
+                if strict {
+                    let v: Value = serde_json::from_str(&t).expect("strict WELCOME JSON");
+                    assert!(
+                        v["op"] == "WELCOME"
+                            && v["version"] == 1
+                            && v["rid"] == "h"
+                            && v["capabilities"].as_array().is_some_and(|caps| {
+                                caps.iter().any(|c| c.as_str() == Some("strict_receipt"))
+                            }),
+                        "strict_receipt capability missing in WELCOME"
+                    );
+                }
                 break;
             }
             if t.contains("\"ERROR\"") {
@@ -686,6 +750,20 @@ pub(crate) async fn subscribe(
     extra: Value,
     on_frame: &mut (dyn FnMut(String) + Send),
 ) -> SnapshotStats {
+    subscribe_inner::<false>(write, read, sid, topic, filter, extra, on_frame).await
+}
+
+// Only replay_from stores and rechecks every buffered entry after the end marker.
+// Other consumers keep their original synchronous classification semantics.
+async fn subscribe_inner<const AUDIT_REPLAY: bool>(
+    write: &mut WsWrite,
+    read: &mut WsRead,
+    sid: &str,
+    topic: &str,
+    filter: Option<&str>,
+    extra: Value,
+    on_frame: &mut (dyn FnMut(String) + Send),
+) -> SnapshotStats {
     let boundary = boundary_from_subscribe_extra(&extra);
     let mut sub = json!({"op":"SUBSCRIBE","rid":format!("s-{sid}"),"sid":sid,"topic":topic,"mode":"SOW_AND_DELTAS"});
     if let Some(f) = filter {
@@ -696,6 +774,14 @@ pub(crate) async fn subscribe(
             sub[k] = v;
         }
     }
+    let prefix = if AUDIT_REPLAY && boundary == ReplayBoundaryKind::Replay {
+        Some(format!(
+            r#"{{"op":"UPSERT","sid":{},"epoch":"#,
+            serde_json::to_string(sid).unwrap()
+        ))
+    } else {
+        None
+    };
     let start = Instant::now();
     write
         .send(Message::Text(sub.to_string()))
@@ -707,13 +793,30 @@ pub(crate) async fn subscribe(
         ReplayBoundaryKind::Replay => "REPLAY_END",
     };
     loop {
-        let next = tokio::time::timeout(Duration::from_secs(60), read.next()).await;
+        // Poll buffered messages once before arming the inactivity timeout.
+        // When the socket would block, await the same read with its deadline.
+        let mut receive = read.next();
+        let next = if AUDIT_REPLAY {
+            match futures_util::poll!(&mut receive) {
+                std::task::Poll::Ready(result) => Ok(result),
+                std::task::Poll::Pending => {
+                    tokio::time::timeout(Duration::from_secs(60), receive).await
+                }
+            }
+        } else {
+            tokio::time::timeout(Duration::from_secs(60), receive).await
+        };
         let Ok(Some(Ok(msg))) = next else {
             stats.error = Some(format!("timeout waiting for {end_label}"));
             break;
         };
         let Message::Text(t) = msg else { continue };
         stats.total_bytes += t.len() as u64;
+        if prefix.as_ref().is_some_and(|key| t.starts_with(key)) {
+            stats.replay_frames += 1;
+            on_frame(t);
+            continue;
+        }
         match classify_subscribe_frame(boundary, sid, t) {
             SubscribeFrame::Skip | SubscribeFrame::Heartbeat => {}
             SubscribeFrame::Error(e) => {
@@ -758,6 +861,88 @@ where
 // Scenario: step-ramp breakpoint
 // ---------------------------------------------------------------------------
 
+// Read only the spawned broker, after the case and its RSS sample.
+fn save_bench_metrics(cli: &Cli, broker: &Broker, id: &str, topic: &str) {
+    let Some(dir) = std::env::var_os("VOLTS_BENCH_METRICS_DIR").filter(|v| !v.is_empty()) else {
+        return;
+    };
+    fn pick(src: &Value, keys: &str) -> Value {
+        let mut out = json!({});
+        for k in keys.split_whitespace() {
+            out[k] = src[k].clone();
+        }
+        out
+    }
+    let m = broker.metrics();
+    let stats = http_get_json(&broker.admin, &format!("/admin/v1/stats?topic={topic}"))
+        .unwrap_or(Value::Null);
+    let diag = http_get_json(&broker.admin, "/admin/v1/diagnostics").unwrap_or(Value::Null);
+    let t = &stats["topics"][0];
+    let d = &t["durable"];
+    let sync = &d["walSync"];
+    let mut metrics = pick(
+        &m,
+        "received rejected deduplicated committed eligible enqueued \
+        transmitted expired evicted slow_clients snapshot_overruns wal checkpoints \
+        checkpoint_failures egress egress_after_close_refused direct_single_reader",
+    );
+    metrics["instrumentation"] = pick(&m["instrumentation"], "queues");
+    let mut state = pick(
+        t,
+        "committedOffset sowRecords sowKeyCap replayWindow held subscriptionCount",
+    );
+    state["durable"] = Value::Null;
+    if d.is_object() {
+        let mut lane = pick(
+            d,
+            "walSegments walBytes walEarliestOffset checkpointOffset \
+            uncheckpointedEntries msSinceCheckpoint",
+        );
+        lane["walSync"] = pick(
+            sync,
+            "appendedThrough writtenThrough submittedThrough \
+            syncedThrough inFlight oldestUnsyncedMs inlineSyncs backgroundSyncs syncFailures",
+        );
+        lane["walSync"]["isFenced"] = json!(sync.get("fenced").map(|v| !v.is_null()));
+        state["durable"] = lane;
+    }
+    let complete = m["instrumentation"]["queues"]["enqueue_rejected"].is_u64()
+        && t["topic"].as_str() == Some(topic)
+        && t["committedOffset"].is_u64()
+        && diag["topicOwnerWorkGrouping"].is_object()
+        && (broker.spec.data_dir.is_none() || sync["syncedThrough"].is_u64());
+    let payload = json!({
+        "case": id, "brokerPid": broker.pid(), "topic": topic, "complete": complete,
+        "metrics": metrics, "topicStats": state, "slowClientDefault": stats["slowClientDefault"],
+        "diagnostics": pick(&diag, "topicOwnerWorkGrouping"),
+    });
+    let stem = cli
+        .json
+        .as_deref()
+        .and_then(Path::file_stem)
+        .and_then(|s| s.to_str())
+        .unwrap_or(cli.label.as_str());
+    let stem: String = stem
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || "-_.".contains(c) {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let path = PathBuf::from(dir).join(format!("{stem}.{id}.metrics.json"));
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .unwrap_or_else(|e| panic!("cannot create {}: {e}", path.display()));
+    serde_json::to_writer_pretty(&mut file, &payload).expect("write benchmark counters");
+    writeln!(file).expect("finish benchmark counters");
+    eprintln!("[metrics] {} complete={complete}", path.display());
+}
+
 async fn run_ramp(
     cli: &Cli,
     exe: &Path,
@@ -772,29 +957,79 @@ async fn run_ramp(
             if !keep(mode, subs) {
                 continue;
             }
+            let strict = receipt_audit::strict_requested();
+            assert!(
+                !strict || mode == "durable",
+                "VOLTS_BENCH_STRICT=1 requires --modes durable"
+            );
             let data_dir = (mode == "durable").then(|| bench_tmp_dir("ramp"));
             let broker = Broker::spawn(exe, &cli.memory_profile, data_dir, vec![]);
             let topic = "bench.ramp";
             let mut sinks = Vec::new();
             let mut readers = Vec::new();
+            // Open the socket on its owning reactor. Keep abort + join at
+            // teardown so an early EOF is still a failed workload.
+            let count = std::env::var("VOLTS_BENCH_READ_LOOPS")
+                .ok()
+                .and_then(|s| s.parse::<usize>().ok())
+                .unwrap_or(0)
+                .min(10)
+                .min(subs);
+            let mut loops = Vec::new();
+            for _ in 0..count {
+                let (ready, started) = tokio::sync::oneshot::channel();
+                let (stop, mut shutdown) = tokio::sync::oneshot::channel();
+                let thread = tokio::task::spawn_blocking(move || {
+                    let rt = tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .event_interval(7)
+                        .build()
+                        .expect("reader reactor");
+                    rt.block_on(async move {
+                        let _ = ready.send(tokio::runtime::Handle::current());
+                        loop {
+                            tokio::select! {
+                                _ = &mut shutdown => break,
+                                _ = tokio::task::yield_now() => {},
+                            }
+                        }
+                    });
+                });
+                loops.push((started.await.expect("reader runtime"), stop, thread));
+            }
+            eprintln!("[receiver] {} dedicated read loops", loops.len());
             for s in 0..subs {
-                let (mut w, mut r) = ws_connect(&broker.ws_url, "stress-bench-sub").await;
-                let _ = subscribe(
-                    &mut w,
-                    &mut r,
-                    &format!("ramp-{s}"),
-                    topic,
-                    None,
-                    Value::Null,
-                    &mut |_| {},
-                )
-                .await;
+                let rt = if loops.is_empty() {
+                    tokio::runtime::Handle::current()
+                } else {
+                    loops[s % count].0.clone()
+                };
+                let url = broker.ws_url.clone();
                 let sink = Arc::new(LatSink::default());
                 let sink2 = sink.clone();
-                readers.push((w, spawn_reader(r, move |t| sink2.record(t))));
+                let (ready, started) = tokio::sync::oneshot::channel();
+                let reader = rt.spawn(async move {
+                    let (mut w, mut r) = ws_connect(&url, "stress-bench-sub").await;
+                    let sub = subscribe(
+                        &mut w,
+                        &mut r,
+                        &format!("ramp-{s}"),
+                        topic,
+                        None,
+                        Value::Null,
+                        &mut |_| {},
+                    )
+                    .await;
+                    assert!(sub.error.is_none(), "{:?}", sub.error);
+                    let ws = w.reunite(r).expect("matching ramp socket halves");
+                    let _ = ready.send(());
+                    ws.drain(&sink2).await
+                });
+                started.await.expect("subscriber ready");
+                readers.push(reader);
                 sinks.push(sink);
             }
-            eprintln!("[ramp] mode={mode} subs={subs}");
+            eprintln!("[ramp] mode={mode} subs={subs} strict={strict} receipt audit enabled");
             let mut results = Vec::new();
             let mut audit_failures = Vec::new();
             if !cli.quick {
@@ -842,6 +1077,7 @@ async fn run_ramp(
                     worst_reader,
                     tail,
                     worst_reader_tail,
+                    worst_reader_tail_150,
                     reader_tails,
                     drain_secs,
                     drain_debt,
@@ -854,9 +1090,23 @@ async fn run_ramp(
                 if let Some(why) = verdict.failure() {
                     audit_failures.push(format!("ramp step {step_id}: subscribers {why}"));
                 }
+                if res.acked == 0
+                    || res.acked != res.sent
+                    || res.sent != res.intended
+                    || res.acked != res.receipts.valid()
+                    || (strict && res.receipts.durable != res.acked)
+                    || (mode == "volatile" && res.receipts.applied != res.acked)
+                    || res.errors != 0
+                {
+                    audit_failures.push(format!(
+                        "ramp step {step_id}: intended={} submitted={} acked={} refused={} unresolved={} errors={} audit={:?}",
+                        res.intended, res.sent, res.acked, res.refused, res.unresolved, res.errors, res.receipts
+                    ));
+                }
                 let send_lag = latency_pct(&res.send_lag);
                 let scheduled_to_ack = latency_pct(&res.ack_lat);
                 let mut step = LoadStep {
+                    receipt_audit: res.receipts,
                     offered: if rate == 0 {
                         "max".into()
                     } else {
@@ -892,6 +1142,18 @@ async fn run_ramp(
                     mismatched: verdict.mismatched(),
                     drain_debt,
                     valid_samples: tail.valid_samples,
+                    over_150us: tail.over_150us,
+                    p99_le_150us_exact: scoreboard::p99_le_150us_exact(
+                        tail.valid_samples,
+                        tail.over_150us,
+                    ),
+                    worst_reader_valid_samples_150us: worst_reader_tail_150.valid_samples,
+                    worst_reader_over_150us: worst_reader_tail_150.over_150us,
+                    worst_reader_p99_le_150us_exact: scoreboard::p99_le_150us_exact(
+                        worst_reader_tail_150.valid_samples,
+                        worst_reader_tail_150.over_150us,
+                    ),
+                    capture_flag_cached: latency::capture_flag_cached(),
                     over_400us: tail.over_400us,
                     p99_le_400us_exact: scoreboard::p99_le_400us_exact(
                         tail.valid_samples,
@@ -916,14 +1178,24 @@ async fn run_ramp(
                 results.push(step);
                 tokio::time::sleep(Duration::from_millis(300)).await;
             }
-            for (w, h) in readers {
-                drop(w);
+            for h in readers {
                 h.abort();
+                match h.await {
+                    Err(e) if e.is_cancelled() => {}
+                    other => {
+                        audit_failures.push(format!("reader stopped before teardown: {other:?}"))
+                    }
+                }
+            }
+            for (_, stop, thread) in loops {
+                let _ = stop.send(());
+                thread.await.expect("reader reactor shutdown");
             }
             let mut analyzed = analyze_ramp(mode, subs, results);
             analyzed.audit_failures.extend(audit_failures);
             analyzed.peak_rss_mb = broker.peak_rss_mb();
             out.push(analyzed);
+            save_bench_metrics(cli, &broker, &format!("ramp.{mode}.{subs}sub"), topic);
         }
     }
     out
@@ -1042,6 +1314,8 @@ struct ReplayCheck {
     ms: f64,
     /// SUBSCRIBE -> `REPLAY_END` (excludes the live-tail drain counted in `ms`).
     replay_end_ms: f64,
+    /// Includes envelope, cut, ledger and ordering checks, before the quiet-tail probe.
+    validated_ms: f64,
     #[serde(rename = "preEndFrames")]
     pre_end_frames: u64,
     #[serde(rename = "postEndFrames")]
@@ -1094,6 +1368,39 @@ fn finish_replay_check(
     check
 }
 
+fn valid_replay_envelope(frame: &str, sid: &str) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Envelope<'a> {
+        #[serde(borrow)]
+        op: std::borrow::Cow<'a, str>,
+        #[serde(borrow)]
+        sid: std::borrow::Cow<'a, str>,
+    }
+    serde_json::from_str::<Envelope<'_>>(frame)
+        .is_ok_and(|e| e.sid == sid && matches!(e.op.as_ref(), "UPSERT" | "REMOVE"))
+}
+
+#[test]
+fn replay_envelope_is_checked_even_for_canonical_prefix() {
+    assert!(valid_replay_envelope(
+        r#"{"op":"UPSERT","sid":"a","epoch":1,"data":{"sid":"x"}}"#,
+        "a"
+    ));
+    assert!(valid_replay_envelope(
+        r#"{"sid":"\u0061","op":"REMOVE"}"#,
+        "a"
+    ));
+    for bad in [
+        r#"{"op":"UPSERT","sid":"a","epoch":1,"sid":"b"}"#,
+        r#"{"op":"UPSERT","sid":"a","epoch":1,"op":"ERROR"}"#,
+        r#"{"op":"UPSERT","sid":"a","epoch":1,"data":}"#,
+        r#"{"op":"UPSERT","sid":"wrong","epoch":1}"#,
+        r#"{"op":"REPLAY_END","sid":"a"}"#,
+    ] {
+        assert!(!valid_replay_envelope(bad, "a"));
+    }
+}
+
 /// Subscribe with `spec` (e.g. `{"bookmark": "EPOCH"}`) and audit the replayed offsets
 /// against `(expected_from, log.len()]`, and each entry's value against `log`, the digest of
 /// what was published at every offset from 1.
@@ -1110,7 +1417,7 @@ async fn replay_from(
     let (mut w, mut r) = ws_connect(url, "stress-bench-replay").await;
     let mut entries = Vec::with_capacity(expected as usize);
     let start = Instant::now();
-    let snap = subscribe(
+    let snap = subscribe_inner::<true>(
         &mut w,
         &mut r,
         sid,
@@ -1131,9 +1438,18 @@ async fn replay_from(
         error: snap.error.clone(),
         ..Default::default()
     };
+    if check.error.is_none()
+        && entries
+            .iter()
+            .any(|frame| !valid_replay_envelope(frame, sid))
+    {
+        check.error = Some("invalid replay data frame or subscription identity".into());
+    }
     if check.error.is_some() {
+        check = finish_replay_check(check, &entries, expected_from, expected_to, log);
         check.ms = start.elapsed().as_secs_f64() * 1e3;
-        return finish_replay_check(check, &entries, expected_from, expected_to, log);
+        check.validated_ms = check.ms;
+        return check;
     }
     if snap.rows > 0 && snap.replay_frames == 0 {
         check.error = Some(format!(
@@ -1155,6 +1471,8 @@ async fn replay_from(
     } else {
         check.error = Some("replay finished without REPLAY_END".into());
     }
+    check = finish_replay_check(check, &entries, expected_from, expected_to, log);
+    check.validated_ms = start.elapsed().as_secs_f64() * 1e3;
     let quiescent = true;
     let deadline = Instant::now() + Duration::from_millis(300);
     while Instant::now() < deadline && check.error.is_none() {
@@ -1179,11 +1497,15 @@ async fn replay_from(
                 }
             },
             Ok(Some(Ok(_))) => {}
+            Ok(Some(Err(err))) => {
+                check.error = Some(format!("post-REPLAY_END read failed: {err}"));
+                break;
+            }
             _ => break,
         }
     }
     check.ms = start.elapsed().as_secs_f64() * 1e3;
-    finish_replay_check(check, &entries, expected_from, expected_to, log)
+    check
 }
 
 pub(crate) use trading_floor::run_trading_floor;
@@ -1972,6 +2294,12 @@ async fn main() {
         argv: std::env::args().collect(),
     });
     env["publisherCredit"] = cli.publisher_credit().into_json();
+    env["rampReceiptAudit"] = json!({
+        "enabled": true,
+        "strict": receipt_audit::strict_requested(),
+        "walSyncModeEnv": env_nonempty("VOLTS_WAL_SYNC_MODE"),
+        "pipelineDepthEnv": env_nonempty("VOLTS_STRICT_RECEIPT_PIPELINE_DEPTH"),
+    });
     if broker_cpus().is_some() {
         let probe = Broker::spawn(&exe, &cli.memory_profile, None, vec![]);
         env["pinning"]["brokerCpusEffective"] =
