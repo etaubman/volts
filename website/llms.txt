@@ -53,7 +53,7 @@ This is the user guide for Volts, published at https://volts.ethantaubman.com/. 
 
 ## Performance
 
-- [Performance benchmarks](https://volts.ethantaubman.com/#performance): How many publishes should a client leave unanswered? A local test with ten subscribers measured both the rate of accepted writes and the time messages took to reach readers.
+- [Performance benchmarks](https://volts.ethantaubman.com/#performance): At a sustained 200,000 scheduled writes per second, four publishers and ten matching subscribers, the WSL2 harness measured median delivery p99 and reconciled every receipt and fan-out delivery. See the full scorecard for all eight roadmap cases.
 
 ## Roadmap
 
