@@ -2010,7 +2010,6 @@ pub(crate) mod dx;
 /// Once registered, a scan in `catching_up` holds live changes at the engine.
 /// Other subscriptions on this session continue to make progress meanwhile.
 struct Session {
-    dx: dx::Extensions,
     state: AppState,
     ws: WsStream,
     out: WsOut,
@@ -2065,6 +2064,7 @@ struct Session {
     heartbeat_frame: Option<OutFrame>,
     /// Optional batched normal-lane handoff (one FIFO per socket when eligible).
     batch_handoff: Option<SessionBatchHandoff>,
+    dx: Box<dx::Extensions>,
 }
 
 /// Batched delivery on the session's normal lane while exactly one eligible subscription is active.
@@ -2208,7 +2208,6 @@ pub(crate) async fn handle_socket(ws: WsStream, state: AppState) {
         audited_denials: HashSet::new(),
         grant_cache: PositiveGrantCache::default(),
         publish_hot: None,
-        dx: dx::Extensions::default(),
         strict_receipt: false,
         strict_pending: crate::strict_receipt::StrictReceiptQueue::new(),
         delivery_rx,
@@ -2219,6 +2218,7 @@ pub(crate) async fn handle_socket(ws: WsStream, state: AppState) {
         slow_close: None,
         heartbeat_frame: None,
         batch_handoff: None,
+        dx: Box::new(dx::Extensions::default()),
     };
     let slow_kick = s.slow_kick.clone();
 
