@@ -1,0 +1,58 @@
+{
+  "utc": "2026-12-31T22:39:10.914874+00:00",
+  "brokerSha256": "b30fe3f8605bf110f9fa4b15dad092bdceae078278d36ac9bec337dcd8ec9f30",
+  "configuration": {
+    "users": 100,
+    "seconds": 5,
+    "drivers": 5,
+    "seed": 5031,
+    "protected": 200,
+    "market": 500,
+    "max_mib": 3072,
+    "binary": "/tmp/p00-rel-a/release/volts-broker"
+  },
+  "socketsReady": 100,
+  "verifiedAtDrain": 100,
+  "mixedCounts": {
+    "rxBytes": 27891760,
+    "txBytes": 7941240,
+    "initialized": 100,
+    "fillsSent": 1000,
+    "quotesSent": 2500,
+    "fillsAck": 1000,
+    "quotesAck": 2500,
+    "fillsIngress": 200,
+    "quotesIngress": 500,
+    "moves": 44,
+    "plans": 2,
+    "denied": 100,
+    "frames": 35286,
+    "rows": 19580,
+    "paints": 1800,
+    "stale": 10,
+    "reconnected": 10,
+    "peakViewRows": 120
+  },
+  "peakBrokerKiB": 337360,
+  "expectedCritical": 2500,
+  "observedCritical": 2500,
+  "status": "reconciled",
+  "display": {
+    "samples": 4348,
+    "p50Ms": 159.935,
+    "p99Ms": 903.379,
+    "p999Ms": 2142.852,
+    "maxMs": 2303.046
+  },
+  "sampledCritical": {
+    "samples": 400,
+    "p50Ms": 10.077,
+    "p99Ms": 20.9,
+    "p999Ms": 427.968,
+    "maxMs": 427.968
+  },
+  "failures": [
+    "display freshness"
+  ],
+  "result": "failed"
+}
