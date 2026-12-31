@@ -56,7 +56,13 @@ impl DeskPerformanceConfig {
                 "multiTopicPublish": if self.multi_topic_publish { "idle-until-negotiated-request" } else { "serial-default" },
                 "dxCommitWake": if self.dx_commit_wake { "poll-until-later-phase" } else { "20ms-poll" },
                 "dxViewBatches": if self.dx_view_batches { "exact-until-later-phase" } else { "exact-default" },
-                "dxSharePlans": if self.dx_share_plans { "private-until-later-phase" } else { "private-default" },
+                "dxSharePlans": if self.dx_plan_shadow && self.dx_share_plans {
+                    "shadow-registry"
+                } else if self.dx_share_plans {
+                    "private-until-later-phase"
+                } else {
+                    "private-default"
+                },
             },
             "bounds": {
                 "maxTopicBuckets": 64,

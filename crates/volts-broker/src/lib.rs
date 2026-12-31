@@ -48,6 +48,8 @@ mod metrics;
 pub mod metrics_scrape;
 pub mod monitor_snapshot;
 mod persist;
+pub mod plan_identity;
+pub mod plan_registry;
 mod principal;
 mod projection;
 mod reader_isolation;
