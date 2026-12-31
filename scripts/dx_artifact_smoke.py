@@ -1,7 +1,8 @@
 """Stage private browser and Python artifacts and exercise them outside the checkout.
 
-Requires Python 3.11+, build, setuptools, wheel, websockets and cryptography,
+Requires Python 3.11+, build, setuptools, wheel and cryptography,
 Node 22.12+, npm, npm ci in both binding directories and a local broker binary.
+The wheelhouse needs setuptools, wheel and websockets.
 The one-run signing identity is discarded. No credential or registry upload is used.
 """
 
@@ -318,22 +319,24 @@ def check_tampering(out, key, broker, archive):
 
 
 def exercise(broker, workspace, packages, wheelhouse):
-    client, react, wheel, _ = packages
+    client, react, wheel, sdist = packages
     consumer = workspace / "consumer"
     consumer.mkdir()
-    # Pack the exact locked test peer, keeping the SDK install offline.
-    peer = PROJECT / "clients/react/node_modules/react"
-    (info,) = json.loads(
-        run(
-            NPM,
-            "pack",
-            "--ignore-scripts",
-            "--json",
-            "--pack-destination",
-            workspace,
-            cwd=peer,
+    peers = []
+    for name in ("react", "@types/react", "csstype", "typescript"):
+        (info,) = json.loads(
+            run(
+                NPM,
+                "pack",
+                "--ignore-scripts",
+                "--offline",
+                "--json",
+                "--pack-destination",
+                workspace,
+                cwd=PROJECT / "clients/react/node_modules" / name,
+            )
         )
-    )
+        peers.append(workspace / info["filename"])
     document(
         consumer / "package.json",
         {"name": "volts-staging-consumer", "private": True, "type": "module"},
@@ -347,12 +350,33 @@ def exercise(broker, workspace, packages, wheelhouse):
         "--offline",
         client,
         react,
-        workspace / info["filename"],
+        *peers,
         cwd=consumer,
         clean=True,
     )
     run(NPM, "ls", "--all", "--offline", cwd=consumer, clean=True)
-    virtual = workspace / "venv"
+    (consumer / "read_orders.ts").write_text(TYPESCRIPT, encoding="utf8")
+    run(
+        "node",
+        "node_modules/typescript/bin/tsc",
+        "--strict",
+        "--noEmit",
+        "--target",
+        "ES2022",
+        "--module",
+        "NodeNext",
+        "read_orders.ts",
+        cwd=consumer,
+        clean=True,
+    )
+    (consumer / "read_orders.py").write_text(PYTHON, encoding="utf8")
+    (consumer / "read_orders.mjs").write_text(JAVASCRIPT, encoding="utf8")
+    for archive in (wheel, sdist):
+        exercise_python(broker, consumer, archive, wheelhouse)
+
+
+def exercise_python(broker, consumer, archive, wheelhouse):
+    virtual = consumer / ("wheel-env" if archive.suffix == ".whl" else "source-env")
     venv.EnvBuilder(with_pip=True).create(virtual)
     python = virtual / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     run(
@@ -365,15 +389,13 @@ def exercise(broker, workspace, packages, wheelhouse):
         "--no-index",
         "--find-links",
         wheelhouse,
-        "--only-binary=:all:",
-        wheel,
+        "--no-cache-dir",
+        archive,
         cwd=consumer,
         clean=True,
     )
     run(python, "-I", "-m", "pip", "check", cwd=consumer, clean=True)
-    (consumer / "read_orders.py").write_text(PYTHON, encoding="utf8")
-    (consumer / "read_orders.mjs").write_text(JAVASCRIPT, encoding="utf8")
-    # Start the server from the installed wheel, away from the checkout.
+    # Fail on checkout imports and exercise both forms of the installed client.
     run(python, "-I", consumer / "read_orders.py", broker, cwd=consumer, clean=True)
 
 
@@ -405,6 +427,22 @@ if not Path(volts_client.__file__).resolve().is_relative_to(Path(sys.prefix).res
 with VoltsTestBroker(sys.argv[1]) as broker:
     asyncio.run(read(broker))
     subprocess.run(["node","read_orders.mjs",broker.endpoint],check=True,timeout=20)
+"""
+
+
+TYPESCRIPT = """
+import { type Client, fixedDecimal, u64 } from "@volts/client";
+import { VoltsProvider, useVoltsQuery } from "@volts/react";
+
+export const hooks = { VoltsProvider, useVoltsQuery };
+export async function read(client: Client) {
+  const orders = client.topic<{ qty: number }>("orders");
+  const first = await orders.get("A");
+  const page = await orders.query().limit(1).get();
+  const qty: number | undefined = first.row?.data.qty;
+  const count: bigint = (await orders.count()).count;
+  return [qty, count, page.rows[0]?.key, fixedDecimal("1.00", 12, 2), u64("100")];
+}
 """
 
 
@@ -456,9 +494,7 @@ def main():
                 "node": run("node", "--version", cwd=scratch),
             },
         )
-    print(
-        "Verified private source distribution, wheel and both npm archives with isolated live consumers"
-    )
+    print("Verified sdist, wheel, npm archives and strict TypeScript consumers")
 
 
 if __name__ == "__main__":
