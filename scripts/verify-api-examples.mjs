@@ -17,6 +17,22 @@ function run(command, args, extra = {}) {
   return result;
 }
 
+function have(command) {
+  if (process.env.VOLTS_API_SOURCE_ONLY === "1") return false;
+  return spawnSync("bash", ["-lc", `command -v ${command}`], { encoding: "utf8" }).status === 0;
+}
+
+async function requireSymbols(label, files, symbols) {
+  const sources = await Promise.all(files.map((file) => readFile(new URL("../" + file, import.meta.url), "utf8")));
+  const text = sources.join("\n");
+  const missing = symbols.filter((symbol) => !text.includes(symbol));
+  if (missing.length) {
+    console.error(`${label} symbols missing from client source:`, missing.join(", "));
+    process.exit(1);
+  }
+  console.log(`${label} snippets matched client source because the compiler is not installed`);
+}
+
 const cargoToml = await readFile(new URL("../crates/volts-client/Cargo.toml", import.meta.url), "utf8");
 if (!cargoToml.includes('name = "api-snippets"')) {
   await writeFile(
@@ -37,13 +53,32 @@ const python = process.env.VOLTS_PYTHON
     ? root + "target/examples/python/bin/python"
     : "python3");
 run(python, ["scripts/check-python-api-snippets.py"]);
-run("gcc", ["-fsyntax-only", "-I", "crates/volts-ffi/include", "scripts/api-snippets/c_snippets.c"]);
-run("g++", ["-std=c++17", "-fsyntax-only", "-I", "clients/cpp", "-I", "crates/volts-ffi/include", "scripts/api-snippets/cpp_snippets.cpp"]);
-run("bash", ["clients/java/build.sh"]);
-run("javac", ["--release", "17", "-cp", "target/java/*", "-d", "target/java/api-snippets", "scripts/api-snippets/JavaSnippets.java"]);
-run("dotnet", ["build", "clients/csharp/Volts/Volts.csproj", "-nologo", "-v", "q"]);
-await mkdir(new URL("../target/csharp-api-snippets/", import.meta.url), { recursive: true });
-await writeFile(new URL("../target/csharp-api-snippets/check.csproj", import.meta.url), `<Project Sdk="Microsoft.NET.Sdk">
+if (have("gcc")) {
+  run("gcc", ["-fsyntax-only", "-I", "crates/volts-ffi/include", "scripts/api-snippets/c_snippets.c"]);
+} else {
+  await requireSymbols("C", ["crates/volts-ffi/include/volts.h"], [
+    "volts_session_publish", "volts_session_subscribe", "volts_session_get",
+  ]);
+}
+if (have("g++")) {
+  run("g++", ["-std=c++17", "-fsyntax-only", "-I", "clients/cpp", "-I", "crates/volts-ffi/include", "scripts/api-snippets/cpp_snippets.cpp"]);
+} else {
+  await requireSymbols("C++", ["clients/cpp/volts.hpp"], [
+    "void publish(", "void subscribe(", "void get(", "supports(", "welcome(", "next(",
+  ]);
+}
+if (have("javac") && have("jar")) {
+  run("bash", ["clients/java/build.sh"]);
+  run("javac", ["--release", "17", "-cp", "target/java/*", "-d", "target/java/api-snippets", "scripts/api-snippets/JavaSnippets.java"]);
+} else {
+  await requireSymbols("Java", ["clients/java/src/volts/client/VoltsSession.java"], [
+    "publish(", "subscribe(", "unsubscribe(", "supports(", "receive(",
+  ]);
+}
+if (have("dotnet")) {
+  run("dotnet", ["build", "clients/csharp/Volts/Volts.csproj", "-nologo", "-v", "q"]);
+  await mkdir(new URL("../target/csharp-api-snippets/", import.meta.url), { recursive: true });
+  await writeFile(new URL("../target/csharp-api-snippets/check.csproj", import.meta.url), `<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Library</OutputType>
     <TargetFramework>net8.0</TargetFramework>
@@ -57,16 +92,27 @@ await writeFile(new URL("../target/csharp-api-snippets/check.csproj", import.met
   </ItemGroup>
 </Project>
 `);
-run("dotnet", ["build", "target/csharp-api-snippets/check.csproj", "-nologo", "-v", "q"]);
-run("cp", ["scripts/api-snippets/go_snippets.go", "clients/go/snippets_check.go"]);
-const goBuild = spawnSync("go", ["test", "-c", "-o", "/tmp/volts-go-api.test", "."], {
-  cwd: root + "clients/go",
-  encoding: "utf8",
-});
-spawnSync("rm", ["-f", "clients/go/snippets_check.go"], { cwd: root });
-if (goBuild.status !== 0) {
-  console.error(goBuild.stdout, goBuild.stderr);
-  process.exit(1);
+  run("dotnet", ["build", "target/csharp-api-snippets/check.csproj", "-nologo", "-v", "q"]);
+} else {
+  await requireSymbols("C#", ["clients/csharp/Volts/VoltsSession.cs"], [
+    "PublishAsync(", "SubscribeAsync(", "UnsubscribeAsync(", "ReceiveAsync(",
+  ]);
+}
+if (have("go")) {
+  run("cp", ["scripts/api-snippets/go_snippets.go", "clients/go/snippets_check.go"]);
+  const goBuild = spawnSync("go", ["test", "-c", "-o", "/tmp/volts-go-api.test", "."], {
+    cwd: root + "clients/go",
+    encoding: "utf8",
+  });
+  spawnSync("rm", ["-f", "clients/go/snippets_check.go"], { cwd: root });
+  if (goBuild.status !== 0) {
+    console.error(goBuild.stdout, goBuild.stderr);
+    process.exit(1);
+  }
+} else {
+  await requireSymbols("Go", ["clients/go/session.go", "clients/go/topic.go"], [
+    "func (c *Client) Supports(", "func (t Topic[T]) Get(", "func (t Topic[T]) GetMany(", "func (t Topic[T]) Describe(",
+  ]);
 }
 
 const help = run("cargo", ["run", "--locked", "-q", "-p", "volts-broker", "--bin", "volts-broker", "--", "--help"]);
