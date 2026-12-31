@@ -609,7 +609,7 @@ const home = `<section class="page home" data-key="home" id="page-home">
     <li>Asynchronous replica lag, with manual or guarded failover. An async replica can lag acknowledged writes. Promotion requires operator steps, including fencing the former writer. Automatic promotion is disabled by default. See <a href="#recovery">Storage and recovery</a> and <a href="#clustering">Replicate and fail over</a>.</li>
     <li>A default broker keeps state in memory and loses it on restart. <code>APPLIED</code> does not prove disk sync. See <a href="#durability">Persist state across restarts</a> and <a href="#guarantees">Guarantees and limits</a>.</li>
     <li>Cross-topic ordering is not implied. Ordering is per topic. See <a href="#guarantees">Guarantees and limits</a>.</li>
-    <li><code>SUBSCRIBE_VIEWPORT</code> reads <code>orderBy</code>. A <code>sort</code> field is ignored, and the default order is <code>/key</code> descending. See <a href="#wire">WebSocket commands</a> and the broker viewport parser.</li>
+    <li><code>SUBSCRIBE_VIEWPORT</code> reads <code>orderBy</code>. A <code>sort</code> field is accepted and silently ignored, and the default order is <code>/key</code> descending. See <a href="#subscriptions/subscriptions-scroll-a-sorted-viewport">Scroll a sorted viewport</a>.</li>
     <li>The 500-user site screen is not qualified. See <a href="#guarantees">Guarantees and limits</a>.</li>
   </ul>
   </section>

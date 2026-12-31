@@ -159,7 +159,7 @@ What is Volts?
 
     Cross-topic ordering is not implied. Ordering is per topic. See Guarantees and limits.
 
-    SUBSCRIBE_VIEWPORT reads orderBy. A sort field is ignored, and the default order is /key descending. See WebSocket commands and the broker viewport parser.
+    SUBSCRIBE_VIEWPORT reads orderBy. A sort field is accepted and silently ignored, and the default order is /key descending. See Scroll a sorted viewport.
 
     The 500-user site screen is not qualified. See Guarantees and limits.
 
