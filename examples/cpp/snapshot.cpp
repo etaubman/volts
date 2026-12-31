@@ -24,29 +24,29 @@ int main() try {
     };
 
     for (std::string id : {"a", "b", "c"}) {
-        std::string status = id == "c" ? "FILLED" : "WORKING";
-        auto order = "{\"desk\":\"" + key + "\",\"status\":\"" + status + "\"}";
-        session.publish(id, "orders", key + "-" + id, order);
+        std::string status = id == "c" ? "OFFLINE" : "ONLINE";
+        auto reading = "{\"site\":\"" + key + "\",\"status\":\"" + status + "\"}";
+        session.publish(id, "sensors", key + "-" + id, reading);
         auto ack = read();
         if (ack.op != "ACK" || ack.rid != id || ack.level != "APPLIED")
-            throw std::runtime_error("Missing order receipt");
+            throw std::runtime_error("Missing reading receipt");
     }
 
-    session.subscribe("watch", "desk", "orders", "/desk = '" + key + "' AND /status = 'WORKING'");
+    session.subscribe("watch", "site", "sensors", "/site = '" + key + "' AND /status = 'ONLINE'");
     bool a = false, b = false;
     for (int i = 0; i < 16; ++i) {
         auto frame = read();
-        if (frame.sid != "desk") throw std::runtime_error("Unexpected subscription");
+        if (frame.sid != "site") throw std::runtime_error("Unexpected subscription");
         if (frame.op == "ROWS") {
             // These unique strings occur only in the two matching rows.
             a |= frame.json.find(key + "-a") != std::string::npos;
             b |= frame.json.find(key + "-b") != std::string::npos;
             if (frame.json.find(key + "-c") != std::string::npos)
-                throw std::runtime_error("Filled order passed the filter");
+                throw std::runtime_error("Offline sensor passed the filter");
         }
         if (frame.op == "SNAPSHOT_END" && a && b) return 0;
     }
-    throw std::runtime_error("Missing working orders or snapshot end");
+    throw std::runtime_error("Missing online sensors or snapshot end");
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
     return 1;

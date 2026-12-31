@@ -3,7 +3,7 @@
   const root = document.querySelector('.lab-slot');
   if (!root) return;
   const { key, sidWorking: sid, trace } = window.VOLTS_LAB_TRACE;
-  const caption = ['Connect', 'Publish', 'Subscribe', 'Snapshot', 'Partial fill', 'Final fill'];
+  const caption = ['Connect', 'Publish', 'Subscribe', 'Snapshot', 'Value update', 'Go offline'];
 
   if (!trace) return;
   let step = 3,
@@ -15,18 +15,18 @@
   const fmt = n => Number(n).toLocaleString('en-GB');
   const dataView = (name, desc, row, empty, change) => {
     const seen = row && row.data,
-      pct = seen ? Math.round(100 * Number(seen.filled) / seen.qty) : 0;
+      pct = seen ? Math.round(100 * Number(seen.value) / seen.threshold) : 0;
     return `<section class="lab-view"><div class="lab-line"><b>${name}</b><span>${desc}</span></div>${seen?
-      `<div class="lab-id"><strong>${row.key}</strong> · ${seen.symbol} <span>v${row.version}</span></div>
-       <div class="lab-values">${fmt(seen.filled)} <span>/ ${fmt(seen.qty)} filled</span></div>
+      `<div class="lab-id"><strong>${row.key}</strong> · ${seen.sensor} <span>v${row.version}</span></div>
+       <div class="lab-values">${fmt(seen.value)} <span>/ ${fmt(seen.threshold)} units</span></div>
        <div class="lab-track"><i class="fill-${pct}"></i></div>
        <div class="lab-line"><span>${seen.status} · ${pct}%</span><b>${change}</b></div>`:
       `<div class="lab-empty">${empty}</div>`}</section>`;
   };
   root.innerHTML = `<div class="lab-switch">
     <div class="lab-filters" role="group" aria-label="Subscription filter">
-      <button type="button" data-lab-filter="working">Working orders</button>
-      <button type="button" data-lab-filter="all">All orders</button>
+      <button type="button" data-lab-filter="working">Online sensors</button>
+      <button type="button" data-lab-filter="all">All sensors</button>
     </div>
     <button type="button" class="lab-delta"><span aria-hidden="true"></span>Delta updates</button>
   </div>
@@ -60,7 +60,7 @@
     const compact = JSON.stringify(f, null, 2).replace(/\[\s+(\d+)\s+\]/g, '[$1]').replace(/\{\s+"0": "1"\s+\}/g, '{"0": "1"}');
     code.innerHTML = compact.replace(/"([^"]+)"(\s*:)?/g, (m, word, colon) => colon ? m : `<span>"${word}"</span>`)
       .replace(/,\n  (?="(?:rid|epoch|dseq|sid|p|offset|version|prev|key|topic|delta|generation|mode|partitions|level|achieved|heartbeatSecs|role|count|cut|client|versions|sessionId)")/g, ', ')
-      .replace(/,\n    (?="(?:region|qty|status|symbol|filled)")/g, ', ');
+      .replace(/,\n    (?="(?:site|threshold|status|sensor|value|sensorId)")/g, ', ');
     code.scrollTop = 0;
   }
 
@@ -79,7 +79,7 @@
         version: String(Number(broker?.version || 0) + 1),
         data: {
           ...m.data,
-          orderId: key
+          sensorId: key
         }
       };
       // This stage contains one ROWS frame followed by SNAPSHOT_END. No
@@ -93,7 +93,7 @@
           ...m.data
         } : m.data
       };
-      // FILTER_EXIT changes membership while the broker retains the fill.
+      // FILTER_EXIT changes membership while the broker retains the offline row.
       if (m.op === 'REMOVE') client = null;
     }
     const change = step === 4 ? '+54,000' : step === 5 ? '+66,000' : '';
@@ -103,16 +103,16 @@
     choose('prior').disabled = step === 0;
     choose('next').disabled = step === 5;
     choose('phase').textContent = `${step+1} / 6   ·   ${caption[step]}`;
-    choose('panes').innerHTML = dataView('Broker', 'orders', broker, 'No published rows', change) +
-      dataView('Subscriber', step < 2 ? '—' : working ? 'Working' : 'All', client,
+    choose('panes').innerHTML = dataView('Broker', 'sensors', broker, 'No published rows', change) +
+      dataView('Subscriber', step < 2 ? '—' : working ? 'Online' : 'All', client,
         step < 2 ? 'No subscription' : step === 2 ? 'Awaiting snapshot' : '0 rows · FILTER_EXIT', change);
     choose('explain').textContent = [
       'The broker accepts version 1. The publisher and the subscriber share this session.',
-      'The first write creates P-1048 at offset 1. The screen has no subscription yet.',
-      'ACCEPTED registers the subscription. ' + (working ? 'Only working orders qualify.' : 'Every status qualifies.') + (delta ? ' Deltas apply after the initial image.' : ''),
-      'ROWS stages the order at cut 1. SNAPSHOT_END makes the complete image visible.',
-      delta ? 'Merge the changed fields into version 1 only if prev matches. The quantity and symbol survive.' : 'The full UPSERT replaces version 1. Both views now show 54,000 filled and 66,000 left.',
-      working ? 'The final fill takes the order out of the filter. REMOVE clears the screen row while the broker retains version 3.' : 'The completed order still matches. ' + (delta ? 'Apply the new status and fill to version 2.' : 'The full UPSERT replaces the partial fill.')
+      'The first write creates S-1048 at offset 1. The screen has no subscription yet.',
+      'ACCEPTED registers the subscription. ' + (working ? 'Only online sensors qualify.' : 'Every status qualifies.') + (delta ? ' Deltas apply after the initial image.' : ''),
+      'ROWS stages the reading at cut 1. SNAPSHOT_END makes the complete image visible.',
+      delta ? 'Merge the changed fields into version 1 only if prev matches. The threshold and sensor survive.' : 'The full UPSERT replaces version 1. Both views now show 54,000 units and 66,000 remaining.',
+      working ? 'Going offline takes the sensor out of the filter. REMOVE clears the screen row while the broker retains version 3.' : 'The offline sensor still matches. ' + (delta ? 'Apply the new status and value to version 2.' : 'The full UPSERT replaces the earlier value.')
     ][step];
     choose('tabs').innerHTML = frames.map((f, i) => `<button type="button" data-lab-frame="${i}">${f.op}</button>`).join('');
     showFrame();

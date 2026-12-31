@@ -11,8 +11,8 @@ async function seed() {
   const writer = new VoltsSession({ url, hello: { rid: "hello", client: "writer" } });
   try {
     await writer.open();
-    const first = await writer.publish("orders", key, { filled: "0" });
-    const update = await writer.publish("orders", key, { filled: "25" });
+    const first = await writer.publish("sensors", key, { value: "0" });
+    const update = await writer.publish("sensors", key, { value: "25" });
     assert.ok(first.offset && update.offset);
     return { saved: first.offset, missed: update.offset };
   } finally {
@@ -28,7 +28,7 @@ try {
   const [change, reply] = await Promise.all([
     reader.waitFor(frame => frame.sid === sid && frame.op === "UPSERT"),
     reader.send({
-      op: "SUBSCRIBE", rid: "resume", sid, topic: "orders",
+      op: "SUBSCRIBE", rid: "resume", sid, topic: "sensors",
       where: `/key = '${key}'`, bookmark: saved,
     }).then(frame => {
       assert.equal(frame.op, "ACCEPTED", JSON.stringify(frame));
@@ -37,7 +37,7 @@ try {
   ]);
   assert.equal(change.key, key);
   assert.equal(change.version, missed);
-  assert.equal(change.data?.filled, "25");
+  assert.equal(change.data?.value, "25");
   console.log("Resumed after", saved, "recovered", key, "at", missed);
   assert.ok(reply.epoch !== undefined);
   await reader.unsubscribe(sid, reply.epoch);

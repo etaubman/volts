@@ -5,9 +5,9 @@ using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
 var token = deadline.Token;
 using var session = await VoltsSession.ConnectAsync(uri, TimeSpan.FromSeconds(10), cancellationToken: token);
 var key = $"CS-{Guid.NewGuid()}";
-var where = $"/key = '{key}' AND /status = 'WORKING'";
-await session.SubscribeAsync("open", "orders", where, token);
-var entry = await session.PublishAsync("orders", key, new { status = "WORKING" }, token);
+var where = $"/key = '{key}' AND /status = 'ONLINE'";
+await session.SubscribeAsync("open", "sensors", where, token);
+var entry = await session.PublishAsync("sensors", key, new { status = "ONLINE" }, token);
 bool visible = false;
 while (true)
 {
@@ -20,11 +20,11 @@ while (true)
     if (!visible && op == "UPSERT" && frame.GetProperty("version").GetString() == entry.GetProperty("offset").GetString())
     {
         visible = true;
-        await session.PublishAsync("orders", key, new { status = "FILLED" }, token);
+        await session.PublishAsync("sensors", key, new { status = "OFFLINE" }, token);
     }
     else if (visible && op == "REMOVE" && frame.GetProperty("reason").GetString() == "FILTER_EXIT")
     {
-        Console.WriteLine($"{key} filled, removed from the working orders view");
+        Console.WriteLine($"{key} went offline, removed from the online sensors view");
         break;
     }
     else throw new InvalidDataException(frame.ToString());

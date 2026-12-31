@@ -23,19 +23,19 @@ int main() try {
         throw std::runtime_error("Read timed out");
     };
 
-    session.publish("seed", "orders", key, R"({"status":"WORKING"})");
+    session.publish("seed", "sensors", key, R"({"status":"ONLINE"})");
     auto seed = read();
     if (seed.op != "ACK" || seed.rid != "seed" || seed.level != "APPLIED" || seed.offset.empty())
         throw std::runtime_error("Missing seed receipt");
 
     // The publisher knows the initial row. Recover only the later edit.
-    session.publish("edit", "orders", key, R"({"filled":"25"})");
+    session.publish("edit", "sensors", key, R"({"value":"25"})");
     auto edit = read();
     if (edit.op != "ACK" || edit.rid != "edit" || edit.level != "APPLIED" || edit.offset.empty())
         throw std::runtime_error("Missing edit receipt");
 
     // Only insert the generated key and decimal offset into this command.
-    session.send(R"({"op":"SUBSCRIBE","rid":"restore","sid":"catchup","topic":"orders",)"
+    session.send(R"({"op":"SUBSCRIBE","rid":"restore","sid":"catchup","topic":"sensors",)"
                  R"("where":"/key = ')" + key + R"('","bookmark":{"0":")" + seed.offset + R"("}})");
     bool began = false;
     int updates = 0;

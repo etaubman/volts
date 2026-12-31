@@ -29,31 +29,31 @@ static int run(volts_session *session) {
     snprintf(key, sizeof key, "C-%ld-%ld-%ld", (long)getpid(), (long)now.tv_sec, now.tv_nsec);
     volts_frame frame;
 
-    if (volts_session_publish(session, "seed", "orders", key, "{\"status\":\"WORKING\"}") < 0)
+    if (volts_session_publish(session, "seed", "sensors", key, "{\"status\":\"ONLINE\"}") < 0)
         goto failed;
     if (!read_frame(session, &frame) || strcmp(frame.op, "ACK") ||
         strcmp(frame.rid, "seed") || strcmp(frame.level, "APPLIED") || !*frame.offset) return 1;
 
     char filter[160];
-    snprintf(filter, sizeof filter, "/key = '%s' AND /status = 'WORKING'", key);
-    if (volts_session_subscribe(session, "watch", "working", "orders", filter) < 0) goto failed;
+    snprintf(filter, sizeof filter, "/key = '%s' AND /status = 'ONLINE'", key);
+    if (volts_session_subscribe(session, "watch", "online", "sensors", filter) < 0) goto failed;
     int seen = 0;
     for (int i = 0; i < 16; ++i) {
-        if (!read_frame(session, &frame) || strcmp(frame.sid, "working")) return 1;
+        if (!read_frame(session, &frame) || strcmp(frame.sid, "online")) return 1;
         if (!strcmp(frame.op, "ROWS") && strstr(frame.json, key)) seen = 1;
         if (!strcmp(frame.op, "SNAPSHOT_END")) break;
     }
     if (!seen || strcmp(frame.op, "SNAPSHOT_END")) return 1;
 
-    if (volts_session_publish(session, "fill", "orders", key, "{\"status\":\"FILLED\"}") < 0)
+    if (volts_session_publish(session, "update", "sensors", key, "{\"status\":\"OFFLINE\"}") < 0)
         goto failed;
     // Delivery can precede the ACK. Copy borrowed offsets before the next read.
     char ack[32] = "", removed[32] = "";
     for (int i = 0; i < 2; ++i) {
         if (!read_frame(session, &frame)) return 1;
-        if (!strcmp(frame.op, "ACK") && !strcmp(frame.rid, "fill") && !strcmp(frame.level, "APPLIED"))
+        if (!strcmp(frame.op, "ACK") && !strcmp(frame.rid, "update") && !strcmp(frame.level, "APPLIED"))
             snprintf(ack, sizeof ack, "%s", frame.offset);
-        if (!strcmp(frame.op, "REMOVE") && !strcmp(frame.sid, "working") &&
+        if (!strcmp(frame.op, "REMOVE") && !strcmp(frame.sid, "online") &&
             !strcmp(frame.key, key) && strstr(frame.json, "FILTER_EXIT"))
             snprintf(removed, sizeof removed, "%s", frame.offset);
     }

@@ -6,12 +6,12 @@ var token = deadline.Token;
 using var session = await VoltsSession.ConnectAsync(uri, TimeSpan.FromSeconds(10), cancellationToken: token);
 var key = $"CS-{Guid.NewGuid()}";
 var where = $"/key = '{key}'";
-var panel = await session.SubscribeAsync("panel", "orders", where, token);
-await session.SubscribeAsync("audit", "orders", where, token);
+var panel = await session.SubscribeAsync("panel", "sensors", where, token);
+await session.SubscribeAsync("audit", "sensors", where, token);
 
 // Stop only the panel, using the epoch returned in ACCEPTED.
 await session.UnsubscribeAsync("panel", panel.GetProperty("epoch").GetUInt32(), token);
-var ack = await session.PublishAsync("orders", key, new { status = "WORKING" }, token);
+var ack = await session.PublishAsync("sensors", key, new { status = "ONLINE" }, token);
 while (true)
 {
     var frame = await session.ReceiveAsync(token);

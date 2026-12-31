@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/../../clients/typescript"
-case "${1:-orders}" in
-  orders|publish|snapshot|replay) name=${1:-orders} ;;
+case "${1:-readings}" in
+  readings|publish|snapshot|replay) name=${1:-readings} ;;
   filter-exit) name=filter_exit ;;
-  *) echo "Choose orders, publish, snapshot, filter-exit or replay" >&2; exit 2 ;;
+  *) echo "Choose readings, publish, snapshot, filter-exit or replay" >&2; exit 2 ;;
 esac
 export npm_config_cache="${npm_config_cache:-$PWD/../../target/examples/npm-cache}"
 if [[ ! -x node_modules/.bin/tsc ]]; then

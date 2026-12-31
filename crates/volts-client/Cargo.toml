@@ -14,8 +14,8 @@ tokio-tungstenite = { version = "=0.21.0", default-features = false, features = 
 futures-util = { version = "=0.3.31", default-features = false, features = ["sink", "std"] }
 
 [[example]]
-name = "first-order"
-path = "../../examples/rust/first_order.rs"
+name = "first-reading"
+path = "../../examples/rust/first_reading.rs"
 
 [[example]]
 name = "publish"

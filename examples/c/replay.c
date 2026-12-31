@@ -29,7 +29,7 @@ static int run(volts_session *session) {
     snprintf(key, sizeof key, "C-%ld-%ld-%ld", (long)getpid(), (long)now.tv_sec, now.tv_nsec);
     volts_frame frame;
 
-    if (volts_session_publish(session, "seed", "orders", key, "{\"status\":\"WORKING\"}") < 0)
+    if (volts_session_publish(session, "seed", "sensors", key, "{\"status\":\"ONLINE\"}") < 0)
         goto failed;
     if (!read_frame(session, &frame) || strcmp(frame.op, "ACK") ||
         strcmp(frame.rid, "seed") || strcmp(frame.level, "APPLIED") || !*frame.offset) return 1;
@@ -37,7 +37,7 @@ static int run(volts_session *session) {
     char saved[32], missed[32], command[320];
     snprintf(saved, sizeof saved, "%s", frame.offset);
 
-    if (volts_session_publish(session, "edit", "orders", key, "{\"filled\":\"25\"}") < 0)
+    if (volts_session_publish(session, "edit", "sensors", key, "{\"value\":\"25\"}") < 0)
         goto failed;
     if (!read_frame(session, &frame) || strcmp(frame.op, "ACK") ||
         strcmp(frame.rid, "edit") || strcmp(frame.level, "APPLIED") || !*frame.offset) return 1;
@@ -45,7 +45,7 @@ static int run(volts_session *session) {
 
     // Only insert the generated key and decimal offset into this command.
     snprintf(command, sizeof command,
-             "{\"op\":\"SUBSCRIBE\",\"rid\":\"restore\",\"sid\":\"catchup\",\"topic\":\"orders\","
+             "{\"op\":\"SUBSCRIBE\",\"rid\":\"restore\",\"sid\":\"catchup\",\"topic\":\"sensors\","
              "\"where\":\"/key = '%s'\",\"bookmark\":{\"0\":\"%s\"}}", key, saved);
     if (volts_session_send(session, command) < 0) goto failed;
     int began = 0, updates = 0;

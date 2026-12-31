@@ -3644,3 +3644,6 @@ body[data-page=home] main {
     display: block
   }
 }
+
+.arch-diagram svg { max-width: 100%; height: auto; }
+.api-item { margin: 1.25rem 0; }

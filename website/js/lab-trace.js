@@ -1,24 +1,24 @@
-/* Shared deterministic P-1048 trace for the message lab and product homepage demo. */
+/* Shared deterministic S-1048 trace for the message lab and product homepage demo. */
 (() => {
   'use strict';
-  const key = 'P-1048';
+  const key = 'S-1048';
   const sidWorking = 'screen-1';
   const sidAll = 'screen-all';
-  const topic = 'orders';
+  const topic = 'sensors';
   const epoch = 1;
 
   function data(n) {
     return {
-      symbol: 'VOD.L',
-      region: 'EMEA',
-      status: n === 120000 ? 'FILLED' : 'WORKING',
-      qty: 120000,
-      filled: String(n)
+      sensor: 'sensor-a',
+      site: 'hall-a',
+      status: n === 120000 ? 'OFFLINE' : 'ONLINE',
+      threshold: 120000,
+      value: String(n)
     };
   }
 
   function image(n) {
-    return { orderId: key, ...data(n) };
+    return { sensorId: key, ...data(n) };
   }
 
   function publish(rid, n) {
@@ -42,13 +42,13 @@
       version: offset,
       ...(delta ? { delta: true, prev: String(Number(offset) - 1) } : {}),
       data: delta
-        ? { orderId: key, filled: String(n), ...(n === 120000 ? { status: 'FILLED' } : {}) }
+        ? { sensorId: key, value: String(n), ...(n === 120000 ? { status: 'OFFLINE' } : {}) }
         : image(n)
     };
   }
 
   /**
-   * @param {boolean} working - working-only filter on the primary sid
+   * @param {boolean} working - online-only filter on the primary sid
    * @param {boolean} delta
    */
   function trace(working, delta) {
@@ -74,7 +74,7 @@
           sid: sidWorking,
           topic,
           mode: 'snapshot_live',
-          ...(working ? { where: "/status = 'WORKING'" } : {}),
+          ...(working ? { where: "/status = 'ONLINE'" } : {}),
           delta
         },
         {
@@ -82,7 +82,7 @@
           rid: 'watch',
           sid: sidWorking,
           epoch,
-          topicId: 'orders-fixture',
+          topicId: 'orders-fixture-sensors',
           generation: 'g1',
           partitions: [0]
         }
@@ -103,7 +103,7 @@
     ];
   }
 
-  /** Frames for all-orders subscription through the same broker timeline (teaching). */
+  /** Frames for the unfiltered subscription through the same broker timeline. */
   function dualDelivery(stage, delta = false) {
     const filled = stage === 0 ? 0 : stage === 1 ? 54000 : 120000;
     const version = String(stage + 1);

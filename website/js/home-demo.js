@@ -3,21 +3,21 @@
   const root = document.querySelector('.home-demo');
   const source = window.VOLTS_LAB_TRACE;
   if (!root || !source) return;
-  const stages = ['Publish', 'Partial fill', 'Final fill'];
-  const names = ['Working orders', 'All orders'];
+  const stages = ['Publish', 'Value update', 'Go offline'];
+  const names = ['Online sensors', 'All sensors'];
   const find = selector => root.querySelector(selector);
   const fmt = value => Number(value).toLocaleString('en-US');
   const node = (title, index) => `<button type="button" class="flow-reader" data-reader="${index}" aria-controls="demo-inspector">
     <span>${title}</span><strong></strong><small></small>
   </button>`;
   root.innerHTML = `
-    <div class="flow-title"><strong>One order, two subscriptions</strong><span>Simulation</span></div>
-    <div class="flow-steps" role="group" aria-label="Order lifecycle">
+    <div class="flow-title"><strong>One reading, two subscriptions</strong><span>Simulation</span></div>
+    <div class="flow-steps" role="group" aria-label="Sensor lifecycle">
       ${stages.map((label,i) => `<button type="button" data-stage="${i}">${label}</button>`).join('')}
     </div>
     <div class="flow-board">
       <div class="flow-order">
-        <div><strong>${source.key}</strong> <small>${source.image(0).symbol} · orders</small><b id="demo-version"></b></div>
+        <div><strong>${source.key}</strong> <small>${source.image(0).sensor} · sensors</small><b id="demo-version"></b></div>
         <div class="fill-line"><span></span></div>
         <div><span id="demo-quantity"></span><strong id="demo-percent"></strong></div>
       </div>
@@ -42,11 +42,11 @@
   const inspector = find('#demo-inspector');
   function render() {
     const { broker, frames } = source.dualDelivery(stage);
-    const filled = Number(broker.data.filled);
-    const pct = Math.round(100 * filled / broker.data.qty);
+    const value = Number(broker.data.value);
+    const pct = Math.round(100 * value / broker.data.threshold);
     root.dataset.stageIndex = String(stage);
     find('#demo-version').textContent = 'v' + broker.version;
-    find('#demo-quantity').textContent = fmt(filled) + ' / ' + fmt(broker.data.qty) + ' filled';
+    find('#demo-quantity').textContent = fmt(value) + ' / ' + fmt(broker.data.threshold) + ' units';
     find('#demo-percent').textContent = pct + '%';
     find('.fill-line span').style.width = pct + '%';
     root.querySelectorAll('[data-stage]').forEach((b,i) => b.setAttribute('aria-pressed',i === stage));
@@ -58,9 +58,9 @@
       b.classList.toggle('exited', exit);
     });
     find('.flow-note').textContent = [
-      'Both snapshots include the new working order. Each reader starts at version 1.',
-      'Both readers see the partial fill. 66,000 shares remain open.',
-      'The order leaves the working set. The broker and the all-orders reader keep the filled row.'
+      'Both snapshots include the new online sensor. Each reader starts at version 1.',
+      'Both readers see the value update. 66,000 units remain below the threshold.',
+      'The sensor leaves the online set. The broker and the all-sensors reader keep the offline row.'
     ][stage];
     find('.flow-open').setAttribute('aria-expanded', !inspector.hidden);
     find('.flow-open').textContent = inspector.hidden ? 'Inspect JSON' : 'Hide JSON';

@@ -1,0 +1,2965 @@
+{
+  "version": "0.1.4",
+  "generatedAt": "source",
+  "counts": {
+    "cli-flag": 26,
+    "error-code": 24,
+    "sdk-method": 205,
+    "sdk-type": 27,
+    "wire-op": 65,
+    "capability": 17,
+    "sdk-export": 93
+  },
+  "items": [
+    {
+      "id": "cli.ws_bind",
+      "kind": "cli-flag",
+      "name": "--ws-bind",
+      "field": "ws_bind",
+      "default": "127.0.0.1:9000",
+      "docs": null
+    },
+    {
+      "id": "cli.admin_bind",
+      "kind": "cli-flag",
+      "name": "--admin-bind",
+      "field": "admin_bind",
+      "default": "127.0.0.1:9100",
+      "docs": null
+    },
+    {
+      "id": "cli.profile",
+      "kind": "cli-flag",
+      "name": "--profile",
+      "field": "profile",
+      "default": "dev",
+      "docs": null
+    },
+    {
+      "id": "cli.data_dir",
+      "kind": "cli-flag",
+      "name": "--data-dir",
+      "field": "data_dir",
+      "default": null,
+      "docs": null
+    },
+    {
+      "id": "cli.cluster_dir",
+      "kind": "cli-flag",
+      "name": "--cluster-dir",
+      "field": "cluster_dir",
+      "default": null,
+      "docs": null
+    },
+    {
+      "id": "cli.cluster_node_id",
+      "kind": "cli-flag",
+      "name": "--cluster-node-id",
+      "field": "cluster_node_id",
+      "default": "1)",
+      "docs": null
+    },
+    {
+      "id": "cli.checkpoint_interval_secs",
+      "kind": "cli-flag",
+      "name": "--checkpoint-interval-secs",
+      "field": "checkpoint_interval_secs",
+      "default": "30)",
+      "docs": null
+    },
+    {
+      "id": "cli.checkpoint_every_commits",
+      "kind": "cli-flag",
+      "name": "--checkpoint-every-commits",
+      "field": "checkpoint_every_commits",
+      "default": "5000)",
+      "docs": null
+    },
+    {
+      "id": "cli.checkpoint_retain",
+      "kind": "cli-flag",
+      "name": "--checkpoint-retain",
+      "field": "checkpoint_retain",
+      "default": "2)",
+      "docs": null
+    },
+    {
+      "id": "cli.memory_profile",
+      "kind": "cli-flag",
+      "name": "--memory-profile",
+      "field": "memory_profile",
+      "default": null,
+      "docs": "High-memory sizing: `desktop-8g` (or set `VOLTS_MEMORY_BUDGET_MB`)."
+    },
+    {
+      "id": "cli.replicate_from",
+      "kind": "cli-flag",
+      "name": "--replicate-from",
+      "field": "replicate_from",
+      "default": null,
+      "docs": "Run as a replica of this primary admin endpoint (`ws://host:port`; or `VOLTS_REPLICATE_FROM`)."
+    },
+    {
+      "id": "cli.promote_after_ms",
+      "kind": "cli-flag",
+      "name": "--promote-after-ms",
+      "field": "promote_after_ms",
+      "default": null,
+      "docs": "Promote this replica automatically after the primary has been unreachable this long (or `VOLTS_PROMOTE_AFTER_MS`). Off by default: without a quorum an automatic promotion can split-brain when the primary is only partitioned away."
+    },
+    {
+      "id": "cli.replication_sync_ack",
+      "kind": "cli-flag",
+      "name": "--replication-sync-ack",
+      "field": "replication_sync_ack",
+      "default": null,
+      "docs": "Acknowledge durable publishes only after one replica has applied them and written them to its journal file (or `VOLTS_REPLICATION_SYNC_ACK=1`). Neither side has necessarily fsynced yet: the write survives losing either process or machine, not both losing power within the flush interval. Replicas must run with `--data-dir`. Publishes that no replica confirms in time get `REPLICATION_TIMEOUT`. Off by default (asynchronous replication)."
+    },
+    {
+      "id": "cli.replication_sync_timeout_ms",
+      "kind": "cli-flag",
+      "name": "--replication-sync-timeout-ms",
+      "field": "replication_sync_timeout_ms",
+      "default": "1000)",
+      "docs": "How long a sync-ack publish waits for a replica (or `VOLTS_REPLICATION_SYNC_TIMEOUT_MS`)."
+    },
+    {
+      "id": "cli.replica_stall_after_ms",
+      "kind": "cli-flag",
+      "name": "--replica-stall-after-ms",
+      "field": "replica_stall_after_ms",
+      "default": "5000)",
+      "docs": "Report a connected replica as stalled once it is behind and has acknowledged no progress for this long (or `VOLTS_REPLICA_STALL_AFTER_MS`)."
+    },
+    {
+      "id": "cli.auth_file",
+      "kind": "cli-flag",
+      "name": "--auth-file",
+      "field": "auth_file",
+      "default": null,
+      "docs": "Require token authentication for every session, seeded from this JSON file (`{\"principals\": [{\"id\", \"tenant\", \"roles\", \"topics\", \"tokens\"}]}`; or `VOLTS_AUTH_FILE`). With `--data-dir`, later admin changes and revocations persist there and win over the file on restart."
+    },
+    {
+      "id": "cli.query_indexes",
+      "kind": "cli-flag",
+      "name": "--query-indexes",
+      "field": "query_indexes",
+      "default": null,
+      "docs": "Read-only operator definitions for per-topic application query indexes."
+    },
+    {
+      "id": "cli.read_fields",
+      "kind": "cli-flag",
+      "name": "--read-fields",
+      "field": "read_fields",
+      "default": null,
+      "docs": "Per-principal field allowlists for application reads, requires application authentication."
+    },
+    {
+      "id": "cli.exact_history",
+      "kind": "cli-flag",
+      "name": "--exact-history",
+      "field": "exact_history",
+      "default": null,
+      "docs": "Record exact server commit times for retained offsets eligible for history."
+    },
+    {
+      "id": "cli.transactions",
+      "kind": "cli-flag",
+      "name": "--transactions",
+      "field": "transactions",
+      "default": null,
+      "docs": "Allow local transactions and atomic WAL shipping to upgraded durable replicas."
+    },
+    {
+      "id": "cli.work_queues",
+      "kind": "cli-flag",
+      "name": "--work-queues",
+      "field": "work_queues",
+      "default": null,
+      "docs": "Read operator-declared named queues and their quotas from this JSON file."
+    },
+    {
+      "id": "cli.topic_manifest",
+      "kind": "cli-flag",
+      "name": "--topic-manifest",
+      "field": "topic_manifest",
+      "default": null,
+      "docs": "Bind one topic to a manifest, repeat once per topic."
+    },
+    {
+      "id": "cli.tls_cert",
+      "kind": "cli-flag",
+      "name": "--tls-cert",
+      "field": "tls_cert",
+      "default": null,
+      "docs": "PEM certificate chain for TLS on the WebSocket listener (or `VOLTS_TLS_CERT`); reloaded when the file changes or on `POST /admin/v1/tls/reload`."
+    },
+    {
+      "id": "cli.tls_key",
+      "kind": "cli-flag",
+      "name": "--tls-key",
+      "field": "tls_key",
+      "default": null,
+      "docs": "PEM private key for `--tls-cert` (or `VOLTS_TLS_KEY`)."
+    },
+    {
+      "id": "cli.demo",
+      "kind": "cli-flag",
+      "name": "--demo",
+      "field": "demo",
+      "default": null,
+      "docs": "Seed in-memory AI and td.* topics on the configured WebSocket and admin ports."
+    },
+    {
+      "id": "cli.demo_seed",
+      "kind": "cli-flag",
+      "name": "--demo-seed",
+      "field": "demo_seed",
+      "default": "volts_broker::demo::DemoConfig::DEFAULT_SEED)",
+      "docs": null
+    },
+    {
+      "id": "error.INVALID_FRAME",
+      "kind": "error-code",
+      "name": "INVALID_FRAME",
+      "variant": "InvalidFrame"
+    },
+    {
+      "id": "error.UNSUPPORTED_VERSION",
+      "kind": "error-code",
+      "name": "UNSUPPORTED_VERSION",
+      "variant": "UnsupportedVersion"
+    },
+    {
+      "id": "error.TOO_LARGE",
+      "kind": "error-code",
+      "name": "TOO_LARGE",
+      "variant": "TooLarge"
+    },
+    {
+      "id": "error.BAD_SCHEMA",
+      "kind": "error-code",
+      "name": "BAD_SCHEMA",
+      "variant": "BadSchema"
+    },
+    {
+      "id": "error.BAD_FILTER",
+      "kind": "error-code",
+      "name": "BAD_FILTER",
+      "variant": "BadFilter"
+    },
+    {
+      "id": "error.IMMUTABLE_KEY",
+      "kind": "error-code",
+      "name": "IMMUTABLE_KEY",
+      "variant": "ImmutableKey"
+    },
+    {
+      "id": "error.OVERFLOW",
+      "kind": "error-code",
+      "name": "OVERFLOW",
+      "variant": "Overflow"
+    },
+    {
+      "id": "error.DENIED",
+      "kind": "error-code",
+      "name": "DENIED",
+      "variant": "Denied"
+    },
+    {
+      "id": "error.AUTH_EXPIRED",
+      "kind": "error-code",
+      "name": "AUTH_EXPIRED",
+      "variant": "AuthExpired"
+    },
+    {
+      "id": "error.POLICY_CHANGED",
+      "kind": "error-code",
+      "name": "POLICY_CHANGED",
+      "variant": "PolicyChanged"
+    },
+    {
+      "id": "error.VERSION_CONFLICT",
+      "kind": "error-code",
+      "name": "VERSION_CONFLICT",
+      "variant": "VersionConflict"
+    },
+    {
+      "id": "error.SEQUENCE_CONFLICT",
+      "kind": "error-code",
+      "name": "SEQUENCE_CONFLICT",
+      "variant": "SequenceConflict"
+    },
+    {
+      "id": "error.SEQUENCE_GAP",
+      "kind": "error-code",
+      "name": "SEQUENCE_GAP",
+      "variant": "SequenceGap"
+    },
+    {
+      "id": "error.CURSOR_EXPIRED",
+      "kind": "error-code",
+      "name": "CURSOR_EXPIRED",
+      "variant": "CursorExpired"
+    },
+    {
+      "id": "error.GENERATION_CHANGED",
+      "kind": "error-code",
+      "name": "GENERATION_CHANGED",
+      "variant": "GenerationChanged"
+    },
+    {
+      "id": "error.PLAN_CHANGED",
+      "kind": "error-code",
+      "name": "PLAN_CHANGED",
+      "variant": "PlanChanged"
+    },
+    {
+      "id": "error.LAGGED",
+      "kind": "error-code",
+      "name": "LAGGED",
+      "variant": "Lagged"
+    },
+    {
+      "id": "error.BUSY",
+      "kind": "error-code",
+      "name": "BUSY",
+      "variant": "Busy"
+    },
+    {
+      "id": "error.NO_SPACE",
+      "kind": "error-code",
+      "name": "NO_SPACE",
+      "variant": "NoSpace"
+    },
+    {
+      "id": "error.NOT_LEADER",
+      "kind": "error-code",
+      "name": "NOT_LEADER",
+      "variant": "NotLeader"
+    },
+    {
+      "id": "error.OUTCOME_UNKNOWN",
+      "kind": "error-code",
+      "name": "OUTCOME_UNKNOWN",
+      "variant": "OutcomeUnknown"
+    },
+    {
+      "id": "error.CORRUPT_LOG",
+      "kind": "error-code",
+      "name": "CORRUPT_LOG",
+      "variant": "CorruptLog"
+    },
+    {
+      "id": "error.NO_QUORUM",
+      "kind": "error-code",
+      "name": "NO_QUORUM",
+      "variant": "NoQuorum"
+    },
+    {
+      "id": "error.UNSUPPORTED",
+      "kind": "error-code",
+      "name": "UNSUPPORTED",
+      "variant": "Unsupported"
+    },
+    {
+      "id": "rust.fn.decode_golden_payload",
+      "kind": "sdk-method",
+      "name": "decode_golden_payload",
+      "language": "rust"
+    },
+    {
+      "id": "rust.fn.new",
+      "kind": "sdk-method",
+      "name": "new",
+      "language": "rust"
+    },
+    {
+      "id": "rust.fn.with_token",
+      "kind": "sdk-method",
+      "name": "with_token",
+      "language": "rust"
+    },
+    {
+      "id": "rust.fn.connect",
+      "kind": "sdk-method",
+      "name": "connect",
+      "language": "rust"
+    },
+    {
+      "id": "rust.fn.connect_dx",
+      "kind": "sdk-method",
+      "name": "connect_dx",
+      "language": "rust"
+    },
+    {
+      "id": "rust.fn.supports",
+      "kind": "sdk-method",
+      "name": "supports",
+      "language": "rust"
+    },
+    {
+      "id": "rust.fn.topic",
+      "kind": "sdk-method",
+      "name": "topic",
+      "language": "rust"
+    },
+    {
+      "id": "rust.fn.read_request",
+      "kind": "sdk-method",
+      "name": "read_request",
+      "language": "rust"
+    },
+    {
+      "id": "rust.fn.leader",
+      "kind": "sdk-method",
+      "name": "leader",
+      "language": "rust"
+    },
+    {
+      "id": "rust.fn.epoch",
+      "kind": "sdk-method",
+      "name": "epoch",
+      "language": "rust"
+    },
+    {
+      "id": "rust.fn.producer_id",
+      "kind": "sdk-method",
+      "name": "producer_id",
+      "language": "rust"
+    },
+    {
+      "id": "rust.fn.delivered",
+      "kind": "sdk-method",
+      "name": "delivered",
+      "language": "rust"
+    },
+    {
+      "id": "rust.fn.subscribe",
+      "kind": "sdk-method",
+      "name": "subscribe",
+      "language": "rust"
+    },
+    {
+      "id": "rust.fn.publish",
+      "kind": "sdk-method",
+      "name": "publish",
+      "language": "rust"
+    },
+    {
+      "id": "rust.fn.delete",
+      "kind": "sdk-method",
+      "name": "delete",
+      "language": "rust"
+    },
+    {
+      "id": "rust.fn.next_event",
+      "kind": "sdk-method",
+      "name": "next_event",
+      "language": "rust"
+    },
+    {
+      "id": "rust.fn.submit",
+      "kind": "sdk-method",
+      "name": "submit",
+      "language": "rust"
+    },
+    {
+      "id": "rust.fn.submit_delete",
+      "kind": "sdk-method",
+      "name": "submit_delete",
+      "language": "rust"
+    },
+    {
+      "id": "rust.fn.submit_many",
+      "kind": "sdk-method",
+      "name": "submit_many",
+      "language": "rust"
+    },
+    {
+      "id": "rust.fn.submit_many_delete",
+      "kind": "sdk-method",
+      "name": "submit_many_delete",
+      "language": "rust"
+    },
+    {
+      "id": "rust.fn.next_outcome",
+      "kind": "sdk-method",
+      "name": "next_outcome",
+      "language": "rust"
+    },
+    {
+      "id": "rust.fn.outstanding",
+      "kind": "sdk-method",
+      "name": "outstanding",
+      "language": "rust"
+    },
+    {
+      "id": "rust.fn.abandon_outstanding",
+      "kind": "sdk-method",
+      "name": "abandon_outstanding",
+      "language": "rust"
+    },
+    {
+      "id": "rust.struct.PublishAck",
+      "kind": "sdk-type",
+      "name": "PublishAck",
+      "language": "rust"
+    },
+    {
+      "id": "rust.struct.FailoverConfig",
+      "kind": "sdk-type",
+      "name": "FailoverConfig",
+      "language": "rust"
+    },
+    {
+      "id": "rust.struct.WriteOutcome",
+      "kind": "sdk-type",
+      "name": "WriteOutcome",
+      "language": "rust"
+    },
+    {
+      "id": "rust.struct.FailoverClient",
+      "kind": "sdk-type",
+      "name": "FailoverClient",
+      "language": "rust"
+    },
+    {
+      "id": "rust.enum.ClientError",
+      "kind": "sdk-type",
+      "name": "ClientError",
+      "language": "rust"
+    },
+    {
+      "id": "rust.enum.Event",
+      "kind": "sdk-type",
+      "name": "Event",
+      "language": "rust"
+    },
+    {
+      "id": "rust.enum.Start",
+      "kind": "sdk-type",
+      "name": "Start",
+      "language": "rust"
+    },
+    {
+      "id": "rust.fn.get",
+      "kind": "sdk-method",
+      "name": "get",
+      "language": "rust"
+    },
+    {
+      "id": "rust.fn.get_after",
+      "kind": "sdk-method",
+      "name": "get_after",
+      "language": "rust"
+    },
+    {
+      "id": "rust.fn.get_many",
+      "kind": "sdk-method",
+      "name": "get_many",
+      "language": "rust"
+    },
+    {
+      "id": "rust.fn.count",
+      "kind": "sdk-method",
+      "name": "count",
+      "language": "rust"
+    },
+    {
+      "id": "rust.fn.describe",
+      "kind": "sdk-method",
+      "name": "describe",
+      "language": "rust"
+    },
+    {
+      "id": "rust.fn.explain",
+      "kind": "sdk-method",
+      "name": "explain",
+      "language": "rust"
+    },
+    {
+      "id": "rust.fn.query",
+      "kind": "sdk-method",
+      "name": "query",
+      "language": "rust"
+    },
+    {
+      "id": "rust.fn.query_into",
+      "kind": "sdk-method",
+      "name": "query_into",
+      "language": "rust"
+    },
+    {
+      "id": "rust.fn.as_of",
+      "kind": "sdk-method",
+      "name": "as_of",
+      "language": "rust"
+    },
+    {
+      "id": "rust.struct.Position",
+      "kind": "sdk-type",
+      "name": "Position",
+      "language": "rust"
+    },
+    {
+      "id": "rust.struct.Row",
+      "kind": "sdk-type",
+      "name": "Row",
+      "language": "rust"
+    },
+    {
+      "id": "rust.struct.Read",
+      "kind": "sdk-type",
+      "name": "Read",
+      "language": "rust"
+    },
+    {
+      "id": "rust.struct.Topic",
+      "kind": "sdk-type",
+      "name": "Topic",
+      "language": "rust"
+    },
+    {
+      "id": "wire.ACCEPTED",
+      "kind": "wire-op",
+      "name": "ACCEPTED"
+    },
+    {
+      "id": "wire.ACK",
+      "kind": "wire-op",
+      "name": "ACK"
+    },
+    {
+      "id": "wire.BATCH",
+      "kind": "wire-op",
+      "name": "BATCH"
+    },
+    {
+      "id": "wire.BOOKMARK_ACK",
+      "kind": "wire-op",
+      "name": "BOOKMARK_ACK"
+    },
+    {
+      "id": "wire.COUNT",
+      "kind": "wire-op",
+      "name": "COUNT"
+    },
+    {
+      "id": "wire.COUNT_RESULT",
+      "kind": "wire-op",
+      "name": "COUNT_RESULT"
+    },
+    {
+      "id": "wire.DESCRIBE_TOPIC",
+      "kind": "wire-op",
+      "name": "DESCRIBE_TOPIC"
+    },
+    {
+      "id": "wire.END",
+      "kind": "wire-op",
+      "name": "END"
+    },
+    {
+      "id": "wire.ENQUEUE",
+      "kind": "wire-op",
+      "name": "ENQUEUE"
+    },
+    {
+      "id": "wire.ERROR",
+      "kind": "wire-op",
+      "name": "ERROR"
+    },
+    {
+      "id": "wire.EXPLAIN_QUERY",
+      "kind": "wire-op",
+      "name": "EXPLAIN_QUERY"
+    },
+    {
+      "id": "wire.GET",
+      "kind": "wire-op",
+      "name": "GET"
+    },
+    {
+      "id": "wire.GET_MANY",
+      "kind": "wire-op",
+      "name": "GET_MANY"
+    },
+    {
+      "id": "wire.HEARTBEAT",
+      "kind": "wire-op",
+      "name": "HEARTBEAT"
+    },
+    {
+      "id": "wire.HELLO",
+      "kind": "wire-op",
+      "name": "HELLO"
+    },
+    {
+      "id": "wire.MOVE_VIEWPORT",
+      "kind": "wire-op",
+      "name": "MOVE_VIEWPORT"
+    },
+    {
+      "id": "wire.PING",
+      "kind": "wire-op",
+      "name": "PING"
+    },
+    {
+      "id": "wire.PONG",
+      "kind": "wire-op",
+      "name": "PONG"
+    },
+    {
+      "id": "wire.PUBLISH",
+      "kind": "wire-op",
+      "name": "PUBLISH"
+    },
+    {
+      "id": "wire.QUERY",
+      "kind": "wire-op",
+      "name": "QUERY"
+    },
+    {
+      "id": "wire.QUERY_AS_OF",
+      "kind": "wire-op",
+      "name": "QUERY_AS_OF"
+    },
+    {
+      "id": "wire.QUERY_CANCEL",
+      "kind": "wire-op",
+      "name": "QUERY_CANCEL"
+    },
+    {
+      "id": "wire.QUERY_EXPLAIN",
+      "kind": "wire-op",
+      "name": "QUERY_EXPLAIN"
+    },
+    {
+      "id": "wire.QUERY_NEXT",
+      "kind": "wire-op",
+      "name": "QUERY_NEXT"
+    },
+    {
+      "id": "wire.QUERY_PAGE",
+      "kind": "wire-op",
+      "name": "QUERY_PAGE"
+    },
+    {
+      "id": "wire.REMOVE",
+      "kind": "wire-op",
+      "name": "REMOVE"
+    },
+    {
+      "id": "wire.REPLAY_BEGIN",
+      "kind": "wire-op",
+      "name": "REPLAY_BEGIN"
+    },
+    {
+      "id": "wire.REPLAY_END",
+      "kind": "wire-op",
+      "name": "REPLAY_END"
+    },
+    {
+      "id": "wire.REPL_ACK",
+      "kind": "wire-op",
+      "name": "REPL_ACK"
+    },
+    {
+      "id": "wire.REPL_BOOKMARKS",
+      "kind": "wire-op",
+      "name": "REPL_BOOKMARKS"
+    },
+    {
+      "id": "wire.REPL_BOOKMARKS_ACK",
+      "kind": "wire-op",
+      "name": "REPL_BOOKMARKS_ACK"
+    },
+    {
+      "id": "wire.REPL_ERROR",
+      "kind": "wire-op",
+      "name": "REPL_ERROR"
+    },
+    {
+      "id": "wire.REPL_FROM",
+      "kind": "wire-op",
+      "name": "REPL_FROM"
+    },
+    {
+      "id": "wire.REPL_HEAD",
+      "kind": "wire-op",
+      "name": "REPL_HEAD"
+    },
+    {
+      "id": "wire.REPL_HELLO",
+      "kind": "wire-op",
+      "name": "REPL_HELLO"
+    },
+    {
+      "id": "wire.REPL_QUORUM_FENCE",
+      "kind": "wire-op",
+      "name": "REPL_QUORUM_FENCE"
+    },
+    {
+      "id": "wire.REPL_SNAPSHOT",
+      "kind": "wire-op",
+      "name": "REPL_SNAPSHOT"
+    },
+    {
+      "id": "wire.REPL_SNAPSHOT_BEGIN",
+      "kind": "wire-op",
+      "name": "REPL_SNAPSHOT_BEGIN"
+    },
+    {
+      "id": "wire.REPL_SNAPSHOT_CHUNK",
+      "kind": "wire-op",
+      "name": "REPL_SNAPSHOT_CHUNK"
+    },
+    {
+      "id": "wire.REPL_SNAPSHOT_END",
+      "kind": "wire-op",
+      "name": "REPL_SNAPSHOT_END"
+    },
+    {
+      "id": "wire.REPL_TOPICS",
+      "kind": "wire-op",
+      "name": "REPL_TOPICS"
+    },
+    {
+      "id": "wire.REPL_TXN",
+      "kind": "wire-op",
+      "name": "REPL_TXN"
+    },
+    {
+      "id": "wire.REQUEST",
+      "kind": "wire-op",
+      "name": "REQUEST"
+    },
+    {
+      "id": "wire.REQUEST_ACCEPTED",
+      "kind": "wire-op",
+      "name": "REQUEST_ACCEPTED"
+    },
+    {
+      "id": "wire.REQUEST_CANCELED",
+      "kind": "wire-op",
+      "name": "REQUEST_CANCELED"
+    },
+    {
+      "id": "wire.REQUEST_DELIVERY",
+      "kind": "wire-op",
+      "name": "REQUEST_DELIVERY"
+    },
+    {
+      "id": "wire.RESPONSE",
+      "kind": "wire-op",
+      "name": "RESPONSE"
+    },
+    {
+      "id": "wire.RESUME",
+      "kind": "wire-op",
+      "name": "RESUME"
+    },
+    {
+      "id": "wire.RESUME_BEGIN",
+      "kind": "wire-op",
+      "name": "RESUME_BEGIN"
+    },
+    {
+      "id": "wire.RESUME_END",
+      "kind": "wire-op",
+      "name": "RESUME_END"
+    },
+    {
+      "id": "wire.SNAPSHOT_BEGIN",
+      "kind": "wire-op",
+      "name": "SNAPSHOT_BEGIN"
+    },
+    {
+      "id": "wire.SNAPSHOT_END",
+      "kind": "wire-op",
+      "name": "SNAPSHOT_END"
+    },
+    {
+      "id": "wire.SUBSCRIBE",
+      "kind": "wire-op",
+      "name": "SUBSCRIBE"
+    },
+    {
+      "id": "wire.SUBSCRIBE_QUERY",
+      "kind": "wire-op",
+      "name": "SUBSCRIBE_QUERY"
+    },
+    {
+      "id": "wire.SUBSCRIBE_REQUESTS",
+      "kind": "wire-op",
+      "name": "SUBSCRIBE_REQUESTS"
+    },
+    {
+      "id": "wire.SUBSCRIBE_VIEWPORT",
+      "kind": "wire-op",
+      "name": "SUBSCRIBE_VIEWPORT"
+    },
+    {
+      "id": "wire.TOPIC_DESCRIPTION",
+      "kind": "wire-op",
+      "name": "TOPIC_DESCRIPTION"
+    },
+    {
+      "id": "wire.TRANSACT",
+      "kind": "wire-op",
+      "name": "TRANSACT"
+    },
+    {
+      "id": "wire.UPSERT",
+      "kind": "wire-op",
+      "name": "UPSERT"
+    },
+    {
+      "id": "wire.VIEWPORT_BEGIN",
+      "kind": "wire-op",
+      "name": "VIEWPORT_BEGIN"
+    },
+    {
+      "id": "wire.VIEWPORT_DELTA",
+      "kind": "wire-op",
+      "name": "VIEWPORT_DELTA"
+    },
+    {
+      "id": "wire.VIEWPORT_END",
+      "kind": "wire-op",
+      "name": "VIEWPORT_END"
+    },
+    {
+      "id": "wire.VIEWPORT_ROWS",
+      "kind": "wire-op",
+      "name": "VIEWPORT_ROWS"
+    },
+    {
+      "id": "wire.VIEW_GROUPED",
+      "kind": "wire-op",
+      "name": "VIEW_GROUPED"
+    },
+    {
+      "id": "wire.WELCOME",
+      "kind": "wire-op",
+      "name": "WELCOME"
+    },
+    {
+      "id": "cap.dx_aggregate_v1",
+      "kind": "capability",
+      "name": "dx_aggregate_v1"
+    },
+    {
+      "id": "cap.dx_changefeed_v1",
+      "kind": "capability",
+      "name": "dx_changefeed_v1"
+    },
+    {
+      "id": "cap.dx_conditional_insert_v1",
+      "kind": "capability",
+      "name": "dx_conditional_insert_v1"
+    },
+    {
+      "id": "cap.dx_extensions_v1",
+      "kind": "capability",
+      "name": "dx_extensions_v1"
+    },
+    {
+      "id": "cap.dx_history_v1",
+      "kind": "capability",
+      "name": "dx_history_v1"
+    },
+    {
+      "id": "cap.dx_index_v1",
+      "kind": "capability",
+      "name": "dx_index_v1"
+    },
+    {
+      "id": "cap.dx_join_v1",
+      "kind": "capability",
+      "name": "dx_join_v1"
+    },
+    {
+      "id": "cap.dx_live_query_v1",
+      "kind": "capability",
+      "name": "dx_live_query_v1"
+    },
+    {
+      "id": "cap.dx_query_reset_v1",
+      "kind": "capability",
+      "name": "dx_query_reset_v1"
+    },
+    {
+      "id": "cap.dx_query_v1",
+      "kind": "capability",
+      "name": "dx_query_v1"
+    },
+    {
+      "id": "cap.dx_queue_v1",
+      "kind": "capability",
+      "name": "dx_queue_v1"
+    },
+    {
+      "id": "cap.dx_rank_updates_v1",
+      "kind": "capability",
+      "name": "dx_rank_updates_v1"
+    },
+    {
+      "id": "cap.dx_read_v1",
+      "kind": "capability",
+      "name": "dx_read_v1"
+    },
+    {
+      "id": "cap.dx_rpc_v1",
+      "kind": "capability",
+      "name": "dx_rpc_v1"
+    },
+    {
+      "id": "cap.dx_txn_v1",
+      "kind": "capability",
+      "name": "dx_txn_v1"
+    },
+    {
+      "id": "cap.dx_viewport_v1",
+      "kind": "capability",
+      "name": "dx_viewport_v1"
+    },
+    {
+      "id": "cap.dx_window_v1",
+      "kind": "capability",
+      "name": "dx_window_v1"
+    },
+    {
+      "id": "typescript.TradeEvent",
+      "kind": "sdk-export",
+      "name": "TradeEvent",
+      "language": "typescript",
+      "file": "analytics.ts"
+    },
+    {
+      "id": "typescript.WindowStats",
+      "kind": "sdk-export",
+      "name": "WindowStats",
+      "language": "typescript",
+      "file": "analytics.ts"
+    },
+    {
+      "id": "typescript.allWindowStats",
+      "kind": "sdk-export",
+      "name": "allWindowStats",
+      "language": "typescript",
+      "file": "analytics.ts"
+    },
+    {
+      "id": "typescript.windowStats",
+      "kind": "sdk-export",
+      "name": "windowStats",
+      "language": "typescript",
+      "file": "analytics.ts"
+    },
+    {
+      "id": "typescript.HEADER_LEN",
+      "kind": "sdk-export",
+      "name": "HEADER_LEN",
+      "language": "typescript",
+      "file": "binary.ts"
+    },
+    {
+      "id": "typescript.MAJOR_VERSION",
+      "kind": "sdk-export",
+      "name": "MAJOR_VERSION",
+      "language": "typescript",
+      "file": "binary.ts"
+    },
+    {
+      "id": "typescript.DecodeResult",
+      "kind": "sdk-export",
+      "name": "DecodeResult",
+      "language": "typescript",
+      "file": "binary.ts"
+    },
+    {
+      "id": "typescript.FrameHeader",
+      "kind": "sdk-export",
+      "name": "FrameHeader",
+      "language": "typescript",
+      "file": "binary.ts"
+    },
+    {
+      "id": "typescript.decodeBinaryFrame",
+      "kind": "sdk-export",
+      "name": "decodeBinaryFrame",
+      "language": "typescript",
+      "file": "binary.ts"
+    },
+    {
+      "id": "typescript.decodeGoldenWelcomePayload",
+      "kind": "sdk-export",
+      "name": "decodeGoldenWelcomePayload",
+      "language": "typescript",
+      "file": "binary.ts"
+    },
+    {
+      "id": "typescript.DeliveryMatch",
+      "kind": "sdk-export",
+      "name": "DeliveryMatch",
+      "language": "typescript",
+      "file": "delivery_waits.ts"
+    },
+    {
+      "id": "typescript.DeliveryWaiter",
+      "kind": "sdk-export",
+      "name": "DeliveryWaiter",
+      "language": "typescript",
+      "file": "delivery_waits.ts"
+    },
+    {
+      "id": "typescript.DeliveryWaitIndex",
+      "kind": "sdk-export",
+      "name": "DeliveryWaitIndex",
+      "language": "typescript",
+      "file": "delivery_waits.ts"
+    },
+    {
+      "id": "typescript.method.register",
+      "kind": "sdk-method",
+      "name": "register",
+      "language": "typescript",
+      "file": "delivery_waits.ts"
+    },
+    {
+      "id": "typescript.method.prior",
+      "kind": "sdk-method",
+      "name": "prior",
+      "language": "typescript",
+      "file": "delivery_waits.ts"
+    },
+    {
+      "id": "typescript.method.dispatch",
+      "kind": "sdk-method",
+      "name": "dispatch",
+      "language": "typescript",
+      "file": "delivery_waits.ts"
+    },
+    {
+      "id": "typescript.method.fail",
+      "kind": "sdk-method",
+      "name": "fail",
+      "language": "typescript",
+      "file": "delivery_waits.ts"
+    },
+    {
+      "id": "typescript.Position",
+      "kind": "sdk-export",
+      "name": "Position",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.Row",
+      "kind": "sdk-export",
+      "name": "Row",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.ReadOptions",
+      "kind": "sdk-export",
+      "name": "ReadOptions",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.Scalar",
+      "kind": "sdk-export",
+      "name": "Scalar",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.Expr",
+      "kind": "sdk-export",
+      "name": "Expr",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.Params",
+      "kind": "sdk-export",
+      "name": "Params",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.Plan",
+      "kind": "sdk-export",
+      "name": "Plan",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.Page",
+      "kind": "sdk-export",
+      "name": "Page",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.WriteOptions",
+      "kind": "sdk-export",
+      "name": "WriteOptions",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.BatchWrite",
+      "kind": "sdk-export",
+      "name": "BatchWrite",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.PublishReceipt",
+      "kind": "sdk-export",
+      "name": "PublishReceipt",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.EntryOutcome",
+      "kind": "sdk-export",
+      "name": "EntryOutcome",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.BatchReceipt",
+      "kind": "sdk-export",
+      "name": "BatchReceipt",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.TransactionEntry",
+      "kind": "sdk-export",
+      "name": "TransactionEntry",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.TransactionOptions",
+      "kind": "sdk-export",
+      "name": "TransactionOptions",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.TransactionResult",
+      "kind": "sdk-export",
+      "name": "TransactionResult",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.WriteError",
+      "kind": "sdk-export",
+      "name": "WriteError",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.UInt64",
+      "kind": "sdk-export",
+      "name": "UInt64",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.u64",
+      "kind": "sdk-export",
+      "name": "u64",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.FixedDecimal",
+      "kind": "sdk-export",
+      "name": "FixedDecimal",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.fixedDecimal",
+      "kind": "sdk-export",
+      "name": "fixedDecimal",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.CheckedPosition",
+      "kind": "sdk-export",
+      "name": "CheckedPosition",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.CheckedRow",
+      "kind": "sdk-export",
+      "name": "CheckedRow",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.int",
+      "kind": "sdk-export",
+      "name": "int",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.eq",
+      "kind": "sdk-export",
+      "name": "eq",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.lt",
+      "kind": "sdk-export",
+      "name": "lt",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.lte",
+      "kind": "sdk-export",
+      "name": "lte",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.gt",
+      "kind": "sdk-export",
+      "name": "gt",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.gte",
+      "kind": "sdk-export",
+      "name": "gte",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.and",
+      "kind": "sdk-export",
+      "name": "and",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.or",
+      "kind": "sdk-export",
+      "name": "or",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.not",
+      "kind": "sdk-export",
+      "name": "not",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.Client",
+      "kind": "sdk-export",
+      "name": "Client",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.Topic",
+      "kind": "sdk-export",
+      "name": "Topic",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.Query",
+      "kind": "sdk-export",
+      "name": "Query",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.CollectionState",
+      "kind": "sdk-export",
+      "name": "CollectionState",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.LiveCollection",
+      "kind": "sdk-export",
+      "name": "LiveCollection",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.ChangeOptions",
+      "kind": "sdk-export",
+      "name": "ChangeOptions",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.ChangeBatch",
+      "kind": "sdk-export",
+      "name": "ChangeBatch",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.ChangeImage",
+      "kind": "sdk-export",
+      "name": "ChangeImage",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.JoinOptions",
+      "kind": "sdk-export",
+      "name": "JoinOptions",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.EventWindowOptions",
+      "kind": "sdk-export",
+      "name": "EventWindowOptions",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.AggregateOptions",
+      "kind": "sdk-export",
+      "name": "AggregateOptions",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.QueryView",
+      "kind": "sdk-export",
+      "name": "QueryView",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.QueryStore",
+      "kind": "sdk-export",
+      "name": "QueryStore",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.CallOptions",
+      "kind": "sdk-export",
+      "name": "CallOptions",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.RequestHandler",
+      "kind": "sdk-export",
+      "name": "RequestHandler",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.method.super",
+      "kind": "sdk-method",
+      "name": "super",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.method.object",
+      "kind": "sdk-method",
+      "name": "object",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.method.supports",
+      "kind": "sdk-method",
+      "name": "supports",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.method.request",
+      "kind": "sdk-method",
+      "name": "request",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.method.serve",
+      "kind": "sdk-method",
+      "name": "serve",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.method.cancel",
+      "kind": "sdk-method",
+      "name": "cancel",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.method.close",
+      "kind": "sdk-method",
+      "name": "close",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.method.u64",
+      "kind": "sdk-method",
+      "name": "u64",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.method.get",
+      "kind": "sdk-method",
+      "name": "get",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.method.getMany",
+      "kind": "sdk-method",
+      "name": "getMany",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.method.count",
+      "kind": "sdk-method",
+      "name": "count",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.method.describe",
+      "kind": "sdk-method",
+      "name": "describe",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.method.position",
+      "kind": "sdk-method",
+      "name": "position",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.method.query",
+      "kind": "sdk-method",
+      "name": "query",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.method.insert",
+      "kind": "sdk-method",
+      "name": "insert",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.method.compareAndSet",
+      "kind": "sdk-method",
+      "name": "compareAndSet",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.method.put",
+      "kind": "sdk-method",
+      "name": "put",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.method.delete",
+      "kind": "sdk-method",
+      "name": "delete",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.method.batch",
+      "kind": "sdk-method",
+      "name": "batch",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.method.catch",
+      "kind": "sdk-method",
+      "name": "catch",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.method.transact",
+      "kind": "sdk-method",
+      "name": "transact",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.method.changeBatches",
+      "kind": "sdk-method",
+      "name": "changeBatches",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.method.window",
+      "kind": "sdk-method",
+      "name": "window",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.method.aggregate",
+      "kind": "sdk-method",
+      "name": "aggregate",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.method.watch",
+      "kind": "sdk-method",
+      "name": "watch",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.method.describePlan",
+      "kind": "sdk-method",
+      "name": "describePlan",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.method.where",
+      "kind": "sdk-method",
+      "name": "where",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.method.orderBy",
+      "kind": "sdk-method",
+      "name": "orderBy",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.method.bind",
+      "kind": "sdk-method",
+      "name": "bind",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.method.limit",
+      "kind": "sdk-method",
+      "name": "limit",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.method.explain",
+      "kind": "sdk-method",
+      "name": "explain",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.method.BigInt",
+      "kind": "sdk-method",
+      "name": "BigInt",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.method.start",
+      "kind": "sdk-method",
+      "name": "start",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.method.touch",
+      "kind": "sdk-method",
+      "name": "touch",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.method.replace",
+      "kind": "sdk-method",
+      "name": "replace",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.method.move",
+      "kind": "sdk-method",
+      "name": "move",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.method.queue",
+      "kind": "sdk-method",
+      "name": "queue",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.method.detach",
+      "kind": "sdk-method",
+      "name": "detach",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.method.disconnect",
+      "kind": "sdk-method",
+      "name": "disconnect",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.method.finish",
+      "kind": "sdk-method",
+      "name": "finish",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.method.resolve",
+      "kind": "sdk-method",
+      "name": "resolve",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.method.clearTimeout",
+      "kind": "sdk-method",
+      "name": "clearTimeout",
+      "language": "typescript",
+      "file": "dx.ts"
+    },
+    {
+      "id": "typescript.FeedState",
+      "kind": "sdk-export",
+      "name": "FeedState",
+      "language": "typescript",
+      "file": "feed_state.ts"
+    },
+    {
+      "id": "typescript.LinkHealth",
+      "kind": "sdk-export",
+      "name": "LinkHealth",
+      "language": "typescript",
+      "file": "feed_state.ts"
+    },
+    {
+      "id": "typescript.evaluateHealth",
+      "kind": "sdk-export",
+      "name": "evaluateHealth",
+      "language": "typescript",
+      "file": "feed_state.ts"
+    },
+    {
+      "id": "typescript.VisibleRange",
+      "kind": "sdk-export",
+      "name": "VisibleRange",
+      "language": "typescript",
+      "file": "grid.ts"
+    },
+    {
+      "id": "typescript.viewport",
+      "kind": "sdk-export",
+      "name": "viewport",
+      "language": "typescript",
+      "file": "grid.ts"
+    },
+    {
+      "id": "typescript.viewportController",
+      "kind": "sdk-export",
+      "name": "viewportController",
+      "language": "typescript",
+      "file": "grid.ts"
+    },
+    {
+      "id": "typescript.sortPlan",
+      "kind": "sdk-export",
+      "name": "sortPlan",
+      "language": "typescript",
+      "file": "grid.ts"
+    },
+    {
+      "id": "typescript.tableOptions",
+      "kind": "sdk-export",
+      "name": "tableOptions",
+      "language": "typescript",
+      "file": "grid.ts"
+    },
+    {
+      "id": "typescript.GridApi",
+      "kind": "sdk-export",
+      "name": "GridApi",
+      "language": "typescript",
+      "file": "grid.ts"
+    },
+    {
+      "id": "typescript.rowId",
+      "kind": "sdk-export",
+      "name": "rowId",
+      "language": "typescript",
+      "file": "grid.ts"
+    },
+    {
+      "id": "typescript.connectGrid",
+      "kind": "sdk-export",
+      "name": "connectGrid",
+      "language": "typescript",
+      "file": "grid.ts"
+    },
+    {
+      "id": "typescript.method.schedule",
+      "kind": "sdk-method",
+      "name": "schedule",
+      "language": "typescript",
+      "file": "grid.ts"
+    },
+    {
+      "id": "typescript.method.setGridOption",
+      "kind": "sdk-method",
+      "name": "setGridOption",
+      "language": "typescript",
+      "file": "grid.ts"
+    },
+    {
+      "id": "typescript.method.applyTransactionAsync",
+      "kind": "sdk-method",
+      "name": "applyTransactionAsync",
+      "language": "typescript",
+      "file": "grid.ts"
+    },
+    {
+      "id": "typescript.method.flushAsyncTransactions",
+      "kind": "sdk-method",
+      "name": "flushAsyncTransactions",
+      "language": "typescript",
+      "file": "grid.ts"
+    },
+    {
+      "id": "typescript.method.refresh",
+      "kind": "sdk-method",
+      "name": "refresh",
+      "language": "typescript",
+      "file": "grid.ts"
+    },
+    {
+      "id": "typescript.AppliedOffsetSet",
+      "kind": "sdk-export",
+      "name": "AppliedOffsetSet",
+      "language": "typescript",
+      "file": "offset_dedupe.ts"
+    },
+    {
+      "id": "typescript.method.has",
+      "kind": "sdk-method",
+      "name": "has",
+      "language": "typescript",
+      "file": "offset_dedupe.ts"
+    },
+    {
+      "id": "typescript.method.partitionId",
+      "kind": "sdk-method",
+      "name": "partitionId",
+      "language": "typescript",
+      "file": "offset_dedupe.ts"
+    },
+    {
+      "id": "typescript.method.add",
+      "kind": "sdk-method",
+      "name": "add",
+      "language": "typescript",
+      "file": "offset_dedupe.ts"
+    },
+    {
+      "id": "typescript.method.absorbSparse",
+      "kind": "sdk-method",
+      "name": "absorbSparse",
+      "language": "typescript",
+      "file": "offset_dedupe.ts"
+    },
+    {
+      "id": "typescript.method.clear",
+      "kind": "sdk-method",
+      "name": "clear",
+      "language": "typescript",
+      "file": "offset_dedupe.ts"
+    },
+    {
+      "id": "typescript.method.forEach",
+      "kind": "sdk-method",
+      "name": "forEach",
+      "language": "typescript",
+      "file": "offset_dedupe.ts"
+    },
+    {
+      "id": "typescript.method.keys",
+      "kind": "sdk-method",
+      "name": "keys",
+      "language": "typescript",
+      "file": "offset_dedupe.ts"
+    },
+    {
+      "id": "typescript.method.values",
+      "kind": "sdk-method",
+      "name": "values",
+      "language": "typescript",
+      "file": "offset_dedupe.ts"
+    },
+    {
+      "id": "typescript.method.entries",
+      "kind": "sdk-method",
+      "name": "entries",
+      "language": "typescript",
+      "file": "offset_dedupe.ts"
+    },
+    {
+      "id": "typescript.parseFrame",
+      "kind": "sdk-export",
+      "name": "parseFrame",
+      "language": "typescript",
+      "file": "parse.ts"
+    },
+    {
+      "id": "typescript.asBigInt",
+      "kind": "sdk-export",
+      "name": "asBigInt",
+      "language": "typescript",
+      "file": "parse.ts"
+    },
+    {
+      "id": "typescript.ReducerStats",
+      "kind": "sdk-export",
+      "name": "ReducerStats",
+      "language": "typescript",
+      "file": "reducer.ts"
+    },
+    {
+      "id": "typescript.AuthoritativeStore",
+      "kind": "sdk-export",
+      "name": "AuthoritativeStore",
+      "language": "typescript",
+      "file": "reducer.ts"
+    },
+    {
+      "id": "typescript.method.subscription",
+      "kind": "sdk-method",
+      "name": "subscription",
+      "language": "typescript",
+      "file": "reducer.ts"
+    },
+    {
+      "id": "typescript.method.ingest",
+      "kind": "sdk-method",
+      "name": "ingest",
+      "language": "typescript",
+      "file": "reducer.ts"
+    },
+    {
+      "id": "typescript.method.getStats",
+      "kind": "sdk-method",
+      "name": "getStats",
+      "language": "typescript",
+      "file": "reducer.ts"
+    },
+    {
+      "id": "typescript.InspectorRing",
+      "kind": "sdk-export",
+      "name": "InspectorRing",
+      "language": "typescript",
+      "file": "ring.ts"
+    },
+    {
+      "id": "typescript.method.push",
+      "kind": "sdk-method",
+      "name": "push",
+      "language": "typescript",
+      "file": "ring.ts"
+    },
+    {
+      "id": "typescript.method.freeze",
+      "kind": "sdk-method",
+      "name": "freeze",
+      "language": "typescript",
+      "file": "ring.ts"
+    },
+    {
+      "id": "typescript.HelloOptions",
+      "kind": "sdk-export",
+      "name": "HelloOptions",
+      "language": "typescript",
+      "file": "session.ts"
+    },
+    {
+      "id": "typescript.SessionOptions",
+      "kind": "sdk-export",
+      "name": "SessionOptions",
+      "language": "typescript",
+      "file": "session.ts"
+    },
+    {
+      "id": "typescript.VoltsError",
+      "kind": "sdk-export",
+      "name": "VoltsError",
+      "language": "typescript",
+      "file": "session.ts"
+    },
+    {
+      "id": "typescript.VoltsSession",
+      "kind": "sdk-export",
+      "name": "VoltsSession",
+      "language": "typescript",
+      "file": "session.ts"
+    },
+    {
+      "id": "typescript.method.onDisconnect",
+      "kind": "sdk-method",
+      "name": "onDisconnect",
+      "language": "typescript",
+      "file": "session.ts"
+    },
+    {
+      "id": "typescript.method.open",
+      "kind": "sdk-method",
+      "name": "open",
+      "language": "typescript",
+      "file": "session.ts"
+    },
+    {
+      "id": "typescript.method.publish",
+      "kind": "sdk-method",
+      "name": "publish",
+      "language": "typescript",
+      "file": "session.ts"
+    },
+    {
+      "id": "typescript.method.subscribe",
+      "kind": "sdk-method",
+      "name": "subscribe",
+      "language": "typescript",
+      "file": "session.ts"
+    },
+    {
+      "id": "typescript.method.unsubscribe",
+      "kind": "sdk-method",
+      "name": "unsubscribe",
+      "language": "typescript",
+      "file": "session.ts"
+    },
+    {
+      "id": "typescript.method.send",
+      "kind": "sdk-method",
+      "name": "send",
+      "language": "typescript",
+      "file": "session.ts"
+    },
+    {
+      "id": "typescript.method.sendBatch",
+      "kind": "sdk-method",
+      "name": "sendBatch",
+      "language": "typescript",
+      "file": "session.ts"
+    },
+    {
+      "id": "typescript.method.waitFor",
+      "kind": "sdk-method",
+      "name": "waitFor",
+      "language": "typescript",
+      "file": "session.ts"
+    },
+    {
+      "id": "typescript.method.waitForDelivery",
+      "kind": "sdk-method",
+      "name": "waitForDelivery",
+      "language": "typescript",
+      "file": "session.ts"
+    },
+    {
+      "id": "typescript.method.onData",
+      "kind": "sdk-method",
+      "name": "onData",
+      "language": "typescript",
+      "file": "session.ts"
+    },
+    {
+      "id": "typescript.SnapshotEpoch",
+      "kind": "sdk-export",
+      "name": "SnapshotEpoch",
+      "language": "typescript",
+      "file": "snapshot_epoch.ts"
+    },
+    {
+      "id": "typescript.method.acceptsEpoch",
+      "kind": "sdk-method",
+      "name": "acceptsEpoch",
+      "language": "typescript",
+      "file": "snapshot_epoch.ts"
+    },
+    {
+      "id": "typescript.method.apply",
+      "kind": "sdk-method",
+      "name": "apply",
+      "language": "typescript",
+      "file": "snapshot_epoch.ts"
+    },
+    {
+      "id": "typescript.method.isComplete",
+      "kind": "sdk-method",
+      "name": "isComplete",
+      "language": "typescript",
+      "file": "snapshot_epoch.ts"
+    },
+    {
+      "id": "typescript.method.snapshotCut",
+      "kind": "sdk-method",
+      "name": "snapshotCut",
+      "language": "typescript",
+      "file": "snapshot_epoch.ts"
+    },
+    {
+      "id": "typescript.sql",
+      "kind": "sdk-export",
+      "name": "sql",
+      "language": "typescript",
+      "file": "sql.ts"
+    },
+    {
+      "id": "typescript.method.expect",
+      "kind": "sdk-method",
+      "name": "expect",
+      "language": "typescript",
+      "file": "sql.ts"
+    },
+    {
+      "id": "typescript.WireOp",
+      "kind": "sdk-export",
+      "name": "WireOp",
+      "language": "typescript",
+      "file": "types.ts"
+    },
+    {
+      "id": "typescript.ReceiptAchieved",
+      "kind": "sdk-export",
+      "name": "ReceiptAchieved",
+      "language": "typescript",
+      "file": "types.ts"
+    },
+    {
+      "id": "typescript.WireMessage",
+      "kind": "sdk-export",
+      "name": "WireMessage",
+      "language": "typescript",
+      "file": "types.ts"
+    },
+    {
+      "id": "typescript.WireRow",
+      "kind": "sdk-export",
+      "name": "WireRow",
+      "language": "typescript",
+      "file": "types.ts"
+    },
+    {
+      "id": "typescript.SUBPROTOCOL",
+      "kind": "sdk-export",
+      "name": "SUBPROTOCOL",
+      "language": "typescript",
+      "file": "types.ts"
+    },
+    {
+      "id": "typescript.RepairRequest",
+      "kind": "sdk-export",
+      "name": "RepairRequest",
+      "language": "typescript",
+      "file": "versioned_reducer.ts"
+    },
+    {
+      "id": "typescript.VersionedReducerOptions",
+      "kind": "sdk-export",
+      "name": "VersionedReducerOptions",
+      "language": "typescript",
+      "file": "versioned_reducer.ts"
+    },
+    {
+      "id": "typescript.VersionedReducerStats",
+      "kind": "sdk-export",
+      "name": "VersionedReducerStats",
+      "language": "typescript",
+      "file": "versioned_reducer.ts"
+    },
+    {
+      "id": "typescript.DEFAULT_MAX_PENDING_BYTES",
+      "kind": "sdk-export",
+      "name": "DEFAULT_MAX_PENDING_BYTES",
+      "language": "typescript",
+      "file": "versioned_reducer.ts"
+    },
+    {
+      "id": "typescript.VersionedSnapshotEpoch",
+      "kind": "sdk-export",
+      "name": "VersionedSnapshotEpoch",
+      "language": "typescript",
+      "file": "versioned_reducer.ts"
+    },
+    {
+      "id": "typescript.method.isPaused",
+      "kind": "sdk-method",
+      "name": "isPaused",
+      "language": "typescript",
+      "file": "versioned_reducer.ts"
+    },
+    {
+      "id": "typescript.method.pendingCount",
+      "kind": "sdk-method",
+      "name": "pendingCount",
+      "language": "typescript",
+      "file": "versioned_reducer.ts"
+    },
+    {
+      "id": "typescript.method.needsResync",
+      "kind": "sdk-method",
+      "name": "needsResync",
+      "language": "typescript",
+      "file": "versioned_reducer.ts"
+    },
+    {
+      "id": "typescript.method.stats",
+      "kind": "sdk-method",
+      "name": "stats",
+      "language": "typescript",
+      "file": "versioned_reducer.ts"
+    },
+    {
+      "id": "python.class.Position",
+      "kind": "sdk-type",
+      "name": "Position",
+      "language": "python",
+      "file": "dx.py"
+    },
+    {
+      "id": "python.class.Row",
+      "kind": "sdk-type",
+      "name": "Row",
+      "language": "python",
+      "file": "dx.py"
+    },
+    {
+      "id": "python.class.Read",
+      "kind": "sdk-type",
+      "name": "Read",
+      "language": "python",
+      "file": "dx.py"
+    },
+    {
+      "id": "python.class.Topic",
+      "kind": "sdk-type",
+      "name": "Topic",
+      "language": "python",
+      "file": "dx.py"
+    },
+    {
+      "id": "python.method.wire",
+      "kind": "sdk-method",
+      "name": "wire",
+      "language": "python",
+      "file": "dx.py"
+    },
+    {
+      "id": "python.method.get",
+      "kind": "sdk-method",
+      "name": "get",
+      "language": "python",
+      "file": "dx.py"
+    },
+    {
+      "id": "python.method.get_many",
+      "kind": "sdk-method",
+      "name": "get_many",
+      "language": "python",
+      "file": "dx.py"
+    },
+    {
+      "id": "python.method.count",
+      "kind": "sdk-method",
+      "name": "count",
+      "language": "python",
+      "file": "dx.py"
+    },
+    {
+      "id": "python.method.describe",
+      "kind": "sdk-method",
+      "name": "describe",
+      "language": "python",
+      "file": "dx.py"
+    },
+    {
+      "id": "python.method.explain",
+      "kind": "sdk-method",
+      "name": "explain",
+      "language": "python",
+      "file": "dx.py"
+    },
+    {
+      "id": "python.method.pages",
+      "kind": "sdk-method",
+      "name": "pages",
+      "language": "python",
+      "file": "dx.py"
+    },
+    {
+      "id": "python.method.as_of",
+      "kind": "sdk-method",
+      "name": "as_of",
+      "language": "python",
+      "file": "dx.py"
+    },
+    {
+      "id": "python.method.as_of_time",
+      "kind": "sdk-method",
+      "name": "as_of_time",
+      "language": "python",
+      "file": "dx.py"
+    },
+    {
+      "id": "python.fn.fixed_decimal",
+      "kind": "sdk-method",
+      "name": "fixed_decimal",
+      "language": "python",
+      "file": "dx.py"
+    },
+    {
+      "id": "python.fn._uint",
+      "kind": "sdk-method",
+      "name": "_uint",
+      "language": "python",
+      "file": "dx.py"
+    },
+    {
+      "id": "python.fn._document",
+      "kind": "sdk-method",
+      "name": "_document",
+      "language": "python",
+      "file": "dx.py"
+    },
+    {
+      "id": "python.class.Delivery",
+      "kind": "sdk-type",
+      "name": "Delivery",
+      "language": "python",
+      "file": "jobs.py"
+    },
+    {
+      "id": "python.class.JobQueue",
+      "kind": "sdk-type",
+      "name": "JobQueue",
+      "language": "python",
+      "file": "jobs.py"
+    },
+    {
+      "id": "python.method.complete",
+      "kind": "sdk-method",
+      "name": "complete",
+      "language": "python",
+      "file": "jobs.py"
+    },
+    {
+      "id": "python.method.release",
+      "kind": "sdk-method",
+      "name": "release",
+      "language": "python",
+      "file": "jobs.py"
+    },
+    {
+      "id": "python.method.extend",
+      "kind": "sdk-method",
+      "name": "extend",
+      "language": "python",
+      "file": "jobs.py"
+    },
+    {
+      "id": "python.method.enqueue",
+      "kind": "sdk-method",
+      "name": "enqueue",
+      "language": "python",
+      "file": "jobs.py"
+    },
+    {
+      "id": "python.method.claim",
+      "kind": "sdk-method",
+      "name": "claim",
+      "language": "python",
+      "file": "jobs.py"
+    },
+    {
+      "id": "python.method.work",
+      "kind": "sdk-method",
+      "name": "work",
+      "language": "python",
+      "file": "jobs.py"
+    },
+    {
+      "id": "python.fn._bound",
+      "kind": "sdk-method",
+      "name": "_bound",
+      "language": "python",
+      "file": "jobs.py"
+    },
+    {
+      "id": "python.fn._text",
+      "kind": "sdk-method",
+      "name": "_text",
+      "language": "python",
+      "file": "jobs.py"
+    },
+    {
+      "id": "python.class.VoltsError",
+      "kind": "sdk-type",
+      "name": "VoltsError",
+      "language": "python",
+      "file": "session.py"
+    },
+    {
+      "id": "python.class.VoltsSessionError",
+      "kind": "sdk-type",
+      "name": "VoltsSessionError",
+      "language": "python",
+      "file": "session.py"
+    },
+    {
+      "id": "python.class.VoltsTimeoutError",
+      "kind": "sdk-type",
+      "name": "VoltsTimeoutError",
+      "language": "python",
+      "file": "session.py"
+    },
+    {
+      "id": "python.class.VoltsDisconnectError",
+      "kind": "sdk-type",
+      "name": "VoltsDisconnectError",
+      "language": "python",
+      "file": "session.py"
+    },
+    {
+      "id": "python.class._PendingRequest",
+      "kind": "sdk-type",
+      "name": "_PendingRequest",
+      "language": "python",
+      "file": "session.py"
+    },
+    {
+      "id": "python.class._Snapshot",
+      "kind": "sdk-type",
+      "name": "_Snapshot",
+      "language": "python",
+      "file": "session.py"
+    },
+    {
+      "id": "python.class._SnapshotSink",
+      "kind": "sdk-type",
+      "name": "_SnapshotSink",
+      "language": "python",
+      "file": "session.py"
+    },
+    {
+      "id": "python.class.VoltsSession",
+      "kind": "sdk-type",
+      "name": "VoltsSession",
+      "language": "python",
+      "file": "session.py"
+    },
+    {
+      "id": "python.method.open",
+      "kind": "sdk-method",
+      "name": "open",
+      "language": "python",
+      "file": "session.py"
+    },
+    {
+      "id": "python.method.reconnect",
+      "kind": "sdk-method",
+      "name": "reconnect",
+      "language": "python",
+      "file": "session.py"
+    },
+    {
+      "id": "python.method.subscribe_sow",
+      "kind": "sdk-method",
+      "name": "subscribe_sow",
+      "language": "python",
+      "file": "session.py"
+    },
+    {
+      "id": "python.method.subscribe_sow_sink",
+      "kind": "sdk-method",
+      "name": "subscribe_sow_sink",
+      "language": "python",
+      "file": "session.py"
+    },
+    {
+      "id": "python.method.unsubscribe",
+      "kind": "sdk-method",
+      "name": "unsubscribe",
+      "language": "python",
+      "file": "session.py"
+    },
+    {
+      "id": "python.method.supports",
+      "kind": "sdk-method",
+      "name": "supports",
+      "language": "python",
+      "file": "session.py"
+    },
+    {
+      "id": "python.method.queue",
+      "kind": "sdk-method",
+      "name": "queue",
+      "language": "python",
+      "file": "session.py"
+    },
+    {
+      "id": "python.method.topic",
+      "kind": "sdk-method",
+      "name": "topic",
+      "language": "python",
+      "file": "session.py"
+    },
+    {
+      "id": "python.method.publish",
+      "kind": "sdk-method",
+      "name": "publish",
+      "language": "python",
+      "file": "session.py"
+    },
+    {
+      "id": "python.method.receive",
+      "kind": "sdk-method",
+      "name": "receive",
+      "language": "python",
+      "file": "session.py"
+    },
+    {
+      "id": "python.method.on_data",
+      "kind": "sdk-method",
+      "name": "on_data",
+      "language": "python",
+      "file": "session.py"
+    },
+    {
+      "id": "python.method.close",
+      "kind": "sdk-method",
+      "name": "close",
+      "language": "python",
+      "file": "session.py"
+    },
+    {
+      "id": "python.method.smoke",
+      "kind": "sdk-method",
+      "name": "smoke",
+      "language": "python",
+      "file": "session.py"
+    },
+    {
+      "id": "python.fn.encode_frame",
+      "kind": "sdk-method",
+      "name": "encode_frame",
+      "language": "python",
+      "file": "session.py"
+    },
+    {
+      "id": "python.fn.run_live_smoke",
+      "kind": "sdk-method",
+      "name": "run_live_smoke",
+      "language": "python",
+      "file": "session.py"
+    },
+    {
+      "id": "python.class._DropAck",
+      "kind": "sdk-type",
+      "name": "_DropAck",
+      "language": "python",
+      "file": "testkit.py"
+    },
+    {
+      "id": "python.class.VoltsTestBroker",
+      "kind": "sdk-type",
+      "name": "VoltsTestBroker",
+      "language": "python",
+      "file": "testkit.py"
+    },
+    {
+      "id": "python.method.endpoint",
+      "kind": "sdk-method",
+      "name": "endpoint",
+      "language": "python",
+      "file": "testkit.py"
+    },
+    {
+      "id": "python.method.directory",
+      "kind": "sdk-method",
+      "name": "directory",
+      "language": "python",
+      "file": "testkit.py"
+    },
+    {
+      "id": "python.method.copy_storage",
+      "kind": "sdk-method",
+      "name": "copy_storage",
+      "language": "python",
+      "file": "testkit.py"
+    },
+    {
+      "id": "python.method.restart",
+      "kind": "sdk-method",
+      "name": "restart",
+      "language": "python",
+      "file": "testkit.py"
+    },
+    {
+      "id": "python.method.client",
+      "kind": "sdk-method",
+      "name": "client",
+      "language": "python",
+      "file": "testkit.py"
+    },
+    {
+      "id": "python.method.drop_ack",
+      "kind": "sdk-method",
+      "name": "drop_ack",
+      "language": "python",
+      "file": "testkit.py"
+    },
+    {
+      "id": "python.method.seed",
+      "kind": "sdk-method",
+      "name": "seed",
+      "language": "python",
+      "file": "testkit.py"
+    },
+    {
+      "id": "python.method.assert_state",
+      "kind": "sdk-method",
+      "name": "assert_state",
+      "language": "python",
+      "file": "testkit.py"
+    },
+    {
+      "id": "python.method.wait_for_cut",
+      "kind": "sdk-method",
+      "name": "wait_for_cut",
+      "language": "python",
+      "file": "testkit.py"
+    },
+    {
+      "id": "python.fn._ports",
+      "kind": "sdk-method",
+      "name": "_ports",
+      "language": "python",
+      "file": "testkit.py"
+    },
+    {
+      "id": "c.volts_session_supports",
+      "kind": "sdk-method",
+      "name": "volts_session_supports",
+      "language": "c"
+    },
+    {
+      "id": "c.volts_session_get",
+      "kind": "sdk-method",
+      "name": "volts_session_get",
+      "language": "c"
+    },
+    {
+      "id": "c.volts_session_read",
+      "kind": "sdk-method",
+      "name": "volts_session_read",
+      "language": "c"
+    },
+    {
+      "id": "c.volts_session_close",
+      "kind": "sdk-method",
+      "name": "volts_session_close",
+      "language": "c"
+    },
+    {
+      "id": "c.volts_session_subscribe",
+      "kind": "sdk-method",
+      "name": "volts_session_subscribe",
+      "language": "c"
+    },
+    {
+      "id": "c.volts_session_publish",
+      "kind": "sdk-method",
+      "name": "volts_session_publish",
+      "language": "c"
+    },
+    {
+      "id": "c.volts_session_publish_batch",
+      "kind": "sdk-method",
+      "name": "volts_session_publish_batch",
+      "language": "c"
+    },
+    {
+      "id": "c.volts_session_send",
+      "kind": "sdk-method",
+      "name": "volts_session_send",
+      "language": "c"
+    },
+    {
+      "id": "c.volts_session_next",
+      "kind": "sdk-method",
+      "name": "volts_session_next",
+      "language": "c"
+    },
+    {
+      "id": "c.volts_decode_frame",
+      "kind": "sdk-method",
+      "name": "volts_decode_frame",
+      "language": "c"
+    },
+    {
+      "id": "c.volts_golden_welcome_frame",
+      "kind": "sdk-method",
+      "name": "volts_golden_welcome_frame",
+      "language": "c"
+    },
+    {
+      "id": "c.volts_validate_welcome_json",
+      "kind": "sdk-method",
+      "name": "volts_validate_welcome_json",
+      "language": "c"
+    },
+    {
+      "id": "java.connect",
+      "kind": "sdk-method",
+      "name": "connect",
+      "language": "java"
+    },
+    {
+      "id": "java.connectDx",
+      "kind": "sdk-method",
+      "name": "connectDx",
+      "language": "java"
+    },
+    {
+      "id": "java.welcome",
+      "kind": "sdk-method",
+      "name": "welcome",
+      "language": "java"
+    },
+    {
+      "id": "java.supports",
+      "kind": "sdk-method",
+      "name": "supports",
+      "language": "java"
+    },
+    {
+      "id": "java.topic",
+      "kind": "sdk-method",
+      "name": "topic",
+      "language": "java"
+    },
+    {
+      "id": "java.subscribe",
+      "kind": "sdk-method",
+      "name": "subscribe",
+      "language": "java"
+    },
+    {
+      "id": "java.publish",
+      "kind": "sdk-method",
+      "name": "publish",
+      "language": "java"
+    },
+    {
+      "id": "java.unsubscribe",
+      "kind": "sdk-method",
+      "name": "unsubscribe",
+      "language": "java"
+    },
+    {
+      "id": "java.receive",
+      "kind": "sdk-method",
+      "name": "receive",
+      "language": "java"
+    },
+    {
+      "id": "java.close",
+      "kind": "sdk-method",
+      "name": "close",
+      "language": "java"
+    },
+    {
+      "id": "csharp.ConnectAsync",
+      "kind": "sdk-method",
+      "name": "ConnectAsync",
+      "language": "csharp"
+    },
+    {
+      "id": "csharp.SubscribeAsync",
+      "kind": "sdk-method",
+      "name": "SubscribeAsync",
+      "language": "csharp"
+    },
+    {
+      "id": "csharp.PublishAsync",
+      "kind": "sdk-method",
+      "name": "PublishAsync",
+      "language": "csharp"
+    },
+    {
+      "id": "csharp.UnsubscribeAsync",
+      "kind": "sdk-method",
+      "name": "UnsubscribeAsync",
+      "language": "csharp"
+    },
+    {
+      "id": "csharp.ReceiveAsync",
+      "kind": "sdk-method",
+      "name": "ReceiveAsync",
+      "language": "csharp"
+    },
+    {
+      "id": "csharp.Dispose",
+      "kind": "sdk-method",
+      "name": "Dispose",
+      "language": "csharp"
+    },
+    {
+      "id": "csharp.BrokerException",
+      "kind": "sdk-method",
+      "name": "BrokerException",
+      "language": "csharp"
+    },
+    {
+      "id": "go.MarshalJSON",
+      "kind": "sdk-method",
+      "name": "MarshalJSON",
+      "language": "go"
+    },
+    {
+      "id": "go.UnmarshalJSON",
+      "kind": "sdk-method",
+      "name": "UnmarshalJSON",
+      "language": "go"
+    },
+    {
+      "id": "go.Error",
+      "kind": "sdk-method",
+      "name": "Error",
+      "language": "go"
+    },
+    {
+      "id": "go.Connect",
+      "kind": "sdk-method",
+      "name": "Connect",
+      "language": "go"
+    },
+    {
+      "id": "go.Reconnect",
+      "kind": "sdk-method",
+      "name": "Reconnect",
+      "language": "go"
+    },
+    {
+      "id": "go.Supports",
+      "kind": "sdk-method",
+      "name": "Supports",
+      "language": "go"
+    },
+    {
+      "id": "go.Close",
+      "kind": "sdk-method",
+      "name": "Close",
+      "language": "go"
+    },
+    {
+      "id": "go.Get",
+      "kind": "sdk-method",
+      "name": "Get",
+      "language": "go"
+    },
+    {
+      "id": "go.GetAfter",
+      "kind": "sdk-method",
+      "name": "GetAfter",
+      "language": "go"
+    },
+    {
+      "id": "go.GetMany",
+      "kind": "sdk-method",
+      "name": "GetMany",
+      "language": "go"
+    },
+    {
+      "id": "go.Count",
+      "kind": "sdk-method",
+      "name": "Count",
+      "language": "go"
+    },
+    {
+      "id": "go.Describe",
+      "kind": "sdk-method",
+      "name": "Describe",
+      "language": "go"
+    },
+    {
+      "id": "go.Query",
+      "kind": "sdk-method",
+      "name": "Query",
+      "language": "go"
+    },
+    {
+      "id": "go.Explain",
+      "kind": "sdk-method",
+      "name": "Explain",
+      "language": "go"
+    },
+    {
+      "id": "go.Pages",
+      "kind": "sdk-method",
+      "name": "Pages",
+      "language": "go"
+    }
+  ]
+}

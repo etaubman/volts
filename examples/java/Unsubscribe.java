@@ -11,12 +11,12 @@ public final class Unsubscribe {
         try (var session = VoltsSession.connect(uri, timeout)) {
             var key = "JAVA-" + UUID.randomUUID();
             var where = "/key = '" + key + "'";
-            var panel = session.subscribe("panel", "orders", where);
-            session.subscribe("audit", "orders", where);
+            var panel = session.subscribe("panel", "sensors", where);
+            session.subscribe("audit", "sensors", where);
 
             // Stop only the panel, using the epoch returned in ACCEPTED.
             session.unsubscribe("panel", panel.get("epoch").getAsInt());
-            var ack = session.publish("orders", key, Map.of("status", "WORKING"));
+            var ack = session.publish("sensors", key, Map.of("status", "ONLINE"));
             long deadline = System.nanoTime() + timeout.toNanos();
             while (true) {
                 var frame = session.receive(Duration.ofNanos(deadline - System.nanoTime()));

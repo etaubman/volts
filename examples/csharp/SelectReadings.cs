@@ -9,17 +9,17 @@ var expected = new HashSet<string>();
 for (int i = 1; i <= 3; i++)
 {
     var key = $"{batch}-{i}";
-    var status = i == 2 ? "FILLED" : "WORKING";
-    await session.PublishAsync("orders", key, new { batch, status }, token);
-    if (status == "WORKING") expected.Add(key);
+    var status = i == 2 ? "OFFLINE" : "ONLINE";
+    await session.PublishAsync("sensors", key, new { batch, status }, token);
+    if (status == "ONLINE") expected.Add(key);
 }
 
-var where = $"/batch = '{batch}' AND /status = 'WORKING'";
-await session.SubscribeAsync("desk", "orders", where, token);
+var where = $"/batch = '{batch}' AND /status = 'ONLINE'";
+await session.SubscribeAsync("site", "sensors", where, token);
 while (true)
 {
     var frame = await session.ReceiveAsync(token);
-    if (!frame.TryGetProperty("sid", out var sid) || sid.GetString() != "desk") continue;
+    if (!frame.TryGetProperty("sid", out var sid) || sid.GetString() != "site") continue;
     var op = frame.GetProperty("op").GetString();
     if (op is "GAP" or "END") throw new InvalidDataException(frame.ToString());
     if (op == "SNAPSHOT_END") break;
@@ -28,7 +28,7 @@ while (true)
     {
         var key = row.GetProperty("key").GetString()!;
         if (!expected.Remove(key)) throw new InvalidDataException($"Unexpected key {key}");
-        Console.WriteLine($"Working order {key}");
+        Console.WriteLine($"Online sensor {key}");
     }
 }
-if (expected.Count != 0) throw new InvalidDataException($"Missing orders {string.Join(", ", expected)}");
+if (expected.Count != 0) throw new InvalidDataException($"Missing sensors {string.Join(", ", expected)}");

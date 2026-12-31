@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { on, once } from "node:events";
 
-const topic = "orders";
+const topic = "sensors";
 const key = `JS-${randomUUID()}`;
-const sid = `working-${key}`;
+const sid = `online-${key}`;
 const url = process.env.VOLTS_WS_URL ?? "ws://127.0.0.1:9000/v1/ws";
 const ws = new WebSocket(url, "flux.json.v1");
 const closed = new AbortController();
@@ -32,10 +32,10 @@ async function request(frame, ...required) {
   return received;
 }
 
-async function publish(rid, status, filled, ...deliveries) {
+async function publish(rid, status, value, ...deliveries) {
   const messages = await request({
     op: "PUBLISH", rid, topic, key,
-    data: { symbol: "VOD.L", region: "EMEA", status, filled, qty: 120000 },
+    data: { sensor: "sensor-a", site: "hall-a", status, value, threshold: 120000 },
   }, "ACK", ...deliveries);
   assert.equal(messages.ACK.level, "APPLIED");
   return messages;
@@ -44,36 +44,36 @@ async function publish(rid, status, filled, ...deliveries) {
 try {
   await once(ws, "open", { signal });
   const { WELCOME } = await request({
-    op: "HELLO", rid: "hello", versions: [1], client: "javascript-orders",
+    op: "HELLO", rid: "hello", versions: [1], client: "javascript-readings",
   }, "WELCOME");
   assert.equal(WELCOME.version, 1);
 
-  const seed = await publish("seed", "WORKING", 0);
+  const seed = await publish("seed", "ONLINE", 0);
   // The filter selects one key. A general subscriber must collect all ROWS batches.
   const { ACCEPTED, ROWS, SNAPSHOT_END } = await request({
     op: "SUBSCRIBE", rid: "watch", sid, topic, mode: "snapshot_live",
-    where: `/key = '${key}' AND /status = 'WORKING'`,
+    where: `/key = '${key}' AND /status = 'ONLINE'`,
   }, "ACCEPTED", "SNAPSHOT_BEGIN", "ROWS", "SNAPSHOT_END");
   assert.equal(String(SNAPSHOT_END.count), "1");
   assert.equal(ROWS.rows[0].key, key);
   assert.equal(ROWS.rows[0].version, seed.ACK.offset);
-  console.log("Snapshot", key, "working");
+  console.log("Snapshot", key, "online");
 
-  const { UPSERT, ACK } = await publish("partial", "WORKING", 54000, "UPSERT");
+  const { UPSERT, ACK } = await publish("partial", "ONLINE", 54000, "UPSERT");
   assert.equal(UPSERT.key, key);
   assert.equal(UPSERT.version, ACK.offset);
-  assert.equal(String(UPSERT.data.filled), "54000");
-  console.log("Live", key, "fill", UPSERT.data.filled, "ACK", ACK.offset);
+  assert.equal(String(UPSERT.data.value), "54000");
+  console.log("Live", key, "update", UPSERT.data.value, "ACK", ACK.offset);
 
-  const { REMOVE } = await publish("finish", "FILLED", 120000, "REMOVE");
+  const { REMOVE } = await publish("finish", "OFFLINE", 120000, "REMOVE");
   assert.equal(REMOVE.key, key);
   assert.equal(REMOVE.reason, "FILTER_EXIT");
-  console.log("Left the working set", REMOVE.reason);
+  console.log("Left the online set", REMOVE.reason);
 
   await request({
     op: "UNSUBSCRIBE", rid: "stop", sid, epoch: ACCEPTED.epoch,
   }, "END", "ACK");
-  console.log("Unsubscribed. The filled order remains on the topic.");
+  console.log("Unsubscribed. The offline sensor remains on the topic.");
 } catch (error) {
   throw signal.reason ?? error;
 } finally {

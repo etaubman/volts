@@ -10,9 +10,9 @@ public final class FilterExit {
         var timeout = Duration.ofSeconds(10);
         try (var session = VoltsSession.connect(uri, timeout)) {
             var key = "JAVA-" + UUID.randomUUID();
-            var where = "/key = '" + key + "' AND /status = 'WORKING'";
-            var sub = session.subscribe("open", "orders", where);
-            var entry = session.publish("orders", key, Map.of("status", "WORKING"));
+            var where = "/key = '" + key + "' AND /status = 'ONLINE'";
+            var sub = session.subscribe("open", "sensors", where);
+            var entry = session.publish("sensors", key, Map.of("status", "ONLINE"));
             boolean visible = false;
             long deadline = System.nanoTime() + timeout.toNanos();
             while (true) {
@@ -24,9 +24,9 @@ public final class FilterExit {
                 if (!key.equals(frame.get("key").getAsString())) throw new IllegalStateException(frame.toString());
                 if (!visible && op.equals("UPSERT") && entry.get("offset").equals(frame.get("version"))) {
                     visible = true;
-                    session.publish("orders", key, Map.of("status", "FILLED"));
+                    session.publish("sensors", key, Map.of("status", "OFFLINE"));
                 } else if (visible && op.equals("REMOVE") && frame.get("reason").getAsString().equals("FILTER_EXIT")) {
-                    System.out.println(key + " filled, removed from the working orders view");
+                    System.out.println(key + " went offline, removed from the online sensors view");
                     break;
                 } else {
                     throw new IllegalStateException(frame.toString());

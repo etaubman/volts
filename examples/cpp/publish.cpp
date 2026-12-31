@@ -23,11 +23,11 @@ int main() try {
         throw std::runtime_error("Read timed out");
     };
 
-    session.publish("quote", "quotes", key, R"({"symbol":"VOD.L","bid":72.30,"ask":72.32})");
+    session.publish("reading", "config", key, R"({"sensor":"sensor-a","revision":72.30,"ttl":72.32})");
     auto ack = read();
-    if (ack.op != "ACK" || ack.rid != "quote" || ack.level != "APPLIED" || ack.offset.empty())
-        throw std::runtime_error("Missing quote receipt");
-    std::cout << "Quote " << key << " applied at " << ack.offset << '\n';
+    if (ack.op != "ACK" || ack.rid != "reading" || ack.level != "APPLIED" || ack.offset.empty())
+        throw std::runtime_error("Missing reading receipt");
+    std::cout << "Config " << key << " applied at " << ack.offset << '\n';
 } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
     return 1;

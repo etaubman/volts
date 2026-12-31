@@ -39,7 +39,7 @@ async fn main() -> Result<()> {
             return Ok(());
         }
         [language] if language == "all" => ("all", "all"),
-        [language] => (language.as_str(), "orders"),
+        [language] => (language.as_str(), "readings"),
         [language, task] => (language.as_str(), task.as_str()),
         _ => bail!("usage: ./examples/run <language|all> [example|all] or --list"),
     };
