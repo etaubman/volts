@@ -49,6 +49,7 @@ mod env_info;
 mod latency;
 mod load;
 mod manifest;
+mod pacer;
 mod prepared;
 mod publisher;
 mod publisher_credit;
@@ -153,6 +154,15 @@ struct Cli {
     /// Flush queued publisher frames after this many microseconds (`0` = disabled).
     #[arg(long, default_value_t = 0)]
     publisher_send_batch_age_us: u64,
+    /// Pacer algorithm for fixed-rate steps: `stock` (default) or lab `deadline`.
+    #[arg(long, default_value = "stock", value_parser = ["stock", "deadline"])]
+    pacer_mode: String,
+    /// Final busy-wait budget in `deadline` pacer mode (microseconds; `0`, `2`, or `5` typical).
+    #[arg(long, default_value_t = 0)]
+    pacer_spin_us: u64,
+    /// Whether paced publishers start together (`sync`) or with per-publisher stagger.
+    #[arg(long, default_value = "sync", value_parser = ["sync", "staggered"])]
+    pacer_phase: String,
     /// SOW records for the `query` cases.
     #[arg(long, default_value_t = 100_000)]
     sow_records: u64,
@@ -196,6 +206,16 @@ struct Cli {
 }
 
 impl Cli {
+    pub(crate) fn pacer_config(&self) -> pacer::PacerConfig {
+        let mode = pacer::PacerMode::parse(&self.pacer_mode).unwrap_or(pacer::PacerMode::Stock);
+        let phase = pacer::PacerPhase::parse(&self.pacer_phase).unwrap_or(pacer::PacerPhase::Sync);
+        pacer::PacerConfig {
+            mode,
+            spin_us: self.pacer_spin_us,
+            phase,
+        }
+    }
+
     pub(crate) fn publisher_credit(&self) -> PublisherCredit {
         PublisherCredit {
             window_paced: self.publisher_window_paced,
@@ -1083,6 +1103,8 @@ async fn run_ramp(
                     drain_debt,
                     actual_duration_secs,
                     cpu,
+                    submit_to_reader: loaded_submit,
+                    paced_driver: loaded_paced,
                 } = run_load(&broker.ws_url, broker.pid(), &sinks, &cfg, |p, m| {
                     ramp_body(p, key_slice, m)
                 })
@@ -1165,6 +1187,8 @@ async fn run_ramp(
                         worst_reader_tail.valid_samples,
                         worst_reader_tail.over_400us,
                     ),
+                    submit_to_reader: loaded_submit,
+                    paced_driver: loaded_paced,
                     ..Default::default()
                 };
                 step.fill_comparable_fields(subs, drain_secs, actual_duration_secs);
@@ -2276,6 +2300,19 @@ async fn main() {
         .or(pin)
         .filter(|c| !c.trim().is_empty());
     set_publisher_cpus(pub_pin);
+    let pacer_from_env = |k: &str| env_nonempty(k);
+    let pacer_cfg = pacer::PacerConfig {
+        mode: pacer_from_env("VOLTS_BENCH_PACER_MODE")
+            .and_then(|v| pacer::PacerMode::parse(&v))
+            .unwrap_or_else(|| cli.pacer_config().mode),
+        spin_us: pacer_from_env("VOLTS_BENCH_PACER_SPIN_US")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(cli.pacer_spin_us),
+        phase: pacer_from_env("VOLTS_BENCH_PACER_PHASE")
+            .and_then(|v| pacer::PacerPhase::parse(&v))
+            .unwrap_or_else(|| cli.pacer_config().phase),
+    };
+    pacer::set_pacer_config(pacer_cfg);
     let root = cli
         .data_root
         .clone()
@@ -2294,6 +2331,14 @@ async fn main() {
         argv: std::env::args().collect(),
     });
     env["publisherCredit"] = cli.publisher_credit().into_json();
+    env["pacer"] = json!({
+        "mode": match pacer_cfg.mode {
+            pacer::PacerMode::Stock => "stock",
+            pacer::PacerMode::Deadline => "deadline",
+        },
+        "spinUs": pacer_cfg.spin_us,
+        "phase": pacer_cfg.phase.as_str(),
+    });
     env["rampReceiptAudit"] = json!({
         "enabled": true,
         "strict": receipt_audit::strict_requested(),

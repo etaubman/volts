@@ -1738,7 +1738,6 @@ pub struct Engine {
     pub state: OracleState,
     pub generation: String,
     pub topic_name: String,
-    pub(crate) topic_schema: Option<Arc<volts_schema::manifest::Compiled>>,
     pub topic_id: String,
     pub volatile_log: VolatilePartitionLog,
     volatile_retention_entries: usize,
@@ -1781,18 +1780,14 @@ pub struct Engine {
     wire_fanout: wire_fanout::WireFanout,
     /// See [`Engine::wal_sync_behind`].
     wal_behind: bool,
-    /// Retained transaction ranges keyed by their final offset.
-    transaction_spans: BTreeMap<u64, (u64, Arc<str>)>,
     /// WAL installs deferred from [`Self::tick`] expiry batches (completed in order).
     pending_wal_installs: Vec<crate::wal_writer::WalInstallHandle>,
     /// Commit times over the replay window, for timestamp bookmarks.
     commit_times: CommitTimes,
-    exact_commits: Option<crate::bookmarks::ExactTimes>,
     /// Latest delivered document per live key, shared with snapshot frames.
     payloads: HashMap<Arc<str>, StoredDoc>,
     spare_row: Option<OrderRow>,
     sow_index: SowIndexes,
-    pub(crate) query_indexes: Option<Box<crate::server::dx::index::Catalog>>,
     expiry: ExpiryTimers,
     /// Bumped whenever the topic state is replaced wholesale (snapshot install, generation
     /// bump), which invalidates snapshot scans in progress.
@@ -1824,6 +1819,12 @@ pub struct Engine {
     direct_wire_shape_count: u32,
     /// Set when [`Self::direct_wire_shape_count`] is exactly one.
     direct_wire_shape_only: Option<usize>,
+    /// Optional application schema. Absent on the default publish path.
+    pub(crate) topic_schema: Option<Arc<volts_schema::manifest::Compiled>>,
+    /// Retained transaction ranges keyed by their final offset.
+    transaction_spans: BTreeMap<u64, (u64, Arc<str>)>,
+    exact_commits: Option<crate::bookmarks::ExactTimes>,
+    pub(crate) query_indexes: Option<Box<crate::server::dx::index::Catalog>>,
 }
 
 fn shared_delivery_foreground() -> Option<DrainBudget> {
@@ -4814,7 +4815,11 @@ impl Engine {
             let committed = self.state.committed_offset();
             return Ok(Ack::new(level, committed, ReceiptLevel::Applied));
         };
-        let typed = self.registered_image(&mutation, data.as_ref())?;
+        let typed = if self.topic_schema.is_some() {
+            self.registered_image(&mutation, data.as_ref())?
+        } else {
+            None
+        };
         // A single lookup recovers both the canonical key and its old document.
         // Reinsert the same Arc on replacement or WAL rollback.
         let lookup = match &prepared {
@@ -4939,21 +4944,22 @@ impl Engine {
             part.trim(floor);
         }
 
-        self.install_decision(
-            StagedCommit {
-                offset,
-                mutation,
-                prepared,
-                key,
-                new_doc,
-                slot_hint,
-                prior,
-                prev_version,
-                trade,
-                entry_text,
-                committed_at,
-                expiration,
-            },
+        // Ordinary publishes install from locals. Transactions still stage a
+        // closed range and reuse [`Self::install_decision`] after the envelope
+        // is durable.
+        self.install_committed(
+            offset,
+            mutation,
+            prepared,
+            key,
+            new_doc,
+            slot_hint,
+            prior,
+            prev_version,
+            trade,
+            entry_text,
+            committed_at,
+            expiration,
             retired,
         );
         Ok(Ack::new(
@@ -4970,7 +4976,7 @@ impl Engine {
             prepared,
             key,
             new_doc,
-            mut slot_hint,
+            slot_hint,
             prior,
             prev_version,
             trade,
@@ -4978,6 +4984,40 @@ impl Engine {
             committed_at,
             expiration,
         } = decision;
+        self.install_committed(
+            offset,
+            mutation,
+            prepared,
+            key,
+            new_doc,
+            slot_hint,
+            prior,
+            prev_version,
+            trade,
+            entry_text,
+            committed_at,
+            expiration,
+            retired,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn install_committed(
+        &mut self,
+        offset: u64,
+        mutation: StateMutation,
+        prepared: PreparedMutation,
+        key: Arc<str>,
+        new_doc: Option<StoredDoc>,
+        mut slot_hint: Option<volts_model::RowHandle>,
+        prior: Prior,
+        prev_version: u64,
+        trade: Option<TradeOrder>,
+        entry_text: Option<Arc<str>>,
+        committed_at: u64,
+        expiration: Option<Duration>,
+        retired: Option<&mut RetiredValues>,
+    ) {
         let removed = !matches!(prepared, PreparedMutation::Replace(_));
         self.fan_out(
             offset,
@@ -5023,12 +5063,14 @@ impl Engine {
             .append_with_payload(offset, mutation, entry_text, prev_version);
         self.apply_retention_bounds();
         let window_start = self.volatile_log.earliest_retained().unwrap_or(offset);
-        while self
-            .transaction_spans
-            .first_key_value()
-            .is_some_and(|(&end, _)| end < window_start)
-        {
-            self.transaction_spans.pop_first();
+        if !self.transaction_spans.is_empty() {
+            while self
+                .transaction_spans
+                .first_key_value()
+                .is_some_and(|(&end, _)| end < window_start)
+            {
+                self.transaction_spans.pop_first();
+            }
         }
         self.commit_times.record(committed_at, offset, window_start);
         if let Some(exact) = &mut self.exact_commits {
@@ -5075,16 +5117,20 @@ impl Engine {
         if let (Some(batch), Prior::Whole(old)) = (retired, prior) {
             batch.retire(old);
         }
-        if let Some(mut doc) = new_doc {
-            doc.slot_hint = slot_hint;
-            doc.installed_at = std::num::NonZeroU64::new(offset);
-            self.payloads.insert(key.clone(), doc);
-        }
         if self.query_indexes.is_some() {
+            if let Some(mut doc) = new_doc {
+                doc.slot_hint = slot_hint;
+                doc.installed_at = std::num::NonZeroU64::new(offset);
+                self.payloads.insert(key.clone(), doc);
+            }
             let image = self.dx_document(&key);
             if let Some(catalog) = &mut self.query_indexes {
                 catalog.change(key.as_ref(), image.as_ref().map(|d| d.0.as_ref()), offset);
             }
+        } else if let Some(mut doc) = new_doc {
+            doc.slot_hint = slot_hint;
+            doc.installed_at = std::num::NonZeroU64::new(offset);
+            self.payloads.insert(key, doc);
         }
         self.counters.committed.fetch_add(1, Ordering::Relaxed);
         note_ai_publish(
@@ -6658,6 +6704,21 @@ mod tests {
             1024,
             512,
         )
+    }
+
+    #[test]
+    fn default_volatile_publish_skips_transaction_and_index_bookkeeping() {
+        let mut eng = engine(1024);
+        eng.publish("k".into(), Some(json!({"qty": 1})), false, None, "r")
+            .unwrap();
+        assert!(eng.transaction_spans.is_empty());
+        assert!(eng.query_indexes.is_none());
+        assert!(eng.exact_commits.is_none());
+        assert!(eng.topic_schema.is_none());
+        assert_eq!(eng.payloads.get("k").unwrap().value["qty"], 1);
+        eng.publish("k".into(), None, true, None, "d").unwrap();
+        assert!(!eng.payloads.contains_key("k"));
+        assert!(eng.transaction_spans.is_empty());
     }
 
     fn finish_wal_batch(eng: &mut Engine) {

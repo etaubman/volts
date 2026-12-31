@@ -23,6 +23,7 @@ const PROBE_MESSAGES: u64 = 2_048;
 struct Account {
     ledger: Option<Ledger>,
     lat: LatencyAcc,
+    submit_lat: LatencyAcc,
     last_rx: Option<Instant>,
     /// Frames that arrived while no load was announced; charged to the next one.
     strays: u64,
@@ -58,6 +59,9 @@ impl LatSink {
         if let Some(ts) = doc.stamp {
             let d = now.saturating_sub(ts);
             a.lat.record(d);
+        }
+        if let Some(ts) = crate::find_u64(text, "\"_submit_ts\":") {
+            a.submit_lat.record(now.saturating_sub(ts));
         }
         a.last_rx = Some(Instant::now());
     }
@@ -131,6 +135,10 @@ pub(crate) struct Loaded {
     /// Wall time until the last publisher ack for this load.
     pub actual_duration_secs: f64,
     pub cpu: f64,
+    /// Submit stamp to subscriber delivery, pooled across readers.
+    pub submit_to_reader: Pct,
+    /// Fixed-rate driver diagnostics for this load.
+    pub paced_driver: Option<crate::pacer::PacedDriverReport>,
 }
 
 /// Run `cfg` for about `cfg.secs` into `sinks`, all subscribed to `cfg.topic`. The length of
@@ -232,8 +240,13 @@ pub(crate) async fn run_plan(
         cpu: cpu_pct(p0, p1),
         ..Default::default()
     };
-    let (mut lat, mut last_rx, mut readers, mut reader_tails_raw) =
-        (LatencyAcc::default(), None, Vec::new(), Vec::new());
+    let (mut lat, mut submit_lat, mut last_rx, mut readers, mut reader_tails_raw) = (
+        LatencyAcc::default(),
+        LatencyAcc::default(),
+        None,
+        Vec::new(),
+        Vec::new(),
+    );
     for s in sinks {
         let mut a = std::mem::take(&mut *s.account.lock().expect("sink"));
         if let Some(ledger) = &a.ledger {
@@ -242,12 +255,20 @@ pub(crate) async fn run_plan(
             out.verdict.absorb(v);
         }
         let taken = std::mem::take(&mut a.lat);
+        submit_lat.merge(std::mem::take(&mut a.submit_lat));
         reader_tails_raw.push(taken.tail);
         readers.push(latency_pct(&taken));
         lat.merge(taken);
         last_rx = last_rx.max(a.last_rx);
     }
     out.e2e = latency_pct(&lat);
+    out.submit_to_reader = latency_pct(&submit_lat);
+    if cfg.rate.is_some() {
+        out.paced_driver = Some(crate::pacer::PacedDriverReport::from_diag(
+            &res.paced_driver,
+            &res.send_lag,
+        ));
+    }
     out.tail = lat.tail;
     out.worst_reader = worst_reader(readers.iter().copied());
     out.worst_reader_tail_150 = reader_tails_raw

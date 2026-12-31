@@ -7,9 +7,13 @@ Use this matrix to plan a client change, storage migration or deployment rehears
 | From | To | Status | Evidence |
 |---|---|---|---|
 | `format_version` 1 | 1 | Reopen an existing partition and compare its state digest. | [V24 upgrade rehearsal](../crates/volts-qualify/src/upgrade.rs) |
+| `format_version` 1 | 65537 | After the first committed transaction, later segments use version 65537. Version 1 frames stay readable by this release. | [ADR 0006](adr/0006-transaction-journal.md) |
+| `format_version` 65537 | 1 | Refuse an in-place downgrade. Export and restore into a fresh generation, or restore the pre-upgrade backup. | [ADR 0006](adr/0006-transaction-journal.md) |
 | `format_version` 2+ | 1 | Refuse the downgrade. Restore a backup from the target version. | [Storage format and downgrade check](../crates/volts-storage/src/format.rs) |
 
-Both the current and previous storage format constants are 1. The reopen check covers that single format. Test the candidate binary on a separate copy of your own data before switching writers. Keep the original backup for [rollback](runbooks/upgrade-rollback.md).
+Ordinary publishes keep segment version 1. The reopen check covers that format. Test the candidate binary on a separate copy of your own data before switching writers. Keep the original backup for [rollback](runbooks/upgrade-rollback.md).
+
+Transaction journals use segment version `65537` after the first committed transaction. A v0.1.3 reader rejects the new header. See [ADR 0006](adr/0006-transaction-journal.md).
 
 ## Cluster metadata
 
