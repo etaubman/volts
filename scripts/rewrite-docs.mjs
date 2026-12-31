@@ -111,7 +111,7 @@ const leads = {
   rust: "Open a Rust failover session, publish one document, and match the live event.",
   binary: "Decode the golden flux.bin.v1 fixture before using a binary adapter.",
   performance: "Recorded WSL2 measurements, methods and CSV archives.",
-  roadmap: "Tagged releases through v0.1.4, three planned packages, and remaining qualification gates.",
+  roadmap: "Tagged releases through v0.1.4, the combined performance plan, and remaining qualification gates.",
   console: "The console reads the client WebSocket and the admin HTTP listener.",
   screens: "Eight console screenshots from an isolated development broker.",
   configuration: "Set bind addresses, storage mode and readiness checks.",

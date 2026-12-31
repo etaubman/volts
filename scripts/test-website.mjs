@@ -655,13 +655,32 @@ try {
   );
   assert.deepEqual(
     packageRows.map((row) => row[1]),
-    ["Desk Performance", "Native SBE profile", "Protocol Buffers profile"],
-    "roadmap packages must stay in Desk Performance, SBE, Protocol Buffers order",
+    [
+      "Desk Performance P00–P18, tracks A–D",
+      "Enhancements 05–15 P19–P56, including SBE S00–S16 and protobuf under E05",
+    ],
+    "combined plan must list Desk Performance before Enhancements 05-15",
   );
-  assert.match(packageRows[0][2], /Planned\. Work starts at P00/);
-  assert.match(packageRows[1][2], /Planned after Desk Performance/);
-  assert.match(packageRows[1][2], /P00–P01 may run alongside/);
-  assert.match(packageRows[2][2], /Planned after Native SBE P05 and P06/);
+  assert.equal(packageRows[0][2], "in progress");
+  assert.equal(packageRows[1][2], "planned");
+  const deskPhases = await page.locator("#roadmap-desk-plan tbody tr").evaluateAll((rows) =>
+    rows.map((row) => row.querySelectorAll("td")[1].textContent.trim()),
+  );
+  assert.deepEqual(deskPhases.slice(0, 3), ["P00", "P01", "P02"]);
+  assert.equal(deskPhases.at(-1), "P18");
+  const enhancementPhases = await page.locator("#roadmap-enhancements-plan tbody tr").evaluateAll((rows) =>
+    rows.map((row) => [...row.querySelectorAll("td")].map((cell) => cell.textContent.trim())),
+  );
+  assert.equal(enhancementPhases[0][1], "P19");
+  assert.ok(enhancementPhases.some((row) => row[1] === "S00"));
+  assert.ok(enhancementPhases.some((row) => row[1] === "S16"));
+  assert.ok(enhancementPhases.some((row) => row[3].includes("Protobuf adapter")));
+  assert.equal(enhancementPhases.at(-1)[1], "P56");
+  assert.equal(
+    await page.locator("#page-roadmap").innerText().then((text) => /Native SBE profile|Protocol Buffers profile/.test(text)),
+    false,
+    "standalone SBE and Protocol Buffers package rows must not remain",
+  );
   await page.goto(base + "#roadmap/roadmap-v014");
   await page.locator("#roadmap-v014-results").waitFor();
   assert.ok(
