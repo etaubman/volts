@@ -466,7 +466,16 @@
 
   // Build once on first search. Index chapter headings, API members, error
   // codes, flags and changelog headings so an exact symbol reaches its entry.
-  function index() {
+  // The API body stays deferred until the chapter or the first search.
+  async function apiSearchRoot() {
+    const mount = id('api-mount');
+    if (mount?.dataset.ready) return mount;
+    const html = await fetch('api-body.html').then((r) => r.text());
+    return new DOMParser().parseFromString(html, 'text/html');
+  }
+
+  async function index() {
+    const apiRoot = await apiSearchRoot();
     for (const [k, [group, symbol, label]] of Object.entries(pages)) {
       const page = id('page-' + k);
       const title = k === 'home' ? 'What is Volts?' : $('h1', page).textContent;
@@ -504,7 +513,8 @@
           runbook: /rehearse-a-planned-promotion|clustering-/.test(h.id)
         });
       }
-      for (const article of all('[data-api-id]', page)) {
+      const apiScope = k === 'api' ? apiRoot : page;
+      for (const article of all('[data-api-id]', apiScope)) {
         const apiId = article.dataset.apiId;
         const name = article.querySelector('.api-name')?.textContent?.trim() || apiId;
         const parts = apiId.split('.');
@@ -596,11 +606,11 @@
 
   async function showFind() {
     toggleMenu(false);
-    if (!entries.length) index();
     q.value = '';
-    search();
     dialog.showModal();
-    q.focus()
+    q.focus();
+    if (!entries.length) await index();
+    search();
   }
   id('search').onclick = showFind;
   q.oninput = search;
@@ -624,6 +634,9 @@
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape' && document.body.classList.contains('menu-open')) {
       toggleMenu(false);
+    }
+    if (e.key === 'Escape' && dialog.open) {
+      dialog.close();
     }
     if (dialog.open && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c') {
       const link = results.querySelector('.result:focus, .result');

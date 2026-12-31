@@ -83,7 +83,9 @@ if (page.includes('data-api-id="wire.HELLO"') && page.includes('{"op":"HELLO","r
   console.error("HELLO card still shows the two-field stub");
   process.exit(1);
 }
-if (/data-api-id="[^"]+"[\s\S]{0,800}(?:publish|subscribe|session|client)\(\.\.\.\)/.test(page.slice(page.indexOf('id="page-api"'), page.indexOf('id="page-architecture-detail"')))) {
+const apiBody = await readFile(new URL("website/api-body.html", root), "utf8").catch(() => "");
+const apiSlice = apiBody || page.slice(page.indexOf('id="page-api"'), page.indexOf('id="page-architecture-detail"'));
+if (/data-api-id="[^"]+"[\s\S]{0,800}(?:publish|subscribe|session|client)\(\.\.\.\)/.test(apiSlice)) {
   console.error("API reference still contains placeholder snippets");
   process.exit(1);
 }

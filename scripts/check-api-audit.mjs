@@ -118,7 +118,8 @@ if (!existsSync(BROKER) || !existsSync(CLI)) {
 
 const inventory = JSON.parse(readFileSync(join(ROOT, "website/data/api-inventory.json"), "utf8"));
 const examples = JSON.parse(readFileSync(join(ROOT, "website/data/api-examples.json"), "utf8"));
-const page = readFileSync(join(ROOT, "website/index.html"), "utf8");
+const page = readFileSync(join(ROOT, "website/index.html"), "utf8")
+  + (existsSync(join(ROOT, "website/api-body.html")) ? readFileSync(join(ROOT, "website/api-body.html"), "utf8") : "");
 const ids = new Set(inventory.items.map((item) => item.id));
 
 const hello = examples.examples["wire.HELLO"].snippet;

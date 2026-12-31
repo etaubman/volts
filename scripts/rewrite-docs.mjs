@@ -135,7 +135,7 @@ const leads = {
   "use-replay": "An auditor needs changes after a saved offset. If history expired, stop and reconcile the missing interval; a snapshot restores current state only.",
   "use-collab": "Several clients edit the same keyed documents and need the current value plus later changes.",
   query: "TypeScript Topic.query() returns a fluent Query. Other SDKs send a JSON plan.",
-  api: "Public items extracted from source. Each entry lists owner, signature, parameters, returns, errors, evidence level and an example.",
+  api: "Public items extracted from source. Each entry lists owner, signature, parameters, returns, errors, evidence level and one example.",
   "query-builders": "Each builder method below exists on TypeScript Query. Plan-based clients send the same fields as JSON.",
   "architecture-detail": "Implementation facts from this checkout. Numbers cite source constants or recorded tests.",
   latency: "End-to-end delivery stages, recorded WSL2 percentiles, and what remains unmeasured.",

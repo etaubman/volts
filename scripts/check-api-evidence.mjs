@@ -36,7 +36,7 @@ if (sourceExamples.evidence.compiled > fullCompiled) {
   process.exit(1);
 }
 
-const pagePath = new URL("../website/index.html", import.meta.url);
+const pagePath = new URL("../website/api-body.html", import.meta.url);
 const page = await readFile(pagePath, "utf8");
 const brokenPage = page.replace(
   /(data-api-id="http.POST._admin_v1_sql"[\s\S]{0,1600})-X POST/,
