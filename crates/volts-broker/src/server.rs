@@ -2229,7 +2229,89 @@ pub(crate) async fn handle_socket(ws: WsStream, state: AppState) {
     let mut fenced = s.state.replication.subscribe_fence();
 
     loop {
-        if s.strict_receipt || s.strict_pending.has_pending() {
+        let dx_wait = s.dx.needs_wait();
+        if (s.strict_receipt || s.strict_pending.has_pending()) && !dx_wait {
+            tokio::select! {
+                _ = tokio::time::sleep_until(s.hello_deadline), if !s.active => {
+                    s.state.counters.auth.hello_timeouts.fetch_add(1, Ordering::Relaxed);
+                    let err = json!({"op":"ERROR","code":"HELLO_TIMEOUT","retryable":true,
+                        "message":"no HELLO before the handshake deadline"});
+                    s.feed_value(&err).await;
+                    s.close(1008).await;
+                    break;
+                }
+                changed = fenced.changed() => {
+                    if changed.is_err() || !*fenced.borrow() {
+                        continue;
+                    }
+                    // A newer leader took over: send clients there instead of serving stale state.
+                    s.flush_publish_barrier().await;
+                    if let Some(err) = s.state.replication.write_rejection("0") {
+                        s.feed_value(&err).await;
+                    }
+                    s.close(1000).await;
+                    break;
+                }
+                changed = auth_rx.changed() => {
+                    if changed.is_err() {
+                        continue;
+                    }
+                    let revision = *auth_rx.borrow_and_update();
+                    if s.enforce_auth(revision).await == Flow::Close {
+                        break;
+                    }
+                }
+                _ = slow_kick.notify.notified() => {
+                    s.begin_slow_close(slow_kick.take()).await;
+                }
+                _ = heartbeat.tick(), if s.active => {
+                    if s.heartbeat_frame.is_none() {
+                        let hb = json!({"op":"HEARTBEAT","sessionId": s.session_id, "generation": s.state.generation});
+                        s.heartbeat_frame = Some(OutFrame::from_value(&hb));
+                    }
+                    if let Some(ref hb) = s.heartbeat_frame {
+                        s.out.push(hb.clone());
+                        s.flush().await;
+                    }
+                }
+                frame = s.delivery_rx.recv(), if s.slow_close.is_none() => {
+                    let Some(frame) = frame else { break };
+                    if !s.active { continue; }
+                    s.deliver(frame).await;
+                }
+                Some(done) = s.preparing.join_next(), if !s.preparing.is_empty() => {
+                    s.prepared(done).await;
+                    s.flush().await;
+                }
+                () = next_catch_up(&mut s.catching_up), if !s.catching_up.is_empty() => {
+                    s.catch_up_step().await;
+                    s.deliver_critical().await;
+                    tokio::task::yield_now().await;
+                    if let Some(msg) = s.ws.next().now_or_never() {
+                        if s.inbound_turn(msg).await == Flow::Close {
+                            break;
+                        }
+                    }
+                }
+                () = s.strict_pending.wait_for_head(), if s.strict_pending.has_pending() => {
+                    // Only the ready FIFO prefix can leave the session. Flush it
+                    // here even if the client sends no more requests.
+                    while matches!(
+                        s.strict_pending.peek_front_status(),
+                        Some(crate::strict_receipt::StrictRunStatus::Ready
+                            | crate::strict_receipt::StrictRunStatus::TimedOut)
+                    ) {
+                        s.advance_strict_pending_head().await;
+                    }
+                    s.flush_ready_replies().await;
+                }
+                msg = s.ws.next(), if !s.strict_pending.is_full() => {
+                    if s.inbound_turn(msg).await == Flow::Close {
+                        break;
+                    }
+                }
+            }
+        } else if s.strict_receipt || s.strict_pending.has_pending() {
             let expiry = s.dx.page_timeout();
             tokio::select! {
                 _ = tokio::time::sleep_until(s.hello_deadline), if !s.active => {
@@ -2319,6 +2401,76 @@ pub(crate) async fn handle_socket(ws: WsStream, state: AppState) {
                     s.flush_ready_replies().await;
                 }
                 msg = s.ws.next(), if !s.strict_pending.is_full() => {
+                    if s.inbound_turn(msg).await == Flow::Close {
+                        break;
+                    }
+                }
+            }
+        } else if !dx_wait {
+            tokio::select! {
+                _ = tokio::time::sleep_until(s.hello_deadline), if !s.active => {
+                    s.state.counters.auth.hello_timeouts.fetch_add(1, Ordering::Relaxed);
+                    let err = json!({"op":"ERROR","code":"HELLO_TIMEOUT","retryable":true,
+                        "message":"no HELLO before the handshake deadline"});
+                    s.feed_value(&err).await;
+                    s.close(1008).await;
+                    break;
+                }
+                changed = fenced.changed() => {
+                    if changed.is_err() || !*fenced.borrow() {
+                        continue;
+                    }
+                    s.flush_publishes().await;
+                    if let Some(err) = s.state.replication.write_rejection("0") {
+                        s.feed_value(&err).await;
+                    }
+                    s.close(1000).await;
+                    break;
+                }
+                changed = auth_rx.changed() => {
+                    if changed.is_err() {
+                        continue;
+                    }
+                    let revision = *auth_rx.borrow_and_update();
+                    if s.enforce_auth(revision).await == Flow::Close {
+                        break;
+                    }
+                }
+                _ = slow_kick.notify.notified() => {
+                    s.begin_slow_close(slow_kick.take()).await;
+                }
+                _ = heartbeat.tick(), if s.active => {
+                    if s.heartbeat_frame.is_none() {
+                        let hb = json!({"op":"HEARTBEAT","sessionId": s.session_id, "generation": s.state.generation});
+                        s.heartbeat_frame = Some(OutFrame::from_value(&hb));
+                    }
+                    if let Some(ref hb) = s.heartbeat_frame {
+                        s.out.push(hb.clone());
+                        s.flush().await;
+                    }
+                }
+                frame = s.delivery_rx.recv(), if s.slow_close.is_none() => {
+                    let Some(frame) = frame else { break };
+                    if !s.active { continue; }
+                    s.deliver(frame).await;
+                }
+                Some(done) = s.preparing.join_next(), if !s.preparing.is_empty() => {
+                    s.prepared(done).await;
+                    s.flush().await;
+                }
+                () = next_catch_up(&mut s.catching_up), if !s.catching_up.is_empty() => {
+                    s.catch_up_step().await;
+                    s.deliver_critical().await;
+                    tokio::task::yield_now().await;
+                    // This branch is ready most of the time: requests get their turn between its
+                    // steps.
+                    if let Some(msg) = s.ws.next().now_or_never() {
+                        if s.inbound_turn(msg).await == Flow::Close {
+                            break;
+                        }
+                    }
+                }
+                msg = s.ws.next() => {
                     if s.inbound_turn(msg).await == Flow::Close {
                         break;
                     }
@@ -5825,6 +5977,20 @@ mod tests {
         assert_eq!(admin.commit_lanes.stats(Some(&topic)).len(), 1);
         assert!(Arc::ptr_eq(&owner, &admin.commit_lanes.lane(&topic)));
         assert!(!Arc::ptr_eq(&admin.readers, &ws.readers));
+    }
+
+    #[test]
+    fn default_broker_keeps_read_field_allowlists_empty() {
+        let config = BrokerConfig::default();
+        assert!(config.read_fields.is_empty());
+        assert!(!config.transactions);
+        assert!(config.work_queues.is_empty());
+        assert!(config.query_indexes.is_empty());
+        assert!(!config.exact_history);
+        let state = state(config);
+        assert!(!state.transactions);
+        assert!(state.queues.is_empty());
+        assert!(!state.exact_history);
     }
 
     fn queued(key: String, bytes: usize) -> QueuedWriteSlot {

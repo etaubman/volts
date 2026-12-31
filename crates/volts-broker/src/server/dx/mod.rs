@@ -242,6 +242,22 @@ impl Extensions {
         }
         welcome["extensions"] = versions;
     }
+    /// Default `flux.json.v1` sessions never offer `dx_extensions_v1`. Those
+    /// sessions must keep the original select arms: no page timer, RPC inbox,
+    /// live-query channel, or background job wait.
+    pub(super) fn needs_wait(&self) -> bool {
+        self.insert
+            || self.transaction
+            || self.queue
+            || self.rpc_enabled
+            || self.read
+            || self.query
+            || self.history
+            || !self.live.enabled.is_empty()
+            || !self.live.handles.is_empty()
+            || !self.jobs.is_empty()
+            || !self.pages.is_empty()
+    }
     pub(super) fn page_timeout(&self) -> impl std::future::Future<Output = ()> + use<> {
         let nearest = self.pages.values().map(|page| page.expires).min();
         async move {
@@ -970,6 +986,32 @@ mod scan_tests {
     use super::*;
     use crate::engine::Engine;
     use crate::metrics::Counters;
+
+    #[test]
+    fn default_hello_keeps_extension_waits_idle() {
+        let mut dx = Extensions::default();
+        let mut welcome = json!({});
+        dx.negotiate(
+            &["snapshot".into(), "progress".into()],
+            &mut welcome,
+            false,
+            false,
+            false,
+            false,
+        );
+        assert!(!dx.needs_wait());
+        assert!(welcome.get("extensions").is_none());
+
+        dx.negotiate(
+            &["dx_extensions_v1".into(), READ.into()],
+            &mut welcome,
+            false,
+            false,
+            false,
+            false,
+        );
+        assert!(dx.needs_wait());
+    }
 
     #[tokio::test]
     async fn cancel_between_scan_batches_releases_all_captured_images() {

@@ -4814,7 +4814,11 @@ impl Engine {
             let committed = self.state.committed_offset();
             return Ok(Ack::new(level, committed, ReceiptLevel::Applied));
         };
-        let typed = self.registered_image(&mutation, data.as_ref())?;
+        let typed = if self.topic_schema.is_some() {
+            self.registered_image(&mutation, data.as_ref())?
+        } else {
+            None
+        };
         // A single lookup recovers both the canonical key and its old document.
         // Reinsert the same Arc on replacement or WAL rollback.
         let lookup = match &prepared {
@@ -4939,21 +4943,22 @@ impl Engine {
             part.trim(floor);
         }
 
-        self.install_decision(
-            StagedCommit {
-                offset,
-                mutation,
-                prepared,
-                key,
-                new_doc,
-                slot_hint,
-                prior,
-                prev_version,
-                trade,
-                entry_text,
-                committed_at,
-                expiration,
-            },
+        // Ordinary publishes install from locals. Transactions still stage a
+        // closed range and reuse [`Self::install_decision`] after the envelope
+        // is durable.
+        self.install_committed(
+            offset,
+            mutation,
+            prepared,
+            key,
+            new_doc,
+            slot_hint,
+            prior,
+            prev_version,
+            trade,
+            entry_text,
+            committed_at,
+            expiration,
             retired,
         );
         Ok(Ack::new(
@@ -4970,7 +4975,7 @@ impl Engine {
             prepared,
             key,
             new_doc,
-            mut slot_hint,
+            slot_hint,
             prior,
             prev_version,
             trade,
@@ -4978,6 +4983,40 @@ impl Engine {
             committed_at,
             expiration,
         } = decision;
+        self.install_committed(
+            offset,
+            mutation,
+            prepared,
+            key,
+            new_doc,
+            slot_hint,
+            prior,
+            prev_version,
+            trade,
+            entry_text,
+            committed_at,
+            expiration,
+            retired,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn install_committed(
+        &mut self,
+        offset: u64,
+        mutation: StateMutation,
+        prepared: PreparedMutation,
+        key: Arc<str>,
+        new_doc: Option<StoredDoc>,
+        mut slot_hint: Option<volts_model::RowHandle>,
+        prior: Prior,
+        prev_version: u64,
+        trade: Option<TradeOrder>,
+        entry_text: Option<Arc<str>>,
+        committed_at: u64,
+        expiration: Option<Duration>,
+        retired: Option<&mut RetiredValues>,
+    ) {
         let removed = !matches!(prepared, PreparedMutation::Replace(_));
         self.fan_out(
             offset,
@@ -5023,12 +5062,14 @@ impl Engine {
             .append_with_payload(offset, mutation, entry_text, prev_version);
         self.apply_retention_bounds();
         let window_start = self.volatile_log.earliest_retained().unwrap_or(offset);
-        while self
-            .transaction_spans
-            .first_key_value()
-            .is_some_and(|(&end, _)| end < window_start)
-        {
-            self.transaction_spans.pop_first();
+        if !self.transaction_spans.is_empty() {
+            while self
+                .transaction_spans
+                .first_key_value()
+                .is_some_and(|(&end, _)| end < window_start)
+            {
+                self.transaction_spans.pop_first();
+            }
         }
         self.commit_times.record(committed_at, offset, window_start);
         if let Some(exact) = &mut self.exact_commits {
@@ -5075,16 +5116,20 @@ impl Engine {
         if let (Some(batch), Prior::Whole(old)) = (retired, prior) {
             batch.retire(old);
         }
-        if let Some(mut doc) = new_doc {
-            doc.slot_hint = slot_hint;
-            doc.installed_at = std::num::NonZeroU64::new(offset);
-            self.payloads.insert(key.clone(), doc);
-        }
         if self.query_indexes.is_some() {
+            if let Some(mut doc) = new_doc {
+                doc.slot_hint = slot_hint;
+                doc.installed_at = std::num::NonZeroU64::new(offset);
+                self.payloads.insert(key.clone(), doc);
+            }
             let image = self.dx_document(&key);
             if let Some(catalog) = &mut self.query_indexes {
                 catalog.change(key.as_ref(), image.as_ref().map(|d| d.0.as_ref()), offset);
             }
+        } else if let Some(mut doc) = new_doc {
+            doc.slot_hint = slot_hint;
+            doc.installed_at = std::num::NonZeroU64::new(offset);
+            self.payloads.insert(key, doc);
         }
         self.counters.committed.fetch_add(1, Ordering::Relaxed);
         note_ai_publish(
@@ -6658,6 +6703,21 @@ mod tests {
             1024,
             512,
         )
+    }
+
+    #[test]
+    fn default_volatile_publish_skips_transaction_and_index_bookkeeping() {
+        let mut eng = engine(1024);
+        eng.publish("k".into(), Some(json!({"qty": 1})), false, None, "r")
+            .unwrap();
+        assert!(eng.transaction_spans.is_empty());
+        assert!(eng.query_indexes.is_none());
+        assert!(eng.exact_commits.is_none());
+        assert!(eng.topic_schema.is_none());
+        assert_eq!(eng.payloads.get("k").unwrap().value["qty"], 1);
+        eng.publish("k".into(), None, true, None, "d").unwrap();
+        assert!(!eng.payloads.contains_key("k"));
+        assert!(eng.transaction_spans.is_empty());
     }
 
     fn finish_wal_batch(eng: &mut Engine) {
