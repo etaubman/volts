@@ -522,14 +522,32 @@ cargo build --locked -p volts-broker --bin volts-broker
 npm --prefix clients/typescript ci
 npm --prefix clients/react ci
 python3 -m venv target/dx-package-tools
-target/dx-package-tools/bin/python -m pip install build 'setuptools>=77.0.3' wheel cryptography
-target/dx-package-tools/bin/python -m pip download --only-binary=:all: --no-deps --dest target/dx-wheels websockets==16.0
+target/dx-package-tools/bin/python -m pip install build==1.2.2.post1 setuptools==80.9.0 wheel==0.45.1 cryptography==46.0.5 websockets==16.0
+target/dx-package-tools/bin/python -m pip download --only-binary=:all: --no-deps --dest target/dx-wheels websockets==16.0 setuptools==80.9.0 wheel==0.45.1
 target/dx-package-tools/bin/python scripts/dx_artifact_smoke.py --broker target/debug/volts-broker --wheelhouse target/dx-wheels --out target/dx-private
 ```
 
-On Windows use `target/dx-package-tools/Scripts/python.exe` and `target/debug/volts-broker.exe`. The [staging check](../scripts/dx_artifact_smoke.py) builds the Python wheel from its source distribution and compares both npm archives with their dry runs. It verifies the manifest signature, file hashes and component inventory, then tests rejection of modified and unexpected files. A fresh virtual environment and an offline npm project outside the checkout exercise the installed clients against one temporary broker. Python writes an order and both clients check the same key, count and query results. The React check loads the provider and query hook.
+On Windows use `target/dx-package-tools/Scripts/python.exe` and `target/debug/volts-broker.exe`. The [staging check](../scripts/dx_artifact_smoke.py) builds the Python wheel from its source distribution and compares both npm archives with their dry runs. It verifies the manifest signature, file hashes and component inventory, then tests rejection of modified and unexpected files. Each Python archive gets a separate virtual environment. pip builds the source archive with cached build tools and checks installed dependencies. An offline npm project compiles a strict TypeScript program against the packaged declarations, loads the React provider and query hook, then reads an order written by the installed Python client. Each run starts its own temporary broker.
 
-Look for `smoke.json` with status `verified` in the new directory. The signing key lasts one run. The component inventory covers the four staged files. Release qualification still requires a trusted publisher identity, transitive dependency inventory and clean installs across the supported package and platform matrix.
+Look for `smoke.json` with status `verified`. The signing key lasts one run. The component inventory covers the four staged files.
+
+### Install the other SDKs on Linux
+
+Run the [live SDK gate](../scripts/test-dx-sdks.sh) first to build the binaries and Java archives and populate the Rust and Go dependency caches. Use a clean checkout with Python 3.12, pkg-config, a C11 compiler, C++17, JDK 17, .NET 8, Go 1.23 and Cargo 1.88. The [install check](../scripts/test_dx_installs.py) compiles separate consumers in a temporary directory and reads three orders from a private broker. Select one or more of the following groups.
+
+```sh
+target/dx-package-tools/bin/python scripts/test_dx_installs.py --bin-dir target/debug --out target/dx-installed rust native go java dotnet
+```
+
+| Group | Local package and consumer |
+|---|---|
+| rust | Cargo packs the client and its three private dependencies. A separate application resolves the exact versions from extracted archives, builds offline and reads order A. |
+| native | A Linux archive contains the CLI, shared library, headers, MIT license and relocatable pkg-config file. C11 and C++17 consumers compile against the installed prefix. The extracted CLI reads the same order. |
+| go | A file-based module proxy serves a private prerelease ZIP. A fresh module cache uses the pinned WebSocket dependency from the local download cache. The consumer verifies the modules before building. |
+| java | A JDK 17 consumer compiles against the staged client JAR and checksum-pinned Gson, then checks reads, reconnect and paging. |
+| dotnet | A private NuGet source supplies the .NET 8 package. The check verifies the license, XML docs and portable symbols and restores a new application with an empty package cache. |
+
+A successful run writes `installs.json` with the selected groups, source revision, host platform and SHA-256 digests. These files use development versions and private inputs. Release qualification still requires publisher-controlled signatures, a full dependency inventory, approved namespaces, supported platform installs and distribution through the intended registries.
 
 ## Implementation and release status
 

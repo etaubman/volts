@@ -1925,6 +1925,8 @@ Choose an SDK to open a complete program. Each language has five examples, inclu
 | [Java](https://volts.ethantaubman.com/#examples/java-orders) | [Watch a filter exit](https://volts.ethantaubman.com/#examples/java-filter-exit) | Use one caller per session and a deadline for each phase. |
 | [C#](https://volts.ethantaubman.com/#examples/csharp-orders) | [Stop one subscription](https://volts.ethantaubman.com/#examples/csharp-unsubscribe) | Await each operation and use a cancellation token to bound the exchange. |
 
+Before sharing a build, follow the [private package checks](https://github.com/etaubman/volts/blob/main/docs/developer-experience.md#test-private-packages). They compile consumers outside the checkout and read orders from a temporary broker. Check `smoke.json` for the npm and Python run and `installs.json` for the Linux clients. Each report applies to the packages tested in that run.
+
 Use the local packages in the checkout. Each SDK’s README shows the application dependency and setup. For a list of commands, run the launcher from the repository root.
 
 ~~~sh
