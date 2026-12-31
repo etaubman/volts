@@ -335,6 +335,24 @@ try {
   assert.match(promotionHref, /clustering-rehearse-a-planned-promotion/);
   await page.keyboard.press("Escape");
 
+  async function assertSearchSnippets(width) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(base + "#home");
+    await page.click("#search");
+    await page.fill("#q", "SLOW_CLIENT");
+    await page.locator("#results .result").first().waitFor();
+    const snippets = await page.locator("#results .result span").allTextContents();
+    assert.ok(snippets.length > 0, `SLOW_CLIENT search at ${width}px returned no snippets`);
+    for (const snippet of snippets) {
+      assert.doesNotMatch(snippet, /[A-Z_]{3,}[A-Z][a-z]/, `glued search snippet at ${width}px: ${snippet}`);
+    }
+    assert.ok(snippets.some((snippet) => snippet.includes("SLOW_CLIENT Runtime")), `missing separated SLOW_CLIENT Runtime snippet at ${width}px`);
+    await page.keyboard.press("Escape");
+  }
+  await assertSearchSnippets(1440);
+  await assertSearchSnippets(390);
+  await page.setViewportSize({ width: 1440, height: 900 });
+
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.goto(base + "#examples/javascript-readings");
   await page.locator(".recipe.is-current #javascript-readings").waitFor();
