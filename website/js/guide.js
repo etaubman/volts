@@ -18,6 +18,26 @@
     '"': '&quot;',
     "'": '&#39;'
   } [a]));
+  const blockTags = /^(ADDRESS|ARTICLE|ASIDE|BLOCKQUOTE|DIV|DL|FIELDSET|FIGCAPTION|FIGURE|FOOTER|FORM|H[1-6]|HEADER|LI|MAIN|NAV|OL|P|PRE|SECTION|TABLE|TBODY|TD|TFOOT|TH|THEAD|TR|UL)$/;
+  // textContent concatenates adjacent elements. Search snippets need a space
+  // between a code token and the next word, and between block siblings.
+  function snippetText(root) {
+    if (!root) return '';
+    const parts = [];
+    const walk = (node) => {
+      if (node.nodeType === Node.TEXT_NODE) {
+        parts.push(node.nodeValue);
+        return;
+      }
+      if (node.nodeType !== Node.ELEMENT_NODE) return;
+      const boundary = node.tagName === 'CODE' || node.tagName === 'SMALL' || node.tagName === 'BR' || blockTags.test(node.tagName);
+      if (boundary) parts.push(' ');
+      for (const child of node.childNodes) walk(child);
+      if (boundary) parts.push(' ');
+    };
+    walk(root);
+    return parts.join('').replace(/\s+/g, ' ').trim();
+  }
   let timer;
 
   function tell(s) {
@@ -485,7 +505,7 @@
         title,
         label,
         hash: '#' + k,
-        body: $('.lead', page)?.textContent || $('.product-lead', page)?.textContent || 'Keyed documents and live subscriptions',
+        body: snippetText($('.lead', page) || $('.product-lead', page)) || 'Keyed documents and live subscriptions',
         page: true,
         surface: surfaceOf(k),
         language: '',
@@ -496,14 +516,14 @@
           node = h.nextElementSibling;
         while (node && node.tagName !== 'H2' && node.tagName !== 'H3') {
           if (k === 'examples' && node.classList.contains('codebox')) break;
-          if (!node.classList.contains('licences-slot') && !node.querySelector('.license')) body += ' ' + node.textContent;
+          if (!node.classList.contains('licences-slot') && !node.querySelector('.license')) body += ' ' + snippetText(node);
           node = node.nextElementSibling
         }
         const recipe = h.closest('.recipe');
         entries.push({
           k,
           group: label,
-          title: h.textContent.replace(/#$/, ''),
+          title: snippetText(h).replace(/\s*#$/, ''),
           label: k === 'examples' && recipe ? recipe.dataset.task : '',
           hash: '#' + k + '/' + h.id,
           body: (body + (h.id === 'clustering-rehearse-a-planned-promotion' ? ' promotion path guarded runbook' : '')).replace(/\s+/g, ' ').trim(),
@@ -516,7 +536,7 @@
       const apiScope = k === 'api' ? apiRoot : page;
       for (const article of all('[data-api-id]', apiScope)) {
         const apiId = article.dataset.apiId;
-        const name = article.querySelector('.api-name')?.textContent?.trim() || apiId;
+        const name = snippetText(article.querySelector('.api-name')) || apiId;
         const parts = apiId.split('.');
         entries.push({
           k,
@@ -524,7 +544,7 @@
           title: name,
           label: apiId,
           hash: '#api/' + article.id,
-          body: article.textContent.replace(/\s+/g, ' ').trim(),
+          body: snippetText(article),
           surface: 'api',
           language: parts.includes('typescript') ? 'typescript' : parts.includes('rust') ? 'rust' : parts.includes('python') ? 'python' : '',
           kind: 'api',
@@ -541,7 +561,7 @@
           title: code,
           label: 'error',
           hash: '#errors/' + item.id,
-          body: item.textContent.replace(/\s+/g, ' ').trim(),
+          body: snippetText(item),
           surface: 'errors',
           language: '',
           kind: 'error',

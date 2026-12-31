@@ -1012,9 +1012,13 @@ const mainEnd = index.indexOf("</main>");
 if (mainStart < 0 || mainEnd < 0) throw new Error("main landmark missing");
 const apiBody = generated.api;
 await writeFile(new URL("website/api-body.html", root), apiBody + "\n");
+const apiStubs = [...apiBody.matchAll(/<h2 id="(api-[^"]+)">([^<]+)/g)]
+  .map(([, id, title]) => `<h2 id="${id}">${title}</h2>`)
+  .join("");
+if (!apiStubs.includes('id="api-surfaces"')) throw new Error("API section stubs missing api-surfaces");
 const slimPages = pagesHtml.replace(
   /(<section class="page articlepage" data-key="api"[\s\S]*?<div class="prose">)[\s\S]*?(<div class="pager">)/,
-  `$1<div id="api-mount"><p>Open this chapter to load the API reference. The full text is also in <a href="llms-full.txt">llms-full.txt</a>.</p></div>$2`,
+  `$1<div id="api-mount"><p>Open this chapter to load the API reference. The full text is also in <a href="llms-full.txt">llms-full.txt</a>.</p>${apiStubs}</div>$2`,
 );
 index = `${index.slice(0, mainStart)}<main id="main" tabindex="-1">\n${slimPages}\n<footer>Volts · Developer guide <span>JSON v1 · Volts</span></footer></main>${index.slice(mainEnd + "</main>".length)}`;
 index = index.replace(/Full guide · \d+ chapters/, `Full guide · ${chapters.length - 1} chapters`);

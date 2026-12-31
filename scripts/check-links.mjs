@@ -10,7 +10,8 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const website = join(root, "website");
 const live = process.argv.includes("--live");
 const checkExternal = process.argv.includes("--external");
-const liveOrigin = "https://volts.ethantaubman.com";
+const originFlag = process.argv.find((arg) => arg.startsWith("--origin="));
+const liveOrigin = (originFlag ? originFlag.slice("--origin=".length) : process.env.VOLTS_GUIDE_ORIGIN || "https://volts.ethantaubman.com").replace(/\/$/, "");
 
 const broken = [];
 const warnings = [];
@@ -111,11 +112,43 @@ async function fileExists(path) {
   }
 }
 
+function apiSectionIds(html) {
+  return [...html.matchAll(/\bid="(api-[^"]+)"/g)].map((m) => m[1]);
+}
+
+function assertApiAnchors(source, refs, staticIds, fragmentIds) {
+  for (const href of refs) {
+    const hash = href.startsWith("#")
+      ? href
+      : href.startsWith("https://volts.ethantaubman.com/#") || href.startsWith(`${liveOrigin}/#`)
+        ? new URL(href).hash
+        : "";
+    if (!hash.startsWith("#api/")) continue;
+    const section = hash.slice("#api/".length);
+    if (!staticIds.has(section) && !fragmentIds.has(section)) {
+      fail("api-anchor", source, href, `missing #${section} in static HTML and api-body.html`);
+    }
+  }
+}
+
 async function checkLocalSite() {
-  const html = await read(join(website, "index.html")) + await read(join(website, "api-body.html")).catch(() => "");
+  const indexHtml = await read(join(website, "index.html"));
+  const apiBody = await read(join(website, "api-body.html")).catch(() => "");
+  const html = indexHtml + apiBody;
   const llms = await read(join(website, "llms.txt"));
   const full = await read(join(website, "llms-full.txt"));
-  const ids = idsFromHtml(html);
+  const staticIds = idsFromHtml(indexHtml);
+  const fragmentIds = idsFromHtml(apiBody);
+  const ids = new Set([...staticIds, ...fragmentIds]);
+  assertApiAnchors("website/index.html", collectHtmlRefs(indexHtml), staticIds, fragmentIds);
+  assertApiAnchors("website/llms.txt", collectMarkdownRefs(llms), staticIds, fragmentIds);
+  assertApiAnchors("website/llms-full.txt", collectMarkdownRefs(full), staticIds, fragmentIds);
+  if (![...staticIds].some((id) => id.startsWith("api-"))) {
+    fail("api-anchor", "website/index.html", "#api", "static API page has no section stub ids");
+  }
+  for (const id of apiSectionIds(apiBody).filter((id) => /^api-(surfaces|cli-flag|cli-command|wire-op|capability|http-route|error-code|query-method|sdk-export|sdk-type|sdk-method|binary-codec)$/.test(id))) {
+    if (!staticIds.has(id)) fail("api-anchor", "website/index.html", `#api/${id}`, "section stub missing from static HTML");
+  }
   const sources = [
     ["website/index.html", collectHtmlRefs(html), html],
     ["website/llms.txt", collectMarkdownRefs(llms), llms],
@@ -242,7 +275,13 @@ async function checkLive() {
     return;
   }
   const html = await response.text();
-  const ids = idsFromHtml(html);
+  const fragmentResponse = await fetch(liveOrigin + "/api-body.html", { headers: { "user-agent": "volts-link-check" } });
+  const fragment = fragmentResponse.ok ? await fragmentResponse.text() : "";
+  if (!fragmentResponse.ok) fail("live-file", "live:/", "/api-body.html", `HTTP ${fragmentResponse.status}`);
+  const staticIds = idsFromHtml(html);
+  const fragmentIds = idsFromHtml(fragment);
+  const ids = new Set([...staticIds, ...fragmentIds]);
+  assertApiAnchors("live:/", collectHtmlRefs(html), staticIds, fragmentIds);
   for (const href of collectHtmlRefs(html)) {
     if (href.startsWith("#")) checkHash("live:/", href, ids);
     else if (href.startsWith("https://github.com/etaubman/volts")) await checkGithub("live:/", href);
@@ -260,9 +299,10 @@ async function checkLive() {
   }
   for (const name of ["llms.txt", "llms-full.txt"]) {
     const text = await (await fetch(`${liveOrigin}/${name}`, { headers: { "user-agent": "volts-link-check" } })).text();
+    assertApiAnchors(`live:/${name}`, collectMarkdownRefs(text), staticIds, fragmentIds);
     for (const href of collectMarkdownRefs(text)) {
       if (href.startsWith("#")) checkHash(`live:/${name}`, href, ids);
-      else if (href.startsWith("https://volts.ethantaubman.com/#")) checkHash(`live:/${name}`, new URL(href).hash, ids);
+      else if (href.startsWith(`${liveOrigin}/#`) || href.startsWith("https://volts.ethantaubman.com/#")) checkHash(`live:/${name}`, new URL(href).hash, ids);
       else if (href.startsWith("https://github.com/etaubman/volts")) await checkGithub(`live:/${name}`, href);
       else if (!/^https?:\/\//.test(href)) {
         const resolved = new URL(href, `${liveOrigin}/${name}`);
