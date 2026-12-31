@@ -743,8 +743,19 @@ impl BookmarkStore {
     /// The stored offset of `name` on `topic`, if it was recorded in `generation`.
     pub fn get(&self, topic: &str, name: &str, generation: &str) -> Option<u64> {
         let inner = self.inner.lock().ok()?;
-        let b = inner.file.topics.get(topic)?.get(name)?;
-        (b.generation == generation).then_some(b.offset)
+        let lookup = |topic: &str| {
+            inner
+                .file
+                .topics
+                .get(topic)
+                .and_then(|names| names.get(name))
+                .and_then(|b| (b.generation == generation).then_some(b.offset))
+        };
+        lookup(topic).or_else(|| match topic {
+            "orders" => lookup("events"),
+            "events" => lookup("orders"),
+            _ => None,
+        })
     }
 
     /// Advance `name` to `offset` (never backwards within a generation). Returns the

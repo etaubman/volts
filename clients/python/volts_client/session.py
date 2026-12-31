@@ -550,7 +550,7 @@ class VoltsSession:
                 self._snapshots.pop(sid, None)
 
     async def subscribe_sow(
-        self, sid: str, topic: str = "orders", *, where: str | None = None,
+        self, sid: str, topic: str = "events", *, where: str | None = None,
         rid: str | None = None,
     ) -> list[Frame]:
         """Collect matching rows in memory and leave the subscription live.
@@ -572,7 +572,7 @@ class VoltsSession:
         sid: str,
         consume: Callable[[list[Frame]], Any],
         *,
-        topic: str = "orders",
+        topic: str = "events",
         where: str | None = None,
         rid: str | None = None,
         max_staged_bytes: int = 4 * 1024 * 1024,
@@ -658,7 +658,7 @@ class VoltsSession:
         return Topic(self, name, decode or _document)
 
     async def publish(
-        self, key: str, data: Frame, *, topic: str = "orders", rid: str | None = None,
+        self, key: str, data: Frame, *, topic: str = "events", rid: str | None = None,
         producer_id: str | None = None, producer_seq: int | None = None,
     ) -> Frame:
         """Publish a full document and return its matching ACK.

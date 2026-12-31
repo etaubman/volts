@@ -100,7 +100,7 @@ async fn stream_emits_replacements_and_deletes_in_seed_order() {
             let actual: Value = serde_json::from_str(msg.to_text().unwrap()).unwrap();
             let mutation = generate_state_mutation_at(42,i);
             let rid = format!("pub-{i}");
-            let mut expected = json!({"op":"PUBLISH","rid":rid,"topic":"orders","key":mutation.key()});
+            let mut expected = json!({"op":"PUBLISH","rid":rid,"topic":"events","key":mutation.key()});
             if let StateMutation::Replace(row) = mutation {
                 expected["data"] = json!({"region":row.region,"status":row.status,"filled":row.filled.unwrap().to_string()});
             } else {

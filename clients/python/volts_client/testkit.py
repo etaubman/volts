@@ -205,7 +205,7 @@ class VoltsTestBroker:
             raise ValueError("Match a specific publication request")
         return _DropAck(self, rid, strict_receipt)
 
-    async def seed(self, rows: dict[str, dict[str, Any]], *, topic: str = "orders",
+    async def seed(self, rows: dict[str, dict[str, Any]], *, topic: str = "events",
                    floor: str = "APPLIED") -> str:
         levels = ["APPLIED", "WRITTEN", "DURABLE"]
         required = levels.index(floor)
@@ -216,7 +216,7 @@ class VoltsTestBroker:
                     raise AssertionError(f"Receipt floor missed for {key}")
         return await self.assert_state(rows, topic=topic)
 
-    async def assert_state(self, expected: dict[str, dict[str, Any]], *, topic: str = "orders") -> str:
+    async def assert_state(self, expected: dict[str, dict[str, Any]], *, topic: str = "events") -> str:
         actual = {}
         async with self.client() as connection:
             handle = connection.topic(topic)

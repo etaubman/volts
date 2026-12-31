@@ -58,7 +58,7 @@ enum Command {
     /// Scaffold an empty directory.
     Init {
         directory: PathBuf,
-        #[arg(long, default_value="trading",value_parser=["trading"])]
+        #[arg(long, default_value="starter", value_parser=["starter", "trading"])]
         template: String,
     },
     /// Run an isolated broker until Ctrl-C or a newline on standard input.
@@ -266,7 +266,10 @@ async fn run(cli: &Cli) -> Result<()> {
     }
     match &cli.command {
         Schema(command) => return schema::run(command, &cli.format),
-        Init { directory, .. } => return dev::init(directory, &cli.format),
+        Init {
+            directory,
+            template,
+        } => return dev::init(directory, template, &cli.format),
         Dev {
             config,
             stop_on_input,

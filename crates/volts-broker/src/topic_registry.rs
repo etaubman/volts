@@ -1,7 +1,7 @@
 //! Per-topic engine routing for JSON WebSocket publish/subscribe.
 
 use std::path::PathBuf;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use tokio::sync::RwLock;
@@ -17,6 +17,7 @@ use crate::metrics::Counters;
 #[derive(Clone)]
 pub struct TopicRegistry {
     default_topic: String,
+    deprecated_alias_warned: Arc<AtomicBool>,
     generation: String,
     topic_id_prefix: String,
     counters: Arc<Counters>,
@@ -59,6 +60,7 @@ impl TopicRegistry {
     ) -> Self {
         Self {
             default_topic,
+            deprecated_alias_warned: Arc::new(AtomicBool::new(false)),
             generation,
             topic_id_prefix,
             counters,
@@ -136,6 +138,37 @@ impl TopicRegistry {
         &self.default_topic
     }
 
+    /// Map an omitted name or the deprecated `orders` alias onto the default topic.
+    pub fn canonical_name<'a>(&'a self, name: &'a str) -> &'a str {
+        if crate::defaults::is_deprecated_topic_alias(name, &self.default_topic) {
+            self.note_deprecated_alias();
+            self.default_topic.as_str()
+        } else {
+            name
+        }
+    }
+
+    /// Canonical topic for an optional client name. Empty or missing names use the default.
+    pub fn canonical_topic<'a>(&'a self, topic: Option<&'a str>) -> &'a str {
+        self.resolve(topic)
+    }
+
+    /// Other grant name that should authorize the same default topic during deprecation.
+    pub fn alias_partner<'a>(&'a self, topic: &'a str) -> Option<&'a str> {
+        crate::defaults::alias_partner(topic, &self.default_topic)
+    }
+
+    fn note_deprecated_alias(&self) {
+        if !self.deprecated_alias_warned.swap(true, Ordering::Relaxed) {
+            tracing::warn!(
+                deprecated = crate::defaults::DEPRECATED_TOPIC,
+                default = %self.default_topic,
+                "topic `orders` is a deprecated alias for the default topic; use `{}` and migrate within one release",
+                self.default_topic
+            );
+        }
+    }
+
     /// Return the eagerly opened engine used for an omitted or empty topic name.
     pub fn default_engine(&self) -> SharedEngine {
         self.default_engine.clone()
@@ -169,9 +202,10 @@ impl TopicRegistry {
     }
 
     fn resolve<'a>(&'a self, topic: Option<&'a str>) -> &'a str {
-        topic
+        let name = topic
             .filter(|t| !t.is_empty())
-            .unwrap_or(self.default_topic.as_str())
+            .unwrap_or(self.default_topic.as_str());
+        self.canonical_name(name)
     }
 
     /// Resolve only a known topic. Secondary journals open lazily, including
@@ -274,7 +308,7 @@ impl TopicRegistry {
     }
 
     pub(crate) fn schema_for(&self, topic: &str) -> Option<&Arc<volts_schema::manifest::Compiled>> {
-        self.schemas.get(topic)
+        self.schemas.get(self.canonical_name(topic))
     }
 
     pub(crate) fn with_exact_history(mut self, enabled: bool) -> Self {

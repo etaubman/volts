@@ -45,7 +45,7 @@ Run [demo mode](OPERATOR_RUNBOOK.md) separately. It switches to volatile state a
 |---|---|---|
 | `ws_bind` / `admin_bind` | 9000 / 9100 | Socket addresses |
 | `generation` | `g1` | Topic generation string (`demo-g-*` in demo) |
-| `topic_name` / `topic_id` | `orders` / `orders-fixture` | Fixture topic defaults |
+| `topic_name` / `topic_id` | `events` / `events-fixture` | Default topic. `orders` remains a deprecated alias for one release |
 | `hello_timeout_secs` | `5` | HELLO deadline |
 | `volatile_retention_entries` | `100_000` (dev applies memory profile) | Volatile log entries |
 | `sow_max_keys` | `0` → uses retention | Per-topic SOW key cap |

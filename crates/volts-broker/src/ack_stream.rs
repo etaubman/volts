@@ -52,8 +52,13 @@ impl Hash for AckStream {
 
 impl AckStream {
     pub fn data_topic(topic: impl Into<String>) -> Self {
+        let mut topic = topic.into();
+        // One-release alias: replica acks for `orders` confirm the default `events` topic.
+        if topic == "orders" {
+            topic = "events".into();
+        }
         Self::Data {
-            topic: topic.into(),
+            topic,
             partition: 0,
         }
     }
