@@ -26,6 +26,10 @@ UPSERT rust-… at 1 {"filled":"0",…}
 
 **Match the key and offset.** The publisher’s `ACK` confirms that the broker applied the write. The subscriber’s `UPSERT` shows that the same change reached the client. Either frame can arrive first. The launcher stops its temporary in-memory broker when the program exits.
 
+## Read one order or follow a ranked query
+
+A read returns the row version and the topic position it observed. Use that position on a later lookup, page through a fixed cut, or track the top rows as orders change. The WebSocket session announces each supported operation family. [Implementation checklist](docs/dx-progress.md) · [Application guide](docs/developer-experience.md) · [Requests and limits](spec/dx/README.md) · [Live SDK test](scripts/test-dx.py)
+
 ## Choose a client
 
 Each SDK has five [runnable examples](examples/README.md). Pick a language for setup and API details, or open a program to see the whole exchange. All seven clients use JSON over WebSocket. The [client capability matrix](docs/CLIENT_CAPABILITY_MATRIX.md) explains which languages ship a full multiplexed session versus decode-only or fixture harness tooling.

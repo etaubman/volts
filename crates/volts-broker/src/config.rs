@@ -63,6 +63,16 @@ pub struct BrokerConfig {
     /// Auth file the principals came from; reloaded on change or by
     /// `POST /admin/v1/auth/reload`.
     pub auth_file: Option<PathBuf>,
+    pub query_indexes: Vec<crate::QueryIndex>,
+    /// Per-principal read projections loaded by the operator at startup.
+    pub read_fields: Vec<crate::ReadFields>,
+    pub topic_manifests: Vec<Arc<volts_schema::manifest::Compiled>>,
+    /// Retain an exact in-process commit-time prefix for historical reads.
+    pub exact_history: bool,
+    /// Admit single-partition transactions and negotiate atomic WAL replication.
+    pub transactions: bool,
+    /// Operator declarations of durable standalone queues, empty by default.
+    pub work_queues: Vec<crate::QueueSpec>,
     /// TLS on the client (WebSocket) listener; `None` serves plain TCP.
     pub tls: Option<crate::transport::TlsFiles>,
     /// Bounds on the TLS handshake and on reading request headers.
@@ -104,6 +114,12 @@ impl Default for BrokerConfig {
             live_view_topics: Vec::new(),
             auth_principals: None,
             auth_file: None,
+            query_indexes: Vec::new(),
+            read_fields: Vec::new(),
+            topic_manifests: Vec::new(),
+            exact_history: false,
+            transactions: false,
+            work_queues: Vec::new(),
             tls: None,
             transport_timeouts: crate::transport::Timeouts::default(),
             reload_poll: Some(std::time::Duration::from_secs(2)),

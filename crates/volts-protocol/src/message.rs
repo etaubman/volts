@@ -35,6 +35,8 @@ pub enum Command {
         data: Option<Value>,
         #[serde(default)]
         delete: Option<bool>,
+        #[serde(default, rename = "ifAbsent", skip_serializing_if = "Option::is_none")]
+        if_absent: Option<bool>,
         #[serde(default, rename = "expectedVersion")]
         expected_version: Option<String>,
         /// Stable producer id for retry-safe publishing; sent with `producerSeq`.
@@ -149,6 +151,8 @@ pub struct PublishFrame {
     pub delete: Option<bool>,
     #[serde(default, rename = "expectedVersion")]
     pub expected_version: Option<String>,
+    #[serde(default, rename = "ifAbsent")]
+    pub if_absent: Option<bool>,
     #[serde(default, rename = "producerId")]
     pub producer_id: Option<String>,
     #[serde(
@@ -342,6 +346,7 @@ mod tests {
                 producer_id,
                 producer_seq,
                 receipt: _,
+                if_absent: _,
             }) = parse_command_owned(value)
             else {
                 panic!("command refused {text}");

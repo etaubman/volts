@@ -1,0 +1,901 @@
+{
+  "status": "implementation acceptance targets; not run against VOLTS",
+  "cases": [
+    {
+      "id": "B01-1",
+      "workPackage": "B01",
+      "stage": "M1",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "seed A v1 and B v2; get A at cut 2 returns v1; missing Z found false, no data.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B01-2",
+      "workPackage": "B01",
+      "stage": "M1",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "getMany [A,Z,A,B] returns ordered [A,null,A,B] at cut2. Concurrent writer between request and encoding never changes returned version/cut.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B01-3",
+      "workPackage": "B01",
+      "stage": "M1",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "topic deny, field masking and cursors from other tenant no leak.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B01-4",
+      "workPackage": "B01",
+      "stage": "M1",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "257 keys fail before owner; large result bounded.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B01-5",
+      "workPackage": "B01",
+      "stage": "M1",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "two concurrent insert A -> one applied, one rejected; insert after delete allowed, new version monotonic.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B01-6",
+      "workPackage": "B01",
+      "stage": "M1",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "minPosition past deadline or wrong gen error; no spin.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B02-1",
+      "workPackage": "B02",
+      "stage": "M2",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "seed A,C equal leaves=100, B=200, D missing: descending sort [B,A,C,D] nonnull first; limit3, page2 -> [B,A] then [C] despite B update.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B02-2",
+      "workPackage": "B02",
+      "stage": "M2",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "use cursor different principal/gen/plan denied or CURSOR_MISMATCH.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B02-3",
+      "workPackage": "B02",
+      "stage": "M2",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "budget exceed returns error, no partial exact result.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B02-4",
+      "workPackage": "B02",
+      "stage": "M2",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "injection string treated as value; SQL DDL/unknown field reject.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B02-5",
+      "workPackage": "B02",
+      "stage": "M2",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "cancel mid scan, all held bytes returned, next publisher progress.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B02-6",
+      "workPackage": "B02",
+      "stage": "M2",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": ">2^53 int compare exact; 1.10 > 1.02, null/missing UNKNOWN.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B03-1",
+      "workPackage": "B03",
+      "stage": "M3",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "A X qty100,B X qty50 -> count2,sum150,min50,max100; patch B qty75 then symbol Y -> X count1,sum100, Y count1,sum75. Delete A -> REMOVE X.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B03-2",
+      "workPackage": "B03",
+      "stage": "M3",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "HAVING sum>=100 exit removal.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B03-3",
+      "workPackage": "B03",
+      "stage": "M3",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "duplicate retry no double count; replay same digest.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B03-4",
+      "workPackage": "B03",
+      "stage": "M3",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "null/missing, negative decimal, precision beyond JS, overflow reject.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B03-5",
+      "workPackage": "B03",
+      "stage": "M3",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "subscriber during build sees consistent initial cut + later changes.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B03-6",
+      "workPackage": "B03",
+      "stage": "M3",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "min duplicate count multiset remove one preserves minimum.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B04-1",
+      "workPackage": "B04",
+      "stage": "M2",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "query status WORKING & qty>=100: insert matching A, nonmatching B, patch B qualifies -> UPSERT, fill A -> REMOVE FILTER_EXIT.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B04-2",
+      "workPackage": "B04",
+      "stage": "M2",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "top2 sorted A/B, C crosses top -> REMOVE displaced; deterministic rank.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B04-3",
+      "workPackage": "B04",
+      "stage": "M2",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "invalid params/type/unknown path error before subscribe.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B04-4",
+      "workPackage": "B04",
+      "stage": "M2",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "snapshot interleaved ACK and other sid, staged until end.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B04-5",
+      "workPackage": "B04",
+      "stage": "M2",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "gap, stale gen, projection change -> recovery.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B04-6",
+      "workPackage": "B04",
+      "stage": "M2",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "restore params changed -> reset not replay.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B05-1",
+      "workPackage": "B05",
+      "stage": "M2",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "sorted A B C D, window [0,2] -> [1,3] yields REMOVE A UPSERT C, B retained; concurrent update C at switch represented once.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B05-2",
+      "workPackage": "B05",
+      "stage": "M2",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "filter changes while previous move pending; stale CAS error or serialized.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B05-3",
+      "workPackage": "B05",
+      "stage": "M2",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "revision 3 before rev2 ACK; SDK never displays old revision as live.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B05-4",
+      "workPackage": "B05",
+      "stage": "M2",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "100 scrolls/second for 2s bounded requests/memory.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B05-5",
+      "workPackage": "B05",
+      "stage": "M2",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "disconnect mid reset, no half state.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B05-6",
+      "workPackage": "B05",
+      "stage": "M2",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "auth revocation while index builds purges all.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B06-1",
+      "workPackage": "B06",
+      "stage": "M2",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "old {A1,B2}, new {B2,C3}: remove A, upsert C; B untouched, end count2.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B06-2",
+      "workPackage": "B06",
+      "stage": "M2",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "old -> empty removes all.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B06-3",
+      "workPackage": "B06",
+      "stage": "M2",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "retained B version changes emits one upsert.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B06-4",
+      "workPackage": "B06",
+      "stage": "M2",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "gap before end -> old snapshot marked stale; never partial map.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B06-5",
+      "workPackage": "B06",
+      "stage": "M2",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "over budget reset.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B06-6",
+      "workPackage": "B06",
+      "stage": "M2",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "application receives same eventual membership as fresh snapshot at cut in randomized trace.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B07-1",
+      "workPackage": "B07",
+      "stage": "M3",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "orders A/B IBM, no right; left join null, inner empty. Right IBM exchange=X -> two updates; delete ref -> null/remove.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B07-2",
+      "workPackage": "B07",
+      "stage": "M3",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "change A symbol from IBM to MSFT while right IBM update queued; final result full recompute, no stale overwrite.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B07-3",
+      "workPackage": "B07",
+      "stage": "M3",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "right duplicate error, cap on fanout, left/right ACL deny and projection hidden field.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B07-4",
+      "workPackage": "B07",
+      "stage": "M3",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "right burst across 10k left rows yielded; watermark not ahead.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B07-5",
+      "workPackage": "B07",
+      "stage": "M3",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "restart rebuild matches digest; vector cut documented.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B08-1",
+      "workPackage": "B08",
+      "stage": "M3",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "size1000ms A t=999 qty10, t=1000 qty20 different buckets. Max t=1200, lateness200 -> watermark1000 closes first.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B08-2",
+      "workPackage": "B08",
+      "stage": "M3",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "t=500 late after final drop increments metric; no revised sum default.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B08-3",
+      "workPackage": "B08",
+      "stage": "M3",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "replay duplicate offset ignored, deterministic watermark.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B08-4",
+      "workPackage": "B08",
+      "stage": "M3",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "sliding overlap 4 if enabled; reject overlap17.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B08-5",
+      "workPackage": "B08",
+      "stage": "M3",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "idle no fabricated close.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B08-6",
+      "workPackage": "B08",
+      "stage": "M3",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "cap, invalid time, gapped source -> error/stale.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B09-1",
+      "workPackage": "B09",
+      "stage": "M4",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "A/B versions1/2, transaction A expected1 B expected9 abort no state/event; correct B2 both apply.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B09-2",
+      "workPackage": "B09",
+      "stage": "M4",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "crash before envelope complete -> neither, after verified durable -> both, after ACK loss retry duplicates same offsets.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B09-3",
+      "workPackage": "B09",
+      "stage": "M4",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "concurrent readers never partial at one cut; tx-aware reducer stages until END; gap resets.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B09-4",
+      "workPackage": "B09",
+      "stage": "M4",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "cross-topic, duplicate key, >64 reject; mixed entitlement deny entire.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B09-5",
+      "workPackage": "B09",
+      "stage": "M4",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "replay/checkpoint/install and replica promote digest; old binary refuses new data safely.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B09-6",
+      "workPackage": "B09",
+      "stage": "M4",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "strict floor not met -> no successful durable return.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B10-1",
+      "workPackage": "B10",
+      "stage": "M4",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "A v1 NEW, v2 FILLED, deleted v3: asOf1 NEW,2 FILLED,3 absent.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B10-2",
+      "workPackage": "B10",
+      "stage": "M4",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "retention floor2 with checkpoint before cut1 unavailable (no incorrect empty).",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B10-3",
+      "workPackage": "B10",
+      "stage": "M4",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "tx cut in envelope rejected or normalized documented last complete cut.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B10-4",
+      "workPackage": "B10",
+      "stage": "M4",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "restart checkpoint+WAL same digest; cancel removes pin.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B10-5",
+      "workPackage": "B10",
+      "stage": "M4",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "unknown gen, future, time ties and revoked policy rejected.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B10-6",
+      "workPackage": "B10",
+      "stage": "M4",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "concurrent compaction cannot invalidate active cut without terminal error.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B11-1",
+      "workPackage": "B11",
+      "stage": "M2",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "primary equality -> primary, unindexed -> scan, configured active index -> index after B12.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B11-2",
+      "workPackage": "B11",
+      "stage": "M2",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "NO access explain reveals no counts/paths.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B11-3",
+      "workPackage": "B11",
+      "stage": "M2",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "cancel twice ACK; no late pages after terminal cancellation barrier.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B11-4",
+      "workPackage": "B11",
+      "stage": "M2",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "timeout yields budget error and releases bytes; metrics reflect scanned not returned.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B11-5",
+      "workPackage": "B11",
+      "stage": "M2",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "planHash stable equivalent canonical encoding and differs when auth/params differ.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B12-1",
+      "workPackage": "B12",
+      "stage": "M3",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "build concurrent insert/update/delete, digest matches scan, no partially built use.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B12-2",
+      "workPackage": "B12",
+      "stage": "M3",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "equality and range returned keys equivalent full scan incl missing/null, >2^53.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B12-3",
+      "workPackage": "B12",
+      "stage": "M3",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "drop with cursor, current page remains consistent or explicit error.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B12-4",
+      "workPackage": "B12",
+      "stage": "M3",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "quota overflow fallback scan, not wrong empty; denied field no explain.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B12-5",
+      "workPackage": "B12",
+      "stage": "M3",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "restart rebuild, property trace indexed/unindexed same results.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B13-1",
+      "workPackage": "B13",
+      "stage": "M3",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "A absent -> NEW -> FILL -> delete gives null/NEW,NEW/FILL,FILL/null.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B13-2",
+      "workPackage": "B13",
+      "stage": "M3",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "before permitted after denied -> REMOVE-like redacted after no leakage.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B13-3",
+      "workPackage": "B13",
+      "stage": "M3",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "filter enter/exit, expiry and duplicate retry.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B13-4",
+      "workPackage": "B13",
+      "stage": "M3",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "replay exact equals live sequence or explicit HISTORY_UNAVAILABLE.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B13-5",
+      "workPackage": "B13",
+      "stage": "M3",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "slow consumer disconnect dseq gap, no conflation.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B13-6",
+      "workPackage": "B13",
+      "stage": "M3",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "disabled path zero before clones and raw performance gate.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B14-1",
+      "workPackage": "B14",
+      "stage": "M4",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "two requests interleaved, correct correlations; handler responds twice second rejected, no duplicate callback.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B14-2",
+      "workPackage": "B14",
+      "stage": "M4",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "no handler BUSY/UNAVAILABLE; unauthorized caller/handler denied.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B14-3",
+      "workPackage": "B14",
+      "stage": "M4",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "timeout before handler reply -> deadline error then late response rejected.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B14-4",
+      "workPackage": "B14",
+      "stage": "M4",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "cancel race with response exactly one terminal.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B14-5",
+      "workPackage": "B14",
+      "stage": "M4",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "disconnect cleanup/credit returned; cross-tenant forged token denied.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B14-6",
+      "workPackage": "B14",
+      "stage": "M4",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "max pending limit exact.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B15-1",
+      "workPackage": "B15",
+      "stage": "M4",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "enqueue J twice identical -> one job; changed payload sequence conflict. W1 lease T1 expires, W2 T2 claims; complete T1 LEASE_LOST, T2 success; retry same T2 returns success.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B15-2",
+      "workPackage": "B15",
+      "stage": "M4",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "crash after enqueue/claim/complete ACK and replay verify state.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B15-3",
+      "workPackage": "B15",
+      "stage": "M4",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "lease extension token wrong, cap, repeated releases, attempts -> DLQ.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B15-4",
+      "workPackage": "B15",
+      "stage": "M4",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "worker dies after external side effect, redelivery possible; idempotent handler demonstration.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B15-5",
+      "workPackage": "B15",
+      "stage": "M4",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "simultaneous claim no same current lease; two principals deny.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "B15-6",
+      "workPackage": "B15",
+      "stage": "M4",
+      "testType": "target broker integration/model/SDK as applicable",
+      "expected": "backlog/full admission returns BUSY, no growth.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "F00-1",
+      "workPackage": "F00",
+      "stage": "M0",
+      "testType": "peer",
+      "expected": "WELCOME echoed cap without explicit extensions -> no new command sent; raw v1 still works",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "F00-2",
+      "workPackage": "F00",
+      "stage": "M0",
+      "testType": "live",
+      "expected": "strict_receipt capability + receipt DURABLE -> actual synced >= acknowledged offset; no negotiated cap -> no per-write floor assumption",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "S02-1",
+      "workPackage": "S02",
+      "stage": "M1",
+      "testType": "SDK",
+      "expected": "snapshot rows received, missing end: previous state stale, not partially published; no bookmark ack",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "S02-2",
+      "workPackage": "S02",
+      "stage": "M1",
+      "testType": "SDK",
+      "expected": "write ACK lost after commit, same producer/seq/payload on retry -> original offset duplicate; changed payload denied",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "S10-1",
+      "workPackage": "S10",
+      "stage": "M2",
+      "testType": "browser",
+      "expected": "100 StrictMode mount/unmount and reconnect: no leaked subscriptions, stale status shown, revoked data removed",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "T01-1",
+      "workPackage": "T01",
+      "stage": "M1",
+      "testType": "codegen",
+      "expected": "regeneration byte identical; all languages roundtrip >2^53 and fixed scale; reject missing required",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "T03-1",
+      "workPackage": "T03",
+      "stage": "M1",
+      "testType": "integration",
+      "expected": "20 owned broker starts/stops independent ports, cleanup tokens dirs; external fault blocked",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "P500-1",
+      "workPackage": "P500",
+      "stage": "M2",
+      "testType": "performance",
+      "expected": "500 users actual measured, 20k protected+50k MD ingress, exact critical delivery, bounded memory, display freshness and stale states per qualification",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "S01-1",
+      "workPackage": "S01",
+      "stage": "M1",
+      "testType": "typed-write",
+      "expected": "Topic.put preserves partial merge; compareAndSet conflicts atomically; BATCH per entry outcome and no outer RECEIVED conflation.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "S01-2",
+      "workPackage": "S01",
+      "stage": "M1",
+      "testType": "negotiation",
+      "expected": "Unsupported rich op fails before send; no hidden admin request. Old raw session still works.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "S03-1",
+      "workPackage": "S03",
+      "stage": "M1",
+      "testType": "Rust live",
+      "expected": "FailoverClient baseline tests plus streaming sink bounded, reconnect leader epoch, same receipt/position and exact u64.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "S04-1",
+      "workPackage": "S04",
+      "stage": "M1",
+      "testType": "TS browser/node",
+      "expected": "Node and browser package uses exact branded u64, ESM, no Node globals in browser, stale/repair state and callback isolation.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "S05-1",
+      "workPackage": "S05",
+      "stage": "M1",
+      "testType": "Python live",
+      "expected": "asyncio single reader, two concurrent sids and writes, timeout/cancel, reconnect and Decimal exact precision.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "S06-1",
+      "workPackage": "S06",
+      "stage": "M1",
+      "testType": "Java live",
+      "expected": "CompletionStage routing, one pending stream read/sid, Flow demand, bounded mailbox, BigDecimal scale, reconnect.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "S07-1",
+      "workPackage": "S07",
+      "stage": "M5",
+      "testType": "C# live",
+      "expected": "Task and IAsyncEnumerable cancellation; bounded channels; exact integer/decimal codec, reconnect and failover.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "S08-1",
+      "workPackage": "S08",
+      "stage": "M5",
+      "testType": "C/C++ ABI",
+      "expected": "Existing ABI examples pass; allocation failure and malformed buffer safe; RAII frees with no double free; poll ownership and error outcome.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "S09-1",
+      "workPackage": "S09",
+      "stage": "M5",
+      "testType": "Go race",
+      "expected": "go test -race, context deadline, bounded channels, one reader/writer, exact codec, scripted and real broker recovery.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "S10-2",
+      "workPackage": "S10",
+      "stage": "M2",
+      "testType": "React rendering",
+      "expected": "100k deltas reach authoritative state, render only configured cadence; immutable unchanged row identity, pending mutation not shown as confirmed.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "S11-1",
+      "workPackage": "S11",
+      "stage": "M2",
+      "testType": "grid",
+      "expected": "Scrolling 100 requests/s deduped by desired window; filter/sort delegated, revision races correct; dispose closes subscriptions and restores selection by key.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "T02-1",
+      "workPackage": "T02",
+      "stage": "M1/M2",
+      "testType": "CLI",
+      "expected": "Clean dev start/stop and JSON output, missing key success, unauthorized denied, unknown write exit5, partial batch8, no admin token.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "T02-2",
+      "workPackage": "T02",
+      "stage": "M1/M2",
+      "testType": "CLI safety",
+      "expected": "init nonempty dir refuses, dev prod profile refuses, fault endpoints admin-only, tokens not output.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "T03-2",
+      "workPackage": "T03",
+      "stage": "M1",
+      "testType": "harness proof",
+      "expected": "Drop ACK after observed commit, retry duplicate; owned-process kill hooks proven, external faults rejected, teardown no leaked process.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "T04-1",
+      "workPackage": "T04",
+      "stage": "M5",
+      "testType": "packages",
+      "expected": "Clean artifact install on platform matrix, examples/coverage match registry feature claims, package metadata/signature/SBOM verified.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "F00-3",
+      "workPackage": "F00",
+      "stage": "M0",
+      "testType": "benchmark",
+      "expected": "Paired baseline/candidate inactive and enabled idle preserve equal receipt/deliveries, relative and absolute gates, raw rate fragility explicitly shown.",
+      "status": "NOT_RUN"
+    },
+    {
+      "id": "P500-2",
+      "workPackage": "P500",
+      "stage": "M2",
+      "testType": "churn",
+      "expected": "500 simulated users, 5% scroll bursts, 10% reconnect, 1% throttled, protected delivery exact, stale states and authorized data only.",
+      "status": "NOT_RUN"
+    }
+  ]
+}

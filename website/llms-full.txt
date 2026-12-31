@@ -678,6 +678,34 @@ For an indicative quote, coalescing by key can preserve a useful latest value. T
 
 ### Why two reads can disagree
 
+The volts application CLI requires --endpoint or --profile for ordinary broker commands. For a private example put volts and volts-broker together on PATH, run volts init demo --template trading and start volts dev inside demo. Pass the endpoint and token file path to python client.py in another terminal. The example waits for a local durable receipt and reads back the order. Ctrl-C removes the ephemeral data. Use VOLTS_TOKEN for application commands. A missing key exits 0, an unknown write or unmet guarantee exits 5 and a partial batch exits 8.
+Validate an order schema. From the repository root run `volts schema validate examples/manifests/orders.yaml`. Generate a Python dataclass and TypeScript types with `volts schema generate examples/manifests/orders.yaml --lang python,ts --out target/orders-demo`. To enforce the same revision on a standalone broker, start with a fresh data directory and run `volts-broker --data-dir ./orders-journal --topic-manifest examples/manifests/orders.yaml`. Publish complete records to desk.orders with orderId as the key. Send leavesQty and limitPrice as strings to preserve values such as 9007199254740993 and 12.340000.
+To restore a desk, use Python session.reconnect(), Java reconnectAsync, Go client.Reconnect or C# ReconnectDxAsync with ordered addresses. Bind new topic handles, verify the saved generation and minimum offset, and wait for the complete fresh snapshot before showing the table. Reconcile writes with lost receipts independently. Java deliveries uses explicit frame demand.
+
+Use orders.compareAndSet("A", row.version, { qty: 25 }) with a saved row version. Inspect each orders.batch entry for a receipt or error. The outer receipt confirms batch admission. Use u64("18446744073709551615") and fixedDecimal("12.50", 8, 2) in TypeScript to validate exact text.
+
+With application authentication, pass --read-fields desk.json. Each rule identifies a principal, topic, visible top-level fields and an optional predicate. The broker removes rows leaving the permitted desk and redacts the hidden image. Clear local data and reconnect on policy changes.
+
+Reopen a live order screen. Save the cut from a complete snapshot or diff. After reconnecting, call `orders.query().orderBy("qty","desc").limit(20).watch({ checkpoint })` on the new session. The broker rebuilds membership at a fresh cut. With `dx_query_reset_v1`, an edit that changes more than 256 keys switches to a new snapshot epoch. The TypeScript store stages that replacement through the final count check. Inspect the queries counters for scanned rows, retained cursor bytes, timeouts and budget failures.
+
+Named work queues require --data-dir, --auth-file and an operator catalog via --work-queues on a standalone broker. Negotiate dx_queue_v1. Grant write on queue.fills for ENQUEUE and subscribe on the same scope for CLAIM, EXTEND_LEASE, RELEASE and COMPLETE. Python sessions with dx=True expose session.queue("fills"). Each job has a stable identity, a bounded payload, a new token per lease and a configurable attempt limit. A successful local receipt follows journal sync. On restart an old worker loses its lease. Commit external effects under a durable unique job ID before explicit completion. Redelivery is possible. Inspect retained counts and dead letters through the admin queue diagnostics.
+
+Single-partition transactions are opt-in on a durable broker with --transactions --data-dir ./orders-txn. The first commit upgrades the local WAL. Negotiate dx_txn_v1. TRANSACT accepts 1 to 64 distinct keys on one topic. A version conflict aborts every write. An applied response requires local sync through the final offset. Retry lost replies with the original producer ID, producer sequence, transaction ID and payload. TypeScript topic.transact returns the outcome and topic.changeBatches stages until TXN_END. A gap discards the incomplete batch. For asynchronous replication, upgrade the replica first and pass --transactions on both nodes. Verify that the final offset arrived before a planned promotion. A local receipt covers the primary disk.
+
+A negotiated GET_MANY reads up to 256 keys at a shared committed cut, in order, including duplicates and missing keys. Offer dx_extensions_v1 and dx_read_v1 in HELLO.capabilities. Require WELCOME.extensions.dx_read_v1.version = 1 before reading. The application WebSocket uses the existing subscribe entitlement. Check cut.topic, cut.generation, cut.partition and cut.offset when passing minPosition. Version and offset are decimal strings.
+
+The TypeScript sql helper accepts a SELECT on one declared topic, a field allowlist and typed placeholders. For example sql(orders,"SELECT qty FROM orders WHERE qty >= :min ORDER BY qty DESC LIMIT 20",["qty"],{min:int(200n)}). The same client plan supports get(), pages(), watch() and explain(). Only the structured plan and typed parameters travel on the application WebSocket.
+
+Offer dx_index_v1 with dx_query_v1. EXPLAIN_QUERY reports strategy, candidateRows and index.state. Configure a single exact or ordered field at broker startup using --query-indexes indexes.json. A ready index must match the committed cut. An incomplete index, quota failure or more than 4,096 candidates falls back to a bounded scan.
+
+For React, wrap a negotiated client in VoltsProvider. Read useVoltsQuery results only when status is live. Keep row.key as the stable selection identity across rank changes. useVoltsViewport(query,{offset:40,limit:80,overscan:20}) requests ranks 20 through 139. Replace the client after disconnect and let the provider create a fresh image. useVoltsReplay starts from a retained position, pauses and resumes via the change feed.
+
+Offer dx_history_v1 together with dx_query_v1 to page through QUERY_AS_OF. Supply asOf with generation and decimal offset from a saved cut. The broker uses retained images or a checkpoint and a verified journal suffix. Reconstruction has a limit of 100,000 entries and 32 MiB. A missing prefix returns HISTORY_UNAVAILABLE. The --exact-history option adds timestampNs to negotiated positions. Choose the final committed offset at or before the requested server timestamp. A missing time index or clock regression makes the time unavailable. Each page carries resolvedOffset and retentionFloor.
+
+For a changing, sorted list, negotiate dx_live_query_v1 and issue SUBSCRIBE_QUERY with an explicit limit. Publish staged rows only at SNAPSHOT_END or QUERY_DIFF_END after verifying epoch, revision, dseq and count. End the view and refresh on loss of history. Use up to 4,096 source rows and 4 MiB per live query.
+
+Offer dx_rank_updates_v1 for compact rank changes. QUERY_DIFF_END.moves carries [key, rank] pairs for unchanged records. Reject a repeated key, missing image, duplicate rank or delivery gap before publishing a complete range. FILTER_EXIT means the row failed the current predicate. WINDOW_EXIT indicates rank displacement in the visible range.
+
 Choose the mechanism that provides the consistency you need. A query, a derived view and an initial subscription image can all answer a question about the same order at different points in time.
 
 | Read path | How it is built | Interpretation |
@@ -814,7 +842,7 @@ The write-ahead log (WAL) records topic changes. A checkpoint captures state at 
 | `ACK.duplicate=true` | The producer retry refers to a previous application. Reconcile its original offset. |
 | `checkpointOffset` | A snapshot covers the partition through this offset. Later commits depend on the log. |
 
-The optional `receipt` field does not force the broker to wait for a sync. An applied mutation can still be waiting for local sync. A local durable receipt says nothing by itself about the follower's progress. Keep topic, generation, producer identity, producer sequence and offset with the business operation. Preserve wire offsets as decimal strings in clients that cannot represent every 64-bit integer exactly.
+With default settings the optional receipt field is advisory. In a strict session offer strict_receipt and dx_extensions_v1, verify WELCOME.extensions.strict_receipt.floor is DURABLE and include receipt DURABLE on each publish. An applied reply below the requested floor requires reconciliation. An applied mutation can still be waiting for local sync. A local durable receipt says nothing by itself about the follower's progress. Keep topic, generation, producer identity, producer sequence and offset with the business operation. Preserve wire offsets as decimal strings in clients that cannot represent every 64-bit integer exactly.
 
 ### Exercise a durable restart
 

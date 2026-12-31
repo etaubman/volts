@@ -1,0 +1,26 @@
+{
+  "name": "@volts/react",
+  "version": "0.0.0-f1",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "npm run build && node --test test/*.test.mjs"
+  },
+  "peerDependencies": {
+    "@volts/client": "^0.0.0-f1",
+    "react": ">=18.2 <20"
+  },
+  "devDependencies": {
+    "@volts/client": "file:../typescript",
+    "@types/react": "19.0.8",
+    "react": "19.0.0",
+    "react-dom": "19.0.0",
+    "react-test-renderer": "19.0.0",
+    "typescript": "5.7.2"
+  }
+}

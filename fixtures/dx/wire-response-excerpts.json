@@ -1,0 +1,188 @@
+{
+  "status": "proposal; legacy required envelope fields preserved in implementation",
+  "examples": [
+    {
+      "op": "GET_RESULT",
+      "rid": "r1",
+      "topic": "td.orders",
+      "generation": "g1",
+      "cut": {
+        "partition": "0",
+        "offset": "42"
+      },
+      "found": true,
+      "row": {
+        "key": "A",
+        "version": "41",
+        "data": {
+          "symbol": "IBM",
+          "leavesQty": "100"
+        }
+      }
+    },
+    {
+      "op": "GET_MANY_RESULT",
+      "rid": "r2",
+      "topic": "td.orders",
+      "generation": "g1",
+      "cut": {
+        "partition": "0",
+        "offset": "42"
+      },
+      "items": [
+        {
+          "key": "A",
+          "found": true,
+          "row": {
+            "key": "A",
+            "version": "41",
+            "data": {
+              "symbol": "IBM"
+            }
+          }
+        },
+        {
+          "key": "Z",
+          "found": false
+        },
+        {
+          "key": "A",
+          "found": true,
+          "row": {
+            "key": "A",
+            "version": "41",
+            "data": {
+              "symbol": "IBM"
+            }
+          }
+        },
+        {
+          "key": "B",
+          "found": true,
+          "row": {
+            "key": "B",
+            "version": "42",
+            "data": {
+              "symbol": "MSFT"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "op": "QUERY_PAGE",
+      "rid": "r5",
+      "queryId": "q1",
+      "cut": {
+        "topic": "td.orders",
+        "generation": "g1",
+        "partition": "0",
+        "offset": "42"
+      },
+      "rows": [
+        {
+          "key": "A",
+          "version": "41",
+          "data": {
+            "symbol": "IBM",
+            "leavesQty": "100"
+          }
+        }
+      ],
+      "done": true
+    },
+    {
+      "op": "QUERY_DIFF_BEGIN",
+      "sid": "s1",
+      "epoch": 1,
+      "dseq": "10",
+      "fromRevision": 1,
+      "toRevision": 2,
+      "cut": {
+        "topic": "td.orders",
+        "generation": "g1",
+        "partition": "0",
+        "offset": "42"
+      }
+    },
+    {
+      "op": "REMOVE",
+      "sid": "s1",
+      "epoch": 1,
+      "dseq": "11",
+      "key": "A",
+      "version": "41",
+      "reason": "FILTER_EXIT",
+      "queryRevision": 2
+    },
+    {
+      "op": "QUERY_DIFF_END",
+      "sid": "s1",
+      "epoch": 1,
+      "dseq": "12",
+      "revision": 2,
+      "cut": {
+        "topic": "td.orders",
+        "generation": "g1",
+        "partition": "0",
+        "offset": "42"
+      },
+      "count": 0
+    },
+    {
+      "op": "TXN_RESULT",
+      "rid": "r15",
+      "txnId": "tx1",
+      "outcome": "aborted",
+      "entries": [],
+      "code": "VERSION_CONFLICT",
+      "failedIndex": 1
+    },
+    {
+      "op": "CHANGE",
+      "sid": "ch1",
+      "epoch": 1,
+      "dseq": "5",
+      "topic": "td.orders",
+      "generation": "g1",
+      "offset": "43",
+      "key": "A",
+      "kind": "update",
+      "before": {
+        "version": "41",
+        "data": {
+          "status": "WORKING"
+        }
+      },
+      "after": {
+        "version": "43",
+        "data": {
+          "status": "FILLED"
+        }
+      }
+    },
+    {
+      "op": "QUEUE_RESULT",
+      "rid": "r22",
+      "queue": "reports",
+      "jobs": [
+        {
+          "jobId": "J1",
+          "attempt": 2,
+          "leaseToken": "fence-2",
+          "leaseUntil": "1798646400000",
+          "payload": {
+            "report": "daily"
+          }
+        }
+      ]
+    },
+    {
+      "op": "ERROR",
+      "rid": "r23",
+      "code": "LEASE_LOST",
+      "retryable": false,
+      "message": "Lease no longer current"
+    }
+  ]
+}

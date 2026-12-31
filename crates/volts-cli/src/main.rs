@@ -40,6 +40,13 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// Run a JSON read or query on the application WebSocket using VOLTS_TOKEN.
+    Data {
+        #[arg(long, default_value = "ws://127.0.0.1:9000/v1/ws")]
+        url: String,
+        /// A single JSON request without rid, or - to read it from standard input.
+        frame: String,
+    },
     Topics,
     Explain {
         sql: String,
@@ -78,12 +85,20 @@ enum ExportFormat {
 
 fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
+    if let Cmd::Data { url, frame } = &cli.cmd {
+        anyhow::ensure!(
+            cli.admin_url.is_none() && cli.admin_token.is_none() && !cli.demo,
+            "data accepts only application credentials"
+        );
+        return data_cmd(url, frame);
+    }
     let mode = DataMode::resolve(cli.admin_url.clone(), cli.demo, cli.admin_url.is_some())?;
     let mode = match mode {
         DataMode::Broker(client) => DataMode::Broker(client.with_token(cli.admin_token)),
         other => other,
     };
     match cli.cmd {
+        Cmd::Data { .. } => unreachable!(),
         Cmd::Topics => topics_cmd(&mode),
         Cmd::Explain { sql } => explain_cmd(&mode, &sql),
         Cmd::Query { sql, authorized } => query_cmd(&mode, &sql, authorized),
@@ -91,6 +106,42 @@ fn main() -> anyhow::Result<()> {
         Cmd::Extensions => extensions_cmd(&mode),
         Cmd::PolicyCheck { tenant } => policy_check_cmd(&mode, &tenant),
     }
+}
+
+fn data_cmd(url: &str, frame: &str) -> anyhow::Result<()> {
+    use std::io::Read;
+    use volts_client::failover::{FailoverClient, FailoverConfig};
+
+    let request: serde_json::Value = if frame == "-" {
+        let mut input = Vec::new();
+        std::io::stdin().take(1_048_577).read_to_end(&mut input)?;
+        anyhow::ensure!(input.len() <= 1_048_576, "request exceeds 1 MiB");
+        serde_json::from_slice(&input)?
+    } else {
+        serde_json::from_str(frame)?
+    };
+    let mut config = FailoverConfig::new([url]);
+    config.token = std::env::var("VOLTS_TOKEN").ok();
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(async {
+            let mut client = FailoverClient::connect_dx(config).await?;
+            let mut reply = client.read_request(request).await?;
+            loop {
+                println!("{reply}");
+                if reply["op"] != "QUERY_PAGE" || reply["done"] == true {
+                    break;
+                }
+                let cursor = reply["cursor"]
+                    .as_str()
+                    .ok_or_else(|| anyhow::anyhow!("invalid query cursor"))?;
+                reply = client
+                    .read_request(json!({"op":"QUERY_NEXT","cursor":cursor}))
+                    .await?;
+            }
+            Ok(())
+        })
 }
 
 fn topics_cmd(mode: &DataMode) -> anyhow::Result<()> {

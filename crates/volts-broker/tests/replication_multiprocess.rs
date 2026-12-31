@@ -446,3 +446,136 @@ fn a_follower_checkpoints_and_trims_its_journal_and_recovers_alone() {
     assert_eq!(alone.committed(), head);
     assert_eq!(alone.rows(), rows);
 }
+
+async fn paired_order(url: &str, sequence: u64) -> Value {
+    let (ws, _) = connect_async(url).await.expect("connect");
+    let (mut write, mut read) = ws.split();
+    let hello = json!({"op":"HELLO","rid":"h","versions":[1],"client":"atomic-follower",
+        "capabilities":["dx_extensions_v1","dx_txn_v1"]});
+    write.send(Message::Text(hello.to_string())).await.unwrap();
+    let welcome = read_json(&mut read).await;
+    assert_eq!(
+        welcome["extensions"]["dx_txn_v1"]["version"], 1,
+        "{welcome}"
+    );
+    let tx = json!({"op":"TRANSACT","rid":"commit","topic":"orders","producerId":"desk",
+        "producerSeq":sequence.to_string(),"txnId":format!("pair-{sequence}"),"receipt":"local-durable",
+        "entries":[{"kind":"put","key":"left","data":{"qty":sequence}},
+                   {"kind":"put","key":"right","data":{"qty":sequence*2}}]});
+    write.send(Message::Text(tx.to_string())).await.unwrap();
+    let receipt = read_json(&mut read).await;
+    assert_eq!(receipt["outcome"], "applied", "{receipt}");
+    assert_eq!(receipt["achieved"], "DURABLE");
+    receipt
+}
+
+#[test]
+fn transaction_snapshot_install_atomic_tail_promote_and_restart_keep_the_receipt() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let (pdir, rdir) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let primary = Broker::spawn_env(
+        pdir.path(),
+        37841,
+        37842,
+        &["--transactions", "--checkpoint-interval-secs", "1"],
+        &[
+            ("VOLTS_WAL_SEGMENT_BYTES", "4096"),
+            ("VOLTS_WAL_RETAIN_ENTRIES", "20"),
+        ],
+    );
+    rt.block_on(async {
+        let (mut w, mut r) = session(&primary.ws_url()).await;
+        for i in 0..75 {
+            assert_eq!(
+                publish(&mut w, &mut r, &format!("seed-{i}"), false).await["op"],
+                "ACK"
+            );
+        }
+        let receipt = paired_order(&primary.ws_url(), 1).await;
+        assert_eq!(receipt["cut"]["offset"], "77");
+        for i in 0..100 {
+            assert_eq!(
+                publish(&mut w, &mut r, &format!("seed-{}", i % 50), false).await["op"],
+                "ACK"
+            );
+        }
+    });
+    wait_for(
+        Duration::from_secs(20),
+        "checkpoint covering envelope",
+        || {
+            primary.get("/admin/v1/stats?topic=orders")["topics"][0]["durable"]["walEarliestOffset"]
+                .as_u64()
+                .is_some_and(|v| v > 77)
+        },
+    );
+    let replica = Broker::spawn(
+        rdir.path(),
+        37843,
+        37844,
+        &["--transactions", "--replicate-from", &primary.admin_ws()],
+    );
+    wait_for(Duration::from_secs(12), "checkpoint transfer", || {
+        caught_up(&primary, &replica)
+    });
+    assert_eq!(replica.rows(), primary.rows());
+    let durable = &replica.get("/admin/v1/stats?topic=orders")["topics"][0]["durable"];
+    assert!(durable["recoveryStatus"]
+        .as_str()
+        .unwrap()
+        .starts_with("installed_snapshot_"));
+    let base = replica.committed();
+    let from_snapshot = rt.block_on(paired_order(&primary.ws_url(), 1));
+    assert_eq!(from_snapshot["duplicate"], true, "{from_snapshot}");
+    // The checkpoint must preserve the first producer decision across reboot.
+    drop(replica);
+    let replica = Broker::spawn(
+        rdir.path(),
+        37843,
+        37844,
+        &["--transactions", "--replicate-from", &primary.admin_ws()],
+    );
+    wait_for(
+        Duration::from_secs(12),
+        "restart from transferred checkpoint",
+        || replica.replication()["connected"] == true && caught_up(&primary, &replica),
+    );
+    assert_eq!(replica.rows(), primary.rows());
+    let receipt = rt.block_on(paired_order(&primary.ws_url(), 2));
+    assert_eq!(receipt["cut"]["offset"], (base + 2).to_string());
+    wait_for(Duration::from_secs(10), "one atomic catch-up", || {
+        let current = replica.committed();
+        assert!(
+            current == base || current == base + 2,
+            "exposed prefix at {current}"
+        );
+        caught_up(&primary, &replica)
+    });
+    let rows = primary.rows();
+    assert_eq!(replica.rows(), rows);
+    drop(primary);
+    wait_for(Duration::from_secs(5), "disconnection", || {
+        replica.replication()["connected"] == false
+    });
+    let promoted = http_json(replica.admin_port, "POST", "/admin/v1/replication/promote").unwrap();
+    assert_eq!(promoted["promoted"], true, "{promoted}");
+    let original = rt.block_on(paired_order(&replica.ws_url(), 1));
+    assert_eq!(original["entries"], from_snapshot["entries"]);
+    assert_eq!(original["duplicate"], true);
+    let retry = rt.block_on(paired_order(&replica.ws_url(), 2));
+    assert_eq!(retry["duplicate"], true, "{retry}");
+    assert_eq!(receipt["entries"], retry["entries"]);
+    assert_eq!(replica.committed(), base + 2);
+    drop(replica);
+    let restored = Broker::spawn(rdir.path(), 37843, 37844, &["--transactions"]);
+    assert_eq!(restored.rows(), rows);
+    assert_eq!(restored.committed(), base + 2);
+    assert_eq!(
+        rt.block_on(paired_order(&restored.ws_url(), 2))["duplicate"],
+        true
+    );
+    assert_eq!(
+        rt.block_on(paired_order(&restored.ws_url(), 3))["cut"]["offset"],
+        (base + 4).to_string()
+    );
+}

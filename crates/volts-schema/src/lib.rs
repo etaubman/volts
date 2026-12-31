@@ -14,7 +14,9 @@
 //! Field **presence** (`required`), **nullability** (`nullable`), and **default** are
 //! independent and each maps to distinct generated types and validation rules.
 
+pub mod bindings;
 mod gates;
+pub mod manifest;
 
 use std::collections::BTreeSet;
 

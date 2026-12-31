@@ -9,6 +9,8 @@ use volts_model::{OrderRow, StateMutation};
 pub const MAGIC_SEGMENT: [u8; 4] = *b"VLOG";
 pub const MAGIC_SNAPSHOT: [u8; 4] = *b"VSNP";
 pub const FORMAT_VERSION: u32 = 1;
+/// Transaction-capable WAL segment. Checkpoints and plain journals stay at version 1.
+pub const TRANSACTION_VERSION: u32 = 0x0001_0001;
 /// Previous on-disk format generation still accepted for upgrade (F11).
 pub const FORMAT_VERSION_PREVIOUS: u32 = 1;
 
@@ -107,7 +109,7 @@ impl SegmentHeader {
             return Err(FormatError::Magic);
         }
         let format_version = u32::from_le_bytes(buf[4..8].try_into().unwrap());
-        if format_version != FORMAT_VERSION {
+        if format_version != FORMAT_VERSION && format_version != TRANSACTION_VERSION {
             return Err(FormatError::Version);
         }
         let generation: [u8; 16] = buf[8..24].try_into().unwrap();

@@ -3,6 +3,7 @@
 import asyncio
 import json
 import unittest
+from decimal import Decimal, localcontext
 
 import websockets
 from websockets.exceptions import ConnectionClosed
@@ -12,7 +13,7 @@ from volts_client import (
     VoltsError,
     VoltsSession,
     VoltsTimeoutError,
-    encode_frame,
+    encode_frame, fixed_decimal,
 )
 from volts_client.session import run_live_smoke
 
@@ -58,6 +59,66 @@ class SessionTest(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(session.close)
         await session.open()
         return session
+
+    def test_exact_decimal_has_no_context_rounding(self):
+        with localcontext() as ctx:
+            ctx.prec = 4
+            value = Decimal("123456789012345678901234567890123456.00")
+            self.assertEqual(fixed_decimal(value, 38, 2), str(value))
+            self.assertEqual(fixed_decimal(Decimal("-0.75"), 2, 2), "-0.75")
+            for bad in ("100.00", "-0.00", "1.2", "1.200", "1E+300", "NaN", "Infinity"):
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    fixed_decimal(Decimal(bad), 4, 2)
+
+    async def test_two_snapshots_and_writes_reconnect_with_fresh_routes(self):
+        connections = 0
+
+        async def handler(ws):
+            nonlocal connections
+            connections += 1
+            hello = await receive(ws)
+            self.assertEqual(hello["client"], "north")
+            await send(ws, op="WELCOME", rid=hello["rid"], version=1)
+            if connections == 1:
+                requests = [await receive(ws) for _ in range(4)]
+                reads = [f for f in requests if f["op"] == "SUBSCRIBE"]
+                writes = [f for f in requests if f["op"] == "PUBLISH"]
+                self.assertEqual(len(reads), 2)
+                self.assertEqual(len(writes), 2)
+                for sub in reads:
+                    await send(ws, op="ACCEPTED", rid=sub["rid"], sid=sub["sid"], epoch=1)
+                    await send(ws, op="SNAPSHOT_BEGIN", sid=sub["sid"], epoch=1)
+                for write in reversed(writes):
+                    self.assertEqual(write["data"]["price"], "9007199254740993.00")
+                    await send(ws, op="ACK", rid=write["rid"], key=write["key"])
+                for sub in reads:
+                    await send(ws, op="ROWS", sid=sub["sid"], epoch=1, rows=[{"key": sub["sid"]}])
+                for sub in reversed(reads):
+                    await send(ws, op="SNAPSHOT_END", sid=sub["sid"], epoch=1, count="1")
+                return
+            sub = await receive(ws)
+            self.assertEqual(sub["op"], "SUBSCRIBE")
+            await send(ws, op="ACCEPTED", rid=sub["rid"], sid="east", epoch=1)
+            await send(ws, op="SNAPSHOT_BEGIN", sid="east", epoch=1)
+            await send(ws, op="ROWS", sid="east", epoch=1, rows=[{"key":"fresh"}])
+            await send(ws, op="SNAPSHOT_END", sid="east", epoch=1, count="1")
+            await ws.wait_closed()
+
+        session = VoltsSession(await self.listen(handler), client="north", timeout=2)
+        self.addAsyncCleanup(session.close)
+        await session.open()
+        price = fixed_decimal(Decimal("9007199254740993.00"), 18, 2)
+        east, west, left, right = await asyncio.gather(
+            session.subscribe_sow("east"), session.subscribe_sow("west"),
+            session.publish("A", {"price":price}), session.publish("B", {"price":price}))
+        self.assertEqual((east, west), ([{"key":"east"}], [{"key":"west"}]))
+        self.assertEqual((left["key"], right["key"]), ("A", "B"))
+        with self.assertRaises(VoltsDisconnectError):
+            await asyncio.wait_for(session.receive(), 2)
+        fresh = await session.reconnect()
+        self.addAsyncCleanup(fresh.close)
+        self.assertEqual(await fresh.subscribe_sow("east"), [{"key":"fresh"}])
+        self.assertEqual(connections, 2)
 
     async def test_snapshot_and_early_delivery(self):
         async def handler(ws):

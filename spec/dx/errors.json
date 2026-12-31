@@ -1,0 +1,113 @@
+{
+  "status": "proposal and selected legacy mappings; reconcile actual spec/v1/errors.json",
+  "errors": [
+    {
+      "code": "UNSUPPORTED_CAPABILITY",
+      "retryable": "false",
+      "outcome": "not-admitted",
+      "action": "feature missing; do not fallback silently"
+    },
+    {
+      "code": "QUERY_BUDGET_EXCEEDED",
+      "retryable": "false",
+      "outcome": "not-applicable",
+      "action": "narrow plan or request lower cost"
+    },
+    {
+      "code": "CURSOR_MISMATCH",
+      "retryable": "false",
+      "outcome": "not-applicable",
+      "action": "restart authorized query; avoid existence leak"
+    },
+    {
+      "code": "PRECONDITION_FAILED",
+      "retryable": "false",
+      "outcome": "not-admitted",
+      "action": "re-read; do not blind retry"
+    },
+    {
+      "code": "REVISION_CONFLICT",
+      "retryable": "false",
+      "outcome": "not-applicable",
+      "action": "fetch latest revision, resynchronize"
+    },
+    {
+      "code": "HISTORY_UNAVAILABLE",
+      "retryable": "false",
+      "outcome": "not-applicable",
+      "action": "request retained reconstructible cut"
+    },
+    {
+      "code": "INCOMPATIBLE_SCHEMA",
+      "retryable": "false",
+      "outcome": "not-admitted",
+      "action": "regenerate/migrate explicitly"
+    },
+    {
+      "code": "RECEIPT_UNAVAILABLE",
+      "retryable": "false",
+      "outcome": "not-admitted",
+      "action": "choose supported guarantee explicitly; no downgrade"
+    },
+    {
+      "code": "TXN_ABORTED",
+      "retryable": "false",
+      "outcome": "not-admitted",
+      "action": "no committed entries; reconcile conflict"
+    },
+    {
+      "code": "LEASE_LOST",
+      "retryable": "false",
+      "outcome": "not-applicable",
+      "action": "stop work; old fencing token invalid"
+    },
+    {
+      "code": "DEADLINE_EXCEEDED",
+      "retryable": "context",
+      "outcome": "unknown for admitted write",
+      "action": "inspect admission/offset; retry read or exact identity only"
+    },
+    {
+      "code": "SERVICE_UNAVAILABLE",
+      "retryable": "true",
+      "outcome": "not-admitted",
+      "action": "bounded backoff, caller idempotence policy"
+    },
+    {
+      "code": "BUSY",
+      "retryable": "true",
+      "outcome": "not-admitted",
+      "action": "respect retryAfterMs and budget"
+    },
+    {
+      "code": "DENIED",
+      "retryable": "false",
+      "outcome": "not-admitted",
+      "action": "stop, purge unauthorized scope"
+    },
+    {
+      "code": "CURSOR_EXPIRED",
+      "retryable": "false",
+      "outcome": "not-applicable",
+      "action": "fresh query/snapshot"
+    },
+    {
+      "code": "NOT_LEADER",
+      "retryable": "true",
+      "outcome": "unknown if write admitted",
+      "action": "trusted leader, stable producer pair"
+    },
+    {
+      "code": "VERSION_CONFLICT",
+      "retryable": "false",
+      "outcome": "not-admitted",
+      "action": "read current version, new intent"
+    },
+    {
+      "code": "SEQUENCE_CONFLICT",
+      "retryable": "false",
+      "outcome": "not-admitted",
+      "action": "do not mutate payload with same identity"
+    }
+  ]
+}

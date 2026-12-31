@@ -104,7 +104,10 @@ class VoltsDisconnectError(VoltsSessionError):
         super().__init__("DISCONNECTED", message, cause=cause)
 
 
-_REQUEST_REPLY_OPS = frozenset({"WELCOME", "ACK", "PONG"})
+_REQUEST_REPLY_OPS = frozenset({
+    "WELCOME", "ACK", "PONG", "GET_RESULT", "GET_MANY_RESULT", "COUNT_RESULT",
+    "TOPIC_DESCRIPTION", "QUERY_PAGE", "QUERY_EXPLAIN", "QUEUE_RESULT",
+})
 
 
 @dataclass
@@ -157,12 +160,15 @@ class VoltsSession:
 
     def __init__(
         self, url: str, *, client: str = "python-sdk", timeout: float = 10,
-        token: str | None = None,
+        token: str | None = None, dx: bool = False, strict_receipt: bool = False,
     ) -> None:
         self._url = url
         self._client = client
         self._timeout = timeout
         self._token = token
+        self._dx = dx or strict_receipt
+        self._strict_receipt = strict_receipt
+        self._extensions: Frame = {}
         self._ws = None
         self._reader: asyncio.Task | None = None
         self._pending: dict[str, _PendingRequest] = {}
@@ -195,16 +201,41 @@ class VoltsSession:
             "op": "HELLO", "rid": rid, "versions": [1], "client": self._client,
             "capabilities": ["snapshot", "progress"],
         }
+        if self._dx:
+            hello["capabilities"].extend(["dx_extensions_v1", "dx_read_v1", "dx_query_v1", "dx_history_v1", "dx_index_v1", "dx_queue_v1"])
+        if self._strict_receipt:
+            hello["capabilities"].append("strict_receipt")
         if self._token is not None:
             hello["token"] = self._token
         try:
             welcome = await self._request(hello, "WELCOME")
             if welcome.get("version") != 1:
                 raise ValueError("expected Volts protocol version 1")
+            if self._dx and isinstance(welcome.get("extensions"), dict):
+                self._extensions = welcome["extensions"]
+            if self._strict_receipt:
+                strict = self._extensions.get("strict_receipt")
+                if (not isinstance(strict, dict) or type(strict.get("version")) is not int
+                        or strict["version"] != 1 or strict.get("floor") != "DURABLE"):
+                    raise VoltsError({"op": "ERROR", "code": "UNSUPPORTED_CAPABILITY"})
             return welcome
         except BaseException:
             await self.close()
             raise
+
+    async def reconnect(self) -> VoltsSession:
+        """Replace this connection and negotiate again. Reopen each snapshot explicitly.
+
+        The caller owns the returned open session. Pending writes on this connection
+        retain their original outcome, and no request is implicitly repeated.
+        """
+        await self.close()
+        replacement = VoltsSession(
+            self._url, client=self._client, token=self._token, timeout=self._timeout,
+            dx=self._dx, strict_receipt=self._strict_receipt,
+        )
+        await replacement.open()
+        return replacement
 
     async def _read_frames(self) -> None:
         try:
@@ -611,19 +642,51 @@ class VoltsSession:
         del self._epochs[sid]
         return ack
 
+    def supports(self, capability: str) -> bool:
+        """Check only broker-confirmed version 1 entries."""
+        entry = self._extensions.get(capability)
+        return isinstance(entry, dict) and type(entry.get("version")) is int and entry["version"] == 1
+
+    def queue(self, name: str):
+        """Open a declared named work queue on this authenticated session."""
+        from .jobs import JobQueue
+        return JobQueue(self, name)
+
+    def topic(self, name: str, decode: Callable[[Frame], Any] | None = None):
+        """Bind reads and queries to this session and an optional document validator."""
+        from .dx import Topic, _document
+        return Topic(self, name, decode or _document)
+
     async def publish(
         self, key: str, data: Frame, *, topic: str = "orders", rid: str | None = None,
+        producer_id: str | None = None, producer_seq: int | None = None,
     ) -> Frame:
         """Publish a full document and return its matching ACK.
 
         The ACK includes the commit offset and achieved durability. A live
         event may reach the queue first. A timeout leaves the write outcome
         uncertain. If supplied, `rid` must be nonempty and unique while pending.
+        A retry with a new request id must reuse the original producer id,
+        sequence and payload. Use a new sequence for each distinct write.
         """
-        return await self._request({
+        if (producer_id is None) != (producer_seq is None):
+            raise ValueError("Producer identity requires an id and sequence")
+        if producer_id is not None:
+            if (not isinstance(producer_id, str) or not producer_id or
+                    type(producer_seq) is not int or not 1 <= producer_seq < 2**64):
+                raise ValueError("Invalid producer id or sequence")
+        command = {
             "op": "PUBLISH", "rid": uuid4().hex if rid is None else rid, "topic": topic,
             "key": key, "data": data,
-        }, "ACK")
+        }
+        if producer_id is not None:
+            command.update(producerId=producer_id, producerSeq=str(producer_seq))
+        if self._strict_receipt:
+            command["receipt"] = "DURABLE"
+        reply = await self._request(command, "ACK")
+        if self._strict_receipt and reply.get("level") == "APPLIED" and reply.get("achieved") != "DURABLE":
+            raise VoltsError({**reply, "op": "ERROR", "code": "RECEIPT_UNAVAILABLE", "committed": True})
+        return reply
 
     async def receive(self) -> Frame:
         """Read the oldest unsolicited frame across all subscriptions.

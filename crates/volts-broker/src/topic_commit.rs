@@ -120,12 +120,13 @@ pub struct TopicCommitLane {
     bytes: Arc<Semaphore>,
     stats: Arc<LaneStats>,
     speculative: Arc<Semaphore>,
+    registered: bool,
     compact_fields: crate::doc::CompactFields,
 }
 
 impl TopicCommitLane {
     /// Start the lane's worker on the current Tokio runtime.
-    fn spawn(topic: &str) -> Arc<Self> {
+    fn spawn(topic: &str, registered: bool) -> Arc<Self> {
         let (runs, queue) = mpsc::channel(MAX_LANE_QUEUED_RUNS);
         let stats = Arc::new(LaneStats::default());
         let speculative = Arc::new(Semaphore::new(MAX_LANE_SPECULATIVE_BYTES));
@@ -139,6 +140,7 @@ impl TopicCommitLane {
             bytes: Arc::new(Semaphore::new(MAX_LANE_QUEUED_BYTES)),
             stats,
             speculative,
+            registered,
             compact_fields: Default::default(),
         })
     }
@@ -171,9 +173,14 @@ impl TopicCommitLane {
             .iter()
             .flatten()
             .fold(0usize, |n, w| n.saturating_add(w.bytes));
-        let speculative =
+        // Application record validation needs the exact submitted document.
+        // The compact encoder can otherwise synthesize missing model fields.
+        let speculative = if i5_wide_preencode_enabled() && !self.registered {
             charge_compact(&self.compact_fields, &self.speculative, &mut writes, base)
-                .or_else(|| charge_wide_preencode(&self.speculative, &mut writes, base));
+                .or_else(|| charge_wide_preencode(&self.speculative, &mut writes, base))
+        } else {
+            None
+        };
         let extra = speculative.as_ref().map_or(0, |p| p.num_permits());
         let bytes = base.saturating_add(extra).clamp(1, MAX_LANE_QUEUED_BYTES);
         // Bytes first: whoever holds them needs only a queue slot, and the worker frees slots
@@ -333,6 +340,8 @@ fn charge_compact(
     let used: usize = writes
         .iter_mut()
         .flatten()
+        // Producer identity needs the publisher's original object before normalization.
+        .filter(|w| w.producer.is_none())
         .filter_map(|w| w.write.as_mut().ok())
         .map(|prep| prep.encode_compact(LIMIT, shape))
         .sum();
@@ -709,16 +718,24 @@ async fn drain_batch_coalesced(
 /// Commit lanes keyed by topic name, each opened by the topic's first publish.
 #[derive(Default)]
 pub struct TopicCommitLanes {
+    schemas: crate::manifest::Catalog,
     map: Mutex<HashMap<Arc<str>, Arc<TopicCommitLane>>>,
 }
 
 impl TopicCommitLanes {
+    pub(crate) fn with_schemas(schemas: crate::manifest::Catalog) -> Self {
+        Self {
+            schemas,
+            ..Self::default()
+        }
+    }
+
     pub fn lane(&self, topic: &Arc<str>) -> Arc<TopicCommitLane> {
         let mut map = self.map.lock();
         if let Some(lane) = map.get(topic) {
             return lane.clone();
         }
-        let lane = TopicCommitLane::spawn(topic);
+        let lane = TopicCommitLane::spawn(topic, self.schemas.contains_key(topic.as_ref()));
         map.insert(topic.clone(), lane.clone());
         lane
     }
@@ -1368,6 +1385,7 @@ mod tests {
             bytes: Arc::new(Semaphore::new(MAX_LANE_QUEUED_BYTES)),
             stats: Arc::new(LaneStats::default()),
             speculative: Arc::new(Semaphore::new(MAX_LANE_SPECULATIVE_BYTES)),
+            registered: false,
             compact_fields: Default::default(),
         };
         let available = || {
@@ -1425,6 +1443,7 @@ mod tests {
             bytes: Arc::new(Semaphore::new(MAX_LANE_QUEUED_BYTES)),
             stats: Arc::new(LaneStats::default()),
             speculative: Arc::new(Semaphore::new(MAX_LANE_SPECULATIVE_BYTES)),
+            registered: false,
             compact_fields: Default::default(),
         };
         for block_bytes in [true, false] {
@@ -1484,6 +1503,7 @@ mod tests {
             bytes: Arc::new(Semaphore::new(MAX_LANE_QUEUED_BYTES)),
             stats: Arc::new(LaneStats::default()),
             speculative: Arc::new(Semaphore::new(MAX_LANE_SPECULATIVE_BYTES)),
+            registered: false,
             compact_fields: Default::default(),
         };
         let hold = engine.write().await;
@@ -2190,6 +2210,7 @@ mod tests {
             bytes: Arc::new(Semaphore::new(MAX_LANE_QUEUED_BYTES)),
             stats: Arc::new(LaneStats::default()),
             speculative: Arc::new(Semaphore::new(MAX_LANE_SPECULATIVE_BYTES)),
+            registered: false,
             compact_fields: Default::default(),
         };
         let mut first = Box::pin(lane.commit(&engine, vec![wide_queued("first", 2048)]));
@@ -2266,6 +2287,7 @@ mod tests {
             bytes: Arc::new(Semaphore::new(MAX_LANE_QUEUED_BYTES)),
             stats: Arc::new(LaneStats::default()),
             speculative: Arc::new(Semaphore::new(MAX_LANE_SPECULATIVE_BYTES)),
+            registered: false,
             compact_fields: Default::default(),
         };
         let mut first = Box::pin(lane.commit(&engine, vec![queued("first", "a")]));

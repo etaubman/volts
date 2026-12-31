@@ -121,7 +121,44 @@ impl WorkQueue {
         self.mutation_epoch
     }
 
+    /// Choose a duration for the next receive or renewal. Previously
+    /// scheduled deadlines remain in force.
+    pub fn set_visibility_timeout_ns(&mut self, duration: u64) {
+        self.config.visibility_timeout_ns = duration;
+    }
+
+    pub fn attempts_for(&self, id: &str) -> u32 {
+        self.item_attempts.get(id).copied().unwrap_or(0)
+    }
+
+    pub fn lease_deadline(&self, id: &str) -> Option<u64> {
+        self.lease_expiry.get(id).copied()
+    }
+
+    /// After replay the prior process can no longer prove any lease is live.
+    /// Reuse normal negative acknowledgement and dead-letter decisions.
+    pub fn release_after_restart(&mut self, now_ns: u64) {
+        let mut leases = self.inner.leases.clone();
+        leases.sort_unstable_by_key(|lease| lease.item_id.clone());
+        for lease in leases {
+            self.nack(&lease.consumer, &lease.item_id, lease.nonce, now_ns);
+        }
+        self.expiry_heap.clear();
+    }
+
+    /// Bound discarded deadline nodes even under repeated early renewals.
+    fn compact_deadlines(&mut self) {
+        if self.expiry_heap.len() > self.lease_expiry.len().saturating_mul(2) + 128 {
+            self.expiry_heap
+                .retain(|node| self.lease_expiry.get(&node.item_id) == Some(&node.expiry_ns));
+        }
+    }
+
     fn schedule_expiry(&mut self, item_id: &str, expiry_ns: u64) {
+        if self.lease_expiry.get(item_id) == Some(&expiry_ns) {
+            return;
+        }
+        self.compact_deadlines();
         self.lease_expiry.insert(item_id.to_string(), expiry_ns);
         self.expiry_heap.push(ExpiryEntry {
             expiry_ns,

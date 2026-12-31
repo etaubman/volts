@@ -39,6 +39,14 @@ jobs:
           dotnet-version: "8.0.x"
       - name: Live SDK examples and client tests
         run: ./scripts/test-sdks.sh
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23.x"
+          cache-dependency-path: clients/go/go.sum
+      - name: Negotiated application clients and process lifecycle
+        env:
+          CHROMIUM_PATH: /usr/bin/google-chrome
+        run: bash scripts/test-dx-sdks.sh
 
   rust-lint:
     runs-on: ${{ ((github.event_name == 'push' && github.repository == 'etaubman/volts') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == 'etaubman/volts')) && fromJSON('["self-hosted", "linux", "x64", "volts"]') || 'ubuntu-latest' }}

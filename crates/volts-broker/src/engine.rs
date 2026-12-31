@@ -904,9 +904,29 @@ impl RetiredValues {
     }
 }
 
+pub(crate) mod transaction;
+
+/// One validated row decision shared by ordinary writes and atomic envelopes.
+/// The owner publishes a decision only after its storage admission succeeds.
+struct StagedCommit {
+    offset: u64,
+    mutation: StateMutation,
+    prepared: PreparedMutation,
+    key: Arc<str>,
+    new_doc: Option<StoredDoc>,
+    slot_hint: Option<volts_model::RowHandle>,
+    prior: Prior,
+    prev_version: u64,
+    trade: Option<TradeOrder>,
+    entry_text: Option<Arc<str>>,
+    committed_at: u64,
+    expiration: Option<Duration>,
+}
+
 /// A client write checked and shaped before the topic is locked for it.
 #[derive(Debug)]
 pub struct PreparedWrite {
+    pub(crate) if_absent: bool,
     mutation: StateMutation,
     data: Option<Value>,
     expiration: Option<Duration>,
@@ -954,6 +974,7 @@ impl PreparedWrite {
             data,
             expiration,
             encoded: None,
+            if_absent: false,
         })
     }
 
@@ -981,6 +1002,7 @@ impl PreparedWrite {
             data: None,
             expiration: None,
             encoded: None,
+            if_absent: false,
         }
     }
 
@@ -1039,6 +1061,11 @@ impl PreparedWrite {
     /// Move the publisher's object into the same normalized representation
     /// used by merge. The owner alone can determine coverage at commit time.
     pub(crate) fn encode_compact(&mut self, limit: usize, shape: &doc::CompactFields) -> usize {
+        // Conditional producer identity covers every field of the supplied document.
+        // Compact encoding consumes and normalizes that document before owner admission.
+        if self.if_absent {
+            return 0;
+        }
         let StateMutation::Replace(row) = &self.mutation else {
             return 0;
         };
@@ -1711,6 +1738,7 @@ pub struct Engine {
     pub state: OracleState,
     pub generation: String,
     pub topic_name: String,
+    pub(crate) topic_schema: Option<Arc<volts_schema::manifest::Compiled>>,
     pub topic_id: String,
     pub volatile_log: VolatilePartitionLog,
     volatile_retention_entries: usize,
@@ -1753,14 +1781,18 @@ pub struct Engine {
     wire_fanout: wire_fanout::WireFanout,
     /// See [`Engine::wal_sync_behind`].
     wal_behind: bool,
+    /// Retained transaction ranges keyed by their final offset.
+    transaction_spans: BTreeMap<u64, (u64, Arc<str>)>,
     /// WAL installs deferred from [`Self::tick`] expiry batches (completed in order).
     pending_wal_installs: Vec<crate::wal_writer::WalInstallHandle>,
     /// Commit times over the replay window, for timestamp bookmarks.
     commit_times: CommitTimes,
+    exact_commits: Option<crate::bookmarks::ExactTimes>,
     /// Latest delivered document per live key, shared with snapshot frames.
     payloads: HashMap<Arc<str>, StoredDoc>,
     spare_row: Option<OrderRow>,
     sow_index: SowIndexes,
+    pub(crate) query_indexes: Option<Box<crate::server::dx::index::Catalog>>,
     expiry: ExpiryTimers,
     /// Bumped whenever the topic state is replaced wholesale (snapshot install, generation
     /// bump), which invalidates snapshot scans in progress.
@@ -1892,11 +1924,15 @@ impl Engine {
             hold_wire_lanes: Vec::new(),
             wire_fanout: wire_fanout::WireFanout::default(),
             wal_behind: false,
+            topic_schema: None,
+            transaction_spans: BTreeMap::new(),
             pending_wal_installs: Vec::new(),
             commit_times: CommitTimes::default(),
+            exact_commits: None,
             payloads: HashMap::new(),
             spare_row: None,
             sow_index: SowIndexes::default(),
+            query_indexes: None,
             expiry: ExpiryTimers::default(),
             state_epoch: 0,
             next_scan_id: 0,
@@ -1955,7 +1991,13 @@ impl Engine {
                 next = Some(next.map_or(t, |n: Instant| n.min(t)));
             }
         };
-        if self.join_feed_pending() || self.sow_index.is_building() {
+        if self.join_feed_pending()
+            || self.sow_index.is_building()
+            || self
+                .query_indexes
+                .as_ref()
+                .is_some_and(|catalog| catalog.building())
+        {
             return Some(now);
         }
         let topic = self.topic_name.as_str();
@@ -2307,6 +2349,61 @@ impl Engine {
         self.state.primary_key_count()
     }
 
+    pub(crate) fn configure_query_indexes(&mut self, specs: &[crate::QueryIndex]) {
+        self.query_indexes = crate::server::dx::index::Catalog::new(
+            specs,
+            &self.topic_name,
+            self.committed_offset(),
+        );
+    }
+
+    fn reset_query_indexes(&mut self) {
+        let cut = self.committed_offset();
+        if let Some(catalog) = self.query_indexes.as_mut() {
+            catalog.reset(cut);
+        }
+    }
+
+    fn build_query_index_slice(&mut self) {
+        if !self
+            .query_indexes
+            .as_ref()
+            .is_some_and(|catalog| catalog.building())
+        {
+            return;
+        }
+        let mut catalog = self.query_indexes.take().expect("building");
+        let after = catalog
+            .after()
+            .map_or(std::ops::Bound::Unbounded, std::ops::Bound::Excluded);
+        let mut keys = self
+            .state
+            .inner()
+            .primary
+            .range::<str, _>((after, std::ops::Bound::Unbounded));
+        let slice: Vec<_> = keys.by_ref().take(128).map(|(k, _)| k.as_str()).collect();
+        let next = keys
+            .next()
+            .and_then(|_| slice.last().map(|k| k.to_string()));
+        for key in slice {
+            let doc = self.dx_document(key);
+            catalog.add(key, doc.as_ref().map(|d| d.0.as_ref()));
+        }
+        catalog.advance(next, self.committed_offset(), self.sow_len());
+        self.query_indexes = Some(catalog);
+    }
+
+    /// Pin a document at the current owner cut. Encoding and filtering happen after unlock.
+    pub(crate) fn dx_document(&self, key: &str) -> Option<(Arc<Value>, usize)> {
+        if let Some(doc) = self.payloads.get(key) {
+            return Some((doc.value.clone(), doc.text.len()));
+        }
+        let row = self.state.row(key)?;
+        let value = serde_json::to_value(row).ok()?;
+        let bytes = value.to_string().len();
+        Some((Arc::new(value), bytes))
+    }
+
     /// JSON document for a live SOW key (payload when present).
     pub(crate) fn viewport_row_json(&self, key: &str) -> Option<Value> {
         if let Some(doc) = self.payloads.get(key) {
@@ -2503,6 +2600,16 @@ impl Engine {
             return Some(Bookmark::Now);
         }
         self.commit_times.bookmark_at(ts_ns)
+    }
+
+    pub(crate) fn enable_exact_history(&mut self, enabled: bool) {
+        self.exact_commits = enabled.then(crate::bookmarks::ExactTimes::default);
+    }
+
+    pub(crate) fn exact_cut_at(&self, timestamp_ns: u64) -> Option<u64> {
+        self.exact_commits
+            .as_ref()?
+            .at(timestamp_ns, self.committed_offset())
     }
 
     /// Buffer the journal entries of the commits that follow and write them with one
@@ -2730,6 +2837,7 @@ impl Engine {
     /// change. This leaves the underlying keyed store in place.
     pub fn bump_generation(&mut self, new_generation: String) {
         self.state_epoch += 1;
+        self.transaction_spans.clear();
         self.generation = new_generation;
         self.volatile_log = self.fresh_volatile_log();
         self.slots.clear();
@@ -2741,8 +2849,10 @@ impl Engine {
         self.router.clear();
         self.payloads.clear();
         self.sow_index.clear();
+        self.reset_query_indexes();
         self.expiry_clear();
         self.commit_times.clear();
+        self.enable_exact_history(self.exact_commits.is_some());
         self.shared_fanout = SharedOrderedFanout::default();
         self.direct_wire_shape_count = 0;
         self.direct_wire_shape_only = None;
@@ -2856,7 +2966,13 @@ impl Engine {
     /// Whether [`Engine::tick`] has work (conflation windows, coalesced quotes, expirations).
     pub fn needs_tick(&self) -> bool {
         let now = Instant::now();
-        if self.join_feed_pending() || self.sow_index.is_building() {
+        if self.join_feed_pending()
+            || self.sow_index.is_building()
+            || self
+                .query_indexes
+                .as_ref()
+                .is_some_and(|catalog| catalog.building())
+        {
             return true;
         }
         if !self.follower && self.expiry.next_due(now) {
@@ -2899,13 +3015,17 @@ impl Engine {
     pub fn tick(&mut self, now: Instant) -> bool {
         self.pull_join_feed_between_commits(JOIN_ORDERS_PER_TICK);
         self.build_index_slice(INDEX_BUILD_SLICE_KEYS);
+        self.build_query_index_slice();
         let mut more = self.join_feed_pending() | self.drain_subscribers(now);
         let _ = self.live_views.prune_tombstones(SOW_HISTORY_PRUNE_BUDGET);
         if !self.follower {
             self.expire_due(now);
             more |= self.expiry.next_due(now);
         }
-        more
+        more || self
+            .query_indexes
+            .as_ref()
+            .is_some_and(|catalog| catalog.building())
     }
 
     /// Send up to [`MAX_FRAMES_PER_TICK`] conflated and held frames, continuing with the
@@ -3063,7 +3183,8 @@ impl Engine {
                 key,
                 scheduled_version: version,
             };
-            let expired = self.commit_mutation(offset, expire, None, None, None, None, None, None);
+            let expired =
+                self.commit_mutation(offset, expire, None, None, None, None, None, None, false);
             if expired.is_ok() && self.state.committed_offset() >= offset {
                 self.counters.expired.fetch_add(1, Ordering::Relaxed);
                 self.expired += 1;
@@ -4326,6 +4447,7 @@ impl Engine {
             producer_prep.as_ref().map(|p| p.digest()),
             write.encoded,
             retired,
+            write.if_absent,
         )
     }
 
@@ -4340,6 +4462,7 @@ impl Engine {
         precomputed_digest: Option<&str>,
         encoded: Option<EncodedReplace>,
         retired: Option<&mut RetiredValues>,
+        if_absent: bool,
     ) -> Result<Ack, VoltsError> {
         if self.follower {
             return Err(VoltsError::Coded {
@@ -4351,16 +4474,44 @@ impl Engine {
                 retryable: true,
             });
         }
-        let op_digest = match (producer, precomputed_digest) {
-            (Some(_), Some(d)) => d.to_string(),
-            (Some(_), None) => volts_storage::ProducerLedger::digest_mutation(&mutation),
-            (None, _) => String::new(),
+        // The typed row omits application fields. Capture the complete producer
+        // request before applying defaults, merging state or calculating expiry.
+        let op_digest = if producer.is_some() {
+            use sha2::{Digest, Sha256};
+            if if_absent {
+                let identity =
+                    json!(["dx_conditional_insert_v1", mutation.key(), data, expiration]);
+                hex::encode(Sha256::digest(identity.to_string()))
+            } else if data.is_some() || expiration.is_some() {
+                let body = serde_json::to_vec(&(&mutation, &data, expiration)).map_err(|_| {
+                    VoltsError::Coded {
+                        code: ErrorCode::BadSchema,
+                        message: "cannot encode producer request".into(),
+                        retryable: false,
+                    }
+                })?;
+                format!("doc1:{}", hex::encode(Sha256::digest(body)))
+            } else {
+                precomputed_digest
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| volts_storage::ProducerLedger::digest_mutation(&mutation))
+            }
+        } else {
+            String::new()
         };
         let produced =
             producer.map(|(id, seq)| (id, seq, mutation.key().unwrap_or_default().to_string()));
         if let Some((id, seq, key)) = &produced {
             let (id, seq) = (*id, *seq);
-            match self.producers.check(id, seq, key, &op_digest) {
+            let mut result = self.producers.check(id, seq, key, &op_digest);
+            // Existing journals identify ordinary publishes by their typed
+            // mutation. A legacy digest cannot equal a versioned document id.
+            if matches!(result, ProducerCheck::Conflict(_)) && op_digest.starts_with("doc1:") {
+                if let Some(legacy) = precomputed_digest {
+                    result = self.producers.check(id, seq, key, legacy);
+                }
+            }
+            match result {
                 ProducerCheck::New => {}
                 ProducerCheck::Duplicate(original) => {
                     self.counters.deduplicated.fetch_add(1, Ordering::Relaxed);
@@ -4387,6 +4538,14 @@ impl Engine {
                     });
                 }
             }
+        }
+        // Uniqueness is over live primary rows. A tombstone retains its version but frees its key.
+        if if_absent && mutation.key().is_some_and(|k| self.state.row(k).is_some()) {
+            return Ok(Ack::new(
+                AckLevel::Rejected,
+                self.committed_offset(),
+                ReceiptLevel::Applied,
+            ));
         }
         let journal_digest = producer.map(|_| op_digest.as_str());
         let ack = self.commit_one(
@@ -4536,11 +4695,14 @@ impl Engine {
         }
         self.state_epoch += 1;
         self.state = OracleState::from_store(store);
+        self.transaction_spans.clear();
         self.prepare_evictions();
         self.payloads.clear();
         self.live_views = LiveViewStack::default();
         self.view_build = None;
         self.sow_index = SowIndexes::default();
+        self.enable_exact_history(self.exact_commits.is_some());
+        self.reset_query_indexes();
         self.expiry_clear();
         self.volatile_log = self.fresh_volatile_log();
         self.restore_extras(extras);
@@ -4579,6 +4741,43 @@ impl Engine {
         }
     }
 
+    /// Manifest topics accept complete keyed documents. They bypass the
+    /// historical row-default merger and preserve missing versus explicit null.
+    fn registered_image(
+        &self,
+        mutation: &StateMutation,
+        data: Option<&Value>,
+    ) -> Result<Option<StoredDoc>, VoltsError> {
+        let Some(schema) = &self.topic_schema else {
+            return Ok(None);
+        };
+        if mutation.is_removal() {
+            return Ok(None);
+        }
+        let invalid = |message: String| VoltsError::Coded {
+            code: ErrorCode::BadSchema,
+            message,
+            retryable: false,
+        };
+        if !matches!(
+            mutation,
+            StateMutation::Replace(_) | StateMutation::ReplaceIf { .. }
+        ) {
+            return Err(invalid(
+                "registered topics require a complete document".into(),
+            ));
+        }
+        let key = mutation
+            .key()
+            .ok_or_else(|| invalid("missing key".into()))?;
+        let data = data.ok_or_else(|| invalid("missing record".into()))?;
+        let prev = self.payloads.get(key).map(|doc| doc.value.as_ref());
+        schema
+            .validate(key, data, prev)
+            .map_err(|e| invalid(e.to_string()))?;
+        Ok(Some(StoredDoc::encode(data.as_object().unwrap().clone())))
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn commit_one(
         &mut self,
@@ -4615,6 +4814,7 @@ impl Engine {
             let committed = self.state.committed_offset();
             return Ok(Ack::new(level, committed, ReceiptLevel::Applied));
         };
+        let typed = self.registered_image(&mutation, data.as_ref())?;
         // A single lookup recovers both the canonical key and its old document.
         // Reinsert the same Arc on replacement or WAL rollback.
         let lookup = match &prepared {
@@ -4627,35 +4827,39 @@ impl Engine {
             Some((key, doc)) => (key, Some(doc)),
             None => (Arc::<str>::from(lookup.as_str()), None),
         };
-        let mut slot_hint = prev.as_ref().and_then(|doc| doc.slot_hint);
+        let slot_hint = prev.as_ref().and_then(|doc| doc.slot_hint);
         let prev_version = prev
             .as_ref()
             .and_then(|doc| doc.installed_at)
             .map_or_else(|| self.state.version_of(&key).unwrap_or(0), |v| v.get());
         debug_assert_eq!(prev_version, self.state.version_of(&key).unwrap_or(0));
-        let (new_doc, prior) = match &prepared {
-            PreparedMutation::Replace(row) => {
-                if let Some(EncodedReplace::Compact(doc)) = encoded {
-                    debug_assert!(matches!(mutation, StateMutation::Replace(_)));
-                    if prev.as_ref().is_none_or(|old| doc.covers_previous(old)) {
-                        (Some(doc), prev.map_or(Prior::Absent, Prior::Whole))
-                    } else {
-                        // Another publisher may have added fields after preparation.
-                        let data = Some(Arc::unwrap_or_clone(doc.value));
-                        let (new, prior) = doc::merge(key.as_ref(), row, prev, data);
-                        (Some(new), prior)
-                    }
-                } else {
-                    match try_consume_wide_replace(row, prev, data.as_ref(), encoded) {
-                        Ok((new, prior)) => (Some(new), prior),
-                        Err(prev) => {
+        let (new_doc, prior) = if let Some(doc) = typed {
+            (Some(doc), prev.map_or(Prior::Absent, Prior::Whole))
+        } else {
+            match &prepared {
+                PreparedMutation::Replace(row) => {
+                    if let Some(EncodedReplace::Compact(doc)) = encoded {
+                        debug_assert!(matches!(mutation, StateMutation::Replace(_)));
+                        if prev.as_ref().is_none_or(|old| doc.covers_previous(old)) {
+                            (Some(doc), prev.map_or(Prior::Absent, Prior::Whole))
+                        } else {
+                            // Another publisher may have added fields after preparation.
+                            let data = Some(Arc::unwrap_or_clone(doc.value));
                             let (new, prior) = doc::merge(key.as_ref(), row, prev, data);
                             (Some(new), prior)
                         }
+                    } else {
+                        match try_consume_wide_replace(row, prev, data.as_ref(), encoded) {
+                            Ok((new, prior)) => (Some(new), prior),
+                            Err(prev) => {
+                                let (new, prior) = doc::merge(key.as_ref(), row, prev, data);
+                                (Some(new), prior)
+                            }
+                        }
                     }
                 }
+                _ => (None, prev.map_or(Prior::Absent, Prior::Whole)),
             }
-            _ => (None, prev.map_or(Prior::Absent, Prior::Whole)),
         };
         let trade = match (&prepared, &new_doc) {
             (PreparedMutation::Replace(row), Some(d))
@@ -4735,6 +4939,46 @@ impl Engine {
             part.trim(floor);
         }
 
+        self.install_decision(
+            StagedCommit {
+                offset,
+                mutation,
+                prepared,
+                key,
+                new_doc,
+                slot_hint,
+                prior,
+                prev_version,
+                trade,
+                entry_text,
+                committed_at,
+                expiration,
+            },
+            retired,
+        );
+        Ok(Ack::new(
+            AckLevel::Applied,
+            offset,
+            self.receipt_at_with_progress(offset, wal_receipt.as_ref()),
+        ))
+    }
+
+    fn install_decision(&mut self, decision: StagedCommit, retired: Option<&mut RetiredValues>) {
+        let StagedCommit {
+            offset,
+            mutation,
+            prepared,
+            key,
+            new_doc,
+            mut slot_hint,
+            prior,
+            prev_version,
+            trade,
+            entry_text,
+            committed_at,
+            expiration,
+        } = decision;
+        let removed = !matches!(prepared, PreparedMutation::Replace(_));
         self.fan_out(
             offset,
             &key,
@@ -4779,7 +5023,17 @@ impl Engine {
             .append_with_payload(offset, mutation, entry_text, prev_version);
         self.apply_retention_bounds();
         let window_start = self.volatile_log.earliest_retained().unwrap_or(offset);
+        while self
+            .transaction_spans
+            .first_key_value()
+            .is_some_and(|(&end, _)| end < window_start)
+        {
+            self.transaction_spans.pop_first();
+        }
         self.commit_times.record(committed_at, offset, window_start);
+        if let Some(exact) = &mut self.exact_commits {
+            exact.record(committed_at, offset, window_start);
+        }
 
         if self.join_right {
             if let Some(feed) = &self.join_feed {
@@ -4824,7 +5078,13 @@ impl Engine {
         if let Some(mut doc) = new_doc {
             doc.slot_hint = slot_hint;
             doc.installed_at = std::num::NonZeroU64::new(offset);
-            self.payloads.insert(key, doc);
+            self.payloads.insert(key.clone(), doc);
+        }
+        if self.query_indexes.is_some() {
+            let image = self.dx_document(&key);
+            if let Some(catalog) = &mut self.query_indexes {
+                catalog.change(key.as_ref(), image.as_ref().map(|d| d.0.as_ref()), offset);
+            }
         }
         self.counters.committed.fetch_add(1, Ordering::Relaxed);
         note_ai_publish(
@@ -4834,11 +5094,6 @@ impl Engine {
             payload_bytes,
             self.sow_len() as u64,
         );
-        Ok(Ack::new(
-            AckLevel::Applied,
-            offset,
-            self.receipt_at_with_progress(offset, wal_receipt.as_ref()),
-        ))
     }
 
     fn notify_viewport_commit(

@@ -4,6 +4,7 @@ import { VoltsError, VoltsSession } from "./session.js";
 import { SUBPROTOCOL, type WireMessage } from "./types.js";
 
 class FakeSocket extends EventTarget {
+  static echoCapabilities = false;
   static readonly OPEN = 1;
   static instance: FakeSocket;
   readyState = 0;
@@ -24,7 +25,7 @@ class FakeSocket extends EventTarget {
     const msg = JSON.parse(text);
     this.sent.push(msg);
     if (msg.op === "HELLO") {
-      this.receive({ op: "WELCOME", rid: msg.rid, version: 1 });
+      this.receive({ op: "WELCOME", rid: msg.rid, version: 1, capabilities:FakeSocket.echoCapabilities ? msg.capabilities : undefined });
     }
   }
 
@@ -38,13 +39,15 @@ class FakeSocket extends EventTarget {
   }
 }
 
-function mockSession(t: TestContext, hello = { client: "test", rid: "hello" }, timeoutMs?: number) {
+function mockSession(t: TestContext, hello = { client: "test", rid: "hello" }, timeoutMs?: number,
+                     options: Pick<import("./session.js").SessionOptions, "onObserverError" | "maxPending"> = {}) {
   const original = globalThis.WebSocket;
   globalThis.WebSocket = FakeSocket as unknown as typeof WebSocket;
   const session = new VoltsSession({
     url: "ws://localhost/v1/ws",
     hello,
     timeoutMs,
+    ...options,
   });
   t.after(() => {
     session.close();
@@ -243,4 +246,87 @@ test("explicit close rejects work and prevents new delivery waits", async (t) =>
   session.close();
   await assert.rejects(item, /Session closed/);
   await assert.rejects(session.waitFor(() => true), /not open/);
+});
+
+test("old broker capability echo cannot authorize extension commands",async(t)=>{
+  const {Client}=await import("./dx.js");
+  const original=globalThis.WebSocket;
+  globalThis.WebSocket=FakeSocket as unknown as typeof WebSocket;
+  FakeSocket.echoCapabilities=true;
+  t.after(()=>{globalThis.WebSocket=original;FakeSocket.echoCapabilities=false;});
+  const options={url:"ws://localhost/v1/ws",hello:{rid:"h",client:"old"}};
+  const client=await Client.connect(options);
+  try {
+    const socket=FakeSocket.instance;
+    assert.equal(client.supports("dx_read_v1"),false);
+    await assert.rejects(client.topic("orders").get("a"));
+    await assert.rejects(client.topic("orders").query().get());
+    await assert.rejects(client.topic("orders").insert("A",{qty:1}));
+    assert.deepEqual(socket.sent.map(request=>request.op),["HELLO"]);
+  } finally {client.close();}
+  await assert.rejects(Client.connect(options,true));
+  assert.deepEqual(FakeSocket.instance.sent.map(request=>request.op),["HELLO"]);
+  const {session,ws}=await connect(t);
+  const ack=session.publish("orders","X",{qty:2});
+  const rid=ws.sent.at(-1)?.rid;
+  ws.receive({op:"ACK",rid,level:"APPLIED",offset:"1"});
+  assert.equal((await ack).offset,"1");
+});
+
+test("batch members route independently when the outer receipt arrives first", async t => {
+  const {session,ws}=await connect(t,150);
+  const entries=["a","b","c"].map(rid=>({op:"PUBLISH" as const,rid}));
+  const result=session.sendBatch("group",entries);
+  assert.equal(ws.sent.filter(msg=>msg.op==="BATCH").length,1);
+  ws.receive({op:"ACK",rid:"group",level:"RECEIVED"});
+  ws.receive({op:"ACK",rid:"b",level:"REJECTED",offset:"42"});
+  ws.receive({op:"ACK",rid:"a",level:"APPLIED",offset:"9007199254740993"});
+  ws.close();
+  const {received,members}=await result;
+  assert.equal(received,true);
+  assert.equal(members[0].status,"fulfilled");
+  if(members[0].status==="fulfilled") assert.equal(members[0].value.offset,"9007199254740993");
+  assert.equal(members[1].status,"fulfilled");
+  if(members[1].status==="fulfilled") assert.equal(members[1].value.level,"REJECTED");
+  assert.equal(members[2].status,"rejected");
+});
+
+test("batch envelope rejection and local admission leave no orphan request IDs", async t => {
+  const {session,ws}=await connect(t);
+  const commands=["first","second"].map(rid=>({op:"PUBLISH" as const,rid}));
+  await assert.rejects(session.sendBatch("first",commands));
+  assert.equal(ws.sent.length,1);
+  for(let attempt=0;attempt<2;attempt++){
+    const next=session.sendBatch("out",commands);
+    ws.receive({op:"ERROR",rid:"out",code:"TOO_LARGE"});
+    const status=await next;
+    assert.equal(status.received,false);
+    assert.deepEqual(status.members.map(reply=>reply.status==="fulfilled" && reply.value.code),["TOO_LARGE","TOO_LARGE"]);
+  }
+});
+
+test("observer failures and request saturation preserve routing and cleanup", async t => {
+  const errors: unknown[] = [];
+  const session = mockSession(t, undefined, 1000, {
+    maxPending: 2,
+    onObserverError(error) { errors.push(error); throw new Error("broken reporter"); },
+  });
+  await session.open();
+  const ws = FakeSocket.instance;
+  const received: string[] = [];
+  session.onData(() => { throw new Error("sync"); });
+  session.onData(async () => { throw new Error("async"); });
+  session.onData(frame => received.push(frame.op));
+  const first = session.send({ op: "PUBLISH", rid: "a" });
+  const second = session.send({ op: "PUBLISH", rid: "b" });
+  await assert.rejects(session.send({ op: "PUBLISH", rid: "c" }), /Pending limit/);
+  ws.receive({ op: "ACK", rid: "b" });
+  assert.equal((await second).rid, "b");
+  const next = session.send({ op: "PUBLISH", rid: "c" });
+  ws.receive({ op: "ACK", rid: "c" });
+  assert.equal((await next).rid, "c");
+  ws.close();
+  await assert.rejects(first, /closed/);
+  assert.deepEqual(received, ["ACK", "ACK"]);
+  assert.deepEqual(errors.map(String).sort(), ["Error: async", "Error: async", "Error: sync", "Error: sync"]);
 });

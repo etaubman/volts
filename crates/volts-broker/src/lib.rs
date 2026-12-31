@@ -102,6 +102,7 @@ pub use engine::{
 pub use frame::{OutFrame, OPCODE_CLOSE, OPCODE_PONG, OPCODE_TEXT};
 pub use metrics::{CounterSnapshot, Counters, SlowClientCounters};
 pub use metrics_scrape::collect_counter_snapshot;
+pub use server::dx::index::QueryIndex;
 pub use server::{await_os_shutdown, BrokerInitError, BrokerRuntime};
 pub use subscriber_delivery::{
     DeliverySink, HoldBudget, SessionWireSink, SlowClientAction, SlowClientPolicy,
@@ -125,3 +126,10 @@ pub fn log_filter() -> tracing_subscriber::EnvFilter {
     }
     filter
 }
+
+mod named_queues;
+pub use named_queues::QueueSpec;
+
+mod manifest;
+mod read_fields;
+pub use read_fields::ReadFields;

@@ -36,6 +36,7 @@ pub struct Counters {
     pub egress_after_close_refused: AtomicU64,
     pub direct_single_reader: DirectSingleReaderCounters,
     pub wire_fanout: WireFanoutCounters,
+    pub queries: std::sync::Arc<QueryCounters>,
     pub committed: AtomicU64,
     pub eligible: AtomicU64,
     pub enqueued: AtomicU64,
@@ -267,6 +268,38 @@ impl SlowClientCounters {
     }
 }
 
+/// Read work is charged for every row examined, including rejected rows.
+/// A scan flushes its local totals once, even if the session aborts it.
+#[derive(Debug, Default)]
+pub struct QueryCounters {
+    pub scanned: AtomicU64,
+    pub scan_bytes: AtomicU64,
+    pub expired: AtomicU64,
+    pub over_budget: AtomicU64,
+    pub cursor_bytes: AtomicU64,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct QuerySnapshot {
+    pub scanned: u64,
+    pub scan_bytes: u64,
+    pub expired: u64,
+    pub over_budget: u64,
+    pub cursor_bytes: u64,
+}
+
+impl QueryCounters {
+    pub fn snapshot(&self) -> QuerySnapshot {
+        QuerySnapshot {
+            scanned: self.scanned.load(Ordering::Relaxed),
+            scan_bytes: self.scan_bytes.load(Ordering::Relaxed),
+            expired: self.expired.load(Ordering::Relaxed),
+            over_budget: self.over_budget.load(Ordering::Relaxed),
+            cursor_bytes: self.cursor_bytes.load(Ordering::Relaxed),
+        }
+    }
+}
+
 impl Default for Counters {
     fn default() -> Self {
         Self {
@@ -294,6 +327,7 @@ impl Default for Counters {
             egress_after_close_refused: AtomicU64::new(0),
             direct_single_reader: DirectSingleReaderCounters::default(),
             wire_fanout: WireFanoutCounters::default(),
+            queries: Default::default(),
         }
     }
 }
@@ -320,6 +354,7 @@ impl Counters {
             instrumentation: InstrumentationSnapshot::capture(None, &self.queues),
             slow_clients: self.slow_clients.snapshot(),
             snapshot_overruns: self.snapshot_overruns.load(Ordering::Relaxed),
+            queries: self.queries.snapshot(),
             auth: self.auth.snapshot(),
             wal: self.wal.snapshot(),
             checkpoints: self.checkpoints.load(Ordering::Relaxed),
@@ -404,6 +439,7 @@ pub struct CounterSnapshot {
     pub instrumentation: InstrumentationSnapshot,
     pub slow_clients: SlowClientSnapshot,
     pub snapshot_overruns: u64,
+    pub queries: QuerySnapshot,
     pub auth: AuthSnapshot,
     pub wal: WalSyncSnapshot,
     pub checkpoints: u64,

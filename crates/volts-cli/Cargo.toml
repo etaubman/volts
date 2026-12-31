@@ -5,12 +5,25 @@ edition.workspace = true
 license.workspace = true
 description = "Developer CLI for views, exports and plans (X10)"
 publish = false
+default-run = "volts-cli"
 
 [[bin]]
 name = "volts-cli"
 path = "src/main.rs"
 
+[[bin]]
+name = "volts"
+path = "src/bin/volts.rs"
+
 [dependencies]
+volts-schema = { path = "../volts-schema" }
+tempfile = "3.14"
+uuid = { version = "=1.11.0", features = ["v4"] }
+url = "2.5"
+futures-util = "=0.3.31"
+tokio-tungstenite = { version = "=0.24.0", features = ["rustls-tls-webpki-roots"] }
+volts-client = { path = "../volts-client" }
+tokio = { version = "=1.43.0", features = ["rt", "time", "net", "signal", "io-std", "io-util", "process", "macros"] }
 volts-views = { path = "../volts-views" }
 volts-model = { path = "../volts-model" }
 volts-types = { path = "../volts-types" }

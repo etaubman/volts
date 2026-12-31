@@ -50,6 +50,11 @@ fn binary_errors_leave_the_destination_untouched() {
         );
         assert_eq!(error(), "null data");
         assert_eq!(
+            volts_decode_frame(frame.as_ptr(), usize::MAX, guard.as_mut_ptr(), guard.len()),
+            -1
+        );
+        assert_eq!(error(), "invalid frame length");
+        assert_eq!(
             volts_decode_frame(
                 frame.as_ptr(),
                 frame.len(),

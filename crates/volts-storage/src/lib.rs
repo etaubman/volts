@@ -30,6 +30,7 @@ pub mod queue;
 pub mod recovery;
 pub mod replay;
 pub mod time_index;
+mod transaction;
 pub mod work_queue;
 
 pub use checkpoint::{count_checkpoints, prune_checkpoints};

@@ -13,7 +13,7 @@ namespace Volts;
 /// A broker error, transport failure, inbox overflow or cancellation during
 /// I/O closes the session. Reconnect and rebuild affected views.
 /// </remarks>
-public sealed class VoltsSession : IDisposable
+public sealed partial class VoltsSession : IDisposable
 {
     private const string Protocol = "flux.json.v1";
     private readonly WebSocket socket;
@@ -40,7 +40,7 @@ public sealed class VoltsSession : IDisposable
 
     /// <inheritdoc cref="ConnectAsync(Uri, TimeSpan, string?, CancellationToken)"/>
     internal static async Task<VoltsSession> ConnectAsync(Uri uri, TimeSpan timeout, string? token,
-        CancellationToken cancellationToken, int prefetchMessages, int prefetchChars)
+        CancellationToken cancellationToken, int prefetchMessages, int prefetchChars, bool dx = false)
     {
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(timeout, TimeSpan.Zero);
         var ws = new ClientWebSocket();
@@ -55,6 +55,7 @@ public sealed class VoltsSession : IDisposable
             {
                 ["op"] = "HELLO", ["versions"] = new[] { 1 }, ["client"] = "volts-csharp"
             };
+            if (dx) hello["capabilities"] = new[] { "dx_extensions_v1", "dx_read_v1", "dx_query_v1" };
             if (token != null) hello["token"] = token;
             session.Welcome = await session.RequestAsync(hello, "WELCOME", deadline.Token).ConfigureAwait(false);
             if (!session.Welcome.TryGetProperty("version", out var version)

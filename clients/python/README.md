@@ -40,6 +40,28 @@ The two numbers should match. Both calls default to the `orders` topic. Set `top
 - Keep one consumer of `await session.receive()` or `await session.on_data(handler)`. Route events by `sid` and `op`. Apply `UPSERT` by key and remove a key from your local view on `REMOVE`. After `unsubscribe(sid)` returns its `ACK`, the consumer can still encounter the `END` frame.
 - `publish` waits for its matching `ACK` even if a delivery arrives first. Check `achieved` for [durability](../../docs/RECEIPT_LEVELS.md). Request IDs are generated automatically. A custom `rid=` must be nonempty and unique among pending requests.
 
+## Recover a desk after a disconnect
+
+Run one task per distinct subscription ID with `asyncio.gather`. The session routes interleaved snapshots and writes through one reader. Keep one consumer for subsequent live events. After socket loss, open a fresh session, stage both snapshots and publish the pair together. The replacement owns its own queues and capability registry.
+
+```py
+import asyncio
+from decimal import Decimal
+from volts_client import fixed_decimal
+
+price = fixed_decimal(Decimal("9007199254740993.00"), 18, 2)
+fresh = await session.reconnect()
+try:
+    east, west = await asyncio.gather(
+        fresh.subscribe_sow("east", where="/desk = 'east'"),
+        fresh.subscribe_sow("west", where="/desk = 'west'"),
+    )
+finally:
+    await fresh.close()
+```
+
+Use the returned price string for a decimal-string field. A different scale, negative zero, overflow or a float raises ValueError before writing. For a large result use subscribe_sow_sink and keep the staged pages private until the final count arrives.
+
 ## Handle failures
 
 Requests default to a 10-second timeout. Override it with `timeout=` on construction. Bound a live receive loop separately with `asyncio.timeout(...)`. The SDK never retries writes automatically. A timed-out write may have committed. Reconcile it before retrying.

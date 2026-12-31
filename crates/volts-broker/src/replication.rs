@@ -1939,6 +1939,8 @@ enum ReplicaRequest {
         /// say, which counts as no.
         #[serde(default)]
         durable: bool,
+        #[serde(default)]
+        transactions: bool,
         /// The replica's node id, reported with its lag.
         #[serde(default)]
         node: Option<String>,
@@ -2027,10 +2029,14 @@ fn read_batch(
     epoch: u64,
     mut tail: WalTailer,
     plan: BatchPlan,
+    transactions: bool,
 ) -> TopicBatch {
     let mut message = String::new();
-    let result =
-        tail.poll_repl_envelope(topic, epoch, plan.max_entries, plan.max_bytes, &mut message);
+    let result = if transactions {
+        tail.poll_atomic_batch(topic, epoch, plan.max_entries, plan.max_bytes, &mut message)
+    } else {
+        tail.poll_repl_envelope(topic, epoch, plan.max_entries, plan.max_bytes, &mut message)
+    };
     let (entries, message) = match result {
         Ok(0) => (0, Ok(None)),
         Ok(taken) => (taken, Ok(Some(message))),
@@ -2239,6 +2245,7 @@ async fn serve_replica(mut socket: WebSocket, state: AppState) {
             "epoch": rec.epoch(),
             "history": rec.history,
             "syncAck": repl.sync_timeout.is_some(),
+            "transactions": state.transactions,
             "fenced": rec.fenced,
             "ownershipUnknown": repl.ownership_unknown.lock().clone(),
         })
@@ -2265,6 +2272,7 @@ async fn serve_replica(mut socket: WebSocket, state: AppState) {
     let mut poll = tokio::time::interval(POLL_EVERY);
     poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let sync = repl.sync_timeout.is_some();
+    let transactions = state.transactions;
     loop {
         let mut batch = None;
         tokio::select! {
@@ -2325,7 +2333,13 @@ async fn serve_replica(mut socket: WebSocket, state: AppState) {
                             repl.fence_replica_from_quorum(replica.id);
                         }
                     }
-                    ReplicaRequest::From { topic, after, snapshot, durable, node } => {
+                    ReplicaRequest::From { topic, after, snapshot, durable, transactions, node } => {
+                        if state.transactions && (!transactions || !durable) {
+                            let msg = json!({"op":"REPL_ERROR","topic":topic,"code":"REPL_TXN_REQUIRED",
+                                "message":"upgrade the durable replica and enable --transactions before following"});
+                            let _ = send_json(&mut socket, &msg).await;
+                            return;
+                        }
                         if sync && !durable {
                             // Its confirmations could not mean what a sync-ack promises.
                             let msg = json!({
@@ -2454,10 +2468,19 @@ async fn serve_replica(mut socket: WebSocket, state: AppState) {
             };
             if plan.inline {
                 schedule.on_read_finished(stream_id);
-                ready.push(read_batch(stream_id, &s.topic, epoch, tail, plan));
+                ready.push(read_batch(
+                    stream_id,
+                    &s.topic,
+                    epoch,
+                    tail,
+                    plan,
+                    transactions,
+                ));
             } else {
                 let topic = s.topic.clone();
-                reads.spawn_blocking(move || read_batch(stream_id, &topic, epoch, tail, plan));
+                reads.spawn_blocking(move || {
+                    read_batch(stream_id, &topic, epoch, tail, plan, transactions)
+                });
                 turn = at + 1;
             }
         }
@@ -2478,11 +2501,20 @@ async fn serve_replica(mut socket: WebSocket, state: AppState) {
             let plan = backlog.plan();
             let Some(tail) = s.tail.take() else { continue };
             if plan.inline {
-                ready.push(read_batch(stream_id, &s.topic, epoch, tail, plan));
+                ready.push(read_batch(
+                    stream_id,
+                    &s.topic,
+                    epoch,
+                    tail,
+                    plan,
+                    transactions,
+                ));
             } else if reads.len() < READS_AT_ONCE {
                 let topic = s.topic.clone();
                 schedule.begin_reading(stream_id);
-                reads.spawn_blocking(move || read_batch(stream_id, &topic, epoch, tail, plan));
+                reads.spawn_blocking(move || {
+                    read_batch(stream_id, &topic, epoch, tail, plan, transactions)
+                });
             } else {
                 s.tail = Some(tail);
             }
@@ -2512,6 +2544,14 @@ async fn serve_replica(mut socket: WebSocket, state: AppState) {
                     }
                 }
                 Err(gap) => {
+                    // Equal positions denote a blocked envelope, never a gap
+                    // that fetching the same lease again could repair.
+                    if gap.earliest == gap.needed {
+                        let msg = json!({"op":"REPL_ERROR","topic":s.topic,
+                            "code":"REPL_TXN_BOUNDARY","message":"unable to ship a complete transaction"});
+                        let _ = send_json(&mut socket, &msg).await;
+                        return;
+                    }
                     info!(
                         topic = s.topic,
                         needed = gap.needed,
@@ -2696,6 +2736,7 @@ enum PrimaryMessage {
         epoch: u64,
         history: Vec<EpochStart>,
         sync_ack: bool,
+        transactions: bool,
         fenced: Option<Fence>,
         ownership_unknown: Option<String>,
     },
@@ -2709,6 +2750,7 @@ enum PrimaryMessage {
         topic: String,
         epoch: u64,
         entries: Vec<JournalEntry>,
+        atomic: bool,
     },
     Snapshot {
         topic: String,
@@ -2766,6 +2808,8 @@ fn parse_primary(text: &str) -> Result<PrimaryMessage, serde_json::Error> {
         #[serde(default)]
         sync_ack: bool,
         #[serde(default)]
+        transactions: bool,
+        #[serde(default)]
         fenced: Option<Fence>,
         #[serde(default)]
         ownership_unknown: Option<String>,
@@ -2821,6 +2865,7 @@ fn parse_primary(text: &str) -> Result<PrimaryMessage, serde_json::Error> {
                 epoch: m.epoch,
                 history: m.history,
                 sync_ack: m.sync_ack,
+                transactions: m.transactions,
                 fenced: m.fenced,
                 ownership_unknown: m.ownership_unknown,
             }
@@ -2831,12 +2876,13 @@ fn parse_primary(text: &str) -> Result<PrimaryMessage, serde_json::Error> {
         "REPL_HEAD" => PrimaryMessage::Head {
             heads: serde_json::from_str::<Head>(text)?.heads,
         },
-        "REPL_ENTRIES" => {
+        op @ ("REPL_ENTRIES" | "REPL_TXN") => {
             let m: Entries = serde_json::from_str(text)?;
             PrimaryMessage::Entries {
                 topic: m.topic,
                 epoch: m.epoch,
                 entries: m.entries,
+                atomic: op == "REPL_TXN",
             }
         }
         "REPL_SNAPSHOT" => {
@@ -3106,9 +3152,13 @@ async fn follow_session(socket: ClientWs, state: &AppState) -> Result<(), String
                 epoch,
                 history,
                 sync_ack,
+                transactions,
                 fenced,
                 ownership_unknown,
             } => {
+                if transactions && !state.transactions {
+                    return Err("primary requires transaction-aware journal replication".into());
+                }
                 if let Some(why) = ownership_unknown {
                     return Err(format!("primary's leader ownership is unknown: {why}"));
                 }
@@ -3204,6 +3254,7 @@ async fn follow_session(socket: ClientWs, state: &AppState) -> Result<(), String
                     repl.topics.lock().entry(topic.clone()).or_default().applied = committed;
                     let req = json!({
                         "op": "REPL_FROM",
+                        "transactions":state.transactions,
                         "topic": topic,
                         "after": if reseed { 0 } else { committed },
                         "snapshot": reseed,
@@ -3266,6 +3317,7 @@ async fn follow_session(socket: ClientWs, state: &AppState) -> Result<(), String
                 topic,
                 epoch,
                 entries,
+                atomic,
             } => {
                 let s = session.as_ref().expect("hello first");
                 if epoch != s.epoch {
@@ -3279,28 +3331,47 @@ async fn follow_session(socket: ClientWs, state: &AppState) -> Result<(), String
                     .engine_for(Some(&topic))
                     .await
                     .map_err(|e| e.to_string())?;
-                let mut g = eng.write().await;
+                let mut g = eng.write_owned().await;
                 if !repl.may_apply() {
                     return Err("promotion in progress".into());
                 }
-                g.begin_wal_batch();
-                let mut applied_all = Ok(());
-                for entry in entries {
-                    if let Err(e) = g.apply_replicated_owned(entry) {
-                        applied_all = Err(format!("{topic}: {e}"));
-                        break;
+                if atomic {
+                    if !state.transactions {
+                        return Err("unexpected transaction on a legacy replica".into());
                     }
-                }
-                let install = g.end_wal_batch();
-                applied_all?;
-                let written = match install {
-                    None => Ok(None),
-                    Some(handle) => crate::engine::Engine::finish_wal_install(handle).await,
-                };
-                if written.is_err() {
-                    let fence = json!({"op": "REPL_QUORUM_FENCE"});
-                    let _ = tx.send(ClientMessage::Text(fence.to_string())).await;
-                    written.map_err(|e| format!("{topic}: {e}"))?;
+                    let owner = tokio::task::spawn_blocking(move || {
+                        g.install_replica_transaction(entries)?;
+                        Ok::<_, &'static str>(g)
+                    })
+                    .await
+                    .map_err(|e| e.to_string())?;
+                    g = owner.map_err(|e| format!("{topic}: transaction install failed: {e}"))?;
+                } else {
+                    if entries
+                        .iter()
+                        .any(|entry| entry.request_digest.starts_with("txn1:"))
+                    {
+                        return Err("transaction member outside an atomic envelope".into());
+                    }
+                    g.begin_wal_batch();
+                    let mut applied_all = Ok(());
+                    for entry in entries {
+                        if let Err(e) = g.apply_replicated_owned(entry) {
+                            applied_all = Err(format!("{topic}: {e}"));
+                            break;
+                        }
+                    }
+                    let install = g.end_wal_batch();
+                    applied_all?;
+                    let written = match install {
+                        None => Ok(None),
+                        Some(handle) => crate::engine::Engine::finish_wal_install(handle).await,
+                    };
+                    if written.is_err() {
+                        let fence = json!({"op": "REPL_QUORUM_FENCE"});
+                        let _ = tx.send(ClientMessage::Text(fence.to_string())).await;
+                        written.map_err(|e| format!("{topic}: {e}"))?;
+                    }
                 }
                 let progress = progress_of(g.committed_offset(), g.durable_lane());
                 let applied = progress.applied;

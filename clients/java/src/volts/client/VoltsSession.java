@@ -86,6 +86,18 @@ public final class VoltsSession implements AutoCloseable {
     public static VoltsSession connect(URI uri, Duration timeout, String token,
             int prefetchMessages, int prefetchChars)
             throws IOException, InterruptedException, TimeoutException {
+        return open(uri,timeout,token,prefetchMessages,prefetchChars,false);
+    }
+
+    /** Negotiate data reads. Inspect the extension registry before sending a command. */
+    public static VoltsSession connectDx(URI uri, Duration timeout, String token)
+            throws IOException, InterruptedException, TimeoutException {
+        return open(uri,timeout,token,1,0,true);
+    }
+
+    private static VoltsSession open(URI uri, Duration timeout, String token,
+            int prefetchMessages, int prefetchChars, boolean dx)
+            throws IOException, InterruptedException, TimeoutException {
         int window = prefetchMessages < 1 ? 1 : prefetchMessages;
         var listener = new WebSocketChannel(window, prefetchChars);
         var opening = HTTP.newWebSocketBuilder().connectTimeout(timeout)
@@ -105,6 +117,7 @@ public final class VoltsSession implements AutoCloseable {
         var session = new VoltsSession(listener, timeout);
         var hello = command("HELLO", "client", "volts-java");
         hello.add("versions", JSON.toJsonTree(List.of(1)));
+        if (dx) hello.add("capabilities", JSON.toJsonTree(List.of("dx_extensions_v1","dx_read_v1","dx_query_v1")));
         if (token != null) hello.addProperty("token", token);
         session.welcome = session.request(hello, "WELCOME");
         if (!new JsonPrimitive(1).equals(session.welcome.get("version"))) {
@@ -117,6 +130,25 @@ public final class VoltsSession implements AutoCloseable {
     /** Broker session metadata and negotiated limits. */
     public JsonObject welcome() {
         return welcome.deepCopy();
+    }
+
+    public boolean supports(String name) {
+        if (!welcome.has("extensions") || !welcome.get("extensions").isJsonObject()) return false;
+        var extensions = welcome.getAsJsonObject("extensions");
+        return extensions.has(name) && extensions.get(name).isJsonObject()
+            && new JsonPrimitive(1).equals(extensions.getAsJsonObject(name).get("version"));
+    }
+
+    public <T> Topic<T> topic(String name, Class<T> type) {
+        return new Topic<>(this, name, data -> JSON.fromJson(data, type));
+    }
+
+    JsonObject readCommand(String capability, String op, String expected, JsonObject fields)
+            throws IOException, InterruptedException, TimeoutException {
+        if (!supports(capability)) throw new IOException("UNSUPPORTED_CAPABILITY");
+        var frame = fields.deepCopy();
+        frame.addProperty("op", op);
+        return request(frame, expected);
     }
 
     /**

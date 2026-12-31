@@ -79,6 +79,24 @@ struct Cli {
     /// there and win over the file on restart.
     #[arg(long, value_name = "PATH")]
     auth_file: Option<std::path::PathBuf>,
+    /// Read-only operator definitions for per-topic application query indexes.
+    #[arg(long, value_name = "FILE")]
+    query_indexes: Option<std::path::PathBuf>,
+    /// Per-principal field allowlists for application reads, requires application authentication.
+    #[arg(long, value_name = "FILE")]
+    read_fields: Option<std::path::PathBuf>,
+    /// Record exact server commit times for retained offsets eligible for history.
+    #[arg(long)]
+    exact_history: bool,
+    /// Allow local transactions and atomic WAL shipping to upgraded durable replicas.
+    #[arg(long)]
+    transactions: bool,
+    /// Read operator-declared named queues and their quotas from this JSON file.
+    #[arg(long, value_name = "FILE")]
+    work_queues: Option<std::path::PathBuf>,
+    /// Bind one topic to a manifest, repeat once per topic.
+    #[arg(long, value_name = "FILE")]
+    topic_manifest: Vec<std::path::PathBuf>,
     /// PEM certificate chain for TLS on the WebSocket listener (or `VOLTS_TLS_CERT`);
     /// reloaded when the file changes or on `POST /admin/v1/tls/reload`.
     #[arg(long, value_name = "PATH", requires = "tls_key")]
@@ -245,6 +263,43 @@ async fn main() -> anyhow::Result<()> {
     // A profile selects policy defaults. Credentials and listener key
     // material come from explicit files so startup can report read or parse
     // failures before exposing the service.
+    config.exact_history = cli.exact_history;
+    config.transactions = cli.transactions;
+    for path in cli.topic_manifest {
+        use std::io::Read;
+        let mut data = Vec::new();
+        std::fs::File::open(&path)?
+            .take(65537)
+            .read_to_end(&mut data)?;
+        let manifest = volts_schema::manifest::Compiled::parse(&data)
+            .map_err(|e| anyhow::anyhow!("--topic-manifest {}: {e}", path.display()))?;
+        config.topic_manifests.push(std::sync::Arc::new(manifest));
+    }
+    if let Some(path) = cli.work_queues {
+        let raw = std::fs::read(path)?;
+        anyhow::ensure!(raw.len() <= 65536, "work queue list exceeds 64 KiB");
+        config.work_queues = serde_json::from_slice(&raw)
+            .map_err(|_| anyhow::anyhow!("invalid --work-queues catalog"))?;
+    }
+    if let Some(path) = cli.read_fields {
+        use std::io::Read;
+        let mut declarations = Vec::new();
+        std::fs::File::open(path)?
+            .take(65537)
+            .read_to_end(&mut declarations)?;
+        anyhow::ensure!(
+            declarations.len() <= 65536,
+            "read field catalog exceeds 64 KiB"
+        );
+        config.read_fields = serde_json::from_slice(&declarations)
+            .map_err(|_| anyhow::anyhow!("invalid --read-fields definitions"))?;
+    }
+    if let Some(path) = cli.query_indexes {
+        let bytes = std::fs::read(&path)?;
+        anyhow::ensure!(bytes.len() <= 65536, "query index catalog exceeds 64 KiB");
+        config.query_indexes = serde_json::from_slice(&bytes)
+            .map_err(|e| anyhow::anyhow!("--query-indexes {}: {e}", path.display()))?;
+    }
     let auth_file = cli
         .auth_file
         .or_else(|| std::env::var_os("VOLTS_AUTH_FILE").map(Into::into))

@@ -52,6 +52,14 @@ Drain the inbox regularly. It holds up to 1,024 interleaved messages or 4 MiB. O
 
 The SDK never retries writes automatically. Reconcile a timed-out write before resending it. After a disconnect or a gap in `dseq`, open a new session and take a fresh snapshot.
 
+## Reopen an application screen
+
+Call `await session.ReconnectDxAsync(endpoints, token, stop.Token)` to close the current session and negotiate a fresh one. Pass trusted addresses in preference order. Each dial uses the session timeout. A transport failure or elapsed connection deadline advances to the next address. A broker refusal ends negotiation. Rebind the topic on the returned session. Call `await orders.GetAsync("A", saved.Cut, stop.Token)` to check that the replacement serves the same generation at or beyond your saved offset. An application must reconcile outstanding writes separately.
+
+Pass cancellation to PagesAsync or WithCancellation. Disposing the iterator between pages cancels any open cursor using the bounded command timeout. Cancellation during socket I/O closes the session. A full delivery channel closes a pipelined connection after 1,024 deliveries or 4 MiB of queued input. Dispose the session after failure to release the unread frames.
+
+Use `WireNumbers.UInt64(text)` to check offset strings and `WireNumbers.FixedDecimal("9007199254740993.10", 18, 2)` to validate a fixed scale. This decimal helper accepts precision 1 through 28. Keep wider schema values in canonical string form.
+
 ## Tests and coverage
 
 `./clients/csharp/test.sh` uses the ASP.NET Core shared framework included with the .NET SDK for an ephemeral loopback WebSocket server. It exercises protocol negotiation, fragmented messages, queued deliveries, cancellation and frame limits. The standalone `WireConformance.cs` checks the golden binary fixture and rejects corrupt variants. Live sessions use [JSON WebSockets](../../docs/protocol.md).

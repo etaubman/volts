@@ -129,6 +129,69 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
+/// Exact timestamps for reconstructible offsets. The normal bookmark sample
+/// can start a conservative replay, but it cannot prove the last commit at t.
+/// Keep just the prefix the application history budget can reconstruct.
+#[derive(Default, Debug)]
+pub(crate) struct ExactTimes {
+    times: Vec<u64>,
+    invalid: bool,
+}
+impl ExactTimes {
+    pub(crate) fn record(&mut self, ns: u64, offset: u64, first: u64) {
+        if self.invalid {
+            return;
+        }
+        if first != 1 || self.times.last().is_some_and(|last| *last > ns) {
+            self.times = Vec::new();
+            self.invalid = true;
+            return;
+        }
+        if self.times.len() == crate::server::dx::MAX_ROWS {
+            return;
+        }
+        if offset != self.times.len() as u64 + 1 {
+            self.times = Vec::new();
+            self.invalid = true;
+            return;
+        }
+        self.times.push(ns);
+    }
+
+    pub(crate) fn at(&self, ts: u64, head: u64) -> Option<u64> {
+        if self.invalid || self.times.len() as u64 > head {
+            return None;
+        }
+        let offset = self.times.partition_point(|n| *n <= ts);
+        if offset == self.times.len() && head > offset as u64 {
+            return None;
+        }
+        Some(offset as u64)
+    }
+}
+
+#[cfg(test)]
+mod exact_time_tests {
+    use super::*;
+    #[test]
+    fn time_selects_the_final_offset_in_a_tie_and_refuses_unproven_ranges() {
+        let mut clock = ExactTimes::default();
+        for (n, ts) in [10, 11, 11, 11, 15].iter().enumerate() {
+            clock.record(*ts, n as u64 + 1, 1);
+        }
+        for (ts, offset) in [(0, 0), (10, 1), (11, 4), (12, 4), (15, 5)] {
+            assert_eq!(clock.at(ts, 5), Some(offset));
+        }
+        assert_eq!(clock.at(100, 6), None);
+        clock.record(14, 6, 1);
+        assert_eq!(clock.at(14, 6), None);
+        let mut evicted = ExactTimes::default();
+        evicted.record(1, 1, 1);
+        evicted.record(2, 2, 2);
+        assert_eq!(evicted.at(1, 2), None);
+    }
+}
+
 /// Minimum spacing between [`CommitTimes`] samples.
 pub const COMMIT_TIME_RESOLUTION_NS: u64 = 1_000_000;
 const MAX_COMMIT_TIME_SAMPLES: usize = 1 << 20;

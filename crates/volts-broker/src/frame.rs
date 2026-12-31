@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 #[cfg(test)]
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::cell::Cell;
 
 use serde_json::Value;
 use volts_views::{view_checksum, GroupImage};
@@ -124,16 +124,20 @@ fn wire_prefix_tail(op: &str, sid_json: &str, epoch: u32) -> Vec<u8> {
 }
 
 #[cfg(test)]
-static WIRE_IDENTITY_INTERN_LOCKS: AtomicUsize = AtomicUsize::new(0);
+thread_local! {
+    // The observed publish paths are synchronous. Other parallel tests may use
+    // the global interner while this thread exercises its own delivery path.
+    static WIRE_IDENTITY_INTERN_LOCKS: Cell<usize> = const { Cell::new(0) };
+}
 
 #[cfg(test)]
 pub(crate) fn reset_wire_identity_intern_locks_for_test() {
-    WIRE_IDENTITY_INTERN_LOCKS.store(0, Ordering::SeqCst);
+    WIRE_IDENTITY_INTERN_LOCKS.set(0);
 }
 
 #[cfg(test)]
 pub(crate) fn wire_identity_intern_locks_for_test() -> usize {
-    WIRE_IDENTITY_INTERN_LOCKS.load(Ordering::SeqCst)
+    WIRE_IDENTITY_INTERN_LOCKS.get()
 }
 
 impl SubscriptionWireIdentity {
@@ -156,7 +160,7 @@ impl SubscriptionWireIdentity {
             epoch,
         };
         #[cfg(test)]
-        WIRE_IDENTITY_INTERN_LOCKS.fetch_add(1, Ordering::SeqCst);
+        WIRE_IDENTITY_INTERN_LOCKS.set(WIRE_IDENTITY_INTERN_LOCKS.get() + 1);
         let mut guard = wire_identity_intern()
             .lock()
             .unwrap_or_else(|e| e.into_inner());
@@ -200,7 +204,7 @@ fn wire_identity_intern() -> &'static Mutex<HashMap<WireIdentityKey, Weak<Subscr
 /// Drop cached wire identity for a subscription generation after unsubscribe.
 pub(crate) fn retire_subscription_wire_identity(delivery_sid: &str, epoch: u32) {
     #[cfg(test)]
-    WIRE_IDENTITY_INTERN_LOCKS.fetch_add(1, Ordering::SeqCst);
+    WIRE_IDENTITY_INTERN_LOCKS.set(WIRE_IDENTITY_INTERN_LOCKS.get() + 1);
     let mut guard = wire_identity_intern()
         .lock()
         .unwrap_or_else(|e| e.into_inner());

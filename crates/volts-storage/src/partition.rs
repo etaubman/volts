@@ -262,6 +262,11 @@ impl DurablePartition {
         let cut = store.committed_offset();
         let written = write_checkpoint_with_high_water(&self.dir, store, &[], Some(extras), cut)?;
         let path = written.path;
+        // Preserve the reader floor even when the transaction that created
+        // the receipt has already been compacted out of the sender's journal.
+        if extras.producers.contains_transactions() {
+            self.journal.require_transaction_reader();
+        }
         self.journal.restart_at(cut)?;
         let file_name = path
             .file_name()
@@ -721,6 +726,21 @@ impl DurablePartition {
                 ));
             }
         }
+        Ok(())
+    }
+
+    /// Commit one prevalidated owner transaction. The final offset is visible
+    /// to receipt observers only after a successful flush and local sync.
+    pub fn append_transaction(&mut self, entries: &[JournalEntry]) -> Result<(), DurableError> {
+        if !self.journal_only
+            || entries.first().map(|e| e.offset) != self.published_offset.checked_add(1)
+        {
+            return Err(journal_only_error(
+                "expected the next journal-only transaction",
+            ));
+        }
+        self.journal.append_transaction(entries)?;
+        self.published_offset = entries.last().unwrap().offset;
         Ok(())
     }
 
@@ -1448,6 +1468,36 @@ mod tests {
         assert_eq!(replayed.docs.len(), 2);
         assert_eq!(replayed.docs, decoded.docs);
         assert_eq!(replayed.docs["k0"], r#"{"nested":{"z":null},"v":-3}"#);
+    }
+
+    #[test]
+    fn snapshot_with_an_atomic_receipt_requires_the_upgraded_reader() {
+        let dir = TempDir::new().unwrap();
+        let target = generation_from_str("atomic-install");
+        let mut lane = DurablePartition::open(dir.path(), target).unwrap();
+        write_rows(&mut lane, 0..2);
+        let mut extras = RowExtras::default();
+        extras
+            .producers
+            .record("dealer", 1, 2, "k1", "txn1:receipt");
+        let store = lane.store.clone();
+        lane.install_snapshot(&store, &extras).unwrap();
+        drop(lane);
+        let path = crate::journal::sorted_segments(dir.path())
+            .unwrap()
+            .pop()
+            .unwrap();
+        let bytes = std::fs::read(path).unwrap();
+        assert_eq!(
+            u32::from_le_bytes(bytes[4..8].try_into().unwrap()),
+            crate::format::TRANSACTION_VERSION
+        );
+        let restored = DurablePartition::open(dir.path(), target).unwrap();
+        assert_eq!(restored.committed_offset(), 2);
+        assert_eq!(
+            restored.recovered_extras().unwrap().producers,
+            extras.producers
+        );
     }
 
     #[test]

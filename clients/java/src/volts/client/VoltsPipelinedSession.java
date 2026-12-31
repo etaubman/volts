@@ -20,6 +20,7 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Flow;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -53,7 +54,7 @@ public final class VoltsPipelinedSession implements AutoCloseable {
     private final Map<String, Command> collectible = new HashMap<>();
     private final ArrayDeque<QueuedFrame> deliveries = new ArrayDeque<>();
     private final Map<String, Waiter> readers = new HashMap<>();
-    private final HashSet<String> snapshots = new HashSet<>();
+    private final HashSet<String> ownedStreams = new HashSet<>();
     private final ThreadPoolExecutor writer = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS,
             new ArrayBlockingQueue<>(MAX_OUTSTANDING), r -> daemon(r, "volts-pipeline-writer"));
     private final ScheduledThreadPoolExecutor timers = new ScheduledThreadPoolExecutor(1,
@@ -91,6 +92,12 @@ public final class VoltsPipelinedSession implements AutoCloseable {
         timers.setRemoveOnCancelPolicy(true);
         reader = daemon(this::readFrames, "volts-pipeline-reader");
         reader.start();
+    }
+
+    /** Close this connection and open a new session without retrying uncertain writes. */
+    public CompletionStage<VoltsPipelinedSession> reconnectAsync(URI uri, Duration timeout, String token) {
+        close();
+        return connectAsync(uri, timeout, token, 1, 0);
     }
 
     /** Open and negotiate on a background worker. The result owns the new session. */
@@ -341,10 +348,134 @@ public final class VoltsPipelinedSession implements AutoCloseable {
         return readFor(Objects.requireNonNull(sid), System.nanoTime() + wait.toNanos(), false);
     }
 
-    private CompletionStage<JsonObject> readFor(String sid, long deadline, boolean snapshot) {
+    /**
+     * Read frames for an accepted sid. Demand counts frames, including boundaries.
+     * Only one read is pending, and a slow subscriber uses the bounded session inbox.
+     * Cancellation releases local ownership. Use unsubscribeAsync to end the broker feed.
+     */
+    public Flow.Publisher<JsonObject> deliveries(String sid, Duration wait) {
+        Objects.requireNonNull(sid);
+        long timeout = wait.toNanos();
+        if (sid.isBlank() || timeout <= 0) throw new IllegalArgumentException("Expected sid and positive timeout");
+        return target -> {
+            Objects.requireNonNull(target);
+            boolean admitted;
+            synchronized (state) {
+                admitted = failure == null && !readers.containsKey(sid)
+                        && ownedStreams.size() < MAX_DELIVERIES && ownedStreams.add(sid);
+            }
+            if (!admitted) {
+                target.onSubscribe(new Flow.Subscription() {
+                    public void request(long count) {}
+                    public void cancel() {}
+                });
+                target.onError(new IOException("Subscription reader unavailable"));
+                return;
+            }
+            var stream = new DeliveryReader(sid, timeout, target);
+            try {
+                target.onSubscribe(stream);
+            } catch (RuntimeException error) {
+                stream.cancel();
+                throw error;
+            }
+            stream.start();
+        };
+    }
+
+    private final class DeliveryReader implements Flow.Subscription {
+        private final String sid;
+        private final long timeout;
+        private final Flow.Subscriber<? super JsonObject> target;
+        private long demand;
+        private boolean active, stopped, invalid;
+
+        DeliveryReader(String sid, long timeout, Flow.Subscriber<? super JsonObject> target) {
+            this.sid = sid;
+            this.timeout = timeout;
+            this.target = target;
+        }
+
+        synchronized void start() {
+            active = true;
+            advance();
+        }
+
+        @Override public synchronized void request(long count) {
+            if (stopped) return;
+            if (count <= 0) {
+                invalid = true;
+                synchronized (state) {
+                    var waiter = readers.remove(sid);
+                    if (waiter != null) {
+                        waiter.expiry.cancel(false);
+                        waiter.result.completeExceptionally(new IllegalArgumentException("Expected positive demand"));
+                    }
+                }
+            } else {
+                demand = count > Long.MAX_VALUE - demand ? Long.MAX_VALUE : demand + count;
+            }
+            advance();
+        }
+
+        @Override public synchronized void cancel() {
+            if (stopped) return;
+            stopped = true;
+            synchronized (state) {
+                ownedStreams.remove(sid);
+                var waiter = readers.remove(sid);
+                if (waiter != null) {
+                    waiter.expiry.cancel(false);
+                    waiter.result.cancel(false);
+                }
+                state.notifyAll();
+            }
+        }
+
+        private void advance() {
+            if (!active || stopped) return;
+            if (invalid) {
+                cancel();
+                CompletableFuture.runAsync(() -> target.onError(new IllegalArgumentException("Expected positive demand")));
+            } else if (demand > 0) {
+                active = false;
+                --demand;
+                readFor(sid, System.nanoTime() + timeout, true).whenCompleteAsync(this::deliver);
+            }
+        }
+
+        private void deliver(JsonObject frame, Throwable failure) {
+            synchronized (this) {
+                if (stopped) return;
+                if (invalid) failure = new IllegalArgumentException("Expected positive demand");
+                if (failure != null) cancel();
+            }
+            if (failure != null) {
+                target.onError(failure);
+                return;
+            }
+            try {
+                target.onNext(frame);
+            } catch (RuntimeException error) {
+                cancel();
+                return;
+            }
+            synchronized (this) {
+                if (stopped) return;
+                if (!"END".equals(stringField(frame, "op"))) {
+                    start();
+                    return;
+                }
+                cancel();
+            }
+            target.onComplete();
+        }
+    }
+
+    private CompletionStage<JsonObject> readFor(String sid, long deadline, boolean owner) {
         synchronized (state) {
-            if (!snapshot && snapshots.contains(sid)) {
-                return CompletableFuture.failedStage(new IOException("Snapshot owns sid " + sid));
+            if (!owner && ownedStreams.contains(sid)) {
+                return CompletableFuture.failedStage(new IOException("Stream owns sid " + sid));
             }
             long nanos = deadline - System.nanoTime();
             if (failure != null) return CompletableFuture.failedStage(failure);
@@ -387,7 +518,7 @@ public final class VoltsPipelinedSession implements AutoCloseable {
         long deadline = System.nanoTime() + wait.toNanos();
         synchronized (state) {
             if (failure != null) return CompletableFuture.failedStage(failure);
-            if (readers.containsKey(sid) || snapshots.size() >= MAX_DELIVERIES || !snapshots.add(sid)) {
+            if (readers.containsKey(sid) || ownedStreams.size() >= MAX_DELIVERIES || !ownedStreams.add(sid)) {
                 return CompletableFuture.failedStage(new IOException("Subscription reader unavailable"));
             }
         }
@@ -435,7 +566,7 @@ public final class VoltsPipelinedSession implements AutoCloseable {
         }
         var result = finished.whenComplete((frame, error) -> {
             synchronized (state) {
-                snapshots.remove(sid);
+                ownedStreams.remove(sid);
                 state.notifyAll();
             }
         });
@@ -458,7 +589,7 @@ public final class VoltsPipelinedSession implements AutoCloseable {
                 var it = deliveries.iterator();
                 while (it.hasNext()) {
                     var queued = it.next();
-                    if (snapshots.contains(stringField(queued.frame, "sid"))) continue;
+                    if (ownedStreams.contains(stringField(queued.frame, "sid"))) continue;
                     it.remove();
                     deliveryChars -= queued.chars;
                     return queued.frame;

@@ -1,0 +1,24 @@
+{
+  "compiler": 1,
+  "files": {
+    "TopicRecord.cs": "cc377ac32db5d442cbc5f973a1064c5f3d7b5dc76489824304013d496e1b66c6",
+    "TopicRecord.java": "944b4f061fef3689069fd636b7e9a923b783074943308cbb42992a759d5c5781",
+    "fixtures.json": "29edcc4c9f8be8527a9a982e6c50a9c9934fe2fcbb3915e6328685d13c116fca",
+    "manifest.json": "e100c9fc330b5a5ead874ff4606b5cb4b1c6f739134f95d0891c0b11f88bbe58",
+    "schema.json": "204ce05b5ef0847c4f3c1aa113c3a55ea7483097fe32465c9e4d21211b214093",
+    "topic.go": "98fd5b31ee31f724bba269aaf64e0021706f21999f94fab421e035d5aeeb2ed2",
+    "topic.h": "1ca3b4051fe3cc73a5c32519da14d75fc3b03314a3d5c56338a21c34d86a098d",
+    "topic.hpp": "e011522560ec8cec2296ad101cfcf872fd96caca897365f392eda16faf2559ea",
+    "topic.py": "f1e0ff9d04f722a8359978cb0af34b970ed2cc46034f1f4dfbff8f01c40bd8f6",
+    "topic.rs": "df03316c656ac877ff246ed5debd8218bf9458bd50b5e59c3baf05db40dbcf07",
+    "topic.ts": "2583ca6370f1046f5c6b756f45da39ffc2fcba3cc4058970d4a2eaa30d13971f"
+  },
+  "schema": {
+    "key": "orderId",
+    "mode": "journaled",
+    "schemaHash": "fe67d376d3e651df313f1ab124c215f860dea7a1de76ac9bdd3e4b0c7e28a0bb",
+    "schemaId": "trading.order",
+    "schemaVersion": "1.0.0",
+    "topic": "desk.orders"
+  }
+}

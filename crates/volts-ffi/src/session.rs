@@ -87,7 +87,7 @@ async fn receive(socket: &mut Socket) -> Result<(String, Value)> {
     Err("broker closed connection".into())
 }
 
-async fn connect(url: &str, token: Option<&str>) -> Result<(Socket, CString)> {
+async fn connect(url: &str, token: Option<&str>, dx: bool) -> Result<(Socket, CString)> {
     let mut request = url.into_client_request()?;
     request
         .headers_mut()
@@ -105,6 +105,15 @@ async fn connect(url: &str, token: Option<&str>) -> Result<(Socket, CString)> {
         "op":"HELLO", "rid":"hello", "versions":[1], "client":"volts-ffi",
         "capabilities":["snapshot","progress"]
     });
+    if dx {
+        hello["capabilities"] = json!([
+            "snapshot",
+            "progress",
+            "dx_extensions_v1",
+            "dx_read_v1",
+            "dx_query_v1"
+        ]);
+    }
     if let Some(token) = token {
         hello["token"] = json!(token);
     }
@@ -127,6 +136,29 @@ pub unsafe extern "C" fn volts_session_open(
     token: *const c_char,
     timeout_ms: u32,
 ) -> *mut Session {
+    unsafe { open(url, token, timeout_ms, false) }
+}
+
+/// Open a session that offers v1 data reads and query pagination.
+/// A legacy peer can still accept HELLO. Check capabilities before sending.
+///
+/// # Safety
+/// URL and optional token must be valid NUL-terminated strings.
+#[no_mangle]
+pub unsafe extern "C" fn volts_session_open_dx(
+    url: *const c_char,
+    token: *const c_char,
+    timeout_ms: u32,
+) -> *mut Session {
+    unsafe { open(url, token, timeout_ms, true) }
+}
+
+unsafe fn open(
+    url: *const c_char,
+    token: *const c_char,
+    timeout_ms: u32,
+    dx: bool,
+) -> *mut Session {
     ffi(ptr::null_mut(), || {
         if tokio::runtime::Handle::try_current().is_ok() {
             return Err("open a blocking session outside a Tokio runtime".into());
@@ -143,7 +175,7 @@ pub unsafe extern "C" fn volts_session_open(
         let wait = Duration::from_millis(timeout_ms.into());
         let runtime = Builder::new_current_thread().enable_all().build()?;
         let (socket, welcome) =
-            match runtime.block_on(async { timeout(wait, connect(url, token)).await }) {
+            match runtime.block_on(async { timeout(wait, connect(url, token, dx)).await }) {
                 Ok(result) => result?,
                 Err(_) => {
                     // A blocking DNS lookup may still be in progress.
@@ -229,6 +261,16 @@ fn field_text<'a>(value: &'a Value, name: &str) -> &'a str {
     value.get(name).and_then(|v| v.as_str()).unwrap_or("")
 }
 
+fn reserve_frame(arena: &mut Vec<u8>, total: usize) -> Result<()> {
+    // Retain the previous storage if capacity expansion fails. A fallible
+    // reserve lets the caller see a local error before we publish any pointers.
+    arena
+        .try_reserve(total.saturating_sub(arena.len()))
+        .map_err(|_| "frame storage unavailable")?;
+    arena.clear();
+    Ok(())
+}
+
 fn frame_from_arena(arena: &mut Vec<u8>, raw: &str, value: &Value) -> Result<Frame> {
     if raw.bytes().any(|b| b == 0) {
         return Err("embedded nul in Volts string".into());
@@ -241,8 +283,7 @@ fn frame_from_arena(arena: &mut Vec<u8>, raw: &str, value: &Value) -> Result<Fra
     let offset = field_text(value, "offset");
     let total =
         op.len() + rid.len() + sid.len() + key.len() + level.len() + offset.len() + raw.len() + 7;
-    arena.clear();
-    arena.reserve(total);
+    reserve_frame(arena, total)?;
     let mut write = |text: &str| -> Result<usize> {
         if text.bytes().any(|b| b == 0) {
             return Err("embedded nul in Volts string".into());
@@ -280,6 +321,90 @@ fn frame_from_arena(arena: &mut Vec<u8>, raw: &str, value: &Value) -> Result<Fra
 #[no_mangle]
 pub unsafe extern "C" fn volts_session_send(session: *mut Session, frame: *const c_char) -> i32 {
     ffi(-1, || unsafe { send(session, text(frame)?.to_owned()) })
+}
+
+fn dx_version(session: &Session, name: &str) -> Result<bool> {
+    let reply: Value = serde_json::from_slice(session.welcome.as_bytes())?;
+    Ok(reply["extensions"][name]["version"] == 1)
+}
+
+/// 1 for accepted version 1, 0 for absent or unsupported, negative for invalid input.
+///
+/// # Safety
+/// Use a live session and a NUL-terminated UTF-8 name.
+#[no_mangle]
+pub unsafe extern "C" fn volts_session_supports(
+    session: *const Session,
+    name: *const c_char,
+) -> i32 {
+    ffi(-1, || {
+        let session = unsafe { session.as_ref() }.ok_or("null session")?;
+        Ok(i32::from(dx_version(session, unsafe { text(name)? })?))
+    })
+}
+
+/// Send a read or query command. Read replies in wire order with volts_session_next.
+///
+/// # Safety
+/// The session must be live and exclusive. Input strings must be NUL-terminated UTF-8.
+#[no_mangle]
+pub unsafe extern "C" fn volts_session_read(
+    session: *mut Session,
+    operation: *const c_char,
+    rid: *const c_char,
+    fields_json: *const c_char,
+) -> i32 {
+    ffi(-1, || {
+        let session = unsafe { session.as_mut() }.ok_or("null session")?;
+        let op = unsafe { text(operation)? };
+        let capability = match op {
+            "GET" | "GET_MANY" | "COUNT" | "DESCRIBE_TOPIC" => "dx_read_v1",
+            "QUERY" | "QUERY_NEXT" | "EXPLAIN_QUERY" | "QUERY_CANCEL" => "dx_query_v1",
+            _ => return Err("unknown read operation".into()),
+        };
+        if !dx_version(session, capability)? {
+            return Err("UNSUPPORTED_CAPABILITY".into());
+        }
+        let request_id = unsafe { text(rid)? };
+        let raw = unsafe { text(fields_json)? };
+        if request_id.is_empty() || request_id.len() > 128 {
+            return Err("invalid request ID".into());
+        }
+        let limits = ProtocolLimits::default();
+        if raw.len() > limits.limits.max_frame_bytes {
+            return Err("request too large".into());
+        }
+        let mut body: Value = serde_json::from_str(raw)?;
+        let fields = body.as_object_mut().ok_or("expected a JSON object")?;
+        if fields.contains_key("op") || fields.contains_key("rid") {
+            return Err("op and rid are separate arguments".into());
+        }
+        fields.insert("rid".into(), json!(request_id));
+        fields.insert("op".into(), json!(op));
+        let frame = serde_json::to_string(&body)?;
+        decode_frame(&ProtocolLimits::default(), frame.as_bytes())?;
+        send_validated(session, frame)
+    })
+}
+
+/// Send a primary-key lookup. The row image is available in the matching GET_RESULT.
+///
+/// # Safety
+/// The session must be live and exclusive. Input strings must be NUL-terminated UTF-8.
+#[no_mangle]
+pub unsafe extern "C" fn volts_session_get(
+    session: *mut Session,
+    rid: *const c_char,
+    topic: *const c_char,
+    key: *const c_char,
+) -> i32 {
+    ffi(-1, || {
+        let topic = unsafe { text(topic)? };
+        let key = unsafe { text(key)? };
+        let payload = CString::new(json!({"topic":topic,"key":key}).to_string())?;
+        let status = unsafe { volts_session_read(session, c"GET".as_ptr(), rid, payload.as_ptr()) };
+        Ok(status)
+    })
 }
 
 /// Request current rows and live updates. Collect every `ROWS` frame for
@@ -400,6 +525,23 @@ pub unsafe extern "C" fn volts_session_next(session: *mut Session, out: *mut Fra
 #[cfg(test)]
 mod arena_tests {
     use super::*;
+
+    #[test]
+    fn capacity_failure_reports_error_and_leaves_arena_reusable() {
+        let mut arena = b"previous".to_vec();
+        let rc = ffi(-1, || {
+            reserve_frame(&mut arena, usize::MAX)?;
+            Ok(0)
+        });
+        assert_eq!(rc, -1);
+        assert_eq!(arena, b"previous");
+        assert_eq!(
+            unsafe { text(crate::volts_last_error()).unwrap() },
+            "frame storage unavailable"
+        );
+        reserve_frame(&mut arena, 100).unwrap();
+        assert!(arena.is_empty() && arena.capacity() >= 100);
+    }
 
     #[test]
     fn arena_frame_reuses_storage_without_extra_allocations() {

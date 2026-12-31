@@ -36,7 +36,8 @@ public sealed class VoltsPipelinedSession : IAsyncDisposable, IDisposable
     private readonly byte[] buffer = new byte[16 * 1024];
     private readonly CancellationTokenSource lifetime = new();
     private readonly Task reader;
-    private bool disposed;
+    private volatile bool disposed;
+    private int cleanupStarted;
 
     private sealed class PendingReply
     {
@@ -121,7 +122,7 @@ public sealed class VoltsPipelinedSession : IAsyncDisposable, IDisposable
         ObjectDisposedException.ThrowIf(disposed, this);
         cancellationToken.ThrowIfCancellationRequested();
         using var deadline = Deadline(cancellationToken);
-        string rid = (++sequence).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        string rid = Interlocked.Increment(ref sequence).ToString(System.Globalization.CultureInfo.InvariantCulture);
         request["rid"] = rid;
         var wire = JsonSerializer.SerializeToUtf8Bytes(request);
         await sendLock.WaitAsync(deadline.Token).ConfigureAwait(false);
@@ -138,7 +139,7 @@ public sealed class VoltsPipelinedSession : IAsyncDisposable, IDisposable
             };
             if (!outstanding.TryAdd(rid, pending))
                 throw new IOException("Duplicate request id");
-            outstandingBytes += wire.Length;
+            Interlocked.Add(ref outstandingBytes, wire.Length);
             await socket.SendAsync(wire.AsMemory(), WebSocketMessageType.Text, true, deadline.Token)
                 .ConfigureAwait(false);
             return rid;
@@ -166,7 +167,7 @@ public sealed class VoltsPipelinedSession : IAsyncDisposable, IDisposable
         }
         finally
         {
-            outstanding.TryRemove(rid, out _);
+            ReleasePending(rid);
         }
     }
 
@@ -174,7 +175,7 @@ public sealed class VoltsPipelinedSession : IAsyncDisposable, IDisposable
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         var item = await deliveries.Reader.ReadAsync(cancellationToken).ConfigureAwait(false);
-        deliveryBytes -= item.Bytes;
+        Interlocked.Add(ref deliveryBytes, -item.Bytes);
         try
         {
             return item.Doc.RootElement.Clone();
@@ -188,7 +189,7 @@ public sealed class VoltsPipelinedSession : IAsyncDisposable, IDisposable
     private async Task WaitForCreditAsync(int bytes, CancellationToken cancellationToken)
     {
         while (outstanding.Count >= MaxOutstanding
-               || (outstandingBytes + bytes > MaxOutstandingBytes && outstanding.Count > 0))
+               || (Volatile.Read(ref outstandingBytes) + bytes > MaxOutstandingBytes && outstanding.Count > 0))
         {
             cancellationToken.ThrowIfCancellationRequested();
             await Task.Delay(5, cancellationToken).ConfigureAwait(false);
@@ -229,9 +230,8 @@ public sealed class VoltsPipelinedSession : IAsyncDisposable, IDisposable
                 {
                     var rid = ridProp.GetString()!;
                     var op = opProp.GetString()!;
-                    if (outstanding.TryGetValue(rid, out var pending) && pending.ExpectedOp == op)
+                    if (outstanding.TryGetValue(rid, out var pending) && (pending.ExpectedOp == op || op == "ERROR"))
                     {
-                        outstandingBytes -= pending.WireBytes;
                         JsonElement reply;
                         try
                         {
@@ -249,14 +249,13 @@ public sealed class VoltsPipelinedSession : IAsyncDisposable, IDisposable
                         continue;
                     }
                 }
-                if (deliveryBytes + data.Length > MaxDeliveryBytes)
+                if (Interlocked.Add(ref deliveryBytes, data.Length) > MaxDeliveryBytes)
                 {
                     doc.Dispose();
                     await FailSessionAsync(new IOException("Volts inbox full, resubscribe for a fresh snapshot"))
                         .ConfigureAwait(false);
                     return;
                 }
-                deliveryBytes += data.Length;
                 if (!deliveries.Writer.TryWrite((doc, data.Length)))
                 {
                     doc.Dispose();
@@ -283,7 +282,7 @@ public sealed class VoltsPipelinedSession : IAsyncDisposable, IDisposable
                 "Session closed with unknown outcome for outstanding command", error));
         }
         outstanding.Clear();
-        outstandingBytes = 0;
+        Interlocked.Exchange(ref outstandingBytes, 0);
         deliveries.Writer.TryComplete(error);
         try
         {
@@ -299,7 +298,7 @@ public sealed class VoltsPipelinedSession : IAsyncDisposable, IDisposable
     private void ReleasePending(string rid)
     {
         if (outstanding.TryRemove(rid, out var pending))
-            outstandingBytes -= pending.WireBytes;
+            Interlocked.Add(ref outstandingBytes, -pending.WireBytes);
     }
 
     private async Task<byte[]> ReadMessageAsync(CancellationToken cancellationToken)
@@ -331,7 +330,7 @@ public sealed class VoltsPipelinedSession : IAsyncDisposable, IDisposable
 
     public async ValueTask DisposeAsync()
     {
-        if (disposed) return;
+        if (Interlocked.Exchange(ref cleanupStarted, 1) != 0) return;
         disposed = true;
         lifetime.Cancel();
         foreach (var pending in outstanding.Values)
