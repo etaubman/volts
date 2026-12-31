@@ -1,6 +1,6 @@
 {
-  "utc": "2026-12-31T22:37:03.431396+00:00",
-  "brokerSha256": "b30fe3f8605bf110f9fa4b15dad092bdceae078278d36ac9bec337dcd8ec9f30",
+  "utc": "2026-12-31T23:03:25.239442+00:00",
+  "brokerSha256": "eb83a4d7060de843ccc3b8f4a7d79b3ab12209d4ab159419c5bdea2661e1b727",
   "configuration": {
     "users": 500,
     "seconds": 30,
@@ -9,22 +9,23 @@
     "protected": 20000,
     "market": 50000,
     "max_mib": 3072,
-    "binary": "/tmp/p00-rel-a/release/volts-broker"
+    "binary": "/tmp/p00-main-rel/release/volts-broker"
   },
   "socketsReady": 500,
   "verifiedAtDrain": 0,
   "mixedCounts": {
-    "rxBytes": 5922741,
-    "txBytes": 41881614,
+    "rxBytes": 8886667,
+    "txBytes": 112673135,
     "initialized": 500,
-    "fillsSent": 34063,
-    "quotesSent": 41547,
-    "fillsAck": 31875,
-    "quotesAck": 37451,
-    "quotesBackpressure": 13523
+    "fillsSent": 59376,
+    "quotesSent": 54831,
+    "quotesAck": 50736,
+    "fillsAck": 55281,
+    "fillsBackpressure": 16765,
+    "quotesBackpressure": 16175
   },
-  "peakBrokerKiB": 803344,
-  "expectedCritical": 425796,
+  "peakBrokerKiB": 869656,
+  "expectedCritical": 742208,
   "observedCritical": 0,
   "status": "incomplete",
   "display": {},

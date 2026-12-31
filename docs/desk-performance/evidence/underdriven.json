@@ -3,7 +3,7 @@
   "requestedProtectedPerSec": 20000,
   "seconds": 5,
   "fillsAck": 100000,
-  "fillsIngress": 4317,
+  "fillsIngress": 4963,
   "expectedAcks": 100000,
   "everyTransmittedAckPresent": true,
   "rateGateFailed": true,

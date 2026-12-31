@@ -7,16 +7,16 @@ Ground truth for Desk Performance on this checkout. No broker behavior changed. 
 | Item | Value |
 | --- | --- |
 | Reviewed pin | `8dd456258e3025d7f10b0fee8da3619221057061` |
-| Measurement HEAD | `44cda392085c93c84b308e3783d6ae6e08721391` (roadmap branch; reviewed pin is an ancestor) |
+| Measurement HEAD | `a787056ace52fcea19805c1b659807a992573028` (`origin/main`; reviewed pin is an ancestor) |
 | Remote default | `origin/main` |
-| Merge base with `origin/main` | `8dd456258e3025d7f10b0fee8da3619221057061` |
+| Merge base with `origin/main` | `a787056ace52fcea19805c1b659807a992573028` |
 | rustc | 1.88.0 (`6b00bc388`) |
 | Host | Linux KVM, 4× Intel Xeon, 1 thread/core |
-| Debug broker SHA-256 | `408a6899ffca003c43c52ba815e3cb2d3b82db0bbf4dea463ecdd439e7e63879` |
-| Release broker SHA-256 | `b30fe3f8605bf110f9fa4b15dad092bdceae078278d36ac9bec337dcd8ec9f30` |
+| Debug broker SHA-256 | `efa7b326c1ff4ddfb2443213e21edd2845e173bc871aca333dc732594b236f4d` |
+| Release broker SHA-256 | `eb83a4d7060de843ccc3b8f4a7d79b3ab12209d4ab159419c5bdea2661e1b727` |
 | Untouched T1 SHA-256 | `5534b55045ac60caca164c45059978556df18151904a5bb1d3238b830cbbced2` |
 
-The release broker was built in `/tmp/p00-rel-a`. Debug binaries used the workspace `target/` directory. Source map entry points named in the package were present; `queue_publish` still flushes on topic change, and the DX stream loop still uses a 20 ms interval.
+The release broker was built in `/tmp/p00-main-rel`. Debug binaries used the workspace `target/` directory. Source map entry points named in the package were present; `queue_publish` still flushes on topic change, and the DX stream loop still uses a 20 ms interval.
 
 ## Controls (P00-T2)
 
@@ -24,14 +24,14 @@ The release broker was built in `/tmp/p00-rel-a`. Debug binaries used the worksp
 | --- | --- | --- |
 | `cargo fmt --all -- --check` | P00-T2-FMT | pass |
 | `cargo clippy --workspace --all-targets --locked -- -D warnings` | P00-T2-CLIPPY | pass |
-| `cargo test --workspace --locked` | P00-T2-WS | 1321 passed, 0 failed, 11 ignored |
+| `cargo test --workspace --locked` | P00-T2-WS | 1338 passed, 0 failed, 11 ignored |
 | `cargo test --locked -p volts-broker --test dx_integration` | P00-T2-DX | 51 passed |
 | TypeScript `npm test` | P00-T2-TS | 84 passed |
-| `cargo test --locked -p volts-broker --lib` | P00-T2-LIB | first run: 478 passed, 1 failed, 4 ignored |
+| `cargo test --locked -p volts-broker --lib` | P00-T2-LIB | 487 passed, 0 failed, 4 ignored |
 
 ### Prior failure
 
-`P00-FAIL-WAL-SYNC`: `wal_sync::tests::a_stuck_sync_crosses_the_backstop_and_counts_inline_syncs` failed once with `in_flight: false` and `inline_syncs: 3`. An immediate retry of that test passed. The earlier workspace run had already passed. Treat this as an unresolved flake until a later clean lib run.
+`P00-FAIL-WAL-SYNC`: an earlier lib run on the previous measurement host failed `wal_sync::tests::a_stuck_sync_crosses_the_backstop_and_counts_inline_syncs` once, then passed on retry. The current main-based lib run passed.
 
 ## Identical builds (P00-AC1)
 
@@ -53,21 +53,23 @@ python3 -B scripts/dx_desk_load.py --binary "$CAND" --users 500 --drivers 10 \
 | Exit | 1 |
 | Sockets ready | 500 |
 | Status | incomplete |
-| Fills sent / ACK | 34,063 / 31,875 |
-| Quotes sent / ACK | 41,547 / 37,451 |
-| Quote backpressure events | 13,523 |
+| Fills sent / ACK | 59,376 / 55,281 |
+| Quotes sent / ACK | 54,831 / 50,736 |
+| Fills / quote backpressure events | 16,765 / 16,175 |
 | Requested fills ACK | 600,000 |
-| Peak broker RSS | 803,344 KiB |
+| Peak broker RSS | 869,656 KiB |
 | Display samples | none (drain incomplete) |
 | Result | failed |
 
 Offered 20,000 protected/s and 50,000 quotes/s were not sustained. This trial is overload/under-drive evidence. It is not a freshness measurement.
 
-### Under-driven 100-user full-rate trial (P00-AC2)
+### Under-driven 50-user full-rate trial (P00-AC2)
 
-100 users, 5 s, 20,000 protected/s, 50,000 quotes/s, seed 5031.
+50 users, 5 s, 20,000 protected/s, 50,000 quotes/s, seed 5031.
 
-Fills sent and ACK were both 100,000, matching `20000 × 5`. Fills ingress was 4,317/s, below the script's 95% rate check. The report failed `fills rate or receipt gate` even though every transmitted fill was acknowledged. Evidence: `docs/desk-performance/evidence/underdriven.json`.
+Fills sent and ACK were both 100,000, matching `20000 × 5`. Fills ingress was 4,963/s, below the script's 95% rate check. The report failed `fills rate or receipt gate` even though every transmitted fill was acknowledged. Evidence: `docs/desk-performance/evidence/underdriven.json`.
+
+A 100-user 5 s full-rate trial also failed the rate gate. Fills ACK 76,472 of 80,565 sent. That trial is recorded in `docs/desk-performance/evidence/desk-100-fullrate.json`.
 
 ### Reduced 100-user screen for original freshness
 
@@ -77,16 +79,16 @@ Fills sent and ACK were both 100,000, matching `20000 × 5`. Fills ingress was 4
 | --- | --- |
 | Status | reconciled |
 | Protected expected / observed | 2,500 / 2,500 |
-| Display (changed-only) samples | 4,348 |
-| Display p50 / p99 | 159.935 ms / 903.379 ms |
+| Display (changed-only) samples | 4,347 |
+| Display p50 / p99 | 159.932 ms / 915.982 ms |
 | Critical samples | 400 |
-| Critical p99 | 20.9 ms |
+| Critical p99 | 21.961 ms |
 | Slow cohort | 1% of 100 users, 20 ms sleep per frame in T1 |
 | Result | failed (`display freshness`, p99 > 500 ms) |
 
 T1 paints only when a visible row changed. A frozen screen can add no new display samples. P02 still needs an all-sample freshness oracle.
 
-A 50-user low-rate screen also reconciled and failed display freshness at p99 1,202.042 ms.
+A 50-user low-rate screen also reconciled and failed display freshness at p99 1,202.246 ms.
 
 ## Session counts (P00-AC3)
 

@@ -1,6 +1,6 @@
 {
-  "utc": "2026-12-31T22:38:16.977400+00:00",
-  "brokerSha256": "b30fe3f8605bf110f9fa4b15dad092bdceae078278d36ac9bec337dcd8ec9f30",
+  "utc": "2026-12-31T23:04:06.788442+00:00",
+  "brokerSha256": "eb83a4d7060de843ccc3b8f4a7d79b3ab12209d4ab159419c5bdea2661e1b727",
   "configuration": {
     "users": 50,
     "seconds": 5,
@@ -9,47 +9,47 @@
     "protected": 200,
     "market": 500,
     "max_mib": 3072,
-    "binary": "/tmp/p00-rel-a/release/volts-broker"
+    "binary": "/tmp/p00-main-rel/release/volts-broker"
   },
   "socketsReady": 50,
   "verifiedAtDrain": 50,
   "mixedCounts": {
-    "rxBytes": 14265059,
+    "rxBytes": 14264040,
     "txBytes": 7941240,
     "initialized": 50,
-    "quotesSent": 2500,
     "fillsSent": 1000,
-    "quotesAck": 2500,
+    "quotesSent": 2500,
     "fillsAck": 1000,
+    "quotesAck": 2500,
     "fillsIngress": 200,
     "quotesIngress": 500,
     "moves": 20,
     "denied": 50,
-    "frames": 17628,
-    "rows": 9785,
+    "frames": 17625,
+    "rows": 9784,
     "paints": 900,
     "stale": 5,
     "reconnected": 5,
     "plans": 1,
     "peakViewRows": 120
   },
-  "peakBrokerKiB": 233412,
+  "peakBrokerKiB": 307996,
   "expectedCritical": 1250,
   "observedCritical": 1250,
   "status": "reconciled",
   "display": {
     "samples": 2194,
-    "p50Ms": 159.537,
-    "p99Ms": 1202.042,
-    "p999Ms": 2165.848,
-    "maxMs": 2325.938
+    "p50Ms": 159.91,
+    "p99Ms": 1202.246,
+    "p999Ms": 2167.204,
+    "maxMs": 2327.65
   },
   "sampledCritical": {
     "samples": 200,
-    "p50Ms": 9.613,
-    "p99Ms": 20.467,
-    "p999Ms": 20.63,
-    "maxMs": 20.63
+    "p50Ms": 10.479,
+    "p99Ms": 20.427,
+    "p999Ms": 21.07,
+    "maxMs": 21.07
   },
   "failures": [
     "display freshness"
