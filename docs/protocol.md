@@ -42,8 +42,8 @@ Check `WELCOME.limits` before allocating buffers or submitting work. Typical def
 |---|---|---|
 | `PING` | None | `PONG` |
 | `PUBLISH` | `topic`, `key`, `data` object or `delete:true`. Optional `expectedVersion` as a decimal string. | [Write outcome and local persistence](RECEIPT_LEVELS.md) |
-| `PATCH` | `topic`, `key`, `baseVersion` decimal string, `ops`, optional `expectedVersion` | Check the reply before advancing a local revision. Omitted `expectedVersion` is allowed; blank or non-integer `baseVersion` / `expectedVersion` returns `BAD_SCHEMA`. |
-| `SUBSCRIBE_VIEWPORT` | `subId`, `topic` or `topics[]`, `where`, `sort`, `offset`, `limit`, optional `conflationScope` / `conflationMs` | Sorted window snapshot, then `VIEWPORT_DELTA` on `MOVE_VIEWPORT`. |
+| `PATCH` | `topic`, `key`, `baseVersion` decimal string, `ops`, optional `expectedVersion` | Check the reply before advancing a local revision. Omitted `expectedVersion` is allowed; blank or non-integer `baseVersion` / `expectedVersion` returns `BAD_SCHEMA`. An undecodable operation rejects the whole patch. |
+| `SUBSCRIBE_VIEWPORT` | `subId`, `topic` or `topics[]`, `where`, `orderBy` or `sort`, `offset`, `limit`, optional `conflationScope` / `conflationMs` | Sorted window snapshot, then `VIEWPORT_DELTA` on `MOVE_VIEWPORT`. `orderBy` is `{field, direction}`. `sort` is a documented alias: one `{field, dir}` object or a one-element array of that shape. Raw viewports order by a single key. Unknown fields are rejected. |
 | `MOVE_VIEWPORT` | `subId`, new `offset` and `limit` | Overlap-preserving delta for the same viewport subscription. |
 | `BATCH` | `entries` containing individual publishes with distinct request IDs | Per-entry replies, then `ACK` with `level:"RECEIVED"`. Entries can succeed independently. |
 | `SUBSCRIBE` | `sid`, `topic`, optional `where` and options below | `ACCEPTED`, initial snapshot or replay when requested, then live deliveries |

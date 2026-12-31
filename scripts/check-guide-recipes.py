@@ -231,8 +231,8 @@ def static_checks() -> None:
             # The short use-case recipe must stay read-only.
             if "9101/admin/v1/replication/fence" in text and "9101/admin/v1/replication/promote" in text:
                 fail(f"{label} still chains fence and promote on the short recipe")
-        if '"sort":[{"field":"/sensor"' in text or '"sort": [{"field":"/sensor"' in text:
-            fail(f"{label} still documents viewport sort arrays")
+        if "sort" in text and "silently ignored" in text:
+            fail(f"{label} still documents ignored viewport sort")
         if "data.sensorId" in text and "Publish a document" in text:
             # The publishing contract must not claim sensorId is injected.
             if "Delivered <code>data.sensorId</code> is set from the key" in text:
@@ -368,7 +368,7 @@ def viewport(broker: Broker) -> None:
                 "data": {"sensor": sensor, "status": "ONLINE"},
             }
         )
-    ignored = broker.send(
+    sorted_alias = broker.send(
         {
             "op": "SUBSCRIBE_VIEWPORT",
             "rid": "vp-old",
@@ -381,8 +381,11 @@ def viewport(broker: Broker) -> None:
         },
         ("VIEWPORT_END", "ERROR"),
     )
-    if ignored[-1].get("op") != "VIEWPORT_END":
-        fail(f"legacy sort request was not accepted: {ignored}")
+    if sorted_alias[-1].get("op") != "VIEWPORT_END":
+        fail(f"viewport sort alias was not accepted: {sorted_alias}")
+    sort_keys = [row["key"] for row in sorted_alias[-2]["rows"]]
+    if sort_keys != ["C", "A", "B"]:
+        fail(f"viewport sort returned {sort_keys}")
     events = broker.send(
         {
             "op": "SUBSCRIBE_VIEWPORT",
@@ -421,7 +424,7 @@ def viewport(broker: Broker) -> None:
     )
     if moved[-1].get("op") != "VIEWPORT_DELTA":
         fail(f"MOVE_VIEWPORT failed: {moved}")
-    print("PASS viewport orderBy, descending order, and move")
+    print("PASS viewport orderBy, sort alias, descending order, and move")
 
 
 def views(broker: Broker) -> None:

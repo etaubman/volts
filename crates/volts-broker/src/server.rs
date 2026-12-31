@@ -79,7 +79,9 @@ use crate::topic_registry::TopicRegistry;
 use crate::topic_set::resolve_topics;
 use crate::transport::{TlsReloader, TransportCounters};
 use crate::view_build::activate_live_views;
-use crate::viewport::{global_registry, parse_subscribe_viewport, wire_viewport_delta};
+use crate::viewport::{
+    global_registry, parse_move_viewport_keys, parse_subscribe_viewport, wire_viewport_delta,
+};
 use crate::wire_conflation::{ConflationScope, DEFAULT_REPLACEABLE_FLUSH_MS};
 use crate::ws_io::{
     coalesce_ready_prefix, drain_ready_prefix, socket_write_vectored, EgressWritePlan,
@@ -4603,10 +4605,23 @@ impl Session {
                         return Flow::Continue;
                     }
                 };
-                let parsed_ops: Vec<PatchOp> = ops
-                    .into_iter()
-                    .filter_map(|v| serde_json::from_value(v).ok())
-                    .collect();
+                let mut parsed_ops = Vec::with_capacity(ops.len());
+                for (index, op) in ops.into_iter().enumerate() {
+                    match serde_json::from_value::<PatchOp>(op) {
+                        Ok(parsed) => parsed_ops.push(parsed),
+                        Err(err) => {
+                            let reply = json!({
+                                "op":"ERROR",
+                                "rid": rid,
+                                "code":"BAD_SCHEMA",
+                                "retryable": false,
+                                "message": format!("ops[{index}] is not a valid patch operation: {err}")
+                            });
+                            self.feed_value(&reply).await;
+                            return Flow::Continue;
+                        }
+                    }
+                }
                 if let Some(err) = self
                     .not_leader(&rid)
                     .or_else(|| self.replica_write(&rid))
@@ -5792,6 +5807,11 @@ impl Session {
             .and_then(Value::as_str)
             .unwrap_or("0")
             .to_string();
+        if let Err(message) = parse_move_viewport_keys(&value) {
+            let err = json!({"op":"ERROR","rid":rid,"code":"BAD_SCHEMA","retryable":false,"message":message});
+            self.feed_value(&err).await;
+            return;
+        }
         let sub_id = value
             .get("subId")
             .or_else(|| value.get("sub_id"))
