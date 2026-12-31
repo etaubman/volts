@@ -1,6 +1,6 @@
 # P01 opt-in behavior and observability
 
-Default decisions are in [ADR 0007](../decisions/0007-desk-performance-defaults.md). Every new switch is off. This revision advertises proposed capabilities when an operator enables a switch. It does not emit new data frames.
+Default decisions are in [ADR 0007](../decisions/0007-desk-performance-defaults.md). Every new switch is off. `--multi-topic-publish` still advertises `dx_multi_topic_publish_v1` when enabled. P10 withholds `dx_view_batch_v1` until the batch sender and a real client agree. This revision does not emit new data frames.
 
 ## Flag validation
 

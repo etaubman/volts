@@ -107,6 +107,7 @@ async fn default_and_enabled_idle_sessions_keep_legacy_publish() {
             dx_view_batches: true,
             dx_share_plans: true,
             dx_plan_shadow: true,
+            ..DeskPerformanceConfig::default()
         },
         ..BrokerConfig::default()
     };
@@ -125,7 +126,7 @@ async fn default_and_enabled_idle_sessions_keep_legacy_publish() {
         welcome["extensions"]["dx_multi_topic_publish_v1"]["version"],
         1
     );
-    assert_eq!(welcome["extensions"]["dx_view_batch_v1"]["version"], 1);
+    assert!(welcome["extensions"].get("dx_view_batch_v1").is_none());
     let ack = call(
         &mut idle,
         json!({"op":"PUBLISH","rid":"p2","topic":"events","key":"B","data":{"qty":2}}),

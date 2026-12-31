@@ -1608,7 +1608,7 @@ JSON
 
 ## Negotiated live queries[#](https://volts.ethantaubman.com/#subscriptions/subscriptions-live-query)
 
-Live queries are opt-in. Offer `dx_live_query_v1` and check the welcome. `SUBSCRIBE_QUERY` requires an explicit plan limit. Stage rows until `SNAPSHOT_END` or `QUERY_DIFF_END`. A live query supports up to 4,096 source rows and 4 MiB per view. With `dx_rank_updates_v1`, unchanged rows that only change rank can arrive as `QUERY_DIFF_END.moves`. `FILTER_EXIT` means the row failed the predicate. `WINDOW_EXIT` means it left the limited range. After reconnect, a checkpoint rebuilds membership at a fresh cut. If a frame is missing, discard the staged image and take a new snapshot.
+Live queries are opt-in. Offer `dx_live_query_v1` and check the welcome. `SUBSCRIBE_QUERY` requires an explicit plan limit. Stage rows until `SNAPSHOT_END` or `QUERY_DIFF_END`. A live query supports up to 4,096 source rows and 4 MiB per view. With `dx_rank_updates_v1`, unchanged rows that only change rank can arrive as `QUERY_DIFF_END.moves`. `FILTER_EXIT` means the row failed the predicate. `WINDOW_EXIT` means it left the limited range. After reconnect, a checkpoint rebuilds membership at a fresh cut. If a frame is missing, discard the staged image and take a new snapshot. Latest-state `QUERY_DIFF_BATCH` delivery is specified separately and stays inactive until the broker advertises `dx_view_batch_v1`.
 
 TypeScript
 
