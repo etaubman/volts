@@ -173,6 +173,8 @@ Unsubscribed. The offline sensor remains on the topic.</code></pre></div>
 
 
 
+
+
 <section class="page articlepage" data-key="first-reading" hidden="" id="page-first-reading"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Get started <span>/</span> 03</div>
 <h1 tabindex="-1">Publish and subscribe</h1>
@@ -267,6 +269,8 @@ assert.equal(String(UPSERT.data.value), "54000");</code></pre></div>
 
 
 
+
+
 <section class="page articlepage" data-key="whats-new" hidden="" id="page-whats-new"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Get started</div>
 <h1 tabindex="-1">What's new</h1>
@@ -341,6 +345,8 @@ assert.equal(String(UPSERT.data.value), "54000");</code></pre></div>
 
 
 
+
+
 <section class="page articlepage" data-key="lab" hidden="" id="page-lab"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Get started <span>/</span> 04</div>
 <h1 tabindex="-1">Inspect frames locally</h1>
@@ -376,6 +382,8 @@ assert.equal(String(UPSERT.data.value), "54000");</code></pre></div>
 <p>For a real connection, <a href="#quickstart">start a broker</a> and run <a href="#first-reading">the Node.js client</a>. Use the <a href="#filters">filter builder</a> to change the selected site, status and value threshold.</p></div>
 
 <div class="pager"><a href="#why-volts"><small>← Previous</small>When to use Volts</a><a href="#concepts"><small>Next →</small>Data model</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#lab/lab-three-things-to-try">Three things to try</a><a href="#lab/lab-read-the-trace">Read the trace</a><hr/><a href="#architecture">System map →</a></aside></section>
+
+
 
 
 
@@ -577,6 +585,8 @@ assert.equal(String(UPSERT.data.value), "54000");</code></pre></div>
 
 
 
+
+
 <section class="page articlepage" data-key="use-cases" hidden="" id="page-use-cases"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Use cases</div>
 <h1 tabindex="-1">Use cases</h1>
@@ -609,7 +619,7 @@ await session.subscribe(&quot;desk&quot;, &quot;grid&quot;, &quot;/status = 'ONL
 <h2 id="use-live-grid-limits">Limits<a class="anchor" href="#use-live-grid/use-live-grid-limits">#</a></h2>
 <p>Conflation and <code>drop_newest</code> can skip intermediate values. Volts does not provide a CRDT or operational transform. Timed conflation uses <code>mode:"conflated"</code> or <code>conflationScope:"replaceable_state"</code> as documented in <code>docs/protocol.md</code>.</p>
 <h2 id="use-live-grid-hardware">Suggested hardware<a class="anchor" href="#use-live-grid/use-live-grid-hardware">#</a></h2>
-<div class="tablewrap"><table><thead><tr><th>Item</th><th>Value</th></tr></thead><tbody><tr><td>CPU</td><td>Recorded run used 5 broker workers. Broker CPU was 370% at 1 subscriber and 436% at 10 subscribers. <a href="https://github.com/etaubman/volts/blob/main/docs/operations/subscriber-scaling.md">Scaling protocol</a>. <a href="https://github.com/etaubman/volts/blob/main/docs/operations/wsl2-performance.md">WSL2 results</a>.</td></tr><tr><td>RAM</td><td>Estimate: keys × 512 + subscribers × queue slots × frame bytes. <code>desktop-8g</code> sets 65,536 queue slots. <a href="https://github.com/etaubman/volts/blob/main/crates/volts-model/src/memory_profile.rs#L4">Retention bytes</a>. <a href="https://github.com/etaubman/volts/blob/main/crates/volts-model/src/memory_profile.rs#L59">Queue slots</a>.</td></tr><tr><td>Disk</td><td>Estimate. Volatile unless the grid must survive restart. No IOPS figure is recorded.</td></tr><tr><td>Network</td><td>Estimate. Recorded path was loopback. No NIC figure is recorded.</td></tr></tbody></table></div>
+<div class="tablewrap"><table><thead><tr><th>Item</th><th>Value</th></tr></thead><tbody><tr><td>CPU</td><td>Recorded run used 5 broker workers. Broker CPU was 370% at 1 subscriber and 436% at 10 subscribers. <a href="https://github.com/etaubman/volts/blob/main/docs/operations/subscriber-scaling.md">Scaling protocol</a>. <a href="https://github.com/etaubman/volts/blob/main/docs/operations/wsl2-performance.md">WSL2 results</a>.</td></tr><tr><td>RAM</td><td>Estimate: keys × 512 + subscribers × queue slots × frame bytes. <code>desktop-8g</code> sets 65,536 queue slots. <a href="https://github.com/etaubman/volts/blob/main/crates/volts-model/src/memory_profile.rs#L5">Retention bytes</a>. <a href="https://github.com/etaubman/volts/blob/main/crates/volts-model/src/memory_profile.rs#L59">Queue slots</a>.</td></tr><tr><td>Disk</td><td>Estimate. Volatile unless the grid must survive restart. No IOPS figure is recorded.</td></tr><tr><td>Network</td><td>Estimate. Recorded path was loopback. No NIC figure is recorded.</td></tr></tbody></table></div>
 <p>Full profile: <a href="#sizing/sizing-live-grid">Live grid UI</a>.</p>
 <h2 id="use-live-grid-latency">Latency considerations<a class="anchor" href="#use-live-grid/use-live-grid-latency">#</a></h2>
 <div class="tablewrap"><table><thead><tr><th>Item</th><th>Detail</th></tr></thead><tbody>
@@ -688,7 +698,7 @@ await session.publish(&quot;sensors&quot;, &quot;S-1048&quot;, { status: &quot;O
 <h2 id="use-cache-limits">Limits<a class="anchor" href="#use-cache/use-cache-limits">#</a></h2>
 <p>Volts is not a Redis protocol server. There is no Redis command set, TTL primitive, or Redis cluster mode. Default storage is volatile.</p>
 <h2 id="use-cache-hardware">Suggested hardware<a class="anchor" href="#use-cache/use-cache-hardware">#</a></h2>
-<div class="tablewrap"><table><thead><tr><th>Item</th><th>Value</th></tr></thead><tbody><tr><td>CPU</td><td>Estimate from the volatile scorecard: 1,004,045 writes/s with one reader. <a href="#performance/scorecard">WSL2 scorecard</a>.</td></tr><tr><td>RAM</td><td>Estimate: keys × 512. <a href="https://github.com/etaubman/volts/blob/main/crates/volts-model/src/memory_profile.rs#L4">Retention bytes</a>.</td></tr><tr><td>Disk</td><td>None for a volatile cache. Durable cache: no IOPS figure is recorded. Estimate.</td></tr><tr><td>Network</td><td>Estimate. No service-to-service bandwidth figure is recorded.</td></tr></tbody></table></div>
+<div class="tablewrap"><table><thead><tr><th>Item</th><th>Value</th></tr></thead><tbody><tr><td>CPU</td><td>Estimate from the volatile scorecard: 1,004,045 writes/s with one reader. <a href="#performance/scorecard">WSL2 scorecard</a>.</td></tr><tr><td>RAM</td><td>Estimate: keys × 512. <a href="https://github.com/etaubman/volts/blob/main/crates/volts-model/src/memory_profile.rs#L5">Retention bytes</a>.</td></tr><tr><td>Disk</td><td>None for a volatile cache. Durable cache: no IOPS figure is recorded. Estimate.</td></tr><tr><td>Network</td><td>Estimate. No service-to-service bandwidth figure is recorded.</td></tr></tbody></table></div>
 <p>Full profile: <a href="#sizing/sizing-cache">Shared-state cache</a>.</p>
 <h2 id="use-cache-latency">Latency considerations<a class="anchor" href="#use-cache/use-cache-latency">#</a></h2>
 <div class="tablewrap"><table><thead><tr><th>Item</th><th>Detail</th></tr></thead><tbody>
@@ -796,8 +806,8 @@ await session.publish(&quot;config&quot;, &quot;checkout&quot;, { enabled: true,
 <h2 id="use-config-limits">Limits<a class="anchor" href="#use-config/use-config-limits">#</a></h2>
 <p>Volts does not evaluate flag rules, targeting cohorts, or percentage rollouts. Clients interpret the document.</p>
 <h2 id="use-config-hardware">Suggested hardware<a class="anchor" href="#use-config/use-config-hardware">#</a></h2>
-<div class="tablewrap"><table><thead><tr><th>Item</th><th>Value</th></tr></thead><tbody><tr><td>CPU</td><td>Estimate from the volatile scorecard: 1,004,045 writes/s with one reader. <a href="#performance/scorecard">WSL2 scorecard</a>.</td></tr><tr><td>RAM</td><td>Estimate: keys × 512. <a href="https://github.com/etaubman/volts/blob/main/crates/volts-model/src/memory_profile.rs#L4">Retention bytes</a>.</td></tr><tr><td>Disk</td><td>None for a volatile cache. Durable cache: no IOPS figure is recorded. Estimate.</td></tr><tr><td>Network</td><td>Estimate. No service-to-service bandwidth figure is recorded.</td></tr></tbody></table></div>
-<p>Full profile: <a href="#sizing/sizing-cache">Shared-state cache</a>.</p>
+<div class="tablewrap"><table><thead><tr><th>Item</th><th>Value</th></tr></thead><tbody><tr><td>CPU</td><td>Estimate from the volatile scorecard: 1,004,045 writes/s with one reader. <a href="#performance/scorecard">WSL2 scorecard</a>.</td></tr><tr><td>RAM</td><td>Estimate: keys × 512. <a href="https://github.com/etaubman/volts/blob/main/crates/volts-model/src/memory_profile.rs#L5">Retention bytes</a>.</td></tr><tr><td>Disk</td><td>Use <code>--data-dir</code> if flags must survive restart. No IOPS figure is recorded. Estimate.</td></tr><tr><td>Network</td><td>Estimate. No flag-update bandwidth figure is recorded.</td></tr></tbody></table></div>
+<p>Full profile: <a href="#sizing/sizing-method">Hardware sizing</a>.</p>
 <h2 id="use-config-latency">Latency considerations<a class="anchor" href="#use-config/use-config-latency">#</a></h2>
 <div class="tablewrap"><table><thead><tr><th>Item</th><th>Detail</th></tr></thead><tbody>
 <tr><td>Budget</td><td>Publish-to-subscriber delivery for a flag change. No separate config-path percentile is recorded.</td></tr>
@@ -828,7 +838,7 @@ await session.publish(&quot;config&quot;, &quot;checkout&quot;, { enabled: true,
 <h2 id="use-replay-limits">Limits<a class="anchor" href="#use-replay/use-replay-limits">#</a></h2>
 <p>Volatile brokers lose history on restart. Exact commit-time history requires <code>--exact-history</code>. Replay is not an independent long-term archive.</p>
 <h2 id="use-replay-hardware">Suggested hardware<a class="anchor" href="#use-replay/use-replay-hardware">#</a></h2>
-<div class="tablewrap"><table><thead><tr><th>Item</th><th>Value</th></tr></thead><tbody><tr><td>CPU</td><td>Recorded memory replay 6,008,043 messages/s, or 1,609,616/s with client validation. <a href="https://github.com/etaubman/volts/blob/main/docs/operations/wsl2-performance.md">WSL2 results</a>.</td></tr><tr><td>RAM</td><td>Estimate: retained keys × 512 plus catch-up. <a href="https://github.com/etaubman/volts/blob/main/crates/volts-model/src/memory_profile.rs#L4">Retention bytes</a>.</td></tr><tr><td>Disk</td><td>Journal bytes ≈ writes × (8 + payload). Checkpoint defaults 30 s, 5000 commits, retain 2. <a href="https://github.com/etaubman/volts/blob/main/crates/volts-broker/src/main.rs#L43">Broker CLI</a>. No IOPS figure is recorded.</td></tr><tr><td>Network</td><td>Estimate. Replay rate above is loopback. No WAN figure is recorded.</td></tr></tbody></table></div>
+<div class="tablewrap"><table><thead><tr><th>Item</th><th>Value</th></tr></thead><tbody><tr><td>CPU</td><td>Recorded memory replay 6,008,043 messages/s, or 1,609,616/s with client validation. <a href="https://github.com/etaubman/volts/blob/main/docs/operations/wsl2-performance.md">WSL2 results</a>.</td></tr><tr><td>RAM</td><td>Estimate: retained keys × 512 plus catch-up. <a href="https://github.com/etaubman/volts/blob/main/crates/volts-model/src/memory_profile.rs#L5">Retention bytes</a>.</td></tr><tr><td>Disk</td><td>Journal bytes ≈ writes × (8 + payload). Checkpoint defaults 30 s, 5000 commits, retain 2. <a href="https://github.com/etaubman/volts/blob/main/crates/volts-broker/src/main.rs#L43">Broker CLI</a>. No IOPS figure is recorded.</td></tr><tr><td>Network</td><td>Estimate. Replay rate above is loopback. No WAN figure is recorded.</td></tr></tbody></table></div>
 <p>Full profile: <a href="#sizing/sizing-replay">Event replay with a large journal</a>.</p>
 <h2 id="use-replay-latency">Latency considerations<a class="anchor" href="#use-replay/use-replay-latency">#</a></h2>
 <div class="tablewrap"><table><thead><tr><th>Item</th><th>Detail</th></tr></thead><tbody>
@@ -862,7 +872,7 @@ await session.publish(&quot;docs&quot;, &quot;note-1&quot;, { text: &quot;hello&
 <h2 id="use-collab-limits">Limits<a class="anchor" href="#use-collab/use-collab-limits">#</a></h2>
 <p>Volts does not merge concurrent edits. Last accepted write wins unless the client sends <code>expectedVersion</code> or uses a transaction.</p>
 <h2 id="use-collab-hardware">Suggested hardware<a class="anchor" href="#use-collab/use-collab-hardware">#</a></h2>
-<div class="tablewrap"><table><thead><tr><th>Item</th><th>Value</th></tr></thead><tbody><tr><td>CPU</td><td>Recorded run used 5 broker workers. Broker CPU was 370% at 1 subscriber and 436% at 10 subscribers. <a href="https://github.com/etaubman/volts/blob/main/docs/operations/subscriber-scaling.md">Scaling protocol</a>. <a href="https://github.com/etaubman/volts/blob/main/docs/operations/wsl2-performance.md">WSL2 results</a>.</td></tr><tr><td>RAM</td><td>Estimate: keys × 512 + subscribers × queue slots × frame bytes. <code>desktop-8g</code> sets 65,536 queue slots. <a href="https://github.com/etaubman/volts/blob/main/crates/volts-model/src/memory_profile.rs#L4">Retention bytes</a>. <a href="https://github.com/etaubman/volts/blob/main/crates/volts-model/src/memory_profile.rs#L59">Queue slots</a>.</td></tr><tr><td>Disk</td><td>Estimate. Volatile unless the grid must survive restart. No IOPS figure is recorded.</td></tr><tr><td>Network</td><td>Estimate. Recorded path was loopback. No NIC figure is recorded.</td></tr></tbody></table></div>
+<div class="tablewrap"><table><thead><tr><th>Item</th><th>Value</th></tr></thead><tbody><tr><td>CPU</td><td>Recorded run used 5 broker workers. Broker CPU was 370% at 1 subscriber and 436% at 10 subscribers. <a href="https://github.com/etaubman/volts/blob/main/docs/operations/subscriber-scaling.md">Scaling protocol</a>. <a href="https://github.com/etaubman/volts/blob/main/docs/operations/wsl2-performance.md">WSL2 results</a>.</td></tr><tr><td>RAM</td><td>Estimate: keys × 512 + subscribers × queue slots × frame bytes. <code>desktop-8g</code> sets 65,536 queue slots. <a href="https://github.com/etaubman/volts/blob/main/crates/volts-model/src/memory_profile.rs#L5">Retention bytes</a>. <a href="https://github.com/etaubman/volts/blob/main/crates/volts-model/src/memory_profile.rs#L59">Queue slots</a>.</td></tr><tr><td>Disk</td><td>Estimate. Volatile unless the room must survive restart. No IOPS figure is recorded.</td></tr><tr><td>Network</td><td>Estimate. Recorded path was loopback. No NIC figure is recorded.</td></tr></tbody></table></div>
 <p>Full profile: <a href="#sizing/sizing-live-grid">Live grid UI</a>.</p>
 <h2 id="use-collab-latency">Latency considerations<a class="anchor" href="#use-collab/use-collab-latency">#</a></h2>
 <div class="tablewrap"><table><thead><tr><th>Item</th><th>Detail</th></tr></thead><tbody>
@@ -892,6 +902,8 @@ await session.publish(&quot;docs&quot;, &quot;note-1&quot;, { text: &quot;hello&
 <ol><li><code>curl -fsS http://127.0.0.1:9100/healthz</code></li><li><code>curl -fsS http://127.0.0.1:9100/readyz</code></li><li><code>curl -fsS http://127.0.0.1:9100/metrics</code></li></ol>
 <h2 id="guides-upgrade">Upgrade<a class="anchor" href="#guides/guides-upgrade">#</a></h2>
 <ol><li>Read <a href="https://github.com/etaubman/volts/blob/main/docs/runbooks/upgrade-rollback.md">upgrade-rollback.md</a>.</li><li>After the first transaction, keep a v0.1.4 or later reader.</li></ol></div><div class="pager"><a href="#use-collab"><small>← Previous</small>Collaborative app state</a><a href="#publishing"><small>Next →</small>Publish a document</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#guides/guides-pubsub">Publish and subscribe</a><a href="#guides/guides-queries">Query with the fluent builder</a><a href="#guides/guides-history">Replay from a saved offset</a><a href="#guides/guides-txn">Enable transactions</a><a href="#guides/guides-queues">Claim a job</a><a href="#guides/guides-cluster">Replicate and fail over</a><a href="#guides/guides-operate">Check health</a><a href="#guides/guides-upgrade">Upgrade</a><hr/><a href="#architecture">System map →</a></aside></section>
+
+
 
 
 
@@ -1044,6 +1056,8 @@ await session.publish(&quot;docs&quot;, &quot;note-1&quot;, { text: &quot;hello&
 <p>A completed reading normally stays in the reading topic. Change its status to <code>OFFLINE</code> and let subscribers decide whether it still belongs in their view.</p></div>
 
 <div class="pager"><a href="#guides"><small>← Previous</small>Task recipes</a><a href="#subscriptions"><small>Next →</small>Subscribe with a snapshot</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#publishing/publishing-publish-a-full-reading">Publish a full reading</a><a href="#publishing/publishing-know-which-values-survive-an-update">Know which values survive an update</a><a href="#publishing/publishing-check-a-version-before-writing">Check a version before writing</a><a href="#publishing/publishing-patch-a-supported-field">Patch a supported field</a><a href="#publishing/publishing-retry-a-publish-safely">Retry a publish safely</a><a href="#publishing/publishing-batch-independent-publications">Batch independent publications</a><a href="#publishing/publishing-pipeline-strict-durable-receipts">Pipeline strict durable receipts</a><a href="#publishing/publishing-expire-or-delete-a-record">Expire or delete a record</a><hr/><a href="#architecture">System map →</a></aside></section>
+
+
 
 
 
@@ -1288,6 +1302,8 @@ const stop = top.listen(() =&gt; render(top.read()));</code></pre></div>
 
 
 
+
+
 <section class="page articlepage" data-key="filters" hidden="" id="page-filters"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Messaging <span>/</span> 16</div>
 <h1 tabindex="-1">Subscribe with a filter</h1>
@@ -1477,6 +1493,8 @@ const stop = top.listen(() =&gt; render(top.read()));</code></pre></div>
 
 
 
+
+
 <section class="page articlepage" data-key="query" hidden="" id="page-query"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Guides</div>
 <h1 tabindex="-1">Query with the fluent builder</h1>
@@ -1616,6 +1634,8 @@ console.log((await book.get()).rows);</code></pre></div>
 <p>V20 compares incremental view state with reference scans. A passing case checks the library's calculations. The two-reading exercise separately checks the broker's field mapping and transport.</p></div>
 
 <div class="pager"><a href="#query"><small>← Previous</small>Query with the fluent builder</a><a href="#queues"><small>Next →</small>Claim work from a queue</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#views/views-publish-two-sensors-and-one-security">Publish two sensors and one security</a><a href="#views/views-read-the-grouped-and-joined-output">Read the grouped and joined output</a><a href="#views/views-understand-the-mapping">Understand the mapping</a><a href="#views/views-subscribe-to-the-derived-rows">Subscribe to the derived rows</a><a href="#views/views-run-a-bounded-inspection-query">Run a bounded inspection query</a><a href="#views/views-negotiated-queries">Negotiated application queries</a><a href="#views/views-verify-the-view-implementation">Verify the view implementation</a><hr/><a href="#architecture">System map →</a></aside></section>
+
+
 
 
 
@@ -1786,6 +1806,8 @@ cargo<span class="w"> </span>run<span class="w"> </span>--locked<span class="w">
 
 
 
+
+
 <section class="page articlepage" data-key="reconnect" hidden="" id="page-reconnect"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reliability <span>/</span> 12</div>
 <h1 tabindex="-1">Resume a subscription</h1>
@@ -1900,6 +1922,8 @@ cargo<span class="w"> </span>run<span class="w"> </span>--locked<span class="w">
 <p>The recent window covers 16,384 producer writes per topic. Older sequences at or below a recorded high-water mark can have an unknown outcome. Reconcile the original business operation before issuing another write. The same precaution applies to <code>REPLICATION_TIMEOUT</code> because the primary may already have committed it.</p></div>
 
 <div class="pager"><a href="#queues"><small>← Previous</small>Claim work from a queue</a><a href="#durability"><small>Next →</small>Persist state across restarts</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#reconnect/reconnect-choose-what-you-need-to-recover">Choose what you need to recover</a><a href="#reconnect/reconnect-try-a-disconnect-in-a-disposable-workspace">Try a disconnect in a disposable workspace</a><a href="#reconnect/reconnect-store-a-named-position">Store a named position</a><a href="#reconnect/reconnect-repair-an-active-session">Repair an active session</a><a href="#reconnect/reconnect-manage-pressure-and-gaps">Manage pressure and gaps</a><a href="#reconnect/reconnect-retry-a-write-safely">Retry a write safely</a><hr/><a href="#architecture">System map →</a></aside></section>
+
+
 
 
 
@@ -2059,6 +2083,8 @@ curl<span class="w"> </span>-fsS<span class="w"> </span><span class="s2">"</span
 
 
 
+
+
 <section class="page articlepage" data-key="clustering" hidden="" id="page-clustering"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reliability <span>/</span> 13</div>
 <h1 tabindex="-1">Replicate and fail over</h1>
@@ -2188,6 +2214,8 @@ curl<span class="w"> </span>-fsS<span class="w"> </span>-X<span class="w"> </spa
 </table></div></div>
 
 <div class="pager"><a href="#durability"><small>← Previous</small>Persist state across restarts</a><a href="#examples"><small>Next →</small>Run SDK examples</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#clustering/clustering-choose-the-correct-mechanism">Choose the correct mechanism</a><a href="#clustering/clustering-launch-the-pair">Launch the pair</a><a href="#clustering/clustering-prove-the-transfer">Prove the transfer</a><a href="#clustering/clustering-decide-when-to-acknowledge">Decide when to acknowledge</a><a href="#clustering/clustering-rehearse-a-planned-promotion">Rehearse a planned promotion</a><a href="#clustering/clustering-interpret-refusal-and-fencing">Interpret refusal and fencing</a><hr/><a href="#architecture">System map →</a></aside></section>
+
+
 
 
 
@@ -4351,13 +4379,15 @@ try {
 
 
 
+
+
 <section class="page articlepage" data-key="sdks" hidden="" id="page-sdks"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Developers <span>/</span> 19</div>
 <h1 tabindex="-1">Choose a client</h1>
 <div class="prose"><p class="lead">Each SDK in this checkout speaks JSON over WebSocket for live traffic.</p>
 
 <h2 id="sdks-client-capabilities">Client capabilities<a aria-label="Link to Client capabilities" class="anchor" href="#sdks/sdks-client-capabilities">#</a></h2>
-<p>Choose an SDK to open a complete program. Each language has five examples, including a reading publish, a live reading and a filter exit. The <a href="#examples/javascript-readings">plain JavaScript walkthrough</a> uses the WebSocket API directly. All seven SDKs use JSON over WebSocket for live traffic.</p>
+<p>Choose an SDK to open a complete program. C, C++, Java and C# have five examples. Rust, TypeScript and Python add a query example. The <a href="#examples/javascript-readings">plain JavaScript walkthrough</a> uses the WebSocket API directly. All seven SDKs use JSON over WebSocket for live traffic.</p>
 <nav class="sdk-index" aria-label="Open SDK examples"><a href="#examples/rust-readings">Rust</a><a href="#examples/typescript-readings">TypeScript</a><a href="#examples/python-readings">Python</a><a href="#examples/c-readings">C</a><a href="#examples/cpp-readings">C++</a><a href="#examples/java-readings">Java</a><a href="#examples/csharp-readings">C#</a><a href="#examples/javascript-readings">JavaScript</a></nav>
 <div class="tablewrap"><table><thead><tr><th>Client</th><th>Where to start</th><th>Integration detail</th></tr></thead><tbody><tr><td><a href="#examples/rust-readings">Rust</a></td><td><a href="#examples/rust-pipeline">Pipeline writes</a> and <a href="#examples/rust-replay">resume from an offset</a></td><td>The failover client uses bookmarks. For an initial image of current rows, use a JSON snapshot subscription.</td></tr><tr><td><a href="#examples/typescript-readings">TypeScript</a></td><td><a href="#examples/typescript-snapshot">Maintain a versioned snapshot</a></td><td>Attach a handler before subscribing. The application initiates repairs and reconnects.</td></tr><tr><td><a href="#examples/python-readings">Python</a></td><td><a href="#examples/python-snapshot">Consume a filtered snapshot</a></td><td>Snapshots are collected in memory. Use one reader for live events.</td></tr><tr><td><a href="#examples/c-readings">C</a></td><td><a href="#examples/c-publish">Check a publish receipt</a></td><td>Copy borrowed fields before reading the next frame. Link the native library.</td></tr><tr><td><a href="#examples/cpp-readings">C++</a></td><td><a href="#examples/cpp-replay">Replay a missed change</a></td><td>The C++17 wrapper owns frame data and releases the session on scope exit.</td></tr><tr><td><a href="#examples/java-readings">Java</a></td><td><a href="#examples/java-filter-exit">Watch a filter exit</a></td><td>Use one caller per session and a deadline for each phase.</td></tr><tr><td><a href="#examples/csharp-readings">C#</a></td><td><a href="#examples/csharp-unsubscribe">Stop one subscription</a></td><td>Await each operation and use a cancellation token to bound the exchange.</td></tr></tbody></table></div>
 <p>The <a href="https://github.com/etaubman/volts/blob/main/docs/developer-experience.md#test-private-packages">private package checks</a> compile consumers outside the checkout and read sensors from a temporary broker. The npm and Python run writes <code>smoke.json</code> and a CycloneDX <code>bom.json</code> of the React and websockets runtime versions. The Linux client run writes <code>installs.json</code>. Each report applies only to the packages tested in that run. Release signing, inventories for the other language packages, registry publication and the remaining platform matrix are still open.</p>
@@ -4365,7 +4395,7 @@ try {
 <div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run --list
 ./examples/run python snapshot
 ./examples/run rust all</code></pre></div>
-<p>With every toolchain installed, <code>./examples/run all sensors</code> runs the eight introductions. <code>./examples/run all</code> runs every program on a fresh broker. The <a href="#examples">examples chapter</a> lists the prerequisites and shows the exact source for each command.</p>
+<p>With every toolchain installed, <code>./examples/run all readings</code> runs the eight introductions. <code>./examples/run all</code> runs every program on a fresh broker. The <a href="#examples">examples chapter</a> lists the prerequisites and shows the exact source for each command.</p>
 <h2 id="sdks-run-the-native-conformance-gate">Run the native conformance gate<a aria-label="Link to Run the native conformance gate" class="anchor" href="#sdks/sdks-run-the-native-conformance-gate">#</a></h2>
 <p>Run these commands from the repository root on a Linux development host with Cargo, <code>/usr/bin/cc</code>, a C++17 compiler and Python 3. Keep the default local Cargo target directory. The harness looks for a Linux shared object and places its test executables under <code>target/release</code>.</p>
 <div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo<span class="w"> </span>run<span class="w"> </span>--locked<span class="w"> </span>-p<span class="w"> </span>volts-xtask<span class="w"> </span>--release<span class="w"> </span>--<span class="w"> </span>verify<span class="w"> </span>--id<span class="w"> </span>R6_SDK
@@ -4419,6 +4449,8 @@ mono<span class="w"> </span>target/release/WireConformance.exe</code></pre></div
 
 
 
+
+
 <section class="page articlepage" data-key="typescript" hidden="" id="page-typescript"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Developers <span>/</span> 21</div>
 <h1 tabindex="-1">TypeScript client</h1>
@@ -4450,6 +4482,8 @@ assert.equal(view.rows.get(key)?.version, seed.offset);</code></pre></div>
 </div>
 
 <div class="pager"><a href="#sdks"><small>← Previous</small>Choose a client</a><a href="#rust"><small>Next →</small>Rust client</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#typescript/typescript-build-the-checkout">Build the checkout</a><a href="#typescript/typescript-take-a-snapshot-and-observe-a-change">Take a snapshot and observe a change</a><a href="#typescript/typescript-keep-replies-and-deliveries-separate">Keep replies and deliveries separate</a><a href="#typescript/typescript-build-a-long-lived-view">Build a long-lived view</a><hr/><a href="#architecture">System map →</a></aside></section>
+
+
 
 
 
@@ -4539,6 +4573,8 @@ assert.equal(view.rows.get(key)?.version, seed.offset);</code></pre></div>
 <p><code>PublishAck</code> exposes <code>offset</code> and <code>achieved</code>. The typed helper does not expose the original <code>ACK.level</code>. Use the raw JSON route when the distinction between <code>APPLIED</code>, <code>UNCHANGED</code> and <code>REJECTED</code> is essential.</p></div>
 
 <div class="pager"><a href="#typescript"><small>← Previous</small>TypeScript client</a><a href="#binary"><small>Next →</small>Decode a binary frame</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#rust/rust-choose-the-starting-point">Choose the starting point</a><a href="#rust/rust-run-one-round-trip">Run one round trip</a><a href="#rust/rust-control-outstanding-writes">Control outstanding writes</a><a href="#rust/rust-handle-leadership-changes">Handle leadership changes</a><hr/><a href="#architecture">System map →</a></aside></section>
+
+
 
 
 
@@ -4668,6 +4704,8 @@ JS</code></pre></div>
 <p>Expected output is <code>133 9007199254740993 bin-fixture</code>. For a stream, keep unread input when the decoder requests more bytes. On success consume exactly <code>consumed</code> in TypeScript or <code>header.total_len</code> in Rust. Check your size limit before buffering an advertised length. Reject invalid frames and preserve the error category for diagnosis.</p></div>
 
 <div class="pager"><a href="#rust"><small>← Previous</small>Rust client</a><a href="#tools"><small>Next →</small>Generate fixtures</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#binary/binary-establish-the-transport-boundary">Establish the transport boundary</a><a href="#binary/binary-read-the-first-44-bytes">Read the first 44 bytes</a><a href="#binary/binary-run-the-cross-language-check">Run the cross-language check</a><a href="#binary/binary-inspect-the-bytes-in-node">Inspect the bytes in Node</a><hr/><a href="#architecture">System map →</a></aside></section>
+
+
 
 
 
@@ -4823,6 +4861,8 @@ cargo<span class="w"> </span>run<span class="w"> </span>--locked<span class="w">
 
 
 
+
+
 <section class="page articlepage" data-key="api" hidden="" id="page-api"><article><div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reference</div><h1 tabindex="-1">API reference</h1><div class="prose"><div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>node scripts/generate-api-docs.mjs
 node scripts/verify-api-examples.mjs
 node scripts/check-api-docs.mjs</code></pre></div>
@@ -4854,7 +4894,7 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>flag</td><td><code>--ws-bind</code></td><td>Default 127.0.0.1:9000</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> Process starts with this setting, or exits if validation fails.</p>
 <p><strong>Errors.</strong> Invalid values fail startup or the command.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000</code></pre></div>
 </article><article class="api-item" id="api-cli-admin_bind" data-api-id="cli.admin_bind">
 <p class="api-name"><code>--admin-bind</code></p>
 <p><strong>Signature.</strong> <code>--admin-bind  default 127.0.0.1:9100</code></p>
@@ -4862,7 +4902,7 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>flag</td><td><code>--admin-bind</code></td><td>Default 127.0.0.1:9100</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> Process starts with this setting, or exits if validation fails.</p>
 <p><strong>Errors.</strong> Invalid values fail startup or the command.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --admin-bind</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --admin-bind 127.0.0.1:9100</code></pre></div>
 </article><article class="api-item" id="api-cli-profile" data-api-id="cli.profile">
 <p class="api-name"><code>--profile</code></p>
 <p><strong>Signature.</strong> <code>--profile  default dev</code></p>
@@ -4870,7 +4910,7 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>flag</td><td><code>--profile</code></td><td>Default dev</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> Process starts with this setting, or exits if validation fails.</p>
 <p><strong>Errors.</strong> Invalid values fail startup or the command.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --profile</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --profile dev</code></pre></div>
 </article><article class="api-item" id="api-cli-data_dir" data-api-id="cli.data_dir">
 <p class="api-name"><code>--data-dir</code></p>
 <p><strong>Signature.</strong> <code>--data-dir</code></p>
@@ -4878,7 +4918,7 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>flag</td><td><code>--data-dir</code></td><td>Required or optional</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> Process starts with this setting, or exits if validation fails.</p>
 <p><strong>Errors.</strong> Invalid values fail startup or the command.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --data-dir VALUE</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data</code></pre></div>
 </article><article class="api-item" id="api-cli-cluster_dir" data-api-id="cli.cluster_dir">
 <p class="api-name"><code>--cluster-dir</code></p>
 <p><strong>Signature.</strong> <code>--cluster-dir</code></p>
@@ -4886,39 +4926,39 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>flag</td><td><code>--cluster-dir</code></td><td>Required or optional</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> Process starts with this setting, or exits if validation fails.</p>
 <p><strong>Errors.</strong> Invalid values fail startup or the command.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --cluster-dir VALUE</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --cluster-dir ./volts-cluster</code></pre></div>
 </article><article class="api-item" id="api-cli-cluster_node_id" data-api-id="cli.cluster_node_id">
 <p class="api-name"><code>--cluster-node-id</code></p>
-<p><strong>Signature.</strong> <code>--cluster-node-id  default 1)</code></p>
+<p><strong>Signature.</strong> <code>--cluster-node-id  default 1</code></p>
 <p><strong>Parameters.</strong></p>
-<div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>flag</td><td><code>--cluster-node-id</code></td><td>Default 1)</td></tr></tbody></table></div>
+<div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>flag</td><td><code>--cluster-node-id</code></td><td>Default 1</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> Process starts with this setting, or exits if validation fails.</p>
 <p><strong>Errors.</strong> Invalid values fail startup or the command.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --cluster-node-id</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --cluster-node-id 1</code></pre></div>
 </article><article class="api-item" id="api-cli-checkpoint_interval_secs" data-api-id="cli.checkpoint_interval_secs">
 <p class="api-name"><code>--checkpoint-interval-secs</code></p>
-<p><strong>Signature.</strong> <code>--checkpoint-interval-secs  default 30)</code></p>
+<p><strong>Signature.</strong> <code>--checkpoint-interval-secs  default 30</code></p>
 <p><strong>Parameters.</strong></p>
-<div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>flag</td><td><code>--checkpoint-interval-secs</code></td><td>Default 30)</td></tr></tbody></table></div>
+<div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>flag</td><td><code>--checkpoint-interval-secs</code></td><td>Default 30</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> Process starts with this setting, or exits if validation fails.</p>
 <p><strong>Errors.</strong> Invalid values fail startup or the command.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --checkpoint-interval-secs</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --checkpoint-interval-secs 30</code></pre></div>
 </article><article class="api-item" id="api-cli-checkpoint_every_commits" data-api-id="cli.checkpoint_every_commits">
 <p class="api-name"><code>--checkpoint-every-commits</code></p>
-<p><strong>Signature.</strong> <code>--checkpoint-every-commits  default 5000)</code></p>
+<p><strong>Signature.</strong> <code>--checkpoint-every-commits  default 5000</code></p>
 <p><strong>Parameters.</strong></p>
-<div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>flag</td><td><code>--checkpoint-every-commits</code></td><td>Default 5000)</td></tr></tbody></table></div>
+<div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>flag</td><td><code>--checkpoint-every-commits</code></td><td>Default 5000</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> Process starts with this setting, or exits if validation fails.</p>
 <p><strong>Errors.</strong> Invalid values fail startup or the command.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --checkpoint-every-commits</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --checkpoint-every-commits 5000</code></pre></div>
 </article><article class="api-item" id="api-cli-checkpoint_retain" data-api-id="cli.checkpoint_retain">
 <p class="api-name"><code>--checkpoint-retain</code></p>
-<p><strong>Signature.</strong> <code>--checkpoint-retain  default 2)</code></p>
+<p><strong>Signature.</strong> <code>--checkpoint-retain  default 2</code></p>
 <p><strong>Parameters.</strong></p>
-<div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>flag</td><td><code>--checkpoint-retain</code></td><td>Default 2)</td></tr></tbody></table></div>
+<div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>flag</td><td><code>--checkpoint-retain</code></td><td>Default 2</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> Process starts with this setting, or exits if validation fails.</p>
 <p><strong>Errors.</strong> Invalid values fail startup or the command.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --checkpoint-retain</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --checkpoint-retain 2</code></pre></div>
 </article><article class="api-item" id="api-cli-memory_profile" data-api-id="cli.memory_profile">
 <p class="api-name"><code>--memory-profile</code></p>
 <p><strong>Signature.</strong> <code>--memory-profile</code></p>
@@ -4926,7 +4966,7 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>flag</td><td><code>--memory-profile</code></td><td>Required or optional</td></tr><tr><td>docs</td><td><code>—</code></td><td>High-memory sizing: `desktop-8g` (or set `VOLTS_MEMORY_BUDGET_MB`).</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> Process starts with this setting, or exits if validation fails.</p>
 <p><strong>Errors.</strong> Invalid values fail startup or the command.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --memory-profile VALUE</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --memory-profile desktop-8g</code></pre></div>
 </article><article class="api-item" id="api-cli-replicate_from" data-api-id="cli.replicate_from">
 <p class="api-name"><code>--replicate-from</code></p>
 <p><strong>Signature.</strong> <code>--replicate-from</code></p>
@@ -4934,7 +4974,7 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>flag</td><td><code>--replicate-from</code></td><td>Required or optional</td></tr><tr><td>docs</td><td><code>—</code></td><td>Run as a replica of this primary admin endpoint (`ws://host:port`; or `VOLTS_REPLICATE_FROM`).</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> Process starts with this setting, or exits if validation fails.</p>
 <p><strong>Errors.</strong> Invalid values fail startup or the command.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --replicate-from VALUE</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --replicate-from ws://127.0.0.1:9100</code></pre></div>
 </article><article class="api-item" id="api-cli-promote_after_ms" data-api-id="cli.promote_after_ms">
 <p class="api-name"><code>--promote-after-ms</code></p>
 <p><strong>Signature.</strong> <code>--promote-after-ms</code></p>
@@ -4942,7 +4982,7 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>flag</td><td><code>--promote-after-ms</code></td><td>Required or optional</td></tr><tr><td>docs</td><td><code>—</code></td><td>Promote this replica automatically after the primary has been unreachable this long (or `VOLTS_PROMOTE_AFTER_MS`). Off by default: without a quorum an automatic promotion can split-brain when the primary is only partitioned away.</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> Process starts with this setting, or exits if validation fails.</p>
 <p><strong>Errors.</strong> Invalid values fail startup or the command.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --promote-after-ms VALUE</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --promote-after-ms 5000</code></pre></div>
 </article><article class="api-item" id="api-cli-replication_sync_ack" data-api-id="cli.replication_sync_ack">
 <p class="api-name"><code>--replication-sync-ack</code></p>
 <p><strong>Signature.</strong> <code>--replication-sync-ack</code></p>
@@ -4950,23 +4990,23 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>flag</td><td><code>--replication-sync-ack</code></td><td>Required or optional</td></tr><tr><td>docs</td><td><code>—</code></td><td>Acknowledge durable publishes only after one replica has applied them and written them to its journal file (or `VOLTS_REPLICATION_SYNC_ACK=1`). Neither side has necessarily fsynced yet: the write survives losing either process or machine, not both losing power within the flush interval. Replicas must run with `--data-dir`. Publishes that no replica confirms in time get `REPLICATION_TIMEOUT`. Off by default (asynchronous replication).</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> Process starts with this setting, or exits if validation fails.</p>
 <p><strong>Errors.</strong> Invalid values fail startup or the command.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --replication-sync-ack VALUE</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --replication-sync-ack --data-dir ./volts-data</code></pre></div>
 </article><article class="api-item" id="api-cli-replication_sync_timeout_ms" data-api-id="cli.replication_sync_timeout_ms">
 <p class="api-name"><code>--replication-sync-timeout-ms</code></p>
-<p><strong>Signature.</strong> <code>--replication-sync-timeout-ms  default 1000)</code></p>
+<p><strong>Signature.</strong> <code>--replication-sync-timeout-ms  default 1000</code></p>
 <p><strong>Parameters.</strong></p>
-<div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>flag</td><td><code>--replication-sync-timeout-ms</code></td><td>Default 1000)</td></tr><tr><td>docs</td><td><code>—</code></td><td>How long a sync-ack publish waits for a replica (or `VOLTS_REPLICATION_SYNC_TIMEOUT_MS`).</td></tr></tbody></table></div>
+<div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>flag</td><td><code>--replication-sync-timeout-ms</code></td><td>Default 1000</td></tr><tr><td>docs</td><td><code>—</code></td><td>How long a sync-ack publish waits for a replica (or `VOLTS_REPLICATION_SYNC_TIMEOUT_MS`).</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> Process starts with this setting, or exits if validation fails.</p>
 <p><strong>Errors.</strong> Invalid values fail startup or the command.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --replication-sync-timeout-ms</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --replication-sync-timeout-ms 1000</code></pre></div>
 </article><article class="api-item" id="api-cli-replica_stall_after_ms" data-api-id="cli.replica_stall_after_ms">
 <p class="api-name"><code>--replica-stall-after-ms</code></p>
-<p><strong>Signature.</strong> <code>--replica-stall-after-ms  default 5000)</code></p>
+<p><strong>Signature.</strong> <code>--replica-stall-after-ms  default 5000</code></p>
 <p><strong>Parameters.</strong></p>
-<div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>flag</td><td><code>--replica-stall-after-ms</code></td><td>Default 5000)</td></tr><tr><td>docs</td><td><code>—</code></td><td>Report a connected replica as stalled once it is behind and has acknowledged no progress for this long (or `VOLTS_REPLICA_STALL_AFTER_MS`).</td></tr></tbody></table></div>
+<div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>flag</td><td><code>--replica-stall-after-ms</code></td><td>Default 5000</td></tr><tr><td>docs</td><td><code>—</code></td><td>Report a connected replica as stalled once it is behind and has acknowledged no progress for this long (or `VOLTS_REPLICA_STALL_AFTER_MS`).</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> Process starts with this setting, or exits if validation fails.</p>
 <p><strong>Errors.</strong> Invalid values fail startup or the command.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --replica-stall-after-ms</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --replica-stall-after-ms 5000</code></pre></div>
 </article><article class="api-item" id="api-cli-auth_file" data-api-id="cli.auth_file">
 <p class="api-name"><code>--auth-file</code></p>
 <p><strong>Signature.</strong> <code>--auth-file</code></p>
@@ -4974,7 +5014,7 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>flag</td><td><code>--auth-file</code></td><td>Required or optional</td></tr><tr><td>docs</td><td><code>—</code></td><td>Require token authentication for every session, seeded from this JSON file (`{&quot;principals&quot;: [{&quot;id&quot;, &quot;tenant&quot;, &quot;roles&quot;, &quot;topics&quot;, &quot;tokens&quot;}]}`; or `VOLTS_AUTH_FILE`). With `--data-dir`, later admin changes and revocations persist there and win over the file on restart.</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> Process starts with this setting, or exits if validation fails.</p>
 <p><strong>Errors.</strong> Invalid values fail startup or the command.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --auth-file VALUE</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --auth-file ./auth.json</code></pre></div>
 </article><article class="api-item" id="api-cli-query_indexes" data-api-id="cli.query_indexes">
 <p class="api-name"><code>--query-indexes</code></p>
 <p><strong>Signature.</strong> <code>--query-indexes</code></p>
@@ -4982,7 +5022,7 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>flag</td><td><code>--query-indexes</code></td><td>Required or optional</td></tr><tr><td>docs</td><td><code>—</code></td><td>Read-only operator definitions for per-topic application query indexes.</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> Process starts with this setting, or exits if validation fails.</p>
 <p><strong>Errors.</strong> Invalid values fail startup or the command.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --query-indexes VALUE</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --query-indexes ./indexes.json</code></pre></div>
 </article><article class="api-item" id="api-cli-read_fields" data-api-id="cli.read_fields">
 <p class="api-name"><code>--read-fields</code></p>
 <p><strong>Signature.</strong> <code>--read-fields</code></p>
@@ -4990,7 +5030,7 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>flag</td><td><code>--read-fields</code></td><td>Required or optional</td></tr><tr><td>docs</td><td><code>—</code></td><td>Per-principal field allowlists for application reads, requires application authentication.</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> Process starts with this setting, or exits if validation fails.</p>
 <p><strong>Errors.</strong> Invalid values fail startup or the command.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --read-fields VALUE</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --read-fields ./fields.json --auth-file ./auth.json</code></pre></div>
 </article><article class="api-item" id="api-cli-exact_history" data-api-id="cli.exact_history">
 <p class="api-name"><code>--exact-history</code></p>
 <p><strong>Signature.</strong> <code>--exact-history</code></p>
@@ -4998,7 +5038,7 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>flag</td><td><code>--exact-history</code></td><td>Required or optional</td></tr><tr><td>docs</td><td><code>—</code></td><td>Record exact server commit times for retained offsets eligible for history.</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> Process starts with this setting, or exits if validation fails.</p>
 <p><strong>Errors.</strong> Invalid values fail startup or the command.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --exact-history VALUE</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --exact-history --data-dir ./volts-data</code></pre></div>
 </article><article class="api-item" id="api-cli-transactions" data-api-id="cli.transactions">
 <p class="api-name"><code>--transactions</code></p>
 <p><strong>Signature.</strong> <code>--transactions</code></p>
@@ -5006,7 +5046,7 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>flag</td><td><code>--transactions</code></td><td>Required or optional</td></tr><tr><td>docs</td><td><code>—</code></td><td>Allow local transactions and atomic WAL shipping to upgraded durable replicas.</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> Process starts with this setting, or exits if validation fails.</p>
 <p><strong>Errors.</strong> Invalid values fail startup or the command.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --transactions VALUE</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --transactions --data-dir ./volts-data</code></pre></div>
 </article><article class="api-item" id="api-cli-work_queues" data-api-id="cli.work_queues">
 <p class="api-name"><code>--work-queues</code></p>
 <p><strong>Signature.</strong> <code>--work-queues</code></p>
@@ -5014,7 +5054,7 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>flag</td><td><code>--work-queues</code></td><td>Required or optional</td></tr><tr><td>docs</td><td><code>—</code></td><td>Read operator-declared named queues and their quotas from this JSON file.</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> Process starts with this setting, or exits if validation fails.</p>
 <p><strong>Errors.</strong> Invalid values fail startup or the command.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --work-queues VALUE</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --work-queues ./queues.json --auth-file ./auth.json --data-dir ./volts-data</code></pre></div>
 </article><article class="api-item" id="api-cli-topic_manifest" data-api-id="cli.topic_manifest">
 <p class="api-name"><code>--topic-manifest</code></p>
 <p><strong>Signature.</strong> <code>--topic-manifest</code></p>
@@ -5022,7 +5062,7 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>flag</td><td><code>--topic-manifest</code></td><td>Required or optional</td></tr><tr><td>docs</td><td><code>—</code></td><td>Bind one topic to a manifest, repeat once per topic.</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> Process starts with this setting, or exits if validation fails.</p>
 <p><strong>Errors.</strong> Invalid values fail startup or the command.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --topic-manifest VALUE</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --topic-manifest ./topic.json</code></pre></div>
 </article><article class="api-item" id="api-cli-tls_cert" data-api-id="cli.tls_cert">
 <p class="api-name"><code>--tls-cert</code></p>
 <p><strong>Signature.</strong> <code>--tls-cert</code></p>
@@ -5030,7 +5070,7 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>flag</td><td><code>--tls-cert</code></td><td>Required or optional</td></tr><tr><td>docs</td><td><code>—</code></td><td>PEM certificate chain for TLS on the WebSocket listener (or `VOLTS_TLS_CERT`); reloaded when the file changes or on `POST /admin/v1/tls/reload`.</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> Process starts with this setting, or exits if validation fails.</p>
 <p><strong>Errors.</strong> Invalid values fail startup or the command.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --tls-cert VALUE</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --tls-cert ./cert.pem --tls-key ./key.pem</code></pre></div>
 </article><article class="api-item" id="api-cli-tls_key" data-api-id="cli.tls_key">
 <p class="api-name"><code>--tls-key</code></p>
 <p><strong>Signature.</strong> <code>--tls-key</code></p>
@@ -5038,7 +5078,7 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>flag</td><td><code>--tls-key</code></td><td>Required or optional</td></tr><tr><td>docs</td><td><code>—</code></td><td>PEM private key for `--tls-cert` (or `VOLTS_TLS_KEY`).</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> Process starts with this setting, or exits if validation fails.</p>
 <p><strong>Errors.</strong> Invalid values fail startup or the command.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --tls-key VALUE</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --tls-cert ./cert.pem --tls-key ./key.pem</code></pre></div>
 </article><article class="api-item" id="api-cli-demo" data-api-id="cli.demo">
 <p class="api-name"><code>--demo</code></p>
 <p><strong>Signature.</strong> <code>--demo</code></p>
@@ -5046,15 +5086,15 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>flag</td><td><code>--demo</code></td><td>Required or optional</td></tr><tr><td>docs</td><td><code>—</code></td><td>Seed in-memory AI and td.* topics on the configured WebSocket and admin ports.</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> Process starts with this setting, or exits if validation fails.</p>
 <p><strong>Errors.</strong> Invalid values fail startup or the command.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --demo VALUE</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --demo</code></pre></div>
 </article><article class="api-item" id="api-cli-demo_seed" data-api-id="cli.demo_seed">
 <p class="api-name"><code>--demo-seed</code></p>
-<p><strong>Signature.</strong> <code>--demo-seed  default volts_broker::demo::DemoConfig::DEFAULT_SEED)</code></p>
+<p><strong>Signature.</strong> <code>--demo-seed  default 42</code></p>
 <p><strong>Parameters.</strong></p>
-<div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>flag</td><td><code>--demo-seed</code></td><td>Default volts_broker::demo::DemoConfig::DEFAULT_SEED)</td></tr></tbody></table></div>
+<div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>flag</td><td><code>--demo-seed</code></td><td>Default 42</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> Process starts with this setting, or exits if validation fails.</p>
 <p><strong>Errors.</strong> Invalid values fail startup or the command.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --demo-seed</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --demo --demo-seed 42</code></pre></div>
 </article><h2 id="api-cli-command">CLI commands<a aria-label="Link to CLI commands" class="anchor" href="#api/api-cli-command">#</a></h2><article class="api-item" id="api-cli-cmd-Data" data-api-id="cli-cmd.Data">
 <p class="api-name"><code>Data</code></p>
 <p><strong>Signature.</strong> <code>volts-cli data</code></p>
@@ -5062,7 +5102,7 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>name</td><td><code>Data</code></td><td>See the signature</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> Command output on stdout, or a nonzero exit.</p>
 <p><strong>Errors.</strong> Invalid values fail startup or the command.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-cli -- data</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-cli -- data '{&quot;op&quot;:&quot;GET&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;key&quot;:&quot;S-1048&quot;}'</code></pre></div>
 </article><article class="api-item" id="api-cli-cmd-Topics" data-api-id="cli-cmd.Topics">
 <p class="api-name"><code>Topics</code></p>
 <p><strong>Signature.</strong> <code>volts-cli topics</code></p>
@@ -5078,7 +5118,7 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>name</td><td><code>Explain</code></td><td>See the signature</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> Command output on stdout, or a nonzero exit.</p>
 <p><strong>Errors.</strong> Invalid values fail startup or the command.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-cli -- explain</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-cli -- explain --demo &quot;SELECT key FROM sensors&quot;</code></pre></div>
 </article><article class="api-item" id="api-cli-cmd-Query" data-api-id="cli-cmd.Query">
 <p class="api-name"><code>Query</code></p>
 <p><strong>Signature.</strong> <code>volts-cli query</code></p>
@@ -5086,7 +5126,7 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>name</td><td><code>Query</code></td><td>See the signature</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> Command output on stdout, or a nonzero exit.</p>
 <p><strong>Errors.</strong> Invalid values fail startup or the command.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-cli -- query</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-cli -- query --demo &quot;SELECT key FROM sensors&quot;</code></pre></div>
 </article><article class="api-item" id="api-cli-cmd-Export" data-api-id="cli-cmd.Export">
 <p class="api-name"><code>Export</code></p>
 <p><strong>Signature.</strong> <code>volts-cli export</code></p>
@@ -5094,7 +5134,7 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>name</td><td><code>Export</code></td><td>See the signature</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> Command output on stdout, or a nonzero exit.</p>
 <p><strong>Errors.</strong> Invalid values fail startup or the command.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-cli -- export</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-cli -- export --demo --format arrow --out /tmp/volts-export.arrow 1</code></pre></div>
 </article><article class="api-item" id="api-cli-cmd-Extensions" data-api-id="cli-cmd.Extensions">
 <p class="api-name"><code>Extensions</code></p>
 <p><strong>Signature.</strong> <code>volts-cli extensions</code></p>
@@ -5105,12 +5145,12 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-cli -- extensions</code></pre></div>
 </article><article class="api-item" id="api-cli-cmd-PolicyCheck" data-api-id="cli-cmd.PolicyCheck">
 <p class="api-name"><code>PolicyCheck</code></p>
-<p><strong>Signature.</strong> <code>volts-cli policycheck</code></p>
+<p><strong>Signature.</strong> <code>volts-cli policy-check</code></p>
 <p><strong>Parameters.</strong></p>
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>name</td><td><code>PolicyCheck</code></td><td>See the signature</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> Command output on stdout, or a nonzero exit.</p>
 <p><strong>Errors.</strong> Invalid values fail startup or the command.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-cli -- policycheck</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-cli -- policy-check --demo --tenant tenant-a</code></pre></div>
 </article><h2 id="api-wire-op">Wire operations<a aria-label="Link to Wire operations" class="anchor" href="#api/api-wire-op">#</a></h2><article class="api-item" id="api-wire-ACCEPTED" data-api-id="wire.ACCEPTED">
 <p class="api-name"><code>ACCEPTED</code></p>
 <p><strong>Signature.</strong> <code>op: &quot;ACCEPTED&quot;</code></p>
@@ -5822,7 +5862,7 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>method</td><td><code>POST</code></td><td>HTTP method</td></tr><tr><td>path</td><td><code>/admin/v1/generation/bump</code></td><td>Admin listener path</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> HTTP response from the admin listener.</p>
 <p><strong>Errors.</strong> HTTP 401 when an admin token is required and missing.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS http://127.0.0.1:9100/admin/v1/generation/bump</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS -X POST http://127.0.0.1:9100/admin/v1/generation/bump</code></pre></div>
 </article><article class="api-item" id="api-http-GET-_admin_v1_policy" data-api-id="http.GET._admin_v1_policy">
 <p class="api-name"><code>GET /admin/v1/policy</code></p>
 <p><strong>Signature.</strong> <code>GET /admin/v1/policy</code></p>
@@ -5926,7 +5966,7 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>method</td><td><code>POST</code></td><td>HTTP method</td></tr><tr><td>path</td><td><code>/admin/v1/auth/principals</code></td><td>Admin listener path</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> HTTP response from the admin listener.</p>
 <p><strong>Errors.</strong> HTTP 401 when an admin token is required and missing.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS http://127.0.0.1:9100/admin/v1/auth/principals</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS -X POST http://127.0.0.1:9100/admin/v1/auth/principals</code></pre></div>
 </article><article class="api-item" id="api-http-POST-_admin_v1_auth_revoke" data-api-id="http.POST._admin_v1_auth_revoke">
 <p class="api-name"><code>POST /admin/v1/auth/revoke</code></p>
 <p><strong>Signature.</strong> <code>POST /admin/v1/auth/revoke</code></p>
@@ -5934,7 +5974,7 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>method</td><td><code>POST</code></td><td>HTTP method</td></tr><tr><td>path</td><td><code>/admin/v1/auth/revoke</code></td><td>Admin listener path</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> HTTP response from the admin listener.</p>
 <p><strong>Errors.</strong> HTTP 401 when an admin token is required and missing.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS http://127.0.0.1:9100/admin/v1/auth/revoke</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS -X POST http://127.0.0.1:9100/admin/v1/auth/revoke</code></pre></div>
 </article><article class="api-item" id="api-http-POST-_admin_v1_auth_reload" data-api-id="http.POST._admin_v1_auth_reload">
 <p class="api-name"><code>POST /admin/v1/auth/reload</code></p>
 <p><strong>Signature.</strong> <code>POST /admin/v1/auth/reload</code></p>
@@ -5942,7 +5982,7 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>method</td><td><code>POST</code></td><td>HTTP method</td></tr><tr><td>path</td><td><code>/admin/v1/auth/reload</code></td><td>Admin listener path</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> HTTP response from the admin listener.</p>
 <p><strong>Errors.</strong> HTTP 401 when an admin token is required and missing.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS http://127.0.0.1:9100/admin/v1/auth/reload</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS -X POST http://127.0.0.1:9100/admin/v1/auth/reload</code></pre></div>
 </article><article class="api-item" id="api-http-GET-_admin_v1_tls" data-api-id="http.GET._admin_v1_tls">
 <p class="api-name"><code>GET /admin/v1/tls</code></p>
 <p><strong>Signature.</strong> <code>GET /admin/v1/tls</code></p>
@@ -5958,7 +5998,7 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>method</td><td><code>POST</code></td><td>HTTP method</td></tr><tr><td>path</td><td><code>/admin/v1/tls/reload</code></td><td>Admin listener path</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> HTTP response from the admin listener.</p>
 <p><strong>Errors.</strong> HTTP 401 when an admin token is required and missing.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS http://127.0.0.1:9100/admin/v1/tls/reload</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS -X POST http://127.0.0.1:9100/admin/v1/tls/reload</code></pre></div>
 </article><article class="api-item" id="api-http-GET-_admin_v1_replication" data-api-id="http.GET._admin_v1_replication">
 <p class="api-name"><code>GET /admin/v1/replication</code></p>
 <p><strong>Signature.</strong> <code>GET /admin/v1/replication</code></p>
@@ -5974,7 +6014,7 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>method</td><td><code>POST</code></td><td>HTTP method</td></tr><tr><td>path</td><td><code>/admin/v1/replication/promote</code></td><td>Admin listener path</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> HTTP response from the admin listener.</p>
 <p><strong>Errors.</strong> HTTP 401 when an admin token is required and missing.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS http://127.0.0.1:9100/admin/v1/replication/promote</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS -X POST http://127.0.0.1:9100/admin/v1/replication/promote</code></pre></div>
 </article><article class="api-item" id="api-http-POST-_admin_v1_replication_fence" data-api-id="http.POST._admin_v1_replication_fence">
 <p class="api-name"><code>POST /admin/v1/replication/fence</code></p>
 <p><strong>Signature.</strong> <code>POST /admin/v1/replication/fence</code></p>
@@ -5982,7 +6022,7 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>method</td><td><code>POST</code></td><td>HTTP method</td></tr><tr><td>path</td><td><code>/admin/v1/replication/fence</code></td><td>Admin listener path</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> HTTP response from the admin listener.</p>
 <p><strong>Errors.</strong> HTTP 401 when an admin token is required and missing.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS http://127.0.0.1:9100/admin/v1/replication/fence</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS -X POST http://127.0.0.1:9100/admin/v1/replication/fence</code></pre></div>
 </article><article class="api-item" id="api-http-GET-_replication_v1_stream" data-api-id="http.GET._replication_v1_stream">
 <p class="api-name"><code>GET /replication/v1/stream</code></p>
 <p><strong>Signature.</strong> <code>GET /replication/v1/stream</code></p>
@@ -6022,7 +6062,7 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>method</td><td><code>POST</code></td><td>HTTP method</td></tr><tr><td>path</td><td><code>/admin/v1/sql</code></td><td>Admin listener path</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> HTTP response from the admin listener.</p>
 <p><strong>Errors.</strong> HTTP 401 when an admin token is required and missing.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS http://127.0.0.1:9100/admin/v1/sql</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS -X POST http://127.0.0.1:9100/admin/v1/sql</code></pre></div>
 </article><article class="api-item" id="api-http-POST-_admin_v1_disk-pressure" data-api-id="http.POST._admin_v1_disk-pressure">
 <p class="api-name"><code>POST /admin/v1/disk-pressure</code></p>
 <p><strong>Signature.</strong> <code>POST /admin/v1/disk-pressure</code></p>
@@ -6030,7 +6070,7 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>method</td><td><code>POST</code></td><td>HTTP method</td></tr><tr><td>path</td><td><code>/admin/v1/disk-pressure</code></td><td>Admin listener path</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> HTTP response from the admin listener.</p>
 <p><strong>Errors.</strong> HTTP 401 when an admin token is required and missing.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS http://127.0.0.1:9100/admin/v1/disk-pressure</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS -X POST http://127.0.0.1:9100/admin/v1/disk-pressure</code></pre></div>
 </article><article class="api-item" id="api-http-GET-_admin_v1_safety" data-api-id="http.GET._admin_v1_safety">
 <p class="api-name"><code>GET /admin/v1/safety</code></p>
 <p><strong>Signature.</strong> <code>GET /admin/v1/safety</code></p>
@@ -6046,7 +6086,7 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>method</td><td><code>POST</code></td><td>HTTP method</td></tr><tr><td>path</td><td><code>/admin/v1/demo/reset</code></td><td>Admin listener path</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> HTTP response from the admin listener.</p>
 <p><strong>Errors.</strong> HTTP 401 when an admin token is required and missing.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS http://127.0.0.1:9100/admin/v1/demo/reset</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS -X POST http://127.0.0.1:9100/admin/v1/demo/reset</code></pre></div>
 </article><article class="api-item" id="api-http-POST-_admin_v1_demo_reset_demo" data-api-id="http.POST._admin_v1_demo_reset_demo">
 <p class="api-name"><code>POST /admin/v1/demo/reset_demo</code></p>
 <p><strong>Signature.</strong> <code>POST /admin/v1/demo/reset_demo</code></p>
@@ -6054,7 +6094,7 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>method</td><td><code>POST</code></td><td>HTTP method</td></tr><tr><td>path</td><td><code>/admin/v1/demo/reset_demo</code></td><td>Admin listener path</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> HTTP response from the admin listener.</p>
 <p><strong>Errors.</strong> HTTP 401 when an admin token is required and missing.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS http://127.0.0.1:9100/admin/v1/demo/reset_demo</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS -X POST http://127.0.0.1:9100/admin/v1/demo/reset_demo</code></pre></div>
 </article><article class="api-item" id="api-http-POST-_admin_v1_demo_chaos_drill" data-api-id="http.POST._admin_v1_demo_chaos_drill">
 <p class="api-name"><code>POST /admin/v1/demo/chaos_drill</code></p>
 <p><strong>Signature.</strong> <code>POST /admin/v1/demo/chaos_drill</code></p>
@@ -6062,7 +6102,7 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>method</td><td><code>POST</code></td><td>HTTP method</td></tr><tr><td>path</td><td><code>/admin/v1/demo/chaos_drill</code></td><td>Admin listener path</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> HTTP response from the admin listener.</p>
 <p><strong>Errors.</strong> HTTP 401 when an admin token is required and missing.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS http://127.0.0.1:9100/admin/v1/demo/chaos_drill</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS -X POST http://127.0.0.1:9100/admin/v1/demo/chaos_drill</code></pre></div>
 </article><article class="api-item" id="api-http-GET-_admin_v1_demo_telemetry" data-api-id="http.GET._admin_v1_demo_telemetry">
 <p class="api-name"><code>GET /admin/v1/demo/telemetry</code></p>
 <p><strong>Signature.</strong> <code>GET /admin/v1/demo/telemetry</code></p>
@@ -9185,6 +9225,8 @@ node scripts/check-api-docs.mjs</code></pre></div>
 
 
 
+
+
 <section class="page articlepage" data-key="query-builders" hidden="" id="page-query-builders"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> API reference</div>
 <h1 tabindex="-1">Query builders</h1>
@@ -9448,6 +9490,8 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <p>For a controlled shutdown stop new writes, settle outstanding requests, save the last safely applied positions, and then end the session. Closing a socket alone cannot establish the outcome of in-flight writes.</p></div>
 
 <div class="pager"><a href="#query-builders"><small>← Previous</small>Query builders</a><a href="#http"><small>Next →</small>HTTP endpoints</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#wire/wire-open-a-session">Open a session</a><a href="#wire/wire-client-commands">Client commands</a><a href="#wire/wire-subscription-options">Subscription options</a><a href="#wire/wire-read-a-complete-stream">Read a complete stream</a><a href="#wire/wire-negotiated-limits">Negotiated limits</a><a href="#wire/wire-negotiated-commands">Negotiated application commands</a><a href="#wire/wire-commands-to-avoid-assuming">Commands to avoid assuming</a><a href="#wire/wire-close-a-session">Close a session</a><hr/><a href="#architecture">System map →</a></aside></section>
+
+
 
 
 
@@ -9812,6 +9856,8 @@ node scripts/check-api-docs.mjs</code></pre></div>
 
 
 
+
+
 <section class="page articlepage" data-key="errors" hidden="" id="page-errors"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reference <span>/</span> 33</div>
 <h1 tabindex="-1">Error codes</h1>
@@ -9887,6 +9933,8 @@ node scripts/check-api-docs.mjs</code></pre></div>
 
 
 
+
+
 <section class="page articlepage" data-key="architecture" hidden="" id="page-architecture"><article><div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Architecture <span>/</span> 06</div><h1 tabindex="-1">System map</h1><div class="prose"><p class="lead">One broker process owns topics. Clients use the JSON WebSocket. Operators use the admin HTTP listener.</p><h2 id="system-map">System map<a class="anchor" aria-label="Link to system map" href="#architecture/system-map">#</a></h2><div aria-label="Volts system map" class="system-map" role="group">
 <div class="map-head"><span class="caps">Trace a path</span><span>Choose a component for details</span></div>
 <div class="map-modes" role="group" aria-label="System path"><button data-route="publish" aria-pressed="true">Publish</button><button data-route="subscribe" aria-pressed="false">Subscribe</button><button data-route="storage" aria-pressed="false">Journal</button><button data-route="replica" aria-pressed="false">Replicate</button></div>
@@ -9915,6 +9963,8 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <blockquote><p>The ports shown are local development defaults. This guide is a static site. It opens no connection to a broker. The Operations Console is a separate application.</p></blockquote>
 <h2 id="architecture-next">Follow a request<a aria-label="Link to Follow a request" class="anchor" href="#architecture/architecture-next">#</a></h2>
 <p>Read <a href="#write-path">Inside a publish</a> to see how concurrent requests reach one ordered topic. Continue to <a href="#read-path">Snapshots and fan-out</a> for the handover from initial state to live changes. Use <a href="#recovery">Storage and failover</a> to decide what can be recovered after a failure.</p></div><div class="pager"><a href="#errors"><small>← Previous</small>Error codes</a><a href="#write-path"><small>Next →</small>Write path</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#architecture/system-map">System map</a><a href="#architecture/architecture-readers">Snapshot and two subscribers</a><a href="#architecture/architecture-state">Who owns the state?</a><a href="#architecture/architecture-interfaces">Two listeners, one runtime</a><a href="#architecture/architecture-next">Follow a request</a><hr/><a href="#architecture">System map →</a></aside></section>
+
+
 
 
 
@@ -9986,6 +10036,8 @@ node scripts/check-api-docs.mjs</code></pre></div>
 
 
 
+
+
 <section class="page articlepage" data-key="read-path" hidden="" id="page-read-path"><article><div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Architecture <span>/</span> 08</div><h1 tabindex="-1">Read and subscription path</h1><div class="prose"><p class="lead">A snapshot records a cut, then later changes follow on the same subscription.</p>
 <h2 id="read-path-cut">What happens during a snapshot<a aria-label="Link to What happens during a snapshot" class="anchor" href="#read-path/read-path-cut">#</a></h2>
 <p>A reader selects <code>S-1048</code> while it is <code>ONLINE</code>. The topic is at offset 41. Publishers continue to write while the broker scans. Step through the example to compare the current row, the initial snapshot and what the reader is allowed to display.</p><section aria-label="Snapshot handover example" class="cut-demo"><div class="cut-top"><span class="caps">S-1048   /   Cut 41</span><span id="cut-counter" aria-live="polite">1 / 7</span></div>
@@ -10009,6 +10061,8 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <p>Negotiated application reads, queries and live views are documented on <a href="#wire/wire-negotiated-commands">WebSocket commands</a>, <a href="#sdks/sdks-negotiated-clients">Choose a client</a> and <a href="#views/views-negotiated-queries">Views, joins and SQL</a>. Those commands are opt-in. A legacy session that omits the extension root still uses the v1 snapshot and stream path described on this page.</p>
 <div class="tablewrap" tabindex="0"><table><thead><tr><th scope="col">Read path</th><th scope="col">How it is built</th><th scope="col">Interpretation</th></tr></thead><tbody><tr><td>Subscription snapshot</td><td>A cut plus protection for keys that change during the scan.</td><td>Use the completed image as a starting point for a live cache.</td></tr><tr><td>Admin SOW or SQL</td><td>Key-ordered pages can examine up to 4,096 keys per read-lock hold. The operation can yield between pages.</td><td>The first committed offset marks the start. Later pages can observe subsequent mutations.</td></tr><tr><td>Grouped view</td><td>The built-in grouping aggregates reading threshold by site and currency. Startup or admin activation can build 256 rows per write-lock hold.</td><td>Keys already scanned must update their group if they change. Keys still ahead of the scan contribute when visited.</td></tr><tr><td>Joined view</td><td>A separate stream of reference changes updates security fields on matching sensors. A reader that falls behind can require a full refresh.</td><td>Check the stale flag and source and publication watermarks. The admin sample can contain fewer rows than the total.</td></tr><tr><td>Negotiated <code>GET</code> / <code>QUERY</code></td><td>An authorized application session that negotiated the matching extension reads at one committed cut.</td><td>Requires <code>dx_extensions_v1</code> plus the specific capability. Not qualified for production load in this checkout.</td></tr></tbody></table></div>
 <p>A first view request can activate maintenance that later writes must pay for. A direct first view subscription can complete outstanding build work synchronously. Measure startup, first query and steady-state updates separately. See <a href="#views">Views, joins and SQL</a> for a two-reading exercise.</p></div><div class="pager"><a href="#write-path"><small>← Previous</small>Write path</a><a href="#architecture-detail"><small>Next →</small>Architecture deep dive</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#read-path/read-path-cut">What happens during a snapshot</a><a href="#read-path/read-path-scan">How the broker preserves the cut</a><a href="#read-path/read-path-route">How one write reaches many readers</a><a href="#read-path/read-path-pressure">Where a slow reader creates pressure</a><a href="#read-path/read-path-reads">Why two reads can disagree</a><hr/><a href="#architecture">System map →</a></aside></section>
+
+
 
 
 
@@ -10110,7 +10164,7 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <tr><td>header_crc</td><td>4</td><td>CRC32C of header with CRC bytes zeroed</td></tr>
 <tr><td>Record</td><td>4 + payload + 4</td><td><code>wrap_record</code>: LE length, payload, CRC32C</td></tr>
 </tbody></table></div>
-<p>Default segment size <code>DEFAULT_SEGMENT_BYTES = 256 MiB</code>. Checkpoint writes the store at the committed offset and prunes older cuts (<code>DurablePartition::checkpoint</code>). Compaction deletes sealed segments behind the retain floor (<code>compact_sealed_segments</code>). Defaults: <code>--checkpoint-interval-secs 30</code>, <code>--checkpoint-every-commits 5000</code>, <code>--checkpoint-retain 2</code>.</p>
+<p>Broker journal segments roll at 8 MiB. Source: <code>crates/volts-storage/src/journal.rs</code> and memory-profile <code>wal_segment_bytes</code>. <code>DEFAULT_SEGMENT_BYTES</code> in <code>format.rs</code> is 256 MiB and is not the broker default. Checkpoint writes the store at the committed offset and prunes older cuts (<code>DurablePartition::checkpoint</code>). Compaction deletes sealed segments behind the retain floor (<code>compact_sealed_segments</code>). Defaults: <code>--checkpoint-interval-secs 30</code>, <code>--checkpoint-every-commits 5000</code>, <code>--checkpoint-retain 2</code>.</p>
 <h2 id="arch-wire">Wire framing<a class="anchor" href="#architecture-detail/arch-wire">#</a></h2>
 <p>Live clients use one JSON object per WebSocket text frame, subprotocol <code>flux.json.v1</code>. Limits from <code>Limits::default_r1()</code>: max frame 1,048,576 bytes, payload 262,144, batch 256, nesting 32, subscriptions 128.</p>
 <div class="tablewrap"><table><thead><tr><th>Offset</th><th>Size</th><th>Field</th></tr></thead><tbody>
@@ -10214,6 +10268,8 @@ node scripts/check-api-docs.mjs</code></pre></div>
 
 
 
+
+
 <section class="page articlepage" data-key="latency" hidden="" id="page-latency"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Architecture</div>
 <h1 tabindex="-1">Latency</h1>
@@ -10237,7 +10293,7 @@ target/release/volts_stress_bench --scenarios 'ramp.volatile.1sub' --subs 1 --mo
 <tr><td>Replication ack</td><td>Async replication is the default. <code>--replication-sync-ack</code> waits up to <code>--replication-sync-timeout-ms</code> (default 1000) for one replica journal write. <a href="https://github.com/etaubman/volts/blob/main/crates/volts-broker/src/main.rs#L70">Broker CLI</a>. No sync-versus-async latency figure is published.</td></tr>
 <tr><td>Fan-out</td><td>Ten readers at 200,000 writes/s delivered 2,000,000 updates/s. <a href="#why-volts">When to use Volts</a>. Median p99 rose from 124 µs to 256 µs. <a href="#performance/scaling">Subscriber scaling</a>.</td></tr>
 <tr><td>Conflation</td><td>A conflated subscriber can skip intermediate values. No conflation latency percentile is published.</td></tr>
-<tr><td>Backpressure</td><td>The publisher window sweep cut median p99 from 93.478 ms at limit 2,048 to 7.393 ms at limit 128. That archive is a separate Windows run. See <a href="#performance">Performance</a>.</td></tr>
+<tr><td>Backpressure</td><td>The publisher window sweep cut median p99 from 93.478 ms at limit 2,048 to 7.556 ms at limit 128. That archive is a separate Windows run. See <a href="#performance">Performance</a>.</td></tr>
 <tr><td>Subscriber decode</td><td>Replay with client validation was 1,609,616 messages/s, versus 6,008,043/s through the end marker. <a href="https://github.com/etaubman/volts/blob/main/docs/operations/wsl2-performance.md">WSL2 results</a>. That is throughput, not a decode percentile.</td></tr>
 </tbody></table></div>
 <h2 id="latency-scale">Document size and subscriber count<a class="anchor" href="#latency/latency-scale">#</a></h2>
@@ -10292,6 +10348,8 @@ target/release/volts_stress_bench --scenarios 'ramp.volatile.1sub' --subs 1 --mo
 
 
 
+
+
 <section class="page articlepage" data-key="recovery" hidden="" id="page-recovery"><article><div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reliability <span>/</span> 10</div><h1 tabindex="-1">Storage and recovery</h1><div class="prose"><p class="lead">Restart recovery, subscriber reconnect and replica promotion use different positions.</p>
 <h2 id="recovery-positions">Which position matters?<a aria-label="Link to Which position matters?" class="anchor" href="#recovery/recovery-positions">#</a></h2>
 <p>An reading reaches offset 50. The broker, operating system, replica and reader can all be at different points. Record both the topic and generation with the offset. A higher number on another topic says nothing about this one.</p>
@@ -10319,6 +10377,8 @@ target/release/volts_stress_bench --scenarios 'ramp.volatile.1sub' --subs 1 --mo
 <li><strong>Verify the new history.</strong> Promotion persists a higher leadership epoch and topic start positions. Verify the client-facing role and epoch. Reconcile any missing writes before reopening traffic.</li>
 <li><strong>Repair readers.</strong> A client can present the highest epoch it has seen. A shorter history on the new leader requires reconciliation. Discard incompatible caches and use a fresh image where necessary.</li></ol>
 <blockquote><p>The two-node replication path has no majority vote. The separate file-lock election harness coordinates leadership without shipping data. Automatic promotion is disabled by default. See <a href="#clustering">Replication and failover</a> for the isolated two-process exercise.</p></blockquote></div><div class="pager"><a href="#guarantees"><small>← Previous</small>Guarantees and limits</a><a href="#configuration"><small>Next →</small>Configure the broker</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#recovery/recovery-positions">Which position matters?</a><a href="#recovery/recovery-journal">What reaches durable storage</a><a href="#recovery/recovery-restart">Rebuild a topic after restart</a><a href="#recovery/recovery-bridge">Bridge a gap between disk and memory</a><a href="#recovery/recovery-failover">When another broker takes over</a><hr/><a href="#architecture">System map →</a></aside></section>
+
+
 
 
 
@@ -10622,6 +10682,8 @@ target/release/volts_stress_bench --broker target/release/volts-broker \
 
 
 
+
+
 <section class="page articlepage" data-key="sizing" hidden="" id="page-sizing"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Operations</div>
 <h1 tabindex="-1">Hardware sizing</h1>
@@ -10640,7 +10702,7 @@ target/release/volts_stress_bench --quick</code></pre></div>
 <div class="tablewrap"><table><thead><tr><th>Quantity</th><th>Formula or recorded value</th><th>Kind</th></tr></thead><tbody>
 <tr><td>Messages per second</td><td>Volatile 1 reader 1,004,045 writes/s; journaled 1 reader 541,729 writes/s; 10 readers at 200,000 writes/s scheduled</td><td>Measured. <a href="#performance/scorecard">WSL2 scorecard</a></td></tr>
 <tr><td>Latency</td><td>Delivery p99 124 µs with 1 reader and 256 µs with 10 readers at 200,000 writes/s</td><td>Measured. <a href="#performance/scaling">Subscriber scaling</a></td></tr>
-<tr><td>Bytes per key</td><td><code>BYTES_PER_RETENTION_ENTRY = 512</code> estimated bytes per retained oracle row</td><td>Code constant. <a href="https://github.com/etaubman/volts/blob/main/crates/volts-model/src/memory_profile.rs#L4">Memory profile</a></td></tr>
+<tr><td>Bytes per key</td><td><code>BYTES_PER_RETENTION_ENTRY = 512</code> estimated bytes per retained oracle row</td><td>Code constant. <a href="https://github.com/etaubman/volts/blob/main/crates/volts-model/src/memory_profile.rs#L5">Memory profile</a></td></tr>
 <tr><td>RAM</td><td>RAM ≈ keys × 512 + subscribers × <code>delivery_queue_capacity</code> × frame bytes + snapshot catch-up</td><td>Estimate. Measure <code>gauges.processRssBytes</code> on <code>GET /metrics</code></td></tr>
 <tr><td>Journal growth</td><td>bytes/write = 8 + encoded record payload. Segment header is 48 bytes. Keep <code>--checkpoint-retain</code> checkpoints and sealed segments until compaction</td><td>Format from <a href="#architecture-detail/arch-journal">Journal, checkpoints, compaction</a>. Bytes per write for the published run are not recorded</td></tr>
 <tr><td>Disk IOPS</td><td>No IOPS figure is recorded. The host disk was NVMe</td><td>Unmeasured. Run the journaled scorecard cases on the target disk</td></tr>
@@ -10661,7 +10723,7 @@ target/release/volts_stress_bench --quick</code></pre></div>
 <h2 id="sizing-live-grid">Live grid UI<a class="anchor" href="#sizing/sizing-live-grid">#</a></h2>
 <div class="tablewrap"><table><thead><tr><th>Item</th><th>Value</th></tr></thead><tbody>
 <tr><td>CPU</td><td>Recorded run used 5 broker workers. Broker CPU was 370% at 1 subscriber and 436% at 10 subscribers. <a href="https://github.com/etaubman/volts/blob/main/docs/operations/subscriber-scaling.md">Scaling protocol</a>. <a href="https://github.com/etaubman/volts/blob/main/docs/operations/wsl2-performance.md">WSL2 results</a>. Estimate any other core count by repeating the scaling recipe.</td></tr>
-<tr><td>RAM</td><td>Estimate: keys × 512 + subscribers × queue slots × frame bytes. <code>desktop-8g</code> sets 65,536 queue slots. <a href="https://github.com/etaubman/volts/blob/main/crates/volts-model/src/memory_profile.rs#L4">Retention bytes</a>. <a href="https://github.com/etaubman/volts/blob/main/crates/volts-model/src/memory_profile.rs#L59">Queue slots</a>.</td></tr>
+<tr><td>RAM</td><td>Estimate: keys × 512 + subscribers × queue slots × frame bytes. <code>desktop-8g</code> sets 65,536 queue slots. <a href="https://github.com/etaubman/volts/blob/main/crates/volts-model/src/memory_profile.rs#L5">Retention bytes</a>. <a href="https://github.com/etaubman/volts/blob/main/crates/volts-model/src/memory_profile.rs#L59">Queue slots</a>.</td></tr>
 <tr><td>Disk</td><td>Volatile unless the grid must survive restart. No IOPS figure is recorded.</td></tr>
 <tr><td>Network</td><td>Recorded path was loopback. Estimate egress ≈ writes/s × subscribers × frame bytes, then measure.</td></tr>
 <tr><td>Memory profile</td><td><code>desktop-8g</code></td></tr>
@@ -10679,7 +10741,7 @@ target/release/volts_stress_bench --quick</code></pre></div>
 <h2 id="sizing-cache">Shared-state cache<a class="anchor" href="#sizing/sizing-cache">#</a></h2>
 <div class="tablewrap"><table><thead><tr><th>Item</th><th>Value</th></tr></thead><tbody>
 <tr><td>CPU</td><td>Estimate from the volatile scorecard: 1,004,045 writes/s with one reader on the recorded host. <a href="#performance/scorecard">WSL2 scorecard</a>.</td></tr>
-<tr><td>RAM</td><td>Estimate: keys × 512. Add journal retention only if <code>--data-dir</code> is set. <a href="https://github.com/etaubman/volts/blob/main/crates/volts-model/src/memory_profile.rs#L4">Retention bytes</a>.</td></tr>
+<tr><td>RAM</td><td>Estimate: keys × 512. Add journal retention only if <code>--data-dir</code> is set. <a href="https://github.com/etaubman/volts/blob/main/crates/volts-model/src/memory_profile.rs#L5">Retention bytes</a>.</td></tr>
 <tr><td>Disk</td><td>None for a volatile cache. Durable cache: no IOPS figure is recorded.</td></tr>
 <tr><td>Network</td><td>No service-to-service bandwidth figure is recorded.</td></tr>
 <tr><td>Memory profile</td><td><code>desktop-8g</code> for the recorded desktop runs; default profile for a small cache.</td></tr>
@@ -10706,7 +10768,7 @@ target/release/volts_stress_bench --quick</code></pre></div>
 <h2 id="sizing-replay">Event replay with a large journal<a class="anchor" href="#sizing/sizing-replay">#</a></h2>
 <div class="tablewrap"><table><thead><tr><th>Item</th><th>Value</th></tr></thead><tbody>
 <tr><td>CPU</td><td>Recorded memory replay 6,008,043 messages/s, or 1,609,616/s with client validation. <a href="https://github.com/etaubman/volts/blob/main/docs/operations/wsl2-performance.md">WSL2 results</a>.</td></tr>
-<tr><td>RAM</td><td>Estimate: retained keys × 512 plus catch-up. <code>desktop-8g</code> snapshot catch-up is 512 MiB. <a href="https://github.com/etaubman/volts/blob/main/crates/volts-model/src/memory_profile.rs#L4">Retention bytes</a>.</td></tr>
+<tr><td>RAM</td><td>Estimate: retained keys × 512 plus catch-up. <code>desktop-8g</code> snapshot catch-up is 512 MiB. <a href="https://github.com/etaubman/volts/blob/main/crates/volts-model/src/memory_profile.rs#L5">Retention bytes</a>.</td></tr>
 <tr><td>Disk</td><td>Journal bytes ≈ writes × (8 + payload) plus retained checkpoints. No IOPS figure is recorded. Defaults: <code>--checkpoint-interval-secs 30</code>, <code>--checkpoint-every-commits 5000</code>, <code>--checkpoint-retain 2</code>. <a href="https://github.com/etaubman/volts/blob/main/crates/volts-broker/src/main.rs#L43">Broker CLI</a>.</td></tr>
 <tr><td>Network</td><td>Replay delivery rate above is loopback. No WAN figure is recorded.</td></tr>
 <tr><td>Memory profile</td><td><code>desktop-8g</code></td></tr>
@@ -10924,6 +10986,8 @@ jq<span class="w"> </span>-n<span class="w"> </span>--argjson<span class="w"> </
 
 
 
+
+
 <section class="page articlepage" data-key="incidents" hidden="" id="page-incidents"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Operate Volts <span>/</span> 30</div>
 <h1 tabindex="-1">Troubleshoot</h1>
@@ -11100,6 +11164,8 @@ curl<span class="w"> </span>-fsSG<span class="w"> </span><span class="s2">"</spa
 <p>Bring up the same storage and settings, verify role and generation, reopen each required topic and reconcile its offset. Resume one subscriber, check catch-up and confirm the first fresh update. Restore publishers gradually while observing rejections, backlog and storage sync. Record any gap that could not be reconciled.</p></div>
 
 <div class="pager"><a href="#monitoring"><small>← Previous</small>Health and metrics</a><a href="#console"><small>Next →</small>Operations console</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#incidents/incidents-capture-evidence-before-restarting">Capture evidence before restarting</a><a href="#incidents/incidents-the-process-will-not-start">The process will not start</a><a href="#incidents/incidents-a-client-connects-but-sees-nothing">A client connects but sees nothing</a><a href="#incidents/incidents-a-subscriber-falls-behind">A subscriber falls behind</a><a href="#incidents/incidents-recovery-and-write-errors">Recovery and write errors</a><a href="#incidents/incidents-read-a-recovery-report-correctly">Read a recovery report correctly</a><a href="#incidents/incidents-shut-down-and-return-to-service">Shut down and return to service</a><hr/><a href="#architecture">System map →</a></aside></section>
+
+
 
 
 
@@ -11299,6 +11365,8 @@ curl<span class="w"> </span>-fsS<span class="w"> </span>http://127.0.0.1:8080/ad
 
 
 
+
+
 <section class="page articlepage" data-key="screens" hidden="" id="page-screens"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Operate Volts <span>/</span> 27</div>
 <h1 tabindex="-1">Console screenshots</h1>
@@ -11441,6 +11509,8 @@ try {
 
 
 
+
+
 <section class="page articlepage" data-key="performance" hidden="" id="page-performance"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Performance <span>/</span> 24</div>
 <h1 tabindex="-1">Performance</h1>
@@ -11532,6 +11602,8 @@ try {
 
 
 
+
+
 <section class="page articlepage" data-key="roadmap" hidden="" id="page-roadmap"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Roadmap <span>/</span> 25</div>
 <h1 tabindex="-1">Roadmap</h1>
@@ -11572,6 +11644,8 @@ try {
 <p>Four of five Stretch goals passed on this desktop. The latency goal requires both reader counts. The journaled test used WRITTEN receipts with background sync. A strict DURABLE receipt waits for local sync and needs its own throughput test.</p><p><a href="#performance/scaling">Subscriber scaling</a> · <a href="#configuration/hardware">Hardware settings</a></p>
 <blockquote><p>Use these targets to compare benchmark runs. Measure your production workload on its deployment hardware before committing to a service level.</p></blockquote></div>
 <div class="pager"><a href="#performance"><small>← Previous</small>Performance</a><a href="#changelog"><small>Next →</small>Changelog</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#roadmap/roadmap-cadence">Release cadence</a><a href="#roadmap/roadmap-shipped">Shipped releases (v0.1.0 – v0.1.4)</a><a href="#roadmap/roadmap-upcoming">Upcoming weekly releases (v0.1.5 → v0.2.0)</a><hr/><a href="#architecture">System map →</a></aside></section>
+
+
 
 
 
@@ -11679,6 +11753,8 @@ No 24-hour soak was run.
 
 Follow [upgrade and rollback](https://github.com/etaubman/volts/blob/main/docs/runbooks/upgrade-rollback.md). Rehearse on a copy of the data directory. After the first transaction, keep a v0.1.4 or later reader with that directory.
 </pre></div><div class="pager"><a href="#roadmap"><small>← Previous</small>Roadmap</a><a href="#about"><small>Next →</small>About this guide</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#changelog">Changelog</a></aside></section>
+
+
 
 
 
@@ -11989,6 +12065,8 @@ DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 </pre></details></div><div class="pager"><a href="#changelog"><small>← Previous</small>Changelog</a><a href="#home"><small>Next →</small>Install and run</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#about/about-use">How to use the guide</a><a href="#about/about-scope">Version and verification</a><a href="#about/about-license">Project license</a><a href="#about/about-type">Typography and credits</a><hr/><a href="#architecture">System map →</a></aside></section>
+
+
 
 
 

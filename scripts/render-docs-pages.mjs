@@ -29,9 +29,13 @@ function exampleFor(item) {
   return entry;
 }
 
+function cliCommand(name) {
+  return name.replace(/[A-Z]/g, (ch, i) => (i ? "-" : "") + ch.toLowerCase());
+}
+
 function signature(item) {
   if (item.kind === "cli-flag") return `${item.name}${item.default ? `  default ${item.default}` : ""}`;
-  if (item.kind === "cli-command") return `volts-cli ${item.name.toLowerCase()}`;
+  if (item.kind === "cli-command") return `volts-cli ${cliCommand(item.name)}`;
   if (item.kind === "wire-op") return `op: "${item.name}"`;
   if (item.kind === "error-code") return `code: "${item.name}"`;
   if (item.kind === "capability") return item.name;
@@ -248,7 +252,7 @@ const architecture = `<div class="codebox"><div><span>Shell</span><button class=
 <tr><td>header_crc</td><td>4</td><td>CRC32C of header with CRC bytes zeroed</td></tr>
 <tr><td>Record</td><td>4 + payload + 4</td><td><code>wrap_record</code>: LE length, payload, CRC32C</td></tr>
 </tbody></table></div>
-<p>Default segment size <code>DEFAULT_SEGMENT_BYTES = 256 MiB</code>. Checkpoint writes the store at the committed offset and prunes older cuts (<code>DurablePartition::checkpoint</code>). Compaction deletes sealed segments behind the retain floor (<code>compact_sealed_segments</code>). Defaults: <code>--checkpoint-interval-secs 30</code>, <code>--checkpoint-every-commits 5000</code>, <code>--checkpoint-retain 2</code>.</p>
+<p>Broker journal segments roll at 8 MiB. Source: <code>crates/volts-storage/src/journal.rs</code> and memory-profile <code>wal_segment_bytes</code>. <code>DEFAULT_SEGMENT_BYTES</code> in <code>format.rs</code> is 256 MiB and is not the broker default. Checkpoint writes the store at the committed offset and prunes older cuts (<code>DurablePartition::checkpoint</code>). Compaction deletes sealed segments behind the retain floor (<code>compact_sealed_segments</code>). Defaults: <code>--checkpoint-interval-secs 30</code>, <code>--checkpoint-every-commits 5000</code>, <code>--checkpoint-retain 2</code>.</p>
 <h2 id="arch-wire">Wire framing<a class="anchor" href="#architecture-detail/arch-wire">#</a></h2>
 <p>Live clients use one JSON object per WebSocket text frame, subprotocol <code>flux.json.v1</code>. Limits from <code>Limits::default_r1()</code>: max frame 1,048,576 bytes, payload 262,144, batch 256, nesting 32, subscriptions 128.</p>
 <div class="tablewrap"><table><thead><tr><th>Offset</th><th>Size</th><th>Field</th></tr></thead><tbody>

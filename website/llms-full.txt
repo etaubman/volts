@@ -1064,10 +1064,10 @@ Suggested hardware#
 ItemValue
 CPUEstimate from the volatile scorecard: 1,004,045 writes/s with one reader. WSL2 scorecard.
 RAMEstimate: keys × 512. Retention bytes.
-DiskNone for a volatile cache. Durable cache: no IOPS figure is recorded. Estimate.
-NetworkEstimate. No service-to-service bandwidth figure is recorded.
+DiskUse --data-dir if flags must survive restart. No IOPS figure is recorded. Estimate.
+NetworkEstimate. No flag-update bandwidth figure is recorded.
 
-Full profile: Shared-state cache.
+Full profile: Hardware sizing.
 
 Latency considerations#
 
@@ -1208,7 +1208,7 @@ Suggested hardware#
 ItemValue
 CPURecorded run used 5 broker workers. Broker CPU was 370% at 1 subscriber and 436% at 10 subscribers. Scaling protocol. WSL2 results.
 RAMEstimate: keys × 512 + subscribers × queue slots × frame bytes. desktop-8g sets 65,536 queue slots. Retention bytes. Queue slots.
-DiskEstimate. Volatile unless the grid must survive restart. No IOPS figure is recorded.
+DiskEstimate. Volatile unless the room must survive restart. No IOPS figure is recorded.
 NetworkEstimate. Recorded path was loopback. No NIC figure is recorded.
 
 Full profile: Live grid UI.
@@ -4964,7 +4964,7 @@ Each SDK in this checkout speaks JSON over WebSocket for live traffic.
 
 Client capabilities#
 
-Choose an SDK to open a complete program. Each language has five examples, including a reading publish, a live reading and a filter exit. The plain JavaScript walkthrough uses the WebSocket API directly. All seven SDKs use JSON over WebSocket for live traffic.
+Choose an SDK to open a complete program. C, C++, Java and C# have five examples. Rust, TypeScript and Python add a query example. The plain JavaScript walkthrough uses the WebSocket API directly. All seven SDKs use JSON over WebSocket for live traffic.
 
 RustTypeScriptPythonCC++JavaC#JavaScript
 ClientWhere to startIntegration detail
@@ -4985,7 +4985,7 @@ ShellCopy
 ./examples/run python snapshot
 ./examples/run rust all
 
-With every toolchain installed, ./examples/run all sensors runs the eight introductions. ./examples/run all runs every program on a fresh broker. The examples chapter lists the prerequisites and shows the exact source for each command.
+With every toolchain installed, ./examples/run all readings runs the eight introductions. ./examples/run all runs every program on a fresh broker. The examples chapter lists the prerequisites and shows the exact source for each command.
 
 Run the native conformance gate#
 
@@ -5510,7 +5510,7 @@ Returns. Process starts with this setting, or exits if validation fails.
 Errors. Invalid values fail startup or the command.
 
 ExampleCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind
+cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000
 
 --admin-bind
 
@@ -5526,7 +5526,7 @@ Returns. Process starts with this setting, or exits if validation fails.
 Errors. Invalid values fail startup or the command.
 
 ExampleCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --admin-bind
+cargo run --locked -p volts-broker --bin volts-broker -- --admin-bind 127.0.0.1:9100
 
 --profile
 
@@ -5542,7 +5542,7 @@ Returns. Process starts with this setting, or exits if validation fails.
 Errors. Invalid values fail startup or the command.
 
 ExampleCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --profile
+cargo run --locked -p volts-broker --bin volts-broker -- --profile dev
 
 --data-dir
 
@@ -5558,7 +5558,7 @@ Returns. Process starts with this setting, or exits if validation fails.
 Errors. Invalid values fail startup or the command.
 
 ExampleCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --data-dir VALUE
+cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data
 
 --cluster-dir
 
@@ -5574,71 +5574,71 @@ Returns. Process starts with this setting, or exits if validation fails.
 Errors. Invalid values fail startup or the command.
 
 ExampleCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --cluster-dir VALUE
+cargo run --locked -p volts-broker --bin volts-broker -- --cluster-dir ./volts-cluster
 
 --cluster-node-id
 
-Signature. --cluster-node-id  default 1)
+Signature. --cluster-node-id  default 1
 
 Parameters.
 
 ParameterNameNotes
-flag--cluster-node-idDefault 1)
+flag--cluster-node-idDefault 1
 
 Returns. Process starts with this setting, or exits if validation fails.
 
 Errors. Invalid values fail startup or the command.
 
 ExampleCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --cluster-node-id
+cargo run --locked -p volts-broker --bin volts-broker -- --cluster-node-id 1
 
 --checkpoint-interval-secs
 
-Signature. --checkpoint-interval-secs  default 30)
+Signature. --checkpoint-interval-secs  default 30
 
 Parameters.
 
 ParameterNameNotes
-flag--checkpoint-interval-secsDefault 30)
+flag--checkpoint-interval-secsDefault 30
 
 Returns. Process starts with this setting, or exits if validation fails.
 
 Errors. Invalid values fail startup or the command.
 
 ExampleCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --checkpoint-interval-secs
+cargo run --locked -p volts-broker --bin volts-broker -- --checkpoint-interval-secs 30
 
 --checkpoint-every-commits
 
-Signature. --checkpoint-every-commits  default 5000)
+Signature. --checkpoint-every-commits  default 5000
 
 Parameters.
 
 ParameterNameNotes
-flag--checkpoint-every-commitsDefault 5000)
+flag--checkpoint-every-commitsDefault 5000
 
 Returns. Process starts with this setting, or exits if validation fails.
 
 Errors. Invalid values fail startup or the command.
 
 ExampleCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --checkpoint-every-commits
+cargo run --locked -p volts-broker --bin volts-broker -- --checkpoint-every-commits 5000
 
 --checkpoint-retain
 
-Signature. --checkpoint-retain  default 2)
+Signature. --checkpoint-retain  default 2
 
 Parameters.
 
 ParameterNameNotes
-flag--checkpoint-retainDefault 2)
+flag--checkpoint-retainDefault 2
 
 Returns. Process starts with this setting, or exits if validation fails.
 
 Errors. Invalid values fail startup or the command.
 
 ExampleCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --checkpoint-retain
+cargo run --locked -p volts-broker --bin volts-broker -- --checkpoint-retain 2
 
 --memory-profile
 
@@ -5655,7 +5655,7 @@ Returns. Process starts with this setting, or exits if validation fails.
 Errors. Invalid values fail startup or the command.
 
 ExampleCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --memory-profile VALUE
+cargo run --locked -p volts-broker --bin volts-broker -- --memory-profile desktop-8g
 
 --replicate-from
 
@@ -5672,7 +5672,7 @@ Returns. Process starts with this setting, or exits if validation fails.
 Errors. Invalid values fail startup or the command.
 
 ExampleCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --replicate-from VALUE
+cargo run --locked -p volts-broker --bin volts-broker -- --replicate-from ws://127.0.0.1:9100
 
 --promote-after-ms
 
@@ -5689,7 +5689,7 @@ Returns. Process starts with this setting, or exits if validation fails.
 Errors. Invalid values fail startup or the command.
 
 ExampleCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --promote-after-ms VALUE
+cargo run --locked -p volts-broker --bin volts-broker -- --promote-after-ms 5000
 
 --replication-sync-ack
 
@@ -5706,16 +5706,16 @@ Returns. Process starts with this setting, or exits if validation fails.
 Errors. Invalid values fail startup or the command.
 
 ExampleCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --replication-sync-ack VALUE
+cargo run --locked -p volts-broker --bin volts-broker -- --replication-sync-ack --data-dir ./volts-data
 
 --replication-sync-timeout-ms
 
-Signature. --replication-sync-timeout-ms  default 1000)
+Signature. --replication-sync-timeout-ms  default 1000
 
 Parameters.
 
 ParameterNameNotes
-flag--replication-sync-timeout-msDefault 1000)
+flag--replication-sync-timeout-msDefault 1000
 docs—How long a sync-ack publish waits for a replica (or `VOLTS_REPLICATION_SYNC_TIMEOUT_MS`).
 
 Returns. Process starts with this setting, or exits if validation fails.
@@ -5723,16 +5723,16 @@ Returns. Process starts with this setting, or exits if validation fails.
 Errors. Invalid values fail startup or the command.
 
 ExampleCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --replication-sync-timeout-ms
+cargo run --locked -p volts-broker --bin volts-broker -- --replication-sync-timeout-ms 1000
 
 --replica-stall-after-ms
 
-Signature. --replica-stall-after-ms  default 5000)
+Signature. --replica-stall-after-ms  default 5000
 
 Parameters.
 
 ParameterNameNotes
-flag--replica-stall-after-msDefault 5000)
+flag--replica-stall-after-msDefault 5000
 docs—Report a connected replica as stalled once it is behind and has acknowledged no progress for this long (or `VOLTS_REPLICA_STALL_AFTER_MS`).
 
 Returns. Process starts with this setting, or exits if validation fails.
@@ -5740,7 +5740,7 @@ Returns. Process starts with this setting, or exits if validation fails.
 Errors. Invalid values fail startup or the command.
 
 ExampleCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --replica-stall-after-ms
+cargo run --locked -p volts-broker --bin volts-broker -- --replica-stall-after-ms 5000
 
 --auth-file
 
@@ -5757,7 +5757,7 @@ Returns. Process starts with this setting, or exits if validation fails.
 Errors. Invalid values fail startup or the command.
 
 ExampleCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --auth-file VALUE
+cargo run --locked -p volts-broker --bin volts-broker -- --auth-file ./auth.json
 
 --query-indexes
 
@@ -5774,7 +5774,7 @@ Returns. Process starts with this setting, or exits if validation fails.
 Errors. Invalid values fail startup or the command.
 
 ExampleCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --query-indexes VALUE
+cargo run --locked -p volts-broker --bin volts-broker -- --query-indexes ./indexes.json
 
 --read-fields
 
@@ -5791,7 +5791,7 @@ Returns. Process starts with this setting, or exits if validation fails.
 Errors. Invalid values fail startup or the command.
 
 ExampleCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --read-fields VALUE
+cargo run --locked -p volts-broker --bin volts-broker -- --read-fields ./fields.json --auth-file ./auth.json
 
 --exact-history
 
@@ -5808,7 +5808,7 @@ Returns. Process starts with this setting, or exits if validation fails.
 Errors. Invalid values fail startup or the command.
 
 ExampleCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --exact-history VALUE
+cargo run --locked -p volts-broker --bin volts-broker -- --exact-history --data-dir ./volts-data
 
 --transactions
 
@@ -5825,7 +5825,7 @@ Returns. Process starts with this setting, or exits if validation fails.
 Errors. Invalid values fail startup or the command.
 
 ExampleCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --transactions VALUE
+cargo run --locked -p volts-broker --bin volts-broker -- --transactions --data-dir ./volts-data
 
 --work-queues
 
@@ -5842,7 +5842,7 @@ Returns. Process starts with this setting, or exits if validation fails.
 Errors. Invalid values fail startup or the command.
 
 ExampleCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --work-queues VALUE
+cargo run --locked -p volts-broker --bin volts-broker -- --work-queues ./queues.json --auth-file ./auth.json --data-dir ./volts-data
 
 --topic-manifest
 
@@ -5859,7 +5859,7 @@ Returns. Process starts with this setting, or exits if validation fails.
 Errors. Invalid values fail startup or the command.
 
 ExampleCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --topic-manifest VALUE
+cargo run --locked -p volts-broker --bin volts-broker -- --topic-manifest ./topic.json
 
 --tls-cert
 
@@ -5876,7 +5876,7 @@ Returns. Process starts with this setting, or exits if validation fails.
 Errors. Invalid values fail startup or the command.
 
 ExampleCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --tls-cert VALUE
+cargo run --locked -p volts-broker --bin volts-broker -- --tls-cert ./cert.pem --tls-key ./key.pem
 
 --tls-key
 
@@ -5893,7 +5893,7 @@ Returns. Process starts with this setting, or exits if validation fails.
 Errors. Invalid values fail startup or the command.
 
 ExampleCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --tls-key VALUE
+cargo run --locked -p volts-broker --bin volts-broker -- --tls-cert ./cert.pem --tls-key ./key.pem
 
 --demo
 
@@ -5910,23 +5910,23 @@ Returns. Process starts with this setting, or exits if validation fails.
 Errors. Invalid values fail startup or the command.
 
 ExampleCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --demo VALUE
+cargo run --locked -p volts-broker --bin volts-broker -- --demo
 
 --demo-seed
 
-Signature. --demo-seed  default volts_broker::demo::DemoConfig::DEFAULT_SEED)
+Signature. --demo-seed  default 42
 
 Parameters.
 
 ParameterNameNotes
-flag--demo-seedDefault volts_broker::demo::DemoConfig::DEFAULT_SEED)
+flag--demo-seedDefault 42
 
 Returns. Process starts with this setting, or exits if validation fails.
 
 Errors. Invalid values fail startup or the command.
 
 ExampleCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --demo-seed
+cargo run --locked -p volts-broker --bin volts-broker -- --demo --demo-seed 42
 
 CLI commands#
 
@@ -5944,7 +5944,7 @@ Returns. Command output on stdout, or a nonzero exit.
 Errors. Invalid values fail startup or the command.
 
 ExampleCopy
-cargo run --locked -p volts-cli -- data
+cargo run --locked -p volts-cli -- data '{"op":"GET","topic":"sensors","key":"S-1048"}'
 
 Topics
 
@@ -5976,7 +5976,7 @@ Returns. Command output on stdout, or a nonzero exit.
 Errors. Invalid values fail startup or the command.
 
 ExampleCopy
-cargo run --locked -p volts-cli -- explain
+cargo run --locked -p volts-cli -- explain --demo "SELECT key FROM sensors"
 
 Query
 
@@ -5992,7 +5992,7 @@ Returns. Command output on stdout, or a nonzero exit.
 Errors. Invalid values fail startup or the command.
 
 ExampleCopy
-cargo run --locked -p volts-cli -- query
+cargo run --locked -p volts-cli -- query --demo "SELECT key FROM sensors"
 
 Export
 
@@ -6008,7 +6008,7 @@ Returns. Command output on stdout, or a nonzero exit.
 Errors. Invalid values fail startup or the command.
 
 ExampleCopy
-cargo run --locked -p volts-cli -- export
+cargo run --locked -p volts-cli -- export --demo --format arrow --out /tmp/volts-export.arrow 1
 
 Extensions
 
@@ -6028,7 +6028,7 @@ cargo run --locked -p volts-cli -- extensions
 
 PolicyCheck
 
-Signature. volts-cli policycheck
+Signature. volts-cli policy-check
 
 Parameters.
 
@@ -6040,7 +6040,7 @@ Returns. Command output on stdout, or a nonzero exit.
 Errors. Invalid values fail startup or the command.
 
 ExampleCopy
-cargo run --locked -p volts-cli -- policycheck
+cargo run --locked -p volts-cli -- policy-check --demo --tenant tenant-a
 
 Wire operations#
 
@@ -7477,7 +7477,7 @@ Returns. HTTP response from the admin listener.
 Errors. HTTP 401 when an admin token is required and missing.
 
 ExampleCopy
-curl -fsS http://127.0.0.1:9100/admin/v1/generation/bump
+curl -fsS -X POST http://127.0.0.1:9100/admin/v1/generation/bump
 
 GET /admin/v1/policy
 
@@ -7698,7 +7698,7 @@ Returns. HTTP response from the admin listener.
 Errors. HTTP 401 when an admin token is required and missing.
 
 ExampleCopy
-curl -fsS http://127.0.0.1:9100/admin/v1/auth/principals
+curl -fsS -X POST http://127.0.0.1:9100/admin/v1/auth/principals
 
 POST /admin/v1/auth/revoke
 
@@ -7715,7 +7715,7 @@ Returns. HTTP response from the admin listener.
 Errors. HTTP 401 when an admin token is required and missing.
 
 ExampleCopy
-curl -fsS http://127.0.0.1:9100/admin/v1/auth/revoke
+curl -fsS -X POST http://127.0.0.1:9100/admin/v1/auth/revoke
 
 POST /admin/v1/auth/reload
 
@@ -7732,7 +7732,7 @@ Returns. HTTP response from the admin listener.
 Errors. HTTP 401 when an admin token is required and missing.
 
 ExampleCopy
-curl -fsS http://127.0.0.1:9100/admin/v1/auth/reload
+curl -fsS -X POST http://127.0.0.1:9100/admin/v1/auth/reload
 
 GET /admin/v1/tls
 
@@ -7766,7 +7766,7 @@ Returns. HTTP response from the admin listener.
 Errors. HTTP 401 when an admin token is required and missing.
 
 ExampleCopy
-curl -fsS http://127.0.0.1:9100/admin/v1/tls/reload
+curl -fsS -X POST http://127.0.0.1:9100/admin/v1/tls/reload
 
 GET /admin/v1/replication
 
@@ -7800,7 +7800,7 @@ Returns. HTTP response from the admin listener.
 Errors. HTTP 401 when an admin token is required and missing.
 
 ExampleCopy
-curl -fsS http://127.0.0.1:9100/admin/v1/replication/promote
+curl -fsS -X POST http://127.0.0.1:9100/admin/v1/replication/promote
 
 POST /admin/v1/replication/fence
 
@@ -7817,7 +7817,7 @@ Returns. HTTP response from the admin listener.
 Errors. HTTP 401 when an admin token is required and missing.
 
 ExampleCopy
-curl -fsS http://127.0.0.1:9100/admin/v1/replication/fence
+curl -fsS -X POST http://127.0.0.1:9100/admin/v1/replication/fence
 
 GET /replication/v1/stream
 
@@ -7902,7 +7902,7 @@ Returns. HTTP response from the admin listener.
 Errors. HTTP 401 when an admin token is required and missing.
 
 ExampleCopy
-curl -fsS http://127.0.0.1:9100/admin/v1/sql
+curl -fsS -X POST http://127.0.0.1:9100/admin/v1/sql
 
 POST /admin/v1/disk-pressure
 
@@ -7919,7 +7919,7 @@ Returns. HTTP response from the admin listener.
 Errors. HTTP 401 when an admin token is required and missing.
 
 ExampleCopy
-curl -fsS http://127.0.0.1:9100/admin/v1/disk-pressure
+curl -fsS -X POST http://127.0.0.1:9100/admin/v1/disk-pressure
 
 GET /admin/v1/safety
 
@@ -7953,7 +7953,7 @@ Returns. HTTP response from the admin listener.
 Errors. HTTP 401 when an admin token is required and missing.
 
 ExampleCopy
-curl -fsS http://127.0.0.1:9100/admin/v1/demo/reset
+curl -fsS -X POST http://127.0.0.1:9100/admin/v1/demo/reset
 
 POST /admin/v1/demo/reset_demo
 
@@ -7970,7 +7970,7 @@ Returns. HTTP response from the admin listener.
 Errors. HTTP 401 when an admin token is required and missing.
 
 ExampleCopy
-curl -fsS http://127.0.0.1:9100/admin/v1/demo/reset_demo
+curl -fsS -X POST http://127.0.0.1:9100/admin/v1/demo/reset_demo
 
 POST /admin/v1/demo/chaos_drill
 
@@ -7987,7 +7987,7 @@ Returns. HTTP response from the admin listener.
 Errors. HTTP 401 when an admin token is required and missing.
 
 ExampleCopy
-curl -fsS http://127.0.0.1:9100/admin/v1/demo/chaos_drill
+curl -fsS -X POST http://127.0.0.1:9100/admin/v1/demo/chaos_drill
 
 GET /admin/v1/demo/telemetry
 
@@ -15026,7 +15026,7 @@ header_crc4CRC32C of header with CRC bytes zeroed
 
 Record4 + payload + 4wrap_record: LE length, payload, CRC32C
 
-Default segment size DEFAULT_SEGMENT_BYTES = 256 MiB. Checkpoint writes the store at the committed offset and prunes older cuts (DurablePartition::checkpoint). Compaction deletes sealed segments behind the retain floor (compact_sealed_segments). Defaults: --checkpoint-interval-secs 30, --checkpoint-every-commits 5000, --checkpoint-retain 2.
+Broker journal segments roll at 8 MiB. Source: crates/volts-storage/src/journal.rs and memory-profile wal_segment_bytes. DEFAULT_SEGMENT_BYTES in format.rs is 256 MiB and is not the broker default. Checkpoint writes the store at the committed offset and prunes older cuts (DurablePartition::checkpoint). Compaction deletes sealed segments behind the retain floor (compact_sealed_segments). Defaults: --checkpoint-interval-secs 30, --checkpoint-every-commits 5000, --checkpoint-retain 2.
 
 Wire framing#
 
@@ -15197,7 +15197,7 @@ Fan-outTen readers at 200,000 writes/s delivered 2,000,000 updates/s. When to us
 
 ConflationA conflated subscriber can skip intermediate values. No conflation latency percentile is published.
 
-BackpressureThe publisher window sweep cut median p99 from 93.478 ms at limit 2,048 to 7.393 ms at limit 128. That archive is a separate Windows run. See Performance.
+BackpressureThe publisher window sweep cut median p99 from 93.478 ms at limit 2,048 to 7.556 ms at limit 128. That archive is a separate Windows run. See Performance.
 
 Subscriber decodeReplay with client validation was 1,609,616 messages/s, versus 6,008,043/s through the end marker. WSL2 results. That is throughput, not a decode percentile.
 

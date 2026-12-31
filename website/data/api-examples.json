@@ -4,107 +4,107 @@
   "linkedToRunnableProgram": 273,
   "examples": {
     "cli.ws_bind": {
-      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind",
+      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000",
       "verified": "compiled-help"
     },
     "cli.admin_bind": {
-      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --admin-bind",
+      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --admin-bind 127.0.0.1:9100",
       "verified": "compiled-help"
     },
     "cli.profile": {
-      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --profile",
+      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --profile dev",
       "verified": "compiled-help"
     },
     "cli.data_dir": {
-      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --data-dir VALUE",
+      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data",
       "verified": "compiled-help"
     },
     "cli.cluster_dir": {
-      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --cluster-dir VALUE",
+      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --cluster-dir ./volts-cluster",
       "verified": "compiled-help"
     },
     "cli.cluster_node_id": {
-      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --cluster-node-id",
+      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --cluster-node-id 1",
       "verified": "compiled-help"
     },
     "cli.checkpoint_interval_secs": {
-      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --checkpoint-interval-secs",
+      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --checkpoint-interval-secs 30",
       "verified": "compiled-help"
     },
     "cli.checkpoint_every_commits": {
-      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --checkpoint-every-commits",
+      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --checkpoint-every-commits 5000",
       "verified": "compiled-help"
     },
     "cli.checkpoint_retain": {
-      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --checkpoint-retain",
+      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --checkpoint-retain 2",
       "verified": "compiled-help"
     },
     "cli.memory_profile": {
-      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --memory-profile VALUE",
+      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --memory-profile desktop-8g",
       "verified": "compiled-help"
     },
     "cli.replicate_from": {
-      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --replicate-from VALUE",
+      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --replicate-from ws://127.0.0.1:9100",
       "verified": "compiled-help"
     },
     "cli.promote_after_ms": {
-      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --promote-after-ms VALUE",
+      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --promote-after-ms 5000",
       "verified": "compiled-help"
     },
     "cli.replication_sync_ack": {
-      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --replication-sync-ack VALUE",
+      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --replication-sync-ack --data-dir ./volts-data",
       "verified": "compiled-help"
     },
     "cli.replication_sync_timeout_ms": {
-      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --replication-sync-timeout-ms",
+      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --replication-sync-timeout-ms 1000",
       "verified": "compiled-help"
     },
     "cli.replica_stall_after_ms": {
-      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --replica-stall-after-ms",
+      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --replica-stall-after-ms 5000",
       "verified": "compiled-help"
     },
     "cli.auth_file": {
-      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --auth-file VALUE",
+      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --auth-file ./auth.json",
       "verified": "compiled-help"
     },
     "cli.query_indexes": {
-      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --query-indexes VALUE",
+      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --query-indexes ./indexes.json",
       "verified": "compiled-help"
     },
     "cli.read_fields": {
-      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --read-fields VALUE",
+      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --read-fields ./fields.json --auth-file ./auth.json",
       "verified": "compiled-help"
     },
     "cli.exact_history": {
-      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --exact-history VALUE",
+      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --exact-history --data-dir ./volts-data",
       "verified": "compiled-help"
     },
     "cli.transactions": {
-      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --transactions VALUE",
+      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --transactions --data-dir ./volts-data",
       "verified": "compiled-help"
     },
     "cli.work_queues": {
-      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --work-queues VALUE",
+      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --work-queues ./queues.json --auth-file ./auth.json --data-dir ./volts-data",
       "verified": "compiled-help"
     },
     "cli.topic_manifest": {
-      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --topic-manifest VALUE",
+      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --topic-manifest ./topic.json",
       "verified": "compiled-help"
     },
     "cli.tls_cert": {
-      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --tls-cert VALUE",
+      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --tls-cert ./cert.pem --tls-key ./key.pem",
       "verified": "compiled-help"
     },
     "cli.tls_key": {
-      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --tls-key VALUE",
+      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --tls-cert ./cert.pem --tls-key ./key.pem",
       "verified": "compiled-help"
     },
     "cli.demo": {
-      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --demo VALUE",
+      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --demo",
       "verified": "compiled-help"
     },
     "cli.demo_seed": {
-      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --demo-seed",
+      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --demo --demo-seed 42",
       "verified": "compiled-help"
     },
     "error.INVALID_FRAME": {
@@ -2171,7 +2171,7 @@
       "verified": "source"
     },
     "http.POST._admin_v1_generation_bump": {
-      "snippet": "curl -fsS http://127.0.0.1:9100/admin/v1/generation/bump",
+      "snippet": "curl -fsS -X POST http://127.0.0.1:9100/admin/v1/generation/bump",
       "verified": "source"
     },
     "http.GET._admin_v1_policy": {
@@ -2223,15 +2223,15 @@
       "verified": "source"
     },
     "http.POST._admin_v1_auth_principals": {
-      "snippet": "curl -fsS http://127.0.0.1:9100/admin/v1/auth/principals",
+      "snippet": "curl -fsS -X POST http://127.0.0.1:9100/admin/v1/auth/principals",
       "verified": "source"
     },
     "http.POST._admin_v1_auth_revoke": {
-      "snippet": "curl -fsS http://127.0.0.1:9100/admin/v1/auth/revoke",
+      "snippet": "curl -fsS -X POST http://127.0.0.1:9100/admin/v1/auth/revoke",
       "verified": "source"
     },
     "http.POST._admin_v1_auth_reload": {
-      "snippet": "curl -fsS http://127.0.0.1:9100/admin/v1/auth/reload",
+      "snippet": "curl -fsS -X POST http://127.0.0.1:9100/admin/v1/auth/reload",
       "verified": "source"
     },
     "http.GET._admin_v1_tls": {
@@ -2239,7 +2239,7 @@
       "verified": "source"
     },
     "http.POST._admin_v1_tls_reload": {
-      "snippet": "curl -fsS http://127.0.0.1:9100/admin/v1/tls/reload",
+      "snippet": "curl -fsS -X POST http://127.0.0.1:9100/admin/v1/tls/reload",
       "verified": "source"
     },
     "http.GET._admin_v1_replication": {
@@ -2247,11 +2247,11 @@
       "verified": "source"
     },
     "http.POST._admin_v1_replication_promote": {
-      "snippet": "curl -fsS http://127.0.0.1:9100/admin/v1/replication/promote",
+      "snippet": "curl -fsS -X POST http://127.0.0.1:9100/admin/v1/replication/promote",
       "verified": "source"
     },
     "http.POST._admin_v1_replication_fence": {
-      "snippet": "curl -fsS http://127.0.0.1:9100/admin/v1/replication/fence",
+      "snippet": "curl -fsS -X POST http://127.0.0.1:9100/admin/v1/replication/fence",
       "verified": "source"
     },
     "http.GET._replication_v1_stream": {
@@ -2271,11 +2271,11 @@
       "verified": "source"
     },
     "http.POST._admin_v1_sql": {
-      "snippet": "curl -fsS http://127.0.0.1:9100/admin/v1/sql",
+      "snippet": "curl -fsS -X POST http://127.0.0.1:9100/admin/v1/sql",
       "verified": "source"
     },
     "http.POST._admin_v1_disk-pressure": {
-      "snippet": "curl -fsS http://127.0.0.1:9100/admin/v1/disk-pressure",
+      "snippet": "curl -fsS -X POST http://127.0.0.1:9100/admin/v1/disk-pressure",
       "verified": "source"
     },
     "http.GET._admin_v1_safety": {
@@ -2283,15 +2283,15 @@
       "verified": "source"
     },
     "http.POST._admin_v1_demo_reset": {
-      "snippet": "curl -fsS http://127.0.0.1:9100/admin/v1/demo/reset",
+      "snippet": "curl -fsS -X POST http://127.0.0.1:9100/admin/v1/demo/reset",
       "verified": "source"
     },
     "http.POST._admin_v1_demo_reset_demo": {
-      "snippet": "curl -fsS http://127.0.0.1:9100/admin/v1/demo/reset_demo",
+      "snippet": "curl -fsS -X POST http://127.0.0.1:9100/admin/v1/demo/reset_demo",
       "verified": "source"
     },
     "http.POST._admin_v1_demo_chaos_drill": {
-      "snippet": "curl -fsS http://127.0.0.1:9100/admin/v1/demo/chaos_drill",
+      "snippet": "curl -fsS -X POST http://127.0.0.1:9100/admin/v1/demo/chaos_drill",
       "verified": "source"
     },
     "http.GET._admin_v1_demo_telemetry": {
@@ -2358,7 +2358,7 @@
       "verified": "source"
     },
     "cli-cmd.Data": {
-      "snippet": "cargo run --locked -p volts-cli -- data",
+      "snippet": "cargo run --locked -p volts-cli -- data '{\"op\":\"GET\",\"topic\":\"sensors\",\"key\":\"S-1048\"}'",
       "verified": "source"
     },
     "cli-cmd.Topics": {
@@ -2366,15 +2366,15 @@
       "verified": "source"
     },
     "cli-cmd.Explain": {
-      "snippet": "cargo run --locked -p volts-cli -- explain",
+      "snippet": "cargo run --locked -p volts-cli -- explain --demo \"SELECT key FROM sensors\"",
       "verified": "source"
     },
     "cli-cmd.Query": {
-      "snippet": "cargo run --locked -p volts-cli -- query",
+      "snippet": "cargo run --locked -p volts-cli -- query --demo \"SELECT key FROM sensors\"",
       "verified": "source"
     },
     "cli-cmd.Export": {
-      "snippet": "cargo run --locked -p volts-cli -- export",
+      "snippet": "cargo run --locked -p volts-cli -- export --demo --format arrow --out /tmp/volts-export.arrow 1",
       "verified": "source"
     },
     "cli-cmd.Extensions": {
@@ -2382,7 +2382,7 @@
       "verified": "source"
     },
     "cli-cmd.PolicyCheck": {
-      "snippet": "cargo run --locked -p volts-cli -- policycheck",
+      "snippet": "cargo run --locked -p volts-cli -- policy-check --demo --tenant tenant-a",
       "verified": "source"
     },
     "embed.topic": {

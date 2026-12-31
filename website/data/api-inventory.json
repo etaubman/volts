@@ -59,7 +59,7 @@
       "kind": "cli-flag",
       "name": "--cluster-node-id",
       "field": "cluster_node_id",
-      "default": "1)",
+      "default": "1",
       "docs": null
     },
     {
@@ -67,7 +67,7 @@
       "kind": "cli-flag",
       "name": "--checkpoint-interval-secs",
       "field": "checkpoint_interval_secs",
-      "default": "30)",
+      "default": "30",
       "docs": null
     },
     {
@@ -75,7 +75,7 @@
       "kind": "cli-flag",
       "name": "--checkpoint-every-commits",
       "field": "checkpoint_every_commits",
-      "default": "5000)",
+      "default": "5000",
       "docs": null
     },
     {
@@ -83,7 +83,7 @@
       "kind": "cli-flag",
       "name": "--checkpoint-retain",
       "field": "checkpoint_retain",
-      "default": "2)",
+      "default": "2",
       "docs": null
     },
     {
@@ -123,7 +123,7 @@
       "kind": "cli-flag",
       "name": "--replication-sync-timeout-ms",
       "field": "replication_sync_timeout_ms",
-      "default": "1000)",
+      "default": "1000",
       "docs": "How long a sync-ack publish waits for a replica (or `VOLTS_REPLICATION_SYNC_TIMEOUT_MS`)."
     },
     {
@@ -131,7 +131,7 @@
       "kind": "cli-flag",
       "name": "--replica-stall-after-ms",
       "field": "replica_stall_after_ms",
-      "default": "5000)",
+      "default": "5000",
       "docs": "Report a connected replica as stalled once it is behind and has acknowledged no progress for this long (or `VOLTS_REPLICA_STALL_AFTER_MS`)."
     },
     {
@@ -219,7 +219,7 @@
       "kind": "cli-flag",
       "name": "--demo-seed",
       "field": "demo_seed",
-      "default": "volts_broker::demo::DemoConfig::DEFAULT_SEED)",
+      "default": "42",
       "docs": null
     },
     {
