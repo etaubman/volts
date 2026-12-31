@@ -36,12 +36,12 @@ pub struct Counters {
     pub egress_after_close_refused: AtomicU64,
     pub direct_single_reader: DirectSingleReaderCounters,
     pub wire_fanout: WireFanoutCounters,
-    pub queries: std::sync::Arc<QueryCounters>,
     pub committed: AtomicU64,
     pub eligible: AtomicU64,
     pub enqueued: AtomicU64,
     pub egress: EgressCounters,
     pub transmitted: AtomicU64,
+    pub queries: std::sync::Arc<QueryCounters>,
 }
 
 /// Written together by topic owners, isolated from the socket write counters.
