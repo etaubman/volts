@@ -97,10 +97,6 @@ pub struct AppState {
     pub topics: Arc<TopicRegistry>,
     pub counters: Arc<Counters>,
     pub limits: ProtocolLimits,
-    pub exact_history: bool,
-    pub transactions: bool,
-    pub(crate) queues: Arc<crate::named_queues::Catalog>,
-    read_fields: Arc<crate::read_fields::Restrictions>,
     pub generation: String,
     pub ready: Arc<AtomicBool>,
     pub shutting_down: watch::Receiver<bool>,
@@ -120,7 +116,6 @@ pub struct AppState {
     pub slow_client: SlowClientPolicy,
     pub bookmarks: Arc<BookmarkStore>,
     pub auth: Arc<AuthHub>,
-    pub(crate) request_router: Arc<dx::rpc::Router>,
     pub tls: Option<Arc<TlsReloader>>,
     pub transport: Arc<TransportCounters>,
     /// A session that has not completed `HELLO` within this is closed.
@@ -132,6 +127,11 @@ pub struct AppState {
     pub(crate) commit_lanes: Arc<TopicCommitLanes>,
     pub(crate) publish_pipeline: Arc<PublishPipelineTelemetry>,
     pub(crate) stage_trace: Arc<StageTraceHub>,
+    pub exact_history: bool,
+    pub transactions: bool,
+    pub(crate) queues: Arc<crate::named_queues::Catalog>,
+    read_fields: Arc<crate::read_fields::Restrictions>,
+    pub(crate) request_router: Arc<dx::rpc::Router>,
 }
 
 /// Failures while opening configured resources, before either listener binds.
