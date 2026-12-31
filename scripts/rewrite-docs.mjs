@@ -7,8 +7,8 @@ const html = (s) => String(s).replaceAll("&", "&amp;").replaceAll("<", "&lt;")
   .replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 
 const chapters = [
-  ["home", "Get started", "Install and run"],
-  ["quickstart", "Get started", "Start a local broker"],
+  ["home", "Get started", "What is Volts?"],
+  ["quickstart", "Get started", "Install and run"],
   ["first-reading", "Get started", "Publish and subscribe"],
   ["whats-new", "Get started", "What's new"],
   ["why-volts", "Get started", "When to use Volts"],
@@ -66,6 +66,7 @@ const chapters = [
 const leads = {
   "why-volts": "Use Volts when a client needs the current keyed document and later changes on one subscription.",
   quickstart: "Clone the repository, start a loopback broker, and run one client.",
+  home: "Volts is a Rust broker that stores the latest JSON document for each key and streams later changes to subscribers.",
   "first-reading": "Publish one document, subscribe with a filter, then match the live update to the ACK.",
   lab: "Step through HELLO, PUBLISH, SUBSCRIBE and FILTER_EXIT frames in the browser. This page does not connect to a broker.",
   concepts: "A topic stores the latest JSON document for each key. A subscription can snapshot matching rows, then receive later changes.",
@@ -541,41 +542,88 @@ extracted.changelog = extracted.changelog
   .replaceAll("../dx-progress.md", "https://github.com/etaubman/volts/blob/main/docs/dx-progress.md")
   .replaceAll("../runbooks/upgrade-rollback.md", "https://github.com/etaubman/volts/blob/main/docs/runbooks/upgrade-rollback.md");
 
+const homeClient = `const ws = new WebSocket("ws://127.0.0.1:9000/v1/ws", "flux.json.v1");
+const send = (frame) => ws.send(JSON.stringify(frame));
+ws.addEventListener("open", () => send({ op: "HELLO", rid: "h1", versions: [1], client: "docs" }));
+ws.addEventListener("message", ({ data }) => {
+  const msg = JSON.parse(data);
+  if (msg.op === "WELCOME") send({ op: "PUBLISH", rid: "p1", topic: "sensors", key: "S-1048", data: { status: "ONLINE", value: "0" } });
+  if (msg.op === "ACK") { console.log(msg.level, msg.offset); ws.close(); }
+});`;
+
 const home = `<section class="page home" data-key="home" id="page-home">
 <div class="docs-home">
-  <h1>Install and run</h1>
-  <p class="lead">Clone the repository, start a loopback broker, then publish and subscribe.</p>
-  <h2 id="home-install">Install</h2>
+  <h1>What is Volts?</h1>
+  <section class="home-section" id="home-what" aria-labelledby="home-what-heading">
+  <h2 id="home-what-heading">What it is</h2>
+  <p class="lead">Volts is a Rust broker that stores the latest JSON document for each key and streams later changes to subscribers.</p>
+  <p>A client publishes a keyed document. The broker keeps current state, and a journal when a data directory is set. A subscriber receives a snapshot of matching rows, then deltas.</p>
+  <figure class="home-flow">
+    <ol>
+      <li><strong>Publishers</strong><span>PUBLISH a keyed document</span></li>
+      <li class="home-flow-arrow" aria-hidden="true">→</li>
+      <li><strong>Broker</strong><span>Keyed state and journal</span></li>
+      <li class="home-flow-arrow" aria-hidden="true">→</li>
+      <li><strong>Subscribers</strong><span>Snapshot, then deltas</span></li>
+    </ol>
+    <figcaption>Publishers write to the broker. Subscribers read current rows, then later changes on the same subscription.</figcaption>
+  </figure>
+  <ul class="home-props">
+    <li>One topic holds the latest document for each key. See <a href="#concepts">Data model</a>.</li>
+    <li>A snapshot subscription records a cut, then sends later <code>UPSERT</code> or <code>REMOVE</code> frames. See <a href="#read-path">Read and subscription path</a>.</li>
+    <li>A <code>where</code> filter selects rows. A write that stops matching produces <code>REMOVE</code> with <code>FILTER_EXIT</code>. See <a href="#filters">Subscribe with a filter</a>.</li>
+    <li>Without <code>--data-dir</code>, state lives in memory. With a data directory, the broker journals changes. See <a href="#durability">Persist state across restarts</a>.</li>
+    <li>Live clients use JSON over WebSocket with subprotocol <code>flux.json.v1</code>. See <a href="#wire">WebSocket commands</a>.</li>
+  </ul>
+  </section>
+  <section class="home-section" id="home-why" aria-labelledby="home-why-heading">
+  <h2 id="home-why-heading">Why use it</h2>
+  <ul>
+    <li><strong>One system for current state and live changes.</strong> A snapshot plus later updates can replace a separate cache and pub/sub pair. See <a href="#use-cache">Shared-state cache</a> and <a href="#why-volts">When to use Volts</a>.</li>
+    <li><strong>Snapshot-then-delta consistency.</strong> The reader stages the image until <code>SNAPSHOT_END</code>, then applies later frames from that cut. See <a href="#subscriptions">Subscribe with a snapshot</a>.</li>
+    <li><strong>Filtered and query subscriptions.</strong> Each subscriber can receive matching rows, a viewport, or a negotiated query. See <a href="#filters">Subscribe with a filter</a> and <a href="#query">Query with the fluent builder</a>.</li>
+    <li><strong>Journal with replay.</strong> A journaled topic can resume after a saved offset while that history remains. <code>CURSOR_EXPIRED</code> means the client must take a new snapshot. See <a href="#reconnect">Resume a subscription</a>.</li>
+    <li><strong>Replication to a second host.</strong> A replica follows the primary admin listener and can be promoted after an operator fences the old writer. See <a href="#clustering">Replicate and fail over</a>.</li>
+    <li><strong>Clients in this checkout.</strong> <code>examples/catalog.json</code> lists eight runnable languages: Rust, TypeScript, Python, C, C++, Java, C# and JavaScript. <code>clients/</code> also contains C, C++, C#, Go, Java, Python, TypeScript and React packages. The Rust client lives in <code>crates/volts-client</code>. See <a href="#sdks">Choose a client</a> and <a href="#examples">Run SDK examples</a>.</li>
+  </ul>
+  </section>
+  <section class="home-section" id="home-when" aria-labelledby="home-when-heading">
+  <h2 id="home-when-heading">When to use it</h2>
+  <ul class="home-when">
+    <li><a href="#use-live-grid">Live grid UI</a> — current rows, then later changes, including a slow tab.</li>
+    <li><a href="#use-replication">Inter-host state sync</a> — the same keyed documents on a second host, with a rehearsed promotion path.</li>
+    <li><a href="#use-cache">Shared-state cache</a> — the current document for a key and a stream of later changes.</li>
+    <li><a href="#use-dashboards">Dashboards and metrics</a> — the latest reading per device and a live update stream.</li>
+    <li><a href="#use-queues">Work queue and jobs</a> — one worker claims a job, finishes it, and acknowledges the lease.</li>
+    <li><a href="#use-config">Config and feature flags</a> — the current flag document and a live update when it changes.</li>
+    <li><a href="#use-replay">Event replay and audit</a> — changes after a saved offset, or a new snapshot if history expired.</li>
+    <li><a href="#use-collab">Collaborative app state</a> — several clients editing the same keyed documents.</li>
+  </ul>
+  </section>
+  <section class="home-section" id="home-when-not" aria-labelledby="home-when-not-heading">
+  <h2 id="home-when-not-heading">When not to use it</h2>
+  <ul>
+    <li>Not a general-purpose SQL database. Admin SQL is a bounded read path. See <a href="#why-volts">When to use Volts</a> and <a href="#views">Views, joins and SQL Studio</a>.</li>
+    <li>Not for documents larger than the negotiated payload limit of 262,144 bytes, or frames larger than 1,048,576 bytes. See <a href="#wire/wire-negotiated-limits">WebSocket limits</a>.</li>
+    <li>Not multi-region consensus. The two-node replication path has no majority vote. Cluster crates in this checkout do not turn that example into a voting cluster. See <a href="#guarantees">Guarantees and limits</a> and <a href="#clustering">Replicate and fail over</a>.</li>
+    <li>Asynchronous replica lag, with manual or guarded failover. An async replica can lag acknowledged writes. Promotion requires operator steps, including fencing the former writer. Automatic promotion is disabled by default. See <a href="#recovery">Storage and recovery</a> and <a href="#clustering">Replicate and fail over</a>.</li>
+    <li>A default broker keeps state in memory and loses it on restart. <code>APPLIED</code> does not prove disk sync. See <a href="#durability">Persist state across restarts</a> and <a href="#guarantees">Guarantees and limits</a>.</li>
+    <li>Cross-topic ordering is not implied. Ordering is per topic. See <a href="#guarantees">Guarantees and limits</a>.</li>
+    <li><code>SUBSCRIBE_VIEWPORT</code> reads <code>orderBy</code>. A <code>sort</code> field is accepted and silently ignored, and the default order is <code>/key</code> descending. See <a href="#subscriptions/subscriptions-scroll-a-sorted-viewport">Scroll a sorted viewport</a>.</li>
+    <li>The 500-user site screen is not qualified. See <a href="#guarantees">Guarantees and limits</a>.</li>
+  </ul>
+  </section>
+  <section class="home-section" id="home-get-started" aria-labelledby="home-get-started-heading">
+  <h2 id="home-get-started-heading">Get started</h2>
+  <h3 id="home-install">Install</h3>
   ${codebox("Shell", "git clone https://github.com/etaubman/volts.git\ncd volts")}
-  <h2 id="home-broker">Start the broker</h2>
+  <h3 id="home-broker">Start the broker</h3>
   ${codebox("Shell", "cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100")}
-  <h2 id="home-pubsub">Publish and subscribe</h2>
-  <div class="sdk-tabs" role="tablist" aria-label="SDK examples">
-    <button type="button" role="tab" aria-selected="true" data-sdk-tab="typescript">TypeScript</button>
-    <button type="button" role="tab" aria-selected="false" data-sdk-tab="python">Python</button>
-    <button type="button" role="tab" aria-selected="false" data-sdk-tab="rust">Rust</button>
-    <button type="button" role="tab" aria-selected="false" data-sdk-tab="javascript">JavaScript</button>
-    <button type="button" role="tab" aria-selected="false" data-sdk-tab="go">Go</button>
-  </div>
-  <div class="sdk-panel" data-sdk-panel="typescript">${codebox("TypeScript", tsPubSub)}</div>
-  <div class="sdk-panel" data-sdk-panel="python" hidden>${codebox("Python", `import asyncio
-from volts_client import VoltsSession
-async def main():
-    async with VoltsSession("ws://127.0.0.1:9000/v1/ws") as session:
-        await session.publish("S-1048", {"status": "ONLINE", "value": "0"}, topic="sensors")
-        rows = await session.subscribe_sow("live", "sensors")
-        print(len(rows))
-asyncio.run(main())`)}</div>
-  <div class="sdk-panel" data-sdk-panel="rust" hidden>${codebox("Rust", `let mut client = FailoverClient::connect(FailoverConfig::new(["ws://127.0.0.1:9000/v1/ws"])).await?;
-client.subscribe("live", "sensors", None, Start::Now).await?;
-client.publish("sensors", "S-1048", json!({"status":"ONLINE","value":"0"})).await?;`)}</div>
-  <div class="sdk-panel" data-sdk-panel="javascript" hidden>${codebox("JavaScript", `const ws = new WebSocket("ws://127.0.0.1:9000/v1/ws", "flux.json.v1");
-ws.addEventListener("open", () => ws.send(JSON.stringify({ op: "HELLO", rid: "h1", versions: [1], client: "docs" })));`)}</div>
-  <div class="sdk-panel" data-sdk-panel="go" hidden>${codebox("Go", `client, err := volts.Connect(ctx, "ws://127.0.0.1:9000/v1/ws", "")
-topic := volts.OpenTopic[map[string]any](client, "sensors")
-row, err := topic.Get(ctx, "S-1048")`)}<p>The Go client in this checkout implements negotiated reads and queries. It has no publish or subscribe helper.</p></div>
-  <h2 id="home-reference">Reference</h2>
-  <p><a href="#api">API reference</a> · <a href="#query-builders">Query builders</a> · <a href="#wire">WebSocket commands</a> · <a href="#http">HTTP endpoints</a> · <a href="#architecture-detail">Architecture</a> · <a href="#use-cases">Use cases</a> · <a href="#whats-new">What's new</a></p>
+  <h3 id="home-pubsub">Publish one document</h3>
+  <p>Save the following as <code>hello.mjs</code> and run <code>node hello.mjs</code> with Node.js 24 while the broker is up. Expect <code>APPLIED</code> and an offset.</p>
+  ${codebox("JavaScript", homeClient)}
+  <p id="home-reference">Full steps: <a href="#quickstart">Install and run</a>. Then <a href="#first-reading">Publish and subscribe</a>.</p>
+  </section>
 </div>
 <div class="hub">${["Get started", "Use cases", "Guides", "API reference", "Architecture", "Operations"].map((group) => `<section class="hub-group"><h3>${group}</h3>${chapters.filter((c) => c[1] === group && c[0] !== "home").map((c) => `<a href="#${c[0]}">${html(c[2])}<span>→</span></a>`).join("")}</section>`).join("")}</div>
 <div class="paper-index"><h2>Contents</h2>${chapters.filter((c) => c[0] !== "home").map((c, i) => `<a href="#${c[0]}"><b>${String(i + 1).padStart(2, "0")}</b>${html(c[2])}</a>`).join("")}</div>
@@ -810,7 +858,7 @@ This is the developer guide for Volts v0.1.4, published at https://volts.ethanta
 
 ## Chapters
 
-${chapters.map(([key, , title]) => `- [${title}](https://volts.ethantaubman.com/#${key}): ${key === "home" ? "Clone the repository, start a loopback broker, then publish and subscribe." : (leads[key] ?? title)}`).join("\n")}
+${chapters.map(([key, , title]) => `- [${title}](https://volts.ethantaubman.com/#${key}): ${leads[key] ?? title}`).join("\n")}
 
 Includes the [MIT License](https://volts.ethantaubman.com/LICENSE.txt) and font notices.
 `;

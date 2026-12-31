@@ -290,6 +290,10 @@
     }
     if (k.startsWith('page-')) k = k.slice(5);
     if (k === 'sources') k = 'about';
+    if (/^home-(install|broker|pubsub|reference|what|why|when|when-not|get-started)(-heading)?$/.test(k)) {
+      fragment = k;
+      k = 'home';
+    }
     if (!Object.hasOwn(pages, k)) k = 'home';
     key = k;
     const section = id('page-' + k);
@@ -408,7 +412,7 @@
   function index() {
     for (const [k, [group, symbol, label]] of Object.entries(pages)) {
       const page = id('page-' + k);
-      const title = k === 'home' ? 'Guide overview' : $('h1', page).textContent;
+      const title = k === 'home' ? 'What is Volts?' : $('h1', page).textContent;
       entries.push({
         k,
         group,

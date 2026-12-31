@@ -61,11 +61,113 @@
 
 The Volts source code is available under the [MIT License](https://volts.ethantaubman.com/LICENSE.txt).
 
-# Install and run
+# What is Volts?
 
-Install and run
+What is Volts?
 
-  Clone the repository, start a loopback broker, then publish and subscribe.
+  
+  What it is
+
+  Volts is a Rust broker that stores the latest JSON document for each key and streams later changes to subscribers.
+
+  A client publishes a keyed document. The broker keeps current state, and a journal when a data directory is set. A subscriber receives a snapshot of matching rows, then deltas.
+
+  
+    
+      PublishersPUBLISH a keyed document
+
+      →
+
+      BrokerKeyed state and journal
+
+      →
+
+      SubscribersSnapshot, then deltas
+
+    
+    Publishers write to the broker. Subscribers read current rows, then later changes on the same subscription.
+  
+  
+    One topic holds the latest document for each key. See Data model.
+
+    A snapshot subscription records a cut, then sends later UPSERT or REMOVE frames. See Read and subscription path.
+
+    A where filter selects rows. A write that stops matching produces REMOVE with FILTER_EXIT. See Subscribe with a filter.
+
+    Without --data-dir, state lives in memory. With a data directory, the broker journals changes. See Persist state across restarts.
+
+    Live clients use JSON over WebSocket with subprotocol flux.json.v1. See WebSocket commands.
+
+  
+  
+
+  
+  Why use it
+
+  
+    One system for current state and live changes. A snapshot plus later updates can replace a separate cache and pub/sub pair. See Shared-state cache and When to use Volts.
+
+    Snapshot-then-delta consistency. The reader stages the image until SNAPSHOT_END, then applies later frames from that cut. See Subscribe with a snapshot.
+
+    Filtered and query subscriptions. Each subscriber can receive matching rows, a viewport, or a negotiated query. See Subscribe with a filter and Query with the fluent builder.
+
+    Journal with replay. A journaled topic can resume after a saved offset while that history remains. CURSOR_EXPIRED means the client must take a new snapshot. See Resume a subscription.
+
+    Replication to a second host. A replica follows the primary admin listener and can be promoted after an operator fences the old writer. See Replicate and fail over.
+
+    Clients in this checkout. examples/catalog.json lists eight runnable languages: Rust, TypeScript, Python, C, C++, Java, C# and JavaScript. clients/ also contains C, C++, C#, Go, Java, Python, TypeScript and React packages. The Rust client lives in crates/volts-client. See Choose a client and Run SDK examples.
+
+  
+  
+
+  
+  When to use it
+
+  
+    Live grid UI — current rows, then later changes, including a slow tab.
+
+    Inter-host state sync — the same keyed documents on a second host, with a rehearsed promotion path.
+
+    Shared-state cache — the current document for a key and a stream of later changes.
+
+    Dashboards and metrics — the latest reading per device and a live update stream.
+
+    Work queue and jobs — one worker claims a job, finishes it, and acknowledges the lease.
+
+    Config and feature flags — the current flag document and a live update when it changes.
+
+    Event replay and audit — changes after a saved offset, or a new snapshot if history expired.
+
+    Collaborative app state — several clients editing the same keyed documents.
+
+  
+  
+
+  
+  When not to use it
+
+  
+    Not a general-purpose SQL database. Admin SQL is a bounded read path. See When to use Volts and Views, joins and SQL Studio.
+
+    Not for documents larger than the negotiated payload limit of 262,144 bytes, or frames larger than 1,048,576 bytes. See WebSocket limits.
+
+    Not multi-region consensus. The two-node replication path has no majority vote. Cluster crates in this checkout do not turn that example into a voting cluster. See Guarantees and limits and Replicate and fail over.
+
+    Asynchronous replica lag, with manual or guarded failover. An async replica can lag acknowledged writes. Promotion requires operator steps, including fencing the former writer. Automatic promotion is disabled by default. See Storage and recovery and Replicate and fail over.
+
+    A default broker keeps state in memory and loses it on restart. APPLIED does not prove disk sync. See Persist state across restarts and Guarantees and limits.
+
+    Cross-topic ordering is not implied. Ordering is per topic. See Guarantees and limits.
+
+    SUBSCRIBE_VIEWPORT reads orderBy. A sort field is accepted and silently ignored, and the default order is /key descending. See Scroll a sorted viewport.
+
+    The 500-user site screen is not qualified. See Guarantees and limits.
+
+  
+  
+
+  
+  Get started
 
   Install
 
@@ -78,55 +180,26 @@ cd volts
   ShellCopy
 cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100
 
-  Publish and subscribe
+  Publish one document
 
-  
-    TypeScript
-    Python
-    Rust
-    JavaScript
-    Go
-  
-
-  TypeScriptCopy
-import { VoltsSession } from "./clients/typescript/dist/index.js";
-const session = new VoltsSession({ url: "ws://127.0.0.1:9000/v1/ws", hello: { rid: "hello", client: "docs" } });
-await session.open();
-session.onData((msg) => { if (msg.op === "UPSERT") console.log(msg.key, msg.data); });
-await session.subscribe("live", "sensors");
-await session.publish("sensors", "S-1048", { status: "ONLINE", value: "0" });
-
-  PythonCopy
-import asyncio
-from volts_client import VoltsSession
-async def main():
-    async with VoltsSession("ws://127.0.0.1:9000/v1/ws") as session:
-        await session.publish("S-1048", {"status": "ONLINE", "value": "0"}, topic="sensors")
-        rows = await session.subscribe_sow("live", "sensors")
-        print(len(rows))
-asyncio.run(main())
-
-  RustCopy
-let mut client = FailoverClient::connect(FailoverConfig::new(["ws://127.0.0.1:9000/v1/ws"])).await?;
-client.subscribe("live", "sensors", None, Start::Now).await?;
-client.publish("sensors", "S-1048", json!({"status":"ONLINE","value":"0"})).await?;
+  Save the following as hello.mjs and run node hello.mjs with Node.js 24 while the broker is up. Expect APPLIED and an offset.
 
   JavaScriptCopy
 const ws = new WebSocket("ws://127.0.0.1:9000/v1/ws", "flux.json.v1");
-ws.addEventListener("open", () => ws.send(JSON.stringify({ op: "HELLO", rid: "h1", versions: [1], client: "docs" })));
+const send = (frame) => ws.send(JSON.stringify(frame));
+ws.addEventListener("open", () => send({ op: "HELLO", rid: "h1", versions: [1], client: "docs" }));
+ws.addEventListener("message", ({ data }) => {
+  const msg = JSON.parse(data);
+  if (msg.op === "WELCOME") send({ op: "PUBLISH", rid: "p1", topic: "sensors", key: "S-1048", data: { status: "ONLINE", value: "0" } });
+  if (msg.op === "ACK") { console.log(msg.level, msg.offset); ws.close(); }
+});
 
-  GoCopy
-client, err := volts.Connect(ctx, "ws://127.0.0.1:9000/v1/ws", "")
-topic := volts.OpenTopic[map[string]any](client, "sensors")
-row, err := topic.Get(ctx, "S-1048")
-The Go client in this checkout implements negotiated reads and queries. It has no publish or subscribe helper.
+  Full steps: Install and run. Then Publish and subscribe.
 
-  Reference
-
-  API reference · Query builders · WebSocket commands · HTTP endpoints · Architecture · Use cases · What's new
+  
 
 Get started
-Start a local broker→Publish and subscribe→What's new→When to use Volts→Inspect frames locally→Data model→
+Install and run→Publish and subscribe→What's new→When to use Volts→Inspect frames locally→Data model→
 Use cases
 Use cases→Live grid UI→Inter-host state sync→Shared-state cache→Dashboards and metrics→Work queue and jobs→Config and feature flags→Event replay and audit→Collaborative app state→
 Guides
@@ -139,15 +212,15 @@ Operations
 Configure the broker→Hardware sizing→Health and metrics→Troubleshoot→Operations console→Console screenshots→Performance→Roadmap→Changelog→About this guide→
 
 Contents
-01Start a local broker02Publish and subscribe03What's new04When to use Volts05Inspect frames locally06Data model07Use cases08Live grid UI09Inter-host state sync10Shared-state cache11Dashboards and metrics12Work queue and jobs13Config and feature flags14Event replay and audit15Collaborative app state16Task recipes17Publish a document18Subscribe with a snapshot19Subscribe with a filter20Query with the fluent builder21Views, joins and SQL Studio22Claim work from a queue23Resume a subscription24Persist state across restarts25Replicate and fail over26Run SDK examples27Choose a client28TypeScript client29Rust client30Decode a binary frame31Generate fixtures32API reference33Query builders34WebSocket commands35HTTP endpoints36Error codes37System map38Write path39Read and subscription path40Architecture deep dive41Latency42Guarantees and limits43Storage and recovery44Configure the broker45Hardware sizing46Health and metrics47Troubleshoot48Operations console49Console screenshots50Performance51Roadmap52Changelog53About this guide
+01Install and run02Publish and subscribe03What's new04When to use Volts05Inspect frames locally06Data model07Use cases08Live grid UI09Inter-host state sync10Shared-state cache11Dashboards and metrics12Work queue and jobs13Config and feature flags14Event replay and audit15Collaborative app state16Task recipes17Publish a document18Subscribe with a snapshot19Subscribe with a filter20Query with the fluent builder21Views, joins and SQL Studio22Claim work from a queue23Resume a subscription24Persist state across restarts25Replicate and fail over26Run SDK examples27Choose a client28TypeScript client29Rust client30Decode a binary frame31Generate fixtures32API reference33Query builders34WebSocket commands35HTTP endpoints36Error codes37System map38Write path39Read and subscription path40Architecture deep dive41Latency42Guarantees and limits43Storage and recovery44Configure the broker45Hardware sizing46Health and metrics47Troubleshoot48Operations console49Console screenshots50Performance51Roadmap52Changelog53About this guide
 
 [Open this chapter on the site](https://volts.ethantaubman.com/#home)
 
-# Start a local broker
+# Install and run
 
 Guide / Get started / 02
 
-Start a local broker
+Install and run
 
 ShellCopy
 git clone https://github.com/etaubman/volts.git
@@ -234,7 +307,7 @@ For the cleanest test, leave the simulator off until the one-reading example pas
 
 The playground runs in your browser. The sample client connects to a broker only when you run it separately.
 
-← PreviousInstall and runNext →Publish and subscribe
+← PreviousWhat is Volts?Next →Publish and subscribe
 On this page
 Choose your starting point1. Check the toolchain2. Start the server3. Verify both surfaces4. Inspect or stopSystem map →
 
@@ -334,7 +407,7 @@ TextCopy
 
 Add AND /status = 'ONLINE' and subscribe again. The completed reading disappears from the view. Removing a row from this view leaves its document on the topic.
 
-← PreviousStart a local brokerNext →What's new
+← PreviousInstall and runNext →What's new
 On this page
 The test caseRun the exampleRead the codeWhy the checks workProve that the reading still existsSystem map →
 
@@ -363,7 +436,7 @@ Use cases#
 
 Use cases
 
-← PreviousInstall and runNext →Install and run
+← PreviousWhat is Volts?Next →What is Volts?
 
 On this page
 Query buildersNegotiated application APIsUse cases
@@ -626,7 +699,7 @@ Patterns#
 
 PublisherPublisherBrokerBrowserBrowserSlow tabLive grid UIA browser grid needs the current rows, then later changes, including when a slow tab cannot apply every intermediate value.PrimaryJournalReplicaJournalHost AHost BInter-host state syncA second host needs the same keyed documents and a rehearsed promotion path.Service AService CBrokerService BService DShared-state cacheServices need the current document for a key and a stream of later changes, without a separate cache plus pub/sub pair.DeviceDeviceCollectorTopicDashDashMetricsDashboards and metricsA dashboard needs the latest reading per device and a live update stream.ProducerQueueWorkerWorkerWork queue and jobsOne worker should claim a job, finish it, and acknowledge the lease.OperatorConfigJournalProcessProcessConfig and feature flagsProcesses need the current flag document and a live update when it changes.PublisherBrokerJournalAuditorEvent replay and auditAn auditor needs changes after a saved offset. If history expired, stop and reconcile the missing interval; a snapshot restores current state only.Client AClient CTopicClient BClient DCollaborative app stateSeveral clients edit the same keyed documents and need the current value plus later changes.
 
-← PreviousInstall and runNext →Install and run
+← PreviousWhat is Volts?Next →What is Volts?
 
 On this page
 Patterns
@@ -704,7 +777,7 @@ Monitorslow_clients, snapshot_overruns, gauges.activeSubscribers. See Health and
 
 Stage notes and recorded percentiles: Latency.
 
-← PreviousInstall and runNext →Install and run
+← PreviousWhat is Volts?Next →What is Volts?
 
 On this page
 DeploymentTopic and key designBroker configClientGuaranteesScaling and failoverLimitsSuggested hardwareLatency considerations
@@ -778,7 +851,7 @@ Monitorgauges.replicaLagEntries, gauges.replicaLagBytes, GET /readyz replication
 
 Stage notes and recorded percentiles: Latency.
 
-← PreviousInstall and runNext →Install and run
+← PreviousWhat is Volts?Next →What is Volts?
 
 On this page
 DeploymentTopic and key designBroker configClientGuaranteesScaling and failoverLimitsSuggested hardwareLatency considerations
@@ -859,7 +932,7 @@ Monitorcommitted, gauges.sowRowCount, slow_clients. See Health and metrics.
 
 Stage notes and recorded percentiles: Latency.
 
-← PreviousInstall and runNext →Install and run
+← PreviousWhat is Volts?Next →What is Volts?
 
 On this page
 DeploymentTopic and key designBroker configClientGuaranteesScaling and failoverLimitsSuggested hardwareLatency considerations
@@ -932,7 +1005,7 @@ Monitorcommitted, transmitted, slow_clients. See Health and metrics.
 
 Stage notes and recorded percentiles: Latency.
 
-← PreviousInstall and runNext →Install and run
+← PreviousWhat is Volts?Next →What is Volts?
 
 On this page
 DeploymentTopic and key designBroker configClientGuaranteesScaling and failoverLimitsSuggested hardwareLatency considerations
@@ -1011,7 +1084,7 @@ MonitorGET /admin/v1/queues, committed, gauges.walBytes. See Health and metrics.
 
 Stage notes and recorded percentiles: Latency.
 
-← PreviousInstall and runNext →Install and run
+← PreviousWhat is Volts?Next →What is Volts?
 
 On this page
 DeploymentTopic and key designBroker configClientGuaranteesScaling and failoverLimitsSuggested hardwareLatency considerations
@@ -1084,7 +1157,7 @@ Monitorcommitted, rejected, gauges.activeSubscribers. See Health and metrics.
 
 Stage notes and recorded percentiles: Latency.
 
-← PreviousInstall and runNext →Install and run
+← PreviousWhat is Volts?Next →What is Volts?
 
 On this page
 DeploymentTopic and key designBroker configClientGuaranteesScaling and failoverLimitsSuggested hardwareLatency considerations
@@ -1155,7 +1228,7 @@ Monitorgauges.walBytes, checkpoints, retention_floor, snapshot_overruns. See Hea
 
 Stage notes and recorded percentiles: Latency.
 
-← PreviousInstall and runNext →Install and run
+← PreviousWhat is Volts?Next →What is Volts?
 
 On this page
 DeploymentTopic and key designBroker configClientGuaranteesScaling and failoverLimitsSuggested hardwareLatency considerations
@@ -1228,7 +1301,7 @@ Monitorcommitted, slow_clients, gauges.activeSubscribers. See Health and metrics
 
 Stage notes and recorded percentiles: Latency.
 
-← PreviousInstall and runNext →Install and run
+← PreviousWhat is Volts?Next →What is Volts?
 
 On this page
 DeploymentTopic and key designBroker configClientGuaranteesScaling and failoverLimitsSuggested hardwareLatency considerations
@@ -1854,7 +1927,7 @@ ShellCopy
 
 See Query builders and Python or Rust.
 
-← PreviousInstall and runNext →Install and run
+← PreviousWhat is Volts?Next →What is Volts?
 
 On this page
 Run the example
@@ -13999,7 +14072,7 @@ Other clients#
 
 Python Topic.pages, Rust Topic::query, Go Query.Pages, Java Topic.query and C# PagesAsync take a plan object. They are not fluent builders.
 
-← PreviousInstall and runNext →Install and run
+← PreviousWhat is Volts?Next →What is Volts?
 
 On this page
 TypeScript QueryJoins, views and SQL StudioOther clients
@@ -15230,7 +15303,7 @@ Document sizeThe stress client has payload.256b, payload.1kb, payload.4kb and pa
 
 Measure a new path with the command at the top of this page, then read worst-reader p99 from the JSON report.
 
-← PreviousInstall and runNext →Install and run
+← PreviousWhat is Volts?Next →What is Volts?
 
 On this page
 Recorded methodPath stagesDocument size and subscriber count
@@ -15842,7 +15915,7 @@ python3 -B scripts/roadmap_bench.py --base "$BASELINE_BROKER" --candidate target
 
 Commands come from Benchmark notes and Scaling protocol. roadmap_bench.py paired mode also expects --base.
 
-← PreviousInstall and runNext →Install and run
+← PreviousWhat is Volts?Next →What is Volts?
 
 On this page
 Recorded hostMethodDev laptopLive grid UIInter-host sync with a replicaShared-state cacheHigh-rate dashboards and metricsWork queueEvent replay with a large journalMeasure your own workload
@@ -17179,7 +17252,7 @@ DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
-← PreviousChangelogNext →Install and run
+← PreviousChangelogNext →What is Volts?
 On this page
 How to use the guideVersion and verificationProject licenseTypography and creditsSystem map →
 

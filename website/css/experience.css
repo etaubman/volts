@@ -33,6 +33,27 @@
 .docs-home { max-width:920px; margin:0 auto 28px }
 .docs-home h1 { font:600 clamp(28px,3vw,40px)/1.15 var(--head); margin:0 0 12px }
 .docs-home .lead { max-width:62ch; margin:0 0 16px }
+.docs-home .home-section { margin:0 0 28px }
+.docs-home .home-section h2 { font:600 22px/1.25 var(--head); margin:0 0 10px }
+.docs-home .home-section h3 { font:600 16px/1.3 var(--head); margin:16px 0 8px }
+.docs-home .home-section p, .docs-home .home-section li { color:var(--body) }
+.docs-home .home-section ul { margin:0; padding-left:1.2em }
+.docs-home .home-section li { margin:0 0 8px }
+.docs-home a { color:var(--link) }
+.docs-home a:focus-visible, .docs-home .codebox pre:focus-visible { outline:2px solid var(--mint); outline-offset:2px }
+.home-flow { margin:16px 0; padding:0; border:0 }
+.home-flow ol { list-style:none; margin:0; padding:0; display:flex; flex-wrap:wrap; align-items:stretch; gap:8px }
+.home-flow li { flex:1 1 140px; min-width:0; border:1px solid var(--line); background:var(--panel); padding:12px; }
+.home-flow li:not(.home-flow-arrow) { min-height:0; }
+.home-flow li strong { display:block; color:var(--text); font-size:15px }
+.home-flow li span { display:block; color:var(--muted); font-size:13px; margin-top:4px }
+.home-flow .home-flow-arrow { flex:0 0 auto; border:0; background:transparent; padding:12px 0; color:var(--muted); align-self:center }
+.home-flow figcaption { margin-top:8px; color:var(--muted); font-size:13px }
+@media (max-width:640px) {
+  .home-flow ol { flex-direction:column }
+  .home-flow li { flex:0 0 auto; width:100% }
+  .home-flow .home-flow-arrow { transform:rotate(90deg); padding:0; align-self:center; width:auto }
+}
 .doc-cards { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin-top:20px }
 .doc-card { border:1px solid var(--line); border-radius:8px; padding:14px 16px; background:var(--panel) }
 .doc-card h2 { margin:0 0 6px; font-size:18px }

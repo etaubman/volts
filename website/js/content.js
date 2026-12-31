@@ -3,12 +3,12 @@ window.VOLTS_CONTENT = {
       "home": [
           "Get started",
           "terminal",
-          "Install and run"
+          "What is Volts?"
       ],
       "quickstart": [
           "Get started",
           "terminal",
-          "Start a local broker"
+          "Install and run"
       ],
       "first-reading": [
           "Get started",
