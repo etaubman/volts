@@ -43,9 +43,11 @@
 - [write-path](https://volts.ethantaubman.com/#write-path)
 - [read-path](https://volts.ethantaubman.com/#read-path)
 - [architecture-detail](https://volts.ethantaubman.com/#architecture-detail)
+- [latency](https://volts.ethantaubman.com/#latency)
 - [guarantees](https://volts.ethantaubman.com/#guarantees)
 - [recovery](https://volts.ethantaubman.com/#recovery)
 - [configuration](https://volts.ethantaubman.com/#configuration)
+- [sizing](https://volts.ethantaubman.com/#sizing)
 - [monitoring](https://volts.ethantaubman.com/#monitoring)
 - [incidents](https://volts.ethantaubman.com/#incidents)
 - [console](https://volts.ethantaubman.com/#console)
@@ -132,12 +134,12 @@ Task recipes→Publish a document→Subscribe with a snapshot→Subscribe with a
 API reference
 API reference→Query builders→WebSocket commands→HTTP endpoints→Error codes→
 Architecture
-System map→Write path→Read and subscription path→Architecture deep dive→Guarantees and limits→Storage and recovery→
+System map→Write path→Read and subscription path→Architecture deep dive→Latency→Guarantees and limits→Storage and recovery→
 Operations
-Configure the broker→Health and metrics→Troubleshoot→Operations console→Console screenshots→Performance→Roadmap→Changelog→About this guide→
+Configure the broker→Hardware sizing→Health and metrics→Troubleshoot→Operations console→Console screenshots→Performance→Roadmap→Changelog→About this guide→
 
 Contents
-01Start a local broker02Publish and subscribe03What's new04When to use Volts05Inspect frames locally06Data model07Use cases08Live grid UI09Inter-host state sync10Shared-state cache11Dashboards and metrics12Work queue and jobs13Config and feature flags14Event replay and audit15Collaborative app state16Task recipes17Publish a document18Subscribe with a snapshot19Subscribe with a filter20Query with the fluent builder21Views, joins and SQL Studio22Claim work from a queue23Resume a subscription24Persist state across restarts25Replicate and fail over26Run SDK examples27Choose a client28TypeScript client29Rust client30Decode a binary frame31Generate fixtures32API reference33Query builders34WebSocket commands35HTTP endpoints36Error codes37System map38Write path39Read and subscription path40Architecture deep dive41Guarantees and limits42Storage and recovery43Configure the broker44Health and metrics45Troubleshoot46Operations console47Console screenshots48Performance49Roadmap50Changelog51About this guide
+01Start a local broker02Publish and subscribe03What's new04When to use Volts05Inspect frames locally06Data model07Use cases08Live grid UI09Inter-host state sync10Shared-state cache11Dashboards and metrics12Work queue and jobs13Config and feature flags14Event replay and audit15Collaborative app state16Task recipes17Publish a document18Subscribe with a snapshot19Subscribe with a filter20Query with the fluent builder21Views, joins and SQL Studio22Claim work from a queue23Resume a subscription24Persist state across restarts25Replicate and fail over26Run SDK examples27Choose a client28TypeScript client29Rust client30Decode a binary frame31Generate fixtures32API reference33Query builders34WebSocket commands35HTTP endpoints36Error codes37System map38Write path39Read and subscription path40Architecture deep dive41Latency42Guarantees and limits43Storage and recovery44Configure the broker45Hardware sizing46Health and metrics47Troubleshoot48Operations console49Console screenshots50Performance51Roadmap52Changelog53About this guide
 
 [Open this chapter on the site](https://volts.ethantaubman.com/#home)
 
@@ -146,56 +148,6 @@ Contents
 Guide / Get started / 02
 
 Start a local broker
-
-ShellCopy
-git clone https://github.com/etaubman/volts.git
-cd volts
-cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100
-
-ShellCopy
-git clone https://github.com/etaubman/volts.git
-cd volts
-cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100
-
-ShellCopy
-git clone https://github.com/etaubman/volts.git
-cd volts
-cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100
-
-ShellCopy
-git clone https://github.com/etaubman/volts.git
-cd volts
-cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100
-
-ShellCopy
-git clone https://github.com/etaubman/volts.git
-cd volts
-cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100
-
-ShellCopy
-git clone https://github.com/etaubman/volts.git
-cd volts
-cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100
-
-ShellCopy
-git clone https://github.com/etaubman/volts.git
-cd volts
-cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100
-
-ShellCopy
-git clone https://github.com/etaubman/volts.git
-cd volts
-cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100
-
-ShellCopy
-git clone https://github.com/etaubman/volts.git
-cd volts
-cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100
-
-ShellCopy
-git clone https://github.com/etaubman/volts.git
-cd volts
-cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100
 
 ShellCopy
 git clone https://github.com/etaubman/volts.git
@@ -293,36 +245,6 @@ Choose your starting point1. Check the toolchain2. Start the server3. Verify bot
 Guide / Get started / 03
 
 Publish and subscribe
-
-ShellCopy
-VOLTS_WS_URL=ws://127.0.0.1:9000/v1/ws ./examples/javascript/run.sh
-
-ShellCopy
-VOLTS_WS_URL=ws://127.0.0.1:9000/v1/ws ./examples/javascript/run.sh
-
-ShellCopy
-VOLTS_WS_URL=ws://127.0.0.1:9000/v1/ws ./examples/javascript/run.sh
-
-ShellCopy
-VOLTS_WS_URL=ws://127.0.0.1:9000/v1/ws ./examples/javascript/run.sh
-
-ShellCopy
-VOLTS_WS_URL=ws://127.0.0.1:9000/v1/ws ./examples/javascript/run.sh
-
-ShellCopy
-VOLTS_WS_URL=ws://127.0.0.1:9000/v1/ws ./examples/javascript/run.sh
-
-ShellCopy
-VOLTS_WS_URL=ws://127.0.0.1:9000/v1/ws ./examples/javascript/run.sh
-
-ShellCopy
-VOLTS_WS_URL=ws://127.0.0.1:9000/v1/ws ./examples/javascript/run.sh
-
-ShellCopy
-VOLTS_WS_URL=ws://127.0.0.1:9000/v1/ws ./examples/javascript/run.sh
-
-ShellCopy
-VOLTS_WS_URL=ws://127.0.0.1:9000/v1/ws ./examples/javascript/run.sh
 
 ShellCopy
 VOLTS_WS_URL=ws://127.0.0.1:9000/v1/ws ./examples/javascript/run.sh
@@ -699,7 +621,7 @@ Each page is a deployment pattern with real flags, client calls and limits.
 
 Patterns#
 
-Live grid UIA browser grid needs the current rows, then later changes, including when a slow tab cannot apply every intermediate value.Inter-host state syncA second host needs the same keyed documents and a rehearsed promotion path.Shared-state cacheServices need the current document for a key and a stream of later changes, without a separate cache plus pub/sub pair.Dashboards and metricsA dashboard needs the latest reading per device and a live update stream.Work queue and jobsOne worker should claim a job, finish it, and acknowledge the lease.Config and feature flagsProcesses need the current flag document and a live update when it changes.Event replay and auditAn auditor needs changes after a saved offset, or a new snapshot if history expired.Collaborative app stateSeveral clients edit the same keyed documents and need the current value plus later changes.
+PublisherPublisherBrokerBrowserBrowserSlow tabLive grid UIA browser grid needs the current rows, then later changes, including when a slow tab cannot apply every intermediate value.PrimaryJournalReplicaJournalHost AHost BInter-host state syncA second host needs the same keyed documents and a rehearsed promotion path.Service AService CBrokerService BService DShared-state cacheServices need the current document for a key and a stream of later changes, without a separate cache plus pub/sub pair.DeviceDeviceCollectorTopicDashDashMetricsDashboards and metricsA dashboard needs the latest reading per device and a live update stream.ProducerQueueWorkerWorkerWork queue and jobsOne worker should claim a job, finish it, and acknowledge the lease.OperatorConfigJournalProcessProcessConfig and feature flagsProcesses need the current flag document and a live update when it changes.PublisherBrokerJournalAuditorEvent replay and auditAn auditor needs changes after a saved offset, or a new snapshot if history expired.Client AClient CTopicClient BClient DCollaborative app stateSeveral clients edit the same keyed documents and need the current value plus later changes.
 
 ← PreviousInstall and runNext →Install and run
 
@@ -714,12 +636,12 @@ Guide / Use cases
 
 Live grid UI
 
+A browser grid needs the current rows, then later changes, including when a slow tab cannot apply every intermediate value.
+
 TypeScriptCopy
 const session = new VoltsSession({ url: "ws://127.0.0.1:9000/v1/ws", hello: { rid: "hello", client: "grid" } });
 await session.open();
 await session.subscribe("desk", "grid", "/status = 'ONLINE'");
-
-A browser grid needs the current rows, then later changes, including when a slow tab cannot apply every intermediate value.
 
 Deployment#
 
@@ -755,10 +677,28 @@ Limits#
 
 Conflation and drop_newest can skip intermediate values. Volts does not provide a CRDT or operational transform. Timed conflation uses mode:"conflated" or conflationScope:"replaceable_state" as documented in docs/protocol.md.
 
+Suggested hardware#
+
+Use the Live grid UI profile on Hardware sizing. Figures there are either recorded on the WSL2 host or labeled Estimate.
+
+Latency considerations#
+
+ItemDetail
+
+BudgetPublish-to-subscriber delivery p99, and snapshot time to SNAPSHOT_END.
+
+Main contributorsFilter evaluation, snapshot scan, fan-out, and slow-tab conflation.
+
+SettingsSUBSCRIBE.slowClient conflate drops intermediate values. --memory-profile desktop-8g raises delivery_queue_capacity to 65,536.
+
+Monitorslow_clients, snapshot_overruns, gauges.activeSubscribers. See Health and metrics.
+
+Stage notes and recorded percentiles: Latency.
+
 ← PreviousInstall and runNext →Install and run
 
 On this page
-DeploymentTopic and key designBroker configClientGuaranteesScaling and failoverLimits
+DeploymentTopic and key designBroker configClientGuaranteesScaling and failoverLimitsSuggested hardwareLatency considerations
 
 [Open this chapter on the site](https://volts.ethantaubman.com/#use-live-grid)
 
@@ -768,12 +708,12 @@ Guide / Use cases
 
 Inter-host state sync
 
+A second host needs the same keyed documents and a rehearsed promotion path.
+
 ShellCopy
 curl -fsS http://127.0.0.1:9100/admin/v1/replication
 curl -fsS -X POST http://127.0.0.1:9101/admin/v1/replication/fence
 curl -fsS -X POST http://127.0.0.1:9101/admin/v1/replication/promote
-
-A second host needs the same keyed documents and a rehearsed promotion path.
 
 Deployment#
 
@@ -807,10 +747,28 @@ Limits#
 
 --transactions and --work-queues cannot combine with --cluster-dir. Cross-host production HA is not qualified in the v0.1.4 notes.
 
+Suggested hardware#
+
+Use the Inter-host sync with a replica profile on Hardware sizing. Figures there are either recorded on the WSL2 host or labeled Estimate.
+
+Latency considerations#
+
+ItemDetail
+
+BudgetReplica apply lag after a primary commit. No cross-host latency figure is recorded.
+
+Main contributorsAsync shipping lag, or --replication-sync-ack wait up to --replication-sync-timeout-ms (default 1000).
+
+Settings--replicate-from, --replication-sync-ack, --replica-stall-after-ms (default 5000). Sync-ack waits for a replica journal write; remote fsync can still be pending.
+
+Monitorgauges.replicaLagEntries, gauges.replicaLagBytes, GET /readyz replication.replicasStalled. See Health and metrics.
+
+Stage notes and recorded percentiles: Latency.
+
 ← PreviousInstall and runNext →Install and run
 
 On this page
-DeploymentTopic and key designBroker configClientGuaranteesScaling and failoverLimits
+DeploymentTopic and key designBroker configClientGuaranteesScaling and failoverLimitsSuggested hardwareLatency considerations
 
 [Open this chapter on the site](https://volts.ethantaubman.com/#use-replication)
 
@@ -820,6 +778,8 @@ Guide / Use cases
 
 Shared-state cache
 
+Services need the current document for a key and a stream of later changes, without a separate cache plus pub/sub pair.
+
 TypeScriptCopy
 import { VoltsSession } from "./clients/typescript/dist/index.js";
 const session = new VoltsSession({ url: "ws://127.0.0.1:9000/v1/ws", hello: { rid: "hello", client: "docs" } });
@@ -827,8 +787,6 @@ await session.open();
 session.onData((msg) => { if (msg.op === "UPSERT") console.log(msg.key, msg.data); });
 await session.subscribe("live", "sensors");
 await session.publish("sensors", "S-1048", { status: "ONLINE", value: "0" });
-
-Services need the current document for a key and a stream of later changes, without a separate cache plus pub/sub pair.
 
 Deployment#
 
@@ -864,10 +822,28 @@ Limits#
 
 Volts is not a Redis protocol server. There is no Redis command set, TTL primitive, or Redis cluster mode. Default storage is volatile.
 
+Suggested hardware#
+
+Use the Shared-state cache profile on Hardware sizing. Figures there are either recorded on the WSL2 host or labeled Estimate.
+
+Latency considerations#
+
+ItemDetail
+
+BudgetGET or snapshot time, then live UPSERT delivery p99.
+
+Main contributorsTopic-owner commit and fan-out. Volatile mode skips journal fsync.
+
+Settings--memory-profile desktop-8g. Add --data-dir only if the cache must survive restart; journaled writes use WRITTEN receipts.
+
+Monitorcommitted, gauges.sowRowCount, slow_clients. See Health and metrics.
+
+Stage notes and recorded percentiles: Latency.
+
 ← PreviousInstall and runNext →Install and run
 
 On this page
-DeploymentTopic and key designBroker configClientGuaranteesScaling and failoverLimits
+DeploymentTopic and key designBroker configClientGuaranteesScaling and failoverLimitsSuggested hardwareLatency considerations
 
 [Open this chapter on the site](https://volts.ethantaubman.com/#use-cache)
 
@@ -877,11 +853,11 @@ Guide / Use cases
 
 Dashboards and metrics
 
+A dashboard needs the latest reading per device and a live update stream.
+
 TypeScriptCopy
 await session.subscribe("dash", "sensors", "/site = 'hall-a'");
 await session.publish("sensors", "S-1048", { site: "hall-a", value: "21.5" });
-
-A dashboard needs the latest reading per device and a live update stream.
 
 Deployment#
 
@@ -913,10 +889,28 @@ Limits#
 
 Volts is not a time-series database. History is the retained journal or volatile window, not arbitrary long-range downsampling.
 
+Suggested hardware#
+
+Use the High-rate dashboards and metrics profile on Hardware sizing. Figures there are either recorded on the WSL2 host or labeled Estimate.
+
+Latency considerations#
+
+ItemDetail
+
+BudgetDelivery p99 at the offered write rate. The recorded 200,000 writes/s run is the closest published point.
+
+Main contributorsFan-out to each filtered dashboard, plus conflation if a browser falls behind.
+
+SettingsSUBSCRIBE.slowClient and VOLTS_SLOW_CLIENT_POLICY. Conflation lowers update count and can skip intermediate samples.
+
+Monitorcommitted, transmitted, slow_clients. See Health and metrics.
+
+Stage notes and recorded percentiles: Latency.
+
 ← PreviousInstall and runNext →Install and run
 
 On this page
-DeploymentTopic and key designBroker configClientGuaranteesScaling and failoverLimits
+DeploymentTopic and key designBroker configClientGuaranteesScaling and failoverLimitsSuggested hardwareLatency considerations
 
 [Open this chapter on the site](https://volts.ethantaubman.com/#use-dashboards)
 
@@ -926,14 +920,14 @@ Guide / Use cases
 
 Work queue and jobs
 
+One worker should claim a job, finish it, and acknowledge the lease.
+
 PythonCopy
 async with VoltsSession(url, dx=True, token=token) as session:
     queue = session.queue("jobs")
     await queue.enqueue("job-1", {"task": "resize"}, producer_id="p1", producer_seq=1)
     jobs = await queue.claim()
     await jobs[0].complete()
-
-One worker should claim a job, finish it, and acknowledge the lease.
 
 Deployment#
 
@@ -968,10 +962,28 @@ Limits#
 
 Named queues need authentication and --data-dir. They cannot combine with --cluster-dir. Replicated handoff is not qualified. In-process WorkQueue is a library API, not a network protocol by itself.
 
+Suggested hardware#
+
+Use the Work queue profile on Hardware sizing. Figures there are either recorded on the WSL2 host or labeled Estimate.
+
+Latency considerations#
+
+ItemDetail
+
+BudgetEnqueue-to-claim time. No queue latency percentile is recorded in this checkout.
+
+Main contributorsLease claim, handler time, and journal writes. Named queues require --data-dir.
+
+Settings--work-queues, --auth-file, --data-dir. A restart invalidates prior leases.
+
+MonitorGET /admin/v1/queues, committed, gauges.walBytes. See Health and metrics.
+
+Stage notes and recorded percentiles: Latency.
+
 ← PreviousInstall and runNext →Install and run
 
 On this page
-DeploymentTopic and key designBroker configClientGuaranteesScaling and failoverLimits
+DeploymentTopic and key designBroker configClientGuaranteesScaling and failoverLimitsSuggested hardwareLatency considerations
 
 [Open this chapter on the site](https://volts.ethantaubman.com/#use-queues)
 
@@ -981,11 +993,11 @@ Guide / Use cases
 
 Config and feature flags
 
+Processes need the current flag document and a live update when it changes.
+
 TypeScriptCopy
 await session.subscribe("flags", "config");
 await session.publish("config", "checkout", { enabled: true, ratio: "0.1" });
-
-Processes need the current flag document and a live update when it changes.
 
 Deployment#
 
@@ -1017,10 +1029,28 @@ Limits#
 
 Volts does not evaluate flag rules, targeting cohorts, or percentage rollouts. Clients interpret the document.
 
+Suggested hardware#
+
+Use the Shared-state cache profile on Hardware sizing. Figures there are either recorded on the WSL2 host or labeled Estimate.
+
+Latency considerations#
+
+ItemDetail
+
+BudgetPublish-to-subscriber delivery for a flag change. No separate config-path percentile is recorded.
+
+Main contributorsCommit, optional journal append, and one subscription per process.
+
+Settings--data-dir if flags must survive restart. expectedVersion rejects a stale write and does not add a measured latency budget.
+
+Monitorcommitted, rejected, gauges.activeSubscribers. See Health and metrics.
+
+Stage notes and recorded percentiles: Latency.
+
 ← PreviousInstall and runNext →Install and run
 
 On this page
-DeploymentTopic and key designBroker configClientGuaranteesScaling and failoverLimits
+DeploymentTopic and key designBroker configClientGuaranteesScaling and failoverLimitsSuggested hardwareLatency considerations
 
 [Open this chapter on the site](https://volts.ethantaubman.com/#use-config)
 
@@ -1030,10 +1060,10 @@ Guide / Use cases
 
 Event replay and audit
 
+An auditor needs changes after a saved offset, or a new snapshot if history expired.
+
 RustCopy
 client.subscribe("audit", "sensors", None, Start::After(saved_offset)).await?;
-
-An auditor needs changes after a saved offset, or a new snapshot if history expired.
 
 Deployment#
 
@@ -1064,10 +1094,28 @@ Limits#
 
 Volatile brokers lose history on restart. Exact commit-time history requires --exact-history. Replay is not an independent long-term archive.
 
+Suggested hardware#
+
+Use the Event replay with a large journal profile on Hardware sizing. Figures there are either recorded on the WSL2 host or labeled Estimate.
+
+Latency considerations#
+
+ItemDetail
+
+BudgetReplay catch-up rate after a saved offset. Snapshot time if the cursor expired.
+
+Main contributorsJournal read, checkpoint load, and catch-up hold. Volatile history disappears on restart.
+
+Settings--data-dir, --exact-history, --checkpoint-interval-secs, --checkpoint-every-commits, --checkpoint-retain.
+
+Monitorgauges.walBytes, checkpoints, retention_floor, snapshot_overruns. See Health and metrics.
+
+Stage notes and recorded percentiles: Latency.
+
 ← PreviousInstall and runNext →Install and run
 
 On this page
-DeploymentTopic and key designBroker configClientGuaranteesScaling and failoverLimits
+DeploymentTopic and key designBroker configClientGuaranteesScaling and failoverLimitsSuggested hardwareLatency considerations
 
 [Open this chapter on the site](https://volts.ethantaubman.com/#use-replay)
 
@@ -1077,11 +1125,11 @@ Guide / Use cases
 
 Collaborative app state
 
+Several clients edit the same keyed documents and need the current value plus later changes.
+
 TypeScriptCopy
 await session.subscribe("room", "docs");
 await session.publish("docs", "note-1", { text: "hello", versionHint: "1" });
-
-Several clients edit the same keyed documents and need the current value plus later changes.
 
 Deployment#
 
@@ -1113,10 +1161,28 @@ Limits#
 
 Volts does not merge concurrent edits. Last accepted write wins unless the client sends expectedVersion or uses a transaction.
 
+Suggested hardware#
+
+Use the Live grid UI profile on Hardware sizing. Figures there are either recorded on the WSL2 host or labeled Estimate.
+
+Latency considerations#
+
+ItemDetail
+
+BudgetPublish-to-other-client delivery p99. No collaborative-session percentile is recorded.
+
+Main contributorsPer-key commit and fan-out to every room subscriber.
+
+SettingsSUBSCRIBE.slowClient. Last write wins unless the client sends expectedVersion.
+
+Monitorcommitted, slow_clients, gauges.activeSubscribers. See Health and metrics.
+
+Stage notes and recorded percentiles: Latency.
+
 ← PreviousInstall and runNext →Install and run
 
 On this page
-DeploymentTopic and key designBroker configClientGuaranteesScaling and failoverLimits
+DeploymentTopic and key designBroker configClientGuaranteesScaling and failoverLimitsSuggested hardwareLatency considerations
 
 [Open this chapter on the site](https://volts.ethantaubman.com/#use-collab)
 
@@ -1186,36 +1252,6 @@ Publish and subscribeQuery with the fluent builderReplay from a saved offsetEnab
 Guide / Messaging / 14
 
 Publish a document
-
-JSONCopy
-{"op":"PUBLISH","rid":"p1","topic":"sensors","key":"S-1048","data":{"status":"ONLINE","value":"0"}}
-
-JSONCopy
-{"op":"PUBLISH","rid":"p1","topic":"sensors","key":"S-1048","data":{"status":"ONLINE","value":"0"}}
-
-JSONCopy
-{"op":"PUBLISH","rid":"p1","topic":"sensors","key":"S-1048","data":{"status":"ONLINE","value":"0"}}
-
-JSONCopy
-{"op":"PUBLISH","rid":"p1","topic":"sensors","key":"S-1048","data":{"status":"ONLINE","value":"0"}}
-
-JSONCopy
-{"op":"PUBLISH","rid":"p1","topic":"sensors","key":"S-1048","data":{"status":"ONLINE","value":"0"}}
-
-JSONCopy
-{"op":"PUBLISH","rid":"p1","topic":"sensors","key":"S-1048","data":{"status":"ONLINE","value":"0"}}
-
-JSONCopy
-{"op":"PUBLISH","rid":"p1","topic":"sensors","key":"S-1048","data":{"status":"ONLINE","value":"0"}}
-
-JSONCopy
-{"op":"PUBLISH","rid":"p1","topic":"sensors","key":"S-1048","data":{"status":"ONLINE","value":"0"}}
-
-JSONCopy
-{"op":"PUBLISH","rid":"p1","topic":"sensors","key":"S-1048","data":{"status":"ONLINE","value":"0"}}
-
-JSONCopy
-{"op":"PUBLISH","rid":"p1","topic":"sensors","key":"S-1048","data":{"status":"ONLINE","value":"0"}}
 
 JSONCopy
 {"op":"PUBLISH","rid":"p1","topic":"sensors","key":"S-1048","data":{"status":"ONLINE","value":"0"}}
@@ -1370,36 +1406,6 @@ Publish a full readingKnow which values survive an updateCheck a version before 
 Guide / Messaging / 15
 
 Subscribe with a snapshot
-
-JSONCopy
-{"op":"SUBSCRIBE","rid":"s1","sid":"online","topic":"sensors","mode":"snapshot_live"}
-
-JSONCopy
-{"op":"SUBSCRIBE","rid":"s1","sid":"online","topic":"sensors","mode":"snapshot_live"}
-
-JSONCopy
-{"op":"SUBSCRIBE","rid":"s1","sid":"online","topic":"sensors","mode":"snapshot_live"}
-
-JSONCopy
-{"op":"SUBSCRIBE","rid":"s1","sid":"online","topic":"sensors","mode":"snapshot_live"}
-
-JSONCopy
-{"op":"SUBSCRIBE","rid":"s1","sid":"online","topic":"sensors","mode":"snapshot_live"}
-
-JSONCopy
-{"op":"SUBSCRIBE","rid":"s1","sid":"online","topic":"sensors","mode":"snapshot_live"}
-
-JSONCopy
-{"op":"SUBSCRIBE","rid":"s1","sid":"online","topic":"sensors","mode":"snapshot_live"}
-
-JSONCopy
-{"op":"SUBSCRIBE","rid":"s1","sid":"online","topic":"sensors","mode":"snapshot_live"}
-
-JSONCopy
-{"op":"SUBSCRIBE","rid":"s1","sid":"online","topic":"sensors","mode":"snapshot_live"}
-
-JSONCopy
-{"op":"SUBSCRIBE","rid":"s1","sid":"online","topic":"sensors","mode":"snapshot_live"}
 
 JSONCopy
 {"op":"SUBSCRIBE","rid":"s1","sid":"online","topic":"sensors","mode":"snapshot_live"}
@@ -1612,36 +1618,6 @@ Register an interestAssemble a snapshotUpdate a local replicaDecide how much to 
 Guide / Messaging / 16
 
 Subscribe with a filter
-
-JSONCopy
-{"op":"SUBSCRIBE","rid":"s1","sid":"online","topic":"sensors","mode":"snapshot_live","where":"/status = 'ONLINE'"}
-
-JSONCopy
-{"op":"SUBSCRIBE","rid":"s1","sid":"online","topic":"sensors","mode":"snapshot_live","where":"/status = 'ONLINE'"}
-
-JSONCopy
-{"op":"SUBSCRIBE","rid":"s1","sid":"online","topic":"sensors","mode":"snapshot_live","where":"/status = 'ONLINE'"}
-
-JSONCopy
-{"op":"SUBSCRIBE","rid":"s1","sid":"online","topic":"sensors","mode":"snapshot_live","where":"/status = 'ONLINE'"}
-
-JSONCopy
-{"op":"SUBSCRIBE","rid":"s1","sid":"online","topic":"sensors","mode":"snapshot_live","where":"/status = 'ONLINE'"}
-
-JSONCopy
-{"op":"SUBSCRIBE","rid":"s1","sid":"online","topic":"sensors","mode":"snapshot_live","where":"/status = 'ONLINE'"}
-
-JSONCopy
-{"op":"SUBSCRIBE","rid":"s1","sid":"online","topic":"sensors","mode":"snapshot_live","where":"/status = 'ONLINE'"}
-
-JSONCopy
-{"op":"SUBSCRIBE","rid":"s1","sid":"online","topic":"sensors","mode":"snapshot_live","where":"/status = 'ONLINE'"}
-
-JSONCopy
-{"op":"SUBSCRIBE","rid":"s1","sid":"online","topic":"sensors","mode":"snapshot_live","where":"/status = 'ONLINE'"}
-
-JSONCopy
-{"op":"SUBSCRIBE","rid":"s1","sid":"online","topic":"sensors","mode":"snapshot_live","where":"/status = 'ONLINE'"}
 
 JSONCopy
 {"op":"SUBSCRIBE","rid":"s1","sid":"online","topic":"sensors","mode":"snapshot_live","where":"/status = 'ONLINE'"}
@@ -2267,36 +2243,6 @@ Persist state across restarts
 ShellCopy
 cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data
 
-ShellCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data
-
-ShellCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data
-
-ShellCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data
-
-ShellCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data
-
-ShellCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data
-
-ShellCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data
-
-ShellCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data
-
-ShellCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data
-
-ShellCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data
-
-ShellCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data
-
 Start a journaled broker, publish one row, restart, and compare the recovered document.
 
 Understand the receipt#
@@ -2428,36 +2374,6 @@ Understand the receiptSingle-partition transactionsExercise a durable restartCho
 Guide / Reliability / 13
 
 Replicate and fail over
-
-ShellCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./replica --replicate-from ws://127.0.0.1:9100
-
-ShellCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./replica --replicate-from ws://127.0.0.1:9100
-
-ShellCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./replica --replicate-from ws://127.0.0.1:9100
-
-ShellCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./replica --replicate-from ws://127.0.0.1:9100
-
-ShellCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./replica --replicate-from ws://127.0.0.1:9100
-
-ShellCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./replica --replicate-from ws://127.0.0.1:9100
-
-ShellCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./replica --replicate-from ws://127.0.0.1:9100
-
-ShellCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./replica --replicate-from ws://127.0.0.1:9100
-
-ShellCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./replica --replicate-from ws://127.0.0.1:9100
-
-ShellCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./replica --replicate-from ws://127.0.0.1:9100
 
 ShellCopy
 cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./replica --replicate-from ws://127.0.0.1:9100
@@ -2600,36 +2516,6 @@ Choose the correct mechanismLaunch the pairProve the transferDecide when to ackn
 Guide / Developers / 20
 
 Run SDK examples
-
-ShellCopy
-./examples/run rust
-
-ShellCopy
-./examples/run rust
-
-ShellCopy
-./examples/run rust
-
-ShellCopy
-./examples/run rust
-
-ShellCopy
-./examples/run rust
-
-ShellCopy
-./examples/run rust
-
-ShellCopy
-./examples/run rust
-
-ShellCopy
-./examples/run rust
-
-ShellCopy
-./examples/run rust
-
-ShellCopy
-./examples/run rust
 
 ShellCopy
 ./examples/run rust
@@ -5127,44 +5013,11 @@ TypeScript client
 ShellCopy
 ./examples/run typescript
 
-ShellCopy
-./examples/run typescript
-
-ShellCopy
-./examples/run typescript
-
-ShellCopy
-./examples/run typescript
-
-ShellCopy
-./examples/run typescript
-
-ShellCopy
-./examples/run typescript
-
-ShellCopy
-./examples/run typescript
-
-ShellCopy
-./examples/run typescript
-
-ShellCopy
-./examples/run typescript
-
-ShellCopy
-./examples/run typescript
-
-ShellCopy
-./examples/run typescript
-
 Open a TypeScript session, publish one document, and match the live update.
 
 Build the checkout#
 
 From the repository root, run the reading program with Node.js 24, npm and the broker build tools. The script builds the local SDK, type-checks the program and runs it against a temporary broker.
-
-ShellCopy
-./examples/run typescript
 
 To work on the SDK itself, build the ES module and declaration files, then run the tests.
 
@@ -5220,36 +5073,6 @@ Build the checkoutTake a snapshot and observe a changeKeep replies and deliverie
 Guide / Developers / 22
 
 Rust client
-
-ShellCopy
-./examples/run rust
-
-ShellCopy
-./examples/run rust
-
-ShellCopy
-./examples/run rust
-
-ShellCopy
-./examples/run rust
-
-ShellCopy
-./examples/run rust
-
-ShellCopy
-./examples/run rust
-
-ShellCopy
-./examples/run rust
-
-ShellCopy
-./examples/run rust
-
-ShellCopy
-./examples/run rust
-
-ShellCopy
-./examples/run rust
 
 ShellCopy
 ./examples/run rust
@@ -14127,36 +13950,6 @@ WebSocket commands
 JSONCopy
 {"op":"HELLO","rid":"h1","versions":[1],"client":"docs","capabilities":["snapshot","progress"]}
 
-JSONCopy
-{"op":"HELLO","rid":"h1","versions":[1],"client":"docs","capabilities":["snapshot","progress"]}
-
-JSONCopy
-{"op":"HELLO","rid":"h1","versions":[1],"client":"docs","capabilities":["snapshot","progress"]}
-
-JSONCopy
-{"op":"HELLO","rid":"h1","versions":[1],"client":"docs","capabilities":["snapshot","progress"]}
-
-JSONCopy
-{"op":"HELLO","rid":"h1","versions":[1],"client":"docs","capabilities":["snapshot","progress"]}
-
-JSONCopy
-{"op":"HELLO","rid":"h1","versions":[1],"client":"docs","capabilities":["snapshot","progress"]}
-
-JSONCopy
-{"op":"HELLO","rid":"h1","versions":[1],"client":"docs","capabilities":["snapshot","progress"]}
-
-JSONCopy
-{"op":"HELLO","rid":"h1","versions":[1],"client":"docs","capabilities":["snapshot","progress"]}
-
-JSONCopy
-{"op":"HELLO","rid":"h1","versions":[1],"client":"docs","capabilities":["snapshot","progress"]}
-
-JSONCopy
-{"op":"HELLO","rid":"h1","versions":[1],"client":"docs","capabilities":["snapshot","progress"]}
-
-JSONCopy
-{"op":"HELLO","rid":"h1","versions":[1],"client":"docs","capabilities":["snapshot","progress"]}
-
 The JSON listener accepts one UTF-8 object per text frame on flux.json.v1.
 
 Open a session#
@@ -14379,36 +14172,6 @@ Open a sessionClient commandsSubscription optionsRead a complete streamNegotiate
 Guide / Reference / 32
 
 HTTP endpoints
-
-ShellCopy
-curl -fsS http://127.0.0.1:9100/admin/v1/topics
-
-ShellCopy
-curl -fsS http://127.0.0.1:9100/admin/v1/topics
-
-ShellCopy
-curl -fsS http://127.0.0.1:9100/admin/v1/topics
-
-ShellCopy
-curl -fsS http://127.0.0.1:9100/admin/v1/topics
-
-ShellCopy
-curl -fsS http://127.0.0.1:9100/admin/v1/topics
-
-ShellCopy
-curl -fsS http://127.0.0.1:9100/admin/v1/topics
-
-ShellCopy
-curl -fsS http://127.0.0.1:9100/admin/v1/topics
-
-ShellCopy
-curl -fsS http://127.0.0.1:9100/admin/v1/topics
-
-ShellCopy
-curl -fsS http://127.0.0.1:9100/admin/v1/topics
-
-ShellCopy
-curl -fsS http://127.0.0.1:9100/admin/v1/topics
 
 ShellCopy
 curl -fsS http://127.0.0.1:9100/admin/v1/topics
@@ -15255,14 +15018,21 @@ Fence/lease authority
 Client
 
 REPL_FROM
+
 REPL_ENTRIES
+
 append replica WAL
 primary unreachable
+
 POST promote
 persist epoch + 1
+
 REPL_FENCE
-persist fence; writes return NOT_LEADER
+
+persist fence
+writes return NOT_LEADER
 HELLO with highest epoch
+
 WELCOME from new leader
 
 Live replica failover uses crates/volts-broker/src/replication.rs. The fence/lease authority lane is the persisted replication_epoch.json record, not a separate process. Frames and routes: REPL_FROM, REPL_ENTRIES, POST /admin/v1/replication/promote, REPL_FENCE. crates/volts-raft is the separate --cluster-dir simulation, not this shipping path.
@@ -15334,6 +15104,71 @@ On this page
 System diagramThreading and runtimeWrite pathRead and subscription pathJournal, checkpoints, compactionWire framingReplication and failoverBackpressureMemory profilesGuarantees and limitsRecoverySystem map →
 
 [Open this chapter on the site](https://volts.ethantaubman.com/#architecture-detail)
+
+# Latency
+
+Guide / Architecture
+
+Latency
+
+ShellCopy
+cargo build --release --locked -p volts-broker --bin volts-broker --bin volts_stress_bench
+target/release/volts_stress_bench --scenarios 'ramp.volatile.1sub' --subs 1 --modes volatile --steps 10000,200000 --step-secs 30
+
+End-to-end delivery stages, recorded WSL2 percentiles, and what remains unmeasured.
+
+Recorded method#
+
+Latency starts at the scheduled send time and ends at subscriber receipt. The published run used four publishers, one volatile topic, WSL2 loopback, and an i9-13900KF host. See Subscriber scaling.
+
+SubscribersMedian p99Median worst p99.9
+
+1124 µs236 µs
+
+10256 µs392 µs
+
+No desk-soak p50/p99 is recorded in this checkout. The 24-hour soak was not run. Console p50/p99 values are derived from mean queue delay and are not measured percentiles. See Health and metrics.
+
+Path stages#
+
+StageWhat is recorded
+
+Client encodeEstimate. No encode-only percentile is published. Measure with volts_stress_bench --scenarios 'payload*'.
+
+Network hopPublished runs used WSL2 loopback. WAN hop time is not recorded.
+
+Session validationEstimate. No isolated validation percentile is published.
+
+Topic owner commitIncluded in the end-to-end p99 above. Raw publish throughput was 1,019,361 writes/s with 0 readers.
+
+Journal append and fsyncJournaled 1-reader throughput was 541,729 writes/s with WRITTEN receipts and background sync. Volatile 1-reader throughput was 1,004,045 writes/s. No fsync p99 is published. A strict DURABLE receipt requires a completed sync.
+
+Replication ackAsync replication is the default. --replication-sync-ack waits up to --replication-sync-timeout-ms (default 1000) for one replica journal write. No sync-versus-async latency figure is published.
+
+Fan-outTen readers at 200,000 writes/s delivered 2,000,000 updates/s. Median p99 rose from 124 µs to 256 µs.
+
+ConflationA conflated subscriber can skip intermediate values. No conflation latency percentile is published.
+
+BackpressureThe publisher window sweep cut median p99 from 93.478 ms at limit 2,048 to 7.393 ms at limit 128. That archive is a separate Windows run. See Performance.
+
+Subscriber decodeReplay with client validation was 1,609,616 messages/s, versus 6,008,043/s through the end marker. That is throughput, not a decode percentile.
+
+Document size and subscriber count#
+
+FactorRecorded result
+
+Subscriber count 1 to 10Median p99 rose from 124 µs to 256 µs. Counts 3, 6, 7 and 9 were not measured. Do not infer beyond 10 from that budget.
+
+Document sizeThe stress client has payload.256b, payload.1kb, payload.4kb and payload.16kb. No payload-size latency table is published in this checkout. Run target/release/volts_stress_bench --scenarios 'payload*'.
+
+Measure a new path with the command at the top of this page, then read worst-reader p99 from the JSON report.
+
+← PreviousInstall and runNext →Install and run
+
+On this page
+Recorded methodPath stagesDocument size and subscriber count
+
+[Open this chapter on the site](https://volts.ethantaubman.com/#latency)
 
 # Guarantees and limits
 
@@ -15482,36 +15317,6 @@ Which position matters?What reaches durable storageRebuild a topic after restart
 Guide / Operate Volts / 28
 
 Configure the broker
-
-ShellCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100
-
-ShellCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100
-
-ShellCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100
-
-ShellCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100
-
-ShellCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100
-
-ShellCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100
-
-ShellCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100
-
-ShellCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100
-
-ShellCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100
-
-ShellCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100
 
 ShellCopy
 cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100
@@ -15788,61 +15593,200 @@ Start from the Volts workspaceChoose a launch modeResolve overridesTune for your
 
 [Open this chapter on the site](https://volts.ethantaubman.com/#configuration)
 
+# Hardware sizing
+
+Guide / Operations
+
+Hardware sizing
+
+ShellCopy
+cargo build --release --locked -p volts-broker --bin volts-broker --bin volts_stress_bench
+target/release/volts_stress_bench --quick
+
+Hardware profiles from recorded WSL2 measurements, memory-profile constants, and labeled estimates.
+
+Recorded host#
+
+ItemRecorded valueSource
+
+HostIntel Core i9-13900KF, 32 GiB RAM, NVMe, WSL2docs/operations/wsl2-performance.md
+
+Guest CPUs28 logical CPUs in 14 pairsTune for your hardware
+
+Broker workers in the sustained run5subscriber-scaling.md
+
+Memory profile in that rundesktop-8gsame WSL2 note
+
+Published numbers come from WSL2 on that single desktop. On bare metal or a cloud instance, virtualized disk and fsync cost, NIC latency, CPU frequency and noisy neighbors can change the result. Those effects are not measured in this checkout.
+
+Method#
+
+QuantityFormula or recorded valueKind
+
+Messages per secondVolatile 1 reader 1,004,045 writes/s; journaled 1 reader 541,729 writes/s; 10 readers at 200,000 writes/s scheduledMeasured. WSL2 scorecard
+
+LatencyDelivery p99 124 µs with 1 reader and 256 µs with 10 readers at 200,000 writes/sMeasured. Subscriber scaling
+
+Bytes per keyBYTES_PER_RETENTION_ENTRY = 512 estimated bytes per retained oracle rowCode constant. crates/volts-model/src/memory_profile.rs
+
+RAMRAM ≈ keys × 512 + subscribers × delivery_queue_capacity × frame bytes + snapshot catch-upEstimate. Measure gauges.processRssBytes on GET /metrics
+
+Journal growthbytes/write = 8 + encoded record payload. Segment header is 48 bytes. Keep --checkpoint-retain checkpoints and sealed segments until compactionFormat from Journal, checkpoints, compaction. Bytes per write for the published run are not recorded
+
+Disk IOPSNo IOPS figure is recorded. The host disk was NVMeUnmeasured. Run the journaled scorecard cases on the target disk
+
+NetworkPublished runs used WSL2 loopback. No NIC bandwidth figure is recordedUnmeasured. Run volts_stress_bench on the target network
+
+File descriptorsNo nofile or ulimit setting is documented in this checkoutUnmeasured
+
+ci_defaults() budget is 512 MiB, 8,192 retained entries, 256 queue slots, 64 MiB snapshot catch-up. desktop_8g() budget is 8,192 MiB, 2,000,000 retained entries, 65,536 queue slots, 512 MiB snapshot catch-up. Source: docs/CONFIG_REFERENCE.md.
+
+docs/REQUIREMENTS.md gives a requirements calculation, not a measurement: a 512-byte payload at 10,000/s is 442.368 GB of raw payload per 24 hours.
+
+Dev laptop#
+
+ItemValue
+
+CPUEstimate. No laptop measurement is recorded. Start with the default worker count and run volts_stress_bench --quick.
+
+RAMUse ci_defaults 512 MiB budget unless the process RSS exceeds it. Estimate from the RAM formula above.
+
+DiskVolatile mode needs no journal disk. Journaled mode: no IOPS figure is recorded.
+
+NetworkLoopback is enough for a local broker. No bandwidth figure is recorded.
+
+Memory profileDefault CLI profile, or ci_defaults limits when no desktop-8g preset is selected.
+
+Flags--ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100
+
+Live grid UI#
+
+ItemValue
+
+CPURecorded run used 5 broker workers. Broker CPU was 370% at 1 subscriber and 436% at 10 subscribers. Estimate any other core count by repeating the scaling recipe.
+
+RAMEstimate: keys × 512 + subscribers × queue slots × frame bytes. desktop-8g sets 65,536 queue slots.
+
+DiskVolatile unless the grid must survive restart. No IOPS figure is recorded.
+
+NetworkRecorded path was loopback. Estimate egress ≈ writes/s × subscribers × frame bytes, then measure.
+
+Memory profiledesktop-8g
+
+Flags--memory-profile desktop-8g. Add --data-dir only for a durable grid.
+
+Inter-host sync with a replica#
+
+ItemValue
+
+CPUEstimate. No two-host CPU measurement is recorded.
+
+RAMEstimate each host with the same RAM formula. Replica lag bytes are reported as gauges.replicaLagBytes.
+
+DiskBoth hosts need --data-dir. No replica disk IOPS figure is recorded.
+
+NetworkNo cross-host bandwidth or latency figure is recorded. Cross-host HA is not qualified in the v0.1.4 notes.
+
+Memory profiledesktop-8g on the recorded single-host runs. Replica runs should use the same profile until measured otherwise.
+
+FlagsPrimary: --data-dir. Replica: --data-dir and --replicate-from. Optional --replication-sync-ack.
+
+Shared-state cache#
+
+ItemValue
+
+CPUEstimate from the volatile scorecard: 1,004,045 writes/s with one reader on the recorded host.
+
+RAMEstimate: keys × 512. Add journal retention only if --data-dir is set.
+
+DiskNone for a volatile cache. Durable cache: no IOPS figure is recorded.
+
+NetworkNo service-to-service bandwidth figure is recorded.
+
+Memory profiledesktop-8g for the recorded desktop runs; default profile for a small cache.
+
+Flags--memory-profile desktop-8g. Add --data-dir to persist.
+
+High-rate dashboards and metrics#
+
+ItemValue
+
+CPURecorded: 200,000 writes/s with 10 readers, broker CPU 436%. Five broker workers.
+
+RAMEstimate with the RAM formula. Ten readers were the largest published subscriber count.
+
+DiskVolatile in the latency run. Journaled 10-reader throughput was 409,338 writes/s. No IOPS figure is recorded.
+
+Network2,000,000 deliveries/s across ten readers on loopback. No NIC figure is recorded.
+
+Memory profiledesktop-8g
+
+Flags--memory-profile desktop-8g. Use SUBSCRIBE.slowClient for slow dashboards.
+
+Work queue#
+
+ItemValue
+
+CPUEstimate. No named-queue throughput measurement is recorded.
+
+RAMEstimate from queue depth × payload size. Measure gauges.processRssBytes.
+
+DiskNamed queues require --data-dir. No queue IOPS figure is recorded.
+
+NetworkNo queue bandwidth figure is recorded.
+
+Memory profiledesktop-8g if the host matches the recorded desktop; otherwise measure.
+
+Flags--data-dir, --auth-file, --work-queues.
+
+Event replay with a large journal#
+
+ItemValue
+
+CPURecorded memory replay 6,008,043 messages/s, or 1,609,616/s with client validation.
+
+RAMEstimate: retained keys × 512 plus catch-up. desktop-8g snapshot catch-up is 512 MiB.
+
+DiskJournal bytes ≈ writes × (8 + payload) plus retained checkpoints. No IOPS figure is recorded. Defaults: --checkpoint-interval-secs 30, --checkpoint-every-commits 5000, --checkpoint-retain 2.
+
+NetworkReplay delivery rate above is loopback. No WAN figure is recorded.
+
+Memory profiledesktop-8g
+
+Flags--data-dir, --exact-history, checkpoint flags above.
+
+Measure your own workload#
+
+Build the broker and stress client.
+
+Run a quick smoke test, then the scenario that matches the profile.
+
+Record host, memory profile, receipt level, payload size, subscriber count and gauges.processRssBytes.
+
+Repeat the journaled cases on the target disk before choosing IOPS or capacity.
+
+ShellCopy
+cargo build --release --locked -p volts-broker --bin volts-broker --bin volts_stress_bench
+target/release/volts_stress_bench --quick
+target/release/volts_stress_bench --scenarios 'ramp*' --memory-profile desktop-8g --json target/stress.json
+target/release/volts_stress_bench --scenarios 'payload*' --json target/payload.json
+target/release/volts_stress_bench --scenarios 'fanout*' --json target/fanout.json
+python3 -B scripts/roadmap_bench.py --base "$BASELINE_BROKER" --candidate target/release/volts-broker --client target/release/volts_stress_bench --out sizing-run --seconds 30 --rounds 3 --cases v10 j10 p1 p10 replay
+
+Commands come from docs/PERFORMANCE_BENCHMARKS.md and subscriber-scaling.md. roadmap_bench.py paired mode also expects --base.
+
+← PreviousInstall and runNext →Install and run
+
+On this page
+Recorded hostMethodDev laptopLive grid UIInter-host sync with a replicaShared-state cacheHigh-rate dashboards and metricsWork queueEvent replay with a large journalMeasure your own workload
+
+[Open this chapter on the site](https://volts.ethantaubman.com/#sizing)
+
 # Health and metrics
 
 Guide / Operate Volts / 29
 
 Health and metrics
-
-ShellCopy
-curl -fsS http://127.0.0.1:9100/healthz
-curl -fsS http://127.0.0.1:9100/readyz
-curl -fsS http://127.0.0.1:9100/metrics
-
-ShellCopy
-curl -fsS http://127.0.0.1:9100/healthz
-curl -fsS http://127.0.0.1:9100/readyz
-curl -fsS http://127.0.0.1:9100/metrics
-
-ShellCopy
-curl -fsS http://127.0.0.1:9100/healthz
-curl -fsS http://127.0.0.1:9100/readyz
-curl -fsS http://127.0.0.1:9100/metrics
-
-ShellCopy
-curl -fsS http://127.0.0.1:9100/healthz
-curl -fsS http://127.0.0.1:9100/readyz
-curl -fsS http://127.0.0.1:9100/metrics
-
-ShellCopy
-curl -fsS http://127.0.0.1:9100/healthz
-curl -fsS http://127.0.0.1:9100/readyz
-curl -fsS http://127.0.0.1:9100/metrics
-
-ShellCopy
-curl -fsS http://127.0.0.1:9100/healthz
-curl -fsS http://127.0.0.1:9100/readyz
-curl -fsS http://127.0.0.1:9100/metrics
-
-ShellCopy
-curl -fsS http://127.0.0.1:9100/healthz
-curl -fsS http://127.0.0.1:9100/readyz
-curl -fsS http://127.0.0.1:9100/metrics
-
-ShellCopy
-curl -fsS http://127.0.0.1:9100/healthz
-curl -fsS http://127.0.0.1:9100/readyz
-curl -fsS http://127.0.0.1:9100/metrics
-
-ShellCopy
-curl -fsS http://127.0.0.1:9100/healthz
-curl -fsS http://127.0.0.1:9100/readyz
-curl -fsS http://127.0.0.1:9100/metrics
-
-ShellCopy
-curl -fsS http://127.0.0.1:9100/healthz
-curl -fsS http://127.0.0.1:9100/readyz
-curl -fsS http://127.0.0.1:9100/metrics
 
 ShellCopy
 curl -fsS http://127.0.0.1:9100/healthz

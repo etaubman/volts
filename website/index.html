@@ -55,8 +55,8 @@
 <div class="menu-group"><button type="button" class="menu-toggle caps" data-nav-group="use-cases" aria-expanded="true">Use cases</button><div class="menu-panel"><a data-nav="use-cases" href="#use-cases">Use cases</a><a data-nav="use-live-grid" href="#use-live-grid">Live grid UI</a><a data-nav="use-replication" href="#use-replication">Inter-host state sync</a><a data-nav="use-cache" href="#use-cache">Shared-state cache</a><a data-nav="use-dashboards" href="#use-dashboards">Dashboards and metrics</a><a data-nav="use-queues" href="#use-queues">Work queue and jobs</a><a data-nav="use-config" href="#use-config">Config and feature flags</a><a data-nav="use-replay" href="#use-replay">Event replay and audit</a><a data-nav="use-collab" href="#use-collab">Collaborative app state</a></div></div>
 <div class="menu-group"><button type="button" class="menu-toggle caps" data-nav-group="guides" aria-expanded="true">Guides</button><div class="menu-panel"><a data-nav="guides" href="#guides">Task recipes</a><a data-nav="publishing" href="#publishing">Publish a document</a><a data-nav="subscriptions" href="#subscriptions">Subscribe with a snapshot</a><a data-nav="filters" href="#filters">Subscribe with a filter</a><a data-nav="query" href="#query">Query with the fluent builder</a><a data-nav="views" href="#views">Views, joins and SQL Studio</a><a data-nav="queues" href="#queues">Claim work from a queue</a><a data-nav="reconnect" href="#reconnect">Resume a subscription</a><a data-nav="durability" href="#durability">Persist state across restarts</a><a data-nav="clustering" href="#clustering">Replicate and fail over</a><a data-nav="examples" href="#examples">Run SDK examples</a><a data-nav="sdks" href="#sdks">Choose a client</a><a data-nav="typescript" href="#typescript">TypeScript client</a><a data-nav="rust" href="#rust">Rust client</a><a data-nav="binary" href="#binary">Decode a binary frame</a><a data-nav="tools" href="#tools">Generate fixtures</a><div class="nav-examples" aria-label="SDK example languages"><a href="#examples/rust-readings">Rust</a><a href="#examples/typescript-readings">TypeScript</a><a href="#examples/python-readings">Python</a><a href="#examples/c-readings">C</a><a href="#examples/cpp-readings">C++</a><a href="#examples/java-readings">Java</a><a href="#examples/csharp-readings">C#</a><a href="#examples/javascript-readings">JavaScript</a></div></div></div>
 <div class="menu-group"><button type="button" class="menu-toggle caps" data-nav-group="api-reference" aria-expanded="true">API reference</button><div class="menu-panel"><a data-nav="api" href="#api">API reference</a><a data-nav="query-builders" href="#query-builders">Query builders</a><a data-nav="wire" href="#wire">WebSocket commands</a><a data-nav="http" href="#http">HTTP endpoints</a><a data-nav="errors" href="#errors">Error codes</a></div></div>
-<div class="menu-group"><button type="button" class="menu-toggle caps" data-nav-group="architecture" aria-expanded="true">Architecture</button><div class="menu-panel"><a data-nav="architecture" href="#architecture">System map</a><a data-nav="write-path" href="#write-path">Write path</a><a data-nav="read-path" href="#read-path">Read and subscription path</a><a data-nav="architecture-detail" href="#architecture-detail">Architecture deep dive</a><a data-nav="guarantees" href="#guarantees">Guarantees and limits</a><a data-nav="recovery" href="#recovery">Storage and recovery</a></div></div>
-<div class="menu-group"><button type="button" class="menu-toggle caps" data-nav-group="operations" aria-expanded="true">Operations</button><div class="menu-panel"><a data-nav="configuration" href="#configuration">Configure the broker</a><a data-nav="monitoring" href="#monitoring">Health and metrics</a><a data-nav="incidents" href="#incidents">Troubleshoot</a><a data-nav="console" href="#console">Operations console</a><a data-nav="screens" href="#screens">Console screenshots</a><a data-nav="performance" href="#performance">Performance</a><a data-nav="roadmap" href="#roadmap">Roadmap</a><a data-nav="changelog" href="#changelog">Changelog</a><a data-nav="about" href="#about">About this guide</a></div></div>
+<div class="menu-group"><button type="button" class="menu-toggle caps" data-nav-group="architecture" aria-expanded="true">Architecture</button><div class="menu-panel"><a data-nav="architecture" href="#architecture">System map</a><a data-nav="write-path" href="#write-path">Write path</a><a data-nav="read-path" href="#read-path">Read and subscription path</a><a data-nav="architecture-detail" href="#architecture-detail">Architecture deep dive</a><a data-nav="latency" href="#latency">Latency</a><a data-nav="guarantees" href="#guarantees">Guarantees and limits</a><a data-nav="recovery" href="#recovery">Storage and recovery</a></div></div>
+<div class="menu-group"><button type="button" class="menu-toggle caps" data-nav-group="operations" aria-expanded="true">Operations</button><div class="menu-panel"><a data-nav="configuration" href="#configuration">Configure the broker</a><a data-nav="sizing" href="#sizing">Hardware sizing</a><a data-nav="monitoring" href="#monitoring">Health and metrics</a><a data-nav="incidents" href="#incidents">Troubleshoot</a><a data-nav="console" href="#console">Operations console</a><a data-nav="screens" href="#screens">Console screenshots</a><a data-nav="performance" href="#performance">Performance</a><a data-nav="roadmap" href="#roadmap">Roadmap</a><a data-nav="changelog" href="#changelog">Changelog</a><a data-nav="about" href="#about">About this guide</a></div></div>
 </nav><a class="version" href="#changelog"><span>Docs v0.1.4</span><span>→</span></a></aside>
 <main id="main" tabindex="-1">
 <section class="page home" data-key="home" id="page-home">
@@ -101,42 +101,12 @@ row, err := topic.Get(ctx, &quot;S-1048&quot;)</code></pre></div><p>The Go clien
   <h2 id="home-reference">Reference</h2>
   <p><a href="#api">API reference</a> · <a href="#query-builders">Query builders</a> · <a href="#wire">WebSocket commands</a> · <a href="#http">HTTP endpoints</a> · <a href="#architecture-detail">Architecture</a> · <a href="#use-cases">Use cases</a> · <a href="#whats-new">What's new</a></p>
 </div>
-<div class="hub"><section class="hub-group"><h3>Get started</h3><a href="#quickstart">Start a local broker<span>→</span></a><a href="#first-reading">Publish and subscribe<span>→</span></a><a href="#whats-new">What's new<span>→</span></a><a href="#why-volts">When to use Volts<span>→</span></a><a href="#lab">Inspect frames locally<span>→</span></a><a href="#concepts">Data model<span>→</span></a></section><section class="hub-group"><h3>Use cases</h3><a href="#use-cases">Use cases<span>→</span></a><a href="#use-live-grid">Live grid UI<span>→</span></a><a href="#use-replication">Inter-host state sync<span>→</span></a><a href="#use-cache">Shared-state cache<span>→</span></a><a href="#use-dashboards">Dashboards and metrics<span>→</span></a><a href="#use-queues">Work queue and jobs<span>→</span></a><a href="#use-config">Config and feature flags<span>→</span></a><a href="#use-replay">Event replay and audit<span>→</span></a><a href="#use-collab">Collaborative app state<span>→</span></a></section><section class="hub-group"><h3>Guides</h3><a href="#guides">Task recipes<span>→</span></a><a href="#publishing">Publish a document<span>→</span></a><a href="#subscriptions">Subscribe with a snapshot<span>→</span></a><a href="#filters">Subscribe with a filter<span>→</span></a><a href="#query">Query with the fluent builder<span>→</span></a><a href="#views">Views, joins and SQL Studio<span>→</span></a><a href="#queues">Claim work from a queue<span>→</span></a><a href="#reconnect">Resume a subscription<span>→</span></a><a href="#durability">Persist state across restarts<span>→</span></a><a href="#clustering">Replicate and fail over<span>→</span></a><a href="#examples">Run SDK examples<span>→</span></a><a href="#sdks">Choose a client<span>→</span></a><a href="#typescript">TypeScript client<span>→</span></a><a href="#rust">Rust client<span>→</span></a><a href="#binary">Decode a binary frame<span>→</span></a><a href="#tools">Generate fixtures<span>→</span></a></section><section class="hub-group"><h3>API reference</h3><a href="#api">API reference<span>→</span></a><a href="#query-builders">Query builders<span>→</span></a><a href="#wire">WebSocket commands<span>→</span></a><a href="#http">HTTP endpoints<span>→</span></a><a href="#errors">Error codes<span>→</span></a></section><section class="hub-group"><h3>Architecture</h3><a href="#architecture">System map<span>→</span></a><a href="#write-path">Write path<span>→</span></a><a href="#read-path">Read and subscription path<span>→</span></a><a href="#architecture-detail">Architecture deep dive<span>→</span></a><a href="#guarantees">Guarantees and limits<span>→</span></a><a href="#recovery">Storage and recovery<span>→</span></a></section><section class="hub-group"><h3>Operations</h3><a href="#configuration">Configure the broker<span>→</span></a><a href="#monitoring">Health and metrics<span>→</span></a><a href="#incidents">Troubleshoot<span>→</span></a><a href="#console">Operations console<span>→</span></a><a href="#screens">Console screenshots<span>→</span></a><a href="#performance">Performance<span>→</span></a><a href="#roadmap">Roadmap<span>→</span></a><a href="#changelog">Changelog<span>→</span></a><a href="#about">About this guide<span>→</span></a></section></div>
-<div class="paper-index"><h2>Contents</h2><a href="#quickstart"><b>01</b>Start a local broker</a><a href="#first-reading"><b>02</b>Publish and subscribe</a><a href="#whats-new"><b>03</b>What's new</a><a href="#why-volts"><b>04</b>When to use Volts</a><a href="#lab"><b>05</b>Inspect frames locally</a><a href="#concepts"><b>06</b>Data model</a><a href="#use-cases"><b>07</b>Use cases</a><a href="#use-live-grid"><b>08</b>Live grid UI</a><a href="#use-replication"><b>09</b>Inter-host state sync</a><a href="#use-cache"><b>10</b>Shared-state cache</a><a href="#use-dashboards"><b>11</b>Dashboards and metrics</a><a href="#use-queues"><b>12</b>Work queue and jobs</a><a href="#use-config"><b>13</b>Config and feature flags</a><a href="#use-replay"><b>14</b>Event replay and audit</a><a href="#use-collab"><b>15</b>Collaborative app state</a><a href="#guides"><b>16</b>Task recipes</a><a href="#publishing"><b>17</b>Publish a document</a><a href="#subscriptions"><b>18</b>Subscribe with a snapshot</a><a href="#filters"><b>19</b>Subscribe with a filter</a><a href="#query"><b>20</b>Query with the fluent builder</a><a href="#views"><b>21</b>Views, joins and SQL Studio</a><a href="#queues"><b>22</b>Claim work from a queue</a><a href="#reconnect"><b>23</b>Resume a subscription</a><a href="#durability"><b>24</b>Persist state across restarts</a><a href="#clustering"><b>25</b>Replicate and fail over</a><a href="#examples"><b>26</b>Run SDK examples</a><a href="#sdks"><b>27</b>Choose a client</a><a href="#typescript"><b>28</b>TypeScript client</a><a href="#rust"><b>29</b>Rust client</a><a href="#binary"><b>30</b>Decode a binary frame</a><a href="#tools"><b>31</b>Generate fixtures</a><a href="#api"><b>32</b>API reference</a><a href="#query-builders"><b>33</b>Query builders</a><a href="#wire"><b>34</b>WebSocket commands</a><a href="#http"><b>35</b>HTTP endpoints</a><a href="#errors"><b>36</b>Error codes</a><a href="#architecture"><b>37</b>System map</a><a href="#write-path"><b>38</b>Write path</a><a href="#read-path"><b>39</b>Read and subscription path</a><a href="#architecture-detail"><b>40</b>Architecture deep dive</a><a href="#guarantees"><b>41</b>Guarantees and limits</a><a href="#recovery"><b>42</b>Storage and recovery</a><a href="#configuration"><b>43</b>Configure the broker</a><a href="#monitoring"><b>44</b>Health and metrics</a><a href="#incidents"><b>45</b>Troubleshoot</a><a href="#console"><b>46</b>Operations console</a><a href="#screens"><b>47</b>Console screenshots</a><a href="#performance"><b>48</b>Performance</a><a href="#roadmap"><b>49</b>Roadmap</a><a href="#changelog"><b>50</b>Changelog</a><a href="#about"><b>51</b>About this guide</a></div>
+<div class="hub"><section class="hub-group"><h3>Get started</h3><a href="#quickstart">Start a local broker<span>→</span></a><a href="#first-reading">Publish and subscribe<span>→</span></a><a href="#whats-new">What's new<span>→</span></a><a href="#why-volts">When to use Volts<span>→</span></a><a href="#lab">Inspect frames locally<span>→</span></a><a href="#concepts">Data model<span>→</span></a></section><section class="hub-group"><h3>Use cases</h3><a href="#use-cases">Use cases<span>→</span></a><a href="#use-live-grid">Live grid UI<span>→</span></a><a href="#use-replication">Inter-host state sync<span>→</span></a><a href="#use-cache">Shared-state cache<span>→</span></a><a href="#use-dashboards">Dashboards and metrics<span>→</span></a><a href="#use-queues">Work queue and jobs<span>→</span></a><a href="#use-config">Config and feature flags<span>→</span></a><a href="#use-replay">Event replay and audit<span>→</span></a><a href="#use-collab">Collaborative app state<span>→</span></a></section><section class="hub-group"><h3>Guides</h3><a href="#guides">Task recipes<span>→</span></a><a href="#publishing">Publish a document<span>→</span></a><a href="#subscriptions">Subscribe with a snapshot<span>→</span></a><a href="#filters">Subscribe with a filter<span>→</span></a><a href="#query">Query with the fluent builder<span>→</span></a><a href="#views">Views, joins and SQL Studio<span>→</span></a><a href="#queues">Claim work from a queue<span>→</span></a><a href="#reconnect">Resume a subscription<span>→</span></a><a href="#durability">Persist state across restarts<span>→</span></a><a href="#clustering">Replicate and fail over<span>→</span></a><a href="#examples">Run SDK examples<span>→</span></a><a href="#sdks">Choose a client<span>→</span></a><a href="#typescript">TypeScript client<span>→</span></a><a href="#rust">Rust client<span>→</span></a><a href="#binary">Decode a binary frame<span>→</span></a><a href="#tools">Generate fixtures<span>→</span></a></section><section class="hub-group"><h3>API reference</h3><a href="#api">API reference<span>→</span></a><a href="#query-builders">Query builders<span>→</span></a><a href="#wire">WebSocket commands<span>→</span></a><a href="#http">HTTP endpoints<span>→</span></a><a href="#errors">Error codes<span>→</span></a></section><section class="hub-group"><h3>Architecture</h3><a href="#architecture">System map<span>→</span></a><a href="#write-path">Write path<span>→</span></a><a href="#read-path">Read and subscription path<span>→</span></a><a href="#architecture-detail">Architecture deep dive<span>→</span></a><a href="#latency">Latency<span>→</span></a><a href="#guarantees">Guarantees and limits<span>→</span></a><a href="#recovery">Storage and recovery<span>→</span></a></section><section class="hub-group"><h3>Operations</h3><a href="#configuration">Configure the broker<span>→</span></a><a href="#sizing">Hardware sizing<span>→</span></a><a href="#monitoring">Health and metrics<span>→</span></a><a href="#incidents">Troubleshoot<span>→</span></a><a href="#console">Operations console<span>→</span></a><a href="#screens">Console screenshots<span>→</span></a><a href="#performance">Performance<span>→</span></a><a href="#roadmap">Roadmap<span>→</span></a><a href="#changelog">Changelog<span>→</span></a><a href="#about">About this guide<span>→</span></a></section></div>
+<div class="paper-index"><h2>Contents</h2><a href="#quickstart"><b>01</b>Start a local broker</a><a href="#first-reading"><b>02</b>Publish and subscribe</a><a href="#whats-new"><b>03</b>What's new</a><a href="#why-volts"><b>04</b>When to use Volts</a><a href="#lab"><b>05</b>Inspect frames locally</a><a href="#concepts"><b>06</b>Data model</a><a href="#use-cases"><b>07</b>Use cases</a><a href="#use-live-grid"><b>08</b>Live grid UI</a><a href="#use-replication"><b>09</b>Inter-host state sync</a><a href="#use-cache"><b>10</b>Shared-state cache</a><a href="#use-dashboards"><b>11</b>Dashboards and metrics</a><a href="#use-queues"><b>12</b>Work queue and jobs</a><a href="#use-config"><b>13</b>Config and feature flags</a><a href="#use-replay"><b>14</b>Event replay and audit</a><a href="#use-collab"><b>15</b>Collaborative app state</a><a href="#guides"><b>16</b>Task recipes</a><a href="#publishing"><b>17</b>Publish a document</a><a href="#subscriptions"><b>18</b>Subscribe with a snapshot</a><a href="#filters"><b>19</b>Subscribe with a filter</a><a href="#query"><b>20</b>Query with the fluent builder</a><a href="#views"><b>21</b>Views, joins and SQL Studio</a><a href="#queues"><b>22</b>Claim work from a queue</a><a href="#reconnect"><b>23</b>Resume a subscription</a><a href="#durability"><b>24</b>Persist state across restarts</a><a href="#clustering"><b>25</b>Replicate and fail over</a><a href="#examples"><b>26</b>Run SDK examples</a><a href="#sdks"><b>27</b>Choose a client</a><a href="#typescript"><b>28</b>TypeScript client</a><a href="#rust"><b>29</b>Rust client</a><a href="#binary"><b>30</b>Decode a binary frame</a><a href="#tools"><b>31</b>Generate fixtures</a><a href="#api"><b>32</b>API reference</a><a href="#query-builders"><b>33</b>Query builders</a><a href="#wire"><b>34</b>WebSocket commands</a><a href="#http"><b>35</b>HTTP endpoints</a><a href="#errors"><b>36</b>Error codes</a><a href="#architecture"><b>37</b>System map</a><a href="#write-path"><b>38</b>Write path</a><a href="#read-path"><b>39</b>Read and subscription path</a><a href="#architecture-detail"><b>40</b>Architecture deep dive</a><a href="#latency"><b>41</b>Latency</a><a href="#guarantees"><b>42</b>Guarantees and limits</a><a href="#recovery"><b>43</b>Storage and recovery</a><a href="#configuration"><b>44</b>Configure the broker</a><a href="#sizing"><b>45</b>Hardware sizing</a><a href="#monitoring"><b>46</b>Health and metrics</a><a href="#incidents"><b>47</b>Troubleshoot</a><a href="#console"><b>48</b>Operations console</a><a href="#screens"><b>49</b>Console screenshots</a><a href="#performance"><b>50</b>Performance</a><a href="#roadmap"><b>51</b>Roadmap</a><a href="#changelog"><b>52</b>Changelog</a><a href="#about"><b>53</b>About this guide</a></div>
 </section>
 <section class="page articlepage" data-key="quickstart" hidden="" id="page-quickstart"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Get started <span>/</span> 02</div>
 <h1 tabindex="-1">Start a local broker</h1>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>git clone https://github.com/etaubman/volts.git
-cd volts
-cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>git clone https://github.com/etaubman/volts.git
-cd volts
-cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>git clone https://github.com/etaubman/volts.git
-cd volts
-cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>git clone https://github.com/etaubman/volts.git
-cd volts
-cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>git clone https://github.com/etaubman/volts.git
-cd volts
-cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>git clone https://github.com/etaubman/volts.git
-cd volts
-cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>git clone https://github.com/etaubman/volts.git
-cd volts
-cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>git clone https://github.com/etaubman/volts.git
-cd volts
-cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>git clone https://github.com/etaubman/volts.git
-cd volts
-cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>git clone https://github.com/etaubman/volts.git
-cd volts
-cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100</code></pre></div>
 <div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>git clone https://github.com/etaubman/volts.git
 cd volts
 cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100</code></pre></div>
@@ -196,19 +166,15 @@ Unsubscribed. The offline sensor remains on the topic.</code></pre></div>
 
 
 
+
+
+
+
+
+
 <section class="page articlepage" data-key="first-reading" hidden="" id="page-first-reading"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Get started <span>/</span> 03</div>
 <h1 tabindex="-1">Publish and subscribe</h1>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>VOLTS_WS_URL=ws://127.0.0.1:9000/v1/ws ./examples/javascript/run.sh</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>VOLTS_WS_URL=ws://127.0.0.1:9000/v1/ws ./examples/javascript/run.sh</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>VOLTS_WS_URL=ws://127.0.0.1:9000/v1/ws ./examples/javascript/run.sh</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>VOLTS_WS_URL=ws://127.0.0.1:9000/v1/ws ./examples/javascript/run.sh</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>VOLTS_WS_URL=ws://127.0.0.1:9000/v1/ws ./examples/javascript/run.sh</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>VOLTS_WS_URL=ws://127.0.0.1:9000/v1/ws ./examples/javascript/run.sh</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>VOLTS_WS_URL=ws://127.0.0.1:9000/v1/ws ./examples/javascript/run.sh</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>VOLTS_WS_URL=ws://127.0.0.1:9000/v1/ws ./examples/javascript/run.sh</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>VOLTS_WS_URL=ws://127.0.0.1:9000/v1/ws ./examples/javascript/run.sh</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>VOLTS_WS_URL=ws://127.0.0.1:9000/v1/ws ./examples/javascript/run.sh</code></pre></div>
 <div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>VOLTS_WS_URL=ws://127.0.0.1:9000/v1/ws ./examples/javascript/run.sh</code></pre></div>
 <div class="prose"><p class="lead">Publish one document, subscribe with a filter, then match the live update to the ACK.</p>
 
@@ -293,6 +259,12 @@ assert.equal(String(UPSERT.data.value), "54000");</code></pre></div>
 
 
 
+
+
+
+
+
+
 <section class="page articlepage" data-key="whats-new" hidden="" id="page-whats-new"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Get started</div>
 <h1 tabindex="-1">What's new</h1>
@@ -360,6 +332,12 @@ assert.equal(String(UPSERT.data.value), "54000");</code></pre></div>
 
 
 
+
+
+
+
+
+
 <section class="page articlepage" data-key="lab" hidden="" id="page-lab"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Get started <span>/</span> 04</div>
 <h1 tabindex="-1">Inspect frames locally</h1>
@@ -395,6 +373,12 @@ assert.equal(String(UPSERT.data.value), "54000");</code></pre></div>
 <p>For a real connection, <a href="#quickstart">start a broker</a> and run <a href="#first-reading">the Node.js client</a>. Use the <a href="#filters">filter builder</a> to change the selected site, status and value threshold.</p></div>
 
 <div class="pager"><a href="#why-volts"><small>← Previous</small>When to use Volts</a><a href="#concepts"><small>Next →</small>Data model</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#lab/lab-three-things-to-try">Three things to try</a><a href="#lab/lab-read-the-trace">Read the trace</a><hr/><a href="#architecture">System map →</a></aside></section>
+
+
+
+
+
+
 
 
 
@@ -582,21 +566,27 @@ assert.equal(String(UPSERT.data.value), "54000");</code></pre></div>
 
 
 
+
+
+
+
+
+
 <section class="page articlepage" data-key="use-cases" hidden="" id="page-use-cases"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Use cases</div>
 <h1 tabindex="-1">Use cases</h1>
 <div class="prose"><p class="lead">Each page is a deployment pattern with real flags, client calls and limits.</p>
 <h2 id="use-cases-index">Patterns<a class="anchor" href="#use-cases/use-cases-index">#</a></h2>
-<div class="use-grid"><a class="use-card" href="#use-live-grid"><svg class="use-thumb-svg" role="img" aria-label="Live grid UI topology" viewBox="0 0 220 72" width="220" height="72"><rect x="8" y="8" width="40" height="16" rx="3" fill="none" stroke="currentColor"/><rect x="8" y="48" width="40" height="16" rx="3" fill="none" stroke="currentColor"/><rect x="86" y="26" width="52" height="20" rx="3" fill="none" stroke="currentColor"/><rect x="168" y="6" width="44" height="14" rx="3" fill="none" stroke="currentColor"/><rect x="168" y="28" width="44" height="14" rx="3" fill="none" stroke="currentColor"/><rect x="168" y="50" width="44" height="14" rx="3" fill="none" stroke="currentColor"/><path d="M48 16 H70 V36 H86" fill="none" stroke="currentColor"/><path d="M48 56 H70 V36 H86" fill="none" stroke="currentColor"/><path d="M138 32 H168" fill="none" stroke="currentColor"/><path d="M138 40 H168" fill="none" stroke="currentColor"/><path d="M138 44 H156 V57 H168" fill="none" stroke="currentColor"/></svg><strong>Live grid UI</strong><span>A browser grid needs the current rows, then later changes, including when a slow tab cannot apply every intermediate value.</span></a><a class="use-card" href="#use-replication"><svg class="use-thumb-svg" role="img" aria-label="Inter-host state sync topology" viewBox="0 0 220 72" width="220" height="72"><rect x="8" y="10" width="96" height="52" rx="3" fill="none" stroke="currentColor"/><rect x="116" y="10" width="96" height="52" rx="3" fill="none" stroke="currentColor"/><rect x="18" y="28" width="28" height="14" rx="3" fill="none" stroke="currentColor"/><rect x="54" y="28" width="36" height="14" rx="3" fill="none" stroke="currentColor"/><rect x="128" y="28" width="36" height="14" rx="3" fill="none" stroke="currentColor"/><rect x="172" y="28" width="28" height="14" rx="3" fill="none" stroke="currentColor"/><path d="M46 35 H54" fill="none" stroke="currentColor"/><path d="M90 35 H128" fill="none" stroke="currentColor"/><path d="M164 35 H172" fill="none" stroke="currentColor"/></svg><strong>Inter-host state sync</strong><span>A second host needs the same keyed documents and a rehearsed promotion path.</span></a><a class="use-card" href="#use-cache"><svg class="use-thumb-svg" role="img" aria-label="Shared-state cache topology" viewBox="0 0 220 72" width="220" height="72"><rect x="8" y="8" width="40" height="16" rx="3" fill="none" stroke="currentColor"/><rect x="8" y="48" width="40" height="16" rx="3" fill="none" stroke="currentColor"/><rect x="86" y="26" width="52" height="20" rx="3" fill="none" stroke="currentColor"/><rect x="168" y="8" width="44" height="16" rx="3" fill="none" stroke="currentColor"/><rect x="168" y="48" width="44" height="16" rx="3" fill="none" stroke="currentColor"/><path d="M48 16 H70 V36 H86" fill="none" stroke="currentColor"/><path d="M48 56 H70 V36 H86" fill="none" stroke="currentColor"/><path d="M138 32 H156 V16 H168" fill="none" stroke="currentColor"/><path d="M138 40 H156 V56 H168" fill="none" stroke="currentColor"/></svg><strong>Shared-state cache</strong><span>Services need the current document for a key and a stream of later changes, without a separate cache plus pub/sub pair.</span></a><a class="use-card" href="#use-dashboards"><svg class="use-thumb-svg" role="img" aria-label="Dashboards and metrics topology" viewBox="0 0 220 72" width="220" height="72"><rect x="8" y="6" width="36" height="12" rx="3" fill="none" stroke="currentColor"/><rect x="8" y="30" width="36" height="12" rx="3" fill="none" stroke="currentColor"/><rect x="8" y="54" width="36" height="12" rx="3" fill="none" stroke="currentColor"/><rect x="86" y="26" width="52" height="20" rx="3" fill="none" stroke="currentColor"/><rect x="168" y="6" width="44" height="12" rx="3" fill="none" stroke="currentColor"/><rect x="168" y="30" width="44" height="12" rx="3" fill="none" stroke="currentColor"/><rect x="168" y="54" width="44" height="12" rx="3" fill="none" stroke="currentColor"/><path d="M44 12 H70 V36 H86" fill="none" stroke="currentColor"/><path d="M44 36 H86" fill="none" stroke="currentColor"/><path d="M44 60 H70 V36 H86" fill="none" stroke="currentColor"/><path d="M138 32 H156 V12 H168" fill="none" stroke="currentColor"/><path d="M138 36 H168" fill="none" stroke="currentColor"/><path d="M138 40 H156 V60 H168" fill="none" stroke="currentColor"/></svg><strong>Dashboards and metrics</strong><span>A dashboard needs the latest reading per device and a live update stream.</span></a><a class="use-card" href="#use-queues"><svg class="use-thumb-svg" role="img" aria-label="Work queue and jobs topology" viewBox="0 0 220 72" width="220" height="72"><rect x="8" y="12" width="44" height="16" rx="3" fill="none" stroke="currentColor"/><rect x="86" y="24" width="56" height="24" rx="3" fill="none" stroke="currentColor"/><rect x="168" y="12" width="44" height="16" rx="3" fill="none" stroke="currentColor"/><rect x="168" y="44" width="44" height="16" rx="3" fill="none" stroke="currentColor"/><path d="M52 20 H86" fill="none" stroke="currentColor"/><path d="M142 32 H168" fill="none" stroke="currentColor"/><path d="M168 52 H142" fill="none" stroke="currentColor"/></svg><strong>Work queue and jobs</strong><span>One worker should claim a job, finish it, and acknowledge the lease.</span></a><a class="use-card" href="#use-config"><svg class="use-thumb-svg" role="img" aria-label="Config and feature flags topology" viewBox="0 0 220 72" width="220" height="72"><rect x="8" y="28" width="44" height="16" rx="3" fill="none" stroke="currentColor"/><rect x="86" y="16" width="52" height="20" rx="3" fill="none" stroke="currentColor"/><rect x="86" y="46" width="52" height="14" rx="3" fill="none" stroke="currentColor"/><rect x="168" y="8" width="44" height="16" rx="3" fill="none" stroke="currentColor"/><rect x="168" y="48" width="44" height="16" rx="3" fill="none" stroke="currentColor"/><path d="M52 36 H86" fill="none" stroke="currentColor"/><path d="M112 36 V46" fill="none" stroke="currentColor"/><path d="M138 24 H156 V16 H168" fill="none" stroke="currentColor"/><path d="M138 30 H156 V56 H168" fill="none" stroke="currentColor"/></svg><strong>Config and feature flags</strong><span>Processes need the current flag document and a live update when it changes.</span></a><a class="use-card" href="#use-replay"><svg class="use-thumb-svg" role="img" aria-label="Event replay and audit topology" viewBox="0 0 220 72" width="220" height="72"><rect x="8" y="12" width="40" height="16" rx="3" fill="none" stroke="currentColor"/><rect x="86" y="12" width="48" height="16" rx="3" fill="none" stroke="currentColor"/><rect x="86" y="44" width="48" height="16" rx="3" fill="none" stroke="currentColor"/><rect x="168" y="28" width="44" height="16" rx="3" fill="none" stroke="currentColor"/><path d="M48 20 H86" fill="none" stroke="currentColor"/><path d="M110 28 V44" fill="none" stroke="currentColor"/><path d="M134 52 H156 V36 H168" fill="none" stroke="currentColor"/><path d="M134 20 H156 V32 H168" fill="none" stroke="currentColor"/></svg><strong>Event replay and audit</strong><span>An auditor needs changes after a saved offset, or a new snapshot if history expired.</span></a><a class="use-card" href="#use-collab"><svg class="use-thumb-svg" role="img" aria-label="Collaborative app state topology" viewBox="0 0 220 72" width="220" height="72"><rect x="8" y="8" width="40" height="16" rx="3" fill="none" stroke="currentColor"/><rect x="8" y="48" width="40" height="16" rx="3" fill="none" stroke="currentColor"/><rect x="86" y="26" width="52" height="20" rx="3" fill="none" stroke="currentColor"/><rect x="168" y="8" width="44" height="16" rx="3" fill="none" stroke="currentColor"/><rect x="168" y="48" width="44" height="16" rx="3" fill="none" stroke="currentColor"/><path d="M48 16 H70 V36 H86" fill="none" stroke="currentColor"/><path d="M138 32 H156 V16 H168" fill="none" stroke="currentColor"/><path d="M168 56 H156 V40 H138" fill="none" stroke="currentColor"/><path d="M86 40 H70 V56 H48" fill="none" stroke="currentColor"/></svg><strong>Collaborative app state</strong><span>Several clients edit the same keyed documents and need the current value plus later changes.</span></a></div></div>
+<div class="use-grid"><a class="use-card" href="#use-live-grid"><svg class="use-thumb-svg" role="img" aria-label="Live grid UI topology" viewBox="0 0 360 120" width="360" height="120"><rect x="8" y="12" width="70" height="28" rx="3" fill="none" stroke="currentColor"/><text x="43" y="29" text-anchor="middle" fill="currentColor" font-size="10">Publisher</text><rect x="8" y="80" width="70" height="28" rx="3" fill="none" stroke="currentColor"/><text x="43" y="97" text-anchor="middle" fill="currentColor" font-size="10">Publisher</text><rect x="140" y="46" width="80" height="32" rx="3" fill="none" stroke="currentColor"/><text x="180" y="65" text-anchor="middle" fill="currentColor" font-size="10">Broker</text><rect x="276" y="8" width="76" height="28" rx="3" fill="none" stroke="currentColor"/><text x="314" y="25" text-anchor="middle" fill="currentColor" font-size="10">Browser</text><rect x="276" y="46" width="76" height="28" rx="3" fill="none" stroke="currentColor"/><text x="314" y="63" text-anchor="middle" fill="currentColor" font-size="10">Browser</text><rect x="276" y="84" width="76" height="28" rx="3" fill="none" stroke="currentColor"/><text x="314" y="101" text-anchor="middle" fill="currentColor" font-size="10">Slow tab</text><path d="M78 26 H110 V62 H140" fill="none" stroke="currentColor"/><path d="M78 94 H110 V62 H140" fill="none" stroke="currentColor"/><path d="M220 54 H276" fill="none" stroke="currentColor"/><path d="M220 62 H276" fill="none" stroke="currentColor"/><path d="M220 70 H250 V98 H276" fill="none" stroke="currentColor"/></svg><strong>Live grid UI</strong><span>A browser grid needs the current rows, then later changes, including when a slow tab cannot apply every intermediate value.</span></a><a class="use-card" href="#use-replication"><svg class="use-thumb-svg" role="img" aria-label="Inter-host state sync topology" viewBox="0 0 360 120" width="360" height="120"><rect x="10" y="18" width="160" height="84" rx="3" fill="none" stroke="currentColor"/><text x="90" y="63" text-anchor="middle" fill="currentColor" font-size="10"></text><rect x="190" y="18" width="160" height="84" rx="3" fill="none" stroke="currentColor"/><text x="270" y="63" text-anchor="middle" fill="currentColor" font-size="10"></text><rect x="22" y="46" width="60" height="28" rx="3" fill="none" stroke="currentColor"/><text x="52" y="63" text-anchor="middle" fill="currentColor" font-size="10">Primary</text><rect x="98" y="46" width="60" height="28" rx="3" fill="none" stroke="currentColor"/><text x="128" y="63" text-anchor="middle" fill="currentColor" font-size="10">Journal</text><rect x="202" y="46" width="60" height="28" rx="3" fill="none" stroke="currentColor"/><text x="232" y="63" text-anchor="middle" fill="currentColor" font-size="10">Replica</text><rect x="278" y="46" width="60" height="28" rx="3" fill="none" stroke="currentColor"/><text x="308" y="63" text-anchor="middle" fill="currentColor" font-size="10">Journal</text><path d="M82 60 H98" fill="none" stroke="currentColor"/><path d="M158 60 H202" fill="none" stroke="currentColor"/><path d="M262 60 H278" fill="none" stroke="currentColor"/><text x="90" y="16" text-anchor="middle" fill="currentColor" font-size="10">Host A</text><text x="270" y="16" text-anchor="middle" fill="currentColor" font-size="10">Host B</text></svg><strong>Inter-host state sync</strong><span>A second host needs the same keyed documents and a rehearsed promotion path.</span></a><a class="use-card" href="#use-cache"><svg class="use-thumb-svg" role="img" aria-label="Shared-state cache topology" viewBox="0 0 360 120" width="360" height="120"><rect x="8" y="12" width="78" height="28" rx="3" fill="none" stroke="currentColor"/><text x="47" y="29" text-anchor="middle" fill="currentColor" font-size="10">Service A</text><rect x="8" y="80" width="78" height="28" rx="3" fill="none" stroke="currentColor"/><text x="47" y="97" text-anchor="middle" fill="currentColor" font-size="10">Service C</text><rect x="140" y="46" width="80" height="32" rx="3" fill="none" stroke="currentColor"/><text x="180" y="65" text-anchor="middle" fill="currentColor" font-size="10">Broker</text><rect x="274" y="12" width="78" height="28" rx="3" fill="none" stroke="currentColor"/><text x="313" y="29" text-anchor="middle" fill="currentColor" font-size="10">Service B</text><rect x="274" y="80" width="78" height="28" rx="3" fill="none" stroke="currentColor"/><text x="313" y="97" text-anchor="middle" fill="currentColor" font-size="10">Service D</text><path d="M86 26 H112 V62 H140" fill="none" stroke="currentColor"/><path d="M86 94 H112 V62 H140" fill="none" stroke="currentColor"/><path d="M220 54 H248 V26 H274" fill="none" stroke="currentColor"/><path d="M220 70 H248 V94 H274" fill="none" stroke="currentColor"/></svg><strong>Shared-state cache</strong><span>Services need the current document for a key and a stream of later changes, without a separate cache plus pub/sub pair.</span></a><a class="use-card" href="#use-dashboards"><svg class="use-thumb-svg" role="img" aria-label="Dashboards and metrics topology" viewBox="0 0 360 120" width="360" height="120"><rect x="8" y="8" width="72" height="24" rx="3" fill="none" stroke="currentColor"/><text x="44" y="23" text-anchor="middle" fill="currentColor" font-size="10">Device</text><rect x="8" y="48" width="72" height="24" rx="3" fill="none" stroke="currentColor"/><text x="44" y="63" text-anchor="middle" fill="currentColor" font-size="10">Device</text><rect x="8" y="88" width="72" height="24" rx="3" fill="none" stroke="currentColor"/><text x="44" y="103" text-anchor="middle" fill="currentColor" font-size="10">Collector</text><rect x="140" y="46" width="80" height="32" rx="3" fill="none" stroke="currentColor"/><text x="180" y="65" text-anchor="middle" fill="currentColor" font-size="10">Topic</text><rect x="276" y="8" width="76" height="24" rx="3" fill="none" stroke="currentColor"/><text x="314" y="23" text-anchor="middle" fill="currentColor" font-size="10">Dash</text><rect x="276" y="48" width="76" height="24" rx="3" fill="none" stroke="currentColor"/><text x="314" y="63" text-anchor="middle" fill="currentColor" font-size="10">Dash</text><rect x="276" y="88" width="76" height="24" rx="3" fill="none" stroke="currentColor"/><text x="314" y="103" text-anchor="middle" fill="currentColor" font-size="10">Metrics</text><path d="M80 20 H110 V62 H140" fill="none" stroke="currentColor"/><path d="M80 60 H140" fill="none" stroke="currentColor"/><path d="M80 100 H110 V62 H140" fill="none" stroke="currentColor"/><path d="M220 54 H248 V20 H276" fill="none" stroke="currentColor"/><path d="M220 62 H276" fill="none" stroke="currentColor"/><path d="M220 70 H248 V100 H276" fill="none" stroke="currentColor"/></svg><strong>Dashboards and metrics</strong><span>A dashboard needs the latest reading per device and a live update stream.</span></a><a class="use-card" href="#use-queues"><svg class="use-thumb-svg" role="img" aria-label="Work queue and jobs topology" viewBox="0 0 360 120" width="360" height="120"><rect x="8" y="16" width="78" height="28" rx="3" fill="none" stroke="currentColor"/><text x="47" y="33" text-anchor="middle" fill="currentColor" font-size="10">Producer</text><rect x="140" y="44" width="84" height="32" rx="3" fill="none" stroke="currentColor"/><text x="182" y="63" text-anchor="middle" fill="currentColor" font-size="10">Queue</text><rect x="276" y="16" width="76" height="28" rx="3" fill="none" stroke="currentColor"/><text x="314" y="33" text-anchor="middle" fill="currentColor" font-size="10">Worker</text><rect x="276" y="76" width="76" height="28" rx="3" fill="none" stroke="currentColor"/><text x="314" y="93" text-anchor="middle" fill="currentColor" font-size="10">Worker</text><path d="M86 30 H140" fill="none" stroke="currentColor"/><path d="M224 52 H276" fill="none" stroke="currentColor"/><path d="M276 90 H224" fill="none" stroke="currentColor"/></svg><strong>Work queue and jobs</strong><span>One worker should claim a job, finish it, and acknowledge the lease.</span></a><a class="use-card" href="#use-config"><svg class="use-thumb-svg" role="img" aria-label="Config and feature flags topology" viewBox="0 0 360 120" width="360" height="120"><rect x="8" y="46" width="78" height="28" rx="3" fill="none" stroke="currentColor"/><text x="47" y="63" text-anchor="middle" fill="currentColor" font-size="10">Operator</text><rect x="140" y="20" width="84" height="32" rx="3" fill="none" stroke="currentColor"/><text x="182" y="39" text-anchor="middle" fill="currentColor" font-size="10">Config</text><rect x="140" y="72" width="84" height="28" rx="3" fill="none" stroke="currentColor"/><text x="182" y="89" text-anchor="middle" fill="currentColor" font-size="10">Journal</text><rect x="276" y="12" width="76" height="28" rx="3" fill="none" stroke="currentColor"/><text x="314" y="29" text-anchor="middle" fill="currentColor" font-size="10">Process</text><rect x="276" y="80" width="76" height="28" rx="3" fill="none" stroke="currentColor"/><text x="314" y="97" text-anchor="middle" fill="currentColor" font-size="10">Process</text><path d="M86 60 H140" fill="none" stroke="currentColor"/><path d="M182 52 V72" fill="none" stroke="currentColor"/><path d="M224 32 H250 V26 H276" fill="none" stroke="currentColor"/><path d="M224 44 H250 V94 H276" fill="none" stroke="currentColor"/></svg><strong>Config and feature flags</strong><span>Processes need the current flag document and a live update when it changes.</span></a><a class="use-card" href="#use-replay"><svg class="use-thumb-svg" role="img" aria-label="Event replay and audit topology" viewBox="0 0 360 120" width="360" height="120"><rect x="8" y="16" width="78" height="28" rx="3" fill="none" stroke="currentColor"/><text x="47" y="33" text-anchor="middle" fill="currentColor" font-size="10">Publisher</text><rect x="140" y="16" width="80" height="28" rx="3" fill="none" stroke="currentColor"/><text x="180" y="33" text-anchor="middle" fill="currentColor" font-size="10">Broker</text><rect x="140" y="76" width="80" height="28" rx="3" fill="none" stroke="currentColor"/><text x="180" y="93" text-anchor="middle" fill="currentColor" font-size="10">Journal</text><rect x="276" y="46" width="76" height="28" rx="3" fill="none" stroke="currentColor"/><text x="314" y="63" text-anchor="middle" fill="currentColor" font-size="10">Auditor</text><path d="M86 30 H140" fill="none" stroke="currentColor"/><path d="M180 44 V76" fill="none" stroke="currentColor"/><path d="M220 90 H250 V60 H276" fill="none" stroke="currentColor"/><path d="M220 30 H250 V52 H276" fill="none" stroke="currentColor"/></svg><strong>Event replay and audit</strong><span>An auditor needs changes after a saved offset, or a new snapshot if history expired.</span></a><a class="use-card" href="#use-collab"><svg class="use-thumb-svg" role="img" aria-label="Collaborative app state topology" viewBox="0 0 360 120" width="360" height="120"><rect x="8" y="12" width="78" height="28" rx="3" fill="none" stroke="currentColor"/><text x="47" y="29" text-anchor="middle" fill="currentColor" font-size="10">Client A</text><rect x="8" y="80" width="78" height="28" rx="3" fill="none" stroke="currentColor"/><text x="47" y="97" text-anchor="middle" fill="currentColor" font-size="10">Client C</text><rect x="140" y="46" width="80" height="32" rx="3" fill="none" stroke="currentColor"/><text x="180" y="65" text-anchor="middle" fill="currentColor" font-size="10">Topic</text><rect x="274" y="12" width="78" height="28" rx="3" fill="none" stroke="currentColor"/><text x="313" y="29" text-anchor="middle" fill="currentColor" font-size="10">Client B</text><rect x="274" y="80" width="78" height="28" rx="3" fill="none" stroke="currentColor"/><text x="313" y="97" text-anchor="middle" fill="currentColor" font-size="10">Client D</text><path d="M86 26 H112 V62 H140" fill="none" stroke="currentColor"/><path d="M220 54 H248 V26 H274" fill="none" stroke="currentColor"/><path d="M274 94 H248 V70 H220" fill="none" stroke="currentColor"/><path d="M140 70 H112 V94 H86" fill="none" stroke="currentColor"/></svg><strong>Collaborative app state</strong><span>Several clients edit the same keyed documents and need the current value plus later changes.</span></a></div></div>
 <div class="pager"><a href="#concepts"><small>← Previous</small>Data model</a><a href="#use-live-grid"><small>Next →</small>Live grid UI</a></div></article>
 <aside class="toc"><div class="caps">On this page</div><a href="#use-cases/use-cases-index">Patterns</a></aside></section>
 <section class="page articlepage" data-key="use-live-grid" hidden="" id="page-use-live-grid"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Use cases</div>
 <h1 tabindex="-1">Live grid UI</h1>
-<div class="prose"><div class="codebox"><div><span>TypeScript</span><button class="copy">Copy</button></div><pre tabindex="0"><code>const session = new VoltsSession({ url: &quot;ws://127.0.0.1:9000/v1/ws&quot;, hello: { rid: &quot;hello&quot;, client: &quot;grid&quot; } });
+<div class="prose"><p class="lead">A browser grid needs the current rows, then later changes, including when a slow tab cannot apply every intermediate value.</p>
+<div class="codebox"><div><span>TypeScript</span><button class="copy">Copy</button></div><pre tabindex="0"><code>const session = new VoltsSession({ url: &quot;ws://127.0.0.1:9000/v1/ws&quot;, hello: { rid: &quot;hello&quot;, client: &quot;grid&quot; } });
 await session.open();
 await session.subscribe(&quot;desk&quot;, &quot;grid&quot;, &quot;/status = 'ONLINE'&quot;);</code></pre></div>
-<p class="lead">A browser grid needs the current rows, then later changes, including when a slow tab cannot apply every intermediate value.</p>
 <h2 id="use-live-grid-diagram">Deployment<a class="anchor" href="#use-live-grid/use-live-grid-diagram">#</a></h2>
 <figure class="arch-diagram"><svg role="img" aria-labelledby="live-grid-t live-grid-d" viewBox="0 0 760 250" width="760" height="250"><title id="live-grid-t">live-grid</title><desc id="live-grid-d">Publishers write keyed rows. Each browser opens a filtered subscription, receives a snapshot, then deltas. A slow tab can conflate by key.</desc><defs><marker id="live-grid-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="currentColor"/></marker></defs><rect x="16" y="28" width="120" height="44" rx="4" fill="none" stroke="currentColor"/><text x="76" y="54" text-anchor="middle" fill="currentColor" font-size="12">Publisher</text><rect x="16" y="168" width="120" height="44" rx="4" fill="none" stroke="currentColor"/><text x="76" y="194" text-anchor="middle" fill="currentColor" font-size="12">Publisher</text><rect x="250" y="92" width="180" height="56" rx="4" fill="none" stroke="currentColor"/><text x="340" y="124" text-anchor="middle" fill="currentColor" font-size="12">Broker topic grid</text><rect x="560" y="20" width="170" height="44" rx="4" fill="none" stroke="currentColor"/><text x="645" y="46" text-anchor="middle" fill="currentColor" font-size="12">Browser A filter</text><rect x="560" y="98" width="170" height="44" rx="4" fill="none" stroke="currentColor"/><text x="645" y="124" text-anchor="middle" fill="currentColor" font-size="12">Browser B filter</text><rect x="560" y="176" width="170" height="44" rx="4" fill="none" stroke="currentColor"/><text x="645" y="202" text-anchor="middle" fill="currentColor" font-size="12">Slow tab conflate</text><path d="M136 50 H190 V120 H250" fill="none" stroke="currentColor" marker-end="url(#live-grid-arrow)"/><text x="168" y="42" text-anchor="middle" fill="currentColor" font-size="11">PUBLISH</text><path d="M136 190 H190 V120 H250" fill="none" stroke="currentColor" marker-end="url(#live-grid-arrow)"/><text x="168" y="206" text-anchor="middle" fill="currentColor" font-size="11">PUBLISH</text><path d="M430 108 H500 V42 H560" fill="none" stroke="currentColor" marker-end="url(#live-grid-arrow)"/><text x="500" y="34" text-anchor="middle" fill="currentColor" font-size="11">snapshot + deltas</text><path d="M430 120 H560" fill="none" stroke="currentColor" marker-end="url(#live-grid-arrow)"/><text x="495" y="112" text-anchor="middle" fill="currentColor" font-size="11">deltas</text><path d="M430 132 H500 V198 H560" fill="none" stroke="currentColor" marker-end="url(#live-grid-arrow)"/><text x="500" y="214" text-anchor="middle" fill="currentColor" font-size="11">conflated</text></svg><figcaption>Publishers write keyed rows. Each browser opens a filtered subscription, receives a snapshot, then deltas. A slow tab can conflate by key.</figcaption></figure>
 <h2 id="use-live-grid-topics">Topic and key design<a class="anchor" href="#use-live-grid/use-live-grid-topics">#</a></h2>
@@ -612,16 +602,26 @@ await session.subscribe(&quot;desk&quot;, &quot;grid&quot;, &quot;/status = 'ONL
 <h2 id="use-live-grid-scaling">Scaling and failover<a class="anchor" href="#use-live-grid/use-live-grid-scaling">#</a></h2>
 <p>Set <code>SUBSCRIBE.slowClient</code> to <code>conflate</code> when the UI only needs the latest document per key. Check <code>dseq</code> for gaps. A replica can serve reads after promotion; see <a href="#clustering">Replicate and fail over</a>.</p>
 <h2 id="use-live-grid-limits">Limits<a class="anchor" href="#use-live-grid/use-live-grid-limits">#</a></h2>
-<p>Conflation and <code>drop_newest</code> can skip intermediate values. Volts does not provide a CRDT or operational transform. Timed conflation uses <code>mode:"conflated"</code> or <code>conflationScope:"replaceable_state"</code> as documented in <code>docs/protocol.md</code>.</p></div>
+<p>Conflation and <code>drop_newest</code> can skip intermediate values. Volts does not provide a CRDT or operational transform. Timed conflation uses <code>mode:"conflated"</code> or <code>conflationScope:"replaceable_state"</code> as documented in <code>docs/protocol.md</code>.</p>
+<h2 id="use-live-grid-hardware">Suggested hardware<a class="anchor" href="#use-live-grid/use-live-grid-hardware">#</a></h2>
+<p>Use the <a href="#sizing/sizing-live-grid">Live grid UI</a> profile on <a href="#sizing">Hardware sizing</a>. Figures there are either recorded on the WSL2 host or labeled Estimate.</p>
+<h2 id="use-live-grid-latency">Latency considerations<a class="anchor" href="#use-live-grid/use-live-grid-latency">#</a></h2>
+<div class="tablewrap"><table><thead><tr><th>Item</th><th>Detail</th></tr></thead><tbody>
+<tr><td>Budget</td><td>Publish-to-subscriber delivery p99, and snapshot time to SNAPSHOT_END.</td></tr>
+<tr><td>Main contributors</td><td>Filter evaluation, snapshot scan, fan-out, and slow-tab conflation.</td></tr>
+<tr><td>Settings</td><td><code>SUBSCRIBE.slowClient</code> <code>conflate</code> drops intermediate values. <code>--memory-profile desktop-8g</code> raises <code>delivery_queue_capacity</code> to 65,536.</td></tr>
+<tr><td>Monitor</td><td><code>slow_clients</code>, <code>snapshot_overruns</code>, <code>gauges.activeSubscribers</code>. See <a href="#monitoring">Health and metrics</a>.</td></tr>
+</tbody></table></div>
+<p>Stage notes and recorded percentiles: <a href="#latency">Latency</a>.</p></div>
 <div class="pager"><a href="#use-cases"><small>← Previous</small>Use cases</a><a href="#use-replication"><small>Next →</small>Inter-host state sync</a></div></article>
-<aside class="toc"><div class="caps">On this page</div><a href="#use-live-grid/use-live-grid-diagram">Deployment</a><a href="#use-live-grid/use-live-grid-topics">Topic and key design</a><a href="#use-live-grid/use-live-grid-config">Broker config</a><a href="#use-live-grid/use-live-grid-client">Client</a><a href="#use-live-grid/use-live-grid-guarantees">Guarantees</a><a href="#use-live-grid/use-live-grid-scaling">Scaling and failover</a><a href="#use-live-grid/use-live-grid-limits">Limits</a></aside></section>
+<aside class="toc"><div class="caps">On this page</div><a href="#use-live-grid/use-live-grid-diagram">Deployment</a><a href="#use-live-grid/use-live-grid-topics">Topic and key design</a><a href="#use-live-grid/use-live-grid-config">Broker config</a><a href="#use-live-grid/use-live-grid-client">Client</a><a href="#use-live-grid/use-live-grid-guarantees">Guarantees</a><a href="#use-live-grid/use-live-grid-scaling">Scaling and failover</a><a href="#use-live-grid/use-live-grid-limits">Limits</a><a href="#use-live-grid/use-live-grid-hardware">Suggested hardware</a><a href="#use-live-grid/use-live-grid-latency">Latency considerations</a></aside></section>
 <section class="page articlepage" data-key="use-replication" hidden="" id="page-use-replication"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Use cases</div>
 <h1 tabindex="-1">Inter-host state sync</h1>
-<div class="prose"><div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS http://127.0.0.1:9100/admin/v1/replication
+<div class="prose"><p class="lead">A second host needs the same keyed documents and a rehearsed promotion path.</p>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS http://127.0.0.1:9100/admin/v1/replication
 curl -fsS -X POST http://127.0.0.1:9101/admin/v1/replication/fence
 curl -fsS -X POST http://127.0.0.1:9101/admin/v1/replication/promote</code></pre></div>
-<p class="lead">A second host needs the same keyed documents and a rehearsed promotion path.</p>
 <h2 id="use-replication-diagram">Deployment<a class="anchor" href="#use-replication/use-replication-diagram">#</a></h2>
 <figure class="arch-diagram"><svg role="img" aria-labelledby="replication-t replication-d" viewBox="0 0 740 240" width="740" height="240"><title id="replication-t">replication</title><desc id="replication-d">Host A runs the primary and its journal. Host B runs the replica. The replication link ships committed entries. Promotion fences the former writer.</desc><defs><marker id="replication-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="currentColor"/></marker></defs><rect x="16" y="16" width="330" height="208" rx="6" fill="none" stroke="currentColor" stroke-dasharray="4 3"/><text x="32" y="38" fill="currentColor" font-size="12">Host A / region A</text><rect x="394" y="16" width="330" height="208" rx="6" fill="none" stroke="currentColor" stroke-dasharray="4 3"/><text x="410" y="38" fill="currentColor" font-size="12">Host B / region B</text><rect x="36" y="78" width="110" height="44" rx="4" fill="none" stroke="currentColor"/><text x="91" y="104" text-anchor="middle" fill="currentColor" font-size="12">Clients</text><rect x="186" y="78" width="120" height="44" rx="4" fill="none" stroke="currentColor"/><text x="246" y="104" text-anchor="middle" fill="currentColor" font-size="12">Primary</text><rect x="186" y="156" width="120" height="44" rx="4" fill="none" stroke="currentColor"/><text x="246" y="182" text-anchor="middle" fill="currentColor" font-size="12">Journal A</text><rect x="430" y="78" width="120" height="44" rx="4" fill="none" stroke="currentColor"/><text x="490" y="104" text-anchor="middle" fill="currentColor" font-size="12">Replica</text><rect x="590" y="78" width="110" height="44" rx="4" fill="none" stroke="currentColor"/><text x="645" y="104" text-anchor="middle" fill="currentColor" font-size="12">Readers</text><rect x="430" y="156" width="120" height="44" rx="4" fill="none" stroke="currentColor"/><text x="490" y="182" text-anchor="middle" fill="currentColor" font-size="12">Journal B</text><path d="M146 100 H186" fill="none" stroke="currentColor" marker-end="url(#replication-arrow)"/><text x="166" y="70" text-anchor="middle" fill="currentColor" font-size="11">PUBLISH</text><path d="M246 122 V156" fill="none" stroke="currentColor" marker-end="url(#replication-arrow)"/><text x="272" y="142" text-anchor="middle" fill="currentColor" font-size="11">append</text><path d="M306 100 H430" fill="none" stroke="currentColor" marker-end="url(#replication-arrow)"/><text x="368" y="70" text-anchor="middle" fill="currentColor" font-size="11">REPL_ENTRIES</text><path d="M490 122 V156" fill="none" stroke="currentColor" marker-end="url(#replication-arrow)"/><text x="516" y="142" text-anchor="middle" fill="currentColor" font-size="11">append</text><path d="M550 100 H590" fill="none" stroke="currentColor" marker-end="url(#replication-arrow)"/><text x="570" y="70" text-anchor="middle" fill="currentColor" font-size="11">snapshot</text></svg><figcaption>Host A runs the primary and its journal. Host B runs the replica. The replication link ships committed entries. Promotion fences the former writer.</figcaption></figure>
 <h2 id="use-replication-topics">Topic and key design<a class="anchor" href="#use-replication/use-replication-topics">#</a></h2>
@@ -638,19 +638,29 @@ curl -fsS -X POST http://127.0.0.1:9101/admin/v1/replication/promote</code></pre
 <h2 id="use-replication-scaling">Scaling and failover<a class="anchor" href="#use-replication/use-replication-scaling">#</a></h2>
 <p>Inspect replica offsets before promotion. Fence the former writer. <code>--replication-sync-ack</code> waits for one replica journal write.</p>
 <h2 id="use-replication-limits">Limits<a class="anchor" href="#use-replication/use-replication-limits">#</a></h2>
-<p><code>--transactions</code> and <code>--work-queues</code> cannot combine with <code>--cluster-dir</code>. Cross-host production HA is not qualified in the v0.1.4 notes.</p></div>
+<p><code>--transactions</code> and <code>--work-queues</code> cannot combine with <code>--cluster-dir</code>. Cross-host production HA is not qualified in the v0.1.4 notes.</p>
+<h2 id="use-replication-hardware">Suggested hardware<a class="anchor" href="#use-replication/use-replication-hardware">#</a></h2>
+<p>Use the <a href="#sizing/sizing-replica">Inter-host sync with a replica</a> profile on <a href="#sizing">Hardware sizing</a>. Figures there are either recorded on the WSL2 host or labeled Estimate.</p>
+<h2 id="use-replication-latency">Latency considerations<a class="anchor" href="#use-replication/use-replication-latency">#</a></h2>
+<div class="tablewrap"><table><thead><tr><th>Item</th><th>Detail</th></tr></thead><tbody>
+<tr><td>Budget</td><td>Replica apply lag after a primary commit. No cross-host latency figure is recorded.</td></tr>
+<tr><td>Main contributors</td><td>Async shipping lag, or <code>--replication-sync-ack</code> wait up to <code>--replication-sync-timeout-ms</code> (default 1000).</td></tr>
+<tr><td>Settings</td><td><code>--replicate-from</code>, <code>--replication-sync-ack</code>, <code>--replica-stall-after-ms</code> (default 5000). Sync-ack waits for a replica journal write; remote fsync can still be pending.</td></tr>
+<tr><td>Monitor</td><td><code>gauges.replicaLagEntries</code>, <code>gauges.replicaLagBytes</code>, <code>GET /readyz</code> <code>replication.replicasStalled</code>. See <a href="#monitoring">Health and metrics</a>.</td></tr>
+</tbody></table></div>
+<p>Stage notes and recorded percentiles: <a href="#latency">Latency</a>.</p></div>
 <div class="pager"><a href="#use-live-grid"><small>← Previous</small>Live grid UI</a><a href="#use-cache"><small>Next →</small>Shared-state cache</a></div></article>
-<aside class="toc"><div class="caps">On this page</div><a href="#use-replication/use-replication-diagram">Deployment</a><a href="#use-replication/use-replication-topics">Topic and key design</a><a href="#use-replication/use-replication-config">Broker config</a><a href="#use-replication/use-replication-client">Client</a><a href="#use-replication/use-replication-guarantees">Guarantees</a><a href="#use-replication/use-replication-scaling">Scaling and failover</a><a href="#use-replication/use-replication-limits">Limits</a></aside></section>
+<aside class="toc"><div class="caps">On this page</div><a href="#use-replication/use-replication-diagram">Deployment</a><a href="#use-replication/use-replication-topics">Topic and key design</a><a href="#use-replication/use-replication-config">Broker config</a><a href="#use-replication/use-replication-client">Client</a><a href="#use-replication/use-replication-guarantees">Guarantees</a><a href="#use-replication/use-replication-scaling">Scaling and failover</a><a href="#use-replication/use-replication-limits">Limits</a><a href="#use-replication/use-replication-hardware">Suggested hardware</a><a href="#use-replication/use-replication-latency">Latency considerations</a></aside></section>
 <section class="page articlepage" data-key="use-cache" hidden="" id="page-use-cache"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Use cases</div>
 <h1 tabindex="-1">Shared-state cache</h1>
-<div class="prose"><div class="codebox"><div><span>TypeScript</span><button class="copy">Copy</button></div><pre tabindex="0"><code>import { VoltsSession } from &quot;./clients/typescript/dist/index.js&quot;;
+<div class="prose"><p class="lead">Services need the current document for a key and a stream of later changes, without a separate cache plus pub/sub pair.</p>
+<div class="codebox"><div><span>TypeScript</span><button class="copy">Copy</button></div><pre tabindex="0"><code>import { VoltsSession } from &quot;./clients/typescript/dist/index.js&quot;;
 const session = new VoltsSession({ url: &quot;ws://127.0.0.1:9000/v1/ws&quot;, hello: { rid: &quot;hello&quot;, client: &quot;docs&quot; } });
 await session.open();
 session.onData((msg) =&gt; { if (msg.op === &quot;UPSERT&quot;) console.log(msg.key, msg.data); });
 await session.subscribe(&quot;live&quot;, &quot;sensors&quot;);
 await session.publish(&quot;sensors&quot;, &quot;S-1048&quot;, { status: &quot;ONLINE&quot;, value: &quot;0&quot; });</code></pre></div>
-<p class="lead">Services need the current document for a key and a stream of later changes, without a separate cache plus pub/sub pair.</p>
 <h2 id="use-cache-diagram">Deployment<a class="anchor" href="#use-cache/use-cache-diagram">#</a></h2>
 <figure class="arch-diagram"><svg role="img" aria-labelledby="cache-t cache-d" viewBox="0 0 720 220" width="720" height="220"><title id="cache-t">cache</title><desc id="cache-d">Services publish the current document for a key. Other services snapshot the topic and then apply live changes.</desc><defs><marker id="cache-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="currentColor"/></marker></defs><rect x="24" y="28" width="140" height="44" rx="4" fill="none" stroke="currentColor"/><text x="94" y="54" text-anchor="middle" fill="currentColor" font-size="12">Service A</text><rect x="24" y="148" width="140" height="44" rx="4" fill="none" stroke="currentColor"/><text x="94" y="174" text-anchor="middle" fill="currentColor" font-size="12">Service C</text><rect x="270" y="88" width="180" height="56" rx="4" fill="none" stroke="currentColor"/><text x="360" y="120" text-anchor="middle" fill="currentColor" font-size="12">Broker topic</text><rect x="540" y="28" width="150" height="44" rx="4" fill="none" stroke="currentColor"/><text x="615" y="54" text-anchor="middle" fill="currentColor" font-size="12">Service B</text><rect x="540" y="148" width="150" height="44" rx="4" fill="none" stroke="currentColor"/><text x="615" y="174" text-anchor="middle" fill="currentColor" font-size="12">Service D</text><path d="M164 50 H270 V100" fill="none" stroke="currentColor" marker-end="url(#cache-arrow)"/><text x="210" y="42" text-anchor="middle" fill="currentColor" font-size="11">PUBLISH</text><path d="M164 170 H270 V140" fill="none" stroke="currentColor" marker-end="url(#cache-arrow)"/><text x="210" y="186" text-anchor="middle" fill="currentColor" font-size="11">PUBLISH</text><path d="M450 104 H540 V50" fill="none" stroke="currentColor" marker-end="url(#cache-arrow)"/><text x="500" y="42" text-anchor="middle" fill="currentColor" font-size="11">snapshot + live</text><path d="M450 128 H540 V170" fill="none" stroke="currentColor" marker-end="url(#cache-arrow)"/><text x="510" y="186" text-anchor="middle" fill="currentColor" font-size="11">GET / subscribe</text></svg><figcaption>Services publish the current document for a key. Other services snapshot the topic and then apply live changes.</figcaption></figure>
 <h2 id="use-cache-topics">Topic and key design<a class="anchor" href="#use-cache/use-cache-topics">#</a></h2>
@@ -669,15 +679,25 @@ await session.publish(&quot;sensors&quot;, &quot;S-1048&quot;, { status: &quot;O
 <h2 id="use-cache-scaling">Scaling and failover<a class="anchor" href="#use-cache/use-cache-scaling">#</a></h2>
 <p>Add subscribers on the same topic. Use <code>--data-dir</code> if the cache must survive restart. Use a replica for a second host.</p>
 <h2 id="use-cache-limits">Limits<a class="anchor" href="#use-cache/use-cache-limits">#</a></h2>
-<p>Volts is not a Redis protocol server. There is no Redis command set, TTL primitive, or Redis cluster mode. Default storage is volatile.</p></div>
+<p>Volts is not a Redis protocol server. There is no Redis command set, TTL primitive, or Redis cluster mode. Default storage is volatile.</p>
+<h2 id="use-cache-hardware">Suggested hardware<a class="anchor" href="#use-cache/use-cache-hardware">#</a></h2>
+<p>Use the <a href="#sizing/sizing-cache">Shared-state cache</a> profile on <a href="#sizing">Hardware sizing</a>. Figures there are either recorded on the WSL2 host or labeled Estimate.</p>
+<h2 id="use-cache-latency">Latency considerations<a class="anchor" href="#use-cache/use-cache-latency">#</a></h2>
+<div class="tablewrap"><table><thead><tr><th>Item</th><th>Detail</th></tr></thead><tbody>
+<tr><td>Budget</td><td>GET or snapshot time, then live UPSERT delivery p99.</td></tr>
+<tr><td>Main contributors</td><td>Topic-owner commit and fan-out. Volatile mode skips journal fsync.</td></tr>
+<tr><td>Settings</td><td><code>--memory-profile desktop-8g</code>. Add <code>--data-dir</code> only if the cache must survive restart; journaled writes use WRITTEN receipts.</td></tr>
+<tr><td>Monitor</td><td><code>committed</code>, <code>gauges.sowRowCount</code>, <code>slow_clients</code>. See <a href="#monitoring">Health and metrics</a>.</td></tr>
+</tbody></table></div>
+<p>Stage notes and recorded percentiles: <a href="#latency">Latency</a>.</p></div>
 <div class="pager"><a href="#use-replication"><small>← Previous</small>Inter-host state sync</a><a href="#use-dashboards"><small>Next →</small>Dashboards and metrics</a></div></article>
-<aside class="toc"><div class="caps">On this page</div><a href="#use-cache/use-cache-diagram">Deployment</a><a href="#use-cache/use-cache-topics">Topic and key design</a><a href="#use-cache/use-cache-config">Broker config</a><a href="#use-cache/use-cache-client">Client</a><a href="#use-cache/use-cache-guarantees">Guarantees</a><a href="#use-cache/use-cache-scaling">Scaling and failover</a><a href="#use-cache/use-cache-limits">Limits</a></aside></section>
+<aside class="toc"><div class="caps">On this page</div><a href="#use-cache/use-cache-diagram">Deployment</a><a href="#use-cache/use-cache-topics">Topic and key design</a><a href="#use-cache/use-cache-config">Broker config</a><a href="#use-cache/use-cache-client">Client</a><a href="#use-cache/use-cache-guarantees">Guarantees</a><a href="#use-cache/use-cache-scaling">Scaling and failover</a><a href="#use-cache/use-cache-limits">Limits</a><a href="#use-cache/use-cache-hardware">Suggested hardware</a><a href="#use-cache/use-cache-latency">Latency considerations</a></aside></section>
 <section class="page articlepage" data-key="use-dashboards" hidden="" id="page-use-dashboards"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Use cases</div>
 <h1 tabindex="-1">Dashboards and metrics</h1>
-<div class="prose"><div class="codebox"><div><span>TypeScript</span><button class="copy">Copy</button></div><pre tabindex="0"><code>await session.subscribe(&quot;dash&quot;, &quot;sensors&quot;, &quot;/site = 'hall-a'&quot;);
+<div class="prose"><p class="lead">A dashboard needs the latest reading per device and a live update stream.</p>
+<div class="codebox"><div><span>TypeScript</span><button class="copy">Copy</button></div><pre tabindex="0"><code>await session.subscribe(&quot;dash&quot;, &quot;sensors&quot;, &quot;/site = 'hall-a'&quot;);
 await session.publish(&quot;sensors&quot;, &quot;S-1048&quot;, { site: &quot;hall-a&quot;, value: &quot;21.5&quot; });</code></pre></div>
-<p class="lead">A dashboard needs the latest reading per device and a live update stream.</p>
 <h2 id="use-dashboards-diagram">Deployment<a class="anchor" href="#use-dashboards/use-dashboards-diagram">#</a></h2>
 <figure class="arch-diagram"><svg role="img" aria-labelledby="dashboards-t dashboards-d" viewBox="0 0 740 250" width="740" height="250"><title id="dashboards-t">dashboards</title><desc id="dashboards-d">Many producers publish into one metrics topic. Many browser dashboards subscribe with filters. Operators can also read admin /metrics.</desc><defs><marker id="dashboards-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="currentColor"/></marker></defs><rect x="20" y="24" width="130" height="40" rx="4" fill="none" stroke="currentColor"/><text x="85" y="48" text-anchor="middle" fill="currentColor" font-size="12">Device 1</text><rect x="20" y="104" width="130" height="40" rx="4" fill="none" stroke="currentColor"/><text x="85" y="128" text-anchor="middle" fill="currentColor" font-size="12">Device 2</text><rect x="20" y="184" width="130" height="40" rx="4" fill="none" stroke="currentColor"/><text x="85" y="208" text-anchor="middle" fill="currentColor" font-size="12">Collector</text><rect x="270" y="96" width="180" height="56" rx="4" fill="none" stroke="currentColor"/><text x="360" y="128" text-anchor="middle" fill="currentColor" font-size="12">Topic metrics</text><rect x="560" y="24" width="150" height="40" rx="4" fill="none" stroke="currentColor"/><text x="635" y="48" text-anchor="middle" fill="currentColor" font-size="12">Dashboard 1</text><rect x="560" y="104" width="150" height="40" rx="4" fill="none" stroke="currentColor"/><text x="635" y="128" text-anchor="middle" fill="currentColor" font-size="12">Dashboard 2</text><rect x="560" y="184" width="150" height="40" rx="4" fill="none" stroke="currentColor"/><text x="635" y="208" text-anchor="middle" fill="currentColor" font-size="12">Admin /metrics</text><path d="M150 44 H270 V110" fill="none" stroke="currentColor" marker-end="url(#dashboards-arrow)"/><text x="200" y="36" text-anchor="middle" fill="currentColor" font-size="11">PUBLISH</text><path d="M150 124 H270" fill="none" stroke="currentColor" marker-end="url(#dashboards-arrow)"/><text x="210" y="116" text-anchor="middle" fill="currentColor" font-size="11">PUBLISH</text><path d="M150 204 H270 V140" fill="none" stroke="currentColor" marker-end="url(#dashboards-arrow)"/><text x="200" y="220" text-anchor="middle" fill="currentColor" font-size="11">PUBLISH</text><path d="M450 110 H560 V44" fill="none" stroke="currentColor" marker-end="url(#dashboards-arrow)"/><text x="510" y="36" text-anchor="middle" fill="currentColor" font-size="11">filtered snapshot</text><path d="M450 124 H560" fill="none" stroke="currentColor" marker-end="url(#dashboards-arrow)"/><text x="505" y="116" text-anchor="middle" fill="currentColor" font-size="11">deltas</text><path d="M450 140 H560 V204" fill="none" stroke="currentColor" marker-end="url(#dashboards-arrow)"/><text x="520" y="220" text-anchor="middle" fill="currentColor" font-size="11">GET /metrics</text></svg><figcaption>Many producers publish into one metrics topic. Many browser dashboards subscribe with filters. Operators can also read admin /metrics.</figcaption></figure>
 <h2 id="use-dashboards-topics">Topic and key design<a class="anchor" href="#use-dashboards/use-dashboards-topics">#</a></h2>
@@ -692,18 +712,28 @@ await session.publish(&quot;sensors&quot;, &quot;S-1048&quot;, { site: &quot;hal
 <h2 id="use-dashboards-scaling">Scaling and failover<a class="anchor" href="#use-dashboards/use-dashboards-scaling">#</a></h2>
 <p>Use conflation for slow dashboards. Broker process counters are on <code>GET /metrics</code>.</p>
 <h2 id="use-dashboards-limits">Limits<a class="anchor" href="#use-dashboards/use-dashboards-limits">#</a></h2>
-<p>Volts is not a time-series database. History is the retained journal or volatile window, not arbitrary long-range downsampling.</p></div>
+<p>Volts is not a time-series database. History is the retained journal or volatile window, not arbitrary long-range downsampling.</p>
+<h2 id="use-dashboards-hardware">Suggested hardware<a class="anchor" href="#use-dashboards/use-dashboards-hardware">#</a></h2>
+<p>Use the <a href="#sizing/sizing-dashboards">High-rate dashboards and metrics</a> profile on <a href="#sizing">Hardware sizing</a>. Figures there are either recorded on the WSL2 host or labeled Estimate.</p>
+<h2 id="use-dashboards-latency">Latency considerations<a class="anchor" href="#use-dashboards/use-dashboards-latency">#</a></h2>
+<div class="tablewrap"><table><thead><tr><th>Item</th><th>Detail</th></tr></thead><tbody>
+<tr><td>Budget</td><td>Delivery p99 at the offered write rate. The recorded 200,000 writes/s run is the closest published point.</td></tr>
+<tr><td>Main contributors</td><td>Fan-out to each filtered dashboard, plus conflation if a browser falls behind.</td></tr>
+<tr><td>Settings</td><td><code>SUBSCRIBE.slowClient</code> and <code>VOLTS_SLOW_CLIENT_POLICY</code>. Conflation lowers update count and can skip intermediate samples.</td></tr>
+<tr><td>Monitor</td><td><code>committed</code>, <code>transmitted</code>, <code>slow_clients</code>. See <a href="#monitoring">Health and metrics</a>.</td></tr>
+</tbody></table></div>
+<p>Stage notes and recorded percentiles: <a href="#latency">Latency</a>.</p></div>
 <div class="pager"><a href="#use-cache"><small>← Previous</small>Shared-state cache</a><a href="#use-queues"><small>Next →</small>Work queue and jobs</a></div></article>
-<aside class="toc"><div class="caps">On this page</div><a href="#use-dashboards/use-dashboards-diagram">Deployment</a><a href="#use-dashboards/use-dashboards-topics">Topic and key design</a><a href="#use-dashboards/use-dashboards-config">Broker config</a><a href="#use-dashboards/use-dashboards-client">Client</a><a href="#use-dashboards/use-dashboards-guarantees">Guarantees</a><a href="#use-dashboards/use-dashboards-scaling">Scaling and failover</a><a href="#use-dashboards/use-dashboards-limits">Limits</a></aside></section>
+<aside class="toc"><div class="caps">On this page</div><a href="#use-dashboards/use-dashboards-diagram">Deployment</a><a href="#use-dashboards/use-dashboards-topics">Topic and key design</a><a href="#use-dashboards/use-dashboards-config">Broker config</a><a href="#use-dashboards/use-dashboards-client">Client</a><a href="#use-dashboards/use-dashboards-guarantees">Guarantees</a><a href="#use-dashboards/use-dashboards-scaling">Scaling and failover</a><a href="#use-dashboards/use-dashboards-limits">Limits</a><a href="#use-dashboards/use-dashboards-hardware">Suggested hardware</a><a href="#use-dashboards/use-dashboards-latency">Latency considerations</a></aside></section>
 <section class="page articlepage" data-key="use-queues" hidden="" id="page-use-queues"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Use cases</div>
 <h1 tabindex="-1">Work queue and jobs</h1>
-<div class="prose"><div class="codebox"><div><span>Python</span><button class="copy">Copy</button></div><pre tabindex="0"><code>async with VoltsSession(url, dx=True, token=token) as session:
+<div class="prose"><p class="lead">One worker should claim a job, finish it, and acknowledge the lease.</p>
+<div class="codebox"><div><span>Python</span><button class="copy">Copy</button></div><pre tabindex="0"><code>async with VoltsSession(url, dx=True, token=token) as session:
     queue = session.queue(&quot;jobs&quot;)
     await queue.enqueue(&quot;job-1&quot;, {&quot;task&quot;: &quot;resize&quot;}, producer_id=&quot;p1&quot;, producer_seq=1)
     jobs = await queue.claim()
     await jobs[0].complete()</code></pre></div>
-<p class="lead">One worker should claim a job, finish it, and acknowledge the lease.</p>
 <h2 id="use-queues-diagram">Deployment<a class="anchor" href="#use-queues/use-queues-diagram">#</a></h2>
 <figure class="arch-diagram"><svg role="img" aria-labelledby="queues-t queues-d" viewBox="0 0 740 220" width="740" height="220"><title id="queues-t">queues</title><desc id="queues-d">A producer sends ENQUEUE. The broker stores the job in the named queue and journal. A worker CLAIMs a lease and later COMPLETE or RELEASE.</desc><defs><marker id="queues-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="currentColor"/></marker></defs><rect x="20" y="40" width="140" height="44" rx="4" fill="none" stroke="currentColor"/><text x="90" y="66" text-anchor="middle" fill="currentColor" font-size="12">Producer</text><rect x="20" y="140" width="140" height="44" rx="4" fill="none" stroke="currentColor"/><text x="90" y="166" text-anchor="middle" fill="currentColor" font-size="12">Worker B</text><rect x="260" y="80" width="200" height="56" rx="4" fill="none" stroke="currentColor"/><text x="360" y="112" text-anchor="middle" fill="currentColor" font-size="12">Named queue + journal</text><rect x="560" y="40" width="150" height="44" rx="4" fill="none" stroke="currentColor"/><text x="635" y="66" text-anchor="middle" fill="currentColor" font-size="12">Worker A</text><rect x="560" y="140" width="150" height="44" rx="4" fill="none" stroke="currentColor"/><text x="635" y="166" text-anchor="middle" fill="currentColor" font-size="12">Admin /queues</text><path d="M160 62 H260 V96" fill="none" stroke="currentColor" marker-end="url(#queues-arrow)"/><text x="200" y="54" text-anchor="middle" fill="currentColor" font-size="11">ENQUEUE</text><path d="M460 96 H560 V62" fill="none" stroke="currentColor" marker-end="url(#queues-arrow)"/><text x="520" y="54" text-anchor="middle" fill="currentColor" font-size="11">CLAIM lease</text><path d="M560 84 H460" fill="none" stroke="currentColor" marker-end="url(#queues-arrow)"/><text x="510" y="100" text-anchor="middle" fill="currentColor" font-size="11">COMPLETE</text><path d="M160 162 H260 V124" fill="none" stroke="currentColor" marker-end="url(#queues-arrow)"/><text x="200" y="178" text-anchor="middle" fill="currentColor" font-size="11">CLAIM</text><path d="M460 124 H560 V162" fill="none" stroke="currentColor" marker-end="url(#queues-arrow)"/><text x="520" y="178" text-anchor="middle" fill="currentColor" font-size="11">counters</text></svg><figcaption>A producer sends ENQUEUE. The broker stores the job in the named queue and journal. A worker CLAIMs a lease and later COMPLETE or RELEASE.</figcaption></figure>
 <h2 id="use-queues-topics">Topic and key design<a class="anchor" href="#use-queues/use-queues-topics">#</a></h2>
@@ -721,15 +751,25 @@ await session.publish(&quot;sensors&quot;, &quot;S-1048&quot;, { site: &quot;hal
 <h2 id="use-queues-scaling">Scaling and failover<a class="anchor" href="#use-queues/use-queues-scaling">#</a></h2>
 <p>Several workers can CLAIM. A restart invalidates prior leases. Inspect <code>GET /admin/v1/queues</code>.</p>
 <h2 id="use-queues-limits">Limits<a class="anchor" href="#use-queues/use-queues-limits">#</a></h2>
-<p>Named queues need authentication and <code>--data-dir</code>. They cannot combine with <code>--cluster-dir</code>. Replicated handoff is not qualified. In-process <code>WorkQueue</code> is a library API, not a network protocol by itself.</p></div>
+<p>Named queues need authentication and <code>--data-dir</code>. They cannot combine with <code>--cluster-dir</code>. Replicated handoff is not qualified. In-process <code>WorkQueue</code> is a library API, not a network protocol by itself.</p>
+<h2 id="use-queues-hardware">Suggested hardware<a class="anchor" href="#use-queues/use-queues-hardware">#</a></h2>
+<p>Use the <a href="#sizing/sizing-queue">Work queue</a> profile on <a href="#sizing">Hardware sizing</a>. Figures there are either recorded on the WSL2 host or labeled Estimate.</p>
+<h2 id="use-queues-latency">Latency considerations<a class="anchor" href="#use-queues/use-queues-latency">#</a></h2>
+<div class="tablewrap"><table><thead><tr><th>Item</th><th>Detail</th></tr></thead><tbody>
+<tr><td>Budget</td><td>Enqueue-to-claim time. No queue latency percentile is recorded in this checkout.</td></tr>
+<tr><td>Main contributors</td><td>Lease claim, handler time, and journal writes. Named queues require <code>--data-dir</code>.</td></tr>
+<tr><td>Settings</td><td><code>--work-queues</code>, <code>--auth-file</code>, <code>--data-dir</code>. A restart invalidates prior leases.</td></tr>
+<tr><td>Monitor</td><td><code>GET /admin/v1/queues</code>, <code>committed</code>, <code>gauges.walBytes</code>. See <a href="#monitoring">Health and metrics</a>.</td></tr>
+</tbody></table></div>
+<p>Stage notes and recorded percentiles: <a href="#latency">Latency</a>.</p></div>
 <div class="pager"><a href="#use-dashboards"><small>← Previous</small>Dashboards and metrics</a><a href="#use-config"><small>Next →</small>Config and feature flags</a></div></article>
-<aside class="toc"><div class="caps">On this page</div><a href="#use-queues/use-queues-diagram">Deployment</a><a href="#use-queues/use-queues-topics">Topic and key design</a><a href="#use-queues/use-queues-config">Broker config</a><a href="#use-queues/use-queues-client">Client</a><a href="#use-queues/use-queues-guarantees">Guarantees</a><a href="#use-queues/use-queues-scaling">Scaling and failover</a><a href="#use-queues/use-queues-limits">Limits</a></aside></section>
+<aside class="toc"><div class="caps">On this page</div><a href="#use-queues/use-queues-diagram">Deployment</a><a href="#use-queues/use-queues-topics">Topic and key design</a><a href="#use-queues/use-queues-config">Broker config</a><a href="#use-queues/use-queues-client">Client</a><a href="#use-queues/use-queues-guarantees">Guarantees</a><a href="#use-queues/use-queues-scaling">Scaling and failover</a><a href="#use-queues/use-queues-limits">Limits</a><a href="#use-queues/use-queues-hardware">Suggested hardware</a><a href="#use-queues/use-queues-latency">Latency considerations</a></aside></section>
 <section class="page articlepage" data-key="use-config" hidden="" id="page-use-config"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Use cases</div>
 <h1 tabindex="-1">Config and feature flags</h1>
-<div class="prose"><div class="codebox"><div><span>TypeScript</span><button class="copy">Copy</button></div><pre tabindex="0"><code>await session.subscribe(&quot;flags&quot;, &quot;config&quot;);
+<div class="prose"><p class="lead">Processes need the current flag document and a live update when it changes.</p>
+<div class="codebox"><div><span>TypeScript</span><button class="copy">Copy</button></div><pre tabindex="0"><code>await session.subscribe(&quot;flags&quot;, &quot;config&quot;);
 await session.publish(&quot;config&quot;, &quot;checkout&quot;, { enabled: true, ratio: &quot;0.1&quot; });</code></pre></div>
-<p class="lead">Processes need the current flag document and a live update when it changes.</p>
 <h2 id="use-config-diagram">Deployment<a class="anchor" href="#use-config/use-config-diagram">#</a></h2>
 <figure class="arch-diagram"><svg role="img" aria-labelledby="config-t config-d" viewBox="0 0 740 220" width="740" height="220"><title id="config-t">config</title><desc id="config-d">An operator publishes the current flag document. Processes subscribe to topic config, take a snapshot, then apply later changes. The journal keeps the last document across restart.</desc><defs><marker id="config-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="currentColor"/></marker></defs><rect x="20" y="88" width="140" height="44" rx="4" fill="none" stroke="currentColor"/><text x="90" y="114" text-anchor="middle" fill="currentColor" font-size="12">Operator</text><rect x="250" y="70" width="180" height="56" rx="4" fill="none" stroke="currentColor"/><text x="340" y="102" text-anchor="middle" fill="currentColor" font-size="12">Topic config</text><rect x="250" y="168" width="180" height="40" rx="4" fill="none" stroke="currentColor"/><text x="340" y="192" text-anchor="middle" fill="currentColor" font-size="12">Journal</text><rect x="540" y="28" width="160" height="44" rx="4" fill="none" stroke="currentColor"/><text x="620" y="54" text-anchor="middle" fill="currentColor" font-size="12">Process 1</text><rect x="540" y="148" width="160" height="44" rx="4" fill="none" stroke="currentColor"/><text x="620" y="174" text-anchor="middle" fill="currentColor" font-size="12">Process 2</text><path d="M160 110 H250" fill="none" stroke="currentColor" marker-end="url(#config-arrow)"/><text x="205" y="102" text-anchor="middle" fill="currentColor" font-size="11">PUBLISH</text><path d="M340 126 V168" fill="none" stroke="currentColor" marker-end="url(#config-arrow)"/><text x="368" y="150" text-anchor="middle" fill="currentColor" font-size="11">append</text><path d="M430 86 H500 V50 H540" fill="none" stroke="currentColor" marker-end="url(#config-arrow)"/><text x="500" y="42" text-anchor="middle" fill="currentColor" font-size="11">snapshot + live</text><path d="M430 110 H500 V170 H540" fill="none" stroke="currentColor" marker-end="url(#config-arrow)"/><text x="500" y="186" text-anchor="middle" fill="currentColor" font-size="11">snapshot + live</text></svg><figcaption>An operator publishes the current flag document. Processes subscribe to topic config, take a snapshot, then apply later changes. The journal keeps the last document across restart.</figcaption></figure>
 <h2 id="use-config-topics">Topic and key design<a class="anchor" href="#use-config/use-config-topics">#</a></h2>
@@ -744,14 +784,24 @@ await session.publish(&quot;config&quot;, &quot;checkout&quot;, { enabled: true,
 <h2 id="use-config-scaling">Scaling and failover<a class="anchor" href="#use-config/use-config-scaling">#</a></h2>
 <p>Journal the topic so flags survive restart. Replicate if a second host must serve the same flags.</p>
 <h2 id="use-config-limits">Limits<a class="anchor" href="#use-config/use-config-limits">#</a></h2>
-<p>Volts does not evaluate flag rules, targeting cohorts, or percentage rollouts. Clients interpret the document.</p></div>
+<p>Volts does not evaluate flag rules, targeting cohorts, or percentage rollouts. Clients interpret the document.</p>
+<h2 id="use-config-hardware">Suggested hardware<a class="anchor" href="#use-config/use-config-hardware">#</a></h2>
+<p>Use the <a href="#sizing/sizing-cache">Shared-state cache</a> profile on <a href="#sizing">Hardware sizing</a>. Figures there are either recorded on the WSL2 host or labeled Estimate.</p>
+<h2 id="use-config-latency">Latency considerations<a class="anchor" href="#use-config/use-config-latency">#</a></h2>
+<div class="tablewrap"><table><thead><tr><th>Item</th><th>Detail</th></tr></thead><tbody>
+<tr><td>Budget</td><td>Publish-to-subscriber delivery for a flag change. No separate config-path percentile is recorded.</td></tr>
+<tr><td>Main contributors</td><td>Commit, optional journal append, and one subscription per process.</td></tr>
+<tr><td>Settings</td><td><code>--data-dir</code> if flags must survive restart. <code>expectedVersion</code> rejects a stale write and does not add a measured latency budget.</td></tr>
+<tr><td>Monitor</td><td><code>committed</code>, <code>rejected</code>, <code>gauges.activeSubscribers</code>. See <a href="#monitoring">Health and metrics</a>.</td></tr>
+</tbody></table></div>
+<p>Stage notes and recorded percentiles: <a href="#latency">Latency</a>.</p></div>
 <div class="pager"><a href="#use-queues"><small>← Previous</small>Work queue and jobs</a><a href="#use-replay"><small>Next →</small>Event replay and audit</a></div></article>
-<aside class="toc"><div class="caps">On this page</div><a href="#use-config/use-config-diagram">Deployment</a><a href="#use-config/use-config-topics">Topic and key design</a><a href="#use-config/use-config-config">Broker config</a><a href="#use-config/use-config-client">Client</a><a href="#use-config/use-config-guarantees">Guarantees</a><a href="#use-config/use-config-scaling">Scaling and failover</a><a href="#use-config/use-config-limits">Limits</a></aside></section>
+<aside class="toc"><div class="caps">On this page</div><a href="#use-config/use-config-diagram">Deployment</a><a href="#use-config/use-config-topics">Topic and key design</a><a href="#use-config/use-config-config">Broker config</a><a href="#use-config/use-config-client">Client</a><a href="#use-config/use-config-guarantees">Guarantees</a><a href="#use-config/use-config-scaling">Scaling and failover</a><a href="#use-config/use-config-limits">Limits</a><a href="#use-config/use-config-hardware">Suggested hardware</a><a href="#use-config/use-config-latency">Latency considerations</a></aside></section>
 <section class="page articlepage" data-key="use-replay" hidden="" id="page-use-replay"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Use cases</div>
 <h1 tabindex="-1">Event replay and audit</h1>
-<div class="prose"><div class="codebox"><div><span>Rust</span><button class="copy">Copy</button></div><pre tabindex="0"><code>client.subscribe(&quot;audit&quot;, &quot;sensors&quot;, None, Start::After(saved_offset)).await?;</code></pre></div>
-<p class="lead">An auditor needs changes after a saved offset, or a new snapshot if history expired.</p>
+<div class="prose"><p class="lead">An auditor needs changes after a saved offset, or a new snapshot if history expired.</p>
+<div class="codebox"><div><span>Rust</span><button class="copy">Copy</button></div><pre tabindex="0"><code>client.subscribe(&quot;audit&quot;, &quot;sensors&quot;, None, Start::After(saved_offset)).await?;</code></pre></div>
 <h2 id="use-replay-diagram">Deployment<a class="anchor" href="#use-replay/use-replay-diagram">#</a></h2>
 <figure class="arch-diagram"><svg role="img" aria-labelledby="replay-t replay-d" viewBox="0 0 740 220" width="740" height="220"><title id="replay-t">replay</title><desc id="replay-d">Publishers append to the journal. An auditor saves generation and offset, then subscribes after that offset. If history expired, the auditor takes a new snapshot.</desc><defs><marker id="replay-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="currentColor"/></marker></defs><rect x="20" y="40" width="140" height="44" rx="4" fill="none" stroke="currentColor"/><text x="90" y="66" text-anchor="middle" fill="currentColor" font-size="12">Publisher</text><rect x="250" y="40" width="160" height="44" rx="4" fill="none" stroke="currentColor"/><text x="330" y="66" text-anchor="middle" fill="currentColor" font-size="12">Broker</text><rect x="250" y="140" width="160" height="44" rx="4" fill="none" stroke="currentColor"/><text x="330" y="166" text-anchor="middle" fill="currentColor" font-size="12">Journal</text><rect x="540" y="88" width="170" height="56" rx="4" fill="none" stroke="currentColor"/><text x="625" y="120" text-anchor="middle" fill="currentColor" font-size="12">Auditor</text><path d="M160 62 H250" fill="none" stroke="currentColor" marker-end="url(#replay-arrow)"/><text x="205" y="54" text-anchor="middle" fill="currentColor" font-size="11">PUBLISH</text><path d="M330 84 V140" fill="none" stroke="currentColor" marker-end="url(#replay-arrow)"/><text x="358" y="116" text-anchor="middle" fill="currentColor" font-size="11">append</text><path d="M410 150 H540 V120" fill="none" stroke="currentColor" marker-end="url(#replay-arrow)"/><text x="480" y="168" text-anchor="middle" fill="currentColor" font-size="11">replay after offset</text><path d="M410 62 H540 V100" fill="none" stroke="currentColor" marker-end="url(#replay-arrow)"/><text x="490" y="54" text-anchor="middle" fill="currentColor" font-size="11">live after catch-up</text></svg><figcaption>Publishers append to the journal. An auditor saves generation and offset, then subscribes after that offset. If history expired, the auditor takes a new snapshot.</figcaption></figure>
 <h2 id="use-replay-topics">Topic and key design<a class="anchor" href="#use-replay/use-replay-topics">#</a></h2>
@@ -765,15 +815,25 @@ await session.publish(&quot;config&quot;, &quot;checkout&quot;, { enabled: true,
 <h2 id="use-replay-scaling">Scaling and failover<a class="anchor" href="#use-replay/use-replay-scaling">#</a></h2>
 <p>Checkpoint interval and retain counts are CLI flags. Compaction deletes sealed segments behind the retain floor.</p>
 <h2 id="use-replay-limits">Limits<a class="anchor" href="#use-replay/use-replay-limits">#</a></h2>
-<p>Volatile brokers lose history on restart. Exact commit-time history requires <code>--exact-history</code>. Replay is not an independent long-term archive.</p></div>
+<p>Volatile brokers lose history on restart. Exact commit-time history requires <code>--exact-history</code>. Replay is not an independent long-term archive.</p>
+<h2 id="use-replay-hardware">Suggested hardware<a class="anchor" href="#use-replay/use-replay-hardware">#</a></h2>
+<p>Use the <a href="#sizing/sizing-replay">Event replay with a large journal</a> profile on <a href="#sizing">Hardware sizing</a>. Figures there are either recorded on the WSL2 host or labeled Estimate.</p>
+<h2 id="use-replay-latency">Latency considerations<a class="anchor" href="#use-replay/use-replay-latency">#</a></h2>
+<div class="tablewrap"><table><thead><tr><th>Item</th><th>Detail</th></tr></thead><tbody>
+<tr><td>Budget</td><td>Replay catch-up rate after a saved offset. Snapshot time if the cursor expired.</td></tr>
+<tr><td>Main contributors</td><td>Journal read, checkpoint load, and catch-up hold. Volatile history disappears on restart.</td></tr>
+<tr><td>Settings</td><td><code>--data-dir</code>, <code>--exact-history</code>, <code>--checkpoint-interval-secs</code>, <code>--checkpoint-every-commits</code>, <code>--checkpoint-retain</code>.</td></tr>
+<tr><td>Monitor</td><td><code>gauges.walBytes</code>, <code>checkpoints</code>, <code>retention_floor</code>, <code>snapshot_overruns</code>. See <a href="#monitoring">Health and metrics</a>.</td></tr>
+</tbody></table></div>
+<p>Stage notes and recorded percentiles: <a href="#latency">Latency</a>.</p></div>
 <div class="pager"><a href="#use-config"><small>← Previous</small>Config and feature flags</a><a href="#use-collab"><small>Next →</small>Collaborative app state</a></div></article>
-<aside class="toc"><div class="caps">On this page</div><a href="#use-replay/use-replay-diagram">Deployment</a><a href="#use-replay/use-replay-topics">Topic and key design</a><a href="#use-replay/use-replay-config">Broker config</a><a href="#use-replay/use-replay-client">Client</a><a href="#use-replay/use-replay-guarantees">Guarantees</a><a href="#use-replay/use-replay-scaling">Scaling and failover</a><a href="#use-replay/use-replay-limits">Limits</a></aside></section>
+<aside class="toc"><div class="caps">On this page</div><a href="#use-replay/use-replay-diagram">Deployment</a><a href="#use-replay/use-replay-topics">Topic and key design</a><a href="#use-replay/use-replay-config">Broker config</a><a href="#use-replay/use-replay-client">Client</a><a href="#use-replay/use-replay-guarantees">Guarantees</a><a href="#use-replay/use-replay-scaling">Scaling and failover</a><a href="#use-replay/use-replay-limits">Limits</a><a href="#use-replay/use-replay-hardware">Suggested hardware</a><a href="#use-replay/use-replay-latency">Latency considerations</a></aside></section>
 <section class="page articlepage" data-key="use-collab" hidden="" id="page-use-collab"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Use cases</div>
 <h1 tabindex="-1">Collaborative app state</h1>
-<div class="prose"><div class="codebox"><div><span>TypeScript</span><button class="copy">Copy</button></div><pre tabindex="0"><code>await session.subscribe(&quot;room&quot;, &quot;docs&quot;);
+<div class="prose"><p class="lead">Several clients edit the same keyed documents and need the current value plus later changes.</p>
+<div class="codebox"><div><span>TypeScript</span><button class="copy">Copy</button></div><pre tabindex="0"><code>await session.subscribe(&quot;room&quot;, &quot;docs&quot;);
 await session.publish(&quot;docs&quot;, &quot;note-1&quot;, { text: &quot;hello&quot;, versionHint: &quot;1&quot; });</code></pre></div>
-<p class="lead">Several clients edit the same keyed documents and need the current value plus later changes.</p>
 <h2 id="use-collab-diagram">Deployment<a class="anchor" href="#use-collab/use-collab-diagram">#</a></h2>
 <figure class="arch-diagram"><svg role="img" aria-labelledby="collab-t collab-d" viewBox="0 0 720 220" width="720" height="220"><title id="collab-t">collab</title><desc id="collab-d">Each client publishes a document at a key and subscribes to the same topic. The broker keeps the latest document per key and fans changes to the other clients.</desc><defs><marker id="collab-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="currentColor"/></marker></defs><rect x="24" y="28" width="140" height="44" rx="4" fill="none" stroke="currentColor"/><text x="94" y="54" text-anchor="middle" fill="currentColor" font-size="12">Client A</text><rect x="24" y="148" width="140" height="44" rx="4" fill="none" stroke="currentColor"/><text x="94" y="174" text-anchor="middle" fill="currentColor" font-size="12">Client C</text><rect x="270" y="88" width="180" height="56" rx="4" fill="none" stroke="currentColor"/><text x="360" y="120" text-anchor="middle" fill="currentColor" font-size="12">Topic docs</text><rect x="540" y="28" width="150" height="44" rx="4" fill="none" stroke="currentColor"/><text x="615" y="54" text-anchor="middle" fill="currentColor" font-size="12">Client B</text><rect x="540" y="148" width="150" height="44" rx="4" fill="none" stroke="currentColor"/><text x="615" y="174" text-anchor="middle" fill="currentColor" font-size="12">Client D</text><path d="M164 50 H270 V100" fill="none" stroke="currentColor" marker-end="url(#collab-arrow)"/><text x="210" y="42" text-anchor="middle" fill="currentColor" font-size="11">PUBLISH</text><path d="M450 104 H540 V50" fill="none" stroke="currentColor" marker-end="url(#collab-arrow)"/><text x="500" y="42" text-anchor="middle" fill="currentColor" font-size="11">deltas</text><path d="M540 170 H450 V128" fill="none" stroke="currentColor" marker-end="url(#collab-arrow)"/><text x="500" y="186" text-anchor="middle" fill="currentColor" font-size="11">PUBLISH</text><path d="M270 128 H164 V170" fill="none" stroke="currentColor" marker-end="url(#collab-arrow)"/><text x="210" y="186" text-anchor="middle" fill="currentColor" font-size="11">deltas</text></svg><figcaption>Each client publishes a document at a key and subscribes to the same topic. The broker keeps the latest document per key and fans changes to the other clients.</figcaption></figure>
 <h2 id="use-collab-topics">Topic and key design<a class="anchor" href="#use-collab/use-collab-topics">#</a></h2>
@@ -788,9 +848,19 @@ await session.publish(&quot;docs&quot;, &quot;note-1&quot;, { text: &quot;hello&
 <h2 id="use-collab-scaling">Scaling and failover<a class="anchor" href="#use-collab/use-collab-scaling">#</a></h2>
 <p>Filter subscriptions per room. Persist with <code>--data-dir</code> if the room must survive restart.</p>
 <h2 id="use-collab-limits">Limits<a class="anchor" href="#use-collab/use-collab-limits">#</a></h2>
-<p>Volts does not merge concurrent edits. Last accepted write wins unless the client sends <code>expectedVersion</code> or uses a transaction.</p></div>
+<p>Volts does not merge concurrent edits. Last accepted write wins unless the client sends <code>expectedVersion</code> or uses a transaction.</p>
+<h2 id="use-collab-hardware">Suggested hardware<a class="anchor" href="#use-collab/use-collab-hardware">#</a></h2>
+<p>Use the <a href="#sizing/sizing-live-grid">Live grid UI</a> profile on <a href="#sizing">Hardware sizing</a>. Figures there are either recorded on the WSL2 host or labeled Estimate.</p>
+<h2 id="use-collab-latency">Latency considerations<a class="anchor" href="#use-collab/use-collab-latency">#</a></h2>
+<div class="tablewrap"><table><thead><tr><th>Item</th><th>Detail</th></tr></thead><tbody>
+<tr><td>Budget</td><td>Publish-to-other-client delivery p99. No collaborative-session percentile is recorded.</td></tr>
+<tr><td>Main contributors</td><td>Per-key commit and fan-out to every room subscriber.</td></tr>
+<tr><td>Settings</td><td><code>SUBSCRIBE.slowClient</code>. Last write wins unless the client sends <code>expectedVersion</code>.</td></tr>
+<tr><td>Monitor</td><td><code>committed</code>, <code>slow_clients</code>, <code>gauges.activeSubscribers</code>. See <a href="#monitoring">Health and metrics</a>.</td></tr>
+</tbody></table></div>
+<p>Stage notes and recorded percentiles: <a href="#latency">Latency</a>.</p></div>
 <div class="pager"><a href="#use-replay"><small>← Previous</small>Event replay and audit</a><a href="#guides"><small>Next →</small>Task recipes</a></div></article>
-<aside class="toc"><div class="caps">On this page</div><a href="#use-collab/use-collab-diagram">Deployment</a><a href="#use-collab/use-collab-topics">Topic and key design</a><a href="#use-collab/use-collab-config">Broker config</a><a href="#use-collab/use-collab-client">Client</a><a href="#use-collab/use-collab-guarantees">Guarantees</a><a href="#use-collab/use-collab-scaling">Scaling and failover</a><a href="#use-collab/use-collab-limits">Limits</a></aside></section>
+<aside class="toc"><div class="caps">On this page</div><a href="#use-collab/use-collab-diagram">Deployment</a><a href="#use-collab/use-collab-topics">Topic and key design</a><a href="#use-collab/use-collab-config">Broker config</a><a href="#use-collab/use-collab-client">Client</a><a href="#use-collab/use-collab-guarantees">Guarantees</a><a href="#use-collab/use-collab-scaling">Scaling and failover</a><a href="#use-collab/use-collab-limits">Limits</a><a href="#use-collab/use-collab-hardware">Suggested hardware</a><a href="#use-collab/use-collab-latency">Latency considerations</a></aside></section>
 <section class="page articlepage" data-key="guides" hidden="" id="page-guides"><article><div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Guides</div><h1 tabindex="-1">Task recipes</h1><div class="prose"><div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run rust readings</code></pre></div>
 <p class="lead">Short task recipes with the commands and programs in this checkout.</p>
 <h2 id="guides-pubsub">Publish and subscribe<a class="anchor" href="#guides/guides-pubsub">#</a></h2>
@@ -819,19 +889,15 @@ await session.publish(&quot;docs&quot;, &quot;note-1&quot;, { text: &quot;hello&
 
 
 
+
+
+
+
+
+
 <section class="page articlepage" data-key="publishing" hidden="" id="page-publishing"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Messaging <span>/</span> 14</div>
 <h1 tabindex="-1">Publish a document</h1>
-<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;PUBLISH&quot;,&quot;rid&quot;:&quot;p1&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;key&quot;:&quot;S-1048&quot;,&quot;data&quot;:{&quot;status&quot;:&quot;ONLINE&quot;,&quot;value&quot;:&quot;0&quot;}}</code></pre></div>
-<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;PUBLISH&quot;,&quot;rid&quot;:&quot;p1&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;key&quot;:&quot;S-1048&quot;,&quot;data&quot;:{&quot;status&quot;:&quot;ONLINE&quot;,&quot;value&quot;:&quot;0&quot;}}</code></pre></div>
-<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;PUBLISH&quot;,&quot;rid&quot;:&quot;p1&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;key&quot;:&quot;S-1048&quot;,&quot;data&quot;:{&quot;status&quot;:&quot;ONLINE&quot;,&quot;value&quot;:&quot;0&quot;}}</code></pre></div>
-<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;PUBLISH&quot;,&quot;rid&quot;:&quot;p1&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;key&quot;:&quot;S-1048&quot;,&quot;data&quot;:{&quot;status&quot;:&quot;ONLINE&quot;,&quot;value&quot;:&quot;0&quot;}}</code></pre></div>
-<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;PUBLISH&quot;,&quot;rid&quot;:&quot;p1&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;key&quot;:&quot;S-1048&quot;,&quot;data&quot;:{&quot;status&quot;:&quot;ONLINE&quot;,&quot;value&quot;:&quot;0&quot;}}</code></pre></div>
-<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;PUBLISH&quot;,&quot;rid&quot;:&quot;p1&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;key&quot;:&quot;S-1048&quot;,&quot;data&quot;:{&quot;status&quot;:&quot;ONLINE&quot;,&quot;value&quot;:&quot;0&quot;}}</code></pre></div>
-<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;PUBLISH&quot;,&quot;rid&quot;:&quot;p1&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;key&quot;:&quot;S-1048&quot;,&quot;data&quot;:{&quot;status&quot;:&quot;ONLINE&quot;,&quot;value&quot;:&quot;0&quot;}}</code></pre></div>
-<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;PUBLISH&quot;,&quot;rid&quot;:&quot;p1&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;key&quot;:&quot;S-1048&quot;,&quot;data&quot;:{&quot;status&quot;:&quot;ONLINE&quot;,&quot;value&quot;:&quot;0&quot;}}</code></pre></div>
-<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;PUBLISH&quot;,&quot;rid&quot;:&quot;p1&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;key&quot;:&quot;S-1048&quot;,&quot;data&quot;:{&quot;status&quot;:&quot;ONLINE&quot;,&quot;value&quot;:&quot;0&quot;}}</code></pre></div>
-<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;PUBLISH&quot;,&quot;rid&quot;:&quot;p1&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;key&quot;:&quot;S-1048&quot;,&quot;data&quot;:{&quot;status&quot;:&quot;ONLINE&quot;,&quot;value&quot;:&quot;0&quot;}}</code></pre></div>
 <div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;PUBLISH&quot;,&quot;rid&quot;:&quot;p1&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;key&quot;:&quot;S-1048&quot;,&quot;data&quot;:{&quot;status&quot;:&quot;ONLINE&quot;,&quot;value&quot;:&quot;0&quot;}}</code></pre></div>
 <div class="prose"><p class="lead">Publish a full document at a stable key. The write receipt and the subscriber event are separate observations.</p>
 
@@ -975,19 +1041,15 @@ await session.publish(&quot;docs&quot;, &quot;note-1&quot;, { text: &quot;hello&
 
 
 
+
+
+
+
+
+
 <section class="page articlepage" data-key="subscriptions" hidden="" id="page-subscriptions"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Messaging <span>/</span> 15</div>
 <h1 tabindex="-1">Subscribe with a snapshot</h1>
-<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;SUBSCRIBE&quot;,&quot;rid&quot;:&quot;s1&quot;,&quot;sid&quot;:&quot;online&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;mode&quot;:&quot;snapshot_live&quot;}</code></pre></div>
-<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;SUBSCRIBE&quot;,&quot;rid&quot;:&quot;s1&quot;,&quot;sid&quot;:&quot;online&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;mode&quot;:&quot;snapshot_live&quot;}</code></pre></div>
-<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;SUBSCRIBE&quot;,&quot;rid&quot;:&quot;s1&quot;,&quot;sid&quot;:&quot;online&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;mode&quot;:&quot;snapshot_live&quot;}</code></pre></div>
-<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;SUBSCRIBE&quot;,&quot;rid&quot;:&quot;s1&quot;,&quot;sid&quot;:&quot;online&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;mode&quot;:&quot;snapshot_live&quot;}</code></pre></div>
-<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;SUBSCRIBE&quot;,&quot;rid&quot;:&quot;s1&quot;,&quot;sid&quot;:&quot;online&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;mode&quot;:&quot;snapshot_live&quot;}</code></pre></div>
-<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;SUBSCRIBE&quot;,&quot;rid&quot;:&quot;s1&quot;,&quot;sid&quot;:&quot;online&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;mode&quot;:&quot;snapshot_live&quot;}</code></pre></div>
-<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;SUBSCRIBE&quot;,&quot;rid&quot;:&quot;s1&quot;,&quot;sid&quot;:&quot;online&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;mode&quot;:&quot;snapshot_live&quot;}</code></pre></div>
-<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;SUBSCRIBE&quot;,&quot;rid&quot;:&quot;s1&quot;,&quot;sid&quot;:&quot;online&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;mode&quot;:&quot;snapshot_live&quot;}</code></pre></div>
-<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;SUBSCRIBE&quot;,&quot;rid&quot;:&quot;s1&quot;,&quot;sid&quot;:&quot;online&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;mode&quot;:&quot;snapshot_live&quot;}</code></pre></div>
-<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;SUBSCRIBE&quot;,&quot;rid&quot;:&quot;s1&quot;,&quot;sid&quot;:&quot;online&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;mode&quot;:&quot;snapshot_live&quot;}</code></pre></div>
 <div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;SUBSCRIBE&quot;,&quot;rid&quot;:&quot;s1&quot;,&quot;sid&quot;:&quot;online&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;mode&quot;:&quot;snapshot_live&quot;}</code></pre></div>
 <div class="prose"><p class="lead">Take a snapshot at a known cut, wait for SNAPSHOT_END, then apply later frames.</p>
 
@@ -1204,19 +1266,15 @@ const stop = top.listen(() =&gt; render(top.read()));</code></pre></div>
 
 
 
+
+
+
+
+
+
 <section class="page articlepage" data-key="filters" hidden="" id="page-filters"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Messaging <span>/</span> 16</div>
 <h1 tabindex="-1">Subscribe with a filter</h1>
-<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;SUBSCRIBE&quot;,&quot;rid&quot;:&quot;s1&quot;,&quot;sid&quot;:&quot;online&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;mode&quot;:&quot;snapshot_live&quot;,&quot;where&quot;:&quot;/status = 'ONLINE'&quot;}</code></pre></div>
-<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;SUBSCRIBE&quot;,&quot;rid&quot;:&quot;s1&quot;,&quot;sid&quot;:&quot;online&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;mode&quot;:&quot;snapshot_live&quot;,&quot;where&quot;:&quot;/status = 'ONLINE'&quot;}</code></pre></div>
-<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;SUBSCRIBE&quot;,&quot;rid&quot;:&quot;s1&quot;,&quot;sid&quot;:&quot;online&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;mode&quot;:&quot;snapshot_live&quot;,&quot;where&quot;:&quot;/status = 'ONLINE'&quot;}</code></pre></div>
-<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;SUBSCRIBE&quot;,&quot;rid&quot;:&quot;s1&quot;,&quot;sid&quot;:&quot;online&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;mode&quot;:&quot;snapshot_live&quot;,&quot;where&quot;:&quot;/status = 'ONLINE'&quot;}</code></pre></div>
-<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;SUBSCRIBE&quot;,&quot;rid&quot;:&quot;s1&quot;,&quot;sid&quot;:&quot;online&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;mode&quot;:&quot;snapshot_live&quot;,&quot;where&quot;:&quot;/status = 'ONLINE'&quot;}</code></pre></div>
-<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;SUBSCRIBE&quot;,&quot;rid&quot;:&quot;s1&quot;,&quot;sid&quot;:&quot;online&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;mode&quot;:&quot;snapshot_live&quot;,&quot;where&quot;:&quot;/status = 'ONLINE'&quot;}</code></pre></div>
-<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;SUBSCRIBE&quot;,&quot;rid&quot;:&quot;s1&quot;,&quot;sid&quot;:&quot;online&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;mode&quot;:&quot;snapshot_live&quot;,&quot;where&quot;:&quot;/status = 'ONLINE'&quot;}</code></pre></div>
-<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;SUBSCRIBE&quot;,&quot;rid&quot;:&quot;s1&quot;,&quot;sid&quot;:&quot;online&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;mode&quot;:&quot;snapshot_live&quot;,&quot;where&quot;:&quot;/status = 'ONLINE'&quot;}</code></pre></div>
-<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;SUBSCRIBE&quot;,&quot;rid&quot;:&quot;s1&quot;,&quot;sid&quot;:&quot;online&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;mode&quot;:&quot;snapshot_live&quot;,&quot;where&quot;:&quot;/status = 'ONLINE'&quot;}</code></pre></div>
-<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;SUBSCRIBE&quot;,&quot;rid&quot;:&quot;s1&quot;,&quot;sid&quot;:&quot;online&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;mode&quot;:&quot;snapshot_live&quot;,&quot;where&quot;:&quot;/status = 'ONLINE'&quot;}</code></pre></div>
 <div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;SUBSCRIBE&quot;,&quot;rid&quot;:&quot;s1&quot;,&quot;sid&quot;:&quot;online&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;mode&quot;:&quot;snapshot_live&quot;,&quot;where&quot;:&quot;/status = 'ONLINE'&quot;}</code></pre></div>
 <div class="prose"><p class="lead">A where predicate selects rows. A later write that stops matching produces REMOVE with FILTER_EXIT.</p>
 
@@ -1396,6 +1454,12 @@ const stop = top.listen(() =&gt; render(top.read()));</code></pre></div>
 
 
 
+
+
+
+
+
+
 <section class="page articlepage" data-key="query" hidden="" id="page-query"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Guides</div>
 <h1 tabindex="-1">Query with the fluent builder</h1>
@@ -1535,6 +1599,12 @@ console.log((await book.get()).rows);</code></pre></div>
 <p>V20 compares incremental view state with reference scans. A passing case checks the library's calculations. The two-reading exercise separately checks the broker's field mapping and transport.</p></div>
 
 <div class="pager"><a href="#query"><small>← Previous</small>Query with the fluent builder</a><a href="#queues"><small>Next →</small>Claim work from a queue</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#views/views-publish-two-sensors-and-one-security">Publish two sensors and one security</a><a href="#views/views-read-the-grouped-and-joined-output">Read the grouped and joined output</a><a href="#views/views-understand-the-mapping">Understand the mapping</a><a href="#views/views-subscribe-to-the-derived-rows">Subscribe to the derived rows</a><a href="#views/views-run-a-bounded-inspection-query">Run a bounded inspection query</a><a href="#views/views-negotiated-queries">Negotiated application queries</a><a href="#views/views-verify-the-view-implementation">Verify the view implementation</a><hr/><a href="#architecture">System map →</a></aside></section>
+
+
+
+
+
+
 
 
 
@@ -1691,6 +1761,12 @@ cargo<span class="w"> </span>run<span class="w"> </span>--locked<span class="w">
 
 
 
+
+
+
+
+
+
 <section class="page articlepage" data-key="reconnect" hidden="" id="page-reconnect"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reliability <span>/</span> 12</div>
 <h1 tabindex="-1">Resume a subscription</h1>
@@ -1816,19 +1892,15 @@ cargo<span class="w"> </span>run<span class="w"> </span>--locked<span class="w">
 
 
 
+
+
+
+
+
+
 <section class="page articlepage" data-key="durability" hidden="" id="page-durability"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reliability <span>/</span> 11</div>
 <h1 tabindex="-1">Persist state across restarts</h1>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data</code></pre></div>
 <div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data</code></pre></div>
 <div class="prose"><p class="lead">Start a journaled broker, publish one row, restart, and compare the recovered document.</p>
 
@@ -1960,19 +2032,15 @@ curl<span class="w"> </span>-fsS<span class="w"> </span><span class="s2">"</span
 
 
 
+
+
+
+
+
+
 <section class="page articlepage" data-key="clustering" hidden="" id="page-clustering"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reliability <span>/</span> 13</div>
 <h1 tabindex="-1">Replicate and fail over</h1>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./replica --replicate-from ws://127.0.0.1:9100</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./replica --replicate-from ws://127.0.0.1:9100</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./replica --replicate-from ws://127.0.0.1:9100</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./replica --replicate-from ws://127.0.0.1:9100</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./replica --replicate-from ws://127.0.0.1:9100</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./replica --replicate-from ws://127.0.0.1:9100</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./replica --replicate-from ws://127.0.0.1:9100</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./replica --replicate-from ws://127.0.0.1:9100</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./replica --replicate-from ws://127.0.0.1:9100</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./replica --replicate-from ws://127.0.0.1:9100</code></pre></div>
 <div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./replica --replicate-from ws://127.0.0.1:9100</code></pre></div>
 <div class="prose"><p class="lead">Run a primary and a replica, confirm a named offset reached the replica, then promote in an isolated exercise.</p>
 
@@ -2110,19 +2178,15 @@ curl<span class="w"> </span>-fsS<span class="w"> </span>-X<span class="w"> </spa
 
 
 
+
+
+
+
+
+
 <section class="page articlepage" data-key="examples" hidden="" id="page-examples"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Developers <span>/</span> 20</div>
 <h1 tabindex="-1">Run SDK examples</h1>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run rust</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run rust</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run rust</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run rust</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run rust</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run rust</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run rust</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run rust</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run rust</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run rust</code></pre></div>
 <div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run rust</code></pre></div>
 <div class="prose"><p class="lead">Each program starts a fresh broker, runs one task, and checks the frames it receives.</p>
 <div class="recipe-start"><strong>Where to start</strong><a href="#examples/rust-readings">Match a receipt</a><a href="#examples/python-snapshot">Read a snapshot</a><a href="#examples/python-filter-exit">Watch a filter exit</a><a href="#examples/cpp-replay">Resume a stream</a></div>
@@ -4258,6 +4322,12 @@ try {
 
 
 
+
+
+
+
+
+
 <section class="page articlepage" data-key="sdks" hidden="" id="page-sdks"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Developers <span>/</span> 19</div>
 <h1 tabindex="-1">Choose a client</h1>
@@ -4319,25 +4389,20 @@ mono<span class="w"> </span>target/release/WireConformance.exe</code></pre></div
 
 
 
+
+
+
+
+
+
 <section class="page articlepage" data-key="typescript" hidden="" id="page-typescript"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Developers <span>/</span> 21</div>
 <h1 tabindex="-1">TypeScript client</h1>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run typescript</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run typescript</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run typescript</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run typescript</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run typescript</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run typescript</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run typescript</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run typescript</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run typescript</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run typescript</code></pre></div>
 <div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run typescript</code></pre></div>
 <div class="prose"><p class="lead">Open a TypeScript session, publish one document, and match the live update.</p>
 
 <h2 id="typescript-build-the-checkout">Build the checkout<a aria-label="Link to Build the checkout" class="anchor" href="#typescript/typescript-build-the-checkout">#</a></h2>
 <p>From the repository root, run the <a href="#examples/typescript-readings">reading program</a> with Node.js 24, npm and the <a href="#quickstart">broker build tools</a>. The script builds the local SDK, type-checks the program and runs it against a temporary broker.</p>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run typescript</code></pre></div>
 <p>To work on the SDK itself, build the ES module and declaration files, then run the tests.</p>
 <div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>npm ci --prefix clients/typescript
 npm --prefix clients/typescript run build
@@ -4372,19 +4437,15 @@ assert.equal(view.rows.get(key)?.version, seed.offset);</code></pre></div>
 
 
 
+
+
+
+
+
+
 <section class="page articlepage" data-key="rust" hidden="" id="page-rust"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Developers <span>/</span> 22</div>
 <h1 tabindex="-1">Rust client</h1>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run rust</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run rust</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run rust</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run rust</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run rust</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run rust</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run rust</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run rust</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run rust</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run rust</code></pre></div>
 <div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run rust</code></pre></div>
 <div class="prose"><p class="lead">Open a Rust failover session, publish one document, and match the live event.</p>
 
@@ -4453,6 +4514,12 @@ assert.equal(view.rows.get(key)?.version, seed.offset);</code></pre></div>
 <p><code>PublishAck</code> exposes <code>offset</code> and <code>achieved</code>. The typed helper does not expose the original <code>ACK.level</code>. Use the raw JSON route when the distinction between <code>APPLIED</code>, <code>UNCHANGED</code> and <code>REJECTED</code> is essential.</p></div>
 
 <div class="pager"><a href="#typescript"><small>← Previous</small>TypeScript client</a><a href="#binary"><small>Next →</small>Decode a binary frame</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#rust/rust-choose-the-starting-point">Choose the starting point</a><a href="#rust/rust-run-one-round-trip">Run one round trip</a><a href="#rust/rust-control-outstanding-writes">Control outstanding writes</a><a href="#rust/rust-handle-leadership-changes">Handle leadership changes</a><hr/><a href="#architecture">System map →</a></aside></section>
+
+
+
+
+
+
 
 
 
@@ -4586,6 +4653,12 @@ JS</code></pre></div>
 
 
 
+
+
+
+
+
+
 <section class="page articlepage" data-key="tools" hidden="" id="page-tools"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reference <span>/</span> 34</div>
 <h1 tabindex="-1">Generate fixtures</h1>
@@ -4705,6 +4778,12 @@ cargo<span class="w"> </span>run<span class="w"> </span>--locked<span class="w">
 </div>
 
 <div class="pager"><a href="#binary"><small>← Previous</small>Decode a binary frame</a><a href="#api"><small>Next →</small>API reference</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#tools/tools-choose-a-tool">Choose a tool</a><a href="#tools/tools-generate-a-repeatable-fixture">Generate a repeatable fixture</a><a href="#tools/tools-put-a-subscriber-under-light-load">Put a subscriber under light load</a><a href="#tools/tools-try-the-offline-cli">Try the offline CLI</a><a href="#tools/tools-check-an-export-reader">Check an export reader</a><a href="#tools/tools-run-targeted-checks">Run targeted checks</a><hr/><a href="#architecture">System map →</a></aside></section>
+
+
+
+
+
+
 
 
 
@@ -9071,6 +9150,12 @@ node scripts/check-api-docs.mjs</code></pre></div>
 
 
 
+
+
+
+
+
+
 <section class="page articlepage" data-key="query-builders" hidden="" id="page-query-builders"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> API reference</div>
 <h1 tabindex="-1">Query builders</h1>
@@ -9097,16 +9182,6 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <section class="page articlepage" data-key="wire" hidden="" id="page-wire"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reference <span>/</span> 31</div>
 <h1 tabindex="-1">WebSocket commands</h1>
-<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HELLO&quot;,&quot;rid&quot;:&quot;h1&quot;,&quot;versions&quot;:[1],&quot;client&quot;:&quot;docs&quot;,&quot;capabilities&quot;:[&quot;snapshot&quot;,&quot;progress&quot;]}</code></pre></div>
-<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HELLO&quot;,&quot;rid&quot;:&quot;h1&quot;,&quot;versions&quot;:[1],&quot;client&quot;:&quot;docs&quot;,&quot;capabilities&quot;:[&quot;snapshot&quot;,&quot;progress&quot;]}</code></pre></div>
-<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HELLO&quot;,&quot;rid&quot;:&quot;h1&quot;,&quot;versions&quot;:[1],&quot;client&quot;:&quot;docs&quot;,&quot;capabilities&quot;:[&quot;snapshot&quot;,&quot;progress&quot;]}</code></pre></div>
-<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HELLO&quot;,&quot;rid&quot;:&quot;h1&quot;,&quot;versions&quot;:[1],&quot;client&quot;:&quot;docs&quot;,&quot;capabilities&quot;:[&quot;snapshot&quot;,&quot;progress&quot;]}</code></pre></div>
-<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HELLO&quot;,&quot;rid&quot;:&quot;h1&quot;,&quot;versions&quot;:[1],&quot;client&quot;:&quot;docs&quot;,&quot;capabilities&quot;:[&quot;snapshot&quot;,&quot;progress&quot;]}</code></pre></div>
-<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HELLO&quot;,&quot;rid&quot;:&quot;h1&quot;,&quot;versions&quot;:[1],&quot;client&quot;:&quot;docs&quot;,&quot;capabilities&quot;:[&quot;snapshot&quot;,&quot;progress&quot;]}</code></pre></div>
-<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HELLO&quot;,&quot;rid&quot;:&quot;h1&quot;,&quot;versions&quot;:[1],&quot;client&quot;:&quot;docs&quot;,&quot;capabilities&quot;:[&quot;snapshot&quot;,&quot;progress&quot;]}</code></pre></div>
-<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HELLO&quot;,&quot;rid&quot;:&quot;h1&quot;,&quot;versions&quot;:[1],&quot;client&quot;:&quot;docs&quot;,&quot;capabilities&quot;:[&quot;snapshot&quot;,&quot;progress&quot;]}</code></pre></div>
-<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HELLO&quot;,&quot;rid&quot;:&quot;h1&quot;,&quot;versions&quot;:[1],&quot;client&quot;:&quot;docs&quot;,&quot;capabilities&quot;:[&quot;snapshot&quot;,&quot;progress&quot;]}</code></pre></div>
-<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HELLO&quot;,&quot;rid&quot;:&quot;h1&quot;,&quot;versions&quot;:[1],&quot;client&quot;:&quot;docs&quot;,&quot;capabilities&quot;:[&quot;snapshot&quot;,&quot;progress&quot;]}</code></pre></div>
 <div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HELLO&quot;,&quot;rid&quot;:&quot;h1&quot;,&quot;versions&quot;:[1],&quot;client&quot;:&quot;docs&quot;,&quot;capabilities&quot;:[&quot;snapshot&quot;,&quot;progress&quot;]}</code></pre></div>
 <div class="prose"><p class="lead">The JSON listener accepts one UTF-8 object per text frame on flux.json.v1.</p>
 
@@ -9355,19 +9430,15 @@ node scripts/check-api-docs.mjs</code></pre></div>
 
 
 
+
+
+
+
+
+
 <section class="page articlepage" data-key="http" hidden="" id="page-http"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reference <span>/</span> 32</div>
 <h1 tabindex="-1">HTTP endpoints</h1>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS http://127.0.0.1:9100/admin/v1/topics</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS http://127.0.0.1:9100/admin/v1/topics</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS http://127.0.0.1:9100/admin/v1/topics</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS http://127.0.0.1:9100/admin/v1/topics</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS http://127.0.0.1:9100/admin/v1/topics</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS http://127.0.0.1:9100/admin/v1/topics</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS http://127.0.0.1:9100/admin/v1/topics</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS http://127.0.0.1:9100/admin/v1/topics</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS http://127.0.0.1:9100/admin/v1/topics</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS http://127.0.0.1:9100/admin/v1/topics</code></pre></div>
 <div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS http://127.0.0.1:9100/admin/v1/topics</code></pre></div>
 <div class="prose"><p class="lead">The admin listener exposes the routes listed below. The client WebSocket upgrade is a separate path.</p>
 
@@ -9704,6 +9775,12 @@ node scripts/check-api-docs.mjs</code></pre></div>
 
 
 
+
+
+
+
+
+
 <section class="page articlepage" data-key="errors" hidden="" id="page-errors"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reference <span>/</span> 33</div>
 <h1 tabindex="-1">Error codes</h1>
@@ -9772,6 +9849,12 @@ node scripts/check-api-docs.mjs</code></pre></div>
 
 
 
+
+
+
+
+
+
 <section class="page articlepage" data-key="architecture" hidden="" id="page-architecture"><article><div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Architecture <span>/</span> 06</div><h1 tabindex="-1">System map</h1><div class="prose"><p class="lead">One broker process owns topics. Clients use the JSON WebSocket. Operators use the admin HTTP listener.</p><h2 id="system-map">System map<a class="anchor" aria-label="Link to system map" href="#architecture/system-map">#</a></h2><div aria-label="Volts system map" class="system-map" role="group">
 <div class="map-head"><span class="caps">Trace a path</span><span>Choose a component for details</span></div>
 <div class="map-modes" role="group" aria-label="System path"><button data-route="publish" aria-pressed="true">Publish</button><button data-route="subscribe" aria-pressed="false">Subscribe</button><button data-route="storage" aria-pressed="false">Journal</button><button data-route="replica" aria-pressed="false">Replicate</button></div>
@@ -9800,6 +9883,12 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <blockquote><p>The ports shown are local development defaults. This guide is a static site. It opens no connection to a broker. The Operations Console is a separate application.</p></blockquote>
 <h2 id="architecture-next">Follow a request<a aria-label="Link to Follow a request" class="anchor" href="#architecture/architecture-next">#</a></h2>
 <p>Read <a href="#write-path">Inside a publish</a> to see how concurrent requests reach one ordered topic. Continue to <a href="#read-path">Snapshots and fan-out</a> for the handover from initial state to live changes. Use <a href="#recovery">Storage and failover</a> to decide what can be recovered after a failure.</p></div><div class="pager"><a href="#errors"><small>← Previous</small>Error codes</a><a href="#write-path"><small>Next →</small>Write path</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#architecture/system-map">System map</a><a href="#architecture/architecture-readers">Snapshot and two subscribers</a><a href="#architecture/architecture-state">Who owns the state?</a><a href="#architecture/architecture-interfaces">Two listeners, one runtime</a><a href="#architecture/architecture-next">Follow a request</a><hr/><a href="#architecture">System map →</a></aside></section>
+
+
+
+
+
+
 
 
 
@@ -9857,6 +9946,12 @@ node scripts/check-api-docs.mjs</code></pre></div>
 
 
 
+
+
+
+
+
+
 <section class="page articlepage" data-key="read-path" hidden="" id="page-read-path"><article><div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Architecture <span>/</span> 08</div><h1 tabindex="-1">Read and subscription path</h1><div class="prose"><p class="lead">A snapshot records a cut, then later changes follow on the same subscription.</p>
 <h2 id="read-path-cut">What happens during a snapshot<a aria-label="Link to What happens during a snapshot" class="anchor" href="#read-path/read-path-cut">#</a></h2>
 <p>A reader selects <code>S-1048</code> while it is <code>ONLINE</code>. The topic is at offset 41. Publishers continue to write while the broker scans. Step through the example to compare the current row, the initial snapshot and what the reader is allowed to display.</p><section aria-label="Snapshot handover example" class="cut-demo"><div class="cut-top"><span class="caps">S-1048   /   Cut 41</span><span id="cut-counter" aria-live="polite">1 / 7</span></div>
@@ -9880,6 +9975,12 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <p>Negotiated application reads, queries and live views are documented on <a href="#wire/wire-negotiated-commands">WebSocket commands</a>, <a href="#sdks/sdks-negotiated-clients">Choose a client</a> and <a href="#views/views-negotiated-queries">Views, joins and SQL</a>. Those commands are opt-in. A legacy session that omits the extension root still uses the v1 snapshot and stream path described on this page.</p>
 <div class="tablewrap" tabindex="0"><table><thead><tr><th scope="col">Read path</th><th scope="col">How it is built</th><th scope="col">Interpretation</th></tr></thead><tbody><tr><td>Subscription snapshot</td><td>A cut plus protection for keys that change during the scan.</td><td>Use the completed image as a starting point for a live cache.</td></tr><tr><td>Admin SOW or SQL</td><td>Key-ordered pages can examine up to 4,096 keys per read-lock hold. The operation can yield between pages.</td><td>The first committed offset marks the start. Later pages can observe subsequent mutations.</td></tr><tr><td>Grouped view</td><td>The built-in grouping aggregates reading threshold by site and currency. Startup or admin activation can build 256 rows per write-lock hold.</td><td>Keys already scanned must update their group if they change. Keys still ahead of the scan contribute when visited.</td></tr><tr><td>Joined view</td><td>A separate stream of reference changes updates security fields on matching sensors. A reader that falls behind can require a full refresh.</td><td>Check the stale flag and source and publication watermarks. The admin sample can contain fewer rows than the total.</td></tr><tr><td>Negotiated <code>GET</code> / <code>QUERY</code></td><td>An authorized application session that negotiated the matching extension reads at one committed cut.</td><td>Requires <code>dx_extensions_v1</code> plus the specific capability. Not qualified for production load in this checkout.</td></tr></tbody></table></div>
 <p>A first view request can activate maintenance that later writes must pay for. A direct first view subscription can complete outstanding build work synchronously. Measure startup, first query and steady-state updates separately. See <a href="#views">Views, joins and SQL</a> for a two-reading exercise.</p></div><div class="pager"><a href="#write-path"><small>← Previous</small>Write path</a><a href="#architecture-detail"><small>Next →</small>Architecture deep dive</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#read-path/read-path-cut">What happens during a snapshot</a><a href="#read-path/read-path-scan">How the broker preserves the cut</a><a href="#read-path/read-path-route">How one write reaches many readers</a><a href="#read-path/read-path-pressure">Where a slow reader creates pressure</a><a href="#read-path/read-path-reads">Why two reads can disagree</a><hr/><a href="#architecture">System map →</a></aside></section>
+
+
+
+
+
+
 
 
 
@@ -9992,24 +10093,35 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <p>Source: <code>crates/volts-protocol/src/binary.rs</code>. Payload starts at byte 44 when the extension length is zero. The live examples use JSON.</p>
 <h2 id="arch-replication">Replication and failover<a class="anchor" href="#architecture-detail/arch-replication">#</a></h2>
 <figure class="arch-diagram">
-<svg role="img" aria-labelledby="arch-repl-title arch-repl-desc" viewBox="0 0 760 360" width="760" height="360">
+<svg role="img" aria-labelledby="arch-repl-title arch-repl-desc" viewBox="0 0 980 680" width="980" height="680">
 <title id="arch-repl-title">Replication failover sequence</title>
 <desc id="arch-repl-desc">Replica receives REPL_ENTRIES, primary fails, operator promotes the replica, replica persists a new epoch and sends REPL_FENCE, clients reconnect.</desc>
-<text x="28" y="22" fill="currentColor" font-size="12">Primary</text>
-<text x="190" y="22" fill="currentColor" font-size="12">Replica(s)</text>
-<text x="340" y="22" fill="currentColor" font-size="12">Fence/lease authority</text>
-<text x="600" y="22" fill="currentColor" font-size="12">Client</text>
-<path d="M50 32 V348 M220 32 V348 M430 32 V348 M620 32 V348" stroke="currentColor" fill="none"/>
-<path d="M220 56 H50" stroke="currentColor"/><text x="70" y="50" fill="currentColor" font-size="11">REPL_FROM</text>
-<path d="M50 84 H220" stroke="currentColor"/><text x="70" y="78" fill="currentColor" font-size="11">REPL_ENTRIES</text>
-<path d="M220 112 H248 V124 H220" stroke="currentColor"/><text x="252" y="122" fill="currentColor" font-size="11">append replica WAL</text>
-<path d="M50 148 H58" stroke="currentColor"/><text x="64" y="152" fill="currentColor" font-size="11">primary unreachable</text>
-<path d="M220 180 H248 V192 H220" stroke="currentColor"/><text x="228" y="190" fill="currentColor" font-size="11">POST promote</text>
-<path d="M220 216 H430" stroke="currentColor"/><text x="250" y="210" fill="currentColor" font-size="11">persist epoch + 1</text>
-<path d="M220 244 H50" stroke="currentColor"/><text x="70" y="238" fill="currentColor" font-size="11">REPL_FENCE</text>
-<path d="M50 272 H430" stroke="currentColor"/><text x="70" y="266" fill="currentColor" font-size="11">persist fence; writes return NOT_LEADER</text>
-<path d="M620 304 H220" stroke="currentColor"/><text x="250" y="298" fill="currentColor" font-size="11">HELLO with highest epoch</text>
-<path d="M220 332 H620" stroke="currentColor"/><text x="250" y="326" fill="currentColor" font-size="11">WELCOME from new leader</text>
+<text x="80" y="24" text-anchor="middle" fill="currentColor" font-size="12">Primary</text>
+<text x="300" y="24" text-anchor="middle" fill="currentColor" font-size="12">Replica(s)</text>
+<text x="560" y="24" text-anchor="middle" fill="currentColor" font-size="12">Fence/lease authority</text>
+<text x="840" y="24" text-anchor="middle" fill="currentColor" font-size="12">Client</text>
+<path d="M80 36 V660 M300 36 V660 M560 36 V660 M840 36 V660" stroke="currentColor" fill="none"/>
+<text x="190" y="62" text-anchor="middle" fill="currentColor" font-size="11">REPL_FROM</text>
+<path d="M300 74 H80" stroke="currentColor"/>
+<text x="190" y="112" text-anchor="middle" fill="currentColor" font-size="11">REPL_ENTRIES</text>
+<path d="M80 124 H300" stroke="currentColor"/>
+<path d="M300 156 H336 V172 H300" stroke="currentColor"/>
+<text x="348" y="168" fill="currentColor" font-size="11">append replica WAL</text>
+<text x="100" y="210" fill="currentColor" font-size="11">primary unreachable</text>
+<path d="M80 222 H112" stroke="currentColor"/>
+<path d="M300 254 H336 V270 H300" stroke="currentColor"/>
+<text x="348" y="266" fill="currentColor" font-size="11">POST promote</text>
+<text x="430" y="308" text-anchor="middle" fill="currentColor" font-size="11">persist epoch + 1</text>
+<path d="M300 322 H560" stroke="currentColor"/>
+<text x="190" y="360" text-anchor="middle" fill="currentColor" font-size="11">REPL_FENCE</text>
+<path d="M300 372 H80" stroke="currentColor"/>
+<path d="M80 404 H112" stroke="currentColor"/>
+<text x="124" y="412" fill="currentColor" font-size="11">persist fence</text>
+<text x="100" y="452" fill="currentColor" font-size="11">writes return NOT_LEADER</text>
+<text x="570" y="500" text-anchor="middle" fill="currentColor" font-size="11">HELLO with highest epoch</text>
+<path d="M840 514 H300" stroke="currentColor"/>
+<text x="570" y="552" text-anchor="middle" fill="currentColor" font-size="11">WELCOME from new leader</text>
+<path d="M300 566 H840" stroke="currentColor"/>
 </svg>
 <figcaption>Live replica failover uses <code>crates/volts-broker/src/replication.rs</code>. The fence/lease authority lane is the persisted <code>replication_epoch.json</code> record, not a separate process. Frames and routes: <code>REPL_FROM</code>, <code>REPL_ENTRIES</code>, <code>POST /admin/v1/replication/promote</code>, <code>REPL_FENCE</code>. <code>crates/volts-raft</code> is the separate <code>--cluster-dir</code> simulation, not this shipping path.</figcaption>
 </figure>
@@ -10049,7 +10161,7 @@ node scripts/check-api-docs.mjs</code></pre></div>
 </tbody></table></div>
 <p>WSL2 recorded figures, including 124 µs p99 with one reader at 200,000 writes/s, are on <a href="#performance">Performance</a> and in <a href="https://github.com/etaubman/volts/blob/main/docs/operations/wsl2-performance.md">docs/operations/wsl2-performance.md</a>.</p>
 <h2 id="arch-recovery">Recovery<a class="anchor" href="#architecture-detail/arch-recovery">#</a></h2>
-<p>Volatile state is lost on restart. Journaled recovery loads a checkpoint and replays the contiguous committed prefix. A subscriber resumes from generation and offset while history remains.</p></div><div class="pager"><a href="#read-path"><small>← Previous</small>Read and subscription path</a><a href="#guarantees"><small>Next →</small>Guarantees and limits</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#architecture-detail/arch-system">System diagram</a><a href="#architecture-detail/arch-threading">Threading and runtime</a><a href="#architecture-detail/arch-write">Write path</a><a href="#architecture-detail/arch-read">Read and subscription path</a><a href="#architecture-detail/arch-journal">Journal, checkpoints, compaction</a><a href="#architecture-detail/arch-wire">Wire framing</a><a href="#architecture-detail/arch-replication">Replication and failover</a><a href="#architecture-detail/arch-backpressure">Backpressure</a><a href="#architecture-detail/arch-memory">Memory profiles</a><a href="#architecture-detail/arch-guarantees">Guarantees and limits</a><a href="#architecture-detail/arch-recovery">Recovery</a><hr/><a href="#architecture">System map →</a></aside></section>
+<p>Volatile state is lost on restart. Journaled recovery loads a checkpoint and replays the contiguous committed prefix. A subscriber resumes from generation and offset while history remains.</p></div><div class="pager"><a href="#read-path"><small>← Previous</small>Read and subscription path</a><a href="#latency"><small>Next →</small>Latency</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#architecture-detail/arch-system">System diagram</a><a href="#architecture-detail/arch-threading">Threading and runtime</a><a href="#architecture-detail/arch-write">Write path</a><a href="#architecture-detail/arch-read">Read and subscription path</a><a href="#architecture-detail/arch-journal">Journal, checkpoints, compaction</a><a href="#architecture-detail/arch-wire">Wire framing</a><a href="#architecture-detail/arch-replication">Replication and failover</a><a href="#architecture-detail/arch-backpressure">Backpressure</a><a href="#architecture-detail/arch-memory">Memory profiles</a><a href="#architecture-detail/arch-guarantees">Guarantees and limits</a><a href="#architecture-detail/arch-recovery">Recovery</a><hr/><a href="#architecture">System map →</a></aside></section>
 
 
 
@@ -10060,6 +10172,46 @@ node scripts/check-api-docs.mjs</code></pre></div>
 
 
 
+
+
+
+
+
+
+<section class="page articlepage" data-key="latency" hidden="" id="page-latency"><article>
+<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Architecture</div>
+<h1 tabindex="-1">Latency</h1>
+<div class="prose"><div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo build --release --locked -p volts-broker --bin volts-broker --bin volts_stress_bench
+target/release/volts_stress_bench --scenarios 'ramp.volatile.1sub' --subs 1 --modes volatile --steps 10000,200000 --step-secs 30</code></pre></div>
+<p class="lead">End-to-end delivery stages, recorded WSL2 percentiles, and what remains unmeasured.</p>
+<h2 id="latency-host">Recorded method<a class="anchor" href="#latency/latency-host">#</a></h2>
+<p>Latency starts at the scheduled send time and ends at subscriber receipt. The published run used four publishers, one volatile topic, WSL2 loopback, and an i9-13900KF host. See <a href="#performance/scaling">Subscriber scaling</a>.</p>
+<div class="tablewrap"><table><thead><tr><th>Subscribers</th><th>Median p99</th><th>Median worst p99.9</th></tr></thead><tbody>
+<tr><td>1</td><td>124 µs</td><td>236 µs</td></tr>
+<tr><td>10</td><td>256 µs</td><td>392 µs</td></tr>
+</tbody></table></div>
+<p>No desk-soak p50/p99 is recorded in this checkout. The 24-hour soak was not run. Console p50/p99 values are derived from mean queue delay and are not measured percentiles. See <a href="#monitoring">Health and metrics</a>.</p>
+<h2 id="latency-stages">Path stages<a class="anchor" href="#latency/latency-stages">#</a></h2>
+<div class="tablewrap"><table><thead><tr><th>Stage</th><th>What is recorded</th></tr></thead><tbody>
+<tr><td>Client encode</td><td>Estimate. No encode-only percentile is published. Measure with <code>volts_stress_bench --scenarios 'payload*'</code>.</td></tr>
+<tr><td>Network hop</td><td>Published runs used WSL2 loopback. WAN hop time is not recorded.</td></tr>
+<tr><td>Session validation</td><td>Estimate. No isolated validation percentile is published.</td></tr>
+<tr><td>Topic owner commit</td><td>Included in the end-to-end p99 above. Raw publish throughput was 1,019,361 writes/s with 0 readers.</td></tr>
+<tr><td>Journal append and fsync</td><td>Journaled 1-reader throughput was 541,729 writes/s with WRITTEN receipts and background sync. Volatile 1-reader throughput was 1,004,045 writes/s. No fsync p99 is published. A strict DURABLE receipt requires a completed sync.</td></tr>
+<tr><td>Replication ack</td><td>Async replication is the default. <code>--replication-sync-ack</code> waits up to <code>--replication-sync-timeout-ms</code> (default 1000) for one replica journal write. No sync-versus-async latency figure is published.</td></tr>
+<tr><td>Fan-out</td><td>Ten readers at 200,000 writes/s delivered 2,000,000 updates/s. Median p99 rose from 124 µs to 256 µs.</td></tr>
+<tr><td>Conflation</td><td>A conflated subscriber can skip intermediate values. No conflation latency percentile is published.</td></tr>
+<tr><td>Backpressure</td><td>The publisher window sweep cut median p99 from 93.478 ms at limit 2,048 to 7.393 ms at limit 128. That archive is a separate Windows run. See <a href="#performance">Performance</a>.</td></tr>
+<tr><td>Subscriber decode</td><td>Replay with client validation was 1,609,616 messages/s, versus 6,008,043/s through the end marker. That is throughput, not a decode percentile.</td></tr>
+</tbody></table></div>
+<h2 id="latency-scale">Document size and subscriber count<a class="anchor" href="#latency/latency-scale">#</a></h2>
+<div class="tablewrap"><table><thead><tr><th>Factor</th><th>Recorded result</th></tr></thead><tbody>
+<tr><td>Subscriber count 1 to 10</td><td>Median p99 rose from 124 µs to 256 µs. Counts 3, 6, 7 and 9 were not measured. Do not infer beyond 10 from that budget.</td></tr>
+<tr><td>Document size</td><td>The stress client has <code>payload.256b</code>, <code>payload.1kb</code>, <code>payload.4kb</code> and <code>payload.16kb</code>. No payload-size latency table is published in this checkout. Run <code>target/release/volts_stress_bench --scenarios 'payload*'</code>.</td></tr>
+</tbody></table></div>
+<p>Measure a new path with the command at the top of this page, then read worst-reader p99 from the JSON report.</p></div>
+<div class="pager"><a href="#architecture-detail"><small>← Previous</small>Architecture deep dive</a><a href="#guarantees"><small>Next →</small>Guarantees and limits</a></div></article>
+<aside class="toc"><div class="caps">On this page</div><a href="#latency/latency-host">Recorded method</a><a href="#latency/latency-stages">Path stages</a><a href="#latency/latency-scale">Document size and subscriber count</a></aside></section>
 <section class="page articlepage" data-key="guarantees" hidden="" id="page-guarantees"><article><div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reliability <span>/</span> 09</div><h1 tabindex="-1">Guarantees and limits</h1><div class="prose"><p class="lead">This matrix lists documented contracts, observed local results, and features that remain opt-in.</p>
 <div class="tablewrap" tabindex="0"><table><thead><tr><th scope="col">Question</th><th scope="col">Documented contract</th><th scope="col">Observed in tests</th><th scope="col">Notes</th></tr></thead><tbody>
 <tr><td>Can an acknowledged write be lost?</td><td><code>ACK.level</code> and <code>achieved</code> distinguish <code>APPLIED</code>, <code>WRITTEN</code>, and <code>DURABLE</code>.</td><td><a href="#durability">Controlled restart exercise</a> compares receipts with recovered rows.</td><td><code>APPLIED</code> does not prove disk sync. See <a href="#performance">benchmark boundaries</a>.</td></tr>
@@ -10085,7 +10237,13 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <li><strong>Strict receipts.</strong> Default sessions treat <code>receipt</code> as advisory. Local sync requires negotiated <code>strict_receipt</code>. Replicated floors, failover and paired idle baselines remain open.</li>
 <li><strong>Packaging.</strong> Isolated npm and Python installs passed on Windows and Linux, including a runtime inventory for those consumers. Isolated Linux consumers for Rust, Go, C, C++, the CLI, Java and .NET also passed. Publisher signatures, dependency inventories beyond npm and Python, registry publication and the remaining platform matrix remain open. T04-1 is still unchecked.</li>
 </ul>
-<p>Use this matrix with the <a href="#architecture">architecture traces</a>, <a href="#examples">SDK examples</a>, and operator guides. When a cell reads <strong>Not documented</strong>, plan an isolated measurement before relying on the behavior.</p></div><div class="pager"><a href="#architecture-detail"><small>← Previous</small>Architecture deep dive</a><a href="#recovery"><small>Next →</small>Storage and recovery</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#guarantees/guarantees-opt-in">Opt-in features and open qualification</a><hr/><a href="#architecture">System map →</a></aside></section>
+<p>Use this matrix with the <a href="#architecture">architecture traces</a>, <a href="#examples">SDK examples</a>, and operator guides. When a cell reads <strong>Not documented</strong>, plan an isolated measurement before relying on the behavior.</p></div><div class="pager"><a href="#latency"><small>← Previous</small>Latency</a><a href="#recovery"><small>Next →</small>Storage and recovery</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#guarantees/guarantees-opt-in">Opt-in features and open qualification</a><hr/><a href="#architecture">System map →</a></aside></section>
+
+
+
+
+
+
 
 
 
@@ -10135,19 +10293,15 @@ node scripts/check-api-docs.mjs</code></pre></div>
 
 
 
+
+
+
+
+
+
 <section class="page articlepage" data-key="configuration" hidden="" id="page-configuration"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Operate Volts <span>/</span> 28</div>
 <h1 tabindex="-1">Configure the broker</h1>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100</code></pre></div>
 <div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100</code></pre></div>
 <div class="prose"><p class="lead">Set bind addresses, storage mode and readiness checks.</p>
 
@@ -10411,7 +10565,7 @@ target/release/volts_stress_bench --broker target/release/volts-broker \
 <p>Set the three file variables and export <code>VOLTS_ADMIN_TOKEN_FILE</code> in the broker environment first. Connect the client over <code>wss://</code> using a host covered by the certificate. The admin listener still uses HTTP. Keep it private. A blank token after trimming disables the bearer check. Verify that an unauthenticated request to <code>/admin/v1/auth</code> returns HTTP 401.</p>
 <p>The session file seeds identities on a fresh start. Persisted <code>auth_state.json</code> takes precedence on restart with a data directory. Reconcile any principal or revocation changes before reloading the file. The default polling interval is two seconds. <code>VOLTS_RELOAD_POLL_MS=0</code> disables polling. The TLS handshake, header read and <code>HELLO</code> waits each default to five seconds, controlled by <code>VOLTS_TLS_HANDSHAKE_TIMEOUT_MS</code>, <code>VOLTS_HEADER_READ_TIMEOUT_MS</code> and <code>VOLTS_HELLO_TIMEOUT_SECS</code> respectively.</p></div>
 
-<div class="pager"><a href="#recovery"><small>← Previous</small>Storage and recovery</a><a href="#monitoring"><small>Next →</small>Health and metrics</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#configuration/configuration-start-from-the-volts-workspace">Start from the Volts workspace</a><a href="#configuration/configuration-choose-a-launch-mode">Choose a launch mode</a><a href="#configuration/configuration-resolve-overrides">Resolve overrides</a><a href="#configuration/hardware">Tune for your hardware</a><a href="#configuration/configuration-size-memory-by-workload">Size memory by workload</a><a href="#configuration/configuration-check-the-listener-boundaries">Check the listener boundaries</a><hr/><a href="#architecture">System map →</a></aside></section>
+<div class="pager"><a href="#recovery"><small>← Previous</small>Storage and recovery</a><a href="#sizing"><small>Next →</small>Hardware sizing</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#configuration/configuration-start-from-the-volts-workspace">Start from the Volts workspace</a><a href="#configuration/configuration-choose-a-launch-mode">Choose a launch mode</a><a href="#configuration/configuration-resolve-overrides">Resolve overrides</a><a href="#configuration/hardware">Tune for your hardware</a><a href="#configuration/configuration-size-memory-by-workload">Size memory by workload</a><a href="#configuration/configuration-check-the-listener-boundaries">Check the listener boundaries</a><hr/><a href="#architecture">System map →</a></aside></section>
 
 
 
@@ -10423,39 +10577,121 @@ target/release/volts_stress_bench --broker target/release/volts-broker \
 
 
 
+
+
+
+
+
+
+<section class="page articlepage" data-key="sizing" hidden="" id="page-sizing"><article>
+<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Operations</div>
+<h1 tabindex="-1">Hardware sizing</h1>
+<div class="prose"><div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo build --release --locked -p volts-broker --bin volts-broker --bin volts_stress_bench
+target/release/volts_stress_bench --quick</code></pre></div>
+<p class="lead">Hardware profiles from recorded WSL2 measurements, memory-profile constants, and labeled estimates.</p>
+<h2 id="sizing-host">Recorded host<a class="anchor" href="#sizing/sizing-host">#</a></h2>
+<div class="tablewrap"><table><thead><tr><th>Item</th><th>Recorded value</th><th>Source</th></tr></thead><tbody>
+<tr><td>Host</td><td>Intel Core i9-13900KF, 32 GiB RAM, NVMe, WSL2</td><td><a href="https://github.com/etaubman/volts/blob/main/docs/operations/wsl2-performance.md">docs/operations/wsl2-performance.md</a></td></tr>
+<tr><td>Guest CPUs</td><td>28 logical CPUs in 14 pairs</td><td><a href="#configuration/hardware">Tune for your hardware</a></td></tr>
+<tr><td>Broker workers in the sustained run</td><td>5</td><td><a href="https://github.com/etaubman/volts/blob/main/docs/operations/subscriber-scaling.md">subscriber-scaling.md</a></td></tr>
+<tr><td>Memory profile in that run</td><td><code>desktop-8g</code></td><td>same WSL2 note</td></tr>
+</tbody></table></div>
+<p>Published numbers come from WSL2 on that single desktop. On bare metal or a cloud instance, virtualized disk and fsync cost, NIC latency, CPU frequency and noisy neighbors can change the result. Those effects are not measured in this checkout.</p>
+<h2 id="sizing-method">Method<a class="anchor" href="#sizing/sizing-method">#</a></h2>
+<div class="tablewrap"><table><thead><tr><th>Quantity</th><th>Formula or recorded value</th><th>Kind</th></tr></thead><tbody>
+<tr><td>Messages per second</td><td>Volatile 1 reader 1,004,045 writes/s; journaled 1 reader 541,729 writes/s; 10 readers at 200,000 writes/s scheduled</td><td>Measured. <a href="#performance/scorecard">WSL2 scorecard</a></td></tr>
+<tr><td>Latency</td><td>Delivery p99 124 µs with 1 reader and 256 µs with 10 readers at 200,000 writes/s</td><td>Measured. <a href="#performance/scaling">Subscriber scaling</a></td></tr>
+<tr><td>Bytes per key</td><td><code>BYTES_PER_RETENTION_ENTRY = 512</code> estimated bytes per retained oracle row</td><td>Code constant. <code>crates/volts-model/src/memory_profile.rs</code></td></tr>
+<tr><td>RAM</td><td>RAM ≈ keys × 512 + subscribers × <code>delivery_queue_capacity</code> × frame bytes + snapshot catch-up</td><td>Estimate. Measure <code>gauges.processRssBytes</code> on <code>GET /metrics</code></td></tr>
+<tr><td>Journal growth</td><td>bytes/write = 8 + encoded record payload. Segment header is 48 bytes. Keep <code>--checkpoint-retain</code> checkpoints and sealed segments until compaction</td><td>Format from <a href="#architecture-detail/arch-journal">Journal, checkpoints, compaction</a>. Bytes per write for the published run are not recorded</td></tr>
+<tr><td>Disk IOPS</td><td>No IOPS figure is recorded. The host disk was NVMe</td><td>Unmeasured. Run the journaled scorecard cases on the target disk</td></tr>
+<tr><td>Network</td><td>Published runs used WSL2 loopback. No NIC bandwidth figure is recorded</td><td>Unmeasured. Run <code>volts_stress_bench</code> on the target network</td></tr>
+<tr><td>File descriptors</td><td>No nofile or ulimit setting is documented in this checkout</td><td>Unmeasured</td></tr>
+</tbody></table></div>
+<p><code>ci_defaults()</code> budget is 512 MiB, 8,192 retained entries, 256 queue slots, 64 MiB snapshot catch-up. <code>desktop_8g()</code> budget is 8,192 MiB, 2,000,000 retained entries, 65,536 queue slots, 512 MiB snapshot catch-up. Source: <a href="https://github.com/etaubman/volts/blob/main/docs/CONFIG_REFERENCE.md">docs/CONFIG_REFERENCE.md</a>.</p>
+<p><a href="https://github.com/etaubman/volts/blob/main/docs/REQUIREMENTS.md">docs/REQUIREMENTS.md</a> gives a requirements calculation, not a measurement: a 512-byte payload at 10,000/s is 442.368 GB of raw payload per 24 hours.</p>
+<h2 id="sizing-dev">Dev laptop<a class="anchor" href="#sizing/sizing-dev">#</a></h2>
+<div class="tablewrap"><table><thead><tr><th>Item</th><th>Value</th></tr></thead><tbody>
+<tr><td>CPU</td><td>Estimate. No laptop measurement is recorded. Start with the default worker count and run <code>volts_stress_bench --quick</code>.</td></tr>
+<tr><td>RAM</td><td>Use <code>ci_defaults</code> 512 MiB budget unless the process RSS exceeds it. Estimate from the RAM formula above.</td></tr>
+<tr><td>Disk</td><td>Volatile mode needs no journal disk. Journaled mode: no IOPS figure is recorded.</td></tr>
+<tr><td>Network</td><td>Loopback is enough for a local broker. No bandwidth figure is recorded.</td></tr>
+<tr><td>Memory profile</td><td>Default CLI profile, or <code>ci_defaults</code> limits when no <code>desktop-8g</code> preset is selected.</td></tr>
+<tr><td>Flags</td><td><code>--ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100</code></td></tr>
+</tbody></table></div>
+<h2 id="sizing-live-grid">Live grid UI<a class="anchor" href="#sizing/sizing-live-grid">#</a></h2>
+<div class="tablewrap"><table><thead><tr><th>Item</th><th>Value</th></tr></thead><tbody>
+<tr><td>CPU</td><td>Recorded run used 5 broker workers. Broker CPU was 370% at 1 subscriber and 436% at 10 subscribers. Estimate any other core count by repeating the scaling recipe.</td></tr>
+<tr><td>RAM</td><td>Estimate: keys × 512 + subscribers × queue slots × frame bytes. <code>desktop-8g</code> sets 65,536 queue slots.</td></tr>
+<tr><td>Disk</td><td>Volatile unless the grid must survive restart. No IOPS figure is recorded.</td></tr>
+<tr><td>Network</td><td>Recorded path was loopback. Estimate egress ≈ writes/s × subscribers × frame bytes, then measure.</td></tr>
+<tr><td>Memory profile</td><td><code>desktop-8g</code></td></tr>
+<tr><td>Flags</td><td><code>--memory-profile desktop-8g</code>. Add <code>--data-dir</code> only for a durable grid.</td></tr>
+</tbody></table></div>
+<h2 id="sizing-replica">Inter-host sync with a replica<a class="anchor" href="#sizing/sizing-replica">#</a></h2>
+<div class="tablewrap"><table><thead><tr><th>Item</th><th>Value</th></tr></thead><tbody>
+<tr><td>CPU</td><td>Estimate. No two-host CPU measurement is recorded.</td></tr>
+<tr><td>RAM</td><td>Estimate each host with the same RAM formula. Replica lag bytes are reported as <code>gauges.replicaLagBytes</code>.</td></tr>
+<tr><td>Disk</td><td>Both hosts need <code>--data-dir</code>. No replica disk IOPS figure is recorded.</td></tr>
+<tr><td>Network</td><td>No cross-host bandwidth or latency figure is recorded. Cross-host HA is not qualified in the v0.1.4 notes.</td></tr>
+<tr><td>Memory profile</td><td><code>desktop-8g</code> on the recorded single-host runs. Replica runs should use the same profile until measured otherwise.</td></tr>
+<tr><td>Flags</td><td>Primary: <code>--data-dir</code>. Replica: <code>--data-dir</code> and <code>--replicate-from</code>. Optional <code>--replication-sync-ack</code>.</td></tr>
+</tbody></table></div>
+<h2 id="sizing-cache">Shared-state cache<a class="anchor" href="#sizing/sizing-cache">#</a></h2>
+<div class="tablewrap"><table><thead><tr><th>Item</th><th>Value</th></tr></thead><tbody>
+<tr><td>CPU</td><td>Estimate from the volatile scorecard: 1,004,045 writes/s with one reader on the recorded host.</td></tr>
+<tr><td>RAM</td><td>Estimate: keys × 512. Add journal retention only if <code>--data-dir</code> is set.</td></tr>
+<tr><td>Disk</td><td>None for a volatile cache. Durable cache: no IOPS figure is recorded.</td></tr>
+<tr><td>Network</td><td>No service-to-service bandwidth figure is recorded.</td></tr>
+<tr><td>Memory profile</td><td><code>desktop-8g</code> for the recorded desktop runs; default profile for a small cache.</td></tr>
+<tr><td>Flags</td><td><code>--memory-profile desktop-8g</code>. Add <code>--data-dir</code> to persist.</td></tr>
+</tbody></table></div>
+<h2 id="sizing-dashboards">High-rate dashboards and metrics<a class="anchor" href="#sizing/sizing-dashboards">#</a></h2>
+<div class="tablewrap"><table><thead><tr><th>Item</th><th>Value</th></tr></thead><tbody>
+<tr><td>CPU</td><td>Recorded: 200,000 writes/s with 10 readers, broker CPU 436%. Five broker workers.</td></tr>
+<tr><td>RAM</td><td>Estimate with the RAM formula. Ten readers were the largest published subscriber count.</td></tr>
+<tr><td>Disk</td><td>Volatile in the latency run. Journaled 10-reader throughput was 409,338 writes/s. No IOPS figure is recorded.</td></tr>
+<tr><td>Network</td><td>2,000,000 deliveries/s across ten readers on loopback. No NIC figure is recorded.</td></tr>
+<tr><td>Memory profile</td><td><code>desktop-8g</code></td></tr>
+<tr><td>Flags</td><td><code>--memory-profile desktop-8g</code>. Use <code>SUBSCRIBE.slowClient</code> for slow dashboards.</td></tr>
+</tbody></table></div>
+<h2 id="sizing-queue">Work queue<a class="anchor" href="#sizing/sizing-queue">#</a></h2>
+<div class="tablewrap"><table><thead><tr><th>Item</th><th>Value</th></tr></thead><tbody>
+<tr><td>CPU</td><td>Estimate. No named-queue throughput measurement is recorded.</td></tr>
+<tr><td>RAM</td><td>Estimate from queue depth × payload size. Measure <code>gauges.processRssBytes</code>.</td></tr>
+<tr><td>Disk</td><td>Named queues require <code>--data-dir</code>. No queue IOPS figure is recorded.</td></tr>
+<tr><td>Network</td><td>No queue bandwidth figure is recorded.</td></tr>
+<tr><td>Memory profile</td><td><code>desktop-8g</code> if the host matches the recorded desktop; otherwise measure.</td></tr>
+<tr><td>Flags</td><td><code>--data-dir</code>, <code>--auth-file</code>, <code>--work-queues</code>.</td></tr>
+</tbody></table></div>
+<h2 id="sizing-replay">Event replay with a large journal<a class="anchor" href="#sizing/sizing-replay">#</a></h2>
+<div class="tablewrap"><table><thead><tr><th>Item</th><th>Value</th></tr></thead><tbody>
+<tr><td>CPU</td><td>Recorded memory replay 6,008,043 messages/s, or 1,609,616/s with client validation.</td></tr>
+<tr><td>RAM</td><td>Estimate: retained keys × 512 plus catch-up. <code>desktop-8g</code> snapshot catch-up is 512 MiB.</td></tr>
+<tr><td>Disk</td><td>Journal bytes ≈ writes × (8 + payload) plus retained checkpoints. No IOPS figure is recorded. Defaults: <code>--checkpoint-interval-secs 30</code>, <code>--checkpoint-every-commits 5000</code>, <code>--checkpoint-retain 2</code>.</td></tr>
+<tr><td>Network</td><td>Replay delivery rate above is loopback. No WAN figure is recorded.</td></tr>
+<tr><td>Memory profile</td><td><code>desktop-8g</code></td></tr>
+<tr><td>Flags</td><td><code>--data-dir</code>, <code>--exact-history</code>, checkpoint flags above.</td></tr>
+</tbody></table></div>
+<h2 id="sizing-measure">Measure your own workload<a class="anchor" href="#sizing/sizing-measure">#</a></h2>
+<ol>
+<li>Build the broker and stress client.</li>
+<li>Run a quick smoke test, then the scenario that matches the profile.</li>
+<li>Record host, memory profile, receipt level, payload size, subscriber count and <code>gauges.processRssBytes</code>.</li>
+<li>Repeat the journaled cases on the target disk before choosing IOPS or capacity.</li>
+</ol>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo build --release --locked -p volts-broker --bin volts-broker --bin volts_stress_bench
+target/release/volts_stress_bench --quick
+target/release/volts_stress_bench --scenarios 'ramp*' --memory-profile desktop-8g --json target/stress.json
+target/release/volts_stress_bench --scenarios 'payload*' --json target/payload.json
+target/release/volts_stress_bench --scenarios 'fanout*' --json target/fanout.json
+python3 -B scripts/roadmap_bench.py --base &quot;$BASELINE_BROKER&quot; --candidate target/release/volts-broker --client target/release/volts_stress_bench --out sizing-run --seconds 30 --rounds 3 --cases v10 j10 p1 p10 replay</code></pre></div>
+<p>Commands come from <a href="https://github.com/etaubman/volts/blob/main/docs/PERFORMANCE_BENCHMARKS.md">docs/PERFORMANCE_BENCHMARKS.md</a> and <a href="https://github.com/etaubman/volts/blob/main/docs/operations/subscriber-scaling.md">subscriber-scaling.md</a>. <code>roadmap_bench.py</code> paired mode also expects <code>--base</code>.</p></div>
+<div class="pager"><a href="#configuration"><small>← Previous</small>Configure the broker</a><a href="#monitoring"><small>Next →</small>Health and metrics</a></div></article>
+<aside class="toc"><div class="caps">On this page</div><a href="#sizing/sizing-host">Recorded host</a><a href="#sizing/sizing-method">Method</a><a href="#sizing/sizing-dev">Dev laptop</a><a href="#sizing/sizing-live-grid">Live grid UI</a><a href="#sizing/sizing-replica">Inter-host sync with a replica</a><a href="#sizing/sizing-cache">Shared-state cache</a><a href="#sizing/sizing-dashboards">High-rate dashboards and metrics</a><a href="#sizing/sizing-queue">Work queue</a><a href="#sizing/sizing-replay">Event replay with a large journal</a><a href="#sizing/sizing-measure">Measure your own workload</a></aside></section>
 <section class="page articlepage" data-key="monitoring" hidden="" id="page-monitoring"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Operate Volts <span>/</span> 29</div>
 <h1 tabindex="-1">Health and metrics</h1>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS http://127.0.0.1:9100/healthz
-curl -fsS http://127.0.0.1:9100/readyz
-curl -fsS http://127.0.0.1:9100/metrics</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS http://127.0.0.1:9100/healthz
-curl -fsS http://127.0.0.1:9100/readyz
-curl -fsS http://127.0.0.1:9100/metrics</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS http://127.0.0.1:9100/healthz
-curl -fsS http://127.0.0.1:9100/readyz
-curl -fsS http://127.0.0.1:9100/metrics</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS http://127.0.0.1:9100/healthz
-curl -fsS http://127.0.0.1:9100/readyz
-curl -fsS http://127.0.0.1:9100/metrics</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS http://127.0.0.1:9100/healthz
-curl -fsS http://127.0.0.1:9100/readyz
-curl -fsS http://127.0.0.1:9100/metrics</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS http://127.0.0.1:9100/healthz
-curl -fsS http://127.0.0.1:9100/readyz
-curl -fsS http://127.0.0.1:9100/metrics</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS http://127.0.0.1:9100/healthz
-curl -fsS http://127.0.0.1:9100/readyz
-curl -fsS http://127.0.0.1:9100/metrics</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS http://127.0.0.1:9100/healthz
-curl -fsS http://127.0.0.1:9100/readyz
-curl -fsS http://127.0.0.1:9100/metrics</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS http://127.0.0.1:9100/healthz
-curl -fsS http://127.0.0.1:9100/readyz
-curl -fsS http://127.0.0.1:9100/metrics</code></pre></div>
-<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS http://127.0.0.1:9100/healthz
-curl -fsS http://127.0.0.1:9100/readyz
-curl -fsS http://127.0.0.1:9100/metrics</code></pre></div>
 <div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS http://127.0.0.1:9100/healthz
 curl -fsS http://127.0.0.1:9100/readyz
 curl -fsS http://127.0.0.1:9100/metrics</code></pre></div>
@@ -10630,7 +10866,13 @@ jq<span class="w"> </span>-n<span class="w"> </span>--argjson<span class="w"> </
 </tbody>
 </table></div></div>
 
-<div class="pager"><a href="#configuration"><small>← Previous</small>Configure the broker</a><a href="#incidents"><small>Next →</small>Troubleshoot</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#monitoring/monitoring-separate-liveness-from-readiness">Separate liveness from readiness</a><a href="#monitoring/monitoring-trace-a-message-without-changing-state">Trace a message without changing state</a><a href="#monitoring/monitoring-inspect-a-bounded-sample">Inspect a bounded sample</a><a href="#monitoring/monitoring-measure-activity-over-time">Measure activity over time</a><a href="#monitoring/monitoring-use-the-right-operator-view">Use the right operator view</a><hr/><a href="#architecture">System map →</a></aside></section>
+<div class="pager"><a href="#sizing"><small>← Previous</small>Hardware sizing</a><a href="#incidents"><small>Next →</small>Troubleshoot</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#monitoring/monitoring-separate-liveness-from-readiness">Separate liveness from readiness</a><a href="#monitoring/monitoring-trace-a-message-without-changing-state">Trace a message without changing state</a><a href="#monitoring/monitoring-inspect-a-bounded-sample">Inspect a bounded sample</a><a href="#monitoring/monitoring-measure-activity-over-time">Measure activity over time</a><a href="#monitoring/monitoring-use-the-right-operator-view">Use the right operator view</a><hr/><a href="#architecture">System map →</a></aside></section>
+
+
+
+
+
+
 
 
 
@@ -10829,6 +11071,12 @@ curl<span class="w"> </span>-fsSG<span class="w"> </span><span class="s2">"</spa
 
 
 
+
+
+
+
+
+
 <section class="page articlepage" data-key="console" hidden="" id="page-console"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Operate Volts <span>/</span> 26</div>
 <h1 tabindex="-1">Operations console</h1>
@@ -11003,6 +11251,12 @@ curl<span class="w"> </span>-fsS<span class="w"> </span>http://127.0.0.1:8080/ad
 
 
 
+
+
+
+
+
+
 <section class="page articlepage" data-key="screens" hidden="" id="page-screens"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Operate Volts <span>/</span> 27</div>
 <h1 tabindex="-1">Console screenshots</h1>
@@ -11138,6 +11392,12 @@ try {
 
 
 
+
+
+
+
+
+
 <section class="page articlepage" data-key="performance" hidden="" id="page-performance"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Performance <span>/</span> 24</div>
 <h1 tabindex="-1">Performance</h1>
@@ -11222,6 +11482,12 @@ try {
 
 
 
+
+
+
+
+
+
 <section class="page articlepage" data-key="roadmap" hidden="" id="page-roadmap"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Roadmap <span>/</span> 25</div>
 <h1 tabindex="-1">Roadmap</h1>
@@ -11262,6 +11528,12 @@ try {
 <p>Four of five Stretch goals passed on this desktop. The latency goal requires both reader counts. The journaled test used WRITTEN receipts with background sync. A strict DURABLE receipt waits for local sync and needs its own throughput test.</p><p><a href="#performance/scaling">Subscriber scaling</a> · <a href="#configuration/hardware">Hardware settings</a></p>
 <blockquote><p>Use these targets to compare benchmark runs. Measure your production workload on its deployment hardware before committing to a service level.</p></blockquote></div>
 <div class="pager"><a href="#performance"><small>← Previous</small>Performance</a><a href="#changelog"><small>Next →</small>Changelog</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#roadmap/roadmap-cadence">Release cadence</a><a href="#roadmap/roadmap-shipped">Shipped releases (v0.1.0 – v0.1.4)</a><a href="#roadmap/roadmap-upcoming">Upcoming weekly releases (v0.1.5 → v0.2.0)</a><hr/><a href="#architecture">System map →</a></aside></section>
+
+
+
+
+
+
 
 
 
@@ -11362,6 +11634,12 @@ No 24-hour soak was run.
 
 Follow [upgrade and rollback](https://github.com/etaubman/volts/blob/main/docs/runbooks/upgrade-rollback.md). Rehearse on a copy of the data directory. After the first transaction, keep a v0.1.4 or later reader with that directory.
 </pre></div><div class="pager"><a href="#roadmap"><small>← Previous</small>Roadmap</a><a href="#about"><small>Next →</small>About this guide</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#changelog">Changelog</a></aside></section>
+
+
+
+
+
+
 
 
 
@@ -11675,9 +11953,15 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 
 
+
+
+
+
+
+
 <footer>Volts · Developer guide <span>JSON v1 · Volts</span></footer></main>
 <dialog aria-label="Guide search" id="find"><div class="qline"><input aria-label="Search text" autocomplete="off" id="q" placeholder="Search topics, code or error messages…" type="search"/><button class="dismiss">Esc</button></div><div id="results"></div><div class="hint">↑ ↓ Navigate   ·   Enter to open</div></dialog>
-<dialog id="printer"><div class="qline"><strong>Print or save as PDF</strong><button class="dismiss">Close</button></div><button class="print-current">Current page <span>→</span></button><button id="printall">Full guide · 51 chapters <span>→</span></button></dialog>
+<dialog id="printer"><div class="qline"><strong>Print or save as PDF</strong><button class="dismiss">Close</button></div><button class="print-current">Current page <span>→</span></button><button id="printall">Full guide · 53 chapters <span>→</span></button></dialog>
 <dialog aria-labelledby="svtitle" id="screenview"><div class="svtop"><div><small id="svcount"></small><strong id="svtitle"></strong></div><div class="svtools"><button aria-label="Previous screenshot" id="svprev">←</button><button aria-label="Next screenshot" id="svnext">→</button><button aria-label="Toggle actual pixels" id="svzoom">1:1</button><a download="" id="svfile">Save PNG</a><button aria-label="Close screenshot viewer" autofocus="" class="dismiss">Close ×</button></div></div><div class="svstage" tabindex="0"><img alt="" height="1280" hidden width="1920"/></div><div class="svfoot"></div></dialog><dialog class="ai-dialog" id="ai-dialog" role="dialog" aria-modal="true" aria-labelledby="ai-title"><div class="qline"><strong id="ai-title">Use Volts with AI</strong><button class="dismiss" id="ai-close" type="button" aria-label="Close">Esc</button></div><div class="ai-body"><p class="ai-intro">Copy the Markdown export of this guide. It includes the protocol, client commands, durability rules, limits and recorded benchmarks.</p>
 <section class="ai-option"><h3><span>01</span>Copy AI prompt</h3><p>Paste this starter prompt into ChatGPT, Claude, Cursor or another assistant that can open links.</p><pre class="ai-prompt" id="ai-prompt"></pre><div class="ai-actions"><button class="btn primary" id="ai-copy-prompt" type="button">Copy AI prompt</button></div></section>
 <section class="ai-option"><h3><span>02</span>Copy full guide (Markdown)</h3><p id="ai-size">Full guide: Markdown export of every chapter.</p><p>For assistants without web access, or to paste into Cursor, Claude or ChatGPT.</p><div class="ai-actions"><button class="btn primary" id="ai-copy-full" type="button">Copy full guide</button></div></section>

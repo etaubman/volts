@@ -2,6 +2,7 @@
 // External URLs are fetched only with --external; failures are warnings.
 import { readdir, readFile, stat } from "node:fs/promises";
 import { existsSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
 
@@ -24,6 +25,35 @@ function warn(kind, source, href, detail) {
 
 async function read(path) {
   return readFile(path, "utf8");
+}
+
+let remoteTags;
+function remoteTagSet() {
+  if (remoteTags) return remoteTags;
+  remoteTags = new Set();
+  try {
+    const out = execFileSync("git", ["ls-remote", "--tags", "origin"], {
+      cwd: root,
+      encoding: "utf8",
+    });
+    for (const match of out.matchAll(/refs\/tags\/([^\s^]+)/g)) remoteTags.add(match[1]);
+  } catch {
+    // Local refs remain the primary check; a missing remote is not itself a broken tag.
+  }
+  return remoteTags;
+}
+
+async function tagExists(tag) {
+  if (existsSync(join(root, ".git/refs/tags", tag))) return true;
+  const packed = await read(join(root, ".git/packed-refs")).catch(() => "");
+  if (packed.includes(`refs/tags/${tag}`)) return true;
+  try {
+    const listed = execFileSync("git", ["tag", "-l", tag], { cwd: root, encoding: "utf8" }).trim();
+    if (listed.split("\n").includes(tag)) return true;
+  } catch {
+    // Fall through to the remote tag list.
+  }
+  return remoteTagSet().has(tag);
 }
 
 function idsFromHtml(html) {
@@ -169,9 +199,7 @@ async function checkGithub(source, href) {
   }
   if (parsed.kind === "repo" || parsed.kind === "remote") return;
   if (parsed.kind === "tag") {
-    const tags = await read(join(root, ".git/packed-refs")).catch(() => "");
-    const loose = existsSync(join(root, ".git/refs/tags", parsed.tag));
-    if (!loose && !tags.includes(`refs/tags/${parsed.tag}`)) {
+    if (!(await tagExists(parsed.tag))) {
       fail("github-tag", source, href, `unknown tag ${parsed.tag}`);
     }
     return;

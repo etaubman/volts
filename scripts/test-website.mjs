@@ -57,7 +57,7 @@ try {
   await page.goto(base);
   const chapters = await page.locator("nav a[data-nav]").evaluateAll((links) =>
     links.map((a) => a.dataset.nav));
-  assert.equal(chapters.length, 52);
+  assert.equal(chapters.length, 54);
   assert.deepEqual(await page.evaluate(() => Object.keys(window.VOLTS_CONTENT.pages)), chapters);
   const index = await readFile(new URL("llms.txt", root), "utf8");
   const full = await readFile(new URL("llms-full.txt", root), "utf8");
@@ -344,12 +344,38 @@ try {
   assert.match(await page.locator("#page-use-cases h1").innerText(), /Use cases/);
   await openChapter("use-live-grid");
   assert.ok(await page.locator("#page-use-live-grid svg").count() >= 1);
+  const liveGridOrder = await page.locator("#page-use-live-grid .prose").evaluate((prose) => {
+    const lead = prose.querySelector(".lead");
+    const code = prose.querySelector(".codebox");
+    return Boolean(lead && code && (lead.compareDocumentPosition(code) & Node.DOCUMENT_POSITION_FOLLOWING));
+  });
+  assert.equal(liveGridOrder, true, "use-case problem statement must come before the code");
+  assert.equal(await page.locator("#page-first-reading > article > .codebox").count(), 1);
   await openChapter("query-builders");
   assert.match(await page.locator("#page-query-builders h1").innerText(), /Query builders/);
+  await page.setViewportSize({ width: 402, height: 874 });
+  const planField = await page.locator("#page-query-builders .tablewrap").first().evaluate((wrap) => {
+    const header = [...wrap.querySelectorAll("th")].find((th) => th.textContent.trim() === "Plan field");
+    const wrapRect = wrap.getBoundingClientRect();
+    const headerRect = header.getBoundingClientRect();
+    return {
+      visible: headerRect.left >= wrapRect.left - 1 && headerRect.right <= wrapRect.right + 1,
+      wrapFits: wrap.scrollWidth <= wrap.clientWidth + 1,
+    };
+  });
+  assert.equal(planField.visible, true, "Plan field column must be fully visible at 402px");
+  await page.setViewportSize({ width: 1440, height: 900 });
   await openChapter("whats-new");
   assert.match(await page.locator("#page-whats-new h1").innerText(), /What's new/);
   await openChapter("architecture-detail");
   assert.ok(await page.locator("#page-architecture-detail svg").count() >= 3);
+  await openChapter("sizing");
+  assert.match(await page.locator("#page-sizing h1").innerText(), /Hardware sizing/);
+  await openChapter("latency");
+  assert.match(await page.locator("#page-latency h1").innerText(), /Latency/);
+  await openChapter("use-live-grid");
+  assert.equal(await page.locator('#page-use-live-grid a[href="#sizing/sizing-live-grid"]').count(), 1);
+  assert.equal(await page.locator('#page-use-live-grid a[href="#latency"]').count() >= 1, true);
   assert.ok(await page.locator("#arch-replication").count() === 1);
 
   await openChapter("architecture");
@@ -524,7 +550,7 @@ try {
   await page.keyboard.press("Escape");
   await openChapter("quickstart");
   await page.click(".mobilemenu");
-  assert.equal(await page.locator("body.menu-open .rail nav a[data-nav]").count(), 52);
+  assert.equal(await page.locator("body.menu-open .rail nav a[data-nav]").count(), 54);
   await page.keyboard.press("Escape");
   await page.setViewportSize({ width: 390, height: 844 });
   await page.click(".mobilemenu");

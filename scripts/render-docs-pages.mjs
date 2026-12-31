@@ -266,24 +266,35 @@ const architecture = `<div class="codebox"><div><span>Shell</span><button class=
 <p>Source: <code>crates/volts-protocol/src/binary.rs</code>. Payload starts at byte 44 when the extension length is zero. The live examples use JSON.</p>
 <h2 id="arch-replication">Replication and failover<a class="anchor" href="#architecture-detail/arch-replication">#</a></h2>
 <figure class="arch-diagram">
-<svg role="img" aria-labelledby="arch-repl-title arch-repl-desc" viewBox="0 0 760 360" width="760" height="360">
+<svg role="img" aria-labelledby="arch-repl-title arch-repl-desc" viewBox="0 0 980 680" width="980" height="680">
 <title id="arch-repl-title">Replication failover sequence</title>
 <desc id="arch-repl-desc">Replica receives REPL_ENTRIES, primary fails, operator promotes the replica, replica persists a new epoch and sends REPL_FENCE, clients reconnect.</desc>
-<text x="28" y="22" fill="currentColor" font-size="12">Primary</text>
-<text x="190" y="22" fill="currentColor" font-size="12">Replica(s)</text>
-<text x="340" y="22" fill="currentColor" font-size="12">Fence/lease authority</text>
-<text x="600" y="22" fill="currentColor" font-size="12">Client</text>
-<path d="M50 32 V348 M220 32 V348 M430 32 V348 M620 32 V348" stroke="currentColor" fill="none"/>
-<path d="M220 56 H50" stroke="currentColor"/><text x="70" y="50" fill="currentColor" font-size="11">REPL_FROM</text>
-<path d="M50 84 H220" stroke="currentColor"/><text x="70" y="78" fill="currentColor" font-size="11">REPL_ENTRIES</text>
-<path d="M220 112 H248 V124 H220" stroke="currentColor"/><text x="252" y="122" fill="currentColor" font-size="11">append replica WAL</text>
-<path d="M50 148 H58" stroke="currentColor"/><text x="64" y="152" fill="currentColor" font-size="11">primary unreachable</text>
-<path d="M220 180 H248 V192 H220" stroke="currentColor"/><text x="228" y="190" fill="currentColor" font-size="11">POST promote</text>
-<path d="M220 216 H430" stroke="currentColor"/><text x="250" y="210" fill="currentColor" font-size="11">persist epoch + 1</text>
-<path d="M220 244 H50" stroke="currentColor"/><text x="70" y="238" fill="currentColor" font-size="11">REPL_FENCE</text>
-<path d="M50 272 H430" stroke="currentColor"/><text x="70" y="266" fill="currentColor" font-size="11">persist fence; writes return NOT_LEADER</text>
-<path d="M620 304 H220" stroke="currentColor"/><text x="250" y="298" fill="currentColor" font-size="11">HELLO with highest epoch</text>
-<path d="M220 332 H620" stroke="currentColor"/><text x="250" y="326" fill="currentColor" font-size="11">WELCOME from new leader</text>
+<text x="80" y="24" text-anchor="middle" fill="currentColor" font-size="12">Primary</text>
+<text x="300" y="24" text-anchor="middle" fill="currentColor" font-size="12">Replica(s)</text>
+<text x="560" y="24" text-anchor="middle" fill="currentColor" font-size="12">Fence/lease authority</text>
+<text x="840" y="24" text-anchor="middle" fill="currentColor" font-size="12">Client</text>
+<path d="M80 36 V660 M300 36 V660 M560 36 V660 M840 36 V660" stroke="currentColor" fill="none"/>
+<text x="190" y="62" text-anchor="middle" fill="currentColor" font-size="11">REPL_FROM</text>
+<path d="M300 74 H80" stroke="currentColor"/>
+<text x="190" y="112" text-anchor="middle" fill="currentColor" font-size="11">REPL_ENTRIES</text>
+<path d="M80 124 H300" stroke="currentColor"/>
+<path d="M300 156 H336 V172 H300" stroke="currentColor"/>
+<text x="348" y="168" fill="currentColor" font-size="11">append replica WAL</text>
+<text x="100" y="210" fill="currentColor" font-size="11">primary unreachable</text>
+<path d="M80 222 H112" stroke="currentColor"/>
+<path d="M300 254 H336 V270 H300" stroke="currentColor"/>
+<text x="348" y="266" fill="currentColor" font-size="11">POST promote</text>
+<text x="430" y="308" text-anchor="middle" fill="currentColor" font-size="11">persist epoch + 1</text>
+<path d="M300 322 H560" stroke="currentColor"/>
+<text x="190" y="360" text-anchor="middle" fill="currentColor" font-size="11">REPL_FENCE</text>
+<path d="M300 372 H80" stroke="currentColor"/>
+<path d="M80 404 H112" stroke="currentColor"/>
+<text x="124" y="412" fill="currentColor" font-size="11">persist fence</text>
+<text x="100" y="452" fill="currentColor" font-size="11">writes return NOT_LEADER</text>
+<text x="570" y="500" text-anchor="middle" fill="currentColor" font-size="11">HELLO with highest epoch</text>
+<path d="M840 514 H300" stroke="currentColor"/>
+<text x="570" y="552" text-anchor="middle" fill="currentColor" font-size="11">WELCOME from new leader</text>
+<path d="M300 566 H840" stroke="currentColor"/>
 </svg>
 <figcaption>Live replica failover uses <code>crates/volts-broker/src/replication.rs</code>. The fence/lease authority lane is the persisted <code>replication_epoch.json</code> record, not a separate process. Frames and routes: <code>REPL_FROM</code>, <code>REPL_ENTRIES</code>, <code>POST /admin/v1/replication/promote</code>, <code>REPL_FENCE</code>. <code>crates/volts-raft</code> is the separate <code>--cluster-dir</code> simulation, not this shipping path.</figcaption>
 </figure>

@@ -48,9 +48,11 @@ const chapters = [
   ["write-path", "Architecture", "Write path"],
   ["read-path", "Architecture", "Read and subscription path"],
   ["architecture-detail", "Architecture", "Architecture deep dive"],
+  ["latency", "Architecture", "Latency"],
   ["guarantees", "Architecture", "Guarantees and limits"],
   ["recovery", "Architecture", "Storage and recovery"],
   ["configuration", "Operations", "Configure the broker"],
+  ["sizing", "Operations", "Hardware sizing"],
   ["monitoring", "Operations", "Health and metrics"],
   ["incidents", "Operations", "Troubleshoot"],
   ["console", "Operations", "Operations console"],
@@ -113,6 +115,8 @@ const leads = {
   api: "Public items extracted from source. Each entry lists signature, parameters, returns, errors and an example.",
   "query-builders": "Each builder method below exists on TypeScript Query. Plan-based clients send the same fields as JSON.",
   "architecture-detail": "Implementation facts from this checkout. Numbers cite source constants or recorded tests.",
+  latency: "End-to-end delivery stages, recorded WSL2 percentiles, and what remains unmeasured.",
+  sizing: "Hardware profiles from recorded WSL2 measurements, memory-profile constants, and labeled estimates.",
 };
 
 const starters = {
@@ -147,21 +151,21 @@ function box(x, y, w, h, label) {
 function arrow(id, d, label, lx, ly) {
   return `<path d="${d}" fill="none" stroke="currentColor" marker-end="url(#${id}-arrow)"/>${label ? `<text x="${lx}" y="${ly}" text-anchor="middle" fill="currentColor" font-size="11">${html(label)}</text>` : ""}`;
 }
-function thumbBox(x, y, w, h) {
-  return `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="3" fill="none" stroke="currentColor"/>`;
+function thumbBox(x, y, w, h, label) {
+  return `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="3" fill="none" stroke="currentColor"/><text x="${x + w / 2}" y="${y + h / 2 + 3}" text-anchor="middle" fill="currentColor" font-size="10">${html(label)}</text>`;
 }
 function thumbArrow(d) {
   return `<path d="${d}" fill="none" stroke="currentColor"/>`;
 }
 const thumbs = {
-  "use-live-grid": `${thumbBox(8, 8, 40, 16)}${thumbBox(8, 48, 40, 16)}${thumbBox(86, 26, 52, 20)}${thumbBox(168, 6, 44, 14)}${thumbBox(168, 28, 44, 14)}${thumbBox(168, 50, 44, 14)}${thumbArrow("M48 16 H70 V36 H86")}${thumbArrow("M48 56 H70 V36 H86")}${thumbArrow("M138 32 H168")}${thumbArrow("M138 40 H168")}${thumbArrow("M138 44 H156 V57 H168")}`,
-  "use-replication": `${thumbBox(8, 10, 96, 52)}${thumbBox(116, 10, 96, 52)}${thumbBox(18, 28, 28, 14)}${thumbBox(54, 28, 36, 14)}${thumbBox(128, 28, 36, 14)}${thumbBox(172, 28, 28, 14)}${thumbArrow("M46 35 H54")}${thumbArrow("M90 35 H128")}${thumbArrow("M164 35 H172")}`,
-  "use-cache": `${thumbBox(8, 8, 40, 16)}${thumbBox(8, 48, 40, 16)}${thumbBox(86, 26, 52, 20)}${thumbBox(168, 8, 44, 16)}${thumbBox(168, 48, 44, 16)}${thumbArrow("M48 16 H70 V36 H86")}${thumbArrow("M48 56 H70 V36 H86")}${thumbArrow("M138 32 H156 V16 H168")}${thumbArrow("M138 40 H156 V56 H168")}`,
-  "use-dashboards": `${thumbBox(8, 6, 36, 12)}${thumbBox(8, 30, 36, 12)}${thumbBox(8, 54, 36, 12)}${thumbBox(86, 26, 52, 20)}${thumbBox(168, 6, 44, 12)}${thumbBox(168, 30, 44, 12)}${thumbBox(168, 54, 44, 12)}${thumbArrow("M44 12 H70 V36 H86")}${thumbArrow("M44 36 H86")}${thumbArrow("M44 60 H70 V36 H86")}${thumbArrow("M138 32 H156 V12 H168")}${thumbArrow("M138 36 H168")}${thumbArrow("M138 40 H156 V60 H168")}`,
-  "use-queues": `${thumbBox(8, 12, 44, 16)}${thumbBox(86, 24, 56, 24)}${thumbBox(168, 12, 44, 16)}${thumbBox(168, 44, 44, 16)}${thumbArrow("M52 20 H86")}${thumbArrow("M142 32 H168")}${thumbArrow("M168 52 H142")}`,
-  "use-config": `${thumbBox(8, 28, 44, 16)}${thumbBox(86, 16, 52, 20)}${thumbBox(86, 46, 52, 14)}${thumbBox(168, 8, 44, 16)}${thumbBox(168, 48, 44, 16)}${thumbArrow("M52 36 H86")}${thumbArrow("M112 36 V46")}${thumbArrow("M138 24 H156 V16 H168")}${thumbArrow("M138 30 H156 V56 H168")}`,
-  "use-replay": `${thumbBox(8, 12, 40, 16)}${thumbBox(86, 12, 48, 16)}${thumbBox(86, 44, 48, 16)}${thumbBox(168, 28, 44, 16)}${thumbArrow("M48 20 H86")}${thumbArrow("M110 28 V44")}${thumbArrow("M134 52 H156 V36 H168")}${thumbArrow("M134 20 H156 V32 H168")}`,
-  "use-collab": `${thumbBox(8, 8, 40, 16)}${thumbBox(8, 48, 40, 16)}${thumbBox(86, 26, 52, 20)}${thumbBox(168, 8, 44, 16)}${thumbBox(168, 48, 44, 16)}${thumbArrow("M48 16 H70 V36 H86")}${thumbArrow("M138 32 H156 V16 H168")}${thumbArrow("M168 56 H156 V40 H138")}${thumbArrow("M86 40 H70 V56 H48")}`,
+  "use-live-grid": `${thumbBox(8, 12, 70, 28, "Publisher")}${thumbBox(8, 80, 70, 28, "Publisher")}${thumbBox(140, 46, 80, 32, "Broker")}${thumbBox(276, 8, 76, 28, "Browser")}${thumbBox(276, 46, 76, 28, "Browser")}${thumbBox(276, 84, 76, 28, "Slow tab")}${thumbArrow("M78 26 H110 V62 H140")}${thumbArrow("M78 94 H110 V62 H140")}${thumbArrow("M220 54 H276")}${thumbArrow("M220 62 H276")}${thumbArrow("M220 70 H250 V98 H276")}`,
+  "use-replication": `${thumbBox(10, 18, 160, 84, "")}${thumbBox(190, 18, 160, 84, "")}${thumbBox(22, 46, 60, 28, "Primary")}${thumbBox(98, 46, 60, 28, "Journal")}${thumbBox(202, 46, 60, 28, "Replica")}${thumbBox(278, 46, 60, 28, "Journal")}${thumbArrow("M82 60 H98")}${thumbArrow("M158 60 H202")}${thumbArrow("M262 60 H278")}<text x="90" y="16" text-anchor="middle" fill="currentColor" font-size="10">Host A</text><text x="270" y="16" text-anchor="middle" fill="currentColor" font-size="10">Host B</text>`,
+  "use-cache": `${thumbBox(8, 12, 78, 28, "Service A")}${thumbBox(8, 80, 78, 28, "Service C")}${thumbBox(140, 46, 80, 32, "Broker")}${thumbBox(274, 12, 78, 28, "Service B")}${thumbBox(274, 80, 78, 28, "Service D")}${thumbArrow("M86 26 H112 V62 H140")}${thumbArrow("M86 94 H112 V62 H140")}${thumbArrow("M220 54 H248 V26 H274")}${thumbArrow("M220 70 H248 V94 H274")}`,
+  "use-dashboards": `${thumbBox(8, 8, 72, 24, "Device")}${thumbBox(8, 48, 72, 24, "Device")}${thumbBox(8, 88, 72, 24, "Collector")}${thumbBox(140, 46, 80, 32, "Topic")}${thumbBox(276, 8, 76, 24, "Dash")}${thumbBox(276, 48, 76, 24, "Dash")}${thumbBox(276, 88, 76, 24, "Metrics")}${thumbArrow("M80 20 H110 V62 H140")}${thumbArrow("M80 60 H140")}${thumbArrow("M80 100 H110 V62 H140")}${thumbArrow("M220 54 H248 V20 H276")}${thumbArrow("M220 62 H276")}${thumbArrow("M220 70 H248 V100 H276")}`,
+  "use-queues": `${thumbBox(8, 16, 78, 28, "Producer")}${thumbBox(140, 44, 84, 32, "Queue")}${thumbBox(276, 16, 76, 28, "Worker")}${thumbBox(276, 76, 76, 28, "Worker")}${thumbArrow("M86 30 H140")}${thumbArrow("M224 52 H276")}${thumbArrow("M276 90 H224")}`,
+  "use-config": `${thumbBox(8, 46, 78, 28, "Operator")}${thumbBox(140, 20, 84, 32, "Config")}${thumbBox(140, 72, 84, 28, "Journal")}${thumbBox(276, 12, 76, 28, "Process")}${thumbBox(276, 80, 76, 28, "Process")}${thumbArrow("M86 60 H140")}${thumbArrow("M182 52 V72")}${thumbArrow("M224 32 H250 V26 H276")}${thumbArrow("M224 44 H250 V94 H276")}`,
+  "use-replay": `${thumbBox(8, 16, 78, 28, "Publisher")}${thumbBox(140, 16, 80, 28, "Broker")}${thumbBox(140, 76, 80, 28, "Journal")}${thumbBox(276, 46, 76, 28, "Auditor")}${thumbArrow("M86 30 H140")}${thumbArrow("M180 44 V76")}${thumbArrow("M220 90 H250 V60 H276")}${thumbArrow("M220 30 H250 V52 H276")}`,
+  "use-collab": `${thumbBox(8, 12, 78, 28, "Client A")}${thumbBox(8, 80, 78, 28, "Client C")}${thumbBox(140, 46, 80, 32, "Topic")}${thumbBox(274, 12, 78, 28, "Client B")}${thumbBox(274, 80, 78, 28, "Client D")}${thumbArrow("M86 26 H112 V62 H140")}${thumbArrow("M220 54 H248 V26 H274")}${thumbArrow("M274 94 H248 V70 H220")}${thumbArrow("M140 70 H112 V94 H86")}`,
 };
 
 function pageShell(key, title, body, prev, next) {
@@ -176,8 +180,8 @@ function pageShell(key, title, body, prev, next) {
 }
 
 function useCase({ id, title, problem, diagram, topics, config, client, guarantees, scaling, limits }) {
-  return `${codebox(client.label, client.code)}
-<p class="lead">${html(problem)}</p>
+  return `<p class="lead">${html(problem)}</p>
+${codebox(client.label, client.code)}
 <h2 id="${id}-diagram">Deployment<a class="anchor" href="#${id}/${id}-diagram">#</a></h2>
 ${diagram}
 <h2 id="${id}-topics">Topic and key design<a class="anchor" href="#${id}/${id}-topics">#</a></h2>
@@ -191,7 +195,89 @@ ${guarantees}
 <h2 id="${id}-scaling">Scaling and failover<a class="anchor" href="#${id}/${id}-scaling">#</a></h2>
 ${scaling}
 <h2 id="${id}-limits">Limits<a class="anchor" href="#${id}/${id}-limits">#</a></h2>
-${limits}`;
+${limits}
+${suggestedHardware(id)}
+${latencyConsiderations(id)}`;
+}
+
+const profileFor = {
+  "use-live-grid": ["sizing-live-grid", "Live grid UI"],
+  "use-replication": ["sizing-replica", "Inter-host sync with a replica"],
+  "use-cache": ["sizing-cache", "Shared-state cache"],
+  "use-dashboards": ["sizing-dashboards", "High-rate dashboards and metrics"],
+  "use-queues": ["sizing-queue", "Work queue"],
+  "use-config": ["sizing-cache", "Shared-state cache"],
+  "use-replay": ["sizing-replay", "Event replay with a large journal"],
+  "use-collab": ["sizing-live-grid", "Live grid UI"],
+};
+
+function suggestedHardware(id) {
+  const [anchor, name] = profileFor[id];
+  return `<h2 id="${id}-hardware">Suggested hardware<a class="anchor" href="#${id}/${id}-hardware">#</a></h2>
+<p>Use the <a href="#sizing/${anchor}">${html(name)}</a> profile on <a href="#sizing">Hardware sizing</a>. Figures there are either recorded on the WSL2 host or labeled Estimate.</p>`;
+}
+
+const latencyFor = {
+  "use-live-grid": {
+    budget: "Publish-to-subscriber delivery p99, and snapshot time to SNAPSHOT_END.",
+    contributors: "Filter evaluation, snapshot scan, fan-out, and slow-tab conflation.",
+    tune: `<code>SUBSCRIBE.slowClient</code> <code>conflate</code> drops intermediate values. <code>--memory-profile desktop-8g</code> raises <code>delivery_queue_capacity</code> to 65,536.`,
+    monitor: `<code>slow_clients</code>, <code>snapshot_overruns</code>, <code>gauges.activeSubscribers</code>`,
+  },
+  "use-replication": {
+    budget: "Replica apply lag after a primary commit. No cross-host latency figure is recorded.",
+    contributors: "Async shipping lag, or <code>--replication-sync-ack</code> wait up to <code>--replication-sync-timeout-ms</code> (default 1000).",
+    tune: `<code>--replicate-from</code>, <code>--replication-sync-ack</code>, <code>--replica-stall-after-ms</code> (default 5000). Sync-ack waits for a replica journal write; remote fsync can still be pending.`,
+    monitor: `<code>gauges.replicaLagEntries</code>, <code>gauges.replicaLagBytes</code>, <code>GET /readyz</code> <code>replication.replicasStalled</code>`,
+  },
+  "use-cache": {
+    budget: "GET or snapshot time, then live UPSERT delivery p99.",
+    contributors: "Topic-owner commit and fan-out. Volatile mode skips journal fsync.",
+    tune: `<code>--memory-profile desktop-8g</code>. Add <code>--data-dir</code> only if the cache must survive restart; journaled writes use WRITTEN receipts.`,
+    monitor: `<code>committed</code>, <code>gauges.sowRowCount</code>, <code>slow_clients</code>`,
+  },
+  "use-dashboards": {
+    budget: "Delivery p99 at the offered write rate. The recorded 200,000 writes/s run is the closest published point.",
+    contributors: "Fan-out to each filtered dashboard, plus conflation if a browser falls behind.",
+    tune: `<code>SUBSCRIBE.slowClient</code> and <code>VOLTS_SLOW_CLIENT_POLICY</code>. Conflation lowers update count and can skip intermediate samples.`,
+    monitor: `<code>committed</code>, <code>transmitted</code>, <code>slow_clients</code>`,
+  },
+  "use-queues": {
+    budget: "Enqueue-to-claim time. No queue latency percentile is recorded in this checkout.",
+    contributors: "Lease claim, handler time, and journal writes. Named queues require <code>--data-dir</code>.",
+    tune: `<code>--work-queues</code>, <code>--auth-file</code>, <code>--data-dir</code>. A restart invalidates prior leases.`,
+    monitor: `<code>GET /admin/v1/queues</code>, <code>committed</code>, <code>gauges.walBytes</code>`,
+  },
+  "use-config": {
+    budget: "Publish-to-subscriber delivery for a flag change. No separate config-path percentile is recorded.",
+    contributors: "Commit, optional journal append, and one subscription per process.",
+    tune: `<code>--data-dir</code> if flags must survive restart. <code>expectedVersion</code> rejects a stale write and does not add a measured latency budget.`,
+    monitor: `<code>committed</code>, <code>rejected</code>, <code>gauges.activeSubscribers</code>`,
+  },
+  "use-replay": {
+    budget: "Replay catch-up rate after a saved offset. Snapshot time if the cursor expired.",
+    contributors: "Journal read, checkpoint load, and catch-up hold. Volatile history disappears on restart.",
+    tune: `<code>--data-dir</code>, <code>--exact-history</code>, <code>--checkpoint-interval-secs</code>, <code>--checkpoint-every-commits</code>, <code>--checkpoint-retain</code>.`,
+    monitor: `<code>gauges.walBytes</code>, <code>checkpoints</code>, <code>retention_floor</code>, <code>snapshot_overruns</code>`,
+  },
+  "use-collab": {
+    budget: "Publish-to-other-client delivery p99. No collaborative-session percentile is recorded.",
+    contributors: "Per-key commit and fan-out to every room subscriber.",
+    tune: `<code>SUBSCRIBE.slowClient</code>. Last write wins unless the client sends <code>expectedVersion</code>.`,
+    monitor: `<code>committed</code>, <code>slow_clients</code>, <code>gauges.activeSubscribers</code>`,
+  },
+};
+
+function latencyConsiderations(id) {
+  const item = latencyFor[id];
+  return `<h2 id="${id}-latency">Latency considerations<a class="anchor" href="#${id}/${id}-latency">#</a></h2>
+<div class="tablewrap"><table><thead><tr><th>Item</th><th>Detail</th></tr></thead><tbody>
+<tr><td>Budget</td><td>${item.budget}</td></tr>
+<tr><td>Main contributors</td><td>${item.contributors}</td></tr>
+<tr><td>Settings</td><td>${item.tune}</td></tr>
+<tr><td>Monitor</td><td>${item.monitor}. See <a href="#monitoring">Health and metrics</a>.</td></tr>
+</tbody></table></div>
+<p>Stage notes and recorded percentiles: <a href="#latency">Latency</a>.</p>`;
 }
 
 const tsPubSub = `import { VoltsSession } from "./clients/typescript/dist/index.js";
@@ -378,10 +464,11 @@ for (let i = 0; i < pageStarts.length; i++) {
 function retitle(chunk, key, title) {
   chunk = chunk.replace(/<h1 tabindex="-1">[^<]*<\/h1>/, `<h1 tabindex="-1">${html(title)}</h1>`);
   if (leads[key]) chunk = chunk.replace(/<p class="lead">[\s\S]*?<\/p>/, `<p class="lead">${html(leads[key])}</p>`);
-  if (starters[key] && !chunk.includes('class="codebox"')) {
-    chunk = chunk.replace(/<h1 tabindex="-1">[^<]*<\/h1>/, (h) => `${h}\n${codebox(starters[key][0], starters[key][1])}`);
-  } else if (starters[key]) {
-    chunk = chunk.replace(/<h1 tabindex="-1">[^<]*<\/h1>/, (h) => `${h}\n${codebox(starters[key][0], starters[key][1])}`);
+  if (starters[key]) {
+    const starter = codebox(starters[key][0], starters[key][1]);
+    const escaped = starter.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    chunk = chunk.replace(new RegExp(`(?:${escaped}\\n?)+`, "g"), "");
+    chunk = chunk.replace(/<h1 tabindex="-1">[^<]*<\/h1>/, (h) => `${h}\n${starter}`);
   }
   const prose = chunk.match(/<div class="prose">([\s\S]*?)<div class="pager">/);
   if (prose) {
@@ -474,9 +561,139 @@ ${codebox("Shell", "./examples/run typescript query")}
 <p><code>Topic.join</code>, <code>Topic.aggregate</code>, <code>Topic.window</code> and admin <code>POST /admin/v1/sql</code> are documented on <a href="#views">Views, joins and SQL Studio</a>.</p>
 <h2 id="qb-other">Other clients<a class="anchor" href="#query-builders/qb-other">#</a></h2>
 <p>Python <code>Topic.pages</code>, Rust <code>Topic::query</code>, Go <code>Query.Pages</code>, Java <code>Topic.query</code> and C# <code>PagesAsync</code> take a plan object. They are not fluent builders.</p>`,
+  sizing: `${codebox("Shell", `cargo build --release --locked -p volts-broker --bin volts-broker --bin volts_stress_bench
+target/release/volts_stress_bench --quick`)}
+<p class="lead">Hardware profiles from recorded WSL2 measurements, memory-profile constants, and labeled estimates.</p>
+<h2 id="sizing-host">Recorded host<a class="anchor" href="#sizing/sizing-host">#</a></h2>
+<div class="tablewrap"><table><thead><tr><th>Item</th><th>Recorded value</th><th>Source</th></tr></thead><tbody>
+<tr><td>Host</td><td>Intel Core i9-13900KF, 32 GiB RAM, NVMe, WSL2</td><td><a href="https://github.com/etaubman/volts/blob/main/docs/operations/wsl2-performance.md">docs/operations/wsl2-performance.md</a></td></tr>
+<tr><td>Guest CPUs</td><td>28 logical CPUs in 14 pairs</td><td><a href="#configuration/hardware">Tune for your hardware</a></td></tr>
+<tr><td>Broker workers in the sustained run</td><td>5</td><td><a href="https://github.com/etaubman/volts/blob/main/docs/operations/subscriber-scaling.md">subscriber-scaling.md</a></td></tr>
+<tr><td>Memory profile in that run</td><td><code>desktop-8g</code></td><td>same WSL2 note</td></tr>
+</tbody></table></div>
+<p>Published numbers come from WSL2 on that single desktop. On bare metal or a cloud instance, virtualized disk and fsync cost, NIC latency, CPU frequency and noisy neighbors can change the result. Those effects are not measured in this checkout.</p>
+<h2 id="sizing-method">Method<a class="anchor" href="#sizing/sizing-method">#</a></h2>
+<div class="tablewrap"><table><thead><tr><th>Quantity</th><th>Formula or recorded value</th><th>Kind</th></tr></thead><tbody>
+<tr><td>Messages per second</td><td>Volatile 1 reader 1,004,045 writes/s; journaled 1 reader 541,729 writes/s; 10 readers at 200,000 writes/s scheduled</td><td>Measured. <a href="#performance/scorecard">WSL2 scorecard</a></td></tr>
+<tr><td>Latency</td><td>Delivery p99 124 µs with 1 reader and 256 µs with 10 readers at 200,000 writes/s</td><td>Measured. <a href="#performance/scaling">Subscriber scaling</a></td></tr>
+<tr><td>Bytes per key</td><td><code>BYTES_PER_RETENTION_ENTRY = 512</code> estimated bytes per retained oracle row</td><td>Code constant. <code>crates/volts-model/src/memory_profile.rs</code></td></tr>
+<tr><td>RAM</td><td>RAM ≈ keys × 512 + subscribers × <code>delivery_queue_capacity</code> × frame bytes + snapshot catch-up</td><td>Estimate. Measure <code>gauges.processRssBytes</code> on <code>GET /metrics</code></td></tr>
+<tr><td>Journal growth</td><td>bytes/write = 8 + encoded record payload. Segment header is 48 bytes. Keep <code>--checkpoint-retain</code> checkpoints and sealed segments until compaction</td><td>Format from <a href="#architecture-detail/arch-journal">Journal, checkpoints, compaction</a>. Bytes per write for the published run are not recorded</td></tr>
+<tr><td>Disk IOPS</td><td>No IOPS figure is recorded. The host disk was NVMe</td><td>Unmeasured. Run the journaled scorecard cases on the target disk</td></tr>
+<tr><td>Network</td><td>Published runs used WSL2 loopback. No NIC bandwidth figure is recorded</td><td>Unmeasured. Run <code>volts_stress_bench</code> on the target network</td></tr>
+<tr><td>File descriptors</td><td>No nofile or ulimit setting is documented in this checkout</td><td>Unmeasured</td></tr>
+</tbody></table></div>
+<p><code>ci_defaults()</code> budget is 512 MiB, 8,192 retained entries, 256 queue slots, 64 MiB snapshot catch-up. <code>desktop_8g()</code> budget is 8,192 MiB, 2,000,000 retained entries, 65,536 queue slots, 512 MiB snapshot catch-up. Source: <a href="https://github.com/etaubman/volts/blob/main/docs/CONFIG_REFERENCE.md">docs/CONFIG_REFERENCE.md</a>.</p>
+<p><a href="https://github.com/etaubman/volts/blob/main/docs/REQUIREMENTS.md">docs/REQUIREMENTS.md</a> gives a requirements calculation, not a measurement: a 512-byte payload at 10,000/s is 442.368 GB of raw payload per 24 hours.</p>
+<h2 id="sizing-dev">Dev laptop<a class="anchor" href="#sizing/sizing-dev">#</a></h2>
+<div class="tablewrap"><table><thead><tr><th>Item</th><th>Value</th></tr></thead><tbody>
+<tr><td>CPU</td><td>Estimate. No laptop measurement is recorded. Start with the default worker count and run <code>volts_stress_bench --quick</code>.</td></tr>
+<tr><td>RAM</td><td>Use <code>ci_defaults</code> 512 MiB budget unless the process RSS exceeds it. Estimate from the RAM formula above.</td></tr>
+<tr><td>Disk</td><td>Volatile mode needs no journal disk. Journaled mode: no IOPS figure is recorded.</td></tr>
+<tr><td>Network</td><td>Loopback is enough for a local broker. No bandwidth figure is recorded.</td></tr>
+<tr><td>Memory profile</td><td>Default CLI profile, or <code>ci_defaults</code> limits when no <code>desktop-8g</code> preset is selected.</td></tr>
+<tr><td>Flags</td><td><code>--ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100</code></td></tr>
+</tbody></table></div>
+<h2 id="sizing-live-grid">Live grid UI<a class="anchor" href="#sizing/sizing-live-grid">#</a></h2>
+<div class="tablewrap"><table><thead><tr><th>Item</th><th>Value</th></tr></thead><tbody>
+<tr><td>CPU</td><td>Recorded run used 5 broker workers. Broker CPU was 370% at 1 subscriber and 436% at 10 subscribers. Estimate any other core count by repeating the scaling recipe.</td></tr>
+<tr><td>RAM</td><td>Estimate: keys × 512 + subscribers × queue slots × frame bytes. <code>desktop-8g</code> sets 65,536 queue slots.</td></tr>
+<tr><td>Disk</td><td>Volatile unless the grid must survive restart. No IOPS figure is recorded.</td></tr>
+<tr><td>Network</td><td>Recorded path was loopback. Estimate egress ≈ writes/s × subscribers × frame bytes, then measure.</td></tr>
+<tr><td>Memory profile</td><td><code>desktop-8g</code></td></tr>
+<tr><td>Flags</td><td><code>--memory-profile desktop-8g</code>. Add <code>--data-dir</code> only for a durable grid.</td></tr>
+</tbody></table></div>
+<h2 id="sizing-replica">Inter-host sync with a replica<a class="anchor" href="#sizing/sizing-replica">#</a></h2>
+<div class="tablewrap"><table><thead><tr><th>Item</th><th>Value</th></tr></thead><tbody>
+<tr><td>CPU</td><td>Estimate. No two-host CPU measurement is recorded.</td></tr>
+<tr><td>RAM</td><td>Estimate each host with the same RAM formula. Replica lag bytes are reported as <code>gauges.replicaLagBytes</code>.</td></tr>
+<tr><td>Disk</td><td>Both hosts need <code>--data-dir</code>. No replica disk IOPS figure is recorded.</td></tr>
+<tr><td>Network</td><td>No cross-host bandwidth or latency figure is recorded. Cross-host HA is not qualified in the v0.1.4 notes.</td></tr>
+<tr><td>Memory profile</td><td><code>desktop-8g</code> on the recorded single-host runs. Replica runs should use the same profile until measured otherwise.</td></tr>
+<tr><td>Flags</td><td>Primary: <code>--data-dir</code>. Replica: <code>--data-dir</code> and <code>--replicate-from</code>. Optional <code>--replication-sync-ack</code>.</td></tr>
+</tbody></table></div>
+<h2 id="sizing-cache">Shared-state cache<a class="anchor" href="#sizing/sizing-cache">#</a></h2>
+<div class="tablewrap"><table><thead><tr><th>Item</th><th>Value</th></tr></thead><tbody>
+<tr><td>CPU</td><td>Estimate from the volatile scorecard: 1,004,045 writes/s with one reader on the recorded host.</td></tr>
+<tr><td>RAM</td><td>Estimate: keys × 512. Add journal retention only if <code>--data-dir</code> is set.</td></tr>
+<tr><td>Disk</td><td>None for a volatile cache. Durable cache: no IOPS figure is recorded.</td></tr>
+<tr><td>Network</td><td>No service-to-service bandwidth figure is recorded.</td></tr>
+<tr><td>Memory profile</td><td><code>desktop-8g</code> for the recorded desktop runs; default profile for a small cache.</td></tr>
+<tr><td>Flags</td><td><code>--memory-profile desktop-8g</code>. Add <code>--data-dir</code> to persist.</td></tr>
+</tbody></table></div>
+<h2 id="sizing-dashboards">High-rate dashboards and metrics<a class="anchor" href="#sizing/sizing-dashboards">#</a></h2>
+<div class="tablewrap"><table><thead><tr><th>Item</th><th>Value</th></tr></thead><tbody>
+<tr><td>CPU</td><td>Recorded: 200,000 writes/s with 10 readers, broker CPU 436%. Five broker workers.</td></tr>
+<tr><td>RAM</td><td>Estimate with the RAM formula. Ten readers were the largest published subscriber count.</td></tr>
+<tr><td>Disk</td><td>Volatile in the latency run. Journaled 10-reader throughput was 409,338 writes/s. No IOPS figure is recorded.</td></tr>
+<tr><td>Network</td><td>2,000,000 deliveries/s across ten readers on loopback. No NIC figure is recorded.</td></tr>
+<tr><td>Memory profile</td><td><code>desktop-8g</code></td></tr>
+<tr><td>Flags</td><td><code>--memory-profile desktop-8g</code>. Use <code>SUBSCRIBE.slowClient</code> for slow dashboards.</td></tr>
+</tbody></table></div>
+<h2 id="sizing-queue">Work queue<a class="anchor" href="#sizing/sizing-queue">#</a></h2>
+<div class="tablewrap"><table><thead><tr><th>Item</th><th>Value</th></tr></thead><tbody>
+<tr><td>CPU</td><td>Estimate. No named-queue throughput measurement is recorded.</td></tr>
+<tr><td>RAM</td><td>Estimate from queue depth × payload size. Measure <code>gauges.processRssBytes</code>.</td></tr>
+<tr><td>Disk</td><td>Named queues require <code>--data-dir</code>. No queue IOPS figure is recorded.</td></tr>
+<tr><td>Network</td><td>No queue bandwidth figure is recorded.</td></tr>
+<tr><td>Memory profile</td><td><code>desktop-8g</code> if the host matches the recorded desktop; otherwise measure.</td></tr>
+<tr><td>Flags</td><td><code>--data-dir</code>, <code>--auth-file</code>, <code>--work-queues</code>.</td></tr>
+</tbody></table></div>
+<h2 id="sizing-replay">Event replay with a large journal<a class="anchor" href="#sizing/sizing-replay">#</a></h2>
+<div class="tablewrap"><table><thead><tr><th>Item</th><th>Value</th></tr></thead><tbody>
+<tr><td>CPU</td><td>Recorded memory replay 6,008,043 messages/s, or 1,609,616/s with client validation.</td></tr>
+<tr><td>RAM</td><td>Estimate: retained keys × 512 plus catch-up. <code>desktop-8g</code> snapshot catch-up is 512 MiB.</td></tr>
+<tr><td>Disk</td><td>Journal bytes ≈ writes × (8 + payload) plus retained checkpoints. No IOPS figure is recorded. Defaults: <code>--checkpoint-interval-secs 30</code>, <code>--checkpoint-every-commits 5000</code>, <code>--checkpoint-retain 2</code>.</td></tr>
+<tr><td>Network</td><td>Replay delivery rate above is loopback. No WAN figure is recorded.</td></tr>
+<tr><td>Memory profile</td><td><code>desktop-8g</code></td></tr>
+<tr><td>Flags</td><td><code>--data-dir</code>, <code>--exact-history</code>, checkpoint flags above.</td></tr>
+</tbody></table></div>
+<h2 id="sizing-measure">Measure your own workload<a class="anchor" href="#sizing/sizing-measure">#</a></h2>
+<ol>
+<li>Build the broker and stress client.</li>
+<li>Run a quick smoke test, then the scenario that matches the profile.</li>
+<li>Record host, memory profile, receipt level, payload size, subscriber count and <code>gauges.processRssBytes</code>.</li>
+<li>Repeat the journaled cases on the target disk before choosing IOPS or capacity.</li>
+</ol>
+${codebox("Shell", `cargo build --release --locked -p volts-broker --bin volts-broker --bin volts_stress_bench
+target/release/volts_stress_bench --quick
+target/release/volts_stress_bench --scenarios 'ramp*' --memory-profile desktop-8g --json target/stress.json
+target/release/volts_stress_bench --scenarios 'payload*' --json target/payload.json
+target/release/volts_stress_bench --scenarios 'fanout*' --json target/fanout.json
+python3 -B scripts/roadmap_bench.py --base "$BASELINE_BROKER" --candidate target/release/volts-broker --client target/release/volts_stress_bench --out sizing-run --seconds 30 --rounds 3 --cases v10 j10 p1 p10 replay`)}
+<p>Commands come from <a href="https://github.com/etaubman/volts/blob/main/docs/PERFORMANCE_BENCHMARKS.md">docs/PERFORMANCE_BENCHMARKS.md</a> and <a href="https://github.com/etaubman/volts/blob/main/docs/operations/subscriber-scaling.md">subscriber-scaling.md</a>. <code>roadmap_bench.py</code> paired mode also expects <code>--base</code>.</p>`,
+  latency: `${codebox("Shell", `cargo build --release --locked -p volts-broker --bin volts-broker --bin volts_stress_bench
+target/release/volts_stress_bench --scenarios 'ramp.volatile.1sub' --subs 1 --modes volatile --steps 10000,200000 --step-secs 30`)}
+<p class="lead">End-to-end delivery stages, recorded WSL2 percentiles, and what remains unmeasured.</p>
+<h2 id="latency-host">Recorded method<a class="anchor" href="#latency/latency-host">#</a></h2>
+<p>Latency starts at the scheduled send time and ends at subscriber receipt. The published run used four publishers, one volatile topic, WSL2 loopback, and an i9-13900KF host. See <a href="#performance/scaling">Subscriber scaling</a>.</p>
+<div class="tablewrap"><table><thead><tr><th>Subscribers</th><th>Median p99</th><th>Median worst p99.9</th></tr></thead><tbody>
+<tr><td>1</td><td>124 µs</td><td>236 µs</td></tr>
+<tr><td>10</td><td>256 µs</td><td>392 µs</td></tr>
+</tbody></table></div>
+<p>No desk-soak p50/p99 is recorded in this checkout. The 24-hour soak was not run. Console p50/p99 values are derived from mean queue delay and are not measured percentiles. See <a href="#monitoring">Health and metrics</a>.</p>
+<h2 id="latency-stages">Path stages<a class="anchor" href="#latency/latency-stages">#</a></h2>
+<div class="tablewrap"><table><thead><tr><th>Stage</th><th>What is recorded</th></tr></thead><tbody>
+<tr><td>Client encode</td><td>Estimate. No encode-only percentile is published. Measure with <code>volts_stress_bench --scenarios 'payload*'</code>.</td></tr>
+<tr><td>Network hop</td><td>Published runs used WSL2 loopback. WAN hop time is not recorded.</td></tr>
+<tr><td>Session validation</td><td>Estimate. No isolated validation percentile is published.</td></tr>
+<tr><td>Topic owner commit</td><td>Included in the end-to-end p99 above. Raw publish throughput was 1,019,361 writes/s with 0 readers.</td></tr>
+<tr><td>Journal append and fsync</td><td>Journaled 1-reader throughput was 541,729 writes/s with WRITTEN receipts and background sync. Volatile 1-reader throughput was 1,004,045 writes/s. No fsync p99 is published. A strict DURABLE receipt requires a completed sync.</td></tr>
+<tr><td>Replication ack</td><td>Async replication is the default. <code>--replication-sync-ack</code> waits up to <code>--replication-sync-timeout-ms</code> (default 1000) for one replica journal write. No sync-versus-async latency figure is published.</td></tr>
+<tr><td>Fan-out</td><td>Ten readers at 200,000 writes/s delivered 2,000,000 updates/s. Median p99 rose from 124 µs to 256 µs.</td></tr>
+<tr><td>Conflation</td><td>A conflated subscriber can skip intermediate values. No conflation latency percentile is published.</td></tr>
+<tr><td>Backpressure</td><td>The publisher window sweep cut median p99 from 93.478 ms at limit 2,048 to 7.393 ms at limit 128. That archive is a separate Windows run. See <a href="#performance">Performance</a>.</td></tr>
+<tr><td>Subscriber decode</td><td>Replay with client validation was 1,609,616 messages/s, versus 6,008,043/s through the end marker. That is throughput, not a decode percentile.</td></tr>
+</tbody></table></div>
+<h2 id="latency-scale">Document size and subscriber count<a class="anchor" href="#latency/latency-scale">#</a></h2>
+<div class="tablewrap"><table><thead><tr><th>Factor</th><th>Recorded result</th></tr></thead><tbody>
+<tr><td>Subscriber count 1 to 10</td><td>Median p99 rose from 124 µs to 256 µs. Counts 3, 6, 7 and 9 were not measured. Do not infer beyond 10 from that budget.</td></tr>
+<tr><td>Document size</td><td>The stress client has <code>payload.256b</code>, <code>payload.1kb</code>, <code>payload.4kb</code> and <code>payload.16kb</code>. No payload-size latency table is published in this checkout. Run <code>target/release/volts_stress_bench --scenarios 'payload*'</code>.</td></tr>
+</tbody></table></div>
+<p>Measure a new path with the command at the top of this page, then read worst-reader p99 from the JSON report.</p>`,
   "use-cases": `<p class="lead">Each page is a deployment pattern with real flags, client calls and limits.</p>
 <h2 id="use-cases-index">Patterns<a class="anchor" href="#use-cases/use-cases-index">#</a></h2>
-<div class="use-grid">${Object.entries(useCases).map(([id, item]) => `<a class="use-card" href="#${id}"><svg class="use-thumb-svg" role="img" aria-label="${html(item.title)} topology" viewBox="0 0 220 72" width="220" height="72">${thumbs[id]}</svg><strong>${html(item.title)}</strong><span>${html(item.problem)}</span></a>`).join("")}</div>`,
+<div class="use-grid">${Object.entries(useCases).map(([id, item]) => `<a class="use-card" href="#${id}"><svg class="use-thumb-svg" role="img" aria-label="${html(item.title)} topology" viewBox="0 0 360 120" width="360" height="120">${thumbs[id]}</svg><strong>${html(item.title)}</strong><span>${html(item.problem)}</span></a>`).join("")}</div>`,
 };
 
 for (const [key, , title] of chapters) {

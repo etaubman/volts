@@ -1,9 +1,6 @@
 //! Local lease, nack, stale ack and duplicate ack on an in-process work queue.
 
-use volts_storage::{
-    queue::QueueItem,
-    AckOutcome, WorkQueue, WorkQueueConfig,
-};
+use volts_storage::{queue::QueueItem, AckOutcome, WorkQueue, WorkQueueConfig};
 
 fn main() {
     let mut queue = WorkQueue::new(WorkQueueConfig::default());

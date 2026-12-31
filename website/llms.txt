@@ -54,9 +54,11 @@ This is the developer guide for Volts v0.1.4, published at https://volts.ethanta
 - [Write path](https://volts.ethantaubman.com/#write-path): A publish is checked on the session, ordered by the topic owner, and acknowledged with a receipt.
 - [Read and subscription path](https://volts.ethantaubman.com/#read-path): A snapshot records a cut, then later changes follow on the same subscription.
 - [Architecture deep dive](https://volts.ethantaubman.com/#architecture-detail): Implementation facts from this checkout. Numbers cite source constants or recorded tests.
+- [Latency](https://volts.ethantaubman.com/#latency): End-to-end delivery stages, recorded WSL2 percentiles, and what remains unmeasured.
 - [Guarantees and limits](https://volts.ethantaubman.com/#guarantees): This matrix lists documented contracts, observed local results, and features that remain opt-in.
 - [Storage and recovery](https://volts.ethantaubman.com/#recovery): Restart recovery, subscriber reconnect and replica promotion use different positions.
 - [Configure the broker](https://volts.ethantaubman.com/#configuration): Set bind addresses, storage mode and readiness checks.
+- [Hardware sizing](https://volts.ethantaubman.com/#sizing): Hardware profiles from recorded WSL2 measurements, memory-profile constants, and labeled estimates.
 - [Health and metrics](https://volts.ethantaubman.com/#monitoring): Check probes, topic offsets, current rows and subscriber queues.
 - [Troubleshoot](https://volts.ethantaubman.com/#incidents): Compare the receipt, topic row and subscriber frame, then retest the first divergence.
 - [Operations console](https://volts.ethantaubman.com/#console): The console reads the client WebSocket and the admin HTTP listener.

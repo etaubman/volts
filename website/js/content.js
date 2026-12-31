@@ -205,6 +205,11 @@ window.VOLTS_CONTENT = {
           "terminal",
           "Architecture deep dive"
       ],
+      "latency": [
+          "Architecture",
+          "terminal",
+          "Latency"
+      ],
       "guarantees": [
           "Architecture",
           "terminal",
@@ -219,6 +224,11 @@ window.VOLTS_CONTENT = {
           "Operations",
           "terminal",
           "Configure the broker"
+      ],
+      "sizing": [
+          "Operations",
+          "terminal",
+          "Hardware sizing"
       ],
       "monitoring": [
           "Operations",
