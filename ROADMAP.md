@@ -6,7 +6,7 @@ That cadence targets low-latency, high-throughput primitives for real-time tradi
 
 Browse the same roadmap on the [user guide](https://volts.ethantaubman.com/#roadmap).
 
-## Shipped releases (`v0.1.0` – `v0.1.3`)
+## Shipped releases (`v0.1.0` – `v0.1.4`)
 
 ### v0.1.0
 
@@ -40,13 +40,11 @@ Additional verified result: 96–97% wire reduction on 30–40 user Trading Floo
 
 Raft/cluster joint-consensus hardening; Python and multi-language binding hardening; public roadmap; documentation site fixes.
 
-## Upcoming weekly releases (`v0.1.4` → `v0.2.0`)
+### v0.1.4 — 31 Dec 2026
 
-### v0.1.4 — Throughput, negotiated application APIs, and harness diagnostics
+Broker throughput and subscriber-scaling work already on `main`, opt-in negotiated application APIs, paced-driver diagnostics, and checkpoint crash-consistency fixes. Transactions, named queues, query indexes, exact history, topic manifests, and read-field allowlists stay off unless an operator enables them. Existing `flux.json.v1` sessions keep the previous publish, subscribe, replay, and receipt path unless the client offers `dx_extensions_v1` and the matching capability. The first transaction is a one-way journal upgrade. See [docs/releases/v0.1.4.md](docs/releases/v0.1.4.md).
 
-Broker throughput and subscriber-scaling work, opt-in negotiated application APIs, paced-driver diagnostics, and checkpoint crash-consistency fixes. Transactions, named queues, query indexes, and exact history stay off unless an operator enables them. See [docs/releases/v0.1.4.md](docs/releases/v0.1.4.md).
-
-The December 2026 WSL2 scorecard on an i9-13900KF is the last published measurement set ([details](docs/operations/wsl2-performance.md)). The owner-hardware paired comparison for this candidate did not pass the formal gate. See [docs/releases/v0.1.4.md](docs/releases/v0.1.4.md).
+The December 2026 WSL2 scorecard on an i9-13900KF is the last published measurement set ([details](docs/operations/wsl2-performance.md)). The owner-hardware paired comparison for this release did not pass the formal gate. The 500-user desk screen is not qualified. No 24-hour soak was run.
 
 | Scenario | Target (Next) | Measured (WSL2) |
 | --- | --- | --- |
@@ -60,6 +58,8 @@ The December 2026 WSL2 scorecard on an i9-13900KF is the last published measurem
 | Memory replay | 2.5M/s | 6.0M/s |
 
 Reproducible paired-round benchmark harnesses ship in `scripts/roadmap_bench.py`, `scripts/roadmap_scale.py`, and `scripts/paired-bench.mjs`.
+
+## Upcoming weekly releases (`v0.1.5` → `v0.2.0`)
 
 ### v0.1.5 — Live view-server and desktop primitives
 
