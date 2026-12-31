@@ -331,5 +331,5 @@ jobs:
           node scripts/verify-api-examples.mjs
           python3 scripts/check-python-api-snippets.py
           node scripts/check-cli-args.mjs
-          python3 scripts/check-api-audit.py
+          node scripts/check-api-audit.mjs
           node scripts/check-api-evidence.mjs

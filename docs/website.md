@@ -49,7 +49,7 @@ node scripts/test-website.mjs
 cargo build --locked -p volts-broker --bin volts-broker -p volts-cli --bin volts-cli
 node scripts/check-cli-args.mjs
 python3 scripts/check-guide-recipes.py
-python3 scripts/check-api-audit.py
+node scripts/check-api-audit.mjs
 node scripts/check-api-evidence.mjs
 ```
 
