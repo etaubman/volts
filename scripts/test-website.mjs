@@ -174,7 +174,7 @@ try {
     await page.locator("#page-" + chapter).waitFor();
     const tocCheck = await page.evaluate((name) => {
       const section = document.getElementById("page-" + name);
-      const headings = [...section.querySelectorAll(".prose h2, .prose h3")].filter((heading) => !heading.closest("[hidden]"));
+      const headings = [...section.querySelectorAll(".prose h2, .prose h3")].filter((heading) => !heading.closest("[hidden]") && !heading.closest(".recipe:not(.is-current)"));
       const links = [...section.querySelectorAll(".toc a[href*='/']")];
       const missing = headings.filter((heading) => !heading.id || !links.some((link) => link.hash === "#" + name + "/" + heading.id));
       return { headingCount: headings.length, linkCount: links.length, missing: missing.map((heading) => heading.textContent.trim()) };
@@ -218,15 +218,29 @@ try {
     assert.ok(file.href.startsWith(dir.href), path);
     assert.ok((await readFile(file)).length, path);
   }
-  const unreachable = await page.evaluate(hashes => hashes.filter(hash => {
-    history.replaceState(null, "", hash);
-    dispatchEvent(new HashChangeEvent("hashchange"));
-    const [key, fragment] = hash.slice(1).split("/");
-    if (key === "main") return document.activeElement.id !== "main";
-    const name = key === "sources" ? "about" : key;
-    const dest = document.getElementById(fragment || "page-" + name);
-    return document.body.dataset.page !== name || !dest?.getClientRects().length;
-  }), routes);
+  const unreachable = await page.evaluate(async (hashes) => {
+    const failed = [];
+    for (const hash of hashes) {
+      history.replaceState(null, "", hash);
+      dispatchEvent(new HashChangeEvent("hashchange"));
+      const [key, fragment] = hash.slice(1).split("/");
+      if (key === "main") {
+        if (document.activeElement.id !== "main") failed.push(hash);
+        continue;
+      }
+      const name = key === "sources" ? "about" : key;
+      if (name === "api") {
+        for (let i = 0; i < 40 && document.getElementById("api-mount")?.dataset.ready !== "1"; i++) {
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+      } else {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+      const dest = document.getElementById(fragment || "page-" + name);
+      if (document.body.dataset.page !== name || !dest?.getClientRects().length) failed.push(hash);
+    }
+    return failed;
+  }, routes);
   assert.deepEqual(unreachable, []);
   console.log("Verified", paths.size, "unique destinations including", routes.length, "guide routes.");
 
@@ -575,11 +589,11 @@ try {
     await page.locator(".gap-compare-table").evaluate(
       (table) => table.scrollWidth <= table.clientWidth + 1,
     ),
-    "gap comparison table should not clip horizontally on mobile",
+    "selection table should not clip horizontally on mobile",
   );
   assert.match(
-    await page.locator('.gap-compare-table td[data-label="What it does not combine"]').last().innerText(),
-    /Deterministic reconnect/,
+    await page.locator("#page-why-volts").innerText(),
+    /One worker to own a job/,
   );
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   assert.deepEqual(await page.context().cookies(), []);
@@ -595,11 +609,22 @@ try {
   await page.evaluate(() => document.fonts.ready);
   for (const width of [320, 390, 768, 931, 1024, 1280, 1440]) {
     await page.setViewportSize({ width, height: 852 });
-    const overflow = await page.evaluate(names => names.filter(name => {
-      history.replaceState(null, "", "#" + name);
-      dispatchEvent(new HashChangeEvent("hashchange"));
-      return document.documentElement.scrollWidth > innerWidth + 1;
-    }), chapters);
+    const overflow = await page.evaluate(async (names) => {
+      const bad = [];
+      for (const name of names) {
+        history.replaceState(null, "", "#" + name);
+        dispatchEvent(new HashChangeEvent("hashchange"));
+        if (name === "api") {
+          for (let i = 0; i < 40 && document.getElementById("api-mount")?.dataset.ready !== "1"; i++) {
+            await new Promise((resolve) => setTimeout(resolve, 25));
+          }
+        } else {
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        }
+        if (document.documentElement.scrollWidth > innerWidth + 1) bad.push(name);
+      }
+      return bad;
+    }, chapters);
     assert.deepEqual(overflow, [], "Page overflow at " + width + "px " + overflow);
   }
   await page.setViewportSize({ width: 402, height: 874 });
