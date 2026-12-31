@@ -317,7 +317,7 @@ try {
   assert.equal((await frame()).reason, "FILTER_EXIT");
   await page.click('[data-reader="1"]');
   assert.equal((await frame()).op, "UPSERT");
-  assert.equal((await frame()).sid, "screen-all");
+  assert.equal((await frame()).sid, "all-1");
   await page.click('[data-stage="0"]');
   assert.equal((await frame()).op, "ROWS");
   await page.click(".flow-open");

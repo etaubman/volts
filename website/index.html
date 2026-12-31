@@ -46,10 +46,10 @@
 </head><body>
 <a class="skip" href="#main">Skip to content</a>
 <header class="top"><button aria-expanded="false" aria-label="Open chapter list" class="mobilemenu">☰</button>
-<a aria-label="Volts developer guide" class="brand" href="#home"><img alt="Volts" class="logo-dark" height="96" src="images/volts-on-dark.svg" width="549"/><img alt="Volts" class="logo-light" height="96" src="images/volts-on-light.svg" width="549"/></a>
-<nav class="globalnav" aria-label="Primary"><a href="#home" data-global-nav="product">Overview</a><a href="#architecture" data-global-nav="architecture">Architecture</a><a href="#performance" data-global-nav="performance">Performance</a><a href="#wire" data-global-nav="documentation">Protocol</a><a href="#quickstart" data-global-nav="quickstart">Quickstart</a><a href="#lab" data-global-nav="playground">Playground</a></nav>
+<a aria-label="Volts developer guide" class="brand" href="#home"><img alt="Volts" class="logo-dark" height="96" src="images/volts-on-dark.svg" width="549"/><img alt="Volts" class="logo-light" height="96" src="images/volts-on-light.svg" width="549"/><span class="brand-version">v0.1.4</span></a>
+<nav class="globalnav" aria-label="Primary"><a href="#quickstart" data-global-nav="quickstart">Quickstart</a><a href="#guides" data-global-nav="guides">Guides</a><a href="#api" data-global-nav="api">API reference</a><a href="#architecture-detail" data-global-nav="architecture">Architecture</a><a href="#performance" data-global-nav="performance">Performance</a><a href="#changelog" data-global-nav="changelog">Changelog</a></nav>
 <div class="toptools"><button aria-label="Search the guide" id="search"><svg fill="none" height="17" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" width="17"><circle cx="10.5" cy="10.5" r="7.2"></circle><path d="m16 16 5 5"></path></svg><span>Search the guide</span><kbd>Ctrl K</kbd></button>
-<div class="top-end"><button id="ai-open" type="button" data-ai-open="" aria-haspopup="dialog" aria-controls="ai-dialog" title="Copy for AI"><span>Copy for AI</span></button><button aria-label="Switch theme" id="theme" title="Switch theme">☼</button><button id="print">Print <span>⌄</span></button></div></div></header>
+<div class="top-end"><button id="ai-open" type="button" data-ai-open="" aria-haspopup="dialog" aria-controls="ai-dialog" title="Copy page as Markdown"><span>Copy page as Markdown</span></button><button aria-label="Switch theme" id="theme" title="Switch theme">☼</button><button id="print">Print <span>⌄</span></button></div></div></header>
 <div hidden="" id="veil"></div><aside class="rail"><nav aria-label="Guide chapters">
 <div class="menu-group"><button type="button" class="menu-toggle caps" data-nav-group="start" aria-expanded="true">Get started</button><div class="menu-panel"><a data-nav="home" href="#home">Keyed documents and live subscriptions</a><a data-nav="why-volts" href="#why-volts">Why Volts?</a><a data-nav="quickstart" href="#quickstart">Start a local broker</a><a data-nav="first-reading" href="#first-reading">Follow one reading</a><a data-nav="lab" href="#lab">Playground</a><a data-nav="concepts" href="#concepts">How live state works</a></div></div>
 <div class="menu-group"><button type="button" class="menu-toggle caps" data-nav-group="architecture" aria-expanded="true">Architecture</button><div class="menu-panel"><a data-nav="architecture" href="#architecture">How Volts works</a><a data-nav="write-path" href="#write-path">Inside a publish</a><a data-nav="read-path" href="#read-path">Snapshots and fan-out</a></div></div>
@@ -85,7 +85,7 @@
 </section>
 <section class="home-why-volts" id="home-why-volts">
  <div><span class="caps">Snapshot then stream</span><h2>Why Volts?</h2><a href="#why-volts">Use cases and trade-offs →</a></div>
- <div><p>An online-sensors subscription starts from the rows that match at a recorded cut. A later write updates the same key. When the reading no longer matches, the filtered reader receives <code>REMOVE</code> with <code>FILTER_EXIT</code>. An unfiltered reader keeps the completed document.</p>
+ <div><p>A filtered subscription starts from the rows that match at a recorded cut. A later write updates the same key. When the reading no longer matches, the filtered reader receives <code>REMOVE</code> with <code>FILTER_EXIT</code>. An unfiltered reader keeps the current document.</p>
  <p>Read the <a href="#first-reading">wire exchange</a>, the <a href="#read-path/read-path-cut">snapshot handover</a>, or <a href="#reconnect">replay after a disconnect</a>. Delivery and durability limits are on <a href="#guarantees">Guarantees and limitations</a>.</p></div>
 </section>
 <div class="paths"><section class="path"><svg aria-hidden="true" fill="none" height="26" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" viewBox="0 0 24 24" width="26" xmlns="http://www.w3.org/2000/svg">
@@ -218,7 +218,7 @@ Unsubscribed. The offline sensor remains on the topic.</code></pre></div>
 <div class="prose"><p class="lead">The Node.js program in <code>examples/javascript/first-reading.mjs</code> publishes one reading, takes a filtered snapshot, applies a value update, and checks the <code>FILTER_EXIT</code> removal. It uses the standard WebSocket API and a temporary broker.</p>
 
 <h2 id="first-reading-the-test-case">The test case<a aria-label="Link to The test case" class="anchor" href="#first-reading/first-reading-the-test-case">#</a></h2>
-<p>The publisher and subscriber share one connection. The demo creates a fresh reading key on every run. The filter matches precisely that key while its status is <code>ONLINE</code>. All quantities are synthetic units.</p>
+<p>The publisher and subscriber share one connection. The demo creates a fresh reading key on every run. The filter matches precisely that key while its status is <code>ONLINE</code>. The values are synthetic.</p>
 <div class="tablewrap" tabindex="0"><table>
 <thead>
 <tr>
@@ -294,34 +294,34 @@ assert.equal(String(UPSERT.data.value), "54000");</code></pre></div>
 <section class="page articlepage" data-key="lab" hidden="" id="page-lab"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Get started <span>/</span> 04</div>
 <h1 tabindex="-1">Playground</h1>
-<div class="prose"><p class="lead">This page is a local browser simulation. It does not connect to a broker. Step through connect, publish, subscribe, snapshot, value update and offline transition. Switch between <strong>Online sensors</strong> and <strong>All sensors</strong>, toggle <strong>Delta updates</strong>, and inspect each wire frame.</p>
+<div class="prose"><p class="lead">This page is a local browser simulation. It does not connect to a broker. Step through connect, publish, subscribe, snapshot, value update and a filter exit. Switch between <strong>Warm readings</strong> and <strong>All readings</strong>, toggle <strong>Delta updates</strong>, and inspect each wire frame.</p>
 <div class="lab-slot"></div>
 
 <h2 id="lab-three-things-to-try">Three things to try<a aria-label="Link to Three things to try" class="anchor" href="#lab/lab-three-things-to-try">#</a></h2>
 <ol>
-<li>Choose <strong>Online sensors</strong> and step to the value update. Compare the key, the record version and the value threshold across the two views.</li>
-<li>Advance to the offline transition. The broker retains the completed reading. The filtered subscriber receives a removal. Switch to <strong>All sensors</strong> at the same step to compare the alternative subscription from the beginning.</li>
-<li>Choose <strong>Delta updates</strong> and return to the value update. The outgoing update contains the changed threshold and the base version. The display must merge it into an existing image.</li>
+<li>Choose <strong>Warm readings</strong> and step to the value update. Compare the key, the record version and the temperature across the two views.</li>
+<li>Advance to the filter exit. The broker retains the cooler reading. The filtered subscriber receives <code>REMOVE</code> with <code>FILTER_EXIT</code>. Switch to <strong>All readings</strong> at the same step to compare the alternative subscription from the beginning.</li>
+<li>Choose <strong>Delta updates</strong> and return to the value update. The outgoing update contains the changed temperature and the base version. The display must merge it into an existing image.</li>
 </ol>
 
 <h2 id="lab-read-the-trace">Read the trace<a aria-label="Link to Read the trace" class="anchor" href="#lab/lab-read-the-trace">#</a></h2>
 <p>The trace shows a synthetic, isolated volatile topic. Frames use illustrative IDs and abbreviated metadata. The lab fixes one valid ordering for readability. In the broker, a write receipt and its resulting subscriber event can arrive in either order.</p>
-<p>The sequence starts at a snapshot cut of 1. The second version reflects the value update. Version 3 completes the reading. The active subscriber receives <code>REMOVE</code> when the completed record leaves the online set. That event counts toward <code>dseq</code> even though the subscriber loses a row.</p>
-<details class="example"><summary>Read the full sample exchange</summary><div class="codebox"><div><span>JSON Lines</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{"op":"HELLO","rid":"hello","versions":[1],"client":"volts-guide"}
+<p>The sequence starts at a snapshot cut of 1. The second version reflects the value update. Version 3 cools the reading below 20 °C. The filtered subscriber receives <code>REMOVE</code> with <code>FILTER_EXIT</code>. That event counts toward <code>dseq</code> even though the subscriber loses a row.</p>
+<details class="example"><summary>Read the full sample exchange</summary><div class="codebox"><div><span>JSON Lines</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{"op":"HELLO","rid":"hello","versions":[1],"client":"sensor-dashboard"}
 {"op":"WELCOME","rid":"hello","version":1,"sessionId":"guide-1","generation":"g1","role":"primary","heartbeatSecs":2}
-{"op":"PUBLISH","rid":"seed","topic":"sensors","key":"S-1048","data":{"sensor":"sensor-a","site":"hall-a","status":"ONLINE","qty":120000,"value":"0"}}
+{"op":"PUBLISH","rid":"seed","topic":"sensors","key":"sensor-a/temp","data":{"sensor":"sensor-a","site":"hall-a","temp":21.4}}
 {"op":"ACK","rid":"seed","level":"APPLIED","offset":"1","achieved":"APPLIED"}
-{"op":"SUBSCRIBE","rid":"watch","sid":"screen-1","topic":"sensors","mode":"snapshot_live","where":"/status = 'ONLINE'","delta":false}
-{"op":"ACCEPTED","rid":"watch","sid":"screen-1","epoch":1,"topicId":"sensors-1","generation":"g1","partitions":[0]}
-{"op":"SNAPSHOT_BEGIN","sid":"screen-1","epoch":1,"dseq":"1","cut":{"0":"1"}}
-{"op":"ROWS","sid":"screen-1","epoch":1,"dseq":"2","rows":[{"key":"S-1048","version":"1","data":{"sensorId":"S-1048","sensor":"sensor-a","site":"hall-a","status":"ONLINE","qty":120000,"value":"0"}}]}
-{"op":"SNAPSHOT_END","sid":"screen-1","epoch":1,"dseq":"3","cut":{"0":"1"},"count":"1"}
-{"op":"PUBLISH","rid":"partial","topic":"sensors","key":"S-1048","data":{"sensor":"sensor-a","site":"hall-a","status":"ONLINE","qty":120000,"value":"54000"}}
+{"op":"SUBSCRIBE","rid":"watch","sid":"warm-1","topic":"sensors","mode":"snapshot_live","where":"/temp > 20","delta":false}
+{"op":"ACCEPTED","rid":"watch","sid":"warm-1","epoch":1,"topicId":"sensors-1","generation":"g1","partitions":[0]}
+{"op":"SNAPSHOT_BEGIN","sid":"warm-1","epoch":1,"dseq":"1","cut":{"0":"1"}}
+{"op":"ROWS","sid":"warm-1","epoch":1,"dseq":"2","rows":[{"key":"sensor-a/temp","version":"1","data":{"sensorId":"sensor-a/temp","sensor":"sensor-a","site":"hall-a","temp":21.4}}]}
+{"op":"SNAPSHOT_END","sid":"warm-1","epoch":1,"dseq":"3","cut":{"0":"1"},"count":"1"}
+{"op":"PUBLISH","rid":"partial","topic":"sensors","key":"sensor-a/temp","data":{"sensor":"sensor-a","site":"hall-a","temp":22.0}}
 {"op":"ACK","rid":"partial","level":"APPLIED","offset":"2","achieved":"APPLIED"}
-{"op":"UPSERT","sid":"screen-1","epoch":1,"dseq":"4","p":0,"offset":"2","key":"S-1048","version":"2","data":{"sensorId":"S-1048","sensor":"sensor-a","site":"hall-a","status":"ONLINE","qty":120000,"value":"54000"}}
-{"op":"PUBLISH","rid":"finish","topic":"sensors","key":"S-1048","data":{"sensor":"sensor-a","site":"hall-a","status":"OFFLINE","qty":120000,"value":"120000"}}
+{"op":"UPSERT","sid":"warm-1","epoch":1,"dseq":"4","p":0,"offset":"2","key":"sensor-a/temp","version":"2","data":{"sensorId":"sensor-a/temp","sensor":"sensor-a","site":"hall-a","temp":22.0}}
+{"op":"PUBLISH","rid":"finish","topic":"sensors","key":"sensor-a/temp","data":{"sensor":"sensor-a","site":"hall-a","temp":18.6}}
 {"op":"ACK","rid":"finish","level":"APPLIED","offset":"3","achieved":"APPLIED"}
-{"op":"REMOVE","sid":"screen-1","epoch":1,"dseq":"5","p":0,"offset":"3","key":"S-1048","reason":"FILTER_EXIT"}
+{"op":"REMOVE","sid":"warm-1","epoch":1,"dseq":"5","p":0,"offset":"3","key":"sensor-a/temp","reason":"FILTER_EXIT"}
 </code></pre></div></details>
 <p>For a real connection, <a href="#quickstart">start a broker</a> and run <a href="#first-reading">the Node.js client</a>. Use the <a href="#filters">filter builder</a> to change the selected site, status and value threshold.</p></div>
 
@@ -514,7 +514,7 @@ assert.equal(String(UPSERT.data.value), "54000");</code></pre></div>
 <div aria-live="polite" id="component-detail"><div data-detail="0" hidden=""><b>Applications</b><p>A publisher sends a keyed document. A subscriber asks for a topic and a filter. One application can do both over one socket. It correlates replies by <code>rid</code> and dispatches deliveries by <code>sid</code>.</p></div><div data-detail="1" hidden=""><b>Operations Console</b><p>The console consumes a live stream and separately polls the admin listener. Seeing counters change does not prove the subscription is current. Check both connections.</p></div><div data-detail="2" hidden=""><b>Client listener</b><p>A WebSocket carries JSON text frames. The session negotiates the version with <code>HELLO</code> and <code>WELCOME</code> and validates credentials when configured. Commands, replies and events share this connection.</p></div><div data-detail="3" hidden=""><b>Admin listener</b><p>Queries, probes and controls use HTTP. A replica opens a separate WebSocket here at <code>/replication/v1/stream</code>. Admin credentials are independent of client credentials.</p></div><div data-detail="4" hidden=""><b>Topic registry</b><p>Maps names to engines. The default engine opens at startup. A first write or an admin query can open another topic, so even a misspelled topic name can create state.</p></div><div data-detail="5"><b>Topic engine</b><p>Each topic owns a map of current documents, versions, subscriptions and recent history. The engine compares the previous and proposed rows to determine which readers need an update. It also maintains active indexes and derived views.</p></div><div data-detail="6" hidden=""><b>Delivery queues</b><p>Readers have independent delivery positions. Changes wait behind an unfinished snapshot. During live delivery, the configured slow-reader policy determines whether to buffer, coalesce, drop or disconnect.</p></div><div data-detail="7" hidden=""><b>Local storage</b><p>With a data directory, the broker journals mutations and creates checkpoints. A completed file write and a completed disk sync represent different levels of assurance.</p></div><div data-detail="8" hidden=""><b>Replica process</b><p>A follower requests history from the primary over the admin connection. It tracks its position per topic, can serve reads and rejects writes while it remains a follower.</p></div></div></div>
 <p>The client socket carries publishes, replies and subscribed events. The console uses that same client endpoint for rows and a separate admin connection for probes. Replication uses the admin listener on a separate WebSocket. A local journal sync never proves a replica has caught up.</p>
 <h2 id="architecture-readers">One reading, two readers<a aria-label="Link to One reading, two readers" class="anchor" href="#architecture/architecture-readers">#</a></h2>
-<p>A sensor service writes <code>S-1048</code> to <code>sensors</code>. It has value 54,000 of 120,000 units. An online-sensors screen and an all-sensors display subscribe to the same topic. What does each receive when the remaining units update?</p><div class="tablewrap" tabindex="0"><table><thead><tr><th scope="col">Observation</th><th scope="col">Online sensors</th><th scope="col">All sensors</th></tr></thead><tbody><tr><td>Filter</td><td><code>/status = 'ONLINE'</code></td><td>All permitted records</td></tr><tr><td>Initial snapshot</td><td>S-1048 · value 54,000</td><td>S-1048 · value 54,000</td></tr><tr><td>Go offline</td><td><code>REMOVE</code> with <code>FILTER_EXIT</code></td><td><code>UPSERT</code> with value 120,000</td></tr><tr><td>After delivery</td><td>No row for S-1048</td><td>S-1048 · OFFLINE</td></tr></tbody></table></div>
+<p>A sensor service writes <code>sensor-a/temp</code> to <code>sensors</code> at 21.4 °C. A filtered subscriber asks for <code>/temp &gt; 20</code>. An unfiltered subscriber asks for every reading. What does each receive when the temperature falls to 18.6 °C?</p><div class="tablewrap" tabindex="0"><table><thead><tr><th scope="col">Observation</th><th scope="col">Filtered · temp &gt; 20</th><th scope="col">All readings</th></tr></thead><tbody><tr><td>Filter</td><td><code>/temp &gt; 20</code></td><td>All permitted records</td></tr><tr><td>Initial snapshot</td><td>sensor-a/temp · 21.4 °C</td><td>sensor-a/temp · 21.4 °C</td></tr><tr><td>Leave filter</td><td><code>REMOVE</code> with <code>FILTER_EXIT</code></td><td><code>UPSERT</code> with 18.6 °C</td></tr><tr><td>After delivery</td><td>No row for sensor-a/temp</td><td>sensor-a/temp · 18.6 °C</td></tr></tbody></table></div>
 <p>The same publication produces two different deliveries. A new reader can still find the completed reading in an unfiltered snapshot. It cannot reconstruct every update from that row. If each execution matters, store executions under distinct keys and define how long to retain the history.</p>
 <p>Try the offline transition in the <a href="#lab">playground</a>. Switch between <strong>Online sensors</strong> and <strong>All sensors</strong> without changing the step.</p>
 <h2 id="architecture-state">Who owns the state?<a aria-label="Link to Who owns the state?" class="anchor" href="#architecture/architecture-state">#</a></h2>
@@ -4424,7 +4424,7 @@ curl<span class="w"> </span>-fsS<span class="w"> </span>http://127.0.0.1:8080/ad
 <figure class="shot" data-name="stream" data-title="Live Stream &amp; SOW"><button aria-label="Enlarge Live Stream &amp; SOW screenshot" class="zoom" data-show="1"><img alt="The paused stream shows an UPSERT with its delivery sequence, version and payload in the inspector." decoding="sync" fetchpriority="low" height="1280" src="images/console/volts-stream.png" width="1920"/></button>
 <figcaption><div><small>02 / 08</small> <strong>Inspect a delivered update</strong></div><button data-show="1">1920 × 1280   ↗</button></figcaption></figure>
 <p class="reading">Use Copy JSON for a single frame. The client keeps updating its keyed state during the pause. Resume to see the latest rows.</p>
-<h2 id="screens-state">Topics &amp; SOW<a aria-label="Link to Topics &amp; SOW" class="anchor" href="#screens/screens-state">#</a></h2><p>Choose <strong>Topics &amp; SOW</strong> and select <code>S-1048</code>. Read the key and site on the left, then check <code>value</code> and <code>threshold</code> in the drawer. This online sensor has 54,000 of 120,000 units value.</p>
+<h2 id="screens-state">Topics &amp; SOW<a aria-label="Link to Topics &amp; SOW" class="anchor" href="#screens/screens-state">#</a></h2><p>Choose <strong>Topics &amp; SOW</strong> and select <code>S-1048</code>. Read the key and site on the left, then check <code>value</code> and <code>threshold</code> in the drawer. The inspector shows the selected row and its stored fields.</p>
 <figure class="shot" data-name="state" data-title="Topics &amp; SOW"><button aria-label="Enlarge Topics &amp; SOW screenshot" class="zoom" data-show="2"><img alt="The current state grid and inspector show S-1048 on the London site with value 54,000." decoding="sync" fetchpriority="low" height="1280" src="images/console/volts-state.png" width="1920"/></button>
 <figcaption><div><small>03 / 08</small> <strong>Check the current record</strong></div><button data-show="2">1920 × 1280   ↗</button></figcaption></figure>
 <p class="reading">The ROWS object here comes from the local keyed view. Use the live tape when you need the sequence or offset of a particular delivery.</p>
@@ -5174,7 +5174,7 @@ curl<span class="w"> </span>-fsSG<span class="w"> </span><span class="s2">"</spa
 
 <h2 id="wire-open-a-session">Open a session<a aria-label="Link to Open a session" class="anchor" href="#wire/wire-open-a-session">#</a></h2>
 <p>Connect to <code>ws://127.0.0.1:9000/v1/ws</code> for the standard local profile. Offer <code>flux.json.v1</code> as the WebSocket subprotocol. Send <strong>one UTF-8 JSON object per text message</strong>. The historical <code>flux</code> wire name is intentional.</p>
-<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code><span class="p">{</span><span class="nt">"op"</span><span class="p">:</span><span class="s2">"HELLO"</span><span class="p">,</span><span class="nt">"rid"</span><span class="p">:</span><span class="s2">"h1"</span><span class="p">,</span><span class="nt">"versions"</span><span class="p">:[</span><span class="mi">1</span><span class="p">],</span><span class="nt">"client"</span><span class="p">:</span><span class="s2">"sensors-screen"</span><span class="p">,</span><span class="nt">"capabilities"</span><span class="p">:[</span><span class="s2">"snapshot"</span><span class="p">,</span><span class="s2">"progress"</span><span class="p">]}</span></code></pre></div>
+<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code><span class="p">{</span><span class="nt">"op"</span><span class="p">:</span><span class="s2">"HELLO"</span><span class="p">,</span><span class="nt">"rid"</span><span class="p">:</span><span class="s2">"h1"</span><span class="p">,</span><span class="nt">"versions"</span><span class="p">:[</span><span class="mi">1</span><span class="p">],</span><span class="nt">"client"</span><span class="p">:</span><span class="s2">"sensor-dashboard"</span><span class="p">,</span><span class="nt">"capabilities"</span><span class="p">:[</span><span class="s2">"snapshot"</span><span class="p">,</span><span class="s2">"progress"</span><span class="p">]}</span></code></pre></div>
 <p>Wait for <code>WELCOME</code> before any application command. Keep the accepted version, session ID, generation, limits, role and leadership epoch. Where configured, provide the authorized token through the configured connection mechanism. Never log credentials or store them in client examples. A returned capability list is insufficient evidence that a particular feature works.</p>
 <div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code><span class="p">{</span><span class="nt">"op"</span><span class="p">:</span><span class="s2">"PING"</span><span class="p">,</span><span class="nt">"rid"</span><span class="p">:</span><span class="s2">"p1"</span><span class="p">}</span></code></pre></div>
 <p>Expect <code>{"op":"PONG","rid":"p1"}</code>. This is an application round trip. A WebSocket control ping or a successful readiness request checks a different path.</p>
@@ -5942,7 +5942,24 @@ cargo<span class="w"> </span>run<span class="w"> </span>--locked<span class="w">
 <p>Check <code>/healthz</code>, <code>/readyz</code> and <code>/metrics</code> on the admin listener. See <a href="#monitoring">Health and metrics</a>.</p>
 <h2 id="guides-upgrade">Upgrading<a class="anchor" href="#guides/guides-upgrade">#</a></h2>
 <p>Follow <code>docs/runbooks/upgrade-rollback.md</code>. After the first transaction, keep a v0.1.4 or later reader with that directory. A local sync receipt does not prove an asynchronous replica has the commit.</p></div><div class="pager"><a href="#tools"><small>← Previous</small>Generate data and verify an integration</a><a href="#api"><small>Next →</small>API reference</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#guides">Task guides</a></aside></section><section class="page articlepage" data-key="api" hidden="" id="page-api"><article><div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reference</div><h1 tabindex="-1">API reference</h1><div class="prose"><p class="lead">This reference lists public v0.1.4 items extracted from source. Each entry has a signature, parameters or defaults, return value, errors and an example. Snippets are compiled or source-checked by <code>scripts/verify-api-examples.mjs</code>. Where a call needs a live session, the entry links to a runnable program under <code>examples/</code>.</p>
-<p id="api-coverage"><strong>457</strong> public items documented. <strong>207</strong> examples compiled or source-checked. <strong>250</strong> entries link to a runnable program.</p><h2 id="api-cli-flag">Broker CLI flags<a aria-label="Link to Broker CLI flags" class="anchor" href="#api/api-cli-flag">#</a></h2><article class="api-item" id="api-cli-ws_bind" data-api-id="cli.ws_bind">
+<p id="api-coverage"><strong>457</strong> public items documented. <strong>207</strong> examples compiled or source-checked. <strong>250</strong> entries link to a runnable program.</p>
+<h2 id="api-surfaces">Surfaces<a class="anchor" href="#api/api-surfaces">#</a></h2>
+<p>Coverage is 457/457 extracted public items. Use the chapter links for the longer protocol and SDK notes.</p>
+<ul>
+<li><a href="#examples/rust-readings">Rust SDK</a></li>
+<li><a href="#typescript">TypeScript and JavaScript</a></li>
+<li><a href="#examples/python-readings">Python SDK</a></li>
+<li><a href="#examples/c-readings">C SDK</a></li>
+<li><a href="#examples/cpp-readings">C++ SDK</a></li>
+<li><a href="#examples/java-readings">Java SDK</a></li>
+<li><a href="#examples/csharp-readings">C# SDK</a></li>
+<li><a href="#sdks">Go client</a></li>
+<li><a href="#wire">WebSocket commands</a></li>
+<li><a href="#http">HTTP endpoints</a></li>
+<li><a href="#binary">Binary frames</a></li>
+<li><a href="#configuration">CLI and configuration</a></li>
+<li><a href="#errors">Error codes</a></li>
+</ul><h2 id="api-cli-flag">Broker CLI flags<a aria-label="Link to Broker CLI flags" class="anchor" href="#api/api-cli-flag">#</a></h2><article class="api-item" id="api-cli-ws_bind" data-api-id="cli.ws_bind">
 <h3><code>--ws-bind</code></h3>
 <p><strong>Signature.</strong> <code>--ws-bind  default 127.0.0.1:9000</code></p>
 <p><strong>Parameters.</strong> Default 127.0.0.1:9000.</p>

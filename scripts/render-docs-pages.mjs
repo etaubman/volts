@@ -62,7 +62,24 @@ const groups = [
 ];
 
 let api = `<p class="lead">This reference lists public v0.1.4 items extracted from source. Each entry has a signature, parameters or defaults, return value, errors and an example. Snippets are compiled or source-checked by <code>scripts/verify-api-examples.mjs</code>. Where a call needs a live session, the entry links to a runnable program under <code>examples/</code>.</p>
-<p id="api-coverage"><strong>${inventory.items.length}</strong> public items documented. <strong>${verified.compiledOrChecked}</strong> examples compiled or source-checked. <strong>${verified.linkedToRunnableProgram}</strong> entries link to a runnable program.</p>`;
+<p id="api-coverage"><strong>${inventory.items.length}</strong> public items documented. <strong>${verified.compiledOrChecked}</strong> examples compiled or source-checked. <strong>${verified.linkedToRunnableProgram}</strong> entries link to a runnable program.</p>
+<h2 id="api-surfaces">Surfaces<a class="anchor" href="#api/api-surfaces">#</a></h2>
+<p>Coverage is ${inventory.items.length}/${inventory.items.length} extracted public items. Use the chapter links for the longer protocol and SDK notes.</p>
+<ul>
+<li><a href="#examples/rust-readings">Rust SDK</a></li>
+<li><a href="#typescript">TypeScript and JavaScript</a></li>
+<li><a href="#examples/python-readings">Python SDK</a></li>
+<li><a href="#examples/c-readings">C SDK</a></li>
+<li><a href="#examples/cpp-readings">C++ SDK</a></li>
+<li><a href="#examples/java-readings">Java SDK</a></li>
+<li><a href="#examples/csharp-readings">C# SDK</a></li>
+<li><a href="#sdks">Go client</a></li>
+<li><a href="#wire">WebSocket commands</a></li>
+<li><a href="#http">HTTP endpoints</a></li>
+<li><a href="#binary">Binary frames</a></li>
+<li><a href="#configuration">CLI and configuration</a></li>
+<li><a href="#errors">Error codes</a></li>
+</ul>`;
 
 for (const [kind, title] of groups) {
   const rows = inventory.items.filter((item) => item.kind === kind);

@@ -1,28 +1,27 @@
-/* Shared deterministic S-1048 trace for the message lab and product homepage demo. */
+/* Shared deterministic temperature trace for the message lab and homepage demo. */
 (() => {
   'use strict';
-  const key = 'S-1048';
-  const sidWorking = 'screen-1';
-  const sidAll = 'screen-all';
+  const key = 'sensor-a/temp';
+  const sidWorking = 'warm-1';
+  const sidAll = 'all-1';
   const topic = 'sensors';
   const epoch = 1;
+  const filter = '/temp > 20';
 
-  function data(n) {
+  function data(temp) {
     return {
       sensor: 'sensor-a',
       site: 'hall-a',
-      status: n === 120000 ? 'OFFLINE' : 'ONLINE',
-      threshold: 120000,
-      value: String(n)
+      temp
     };
   }
 
-  function image(n) {
-    return { sensorId: key, ...data(n) };
+  function image(temp) {
+    return { sensorId: key, ...data(temp) };
   }
 
-  function publish(rid, n) {
-    return { op: 'PUBLISH', rid, topic, key, data: data(n) };
+  function publish(rid, temp) {
+    return { op: 'PUBLISH', rid, topic, key, data: data(temp) };
   }
 
   function ack(rid, offset) {
@@ -33,7 +32,7 @@
     return { op, sid, epoch, dseq };
   }
 
-  function change(dseq, offset, n, { working, delta, sid }) {
+  function change(dseq, offset, temp, { delta, sid }) {
     return {
       ...frame('UPSERT', dseq, sid),
       p: 0,
@@ -41,21 +40,19 @@
       key,
       version: offset,
       ...(delta ? { delta: true, prev: String(Number(offset) - 1) } : {}),
-      data: delta
-        ? { sensorId: key, value: String(n), ...(n === 120000 ? { status: 'OFFLINE' } : {}) }
-        : image(n)
+      data: delta ? { sensorId: key, temp } : image(temp)
     };
   }
 
   /**
-   * @param {boolean} working - online-only filter on the primary sid
+   * @param {boolean} working - temp > 20 filter on the primary sid
    * @param {boolean} delta
    */
   function trace(working, delta) {
     const cut = { 0: '1' };
     return [
       [
-        { op: 'HELLO', rid: 'hello', versions: [1], client: 'volts-guide' },
+        { op: 'HELLO', rid: 'hello', versions: [1], client: 'sensor-dashboard' },
         {
           op: 'WELCOME',
           rid: 'hello',
@@ -66,7 +63,7 @@
           heartbeatSecs: 2
         }
       ],
-      [publish('seed', 0), ack('seed', '1')],
+      [publish('seed', 21.4), ack('seed', '1')],
       [
         {
           op: 'SUBSCRIBE',
@@ -74,7 +71,7 @@
           sid: sidWorking,
           topic,
           mode: 'snapshot_live',
-          ...(working ? { where: "/status = 'ONLINE'" } : {}),
+          ...(working ? { where: filter } : {}),
           delta
         },
         {
@@ -89,39 +86,38 @@
       ],
       [
         { ...frame('SNAPSHOT_BEGIN', '1'), cut },
-        { ...frame('ROWS', '2'), rows: [{ key, version: '1', data: image(0) }] },
+        { ...frame('ROWS', '2'), rows: [{ key, version: '1', data: image(21.4) }] },
         { ...frame('SNAPSHOT_END', '3'), cut, count: '1' }
       ],
-      [publish('partial', 54000), ack('partial', '2'), change('4', '2', 54000, { working, delta, sid: sidWorking })],
+      [publish('partial', 22), ack('partial', '2'), change('4', '2', 22, { delta, sid: sidWorking })],
       [
-        publish('finish', 120000),
+        publish('finish', 18.6),
         ack('finish', '3'),
         working
           ? { ...frame('REMOVE', '5'), p: 0, offset: '3', key, reason: 'FILTER_EXIT' }
-          : change('5', '3', 120000, { working, delta, sid: sidWorking })
+          : change('5', '3', 18.6, { delta, sid: sidWorking })
       ]
     ];
   }
 
   /** Frames for the unfiltered subscription through the same broker timeline. */
   function dualDelivery(stage, delta = false) {
-    const reading = stage === 0 ? 0 : stage === 1 ? 54000 : 120000;
+    const temp = stage === 0 ? 21.4 : stage === 1 ? 22.0 : 18.6;
     const version = String(stage + 1);
-    const broker = { key, version, data: image(reading) };
-    const workingRow =
-      stage < 2 ? { key, version, data: image(reading) } : null;
-    const allRow = { key, version, data: image(reading) };
+    const broker = { key, version, data: image(temp) };
+    const workingRow = stage < 2 ? { key, version, data: image(temp) } : null;
+    const allRow = { key, version, data: image(temp) };
     const frames = [];
     if (stage === 0) {
       for (const sid of [sidWorking, sidAll]) {
         frames.push({ ...frame('ROWS', '2', sid), rows: [{ key, version, data: broker.data }] });
       }
     } else if (stage === 1) {
-      frames.push(change('4', '2', 54000, { working: true, delta, sid: sidWorking }));
-      frames.push(change('4', '2', 54000, { working: false, delta, sid: sidAll }));
+      frames.push(change('4', '2', 22.0, { delta, sid: sidWorking }));
+      frames.push(change('4', '2', 22.0, { delta, sid: sidAll }));
     } else if (stage === 2) {
       frames.push({ ...frame('REMOVE', '5'), p: 0, offset: '3', key, reason: 'FILTER_EXIT' });
-      frames.push(change('5', '3', 120000, { working: false, delta, sid: sidAll }));
+      frames.push(change('5', '3', 18.6, { delta, sid: sidAll }));
     }
     return { broker, workingRow, allRow, frames };
   }
@@ -131,6 +127,7 @@
     sidWorking,
     sidAll,
     topic,
+    filter,
     trace,
     dualDelivery,
     image,

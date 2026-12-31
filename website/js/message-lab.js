@@ -1,9 +1,8 @@
-;
 (() => {
   const root = document.querySelector('.lab-slot');
   if (!root) return;
   const { key, sidWorking: sid, trace } = window.VOLTS_LAB_TRACE;
-  const caption = ['Connect', 'Publish', 'Subscribe', 'Snapshot', 'Value update', 'Go offline'];
+  const caption = ['Connect', 'Publish', 'Subscribe', 'Snapshot', 'Value update', 'Leave filter'];
 
   if (!trace) return;
   let step = 3,
@@ -12,21 +11,18 @@
     selected = 1;
   const choose = name => root.querySelector('.lab-' + name);
   const buttons = (group, key) => root.querySelectorAll(`.lab-${group} [data-lab-${key}]`);
-  const fmt = n => Number(n).toLocaleString('en-GB');
   const dataView = (name, desc, row, empty, change) => {
-    const seen = row && row.data,
-      pct = seen ? Math.round(100 * Number(seen.value) / seen.threshold) : 0;
+    const seen = row && row.data;
     return `<section class="lab-view"><div class="lab-line"><b>${name}</b><span>${desc}</span></div>${seen?
       `<div class="lab-id"><strong>${row.key}</strong> · ${seen.sensor} <span>v${row.version}</span></div>
-       <div class="lab-values">${fmt(seen.value)} <span>/ ${fmt(seen.threshold)} units</span></div>
-       <div class="lab-track"><i class="fill-${pct}"></i></div>
-       <div class="lab-line"><span>${seen.status} · ${pct}%</span><b>${change}</b></div>`:
+       <div class="lab-values">${Number(seen.temp).toFixed(1)} <span>°C</span></div>
+       <div class="lab-line"><span>${seen.temp > 20 ? 'Above 20 °C' : 'At or below 20 °C'}</span><b>${change}</b></div>`:
       `<div class="lab-empty">${empty}</div>`}</section>`;
   };
   root.innerHTML = `<div class="lab-switch">
     <div class="lab-filters" role="group" aria-label="Subscription filter">
-      <button type="button" data-lab-filter="working">Online sensors</button>
-      <button type="button" data-lab-filter="all">All sensors</button>
+      <button type="button" data-lab-filter="working">Warm readings</button>
+      <button type="button" data-lab-filter="all">All readings</button>
     </div>
     <button type="button" class="lab-delta"><span aria-hidden="true"></span>Delta updates</button>
   </div>
@@ -60,7 +56,7 @@
     const compact = JSON.stringify(f, null, 2).replace(/\[\s+(\d+)\s+\]/g, '[$1]').replace(/\{\s+"0": "1"\s+\}/g, '{"0": "1"}');
     code.innerHTML = compact.replace(/"([^"]+)"(\s*:)?/g, (m, word, colon) => colon ? m : `<span>"${word}"</span>`)
       .replace(/,\n  (?="(?:rid|epoch|dseq|sid|p|offset|version|prev|key|topic|delta|generation|mode|partitions|level|achieved|heartbeatSecs|role|count|cut|client|versions|sessionId)")/g, ', ')
-      .replace(/,\n    (?="(?:site|threshold|status|sensor|value|sensorId)")/g, ', ');
+      .replace(/,\n    (?="(?:site|temp|sensor|sensorId)")/g, ', ');
     code.scrollTop = 0;
   }
 
@@ -96,7 +92,7 @@
       // FILTER_EXIT changes membership while the broker retains the offline row.
       if (m.op === 'REMOVE') client = null;
     }
-    const change = step === 4 ? '+54,000' : step === 5 ? '+66,000' : '';
+    const change = step === 4 ? '22.0 °C' : step === 5 ? '18.6 °C' : '';
     buttons('filters', 'filter').forEach((b, i) => b.setAttribute('aria-pressed', i === Number(!working)));
     choose('delta').setAttribute('aria-pressed', delta);
     buttons('steps', 'step').forEach((b, i) => b.setAttribute('aria-pressed', step === i));
@@ -104,15 +100,15 @@
     choose('next').disabled = step === 5;
     choose('phase').textContent = `${step+1} / 6   ·   ${caption[step]}`;
     choose('panes').innerHTML = dataView('Broker', 'sensors', broker, 'No published rows', change) +
-      dataView('Subscriber', step < 2 ? '—' : working ? 'Online' : 'All', client,
+      dataView('Subscriber', step < 2 ? '—' : working ? 'Warm' : 'All', client,
         step < 2 ? 'No subscription' : step === 2 ? 'Awaiting snapshot' : '0 rows · FILTER_EXIT', change);
     choose('explain').textContent = [
       'The broker accepts version 1. The publisher and the subscriber share this session.',
-      'The first write creates S-1048 at offset 1. The screen has no subscription yet.',
-      'ACCEPTED registers the subscription. ' + (working ? 'Only online sensors qualify.' : 'Every status qualifies.') + (delta ? ' Deltas apply after the initial image.' : ''),
+      'The first write creates sensor-a/temp at offset 1. The subscriber has no subscription yet.',
+      'ACCEPTED registers the subscription. ' + (working ? 'Only readings above 20 °C qualify.' : 'Every reading qualifies.') + (delta ? ' Deltas apply after the initial image.' : ''),
       'ROWS stages the reading at cut 1. SNAPSHOT_END makes the complete image visible.',
-      delta ? 'Merge the changed fields into version 1 only if prev matches. The threshold and sensor survive.' : 'The full UPSERT replaces version 1. Both views now show 54,000 units and 66,000 remaining.',
-      working ? 'Going offline takes the sensor out of the filter. REMOVE clears the screen row while the broker retains version 3.' : 'The offline sensor still matches. ' + (delta ? 'Apply the new status and value to version 2.' : 'The full UPSERT replaces the earlier value.')
+      delta ? 'Merge the changed fields into version 1 only if prev matches. The sensor name survives.' : 'The full UPSERT replaces version 1. Both views now show 22.0 °C.',
+      working ? 'The reading falls to 18.6 °C and leaves the filter. REMOVE clears the filtered row while the broker retains version 3.' : 'The cooler reading still matches the unfiltered subscription. ' + (delta ? 'Apply the new temperature to version 2.' : 'The full UPSERT replaces the earlier value.')
     ][step];
     choose('tabs').innerHTML = frames.map((f, i) => `<button type="button" data-lab-frame="${i}">${f.op}</button>`).join('');
     showFrame();

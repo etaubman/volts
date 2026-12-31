@@ -62,7 +62,7 @@
   const board = $('.filter-slot');
   board.innerHTML = `<div class="fg-controls"><label>Site<select id="fg-region"><option value="hall-a">hall-a</option><option value="hall-b">hall-b</option><option value="">All sites</option></select></label>
 <label>Status<select id="fg-status"><option>ONLINE</option><option>STALE</option><option>OFFLINE</option><option value="">All statuses</option></select></label>
-<label>Minimum value<select id="fg-min"><option value="0">Any</option><option value="1">1 unit</option><option value="10000">10,000 units</option><option value="50000">50,000 units</option><option value="60000">60,000 units</option></select></label>
+<label>Minimum value<select id="fg-min"><option value="0">Any</option><option value="1">1</option><option value="10000">10,000</option><option value="50000">50,000</option><option value="60000">60,000</option></select></label>
 <button class="btn" id="fg-reset">Reset</button></div>
 <div class="fg-predicate"><span><b id="fg-count"></b> match</span><code id="fg-expr"></code></div>
 <div class="fg-grid"></div>
@@ -257,28 +257,39 @@
       else a.removeAttribute('aria-current')
     });
     const globalFor = {
-      home: 'product',
-      'why-volts': 'product',
-      architecture: 'architecture',
-      'write-path': 'architecture',
-      'read-path': 'architecture',
-      recovery: 'architecture',
-      durability: 'architecture',
-      reconnect: 'architecture',
-      clustering: 'architecture',
-      guarantees: 'architecture',
-      performance: 'performance',
-      roadmap: 'roadmap',
       quickstart: 'quickstart',
       'first-reading': 'quickstart',
       'first-order': 'quickstart',
       concepts: 'quickstart',
-      lab: 'playground',
-      wire: 'documentation',
-      http: 'documentation',
-      errors: 'documentation',
-      tools: 'documentation',
-      about: 'documentation'
+      lab: 'quickstart',
+      guides: 'guides',
+      publishing: 'guides',
+      subscriptions: 'guides',
+      filters: 'guides',
+      views: 'guides',
+      queues: 'guides',
+      reconnect: 'guides',
+      api: 'api',
+      wire: 'api',
+      http: 'api',
+      errors: 'api',
+      binary: 'api',
+      sdks: 'api',
+      examples: 'api',
+      typescript: 'api',
+      rust: 'api',
+      configuration: 'api',
+      architecture: 'architecture',
+      'architecture-detail': 'architecture',
+      'write-path': 'architecture',
+      'read-path': 'architecture',
+      recovery: 'architecture',
+      durability: 'architecture',
+      clustering: 'architecture',
+      guarantees: 'architecture',
+      performance: 'performance',
+      changelog: 'changelog',
+      roadmap: 'changelog'
     };
     all('a[data-global-nav]').forEach(a => {
       const match = (globalFor[k] || 'documentation') === a.dataset.globalNav;

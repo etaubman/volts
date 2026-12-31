@@ -3,10 +3,9 @@
   const root = document.querySelector('.home-demo');
   const source = window.VOLTS_LAB_TRACE;
   if (!root || !source) return;
-  const stages = ['Publish', 'Value update', 'Go offline'];
-  const names = ['Online sensors', 'All sensors'];
+  const stages = ['Publish', 'Value update', 'Leave filter'];
+  const names = ['Filtered · temp > 20', 'All readings'];
   const find = selector => root.querySelector(selector);
-  const fmt = value => Number(value).toLocaleString('en-US');
   const node = (title, index) => `<button type="button" class="flow-reader" data-reader="${index}" aria-controls="demo-inspector">
     <span>${title}</span><strong></strong><small></small>
   </button>`;
@@ -16,10 +15,9 @@
       ${stages.map((label,i) => `<button type="button" data-stage="${i}">${label}</button>`).join('')}
     </div>
     <div class="flow-board">
-      <div class="flow-order">
-        <div><strong>${source.key}</strong> <small>${source.image(0).sensor} · sensors</small><b id="demo-version"></b></div>
-        <div class="fill-line"><span></span></div>
-        <div><span id="demo-quantity"></span><strong id="demo-percent"></strong></div>
+      <div class="flow-reading">
+        <div><strong>${source.key}</strong> <small>sensors</small><b id="demo-version"></b></div>
+        <div><span id="demo-temp"></span><strong>°C</strong></div>
       </div>
       <svg class="flow-fork" viewBox="0 0 400 48" preserveAspectRatio="none" aria-hidden="true">
         <path d="M200 0V12Q200 24 188 24H112Q100 24 100 36V48"/>
@@ -42,25 +40,21 @@
   const inspector = find('#demo-inspector');
   function render() {
     const { broker, frames } = source.dualDelivery(stage);
-    const value = Number(broker.data.value);
-    const pct = Math.round(100 * value / broker.data.threshold);
     root.dataset.stageIndex = String(stage);
     find('#demo-version').textContent = 'v' + broker.version;
-    find('#demo-quantity').textContent = fmt(value) + ' / ' + fmt(broker.data.threshold) + ' units';
-    find('#demo-percent').textContent = pct + '%';
-    find('.fill-line span').style.width = pct + '%';
+    find('#demo-temp').textContent = Number(broker.data.temp).toFixed(1);
     root.querySelectorAll('[data-stage]').forEach((b,i) => b.setAttribute('aria-pressed',i === stage));
     root.querySelectorAll('[data-reader]').forEach((b,i) => {
       const exit = frames[i].op === 'REMOVE';
       b.setAttribute('aria-pressed', i === reader && !inspector.hidden);
       b.querySelector('strong').textContent = frames[i].op;
-      b.querySelector('small').textContent = exit ? 'FILTER_EXIT' : broker.data.status;
+      b.querySelector('small').textContent = exit ? 'FILTER_EXIT' : Number(broker.data.temp).toFixed(1) + ' °C';
       b.classList.toggle('exited', exit);
     });
     find('.flow-note').textContent = [
-      'Both snapshots include the new online sensor. Each reader starts at version 1.',
-      'Both readers see the value update. 66,000 units remain below the threshold.',
-      'The sensor leaves the online set. The broker and the all-sensors reader keep the offline row.'
+      'Both snapshots include sensor-a/temp at 21.4 °C. Each reader starts at version 1.',
+      'Both readers receive the UPSERT for version 2. The reading is 22.0 °C.',
+      'The reading falls to 18.6 °C. The filtered subscriber receives REMOVE with FILTER_EXIT. The unfiltered subscriber receives the UPSERT.'
     ][stage];
     find('.flow-open').setAttribute('aria-expanded', !inspector.hidden);
     find('.flow-open').textContent = inspector.hidden ? 'Inspect JSON' : 'Hide JSON';

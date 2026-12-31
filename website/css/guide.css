@@ -239,11 +239,13 @@ main:focus {
   height: auto
 }
 
-.brand span {
+.brand span,
+.brand-version {
   border-left: 1px solid var(--line);
-  padding-left: 14px;
-  color: var(--body);
-  font: 500 15px var(--head)
+  padding-left: 10px;
+  color: var(--muted);
+  font: 500 12px var(--mono);
+  white-space: nowrap
 }
 
 [data-theme=dark] .logo-light,
@@ -1801,8 +1803,14 @@ dialog::backdrop {
     width: 99px
   }
 
-  .brand span {
+  .brand span:not(.brand-version) {
     display: none
+  }
+
+  .brand-version {
+    display: inline;
+    border: 0;
+    padding-left: 8px
   }
 
   nav a {

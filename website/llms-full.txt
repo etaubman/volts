@@ -247,7 +247,7 @@ The Node.js program in examples/javascript/first-reading.mjs publishes one readi
 
 The test case#
 
-The publisher and subscriber share one connection. The demo creates a fresh reading key on every run. The filter matches precisely that key while its status is ONLINE. All quantities are synthetic units.
+The publisher and subscriber share one connection. The demo creates a fresh reading key on every run. The filter matches precisely that key while its status is ONLINE. The values are synthetic.
 
 Action
 What the subscriber sees
@@ -338,7 +338,7 @@ Guide / Get started / 04
 
 Playground
 
-This page is a local browser simulation. It does not connect to a broker. Step through connect, publish, subscribe, snapshot, value update and offline transition. Switch between Online sensors and All sensors, toggle Delta updates, and inspect each wire frame.
+This page is a local browser simulation. It does not connect to a broker. Step through connect, publish, subscribe, snapshot, value update and a filter exit. Switch between Warm readings and All readings, toggle Delta updates, and inspect each wire frame.
 
 Three things to try#
 
@@ -575,7 +575,7 @@ The client socket carries publishes, replies and subscribed events. The console 
 
 One reading, two readers#
 
-A sensor service writes S-1048 to sensors. It has value 54,000 of 120,000 units. An online-sensors screen and an all-sensors display subscribe to the same topic. What does each receive when the remaining units update?
+A sensor service writes sensor-a/temp to sensors at 21.4 °C. A filtered subscriber asks for /temp > 20. An unfiltered subscriber asks for every reading. What does each receive when the temperature falls to 18.6 °C?
 
 ObservationOnline sensorsAll sensors
 Filter/status = 'ONLINE'All permitted records
@@ -5569,7 +5569,7 @@ Use Copy JSON for a single frame. The client keeps updating its keyed state duri
 
 Topics & SOW#
 
-Choose Topics & SOW and select S-1048. Read the key and site on the left, then check value and threshold in the drawer. This online sensor has 54,000 of 120,000 units value.
+Choose Topics & SOW and select S-1048. Read the key and site on the left, then check value and threshold in the drawer. The inspector shows the selected row and its stored fields.
 
 03 / 08 Check the current record1920 × 1280   ↗
 
@@ -6337,7 +6337,7 @@ Open a session#
 Connect to ws://127.0.0.1:9000/v1/ws for the standard local profile. Offer flux.json.v1 as the WebSocket subprotocol. Send one UTF-8 JSON object per text message. The historical flux wire name is intentional.
 
 JSONCopy
-{"op":"HELLO","rid":"h1","versions":[1],"client":"sensors-screen","capabilities":["snapshot","progress"]}
+{"op":"HELLO","rid":"h1","versions":[1],"client":"sensor-dashboard","capabilities":["snapshot","progress"]}
 
 Wait for WELCOME before any application command. Keep the accepted version, session ID, generation, limits, role and leadership epoch. Where configured, provide the authorized token through the configured connection mechanism. Never log credentials or store them in client examples. A returned capability list is insufficient evidence that a particular feature works.
 
@@ -7145,6 +7145,24 @@ API reference
 This reference lists public v0.1.4 items extracted from source. Each entry has a signature, parameters or defaults, return value, errors and an example. Snippets are compiled or source-checked by scripts/verify-api-examples.mjs. Where a call needs a live session, the entry links to a runnable program under examples/.
 
 457 public items documented. 207 examples compiled or source-checked. 250 entries link to a runnable program.
+
+Surfaces#
+
+Coverage is 457/457 extracted public items. Use the chapter links for the longer protocol and SDK notes.
+
+- Rust SDK
+- TypeScript and JavaScript
+- Python SDK
+- C SDK
+- C++ SDK
+- Java SDK
+- C# SDK
+- Go client
+- WebSocket commands
+- HTTP endpoints
+- Binary frames
+- CLI and configuration
+- Error codes
 
 Broker CLI flags#
 
