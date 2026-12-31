@@ -36,12 +36,7 @@ const python = process.env.VOLTS_PYTHON
   || (spawnSync("test", ["-x", root + "target/examples/python/bin/python"]).status === 0
     ? root + "target/examples/python/bin/python"
     : "python3");
-run(python, ["-m", "py_compile", "scripts/api-snippets/python_snippets.py"], {
-  env: { ...process.env, PYTHONPATH: root + "clients/python" },
-});
-run(python, ["-c", "import ast, pathlib; ast.parse(pathlib.Path('scripts/api-snippets/python_snippets.py').read_text()); import volts_client.session"], {
-  env: { ...process.env, PYTHONPATH: root + "clients/python" },
-});
+run(python, ["scripts/check-python-api-snippets.py"]);
 run("gcc", ["-fsyntax-only", "-I", "crates/volts-ffi/include", "scripts/api-snippets/c_snippets.c"]);
 run("g++", ["-std=c++17", "-fsyntax-only", "-I", "clients/cpp", "-I", "crates/volts-ffi/include", "scripts/api-snippets/cpp_snippets.cpp"]);
 run("bash", ["clients/java/build.sh"]);
