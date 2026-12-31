@@ -24,8 +24,19 @@ pub(crate) struct Projection {
     pub fields: BTreeSet<String>,
     pub visible: Option<Visibility>,
 }
+
+/// Canonical policy text captured before a visibility closure is compiled.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct AccessDescriptor {
+    pub fields: BTreeSet<String>,
+    pub predicate: Option<serde_json::Value>,
+}
+
 #[derive(Clone, Default)]
-pub(crate) struct Restrictions(BTreeMap<String, BTreeMap<String, Allowed>>);
+pub(crate) struct Restrictions {
+    allowed: BTreeMap<String, BTreeMap<String, Allowed>>,
+    descriptors: BTreeMap<String, BTreeMap<String, AccessDescriptor>>,
+}
 impl Restrictions {
     pub(crate) fn new(config: &crate::BrokerConfig) -> Result<Self, String> {
         if config.read_fields.len() > 512 {
@@ -63,18 +74,30 @@ impl Restrictions {
                 .map(crate::server::dx::row_predicate)
                 .transpose()?;
             let rule_set = Arc::new(Projection {
-                fields: names,
+                fields: names.clone(),
                 visible,
             });
+            let topic_key = rule.topic.to_ascii_lowercase();
             if catalog
-                .0
+                .allowed
                 .entry(rule.principal.clone())
                 .or_default()
-                .insert(rule.topic.to_ascii_lowercase(), rule_set)
+                .insert(topic_key.clone(), rule_set)
                 .is_some()
             {
                 return Err("duplicate read projection".into());
             }
+            catalog
+                .descriptors
+                .entry(rule.principal.clone())
+                .or_default()
+                .insert(
+                    topic_key,
+                    AccessDescriptor {
+                        fields: names.clone(),
+                        predicate: rule.predicate.clone(),
+                    },
+                );
         }
         Ok(catalog)
     }
@@ -83,7 +106,15 @@ impl Restrictions {
         who: Option<&volts_policy::Credential>,
         topic: &str,
     ) -> Option<Allowed> {
-        let catalog = self.0.get(&who?.principal)?;
+        let catalog = self.allowed.get(&who?.principal)?;
+        catalog.get(&topic.to_ascii_lowercase()).cloned()
+    }
+    pub(crate) fn descriptor_for(
+        &self,
+        who: Option<&volts_policy::Credential>,
+        topic: &str,
+    ) -> Option<AccessDescriptor> {
+        let catalog = self.descriptors.get(&who?.principal)?;
         catalog.get(&topic.to_ascii_lowercase()).cloned()
     }
 }
