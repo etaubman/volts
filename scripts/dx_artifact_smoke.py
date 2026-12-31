@@ -163,7 +163,99 @@ def pack_python(work, out):
     )
 
 
-def stage(work, out, broker):
+def pack_peers(workspace):
+    peers = {}
+    for name in ("react", "@types/react", "csstype", "typescript"):
+        (info,) = json.loads(
+            run(
+                NPM,
+                "pack",
+                "--ignore-scripts",
+                "--offline",
+                "--json",
+                "--pack-destination",
+                workspace,
+                cwd=PROJECT / "clients/react/node_modules" / name,
+            )
+        )
+        peers[name] = workspace / info["filename"]
+    return peers
+
+
+def component(ref, name, version, digest, license_id):
+    return {
+        "type": "library",
+        "bom-ref": ref,
+        "name": name,
+        "version": version,
+        "hashes": [{"alg": "SHA-256", "content": digest}],
+        "licenses": [{"license": {"id": license_id}}],
+    }
+
+
+def runtime_inventory(artifacts, react_archive, wheelhouse):
+    """Bind the external runtime inputs before either installer runs."""
+    from email.parser import BytesParser
+
+    with tarfile.open(react_archive, "r:gz") as bundle:
+        react = json.load(bundle.extractfile("package/package.json"))
+    (websockets,) = wheelhouse.glob("websockets-*.whl")
+    with ZipFile(websockets) as bundle:
+        (metadata,) = (
+            n for n in bundle.namelist() if n.endswith(".dist-info/METADATA")
+        )
+        ws = BytesParser().parsebytes(bundle.read(metadata))
+    require(
+        react["name"] == "react" and react["license"] == "MIT", "React identity drift"
+    )
+    require(
+        ws["Name"] == "websockets" and ws["License-Expression"] == "BSD-3-Clause",
+        "websockets identity drift",
+    )
+    items = [
+        component(a["file"], a["name"], a["version"], a["sha256"], a["license"])
+        for a in artifacts
+    ]
+    items.extend(
+        [
+            component(
+                "peer:react",
+                "react",
+                react["version"],
+                sha(react_archive.read_bytes()),
+                react["license"],
+            ),
+            component(
+                "runtime:websockets",
+                "websockets",
+                ws["Version"],
+                sha(websockets.read_bytes()),
+                ws["License-Expression"],
+            ),
+        ]
+    )
+    return {
+        "bomFormat": "CycloneDX",
+        "specVersion": "1.5",
+        "version": 1,
+        "components": items,
+        "dependencies": runtime_edges(artifacts),
+    }
+
+
+def runtime_edges(artifacts):
+    client, provider, wheel, sdist = [a["file"] for a in artifacts]
+    return [
+        {"ref": client, "dependsOn": []},
+        {"ref": provider, "dependsOn": [client, "peer:react"]},
+        {"ref": wheel, "dependsOn": ["runtime:websockets"]},
+        {"ref": sdist, "dependsOn": ["runtime:websockets"]},
+        {"ref": "peer:react", "dependsOn": []},
+        {"ref": "runtime:websockets", "dependsOn": []},
+    ]
+
+
+def stage(work, out, broker, react_archive, wheelhouse):
     packages = [pack_js(work, out, kind) for kind in ("typescript", "react")]
     packages.extend(pack_python(work, out))
     artifacts = []
@@ -194,27 +286,7 @@ def stage(work, out, broker):
             "volts-client": ["GET", "COUNT", "QUERY"],
         },
     }
-    # The component inventory describes exactly the files passed to the installers.
-    # A publication SBOM must also cover the resolved transitive dependency graph.
-    document(
-        out / "bom.json",
-        {
-            "bomFormat": "CycloneDX",
-            "specVersion": "1.5",
-            "version": 1,
-            "components": [
-                {
-                    "type": "library",
-                    "name": a["name"],
-                    "version": a["version"],
-                    "bom-ref": a["file"],
-                    "hashes": [{"alg": "SHA-256", "content": a["sha256"]}],
-                    "licenses": [{"license": {"id": "MIT"}}],
-                }
-                for a in artifacts
-            ],
-        },
-    )
+    document(out / "bom.json", runtime_inventory(artifacts, react_archive, wheelhouse))
     evidence["sbomSha256"] = sha((out / "bom.json").read_bytes())
     document(out / "manifest.json", evidence)
     signer = Ed25519PrivateKey.generate()
@@ -250,9 +322,20 @@ def verify(out, expected, broker):
     )
     bom = (out / "bom.json").read_bytes()
     require(meta["sbomSha256"] == sha(bom), "component index changed")
-    entries = {item["bom-ref"]: item for item in json.loads(bom)["components"]}
-    require(len(meta["artifacts"]) == len(entries) == 4, "unexpected package count")
-    expected_files = set(entries) | {
+    graph = json.loads(bom)
+    entries = {item["bom-ref"]: item for item in graph["components"]}
+    archives = {a["file"] for a in meta["artifacts"]}
+    require(
+        len(archives) == len(meta["artifacts"]) == 4
+        and len(graph["components"]) == len(entries) == 6,
+        "unexpected component count",
+    )
+    require(
+        set(entries) == archives | {"peer:react", "runtime:websockets"}
+        and graph["dependencies"] == runtime_edges(meta["artifacts"]),
+        "dependency graph mismatch",
+    )
+    expected_files = archives | {
         "manifest.json",
         "manifest.sig",
         "staging.pub",
@@ -318,25 +401,10 @@ def check_tampering(out, key, broker, archive):
                 path.write_bytes(original)
 
 
-def exercise(broker, workspace, packages, wheelhouse):
+def exercise(broker, workspace, packages, wheelhouse, peers):
     client, react, wheel, sdist = packages
     consumer = workspace / "consumer"
     consumer.mkdir()
-    peers = []
-    for name in ("react", "@types/react", "csstype", "typescript"):
-        (info,) = json.loads(
-            run(
-                NPM,
-                "pack",
-                "--ignore-scripts",
-                "--offline",
-                "--json",
-                "--pack-destination",
-                workspace,
-                cwd=PROJECT / "clients/react/node_modules" / name,
-            )
-        )
-        peers.append(workspace / info["filename"])
     document(
         consumer / "package.json",
         {"name": "volts-staging-consumer", "private": True, "type": "module"},
@@ -350,11 +418,13 @@ def exercise(broker, workspace, packages, wheelhouse):
         "--offline",
         client,
         react,
-        *peers,
+        *peers.values(),
         cwd=consumer,
         clean=True,
     )
     run(NPM, "ls", "--all", "--offline", cwd=consumer, clean=True)
+    graph = json.loads((client.parent / "bom.json").read_bytes())
+    verify_installed_js(consumer, graph, peers["react"])
     (consumer / "read_orders.ts").write_text(TYPESCRIPT, encoding="utf8")
     run(
         "node",
@@ -372,10 +442,40 @@ def exercise(broker, workspace, packages, wheelhouse):
     (consumer / "read_orders.py").write_text(PYTHON, encoding="utf8")
     (consumer / "read_orders.mjs").write_text(JAVASCRIPT, encoding="utf8")
     for archive in (wheel, sdist):
-        exercise_python(broker, consumer, archive, wheelhouse)
+        exercise_python(broker, consumer, archive, wheelhouse, graph)
 
 
-def exercise_python(broker, consumer, archive, wheelhouse):
+def verify_installed_js(consumer, graph, react_peer):
+    entries = {c["bom-ref"]: c for c in graph["components"]}
+    for ref in ("peer:react", *(name for name in entries if name.endswith(".tgz"))):
+        record = entries[ref]
+        installed = json.loads(
+            (consumer / "node_modules" / record["name"] / "package.json").read_bytes()
+        )
+        require(
+            installed["name"] == record["name"]
+            and installed["version"] == record["version"],
+            "installed npm identity mismatch",
+        )
+        children = next(
+            e["dependsOn"] for e in graph["dependencies"] if e["ref"] == ref
+        )
+        dependencies = {
+            name
+            for group in ("dependencies", "optionalDependencies", "peerDependencies")
+            for name in installed.get(group, {})
+        }
+        require(
+            dependencies == {entries[key]["name"] for key in children},
+            "unrecorded npm dependency",
+        )
+    require(
+        entries["peer:react"]["hashes"][0]["content"] == sha(react_peer.read_bytes()),
+        "React archive changed",
+    )
+
+
+def exercise_python(broker, consumer, archive, wheelhouse, graph):
     virtual = consumer / ("wheel-env" if archive.suffix == ".whl" else "source-env")
     venv.EnvBuilder(with_pip=True).create(virtual)
     python = virtual / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
@@ -390,11 +490,27 @@ def exercise_python(broker, consumer, archive, wheelhouse):
         "--find-links",
         wheelhouse,
         "--no-cache-dir",
+        "--report",
+        consumer / "installed.json",
         archive,
         cwd=consumer,
         clean=True,
     )
     run(python, "-I", "-m", "pip", "check", cwd=consumer, clean=True)
+    installed = json.loads((consumer / "installed.json").read_bytes())["install"]
+    entries = {entry["bom-ref"]: entry for entry in graph["components"]}
+    require(len(installed) == 2, "unrecorded runtime dependency")
+    for item in installed:
+        meta = item["metadata"]
+        ref = archive.name if meta["name"] == "volts-client" else "runtime:websockets"
+        record = entries[ref]
+        require(
+            meta["name"] == record["name"]
+            and meta["version"] == record["version"]
+            and item["download_info"]["archive_info"]["hashes"]["sha256"]
+            == record["hashes"][0]["content"],
+            "installed Python dependency differs from inventory",
+        )
     # Fail on checkout imports and exercise both forms of the installed client.
     run(python, "-I", consumer / "read_orders.py", broker, cwd=consumer, clean=True)
 
@@ -479,10 +595,11 @@ def main():
     out.mkdir(parents=True, exist_ok=False)
     with TemporaryDirectory(prefix="volts-offline-sdk-") as folder:
         scratch = Path(folder)
-        key = stage(scratch, out, broker)
+        peers = pack_peers(scratch)
+        key = stage(scratch, out, broker, peers["react"], wheels)
         packages = verify(out, key, broker)
         check_tampering(out, key, broker, packages[0])
-        exercise(broker, scratch, packages, wheels)
+        exercise(broker, scratch, packages, wheels, peers)
         document(
             out / "smoke.json",
             {

@@ -712,7 +712,7 @@ This checkout implements negotiated application commands described in `spec/dx/R
 - **Desk screen.** A reduced-rate run opened 500 sockets and delivered 15,000 protected events, but missed the 500 ms freshness limit. The target-rate run stopped when the generator hit its backlog. Neither run qualifies the target.
 - **Transactions.** The first commit writes journal segment version 65537. A version 1 broker rejects that header. Upgrade durable replicas before the primary. A local durable receipt does not prove the replica received the commit. Cluster mode and synchronous replica receipts are rejected for this feature. Sustained write qualification at 2, 8, 32 and 64 entries remains open.
 - **Strict receipts.** Default sessions treat `receipt` as advisory. Local sync requires negotiated `strict_receipt` . Replicated floors, failover and paired idle baselines remain open.
-- **Packaging.** Isolated npm and Python installs passed on Windows and Linux. Isolated Linux consumers for Rust, Go, C, C++, the CLI, Java and .NET also passed. Publisher signatures, a transitive inventory, registry publication and the remaining platform matrix remain open. T04-1 is still unchecked.
+- **Packaging.** Isolated npm and Python installs passed on Windows and Linux, including a runtime inventory for those consumers. Isolated Linux consumers for Rust, Go, C, C++, the CLI, Java and .NET also passed. Publisher signatures, dependency inventories beyond npm and Python, registry publication and the remaining platform matrix remain open. T04-1 is still unchecked.
 
 Use this matrix with the [architecture traces](https://volts.ethantaubman.com/#architecture), [SDK examples](https://volts.ethantaubman.com/#examples), and operator guides. When a cell reads **Not documented**, plan an isolated measurement before relying on the behavior.
 
@@ -1960,7 +1960,7 @@ Choose an SDK to open a complete program. Each language has five examples, inclu
 | [Java](https://volts.ethantaubman.com/#examples/java-orders) | [Watch a filter exit](https://volts.ethantaubman.com/#examples/java-filter-exit) | Use one caller per session and a deadline for each phase. |
 | [C#](https://volts.ethantaubman.com/#examples/csharp-orders) | [Stop one subscription](https://volts.ethantaubman.com/#examples/csharp-unsubscribe) | Await each operation and use a cancellation token to bound the exchange. |
 
-The [private package checks](https://github.com/etaubman/volts/blob/main/docs/developer-experience.md#test-private-packages) compile consumers outside the checkout and read orders from a temporary broker. The npm and Python run writes `smoke.json`. The Linux client run writes `installs.json`. Each report applies only to the packages tested in that run. Release signing, registry publication and the remaining platform matrix are still open.
+The [private package checks](https://github.com/etaubman/volts/blob/main/docs/developer-experience.md#test-private-packages) compile consumers outside the checkout and read orders from a temporary broker. The npm and Python run writes `smoke.json` and a CycloneDX `bom.json` of the React and websockets runtime versions. The Linux client run writes `installs.json`. Each report applies only to the packages tested in that run. Release signing, inventories for the other language packages, registry publication and the remaining platform matrix are still open.
 
 Use the local packages in the checkout. Each SDK’s README shows the application dependency and setup. For a list of commands, run the launcher from the repository root.
 
