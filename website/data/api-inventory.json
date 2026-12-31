@@ -23,7 +23,7 @@
     ]
   },
   "counts": {
-    "cli-flag": 26,
+    "cli-flag": 31,
     "error-code": 24,
     "sdk-method": 193,
     "sdk-type": 38,
@@ -234,6 +234,56 @@
       "default": null,
       "takesValue": false,
       "docs": "Allow local transactions and atomic WAL shipping to upgraded durable replicas.",
+      "binary": "volts-broker"
+    },
+    {
+      "id": "cli.multi_topic_publish",
+      "kind": "cli-flag",
+      "name": "--multi-topic-publish",
+      "field": "multi_topic_publish",
+      "default": null,
+      "takesValue": false,
+      "docs": "Reserve independent-topic publish. Off by default. Does not advertise the capability until the mode works.",
+      "binary": "volts-broker"
+    },
+    {
+      "id": "cli.dx_commit_wake",
+      "kind": "cli-flag",
+      "name": "--dx-commit-wake",
+      "field": "dx_commit_wake",
+      "default": null,
+      "takesValue": false,
+      "docs": "Reserve event-driven DX wakeups. Off by default. Does not change the 20 ms poll until the mode works.",
+      "binary": "volts-broker"
+    },
+    {
+      "id": "cli.dx_view_batches",
+      "kind": "cli-flag",
+      "name": "--dx-view-batches",
+      "field": "dx_view_batches",
+      "default": null,
+      "takesValue": false,
+      "docs": "Reserve latest-state viewport batches. Requires --dx-commit-wake. Off by default. Does not advertise the capability until the mode works.",
+      "binary": "volts-broker"
+    },
+    {
+      "id": "cli.dx_share_plans",
+      "kind": "cli-flag",
+      "name": "--dx-share-plans",
+      "field": "dx_share_plans",
+      "default": null,
+      "takesValue": false,
+      "docs": "Reserve shared live query plans. Requires --dx-commit-wake. Off by default. Does not advertise sharing until the mode works.",
+      "binary": "volts-broker"
+    },
+    {
+      "id": "cli.dx_plan_shadow",
+      "kind": "cli-flag",
+      "name": "--dx-plan-shadow",
+      "field": "dx_plan_shadow",
+      "default": null,
+      "takesValue": false,
+      "docs": "Compare shared plans without serving shared output. Requires --dx-share-plans. Off by default.",
       "binary": "volts-broker"
     },
     {

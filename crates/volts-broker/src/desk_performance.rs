@@ -1,7 +1,8 @@
 //! Opt-in Desk Performance controls. Every switch defaults off.
 //!
 //! P01 freezes negotiation, rejection and diagnostics. It does not emit new
-//! frames or change default JSON sessions.
+//! frames or change default JSON sessions. New capabilities stay unadvertised
+//! until the matching mode is implemented and passing its acceptance tests.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -70,7 +71,7 @@ impl DeskPerformanceConfig {
     }
 }
 
-/// Session-local negotiation result. Capability advertisement is not activation.
+/// Session-local negotiation result. This revision never advertises a new mode.
 #[derive(Clone, Debug, Default)]
 pub struct DeskNegotiation {
     pub multi_topic: bool,
@@ -85,26 +86,11 @@ impl DeskNegotiation {
         config: &DeskPerformanceConfig,
         root: bool,
     ) {
-        if !root {
-            return;
-        }
-        let wants = |name: &str| offers.iter().any(|offer| offer == name);
-        if config.multi_topic_publish && wants(MULTI_TOPIC) {
-            self.multi_topic = true;
-            versions[MULTI_TOPIC] = json!({
-                "version": 1,
-                "requires": ["dx_extensions_v1"],
-                "activation": "independentTopics"
-            });
-        }
-        if config.dx_view_batches && wants(VIEW_BATCH) {
-            self.view_batch = true;
-            versions[VIEW_BATCH] = json!({
-                "version": 1,
-                "requires": ["dx_extensions_v1", "dx_live_query_v1"],
-                "activation": "delivery=latest"
-            });
-        }
+        // Advertise a capability only after that mode works. Switches may be on
+        // for diagnostics, but WELCOME must not list an unimplemented mode.
+        let _ = (offers, versions, config, root);
+        self.multi_topic = false;
+        self.view_batch = false;
     }
 }
 
@@ -309,6 +295,108 @@ mod tests {
         assert_eq!(err["code"], "UNSUPPORTED_CAPABILITY");
         let ordinary = json!({"op":"PUBLISH","rid":"p"});
         assert!(reject_new_mode(&ordinary, &negotiated).is_none());
+    }
+
+    #[test]
+    fn enabled_switches_do_not_advertise_unimplemented_capabilities() {
+        let mut negotiated = DeskNegotiation::default();
+        let mut versions = json!({});
+        let config = DeskPerformanceConfig {
+            multi_topic_publish: true,
+            dx_commit_wake: true,
+            dx_view_batches: true,
+            dx_share_plans: true,
+            dx_plan_shadow: true,
+        };
+        negotiated.offer(
+            &[
+                "dx_extensions_v1".into(),
+                MULTI_TOPIC.into(),
+                VIEW_BATCH.into(),
+            ],
+            &mut versions,
+            &config,
+            true,
+        );
+        assert!(!negotiated.multi_topic);
+        assert!(!negotiated.view_batch);
+        assert!(versions.get(MULTI_TOPIC).is_none());
+        assert!(versions.get(VIEW_BATCH).is_none());
+        assert_eq!(versions, json!({}));
+    }
+
+    #[test]
+    fn frozen_thresholds_match_ratified_values() {
+        let frozen: Value = serde_json::from_str(include_str!(
+            "../../../docs/desk-performance/frozen-thresholds.json"
+        ))
+        .expect("frozen threshold ledger");
+        assert_eq!(frozen["ratifiedAt"], "2026-12-31T23:34:00Z");
+        assert_eq!(frozen["decision"], "Approve the thresholds as proposed.");
+        assert_eq!(frozen["frozen"], true);
+        let rows = frozen["thresholds"].as_array().expect("thresholds");
+        assert_eq!(rows.len(), 16);
+        let expected = [
+            (
+                "A-benefit",
+                ">=15% more sustainable correctly acknowledged writes/s at the same latency ceiling, or >=20% less broker CPU per million writes at a fixed fully driven rate",
+            ),
+            (
+                "A-guardrail",
+                "p99 ACK <=1.05x control at fixed matched load; per-topic FIFO, strict fallback and serial default unchanged",
+            ),
+            (
+                "B-benefit",
+                ">=75% lower p99 commit-to-worker-start on sparse DX streams; no polling-dependent residual backlog",
+            ),
+            (
+                "B-guardrail",
+                "no missed last write, busy spin or interior transaction cut; p99 regression <=5% on protected mixed streams",
+            ),
+            (
+                "C-benefit",
+                ">=90% fewer market application messages and >=50% fewer projected row constructions vs fully driven exact streams",
+            ),
+            (
+                "C-guardrail",
+                "exact protected trace; <=500 ms model freshness; zero partial windows",
+            ),
+            (
+                "D-benefit",
+                ">=80% fewer predicate evaluations and >=20% lower broker CPU at identical output semantics",
+            ),
+            (
+                "D-guardrail",
+                "no private result divergence; unique-plan workload within 5% CPU and p99, or sharing disabled for that class",
+            ),
+            ("changed-row-display-p99", "<=500 ms"),
+            ("all-user-stricter-pooled-p99", "<=500 ms"),
+            (
+                "healthy-reader-steady-age",
+                "<=500 ms per healthy reader during steady periods",
+            ),
+            (
+                "repair-p99",
+                "<=5 s from network resume to validated live image under retained history",
+            ),
+            (
+                "drain",
+                "all clients reconciled within the declared 30 s drain in D1/D2/D4",
+            ),
+            (
+                "rate-gate",
+                "generator >=95% of requested rate; exact total ACK count per lane",
+            ),
+            (
+                "sustained-70k",
+                "each lane >=99% over the measured interval and no increasing debt",
+            ),
+            ("broker-memory-cap", "3072 MiB"),
+        ];
+        for (index, (id, value)) in expected.iter().enumerate() {
+            assert_eq!(rows[index]["id"], *id);
+            assert_eq!(rows[index]["value"], *value);
+        }
     }
 
     #[test]
