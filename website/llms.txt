@@ -27,7 +27,7 @@ This is the developer guide for Volts v0.1.4, published at https://volts.ethanta
 - [Dashboards and metrics](https://volts.ethantaubman.com/#use-dashboards): A dashboard needs the latest reading per device and a live update stream.
 - [Work queue and jobs](https://volts.ethantaubman.com/#use-queues): One worker should claim a job, finish it, and acknowledge the lease.
 - [Config and feature flags](https://volts.ethantaubman.com/#use-config): Processes need the current flag document and a live update when it changes.
-- [Event replay and audit](https://volts.ethantaubman.com/#use-replay): An auditor needs changes after a saved offset, or a new snapshot if history expired.
+- [Event replay and audit](https://volts.ethantaubman.com/#use-replay): An auditor needs changes after a saved offset. If history expired, stop and reconcile the missing interval; a snapshot restores current state only.
 - [Collaborative app state](https://volts.ethantaubman.com/#use-collab): Several clients edit the same keyed documents and need the current value plus later changes.
 - [Task recipes](https://volts.ethantaubman.com/#guides): Short task recipes with the commands and programs in this checkout.
 - [Publish a document](https://volts.ethantaubman.com/#publishing): Publish a full document at a stable key. The write receipt and the subscriber event are separate observations.

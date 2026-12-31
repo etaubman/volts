@@ -376,19 +376,19 @@
       "verified": "compiled"
     },
     "wire.ACCEPTED": {
-      "snippet": "{\"op\":\"ACCEPTED\",\"rid\":\"r1\"}",
+      "snippet": "{\"op\":\"ACCEPTED\",\"rid\":\"s1\",\"sid\":\"online\"}",
       "verified": "json"
     },
     "wire.ACK": {
-      "snippet": "{\"op\":\"ACK\",\"rid\":\"r1\"}",
+      "snippet": "{\"op\":\"ACK\",\"rid\":\"p1\",\"level\":\"APPLIED\",\"achieved\":\"APPLIED\",\"offset\":\"1\"}",
       "verified": "json"
     },
     "wire.BATCH": {
-      "snippet": "{\"op\":\"BATCH\",\"rid\":\"r1\"}",
+      "snippet": "{\"op\":\"BATCH\",\"rid\":\"batch-1\",\"entries\":[{\"op\":\"PUBLISH\",\"rid\":\"b-1\",\"topic\":\"sensors\",\"key\":\"K-1\",\"data\":{\"status\":\"ONLINE\",\"value\":0}}]}",
       "verified": "json"
     },
     "wire.BOOKMARK_ACK": {
-      "snippet": "{\"op\":\"BOOKMARK_ACK\",\"rid\":\"r1\"}",
+      "snippet": "{\"op\":\"BOOKMARK_ACK\",\"rid\":\"save-1\",\"topic\":\"sensors\",\"name\":\"guide-emea-v1\",\"bookmark\":\"1\"}",
       "verified": "json"
     },
     "wire.COUNT": {
@@ -404,7 +404,7 @@
       "verified": "json"
     },
     "wire.END": {
-      "snippet": "{\"op\":\"END\",\"rid\":\"r1\"}",
+      "snippet": "{\"op\":\"END\",\"sid\":\"online\"}",
       "verified": "json"
     },
     "wire.ENQUEUE": {
@@ -412,7 +412,7 @@
       "verified": "json"
     },
     "wire.ERROR": {
-      "snippet": "{\"op\":\"ERROR\",\"rid\":\"r1\"}",
+      "snippet": "{\"op\":\"ERROR\",\"rid\":\"r1\",\"code\":\"BAD_SCHEMA\",\"retryable\":false}",
       "verified": "json"
     },
     "wire.EXPLAIN_QUERY": {
@@ -420,7 +420,7 @@
       "verified": "json"
     },
     "wire.GET": {
-      "snippet": "{\"op\":\"GET\",\"rid\":\"r1\"}",
+      "snippet": "{\"op\":\"GET\",\"rid\":\"g1\",\"topic\":\"sensors\",\"key\":\"S-1048\"}",
       "verified": "json"
     },
     "wire.GET_MANY": {
@@ -428,27 +428,27 @@
       "verified": "json"
     },
     "wire.HEARTBEAT": {
-      "snippet": "{\"op\":\"HEARTBEAT\",\"rid\":\"r1\"}",
+      "snippet": "{\"op\":\"HEARTBEAT\"}",
       "verified": "json"
     },
     "wire.HELLO": {
-      "snippet": "{\"op\":\"HELLO\",\"rid\":\"r1\"}",
+      "snippet": "{\"op\":\"HELLO\",\"rid\":\"h1\",\"versions\":[1],\"client\":\"docs\",\"capabilities\":[\"snapshot\",\"progress\"]}",
       "verified": "json"
     },
     "wire.MOVE_VIEWPORT": {
-      "snippet": "{\"op\":\"MOVE_VIEWPORT\",\"rid\":\"r1\"}",
+      "snippet": "{\"op\":\"MOVE_VIEWPORT\",\"rid\":\"vp-2\",\"subId\":\"fixed\",\"offset\":1,\"limit\":2}",
       "verified": "json"
     },
     "wire.PING": {
-      "snippet": "{\"op\":\"PING\",\"rid\":\"r1\"}",
+      "snippet": "{\"op\":\"PING\",\"rid\":\"p1\"}",
       "verified": "json"
     },
     "wire.PONG": {
-      "snippet": "{\"op\":\"PONG\",\"rid\":\"r1\"}",
+      "snippet": "{\"op\":\"PONG\",\"rid\":\"p1\"}",
       "verified": "json"
     },
     "wire.PUBLISH": {
-      "snippet": "{\"op\":\"PUBLISH\",\"rid\":\"p1\",\"topic\":\"sensors\",\"key\":\"S-1048\",\"data\":{\"status\":\"ONLINE\",\"value\":\"0\"}}",
+      "snippet": "{\"op\":\"PUBLISH\",\"rid\":\"p1\",\"topic\":\"sensors\",\"key\":\"S-1048\",\"data\":{\"sensor\":\"sensor-a\",\"site\":\"hall-a\",\"status\":\"ONLINE\",\"threshold\":120000,\"value\":0}}",
       "verified": "json"
     },
     "wire.QUERY": {
@@ -476,7 +476,7 @@
       "verified": "json"
     },
     "wire.REMOVE": {
-      "snippet": "{\"op\":\"REMOVE\",\"rid\":\"r1\"}",
+      "snippet": "{\"op\":\"REMOVE\",\"sid\":\"online\",\"key\":\"S-1048\",\"reason\":\"FILTER_EXIT\"}",
       "verified": "json"
     },
     "wire.REPLAY_BEGIN": {
@@ -488,59 +488,59 @@
       "verified": "json"
     },
     "wire.REPL_ACK": {
-      "snippet": "{\"op\":\"REPL_ACK\",\"rid\":\"r1\"}",
+      "snippet": "{\"op\":\"REPL_ACK\"}",
       "verified": "json"
     },
     "wire.REPL_BOOKMARKS": {
-      "snippet": "{\"op\":\"REPL_BOOKMARKS\",\"rid\":\"r1\"}",
+      "snippet": "{\"op\":\"REPL_BOOKMARKS\"}",
       "verified": "json"
     },
     "wire.REPL_BOOKMARKS_ACK": {
-      "snippet": "{\"op\":\"REPL_BOOKMARKS_ACK\",\"rid\":\"r1\"}",
+      "snippet": "{\"op\":\"REPL_BOOKMARKS_ACK\"}",
       "verified": "json"
     },
     "wire.REPL_ERROR": {
-      "snippet": "{\"op\":\"REPL_ERROR\",\"rid\":\"r1\"}",
+      "snippet": "{\"op\":\"REPL_ERROR\"}",
       "verified": "json"
     },
     "wire.REPL_FROM": {
-      "snippet": "{\"op\":\"REPL_FROM\",\"rid\":\"r1\"}",
+      "snippet": "{\"op\":\"REPL_FROM\"}",
       "verified": "json"
     },
     "wire.REPL_HEAD": {
-      "snippet": "{\"op\":\"REPL_HEAD\",\"rid\":\"r1\"}",
+      "snippet": "{\"op\":\"REPL_HEAD\"}",
       "verified": "json"
     },
     "wire.REPL_HELLO": {
-      "snippet": "{\"op\":\"REPL_HELLO\",\"rid\":\"r1\"}",
+      "snippet": "{\"op\":\"REPL_HELLO\"}",
       "verified": "json"
     },
     "wire.REPL_QUORUM_FENCE": {
-      "snippet": "{\"op\":\"REPL_QUORUM_FENCE\",\"rid\":\"r1\"}",
+      "snippet": "{\"op\":\"REPL_QUORUM_FENCE\"}",
       "verified": "json"
     },
     "wire.REPL_SNAPSHOT": {
-      "snippet": "{\"op\":\"REPL_SNAPSHOT\",\"rid\":\"r1\"}",
+      "snippet": "{\"op\":\"REPL_SNAPSHOT\"}",
       "verified": "json"
     },
     "wire.REPL_SNAPSHOT_BEGIN": {
-      "snippet": "{\"op\":\"REPL_SNAPSHOT_BEGIN\",\"rid\":\"r1\"}",
+      "snippet": "{\"op\":\"REPL_SNAPSHOT_BEGIN\"}",
       "verified": "json"
     },
     "wire.REPL_SNAPSHOT_CHUNK": {
-      "snippet": "{\"op\":\"REPL_SNAPSHOT_CHUNK\",\"rid\":\"r1\"}",
+      "snippet": "{\"op\":\"REPL_SNAPSHOT_CHUNK\"}",
       "verified": "json"
     },
     "wire.REPL_SNAPSHOT_END": {
-      "snippet": "{\"op\":\"REPL_SNAPSHOT_END\",\"rid\":\"r1\"}",
+      "snippet": "{\"op\":\"REPL_SNAPSHOT_END\"}",
       "verified": "json"
     },
     "wire.REPL_TOPICS": {
-      "snippet": "{\"op\":\"REPL_TOPICS\",\"rid\":\"r1\"}",
+      "snippet": "{\"op\":\"REPL_TOPICS\"}",
       "verified": "json"
     },
     "wire.REPL_TXN": {
-      "snippet": "{\"op\":\"REPL_TXN\",\"rid\":\"r1\"}",
+      "snippet": "{\"op\":\"REPL_TXN\"}",
       "verified": "json"
     },
     "wire.REQUEST": {
@@ -564,7 +564,7 @@
       "verified": "json"
     },
     "wire.RESUME": {
-      "snippet": "{\"op\":\"RESUME\",\"rid\":\"r1\"}",
+      "snippet": "{\"op\":\"RESUME\",\"rid\":\"r1\",\"sid\":\"online\",\"generation\":\"g1\",\"cursor\":{\"0\":\"1\"}}",
       "verified": "json"
     },
     "wire.RESUME_BEGIN": {
@@ -576,15 +576,15 @@
       "verified": "json"
     },
     "wire.SNAPSHOT_BEGIN": {
-      "snippet": "{\"op\":\"SNAPSHOT_BEGIN\",\"rid\":\"r1\"}",
+      "snippet": "{\"op\":\"SNAPSHOT_BEGIN\",\"sid\":\"online\",\"cut\":{\"0\":\"1\"}}",
       "verified": "json"
     },
     "wire.SNAPSHOT_END": {
-      "snippet": "{\"op\":\"SNAPSHOT_END\",\"rid\":\"r1\"}",
+      "snippet": "{\"op\":\"SNAPSHOT_END\",\"sid\":\"online\",\"count\":\"1\",\"cut\":{\"0\":\"1\"}}",
       "verified": "json"
     },
     "wire.SUBSCRIBE": {
-      "snippet": "{\"op\":\"SUBSCRIBE\",\"rid\":\"s1\",\"sid\":\"online\",\"topic\":\"sensors\",\"mode\":\"snapshot_live\"}",
+      "snippet": "{\"op\":\"SUBSCRIBE\",\"rid\":\"s1\",\"sid\":\"online\",\"topic\":\"sensors\",\"mode\":\"snapshot_live\",\"where\":\"/status = 'ONLINE'\",\"slowClient\":\"disconnect\"}",
       "verified": "json"
     },
     "wire.SUBSCRIBE_QUERY": {
@@ -596,7 +596,7 @@
       "verified": "json"
     },
     "wire.SUBSCRIBE_VIEWPORT": {
-      "snippet": "{\"op\":\"SUBSCRIBE_VIEWPORT\",\"rid\":\"r1\"}",
+      "snippet": "{\"op\":\"SUBSCRIBE_VIEWPORT\",\"rid\":\"vp-1\",\"subId\":\"fixed\",\"topic\":\"sensors\",\"where\":\"/status = 'ONLINE'\",\"orderBy\":{\"field\":\"/sensor\",\"direction\":\"asc\"},\"offset\":0,\"limit\":50}",
       "verified": "json"
     },
     "wire.TOPIC_DESCRIPTION": {
@@ -608,23 +608,23 @@
       "verified": "json"
     },
     "wire.UPSERT": {
-      "snippet": "{\"op\":\"UPSERT\",\"rid\":\"r1\"}",
+      "snippet": "{\"op\":\"UPSERT\",\"sid\":\"online\",\"key\":\"S-1048\",\"version\":\"2\"}",
       "verified": "json"
     },
     "wire.VIEWPORT_BEGIN": {
-      "snippet": "{\"op\":\"VIEWPORT_BEGIN\",\"rid\":\"r1\"}",
+      "snippet": "{\"op\":\"VIEWPORT_BEGIN\",\"rid\":\"vp-1\",\"subId\":\"fixed\",\"offset\":0,\"limit\":50}",
       "verified": "json"
     },
     "wire.VIEWPORT_DELTA": {
-      "snippet": "{\"op\":\"VIEWPORT_DELTA\",\"rid\":\"r1\"}",
+      "snippet": "{\"op\":\"VIEWPORT_DELTA\",\"rid\":\"vp-2\",\"subId\":\"fixed\"}",
       "verified": "json"
     },
     "wire.VIEWPORT_END": {
-      "snippet": "{\"op\":\"VIEWPORT_END\",\"rid\":\"r1\"}",
+      "snippet": "{\"op\":\"VIEWPORT_END\",\"rid\":\"vp-1\",\"subId\":\"fixed\",\"count\":0}",
       "verified": "json"
     },
     "wire.VIEWPORT_ROWS": {
-      "snippet": "{\"op\":\"VIEWPORT_ROWS\",\"rid\":\"r1\"}",
+      "snippet": "{\"op\":\"VIEWPORT_ROWS\",\"rid\":\"vp-1\",\"subId\":\"fixed\",\"rows\":[]}",
       "verified": "json"
     },
     "wire.VIEW_GROUPED": {
@@ -632,75 +632,75 @@
       "verified": "json"
     },
     "wire.WELCOME": {
-      "snippet": "{\"op\":\"WELCOME\",\"rid\":\"r1\"}",
+      "snippet": "{\"op\":\"WELCOME\",\"rid\":\"h1\",\"version\":1}",
       "verified": "json"
     },
     "cap.dx_aggregate_v1": {
-      "snippet": "{\"op\":\"HELLO\",\"rid\":\"h1\",\"versions\":[1],\"capabilities\":[\"dx_extensions_v1\",\"dx_aggregate_v1\"]}",
+      "snippet": "{\"op\":\"HELLO\",\"rid\":\"h1\",\"versions\":[1],\"client\":\"docs\",\"capabilities\":[\"dx_extensions_v1\",\"dx_aggregate_v1\"]}",
       "verified": "json"
     },
     "cap.dx_changefeed_v1": {
-      "snippet": "{\"op\":\"HELLO\",\"rid\":\"h1\",\"versions\":[1],\"capabilities\":[\"dx_extensions_v1\",\"dx_changefeed_v1\"]}",
+      "snippet": "{\"op\":\"HELLO\",\"rid\":\"h1\",\"versions\":[1],\"client\":\"docs\",\"capabilities\":[\"dx_extensions_v1\",\"dx_changefeed_v1\"]}",
       "verified": "json"
     },
     "cap.dx_conditional_insert_v1": {
-      "snippet": "{\"op\":\"HELLO\",\"rid\":\"h1\",\"versions\":[1],\"capabilities\":[\"dx_extensions_v1\",\"dx_conditional_insert_v1\"]}",
+      "snippet": "{\"op\":\"HELLO\",\"rid\":\"h1\",\"versions\":[1],\"client\":\"docs\",\"capabilities\":[\"dx_extensions_v1\",\"dx_conditional_insert_v1\"]}",
       "verified": "json"
     },
     "cap.dx_extensions_v1": {
-      "snippet": "{\"op\":\"HELLO\",\"rid\":\"h1\",\"versions\":[1],\"capabilities\":[\"dx_extensions_v1\",\"dx_extensions_v1\"]}",
+      "snippet": "{\"op\":\"HELLO\",\"rid\":\"h1\",\"versions\":[1],\"client\":\"docs\",\"capabilities\":[\"dx_extensions_v1\",\"dx_extensions_v1\"]}",
       "verified": "json"
     },
     "cap.dx_history_v1": {
-      "snippet": "{\"op\":\"HELLO\",\"rid\":\"h1\",\"versions\":[1],\"capabilities\":[\"dx_extensions_v1\",\"dx_history_v1\"]}",
+      "snippet": "{\"op\":\"HELLO\",\"rid\":\"h1\",\"versions\":[1],\"client\":\"docs\",\"capabilities\":[\"dx_extensions_v1\",\"dx_history_v1\"]}",
       "verified": "json"
     },
     "cap.dx_index_v1": {
-      "snippet": "{\"op\":\"HELLO\",\"rid\":\"h1\",\"versions\":[1],\"capabilities\":[\"dx_extensions_v1\",\"dx_index_v1\"]}",
+      "snippet": "{\"op\":\"HELLO\",\"rid\":\"h1\",\"versions\":[1],\"client\":\"docs\",\"capabilities\":[\"dx_extensions_v1\",\"dx_index_v1\"]}",
       "verified": "json"
     },
     "cap.dx_join_v1": {
-      "snippet": "{\"op\":\"HELLO\",\"rid\":\"h1\",\"versions\":[1],\"capabilities\":[\"dx_extensions_v1\",\"dx_join_v1\"]}",
+      "snippet": "{\"op\":\"HELLO\",\"rid\":\"h1\",\"versions\":[1],\"client\":\"docs\",\"capabilities\":[\"dx_extensions_v1\",\"dx_join_v1\"]}",
       "verified": "json"
     },
     "cap.dx_live_query_v1": {
-      "snippet": "{\"op\":\"HELLO\",\"rid\":\"h1\",\"versions\":[1],\"capabilities\":[\"dx_extensions_v1\",\"dx_live_query_v1\"]}",
+      "snippet": "{\"op\":\"HELLO\",\"rid\":\"h1\",\"versions\":[1],\"client\":\"docs\",\"capabilities\":[\"dx_extensions_v1\",\"dx_live_query_v1\"]}",
       "verified": "json"
     },
     "cap.dx_query_reset_v1": {
-      "snippet": "{\"op\":\"HELLO\",\"rid\":\"h1\",\"versions\":[1],\"capabilities\":[\"dx_extensions_v1\",\"dx_query_reset_v1\"]}",
+      "snippet": "{\"op\":\"HELLO\",\"rid\":\"h1\",\"versions\":[1],\"client\":\"docs\",\"capabilities\":[\"dx_extensions_v1\",\"dx_query_reset_v1\"]}",
       "verified": "json"
     },
     "cap.dx_query_v1": {
-      "snippet": "{\"op\":\"HELLO\",\"rid\":\"h1\",\"versions\":[1],\"capabilities\":[\"dx_extensions_v1\",\"dx_query_v1\"]}",
+      "snippet": "{\"op\":\"HELLO\",\"rid\":\"h1\",\"versions\":[1],\"client\":\"docs\",\"capabilities\":[\"dx_extensions_v1\",\"dx_query_v1\"]}",
       "verified": "json"
     },
     "cap.dx_queue_v1": {
-      "snippet": "{\"op\":\"HELLO\",\"rid\":\"h1\",\"versions\":[1],\"capabilities\":[\"dx_extensions_v1\",\"dx_queue_v1\"]}",
+      "snippet": "{\"op\":\"HELLO\",\"rid\":\"h1\",\"versions\":[1],\"client\":\"docs\",\"capabilities\":[\"dx_extensions_v1\",\"dx_queue_v1\"]}",
       "verified": "json"
     },
     "cap.dx_rank_updates_v1": {
-      "snippet": "{\"op\":\"HELLO\",\"rid\":\"h1\",\"versions\":[1],\"capabilities\":[\"dx_extensions_v1\",\"dx_rank_updates_v1\"]}",
+      "snippet": "{\"op\":\"HELLO\",\"rid\":\"h1\",\"versions\":[1],\"client\":\"docs\",\"capabilities\":[\"dx_extensions_v1\",\"dx_rank_updates_v1\"]}",
       "verified": "json"
     },
     "cap.dx_read_v1": {
-      "snippet": "{\"op\":\"HELLO\",\"rid\":\"h1\",\"versions\":[1],\"capabilities\":[\"dx_extensions_v1\",\"dx_read_v1\"]}",
+      "snippet": "{\"op\":\"HELLO\",\"rid\":\"h1\",\"versions\":[1],\"client\":\"docs\",\"capabilities\":[\"dx_extensions_v1\",\"dx_read_v1\"]}",
       "verified": "json"
     },
     "cap.dx_rpc_v1": {
-      "snippet": "{\"op\":\"HELLO\",\"rid\":\"h1\",\"versions\":[1],\"capabilities\":[\"dx_extensions_v1\",\"dx_rpc_v1\"]}",
+      "snippet": "{\"op\":\"HELLO\",\"rid\":\"h1\",\"versions\":[1],\"client\":\"docs\",\"capabilities\":[\"dx_extensions_v1\",\"dx_rpc_v1\"]}",
       "verified": "json"
     },
     "cap.dx_txn_v1": {
-      "snippet": "{\"op\":\"HELLO\",\"rid\":\"h1\",\"versions\":[1],\"capabilities\":[\"dx_extensions_v1\",\"dx_txn_v1\"]}",
+      "snippet": "{\"op\":\"HELLO\",\"rid\":\"h1\",\"versions\":[1],\"client\":\"docs\",\"capabilities\":[\"dx_extensions_v1\",\"dx_txn_v1\"]}",
       "verified": "json"
     },
     "cap.dx_viewport_v1": {
-      "snippet": "{\"op\":\"HELLO\",\"rid\":\"h1\",\"versions\":[1],\"capabilities\":[\"dx_extensions_v1\",\"dx_viewport_v1\"]}",
+      "snippet": "{\"op\":\"HELLO\",\"rid\":\"h1\",\"versions\":[1],\"client\":\"docs\",\"capabilities\":[\"dx_extensions_v1\",\"dx_viewport_v1\"]}",
       "verified": "json"
     },
     "cap.dx_window_v1": {
-      "snippet": "{\"op\":\"HELLO\",\"rid\":\"h1\",\"versions\":[1],\"capabilities\":[\"dx_extensions_v1\",\"dx_window_v1\"]}",
+      "snippet": "{\"op\":\"HELLO\",\"rid\":\"h1\",\"versions\":[1],\"client\":\"docs\",\"capabilities\":[\"dx_extensions_v1\",\"dx_window_v1\"]}",
       "verified": "json"
     },
     "typescript.TradeEvent": {
@@ -2171,7 +2171,7 @@
       "verified": "source"
     },
     "http.POST._admin_v1_generation_bump": {
-      "snippet": "curl -fsS -X POST http://127.0.0.1:9100/admin/v1/generation/bump",
+      "snippet": "# Disposable lab only. Confirm the target process before sending this mutation.\ncurl -fsS -X POST -H 'Content-Type: application/json' --data-binary '{}' http://127.0.0.1:9100/admin/v1/generation/bump",
       "verified": "source"
     },
     "http.GET._admin_v1_policy": {
@@ -2223,15 +2223,15 @@
       "verified": "source"
     },
     "http.POST._admin_v1_auth_principals": {
-      "snippet": "curl -fsS -X POST http://127.0.0.1:9100/admin/v1/auth/principals",
+      "snippet": "# Disposable lab only. Confirm the target process before sending this mutation.\ncurl -fsS -X POST -H 'Content-Type: application/json' --data-binary '{\"id\":\"reader\",\"tenant\":\"desk-a\",\"roles\":[\"read\"],\"topics\":[\"sensors\"],\"tokens\":[\"replace-me\"]}' http://127.0.0.1:9100/admin/v1/auth/principals",
       "verified": "source"
     },
     "http.POST._admin_v1_auth_revoke": {
-      "snippet": "curl -fsS -X POST http://127.0.0.1:9100/admin/v1/auth/revoke",
+      "snippet": "# Disposable lab only. Confirm the target process before sending this mutation.\ncurl -fsS -X POST -H 'Content-Type: application/json' --data-binary '{\"id\":\"reader\"}' http://127.0.0.1:9100/admin/v1/auth/revoke",
       "verified": "source"
     },
     "http.POST._admin_v1_auth_reload": {
-      "snippet": "curl -fsS -X POST http://127.0.0.1:9100/admin/v1/auth/reload",
+      "snippet": "# Disposable lab only. Confirm the target process before sending this mutation.\ncurl -fsS -X POST -H 'Content-Type: application/json' --data-binary '{}' http://127.0.0.1:9100/admin/v1/auth/reload",
       "verified": "source"
     },
     "http.GET._admin_v1_tls": {
@@ -2239,7 +2239,7 @@
       "verified": "source"
     },
     "http.POST._admin_v1_tls_reload": {
-      "snippet": "curl -fsS -X POST http://127.0.0.1:9100/admin/v1/tls/reload",
+      "snippet": "# Disposable lab only. Confirm the target process before sending this mutation.\ncurl -fsS -X POST -H 'Content-Type: application/json' --data-binary '{}' http://127.0.0.1:9100/admin/v1/tls/reload",
       "verified": "source"
     },
     "http.GET._admin_v1_replication": {
@@ -2247,15 +2247,15 @@
       "verified": "source"
     },
     "http.POST._admin_v1_replication_promote": {
-      "snippet": "curl -fsS -X POST http://127.0.0.1:9100/admin/v1/replication/promote",
+      "snippet": "# Disposable lab only. Confirm the target process before sending this mutation.\ncurl -fsS -X POST -H 'Content-Type: application/json' --data-binary '{}' http://127.0.0.1:9100/admin/v1/replication/promote",
       "verified": "source"
     },
     "http.POST._admin_v1_replication_fence": {
-      "snippet": "curl -fsS -X POST http://127.0.0.1:9100/admin/v1/replication/fence",
+      "snippet": "# Disposable lab only. Confirm the target process before sending this mutation.\ncurl -fsS -X POST -H 'Content-Type: application/json' --data-binary '{}' http://127.0.0.1:9100/admin/v1/replication/fence",
       "verified": "source"
     },
     "http.GET._replication_v1_stream": {
-      "snippet": "curl -fsS http://127.0.0.1:9100/replication/v1/stream",
+      "snippet": "Replica setup uses this admin WebSocket. See the clustering chapter; do not curl it as a JSON GET.",
       "verified": "source"
     },
     "http.GET._admin_v1_sow": {
@@ -2271,11 +2271,11 @@
       "verified": "source"
     },
     "http.POST._admin_v1_sql": {
-      "snippet": "curl -fsS -X POST http://127.0.0.1:9100/admin/v1/sql",
+      "snippet": "curl -fsS -X POST -H 'Content-Type: application/json' --data-binary '{\"topic\":\"sensors\",\"sql\":\"SELECT order_key, region, status FROM sensors WHERE /status = 'ONLINE' LIMIT 25\",\"explain\":false}' http://127.0.0.1:9100/admin/v1/sql",
       "verified": "source"
     },
     "http.POST._admin_v1_disk-pressure": {
-      "snippet": "curl -fsS -X POST http://127.0.0.1:9100/admin/v1/disk-pressure",
+      "snippet": "# Disposable lab only. Confirm the target process before sending this mutation.\ncurl -fsS -X POST -H 'Content-Type: application/json' --data-binary '{\"level\":\"ok\"}' http://127.0.0.1:9100/admin/v1/disk-pressure",
       "verified": "source"
     },
     "http.GET._admin_v1_safety": {
@@ -2283,15 +2283,15 @@
       "verified": "source"
     },
     "http.POST._admin_v1_demo_reset": {
-      "snippet": "curl -fsS -X POST http://127.0.0.1:9100/admin/v1/demo/reset",
+      "snippet": "# Disposable lab only. Confirm the target process before sending this mutation.\ncurl -fsS -X POST -H 'Content-Type: application/json' --data-binary '{}' http://127.0.0.1:9100/admin/v1/demo/reset",
       "verified": "source"
     },
     "http.POST._admin_v1_demo_reset_demo": {
-      "snippet": "curl -fsS -X POST http://127.0.0.1:9100/admin/v1/demo/reset_demo",
+      "snippet": "# Disposable lab only. Confirm the target process before sending this mutation.\ncurl -fsS -X POST -H 'Content-Type: application/json' --data-binary '{}' http://127.0.0.1:9100/admin/v1/demo/reset_demo",
       "verified": "source"
     },
     "http.POST._admin_v1_demo_chaos_drill": {
-      "snippet": "curl -fsS -X POST http://127.0.0.1:9100/admin/v1/demo/chaos_drill",
+      "snippet": "# Disposable lab only. Confirm the target process before sending this mutation.\ncurl -fsS -X POST -H 'Content-Type: application/json' --data-binary '{}' http://127.0.0.1:9100/admin/v1/demo/chaos_drill",
       "verified": "source"
     },
     "http.GET._admin_v1_demo_telemetry": {

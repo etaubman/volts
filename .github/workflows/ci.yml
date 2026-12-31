@@ -319,3 +319,9 @@ jobs:
           node scripts/sync-examples.mjs --check
           node scripts/check-links.mjs
           node scripts/test-website.mjs
+      - name: Guide CLI, handshake, SQL, view and viewport checks
+        run: |
+          cargo build --locked -p volts-broker --bin volts-broker -p volts-cli --bin volts-cli
+          python3 -m pip install 'websockets==16.0'
+          node scripts/check-cli-args.mjs
+          python3 scripts/check-guide-recipes.py
