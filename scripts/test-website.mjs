@@ -166,6 +166,31 @@ try {
     nodes.map(pager => [...pager.querySelectorAll("a")].map(a => a.hash)));
   assert.deepEqual(pagers, expected.slice(1).map((_, i) => [expected[i], expected[i + 2] ?? "#home"]));
 
+  for (const chapter of chapters) {
+    if (chapter === "home") continue;
+    await page.goto(base + "#" + chapter);
+    await page.locator("#page-" + chapter).waitFor();
+    const tocCheck = await page.evaluate((name) => {
+      const section = document.getElementById("page-" + name);
+      const headings = [...section.querySelectorAll(".prose h2, .prose h3")].filter((heading) => !heading.closest("[hidden]"));
+      const links = [...section.querySelectorAll(".toc a[href*='/']")];
+      const missing = headings.filter((heading) => !heading.id || !links.some((link) => link.hash === "#" + name + "/" + heading.id));
+      return { headingCount: headings.length, linkCount: links.length, missing: missing.map((heading) => heading.textContent.trim()) };
+    }, chapter);
+    assert.equal(tocCheck.missing.length, 0, `#${chapter} TOC missing headings: ${tocCheck.missing.join(", ")}`);
+    assert.equal(tocCheck.linkCount, tocCheck.headingCount, `#${chapter} TOC link count`);
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(base + "#quickstart");
+  await page.locator("#quickstart-4-inspect-or-stop").evaluate((heading) => heading.scrollIntoView({ block: "start" }));
+  await page.waitForTimeout(400);
+  assert.equal(
+    await page.locator("#page-quickstart .toc a.here").getAttribute("href"),
+    "#quickstart/quickstart-4-inspect-or-stop",
+  );
+  await page.locator('#page-quickstart .toc a[href="#quickstart/quickstart-2-start-the-server"]').focus();
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("href")), "#quickstart/quickstart-2-start-the-server");
+
   // Check HTML, generated navigation and both downloads without allowing external requests.
   const ids = await page.locator("[id]").evaluateAll(nodes => nodes.map(node => node.id));
   assert.deepEqual(ids.filter((id, i) => ids.indexOf(id) !== i), []);

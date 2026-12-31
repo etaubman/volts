@@ -13,7 +13,7 @@ This is the developer guide for Volts v0.1.4, published at https://volts.ethanta
 
 ## Chapters
 
-- [Keyed documents and live subscriptions](https://volts.ethantaubman.com/#home): Volts is a Rust broker. A client reads the current document for each key, then follows later changes on the same JSON WebSocket. The default local process keeps state in memory. Journaled topics retain history for restart and replay.
+- [Keyed documents and live subscriptions](https://volts.ethantaubman.com/#home): Volts is a Rust broker for keyed documents, snapshots and live subscriptions.
 - [Why Volts?](https://volts.ethantaubman.com/#why-volts): Applications that need both the current keyed state and a live change stream often combine a pub/sub broker, a cache or database, and custom reconnect logic. Volts keeps the latest document per key, serves a snapshot at a recorded cut, and then delivers later changes on the same subscription.
 - [Start a local broker](https://volts.ethantaubman.com/#quickstart): Clone the public Volts repository, run ./examples/run rust from the checkout root, and confirm that the publisher ACK and subscriber UPSERT share a key and offset. The browser playground simulates the same lifecycle without a broker.
 - [Follow one reading](https://volts.ethantaubman.com/#first-reading): The Node.js program in examples/javascript/first-reading.mjs publishes one reading, takes a filtered snapshot, applies a value update, and checks the FILTER_EXIT removal. It uses the standard WebSocket API and a temporary broker.

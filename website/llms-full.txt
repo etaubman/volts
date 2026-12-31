@@ -53,7 +53,7 @@ Volts / Developer guide
 Keyed documents and live subscriptions
 
     
-Volts is a Rust broker. A client reads the current document for each key, then follows later changes on the same JSON WebSocket. The default local process keeps state in memory. Journaled topics retain history for restart and replay.
+Volts is a Rust broker for keyed documents, snapshots and live subscriptions.
 
     
 
@@ -7148,21 +7148,23 @@ This reference lists public v0.1.4 items extracted from source. Each entry has a
 
 Surfaces#
 
-Coverage is 457/457 extracted public items. Use the chapter links for the longer protocol and SDK notes.
+Counts come from website/data/api-inventory.json and website/data/api-examples.json. The totals row is 457 documented, 207 snippets checked, and 250 linked to a runnable program.
 
-- Rust SDK
-- TypeScript and JavaScript
-- Python SDK
-- C SDK
-- C++ SDK
-- Java SDK
-- C# SDK
-- Go client
-- WebSocket commands
-- HTTP endpoints
-- Binary frames
-- CLI and configuration
-- Error codes
+| Surface | Items documented | Snippets checked | Linked to a runnable program |
+| Rust SDK | 43 | 43 | 0 |
+| TypeScript SDK | 177 | 8 | 169 |
+| Python SDK | 61 | 8 | 53 |
+| C SDK | 12 | 3 | 9 |
+| C++ SDK | 0 | 0 | 0 |
+| Java SDK | 10 | 5 | 5 |
+| C# SDK | 7 | 4 | 3 |
+| Go SDK | 15 | 4 | 11 |
+| WebSocket commands | 82 | 82 | 0 |
+| HTTP endpoints | 0 | 0 | 0 |
+| Binary frames | 0 | 0 | 0 |
+| CLI and configuration | 26 | 26 | 0 |
+| Error codes | 24 | 24 | 0 |
+| Total | 457 | 207 | 250 |
 
 Broker CLI flags#
 
@@ -12880,6 +12882,18 @@ Guide / Architecture
 Architecture deep dive
 
 This chapter records the v0.1.4 data model, journal, replication, threading, backpressure, recovery and published limits. Claims below point at code, ADRs or release notes.
+
+System diagram#
+
+Applications use the client WebSocket. The console also uses the admin HTTP listener. See How Volts works.
+
+Write path#
+
+A publish is checked on the session, ordered by the topic owner, and acknowledged with a receipt. Detail: Inside a publish.
+
+Read path#
+
+A snapshot records a cut, then later changes follow on the same subscription. Detail: Snapshots and fan-out.
 
 Data model#
 

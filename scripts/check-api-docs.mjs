@@ -45,6 +45,11 @@ if (/data-api-id="[^"]+"[\s\S]{0,800}\.\.\./.test(page.slice(page.indexOf('id="p
   console.error("API reference still contains placeholder snippets");
   process.exit(1);
 }
+const table = page.slice(page.indexOf('id="api-surface-table"'), page.indexOf('id="api-cli-flag"'));
+if (!table.includes(`<th>${inventory.items.length}</th><th>${examples.compiledOrChecked}</th><th>${examples.linkedToRunnableProgram}</th>`)) {
+  console.error("API surface table totals drifted from inventory and examples");
+  process.exit(1);
+}
 console.log(`API coverage ${inventory.items.length - missing.length}/${inventory.items.length}`);
 console.log(verify.stdout.trim());
 console.log(`Verified examples ${examples.compiledOrChecked + examples.linkedToRunnableProgram}/${examples.total}`);

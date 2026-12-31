@@ -63,19 +63,25 @@
 </nav><a class="version" href="#changelog"><span>Docs v0.1.4</span><span>→</span></a></aside>
 <main id="main" tabindex="-1">
 
-<section class="page home product-home" data-key="home" id="page-home">
-<div class="product-layout">
-  <div class="product-intro">
-    <p class="product-kicker"><span></span> Volts / Developer guide</p>
-    <h1>Keyed documents <span>and live subscriptions</span></h1>
-    <p class="lead product-lead">Volts is a Rust broker. A client reads the current document for each key, then follows later changes on the same JSON WebSocket. The default local process keeps state in memory. Journaled topics retain history for restart and replay.</p>
-    <div class="codebox"><div><span>Shell · repository root</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run rust</code></pre></div>
-    <p class="home-run-note">The launcher starts a temporary in-memory broker, runs the Rust client and stops the broker. Expect an <code>ACK</code> and an <code>UPSERT</code> with the same key and offset. See <a href="#quickstart">Start a local broker</a>.</p>
-    <p class="product-actions"><a class="btn primary" href="#quickstart">Run the quickstart <span>→</span></a><a class="btn" href="#wire">WebSocket commands</a></p>
-    <a class="intro-map" href="#architecture">System map →</a>
+<section class="page home" data-key="home" id="page-home">
+<div class="docs-home">
+  <h1>Keyed documents and live subscriptions</h1>
+  <p class="lead">Volts is a Rust broker for keyed documents, snapshots and live subscriptions.</p>
+  <div class="codebox"><div><span>Shell · repository root</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run rust</code></pre></div>
+  <div class="doc-cards">
+    <section class="doc-card"><h2><a href="#quickstart">Quickstart</a></h2><p>Start a local broker and run the first client.</p></section>
+    <section class="doc-card"><h2><a href="#api">API reference</a></h2><p>SDK, protocol, CLI and error entries generated from source.</p>
+      <p class="doc-card-links"><a href="#examples/rust-readings">Rust</a> · <a href="#typescript">TypeScript</a> · <a href="#examples/python-readings">Python</a> · <a href="#examples/c-readings">C</a> · <a href="#examples/cpp-readings">C++</a> · <a href="#examples/java-readings">Java</a> · <a href="#examples/csharp-readings">C#</a> · <a href="#sdks">Go</a></p></section>
+    <section class="doc-card"><h2><a href="#architecture-detail">Architecture</a></h2><p>Data model, journal, replication, recovery and published limits.</p></section>
+    <section class="doc-card"><h2><a href="#guides">Guides</a></h2><p>Publish, query, replay, transactions, queues, clustering and upgrades.</p></section>
+    <section class="doc-card"><h2><a href="#performance">Performance</a></h2><p>Recorded WSL2 measurements, methods and CSV archives.</p></section>
   </div>
-  <div class="product-demo-wrap"><div class="home-demo"></div></div>
 </div>
+<section class="home-demo-block" aria-labelledby="home-demo-title">
+  <h2 id="home-demo-title">Sensor reading simulation</h2>
+  <p>This browser simulation does not connect to a broker. It shows one temperature key and two subscriptions.</p>
+  <div class="home-demo"></div>
+</section>
 <section class="home-bench" aria-label="WSL2 benchmark results">
  <div class="bench-label"><span class="caps">WSL2 loopback · APPLIED receipts</span><a href="#performance">Methodology and CSVs →</a><a href="#configuration/hardware">Hardware tuning →</a></div>
  <a href="#performance/scorecard"><strong>1.02M<span>/s</span></strong><small>Raw publishes · 0 readers</small></a>
@@ -3897,7 +3903,7 @@ try {
 <!-- END EXAMPLES -->
 </div></div>
 <p>Run <code>./examples/run --list</code> for the full catalog. See <a href="#sdks">client capabilities</a> or <a href="#first-reading">follow the JSON exchange</a>.</p></div>
-<div class="pager"><a href="#sdks"><small>← Previous</small>Choose a client and check compatibility</a><a href="#typescript"><small>Next →</small>Build a TypeScript subscriber</a></div></article></section>
+<div class="pager"><a href="#sdks"><small>← Previous</small>Choose a client and check compatibility</a><a href="#typescript"><small>Next →</small>Build a TypeScript subscriber</a></div></article><aside class="toc"><div class="caps">On this page</div></aside></section>
 <section class="page articlepage" data-key="typescript" hidden="" id="page-typescript"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Developers <span>/</span> 21</div>
 <h1 tabindex="-1">Build a TypeScript subscriber</h1>
@@ -5944,22 +5950,23 @@ cargo<span class="w"> </span>run<span class="w"> </span>--locked<span class="w">
 <p>Follow <code>docs/runbooks/upgrade-rollback.md</code>. After the first transaction, keep a v0.1.4 or later reader with that directory. A local sync receipt does not prove an asynchronous replica has the commit.</p></div><div class="pager"><a href="#tools"><small>← Previous</small>Generate data and verify an integration</a><a href="#api"><small>Next →</small>API reference</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#guides">Task guides</a></aside></section><section class="page articlepage" data-key="api" hidden="" id="page-api"><article><div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reference</div><h1 tabindex="-1">API reference</h1><div class="prose"><p class="lead">This reference lists public v0.1.4 items extracted from source. Each entry has a signature, parameters or defaults, return value, errors and an example. Snippets are compiled or source-checked by <code>scripts/verify-api-examples.mjs</code>. Where a call needs a live session, the entry links to a runnable program under <code>examples/</code>.</p>
 <p id="api-coverage"><strong>457</strong> public items documented. <strong>207</strong> examples compiled or source-checked. <strong>250</strong> entries link to a runnable program.</p>
 <h2 id="api-surfaces">Surfaces<a class="anchor" href="#api/api-surfaces">#</a></h2>
-<p>Coverage is 457/457 extracted public items. Use the chapter links for the longer protocol and SDK notes.</p>
-<ul>
-<li><a href="#examples/rust-readings">Rust SDK</a></li>
-<li><a href="#typescript">TypeScript and JavaScript</a></li>
-<li><a href="#examples/python-readings">Python SDK</a></li>
-<li><a href="#examples/c-readings">C SDK</a></li>
-<li><a href="#examples/cpp-readings">C++ SDK</a></li>
-<li><a href="#examples/java-readings">Java SDK</a></li>
-<li><a href="#examples/csharp-readings">C# SDK</a></li>
-<li><a href="#sdks">Go client</a></li>
-<li><a href="#wire">WebSocket commands</a></li>
-<li><a href="#http">HTTP endpoints</a></li>
-<li><a href="#binary">Binary frames</a></li>
-<li><a href="#configuration">CLI and configuration</a></li>
-<li><a href="#errors">Error codes</a></li>
-</ul><h2 id="api-cli-flag">Broker CLI flags<a aria-label="Link to Broker CLI flags" class="anchor" href="#api/api-cli-flag">#</a></h2><article class="api-item" id="api-cli-ws_bind" data-api-id="cli.ws_bind">
+<p>Counts come from <code>website/data/api-inventory.json</code> and <code>website/data/api-examples.json</code>. C++, HTTP and binary-frame chapters are listed even when the extracted inventory has no separate items for them.</p>
+<div class="tablewrap"><table id="api-surface-table"><thead><tr><th>Surface</th><th>Items documented</th><th>Snippets checked</th><th>Linked to a runnable program</th></tr></thead><tbody>
+<tr><td><a href="#examples/rust-readings">Rust SDK</a></td><td>43</td><td>43</td><td>0</td></tr>
+<tr><td><a href="#typescript">TypeScript SDK</a></td><td>177</td><td>8</td><td>169</td></tr>
+<tr><td><a href="#examples/python-readings">Python SDK</a></td><td>61</td><td>8</td><td>53</td></tr>
+<tr><td><a href="#examples/c-readings">C SDK</a></td><td>12</td><td>3</td><td>9</td></tr>
+<tr><td><a href="#examples/cpp-readings">C++ SDK</a></td><td>0</td><td>0</td><td>0</td></tr>
+<tr><td><a href="#examples/java-readings">Java SDK</a></td><td>10</td><td>5</td><td>5</td></tr>
+<tr><td><a href="#examples/csharp-readings">C# SDK</a></td><td>7</td><td>4</td><td>3</td></tr>
+<tr><td><a href="#sdks">Go SDK</a></td><td>15</td><td>4</td><td>11</td></tr>
+<tr><td><a href="#wire">WebSocket commands</a></td><td>82</td><td>82</td><td>0</td></tr>
+<tr><td><a href="#http">HTTP endpoints</a></td><td>0</td><td>0</td><td>0</td></tr>
+<tr><td><a href="#binary">Binary frames</a></td><td>0</td><td>0</td><td>0</td></tr>
+<tr><td><a href="#configuration">CLI and configuration</a></td><td>26</td><td>26</td><td>0</td></tr>
+<tr><td><a href="#errors">Error codes</a></td><td>24</td><td>24</td><td>0</td></tr>
+<tr><th>Total</th><th>457</th><th>207</th><th>250</th></tr>
+</tbody></table></div><h2 id="api-cli-flag">Broker CLI flags<a aria-label="Link to Broker CLI flags" class="anchor" href="#api/api-cli-flag">#</a></h2><article class="api-item" id="api-cli-ws_bind" data-api-id="cli.ws_bind">
 <h3><code>--ws-bind</code></h3>
 <p><strong>Signature.</strong> <code>--ws-bind  default 127.0.0.1:9000</code></p>
 <p><strong>Parameters.</strong> Default 127.0.0.1:9000.</p>
@@ -9159,20 +9166,76 @@ cargo<span class="w"> </span>run<span class="w"> </span>--locked<span class="w">
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
 <p><a href="https://github.com/etaubman/volts/blob/main/clients/go/session.go">Runnable program: clients/go/session.go</a></p>
 </article></div><div class="pager"><a href="#guides"><small>← Previous</small>Task guides</a><a href="#architecture-detail"><small>Next →</small>Architecture deep dive</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#api">API reference</a></aside></section><section class="page articlepage" data-key="architecture-detail" hidden="" id="page-architecture-detail"><article><div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Architecture</div><h1 tabindex="-1">Architecture deep dive</h1><div class="prose"><p class="lead">This chapter records the v0.1.4 data model, journal, replication, threading, backpressure, recovery and published limits. Claims below point at code, ADRs or release notes.</p>
+<h2 id="arch-system">System diagram<a class="anchor" href="#architecture-detail/arch-system">#</a></h2>
+<p>Applications use the client WebSocket. The console also uses the admin HTTP listener. See <a href="#architecture">How Volts works</a>.</p>
+<figure class="arch-diagram">
+<svg role="img" aria-labelledby="arch-system-title arch-system-desc" viewBox="0 0 640 220" width="640" height="220">
+<title id="arch-system-title">Volts system</title>
+<desc id="arch-system-desc">Clients and the console reach one broker process. Optional journal and replica sit beside that process.</desc>
+<rect x="16" y="20" width="140" height="44" rx="4" fill="none" stroke="currentColor"/>
+<text x="86" y="47" text-anchor="middle" fill="currentColor" font-size="12">Applications</text>
+<rect x="176" y="20" width="140" height="44" rx="4" fill="none" stroke="currentColor"/>
+<text x="246" y="47" text-anchor="middle" fill="currentColor" font-size="12">Console</text>
+<rect x="16" y="96" width="300" height="44" rx="4" fill="none" stroke="currentColor"/>
+<text x="166" y="123" text-anchor="middle" fill="currentColor" font-size="12">Broker process</text>
+<rect x="360" y="96" width="120" height="44" rx="4" fill="none" stroke="currentColor"/>
+<text x="420" y="123" text-anchor="middle" fill="currentColor" font-size="12">Journal</text>
+<rect x="500" y="96" width="120" height="44" rx="4" fill="none" stroke="currentColor"/>
+<text x="560" y="123" text-anchor="middle" fill="currentColor" font-size="12">Replica</text>
+<path d="M86 64V96M246 64V96M316 118H360M480 118H500" fill="none" stroke="currentColor"/>
+</svg>
+<figcaption>One broker process owns topics. The journal and replica are optional.</figcaption>
+</figure>
 <h2 id="arch-data-model">Data model<a class="anchor" href="#architecture-detail/arch-data-model">#</a></h2>
-<p>A topic stores the latest JSON document for each key. Publish to an explicit topic such as <code>sensors</code> or <code>config</code>. The configuration chapter notes the historical default topic name and demo row fields.</p>
+<p>A topic stores the latest JSON document for each key. Publish to an explicit topic such as <code>sensors</code> or <code>config</code>. The configuration chapter notes the historical default topic name and demo row fields. Guarantees are on <a href="#guarantees">Guarantees and limitations</a>.</p>
+<h2 id="arch-write">Write path<a class="anchor" href="#architecture-detail/arch-write">#</a></h2>
+<p>A publish is checked on the session, ordered by the topic owner, and acknowledged with a receipt. Detail: <a href="#write-path">Inside a publish</a>.</p>
+<figure class="arch-diagram">
+<svg role="img" aria-labelledby="arch-write-title arch-write-desc" viewBox="0 0 640 120" width="640" height="120">
+<title id="arch-write-title">Write path</title>
+<desc id="arch-write-desc">A client publish moves from the session to the topic owner, then to the receipt and subscribers.</desc>
+<rect x="12" y="36" width="120" height="44" rx="4" fill="none" stroke="currentColor"/>
+<text x="72" y="63" text-anchor="middle" fill="currentColor" font-size="12">Session</text>
+<rect x="180" y="36" width="140" height="44" rx="4" fill="none" stroke="currentColor"/>
+<text x="250" y="63" text-anchor="middle" fill="currentColor" font-size="12">Topic owner</text>
+<rect x="368" y="36" width="120" height="44" rx="4" fill="none" stroke="currentColor"/>
+<text x="428" y="63" text-anchor="middle" fill="currentColor" font-size="12">Receipt</text>
+<rect x="508" y="36" width="120" height="44" rx="4" fill="none" stroke="currentColor"/>
+<text x="568" y="63" text-anchor="middle" fill="currentColor" font-size="12">Subscribers</text>
+<path d="M132 58H180M320 58H368M488 58H508" fill="none" stroke="currentColor"/>
+</svg>
+<figcaption>The publisher receipt and the subscriber event are separate observations of the same commit.</figcaption>
+</figure>
+<h2 id="arch-read">Read path<a class="anchor" href="#architecture-detail/arch-read">#</a></h2>
+<p>A snapshot records a cut, then later changes follow on the same subscription. Detail: <a href="#read-path">Snapshots and fan-out</a>.</p>
+<figure class="arch-diagram">
+<svg role="img" aria-labelledby="arch-read-title arch-read-desc" viewBox="0 0 640 120" width="640" height="120">
+<title id="arch-read-title">Read path</title>
+<desc id="arch-read-desc">A subscription takes a snapshot at a cut, then receives later UPSERT or REMOVE frames.</desc>
+<rect x="12" y="36" width="140" height="44" rx="4" fill="none" stroke="currentColor"/>
+<text x="82" y="63" text-anchor="middle" fill="currentColor" font-size="12">SUBSCRIBE</text>
+<rect x="180" y="36" width="140" height="44" rx="4" fill="none" stroke="currentColor"/>
+<text x="250" y="63" text-anchor="middle" fill="currentColor" font-size="12">Snapshot cut</text>
+<rect x="348" y="36" width="140" height="44" rx="4" fill="none" stroke="currentColor"/>
+<text x="418" y="63" text-anchor="middle" fill="currentColor" font-size="12">SNAPSHOT_END</text>
+<rect x="516" y="36" width="112" height="44" rx="4" fill="none" stroke="currentColor"/>
+<text x="572" y="63" text-anchor="middle" fill="currentColor" font-size="12">Live frames</text>
+<path d="M152 58H180M320 58H348M488 58H516" fill="none" stroke="currentColor"/>
+</svg>
+<figcaption>The reader stages snapshot rows until the end marker, then applies later changes.</figcaption>
+</figure>
 <h2 id="arch-journal">Journal and checkpoints<a class="anchor" href="#architecture-detail/arch-journal">#</a></h2>
-<p>With <code>--data-dir</code>, each durable topic writes a segmented journal. Segment magic is <code>VLOG</code>. Ordinary publishes keep format version 1. See <a href="https://github.com/etaubman/volts/blob/main/docs/decisions/0004-r2-storage-format.md">ADR 0004</a> and <code>crates/volts-storage/src/format.rs</code>.</p>
+<p>With <code>--data-dir</code>, each durable topic writes a segmented journal. Segment magic is <code>VLOG</code>. Ordinary publishes keep format version 1. See <a href="https://github.com/etaubman/volts/blob/main/docs/decisions/0004-r2-storage-format.md">ADR 0004</a> and <code>crates/volts-storage/src/format.rs</code>. Restart steps are on <a href="#durability">Keep state across restarts</a>.</p>
 <p>The first transaction rotates the journal to version <code>65537</code> (<code>TRANSACTION_VERSION = 0x0001_0001</code>). A v0.1.3 reader rejects that header. Read <a href="https://github.com/etaubman/volts/blob/main/docs/adr/0006-transaction-journal.md">ADR 0006</a> before enabling <code>--transactions</code> on an existing directory. Downgrade requires export and restore into a fresh generation.</p>
 <p>Checkpoints run on the configured interval and commit count. Recovery loads a checkpoint and replays the contiguous committed prefix.</p>
 <h2 id="arch-replication">Replication and cluster<a class="anchor" href="#architecture-detail/arch-replication">#</a></h2>
-<p>A replica started with <code>--replicate-from</code> ships the primary log. Asynchronous replication can lag acknowledged writes. A local sync receipt does not prove that an asynchronous replica has the commit. Inspect replica offsets before promotion. <code>--transactions</code> and <code>--work-queues</code> cannot combine with <code>--cluster-dir</code>. See <a href="https://github.com/etaubman/volts/blob/main/docs/releases/v0.1.4.md">v0.1.4 release notes</a>.</p>
+<p>A replica started with <code>--replicate-from</code> ships the primary log. Asynchronous replication can lag acknowledged writes. A local sync receipt does not prove that an asynchronous replica has the commit. Inspect replica offsets before promotion. <code>--transactions</code> and <code>--work-queues</code> cannot combine with <code>--cluster-dir</code>. See <a href="#clustering">Replication and failover</a> and <a href="https://github.com/etaubman/volts/blob/main/docs/releases/v0.1.4.md">v0.1.4 release notes</a>.</p>
 <h2 id="arch-threading">Threading and I/O<a class="anchor" href="#architecture-detail/arch-threading">#</a></h2>
 <p>The broker process uses a Tokio runtime. Session tasks read WebSocket frames and hand writes to the topic owner. Fan-out allocates a frame on a publishing worker and can release it on a subscriber worker. The broker binary uses mimalloc for that cross-thread free pattern. See <code>crates/volts-broker/src/main.rs</code>.</p>
 <h2 id="arch-backpressure">Backpressure and slow consumers<a class="anchor" href="#architecture-detail/arch-backpressure">#</a></h2>
 <p>Each session has a delivery queue. The default slow-client policy is <code>drop_newest</code>. A subscriber that falls behind can be disconnected with <code>SLOW_CLIENT</code> or can miss conflated updates, depending on policy. Check <code>dseq</code> for gaps. See <code>docs/protocol.md</code> and <code>docs/LIMITATIONS.md</code>.</p>
 <h2 id="arch-recovery">Recovery and restart<a class="anchor" href="#architecture-detail/arch-recovery">#</a></h2>
-<p>A volatile broker loses state on restart. A journaled broker recovers from checkpoint plus journal. A subscriber resumes from a saved generation and offset while history remains. <code>CURSOR_EXPIRED</code> means the client must take a new snapshot.</p>
+<p>A volatile broker loses state on restart. A journaled broker recovers from checkpoint plus journal. A subscriber resumes from a saved generation and offset while history remains. <code>CURSOR_EXPIRED</code> means the client must take a new snapshot. See <a href="#recovery">Storage and failover</a> and <a href="#durability">Keep state across restarts</a>.</p>
 <h2 id="arch-performance">Performance methodology and limits<a class="anchor" href="#architecture-detail/arch-performance">#</a></h2>
 <p>Published WSL2 figures on the Performance page come from <code>docs/operations/wsl2-performance.md</code> and the v0.1.4 notes. Receipts in those runs were <code>APPLIED</code> unless stated otherwise.</p>
 <ul>
@@ -9180,25 +9243,7 @@ cargo<span class="w"> </span>run<span class="w"> </span>--locked<span class="w">
 <li>The 500-user screen is not qualified.</li>
 <li>No 24-hour soak was run.</li>
 <li><code>--transactions</code> and <code>--work-queues</code> cannot combine with <code>--cluster-dir</code>.</li>
-</ul>
-<figure class="arch-diagram">
-<svg role="img" aria-labelledby="arch-svg-title arch-svg-desc" viewBox="0 0 640 180" width="640" height="180">
-<title id="arch-svg-title">Publish path</title>
-<desc id="arch-svg-desc">A client publish reaches the session, the topic owner, the journal when configured, and subscriber queues.</desc>
-<rect x="8" y="60" width="120" height="48" rx="4" fill="none" stroke="currentColor"/>
-<text x="68" y="88" text-anchor="middle" fill="currentColor" font-size="12">Client</text>
-<rect x="168" y="60" width="120" height="48" rx="4" fill="none" stroke="currentColor"/>
-<text x="228" y="88" text-anchor="middle" fill="currentColor" font-size="12">Session</text>
-<rect x="328" y="60" width="120" height="48" rx="4" fill="none" stroke="currentColor"/>
-<text x="388" y="88" text-anchor="middle" fill="currentColor" font-size="12">Topic owner</text>
-<rect x="488" y="20" width="140" height="48" rx="4" fill="none" stroke="currentColor"/>
-<text x="558" y="48" text-anchor="middle" fill="currentColor" font-size="12">Journal</text>
-<rect x="488" y="108" width="140" height="48" rx="4" fill="none" stroke="currentColor"/>
-<text x="558" y="136" text-anchor="middle" fill="currentColor" font-size="12">Subscribers</text>
-<path d="M128 84H168M288 84H328M448 84H488M448 84V44H488M448 84V132H488" fill="none" stroke="currentColor"/>
-</svg>
-<figcaption>Publish path used by the v0.1.4 broker. The journal box applies only with <code>--data-dir</code>.</figcaption>
-</figure></div><div class="pager"><a href="#api"><small>← Previous</small>API reference</a><a href="#changelog"><small>Next →</small>Changelog</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#architecture-detail">Architecture deep dive</a></aside></section><section class="page articlepage" data-key="changelog" hidden="" id="page-changelog"><article><div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reference</div><h1 tabindex="-1">Changelog</h1><div class="prose"><p class="lead">Release notes for Volts, starting with v0.1.4. Later versions will add files under <code>docs/releases/</code>.</p>
+</ul></div><div class="pager"><a href="#api"><small>← Previous</small>API reference</a><a href="#changelog"><small>Next →</small>Changelog</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#architecture-detail">Architecture deep dive</a></aside></section><section class="page articlepage" data-key="changelog" hidden="" id="page-changelog"><article><div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reference</div><h1 tabindex="-1">Changelog</h1><div class="prose"><p class="lead">Release notes for Volts, starting with v0.1.4. Later versions will add files under <code>docs/releases/</code>.</p>
 <pre class="license"># Volts v0.1.4
 
 This note covers the weekly tag after [v0.1.3](https://github.com/etaubman/volts/releases/tag/v0.1.3). It includes broker throughput work already on `main` ([#253](https://github.com/etaubman/volts/pull/253), [#254](https://github.com/etaubman/volts/pull/254), [#255](https://github.com/etaubman/volts/pull/255)), the negotiated application APIs from [#256](https://github.com/etaubman/volts/pull/256) through commit `08f89ab`, and the remaining `release/v0.1.4` harness and crash-consistency fixes that those pull requests had not already landed.

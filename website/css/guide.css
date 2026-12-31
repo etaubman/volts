@@ -1236,6 +1236,16 @@ h2:hover .anchor,
   border-color: var(--mint)
 }
 
+.toc a.toc-h3 {
+  padding-left: 22px;
+  font-size: 12px
+}
+
+.toc a:focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: 2px
+}
+
 .toc a:hover,
 .toc button:hover {
   color: var(--text)

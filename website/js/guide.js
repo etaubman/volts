@@ -182,23 +182,66 @@
     toc = [],
     queued = false;
 
-  // Coalesce scroll events into one layout read per animation frame. At the
-  // bottom, a short final section may never reach the active heading line.
-  function spy() {
-    if (!toc.length || queued) return;
-    queued = true;
-    requestAnimationFrame(() => {
-      queued = false;
-      let s = toc[0];
-      for (let a of toc)
-        if (id(a.hash.split('/')[1])?.getBoundingClientRect().top <= 145) s = a;
-      if (window.scrollY + innerHeight >= document.documentElement.scrollHeight - 8) s = toc.at(-1);
-      for (let a of toc) a.classList.toggle('here', a === s)
-    })
+  let observer = null;
+
+  function headingLabel(heading) {
+    return heading.childNodes[0]?.textContent?.trim() || heading.textContent.trim();
   }
-  window.addEventListener('scroll', spy, {
-    passive: true
-  });
+
+  function buildToc(section) {
+    let aside = $('.toc', section);
+    if (!aside && section.dataset.key !== 'home') {
+      aside = document.createElement('aside');
+      aside.className = 'toc';
+      section.append(aside);
+    }
+    if (!aside) return;
+    const headings = all('.prose h2, .prose h3', section).filter((heading) => !heading.closest('[hidden]'));
+    const print = $('.print-current', aside);
+    aside.replaceChildren();
+    const caps = document.createElement('div');
+    caps.className = 'caps';
+    caps.textContent = 'On this page';
+    aside.append(caps);
+    for (const heading of headings) {
+      if (!heading.id) {
+        const apiId = heading.closest('[data-api-id]')?.dataset.apiId;
+        heading.id = apiId
+          ? 'toc-' + apiId.replaceAll('.', '-')
+          : headingLabel(heading).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + '-' + headings.indexOf(heading);
+      }
+      const link = document.createElement('a');
+      link.href = '#' + section.dataset.key + '/' + heading.id;
+      link.textContent = headingLabel(heading);
+      if (heading.tagName === 'H3') link.className = 'toc-h3';
+      aside.append(link);
+    }
+    if (print) {
+      aside.append(document.createElement('hr'));
+      aside.append(print);
+    }
+  }
+
+  function markHere(link) {
+    for (const a of toc) a.classList.toggle('here', a === link);
+    if (link) link.setAttribute('aria-current', 'location');
+    for (const a of toc) if (a !== link) a.removeAttribute('aria-current');
+  }
+
+  function spy() {
+    if (observer) observer.disconnect();
+    if (!toc.length) return;
+    const visible = new Map();
+    observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) visible.set(entry.target.id, entry.isIntersecting);
+      const current = toc.find((a) => visible.get(a.hash.split('/')[1])) || toc[0];
+      markHere(current);
+    }, { rootMargin: '-90px 0px -45% 0px', threshold: [0, 0.1, 1] });
+    for (const a of toc) {
+      const heading = id(a.hash.split('/')[1]);
+      if (heading) observer.observe(heading);
+    }
+  }
 
   // Each recipe heading has a stable fragment that selects a language and
   // task together. The first recipe in each language is its fallback.
@@ -318,6 +361,7 @@
       block: 'start'
     });
     else window.scrollTo(0, 0);
+    buildToc(section);
     toc = all('.toc a[href*="/"]', section);
     spy();
   }

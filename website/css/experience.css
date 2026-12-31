@@ -27,6 +27,18 @@
 @media (max-width:700px) {
   .brand-version { font-size:11px; padding-left:6px }
 }
+.docs-home { max-width:920px; margin:0 auto 28px }
+.docs-home h1 { font:600 clamp(28px,3vw,40px)/1.15 var(--head); margin:0 0 12px }
+.docs-home .lead { max-width:62ch; margin:0 0 16px }
+.doc-cards { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin-top:20px }
+.doc-card { border:1px solid var(--line); border-radius:8px; padding:14px 16px; background:var(--panel) }
+.doc-card h2 { margin:0 0 6px; font-size:18px }
+.doc-card h2 a { color:var(--text); text-decoration:none }
+.doc-card p { margin:0; color:var(--body); font-size:14px }
+.doc-card-links { margin-top:8px !important }
+.home-demo-block { max-width:720px; margin:36px auto 28px }
+.home-demo-block h2 { margin:0 0 8px; font-size:20px }
+@media (max-width:720px) { .doc-cards { grid-template-columns:1fr } }
 .product-home { max-width:1240px; margin:auto }
 .product-layout { align-items:center; gap:clamp(24px,5vw,80px); padding:26px 0 46px; grid-template-columns:1.02fr 1fr }
 .product-intro,.product-demo-wrap,.product-layout>* { min-width:0 }
