@@ -6502,8 +6502,96 @@ curl<span class="w"> </span>-fsS<span class="w"> </span>http://127.0.0.1:8080/ad
 <section class="page articlepage" data-key="roadmap" hidden="" id="page-roadmap"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Operations</div>
 <h1 tabindex="-1">Roadmap</h1>
-<div class="prose"><p class="lead">Tagged releases through v0.1.4 and remaining qualification gates.</p>
+<div class="prose"><p class="lead">Tagged releases through v0.1.4, the combined performance plan, and remaining qualification gates.</p>
 <p class="consolejump"><a href="https://github.com/etaubman/volts/blob/main/ROADMAP.md">Read ROADMAP.md on GitHub ↗</a>   ·   <a href="https://github.com/etaubman/volts/blob/main/docs/releases/v0.1.4.md">v0.1.4 notes</a> · <a href="#performance/scorecard">WSL2 scorecard</a> · <a href="#configuration/hardware">Hardware tuning</a></p>
+<h2 id="roadmap-packages">Combined performance plan<a aria-label="Link to Combined performance plan" class="anchor" href="#roadmap/roadmap-packages">#</a></h2>
+<p>One plan, in execution order. Status is planned, in progress or shipped. This checkout records no new throughput, latency, CPU or desk-capacity measurement for these rows. Proposed thresholds are not results.</p>
+<div class="tablewrap" tabindex="0"><table id="roadmap-packages-status"><thead><tr><th>Order</th><th>Package</th><th>Status</th></tr></thead><tbody>
+<tr><td>1</td><td>Desk Performance P00–P18, tracks A–D</td><td>in progress</td></tr>
+<tr><td>2</td><td>Enhancements 05–15 P19–P56, including SBE S00–S16 and protobuf under E05</td><td>planned</td></tr>
+</tbody></table></div>
+<h3 id="roadmap-desk-performance">Desk Performance P00–P18<a aria-label="Link to Desk Performance P00-P18" class="anchor" href="#roadmap/roadmap-desk-performance">#</a></h3>
+<div class="tablewrap" tabindex="0"><table id="roadmap-desk-plan"><thead><tr><th>Order</th><th>Phase</th><th>Track</th><th>Work</th><th>Status</th></tr></thead><tbody>
+<tr><td>1</td><td>P00</td><td>Foundation</td><td>Pin checkout and establish ground truth</td><td>in progress</td></tr>
+<tr><td>2</td><td>P01</td><td>Foundation</td><td>Freeze opt-in behavior and observability</td><td>in progress</td></tr>
+<tr><td>3</td><td>P02</td><td>Foundation</td><td>Build independent event, load and display oracles</td><td>planned</td></tr>
+<tr><td>4</td><td>P03</td><td>A</td><td>Separate publish preparation from ordered release</td><td>planned</td></tr>
+<tr><td>5</td><td>P04</td><td>A</td><td>Stage already available input by topic</td><td>planned</td></tr>
+<tr><td>6</td><td>P05</td><td>A</td><td>Run independent owner lanes concurrently</td><td>planned</td></tr>
+<tr><td>7</td><td>P06</td><td>A</td><td>Qualify journaled writes and receipt boundaries</td><td>planned</td></tr>
+<tr><td>8</td><td>P07</td><td>B</td><td>Publish a complete per-generation change signal</td><td>planned</td></tr>
+<tr><td>9</td><td>P08</td><td>B</td><td>Drain exact DX streams without periodic polling</td><td>planned</td></tr>
+<tr><td>10</td><td>P09</td><td>B</td><td>Enforce fairness, cancellation and protected delivery</td><td>planned</td></tr>
+<tr><td>11</td><td>P10</td><td>C</td><td>Ratify latest-state protocol and client compatibility</td><td>planned</td></tr>
+<tr><td>12</td><td>P11</td><td>C</td><td>Conflate typed quote changes at a complete cut</td><td>planned</td></tr>
+<tr><td>13</td><td>P12</td><td>C</td><td>Encode and deliver atomic viewport batches</td><td>planned</td></tr>
+<tr><td>14</td><td>P13</td><td>C</td><td>Validate timing, viewport edits and critical traffic</td><td>planned</td></tr>
+<tr><td>15</td><td>P14</td><td>D</td><td>Define safe shared-plan identity and lifecycle</td><td>planned</td></tr>
+<tr><td>16</td><td>P15</td><td>D</td><td>Share the source cursor and ranked evaluator</td><td>planned</td></tr>
+<tr><td>17</td><td>P16</td><td>D</td><td>Switch exact subscribers and isolate slow members</td><td>planned</td></tr>
+<tr><td>18</td><td>P17</td><td>C+D</td><td>Combine shared execution with timed output</td><td>planned</td></tr>
+<tr><td>19</td><td>P18</td><td>Integration</td><td>Qualify the integrated broker and pilot rollback</td><td>planned</td></tr>
+</tbody></table></div>
+<h3 id="roadmap-enhancements">Enhancements 05–15 P19–P56<a aria-label="Link to Enhancements 05-15" class="anchor" href="#roadmap/roadmap-enhancements">#</a></h3>
+<p>SBE S00–S16 stays behind an explicit capability. Protobuf is a future adapter under E05 pluggable codecs. JSON remains the default session.</p>
+<div class="tablewrap" tabindex="0"><table id="roadmap-enhancements-plan"><thead><tr><th>Order</th><th>Phase</th><th>Track</th><th>Work</th><th>Status</th></tr></thead><tbody>
+<tr><td>20</td><td>P19</td><td>E00</td><td>Freeze the integration baseline</td><td>planned</td></tr>
+<tr><td>21</td><td>P20</td><td>E00</td><td>Build a common correctness and timing harness</td><td>planned</td></tr>
+<tr><td>22</td><td>P21</td><td>E05</td><td>Define and bind the codec registry</td><td>planned</td></tr>
+<tr><td>23</td><td>E05</td><td>E05</td><td>Protobuf adapter under pluggable codecs</td><td>planned</td></tr>
+<tr><td>24</td><td>S00</td><td>E05</td><td>Freeze the baseline and reproduce the controls</td><td>planned</td></tr>
+<tr><td>25</td><td>S01</td><td>E05</td><td>Freeze the VOLTS SBE profile and reference vectors</td><td>planned</td></tr>
+<tr><td>26</td><td>S02</td><td>E05</td><td>Build a bounded binary envelope reader and writer</td><td>planned</td></tr>
+<tr><td>27</td><td>S03</td><td>E05</td><td>Compile operator-owned layouts and lock schema identity</td><td>planned</td></tr>
+<tr><td>28</td><td>S04</td><td>E05</td><td>Implement the fixed-block codec and exact field adapter</td><td>planned</td></tr>
+<tr><td>29</td><td>S05</td><td>E05</td><td>Negotiate the connection and bind authorized handles</td><td>planned</td></tr>
+<tr><td>30</td><td>P22</td><td>E05</td><td>Connect typed data and transport-neutral bindings</td><td>planned</td></tr>
+<tr><td>31</td><td>S06</td><td>E05</td><td>Integrate native publication with the single topic owner</td><td>planned</td></tr>
+<tr><td>32</td><td>S07</td><td>E05</td><td>Deliver native snapshots, live rows and memory replay</td><td>planned</td></tr>
+<tr><td>33</td><td>S08</td><td>E05</td><td>Bind filters and indexes to native fields</td><td>planned</td></tr>
+<tr><td>34</td><td>S09</td><td>E05</td><td>Enable mixed JSON and SBE with policy-safe conversion</td><td>planned</td></tr>
+<tr><td>35</td><td>S10</td><td>E05</td><td>Extend views, viewports and critical-event delivery</td><td>planned</td></tr>
+<tr><td>36</td><td>S11</td><td>E05</td><td>Version native journal records and implement local receipt floors</td><td>planned</td></tr>
+<tr><td>37</td><td>S12</td><td>E05</td><td>Recover, checkpoint and replay across the storage boundary</td><td>planned</td></tr>
+<tr><td>38</td><td>S13</td><td>E05</td><td>Ship independently verified Rust and Java clients</td><td>planned</td></tr>
+<tr><td>39</td><td>S14</td><td>E05</td><td>Build paired performance instrumentation and enforce budgets</td><td>planned</td></tr>
+<tr><td>40</td><td>S15</td><td>E05</td><td>Qualify the standalone release and rehearse deployment</td><td>planned</td></tr>
+<tr><td>41</td><td>P23</td><td>E05</td><td>Qualify mixed delivery and persistent compatibility</td><td>planned</td></tr>
+<tr><td>42</td><td>S16</td><td>E05</td><td>Extend explicit capability boundaries after standalone qualification</td><td>planned</td></tr>
+<tr><td>43</td><td>P33</td><td>E09</td><td>Inventory payload copies and ownership</td><td>planned</td></tr>
+<tr><td>44</td><td>P34</td><td>E09</td><td>Promote immutable payloads across owner and storage</td><td>planned</td></tr>
+<tr><td>45</td><td>P35</td><td>E09</td><td>Share fan-out and replay bodies safely</td><td>planned</td></tr>
+<tr><td>46</td><td>P24</td><td>E06</td><td>Model partition identity and mailbox cost</td><td>planned</td></tr>
+<tr><td>47</td><td>P25</td><td>E06</td><td>Execute bounded core-affine owner pools</td><td>planned</td></tr>
+<tr><td>48</td><td>P26</td><td>E06</td><td>Fence transfers and prove explicit key partitions</td><td>planned</td></tr>
+<tr><td>49</td><td>P45</td><td>E13</td><td>Extract the semantic session and stream decoder</td><td>planned</td></tr>
+<tr><td>50</td><td>P46</td><td>E13</td><td>Connect TCP, TLS and Rust client</td><td>planned</td></tr>
+<tr><td>51</td><td>P47</td><td>E13</td><td>Prove stream parity and transport economics</td><td>planned</td></tr>
+<tr><td>52</td><td>P27</td><td>E07</td><td>Qualify Linux rings and authenticated handoff</td><td>planned</td></tr>
+<tr><td>53</td><td>P28</td><td>E07</td><td>Route shared-memory sessions through the broker</td><td>planned</td></tr>
+<tr><td>54</td><td>P29</td><td>E07</td><td>Qualify Aeron IPC and full transport comparisons</td><td>planned</td></tr>
+<tr><td>55</td><td>P30</td><td>E08</td><td>Choose column layouts and cut semantics</td><td>planned</td></tr>
+<tr><td>56</td><td>P31</td><td>E08</td><td>Apply committed deltas and publish immutable roots</td><td>planned</td></tr>
+<tr><td>57</td><td>P32</td><td>E08</td><td>Route exact snapshots and rebuild under pressure</td><td>planned</td></tr>
+<tr><td>58</td><td>P42</td><td>E12</td><td>Compile scalar mask programs</td><td>planned</td></tr>
+<tr><td>59</td><td>P43</td><td>E12</td><td>Introduce guarded vector kernels</td><td>planned</td></tr>
+<tr><td>60</td><td>P44</td><td>E12</td><td>Select kernels by workload and capability</td><td>planned</td></tr>
+<tr><td>61</td><td>P36</td><td>E10</td><td>Register revisioned materializations</td><td>planned</td></tr>
+<tr><td>62</td><td>P37</td><td>E10</td><td>Maintain aggregates, joins and windows by delta</td><td>planned</td></tr>
+<tr><td>63</td><td>P38</td><td>E10</td><td>Publish, recover and retire materialized revisions</td><td>planned</td></tr>
+<tr><td>64</td><td>P39</td><td>E11</td><td>Trace durable boundaries and static policy</td><td>planned</td></tr>
+<tr><td>65</td><td>P40</td><td>E11</td><td>Implement bounded early group commit</td><td>planned</td></tr>
+<tr><td>66</td><td>P41</td><td>E11</td><td>Prove persistence under crashes and overload</td><td>planned</td></tr>
+<tr><td>67</td><td>P48</td><td>E14</td><td>Measure pressure and simulate policy</td><td>planned</td></tr>
+<tr><td>68</td><td>P49</td><td>E14</td><td>Adapt ready-prefix drains and admission</td><td>planned</td></tr>
+<tr><td>69</td><td>P50</td><td>E14</td><td>Stabilize batching with persistence and desk traffic</td><td>planned</td></tr>
+<tr><td>70</td><td>P51</td><td>E15</td><td>Build a reproducible topology and capability manifest</td><td>planned</td></tr>
+<tr><td>71</td><td>P52</td><td>E15</td><td>Apply role-aware placement and bounded profiles</td><td>planned</td></tr>
+<tr><td>72</td><td>P53</td><td>E15</td><td>Validate host-specific profiles</td><td>planned</td></tr>
+<tr><td>73</td><td>P54</td><td>E00</td><td>Integrate qualified feature combinations</td><td>planned</td></tr>
+<tr><td>74</td><td>P55</td><td>E00</td><td>Conduct endurance, recovery and rollback drills</td><td>planned</td></tr>
+<tr><td>75</td><td>P56</td><td>E00</td><td>Issue an evidence-based release decision</td><td>planned</td></tr>
+</tbody></table></div>
 <h2 id="roadmap-cadence">Release cadence<a aria-label="Link to Release cadence" class="anchor" href="#roadmap/roadmap-cadence">#</a></h2>
 <p>The repository roadmap targets a pinned weekly tag with release notes and comparable benchmark results. Treat unreleased items as plans. A later revision may replace these figures.</p>
 <h2 id="roadmap-shipped">Shipped releases (v0.1.0 – v0.1.4)<a aria-label="Link to Shipped releases" class="anchor" href="#roadmap/roadmap-shipped">#</a></h2>
@@ -6538,7 +6626,7 @@ curl<span class="w"> </span>-fsS<span class="w"> </span>http://127.0.0.1:8080/ad
 </tbody></table></div>
 <p>Four of five Stretch goals passed on this desktop. The latency goal requires both reader counts. The journaled test used WRITTEN receipts with background sync. A strict DURABLE receipt waits for local sync and needs its own throughput test.</p><p><a href="#performance/scaling">Subscriber scaling</a> · <a href="#configuration/hardware">Hardware settings</a></p>
 <blockquote><p>Use these targets to compare benchmark runs. Measure your production workload on its deployment hardware before committing to a service level.</p></blockquote></div>
-<div class="pager"><a href="#performance"><small>← Previous</small>Performance</a><a href="#changelog"><small>Next →</small>Changelog</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#roadmap/roadmap-cadence">Release cadence</a><a href="#roadmap/roadmap-shipped">Shipped releases (v0.1.0 – v0.1.4)</a><a href="#roadmap/roadmap-upcoming">Upcoming weekly releases (v0.1.5 → v0.2.0)</a><hr/><a href="#architecture">System map →</a></aside></section>
+<div class="pager"><a href="#performance"><small>← Previous</small>Performance</a><a href="#changelog"><small>Next →</small>Changelog</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#roadmap/roadmap-packages">Combined performance plan</a><a href="#roadmap/roadmap-cadence">Release cadence</a><a href="#roadmap/roadmap-shipped">Shipped releases (v0.1.0 – v0.1.4)</a><a href="#roadmap/roadmap-upcoming">Upcoming weekly releases (v0.1.5 → v0.2.0)</a><hr/><a href="#architecture">System map →</a></aside></section>
 <section class="page articlepage" data-key="changelog" hidden="" id="page-changelog"><article><div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Operations</div><h1 tabindex="-1">Changelog</h1><div class="prose"><p class="lead">Release notes for Volts, starting with v0.1.4.</p>
 <h2 id="changelog-volts-v0-1-4">Volts v0.1.4<a class="anchor" href="#changelog/changelog-volts-v0-1-4">#</a></h2>
 <p>This note covers the weekly tag after <a href="https://github.com/etaubman/volts/releases/tag/v0.1.3">v0.1.3</a>. It includes broker throughput work already on <code>main</code> (<a href="https://github.com/etaubman/volts/pull/253">#253</a>, <a href="https://github.com/etaubman/volts/pull/254">#254</a>, <a href="https://github.com/etaubman/volts/pull/255">#255</a>), the negotiated application APIs from <a href="https://github.com/etaubman/volts/pull/256">#256</a> through commit <code>08f89ab</code>, and the remaining <code>release/v0.1.4</code> harness and crash-consistency fixes that those pull requests had not already landed.</p>
