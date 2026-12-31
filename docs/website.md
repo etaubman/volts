@@ -26,9 +26,10 @@ The generator replaces only the marked example sections. Deep links use `#exampl
 
 ## Edit a chapter
 
-- Maintain the chapter in [index.html](../website/index.html), including navigation, pager and print links. Keep IDs and ordering in sync with [content.js](../website/js/content.js). Use `#chapter` or `#chapter/section` for links.
+- Maintain chapter order in `scripts/rewrite-docs.mjs`. That script writes navigation, breadcrumbs, the print index, [content.js](../website/js/content.js), [index.html](../website/index.html) and the Markdown exports. Use `#chapter` or `#chapter/section` for links.
 - Update the [chapter index](../website/llms.txt) and [full guide](../website/llms-full.txt) in the same change. **Use with AI** copies the local Markdown file. Its shareable URL and starter prompt point to the public site.
-- Keep scripts, images and fonts local. The site saves the theme preference in the browser and has no visitor tracking. Navigation also remembers collapsed groups. Keep the guide independent of a running broker.
+- Keep scripts, images and fonts local. The repository guide has no visitor tracking. A public deployment overlay may inject extra CSS, a source link and a privacy-oriented analytics script. Document those files in the deployment manifest. The overlay is not required to read the guide. Navigation also remembers collapsed groups. Keep the guide independent of a running broker.
+- Generation pipeline: `node scripts/generate-api-docs.mjs`, `node scripts/verify-api-examples.mjs`, `node scripts/render-docs-pages.mjs`, `node scripts/rewrite-docs.mjs`, `node scripts/sync-examples.mjs`. Check mode must not change tracked files. Do not hand-edit generated HTML.
 
 ## Update benchmarks and diagrams
 
@@ -47,10 +48,15 @@ apps/console/node_modules/.bin/playwright install chromium
 node scripts/sync-examples.mjs --check
 node scripts/check-links.mjs
 node scripts/check-guide-claims.mjs
+node scripts/check-duplicate-json.mjs
+node scripts/check-guide-revisions.mjs
+node scripts/check-guide-generation.mjs
+node scripts/check-guide-audit-p2.mjs
 node scripts/test-website.mjs
 cargo build --locked -p volts-broker --bin volts-broker -p volts-cli --bin volts-cli
 node scripts/check-cli-args.mjs
 python3 scripts/check-guide-recipes.py
+node scripts/check-guide-p1.mjs
 node scripts/check-api-audit.mjs
 node scripts/check-api-evidence.mjs
 ```

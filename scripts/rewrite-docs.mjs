@@ -6,6 +6,28 @@ const read = (path) => readFile(new URL(path, root), "utf8");
 const html = (s) => String(s).replaceAll("&", "&amp;").replaceAll("<", "&lt;")
   .replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 
+const globalNav = {
+  "Get started": "quickstart",
+  Guides: "guides",
+  "Use cases": "use-cases",
+  "API reference": "api",
+  Architecture: "architecture",
+  Operations: "operations",
+};
+
+const aliases = {
+  "first-order": "first-reading",
+  sources: "about",
+  "examples/rust-orders": "examples/rust-readings",
+  "examples/typescript-orders": "examples/typescript-readings",
+  "examples/python-orders": "examples/python-readings",
+  "examples/c-orders": "examples/c-readings",
+  "examples/cpp-orders": "examples/cpp-readings",
+  "examples/java-orders": "examples/java-readings",
+  "examples/csharp-orders": "examples/csharp-readings",
+  "examples/javascript-orders": "examples/javascript-readings",
+};
+
 const chapters = [
   ["home", "Get started", "What is Volts?"],
   ["quickstart", "Get started", "Install and run"],
@@ -169,20 +191,40 @@ const thumbs = {
   "use-collab": `${thumbBox(8, 12, 78, 28, "Client A")}${thumbBox(8, 80, 78, 28, "Client C")}${thumbBox(140, 46, 80, 32, "Topic")}${thumbBox(274, 12, 78, 28, "Client B")}${thumbBox(274, 80, 78, 28, "Client D")}${thumbArrow("M86 26 H112 V62 H140")}${thumbArrow("M220 54 H248 V26 H274")}${thumbArrow("M274 94 H248 V70 H220")}${thumbArrow("M140 70 H112 V94 H86")}`,
 };
 
+function eyebrow(key) {
+  const group = chapters.find((c) => c[0] === key)?.[1] ?? "Guide";
+  return `<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> ${html(group)}</div>`;
+}
+
 function pageShell(key, title, body, prev, next) {
   const toc = [...body.matchAll(/<h2 id="([^"]+)">([^<]+)/g)]
     .map(([, id, text]) => `<a href="#${key}/${id}">${text}</a>`).join("");
   return `<section class="page articlepage" data-key="${key}" hidden="" id="page-${key}"><article>
-<div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> ${html(chapters.find((c) => c[0] === key)?.[1] ?? "Guide")}</div>
+${eyebrow(key)}
 <h1 tabindex="-1">${html(title)}</h1>
 <div class="prose">${body}</div>
 <div class="pager"><a href="#${prev[0]}"><small>← Previous</small>${html(prev[2])}</a><a href="#${next[0]}"><small>Next →</small>${html(next[2])}</a></div></article>
 <aside class="toc"><div class="caps">On this page</div>${toc || `<a href="#${key}">${html(title)}</a>`}</aside></section>`;
 }
 
-function useCase({ id, title, problem, diagram, topics, config, client, guarantees, scaling, limits }) {
+function useCase({ id, title, problem, diagram, topics, config, client, guarantees, scaling, limits, recipe }) {
+  const run = recipe ?? {
+    precondition: "Start a loopback broker and keep this page open beside the terminal.",
+    command: config.split("\n")[0],
+    observe: "The command starts or the client prints the documented observation.",
+    failure: "Stop the process and re-read the current row before retrying a write.",
+    cleanup: "Stop the broker. Delete any temporary data directory created for the exercise.",
+    unqualified: "This pattern is a local lab recipe. Cross-host and production load remain unqualified unless a recorded measurement is cited.",
+  };
   return `<p class="lead">${html(problem)}</p>
-${codebox(client.label, client.code)}
+<h2 id="${id}-recipe">Reproduce this pattern<a class="anchor" href="#${id}/${id}-recipe">#</a></h2>
+<p><strong>Precondition.</strong> ${run.precondition}</p>
+${codebox("Shell", run.command)}
+<p><strong>Expected observation.</strong> ${run.observe}</p>
+<p><strong>Failure drill.</strong> ${run.failure}</p>
+<p><strong>Cleanup.</strong> ${run.cleanup}</p>
+<p><strong>Still unqualified.</strong> ${run.unqualified}</p>
+<p>Hardware and latency estimates live on Hardware sizing and <a href="#latency">Latency</a>.</p>
 <h2 id="${id}-diagram">Deployment<a class="anchor" href="#${id}/${id}-diagram">#</a></h2>
 ${diagram}
 <h2 id="${id}-topics">Topic and key design<a class="anchor" href="#${id}/${id}-topics">#</a></h2>
@@ -197,8 +239,7 @@ ${guarantees}
 ${scaling}
 <h2 id="${id}-limits">Limits<a class="anchor" href="#${id}/${id}-limits">#</a></h2>
 ${limits}
-${suggestedHardware(id)}
-${latencyConsiderations(id)}`;
+<p>Use the shared tables on <a href="#sizing/${profileFor[id][0]}">${html(profileFor[id][1])}</a> rather than a second copy of the same estimates.</p>`;
 }
 
 const profileFor = {
@@ -359,6 +400,14 @@ const useCases = {
     client: { label: "TypeScript", code: `const session = new VoltsSession({ url: "ws://127.0.0.1:9000/v1/ws", hello: { rid: "hello", client: "grid" } });
 await session.open();
 await session.subscribe("desk", "grid", "/status = 'ONLINE'");` },
+    recipe: {
+      precondition: "From the repository root, start a disposable loopback broker. The TypeScript snippet needs a built client; otherwise run the JavaScript readings example.",
+      command: "cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100",
+      observe: "Publish three ONLINE rows whose key order and sort field disagree, open a two-row viewport, then move it by one. Compare the visible keys with a fresh sorted read.",
+      failure: "Pause rendering, reconnect, rebuild from a snapshot, and keep the previous image marked stale until SNAPSHOT_END. A FILTER_EXIT must remove only the key that left the filter.",
+      cleanup: "Stop the broker with Ctrl+C. No data directory is required for this volatile lab.",
+      unqualified: "Viewport sort uses <code>orderBy</code>. A raw <code>sort</code> array is a different grammar. Cross-host grids are not qualified here.",
+    },
     guarantees: `<p>Snapshot-then-delta consistency is described on <a href="#read-path">Read and subscription path</a> and <a href="#architecture-detail/arch-read">Architecture deep dive</a>. Filter exit is <code>REMOVE</code> with <code>FILTER_EXIT</code>. See <a href="#guarantees">Guarantees and limits</a>.</p>`,
     scaling: `<p>Set <code>SUBSCRIBE.slowClient</code> to <code>conflate</code> when the UI only needs the latest document per key. Check <code>dseq</code> for gaps. A replica can serve reads after promotion; see <a href="#clustering">Replicate and fail over</a>.</p>`,
     limits: `<p>Conflation and <code>drop_newest</code> can skip intermediate values. Volts does not provide a CRDT or operational transform. Timed conflation uses <code>mode:"conflated"</code> or <code>conflationScope:"replaceable_state"</code> as documented in <code>docs/protocol.md</code>. Raw viewport sorting uses <code>orderBy</code>. A request that sends <code>sort</code> is accepted and ignored.</p>`,
@@ -379,6 +428,14 @@ await session.subscribe("desk", "grid", "/status = 'ONLINE'");` },
     topics: `<p>Replicate the same topic names and keys. Save generation and offset on each reader.</p>`,
     config: "cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./primary --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100\ncargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./replica --ws-bind 127.0.0.1:9001 --admin-bind 127.0.0.1:9101 --replicate-from ws://127.0.0.1:9100",
     client: { label: "Shell", code: "curl -fsS http://127.0.0.1:9100/admin/v1/replication | jq '{role,epoch,ownership,connected,topics,pendingReseed,lastError}'\ncurl -fsS http://127.0.0.1:9101/admin/v1/replication | jq '{role,epoch,ownership,connected,topics,pendingReseed,lastError}'" },
+    recipe: {
+      precondition: "Use two loopback processes with distinct data directories and ports. This short recipe only observes replication status.",
+      command: "curl -fsS http://127.0.0.1:9100/admin/v1/replication | jq '{role,epoch,ownership,connected,topics,pendingReseed,lastError}'\ncurl -fsS http://127.0.0.1:9101/admin/v1/replication | jq '{role,epoch,ownership,connected,topics,pendingReseed,lastError}'",
+      observe: "Each response reports role, epoch, ownership, connected state and per-topic offsets. A unique key published on the primary should appear in the follower offset after catch-up.",
+      failure: "If a topic is missing, lagging, or reseed is pending, stop. Do not fence or promote from this page. Planned promotion is the guarded exercise on Replicate and fail over.",
+      cleanup: "Stop both processes. Delete the temporary data directories.",
+      unqualified: "Cross-host production HA is not qualified in the v0.1.4 notes. A peer fence requires communication with the former writer.",
+    },
     guarantees: `<p>Asynchronous replication can lag acknowledged writes. A local sync receipt does not prove the replica has the commit. Peer fencing requires communication; a partition can leave two writers. Follow the <a href="#clustering/clustering-rehearse-a-planned-promotion">guarded planned promotion</a>. See <a href="#architecture-detail/arch-replication">Architecture deep dive</a> and <a href="#guarantees">Guarantees and limits</a>.</p>`,
     scaling: `<p>Inspect replica offsets on every topic before promotion. Independently isolate the former writer. A fence request acts on the broker that receives it and cannot prove the old writer has stopped. <code>--replication-sync-ack</code> waits for one replica journal write.</p>`,
     limits: `<p><code>--transactions</code> and <code>--work-queues</code> cannot combine with <code>--cluster-dir</code>. Cross-host production HA is not qualified in the v0.1.4 notes.</p>`,
@@ -394,6 +451,14 @@ await session.subscribe("desk", "grid", "/status = 'ONLINE'");` },
       arrow("cache", "M450 104 H540 V50", "snapshot + live", 500, 42) + arrow("cache", "M450 128 H540 V170", "GET / subscribe", 510, 186)),
     topics: `<p>One topic per entity type. Key is the entity id. Document is the current state.</p>`,
     config: "cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100",
+    recipe: {
+      precondition: "Start a disposable loopback broker. Seed two keys before the reader connects so the snapshot is not empty.",
+      command: "./examples/run javascript",
+      observe: "The snapshot contains the seeded rows. An UPSERT replaces one key. A delete or expire removes it. Rebuild after a gap and compare keys with a fresh snapshot.",
+      failure: "Discard an incomplete staging map. After rebuild, the application map must match a new snapshot, including removals.",
+      cleanup: "The launcher stops its temporary broker. If you started a manual broker, stop it and delete any data directory.",
+      unqualified: "Top-level <code>expiration</code> is parsed in seconds. This cache recipe is not a Redis protocol server.",
+    },
     guarantees: `<p>Latest document per key, snapshot cut, then live UPSERT/REMOVE. See <a href="#concepts">Data model</a> and <a href="#guarantees">Guarantees and limits</a>.</p>`,
     scaling: `<p>Add subscribers on the same topic. Use <code>--data-dir</code> if the cache must survive restart. Use a replica for a second host.</p>`,
     limits: `<p>Volts is not a Redis protocol server. There is no Redis command set or Redis cluster mode. A publish can set top-level <code>expiration</code> in seconds. Stage every initial <code>ROWS</code> batch, apply <code>UPSERT</code> and <code>REMOVE</code>, and rebuild after a gap. Default storage is volatile.</p>`,
@@ -417,8 +482,17 @@ await session.subscribe("live", "sensors");` },
       arrow("dashboards", "M450 110 H560 V44", "filtered snapshot", 510, 36) + arrow("dashboards", "M450 124 H560", "deltas", 505, 116) + arrow("dashboards", "M450 140 H560 V204", "GET /metrics", 520, 220)),
     topics: `<p>Topic <code>metrics</code> or <code>sensors</code>. Key is device id. Fields are the latest sample.</p>`,
     config: "cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100",
-    client: { label: "TypeScript", code: `await session.subscribe("dash", "sensors", "/site = 'hall-a'");
-await session.publish("sensors", "S-1048", { site: "hall-a", status: "ONLINE", threshold: 120000, value: 21.5 });` },
+    client: { label: "TypeScript", code: `await session.subscribe("dash", "sensors", "/value >= 2");
+await session.publish("sensors", "S-2", { status: "ONLINE", value: 2 });
+await session.publish("sensors", "S-10", { status: "ONLINE", value: 10 });` },
+    recipe: {
+      precondition: "Start a disposable loopback broker. Publish numeric samples 2 and 10 on topic sensors.",
+      command: "cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100",
+      observe: "A numeric filter <code>/value &gt;= 2</code> includes both samples. Removing one key produces REMOVE for that key only.",
+      failure: "Slow the reader or use conflation. Record displayed data age separately from transport time. A conflated dashboard can skip intermediate samples.",
+      cleanup: "Stop the broker.",
+      unqualified: "No dashboard frame-time percentile is recorded in this checkout.",
+    },
     guarantees: `<p>Filtered snapshot then live changes. See <a href="#filters">Subscribe with a filter</a> and <a href="#read-path">Read and subscription path</a>.</p>`,
     scaling: `<p>Use conflation for slow dashboards. Broker process counters are on <code>GET /metrics</code>.</p>`,
     limits: `<p>Volts is not a time-series database. History is the retained journal or volatile window, not arbitrary long-range downsampling.</p>`,
@@ -438,14 +512,21 @@ await session.publish("sensors", "S-1048", { site: "hall-a", status: "ONLINE", t
     topics: `<p>Queue name is declared in the <code>--work-queues</code> file. Job id is unique. Payload is a JSON object.</p>`,
     config: "cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data --auth-file ./auth.json --work-queues ./queues.json",
     client: { label: "Python", code: `async with VoltsSession(url, dx=True, token=token) as session:
-    queue = session.queue("jobs")
-    await queue.enqueue("job-1", {"task": "resize"}, producer_id="p1", producer_seq=1)
+    queue = session.queue("fills")
     jobs = await queue.claim()
     if not jobs:
         print("empty claim")
     else:
         effects[jobs[0].job_id] = jobs[0].payload
         await jobs[0].complete()` },
+    recipe: {
+      precondition: "Create a temporary data directory, an auth file and a queue declaration. Named queues need <code>--work-queues</code>, authentication and <code>--data-dir</code>.",
+      command: "cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data --auth-file ./auth.json --work-queues ./queues.json",
+      observe: "An empty CLAIM returns no jobs. After ENQUEUE, one worker receives the lease. Inspect <code>GET /admin/v1/queues</code> under <code>named</code>.",
+      failure: "Lose the lease after the external effect is committed. A second attempt must find the effect already stored, avoid duplication, and complete with the current token.",
+      cleanup: "Stop the broker. Delete the temporary data directory, auth file and queue file.",
+      unqualified: "Replicated queue handoff is not qualified. In-process WorkQueue is a library API.",
+    },
     guarantees: `<p>Named queue delivery is at least once. Complete after the handler's own idempotent effects. See <a href="#queues">Claim work from a queue</a>.</p>`,
     scaling: `<p>Several workers can CLAIM. A restart invalidates prior leases. Inspect <code>GET /admin/v1/queues</code>.</p>`,
     limits: `<p>Named queues need authentication and <code>--data-dir</code>. They cannot combine with <code>--cluster-dir</code>. Replicated handoff is not qualified. In-process <code>WorkQueue</code> is a library API, not a network protocol by itself.</p>`,
@@ -465,6 +546,14 @@ await session.publish("sensors", "S-1048", { site: "hall-a", status: "ONLINE", t
     config: "cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100",
     client: { label: "TypeScript", code: `await session.subscribe("flags", "config");
 await session.publish("config", "checkout", { enabled: true, ratio: "0.1" });` },
+    recipe: {
+      precondition: "Start a journaled loopback broker so the flag survives restart.",
+      command: "cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100",
+      observe: "Publish a versioned flag, update it with <code>expectedVersion</code>, restart, and read the recovered document.",
+      failure: "Race two operators from the same version. The stale edit must be rejected. Document the application's fallback when disconnected.",
+      cleanup: "Stop the broker and delete <code>./volts-data</code>.",
+      unqualified: "Volts stores the flag document. It does not evaluate targeting rules or percentage rollouts.",
+    },
     guarantees: `<p>Latest document per key. Optional <code>expectedVersion</code> rejects a stale write. See <a href="#publishing">Publish a document</a>.</p>`,
     scaling: `<p>Journal the topic so flags survive restart. Replicate if a second host must serve the same flags.</p>`,
     limits: `<p>Volts does not evaluate flag rules, targeting cohorts, or percentage rollouts. Clients interpret the document.</p>`,
@@ -483,6 +572,14 @@ await session.publish("config", "checkout", { enabled: true, ratio: "0.1" });` }
     topics: `<p>Same topic and key as the live system. Save generation and offset with the local view.</p>`,
     config: "cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data --exact-history",
     client: { label: "Rust", code: `client.subscribe("audit", "sensors", None, Start::After(saved_offset)).await?;` },
+    recipe: {
+      precondition: "Start a journaled broker. Save the applied offset together with the view identity.",
+      command: "./examples/run rust replay",
+      observe: "The resumed reader recovers the missed change after the saved offset.",
+      failure: "Expire or remove retained history in a disposable lab. Record the missing interval. A new snapshot restores current membership only; do not claim a complete audit until the gap is reconciled.",
+      cleanup: "The launcher stops its temporary broker.",
+      unqualified: "Replay is not an independent long-term archive. Volatile brokers lose history on restart.",
+    },
     guarantees: `<p>Persist the applied offset with topic, partition, generation and subscription definition. <code>dseq</code> tracks continuity inside one subscription. A jump in topic offset can be normal under a filter. On <code>CURSOR_EXPIRED</code>, stop advancing, identify the missing interval and reconcile it against an independent source. A snapshot-only rebuild is current state with historical coverage lost. See <a href="#reconnect">Resume a subscription</a> and <a href="#architecture-detail/arch-journal">Journal and checkpoints</a>.</p>`,
     scaling: `<p>Checkpoint interval and retain counts are CLI flags. Compaction deletes sealed segments behind the retain floor.</p>`,
     limits: `<p>Volatile brokers lose history on restart. Exact commit-time history requires <code>--exact-history</code>. Replay is not an independent long-term archive.</p>`,
@@ -502,6 +599,14 @@ await session.publish("config", "checkout", { enabled: true, ratio: "0.1" });` }
     config: "cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100",
     client: { label: "TypeScript", code: `await session.subscribe("room", "docs");
 await session.send({ op: "PUBLISH", rid: "edit-1", topic: "docs", key: "note-1", expectedVersion: "1", data: { text: "hello" } });` },
+    recipe: {
+      precondition: "Start a disposable loopback broker. Two clients read the same base version.",
+      command: "cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100",
+      observe: "The first guarded write applies. The second write from the same version is rejected. Fetch the current version before merging.",
+      failure: "A <code>versionHint</code> inside the document is ordinary data and cannot enforce concurrency. Use <code>expectedVersion</code> on the command.",
+      cleanup: "Stop the broker.",
+      unqualified: "Volts does not merge concurrent edits. Last accepted write wins unless the client sends a version guard.",
+    },
     guarantees: `<p>Per-key last write, snapshot then deltas. See <a href="#guarantees">Guarantees and limits</a>.</p>`,
     scaling: `<p>Filter subscriptions per room. Persist with <code>--data-dir</code> if the room must survive restart.</p>`,
     limits: `<p>Volts does not merge concurrent edits. Last accepted write wins unless the client sends <code>expectedVersion</code> or uses a transaction.</p>`,
@@ -517,13 +622,36 @@ if (process.env.PREVIEW === "1") {
   index = index.replace("<head>", '<head>\n<meta name="robots" content="noindex"/>');
 }
 
-const pageStarts = [...index.matchAll(/<section class="page /g)].map((m) => m.index);
+const pageStarts = [...index.matchAll(/<section class="(?:page|recovery) /g)].map((m) => m.index);
 const footerAt = index.indexOf("<footer>");
 const extracted = {};
 for (let i = 0; i < pageStarts.length; i++) {
   const chunk = index.slice(pageStarts[i], i + 1 < pageStarts.length ? pageStarts[i + 1] : footerAt);
   const key = chunk.match(/data-key="([^"]+)"/)[1];
-  extracted[key] = chunk;
+  extracted[key] = chunk.trim();
+}
+
+const proseFixes = [
+  ["An reading book as of a cut", "A snapshot of current rows as of a cut"],
+  ["FIFO reading per session", "FIFO order per session"],
+  ["use single config for string literals", "use single quotes for string literals"],
+  ["returns items in request reading", "returns items in request order"],
+  ["The reply keeps request reading.", "The reply keeps request order."],
+  ["The topic owner sensors writes to one topic.", "The topic owner serializes writes to one topic."],
+  ["Deterministic sort-reading stability", "Deterministic sort-order stability"],
+  ["An reading can survive", "A document can survive"],
+  ["An reading reaches offset 50.", "A write reaches offset 50."],
+  ["replace a online sensor", "replace an online sensor"],
+  ["finish a online sensor", "finish an online sensor"],
+  ["For an indicative reading,", "When the reader only needs the latest value,"],
+  ["site.state", "desk.state"],
+  ["then every later change in order.", "then later matching changes for that subscription. Filtering, conflation and a dropping consumer can omit frames."],
+];
+
+function normalizeChunk(chunk, key) {
+  if (key && key !== "home") chunk = chunk.replace(/<div class="eyebrow caps">[\s\S]*?<\/div>/, eyebrow(key));
+  for (const [from, to] of proseFixes) chunk = chunk.replaceAll(from, to);
+  return chunk;
 }
 
 function retitle(chunk, key, title) {
@@ -547,11 +675,7 @@ function retitle(chunk, key, title) {
 extracted.api = extracted.api.replace(/<div class="prose">[\s\S]*?<div class="pager">/, `<div class="prose">${generated.api}</div><div class="pager">`);
 extracted["architecture-detail"] = extracted["architecture-detail"].replace(/<div class="prose">[\s\S]*?<div class="pager">/, `<div class="prose">${generated.architecture}</div><div class="pager">`);
 extracted.guides = extracted.guides.replace(/<div class="prose">[\s\S]*?<div class="pager">/, `<div class="prose">${generated.guides}</div><div class="pager">`);
-extracted.changelog = extracted.changelog
-  .replaceAll("../adr/0006-transaction-journal.md", "https://github.com/etaubman/volts/blob/main/docs/adr/0006-transaction-journal.md")
-  .replaceAll("../dx-local-screen.md", "https://github.com/etaubman/volts/blob/main/docs/dx-local-screen.md")
-  .replaceAll("../dx-progress.md", "https://github.com/etaubman/volts/blob/main/docs/dx-progress.md")
-  .replaceAll("../runbooks/upgrade-rollback.md", "https://github.com/etaubman/volts/blob/main/docs/runbooks/upgrade-rollback.md");
+extracted.changelog = extracted.changelog.replace(/<div class="prose">[\s\S]*?<div class="pager">/, `<div class="prose">${generated.changelog}</div><div class="pager">`);
 
 const homeClient = `const ws = new WebSocket("ws://127.0.0.1:9000/v1/ws", "flux.json.v1");
 const send = (frame) => ws.send(JSON.stringify(frame));
@@ -643,6 +767,12 @@ const home = `<section class="page home" data-key="home" id="page-home">
 const newPages = {
   "whats-new": `${codebox("Shell", "git log v0.1.4..main --oneline")}
 <p class="lead">Product commits after tag v0.1.4 are documentation-only in this checkout. The pages below cover APIs that shipped in v0.1.4 and were incomplete on the previous guide.</p>
+<h2 id="whats-new-shipped">Shipped capabilities<a class="anchor" href="#whats-new/whats-new-shipped">#</a></h2>
+<p>v0.1.4 includes raw <code>SUBSCRIBE_VIEWPORT</code> windows, negotiated live queries, and opt-in transactions and named queues. Future coalesced frame caps are a separate proposal.</p>
+<h2 id="whats-new-docs">New documentation<a class="anchor" href="#whats-new/whats-new-docs">#</a></h2>
+<p>This guide added query, use-case and architecture pages after the tag. Those pages describe the checkout, not a new product release.</p>
+<h2 id="whats-new-gates">Remaining qualification<a class="anchor" href="#whats-new/whats-new-gates">#</a></h2>
+<p>The paired performance gate, 500-user screen and 24-hour soak remain open. See <a href="#changelog">Changelog</a>.</p>
 <h2 id="whats-new-query">Query builders<a class="anchor" href="#whats-new/whats-new-query">#</a></h2>
 <p><a href="#query-builders">Query builders</a> · <a href="#query">Query with the fluent builder</a> · <a href="#examples/typescript-query">TypeScript query example</a></p>
 <h2 id="whats-new-dx">Negotiated application APIs<a class="anchor" href="#whats-new/whats-new-dx">#</a></h2>
@@ -820,10 +950,35 @@ target/release/volts_stress_bench --scenarios 'ramp.volatile.1sub' --subs 1 --mo
   "use-cases": `<p class="lead">Each page is a deployment pattern with real flags, client calls and limits.</p>
 <h2 id="use-cases-index">Patterns<a class="anchor" href="#use-cases/use-cases-index">#</a></h2>
 <div class="use-grid">${Object.entries(useCases).map(([id, item]) => `<a class="use-card" href="#${id}"><svg class="use-thumb-svg" role="img" aria-label="${html(item.title)} topology" viewBox="0 0 360 120" width="360" height="120">${thumbs[id]}</svg><strong>${html(item.title)}</strong><span>${html(item.problem)}</span></a>`).join("")}</div>`,
+  "why-volts": `<p class="lead">Use Volts when a client needs the current keyed document and later changes on one subscription.</p>
+<h2 id="why-volts-select">Choose the primitive<a class="anchor" href="#why-volts/why-volts-select">#</a></h2>
+<p>Start from the reader’s job. A keyed snapshot plus live updates is the default. Then ask which extra obligation the client has.</p>
+<div class="tablewrap"><table class="gap-compare-table"><thead><tr><th>If the client needs</th><th>Use</th><th>Proof to collect</th></tr></thead><tbody>
+<tr><td data-label="If the client needs">A live table of current rows</td><td data-label="Use"><a href="#use-live-grid">Live grid UI</a> with a filtered snapshot, then deltas</td><td data-label="Proof to collect">SNAPSHOT_END, then UPSERT or REMOVE FILTER_EXIT for the watched key</td></tr>
+<tr><td data-label="If the client needs">Every change after a saved position</td><td data-label="Use"><a href="#use-replay">Event replay and audit</a> from generation and offset</td><td data-label="Proof to collect">The missed interval returns, or CURSOR_EXPIRED forces a recorded gap</td></tr>
+<tr><td data-label="If the client needs">One worker to own a job</td><td data-label="Use"><a href="#use-queues">Work queue and jobs</a> with a lease</td><td data-label="Proof to collect">Empty claim, one lease, complete after the handler effect</td></tr>
+<tr><td data-label="If the client needs">A current flag or document</td><td data-label="Use"><a href="#use-cache">Shared-state cache</a> or <a href="#use-config">Config and feature flags</a></td><td data-label="Proof to collect">Snapshot, live update, and expectedVersion rejection of a stale edit</td></tr>
+</tbody></table></div>
+<p>Compare required integration work, not a single-host delivery number. A queue, a cache and a SQL database can each solve one of those jobs. Combining a current filtered image with later changes on one subscription is the handover Volts records at the cut. See <a href="#read-path">Read and subscription path</a>.</p>
+<h2 id="why-volts-delivers">What this broker provides<a class="anchor" href="#why-volts/why-volts-delivers">#</a></h2>
+<ul>
+<li><strong>Snapshot then live stream.</strong> One subscription emits <code>SNAPSHOT_BEGIN</code>, <code>ROWS</code>, <code>SNAPSHOT_END</code>, then later <code>UPSERT</code> or <code>REMOVE</code> frames.</li>
+<li><strong>Filtered fan-out.</strong> Each subscriber receives rows that match its predicate. Admin SQL is a separate bounded read.</li>
+<li><strong>Replay from a saved position.</strong> Journaled topics can resume after the last processed offset while history remains.</li>
+</ul>
+<p>Negotiated application commands are opt-in. Local acceptance evidence is incomplete. See <a href="#guarantees">Guarantees and limits</a>.</p>
+<h2 id="why-volts-measured">Measured delivery on WSL2<a class="anchor" href="#why-volts/why-volts-measured">#</a></h2>
+<p class="ack-boundary"><strong>APPLIED</strong> acknowledges application of the write. Disk sync may still be pending. The figures measure delivery to subscribers on one host. They exclude WAN transit and GUI rendering.</p>
+<div class="scoreboard"><div><b>200,000</b><span>Scheduled writes/s</span></div><div><b>2,000,000</b><span>Deliveries/s across ten readers</span></div><div><b>256 µs</b><span>Median p99 delivery latency</span></div></div>
+<p>Four publishers, a 16,384-request window per publisher, one volatile topic and ten matching subscribers on WSL2 loopback. Across 18 trials the run recorded 108 million acknowledged writes and 540 million deliveries. The three ten-reader trials contributed 180 million of those deliveries. See <a href="#performance">Performance</a>.</p>
+<h2 id="why-volts-use-cases">Poor fit<a class="anchor" href="#why-volts/why-volts-use-cases">#</a></h2>
+<p>Volts is a poor fit when you need a general SQL database, multi-site automatic failover without operator steps, or a qualified 500-user site workload. Those limits are listed on <a href="#guarantees">Guarantees and limits</a>.</p>
+<h2 id="why-volts-next">Continue from here<a class="anchor" href="#why-volts/why-volts-next">#</a></h2>
+<p><a href="#quickstart">Start a local broker</a> · <a href="#use-cases">Use cases</a> · <a href="#wire">WebSocket commands</a></p>`,
 };
 
 for (const [key, , title] of chapters) {
-  if (extracted[key]) extracted[key] = retitle(extracted[key], key, title);
+  if (extracted[key]) extracted[key] = normalizeChunk(retitle(extracted[key], key, title), key);
 }
 
 const groups = ["Get started", "Use cases", "Guides", "API reference", "Architecture", "Operations"];
@@ -842,20 +997,33 @@ const pagesHtml = chapters.map((chapter, i) => {
   let chunk = extracted[chapter[0]];
   if (!chunk) throw new Error("Missing page " + chapter[0]);
   chunk = chunk.replace(/<div class="pager">[\s\S]*?<\/div>/, `<div class="pager"><a href="#${prev[0]}"><small>← Previous</small>${html(prev[2])}</a><a href="#${next[0]}"><small>Next →</small>${html(next[2])}</a></div>`);
-  return chunk;
-}).join("\n");
+  return normalizeChunk(chunk, chapter[0]);
+}).join("\n") + `\n<section class="recovery articlepage" data-key="missing" hidden="" id="page-missing"><article>
+${eyebrow("home")}
+<h1 tabindex="-1">This guide address is not in the current chapter list</h1>
+<div class="prose"><p>The hash does not match a chapter or recipe in this checkout. Older bookmarks such as <code>#first-order</code> and <code>#examples/python-orders</code> redirect to the current pages.</p>
+<p><a href="#home">Install and run</a> · <a href="#examples">Run SDK examples</a> · <a href="#about">About this guide</a></p></div>
+</article></section>`;
 
 index = index.replace(/<nav class="globalnav"[\s\S]*?<\/nav>/, `<nav class="globalnav" aria-label="Primary"><a href="#home" data-global-nav="quickstart">Get started</a><a href="#guides" data-global-nav="guides">Guides</a><a href="#use-cases" data-global-nav="use-cases">Use cases</a><a href="#api" data-global-nav="api">API reference</a><a href="#architecture-detail" data-global-nav="architecture">Architecture</a><a href="#configuration" data-global-nav="operations">Operations</a></nav>`);
 index = index.replace(/<aside class="rail"><nav aria-label="Guide chapters">[\s\S]*?<\/nav>/, `<aside class="rail"><nav aria-label="Guide chapters">\n${sidebar}\n</nav>`);
 const mainStart = index.indexOf('<main id="main"');
 const mainEnd = index.indexOf("</main>");
 if (mainStart < 0 || mainEnd < 0) throw new Error("main landmark missing");
-index = `${index.slice(0, mainStart)}<main id="main" tabindex="-1">\n${pagesHtml}\n<footer>Volts · Developer guide <span>JSON v1 · Volts</span></footer></main>${index.slice(mainEnd + "</main>".length)}`;
+const apiBody = generated.api;
+await writeFile(new URL("website/api-body.html", root), apiBody + "\n");
+const slimPages = pagesHtml.replace(
+  /(<section class="page articlepage" data-key="api"[\s\S]*?<div class="prose">)[\s\S]*?(<div class="pager">)/,
+  `$1<div id="api-mount"><p>Open this chapter to load the API reference. The full text is also in <a href="llms-full.txt">llms-full.txt</a>.</p></div>$2`,
+);
+index = `${index.slice(0, mainStart)}<main id="main" tabindex="-1">\n${slimPages}\n<footer>Volts · Developer guide <span>JSON v1 · Volts</span></footer></main>${index.slice(mainEnd + "</main>".length)}`;
 index = index.replace(/Full guide · \d+ chapters/, `Full guide · ${chapters.length - 1} chapters`);
 index = index.replaceAll("Follow one reading", "Publish and subscribe");
 index = index.replaceAll("One reading, two readers", "Snapshot and two subscribers");
 index = index.replaceAll("Sensor reading simulation", "Local frame stepper");
 index = index.replaceAll("Follow a sensor reading", "Publish and subscribe");
+index = index.replace(/\n?<script defer="" src="js\/home-demo.js"><\/script>/, "");
+for (const [from, to] of proseFixes) index = index.replaceAll(from, to);
 
 index = index.replace(/<table\b[\s\S]*?<\/table>/g, (table, offset) => {
   const before = index.slice(Math.max(0, offset - 80), offset);
@@ -866,7 +1034,7 @@ await writeFile(new URL("website/index.html", root), index);
 const contentPages = Object.fromEntries(chapters.map(([key, group, title]) => [key, [group, "terminal", title]]));
 const content = await read("website/js/content.js");
 const fixture = content.slice(content.indexOf('"fixture"'));
-await writeFile(new URL("website/js/content.js", root), `window.VOLTS_CONTENT = {\n  "pages": ${JSON.stringify(contentPages, null, 4).replaceAll("\n", "\n  ")},\n  ${fixture}`);
+await writeFile(new URL("website/js/content.js", root), `window.VOLTS_CONTENT = {\n  "pages": ${JSON.stringify(contentPages, null, 4).replaceAll("\n", "\n  ")},\n  "globalNav": ${JSON.stringify(globalNav, null, 4).replaceAll("\n", "\n  ")},\n  "aliases": ${JSON.stringify(aliases, null, 4).replaceAll("\n", "\n  ")},\n  ${fixture}`);
 
 const llms = `# Volts · Developer guide
 
@@ -969,7 +1137,7 @@ ${chapters.map(([key, , title]) => {
   if (key === "examples") {
     return `# ${title}\n\nThe 39 canonical SDK programs are listed once in the examples appendix below.\n\n[Open this chapter on the site](https://volts.ethantaubman.com/#examples)`;
   }
-  const chunk = key === "home" ? home : (newPages[key] ? pageShell(key, title, newPages[key], chapters[0], chapters[0]) : useCases[key] ? pageShell(key, title, useCase({ id: key, ...useCases[key] }), chapters[0], chapters[0]) : extracted[key]);
+  const chunk = key === "home" ? home : (newPages[key] ? pageShell(key, title, newPages[key], chapters[0], chapters[0]) : useCases[key] ? pageShell(key, title, useCase({ id: key, ...useCases[key] }), chapters[0], chapters[0]) : normalizeChunk(extracted[key], key));
   return `# ${title}\n\n${textFrom(chunk)}\n\n[Open this chapter on the site](https://volts.ethantaubman.com/#${key})`;
 }).join("\n\n")}
 `;

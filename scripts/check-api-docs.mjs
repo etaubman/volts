@@ -27,7 +27,8 @@ if (verify.status !== 0) {
 }
 const inventory = JSON.parse(after);
 const examples = JSON.parse(await readFile(new URL("website/data/api-examples.json", root), "utf8"));
-const page = await readFile(new URL("website/index.html", root), "utf8");
+const page = (await readFile(new URL("website/index.html", root), "utf8"))
+  + (await readFile(new URL("website/api-body.html", root), "utf8").catch(() => ""));
 const server = await readFile(new URL("crates/volts-broker/src/server.rs", root), "utf8");
 const routes = [...server.matchAll(/\.route\(\s*"([^"]+)"\s*,\s*(get|post)\(/g)].map((m) => `${m[2].toUpperCase()} ${m[1]}`);
 const missingRoutes = routes.filter((name) => !inventory.items.some((item) => item.kind === "http-route" && item.name === name));

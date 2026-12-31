@@ -3,8 +3,8 @@
 
   const map = document.querySelector('.system-map');
   const routes = {
-    publish: [[0,2,4,5,6], 'The session checks the request and hands it to the topic owner. The reply uses rid. Matching events travel separately by sid.'],
-    subscribe: [[0,2,4,5,6], 'The engine records a cut and queues later changes while it scans. SNAPSHOT_END separates the starting rows from live events.'],
+    publish: [[0,2,4,5], '1 request accepted on the client listener. 2 topic lookup. 3 topic owner commits. The ACK uses rid. Subscriber delivery is a later, independent step.'],
+    subscribe: [[0,2,4,5,6], '1 request accepted. 2 topic lookup. 3 snapshot cut recorded. 4 staging scan. 5 SNAPSHOT_END then live delivery queues. A mismatched filter can later emit FILTER_EXIT.'],
     storage: [[2,4,5,7], 'For a journaled write, WRITTEN follows the file write. A strict DURABLE receipt waits for local sync. Checkpoints shorten restart replay.'],
     replica: [[8,3,4,5], 'A follower connects to the primary admin WebSocket for retained changes or a new baseline. Check the follower offset separately from the publisher ACK.']
   };
@@ -38,7 +38,7 @@
       else node.dataset.step = i + 1;
     });
     map.querySelector('.route-summary').textContent = text;
-    inspect(String(path[button.dataset.route === 'publish' ? 3 : path.length - 1]));
+    inspect(String(path[path.length - 1]));
   }
   modes.forEach(button => button.onclick = () => trace(button));
   trace(modes[0]);

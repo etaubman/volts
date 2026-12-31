@@ -271,6 +271,26 @@ window.VOLTS_CONTENT = {
           "About this guide"
       ]
   },
+  "globalNav": {
+      "Get started": "quickstart",
+      "Guides": "guides",
+      "Use cases": "use-cases",
+      "API reference": "api",
+      "Architecture": "architecture",
+      "Operations": "operations"
+  },
+  "aliases": {
+      "first-order": "first-reading",
+      "sources": "about",
+      "examples/rust-orders": "examples/rust-readings",
+      "examples/typescript-orders": "examples/typescript-readings",
+      "examples/python-orders": "examples/python-readings",
+      "examples/c-orders": "examples/c-readings",
+      "examples/cpp-orders": "examples/cpp-readings",
+      "examples/java-orders": "examples/java-readings",
+      "examples/csharp-orders": "examples/csharp-readings",
+      "examples/javascript-orders": "examples/javascript-readings"
+  },
   "fixture": [{
       "key": "S-1048",
       "sensor": "sensor-a",

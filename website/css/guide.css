@@ -3714,12 +3714,37 @@ body[data-page=home] main {
   }
 }
 
+.recovery[hidden] {
+  display: none
+}
+
+.print-label {
+  display: none
+}
+
 @media print {
   .languages, .tasks, .example-setup {
     display: none
   }
 
   .workbench {
+    display: block
+  }
+
+  .recipe,
+  .recipe:not(.is-current),
+  .sdk-panel,
+  .sdk-panel[hidden] {
+    display: block !important
+  }
+
+  .print-label {
+    display: block;
+    font-weight: 700;
+    margin: 16px 0 8px
+  }
+
+  details {
     display: block
   }
 }

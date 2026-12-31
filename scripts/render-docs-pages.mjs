@@ -150,6 +150,7 @@ if (surfaceTotals.documented !== inventory.items.length) {
 
 const evidence = verified.evidence ?? {};
 let api = `<p class="lead">Public items extracted from source. Each entry lists owner, signature, parameters, returns, errors, evidence level and one example.</p>
+<p>Maintainer generation commands are in <a href="#about">About this guide</a> and <code>docs/website.md</code>.</p>
 <p id="api-coverage"><strong>${inventory.items.length}</strong> public items documented. Evidence: <strong>${evidence.live ?? 0}</strong> live, <strong>${evidence.compiled ?? 0}</strong> compiled, <strong>${evidence.parsed ?? 0}</strong> parsed, <strong>${evidence["symbol-only"] ?? 0}</strong> symbol-only, <strong>${evidence.linked ?? 0}</strong> linked, <strong>${evidence.untested ?? 0}</strong> untested. Parsing JSON or matching a source file is not a behavior check.</p>
 <p>The wire inventory lists accepted commands, emitted events and replication frames separately. Planned spec names are not sendable. See <code>website/data/wire-registry.json</code>.</p>
 <h2 id="api-surfaces">Surfaces<a class="anchor" href="#api/api-surfaces">#</a></h2>
@@ -183,8 +184,78 @@ ${exampleHtml}
   }
 }
 
+function slug(text) {
+  return text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+}
+
+function inlineMd(text) {
+  return html(text)
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, label, href) => {
+      const mapped = href
+        .replace(/^\.\.\/adr\//, "https://github.com/etaubman/volts/blob/main/docs/adr/")
+        .replace(/^\.\.\/runbooks\//, "https://github.com/etaubman/volts/blob/main/docs/runbooks/")
+        .replace(/^\.\.\//, "https://github.com/etaubman/volts/blob/main/docs/");
+      return `<a href="${mapped}">${label}</a>`;
+    })
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+}
+
+function renderRelease(md) {
+  const lines = md.replaceAll("\r\n", "\n").split("\n");
+  const out = [];
+  let list = null;
+  let table = null;
+  const closeList = () => { if (list) { out.push(`</${list}>`); list = null; } };
+  const closeTable = () => {
+    if (!table) return;
+    out.push("<div class=\"tablewrap\"><table><thead><tr>" + table[0].map((c) => `<th>${inlineMd(c)}</th>`).join("") + "</tr></thead><tbody>");
+    for (const row of table.slice(1)) out.push("<tr>" + row.map((c) => `<td>${inlineMd(c)}</td>`).join("") + "</tr>");
+    out.push("</tbody></table></div>");
+    table = null;
+  };
+  for (const line of lines) {
+    if (/^\|/.test(line)) {
+      closeList();
+      const cells = line.split("|").slice(1, -1).map((c) => c.trim());
+      if (cells.every((c) => /^:?-+:?$/.test(c))) continue;
+      table = table ?? [];
+      table.push(cells);
+      continue;
+    }
+    closeTable();
+    const heading = line.match(/^(#{1,3})\s+(.*)$/);
+    if (heading) {
+      closeList();
+      const level = heading[1].length + 1;
+      const id = "changelog-" + slug(heading[2]);
+      out.push(`<h${level} id="${id}">${inlineMd(heading[2])}<a class="anchor" href="#changelog/${id}">#</a></h${level}>`);
+      continue;
+    }
+    const item = line.match(/^[-*]\s+(.*)$/);
+    if (item) {
+      if (list !== "ul") { closeList(); out.push("<ul>"); list = "ul"; }
+      out.push(`<li>${inlineMd(item[1])}</li>`);
+      continue;
+    }
+    const numbered = line.match(/^\d+\.\s+(.*)$/);
+    if (numbered) {
+      if (list !== "ol") { closeList(); out.push("<ol>"); list = "ol"; }
+      out.push(`<li>${inlineMd(numbered[1])}</li>`);
+      continue;
+    }
+    closeList();
+    if (!line.trim()) continue;
+    out.push(`<p>${inlineMd(line)}</p>`);
+  }
+  closeList();
+  closeTable();
+  return out.join("\n");
+}
+
 const changelog = `<p class="lead">Release notes for Volts, starting with v0.1.4. Later versions will add files under <code>docs/releases/</code>.</p>
-<pre class="license">${html(release)}</pre>`;
+${renderRelease(release)}
+<p>Upgrade and rollback: <a href="https://github.com/etaubman/volts/blob/main/docs/runbooks/upgrade-rollback.md">upgrade-rollback.md</a>.</p>`;
 
 const architecture = `<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100</code></pre></div>
 <p class="lead">Implementation facts from this checkout. Numbers cite source constants or recorded tests.</p>
@@ -256,7 +327,7 @@ const architecture = `<div class="codebox"><div><span>Shell</span><button class=
 <path d="M580 280 H390" stroke="currentColor"/><text x="410" y="274" fill="currentColor" font-size="11">later write held</text>
 <path d="M390 308 H50" stroke="currentColor"/><text x="78" y="302" fill="currentColor" font-size="11">UPSERT / REMOVE</text>
 </svg>
-<figcaption>Snapshot-then-delta: the image is the store at the cut, then every later change in order. Source: <code>crates/volts-broker/src/engine.rs</code>.</figcaption>
+<figcaption>Snapshot-then-delta for one full-image subscription: the image is the store at the cut, then later matching changes for that subscription. A filter, conflation or a dropping consumer can omit frames. Source: <code>crates/volts-broker/src/engine.rs</code>.</figcaption>
 </figure>
 <h2 id="arch-journal">Journal, checkpoints, compaction<a class="anchor" href="#architecture-detail/arch-journal">#</a></h2>
 <div class="tablewrap"><table><thead><tr><th>Field</th><th>Bytes</th><th>Source</th></tr></thead><tbody>
