@@ -46,7 +46,7 @@ Raft/cluster joint-consensus hardening; Python and multi-language binding harden
 
 Broker throughput and subscriber-scaling work, opt-in negotiated application APIs, paced-driver diagnostics, and checkpoint crash-consistency fixes. Transactions, named queues, query indexes, and exact history stay off unless an operator enables them. See [docs/releases/v0.1.4.md](docs/releases/v0.1.4.md).
 
-The December 2026 WSL2 scorecard on an i9-13900KF is the last published measurement set ([details](docs/operations/wsl2-performance.md)). A fresh paired comparison for this candidate is still open.
+The December 2026 WSL2 scorecard on an i9-13900KF is the last published measurement set ([details](docs/operations/wsl2-performance.md)). The owner-hardware paired comparison for this candidate did not pass the formal gate. See [docs/releases/v0.1.4.md](docs/releases/v0.1.4.md).
 
 | Scenario | Target (Next) | Measured (WSL2) |
 | --- | --- | --- |
