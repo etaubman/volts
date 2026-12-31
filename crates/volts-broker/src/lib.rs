@@ -32,6 +32,9 @@ mod checkpoint_policy;
 mod cluster;
 mod config;
 mod conflation;
+pub use view_batch::{
+    encode_window_group, EncodeRequest, LatestState, ViewEvent, ViewEventKind, ViewRow,
+};
 mod defaults;
 pub mod demo;
 pub mod desk_performance;
@@ -72,6 +75,7 @@ mod topic_commit;
 mod topic_owner;
 mod topic_registry;
 mod topic_set;
+pub mod view_batch;
 pub use defaults::{DEFAULT_TOPIC, DEFAULT_TOPIC_ID, DEPRECATED_TOPIC};
 pub mod transport;
 mod view_build;
