@@ -129,7 +129,7 @@ try {
   await page.locator("#page-architecture").waitFor();
   assert.equal(await page.evaluate(() => document.body.dataset.page), "architecture");
   assert.equal(await page.evaluate(() => location.hash), "#page-architecture");
-  assert.match(await page.locator("#page-home h1").innerText(), /Real-time messaging/i);
+  assert.match(await page.locator("#page-home h1").innerText(), /Keyed documents/i);
   assert.ok((await page.locator(".ack-boundary").allTextContents()).length >= 2);
   const hashes = (s) => Array.from(s.matchAll(/\]\(https:\/\/volts\.ethantaubman\.com\/(#[^)]+)\)/g), m => m[1]);
   const expected = chapters.map(name => "#" + name);

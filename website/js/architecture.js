@@ -9,7 +9,7 @@
     replica: [[8,3,4,5], 'A follower connects to the primary admin WebSocket for retained changes or a new baseline. Check the follower offset separately from the publisher ACK.']
   };
   const links = [
-    ['#examples','Run a client'], ['#console','Explore the console'], ['#wire','WebSocket commands'],
+    ['#examples','Run a client'], ['#console','Console guide'], ['#wire','WebSocket commands'],
     ['#http','HTTP endpoints'], ['#write-path/write-path-socket','Find a topic'],
     ['#write-path/write-path-commit','Follow a commit'], ['#read-path','Inspect delivery'],
     ['#durability','Check durability'], ['#clustering','Check replica status']

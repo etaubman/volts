@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<html data-theme="dark" lang="en-GB">
+<html data-theme="dark" lang="en-US">
 <head>
 <meta charset="utf-8"/>
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'"/>
 <meta content="width=device-width,initial-scale=1" name="viewport"/>
-<title>Volts · User guide</title>
+<title>Volts · Developer guide</title>
 <link href="images/favicon.svg" rel="icon"/>
 <link href="css/fonts.css" rel="stylesheet"/>
 <link href="css/guide.css" rel="stylesheet"/>
@@ -13,26 +13,26 @@
 <link href="css/experience.css" rel="stylesheet"/>
 <link rel="alternate" type="text/plain" title="LLMs Index" href="https://volts.ethantaubman.com/llms.txt"/>
 <link rel="alternate" type="text/plain" title="LLMs Full Guide" href="https://volts.ethantaubman.com/llms-full.txt"/>
-<meta content="Run Volts SDK examples, explore snapshots and live updates in the playground, and learn how to operate a broker and recover a subscription." name="description"/>
+<meta content="Volts is a Rust broker for keyed documents, filtered snapshots and live change streams. This guide covers the JSON WebSocket protocol, client APIs, durability, limits and recorded benchmarks." name="description"/>
 <meta content="#090c0f" name="theme-color"/>
 <link rel="canonical" href="https://volts.ethantaubman.com/"/>
 <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png"/>
 <meta property="og:type" content="website"/>
 <meta property="og:site_name" content="Volts"/>
-<meta property="og:title" content="Volts · User guide"/>
-<meta property="og:description" content="Run Volts SDK examples, explore snapshots and live updates in the playground, and learn how to operate a broker and recover a subscription."/>
+<meta property="og:title" content="Volts · Developer guide"/>
+<meta property="og:description" content="Volts is a Rust broker for keyed documents, filtered snapshots and live change streams. This guide covers the JSON WebSocket protocol, client APIs, durability, limits and recorded benchmarks."/>
 <meta property="og:url" content="https://volts.ethantaubman.com/"/>
 <meta property="og:image" content="https://volts.ethantaubman.com/images/og-image.png"/>
 <meta property="og:image:secure_url" content="https://volts.ethantaubman.com/images/og-image.png"/>
 <meta property="og:image:type" content="image/png"/>
 <meta property="og:image:width" content="1200"/>
 <meta property="og:image:height" content="630"/>
-<meta property="og:image:alt" content="Volts user guide preview: the Volts logo and glass Volts mark on a dark background, with the headline “Real-time messaging and state distribution.”"/>
+<meta property="og:image:alt" content="Volts developer guide preview: the Volts logo and glass Volts mark on a dark background."/>
 <meta name="twitter:card" content="summary_large_image"/>
-<meta name="twitter:title" content="Volts · User guide"/>
-<meta name="twitter:description" content="Run Volts SDK examples, explore snapshots and live updates in the playground, and learn how to operate a broker and recover a subscription."/>
+<meta name="twitter:title" content="Volts · Developer guide"/>
+<meta name="twitter:description" content="Volts is a Rust broker for keyed documents, filtered snapshots and live change streams. This guide covers the JSON WebSocket protocol, client APIs, durability, limits and recorded benchmarks."/>
 <meta name="twitter:image" content="https://volts.ethantaubman.com/images/og-image.png"/>
-<meta name="twitter:image:alt" content="Volts user guide preview: the Volts logo and glass Volts mark on a dark background, with the headline “Real-time messaging and state distribution.”"/>
+<meta name="twitter:image:alt" content="Volts developer guide preview: the Volts logo and glass Volts mark on a dark background."/>
 <script defer="" src="js/content.js"></script>
 <script defer="" src="js/highlight.js"></script>
 <script defer="" src="js/lab-trace.js"></script>
@@ -46,8 +46,8 @@
 </head><body>
 <a class="skip" href="#main">Skip to content</a>
 <header class="top"><button aria-expanded="false" aria-label="Open chapter list" class="mobilemenu">☰</button>
-<a aria-label="Volts user guide" class="brand" href="#home"><img alt="Volts" class="logo-dark" height="96" src="images/volts-on-dark.svg" width="549"/><img alt="Volts" class="logo-light" height="96" src="images/volts-on-light.svg" width="549"/></a>
-<nav class="globalnav" aria-label="Primary"><a href="#home" data-global-nav="product">Product</a><a href="#architecture" data-global-nav="architecture">Architecture</a><a href="#performance" data-global-nav="performance">Performance</a><a href="#roadmap" data-global-nav="roadmap">Roadmap</a><a href="#quickstart" data-global-nav="documentation">Documentation</a><a href="#lab" data-global-nav="playground">Playground</a></nav>
+<a aria-label="Volts developer guide" class="brand" href="#home"><img alt="Volts" class="logo-dark" height="96" src="images/volts-on-dark.svg" width="549"/><img alt="Volts" class="logo-light" height="96" src="images/volts-on-light.svg" width="549"/></a>
+<nav class="globalnav" aria-label="Primary"><a href="#home" data-global-nav="product">Overview</a><a href="#architecture" data-global-nav="architecture">Architecture</a><a href="#performance" data-global-nav="performance">Performance</a><a href="#wire" data-global-nav="documentation">Protocol</a><a href="#quickstart" data-global-nav="quickstart">Quickstart</a><a href="#lab" data-global-nav="playground">Playground</a></nav>
 <div class="toptools"><button aria-label="Search the guide" id="search"><svg fill="none" height="17" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" width="17"><circle cx="10.5" cy="10.5" r="7.2"></circle><path d="m16 16 5 5"></path></svg><span>Search the guide</span><kbd>Ctrl K</kbd></button>
 <div class="top-end"><button id="ai-open" type="button" data-ai-open="" aria-haspopup="dialog" aria-controls="ai-dialog" title="Copy for AI"><span>Copy for AI</span></button><button aria-label="Switch theme" id="theme" title="Switch theme">☼</button><button id="print">Print <span>⌄</span></button></div></div></header>
 <div hidden="" id="veil"></div><aside class="rail"><nav aria-label="Guide chapters">
@@ -67,24 +67,26 @@
 <div class="product-layout">
   <div class="product-intro">
     <p class="product-kicker"><span></span> Volts / Developer guide</p>
-    <h1>Real-time messaging <span>and state distribution</span></h1>
-    <p class="lead product-lead">Subscribe to a filtered snapshot, then follow live changes on the same connection. Volts keeps the current state and replay history in one Rust messaging engine.</p>
-    <p class="product-actions"><a class="btn primary" href="#quickstart">Start a broker <span>→</span></a><a class="btn" href="#lab">Try the playground</a></p>
-    <a class="intro-map" href="#architecture">Explore the system map →</a>
+    <h1>Keyed documents <span>and live subscriptions</span></h1>
+    <p class="lead product-lead">Volts is a Rust broker. A client reads the current document for each key, then follows later changes on the same JSON WebSocket. The default local process keeps state in memory. Journaled topics retain history for restart and replay.</p>
+    <div class="codebox"><div><span>Shell · repository root</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run rust</code></pre></div>
+    <p class="home-run-note">The launcher starts a temporary in-memory broker, runs the Rust client and stops the broker. Expect an <code>ACK</code> and an <code>UPSERT</code> with the same key and offset. See <a href="#quickstart">Start a local broker</a>.</p>
+    <p class="product-actions"><a class="btn primary" href="#quickstart">Run the quickstart <span>→</span></a><a class="btn" href="#wire">WebSocket commands</a></p>
+    <a class="intro-map" href="#architecture">System map →</a>
   </div>
   <div class="product-demo-wrap"><div class="home-demo"></div></div>
 </div>
 <section class="home-bench" aria-label="WSL2 benchmark results">
- <div class="bench-label"><span class="caps">Measured on WSL2</span><a href="#performance">All benchmarks →</a><a href="#configuration/hardware">Hardware tuning →</a></div>
+ <div class="bench-label"><span class="caps">WSL2 loopback · APPLIED receipts</span><a href="#performance">Methodology and CSVs →</a><a href="#configuration/hardware">Hardware tuning →</a></div>
  <a href="#performance/scorecard"><strong>1.02M<span>/s</span></strong><small>Raw publishes · 0 readers</small></a>
  <a href="#performance/scaling"><strong>124<span> µs</span></strong><small>p99 · 1 reader at 200k/s</small></a>
  <a href="#performance/scaling"><strong>256<span> µs</span></strong><small>p99 · 10 readers at 200k/s</small></a>
  <a href="#performance/scorecard"><strong>6.01M<span>/s</span></strong><small>In-memory replay records</small></a>
 </section>
 <section class="home-why-volts" id="home-why-volts">
- <div><span class="caps">From snapshot to stream</span><h2>Why Volts?</h2><a href="#why-volts">Read Why Volts? →</a></div>
- <div><p>Start with every working order at a known position. When one fills, the broker removes it from the working set while the all-orders view keeps the completed record.</p>
- <p>Follow the <a href="#first-order">wire exchange</a>, see how <a href="#read-path/read-path-cut">the snapshot hands off to live updates</a> or learn how to <a href="#reconnect">resume after a disconnect</a>.</p></div>
+ <div><span class="caps">Snapshot then stream</span><h2>Why Volts?</h2><a href="#why-volts">Use cases and trade-offs →</a></div>
+ <div><p>A working-orders subscription starts from the rows that match at a recorded cut. A later fill updates the same key. When the order no longer matches, the filtered reader receives <code>REMOVE</code> with <code>FILTER_EXIT</code>. An unfiltered reader keeps the completed document.</p>
+ <p>Read the <a href="#first-order">wire exchange</a>, the <a href="#read-path/read-path-cut">snapshot handover</a>, or <a href="#reconnect">replay after a disconnect</a>. Delivery and durability limits are on <a href="#guarantees">Guarantees and limitations</a>.</p></div>
 </section>
 <div class="paths"><section class="path"><svg aria-hidden="true" fill="none" height="26" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" viewBox="0 0 24 24" width="26" xmlns="http://www.w3.org/2000/svg">
 <circle cx="9" cy="9" r="3.5"></circle>
@@ -93,7 +95,7 @@
 <h3>Build a client</h3><p>Subscribe, maintain a local view and recover from gaps.</p><a href="#sdks">Choose an SDK<span>↗</span></a><a href="#examples">Run an example<span>↗</span></a><a href="#reconnect">Recover a subscription<span>↗</span></a></section><section class="path"><svg aria-hidden="true" fill="none" height="26" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" viewBox="0 0 24 24" width="26" xmlns="http://www.w3.org/2000/svg">
 <path d="M3 21h18M4.5 17v-5M10 17V7m5 10V9m5 8V3"></path>
 </svg>
-<h3>Operate a broker</h3><p>Inspect topics, watch delivery and diagnose incidents.</p><a href="#console">Open the console guide<span>↗</span></a><a href="#monitoring">Read health and metrics<span>↗</span></a><a href="#incidents">Troubleshoot an incident<span>↗</span></a></section></div><div class="homeband duo"><a href="#screens"><span><strong>Explore the console</strong><small>8 dark-mode screenshots at 1920 × 1280</small></span><b>→</b></a><a href="#performance"><span><strong>Performance benchmarks</strong><small>Compare delivery latency and throughput</small></span><b>→</b></a></div>
+<h3>Operate a broker</h3><p>Inspect topics, watch delivery and diagnose incidents.</p><a href="#console">Open the console guide<span>↗</span></a><a href="#monitoring">Read health and metrics<span>↗</span></a><a href="#incidents">Troubleshoot an incident<span>↗</span></a></section></div><div class="homeband duo"><a href="#screens"><span><strong>Console screenshots</strong><small>8 dark-mode captures at 1920 × 1280</small></span><b>→</b></a><a href="#performance"><span><strong>Performance benchmarks</strong><small>WSL2 rates, p99 latency and CSV archives</small></span><b>→</b></a></div>
 <div class="homeheading"><h2>All chapters</h2><a class="small" href="#about">About this guide →</a></div><div class="hub"><section class="hub-group"><h3><svg aria-hidden="true" fill="none" height="20" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" viewBox="0 0 24 24" width="20" xmlns="http://www.w3.org/2000/svg">
 <rect height="16" rx="2.5" width="19" x="2.5" y="4"></rect>
 <path d="m6.5 8.5 3.5 3.5-3.5 3.5m6.5 0h4.5"></path>
@@ -114,44 +116,46 @@
 <section class="page articlepage" data-key="why-volts" hidden="" id="page-why-volts"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Get started <span>/</span> 01</div>
 <h1 tabindex="-1">Why Volts?</h1>
-<div class="prose"><p class="lead">Real-time state applications usually stitch together a pub/sub broker, a cache or database for snapshots, and custom reconciliation so reconnecting clients and filtered views do not drop or duplicate updates. Volts is one Rust engine that serves atomic snapshot-and-stream subscriptions, server-side filters and views, and journaled replay from a single binary.</p>
+<div class="prose"><p class="lead">Applications that need both the current keyed state and a live change stream often combine a pub/sub broker, a cache or database, and custom reconnect logic. Volts keeps the latest document per key, serves a snapshot at a recorded cut, and then delivers later changes on the same subscription.</p>
 
-<h2 id="why-volts-gap">The gap three separate systems leave<a aria-label="Link to The gap three separate systems leave" class="anchor" href="#why-volts/why-volts-gap">#</a></h2>
+<h2 id="why-volts-gap">What separate systems leave to the client<a aria-label="Link to What separate systems leave to the client" class="anchor" href="#why-volts/why-volts-gap">#</a></h2>
 <div class="tablewrap gap-compare" tabindex="0"><table class="gap-compare-table">
 <thead><tr><th>Approach</th><th>What it does well</th><th>What it does not combine</th></tr></thead>
 <tbody>
-<tr><td>Pub/sub broker</td><td data-label="What it does well">Ordered streaming fan-out</td><td data-label="What it does not combine">Atomic <em>snapshot then stream</em> over live filtered state without gaps or races</td></tr>
-<tr><td>Cache or database</td><td data-label="What it does well">Current-state snapshots and queries</td><td data-label="What it does not combine">Sub-10&nbsp;ms p99 delivery across hundreds of thousands of updates per second to many filtered subscribers</td></tr>
-<tr><td>Custom glue</td><td data-label="What it does well">Bridges two stores after the fact</td><td data-label="What it does not combine">Deterministic reconnect: sequence bookmarks that resume without full reloads or duplicate application</td></tr>
+<tr><td>Pub/sub broker</td><td data-label="What it does well">Ordered streaming fan-out</td><td data-label="What it does not combine">A snapshot of current filtered rows, then live changes, on one subscription without a gap between the two</td></tr>
+<tr><td>Cache or database</td><td data-label="What it does well">Current-state snapshots and queries</td><td data-label="What it does not combine">Per-subscriber filtered fan-out at the rates recorded on this host. The WSL2 run delivered 256 µs p99 with ten readers at 200,000 writes/s</td></tr>
+<tr><td>Custom glue</td><td data-label="What it does well">Copies data between two stores after a write</td><td data-label="What it does not combine">Deterministic reconnect from a saved generation and offset, without a full reload or silent duplicate apply</td></tr>
 </tbody>
 </table></div>
-<p>Message queues alone do not expose snapshot-then-stream on one subscription. Caches do not give durable, ordered, low-latency fan-out per client filter. General-purpose databases are not tuned for the delivery shape dense trading and operations screens need. Volts targets that combined problem.</p>
+<p>A queue can deliver events. A cache can answer “what is the row now?”. Combining those answers without dropping or duplicating a filtered update is the client’s problem unless the broker records a cut and holds later changes until the snapshot ends. Volts implements that handover in the topic engine. See <a href="#read-path">Snapshots and fan-out</a>.</p>
 
-<h2 id="why-volts-delivers">What one engine delivers<a aria-label="Link to What one engine delivers" class="anchor" href="#why-volts/why-volts-delivers">#</a></h2>
+<h2 id="why-volts-delivers">What this broker provides<a aria-label="Link to What this broker provides" class="anchor" href="#why-volts/why-volts-delivers">#</a></h2>
 <ul>
-<li><strong>Atomic snapshot and live stream.</strong> One subscription runs <code>SNAPSHOT_BEGIN</code> → <code>ROWS</code> → <code>SNAPSHOT_END</code> → ordered deltas with no gap between the image and subsequent changes. See <a href="#subscriptions">Snapshots and streams</a>.</li>
-<li><strong>Filtered fan-out and server-side views.</strong> Each client receives only rows that match its filter or derived view, including joins and grouped projections. On multi-user trading-floor view workloads the project recorded <strong>96–97% wire reduction</strong> with 30–40 users (<a href="#roadmap">release roadmap</a>).</li>
-<li><strong>Deterministic reconnect and replay.</strong> Journaled topics and sequence bookmarks let clients resume after disconnect without reloading entire panels. See <a href="#reconnect">Replay and recovery</a>.</li>
-<li><strong>Separate client and admin endpoints.</strong> The broker serves JSON over WebSocket and exposes HTTP endpoints for operations. Run the console separately. The binary codec is a library. See <a href="#quickstart">Start a local broker</a> and <a href="#console">Operations Console</a>.</li>
+<li><strong>Snapshot then live stream.</strong> One subscription emits <code>SNAPSHOT_BEGIN</code>, <code>ROWS</code>, <code>SNAPSHOT_END</code>, then later <code>UPSERT</code> or <code>REMOVE</code> frames. The reader stages the image until the end marker. See <a href="#subscriptions">Snapshots and streams</a>.</li>
+<li><strong>Filtered fan-out and derived views.</strong> Each subscriber receives rows that match its predicate or a grouped or joined view. Admin SQL is a separate, bounded read path. See <a href="#views">Views, joins and SQL</a>.</li>
+<li><strong>Replay from a saved position.</strong> Journaled topics and bookmarks let a client resume after the last processed offset when that history is still retained. <code>CURSOR_EXPIRED</code> means the client must take a new snapshot. See <a href="#reconnect">Replay and recovery</a>.</li>
+<li><strong>Separate client and admin listeners.</strong> Applications use JSON over WebSocket. Operators use the HTTP admin listener. The binary codec is a library, not the default live transport. See <a href="#quickstart">Start a local broker</a> and <a href="#console">Operations Console</a>.</li>
 </ul>
+<p>Negotiated application commands from this checkout, including typed reads, queries, transactions and named queues, are opt-in. They require capability negotiation and, for some features, extra broker flags. Local acceptance evidence is incomplete. See <a href="#guarantees">Guarantees and limitations</a> and <a href="#wire">WebSocket commands</a>.</p>
 
 <h2 id="why-volts-measured">Measured delivery on WSL2<a aria-label="Link to Measured delivery on WSL2" class="anchor" href="#why-volts/why-volts-measured">#</a></h2>
 <p class="ack-boundary"><strong>APPLIED</strong> acknowledges application of the write. Disk sync may still be pending. The figures measure delivery to subscribers on one host. They exclude WAN transit and GUI rendering.</p>
-<div class="scoreboard"><div><b>200,000</b><span>Scheduled writes/s</span></div><div><b>2,000,000</b><span>Deliveries/s across ten readers</span></div><div><b>256 µs</b><span>p99 delivery latency</span></div></div>
-<p>Four publishers, a 16,384-request window per publisher, one volatile topic and ten matching subscribers on WSL2 loopback. See <a href="#performance">Performance benchmarks</a>.</p>
+<div class="scoreboard"><div><b>200,000</b><span>Scheduled writes/s</span></div><div><b>2,000,000</b><span>Deliveries/s across ten readers</span></div><div><b>256 µs</b><span>Median p99 delivery latency</span></div></div>
+<p>Four publishers, a 16,384-request window per publisher, one volatile topic and ten matching subscribers on WSL2 loopback. All 540 million expected deliveries arrived across 18 trials. See <a href="#performance">Performance benchmarks</a> for the CSV, host and receipt level.</p>
 
-<h2 id="why-volts-use-cases">Typical use cases<a aria-label="Link to Typical use cases" class="anchor" href="#why-volts/why-volts-use-cases">#</a></h2>
+<h2 id="why-volts-use-cases">Use cases and trade-offs<a aria-label="Link to Use cases and trade-offs" class="anchor" href="#why-volts/why-volts-use-cases">#</a></h2>
 <ul>
-<li><strong>High-performance trader desktops and live blotters.</strong> Orders, executions, positions, risk limits and live P&amp;L across dense multi-panel screens that must stay consistent after reconnect.</li>
-<li><strong>Real-time operational consoles and work queues.</strong> Live state tables, alerts and durable lease-backed queues where workers claim, extend and acknowledge items.</li>
-<li><strong>Stateful event-driven microservices.</strong> Services that need current keyed state plus ordered change streams without operating separate broker, cache and sync layers.</li>
+<li><strong>Order and quote screens.</strong> One row per key, a filtered working set, and a live fill. The trade-off is that a default in-memory broker loses state on restart, and <code>APPLIED</code> is not a disk sync.</li>
+<li><strong>Operations consoles and work queues.</strong> Current-state tables plus worker leases. Named leased queues in this checkout are opt-in, standalone, and not yet fully qualified. The older Rust <code>WorkQueue</code> library remains available in-process.</li>
+<li><strong>Services that keep a local cache of keyed state.</strong> A snapshot plus ordered changes can replace a separate cache invalidation path. Cross-topic ordering is not implied. A slow consumer can be disconnected or can miss conflated updates, depending on policy.</li>
 </ul>
+<p>Volts is a poor fit when you need a general SQL database, multi-region automatic failover without operator steps, or a qualified 500-user desk workload. Those limits are listed on <a href="#guarantees">Guarantees and limitations</a>.</p>
 
 <h2 id="why-volts-next">Continue from here<a aria-label="Link to Continue from here" class="anchor" href="#why-volts/why-volts-next">#</a></h2>
-<p><a href="#quickstart">Start a local broker</a> · <a href="#concepts">How live state works</a> · <a href="#architecture">System overview</a></p>
+<p><a href="#quickstart">Start a local broker</a> · <a href="#wire">WebSocket commands</a> · <a href="#architecture">System overview</a></p>
 </div>
 
-<div class="pager"><a href="#home"><small>← Previous</small>Real-time messaging and state distribution</a><a href="#quickstart"><small>Next →</small>Start a local broker</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#why-volts/why-volts-gap">The gap three separate systems leave</a><a href="#why-volts/why-volts-delivers">What one engine delivers</a><a href="#why-volts/why-volts-measured">Measured delivery on WSL2</a><a href="#why-volts/why-volts-use-cases">Typical use cases</a><a href="#why-volts/why-volts-next">Continue from here</a><hr/><a href="#architecture">System map →</a><button class="print-current"><svg aria-hidden="true" fill="none" height="16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" viewBox="0 0 24 24" width="16" xmlns="http://www.w3.org/2000/svg">
+<div class="pager"><a href="#home"><small>← Previous</small>Keyed documents and live subscriptions</a><a href="#quickstart"><small>Next →</small>Start a local broker</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#why-volts/why-volts-gap">What separate systems leave to the client</a><a href="#why-volts/why-volts-delivers">What this broker provides</a><a href="#why-volts/why-volts-measured">Measured delivery on WSL2</a><a href="#why-volts/why-volts-use-cases">Use cases and trade-offs</a><a href="#why-volts/why-volts-next">Continue from here</a><hr/><a href="#architecture">System map →</a><button class="print-current"><svg aria-hidden="true" fill="none" height="16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" viewBox="0 0 24 24" width="16" xmlns="http://www.w3.org/2000/svg">
 <circle cx="10" cy="10" r="7.25"></circle>
 <path d="m15.2 15.2 6 6M7 8.25h6m-6 3.5h3.5"></path>
 </svg>
@@ -159,7 +163,7 @@
 <section class="page articlepage" data-key="quickstart" hidden="" id="page-quickstart"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Get started <span>/</span> 02</div>
 <h1 tabindex="-1">Start a local broker</h1>
-<div class="prose"><p class="lead">Run a local development broker from the public <a href="https://github.com/etaubman/volts">Volts repository</a>, verify that it is ready, and send one order through the full snapshot and live update cycle. No local toolchain? <a href="#lab">Use the browser playground</a> first.</p><p class="consolejump"><a href="#screens">Explore the console in screenshots</a>   ·   <a href="#performance">Read the performance results</a></p>
+<div class="prose"><p class="lead">Clone the public <a href="https://github.com/etaubman/volts">Volts repository</a>, run <code>./examples/run rust</code> from the checkout root, and confirm that the publisher <code>ACK</code> and subscriber <code>UPSERT</code> share a key and offset. The browser <a href="#lab">playground</a> simulates the same lifecycle without a broker.</p><p class="consolejump"><a href="#screens">Console screenshots</a>   ·   <a href="#performance">Performance results</a></p>
 
 <p>For a new checkout, run these commands once. If you already have Volts, open its root directory.</p><div class="codebox"><div><span>Bash</span><button class="copy">Copy</button></div><pre tabindex="0"><code>git clone https://github.com/etaubman/volts.git
 cd volts</code></pre></div>
@@ -211,7 +215,7 @@ Unsubscribed. The filled order remains on the topic.</code></pre></div>
 <section class="page articlepage" data-key="first-order" hidden="" id="page-first-order"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Get started <span>/</span> 03</div>
 <h1 tabindex="-1">Follow one order</h1>
-<div class="prose"><p class="lead">This small Node.js program verifies three distinct outcomes on a disposable broker using just the standard WebSocket API.</p>
+<div class="prose"><p class="lead">The Node.js program in <code>examples/javascript/first-order.mjs</code> publishes one order, takes a filtered snapshot, applies a partial fill, and checks the <code>FILTER_EXIT</code> removal. It uses the standard WebSocket API and a temporary broker.</p>
 
 <h2 id="first-order-the-test-case">The test case<a aria-label="Link to The test case" class="anchor" href="#first-order/first-order-the-test-case">#</a></h2>
 <p>The publisher and subscriber share one connection. The demo creates a fresh order key on every run. The filter matches precisely that key while its status is <code>WORKING</code>. All quantities are synthetic shares.</p>
@@ -290,7 +294,7 @@ assert.equal(String(UPSERT.data.filled), "54000");</code></pre></div>
 <section class="page articlepage" data-key="lab" hidden="" id="page-lab"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Get started <span>/</span> 04</div>
 <h1 tabindex="-1">Playground</h1>
-<div class="prose"><p class="lead">Local simulation in the browser — no broker connection. Walk through a six-step order lifecycle—connect, publish, subscribe, snapshot, partial fill, and final fill—with two subscription views and optional delta updates. Switch between <strong>Working orders</strong> and <strong>All orders</strong>, toggle <strong>Delta updates</strong>, and inspect each wire frame.</p>
+<div class="prose"><p class="lead">This page is a local browser simulation. It does not connect to a broker. Step through connect, publish, subscribe, snapshot, partial fill and final fill. Switch between <strong>Working orders</strong> and <strong>All orders</strong>, toggle <strong>Delta updates</strong>, and inspect each wire frame.</p>
 <div class="lab-slot"></div>
 
 <h2 id="lab-three-things-to-try">Three things to try<a aria-label="Link to Three things to try" class="anchor" href="#lab/lab-three-things-to-try">#</a></h2>
@@ -302,7 +306,7 @@ assert.equal(String(UPSERT.data.filled), "54000");</code></pre></div>
 
 <h2 id="lab-read-the-trace">Read the trace<a aria-label="Link to Read the trace" class="anchor" href="#lab/lab-read-the-trace">#</a></h2>
 <p>The trace shows a synthetic, isolated volatile topic. Frames use illustrative IDs and abbreviated metadata. The lab fixes one valid ordering for readability. In the broker, a write receipt and its resulting subscriber event can arrive in either order.</p>
-<p>The sequence starts at a snapshot cut of 1. The second version reflects the partial fill. Version 3 completes the order. The active subscriber receives <code>REMOVE</code> when the completed record leaves the working set. That event counts towards <code>dseq</code> even though the subscriber loses a row.</p>
+<p>The sequence starts at a snapshot cut of 1. The second version reflects the partial fill. Version 3 completes the order. The active subscriber receives <code>REMOVE</code> when the completed record leaves the working set. That event counts toward <code>dseq</code> even though the subscriber loses a row.</p>
 <details class="example"><summary>Read the full sample exchange</summary><div class="codebox"><div><span>JSON Lines</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{"op":"HELLO","rid":"hello","versions":[1],"client":"volts-guide"}
 {"op":"WELCOME","rid":"hello","version":1,"sessionId":"guide-1","generation":"g1","role":"primary","heartbeatSecs":2}
 {"op":"PUBLISH","rid":"seed","topic":"orders","key":"P-1048","data":{"symbol":"VOD.L","region":"EMEA","status":"WORKING","qty":120000,"filled":"0"}}
@@ -329,7 +333,7 @@ assert.equal(String(UPSERT.data.filled), "54000");</code></pre></div>
 <section class="page articlepage" data-key="concepts" hidden="" id="page-concepts"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Get started <span>/</span> 05</div>
 <h1 tabindex="-1">How live state works</h1>
-<div class="prose"><p class="lead">A Volts topic can answer two different questions at once. Which rows match now, and what changes after that point?</p>
+<div class="prose"><p class="lead">A topic stores the latest document for each key. A subscription can return the matching rows at a cut, then the later changes that affect that view.</p>
 
 <h2 id="concepts-a-key-identifies-a-record">A key identifies a record<a aria-label="Link to A key identifies a record" class="anchor" href="#concepts/concepts-a-key-identifies-a-record">#</a></h2>
 <p>Consider a trading screen with one row per order. The publisher writes to topic <code>orders</code> using <code>P-1048</code> as the key. A later fill changes the same order. With a new key on each update, the screen would accumulate rows instead of updating one. An executions ledger has a different requirement and can use an execution ID for each distinct fill.</p>
@@ -495,7 +499,7 @@ assert.equal(String(UPSERT.data.filled), "54000");</code></pre></div>
 <path d="m15.2 15.2 6 6M7 8.25h6m-6 3.5h3.5"></path>
 </svg>
  Print chapter</button></aside></section>
-<section class="page articlepage" data-key="architecture" hidden="" id="page-architecture"><article><div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Architecture <span>/</span> 06</div><h1 tabindex="-1">How Volts works</h1><div class="prose"><p class="lead">Volts keeps the latest document for each key and sends changes to interested readers. A new reader can start with the current state and stay up to date on the same subscription.</p><h2 id="system-map">System map<a class="anchor" aria-label="Link to system map" href="#architecture/system-map">#</a></h2><div aria-label="Volts system map" class="system-map" role="group">
+<section class="page articlepage" data-key="architecture" hidden="" id="page-architecture"><article><div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Architecture <span>/</span> 06</div><h1 tabindex="-1">How Volts works</h1><div class="prose"><p class="lead">The broker stores the latest document for each key and fans changes out to matching subscriptions. A new reader takes a snapshot at a cut, then receives later changes on the same subscription.</p><h2 id="system-map">System map<a class="anchor" aria-label="Link to system map" href="#architecture/system-map">#</a></h2><div aria-label="Volts system map" class="system-map" role="group">
 <div class="map-head"><span class="caps">Trace a path</span><span>Choose a component for details</span></div>
 <div class="map-modes" role="group" aria-label="System path"><button data-route="publish" aria-pressed="true">Publish</button><button data-route="subscribe" aria-pressed="false">Subscribe</button><button data-route="storage" aria-pressed="false">Journal</button><button data-route="replica" aria-pressed="false">Replicate</button></div>
 <p class="route-summary" role="status"></p>
@@ -527,7 +531,7 @@ assert.equal(String(UPSERT.data.filled), "54000");</code></pre></div>
 <path d="m15.2 15.2 6 6M7 8.25h6m-6 3.5h3.5"></path>
 </svg>
  Print chapter</button></aside></section>
-<section class="page articlepage" data-key="write-path" hidden="" id="page-write-path"><article><div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Architecture <span>/</span> 07</div><h1 tabindex="-1">Inside a publish</h1><div class="prose"><p class="lead">Follow an order from the publisher’s socket to a committed change. See where Volts checks the write, how competing updates are ordered and what the receipt proves.</p>
+<section class="page articlepage" data-key="write-path" hidden="" id="page-write-path"><article><div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Architecture <span>/</span> 07</div><h1 tabindex="-1">Inside a publish</h1><div class="prose"><p class="lead">A publish is checked on the session, ordered by the topic owner, and acknowledged with a receipt. The receipt level states what the broker has applied or persisted, not what a subscriber has processed.</p>
 <figure class="publish-map">
 <figcaption>Publish <code>P-1048</code> · final fill</figcaption>
 <ol class="commit-flow">
@@ -566,7 +570,7 @@ assert.equal(String(UPSERT.data.filled), "54000");</code></pre></div>
 <path d="m15.2 15.2 6 6M7 8.25h6m-6 3.5h3.5"></path>
 </svg>
  Print chapter</button></aside></section>
-<section class="page articlepage" data-key="read-path" hidden="" id="page-read-path"><article><div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Architecture <span>/</span> 08</div><h1 tabindex="-1">Snapshots and fan-out</h1><div class="prose"><p class="lead">The broker preserves a snapshot at a chosen position while publishers keep writing. It holds newer changes until the starting image is complete.</p>
+<section class="page articlepage" data-key="read-path" hidden="" id="page-read-path"><article><div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Architecture <span>/</span> 08</div><h1 tabindex="-1">Snapshots and fan-out</h1><div class="prose"><p class="lead">A snapshot records a cut, scans matching keys, and holds later changes until <code>SNAPSHOT_END</code>. Publishers can keep writing during the scan.</p>
 <h2 id="read-path-cut">What happens during a snapshot<a aria-label="Link to What happens during a snapshot" class="anchor" href="#read-path/read-path-cut">#</a></h2>
 <p>A reader selects <code>P-1048</code> while it is <code>WORKING</code>. The topic is at offset 41. Publishers continue to write while the broker scans. Step through the example to compare the current row, the initial snapshot and what the reader is allowed to display.</p><section aria-label="Snapshot handover example" class="cut-demo"><div class="cut-top"><span class="caps">P-1048   /   Cut 41</span><span id="cut-counter" aria-live="polite">1 / 7</span></div>
 <div aria-label="Choose a step" class="cut-track" role="group"><button aria-label="Step 1, Snapshot starts" aria-pressed="true" data-point="0">1</button><button aria-label="Step 2, Another key changes" aria-pressed="false" data-point="1">2</button><button aria-label="Step 3, A partial fill arrives" aria-pressed="false" data-point="2">3</button><button aria-label="Step 4, The order completes" aria-pressed="false" data-point="3">4</button><button aria-label="Step 5, The snapshot completes" aria-pressed="false" data-point="4">5</button><button aria-label="Step 6, The held update arrives" aria-pressed="false" data-point="5">6</button><button aria-label="Step 7, The key leaves the filter" aria-pressed="false" data-point="6">7</button></div><div aria-live="polite" class="trace-body"><div class="trace-point" data-step="0"><div class="state-strip"><div><small>Broker · 41</small><b>WORKING · 0 filled</b></div><div><small>Snapshot</small><b>Scanning</b></div><div><small>Reader</small><b>Waiting</b></div></div><span class="trace-code">SNAPSHOT_BEGIN</span><h3>Snapshot starts</h3><p>The broker accepts the subscription at offset 41. The scan has not reached P-1048 yet. The reader builds its snapshot in a staging map.</p></div><div class="trace-point" data-step="1" hidden=""><div class="state-strip"><div><small>Broker · 42</small><b>WORKING · 0 filled</b></div><div><small>Snapshot</small><b>Scanning</b></div><div><small>Reader</small><b>Waiting</b></div></div><span class="trace-code">No matching row</span><h3>Another key changes</h3><p>An unrelated order changes at offset 42. This reader filters by key and receives no row for it. Topic offsets can skip without a delivery gap.</p></div><div class="trace-point" data-step="2" hidden=""><div class="state-strip"><div><small>Broker · 43</small><b>WORKING · 54,000</b></div><div><small>Snapshot</small><b>WORKING · 0 filled</b></div><div><small>Reader</small><b>Waiting</b></div></div><span class="trace-code">ROWS · version 41</span><h3>A partial fill arrives</h3><p>The writer saves P-1048’s image from the cut before replacing it. The snapshot scan reads that earlier image. The new fill waits behind the snapshot.</p></div><div class="trace-point" data-step="3" hidden=""><div class="state-strip"><div><small>Broker · 44</small><b>FILLED · 120,000</b></div><div><small>Snapshot</small><b>WORKING · 0 filled</b></div><div><small>Reader</small><b>Waiting</b></div></div><span class="trace-code">Two changes held</span><h3>The order completes</h3><p>The key is now FILLED at the broker. The snapshot still describes the earlier working row. The broker queues a filter exit behind the partial fill.</p></div><div class="trace-point" data-step="4" hidden=""><div class="state-strip"><div><small>Broker · 44</small><b>FILLED · 120,000</b></div><div><small>Snapshot</small><b>Installed</b></div><div><small>Reader</small><b>WORKING · 0 filled</b></div></div><span class="trace-code">SNAPSHOT_END · cut 41</span><h3>The snapshot completes</h3><p>The reader validates the end marker and swaps the staging map into view. The value is correct as of 41. The two later changes can now follow.</p></div><div class="trace-point" data-step="5" hidden=""><div class="state-strip"><div><small>Broker · 44</small><b>FILLED · 120,000</b></div><div><small>Snapshot</small><b>Complete</b></div><div><small>Reader</small><b>WORKING · 54,000</b></div></div><span class="trace-code">UPSERT · offset 43</span><h3>The held update arrives</h3><p>The working-orders reader receives the partial fill at offset 43. No row was delivered for offset 42, which changed a different key.</p></div><div class="trace-point" data-step="6" hidden=""><div class="state-strip"><div><small>Broker · 44</small><b>FILLED · 120,000</b></div><div><small>Snapshot</small><b>Complete</b></div><div><small>Reader</small><b>Absent from view</b></div></div><span class="trace-code">REMOVE · FILTER_EXIT</span><h3>The key leaves the filter</h3><p>The reader removes P-1048. The broker still holds the completed order at offset 44. Both sides now agree about membership in the working set.</p></div></div><div class="cut-tools"><button class="btn" disabled="" id="earlier">← Back</button><button class="btn primary" id="later">Next step →</button></div></section>
@@ -586,61 +590,14 @@ assert.equal(String(UPSERT.data.filled), "54000");</code></pre></div>
 <p>For an indicative quote, coalescing by key can preserve a useful latest value. That strategy loses intermediate events. For a reader that must see every change, use an appropriate disconnect policy, retain a processing cursor and reconcile gaps. A <code>SLOW_CLIENT</code> position can be ahead of application processing. Start recovery from the last position the application actually completed.</p>
 <h2 id="read-path-reads">Why two reads can disagree<a aria-label="Link to Why two reads can disagree" class="anchor" href="#read-path/read-path-reads">#</a></h2>
 <p>Choose the mechanism that provides the consistency you need. A query, a derived view and an initial subscription image can all answer a question about the same order at different points in time.</p>
-<p><strong>Run a private trading demo.</strong> Build the <code>volts</code> and <code>volts-broker</code> binaries into the same directory and put it on PATH. Run <code>volts init demo --template trading</code>, enter the new directory and run <code>volts dev</code>. In a second terminal in that directory, run <code>python client.py</code> with the printed endpoint and token file path as separate arguments. The example publishes one order, waits for a local durable receipt and reads it back. Ctrl-C stops the demo and removes its temporary journal and credentials.</p>
-<p><strong>Validate an order schema.</strong> From the repository root run <code>volts schema validate examples/manifests/orders.yaml</code>. Generate a Python dataclass and TypeScript types with <code>volts schema generate examples/manifests/orders.yaml --lang python,ts --out target/orders-demo</code>. To enforce the same revision on a standalone broker, start with a fresh data directory and run <code>volts-broker --data-dir ./orders-journal --topic-manifest examples/manifests/orders.yaml</code>. Publish complete records to desk.orders with orderId as the key. Send leavesQty and limitPrice as strings to preserve values such as 9007199254740993 and 12.340000.</p>
-<p><strong>Bring a desk back online.</strong> Python’s <code>await session.reconnect()</code> opens a fresh session. In Java use <code>reconnectAsync</code> and request each frame through <code>deliveries</code>. Go’s <code>client.Reconnect</code> accepts a fresh deadline and endpoint. C# can try ordered addresses with <code>ReconnectDxAsync</code>. Rebind each topic and check the saved generation and offset before making rows visible. Resume a live table after the new snapshot completes.</p>
-<p><strong>Resolve independent writes.</strong> Call <code>orders.compareAndSet("A", row.version, { qty: 25 })</code> with the version from a read. For <code>orders.batch</code>, check every entry for its own receipt or error. The outer receipt confirms that the broker received the batch. In TypeScript use <code>u64("18446744073709551615")</code> for a saved offset and <code>fixedDecimal("12.50", 8, 2)</code> for an exact price.</p>
-<p><strong>Limit the order screen to one desk.</strong> With application authentication enabled, supply <code>--read-fields desk.json</code>. Match a principal and topic, list the visible top-level fields and add an optional predicate for desk membership. A row that leaves the desk disappears from the live result. Discard cached rows on a policy change and reopen the screen.</p>
-<p><strong>Reopen a live order screen.</strong> Save the cut from a complete snapshot or diff. After reconnecting, call <code>orders.query().orderBy("qty","desc").limit(20).watch({ checkpoint })</code> on the new session. The broker rebuilds membership at a fresh cut. With <code>dx_query_reset_v1</code>, an edit that changes more than 256 keys switches to a new snapshot epoch. The TypeScript store stages that replacement through the final count check. Inspect the queries counters for scanned rows, retained cursor bytes, timeouts and budget failures.</p>
-<p>For an existing broker set <code>VOLTS_TOKEN</code> in the application environment. Use <code>volts --endpoint wss://broker.example.org/v1/ws get orders A</code>. A missing key returns JSON with <code>found</code> set to false and exit status zero. Exit 5 for a publish means the outcome or requested receipt is uncertain. Exit 8 identifies a partial batch.</p>
-<p><strong>Retry work after a worker stops.</strong> Declare a queue named <code>fills</code> with <code>--work-queues</code> on an authenticated standalone broker with a data directory. Grant publishers and workers access to <code>queue.fills</code>. In Python, use <code>session.queue("fills")</code> with <code>dx=True</code>. Claim a delivery, commit the effect under its unique job ID and await <code>delivery.complete()</code>. A restart invalidates prior leases. Another worker can receive the same job with a new token. Use <code>delivery.extend(10000)</code> to renew explicitly. Inspect dead-letter counts at <code>/admin/v1/queues</code>.</p>
-<p><strong>Commit two orders together.</strong> Start an isolated broker with <code>volts-broker --transactions --data-dir ./orders-txn</code>. The first commit upgrades the local journal. Upgrade durable replicas before the primary and enable the flag on both ends to ship atomic batches asynchronously. Check <code>dx_txn_v1</code> in the welcome. In TypeScript use <code>orders.transact(entries, identity)</code> with up to 64 distinct keys. A stale expected version aborts every entry. An applied receipt covers the final offset after local sync. Use <code>orders.changeBatches</code> to apply a complete spread before advancing a consumer checkpoint. A delivery gap discards the pending batch.</p>
-<p><strong>Read several orders at one position.</strong> On a JSON WebSocket, offer <code>dx_extensions_v1</code> and <code>dx_read_v1</code> in <code>HELLO.capabilities</code>. Check <code>WELCOME.extensions.<wbr>dx_read_v1.<wbr>version</code> equals <code>1</code>. A legacy broker can echo an offer.</p>
-<div style="min-width:0;max-width:100%;overflow:auto"><pre><code>{
-  "op":"GET_MANY",
-  "rid":"desk-1",
-  "topic":"orders",
-  "keys":["A","missing","A"]
-}</code></pre></div>
-<p>The reply includes three items in request order. A missing key returns <code>found: false</code>. All three share the same <code>cut</code>. Pass that cut as <code>minPosition</code> on a later lookup to wait for the broker to reach the same offset in the same generation.</p>
-<p><strong>Bind a quantity threshold.</strong> The TypeScript <code>sql</code> helper can open a page or follow changes with <code>watch()</code>. List the fields the screen needs and pass the threshold separately. Only the JSON plan and values reach the application socket.</p>
-<div style="min-width:0;max-width:100%;overflow:auto"><pre><code>const book = sql(orders,
-  "SELECT qty FROM orders WHERE qty &gt;= :min ORDER BY qty DESC LIMIT 20",
-  ["qty"], { min: int(200n) });
-console.log((await book.get()).rows);</code></pre></div>
-<p><strong>See which rows the broker needs to read.</strong> With an operator-defined index on <code>/qty</code>, a filtered count can use a small set of matching keys. Run the plan on an application session that supports <code>dx_query_v1</code>.</p>
-<div style="min-width:0;max-width:100%;overflow:auto"><pre><code>const large = orders.query().where(gte("qty", int(200n)));
-const plan = await large.explain();
-console.log(plan.strategy, plan.candidateRows);
-console.log(await large.count());</code></pre></div>
-<p>A ready numeric index can match quantities larger than JavaScript’s exact integer range. An incomplete index or one that has exhausted its quota sends the query back to a bounded scan. Inspect <code>plan.index?.state</code> to check build progress. An index speeds selection. The broker checks each candidate against the filter again.</p>
-<p><strong>Read by commit time.</strong> If the broker runs with <code>--exact-history</code>, look for <code>timestampNs</code> in the negotiated history positions. Use <code>book.asOfTime(generation, timestampNs)</code> with a bigint. If two changes have the same server timestamp, the page includes both. A restarted broker may lack the required in-memory history.</p>
-<p><strong>Inspect an earlier order book.</strong> Save the <code>cut</code> from a read. With <code>dx_query_v1</code> and <code>dx_history_v1</code>, use that position to inspect the rows as they stood at the time of the read.</p>
-<div style="min-width:0;max-width:100%;overflow:auto"><pre><code>const saved = await orders.get("A");
-const book = orders.query().orderBy("qty", "desc");
-for await (const page of book.asOf(saved.cut, 50)) {
-  console.log(page.cut.offset, page.rows);
-}</code></pre></div>
-<p>The broker uses retained images or a checkpoint and a continuous journal through the requested offset. Reconstruction has a limit of 100,000 entries and 32 MiB. A missing prefix returns <code>HISTORY_UNAVAILABLE</code>. A later edit or deletion leaves the saved result intact while you page through it.</p>
-<p><strong>Follow a changing list.</strong> Offer <code>dx_live_query_v1</code> and check its accepted version. In TypeScript, wait for <code>read().state === "live"</code> before presenting the rows. A price change can move a row or displace it from a limited view. The client publishes the new ranks together at the end of each diff.</p>
-<div style="min-width:0;max-width:100%;overflow:auto"><pre><code>const orders = client.topic("orders");
-const top = await orders.query().orderBy("qty", "desc").limit(20).watch();
-const stop = top.listen(() =&gt; render(top.read()));</code></pre></div>
-<p>When the screen closes, call <code>stop()</code> and <code>await top.close()</code>. A stale feed needs a fresh snapshot. This implementation supports up to 4,096 source rows and 4 MiB per view. <a href="https://github.com/etaubman/volts/blob/main/docs/developer-experience.md">Read the connection, paging and recovery examples ↗</a></p>
-<p>When order C enters the visible top two, order A can leave and order B can move without changing its quantity. With <code>dx_rank_updates_v1</code>, the broker can send B’s new rank in <code>QUERY_DIFF_END.moves</code>. A keyed table can reuse B’s row object. If a frame goes missing, hide the stale rows and request a fresh image before showing the list as live.</p>
-<p><strong>Keep an order selected when ranks change.</strong> For React, render <code>useVoltsQuery</code> inside <code>VoltsProvider</code>. Key the rows by <code>row.key</code> and show a refresh action when the view goes stale. To scroll through a large list, move a viewport from the first visible row.</p>
-<div style="min-width:0;max-width:100%;overflow:auto"><pre><code>const view = useVoltsViewport(book, {
-  offset: 40, limit: 80, overscan: 20
-});
-const rows = view.status === "live" ? view.data : [];</code></pre></div>
-<p>The pane receives ranks 20 through 139 when the topic has enough rows. Up to 20 extra rows on each side absorb small scrolls. The adapter groups nearby scroll requests and waits for the current revision before moving again.</p>
-<div class="tablewrap" tabindex="0"><table><thead><tr><th scope="col">Read path</th><th scope="col">How it is built</th><th scope="col">Interpretation</th></tr></thead><tbody><tr><td>Subscription snapshot</td><td>A cut plus protection for keys that change during the scan.</td><td>Use the completed image as a starting point for a live cache.</td></tr><tr><td>Admin SOW or SQL</td><td>Key-ordered pages can examine up to 4,096 keys per read-lock hold. The operation can yield between pages.</td><td>The first committed offset marks the start. Later pages can observe subsequent mutations.</td></tr><tr><td>Grouped view</td><td>The built-in grouping aggregates order quantity by desk and currency. Startup or admin activation can build 256 rows per write-lock hold.</td><td>Keys already scanned must update their group if they change. Keys still ahead of the scan contribute when visited.</td></tr><tr><td>Joined view</td><td>A separate stream of reference changes updates security fields on matching orders. A reader that falls behind can require a full refresh.</td><td>Check the stale flag and source and publication watermarks. The admin sample can contain fewer rows than the total.</td></tr></tbody></table></div>
+<p>Negotiated application reads, queries and live views are documented on <a href="#wire/wire-negotiated-commands">WebSocket commands</a>, <a href="#sdks/sdks-negotiated-clients">Choose a client</a> and <a href="#views/views-negotiated-queries">Views, joins and SQL</a>. Those commands are opt-in. A legacy session that omits the extension root still uses the v1 snapshot and stream path described on this page.</p>
+<div class="tablewrap" tabindex="0"><table><thead><tr><th scope="col">Read path</th><th scope="col">How it is built</th><th scope="col">Interpretation</th></tr></thead><tbody><tr><td>Subscription snapshot</td><td>A cut plus protection for keys that change during the scan.</td><td>Use the completed image as a starting point for a live cache.</td></tr><tr><td>Admin SOW or SQL</td><td>Key-ordered pages can examine up to 4,096 keys per read-lock hold. The operation can yield between pages.</td><td>The first committed offset marks the start. Later pages can observe subsequent mutations.</td></tr><tr><td>Grouped view</td><td>The built-in grouping aggregates order quantity by desk and currency. Startup or admin activation can build 256 rows per write-lock hold.</td><td>Keys already scanned must update their group if they change. Keys still ahead of the scan contribute when visited.</td></tr><tr><td>Joined view</td><td>A separate stream of reference changes updates security fields on matching orders. A reader that falls behind can require a full refresh.</td><td>Check the stale flag and source and publication watermarks. The admin sample can contain fewer rows than the total.</td></tr><tr><td>Negotiated <code>GET</code> / <code>QUERY</code></td><td>An authorized application session that negotiated the matching extension reads at one committed cut.</td><td>Requires <code>dx_extensions_v1</code> plus the specific capability. Not qualified for production load in this checkout.</td></tr></tbody></table></div>
 <p>A first view request can activate maintenance that later writes must pay for. A direct first view subscription can complete outstanding build work synchronously. Measure startup, first query and steady-state updates separately. See <a href="#views">Views, joins and SQL</a> for a two-order exercise.</p></div><div class="pager"><a href="#write-path"><small>← Previous</small>Inside a publish</a><a href="#guarantees"><small>Next →</small>Guarantees and limitations</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#read-path/read-path-cut">What happens during a snapshot</a><a href="#read-path/read-path-scan">How the broker preserves the cut</a><a href="#read-path/read-path-route">How one write reaches many readers</a><a href="#read-path/read-path-pressure">Where a slow reader creates pressure</a><a href="#read-path/read-path-reads">Why two reads can disagree</a><hr/><a href="#architecture">System map →</a><button class="print-current"><svg aria-hidden="true" fill="none" height="16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" viewBox="0 0 24 24" width="16" xmlns="http://www.w3.org/2000/svg">
 <circle cx="10" cy="10" r="7.25"></circle>
 <path d="m15.2 15.2 6 6M7 8.25h6m-6 3.5h3.5"></path>
 </svg>
  Print chapter</button></aside></section>
-<section class="page articlepage" data-key="guarantees" hidden="" id="page-guarantees"><article><div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reliability <span>/</span> 09</div><h1 tabindex="-1">Guarantees and limitations</h1><div class="prose"><p class="lead">What the Volts v1 contracts document, what archived tests have observed on isolated brokers, and what remains experimental or unverified in this repository.</p>
+<section class="page articlepage" data-key="guarantees" hidden="" id="page-guarantees"><article><div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reliability <span>/</span> 09</div><h1 tabindex="-1">Guarantees and limitations</h1><div class="prose"><p class="lead">This matrix separates documented v1 contracts, results observed on isolated brokers, and features that remain opt-in, experimental or unqualified in this checkout.</p>
 <div class="tablewrap" tabindex="0"><table><thead><tr><th scope="col">Question</th><th scope="col">Documented contract</th><th scope="col">Observed in tests</th><th scope="col">Notes</th></tr></thead><tbody>
 <tr><td>Can an acknowledged write be lost?</td><td><code>ACK.level</code> and <code>achieved</code> distinguish <code>APPLIED</code>, <code>WRITTEN</code>, and <code>DURABLE</code>.</td><td><a href="#durability">Controlled restart exercise</a> compares receipts with recovered rows.</td><td><code>APPLIED</code> does not prove disk sync. See <a href="#performance">benchmark boundaries</a>.</td></tr>
 <tr><td>Can subscribers see duplicates?</td><td>Idempotent retries within the producer window may return <code>duplicate:true</code>.</td><td>SDK examples and fixtures check ordering for fresh keys.</td><td>Applications must dedupe by offset or business id when retrying.</td></tr>
@@ -651,10 +608,21 @@ const rows = view.status === "live" ? view.data : [];</code></pre></div>
 <tr><td>Snapshot consistency</td><td>Snapshot stages (<code>SNAPSHOT_BEGIN</code> … <code>SNAPSHOT_END</code>) publish one cut.</td><td>Playground and <a href="#tools">fixture verification</a>.</td><td>Mid-snapshot rows are not visible to readers.</td></tr>
 <tr><td>Failover</td><td>Asynchronous replication; promotion requires explicit operator steps.</td><td><a href="#clustering">Two-node exercise</a> on one machine.</td><td>No automatic majority vote in the default path.</td></tr>
 <tr><td>Experimental maturity</td><td>Views, joins, WASM transforms, and clustering profiles are versioned separately.</td><td>See release notes in <a href="#tools">verification matrix</a>.</td><td>Treat unlisted APIs as unstable.</td></tr>
-<tr><td>Verified evidence</td><td><code>volts-xtask verify</code> phases and parity fixtures.</td><td>Archived <a href="#performance">Dec 2026 sweep</a> on one Windows host.</td><td>Not a multi-site or WAN guarantee.</td></tr>
+<tr><td>Verified evidence</td><td><code>volts-xtask verify</code> phases and parity fixtures.</td><td>Archived <a href="#performance">Dec 2026 sweep</a> on one Windows host, plus the later WSL2 scorecard.</td><td>Not a multi-site or WAN guarantee.</td></tr>
+<tr><td>Negotiated application APIs</td><td>Reads, queries, live views, transactions, RPC and named queues require capability negotiation. Transactions need <code>--transactions --data-dir</code>. Named queues need <code>--work-queues</code>, auth and a data directory.</td><td>Local acceptance records 107 of 112 cases. See the qualification notes below.</td><td>Opt-in. Not enabled by default. Not fully qualified.</td></tr>
 </tbody></table></div>
-<p>Use this matrix with the <a href="#architecture">architecture traces</a>, <a href="#examples">SDK examples</a>, and operator guides. When a cell reads <strong>Not documented</strong>, plan an isolated measurement before relying on the behavior.</p></div><div class="pager"><a href="#read-path"><small>← Previous</small>Snapshots and fan-out</a><a href="#recovery"><small>Next →</small>Storage and failover</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#guarantees">Summary matrix</a><hr/><a href="#performance">Benchmarks →</a><button class="print-current">Print chapter</button></aside></section>
-<section class="page articlepage" data-key="recovery" hidden="" id="page-recovery"><article><div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reliability <span>/</span> 10</div><h1 tabindex="-1">Storage and failover</h1><div class="prose"><p class="lead">A restart, a subscriber reconnect and a change of primary solve three different problems. Each needs a different record of where processing stopped.</p>
+<h2 id="guarantees-opt-in">Opt-in features and open qualification<a aria-label="Link to Opt-in features and open qualification" class="anchor" href="#guarantees/guarantees-opt-in">#</a></h2>
+<p>This checkout implements negotiated application commands described in <code>spec/dx/README.md</code>. A client must offer <code>dx_extensions_v1</code> and the specific capability, then check <code>WELCOME.extensions</code>. An echoed capability on a legacy welcome is not proof of support.</p>
+<ul>
+<li><strong>Local evidence.</strong> 107 of 112 acceptance cases have local evidence. Open cases are paired performance (F00-3, B13-6), desk traffic (P500-1, P500-2) and packaged client installs (T04-1).</li>
+<li><strong>Paired performance gate.</strong> The local screen failed. Journaled ten-reader throughput ratio was 0.929. Candidate ten-reader p99 reached 464 µs in one round, above the 400 µs gate. Strict local durability trials were incomplete or failed. These figures are screening results, not a published scorecard.</li>
+<li><strong>Desk screen.</strong> A reduced-rate run opened 500 sockets and delivered 15,000 protected events, but missed the 500 ms freshness limit. The target-rate run stopped when the generator hit its backlog. Neither run qualifies the target.</li>
+<li><strong>Transactions.</strong> The first commit writes journal segment version 65537. A version 1 broker rejects that header. Upgrade durable replicas before the primary. A local durable receipt does not prove the replica received the commit. Cluster mode and synchronous replica receipts are rejected for this feature. Sustained write qualification at 2, 8, 32 and 64 entries remains open.</li>
+<li><strong>Strict receipts.</strong> Default sessions treat <code>receipt</code> as advisory. Local sync requires negotiated <code>strict_receipt</code>. Replicated floors, failover and paired idle baselines remain open.</li>
+<li><strong>Packaging.</strong> Private npm and Python installs passed on one Windows host. Signatures, SBOM and the platform matrix remain open. No packages were published from this checkout’s qualification notes.</li>
+</ul>
+<p>Use this matrix with the <a href="#architecture">architecture traces</a>, <a href="#examples">SDK examples</a>, and operator guides. When a cell reads <strong>Not documented</strong>, plan an isolated measurement before relying on the behavior.</p></div><div class="pager"><a href="#read-path"><small>← Previous</small>Snapshots and fan-out</a><a href="#recovery"><small>Next →</small>Storage and failover</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#guarantees">Summary matrix</a><a href="#guarantees/guarantees-opt-in">Opt-in features and open qualification</a><hr/><a href="#performance">Benchmarks →</a><button class="print-current">Print chapter</button></aside></section>
+<section class="page articlepage" data-key="recovery" hidden="" id="page-recovery"><article><div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reliability <span>/</span> 10</div><h1 tabindex="-1">Storage and failover</h1><div class="prose"><p class="lead">Restart recovery, subscriber reconnect and primary promotion use different positions: journal and checkpoint offsets, the reader’s processed cursor, and replica progress.</p>
 <h2 id="recovery-positions">Which position matters?<a aria-label="Link to Which position matters?" class="anchor" href="#recovery/recovery-positions">#</a></h2>
 <p>An order reaches offset 50. The broker, operating system, replica and reader can all be at different points. Record both the topic and generation with the offset. A higher number on another topic says nothing about this one.</p>
 <div class="watermarks"><div class="caps">Illustrative positions   /   orders · partition 0</div><div class="wm"><span>Primary applied</span><div class="wm-line"><i class="w50"></i></div><b>50</b></div><div class="wm"><span>Local file written</span><div class="wm-line"><i class="w50"></i></div><b>50</b></div><div class="wm"><span>Local sync complete</span><div class="wm-line"><i class="w48"></i></div><b>48</b></div><div class="wm"><span>Replica written</span><div class="wm-line"><i class="w47"></i></div><b>47</b></div><div class="wm"><span>Reader processed</span><div class="wm-line"><i class="w42"></i></div><b>42</b></div>
@@ -688,7 +656,7 @@ const rows = view.status === "live" ? view.data : [];</code></pre></div>
 <section class="page articlepage" data-key="durability" hidden="" id="page-durability"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reliability <span>/</span> 11</div>
 <h1 tabindex="-1">Keep state across restarts</h1>
-<div class="prose"><p class="lead">Run a controlled restart, compare a recovered row with its publish receipt and verify a copy of the data before relying on it.</p>
+<div class="prose"><p class="lead">Start a journaled broker, publish one row, restart from the same data directory, and compare the recovered document with the original receipt.</p>
 
 <h2 id="durability-understand-the-receipt">Understand the receipt<a aria-label="Link to Understand the receipt" class="anchor" href="#durability/durability-understand-the-receipt">#</a></h2>
 <p>The write-ahead log (WAL) records topic changes. A checkpoint captures state at a particular committed offset so a restart can replay the suffix instead of rebuilding every row from the beginning.</p>
@@ -718,7 +686,11 @@ const rows = view.status === "live" ? view.data : [];</code></pre></div>
 </tr>
 </tbody>
 </table></div>
-<p>By default the broker treats <code>receipt</code> as advisory. For local sync, negotiate <code>strict_receipt</code> and <code>dx_extensions_v1</code>. Verify <code>WELCOME.extensions.strict_receipt.floor</code> equals <code>DURABLE</code>, then send <code>receipt: "DURABLE"</code> on every publish. Check both <code>level: "APPLIED"</code> and <code>achieved: "DURABLE"</code>. After a timeout, reconcile the original producer ID and sequence. Keep topic, generation, producer identity, producer sequence and offset with the business operation. Preserve wire offsets as decimal strings in clients that cannot represent every 64-bit integer exactly.</p>
+<p>By default the broker treats <code>receipt</code> as advisory. For local sync, negotiate <code>strict_receipt</code> and <code>dx_extensions_v1</code>. Verify <code>WELCOME.extensions.strict_receipt.floor</code> equals <code>DURABLE</code>, then send <code>receipt: "DURABLE"</code> on every publish. Check both <code>level: "APPLIED"</code> and <code>achieved: "DURABLE"</code>. After a timeout, reconcile the original producer ID and sequence. Keep topic, generation, producer identity, producer sequence and offset with the business operation. Preserve wire offsets as decimal strings in clients that cannot represent every 64-bit integer exactly. Replicated floors and failover for strict receipts remain unqualified.</p>
+
+<h2 id="durability-transactions">Single-partition transactions<a aria-label="Link to Single-partition transactions" class="anchor" href="#durability/durability-transactions">#</a></h2>
+<p>Transactions are opt-in. Start an isolated broker with <code>volts-broker --transactions --data-dir ./orders-txn</code>. The first commit upgrades the local journal to segment version 65537. A version 1 broker rejects that header. For asynchronous replication, upgrade each durable replica first and enable <code>--transactions</code> on both ends. The broker rejects cluster mode and synchronous replica receipts for this feature.</p>
+<p>Offer <code>dx_txn_v1</code> and check the welcome. <code>TRANSACT</code> accepts 1 to 64 distinct keys on one topic. A failed <code>expectedVersion</code> aborts every entry. An applied receipt covers the final offset after local sync. That receipt does not prove a replica received the commit. Retry a lost reply with the same producer ID, producer sequence, transaction ID and payload. TypeScript <code>orders.changeBatches</code> stages events until <code>TXN_END</code>. A delivery gap discards the pending batch. Qualify 2, 8, 32 and 64 entry batches under sustained writes before enabling this path by default.</p>
 
 <h2 id="durability-exercise-a-durable-restart">Exercise a durable restart<a aria-label="Link to Exercise a durable restart" class="anchor" href="#durability/durability-exercise-a-durable-restart">#</a></h2>
 <p>Use an isolated instance with an empty directory, no demo mode and no other producers. Keep the first shell open. The commands below assume the standard local ports are free.</p>
@@ -801,7 +773,7 @@ curl<span class="w"> </span>-fsS<span class="w"> </span><span class="s2">"</span
 <p><code>backup-meta</code> checks for a manifest. <code>digest</code> opens a partition, which can clean temporary files and initialize journal state. Run it only on a disposable copy. Compare its <code>digest</code> and <code>offset</code> with a trusted baseline from the same cut. Repeat for each required partition. The CLI's <code>recover-verify</code> command expects the qualification fixture's <code>expected.json</code> and fixed generation.</p>
 <p>For a restore rehearsal, start a fresh copy with the matching binary and generation on isolated ports. Reopen each required topic, compare offsets and rows, and test bookmark resumption. Reconcile ownership, auth and revocations before admitting traffic. Keep the original and the backup intact until the restored copy passes.</p></div>
 
-<div class="pager"><a href="#recovery"><small>← Previous</small>Storage and failover</a><a href="#reconnect"><small>Next →</small>Recover a subscription</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#durability/durability-understand-the-receipt">Understand the receipt</a><a href="#durability/durability-exercise-a-durable-restart">Exercise a durable restart</a><a href="#durability/durability-choose-a-replay-window">Choose a replay window</a><a href="#durability/durability-verify-a-stopped-copy">Verify a stopped copy</a><hr/><a href="#architecture">System map →</a><button class="print-current"><svg aria-hidden="true" fill="none" height="16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" viewBox="0 0 24 24" width="16" xmlns="http://www.w3.org/2000/svg">
+<div class="pager"><a href="#recovery"><small>← Previous</small>Storage and failover</a><a href="#reconnect"><small>Next →</small>Recover a subscription</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#durability/durability-understand-the-receipt">Understand the receipt</a><a href="#durability/durability-transactions">Single-partition transactions</a><a href="#durability/durability-exercise-a-durable-restart">Exercise a durable restart</a><a href="#durability/durability-choose-a-replay-window">Choose a replay window</a><a href="#durability/durability-verify-a-stopped-copy">Verify a stopped copy</a><hr/><a href="#architecture">System map →</a><button class="print-current"><svg aria-hidden="true" fill="none" height="16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" viewBox="0 0 24 24" width="16" xmlns="http://www.w3.org/2000/svg">
 <circle cx="10" cy="10" r="7.25"></circle>
 <path d="m15.2 15.2 6 6M7 8.25h6m-6 3.5h3.5"></path>
 </svg>
@@ -809,7 +781,7 @@ curl<span class="w"> </span>-fsS<span class="w"> </span><span class="s2">"</span
 <section class="page articlepage" data-key="reconnect" hidden="" id="page-reconnect"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reliability <span>/</span> 12</div>
 <h1 tabindex="-1">Recover a subscription</h1>
-<div class="prose"><p class="lead">Keep a processed position alongside the data it describes so a reconnect can recover missed work without silently skipping it.</p>
+<div class="prose"><p class="lead">Save the generation and offset with the local view. After a disconnect, replay from that position if history remains, or take a new snapshot if the cursor expired.</p>
 
 <h2 id="reconnect-choose-what-you-need-to-recover">Choose what you need to recover<a aria-label="Link to Choose what you need to recover" class="anchor" href="#reconnect/reconnect-choose-what-you-need-to-recover">#</a></h2>
 <div class="tablewrap" tabindex="0"><table>
@@ -927,7 +899,7 @@ curl<span class="w"> </span>-fsS<span class="w"> </span><span class="s2">"</span
 <section class="page articlepage" data-key="clustering" hidden="" id="page-clustering"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reliability <span>/</span> 13</div>
 <h1 tabindex="-1">Replicate a broker and rehearse failover</h1>
-<div class="prose"><p class="lead">Set up a primary and a replica on one machine, prove that a specific offset arrived and promote the replica in an isolated exercise.</p>
+<div class="prose"><p class="lead">Run a primary and a replica on one machine, confirm that a named offset reached the replica, then promote the replica in an isolated exercise. Asynchronous replication can lose unreplicated writes.</p>
 
 <h2 id="clustering-choose-the-correct-mechanism">Choose the correct mechanism<a aria-label="Link to Choose the correct mechanism" class="anchor" href="#clustering/clustering-choose-the-correct-mechanism">#</a></h2>
 <div class="tablewrap" tabindex="0"><table>
@@ -1059,7 +1031,7 @@ curl<span class="w"> </span>-fsS<span class="w"> </span>-X<span class="w"> </spa
 <section class="page articlepage" data-key="publishing" hidden="" id="page-publishing"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Messaging <span>/</span> 14</div>
 <h1 tabindex="-1">Publish and amend records</h1>
-<div class="prose"><p class="lead">Choose a key that survives the life of a record. Track the outcome of each write separately from the resulting subscriber events.</p>
+<div class="prose"><p class="lead">Use a stable key for a record that changes over time. Treat the write receipt and the subscriber event as separate observations of the same commit.</p>
 
 <h2 id="publishing-publish-a-full-order">Publish a full order<a aria-label="Link to Publish a full order" class="anchor" href="#publishing/publishing-publish-a-full-order">#</a></h2>
 <p>The examples in this chapter are JSON text frames for a client that has completed <a href="#wire">HELLO</a>. Send them on the WebSocket, not to the HTTP listener. Run the examples in a fresh, isolated development topic. The offset numbers are illustrative.</p>
@@ -1197,7 +1169,7 @@ curl<span class="w"> </span>-fsS<span class="w"> </span>-X<span class="w"> </spa
 <section class="page articlepage" data-key="subscriptions" hidden="" id="page-subscriptions"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Messaging <span>/</span> 15</div>
 <h1 tabindex="-1">Subscribe to current and future state</h1>
-<div class="prose"><p class="lead">Build a consistent local view by taking a snapshot at a known position, then applying changes in delivery order.</p>
+<div class="prose"><p class="lead">Take a snapshot at a known cut, wait for <code>SNAPSHOT_END</code>, then apply later frames in <code>dseq</code> order. Sorted viewports, timed conflation and multi-topic subscriptions are documented below.</p>
 
 <h2 id="subscriptions-register-an-interest">Register an interest<a aria-label="Link to Register an interest" class="anchor" href="#subscriptions/subscriptions-register-an-interest">#</a></h2>
 <p>After <code>WELCOME</code>, give every subscription a fresh <code>sid</code>. In the topic engine the ID is checked against already registered subscriptions. Prefix it with a client instance identifier. The readable IDs below assume a single user in an isolated session.</p>
@@ -1360,6 +1332,13 @@ curl<span class="w"> </span>-fsS<span class="w"> </span>-X<span class="w"> </spa
 <span class="w">  </span><span class="nt">"mode"</span><span class="p">:</span><span class="s2">"snapshot_live"</span><span class="p">,</span><span class="nt">"snapshot"</span><span class="p">:</span><span class="kc">true</span>
 <span class="p">}</span></code></pre></div>
 
+<h2 id="subscriptions-live-query">Negotiated live queries<a aria-label="Link to Negotiated live queries" class="anchor" href="#subscriptions/subscriptions-live-query">#</a></h2>
+<p>Live queries are opt-in. Offer <code>dx_live_query_v1</code> and check the welcome. <code>SUBSCRIBE_QUERY</code> requires an explicit plan limit. Stage rows until <code>SNAPSHOT_END</code> or <code>QUERY_DIFF_END</code>. A live query supports up to 4,096 source rows and 4 MiB per view. With <code>dx_rank_updates_v1</code>, unchanged rows that only change rank can arrive as <code>QUERY_DIFF_END.moves</code>. <code>FILTER_EXIT</code> means the row failed the predicate. <code>WINDOW_EXIT</code> means it left the limited range. After reconnect, a checkpoint rebuilds membership at a fresh cut. If a frame is missing, discard the staged image and take a new snapshot.</p>
+<div class="codebox"><div><span>TypeScript</span><button class="copy">Copy</button></div><pre tabindex="0"><code>const orders = client.topic("orders");
+const top = await orders.query().orderBy("qty", "desc").limit(20).watch();
+const stop = top.listen(() =&gt; render(top.read()));</code></pre></div>
+<p>Wait for <code>read().state === "live"</code> before presenting rows. On close, call <code>stop()</code> and <code>await top.close()</code>.</p>
+
 <h2 id="subscriptions-distinguish-the-four-removal-reasons">Distinguish the four removal reasons<a aria-label="Link to Distinguish the four removal reasons" class="anchor" href="#subscriptions/subscriptions-distinguish-the-four-removal-reasons">#</a></h2>
 <div class="tablewrap" tabindex="0"><table>
 <thead>
@@ -1389,11 +1368,11 @@ curl<span class="w"> </span>-fsS<span class="w"> </span>-X<span class="w"> </spa
 </table></div>
 
 <h2 id="subscriptions-change-the-filter-or-leave">Change the filter or leave<a aria-label="Link to Change the filter or leave" class="anchor" href="#subscriptions/subscriptions-change-the-filter-or-leave">#</a></h2>
-<p>For a seamless filter change, open a fresh ID with the new predicate, keep its staging map separate, switch the display at the new end marker and then close the old subscription. Account for the temporary extra subscription and memory. If access was revoked, purge the old data immediately.</p>
+<p>To change a filter without showing a mixed view, open a fresh subscription ID with the new predicate, keep its staging map separate, switch the display at the new end marker, then close the old subscription. Account for the temporary extra subscription and memory. If access was revoked, purge the old data immediately.</p>
 <div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code><span class="p">{</span><span class="nt">"op"</span><span class="p">:</span><span class="s2">"UNSUBSCRIBE"</span><span class="p">,</span><span class="nt">"rid"</span><span class="p">:</span><span class="s2">"stop-7"</span><span class="p">,</span><span class="nt">"sid"</span><span class="p">:</span><span class="s2">"ldn-7-working"</span><span class="p">,</span><span class="nt">"epoch"</span><span class="p">:</span><span class="mi">1</span><span class="p">}</span></code></pre></div>
 <p>Substitute the numeric epoch returned by <code>ACCEPTED</code>. Expect <code>END</code> for the subscription and <code>ACK</code> for the request. To close the entire session use <code>CLOSE</code> with its own <code>rid</code>.</p></div>
 
-<div class="pager"><a href="#publishing"><small>← Previous</small>Publish and amend records</a><a href="#filters"><small>Next →</small>Filter a subscription</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#subscriptions/subscriptions-register-an-interest">Register an interest</a><a href="#subscriptions/subscriptions-assemble-a-snapshot">Assemble a snapshot</a><a href="#subscriptions/subscriptions-update-a-local-replica">Update a local replica</a><a href="#subscriptions/subscriptions-decide-how-much-to-receive">Decide how much to receive</a><a href="#subscriptions/subscriptions-conflate-a-quote-display">Conflate a quote display</a><a href="#subscriptions/subscriptions-timed-wire-conflation">Timed wire conflation</a><a href="#subscriptions/subscriptions-scroll-a-sorted-viewport">Scroll a sorted viewport</a><a href="#subscriptions/subscriptions-subscribe-to-several-topics">Subscribe to several topics</a><a href="#subscriptions/subscriptions-distinguish-the-four-removal-reasons">Distinguish the four removal reasons</a><a href="#subscriptions/subscriptions-change-the-filter-or-leave">Change the filter or leave</a><hr/><a href="#architecture">System map →</a><button class="print-current"><svg aria-hidden="true" fill="none" height="16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" viewBox="0 0 24 24" width="16" xmlns="http://www.w3.org/2000/svg">
+<div class="pager"><a href="#publishing"><small>← Previous</small>Publish and amend records</a><a href="#filters"><small>Next →</small>Filter a subscription</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#subscriptions/subscriptions-register-an-interest">Register an interest</a><a href="#subscriptions/subscriptions-assemble-a-snapshot">Assemble a snapshot</a><a href="#subscriptions/subscriptions-update-a-local-replica">Update a local replica</a><a href="#subscriptions/subscriptions-decide-how-much-to-receive">Decide how much to receive</a><a href="#subscriptions/subscriptions-conflate-a-quote-display">Conflate a quote display</a><a href="#subscriptions/subscriptions-timed-wire-conflation">Timed wire conflation</a><a href="#subscriptions/subscriptions-scroll-a-sorted-viewport">Scroll a sorted viewport</a><a href="#subscriptions/subscriptions-subscribe-to-several-topics">Subscribe to several topics</a><a href="#subscriptions/subscriptions-live-query">Negotiated live queries</a><a href="#subscriptions/subscriptions-distinguish-the-four-removal-reasons">Distinguish the four removal reasons</a><a href="#subscriptions/subscriptions-change-the-filter-or-leave">Change the filter or leave</a><hr/><a href="#architecture">System map →</a><button class="print-current"><svg aria-hidden="true" fill="none" height="16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" viewBox="0 0 24 24" width="16" xmlns="http://www.w3.org/2000/svg">
 <circle cx="10" cy="10" r="7.25"></circle>
 <path d="m15.2 15.2 6 6M7 8.25h6m-6 3.5h3.5"></path>
 </svg>
@@ -1401,7 +1380,7 @@ curl<span class="w"> </span>-fsS<span class="w"> </span>-X<span class="w"> </spa
 <section class="page articlepage" data-key="filters" hidden="" id="page-filters"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Messaging <span>/</span> 16</div>
 <h1 tabindex="-1">Filter a subscription</h1>
-<div class="prose"><p class="lead">A filter defines which rows belong in a subscriber’s view. It also determines when an update should remove a row from that view.</p>
+<div class="prose"><p class="lead">A <code>where</code> predicate selects rows for a subscription. When a later write makes a row stop matching, the subscriber receives <code>REMOVE</code> with <code>FILTER_EXIT</code>.</p>
 
 <h2 id="filters-try-a-predicate">Try a predicate<a aria-label="Link to Try a predicate" class="anchor" href="#filters/filters-try-a-predicate">#</a></h2>
 <p>Change the controls to construct a <code>where</code> expression and preview which rows it selects. The builder handles this fixed set of choices on four synthetic orders. The actual broker accepts a wider language.</p>
@@ -1575,7 +1554,7 @@ curl<span class="w"> </span>-fsS<span class="w"> </span>-X<span class="w"> </spa
 <section class="page articlepage" data-key="views" hidden="" id="page-views"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Messaging <span>/</span> 17</div>
 <h1 tabindex="-1">Views, joins and SQL Studio</h1>
-<div class="prose"><p class="lead">Build a desk total and enrich orders with security reference data, then use a bounded admin query to check the underlying keys.</p>
+<div class="prose"><p class="lead">Grouped views sum order quantity by desk and currency. Joined views attach security fields. Admin SQL checks the underlying keys. Negotiated application queries are a separate opt-in path.</p>
 
 <h2 id="views-publish-two-orders-and-one-security">Publish two orders and one security<a aria-label="Link to Publish two orders and one security" class="anchor" href="#views/views-publish-two-orders-and-one-security">#</a></h2>
 <p>Use a clean development broker on ports 9000 and 9100. On a <a href="#first-order">WebSocket session</a> that has received <code>WELCOME</code>, send the following JSON objects as <strong>three separate text frames</strong> in order. Wait for the matching <code>ACK</code> after each write. These examples use the default right-hand topic <code>securities</code>.</p>
@@ -1686,11 +1665,20 @@ curl<span class="w"> </span>-fsS<span class="w"> </span>-X<span class="w"> </spa
 <li>A large admin scan may release and reacquire the read lock. Its <code>committedOffset</code> captures the starting point and some rows can be newer. For a snapshot followed by updates, use the WebSocket subscription.</li>
 </ul>
 
+<h2 id="views-negotiated-queries">Negotiated application queries<a aria-label="Link to Negotiated application queries" class="anchor" href="#views/views-negotiated-queries">#</a></h2>
+<p>Application queries on the data WebSocket are opt-in and separate from admin SQL Studio. Offer <code>dx_query_v1</code>. The TypeScript <code>sql</code> helper accepts a SELECT on one declared topic, a field allowlist and typed placeholders. Only the JSON plan and bound values reach the broker.</p>
+<div class="codebox"><div><span>TypeScript</span><button class="copy">Copy</button></div><pre tabindex="0"><code>const book = sql(orders,
+  "SELECT qty FROM orders WHERE qty &gt;= :min ORDER BY qty DESC LIMIT 20",
+  ["qty"], { min: int(200n) });
+console.log((await book.get()).rows);</code></pre></div>
+<p>With <code>dx_index_v1</code> and an operator index from <code>--query-indexes</code>, <code>EXPLAIN_QUERY</code> can report <code>strategy</code>, <code>candidateRows</code> and <code>index.state</code>. An incomplete index, quota failure or more than 4,096 candidates falls back to a bounded scan. The broker rechecks each candidate against the filter.</p>
+<p><code>QUERY_AS_OF</code> needs <code>dx_history_v1</code>. Save a cut and page through the rows at that position. Reconstruction is limited to 100,000 entries and 32 MiB. <code>--exact-history</code> adds timestamp lookup. A restarted process may lack the in-memory time index. Aggregates, joins, windows and changefeeds on this path have local tests. Mixed-load, recovery and 24-hour gates remain open.</p>
+
 <h2 id="views-verify-the-view-implementation">Verify the view implementation<a aria-label="Link to Verify the view implementation" class="anchor" href="#views/views-verify-the-view-implementation">#</a></h2>
 <div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo<span class="w"> </span>run<span class="w"> </span>--locked<span class="w"> </span>-p<span class="w"> </span>volts-xtask<span class="w"> </span>--bin<span class="w"> </span>volts-xtask<span class="w"> </span>--release<span class="w"> </span>--<span class="w"> </span>verify<span class="w"> </span>--id<span class="w"> </span>V20</code></pre></div>
 <p>V20 compares incremental view state with reference scans. A passing case checks the library's calculations. The two-order exercise separately checks the broker's field mapping and transport.</p></div>
 
-<div class="pager"><a href="#filters"><small>← Previous</small>Filter a subscription</a><a href="#queues"><small>Next →</small>Work queues and dead letters</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#views/views-publish-two-orders-and-one-security">Publish two orders and one security</a><a href="#views/views-read-the-grouped-and-joined-output">Read the grouped and joined output</a><a href="#views/views-understand-the-mapping">Understand the mapping</a><a href="#views/views-subscribe-to-the-derived-rows">Subscribe to the derived rows</a><a href="#views/views-run-a-bounded-inspection-query">Run a bounded inspection query</a><a href="#views/views-verify-the-view-implementation">Verify the view implementation</a><hr/><a href="#architecture">System map →</a><button class="print-current"><svg aria-hidden="true" fill="none" height="16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" viewBox="0 0 24 24" width="16" xmlns="http://www.w3.org/2000/svg">
+<div class="pager"><a href="#filters"><small>← Previous</small>Filter a subscription</a><a href="#queues"><small>Next →</small>Work queues and dead letters</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#views/views-publish-two-orders-and-one-security">Publish two orders and one security</a><a href="#views/views-read-the-grouped-and-joined-output">Read the grouped and joined output</a><a href="#views/views-understand-the-mapping">Understand the mapping</a><a href="#views/views-subscribe-to-the-derived-rows">Subscribe to the derived rows</a><a href="#views/views-run-a-bounded-inspection-query">Run a bounded inspection query</a><a href="#views/views-negotiated-queries">Negotiated application queries</a><a href="#views/views-verify-the-view-implementation">Verify the view implementation</a><hr/><a href="#architecture">System map →</a><button class="print-current"><svg aria-hidden="true" fill="none" height="16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" viewBox="0 0 24 24" width="16" xmlns="http://www.w3.org/2000/svg">
 <circle cx="10" cy="10" r="7.25"></circle>
 <path d="m15.2 15.2 6 6M7 8.25h6m-6 3.5h3.5"></path>
 </svg>
@@ -1698,7 +1686,7 @@ curl<span class="w"> </span>-fsS<span class="w"> </span>-X<span class="w"> </spa
 <section class="page articlepage" data-key="queues" hidden="" id="page-queues"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Messaging <span>/</span> 18</div>
 <h1 tabindex="-1">Work queues and dead letters</h1>
-<div class="prose"><p class="lead">Use the queue monitor to inspect work-item counters and the Rust library to exercise claims, retries and acknowledgement rules.</p>
+<div class="prose"><p class="lead">The admin listener reports work-queue counters. In-process claims use the Rust library. Named leased queues on the application WebSocket are opt-in and require authentication plus a data directory.</p>
 
 <h2 id="queues-choose-the-right-queue">Choose the right queue<a aria-label="Link to Choose the right queue" class="anchor" href="#queues/queues-choose-the-right-queue">#</a></h2>
 <div class="tablewrap" tabindex="0"><table>
@@ -1732,7 +1720,10 @@ curl<span class="w"> </span>-fsS<span class="w"> </span>-X<span class="w"> </spa
 </tr>
 </tbody>
 </table></div>
-<p>The broker exposes a queue <strong>readout</strong> at this revision. The worker operations below are Rust methods. A normal <code>PUBLISH</code> updates a topic. There is no documented claim, enqueue, acknowledge or redrive route on this broker's admin router.</p>
+<p>The admin listener reports queue counters. It does not enqueue or claim work. In-process worker operations use the Rust library below. Named leased queues on the application WebSocket are a separate opt-in path.</p>
+<h2 id="queues-named">Named leased queues<a aria-label="Link to Named leased queues" class="anchor" href="#queues/queues-named">#</a></h2>
+<p>Declare each queue before start. On an authenticated standalone broker with a data directory, pass <code>--work-queues</code>. Offer <code>dx_extensions_v1</code> and <code>dx_queue_v1</code>. Grant write on <code>queue.fills</code> for <code>ENQUEUE</code> and subscribe on the same scope for <code>CLAIM</code>, <code>EXTEND_LEASE</code>, <code>RELEASE</code> and <code>COMPLETE</code>. Replication receipt floors are rejected at admission. Replicated handoff is not qualified.</p>
+<p>In Python, open <code>session.queue("fills")</code> with <code>dx=True</code>. Claim a delivery, commit the external effect under the job ID, then complete the lease. Delivery is at least once. A restart invalidates prior leases. Another worker can receive the same job with a new token. Renew with <code>delivery.extend(10000)</code>. Inspect dead-letter counts at <code>/admin/v1/queues</code>.</p>
 
 <h2 id="queues-inspect-the-broker">Inspect the broker<a aria-label="Link to Inspect the broker" class="anchor" href="#queues/queues-inspect-the-broker">#</a></h2>
 <div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl<span class="w"> </span>-fsS<span class="w"> </span>http://127.0.0.1:9100/admin/v1/queues</code></pre></div>
@@ -1825,7 +1816,7 @@ cargo<span class="w"> </span>run<span class="w"> </span>--locked<span class="w">
 <p>The library's retry and dead-letter paths reconstruct entries with synthetic digests. Preserve the business payload separately. A queue snapshot carries leases, acknowledged IDs, dead letters, attempt and acknowledgement history, counters and an accepted total. It omits the pending heap and lease expiry map. The restore path starts with an empty expiry map.</p>
 <p>Before relying on recovery, test pending, leased, acknowledged and failed items across a restart. Reconcile the identities against a separate task ledger. Passing the included lease checks alone cannot establish lossless recovery or exactly-once business effects.</p></div>
 
-<div class="pager"><a href="#views"><small>← Previous</small>Views, joins and SQL Studio</a><a href="#sdks"><small>Next →</small>Choose a client and check compatibility</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#queues/queues-choose-the-right-queue">Choose the right queue</a><a href="#queues/queues-inspect-the-broker">Inspect the broker</a><a href="#queues/queues-exercise-two-workers-locally">Exercise two workers locally</a><a href="#queues/queues-handle-a-long-running-task">Handle a long-running task</a><a href="#queues/queues-know-what-survives">Know what survives</a><hr/><a href="#architecture">System map →</a><button class="print-current"><svg aria-hidden="true" fill="none" height="16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" viewBox="0 0 24 24" width="16" xmlns="http://www.w3.org/2000/svg">
+<div class="pager"><a href="#views"><small>← Previous</small>Views, joins and SQL Studio</a><a href="#sdks"><small>Next →</small>Choose a client and check compatibility</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#queues/queues-choose-the-right-queue">Choose the right queue</a><a href="#queues/queues-named">Named leased queues</a><a href="#queues/queues-inspect-the-broker">Inspect the broker</a><a href="#queues/queues-exercise-two-workers-locally">Exercise two workers locally</a><a href="#queues/queues-handle-a-long-running-task">Handle a long-running task</a><a href="#queues/queues-know-what-survives">Know what survives</a><hr/><a href="#architecture">System map →</a><button class="print-current"><svg aria-hidden="true" fill="none" height="16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" viewBox="0 0 24 24" width="16" xmlns="http://www.w3.org/2000/svg">
 <circle cx="10" cy="10" r="7.25"></circle>
 <path d="m15.2 15.2 6 6M7 8.25h6m-6 3.5h3.5"></path>
 </svg>
@@ -1833,7 +1824,7 @@ cargo<span class="w"> </span>run<span class="w"> </span>--locked<span class="w">
 <section class="page articlepage" data-key="sdks" hidden="" id="page-sdks"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Developers <span>/</span> 19</div>
 <h1 tabindex="-1">Choose a client and check compatibility</h1>
-<div class="prose"><p class="lead">Match the code in your checkout to the job you need it to perform, from a live order subscription to a binary fixture check.</p>
+<div class="prose"><p class="lead">Each SDK in this checkout speaks JSON over WebSocket for live traffic. Use the capability table and the runnable examples to see which session features a language implements.</p>
 
 <h2 id="sdks-client-capabilities">Client capabilities<a aria-label="Link to Client capabilities" class="anchor" href="#sdks/sdks-client-capabilities">#</a></h2>
 <p>Choose an SDK to open a complete program. Each language has five examples, including a quote publish, a live order and a filter exit. The <a href="#examples/javascript-orders">plain JavaScript walkthrough</a> uses the WebSocket API directly. All seven SDKs use JSON over WebSocket for live traffic.</p>
@@ -1866,9 +1857,19 @@ javac<span class="w"> </span>-d<span class="w"> </span>target/release<span class
 java<span class="w"> </span>-cp<span class="w"> </span>target/release<span class="w"> </span>VoltsWireConformance
 mcs<span class="w"> </span>-nologo<span class="w"> </span>clients/csharp/WireConformance.cs<span class="w"> </span>-out:target/release/WireConformance.exe
 mono<span class="w"> </span>target/release/WireConformance.exe</code></pre></div>
-<p>Expected markers are <code>java_wire_conformance_ok</code> and <code>csharp_wire_conformance_ok</code>. The native tests report <code>c_volts_conformance_ok</code> and <code>cpp_volts_conformance_ok</code>. Before adopting a new adapter, exercise a nonempty snapshot, a filter exit, a reconnect from a stored offset, a duplicate publish and an invalid request against a disposable broker.</p></div>
+<p>Expected markers are <code>java_wire_conformance_ok</code> and <code>csharp_wire_conformance_ok</code>. The native tests report <code>c_volts_conformance_ok</code> and <code>cpp_volts_conformance_ok</code>. Before adopting a new adapter, exercise a nonempty snapshot, a filter exit, a reconnect from a stored offset, a duplicate publish and an invalid request against a disposable broker.</p>
 
-<div class="pager"><a href="#queues"><small>← Previous</small>Work queues and dead letters</a><a href="#examples"><small>Next →</small>SDK examples</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#sdks/sdks-client-capabilities">Client capabilities</a><a href="#sdks/sdks-run-the-native-conformance-gate">Run the native conformance gate</a><a href="#sdks/sdks-check-a-live-python-session">Check a live Python session</a><a href="#sdks/sdks-make-optional-checks-explicit">Make optional checks explicit</a><hr/><a href="#architecture">System map →</a><button class="print-current"><svg aria-hidden="true" fill="none" height="16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" viewBox="0 0 24 24" width="16" xmlns="http://www.w3.org/2000/svg">
+<h2 id="sdks-negotiated-clients">Negotiated clients, CLI and schema<a aria-label="Link to Negotiated clients, CLI and schema" class="anchor" href="#sdks/sdks-negotiated-clients">#</a></h2>
+<p>Typed reads, compare-and-set, live queries and reconnect helpers are opt-in. They require a negotiated session. Packaging, signatures and the full platform matrix are not qualified. Build from this checkout.</p>
+<p>Build <code>volts</code> and <code>volts-broker</code> into the same directory and put it on PATH. For a private local demo, run <code>volts init demo --template trading</code>, enter the directory and run <code>volts dev</code>. In a second terminal, run <code>python client.py</code> with the printed endpoint and token file path. The example publishes one order, waits for a local durable receipt and reads it back. Ctrl-C removes the temporary journal and credentials.</p>
+<p>Validate a schema with <code>volts schema validate examples/manifests/orders.yaml</code>. Generate Python and TypeScript types with <code>volts schema generate examples/manifests/orders.yaml --lang python,ts --out target/orders-demo</code>. To enforce the revision, start a standalone broker with a fresh data directory and <code>--topic-manifest examples/manifests/orders.yaml</code>. Send exact integers and decimals as strings.</p>
+<p>For an existing broker, set <code>VOLTS_TOKEN</code>. <code>volts --endpoint wss://broker.example.org/v1/ws get orders A</code> reads one key. A missing key exits 0 with <code>found: false</code>. Exit 5 means a write outcome or receipt is uncertain. Exit 8 means a partial batch.</p>
+<p>TypeScript can call <code>orders.compareAndSet("A", row.version, { qty: 25 })</code> with the version from a read. Inspect every <code>orders.batch</code> entry. The outer receipt only confirms admission. Use <code>u64("18446744073709551615")</code> and <code>fixedDecimal("12.50", 8, 2)</code> for exact text.</p>
+<p>After a disconnect, open a fresh session: Python <code>await session.reconnect()</code>, Java <code>reconnectAsync</code>, Go <code>client.Reconnect</code>, C# <code>ReconnectDxAsync</code>. Rebind topics, check generation and offset, and wait for a complete snapshot before showing rows. A live query checkpoint rebuilds membership at a new cut. It does not replay the previous membership from the saved offset alone.</p>
+<p>React readers should render <code>useVoltsQuery</code> inside <code>VoltsProvider</code>, key rows by <code>row.key</code>, and hide stale data until <code>status === "live"</code>. <code>useVoltsViewport(query, { offset: 40, limit: 80, overscan: 20 })</code> requests ranks 20 through 139 when enough rows exist.</p>
+<p><a href="https://github.com/etaubman/volts/blob/main/docs/developer-experience.md">Application guide in this checkout</a></p></div>
+
+<div class="pager"><a href="#queues"><small>← Previous</small>Work queues and dead letters</a><a href="#examples"><small>Next →</small>SDK examples</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#sdks/sdks-client-capabilities">Client capabilities</a><a href="#sdks/sdks-run-the-native-conformance-gate">Run the native conformance gate</a><a href="#sdks/sdks-check-a-live-python-session">Check a live Python session</a><a href="#sdks/sdks-make-optional-checks-explicit">Make optional checks explicit</a><a href="#sdks/sdks-negotiated-clients">Negotiated clients, CLI and schema</a><hr/><a href="#architecture">System map →</a><button class="print-current"><svg aria-hidden="true" fill="none" height="16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" viewBox="0 0 24 24" width="16" xmlns="http://www.w3.org/2000/svg">
 <circle cx="10" cy="10" r="7.25"></circle>
 <path d="m15.2 15.2 6 6M7 8.25h6m-6 3.5h3.5"></path>
 </svg>
@@ -1876,7 +1877,7 @@ mono<span class="w"> </span>target/release/WireConformance.exe</code></pre></div
 <section class="page articlepage" data-key="examples" hidden="" id="page-examples"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Developers <span>/</span> 20</div>
 <h1 tabindex="-1">SDK examples</h1>
-<div class="prose"><p class="lead">Choose a language and a task. Each program runs against a fresh broker and checks what it receives.</p>
+<div class="prose"><p class="lead">Each program starts a fresh broker, runs one task, and checks the frames it receives. Commands and source are generated from <code>examples/catalog.json</code>.</p>
 <div class="recipe-start"><strong>Where to start</strong><a href="#examples/rust-orders">Match a receipt</a><a href="#examples/python-snapshot">Read a snapshot</a><a href="#examples/python-filter-exit">Watch a filter exit</a><a href="#examples/cpp-replay">Resume a stream</a></div>
 <div class="languages" role="navigation" aria-label="Example language"></div>
 <details class="example-setup"><summary></summary><p>Run the command from the root of the Volts checkout on Linux with Bash, Rustup and a C compiler. The first run downloads dependencies. The launcher picks a free loopback port and stops the broker on exit. See <a href="#quickstart">local setup</a>.</p></details>
@@ -3888,7 +3889,7 @@ try {
 <section class="page articlepage" data-key="typescript" hidden="" id="page-typescript"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Developers <span>/</span> 21</div>
 <h1 tabindex="-1">Build a TypeScript subscriber</h1>
-<div class="prose"><p class="lead">Use the local TypeScript client to publish one synthetic order, take a filtered snapshot and prove that the same order changes in the live stream.</p>
+<div class="prose"><p class="lead">The TypeScript client publishes one synthetic order, takes a filtered snapshot, and checks that the later fill updates the same key in the live stream.</p>
 
 <h2 id="typescript-build-the-checkout">Build the checkout<a aria-label="Link to Build the checkout" class="anchor" href="#typescript/typescript-build-the-checkout">#</a></h2>
 <p>From the repository root, run the <a href="#examples/typescript-orders">order program</a> with Node.js 24, npm and the <a href="#quickstart">broker build tools</a>. The script builds the local SDK, type-checks the program and runs it against a temporary broker.</p>
@@ -3923,7 +3924,7 @@ assert.equal(view.rows.get(key)?.version, seed.offset);</code></pre></div>
 <section class="page articlepage" data-key="rust" hidden="" id="page-rust"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Developers <span>/</span> 22</div>
 <h1 tabindex="-1">Publish and follow changes in Rust</h1>
-<div class="prose"><p class="lead">Use <code>volts_client::failover</code> to open a JSON session, publish an order and match the resulting event to the committed offset.</p>
+<div class="prose"><p class="lead"><code>volts_client::failover</code> opens a JSON session, publishes an order, and matches the live event to the committed offset.</p>
 
 <h2 id="rust-choose-the-starting-point">Choose the starting point<a aria-label="Link to Choose the starting point" class="anchor" href="#rust/rust-choose-the-starting-point">#</a></h2>
 <p>The typed <code>FailoverClient</code> uses bookmarks. <code>Start::Now</code> follows new changes. <code>Start::After(n)</code> replays retained changes strictly after offset <code>n</code> and continues live. Zero starts at the oldest retained entry. To read the current document for every matching key, use a <a href="#examples/javascript-orders">JSON snapshot subscription</a>.</p>
@@ -3997,7 +3998,7 @@ assert.equal(view.rows.get(key)?.version, seed.offset);</code></pre></div>
 <section class="page articlepage" data-key="binary" hidden="" id="page-binary"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Developers <span>/</span> 23</div>
 <h1 tabindex="-1">Decode a binary frame</h1>
-<div class="prose"><p class="lead">Check a decoder against a known Volts frame before using it in a transport adapter.</p>
+<div class="prose"><p class="lead">Decode the golden <code>flux.bin.v1</code> fixture and compare the payload before using a binary adapter. Live clients in this guide use JSON over WebSocket.</p>
 
 <h2 id="binary-establish-the-transport-boundary">Establish the transport boundary<a aria-label="Link to Establish the transport boundary" class="anchor" href="#binary/binary-establish-the-transport-boundary">#</a></h2>
 <p>The broker's <code>/v1/ws</code> upgrade handler recognizes <code>flux.json.v1</code>. The Rust and TypeScript packages also expose <code>flux.bin.v1</code> codecs. A successful fixture decode establishes agreement on those bytes. It does not establish a binary socket endpoint on port 9000. Use the JSON listener for the live walkthrough.</p>
@@ -4112,7 +4113,7 @@ JS</code></pre></div>
 <section class="page articlepage" data-key="performance" hidden="" id="page-performance"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Performance <span>/</span> 24</div>
 <h1 tabindex="-1">Throughput and delivery latency</h1>
-<div class="prose"><p class="lead">At 200,000 scheduled writes per second, delivery p99 rose from 124 µs with one subscriber to 256 µs with ten. All 540 million expected deliveries arrived across 18 trials.</p>
+<div class="prose"><p class="lead">On one WSL2 host, at 200,000 scheduled writes per second, median delivery p99 was 124 µs with one subscriber and 256 µs with ten. All 540 million expected deliveries arrived across 18 trials. Receipts were APPLIED.</p>
 <h2 id="scaling">Subscriber scaling<a aria-label="Link to Subscriber scaling" class="anchor" href="#performance/scaling">#</a></h2>
 <div class="curve" id="delivery-curve">
   <div class="curve-key"><span>Median p99</span><span>Proposed limit</span></div>
@@ -4177,16 +4178,15 @@ JS</code></pre></div>
 <section class="page articlepage" data-key="roadmap" hidden="" id="page-roadmap"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Roadmap <span>/</span> 25</div>
 <h1 tabindex="-1">Release roadmap</h1>
-<div class="prose"><p class="lead">Track what has shipped, what the broker can deliver on a single machine and which reliability goals still need production testing.</p>
+<div class="prose"><p class="lead">This page lists tagged releases, recorded single-host measurements, and reliability work that still needs production testing. Numbers match the current <code>ROADMAP.md</code> and WSL2 report in this checkout.</p>
 <p class="consolejump"><a href="https://github.com/etaubman/volts/blob/main/ROADMAP.md">Read ROADMAP.md on GitHub ↗</a>   ·   <a href="#performance/scorecard">WSL2 scorecard</a> · <a href="#configuration/hardware">Hardware tuning</a></p>
-<h2 id="roadmap-cadence">Vision and weekly cadence<a aria-label="Link to Vision and weekly cadence" class="anchor" href="#roadmap/roadmap-cadence">#</a></h2>
-<p><strong>Weekly release cadence.</strong> The project aims to publish a pinned tag each week with release notes and comparable benchmark results.</p>
-<p>Each weekly release narrows the gap between verified primitives and production trading desktops. The roadmap prioritizes reproducible measurements, wire-stable SDK behavior, and operator-visible cluster health over feature breadth without benchmarks.</p>
+<h2 id="roadmap-cadence">Release cadence<a aria-label="Link to Release cadence" class="anchor" href="#roadmap/roadmap-cadence">#</a></h2>
+<p>The repository roadmap targets a pinned weekly tag with release notes and comparable benchmark results. Treat unreleased items as plans. This page copies the current <code>ROADMAP.md</code> in the checkout. A later revision may replace these figures.</p>
 <h2 id="roadmap-shipped">Shipped foundation (v0.1.0 – v0.1.2)<a aria-label="Link to Shipped foundation" class="anchor" href="#roadmap/roadmap-shipped">#</a></h2>
 <h3 id="roadmap-v010">v0.1.0<a aria-label="Link to v0.1.0" class="anchor" href="#roadmap/roadmap-v010">#</a></h3>
-<p>Standalone broker plus SOW/view-server engine, zero-scan priority framing, and verified benchmarks.</p>
+<p>Standalone broker, current-state and view engine, priority framing, and the recorded benchmarks below.</p>
 <div class="tablewrap" tabindex="0"><table><thead><tr><th>Scenario</th><th>Throughput</th></tr></thead><tbody><tr><td>Raw publish</td><td>640.5k/s</td></tr><tr><td>Lossless volatile, 1 subscriber</td><td>310.3k/s</td></tr><tr><td>Lossless volatile, 10 subscribers</td><td>238.4k/s</td></tr><tr><td>Durable, 1 subscriber</td><td>213.0k/s</td></tr></tbody></table></div>
-<p>Additional verified result: 96–97% wire reduction on 30–40 user Trading Floor view workloads.</p>
+<p>The v0.1.0 roadmap also records a 96–97% wire-reduction figure for 30–40 user view workloads. That figure is not in this guide’s CSV archives. Reproduce it with the trading-floor scenario in <code>volts_stress_bench</code> before relying on it.</p>
 <h3 id="roadmap-v011">v0.1.1<a aria-label="Link to v0.1.1" class="anchor" href="#roadmap/roadmap-v011">#</a></h3>
 <ul><li>Multiplexed Python session client (<code>rid</code>/<code>sid</code> dispatch, per-stream <code>SNAPSHOT_END</code>)</li><li>Wasmtime epoch-interrupted wall timeouts and module cache</li><li>Explicit cluster leader health polling</li></ul>
 <h3 id="roadmap-v012">v0.1.2<a aria-label="Link to v0.1.2" class="anchor" href="#roadmap/roadmap-v012">#</a></h3>
@@ -4194,14 +4194,14 @@ JS</code></pre></div>
 <h2 id="roadmap-upcoming">Upcoming weekly releases (v0.1.3 → v0.2.0)<a aria-label="Link to Upcoming weekly releases" class="anchor" href="#roadmap/roadmap-upcoming">#</a></h2>
 <h3 id="roadmap-v013">v0.1.3 — Consensus and client wire hardening<a aria-label="Link to v0.1.3" class="anchor" href="#roadmap/roadmap-v013">#</a></h3>
 <p><strong>In progress.</strong> Strict Raft pending-vs-committed request separation; cross-leader idempotent retries; fail-closed atomic on-disk vote persistence; cluster fault-model election and joint voter-set membership transitions; Python client monotonic send/snapshot deadlines and structured disconnect recovery; strict JSON, UTF-8, and fixture validation across C, C++, Java, and C# bindings.</p>
-<h3 id="roadmap-v014">v0.1.4 — Next throughput and tail-latency milestone<a aria-label="Link to v0.1.4" class="anchor" href="#roadmap/roadmap-v014">#</a></h3>
-<p>Paced-driver latency diagnostics, batch-coalescing and lock-free fan-out tuning targeting the <strong>Next</strong> performance bar with reproducible paired-round benchmark harnesses. WSL2 on an i9-13900KF cleared <strong>7 of 7 Next</strong> and <strong>4 of 5 Stretch</strong> targets in the December 2026 scorecard (<a href="https://github.com/etaubman/volts/blob/main/docs/operations/wsl2-performance.md">details</a>).</p>
+<h3 id="roadmap-v014">v0.1.4 — Throughput and tail-latency targets<a aria-label="Link to v0.1.4" class="anchor" href="#roadmap/roadmap-v014">#</a></h3>
+<p>This item covers paced-driver latency diagnostics, batch coalescing and fan-out work against the Next targets. On WSL2 with an i9-13900KF, the December 2026 scorecard met 7 of 7 Next targets and 4 of 5 Stretch targets (<a href="https://github.com/etaubman/volts/blob/main/docs/operations/wsl2-performance.md">details</a>).</p>
 <div class="tablewrap" tabindex="0"><table><thead><tr><th>Scenario</th><th>Target (Next)</th><th>Measured (WSL2)</th></tr></thead><tbody><tr><td>Raw publish</td><td>750k/s</td><td>1,019k/s</td></tr><tr><td>Volatile, 1 subscriber</td><td>400k/s</td><td>1,004k/s</td></tr><tr><td>Journaled (WRITTEN), 1 subscriber</td><td>300k/s</td><td>542k/s</td></tr><tr><td>Volatile, 10 subscribers</td><td>250k/s</td><td>668k/s</td></tr><tr><td>Journaled (WRITTEN), 10 subscribers</td><td>225k/s</td><td>409k/s</td></tr><tr><td>Delivery p99 · 1 reader · 200k/s</td><td>≤400&nbsp;µs</td><td>124&nbsp;µs</td></tr><tr><td>Delivery p99 · 10 readers · 200k/s</td><td>≤400&nbsp;µs</td><td>256&nbsp;µs</td></tr><tr><td>Memory replay</td><td>2.5M/s</td><td>6.0M/s</td></tr></tbody></table></div>
 <h3 id="roadmap-v015">v0.1.5 — Live view-server and desktop primitives<a aria-label="Link to v0.1.5" class="anchor" href="#roadmap/roadmap-v015">#</a></h3>
-<ul><li>Incremental server-side aggregations and group-by views</li><li>Deterministic sort-order stability</li><li>Viewport-scoped delta subscriptions with coalesced frame caps</li><li>Presentation-age and freshness metadata</li><li>Snapshot-to-live handoff cursors</li><li>Backpressure-isolated slow-consumer shedding for high-density multi-panel desktops</li></ul>
+<ul><li>Incremental server-side aggregations and group-by views</li><li>Deterministic sort-order stability</li><li>Viewport-scoped delta subscriptions with coalesced frame caps</li><li>Presentation-age and freshness metadata</li><li>Snapshot-to-live handoff cursors</li><li>Slow-consumer shedding that isolates backpressure from other subscriptions</li></ul>
 <h3 id="roadmap-v016">v0.1.6 — Multi-language SDK parity and developer experience<a aria-label="Link to v0.1.6" class="anchor" href="#roadmap/roadmap-v016">#</a></h3>
 <ul><li>Full async session parity across Rust, JavaScript/TypeScript (WebSocket), Python, C/C++, Java, and C#</li><li>Packaged Linux, macOS, and Windows release binaries</li><li>Quickstart templates and interactive docs examples</li></ul>
-<h3 id="roadmap-v020">v0.2.0 — Production HA and stretch performance bar<a aria-label="Link to v0.2.0" class="anchor" href="#roadmap/roadmap-v020">#</a></h3>
+<h3 id="roadmap-v020">v0.2.0 — HA and stretch performance targets<a aria-label="Link to v0.2.0" class="anchor" href="#roadmap/roadmap-v020">#</a></h3>
 <p>The release plan includes Raft snapshot compaction, follower catch-up, rolling upgrades and dashboards for Prometheus and OpenTelemetry.</p>
 <div class="tablewrap" tabindex="0"><table class="score-data" id="stretch-results"><thead><tr><th scope="col">Scenario</th><th scope="col">Stretch</th><th scope="col">Measured on WSL2</th><th scope="col">Result</th></tr></thead><tbody>
 <tr><th scope="row">Raw publish</th><td>1.0M/s</td><td>1,019,361/s</td><td>Met</td></tr>
@@ -4211,9 +4211,9 @@ JS</code></pre></div>
 <tr><th scope="row">p99 at 200k/s · 1 reader</th><td>≤150 µs</td><td>124 µs</td><td>Met</td></tr>
 <tr><th scope="row">p99 at 200k/s · 10 readers</th><td>≤150 µs</td><td>256 µs</td><td>106 µs over</td></tr>
 </tbody></table></div>
-<p>Four of five Stretch goals passed on this desktop. The latency goal requires both reader counts. The journaled test used WRITTEN receipts with background sync. A strict DURABLE receipt waits for local sync and needs its own throughput test.</p><p><a href="#performance/scaling">Explore subscriber scaling →</a> · <a href="#configuration/hardware">Try the hardware settings →</a></p>
+<p>Four of five Stretch goals passed on this desktop. The latency goal requires both reader counts. The journaled test used WRITTEN receipts with background sync. A strict DURABLE receipt waits for local sync and needs its own throughput test.</p><p><a href="#performance/scaling">Subscriber scaling</a> · <a href="#configuration/hardware">Hardware settings</a></p>
 <blockquote><p>Use these targets to compare benchmark runs. Measure your production workload on its deployment hardware before committing to a service level.</p></blockquote></div>
-<div class="pager"><a href="#performance"><small>← Previous</small>Throughput and delivery latency</a><a href="#console"><small>Next →</small>Volts Operations Console</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#roadmap/roadmap-cadence">Vision and weekly cadence</a><a href="#roadmap/roadmap-shipped">Shipped foundation</a><a href="#roadmap/roadmap-upcoming">Upcoming weekly releases</a><a href="#roadmap/roadmap-v014">Next results</a><a href="#roadmap/roadmap-v020">Stretch results</a><hr/><a href="#performance">Benchmarks →</a><button class="print-current"><svg aria-hidden="true" fill="none" height="16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" viewBox="0 0 24 24" width="16" xmlns="http://www.w3.org/2000/svg">
+<div class="pager"><a href="#performance"><small>← Previous</small>Throughput and delivery latency</a><a href="#console"><small>Next →</small>Volts Operations Console</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#roadmap/roadmap-cadence">Release cadence</a><a href="#roadmap/roadmap-shipped">Shipped foundation</a><a href="#roadmap/roadmap-upcoming">Upcoming weekly releases</a><a href="#roadmap/roadmap-v014">Next results</a><a href="#roadmap/roadmap-v020">Stretch results</a><hr/><a href="#performance">Benchmarks →</a><button class="print-current"><svg aria-hidden="true" fill="none" height="16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" viewBox="0 0 24 24" width="16" xmlns="http://www.w3.org/2000/svg">
 <circle cx="10" cy="10" r="7.25"></circle>
 <path d="m15.2 15.2 6 6M7 8.25h6m-6 3.5h3.5"></path>
 </svg>
@@ -4221,7 +4221,7 @@ JS</code></pre></div>
 <section class="page articlepage" data-key="console" hidden="" id="page-console"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Operate Volts <span>/</span> 26</div>
 <h1 tabindex="-1">Volts Operations Console</h1>
-<div class="prose"><p class="lead">Follow a single order from its WebSocket message into the current state grid, then check the same order through the admin listener.</p><p class="consolejump"><a class="btn" href="#screens">View 8 console screenshots ↗</a>   <a href="#screens/screens-recreate">Recreate the sample feed</a></p>
+<div class="prose"><p class="lead">The console reads the client WebSocket for live rows and the admin HTTP listener for state, views and metrics. Start both against the same isolated broker.</p><p class="consolejump"><a class="btn" href="#screens">View 8 console screenshots ↗</a>   <a href="#screens/screens-recreate">Recreate the sample feed</a></p>
 
 <h2 id="console-start-the-local-console">Start the local console<a aria-label="Link to Start the local console" class="anchor" href="#console/console-start-the-local-console">#</a></h2>
 <p>Use an <a href="#quickstart">isolated development broker</a> with synthetic data. The console opens a WebSocket for updates and makes separate HTTP requests for monitoring. Both routes must reach the same broker.</p>
@@ -4388,7 +4388,7 @@ curl<span class="w"> </span>-fsS<span class="w"> </span>http://127.0.0.1:8080/ad
 <section class="page articlepage" data-key="screens" hidden="" id="page-screens"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Operate Volts <span>/</span> 27</div>
 <h1 tabindex="-1">Console walkthrough</h1>
-<div class="prose"><p class="lead">Follow a synthetic order through the running console. Select any screenshot to enlarge it, view it at actual size or save the full 1920 × 1280 PNG.</p><div class="visit"><div class="caps">Dark mode   /   8 screens</div>
+<div class="prose"><p class="lead">These eight 1920 × 1280 screenshots come from an isolated development broker with synthetic orders. Select a capture to enlarge it, view it at actual size, or save the PNG.</p><div class="visit"><div class="caps">Dark mode   /   8 screens</div>
 <p>Captured from the Volts web console connected to a local development broker. Orders, prices and desks are synthetic. Counters reflect separate moments during two demonstration runs.</p>
 <div class="visitlinks"><button class="btn primary" data-show="0">Open screenshots   ↗</button><a class="btn" href="#screens/screens-recreate">Run this example ↓</a><a class="btn" href="#performance">Measured performance →</a></div></div>
 <h2 id="screens-overview">Overview<a aria-label="Link to Overview" class="anchor" href="#screens/screens-overview">#</a></h2><p>Start with <strong>Health</strong>, the chosen endpoint and the active topic. These two topics hold 72 orders and 16 securities. The console is one of seven subscribers. The throughput chart counts messages handled by this browser.</p>
@@ -4516,7 +4516,7 @@ try {
 <section class="page articlepage" data-key="configuration" hidden="" id="page-configuration"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Operate Volts <span>/</span> 28</div>
 <h1 tabindex="-1">Configure the broker</h1>
-<div class="prose"><p class="lead">Choose a launch mode, set the two listeners explicitly and check the resulting process before connecting clients.</p>
+<div class="prose"><p class="lead">Set the WebSocket and admin bind addresses, choose volatile or journaled storage, and confirm readiness before connecting clients. CPU placement commands are on this page.</p>
 
 <h2 id="configuration-start-from-the-volts-workspace">Start from the Volts workspace<a aria-label="Link to Start from the Volts workspace" class="anchor" href="#configuration/configuration-start-from-the-volts-workspace">#</a></h2>
 <p>Run the shell examples from the repository root in a clean development shell. They use Bash, Cargo and, for the HTTP checks, <code>curl</code> and <code>jq</code>. The package builds several executables. Select <code>--bin volts-broker</code> explicitly. The <code>voltsd</code> binary uses the same entry point.</p>
@@ -4785,7 +4785,7 @@ target/release/volts_stress_bench --broker target/release/volts-broker \
 <section class="page articlepage" data-key="monitoring" hidden="" id="page-monitoring"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Operate Volts <span>/</span> 29</div>
 <h1 tabindex="-1">Read broker health and activity</h1>
-<div class="prose"><p class="lead">Follow one publish from the process probes through the topic, its current rows and the queues feeding subscribers.</p><p class="consolejump"><a href="#screens/screens-metrics">See the metrics panel</a>   ·   <a href="#performance">View measured latency and throughput</a></p>
+<div class="prose"><p class="lead">Check process probes, topic offsets, current rows, and subscriber queues after a publish. The console metrics panel is a separate view of the same broker.</p><p class="consolejump"><a href="#screens/screens-metrics">See the metrics panel</a>   ·   <a href="#performance">View measured latency and throughput</a></p>
 
 <h2 id="monitoring-separate-liveness-from-readiness">Separate liveness from readiness<a aria-label="Link to Separate liveness from readiness" class="anchor" href="#monitoring/monitoring-separate-liveness-from-readiness">#</a></h2>
 <p>Run these commands in a second Bash terminal. Use port <code>19852</code> for the explicitly bound broker demo. The remaining commands assume a private, token-free local lab. When admin authentication is enabled, send the configured bearer credential through your approved HTTP client for <code>/admin/</code> requests.</p>
@@ -4964,7 +4964,7 @@ jq<span class="w"> </span>-n<span class="w"> </span>--argjson<span class="w"> </
 <section class="page articlepage" data-key="incidents" hidden="" id="page-incidents"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Operate Volts <span>/</span> 30</div>
 <h1 tabindex="-1">Troubleshoot a running system</h1>
-<div class="prose"><p class="lead">Identify the first point where the observed state diverges from the expected state, then retest that point after each change.</p>
+<div class="prose"><p class="lead">Compare the expected receipt, topic row and subscriber frame. Change one setting, then retest the first point that diverged.</p>
 
 <h2 id="incidents-capture-evidence-before-restarting">Capture evidence before restarting<a aria-label="Link to Capture evidence before restarting" class="anchor" href="#incidents/incidents-capture-evidence-before-restarting">#</a></h2>
 <p>Record the time, software revision, broker address, topic, generation, epoch, request ID, subscription ID and last application-processed offset. Preserve the error's <code>code</code> and <code>retryable</code> flag. Redact credentials, principal details, order keys and payloads before sharing evidence.</p>
@@ -5144,7 +5144,7 @@ curl<span class="w"> </span>-fsSG<span class="w"> </span><span class="s2">"</spa
 <section class="page articlepage" data-key="wire" hidden="" id="page-wire"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reference <span>/</span> 31</div>
 <h1 tabindex="-1">WebSocket command reference</h1>
-<div class="prose"><p class="lead">This reference covers the standalone Volts JSON listener, including commands dispatched separately from the basic command parser.</p>
+<div class="prose"><p class="lead">The JSON listener accepts one UTF-8 object per text frame on <code>flux.json.v1</code>. Legacy commands work without extensions. Negotiated application commands require matching <code>WELCOME.extensions</code> versions.</p>
 
 <h2 id="wire-open-a-session">Open a session<a aria-label="Link to Open a session" class="anchor" href="#wire/wire-open-a-session">#</a></h2>
 <p>Connect to <code>ws://127.0.0.1:9000/v1/ws</code> for the standard local profile. Offer <code>flux.json.v1</code> as the WebSocket subprotocol. Send <strong>one UTF-8 JSON object per text message</strong>. The historical <code>flux</code> wire name is intentional.</p>
@@ -5300,7 +5300,7 @@ curl<span class="w"> </span>-fsSG<span class="w"> </span><span class="s2">"</spa
 <tr>
 <td><code>select</code></td>
 <td>Array of strings</td>
-<td>Parsed, then ignored by this listener. Apply projection locally.</td>
+<td>Projects listed top-level fields on snapshot, replay and live updates when the broker accepts the paths.</td>
 </tr>
 </tbody>
 </table></div>
@@ -5348,14 +5348,38 @@ curl<span class="w"> </span>-fsSG<span class="w"> </span><span class="s2">"</spa
 </table></div>
 <p>Treat these as ceilings for the client even where enforcement varies. Measure encoded byte length, including the envelope. The current preliminary depth scan counts brackets inside strings too. The topic engine also has a separate 100,000-subscription ceiling. Resource pressure can reject requests earlier.</p>
 
+<h2 id="wire-negotiated-commands">Negotiated application commands<a aria-label="Link to Negotiated application commands" class="anchor" href="#wire/wire-negotiated-commands">#</a></h2>
+<p>These commands are opt-in. Offer <code>dx_extensions_v1</code> and each required capability in <code>HELLO.capabilities</code>. Admit a call only when <code>WELCOME.extensions.&lt;name&gt;.version</code> equals <code>1</code>. Repeat the check on every new connection. A legacy session that omits the root keeps the v1 commands above. Offsets, versions and exact counts travel as decimal strings.</p>
+<div class="tablewrap" tabindex="0"><table>
+<thead><tr><th>Capability</th><th>Commands</th><th>Notes</th></tr></thead>
+<tbody>
+<tr><td><code>dx_read_v1</code></td><td><code>GET</code>, <code>GET_MANY</code>, <code>COUNT</code>, <code>DESCRIBE_TOPIC</code></td><td><code>GET_MANY</code> accepts up to 256 keys and returns items in request order, including duplicates and missing keys, at one cut.</td></tr>
+<tr><td><code>dx_query_v1</code></td><td><code>QUERY</code>, <code>QUERY_NEXT</code>, <code>QUERY_CANCEL</code>, <code>EXPLAIN_QUERY</code></td><td>A page holds at most 256 rows. A cursor is single-use and bound to the authorized session.</td></tr>
+<tr><td><code>dx_index_v1</code></td><td>Index fields on <code>EXPLAIN_QUERY</code></td><td>Requires <code>dx_query_v1</code>. An incomplete index or quota failure falls back to a bounded scan.</td></tr>
+<tr><td><code>dx_history_v1</code></td><td><code>QUERY_AS_OF</code></td><td>Requires <code>dx_query_v1</code>. Reconstruction is limited to 100,000 entries and 32 MiB. A missing prefix returns <code>HISTORY_UNAVAILABLE</code>.</td></tr>
+<tr><td><code>dx_live_query_v1</code></td><td><code>SUBSCRIBE_QUERY</code>, <code>MODIFY_QUERY</code></td><td>Requires an explicit plan limit. Stage rows until <code>SNAPSHOT_END</code> or <code>QUERY_DIFF_END</code>.</td></tr>
+<tr><td><code>dx_txn_v1</code></td><td><code>TRANSACT</code></td><td>Requires <code>--transactions --data-dir</code>. 1 to 64 distinct keys on one topic. See <a href="#durability/durability-transactions">transactions</a>.</td></tr>
+<tr><td><code>dx_queue_v1</code></td><td><code>ENQUEUE</code>, <code>CLAIM</code>, <code>COMPLETE</code>, <code>RELEASE</code>, <code>EXTEND_LEASE</code></td><td>Requires a declared standalone journal, auth and <code>--work-queues</code>. See <a href="#queues/queues-named">named queues</a>.</td></tr>
+<tr><td><code>strict_receipt</code></td><td>Publish floor</td><td>Also offer <code>dx_extensions_v1</code>. Verify <code>WELCOME.extensions.strict_receipt.floor</code> equals <code>DURABLE</code>.</td></tr>
+</tbody>
+</table></div>
+<p>Local tests cover these commands. Paired performance, changefeed overhead, desk-scale traffic and signed package installs remain open. See <a href="#guarantees/guarantees-opt-in">opt-in features and open qualification</a>.</p>
+<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{
+  "op":"GET_MANY",
+  "rid":"desk-1",
+  "topic":"orders",
+  "keys":["A","missing","A"]
+}</code></pre></div>
+<p>The reply keeps request order. A missing key returns <code>found: false</code>. Pass the shared <code>cut</code> as <code>minPosition</code> on a later lookup to wait for the same generation and offset.</p>
+
 <h2 id="wire-commands-to-avoid-assuming">Commands to avoid assuming<a aria-label="Link to Commands to avoid assuming" class="anchor" href="#wire/wire-commands-to-avoid-assuming">#</a></h2>
-<p>The operation inventory in <code>spec/v1/ops.json</code> includes planned features. For this JSON listener use <code>BATCH</code> for independent publications, <code>PUBLISH</code> with <code>delete:true</code> for deletion and <code>SUBSCRIBE</code> for state plus changes. There is no generic <code>QUERY</code>, <code>DELETE</code>, <code>MODIFY</code>, <code>CLAIM</code> or <code>CREATE_VIEW</code> branch in the inspected session dispatcher. Use the <a href="#views">views guide</a> and <a href="#queues">queue API</a> for the interfaces that are available.</p>
+<p>The operation inventory in <code>spec/v1/ops.json</code> includes planned features. A legacy JSON session uses <code>BATCH</code> for independent publications, <code>PUBLISH</code> with <code>delete:true</code> for deletion and <code>SUBSCRIBE</code> for state plus changes. Do not send negotiated commands such as <code>QUERY</code> or <code>CLAIM</code> unless the welcome lists the matching extension version. Admin SQL and the in-process queue library remain separate from the application socket. See <a href="#views">Views, joins and SQL</a> and <a href="#queues">Work queues</a>.</p>
 
 <h2 id="wire-close-a-session">Close a session<a aria-label="Link to Close a session" class="anchor" href="#wire/wire-close-a-session">#</a></h2>
 <div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code><span class="p">{</span><span class="nt">"op"</span><span class="p">:</span><span class="s2">"CLOSE"</span><span class="p">,</span><span class="nt">"rid"</span><span class="p">:</span><span class="s2">"bye"</span><span class="p">,</span><span class="nt">"reason"</span><span class="p">:</span><span class="s2">"example complete"</span><span class="p">}</span></code></pre></div>
 <p>For a controlled shutdown stop new writes, settle outstanding requests, save the last safely applied positions, and then end the session. Closing a socket alone cannot establish the outcome of in-flight writes.</p></div>
 
-<div class="pager"><a href="#incidents"><small>← Previous</small>Troubleshoot a running system</a><a href="#http"><small>Next →</small>HTTP endpoint reference</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#wire/wire-open-a-session">Open a session</a><a href="#wire/wire-client-commands">Client commands</a><a href="#wire/wire-subscription-options">Subscription options</a><a href="#wire/wire-read-a-complete-stream">Read a complete stream</a><a href="#wire/wire-negotiated-limits">Negotiated limits</a><a href="#wire/wire-commands-to-avoid-assuming">Commands to avoid assuming</a><a href="#wire/wire-close-a-session">Close a session</a><hr/><a href="#architecture">System map →</a><button class="print-current"><svg aria-hidden="true" fill="none" height="16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" viewBox="0 0 24 24" width="16" xmlns="http://www.w3.org/2000/svg">
+<div class="pager"><a href="#incidents"><small>← Previous</small>Troubleshoot a running system</a><a href="#http"><small>Next →</small>HTTP endpoint reference</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#wire/wire-open-a-session">Open a session</a><a href="#wire/wire-client-commands">Client commands</a><a href="#wire/wire-subscription-options">Subscription options</a><a href="#wire/wire-read-a-complete-stream">Read a complete stream</a><a href="#wire/wire-negotiated-limits">Negotiated limits</a><a href="#wire/wire-negotiated-commands">Negotiated application commands</a><a href="#wire/wire-commands-to-avoid-assuming">Commands to avoid assuming</a><a href="#wire/wire-close-a-session">Close a session</a><hr/><a href="#architecture">System map →</a><button class="print-current"><svg aria-hidden="true" fill="none" height="16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" viewBox="0 0 24 24" width="16" xmlns="http://www.w3.org/2000/svg">
 <circle cx="10" cy="10" r="7.25"></circle>
 <path d="m15.2 15.2 6 6M7 8.25h6m-6 3.5h3.5"></path>
 </svg>
@@ -5363,7 +5387,7 @@ curl<span class="w"> </span>-fsSG<span class="w"> </span><span class="s2">"</spa
 <section class="page articlepage" data-key="http" hidden="" id="page-http"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reference <span>/</span> 32</div>
 <h1 tabindex="-1">HTTP endpoint reference</h1>
-<div class="prose"><p class="lead">Look up the broker's 37 admin-listener routes and the separate client WebSocket upgrade, including the reads that can open a topic or advance a sampling interval.</p>
+<div class="prose"><p class="lead">The admin listener exposes 37 HTTP routes. The client WebSocket upgrade is a separate path. Some reads can open a topic or advance a sampling interval.</p>
 
 <h2 id="http-listeners-and-access">Listeners and access<a aria-label="Link to Listeners and access" class="anchor" href="#http/http-listeners-and-access">#</a></h2>
 <p>The admin base URL is <code>http://127.0.0.1:9100</code> in the development examples and <code>http://127.0.0.1:19852</code> in the explicitly bound broker demo. All paths below use the admin listener except <code>/v1/ws</code>. Send JSON request bodies with <code>Content-Type: application/json</code> and URL-encode query values.</p>
@@ -5694,7 +5718,7 @@ curl<span class="w"> </span>-fsSG<span class="w"> </span><span class="s2">"</spa
 <section class="page articlepage" data-key="errors" hidden="" id="page-errors"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reference <span>/</span> 33</div>
 <h1 tabindex="-1">Errors and acknowledgements</h1>
-<div class="prose"><p class="lead">Decide whether a failure affected the connection, a single write or the subscriber’s local copy before choosing a recovery action.</p>
+<div class="prose"><p class="lead">Match the error code to the connection, a single write, or the subscriber’s local copy. Recovery depends on which of those failed.</p>
 
 <h2 id="errors-read-the-envelope">Read the envelope<a aria-label="Link to Read the envelope" class="anchor" href="#errors/errors-read-the-envelope">#</a></h2>
 <p>Log the operation, <code>rid</code>, <code>sid</code>, relevant topic and key, generation, leadership epoch, offset, error code and retryability when available. Redact credentials and sensitive payloads. A session error can arrive without a matching request. Handle it even if you have no outstanding commands.</p>
@@ -5755,7 +5779,7 @@ curl<span class="w"> </span>-fsSG<span class="w"> </span><span class="s2">"</spa
 <section class="page articlepage" data-key="tools" hidden="" id="page-tools"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reference <span>/</span> 34</div>
 <h1 tabindex="-1">Generate data and verify an integration</h1>
-<div class="prose"><p class="lead">Use reproducible fixtures to check your code, then test a real subscriber against an isolated development broker.</p>
+<div class="prose"><p class="lead">Offline fixtures check codecs and traces. Live checks need an isolated development broker and a real subscriber.</p>
 
 <h2 id="tools-choose-a-tool">Choose a tool<a aria-label="Link to Choose a tool" class="anchor" href="#tools/tools-choose-a-tool">#</a></h2>
 <div class="tablewrap" tabindex="0"><table>
@@ -5875,14 +5899,14 @@ cargo<span class="w"> </span>run<span class="w"> </span>--locked<span class="w">
 <path d="m15.2 15.2 6 6M7 8.25h6m-6 3.5h3.5"></path>
 </svg>
  Print chapter</button></aside></section>
-<section class="page articlepage" data-key="about" hidden="" id="page-about"><article><div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reference <span>/</span> 35</div><h1 tabindex="-1">About this guide</h1><div class="prose"><p class="lead">A field guide to Volts JSON v1 for application developers and broker operators.</p>
+<section class="page articlepage" data-key="about" hidden="" id="page-about"><article><div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reference <span>/</span> 35</div><h1 tabindex="-1">About this guide</h1><div class="prose"><p class="lead">Developer documentation for Volts JSON v1, the negotiated application commands in this checkout, and broker operation.</p>
 
-<h2 id="about-use">How to use the guide<a aria-label="Link to How to use the guide" class="anchor" href="#about/about-use">#</a></h2><p>Use <strong>Ctrl K</strong>, <strong>⌘ K</strong> or the slash key to search chapters, commands and error messages. Select Print to save the current chapter or the full guide. Each chapter and section has a shareable address.</p>
+<h2 id="about-use">How to use the guide<a aria-label="Link to How to use the guide" class="anchor" href="#about/about-use">#</a></h2><p>Use <strong>Ctrl K</strong>, <strong>⌘ K</strong> or the slash key to search chapters, commands and error messages. Select Print to save the current chapter or the full guide. Each chapter and section has a shareable address. Old hashes such as <code>#why-volts</code> and <code>#lab</code> still open the same chapters.</p>
 <p>The <a href="#architecture">system map</a>, <a href="#lab">playground</a>, filter builder and snapshot exercise run locally in the browser. The console walkthrough contains eight 1920 × 1280 screenshots from an isolated development broker with synthetic orders. The site never connects to a broker.</p>
 
 <h2 id="about-scope">Version and verification<a aria-label="Link to Version and verification" class="anchor" href="#about/about-scope">#</a></h2><p>Use the guide from the same checkout as your broker. Run <code>git rev-parse HEAD</code> to identify it. The WebSocket subprotocol is <code>flux.json.v1</code>. The binary fixture uses <code>flux.bin.v1</code>.</p>
-<p>The <a href="#examples">SDK examples</a> come from the programs under <code>examples/</code>. Run <code>./scripts/test-sdks.sh</code> to exercise all seven SDKs and the JavaScript walkthrough against temporary brokers. Run <code>node scripts/sync-examples.mjs --check</code> to compare those files with the examples in this guide and its Markdown export.</p>
-<p>The <a href="#performance">benchmark results</a> include a WSL2 run on 30 December 2026 and a separate Windows window sweep on 23 December. The WSL2 results are documented in <code>a0301e5</code>. The diagrams explain implementation behavior. Test failover, durability and operating limits on the intended deployment.</p>
+<p>The <a href="#examples">SDK examples</a> come from the programs under <code>examples/</code>. Run <code>./scripts/test-sdks.sh</code> to exercise the SDKs and the JavaScript walkthrough against temporary brokers. Run <code>node scripts/sync-examples.mjs --check</code> to compare those files with the examples in this guide and its Markdown export.</p>
+<p>The <a href="#performance">benchmark results</a> include a WSL2 run on 30 December 2026 and a separate Windows window sweep on 23 December. Negotiated application commands in this checkout have local acceptance evidence and open qualification gates. The diagrams explain implementation behavior. Test failover, durability and operating limits on the intended deployment.</p>
 
 <h2 id="about-license">Project license<a aria-label="Link to Project license" class="anchor" href="#about/about-license">#</a></h2>
 <p>Volts, its SDKs, examples and documentation are available under the <a href="LICENSE.txt">MIT License</a>. Include the copyright and permission notice when redistributing copies or substantial portions of the software. Third-party dependencies retain their own licenses.</p>
@@ -6170,10 +6194,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 <circle cx="10" cy="10" r="7.25"></circle>
 <path d="m15.2 15.2 6 6M7 8.25h6m-6 3.5h3.5"></path>
 </svg>
- Print chapter</button></aside></section><footer>Volts   /   User guide <span>JSON v1   ·   Volts</span></footer></main>
+ Print chapter</button></aside></section><footer>Volts   /   Developer guide <span>JSON v1   ·   Volts</span></footer></main>
 <dialog aria-label="Guide search" id="find"><div class="qline"><input aria-label="Search text" autocomplete="off" id="q" placeholder="Search topics, code or error messages…" type="search"/><button class="dismiss">Esc</button></div><div id="results"></div><div class="hint">↑ ↓ Navigate   ·   Enter to open</div></dialog>
 <dialog id="printer"><div class="qline"><strong>Print or save as PDF</strong><button class="dismiss">Close</button></div><button class="print-current">Current page <span>→</span></button><button id="printall">Full guide · 34 chapters <span>→</span></button></dialog>
-<dialog aria-labelledby="svtitle" id="screenview"><div class="svtop"><div><small id="svcount"></small><strong id="svtitle"></strong></div><div class="svtools"><button aria-label="Previous screenshot" id="svprev">←</button><button aria-label="Next screenshot" id="svnext">→</button><button aria-label="Toggle actual pixels" id="svzoom">1:1</button><a download="" id="svfile">Save PNG</a><button aria-label="Close screenshot viewer" autofocus="" class="dismiss">Close ×</button></div></div><div class="svstage" tabindex="0"><img alt="" height="1280" hidden width="1920"/></div><div class="svfoot"></div></dialog><dialog class="ai-dialog" id="ai-dialog" role="dialog" aria-modal="true" aria-labelledby="ai-title"><div class="qline"><strong id="ai-title">Use Volts with AI</strong><button class="dismiss" id="ai-close" type="button" aria-label="Close">Esc</button></div><div class="ai-body"><p class="ai-intro">Give your AI assistant the whole Volts User Guide as clean Markdown, so it can help you start a broker, build a client or operate Volts.</p>
+<dialog aria-labelledby="svtitle" id="screenview"><div class="svtop"><div><small id="svcount"></small><strong id="svtitle"></strong></div><div class="svtools"><button aria-label="Previous screenshot" id="svprev">←</button><button aria-label="Next screenshot" id="svnext">→</button><button aria-label="Toggle actual pixels" id="svzoom">1:1</button><a download="" id="svfile">Save PNG</a><button aria-label="Close screenshot viewer" autofocus="" class="dismiss">Close ×</button></div></div><div class="svstage" tabindex="0"><img alt="" height="1280" hidden width="1920"/></div><div class="svfoot"></div></dialog><dialog class="ai-dialog" id="ai-dialog" role="dialog" aria-modal="true" aria-labelledby="ai-title"><div class="qline"><strong id="ai-title">Use Volts with AI</strong><button class="dismiss" id="ai-close" type="button" aria-label="Close">Esc</button></div><div class="ai-body"><p class="ai-intro">Copy the Markdown export of this guide. It includes the protocol, client commands, durability rules, limits and recorded benchmarks.</p>
 <section class="ai-option"><h3><span>01</span>Copy AI prompt</h3><p>Paste this starter prompt into ChatGPT, Claude, Cursor or another assistant that can open links.</p><pre class="ai-prompt" id="ai-prompt"></pre><div class="ai-actions"><button class="btn primary" id="ai-copy-prompt" type="button">Copy AI prompt</button></div></section>
 <section class="ai-option"><h3><span>02</span>Copy full guide (Markdown)</h3><p id="ai-size">Full guide: Markdown export of every chapter.</p><p>For assistants without web access, or to paste into Cursor, Claude or ChatGPT.</p><div class="ai-actions"><button class="btn primary" id="ai-copy-full" type="button">Copy full guide</button></div></section>
 <section class="ai-option"><h3><span>03</span>Direct links</h3><p>Share the full-guide URL with Cursor (<code>@Docs</code> or <code>@Web</code>), Claude or ChatGPT.</p><code class="ai-url" id="ai-url">https://volts.ethantaubman.com/llms-full.txt</code><div class="ai-actions"><button class="btn" id="ai-copy-url" type="button">Copy URL</button><span class="ai-links"><a href="llms.txt">Open llms.txt (index)</a><a href="llms-full.txt">Open llms-full.txt (full guide)</a></span></div></section>
