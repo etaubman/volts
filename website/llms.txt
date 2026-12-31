@@ -2,7 +2,7 @@
 
 > Volts is a Rust broker for keyed documents, filtered snapshots and live change streams.
 
-This is the developer guide for Volts v0.1.4, published at https://volts.ethantaubman.com/. The full guide text is at https://volts.ethantaubman.com/llms-full.txt.
+This is the developer guide for product v0.1.4 (35804e91) and the current guide checkout, published at https://volts.ethantaubman.com/. The full guide text is at https://volts.ethantaubman.com/llms-full.txt.
 
 ## Full guide
 
@@ -14,7 +14,7 @@ This is the developer guide for Volts v0.1.4, published at https://volts.ethanta
 ## Chapters
 
 - [What is Volts?](https://volts.ethantaubman.com/#home): Volts is a Rust broker that stores the latest JSON document for each key and streams later changes to subscribers.
-- [Install and run](https://volts.ethantaubman.com/#quickstart): Clone the repository, start a loopback broker, and run one client.
+- [Install and run](https://volts.ethantaubman.com/#quickstart): Run one temporary-broker example, then keep a broker only if you need to inspect the result.
 - [Publish and subscribe](https://volts.ethantaubman.com/#first-reading): Publish one document, subscribe with a filter, then match the live update to the ACK.
 - [What's new](https://volts.ethantaubman.com/#whats-new): Product commits after tag v0.1.4 are documentation-only in this checkout. The pages below cover APIs that shipped in v0.1.4 and were incomplete on the previous guide.
 - [When to use Volts](https://volts.ethantaubman.com/#why-volts): Use Volts when a client needs the current keyed document and later changes on one subscription.
@@ -45,7 +45,7 @@ This is the developer guide for Volts v0.1.4, published at https://volts.ethanta
 - [Rust client](https://volts.ethantaubman.com/#rust): Open a Rust failover session, publish one document, and match the live event.
 - [Decode a binary frame](https://volts.ethantaubman.com/#binary): Decode the golden flux.bin.v1 fixture before using a binary adapter.
 - [Generate fixtures](https://volts.ethantaubman.com/#tools): Offline fixtures check codecs and traces. Live checks need an isolated broker.
-- [API reference](https://volts.ethantaubman.com/#api): Public items extracted from source. Each entry lists signature, parameters, returns, errors and an example.
+- [API reference](https://volts.ethantaubman.com/#api): Public items extracted from source. Each entry lists owner, signature, parameters, returns, errors, evidence level and one example.
 - [Query builders](https://volts.ethantaubman.com/#query-builders): Each builder method below exists on TypeScript Query. Plan-based clients send the same fields as JSON.
 - [WebSocket commands](https://volts.ethantaubman.com/#wire): The JSON listener accepts one UTF-8 object per text frame on flux.json.v1.
 - [HTTP endpoints](https://volts.ethantaubman.com/#http): The admin listener exposes the routes listed below. The client WebSocket upgrade is a separate path.
@@ -58,7 +58,7 @@ This is the developer guide for Volts v0.1.4, published at https://volts.ethanta
 - [Guarantees and limits](https://volts.ethantaubman.com/#guarantees): This matrix lists documented contracts, observed local results, and features that remain opt-in.
 - [Storage and recovery](https://volts.ethantaubman.com/#recovery): Restart recovery, subscriber reconnect and replica promotion use different positions.
 - [Configure the broker](https://volts.ethantaubman.com/#configuration): Set bind addresses, storage mode and readiness checks.
-- [Hardware sizing](https://volts.ethantaubman.com/#sizing): Hardware profiles from recorded WSL2 measurements, memory-profile constants, and labeled estimates.
+- [Hardware sizing](https://volts.ethantaubman.com/#sizing): Size a host from measured RSS, then from the memory-profile bounds. The 512-byte constant is a retention estimate, not a resident document size.
 - [Health and metrics](https://volts.ethantaubman.com/#monitoring): Check probes, topic offsets, current rows and subscriber queues.
 - [Troubleshoot](https://volts.ethantaubman.com/#incidents): Compare the receipt, topic row and subscriber frame, then retest the first divergence.
 - [Operations console](https://volts.ethantaubman.com/#console): The console reads the client WebSocket and the admin HTTP listener.

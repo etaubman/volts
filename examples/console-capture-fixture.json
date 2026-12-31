@@ -1,0 +1,33 @@
+{
+  "topic": "orders",
+  "joinTopic": "securities",
+  "filter": "/region = 'EMEA' AND /status = 'WORKING'",
+  "selectedKey": "P-1048",
+  "sowRows": 72,
+  "securities": 16,
+  "subscribers": [
+    {"sid": "all-orders", "where": "/status = 'WORKING'"},
+    {"sid": "london", "where": "/desk = 'LON'"},
+    {"sid": "paris", "where": "/desk = 'PAR'"},
+    {"sid": "frankfurt", "where": "/desk = 'FRA'"},
+    {"sid": "emea", "where": "/region = 'EMEA'"},
+    {"sid": "region", "where": "/filled > 0"}
+  ],
+  "symbols": ["VOD.L", "AZN.L", "BP.L", "GSK.L", "HSBA.L", "BARC.L", "ULVR.L", "LLOY.L", "BNP.PA", "SAN.PA", "OR.PA", "AIR.PA", "SAP.DE", "DTE.DE", "SIE.DE", "BMW.DE"],
+  "groups": [
+    {"desk": "LON", "currency": "GBP", "count": 40},
+    {"desk": "PAR", "currency": "EUR", "count": 16},
+    {"desk": "FRA", "currency": "EUR", "count": 16}
+  ],
+  "selected": {
+    "key": "P-1048",
+    "region": "EMEA",
+    "status": "WORKING",
+    "desk": "LON",
+    "currency": "GBP",
+    "instrument_id": "INS-42",
+    "quantity": 54000,
+    "filled": 54000,
+    "symbol": "VOD.L"
+  }
+}

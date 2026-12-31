@@ -112,7 +112,7 @@ async function fileExists(path) {
 }
 
 async function checkLocalSite() {
-  const html = await read(join(website, "index.html"));
+  const html = await read(join(website, "index.html")) + await read(join(website, "api-body.html")).catch(() => "");
   const llms = await read(join(website, "llms.txt"));
   const full = await read(join(website, "llms-full.txt"));
   const ids = idsFromHtml(html);

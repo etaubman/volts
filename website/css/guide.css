@@ -1575,10 +1575,39 @@ dialog::backdrop {
   color: var(--muted)
 }
 
+.find-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  padding: 8px 15px 0;
+  font-size: 12px;
+  color: var(--muted)
+}
+
+.find-filters label {
+  display: flex;
+  align-items: center;
+  gap: 6px
+}
+
+.find-filters select {
+  font: 12px var(--sans);
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 3px 6px
+}
+
 #results {
   padding: 7px;
   max-height: 60vh;
   overflow: auto
+}
+
+.api-item,
+.erritem {
+  scroll-margin-top: calc(var(--top) + 26px)
 }
 
 .result {
@@ -3685,12 +3714,37 @@ body[data-page=home] main {
   }
 }
 
+.recovery[hidden] {
+  display: none
+}
+
+.print-label {
+  display: none
+}
+
 @media print {
   .languages, .tasks, .example-setup {
     display: none
   }
 
   .workbench {
+    display: block
+  }
+
+  .recipe,
+  .recipe:not(.is-current),
+  .sdk-panel,
+  .sdk-panel[hidden] {
+    display: block !important
+  }
+
+  .print-label {
+    display: block;
+    font-weight: 700;
+    margin: 16px 0 8px
+  }
+
+  details {
     display: block
   }
 }
@@ -3734,3 +3788,5 @@ body[data-page=home] main {
   }
 }
 .api-item { margin: 1.25rem 0; }
+.api-item code, .api-item pre { overflow-wrap: anywhere; }
+.api-item pre { white-space: pre-wrap; max-width: 100%; }

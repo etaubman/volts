@@ -197,7 +197,7 @@ try {
     await page.locator("#page-" + chapter).waitFor();
     const tocCheck = await page.evaluate((name) => {
       const section = document.getElementById("page-" + name);
-      const headings = [...section.querySelectorAll(".prose h2, .prose h3")].filter((heading) => !heading.closest("[hidden]"));
+      const headings = [...section.querySelectorAll(".prose h2, .prose h3")].filter((heading) => !heading.closest("[hidden]") && !heading.closest(".recipe:not(.is-current)"));
       const links = [...section.querySelectorAll(".toc a[href*='/']")];
       const missing = headings.filter((heading) => !heading.id || !links.some((link) => link.hash === "#" + name + "/" + heading.id));
       return { headingCount: headings.length, linkCount: links.length, missing: missing.map((heading) => heading.textContent.trim()) };
@@ -234,22 +234,37 @@ try {
       continue;
     }
     if (/^https:\/\/github\.com\/etaubman\/volts\/(releases\/tag\/v0\.1\.[34]|pull\/\d+|issues\/\d+|commit\/[0-9a-f]+)$/.test(path)) continue;
-    const prefix = path.startsWith(base) ? base : repo + "/blob/main/";
+    const shaPrefix = path.match(/^https:\/\/github\.com\/etaubman\/volts\/blob\/[0-9a-f]{40}\//);
+    const prefix = path.startsWith(base) ? base : (shaPrefix ? shaPrefix[0] : repo + "/blob/main/");
     assert.ok(path.startsWith(prefix), path);
     const dir = prefix === base ? root : new URL("../", root);
     const file = new URL(path.slice(prefix.length), dir);
     assert.ok(file.href.startsWith(dir.href), path);
     assert.ok((await readFile(file)).length, path);
   }
-  const unreachable = await page.evaluate(hashes => hashes.filter(hash => {
-    history.replaceState(null, "", hash);
-    dispatchEvent(new HashChangeEvent("hashchange"));
-    const [key, fragment] = hash.slice(1).split("/");
-    if (key === "main") return document.activeElement.id !== "main";
-    const name = key === "sources" ? "about" : key;
-    const dest = document.getElementById(fragment || "page-" + name);
-    return document.body.dataset.page !== name || !dest?.getClientRects().length;
-  }), routes);
+  const unreachable = await page.evaluate(async (hashes) => {
+    const failed = [];
+    for (const hash of hashes) {
+      history.replaceState(null, "", hash);
+      dispatchEvent(new HashChangeEvent("hashchange"));
+      const [key, fragment] = hash.slice(1).split("/");
+      if (key === "main") {
+        if (document.activeElement.id !== "main") failed.push(hash);
+        continue;
+      }
+      const name = key === "sources" ? "about" : key;
+      if (name === "api") {
+        for (let i = 0; i < 40 && document.getElementById("api-mount")?.dataset.ready !== "1"; i++) {
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+      } else {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+      const dest = document.getElementById(fragment || "page-" + name);
+      if (document.body.dataset.page !== name || !dest?.getClientRects().length) failed.push(hash);
+    }
+    return failed;
+  }, routes);
   assert.deepEqual(unreachable, []);
   console.log("Verified", paths.size, "unique destinations including", routes.length, "guide routes.");
 
@@ -292,6 +307,56 @@ try {
   await page.locator("#find").waitFor();
   await page.keyboard.press("Escape");
 
+  async function firstSearch(term) {
+    await page.click("#search");
+    await page.fill("#q", term);
+    const hit = page.locator("#results .result").first();
+    await hit.waitFor();
+    return hit;
+  }
+  let hit = await firstSearch("SLOW_CLIENT");
+  assert.equal(await hit.getAttribute("href"), "#errors/err-SLOW_CLIENT");
+  await hit.click();
+  await page.waitForURL(base + "#errors/err-SLOW_CLIENT");
+  const slow = page.locator("#err-SLOW_CLIENT");
+  await slow.waitFor();
+  assert.ok(await slow.evaluate((el) => el.getBoundingClientRect().top >= 60));
+  hit = await firstSearch("--ws-bind");
+  assert.equal(await hit.getAttribute("href"), "#api/api-cli-ws_bind");
+  await hit.click();
+  await page.waitForURL(base + "#api/api-cli-ws_bind");
+  assert.ok(await page.locator("#api-cli-ws_bind").evaluate((el) => el.getBoundingClientRect().top >= 60));
+  hit = await firstSearch("asOfTime");
+  assert.equal(await hit.getAttribute("href"), "#api/api-query-typescript-asOfTime");
+  await hit.click();
+  await page.waitForURL(base + "#api/api-query-typescript-asOfTime");
+  hit = await firstSearch("promotion path");
+  const promotionHref = await hit.getAttribute("href");
+  assert.match(promotionHref, /clustering-rehearse-a-planned-promotion/);
+  await page.keyboard.press("Escape");
+
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.goto(base + "#examples/javascript-readings");
+  await page.locator(".recipe.is-current #javascript-readings").waitFor();
+  await page.click("#ai-open");
+  await page.locator("#ai-dialog").waitFor();
+  await page.click("#ai-copy-page");
+  const exampleCopy = await page.evaluate(() => navigator.clipboard.readText());
+  assert.match(exampleCopy, /Volts developer guide/);
+  assert.match(exampleCopy, /javascript-readings|#examples\/javascript-readings|Publish and subscribe/);
+  assert.equal((exampleCopy.match(/```/g) || []).length % 2, 0);
+  assert.ok(!exampleCopy.includes("Copy page as Markdown"));
+  await page.keyboard.press("Escape");
+  await page.goto(base + "#api/api-query-typescript-asOfTime");
+  await page.locator("#api-query-typescript-asOfTime").waitFor();
+  await page.click("#ai-open");
+  await page.click("#ai-copy-page");
+  const apiCopy = await page.evaluate(() => navigator.clipboard.readText());
+  assert.match(apiCopy, /asOfTime/);
+  assert.equal((apiCopy.match(/asOfTime/g) || []).length >= 1, true);
+  assert.ok(!apiCopy.includes("Copy this page"));
+  await page.keyboard.press("Escape");
+
   const catalog = JSON.parse(await readFile(new URL("../examples/catalog.json", root), "utf8"));
   const active = page.locator(".recipe:visible");
   let programs = 0;
@@ -313,8 +378,14 @@ try {
       const notes = await active.locator(".example-notes li").count();
       assert.ok(notes >= 2 && notes <= 4);
       const github = active.locator("a.source-link");
-      assert.equal(await github.getAttribute("href"),
-        `https://github.com/etaubman/volts/blob/main/examples/${language.id}/${task.file}`);
+      const href = await github.getAttribute("href");
+      const pinned = href?.match(/^https:\/\/github\.com\/etaubman\/volts\/blob\/([0-9a-f]{40})\/examples\/([^/]+)\/([^/]+)$/);
+      assert.ok(pinned, href);
+      assert.equal(pinned[2], language.id);
+      assert.equal(pinned[3], task.file);
+      assert.equal(spawnSync("git", ["cat-file", "-e", `${pinned[1]}^{commit}`], {
+        cwd: fileURLToPath(new URL("..", import.meta.url)),
+      }).status, 0);
       assert.equal(await github.getAttribute("rel"), "noopener noreferrer");
       assert.equal(await github.getAttribute("target"), "_blank");
       assert.ok(await active.locator("pre code span").count() > 0);
@@ -513,6 +584,9 @@ try {
   await page.keyboard.press("Escape");
 
   await page.click("#ai-open");
+  await page.locator("#ai-dialog").waitFor();
+  assert.doesNotMatch(await page.innerText("#ai-size"), /KB/);
+  await page.click("#ai-copy-full");
   await page.locator("#ai-size").filter({ hasText: "KB" }).waitFor();
   await page.click("#ai-close");
 
@@ -598,11 +672,11 @@ try {
     await page.locator(".gap-compare-table").evaluate(
       (table) => table.scrollWidth <= table.clientWidth + 1,
     ),
-    "gap comparison table should not clip horizontally on mobile",
+    "selection table should not clip horizontally on mobile",
   );
   assert.match(
-    await page.locator('.gap-compare-table td[data-label="What it does not combine"]').last().innerText(),
-    /Deterministic reconnect/,
+    await page.locator("#page-why-volts").innerText(),
+    /One worker to own a job/,
   );
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   assert.deepEqual(await page.context().cookies(), []);
@@ -618,11 +692,22 @@ try {
   await page.evaluate(() => document.fonts.ready);
   for (const width of [320, 390, 768, 931, 1024, 1280, 1440]) {
     await page.setViewportSize({ width, height: 852 });
-    const overflow = await page.evaluate(names => names.filter(name => {
-      history.replaceState(null, "", "#" + name);
-      dispatchEvent(new HashChangeEvent("hashchange"));
-      return document.documentElement.scrollWidth > innerWidth + 1;
-    }), chapters);
+    const overflow = await page.evaluate(async (names) => {
+      const bad = [];
+      for (const name of names) {
+        history.replaceState(null, "", "#" + name);
+        dispatchEvent(new HashChangeEvent("hashchange"));
+        if (name === "api") {
+          for (let i = 0; i < 40 && document.getElementById("api-mount")?.dataset.ready !== "1"; i++) {
+            await new Promise((resolve) => setTimeout(resolve, 25));
+          }
+        } else {
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        }
+        if (document.documentElement.scrollWidth > innerWidth + 1) bad.push(name);
+      }
+      return bad;
+    }, chapters);
     assert.deepEqual(overflow, [], "Page overflow at " + width + "px " + overflow);
   }
   await page.setViewportSize({ width: 402, height: 874 });

@@ -1,0 +1,11 @@
+[
+  {
+    "name": "jobs",
+    "tenant": "desk",
+    "maxJobs": 100,
+    "maxBytes": 1048576,
+    "maxAttempts": 3,
+    "maxLeaseMs": 5000,
+    "maxIdentities": 300
+  }
+]

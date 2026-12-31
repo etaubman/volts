@@ -318,9 +318,25 @@ jobs:
           apps/console/node_modules/.bin/playwright install --with-deps chromium
           node scripts/sync-examples.mjs --check
           node scripts/check-links.mjs
+          node scripts/check-guide-claims.mjs
+          node scripts/check-duplicate-json.mjs
+          node scripts/check-guide-revisions.mjs
+          cargo build --locked -p volts-broker --bin volts-broker
+          node scripts/check-guide-p1.mjs
+          node scripts/check-guide-generation.mjs
+          node scripts/check-guide-audit-p2.mjs
           node scripts/test-website.mjs
       - name: Guide CLI, handshake, SQL, view and viewport checks
         run: |
           cargo build --locked -p volts-broker --bin volts-broker -p volts-cli --bin volts-cli
           node scripts/check-cli-args.mjs
           python3 scripts/check-guide-recipes.py
+      - name: Guide API, CLI and evidence checks
+        run: |
+          cargo build --locked -p volts-broker --bin volts-broker -p volts-cli --bin volts-cli
+          node scripts/check-api-docs.mjs
+          node scripts/verify-api-examples.mjs
+          python3 scripts/check-python-api-snippets.py
+          node scripts/check-cli-args.mjs
+          node scripts/check-api-audit.mjs
+          node scripts/check-api-evidence.mjs

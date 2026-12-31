@@ -7,7 +7,9 @@
   // data. Chapters already live in the DOM, so routing and search work offline.
   const {
     pages,
-    fixture
+    fixture,
+    aliases = {},
+    globalNav = {}
   } = window.VOLTS_CONTENT;
   const escape = s => String(s).replace(/[&<>"']/g, a => ({
     '&': '&amp;',
@@ -77,7 +79,7 @@
    * control. Clearing all conditions should omit the optional where field.
    */
   function predicate() {
-    const expr = [reg.value && "/site = '" + reg.value + "'", st.value && "/status = '" + st.value + "'", +min.value > 0 && '/value >= ' + min.value].filter(Boolean).join(' AND ');
+    const expr = [reg.value && "/site = '" + reg.value + "'", st.value && "/status = '" + st.value + "'", +min.value > 0 && '/threshold >= ' + min.value].filter(Boolean).join(' AND ');
     id('fg-expr').textContent = expr || 'All records · where omitted';
     const cmd = {
       op: 'SUBSCRIBE',
@@ -152,12 +154,18 @@
     };
   });
 
-  function toggleMenu(show) {
+  function toggleMenu(show, restoreFocus = true) {
     document.body.classList.toggle('menu-open', show);
     id('veil').hidden = !show;
     menu.setAttribute('aria-expanded', show);
-    if (show) $(document.body.dataset.page === 'home'
-      ? '.globalnav a[aria-current=page]' : 'aside.rail nav a[aria-current=page]')?.focus()
+    if (show) {
+      const current = $('.globalnav a[aria-current=page]')
+        || $('aside.rail nav a[aria-current=page]')
+        || $('aside.rail nav a[data-nav]');
+      current?.focus();
+    } else if (restoreFocus) {
+      menu.focus();
+    }
   }
   menu.onclick = () => toggleMenu(!document.body.classList.contains('menu-open'));
   id('veil').onclick = () => toggleMenu(false);
@@ -196,7 +204,11 @@
       section.append(aside);
     }
     if (!aside) return;
-    const headings = all('.prose h2, .prose h3', section).filter((heading) => !heading.closest('[hidden]'));
+    const headings = all('.prose h2, .prose h3', section).filter((heading) => {
+      if (heading.closest('[hidden]')) return false;
+      if (section.dataset.key === 'examples' && heading.closest('.recipe:not(.is-current)')) return false;
+      return true;
+    });
     const print = $('.print-current', aside);
     aside.replaceChildren();
     const caps = document.createElement('div');
@@ -231,6 +243,11 @@
   function spy() {
     if (observer) observer.disconnect();
     if (!toc.length) return;
+    if (key === 'examples') {
+      const current = toc.find((a) => a.hash.endsWith('/' + ($('.recipe.is-current h2')?.id || ''))) || toc[0];
+      markHere(current);
+      return;
+    }
     const visible = new Map();
     observer = new IntersectionObserver((entries) => {
       for (const entry of entries) visible.set(entry.target.id, entry.isIntersecting);
@@ -239,7 +256,7 @@
     }, { rootMargin: '-90px 0px -45% 0px', threshold: [0, 0.1, 1] });
     for (const a of toc) {
       const heading = id(a.hash.split('/')[1]);
-      if (heading) observer.observe(heading);
+      if (heading && !heading.closest('[hidden]') && heading.offsetParent !== null) observer.observe(heading);
     }
   }
 
@@ -247,8 +264,23 @@
   // task together. The first recipe in each language is its fallback.
   const recipes = all('#page-examples .recipe');
 
+  function resolveExample(fragment) {
+    if (!fragment) return recipes[0];
+    const direct = recipes.find(r => $('h2', r).id === fragment);
+    if (direct) return direct;
+    const mapped = aliases['examples/' + fragment] || aliases[fragment];
+    if (mapped) {
+      const id = mapped.includes('/') ? mapped.split('/')[1] : mapped;
+      const aliased = recipes.find(r => $('h2', r).id === id);
+      if (aliased) return aliased;
+    }
+    const language = fragment.split('-')[0];
+    return recipes.find(r => r.dataset.language === language) || null;
+  }
+
   function showExample(fragment) {
-    const active = recipes.find(r => $('h2', r).id === fragment) || recipes[0];
+    const active = resolveExample(fragment);
+    if (!active) return false;
     const { language, task, tools } = active.dataset;
     // Preserve the current task across languages when the target SDK offers
     // it. Updating a Map entry keeps the language picker in document order.
@@ -275,6 +307,7 @@
     });
     $('.example-setup summary').textContent = 'Setup · Linux, Bash, Rustup and a C compiler. ' + tools;
     document.title = active.dataset.label + ' · ' + active.dataset.title + ' · Volts';
+    return true;
   }
 
   /**
@@ -282,8 +315,57 @@
    * Reveal the containing chapter before measuring or focusing its target.
    * Initial layout and font adjustments should leave keyboard focus alone.
    */
-  function route(first = false) {
-    let [k, fragment] = location.hash.slice(1).split('/');
+  function canonicalHash(raw) {
+    if (!raw) return '';
+    if (aliases[raw]) return aliases[raw];
+    const [chapter, fragment] = raw.split('/');
+    if (aliases[chapter] && !fragment) return aliases[chapter];
+    if (fragment && aliases[chapter + '/' + fragment]) return aliases[chapter + '/' + fragment];
+    if (chapter === 'examples' && fragment) {
+      const recipe = resolveExample(fragment);
+      if (recipe && $('h2', recipe).id !== fragment) return 'examples/' + $('h2', recipe).id;
+    }
+    return raw;
+  }
+
+  const loadedScripts = new Set();
+  function loadScript(src) {
+    if (loadedScripts.has(src)) return Promise.resolve();
+    loadedScripts.add(src);
+    return new Promise((resolve, reject) => {
+      const el = document.createElement('script');
+      el.src = src;
+      el.onload = resolve;
+      el.onerror = reject;
+      document.body.append(el);
+    });
+  }
+
+  async function ensureChapterAssets(chapter) {
+    if (chapter === 'api') {
+      const mount = id('api-mount');
+      if (mount && !mount.dataset.ready) {
+        mount.innerHTML = await fetch('api-body.html').then((r) => r.text());
+        mount.dataset.ready = '1';
+      }
+    }
+    if (chapter === 'lab') {
+      await loadScript('js/lab-trace.js');
+      await loadScript('js/message-lab.js');
+    }
+    if (chapter === 'architecture' || chapter === 'read-path') await loadScript('js/architecture.js');
+    if (chapter === 'screens') await loadScript('js/viewer.js');
+    if (chapter === 'performance') await loadScript('js/performance.js');
+  }
+
+  async function route(first = false) {
+    let raw = location.hash.slice(1);
+    const canonical = canonicalHash(raw);
+    if (canonical && canonical !== raw) {
+      history.replaceState(null, '', '#' + canonical);
+      raw = canonical;
+    }
+    let [k, fragment] = raw.split('/');
     if (k === 'main') {
       id('main').focus();
       return
@@ -294,77 +376,33 @@
       fragment = k;
       k = 'home';
     }
-    if (!Object.hasOwn(pages, k)) k = 'home';
+    const unknown = Boolean(k) && !Object.hasOwn(pages, k);
+    if (!k) k = 'home';
+    if (unknown) k = 'missing';
     key = k;
-    const section = id('page-' + k);
-    all('.page').forEach(el => el.hidden = el !== section);
+    const section = id('page-' + k) || id('page-missing');
+    all('.page, .recovery').forEach(el => el.hidden = el !== section);
     document.body.dataset.page = k;
+    await ensureChapterAssets(k);
     all('a[data-nav]').forEach(a => {
       if (a.dataset.nav === k) a.setAttribute('aria-current', 'page');
       else a.removeAttribute('aria-current')
     });
-    const globalFor = {
-      quickstart: 'quickstart',
-      'first-reading': 'quickstart',
-      'first-order': 'quickstart',
-      concepts: 'quickstart',
-      lab: 'quickstart',
-      guides: 'guides',
-      publishing: 'guides',
-      subscriptions: 'guides',
-      filters: 'guides',
-      views: 'guides',
-      queues: 'guides',
-      reconnect: 'guides',
-      api: 'api',
-      wire: 'api',
-      http: 'api',
-      errors: 'api',
-      binary: 'api',
-      sdks: 'api',
-      examples: 'api',
-      typescript: 'api',
-      rust: 'api',
-      architecture: 'architecture',
-      'architecture-detail': 'architecture',
-      latency: 'architecture',
-      'write-path': 'architecture',
-      'read-path': 'architecture',
-      recovery: 'architecture',
-      durability: 'architecture',
-      clustering: 'architecture',
-      guarantees: 'architecture',
-      performance: 'operations',
-      changelog: 'operations',
-      roadmap: 'operations',
-      configuration: 'operations',
-      sizing: 'operations',
-      monitoring: 'operations',
-      incidents: 'operations',
-      console: 'operations',
-      screens: 'operations',
-      'use-cases': 'use-cases',
-      'use-live-grid': 'use-cases',
-      'use-replication': 'use-cases',
-      'use-cache': 'use-cases',
-      'use-dashboards': 'use-cases',
-      'use-queues': 'use-cases',
-      'use-config': 'use-cases',
-      'use-replay': 'use-cases',
-      'use-collab': 'use-cases',
-      query: 'guides',
-      'query-builders': 'api',
-      'whats-new': 'quickstart'
-    };
+    const group = pages[k]?.[0];
+    const currentGlobal = globalNav[group] || (k === 'home' ? 'quickstart' : '');
     all('a[data-global-nav]').forEach(a => {
-      const match = (globalFor[k] || 'documentation') === a.dataset.globalNav;
+      const match = currentGlobal && currentGlobal === a.dataset.globalNav;
       if (match) a.setAttribute('aria-current', 'page');
       else a.removeAttribute('aria-current');
     });
     syncMenuGroups(k);
-    document.title = k === 'home' ? 'Volts · Developer guide' : $('h1', section).textContent + ' · Volts';
-    if (k === 'examples') showExample(fragment);
-    else all('.nav-examples a').forEach(a => a.removeAttribute('aria-current'));
+    document.title = k === 'home' ? 'Volts · Developer guide' : ($('h1', section)?.textContent || 'Guide') + ' · Volts';
+    if (k === 'examples') {
+      if (!showExample(fragment) && fragment) {
+        history.replaceState(null, '', '#missing');
+        return route(first);
+      }
+    } else all('.nav-examples a').forEach(a => a.removeAttribute('aria-current'));
     const nav = $('aside.rail nav');
     const link = nav && $('[data-nav][aria-current="page"]', nav);
     if (link && nav && (link.offsetTop - nav.scrollTop < 15 || link.offsetTop - nav.scrollTop > nav.clientHeight - 52)) {
@@ -387,12 +425,12 @@
     toc = all('.toc a[href*="/"]', section);
     spy();
   }
-  window.addEventListener('hashchange', () => route());
+  window.addEventListener('hashchange', () => { route(); });
   if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
   document.addEventListener('click', e => {
     const a = e.target.closest('a[href^="#"]');
     if (!a || e.ctrlKey || e.metaKey) return;
-    toggleMenu(false);
+    toggleMenu(false, false);
     // A repeated link has no hashchange event. Treat it as an explicit
     // request to return to the same heading after the reader has scrolled.
     if (a.hash === location.hash) {
@@ -406,10 +444,38 @@
     printer = id('printer'),
     entries = [];
 
-  // Build once on first search. A heading owns its following siblings up to
-  // the next heading. For examples, index the task and prose before the code
-  // so repeated SDK boilerplate cannot dominate the search results.
-  function index() {
+  all('.erritem').forEach((item) => {
+    const code = item.querySelector('code')?.textContent?.trim();
+    if (code && !item.id) item.id = 'err-' + code;
+  });
+  const changelogPre = $('#page-changelog pre.license');
+  if (changelogPre && !changelogPre.dataset.headed) {
+    changelogPre.dataset.headed = '1';
+  }
+
+  const surfaceEl = id('find-surface');
+  const languageEl = id('find-language');
+
+  function surfaceOf(k) {
+    if (['api', 'wire', 'http', 'errors', 'query-builders', 'binary', 'sdks'].includes(k)) return k === 'errors' ? 'errors' : 'api';
+    if (['guides', 'publishing', 'subscriptions', 'filters', 'query', 'views', 'queues', 'reconnect', 'durability', 'clustering', 'examples', 'tools'].includes(k)) return 'guides';
+    if (['architecture', 'architecture-detail', 'write-path', 'read-path', 'latency', 'guarantees', 'recovery'].includes(k)) return 'architecture';
+    if (['configuration', 'sizing', 'monitoring', 'incidents', 'console', 'screens', 'performance', 'roadmap', 'changelog', 'about'].includes(k)) return 'operations';
+    return 'guides';
+  }
+
+  // Build once on first search. Index chapter headings, API members, error
+  // codes, flags and changelog headings so an exact symbol reaches its entry.
+  // The API body stays deferred until the chapter or the first search.
+  async function apiSearchRoot() {
+    const mount = id('api-mount');
+    if (mount?.dataset.ready) return mount;
+    const html = await fetch('api-body.html').then((r) => r.text());
+    return new DOMParser().parseFromString(html, 'text/html');
+  }
+
+  async function index() {
+    const apiRoot = await apiSearchRoot();
     for (const [k, [group, symbol, label]] of Object.entries(pages)) {
       const page = id('page-' + k);
       const title = k === 'home' ? 'What is Volts?' : $('h1', page).textContent;
@@ -420,41 +486,110 @@
         label,
         hash: '#' + k,
         body: $('.lead', page)?.textContent || $('.product-lead', page)?.textContent || 'Keyed documents and live subscriptions',
-        page: true
+        page: true,
+        surface: surfaceOf(k),
+        language: '',
+        kind: 'page'
       });
-      for (let h of all('.prose h2', page)) {
+      for (let h of all('.prose h2, .prose h3', page)) {
         let body = '',
           node = h.nextElementSibling;
-        while (node && node.tagName !== 'H2') {
+        while (node && node.tagName !== 'H2' && node.tagName !== 'H3') {
           if (k === 'examples' && node.classList.contains('codebox')) break;
           if (!node.classList.contains('licences-slot') && !node.querySelector('.license')) body += ' ' + node.textContent;
           node = node.nextElementSibling
         }
+        const recipe = h.closest('.recipe');
         entries.push({
           k,
           group: label,
           title: h.textContent.replace(/#$/, ''),
-          label: k === 'examples' ? h.closest('.recipe').dataset.task : '',
+          label: k === 'examples' && recipe ? recipe.dataset.task : '',
           hash: '#' + k + '/' + h.id,
-          body: body.replace(/\s+/g, ' ').trim()
+          body: (body + (h.id === 'clustering-rehearse-a-planned-promotion' ? ' promotion path guarded runbook' : '')).replace(/\s+/g, ' ').trim(),
+          surface: surfaceOf(k),
+          language: recipe?.dataset.language || '',
+          kind: h.id.includes('rehearse-a-planned-promotion') ? 'runbook' : 'heading',
+          runbook: /rehearse-a-planned-promotion|clustering-/.test(h.id)
+        });
+      }
+      const apiScope = k === 'api' ? apiRoot : page;
+      for (const article of all('[data-api-id]', apiScope)) {
+        const apiId = article.dataset.apiId;
+        const name = article.querySelector('.api-name')?.textContent?.trim() || apiId;
+        const parts = apiId.split('.');
+        entries.push({
+          k,
+          group: label,
+          title: name,
+          label: apiId,
+          hash: '#api/' + article.id,
+          body: article.textContent.replace(/\s+/g, ' ').trim(),
+          surface: 'api',
+          language: parts.includes('typescript') ? 'typescript' : parts.includes('rust') ? 'rust' : parts.includes('python') ? 'python' : '',
+          kind: 'api',
+          symbol: name.toLowerCase(),
+          owner: parts.length > 2 ? parts.slice(0, -1).join('.') : parts[0]
+        });
+      }
+      for (const item of all('.erritem', page)) {
+        const code = item.querySelector('code')?.textContent?.trim();
+        if (!code) continue;
+        entries.push({
+          k,
+          group: label,
+          title: code,
+          label: 'error',
+          hash: '#errors/' + item.id,
+          body: item.textContent.replace(/\s+/g, ' ').trim(),
+          surface: 'errors',
+          language: '',
+          kind: 'error',
+          symbol: code.toLowerCase()
         });
       }
     }
+    const notes = changelogPre?.textContent || '';
+    for (const line of notes.split('\n')) {
+      const heading = line.match(/^##\s+(.+)/);
+      if (!heading) continue;
+      const slug = heading[1].toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+      entries.push({
+        k: 'changelog',
+        group: 'Changelog',
+        title: heading[1],
+        label: 'changelog',
+        hash: '#changelog',
+        body: heading[1],
+        surface: 'operations',
+        language: '',
+        kind: 'changelog',
+        symbol: slug
+      });
+    }
     for (let item of entries) {
-      item.i = (item.title + ' ' + item.label + ' ' + item.body).toLowerCase()
+      item.i = (item.title + ' ' + item.label + ' ' + item.body + ' ' + (item.symbol || '') + ' ' + (item.owner || '')).toLowerCase()
     }
   }
 
   function search() {
     const s = q.value.toLowerCase().trim(),
-      terms = s.split(/\s+/);
-    const rows = (s ? entries.filter(a => terms.every(v => a.i.includes(v))).map(a => {
+      terms = s.split(/\s+/).filter(Boolean);
+    const surface = surfaceEl?.value || '';
+    const language = languageEl?.value || '';
+    const pool = entries.filter((a) => (!surface || a.surface === surface) && (!language || a.language === language));
+    const rows = (s ? pool.filter(a => terms.every(v => a.i.includes(v))).map(a => {
       let title = (a.title + ' ' + a.label).toLowerCase();
-      return {
-        ...a,
-        score: (title.includes(s) ? 100 : 0) + (a.title.toLowerCase().startsWith(s) ? 25 : 0) + (a.page ? 5 : 0) + terms.filter(v => title.includes(v)).length * 12 + (a.body.toLowerCase().includes(s) ? 4 : 0)
-      }
-    }).sort((a, b) => b.score - a.score) : entries.filter(a => a.page && ['architecture', 'quickstart', 'lab', 'read-path', 'screens', 'performance', 'incidents'].includes(a.k))).slice(0, 35);
+      const symbol = (a.symbol || a.title).toLowerCase();
+      let score = (title.includes(s) ? 100 : 0) + (a.title.toLowerCase().startsWith(s) ? 25 : 0) + (a.page ? 5 : 0) + terms.filter(v => title.includes(v)).length * 12 + (a.body.toLowerCase().includes(s) ? 4 : 0);
+      if (symbol === s || a.title.toLowerCase() === s) score += 1000;
+      if (a.owner && (a.owner + '.' + symbol === s || a.label.toLowerCase() === s)) score += 1200;
+      if (a.kind === 'api' || a.kind === 'error') score += 80;
+      if (a.runbook && /promot/.test(s)) score += 400;
+      if (a.k === 'use-replication' && /promot/.test(s)) score -= 200;
+      if (a.kind === 'runbook') score += 40;
+      return { ...a, score };
+    }).sort((a, b) => b.score - a.score) : pool.filter(a => a.page && ['architecture', 'quickstart', 'lab', 'read-path', 'screens', 'performance', 'incidents'].includes(a.k))).slice(0, 35);
     results.innerHTML = rows.map(r => {
       const low = r.body.toLowerCase(),
         pos = s ? low.indexOf(s) : -1,
@@ -464,21 +599,23 @@
       // for characters such as ampersands and split the highlighted word.
       let bit = escape(b);
       if (pos >= 0) bit = escape(b.slice(0, pos - start)) + '<mark>' + escape(b.slice(pos - start, pos - start + s.length)) + '</mark>' + escape(b.slice(pos - start + s.length));
-      return '<a class="result" href="' + r.hash + '"><small>' + escape(r.group) + '</small><b>' + escape(r.title) + '</b><span>' + (start ? '…' : '') + bit + '</span></a>'
+      return '<a class="result" href="' + r.hash + '"><small>' + escape(r.group) + (r.kind === 'api' || r.kind === 'error' ? ' · ' + escape(r.label) : '') + '</small><b>' + escape(r.title) + '</b><span>' + (start ? '…' : '') + bit + '</span></a>'
     }).join('') || '<p class="nohits">No matching chapters. Try a shorter term such as “cursor” or “snapshot”.</p>';
     results.scrollTop = 0;
   }
 
-  function showFind() {
+  async function showFind() {
     toggleMenu(false);
-    if (!entries.length) index();
     q.value = '';
-    search();
     dialog.showModal();
-    q.focus()
+    q.focus();
+    if (!entries.length) await index();
+    search();
   }
   id('search').onclick = showFind;
   q.oninput = search;
+  if (surfaceEl) surfaceEl.onchange = search;
+  if (languageEl) languageEl.onchange = search;
   results.onclick = e => {
     if (e.target.closest('a')) dialog.close()
   };
@@ -497,7 +634,17 @@
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape' && document.body.classList.contains('menu-open')) {
       toggleMenu(false);
-      menu.focus()
+    }
+    if (e.key === 'Escape' && dialog.open) {
+      dialog.close();
+    }
+    if (dialog.open && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c') {
+      const link = results.querySelector('.result:focus, .result');
+      if (link) {
+        e.preventDefault();
+        copy(location.origin + location.pathname + link.getAttribute('href'));
+      }
+      return;
     }
     if (dialog.open || printer.open || e.altKey || e.target.closest('input,select,textarea,[contenteditable=true]')) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' || e.key === '/') {
@@ -519,14 +666,39 @@
     };
   });
 
-  function print(allChapters) {
+  let printRestore = null;
+  async function print(allChapters) {
     printer.close();
+    if (allChapters) await ensureChapterAssets('api');
+    printRestore = {
+      tab: $('[data-sdk-tab][aria-selected="true"]')?.dataset.sdkTab,
+      recipe: $('.recipe.is-current h2')?.id
+    };
     document.body.classList.toggle('entire', allChapters);
+    document.body.classList.add('printing');
+    all('details').forEach((el) => {
+      if (!el.open) {
+        el.dataset.printOpened = '1';
+        el.open = true;
+      }
+    });
     window.print()
   }
   id('printall').onclick = () => print(true);
   all('.print-current').forEach(b => b.onclick = () => print(false));
-  window.addEventListener('afterprint', () => document.body.classList.remove('entire'));
+  window.addEventListener('afterprint', () => {
+    document.body.classList.remove('entire', 'printing');
+    all('details[data-print-opened]').forEach((el) => {
+      el.open = false;
+      delete el.dataset.printOpened;
+    });
+    if (printRestore?.tab) {
+      const tab = $(`[data-sdk-tab="${printRestore.tab}"]`);
+      tab?.click();
+    }
+    if (printRestore?.recipe && key === 'examples') showExample(printRestore.recipe);
+    printRestore = null;
+  });
   route(true);
   // A font swap can reflow earlier paragraphs. Realign deep links once the
   // final line heights are known, using the hash that is current at that time.
