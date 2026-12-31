@@ -291,9 +291,14 @@ try {
       const notes = await active.locator(".example-notes li").count();
       assert.ok(notes >= 2 && notes <= 4);
       const github = active.locator("a.source-link");
-      const revision = spawnSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).stdout.trim();
-      assert.equal(await github.getAttribute("href"),
-        `https://github.com/etaubman/volts/blob/${revision}/examples/${language.id}/${task.file}`);
+      const href = await github.getAttribute("href");
+      const pinned = href?.match(/^https:\/\/github\.com\/etaubman\/volts\/blob\/([0-9a-f]{40})\/examples\/([^/]+)\/([^/]+)$/);
+      assert.ok(pinned, href);
+      assert.equal(pinned[2], language.id);
+      assert.equal(pinned[3], task.file);
+      assert.equal(spawnSync("git", ["cat-file", "-e", `${pinned[1]}^{commit}`], {
+        cwd: fileURLToPath(new URL("..", import.meta.url)),
+      }).status, 0);
       assert.equal(await github.getAttribute("rel"), "noopener noreferrer");
       assert.equal(await github.getAttribute("target"), "_blank");
       assert.ok(await active.locator("pre code span").count() > 0);

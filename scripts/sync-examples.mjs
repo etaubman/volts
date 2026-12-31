@@ -7,7 +7,20 @@ const root = new URL("../", import.meta.url);
 const read = (path) => readFile(new URL(path, root), "utf8");
 const catalog = JSON.parse(await read("examples/catalog.json"));
 const site = "https://volts.ethantaubman.com/";
-const revision = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+// Pin example source links to a commit that already exists. --check reuses the
+// recorded pin so a later commit or a pull-request merge checkout stays stable.
+async function sourceRevision() {
+  if (process.argv.includes("--check")) {
+    const current = await read("website/index.html");
+    const pinned = current.match(/blob\/([0-9a-f]{40})\/examples\//);
+    if (pinned) {
+      execFileSync("git", ["cat-file", "-e", `${pinned[1]}^{commit}`]);
+      return pinned[1];
+    }
+  }
+  return execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+}
+const revision = await sourceRevision();
 const github = `https://github.com/etaubman/volts/blob/${revision}/`;
 const html = (s) => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;")
   .replaceAll(">", "&gt;").replaceAll('"', "&quot;");

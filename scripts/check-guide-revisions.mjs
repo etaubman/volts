@@ -28,4 +28,5 @@ assert.match(html, /39/);
 const pinned = html.match(/blob\/([0-9a-f]{40})\/examples\/typescript\/readings\.mts/);
 assert.ok(pinned, "example source links must pin a commit");
 execFileSync("git", ["cat-file", "-e", `${pinned[1]}^{commit}`], { cwd: root });
+execFileSync("git", ["merge-base", "--is-ancestor", pinned[1], "HEAD"], { cwd: root });
 console.log(`Product ${pin.productTag} has ${tagIds.length} examples; this guide checkout has ${ids.length}.`);
