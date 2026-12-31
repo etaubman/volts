@@ -708,7 +708,7 @@ This matrix separates documented v1 contracts, results observed on isolated brok
 This checkout implements negotiated application commands described in `spec/dx/README.md`. A client must offer `dx_extensions_v1` and the specific capability, then check `WELCOME.extensions`. An echoed capability on a legacy welcome is not proof of support.
 
 - **Local evidence.** 107 of 112 acceptance cases have local evidence. Open cases are paired performance (F00-3, B13-6), desk traffic (P500-1, P500-2) and packaged client installs (T04-1).
-- **Paired performance gate.** The formal paired comparison on the owner WSL2 PC did not pass. On the final v0.1.4 candidate, throughput ratios were neutral: raw `r0` 1.004, volatile ten-reader `v10` 0.996, strict ten-reader `d10` 1.000. One-reader p99 was 173 µs versus 170 µs, with a pooled median ratio of 1.064 over 14 pairs and one 776 µs spike. Completed trials had zero correctness failures. See [the paired comparison note](https://volts.ethantaubman.com/#performance/performance-paired).
+- **Paired performance gate.** The formal paired comparison on a single WSL2 desktop did not pass. Hardware details are in [Tune for your hardware](https://volts.ethantaubman.com/#configuration/hardware). On the final v0.1.4 candidate, throughput ratios were neutral: raw `r0` 1.004, volatile ten-reader `v10` 0.996, strict ten-reader `d10` 1.000. One-reader p99 was 173 µs versus 170 µs, with a pooled median ratio of 1.064 over 14 pairs and one 776 µs spike. Completed trials had zero correctness failures. See [the paired comparison note](https://volts.ethantaubman.com/#performance/performance-paired).
 - **Desk screen.** The 500-user desk screen is not qualified. At the target rate the load generator could not reach the offered rate. At a reduced rate, 350 of 500 views reconciled and recovery failed on the same 150 views. No 24-hour soak was run.
 - **Transactions.** The first commit writes journal segment version 65537. A v0.1.3 reader rejects that header. Upgrade every durable follower, then the owner. Keep `--transactions` on every node that can become a source of upgraded history. A local sync receipt does not prove that an asynchronous replica received the commit. Downgrading a data directory requires export and restore into a fresh generation. `--transactions` and `--work-queues` cannot combine with `--cluster-dir`. Transactions are also refused with synchronous replica receipts, demo mode, and volatile storage.
 - **Cluster mode.** Cluster membership, joint elections, and the file-based leadership harness remain the v0.1.3 model. This release does not add rolling upgrades, multi-node snapshot compaction, or production cross-host HA qualification. Asynchronous replicas can still lag acknowledged writes. Fence the former writer before promotion.
@@ -4858,7 +4858,7 @@ Rates are writes/s except replay, which counts delivered records/s. These are se
 
 ### v0.1.4 paired comparison · 31 Dec 2026
 
-These figures are separate from the 30 Dec 2026 scorecard above. The v0.1.4 release-candidate comparison ran on the owner WSL2 PC. Base was `main` `4acbf139`. Each comparison used 7 alternating paired rounds. Timed steps lasted 3 seconds. The reference procedure uses 30-second steps. No comparison with negotiated idle sessions was collected.
+These figures are separate from the 30 Dec 2026 scorecard above. The v0.1.4 release-candidate comparison ran on a single WSL2 desktop. Hardware details are in [Tune for your hardware](https://volts.ethantaubman.com/#configuration/hardware). Base was `main` `4acbf139`. Each comparison used 7 alternating paired rounds. Timed steps lasted 3 seconds. The reference procedure uses 30-second steps. No comparison with negotiated idle sessions was collected.
 
 **The formal paired performance gate did not pass.**
 
@@ -4920,7 +4920,7 @@ Use these settings as candidates for a local test. Measure the age of the oldest
 | --- | --- | --- |
 | [Subscriber scaling](https://volts.ethantaubman.com/#performance/scaling) | 18 measured trials | Scheduled arrival to receipt |
 | [WSL2 scorecard](https://volts.ethantaubman.com/#performance/scorecard) | Eight cases | Volatile, journaled, replay and paced delivery |
-| [v0.1.4 paired comparison](https://volts.ethantaubman.com/#performance/performance-paired) | Formal gate did not pass | 7 alternating rounds, 3 s steps, owner WSL2 PC |
+| [v0.1.4 paired comparison](https://volts.ethantaubman.com/#performance/performance-paired) | Formal gate did not pass | 7 alternating rounds, 3 s steps, single WSL2 desktop |
 | In-flight window sweep (Dec 2026) | Measured · CSV in repo | `APPLIED` ingress · subscriber delivery latency |
 | Fixed arrival rate under slow consumers | Planned test category | Not documented |
 | Multi-site WAN failover | Not measured in this guide | Not documented |
@@ -4983,7 +4983,7 @@ Shipped. Raft and cluster joint-consensus hardening, Python and multi-language b
 
 Shipped 31 Dec 2026. Broker throughput and subscriber-scaling work, opt-in negotiated application APIs, paced-driver diagnostics, and checkpoint crash-consistency fixes. Transactions, named queues, query indexes, and exact history stay off unless an operator enables them. [v0.1.4 release](https://github.com/etaubman/volts/releases/tag/v0.1.4) · [release notes](https://github.com/etaubman/volts/blob/main/docs/releases/v0.1.4.md).
 
-The December 2026 WSL2 scorecard on an i9-13900KF remains the last published measurement set ([details](https://github.com/etaubman/volts/blob/main/docs/operations/wsl2-performance.md)). The owner-hardware paired comparison for this candidate did not pass the formal gate. Throughput on the final candidate was neutral. One-reader p99 was 173 µs versus 170 µs, with a pooled ratio of 1.064 and one 776 µs spike in 14 rounds. See [the paired comparison](https://volts.ethantaubman.com/#performance/performance-paired).
+The December 2026 WSL2 scorecard on an i9-13900KF remains the last published measurement set ([details](https://github.com/etaubman/volts/blob/main/docs/operations/wsl2-performance.md)). The paired comparison on a single WSL2 desktop did not pass the formal gate. Hardware details are in [Tune for your hardware](https://volts.ethantaubman.com/#configuration/hardware). Throughput on the final candidate was neutral. One-reader p99 was 173 µs versus 170 µs, with a pooled ratio of 1.064 and one 776 µs spike in 14 rounds. See [the paired comparison](https://volts.ethantaubman.com/#performance/performance-paired).
 
 | Scenario | Target (Next) | Measured (WSL2) |
 | --- | --- | --- |

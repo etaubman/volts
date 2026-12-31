@@ -430,6 +430,53 @@ try {
   await page.click("#ai-close");
 
   await page.setViewportSize({ width: 402, height: 874 });
+  await openChapter("performance");
+  await page.goto(base + "#performance/performance-paired");
+  await page.locator("#paired-results").waitFor();
+  const pairedClip = await page.locator("#paired-results").evaluate((table) => {
+    const wrap = table.closest(".tablewrap");
+    const wrapRect = wrap.getBoundingClientRect();
+    const clipped = [...table.querySelectorAll("tbody th, tbody td")].filter((cell) => {
+      const rect = cell.getBoundingClientRect();
+      return rect.width === 0 || rect.right > wrapRect.right + 1 || rect.left < wrapRect.left - 1 ||
+        cell.scrollWidth > cell.clientWidth + 1;
+    }).map((cell) => cell.innerText.replace(/\s+/g, " ").trim());
+    return {
+      tableFits: table.scrollWidth <= table.clientWidth + 1,
+      wrapFits: wrap.scrollWidth <= wrap.clientWidth + 1,
+      clipped,
+      results: [...table.querySelectorAll("td")].map((cell) => cell.innerText.trim()),
+    };
+  });
+  assert.equal(pairedClip.tableFits, true, "paired comparison table should fit at 402px");
+  assert.equal(pairedClip.wrapFits, true, "paired comparison wrapper should not scroll at 402px");
+  assert.deepEqual(pairedClip.clipped, []);
+  assert.deepEqual(pairedClip.results, [
+    "1.004",
+    "0.996",
+    "1.000",
+    "173 µs vs 170 µs",
+    "1.064",
+    "1 of 14, with a 776 µs spike",
+  ]);
+  await page.goto(base + "#performance/performance-catalogue");
+  await page.locator("#benchmark-catalog").waitFor();
+  assert.ok(
+    await page.locator("#benchmark-catalog").evaluate((table) => {
+      const wrap = table.closest(".tablewrap");
+      return table.scrollWidth <= table.clientWidth + 1 && wrap.scrollWidth <= wrap.clientWidth + 1;
+    }),
+    "benchmark catalog table should fit at 402px",
+  );
+  await page.goto(base + "#roadmap/roadmap-v014");
+  await page.locator("#roadmap-v014-results").waitFor();
+  assert.ok(
+    await page.locator("#roadmap-v014-results").evaluate((table) => {
+      const wrap = table.closest(".tablewrap");
+      return table.scrollWidth <= table.clientWidth + 1 && wrap.scrollWidth <= wrap.clientWidth + 1;
+    }),
+    "v0.1.4 roadmap table should fit at 402px",
+  );
   await openChapter("home");
   await page.click(".mobilemenu");
   assert.equal(await page.getAttribute(".mobilemenu", "aria-expanded"), "true");
