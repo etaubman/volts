@@ -65,7 +65,7 @@ const chapters = [
 
 const leads = {
   "why-volts": "Use Volts when a client needs the current keyed document and later changes on one subscription.",
-  quickstart: "Clone the repository, start a loopback broker, and run one client.",
+  quickstart: "Run one temporary-broker example, then keep a broker only if you need to inspect the result.",
   home: "Volts is a Rust broker that stores the latest JSON document for each key and streams later changes to subscribers.",
   "first-reading": "Publish one document, subscribe with a filter, then match the live update to the ACK.",
   lab: "Step through HELLO, PUBLISH, SUBSCRIBE and FILTER_EXIT frames in the browser. This page does not connect to a broker.",
@@ -121,7 +121,7 @@ const leads = {
 };
 
 const starters = {
-  quickstart: ["Shell", "git clone https://github.com/etaubman/volts.git\ncd volts\ncargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100"],
+  quickstart: ["Shell", "git clone https://github.com/etaubman/volts.git\ncd volts\ngit rev-parse HEAD\n./examples/run javascript"],
   "first-reading": ["Shell", "VOLTS_WS_URL=ws://127.0.0.1:9000/v1/ws ./examples/javascript/run.sh"],
   publishing: ["JSON", '{"op":"PUBLISH","rid":"p1","topic":"sensors","key":"S-1048","data":{"status":"ONLINE","value":"0"}}'],
   subscriptions: ["JSON", '{"op":"SUBSCRIBE","rid":"s1","sid":"online","topic":"sensors","mode":"snapshot_live"}'],
@@ -394,10 +394,17 @@ await session.subscribe("desk", "grid", "/status = 'ONLINE'");` },
       arrow("cache", "M450 104 H540 V50", "snapshot + live", 500, 42) + arrow("cache", "M450 128 H540 V170", "GET / subscribe", 510, 186)),
     topics: `<p>One topic per entity type. Key is the entity id. Document is the current state.</p>`,
     config: "cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100",
-    client: { label: "TypeScript", code: tsPubSub },
     guarantees: `<p>Latest document per key, snapshot cut, then live UPSERT/REMOVE. See <a href="#concepts">Data model</a> and <a href="#guarantees">Guarantees and limits</a>.</p>`,
     scaling: `<p>Add subscribers on the same topic. Use <code>--data-dir</code> if the cache must survive restart. Use a replica for a second host.</p>`,
-    limits: `<p>Volts is not a Redis protocol server. There is no Redis command set, TTL primitive, or Redis cluster mode. Default storage is volatile.</p>`,
+    limits: `<p>Volts is not a Redis protocol server. There is no Redis command set or Redis cluster mode. A publish can set top-level <code>expiration</code> in seconds. Stage every initial <code>ROWS</code> batch, apply <code>UPSERT</code> and <code>REMOVE</code>, and rebuild after a gap. Default storage is volatile.</p>`,
+    client: { label: "TypeScript", code: `const cache = new Map();
+session.onData((msg) => {
+  if (msg.op === "ROWS") for (const row of msg.rows) cache.set(row.key, row);
+  if (msg.op === "SNAPSHOT_END") ready = true;
+  if (msg.op === "UPSERT") cache.set(msg.key, msg);
+  if (msg.op === "REMOVE") cache.delete(msg.key);
+});
+await session.subscribe("live", "sensors");` },
   },
   "use-dashboards": {
     title: "Dashboards and metrics",
@@ -411,7 +418,7 @@ await session.subscribe("desk", "grid", "/status = 'ONLINE'");` },
     topics: `<p>Topic <code>metrics</code> or <code>sensors</code>. Key is device id. Fields are the latest sample.</p>`,
     config: "cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100",
     client: { label: "TypeScript", code: `await session.subscribe("dash", "sensors", "/site = 'hall-a'");
-await session.publish("sensors", "S-1048", { site: "hall-a", value: "21.5" });` },
+await session.publish("sensors", "S-1048", { site: "hall-a", status: "ONLINE", threshold: 120000, value: 21.5 });` },
     guarantees: `<p>Filtered snapshot then live changes. See <a href="#filters">Subscribe with a filter</a> and <a href="#read-path">Read and subscription path</a>.</p>`,
     scaling: `<p>Use conflation for slow dashboards. Broker process counters are on <code>GET /metrics</code>.</p>`,
     limits: `<p>Volts is not a time-series database. History is the retained journal or volatile window, not arbitrary long-range downsampling.</p>`,
@@ -434,7 +441,11 @@ await session.publish("sensors", "S-1048", { site: "hall-a", value: "21.5" });` 
     queue = session.queue("jobs")
     await queue.enqueue("job-1", {"task": "resize"}, producer_id="p1", producer_seq=1)
     jobs = await queue.claim()
-    await jobs[0].complete()` },
+    if not jobs:
+        print("empty claim")
+    else:
+        effects[jobs[0].job_id] = jobs[0].payload
+        await jobs[0].complete()` },
     guarantees: `<p>Named queue delivery is at least once. Complete after the handler's own idempotent effects. See <a href="#queues">Claim work from a queue</a>.</p>`,
     scaling: `<p>Several workers can CLAIM. A restart invalidates prior leases. Inspect <code>GET /admin/v1/queues</code>.</p>`,
     limits: `<p>Named queues need authentication and <code>--data-dir</code>. They cannot combine with <code>--cluster-dir</code>. Replicated handoff is not qualified. In-process <code>WorkQueue</code> is a library API, not a network protocol by itself.</p>`,
@@ -490,7 +501,7 @@ await session.publish("config", "checkout", { enabled: true, ratio: "0.1" });` }
     topics: `<p>Topic per document collection. Key is the document id. Use <code>expectedVersion</code> to reject stale writes.</p>`,
     config: "cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100",
     client: { label: "TypeScript", code: `await session.subscribe("room", "docs");
-await session.publish("docs", "note-1", { text: "hello", versionHint: "1" });` },
+await session.send({ op: "PUBLISH", rid: "edit-1", topic: "docs", key: "note-1", expectedVersion: "1", data: { text: "hello" } });` },
     guarantees: `<p>Per-key last write, snapshot then deltas. See <a href="#guarantees">Guarantees and limits</a>.</p>`,
     scaling: `<p>Filter subscriptions per room. Persist with <code>--data-dir</code> if the room must survive restart.</p>`,
     limits: `<p>Volts does not merge concurrent edits. Last accepted write wins unless the client sends <code>expectedVersion</code> or uses a transaction.</p>`,
@@ -861,7 +872,7 @@ const llms = `# Volts · Developer guide
 
 > Volts is a Rust broker for keyed documents, filtered snapshots and live change streams.
 
-This is the developer guide for Volts v0.1.4, published at https://volts.ethantaubman.com/. The full guide text is at https://volts.ethantaubman.com/llms-full.txt.
+This is the developer guide for product v0.1.4 (35804e91) and the current guide checkout, published at https://volts.ethantaubman.com/. The full guide text is at https://volts.ethantaubman.com/llms-full.txt.
 
 ## Full guide
 

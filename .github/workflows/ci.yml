@@ -319,6 +319,10 @@ jobs:
           node scripts/sync-examples.mjs --check
           node scripts/check-links.mjs
           node scripts/check-guide-claims.mjs
+          node scripts/check-duplicate-json.mjs
+          node scripts/check-guide-revisions.mjs
+          cargo build --locked -p volts-broker --bin volts-broker
+          node scripts/check-guide-p1.mjs
           node scripts/test-website.mjs
       - name: Guide CLI, handshake, SQL, view and viewport checks
         run: |

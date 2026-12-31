@@ -1,0 +1,11 @@
+{
+  "productTag": "v0.1.4",
+  "productCommit": "35804e910f5d6f2bbe5021f55c658555806b98e7",
+  "productExampleCount": 36,
+  "productIntroTask": "orders",
+  "guideExampleCount": 39,
+  "guideIntroTask": "readings",
+  "guideLanguages": ["rust", "typescript", "python", "c", "cpp", "java", "csharp", "javascript"],
+  "nonLauncherClients": ["go", "embed"],
+  "notes": "Product tag and guide checkout are pinned separately. The v0.1.4 catalog uses orders as the introductory task. This guide checkout uses readings and adds query examples for Rust, TypeScript and Python."
+}
