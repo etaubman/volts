@@ -42,7 +42,10 @@ async fn first_reading() -> Result<(), Box<dyn Error>> {
                 {
                     return Err("update differs from the acknowledged reading".into());
                 }
-                println!("UPSERT {key} at {offset} {data}");
+                println!(
+                    "UPSERT {key} at {offset} sensorId={} site={} status={} value={}",
+                    data["sensorId"], data["site"], data["status"], data["value"]
+                );
                 return Ok(());
             }
             Event::Revoked { reason, .. } => return Err(reason.into()),

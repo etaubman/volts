@@ -9,7 +9,7 @@
         "file": "first_reading.rs",
         "title": "Follow a sensor reading",
         "check": "Subscribe from the current head. Match the reading key, published fields and offset in the live update to the acknowledged write.",
-        "output": "ACK rust-… at 1 (APPLIED)\nUPSERT rust-… at 1 {\"filled\":\"0\",\"orderId\":\"rust-…\",\"region\":\"EMEA\",\"sensorId\":\"rust-…\",\"site\":\"hall-a\",\"status\":\"ONLINE\",\"threshold\":10,\"value\":\"0\"}",
+        "output": "ACK rust-… at 1 (APPLIED)\nUPSERT rust-… at 1 sensorId=\"rust-…\" site=\"hall-a\" status=\"ONLINE\" value=\"0\"",
         "notes": [
           "Connect with volts_client::failover and subscribe from Start::Now so the reader begins at the current head.",
           "Publish one hall-a reading, then wait for the matching UPSERT on the same subscription.",
@@ -210,7 +210,7 @@
         "file": "readings.c",
         "title": "Follow a sensor reading",
         "check": "Read a reading through the C API. Copy borrowed fields before the next read and handle live data arriving ahead of its receipt.",
-        "output": "Snapshot {\"op\":\"ROWS\",…}\nLive {\"op\":\"UPSERT\",…,\"offset\":\"2\",…}\nACK 2",
+        "output": "Snapshot row\nLive C-… 2\nACK 2",
         "notes": [
           "Drive the native session with volts_session_publish and volts_session_next.",
           "Copy borrowed frame fields before the next read overwrites them.",
@@ -277,7 +277,7 @@
         "file": "readings.cpp",
         "title": "Follow a sensor reading",
         "check": "Keep the snapshot and live frames in owning C++ objects. Check the update before the session goes out of scope.",
-        "output": "Snapshot {\"op\":\"ROWS\",…}\nLive {\"op\":\"UPSERT\",…,\"offset\":\"2\",…}\nACK 2",
+        "output": "Snapshot row\nLive CPP-… 2\nACK 2",
         "notes": [
           "volts::Session owns the connection and releases it when the object leaves scope.",
           "Keep snapshot and live frames in owning C++ objects before the next read.",

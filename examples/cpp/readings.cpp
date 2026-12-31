@@ -35,7 +35,7 @@ int main() try {
         auto frame = read();
         if (frame.sid != "online") continue;
         if (frame.op == "ROWS") {
-            std::cout << "Snapshot " << frame.json << '\n';
+            std::cout << "Snapshot row\n";
             rows = true;
         }
         complete = frame.op == "SNAPSHOT_END";
@@ -52,7 +52,7 @@ int main() try {
             ack = frame.offset;
         if (frame.op == "UPSERT" && frame.sid == "online" && frame.key == key) {
             live = frame.offset;
-            std::cout << "Live " << frame.json << '\n';
+            std::cout << "Live " << frame.key << " " << frame.offset << '\n';
         }
     }
     if (ack.empty() || live != ack) throw std::runtime_error("Missing or mismatched ACK and live event");

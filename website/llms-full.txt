@@ -362,7 +362,7 @@ JSON LinesCopy
 {"op":"PUBLISH","rid":"seed","topic":"sensors","key":"S-1048","data":{"sensor":"sensor-a","site":"hall-a","status":"ONLINE","qty":120000,"value":"0"}}
 {"op":"ACK","rid":"seed","level":"APPLIED","offset":"1","achieved":"APPLIED"}
 {"op":"SUBSCRIBE","rid":"watch","sid":"screen-1","topic":"sensors","mode":"snapshot_live","where":"/status = 'ONLINE'","delta":false}
-{"op":"ACCEPTED","rid":"watch","sid":"screen-1","epoch":1,"topicId":"orders-fixture","generation":"g1","partitions":[0]}
+{"op":"ACCEPTED","rid":"watch","sid":"screen-1","epoch":1,"topicId":"sensors-1","generation":"g1","partitions":[0]}
 {"op":"SNAPSHOT_BEGIN","sid":"screen-1","epoch":1,"dseq":"1","cut":{"0":"1"}}
 {"op":"ROWS","sid":"screen-1","epoch":1,"dseq":"2","rows":[{"key":"S-1048","version":"1","data":{"sensorId":"S-1048","sensor":"sensor-a","site":"hall-a","status":"ONLINE","qty":120000,"value":"0"}}]}
 {"op":"SNAPSHOT_END","sid":"screen-1","epoch":1,"dseq":"3","cut":{"0":"1"},"count":"1"}
@@ -595,7 +595,7 @@ History. The broker can replay changes after a saved position within its retenti
 
 Reader. Each application owns its cache and its last successfully processed position. A socket can be ahead of both. Persisting a cursor before updating the cache risks skipping work after a restart.
 
-Business system. The application decides what a document represents. A broker receipt proves a messaging outcome. Only the appropriate reading or execution system can confirm a trade.
+Business system. The application decides what a document represents. A broker receipt proves a messaging outcome. Only the application can confirm the business outcome.
 
 Two listeners, one runtime#
 
@@ -1609,7 +1609,7 @@ JSONCopy
 {
   "op":"SUBSCRIBE","rid":"prices-1","sid":"site-9-prices",
   "topic":"guide.config","mode":"latest","conflationMs":100,
-  "conflationKey":["/venue","/sensor"],"conflationMaxKeys":5000
+  "conflationKey":["/site","/sensor"],"conflationMaxKeys":5000
 }
 
 This example assumes the publisher supplies both grouping fields. Distinct records with the same group can replace each other before delivery. Preserve the original record key if that is the identity you need. A latest-only mode without an explicit window defaults to 50 ms. To turn conflation off, omit its fields and request normal snapshot/live delivery.
@@ -1618,7 +1618,7 @@ The broker rejects conflation and explicit lossy policies on td.sensors, td.exec
 
 Timed wire conflation#
 
-Set conflationScope:"replaceable_state" with an optional conflationMs (default 250). The broker batches replaceable UPSERT images on the wire for that subscription or viewport. This is independent of queue-full backpressure coalescing on a slow client. Fills, cancels, rejects and terminal REMOVE frames bypass the open window so safety-critical events still arrive immediately.
+Set conflationScope:"replaceable_state" with an optional conflationMs (default 250). The broker batches replaceable UPSERT images on the wire for that subscription or viewport. This is independent of queue-full backpressure coalescing on a slow client. Terminal REMOVE frames bypass the open window so those events still arrive immediately.
 
 Scroll a sorted viewport#
 
@@ -1897,7 +1897,7 @@ Both sensors share a site and currency.
 
 Count and total
 2 and 4,000
-The measure is reading threshold. Filled units total only 200.
+The measure is reading threshold. A separate unused field is not included in the total.
 
 Minimum, maximum, average
 1,000 / 3,000 / 2,000
@@ -1916,7 +1916,7 @@ Now send this replacement on the same socket and read the view again.
 JSONCopy
 {"op":"PUBLISH","rid":"p3","topic":"sensors","key":"LAB-1","data":{"site":"LON","currency":"GBP","instrument_id":"INS-42","threshold":1500,"value":"200","site":"hall-a","status":"ONLINE"}}
 
-The group should still contain two keys. Its total rises by 500 to 4,500 and its average becomes 2,250. If the count increased, compare the published keys and look for other producers. If the total reflects fills, check that threshold is a top-level JSON integer.
+The group should still contain two keys. Its total rises by 500 to 4,500 and its average becomes 2,250. If the count increased, compare the published keys and look for other producers. If the total looks wrong, check that threshold is a top-level JSON integer.
 
 Understand the mapping#
 
@@ -2047,9 +2047,9 @@ The admin listener reports queue counters. It does not enqueue or claim work. In
 
 Named leased queues#
 
-Declare each queue before start. On an authenticated standalone broker with a data directory, pass --work-queues. --work-queues cannot combine with --cluster-dir. Offer dx_extensions_v1 and dx_queue_v1. Grant write on queue.fills for ENQUEUE and subscribe on the same scope for CLAIM, EXTEND_LEASE, RELEASE and COMPLETE. Replication receipt floors are rejected at admission. Replicated handoff is not qualified.
+Declare each queue before start. On an authenticated standalone broker with a data directory, pass --work-queues. --work-queues cannot combine with --cluster-dir. Offer dx_extensions_v1 and dx_queue_v1. Grant write on queue.jobs for ENQUEUE and subscribe on the same scope for CLAIM, EXTEND_LEASE, RELEASE and COMPLETE. Replication receipt floors are rejected at admission. Replicated handoff is not qualified.
 
-In Python, open session.queue("fills") with dx=True. Claim a delivery, commit the external effect under the job ID, then complete the lease. Delivery is at least once. A restart invalidates prior leases. Another worker can receive the same job with a new token. Renew with delivery.extend(10000). Inspect dead-letter counts at /admin/v1/queues.
+In Python, open session.queue("jobs") with dx=True. Claim a delivery, commit the external effect under the job ID, then complete the lease. Delivery is at least once. A restart invalidates prior leases. Another worker can receive the same job with a new token. Renew with delivery.extend(10000). Inspect dead-letter counts at /admin/v1/queues.
 
 Inspect the broker#
 
@@ -2272,7 +2272,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 
 ~~~text
 ACK rust-… at 1 (APPLIED)
-UPSERT rust-… at 1 {"filled":"0","orderId":"rust-…","region":"EMEA","sensorId":"rust-…","site":"hall-a","status":"ONLINE","threshold":10,"value":"0"}
+UPSERT rust-… at 1 sensorId="rust-…" site="hall-a" status="ONLINE" value="0"
 ~~~
 
 [`examples/rust/first_reading.rs`](https://volts.ethantaubman.com/#examples/rust-readings) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/rust/first_reading.rs)
@@ -2322,7 +2322,10 @@ async fn first_reading() -> Result<(), Box<dyn Error>> {
                 {
                     return Err("update differs from the acknowledged reading".into());
                 }
-                println!("UPSERT {key} at {offset} {data}");
+                println!(
+                    "UPSERT {key} at {offset} sensorId={} site={} status={} value={}",
+                    data["sensorId"], data["site"], data["status"], data["value"]
+                );
                 return Ok(());
             }
             Event::Revoked { reason, .. } => return Err(reason.into()),
@@ -3234,8 +3237,8 @@ Read a reading through the C API. Copy borrowed fields before the next read and 
 Sample output with abbreviated keys and frames on a fresh broker
 
 ~~~text
-Snapshot {"op":"ROWS",…}
-Live {"op":"UPSERT",…,"offset":"2",…}
+Snapshot row
+Live C-… 2
 ACK 2
 ~~~
 
@@ -3293,7 +3296,7 @@ static int sensors(volts_session *session) {
         if (!read_frame(session, &frame)) return 1;
         if (strcmp(frame.sid, "online")) continue;
         if (!strcmp(frame.op, "ROWS")) {
-            printf("Snapshot %s\n", frame.json);
+            printf("Snapshot row\n");
             rows = 1;
         }
         complete = !strcmp(frame.op, "SNAPSHOT_END");
@@ -3312,7 +3315,7 @@ static int sensors(volts_session *session) {
             snprintf(ack, sizeof ack, "%s", frame.offset);
         if (!strcmp(frame.op, "UPSERT") && !strcmp(frame.sid, "online") && !strcmp(frame.key, key)) {
             snprintf(live, sizeof live, "%s", frame.offset);
-            printf("Live %s\n", frame.json);
+            printf("Live %s %s\n", frame.key, frame.offset);
         }
     }
     if (!*ack || strcmp(ack, live)) {
@@ -3733,8 +3736,8 @@ Keep the snapshot and live frames in owning C++ objects. Check the update before
 Sample output with abbreviated keys and frames on a fresh broker
 
 ~~~text
-Snapshot {"op":"ROWS",…}
-Live {"op":"UPSERT",…,"offset":"2",…}
+Snapshot row
+Live CPP-… 2
 ACK 2
 ~~~
 
@@ -3778,7 +3781,7 @@ int main() try {
         auto frame = read();
         if (frame.sid != "online") continue;
         if (frame.op == "ROWS") {
-            std::cout << "Snapshot " << frame.json << '\n';
+            std::cout << "Snapshot row\n";
             rows = true;
         }
         complete = frame.op == "SNAPSHOT_END";
@@ -3795,7 +3798,7 @@ int main() try {
             ack = frame.offset;
         if (frame.op == "UPSERT" && frame.sid == "online" && frame.key == key) {
             live = frame.offset;
-            std::cout << "Live " << frame.json << '\n';
+            std::cout << "Live " << frame.key << " " << frame.offset << '\n';
         }
     }
     if (ack.empty() || live != ack) throw std::runtime_error("Missing or mismatched ACK and live event");
@@ -5586,7 +5589,7 @@ Open Views & Joins and inspect the watermarks and stale flag first. Find S-1048 
 
 05 / 08 Trace a row to its group1920 × 1280   ↗
 
-The three group counts add up to 72. The London group contains 40 sensors and 6,900,000 units of reading threshold. Filled threshold is a separate field.
+The three group counts add up to 72. The London group contains 40 sensors and 6,900,000 units of reading threshold. A separate unused field is not included in that total.
 
 Subscribers#
 
@@ -5663,7 +5666,7 @@ try {
   for(const [sid,where] of Object.entries({
     "all-sensors":"/status = 'ONLINE'", "london":"/site = 'LON'",
     "paris":"/site = 'PAR'", "frankfurt":"/site = 'FRA'", "site":"/site = 'hall-a'",
-    "fills":"/value > 0"})) {
+    "positive":"/value > 0"})) {
     const s=await connect("guide-"+sid);
     send(s,{op:"SUBSCRIBE",rid:"read",sid,topic:"sensors",where,mode:"snapshot_live"});
   }
@@ -5729,6 +5732,7 @@ Run the shell examples from the repository root in a clean development shell. Th
 ShellCopy
 cargo run --locked -p volts-broker --bin volts-broker -- --help
 
+The default topic name and the demo row fields written onto delivered documents are historical. Application examples in this guide pass an explicit topic such as sensors or config.
 The first -- separates Cargo options from broker flags. The broker reads command-line options and environment variables. Its --auth-file accepts a principal list. It is not a general configuration file.
 
 Choose a launch mode#
@@ -6434,7 +6438,7 @@ Bound the number of grouped keys
 
 conflationScope
 String
-replaceable_state enables timed wire conflation (default 250 ms). Critical fills and cancels bypass the window.
+replaceable_state enables timed wire conflation (default 250 ms). Terminal removals bypass the window.
 
 topics
 String array
@@ -6461,7 +6465,7 @@ Read a complete stream#
 These abbreviated frames belong to a single subscription. Select the Playground to inspect the corresponding writes and observe their effect.
 
 JSON LinesCopy
-{"op":"ACCEPTED","rid":"sub","sid":"s1","epoch":1,"topicId":"orders-fixture","generation":"g1","partitions":[0]}
+{"op":"ACCEPTED","rid":"sub","sid":"s1","epoch":1,"topicId":"sensors-1","generation":"g1","partitions":[0]}
 {"op":"SNAPSHOT_BEGIN","sid":"s1","epoch":1,"dseq":"1","cut":{"0":"1"}}
 {"op":"ROWS","sid":"s1","epoch":1,"dseq":"2","rows":[{"key":"S-1048","version":"1","data":{"sensorId":"S-1048","status":"ONLINE","site":"hall-a","value":"0"}}]}
 {"op":"SNAPSHOT_END","sid":"s1","epoch":1,"dseq":"3","cut":{"0":"1"},"count":"1"}
@@ -7033,7 +7037,7 @@ cargo run --locked -p volts-cli --bin volts-cli -- explain \
 cargo run --locked -p volts-cli --bin volts-cli -- query \
   'SELECT site, currency, SUM(threshold) FROM sensors GROUP BY site, currency'
 
-Look for an AggregateScan plan. The query uses quantities 0 through 99, producing one DESK_A and USD group with count 100 and sum_qty 4,950. The sample query parser handles a small set of patterns. For a live topic, use the admin query or view endpoint.
+Look for an AggregateScan plan. The query uses quantities 0 through 99, producing one group with count 100 and sum_qty 4,950. The sample query parser handles a small set of patterns. For a live topic, use the admin query or view endpoint.
 
 Check an export reader#
 
@@ -7098,11 +7102,11 @@ Task guides for v0.1.4. Each guide uses the runnable examples or the commands al
 
 Publish and subscribe#
 
-Run ./examples/run rust readings. The publisher ACK and the subscriber UPSERT share a key and offset. See the Rust example.
+Run ./examples/run rust readings. That program publishes to topic sensors. The publisher ACK and the subscriber UPSERT share a key and offset. See the Rust example.
 
 Live queries#
 
-Offer dx_extensions_v1 and dx_query_v1. Query indexes stay off until --query-indexes points at an operator file. See Views, joins and SQL.
+Offer dx_extensions_v1 and dx_query_v1 and query topic sensors or config. Query indexes stay off until --query-indexes points at an operator file. See Views, joins and SQL.
 
 History and replay#
 
@@ -7138,9 +7142,9 @@ On this pageTask guides
 Guide / Reference
 API reference
 
-This reference lists public v0.1.4 items extracted from source. Each entry has a signature, parameters or defaults, return value, errors and a copy-paste example. Generated inventory: website/data/api-inventory.json.
+This reference lists public v0.1.4 items extracted from source. Each entry has a signature, parameters or defaults, return value, errors and an example. Snippets are compiled or source-checked by scripts/verify-api-examples.mjs. Where a call needs a live session, the entry links to a runnable program under examples/.
 
-457 public items extracted. The drift check fails if source and this inventory diverge.
+457 public items documented. 207 examples compiled or source-checked. 250 entries link to a runnable program.
 
 Broker CLI flags#
 
@@ -7155,7 +7159,7 @@ Returns. Process starts with this setting, or exits if validation fails.
 Errors. Invalid values fail startup.
 
 ExampleCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100
+cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind
 
 --admin-bind
 
@@ -7194,7 +7198,7 @@ Returns. Process starts with this setting, or exits if validation fails.
 Errors. Invalid values fail startup.
 
 ExampleCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data
+cargo run --locked -p volts-broker --bin volts-broker -- --data-dir VALUE
 
 --cluster-dir
 
@@ -7402,7 +7406,7 @@ Returns. Process starts with this setting, or exits if validation fails.
 Errors. Invalid values fail startup.
 
 ExampleCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data --transactions
+cargo run --locked -p volts-broker --bin volts-broker -- --transactions VALUE
 
 --work-queues
 
@@ -7638,7 +7642,7 @@ Returns. A matching reply frame, delivery frames, or ERROR.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"GET","rid":"g1","topic":"sensors","key":"S-1048"}
+{"op":"GET","rid":"r1"}
 
 GET_MANY
 
@@ -7677,7 +7681,7 @@ Returns. A matching reply frame, delivery frames, or ERROR.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"HELLO","rid":"h1","versions":[1],"client":"docs","capabilities":["snapshot","progress"]}
+{"op":"HELLO","rid":"r1"}
 
 MOVE_VIEWPORT
 
@@ -8171,7 +8175,7 @@ Returns. A matching reply frame, delivery frames, or ERROR.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"SUBSCRIBE","rid":"s1","sid":"online","topic":"sensors","mode":"snapshot_live","where":"/status = 'ONLINE'"}
+{"op":"SUBSCRIBE","rid":"s1","sid":"online","topic":"sensors","mode":"snapshot_live"}
 
 SUBSCRIBE_QUERY
 
@@ -8381,7 +8385,7 @@ Returns. WELCOME.extensions entry when the broker accepts the offer.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"HELLO","rid":"h1","versions":[1],"client":"docs","capabilities":["dx_extensions_v1","dx_read_v1"]}
+{"op":"HELLO","rid":"h1","versions":[1],"capabilities":["dx_extensions_v1","dx_extensions_v1"]}
 
 dx_history_v1
 
@@ -8878,8 +8882,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.TradeEvent(...)
+Runnable program: examples/typescript/readings.mts
 
 WindowStats
 
@@ -8891,8 +8894,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.WindowStats(...)
+Runnable program: examples/typescript/readings.mts
 
 allWindowStats
 
@@ -8904,8 +8906,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.allWindowStats(...)
+Runnable program: examples/typescript/readings.mts
 
 windowStats
 
@@ -8917,8 +8918,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.windowStats(...)
+Runnable program: examples/typescript/readings.mts
 
 HEADER_LEN
 
@@ -8930,8 +8930,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.HEADER_LEN(...)
+Runnable program: examples/typescript/readings.mts
 
 MAJOR_VERSION
 
@@ -8943,8 +8942,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.MAJOR_VERSION(...)
+Runnable program: examples/typescript/readings.mts
 
 DecodeResult
 
@@ -8956,8 +8954,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.DecodeResult(...)
+Runnable program: examples/typescript/readings.mts
 
 FrameHeader
 
@@ -8969,8 +8966,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.FrameHeader(...)
+Runnable program: examples/typescript/readings.mts
 
 decodeBinaryFrame
 
@@ -8982,8 +8978,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.decodeBinaryFrame(...)
+Runnable program: examples/typescript/readings.mts
 
 decodeGoldenWelcomePayload
 
@@ -8995,8 +8990,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.decodeGoldenWelcomePayload(...)
+Runnable program: examples/typescript/readings.mts
 
 DeliveryMatch
 
@@ -9008,8 +9002,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.DeliveryMatch(...)
+Runnable program: examples/typescript/readings.mts
 
 DeliveryWaiter
 
@@ -9021,8 +9014,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.DeliveryWaiter(...)
+Runnable program: examples/typescript/readings.mts
 
 DeliveryWaitIndex
 
@@ -9034,8 +9026,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.DeliveryWaitIndex(...)
+Runnable program: examples/typescript/readings.mts
 
 Position
 
@@ -9047,8 +9038,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.Position(...)
+Runnable program: examples/typescript/readings.mts
 
 Row
 
@@ -9060,8 +9050,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.Row(...)
+Runnable program: examples/typescript/readings.mts
 
 ReadOptions
 
@@ -9073,8 +9062,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.ReadOptions(...)
+Runnable program: examples/typescript/readings.mts
 
 Scalar
 
@@ -9086,8 +9074,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.Scalar(...)
+Runnable program: examples/typescript/readings.mts
 
 Expr
 
@@ -9099,8 +9086,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.Expr(...)
+Runnable program: examples/typescript/readings.mts
 
 Params
 
@@ -9112,8 +9098,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.Params(...)
+Runnable program: examples/typescript/readings.mts
 
 Plan
 
@@ -9125,8 +9110,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.Plan(...)
+Runnable program: examples/typescript/readings.mts
 
 Page
 
@@ -9138,8 +9122,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.Page(...)
+Runnable program: examples/typescript/readings.mts
 
 WriteOptions
 
@@ -9151,8 +9134,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.WriteOptions(...)
+Runnable program: examples/typescript/readings.mts
 
 BatchWrite
 
@@ -9164,8 +9146,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.BatchWrite(...)
+Runnable program: examples/typescript/readings.mts
 
 PublishReceipt
 
@@ -9177,8 +9158,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.PublishReceipt(...)
+Runnable program: examples/typescript/readings.mts
 
 EntryOutcome
 
@@ -9190,8 +9170,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.EntryOutcome(...)
+Runnable program: examples/typescript/readings.mts
 
 BatchReceipt
 
@@ -9203,8 +9182,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.BatchReceipt(...)
+Runnable program: examples/typescript/readings.mts
 
 TransactionEntry
 
@@ -9216,8 +9194,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.TransactionEntry(...)
+Runnable program: examples/typescript/readings.mts
 
 TransactionOptions
 
@@ -9229,8 +9206,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.TransactionOptions(...)
+Runnable program: examples/typescript/readings.mts
 
 TransactionResult
 
@@ -9242,8 +9218,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.TransactionResult(...)
+Runnable program: examples/typescript/readings.mts
 
 WriteError
 
@@ -9255,8 +9230,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.WriteError(...)
+Runnable program: examples/typescript/readings.mts
 
 UInt64
 
@@ -9268,8 +9242,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.UInt64(...)
+Runnable program: examples/typescript/readings.mts
 
 u64
 
@@ -9281,8 +9254,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.u64(...)
+Runnable program: examples/typescript/readings.mts
 
 FixedDecimal
 
@@ -9294,8 +9266,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.FixedDecimal(...)
+Runnable program: examples/typescript/readings.mts
 
 fixedDecimal
 
@@ -9307,8 +9278,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.fixedDecimal(...)
+Runnable program: examples/typescript/readings.mts
 
 CheckedPosition
 
@@ -9320,8 +9290,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.CheckedPosition(...)
+Runnable program: examples/typescript/readings.mts
 
 CheckedRow
 
@@ -9333,8 +9302,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.CheckedRow(...)
+Runnable program: examples/typescript/readings.mts
 
 int
 
@@ -9346,8 +9314,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.int(...)
+Runnable program: examples/typescript/readings.mts
 
 eq
 
@@ -9359,8 +9326,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.eq(...)
+Runnable program: examples/typescript/readings.mts
 
 lt
 
@@ -9372,8 +9338,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.lt(...)
+Runnable program: examples/typescript/readings.mts
 
 lte
 
@@ -9385,8 +9350,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.lte(...)
+Runnable program: examples/typescript/readings.mts
 
 gt
 
@@ -9398,8 +9362,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.gt(...)
+Runnable program: examples/typescript/readings.mts
 
 gte
 
@@ -9411,8 +9374,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.gte(...)
+Runnable program: examples/typescript/readings.mts
 
 and
 
@@ -9424,8 +9386,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.and(...)
+Runnable program: examples/typescript/readings.mts
 
 or
 
@@ -9437,8 +9398,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.or(...)
+Runnable program: examples/typescript/readings.mts
 
 not
 
@@ -9450,8 +9410,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.not(...)
+Runnable program: examples/typescript/readings.mts
 
 Client
 
@@ -9463,8 +9422,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.Client(...)
+Runnable program: examples/typescript/readings.mts
 
 Topic
 
@@ -9476,8 +9434,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.Topic(...)
+Runnable program: examples/typescript/readings.mts
 
 Query
 
@@ -9489,8 +9446,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.Query(...)
+Runnable program: examples/typescript/readings.mts
 
 CollectionState
 
@@ -9502,8 +9458,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.CollectionState(...)
+Runnable program: examples/typescript/readings.mts
 
 LiveCollection
 
@@ -9515,8 +9470,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.LiveCollection(...)
+Runnable program: examples/typescript/readings.mts
 
 ChangeOptions
 
@@ -9528,8 +9482,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.ChangeOptions(...)
+Runnable program: examples/typescript/readings.mts
 
 ChangeBatch
 
@@ -9541,8 +9494,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.ChangeBatch(...)
+Runnable program: examples/typescript/readings.mts
 
 ChangeImage
 
@@ -9554,8 +9506,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.ChangeImage(...)
+Runnable program: examples/typescript/readings.mts
 
 JoinOptions
 
@@ -9567,8 +9518,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.JoinOptions(...)
+Runnable program: examples/typescript/readings.mts
 
 EventWindowOptions
 
@@ -9580,8 +9530,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.EventWindowOptions(...)
+Runnable program: examples/typescript/readings.mts
 
 AggregateOptions
 
@@ -9593,8 +9542,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.AggregateOptions(...)
+Runnable program: examples/typescript/readings.mts
 
 QueryView
 
@@ -9606,8 +9554,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.QueryView(...)
+Runnable program: examples/typescript/readings.mts
 
 QueryStore
 
@@ -9619,8 +9566,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.QueryStore(...)
+Runnable program: examples/typescript/readings.mts
 
 CallOptions
 
@@ -9632,8 +9578,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.CallOptions(...)
+Runnable program: examples/typescript/readings.mts
 
 RequestHandler
 
@@ -9645,8 +9590,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.RequestHandler(...)
+Runnable program: examples/typescript/readings.mts
 
 FeedState
 
@@ -9658,8 +9602,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.FeedState(...)
+Runnable program: examples/typescript/readings.mts
 
 LinkHealth
 
@@ -9671,8 +9614,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.LinkHealth(...)
+Runnable program: examples/typescript/readings.mts
 
 evaluateHealth
 
@@ -9684,8 +9626,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.evaluateHealth(...)
+Runnable program: examples/typescript/readings.mts
 
 VisibleRange
 
@@ -9697,8 +9638,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.VisibleRange(...)
+Runnable program: examples/typescript/readings.mts
 
 viewport
 
@@ -9710,8 +9650,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.viewport(...)
+Runnable program: examples/typescript/readings.mts
 
 viewportController
 
@@ -9723,8 +9662,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.viewportController(...)
+Runnable program: examples/typescript/readings.mts
 
 sortPlan
 
@@ -9736,8 +9674,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.sortPlan(...)
+Runnable program: examples/typescript/readings.mts
 
 tableOptions
 
@@ -9749,8 +9686,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.tableOptions(...)
+Runnable program: examples/typescript/readings.mts
 
 GridApi
 
@@ -9762,8 +9698,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.GridApi(...)
+Runnable program: examples/typescript/readings.mts
 
 rowId
 
@@ -9775,8 +9710,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.rowId(...)
+Runnable program: examples/typescript/readings.mts
 
 connectGrid
 
@@ -9788,8 +9722,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.connectGrid(...)
+Runnable program: examples/typescript/readings.mts
 
 AppliedOffsetSet
 
@@ -9801,8 +9734,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.AppliedOffsetSet(...)
+Runnable program: examples/typescript/readings.mts
 
 parseFrame
 
@@ -9814,8 +9746,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.parseFrame(...)
+Runnable program: examples/typescript/readings.mts
 
 asBigInt
 
@@ -9827,8 +9758,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.asBigInt(...)
+Runnable program: examples/typescript/readings.mts
 
 ReducerStats
 
@@ -9840,8 +9770,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.ReducerStats(...)
+Runnable program: examples/typescript/readings.mts
 
 AuthoritativeStore
 
@@ -9853,8 +9782,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.AuthoritativeStore(...)
+Runnable program: examples/typescript/readings.mts
 
 InspectorRing
 
@@ -9866,8 +9794,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.InspectorRing(...)
+Runnable program: examples/typescript/readings.mts
 
 HelloOptions
 
@@ -9879,8 +9806,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.HelloOptions(...)
+Runnable program: examples/typescript/readings.mts
 
 SessionOptions
 
@@ -9892,8 +9818,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.SessionOptions(...)
+Runnable program: examples/typescript/readings.mts
 
 VoltsError
 
@@ -9905,8 +9830,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.VoltsError(...)
+Runnable program: examples/typescript/readings.mts
 
 VoltsSession
 
@@ -9918,8 +9842,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.VoltsSession(...)
+Runnable program: examples/typescript/readings.mts
 
 SnapshotEpoch
 
@@ -9931,8 +9854,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.SnapshotEpoch(...)
+Runnable program: examples/typescript/readings.mts
 
 sql
 
@@ -9944,8 +9866,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.sql(...)
+Runnable program: examples/typescript/readings.mts
 
 WireOp
 
@@ -9957,8 +9878,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.WireOp(...)
+Runnable program: examples/typescript/readings.mts
 
 ReceiptAchieved
 
@@ -9970,8 +9890,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.ReceiptAchieved(...)
+Runnable program: examples/typescript/readings.mts
 
 WireMessage
 
@@ -9983,8 +9902,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.WireMessage(...)
+Runnable program: examples/typescript/readings.mts
 
 WireRow
 
@@ -9996,8 +9914,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.WireRow(...)
+Runnable program: examples/typescript/readings.mts
 
 SUBPROTOCOL
 
@@ -10009,8 +9926,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.SUBPROTOCOL(...)
+Runnable program: examples/typescript/readings.mts
 
 RepairRequest
 
@@ -10022,8 +9938,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.RepairRequest(...)
+Runnable program: examples/typescript/readings.mts
 
 VersionedReducerOptions
 
@@ -10035,8 +9950,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.VersionedReducerOptions(...)
+Runnable program: examples/typescript/readings.mts
 
 VersionedReducerStats
 
@@ -10048,8 +9962,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.VersionedReducerStats(...)
+Runnable program: examples/typescript/readings.mts
 
 DEFAULT_MAX_PENDING_BYTES
 
@@ -10061,8 +9974,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.DEFAULT_MAX_PENDING_BYTES(...)
+Runnable program: examples/typescript/readings.mts
 
 VersionedSnapshotEpoch
 
@@ -10074,8 +9986,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.VersionedSnapshotEpoch(...)
+Runnable program: examples/typescript/readings.mts
 
 SDK types#
 
@@ -10090,7 +10001,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-client.PublishAck(...)
+let ack: PublishAck = client.publish("sensors", "S-1048", json!({"status":"ONLINE"})).await?;
 
 FailoverConfig
 
@@ -10103,7 +10014,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-client.FailoverConfig(...)
+let config = FailoverConfig::new(["ws://127.0.0.1:9000/v1/ws"]);
 
 WriteOutcome
 
@@ -10116,7 +10027,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-client.WriteOutcome(...)
+let outcome = client.next_outcome(Duration::from_secs(1)).await?;
 
 FailoverClient
 
@@ -10129,7 +10040,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-client.FailoverClient(...)
+let mut client = FailoverClient::connect(FailoverConfig::new(["ws://127.0.0.1:9000/v1/ws"])).await?;
 
 ClientError
 
@@ -10142,7 +10053,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-client.ClientError(...)
+match client.publish("sensors", "S-1048", json!({})).await { Err(ClientError::Rejected(frame)) => println!("{frame}"), other => println!("{other:?}") }
 
 Event
 
@@ -10155,7 +10066,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-client.Event(...)
+if let Some(Event::Upsert { key, offset, .. }) = client.next_event(Duration::from_secs(1)).await? { println!("{key} {offset}"); }
 
 Start
 
@@ -10168,7 +10079,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-client.Start(...)
+client.subscribe("online", "sensors", None, Start::Now).await?
 
 Position
 
@@ -10181,7 +10092,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-client.Position(...)
+let position = Position { topic: "sensors".into(), generation: "g1".into(), offset: 1 };
 
 Row
 
@@ -10194,7 +10105,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-client.Row(...)
+let row: Row = topic.get("S-1048").await?.value.expect("row");
 
 Read
 
@@ -10207,7 +10118,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-client.Read(...)
+let read = topic.get("S-1048").await?;
 
 Topic
 
@@ -10220,7 +10131,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-client.Topic(...)
+let mut topic = client.topic("sensors");
 
 Position
 
@@ -10232,8 +10143,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-await session.Position(...)
+Runnable program: examples/python/readings.py
 
 Row
 
@@ -10245,8 +10155,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-await session.Row(...)
+Runnable program: examples/python/readings.py
 
 Read
 
@@ -10258,8 +10167,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-await session.Read(...)
+Runnable program: examples/python/readings.py
 
 Topic
 
@@ -10271,8 +10179,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-await session.Topic(...)
+Runnable program: examples/python/readings.py
 
 Delivery
 
@@ -10284,8 +10191,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-await session.Delivery(...)
+Runnable program: examples/python/readings.py
 
 JobQueue
 
@@ -10297,8 +10203,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-await session.JobQueue(...)
+Runnable program: examples/python/readings.py
 
 VoltsError
 
@@ -10310,8 +10215,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-await session.VoltsError(...)
+Runnable program: examples/python/readings.py
 
 VoltsSessionError
 
@@ -10323,8 +10227,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-await session.VoltsSessionError(...)
+Runnable program: examples/python/readings.py
 
 VoltsTimeoutError
 
@@ -10336,8 +10239,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-await session.VoltsTimeoutError(...)
+Runnable program: examples/python/readings.py
 
 VoltsDisconnectError
 
@@ -10349,8 +10251,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-await session.VoltsDisconnectError(...)
+Runnable program: examples/python/readings.py
 
 _PendingRequest
 
@@ -10362,8 +10263,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-await session._PendingRequest(...)
+Runnable program: examples/python/readings.py
 
 _Snapshot
 
@@ -10375,8 +10275,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-await session._Snapshot(...)
+Runnable program: examples/python/readings.py
 
 _SnapshotSink
 
@@ -10388,8 +10287,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-await session._SnapshotSink(...)
+Runnable program: examples/python/readings.py
 
 VoltsSession
 
@@ -10401,8 +10299,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-await session.VoltsSession(...)
+Runnable program: examples/python/readings.py
 
 _DropAck
 
@@ -10414,8 +10311,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-await session._DropAck(...)
+Runnable program: examples/python/readings.py
 
 VoltsTestBroker
 
@@ -10427,8 +10323,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-await session.VoltsTestBroker(...)
+Runnable program: examples/python/readings.py
 
 SDK methods#
 
@@ -10443,7 +10338,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-client.decode_golden_payload(...)
+volts_client::decode_golden_payload()?
 
 new
 
@@ -10456,7 +10351,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-client.new(...)
+FailoverConfig::new(["ws://127.0.0.1:9000/v1/ws"])
 
 with_token
 
@@ -10469,7 +10364,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-client.with_token(...)
+FailoverConfig::new(["ws://127.0.0.1:9000/v1/ws"]).with_token("token")
 
 connect
 
@@ -10482,7 +10377,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-client.connect(...)
+FailoverClient::connect(FailoverConfig::new(["ws://127.0.0.1:9000/v1/ws"])).await?
 
 connect_dx
 
@@ -10495,7 +10390,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-client.connect_dx(...)
+FailoverClient::connect_dx(FailoverConfig::new(["ws://127.0.0.1:9000/v1/ws"])).await?
 
 supports
 
@@ -10508,7 +10403,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-client.supports(...)
+client.supports("snapshot")
 
 topic
 
@@ -10521,7 +10416,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-client.topic(...)
+client.topic("sensors")
 
 read_request
 
@@ -10534,7 +10429,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-client.read_request(...)
+client.read_request(json!({"op":"GET","rid":"g1","topic":"sensors","key":"S-1048"})).await?
 
 leader
 
@@ -10547,7 +10442,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-client.leader(...)
+client.leader()
 
 epoch
 
@@ -10560,7 +10455,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-client.epoch(...)
+client.epoch()
 
 producer_id
 
@@ -10573,7 +10468,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-client.producer_id(...)
+client.producer_id()
 
 delivered
 
@@ -10586,7 +10481,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-client.delivered(...)
+client.delivered("online")
 
 subscribe
 
@@ -10599,7 +10494,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-client.subscribe(...)
+client.subscribe("online", "sensors", Some("/status = 'ONLINE'"), Start::Now).await?
 
 publish
 
@@ -10612,7 +10507,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-client.publish(...)
+client.publish("sensors", "S-1048", json!({"status":"ONLINE","value":"0"})).await?
 
 delete
 
@@ -10625,7 +10520,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-client.delete(...)
+client.delete("sensors", "S-1048").await?
 
 next_event
 
@@ -10638,7 +10533,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-client.next_event(...)
+client.next_event(Duration::from_secs(1)).await?
 
 submit
 
@@ -10651,7 +10546,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-client.submit(...)
+client.submit("sensors", "S-1048", json!({"status":"ONLINE"})).await?
 
 submit_delete
 
@@ -10664,7 +10559,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-client.submit_delete(...)
+client.submit_delete("sensors", "S-1048").await?
 
 submit_many
 
@@ -10677,7 +10572,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-client.submit_many(...)
+client.submit_many(vec![("sensors", "S-1048", json!({"status":"ONLINE"}))]).await?
 
 submit_many_delete
 
@@ -10690,7 +10585,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-client.submit_many_delete(...)
+client.submit_many_delete(vec![("sensors", "S-1048")]).await?
 
 next_outcome
 
@@ -10703,7 +10598,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-client.next_outcome(...)
+client.next_outcome(Duration::from_secs(1)).await?
 
 outstanding
 
@@ -10716,7 +10611,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-client.outstanding(...)
+client.outstanding()
 
 abandon_outstanding
 
@@ -10729,7 +10624,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-client.abandon_outstanding(...)
+client.abandon_outstanding()
 
 get
 
@@ -10742,7 +10637,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-client.get(...)
+client.topic("sensors").get("S-1048").await?
 
 get_after
 
@@ -10755,7 +10650,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-client.get_after(...)
+topic.get_after("S-1048", None).await?
 
 get_many
 
@@ -10768,7 +10663,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-client.get_many(...)
+topic.get_many(&["S-1048"]).await?
 
 count
 
@@ -10781,7 +10676,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-client.count(...)
+topic.count(None, json!({})).await?
 
 describe
 
@@ -10794,7 +10689,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-client.describe(...)
+topic.describe().await?
 
 explain
 
@@ -10807,7 +10702,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-client.explain(...)
+topic.explain(json!({}), json!({})).await?
 
 query
 
@@ -10820,7 +10715,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-client.query(...)
+topic.query(json!({}), json!({}), 10, |_page| true).await?
 
 query_into
 
@@ -10833,7 +10728,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-client.query_into(...)
+topic.query_into(json!({}), json!({}), 10, tx).await?
 
 as_of
 
@@ -10846,7 +10741,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-client.as_of(...)
+topic.as_of(&position, json!({}), json!({}), 10, |_page| true).await?
 
 register
 
@@ -10858,8 +10753,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.register(...)
+Runnable program: examples/typescript/readings.mts
 
 prior
 
@@ -10871,8 +10765,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.prior(...)
+Runnable program: examples/typescript/readings.mts
 
 dispatch
 
@@ -10884,8 +10777,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.dispatch(...)
+Runnable program: examples/typescript/readings.mts
 
 fail
 
@@ -10897,8 +10789,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.fail(...)
+Runnable program: examples/typescript/readings.mts
 
 super
 
@@ -10910,8 +10801,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.super(...)
+Runnable program: examples/typescript/readings.mts
 
 object
 
@@ -10923,8 +10813,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.object(...)
+Runnable program: examples/typescript/readings.mts
 
 supports
 
@@ -10936,8 +10825,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.supports(...)
+Runnable program: examples/typescript/readings.mts
 
 request
 
@@ -10949,8 +10837,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.request(...)
+Runnable program: examples/typescript/readings.mts
 
 serve
 
@@ -10962,8 +10849,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.serve(...)
+Runnable program: examples/typescript/readings.mts
 
 cancel
 
@@ -10975,8 +10861,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.cancel(...)
+Runnable program: examples/typescript/readings.mts
 
 close
 
@@ -10988,8 +10873,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.close(...)
+Runnable program: examples/typescript/readings.mts
 
 u64
 
@@ -11001,8 +10885,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.u64(...)
+Runnable program: examples/typescript/readings.mts
 
 get
 
@@ -11015,7 +10898,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-session.get(...)
+await topic.get("S-1048");
 
 getMany
 
@@ -11027,8 +10910,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.getMany(...)
+Runnable program: examples/typescript/readings.mts
 
 count
 
@@ -11040,8 +10922,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.count(...)
+Runnable program: examples/typescript/readings.mts
 
 describe
 
@@ -11053,8 +10934,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.describe(...)
+Runnable program: examples/typescript/readings.mts
 
 position
 
@@ -11066,8 +10946,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.position(...)
+Runnable program: examples/typescript/readings.mts
 
 query
 
@@ -11080,7 +10959,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-session.query(...)
+topic.query()
 
 insert
 
@@ -11092,8 +10971,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.insert(...)
+Runnable program: examples/typescript/readings.mts
 
 compareAndSet
 
@@ -11105,8 +10983,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.compareAndSet(...)
+Runnable program: examples/typescript/readings.mts
 
 put
 
@@ -11118,8 +10995,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.put(...)
+Runnable program: examples/typescript/readings.mts
 
 delete
 
@@ -11131,8 +11007,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.delete(...)
+Runnable program: examples/typescript/readings.mts
 
 batch
 
@@ -11144,8 +11019,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.batch(...)
+Runnable program: examples/typescript/readings.mts
 
 catch
 
@@ -11157,8 +11031,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.catch(...)
+Runnable program: examples/typescript/readings.mts
 
 transact
 
@@ -11170,8 +11043,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.transact(...)
+Runnable program: examples/typescript/readings.mts
 
 changeBatches
 
@@ -11183,8 +11055,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.changeBatches(...)
+Runnable program: examples/typescript/readings.mts
 
 window
 
@@ -11196,8 +11067,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.window(...)
+Runnable program: examples/typescript/readings.mts
 
 aggregate
 
@@ -11209,8 +11079,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.aggregate(...)
+Runnable program: examples/typescript/readings.mts
 
 watch
 
@@ -11222,8 +11091,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.watch(...)
+Runnable program: examples/typescript/readings.mts
 
 describePlan
 
@@ -11235,8 +11103,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.describePlan(...)
+Runnable program: examples/typescript/readings.mts
 
 where
 
@@ -11248,8 +11115,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.where(...)
+Runnable program: examples/typescript/readings.mts
 
 orderBy
 
@@ -11262,7 +11128,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-session.orderBy(...)
+topic.query().orderBy("value", "desc").limit(20)
 
 bind
 
@@ -11274,8 +11140,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.bind(...)
+Runnable program: examples/typescript/readings.mts
 
 limit
 
@@ -11288,7 +11153,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-session.limit(...)
+topic.query().limit(20)
 
 explain
 
@@ -11300,8 +11165,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.explain(...)
+Runnable program: examples/typescript/readings.mts
 
 BigInt
 
@@ -11313,8 +11177,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.BigInt(...)
+Runnable program: examples/typescript/readings.mts
 
 start
 
@@ -11326,8 +11189,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.start(...)
+Runnable program: examples/typescript/readings.mts
 
 touch
 
@@ -11339,8 +11201,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.touch(...)
+Runnable program: examples/typescript/readings.mts
 
 replace
 
@@ -11352,8 +11213,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.replace(...)
+Runnable program: examples/typescript/readings.mts
 
 move
 
@@ -11365,8 +11225,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.move(...)
+Runnable program: examples/typescript/readings.mts
 
 queue
 
@@ -11378,8 +11237,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.queue(...)
+Runnable program: examples/typescript/readings.mts
 
 detach
 
@@ -11391,8 +11249,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.detach(...)
+Runnable program: examples/typescript/readings.mts
 
 disconnect
 
@@ -11404,8 +11261,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.disconnect(...)
+Runnable program: examples/typescript/readings.mts
 
 finish
 
@@ -11417,8 +11273,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.finish(...)
+Runnable program: examples/typescript/readings.mts
 
 resolve
 
@@ -11430,8 +11285,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.resolve(...)
+Runnable program: examples/typescript/readings.mts
 
 clearTimeout
 
@@ -11443,8 +11297,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.clearTimeout(...)
+Runnable program: examples/typescript/readings.mts
 
 schedule
 
@@ -11456,8 +11309,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.schedule(...)
+Runnable program: examples/typescript/readings.mts
 
 setGridOption
 
@@ -11469,8 +11321,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.setGridOption(...)
+Runnable program: examples/typescript/readings.mts
 
 applyTransactionAsync
 
@@ -11482,8 +11333,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.applyTransactionAsync(...)
+Runnable program: examples/typescript/readings.mts
 
 flushAsyncTransactions
 
@@ -11495,8 +11345,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.flushAsyncTransactions(...)
+Runnable program: examples/typescript/readings.mts
 
 refresh
 
@@ -11508,8 +11357,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.refresh(...)
+Runnable program: examples/typescript/readings.mts
 
 has
 
@@ -11521,8 +11369,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.has(...)
+Runnable program: examples/typescript/readings.mts
 
 partitionId
 
@@ -11534,8 +11381,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.partitionId(...)
+Runnable program: examples/typescript/readings.mts
 
 add
 
@@ -11547,8 +11393,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.add(...)
+Runnable program: examples/typescript/readings.mts
 
 absorbSparse
 
@@ -11560,8 +11405,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.absorbSparse(...)
+Runnable program: examples/typescript/readings.mts
 
 clear
 
@@ -11573,8 +11417,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.clear(...)
+Runnable program: examples/typescript/readings.mts
 
 forEach
 
@@ -11586,8 +11429,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.forEach(...)
+Runnable program: examples/typescript/readings.mts
 
 keys
 
@@ -11599,8 +11441,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.keys(...)
+Runnable program: examples/typescript/readings.mts
 
 values
 
@@ -11612,8 +11453,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.values(...)
+Runnable program: examples/typescript/readings.mts
 
 entries
 
@@ -11625,8 +11465,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.entries(...)
+Runnable program: examples/typescript/readings.mts
 
 subscription
 
@@ -11638,8 +11477,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.subscription(...)
+Runnable program: examples/typescript/readings.mts
 
 ingest
 
@@ -11651,8 +11489,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.ingest(...)
+Runnable program: examples/typescript/readings.mts
 
 getStats
 
@@ -11664,8 +11501,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.getStats(...)
+Runnable program: examples/typescript/readings.mts
 
 push
 
@@ -11677,8 +11513,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.push(...)
+Runnable program: examples/typescript/readings.mts
 
 freeze
 
@@ -11690,8 +11525,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.freeze(...)
+Runnable program: examples/typescript/readings.mts
 
 onDisconnect
 
@@ -11703,8 +11537,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.onDisconnect(...)
+Runnable program: examples/typescript/readings.mts
 
 open
 
@@ -11717,7 +11550,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-session.open(...)
+await session.open();
 
 publish
 
@@ -11730,7 +11563,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-session.publish(...)
+await session.publish("sensors", "S-1048", { status: "ONLINE", value: "0" });
 
 subscribe
 
@@ -11743,7 +11576,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-session.subscribe(...)
+await session.subscribe("online", "sensors", "/status = 'ONLINE'");
 
 unsubscribe
 
@@ -11756,7 +11589,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-session.unsubscribe(...)
+await session.unsubscribe("online", 1);
 
 send
 
@@ -11768,8 +11601,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.send(...)
+Runnable program: examples/typescript/readings.mts
 
 sendBatch
 
@@ -11781,8 +11613,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.sendBatch(...)
+Runnable program: examples/typescript/readings.mts
 
 waitFor
 
@@ -11794,8 +11625,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.waitFor(...)
+Runnable program: examples/typescript/readings.mts
 
 waitForDelivery
 
@@ -11807,8 +11637,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.waitForDelivery(...)
+Runnable program: examples/typescript/readings.mts
 
 onData
 
@@ -11820,8 +11649,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.onData(...)
+Runnable program: examples/typescript/readings.mts
 
 acceptsEpoch
 
@@ -11833,8 +11661,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.acceptsEpoch(...)
+Runnable program: examples/typescript/readings.mts
 
 apply
 
@@ -11846,8 +11673,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.apply(...)
+Runnable program: examples/typescript/readings.mts
 
 isComplete
 
@@ -11859,8 +11685,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.isComplete(...)
+Runnable program: examples/typescript/readings.mts
 
 snapshotCut
 
@@ -11872,8 +11697,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.snapshotCut(...)
+Runnable program: examples/typescript/readings.mts
 
 expect
 
@@ -11885,8 +11709,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.expect(...)
+Runnable program: examples/typescript/readings.mts
 
 isPaused
 
@@ -11898,8 +11721,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.isPaused(...)
+Runnable program: examples/typescript/readings.mts
 
 pendingCount
 
@@ -11911,8 +11733,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.pendingCount(...)
+Runnable program: examples/typescript/readings.mts
 
 needsResync
 
@@ -11924,8 +11745,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.needsResync(...)
+Runnable program: examples/typescript/readings.mts
 
 stats
 
@@ -11937,8 +11757,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.stats(...)
+Runnable program: examples/typescript/readings.mts
 
 wire
 
@@ -11950,8 +11769,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-await session.wire(...)
+Runnable program: examples/python/readings.py
 
 get
 
@@ -11963,8 +11781,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-await session.get(...)
+Runnable program: examples/python/readings.py
 
 get_many
 
@@ -11976,8 +11793,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-await session.get_many(...)
+Runnable program: examples/python/readings.py
 
 count
 
@@ -11989,8 +11805,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-await session.count(...)
+Runnable program: examples/python/readings.py
 
 describe
 
@@ -12002,8 +11817,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-await session.describe(...)
+Runnable program: examples/python/readings.py
 
 explain
 
@@ -12015,8 +11829,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-await session.explain(...)
+Runnable program: examples/python/readings.py
 
 pages
 
@@ -12028,8 +11841,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-await session.pages(...)
+Runnable program: examples/python/readings.py
 
 as_of
 
@@ -12041,8 +11853,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-await session.as_of(...)
+Runnable program: examples/python/readings.py
 
 as_of_time
 
@@ -12054,8 +11865,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-await session.as_of_time(...)
+Runnable program: examples/python/readings.py
 
 fixed_decimal
 
@@ -12067,8 +11877,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-await session.fixed_decimal(...)
+Runnable program: examples/python/readings.py
 
 _uint
 
@@ -12080,8 +11889,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-await session._uint(...)
+Runnable program: examples/python/readings.py
 
 _document
 
@@ -12093,8 +11901,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-await session._document(...)
+Runnable program: examples/python/readings.py
 
 complete
 
@@ -12106,8 +11913,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-await session.complete(...)
+Runnable program: examples/python/readings.py
 
 release
 
@@ -12119,8 +11925,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-await session.release(...)
+Runnable program: examples/python/readings.py
 
 extend
 
@@ -12132,8 +11937,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-await session.extend(...)
+Runnable program: examples/python/readings.py
 
 enqueue
 
@@ -12145,8 +11949,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-await session.enqueue(...)
+Runnable program: examples/python/readings.py
 
 claim
 
@@ -12158,8 +11961,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-await session.claim(...)
+Runnable program: examples/python/readings.py
 
 work
 
@@ -12171,8 +11973,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-await session.work(...)
+Runnable program: examples/python/readings.py
 
 _bound
 
@@ -12184,8 +11985,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-await session._bound(...)
+Runnable program: examples/python/readings.py
 
 _text
 
@@ -12197,8 +11997,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-await session._text(...)
+Runnable program: examples/python/readings.py
 
 open
 
@@ -12211,7 +12010,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-await session.open(...)
+await session.open()
 
 reconnect
 
@@ -12223,8 +12022,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-await session.reconnect(...)
+Runnable program: examples/python/readings.py
 
 subscribe_sow
 
@@ -12237,7 +12035,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-await session.subscribe_sow(...)
+await session.subscribe_sow("online", "sensors", where="/status = 'ONLINE'")
 
 subscribe_sow_sink
 
@@ -12249,8 +12047,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-await session.subscribe_sow_sink(...)
+Runnable program: examples/python/readings.py
 
 unsubscribe
 
@@ -12263,7 +12060,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-await session.unsubscribe(...)
+await session.unsubscribe("online")
 
 supports
 
@@ -12276,7 +12073,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-await session.supports(...)
+session.supports("snapshot")
 
 queue
 
@@ -12288,8 +12085,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-await session.queue(...)
+Runnable program: examples/python/readings.py
 
 topic
 
@@ -12302,7 +12098,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-await session.topic(...)
+session.topic("sensors")
 
 publish
 
@@ -12315,7 +12111,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-await session.publish(...)
+await session.publish("S-1048", {"status": "ONLINE", "value": "0"}, topic="sensors")
 
 receive
 
@@ -12328,7 +12124,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-await session.receive(...)
+await session.receive()
 
 on_data
 
@@ -12340,8 +12136,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-await session.on_data(...)
+Runnable program: examples/python/readings.py
 
 close
 
@@ -12354,7 +12149,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-await session.close(...)
+await session.close()
 
 smoke
 
@@ -12366,8 +12161,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-await session.smoke(...)
+Runnable program: examples/python/readings.py
 
 encode_frame
 
@@ -12379,8 +12173,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-await session.encode_frame(...)
+Runnable program: examples/python/readings.py
 
 run_live_smoke
 
@@ -12392,8 +12185,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-await session.run_live_smoke(...)
+Runnable program: examples/python/readings.py
 
 endpoint
 
@@ -12405,8 +12197,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-await session.endpoint(...)
+Runnable program: examples/python/readings.py
 
 directory
 
@@ -12418,8 +12209,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-await session.directory(...)
+Runnable program: examples/python/readings.py
 
 copy_storage
 
@@ -12431,8 +12221,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-await session.copy_storage(...)
+Runnable program: examples/python/readings.py
 
 restart
 
@@ -12444,8 +12233,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-await session.restart(...)
+Runnable program: examples/python/readings.py
 
 client
 
@@ -12457,8 +12245,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-await session.client(...)
+Runnable program: examples/python/readings.py
 
 drop_ack
 
@@ -12470,8 +12257,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-await session.drop_ack(...)
+Runnable program: examples/python/readings.py
 
 seed
 
@@ -12483,8 +12269,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-await session.seed(...)
+Runnable program: examples/python/readings.py
 
 assert_state
 
@@ -12496,8 +12281,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-await session.assert_state(...)
+Runnable program: examples/python/readings.py
 
 wait_for_cut
 
@@ -12509,8 +12293,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-await session.wait_for_cut(...)
+Runnable program: examples/python/readings.py
 
 _ports
 
@@ -12522,8 +12305,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-await session._ports(...)
+Runnable program: examples/python/readings.py
 
 volts_session_supports
 
@@ -12535,8 +12317,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-volts_session_supports(...)
+Runnable program: examples/c/readings.c
 
 volts_session_get
 
@@ -12549,7 +12330,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-volts_session_get(...)
+volts_session_get(session, "g1", "sensors", "S-1048");
 
 volts_session_read
 
@@ -12561,8 +12342,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-volts_session_read(...)
+Runnable program: examples/c/readings.c
 
 volts_session_close
 
@@ -12574,8 +12354,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-volts_session_close(...)
+Runnable program: examples/c/readings.c
 
 volts_session_subscribe
 
@@ -12588,7 +12367,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-volts_session_subscribe(...)
+volts_session_subscribe(session, "sub", "online", "sensors", "/status = 'ONLINE'");
 
 volts_session_publish
 
@@ -12601,7 +12380,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-volts_session_publish(...)
+volts_session_publish(session, "update", "sensors", "S-1048", "{\"status\":\"ONLINE\"}");
 
 volts_session_publish_batch
 
@@ -12613,8 +12392,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-volts_session_publish_batch(...)
+Runnable program: examples/c/readings.c
 
 volts_session_send
 
@@ -12626,8 +12404,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-volts_session_send(...)
+Runnable program: examples/c/readings.c
 
 volts_session_next
 
@@ -12639,8 +12416,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-volts_session_next(...)
+Runnable program: examples/c/readings.c
 
 volts_decode_frame
 
@@ -12652,8 +12428,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-volts_decode_frame(...)
+Runnable program: examples/c/readings.c
 
 volts_golden_welcome_frame
 
@@ -12665,8 +12440,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-volts_golden_welcome_frame(...)
+Runnable program: examples/c/readings.c
 
 volts_validate_welcome_json
 
@@ -12678,8 +12452,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-volts_validate_welcome_json(...)
+Runnable program: examples/c/readings.c
 
 connect
 
@@ -12691,8 +12464,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.connect(...)
+Runnable program: examples/java/FirstReading.java
 
 connectDx
 
@@ -12704,8 +12476,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.connectDx(...)
+Runnable program: examples/java/FirstReading.java
 
 welcome
 
@@ -12717,8 +12488,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.welcome(...)
+Runnable program: examples/java/FirstReading.java
 
 supports
 
@@ -12731,7 +12501,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-session.supports(...)
+session.supports("snapshot");
 
 topic
 
@@ -12743,8 +12513,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.topic(...)
+Runnable program: examples/java/FirstReading.java
 
 subscribe
 
@@ -12757,7 +12526,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-session.subscribe(...)
+session.subscribe("online", "sensors", "/status = 'ONLINE'");
 
 publish
 
@@ -12770,7 +12539,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-session.publish(...)
+session.publish("sensors", "S-1048", Map.of("status", "ONLINE", "value", "0"));
 
 unsubscribe
 
@@ -12783,7 +12552,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-session.unsubscribe(...)
+session.unsubscribe("online", 1);
 
 receive
 
@@ -12796,7 +12565,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-session.receive(...)
+session.receive(Duration.ofSeconds(1));
 
 close
 
@@ -12808,8 +12577,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-session.close(...)
+Runnable program: examples/java/FirstReading.java
 
 ConnectAsync
 
@@ -12821,8 +12589,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-await session.ConnectAsync(...)
+Runnable program: examples/csharp/Program.cs
 
 SubscribeAsync
 
@@ -12835,7 +12602,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-await session.SubscribeAsync(...)
+await session.SubscribeAsync("online", "sensors", "/status = 'ONLINE'");
 
 PublishAsync
 
@@ -12848,7 +12615,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-await session.PublishAsync(...)
+await session.PublishAsync("sensors", "S-1048", new { status = "ONLINE", value = "0" });
 
 UnsubscribeAsync
 
@@ -12861,7 +12628,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-await session.UnsubscribeAsync(...)
+await session.UnsubscribeAsync("online", 1);
 
 ReceiveAsync
 
@@ -12874,7 +12641,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-await session.ReceiveAsync(...)
+await session.ReceiveAsync();
 
 Dispose
 
@@ -12886,8 +12653,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-await session.Dispose(...)
+Runnable program: examples/csharp/Program.cs
 
 BrokerException
 
@@ -12899,8 +12665,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-await session.BrokerException(...)
+Runnable program: examples/csharp/Program.cs
 
 MarshalJSON
 
@@ -12912,8 +12677,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-client.MarshalJSON(...)
+Runnable program: clients/go/session.go
 
 UnmarshalJSON
 
@@ -12925,8 +12689,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-client.UnmarshalJSON(...)
+Runnable program: clients/go/session.go
 
 Error
 
@@ -12938,8 +12701,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-client.Error(...)
+Runnable program: clients/go/session.go
 
 Connect
 
@@ -12951,8 +12713,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-client.Connect(...)
+Runnable program: clients/go/session.go
 
 Reconnect
 
@@ -12964,8 +12725,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-client.Reconnect(...)
+Runnable program: clients/go/session.go
 
 Supports
 
@@ -12978,7 +12738,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-client.Supports(...)
+client.Supports("dx_read_v1")
 
 Close
 
@@ -12990,8 +12750,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-client.Close(...)
+Runnable program: clients/go/session.go
 
 Get
 
@@ -13004,7 +12763,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-client.Get(...)
+topic.Get(ctx, "S-1048")
 
 GetAfter
 
@@ -13016,8 +12775,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-client.GetAfter(...)
+Runnable program: clients/go/session.go
 
 GetMany
 
@@ -13030,7 +12788,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-client.GetMany(...)
+topic.GetMany(ctx, []string{"S-1048"})
 
 Count
 
@@ -13042,8 +12800,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-client.Count(...)
+Runnable program: clients/go/session.go
 
 Describe
 
@@ -13056,7 +12813,7 @@ Returns. See the language client. Failures surface as that client's error type.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-client.Describe(...)
+topic.Describe(ctx)
 
 Query
 
@@ -13068,8 +12825,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-client.Query(...)
+Runnable program: clients/go/session.go
 
 Explain
 
@@ -13081,8 +12837,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-client.Explain(...)
+Runnable program: clients/go/session.go
 
 Pages
 
@@ -13094,8 +12849,7 @@ Returns. See the language client. Failures surface as that client's error type.
 
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
-ExampleCopy
-client.Pages(...)
+Runnable program: clients/go/session.go
 
 ← PreviousTask guidesNext →Architecture deep dive
 On this pageAPI reference
@@ -13111,7 +12865,7 @@ This chapter records the v0.1.4 data model, journal, replication, threading, bac
 
 Data model#
 
-A topic stores the latest JSON document for each key. The default development topic name in BrokerConfig is orders. Application examples in this guide publish to sensors or config. On delivery, the engine still writes the historical row fields orderId, filled, status and region onto the document. See crates/volts-broker/src/doc.rs and engine.rs.
+A topic stores the latest JSON document for each key. Publish to an explicit topic such as sensors or config. The configuration chapter notes the historical default topic name and demo row fields.
 
 Journal and checkpoints#
 

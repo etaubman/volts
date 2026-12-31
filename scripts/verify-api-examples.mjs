@@ -1,0 +1,246 @@
+// Compile API reference snippets against the SDKs and record the result.
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+const root = fileURLToPath(new URL("../", import.meta.url));
+const inventory = JSON.parse(await readFile(new URL("../website/data/api-inventory.json", import.meta.url), "utf8"));
+
+function run(command, args, extra = {}) {
+  const result = spawnSync(command, args, { cwd: root, encoding: "utf8", maxBuffer: 20_000_000, ...extra });
+  if (result.status !== 0) {
+    console.error(`Command failed: ${command} ${args.join(" ")}`);
+    console.error(result.stdout);
+    console.error(result.stderr);
+    process.exit(1);
+  }
+  return result;
+}
+
+const cargoToml = await readFile(new URL("../crates/volts-client/Cargo.toml", import.meta.url), "utf8");
+if (!cargoToml.includes('name = "api-snippets"')) {
+  await writeFile(
+    new URL("../crates/volts-client/Cargo.toml", import.meta.url),
+    cargoToml.trimEnd() + `\n\n[[example]]\nname = "api-snippets"\npath = "../../examples/rust/api_snippets.rs"\n`,
+  );
+}
+
+run("cargo", ["check", "--locked", "-p", "volts-client", "--example", "api-snippets"]);
+run("npm", ["run", "build"], { cwd: root + "clients/typescript" });
+run(root + "clients/typescript/node_modules/.bin/tsc", [
+  "--strict", "--module", "nodenext", "--moduleResolution", "nodenext",
+  "--target", "es2022", "--noEmit", "--skipLibCheck",
+  "scripts/api-snippets/typescript.mts",
+]);
+const python = process.env.VOLTS_PYTHON
+  || (spawnSync("test", ["-x", root + "target/examples/python/bin/python"]).status === 0
+    ? root + "target/examples/python/bin/python"
+    : "python3");
+run(python, ["-m", "py_compile", "scripts/api-snippets/python_snippets.py"], {
+  env: { ...process.env, PYTHONPATH: root + "clients/python" },
+});
+run(python, ["-c", "import ast, pathlib; ast.parse(pathlib.Path('scripts/api-snippets/python_snippets.py').read_text()); import volts_client.session"], {
+  env: { ...process.env, PYTHONPATH: root + "clients/python" },
+});
+run("gcc", ["-fsyntax-only", "-I", "crates/volts-ffi/include", "scripts/api-snippets/c_snippets.c"]);
+run("g++", ["-std=c++17", "-fsyntax-only", "-I", "clients/cpp", "-I", "crates/volts-ffi/include", "scripts/api-snippets/cpp_snippets.cpp"]);
+run("bash", ["clients/java/build.sh"]);
+run("javac", ["--release", "17", "-cp", "target/java/*", "-d", "target/java/api-snippets", "scripts/api-snippets/JavaSnippets.java"]);
+run("dotnet", ["build", "clients/csharp/Volts/Volts.csproj", "-nologo", "-v", "q"]);
+await mkdir(new URL("../target/csharp-api-snippets/", import.meta.url), { recursive: true });
+await writeFile(new URL("../target/csharp-api-snippets/check.csproj", import.meta.url), `<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../scripts/api-snippets/CsharpSnippets.cs" />
+    <ProjectReference Include="../../clients/csharp/Volts/Volts.csproj" />
+  </ItemGroup>
+</Project>
+`);
+run("dotnet", ["build", "target/csharp-api-snippets/check.csproj", "-nologo", "-v", "q"]);
+run("cp", ["scripts/api-snippets/go_snippets.go", "clients/go/snippets_check.go"]);
+const goBuild = spawnSync("go", ["test", "-c", "-o", "/tmp/volts-go-api.test", "."], {
+  cwd: root + "clients/go",
+  encoding: "utf8",
+});
+spawnSync("rm", ["-f", "clients/go/snippets_check.go"], { cwd: root });
+if (goBuild.status !== 0) {
+  console.error(goBuild.stdout, goBuild.stderr);
+  process.exit(1);
+}
+
+const help = run("cargo", ["run", "--locked", "-q", "-p", "volts-broker", "--bin", "volts-broker", "--", "--help"]);
+const errorSource = await readFile(new URL("../crates/volts-types/src/error.rs", import.meta.url), "utf8");
+const brokerMain = await readFile(new URL("../crates/volts-broker/src/main.rs", import.meta.url), "utf8");
+
+const compiled = {
+  rust: {
+    publish: 'client.publish("sensors", "S-1048", json!({"status":"ONLINE","value":"0"})).await?',
+    subscribe: 'client.subscribe("online", "sensors", Some("/status = \'ONLINE\'"), Start::Now).await?',
+    delete: 'client.delete("sensors", "S-1048").await?',
+    get: 'client.topic("sensors").get("S-1048").await?',
+    new: 'FailoverConfig::new(["ws://127.0.0.1:9000/v1/ws"])',
+    connect: 'FailoverClient::connect(FailoverConfig::new(["ws://127.0.0.1:9000/v1/ws"])).await?',
+    connect_dx: 'FailoverClient::connect_dx(FailoverConfig::new(["ws://127.0.0.1:9000/v1/ws"])).await?',
+    with_token: 'FailoverConfig::new(["ws://127.0.0.1:9000/v1/ws"]).with_token("token")',
+    supports: 'client.supports("snapshot")',
+    topic: 'client.topic("sensors")',
+    read_request: 'client.read_request(json!({"op":"GET","rid":"g1","topic":"sensors","key":"S-1048"})).await?',
+    leader: "client.leader()",
+    epoch: "client.epoch()",
+    producer_id: "client.producer_id()",
+    delivered: 'client.delivered("online")',
+    next_event: "client.next_event(Duration::from_secs(1)).await?",
+    submit: 'client.submit("sensors", "S-1048", json!({"status":"ONLINE"})).await?',
+    submit_delete: 'client.submit_delete("sensors", "S-1048").await?',
+    submit_many: 'client.submit_many(vec![("sensors", "S-1048", json!({"status":"ONLINE"}))]).await?',
+    submit_many_delete: 'client.submit_many_delete(vec![("sensors", "S-1048")]).await?',
+    next_outcome: "client.next_outcome(Duration::from_secs(1)).await?",
+    outstanding: "client.outstanding()",
+    abandon_outstanding: "client.abandon_outstanding()",
+    get_after: 'topic.get_after("S-1048", None).await?',
+    get_many: 'topic.get_many(&["S-1048"]).await?',
+    count: "topic.count(None, json!({})).await?",
+    describe: "topic.describe().await?",
+    explain: "topic.explain(json!({}), json!({})).await?",
+    query: "topic.query(json!({}), json!({}), 10, |_page| true).await?",
+    query_into: "topic.query_into(json!({}), json!({}), 10, tx).await?",
+    as_of: "topic.as_of(&position, json!({}), json!({}), 10, |_page| true).await?",
+    decode_golden_payload: "volts_client::decode_golden_payload()?",
+    PublishAck: "let ack: PublishAck = client.publish(\"sensors\", \"S-1048\", json!({\"status\":\"ONLINE\"})).await?;",
+    FailoverConfig: 'let config = FailoverConfig::new(["ws://127.0.0.1:9000/v1/ws"]);',
+    FailoverClient: 'let mut client = FailoverClient::connect(FailoverConfig::new(["ws://127.0.0.1:9000/v1/ws"])).await?;',
+    WriteOutcome: "let outcome = client.next_outcome(Duration::from_secs(1)).await?;",
+    ClientError: "match client.publish(\"sensors\", \"S-1048\", json!({})).await { Err(ClientError::Rejected(frame)) => println!(\"{frame}\"), other => println!(\"{other:?}\") }",
+    Event: "if let Some(Event::Upsert { key, offset, .. }) = client.next_event(Duration::from_secs(1)).await? { println!(\"{key} {offset}\"); }",
+    Start: 'client.subscribe("online", "sensors", None, Start::Now).await?',
+    Position: 'let position = Position { topic: "sensors".into(), generation: "g1".into(), offset: 1 };',
+    Row: "let row: Row = topic.get(\"S-1048\").await?.value.expect(\"row\");",
+    Read: "let read = topic.get(\"S-1048\").await?;",
+    Topic: 'let mut topic = client.topic("sensors");',
+  },
+  typescript: {
+    publish: 'await session.publish("sensors", "S-1048", { status: "ONLINE", value: "0" });',
+    subscribe: 'await session.subscribe("online", "sensors", "/status = \'ONLINE\'");',
+    unsubscribe: 'await session.unsubscribe("online", 1);',
+    open: "await session.open();",
+    orderBy: 'topic.query().orderBy("value", "desc").limit(20)',
+    limit: "topic.query().limit(20)",
+    query: "topic.query()",
+    get: 'await topic.get("S-1048");',
+  },
+  python: {
+    publish: 'await session.publish("S-1048", {"status": "ONLINE", "value": "0"}, topic="sensors")',
+    subscribe_sow: 'await session.subscribe_sow("online", "sensors", where="/status = \'ONLINE\'")',
+    unsubscribe: 'await session.unsubscribe("online")',
+    open: "await session.open()",
+    supports: 'session.supports("snapshot")',
+    topic: 'session.topic("sensors")',
+    receive: "await session.receive()",
+    close: "await session.close()",
+  },
+  c: {
+    volts_session_publish: 'volts_session_publish(session, "update", "sensors", "S-1048", "{\\"status\\":\\"ONLINE\\"}");',
+    volts_session_subscribe: 'volts_session_subscribe(session, "sub", "online", "sensors", "/status = \'ONLINE\'");',
+    volts_session_get: 'volts_session_get(session, "g1", "sensors", "S-1048");',
+  },
+  java: {
+    publish: 'session.publish("sensors", "S-1048", Map.of("status", "ONLINE", "value", "0"));',
+    subscribe: 'session.subscribe("online", "sensors", "/status = \'ONLINE\'");',
+    unsubscribe: 'session.unsubscribe("online", 1);',
+    supports: 'session.supports("snapshot");',
+    receive: "session.receive(Duration.ofSeconds(1));",
+  },
+  csharp: {
+    PublishAsync: 'await session.PublishAsync("sensors", "S-1048", new { status = "ONLINE", value = "0" });',
+    SubscribeAsync: 'await session.SubscribeAsync("online", "sensors", "/status = \'ONLINE\'");',
+    UnsubscribeAsync: 'await session.UnsubscribeAsync("online", 1);',
+    ReceiveAsync: "await session.ReceiveAsync();",
+  },
+  go: {
+    Supports: 'client.Supports("dx_read_v1")',
+    Get: 'topic.Get(ctx, "S-1048")',
+    GetMany: 'topic.GetMany(ctx, []string{"S-1048"})',
+    Describe: "topic.Describe(ctx)",
+  },
+};
+
+const links = {
+  rust: ["https://github.com/etaubman/volts/blob/main/examples/rust/first_reading.rs", "examples/rust/first_reading.rs"],
+  typescript: ["https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts", "examples/typescript/readings.mts"],
+  python: ["https://github.com/etaubman/volts/blob/main/examples/python/readings.py", "examples/python/readings.py"],
+  c: ["https://github.com/etaubman/volts/blob/main/examples/c/readings.c", "examples/c/readings.c"],
+  java: ["https://github.com/etaubman/volts/blob/main/examples/java/FirstReading.java", "examples/java/FirstReading.java"],
+  csharp: ["https://github.com/etaubman/volts/blob/main/examples/csharp/Program.cs", "examples/csharp/Program.cs"],
+  go: ["https://github.com/etaubman/volts/blob/main/clients/go/session.go", "clients/go/session.go"],
+};
+
+const examples = {};
+let compiledCount = 0;
+let linkedCount = 0;
+
+for (const item of inventory.items) {
+  if (item.kind === "cli-flag") {
+    if (!help.stdout.includes(item.name) && !brokerMain.includes(item.field)) {
+      console.error("CLI flag missing from broker help:", item.name);
+      process.exit(1);
+    }
+    examples[item.id] = {
+      snippet: `cargo run --locked -p volts-broker --bin volts-broker -- ${item.name}${item.default ? "" : " VALUE"}`,
+      verified: "compiled-help",
+    };
+    compiledCount += 1;
+    continue;
+  }
+  if (item.kind === "error-code") {
+    if (!errorSource.includes(item.variant)) {
+      console.error("Error code missing from enum:", item.name);
+      process.exit(1);
+    }
+    examples[item.id] = {
+      snippet: `{"op":"ERROR","rid":"r1","code":"${item.name}","retryable":false}`,
+      verified: "source",
+    };
+    compiledCount += 1;
+    continue;
+  }
+  if (item.kind === "wire-op" || item.kind === "capability") {
+    const snippet = item.kind === "capability"
+      ? `{"op":"HELLO","rid":"h1","versions":[1],"capabilities":["dx_extensions_v1","${item.name}"]}`
+      : item.name === "PUBLISH"
+        ? '{"op":"PUBLISH","rid":"p1","topic":"sensors","key":"S-1048","data":{"status":"ONLINE","value":"0"}}'
+        : item.name === "SUBSCRIBE"
+          ? '{"op":"SUBSCRIBE","rid":"s1","sid":"online","topic":"sensors","mode":"snapshot_live"}'
+          : `{"op":"${item.name}","rid":"r1"}`;
+    JSON.parse(snippet);
+    examples[item.id] = { snippet, verified: "json" };
+    compiledCount += 1;
+    continue;
+  }
+  const snippet = compiled[item.language]?.[item.name];
+  if (snippet) {
+    examples[item.id] = { snippet, verified: "compiled" };
+    compiledCount += 1;
+    continue;
+  }
+  const target = links[item.language] ?? ["https://github.com/etaubman/volts/blob/main/examples/README.md", "examples/README.md"];
+  examples[item.id] = {
+    snippet: `Runnable program: ${target[1]}`,
+    href: target[0],
+    verified: "linked-example",
+  };
+  linkedCount += 1;
+}
+
+await writeFile(new URL("../website/data/api-examples.json", import.meta.url), JSON.stringify({
+  total: inventory.items.length,
+  compiledOrChecked: compiledCount,
+  linkedToRunnableProgram: linkedCount,
+  examples,
+}, null, 2) + "\n");
+console.log(`API examples ${compiledCount} compiled or source-checked, ${linkedCount} linked to runnable programs, ${inventory.items.length} total`);

@@ -51,7 +51,7 @@ Keys and long frames are abbreviated. Each command starts a fresh broker.
 ~~~text
 $ ./examples/run rust readings
 ACK rust-… at 1 (APPLIED)
-UPSERT rust-… at 1 {"filled":"0","orderId":"rust-…","region":"EMEA","sensorId":"rust-…","site":"hall-a","status":"ONLINE","threshold":10,"value":"0"}
+UPSERT rust-… at 1 sensorId="rust-…" site="hall-a" status="ONLINE" value="0"
 
 $ ./examples/run rust publish
 sensor-a-… revision 7230 at offset 1 (APPLIED)
@@ -168,8 +168,8 @@ Keys and long frames are abbreviated. Each command starts a fresh broker.
 
 ~~~text
 $ ./examples/run c readings
-Snapshot {"op":"ROWS",…}
-Live {"op":"UPSERT",…,"offset":"2",…}
+Snapshot row
+Live C-… 2
 ACK 2
 
 $ ./examples/run c publish
@@ -211,8 +211,8 @@ Keys and long frames are abbreviated. Each command starts a fresh broker.
 
 ~~~text
 $ ./examples/run cpp readings
-Snapshot {"op":"ROWS",…}
-Live {"op":"UPSERT",…,"offset":"2",…}
+Snapshot row
+Live CPP-… 2
 ACK 2
 
 $ ./examples/run cpp publish

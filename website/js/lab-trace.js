@@ -82,7 +82,7 @@
           rid: 'watch',
           sid: sidWorking,
           epoch,
-          topicId: 'orders-fixture-sensors',
+          topicId: 'sensors-1',
           generation: 'g1',
           partitions: [0]
         }
@@ -105,12 +105,12 @@
 
   /** Frames for the unfiltered subscription through the same broker timeline. */
   function dualDelivery(stage, delta = false) {
-    const filled = stage === 0 ? 0 : stage === 1 ? 54000 : 120000;
+    const reading = stage === 0 ? 0 : stage === 1 ? 54000 : 120000;
     const version = String(stage + 1);
-    const broker = { key, version, data: image(filled) };
+    const broker = { key, version, data: image(reading) };
     const workingRow =
-      stage < 2 ? { key, version, data: image(filled) } : null;
-    const allRow = { key, version, data: image(filled) };
+      stage < 2 ? { key, version, data: image(reading) } : null;
+    const allRow = { key, version, data: image(reading) };
     const frames = [];
     if (stage === 0) {
       for (const sid of [sidWorking, sidAll]) {

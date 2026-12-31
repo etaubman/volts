@@ -1,0 +1,2085 @@
+{
+  "total": 457,
+  "compiledOrChecked": 207,
+  "linkedToRunnableProgram": 250,
+  "examples": {
+    "cli.ws_bind": {
+      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind",
+      "verified": "compiled-help"
+    },
+    "cli.admin_bind": {
+      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --admin-bind",
+      "verified": "compiled-help"
+    },
+    "cli.profile": {
+      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --profile",
+      "verified": "compiled-help"
+    },
+    "cli.data_dir": {
+      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --data-dir VALUE",
+      "verified": "compiled-help"
+    },
+    "cli.cluster_dir": {
+      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --cluster-dir VALUE",
+      "verified": "compiled-help"
+    },
+    "cli.cluster_node_id": {
+      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --cluster-node-id",
+      "verified": "compiled-help"
+    },
+    "cli.checkpoint_interval_secs": {
+      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --checkpoint-interval-secs",
+      "verified": "compiled-help"
+    },
+    "cli.checkpoint_every_commits": {
+      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --checkpoint-every-commits",
+      "verified": "compiled-help"
+    },
+    "cli.checkpoint_retain": {
+      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --checkpoint-retain",
+      "verified": "compiled-help"
+    },
+    "cli.memory_profile": {
+      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --memory-profile VALUE",
+      "verified": "compiled-help"
+    },
+    "cli.replicate_from": {
+      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --replicate-from VALUE",
+      "verified": "compiled-help"
+    },
+    "cli.promote_after_ms": {
+      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --promote-after-ms VALUE",
+      "verified": "compiled-help"
+    },
+    "cli.replication_sync_ack": {
+      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --replication-sync-ack VALUE",
+      "verified": "compiled-help"
+    },
+    "cli.replication_sync_timeout_ms": {
+      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --replication-sync-timeout-ms",
+      "verified": "compiled-help"
+    },
+    "cli.replica_stall_after_ms": {
+      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --replica-stall-after-ms",
+      "verified": "compiled-help"
+    },
+    "cli.auth_file": {
+      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --auth-file VALUE",
+      "verified": "compiled-help"
+    },
+    "cli.query_indexes": {
+      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --query-indexes VALUE",
+      "verified": "compiled-help"
+    },
+    "cli.read_fields": {
+      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --read-fields VALUE",
+      "verified": "compiled-help"
+    },
+    "cli.exact_history": {
+      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --exact-history VALUE",
+      "verified": "compiled-help"
+    },
+    "cli.transactions": {
+      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --transactions VALUE",
+      "verified": "compiled-help"
+    },
+    "cli.work_queues": {
+      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --work-queues VALUE",
+      "verified": "compiled-help"
+    },
+    "cli.topic_manifest": {
+      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --topic-manifest VALUE",
+      "verified": "compiled-help"
+    },
+    "cli.tls_cert": {
+      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --tls-cert VALUE",
+      "verified": "compiled-help"
+    },
+    "cli.tls_key": {
+      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --tls-key VALUE",
+      "verified": "compiled-help"
+    },
+    "cli.demo": {
+      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --demo VALUE",
+      "verified": "compiled-help"
+    },
+    "cli.demo_seed": {
+      "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --demo-seed",
+      "verified": "compiled-help"
+    },
+    "error.INVALID_FRAME": {
+      "snippet": "{\"op\":\"ERROR\",\"rid\":\"r1\",\"code\":\"INVALID_FRAME\",\"retryable\":false}",
+      "verified": "source"
+    },
+    "error.UNSUPPORTED_VERSION": {
+      "snippet": "{\"op\":\"ERROR\",\"rid\":\"r1\",\"code\":\"UNSUPPORTED_VERSION\",\"retryable\":false}",
+      "verified": "source"
+    },
+    "error.TOO_LARGE": {
+      "snippet": "{\"op\":\"ERROR\",\"rid\":\"r1\",\"code\":\"TOO_LARGE\",\"retryable\":false}",
+      "verified": "source"
+    },
+    "error.BAD_SCHEMA": {
+      "snippet": "{\"op\":\"ERROR\",\"rid\":\"r1\",\"code\":\"BAD_SCHEMA\",\"retryable\":false}",
+      "verified": "source"
+    },
+    "error.BAD_FILTER": {
+      "snippet": "{\"op\":\"ERROR\",\"rid\":\"r1\",\"code\":\"BAD_FILTER\",\"retryable\":false}",
+      "verified": "source"
+    },
+    "error.IMMUTABLE_KEY": {
+      "snippet": "{\"op\":\"ERROR\",\"rid\":\"r1\",\"code\":\"IMMUTABLE_KEY\",\"retryable\":false}",
+      "verified": "source"
+    },
+    "error.OVERFLOW": {
+      "snippet": "{\"op\":\"ERROR\",\"rid\":\"r1\",\"code\":\"OVERFLOW\",\"retryable\":false}",
+      "verified": "source"
+    },
+    "error.DENIED": {
+      "snippet": "{\"op\":\"ERROR\",\"rid\":\"r1\",\"code\":\"DENIED\",\"retryable\":false}",
+      "verified": "source"
+    },
+    "error.AUTH_EXPIRED": {
+      "snippet": "{\"op\":\"ERROR\",\"rid\":\"r1\",\"code\":\"AUTH_EXPIRED\",\"retryable\":false}",
+      "verified": "source"
+    },
+    "error.POLICY_CHANGED": {
+      "snippet": "{\"op\":\"ERROR\",\"rid\":\"r1\",\"code\":\"POLICY_CHANGED\",\"retryable\":false}",
+      "verified": "source"
+    },
+    "error.VERSION_CONFLICT": {
+      "snippet": "{\"op\":\"ERROR\",\"rid\":\"r1\",\"code\":\"VERSION_CONFLICT\",\"retryable\":false}",
+      "verified": "source"
+    },
+    "error.SEQUENCE_CONFLICT": {
+      "snippet": "{\"op\":\"ERROR\",\"rid\":\"r1\",\"code\":\"SEQUENCE_CONFLICT\",\"retryable\":false}",
+      "verified": "source"
+    },
+    "error.SEQUENCE_GAP": {
+      "snippet": "{\"op\":\"ERROR\",\"rid\":\"r1\",\"code\":\"SEQUENCE_GAP\",\"retryable\":false}",
+      "verified": "source"
+    },
+    "error.CURSOR_EXPIRED": {
+      "snippet": "{\"op\":\"ERROR\",\"rid\":\"r1\",\"code\":\"CURSOR_EXPIRED\",\"retryable\":false}",
+      "verified": "source"
+    },
+    "error.GENERATION_CHANGED": {
+      "snippet": "{\"op\":\"ERROR\",\"rid\":\"r1\",\"code\":\"GENERATION_CHANGED\",\"retryable\":false}",
+      "verified": "source"
+    },
+    "error.PLAN_CHANGED": {
+      "snippet": "{\"op\":\"ERROR\",\"rid\":\"r1\",\"code\":\"PLAN_CHANGED\",\"retryable\":false}",
+      "verified": "source"
+    },
+    "error.LAGGED": {
+      "snippet": "{\"op\":\"ERROR\",\"rid\":\"r1\",\"code\":\"LAGGED\",\"retryable\":false}",
+      "verified": "source"
+    },
+    "error.BUSY": {
+      "snippet": "{\"op\":\"ERROR\",\"rid\":\"r1\",\"code\":\"BUSY\",\"retryable\":false}",
+      "verified": "source"
+    },
+    "error.NO_SPACE": {
+      "snippet": "{\"op\":\"ERROR\",\"rid\":\"r1\",\"code\":\"NO_SPACE\",\"retryable\":false}",
+      "verified": "source"
+    },
+    "error.NOT_LEADER": {
+      "snippet": "{\"op\":\"ERROR\",\"rid\":\"r1\",\"code\":\"NOT_LEADER\",\"retryable\":false}",
+      "verified": "source"
+    },
+    "error.OUTCOME_UNKNOWN": {
+      "snippet": "{\"op\":\"ERROR\",\"rid\":\"r1\",\"code\":\"OUTCOME_UNKNOWN\",\"retryable\":false}",
+      "verified": "source"
+    },
+    "error.CORRUPT_LOG": {
+      "snippet": "{\"op\":\"ERROR\",\"rid\":\"r1\",\"code\":\"CORRUPT_LOG\",\"retryable\":false}",
+      "verified": "source"
+    },
+    "error.NO_QUORUM": {
+      "snippet": "{\"op\":\"ERROR\",\"rid\":\"r1\",\"code\":\"NO_QUORUM\",\"retryable\":false}",
+      "verified": "source"
+    },
+    "error.UNSUPPORTED": {
+      "snippet": "{\"op\":\"ERROR\",\"rid\":\"r1\",\"code\":\"UNSUPPORTED\",\"retryable\":false}",
+      "verified": "source"
+    },
+    "rust.fn.decode_golden_payload": {
+      "snippet": "volts_client::decode_golden_payload()?",
+      "verified": "compiled"
+    },
+    "rust.fn.new": {
+      "snippet": "FailoverConfig::new([\"ws://127.0.0.1:9000/v1/ws\"])",
+      "verified": "compiled"
+    },
+    "rust.fn.with_token": {
+      "snippet": "FailoverConfig::new([\"ws://127.0.0.1:9000/v1/ws\"]).with_token(\"token\")",
+      "verified": "compiled"
+    },
+    "rust.fn.connect": {
+      "snippet": "FailoverClient::connect(FailoverConfig::new([\"ws://127.0.0.1:9000/v1/ws\"])).await?",
+      "verified": "compiled"
+    },
+    "rust.fn.connect_dx": {
+      "snippet": "FailoverClient::connect_dx(FailoverConfig::new([\"ws://127.0.0.1:9000/v1/ws\"])).await?",
+      "verified": "compiled"
+    },
+    "rust.fn.supports": {
+      "snippet": "client.supports(\"snapshot\")",
+      "verified": "compiled"
+    },
+    "rust.fn.topic": {
+      "snippet": "client.topic(\"sensors\")",
+      "verified": "compiled"
+    },
+    "rust.fn.read_request": {
+      "snippet": "client.read_request(json!({\"op\":\"GET\",\"rid\":\"g1\",\"topic\":\"sensors\",\"key\":\"S-1048\"})).await?",
+      "verified": "compiled"
+    },
+    "rust.fn.leader": {
+      "snippet": "client.leader()",
+      "verified": "compiled"
+    },
+    "rust.fn.epoch": {
+      "snippet": "client.epoch()",
+      "verified": "compiled"
+    },
+    "rust.fn.producer_id": {
+      "snippet": "client.producer_id()",
+      "verified": "compiled"
+    },
+    "rust.fn.delivered": {
+      "snippet": "client.delivered(\"online\")",
+      "verified": "compiled"
+    },
+    "rust.fn.subscribe": {
+      "snippet": "client.subscribe(\"online\", \"sensors\", Some(\"/status = 'ONLINE'\"), Start::Now).await?",
+      "verified": "compiled"
+    },
+    "rust.fn.publish": {
+      "snippet": "client.publish(\"sensors\", \"S-1048\", json!({\"status\":\"ONLINE\",\"value\":\"0\"})).await?",
+      "verified": "compiled"
+    },
+    "rust.fn.delete": {
+      "snippet": "client.delete(\"sensors\", \"S-1048\").await?",
+      "verified": "compiled"
+    },
+    "rust.fn.next_event": {
+      "snippet": "client.next_event(Duration::from_secs(1)).await?",
+      "verified": "compiled"
+    },
+    "rust.fn.submit": {
+      "snippet": "client.submit(\"sensors\", \"S-1048\", json!({\"status\":\"ONLINE\"})).await?",
+      "verified": "compiled"
+    },
+    "rust.fn.submit_delete": {
+      "snippet": "client.submit_delete(\"sensors\", \"S-1048\").await?",
+      "verified": "compiled"
+    },
+    "rust.fn.submit_many": {
+      "snippet": "client.submit_many(vec![(\"sensors\", \"S-1048\", json!({\"status\":\"ONLINE\"}))]).await?",
+      "verified": "compiled"
+    },
+    "rust.fn.submit_many_delete": {
+      "snippet": "client.submit_many_delete(vec![(\"sensors\", \"S-1048\")]).await?",
+      "verified": "compiled"
+    },
+    "rust.fn.next_outcome": {
+      "snippet": "client.next_outcome(Duration::from_secs(1)).await?",
+      "verified": "compiled"
+    },
+    "rust.fn.outstanding": {
+      "snippet": "client.outstanding()",
+      "verified": "compiled"
+    },
+    "rust.fn.abandon_outstanding": {
+      "snippet": "client.abandon_outstanding()",
+      "verified": "compiled"
+    },
+    "rust.struct.PublishAck": {
+      "snippet": "let ack: PublishAck = client.publish(\"sensors\", \"S-1048\", json!({\"status\":\"ONLINE\"})).await?;",
+      "verified": "compiled"
+    },
+    "rust.struct.FailoverConfig": {
+      "snippet": "let config = FailoverConfig::new([\"ws://127.0.0.1:9000/v1/ws\"]);",
+      "verified": "compiled"
+    },
+    "rust.struct.WriteOutcome": {
+      "snippet": "let outcome = client.next_outcome(Duration::from_secs(1)).await?;",
+      "verified": "compiled"
+    },
+    "rust.struct.FailoverClient": {
+      "snippet": "let mut client = FailoverClient::connect(FailoverConfig::new([\"ws://127.0.0.1:9000/v1/ws\"])).await?;",
+      "verified": "compiled"
+    },
+    "rust.enum.ClientError": {
+      "snippet": "match client.publish(\"sensors\", \"S-1048\", json!({})).await { Err(ClientError::Rejected(frame)) => println!(\"{frame}\"), other => println!(\"{other:?}\") }",
+      "verified": "compiled"
+    },
+    "rust.enum.Event": {
+      "snippet": "if let Some(Event::Upsert { key, offset, .. }) = client.next_event(Duration::from_secs(1)).await? { println!(\"{key} {offset}\"); }",
+      "verified": "compiled"
+    },
+    "rust.enum.Start": {
+      "snippet": "client.subscribe(\"online\", \"sensors\", None, Start::Now).await?",
+      "verified": "compiled"
+    },
+    "rust.fn.get": {
+      "snippet": "client.topic(\"sensors\").get(\"S-1048\").await?",
+      "verified": "compiled"
+    },
+    "rust.fn.get_after": {
+      "snippet": "topic.get_after(\"S-1048\", None).await?",
+      "verified": "compiled"
+    },
+    "rust.fn.get_many": {
+      "snippet": "topic.get_many(&[\"S-1048\"]).await?",
+      "verified": "compiled"
+    },
+    "rust.fn.count": {
+      "snippet": "topic.count(None, json!({})).await?",
+      "verified": "compiled"
+    },
+    "rust.fn.describe": {
+      "snippet": "topic.describe().await?",
+      "verified": "compiled"
+    },
+    "rust.fn.explain": {
+      "snippet": "topic.explain(json!({}), json!({})).await?",
+      "verified": "compiled"
+    },
+    "rust.fn.query": {
+      "snippet": "topic.query(json!({}), json!({}), 10, |_page| true).await?",
+      "verified": "compiled"
+    },
+    "rust.fn.query_into": {
+      "snippet": "topic.query_into(json!({}), json!({}), 10, tx).await?",
+      "verified": "compiled"
+    },
+    "rust.fn.as_of": {
+      "snippet": "topic.as_of(&position, json!({}), json!({}), 10, |_page| true).await?",
+      "verified": "compiled"
+    },
+    "rust.struct.Position": {
+      "snippet": "let position = Position { topic: \"sensors\".into(), generation: \"g1\".into(), offset: 1 };",
+      "verified": "compiled"
+    },
+    "rust.struct.Row": {
+      "snippet": "let row: Row = topic.get(\"S-1048\").await?.value.expect(\"row\");",
+      "verified": "compiled"
+    },
+    "rust.struct.Read": {
+      "snippet": "let read = topic.get(\"S-1048\").await?;",
+      "verified": "compiled"
+    },
+    "rust.struct.Topic": {
+      "snippet": "let mut topic = client.topic(\"sensors\");",
+      "verified": "compiled"
+    },
+    "wire.ACCEPTED": {
+      "snippet": "{\"op\":\"ACCEPTED\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.ACK": {
+      "snippet": "{\"op\":\"ACK\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.BATCH": {
+      "snippet": "{\"op\":\"BATCH\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.BOOKMARK_ACK": {
+      "snippet": "{\"op\":\"BOOKMARK_ACK\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.COUNT": {
+      "snippet": "{\"op\":\"COUNT\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.COUNT_RESULT": {
+      "snippet": "{\"op\":\"COUNT_RESULT\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.DESCRIBE_TOPIC": {
+      "snippet": "{\"op\":\"DESCRIBE_TOPIC\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.END": {
+      "snippet": "{\"op\":\"END\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.ENQUEUE": {
+      "snippet": "{\"op\":\"ENQUEUE\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.ERROR": {
+      "snippet": "{\"op\":\"ERROR\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.EXPLAIN_QUERY": {
+      "snippet": "{\"op\":\"EXPLAIN_QUERY\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.GET": {
+      "snippet": "{\"op\":\"GET\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.GET_MANY": {
+      "snippet": "{\"op\":\"GET_MANY\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.HEARTBEAT": {
+      "snippet": "{\"op\":\"HEARTBEAT\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.HELLO": {
+      "snippet": "{\"op\":\"HELLO\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.MOVE_VIEWPORT": {
+      "snippet": "{\"op\":\"MOVE_VIEWPORT\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.PING": {
+      "snippet": "{\"op\":\"PING\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.PONG": {
+      "snippet": "{\"op\":\"PONG\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.PUBLISH": {
+      "snippet": "{\"op\":\"PUBLISH\",\"rid\":\"p1\",\"topic\":\"sensors\",\"key\":\"S-1048\",\"data\":{\"status\":\"ONLINE\",\"value\":\"0\"}}",
+      "verified": "json"
+    },
+    "wire.QUERY": {
+      "snippet": "{\"op\":\"QUERY\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.QUERY_AS_OF": {
+      "snippet": "{\"op\":\"QUERY_AS_OF\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.QUERY_CANCEL": {
+      "snippet": "{\"op\":\"QUERY_CANCEL\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.QUERY_EXPLAIN": {
+      "snippet": "{\"op\":\"QUERY_EXPLAIN\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.QUERY_NEXT": {
+      "snippet": "{\"op\":\"QUERY_NEXT\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.QUERY_PAGE": {
+      "snippet": "{\"op\":\"QUERY_PAGE\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.REMOVE": {
+      "snippet": "{\"op\":\"REMOVE\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.REPLAY_BEGIN": {
+      "snippet": "{\"op\":\"REPLAY_BEGIN\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.REPLAY_END": {
+      "snippet": "{\"op\":\"REPLAY_END\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.REPL_ACK": {
+      "snippet": "{\"op\":\"REPL_ACK\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.REPL_BOOKMARKS": {
+      "snippet": "{\"op\":\"REPL_BOOKMARKS\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.REPL_BOOKMARKS_ACK": {
+      "snippet": "{\"op\":\"REPL_BOOKMARKS_ACK\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.REPL_ERROR": {
+      "snippet": "{\"op\":\"REPL_ERROR\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.REPL_FROM": {
+      "snippet": "{\"op\":\"REPL_FROM\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.REPL_HEAD": {
+      "snippet": "{\"op\":\"REPL_HEAD\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.REPL_HELLO": {
+      "snippet": "{\"op\":\"REPL_HELLO\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.REPL_QUORUM_FENCE": {
+      "snippet": "{\"op\":\"REPL_QUORUM_FENCE\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.REPL_SNAPSHOT": {
+      "snippet": "{\"op\":\"REPL_SNAPSHOT\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.REPL_SNAPSHOT_BEGIN": {
+      "snippet": "{\"op\":\"REPL_SNAPSHOT_BEGIN\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.REPL_SNAPSHOT_CHUNK": {
+      "snippet": "{\"op\":\"REPL_SNAPSHOT_CHUNK\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.REPL_SNAPSHOT_END": {
+      "snippet": "{\"op\":\"REPL_SNAPSHOT_END\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.REPL_TOPICS": {
+      "snippet": "{\"op\":\"REPL_TOPICS\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.REPL_TXN": {
+      "snippet": "{\"op\":\"REPL_TXN\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.REQUEST": {
+      "snippet": "{\"op\":\"REQUEST\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.REQUEST_ACCEPTED": {
+      "snippet": "{\"op\":\"REQUEST_ACCEPTED\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.REQUEST_CANCELED": {
+      "snippet": "{\"op\":\"REQUEST_CANCELED\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.REQUEST_DELIVERY": {
+      "snippet": "{\"op\":\"REQUEST_DELIVERY\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.RESPONSE": {
+      "snippet": "{\"op\":\"RESPONSE\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.RESUME": {
+      "snippet": "{\"op\":\"RESUME\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.RESUME_BEGIN": {
+      "snippet": "{\"op\":\"RESUME_BEGIN\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.RESUME_END": {
+      "snippet": "{\"op\":\"RESUME_END\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.SNAPSHOT_BEGIN": {
+      "snippet": "{\"op\":\"SNAPSHOT_BEGIN\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.SNAPSHOT_END": {
+      "snippet": "{\"op\":\"SNAPSHOT_END\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.SUBSCRIBE": {
+      "snippet": "{\"op\":\"SUBSCRIBE\",\"rid\":\"s1\",\"sid\":\"online\",\"topic\":\"sensors\",\"mode\":\"snapshot_live\"}",
+      "verified": "json"
+    },
+    "wire.SUBSCRIBE_QUERY": {
+      "snippet": "{\"op\":\"SUBSCRIBE_QUERY\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.SUBSCRIBE_REQUESTS": {
+      "snippet": "{\"op\":\"SUBSCRIBE_REQUESTS\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.SUBSCRIBE_VIEWPORT": {
+      "snippet": "{\"op\":\"SUBSCRIBE_VIEWPORT\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.TOPIC_DESCRIPTION": {
+      "snippet": "{\"op\":\"TOPIC_DESCRIPTION\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.TRANSACT": {
+      "snippet": "{\"op\":\"TRANSACT\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.UPSERT": {
+      "snippet": "{\"op\":\"UPSERT\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.VIEWPORT_BEGIN": {
+      "snippet": "{\"op\":\"VIEWPORT_BEGIN\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.VIEWPORT_DELTA": {
+      "snippet": "{\"op\":\"VIEWPORT_DELTA\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.VIEWPORT_END": {
+      "snippet": "{\"op\":\"VIEWPORT_END\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.VIEWPORT_ROWS": {
+      "snippet": "{\"op\":\"VIEWPORT_ROWS\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.VIEW_GROUPED": {
+      "snippet": "{\"op\":\"VIEW_GROUPED\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "wire.WELCOME": {
+      "snippet": "{\"op\":\"WELCOME\",\"rid\":\"r1\"}",
+      "verified": "json"
+    },
+    "cap.dx_aggregate_v1": {
+      "snippet": "{\"op\":\"HELLO\",\"rid\":\"h1\",\"versions\":[1],\"capabilities\":[\"dx_extensions_v1\",\"dx_aggregate_v1\"]}",
+      "verified": "json"
+    },
+    "cap.dx_changefeed_v1": {
+      "snippet": "{\"op\":\"HELLO\",\"rid\":\"h1\",\"versions\":[1],\"capabilities\":[\"dx_extensions_v1\",\"dx_changefeed_v1\"]}",
+      "verified": "json"
+    },
+    "cap.dx_conditional_insert_v1": {
+      "snippet": "{\"op\":\"HELLO\",\"rid\":\"h1\",\"versions\":[1],\"capabilities\":[\"dx_extensions_v1\",\"dx_conditional_insert_v1\"]}",
+      "verified": "json"
+    },
+    "cap.dx_extensions_v1": {
+      "snippet": "{\"op\":\"HELLO\",\"rid\":\"h1\",\"versions\":[1],\"capabilities\":[\"dx_extensions_v1\",\"dx_extensions_v1\"]}",
+      "verified": "json"
+    },
+    "cap.dx_history_v1": {
+      "snippet": "{\"op\":\"HELLO\",\"rid\":\"h1\",\"versions\":[1],\"capabilities\":[\"dx_extensions_v1\",\"dx_history_v1\"]}",
+      "verified": "json"
+    },
+    "cap.dx_index_v1": {
+      "snippet": "{\"op\":\"HELLO\",\"rid\":\"h1\",\"versions\":[1],\"capabilities\":[\"dx_extensions_v1\",\"dx_index_v1\"]}",
+      "verified": "json"
+    },
+    "cap.dx_join_v1": {
+      "snippet": "{\"op\":\"HELLO\",\"rid\":\"h1\",\"versions\":[1],\"capabilities\":[\"dx_extensions_v1\",\"dx_join_v1\"]}",
+      "verified": "json"
+    },
+    "cap.dx_live_query_v1": {
+      "snippet": "{\"op\":\"HELLO\",\"rid\":\"h1\",\"versions\":[1],\"capabilities\":[\"dx_extensions_v1\",\"dx_live_query_v1\"]}",
+      "verified": "json"
+    },
+    "cap.dx_query_reset_v1": {
+      "snippet": "{\"op\":\"HELLO\",\"rid\":\"h1\",\"versions\":[1],\"capabilities\":[\"dx_extensions_v1\",\"dx_query_reset_v1\"]}",
+      "verified": "json"
+    },
+    "cap.dx_query_v1": {
+      "snippet": "{\"op\":\"HELLO\",\"rid\":\"h1\",\"versions\":[1],\"capabilities\":[\"dx_extensions_v1\",\"dx_query_v1\"]}",
+      "verified": "json"
+    },
+    "cap.dx_queue_v1": {
+      "snippet": "{\"op\":\"HELLO\",\"rid\":\"h1\",\"versions\":[1],\"capabilities\":[\"dx_extensions_v1\",\"dx_queue_v1\"]}",
+      "verified": "json"
+    },
+    "cap.dx_rank_updates_v1": {
+      "snippet": "{\"op\":\"HELLO\",\"rid\":\"h1\",\"versions\":[1],\"capabilities\":[\"dx_extensions_v1\",\"dx_rank_updates_v1\"]}",
+      "verified": "json"
+    },
+    "cap.dx_read_v1": {
+      "snippet": "{\"op\":\"HELLO\",\"rid\":\"h1\",\"versions\":[1],\"capabilities\":[\"dx_extensions_v1\",\"dx_read_v1\"]}",
+      "verified": "json"
+    },
+    "cap.dx_rpc_v1": {
+      "snippet": "{\"op\":\"HELLO\",\"rid\":\"h1\",\"versions\":[1],\"capabilities\":[\"dx_extensions_v1\",\"dx_rpc_v1\"]}",
+      "verified": "json"
+    },
+    "cap.dx_txn_v1": {
+      "snippet": "{\"op\":\"HELLO\",\"rid\":\"h1\",\"versions\":[1],\"capabilities\":[\"dx_extensions_v1\",\"dx_txn_v1\"]}",
+      "verified": "json"
+    },
+    "cap.dx_viewport_v1": {
+      "snippet": "{\"op\":\"HELLO\",\"rid\":\"h1\",\"versions\":[1],\"capabilities\":[\"dx_extensions_v1\",\"dx_viewport_v1\"]}",
+      "verified": "json"
+    },
+    "cap.dx_window_v1": {
+      "snippet": "{\"op\":\"HELLO\",\"rid\":\"h1\",\"versions\":[1],\"capabilities\":[\"dx_extensions_v1\",\"dx_window_v1\"]}",
+      "verified": "json"
+    },
+    "typescript.TradeEvent": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.WindowStats": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.allWindowStats": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.windowStats": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.HEADER_LEN": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.MAJOR_VERSION": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.DecodeResult": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.FrameHeader": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.decodeBinaryFrame": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.decodeGoldenWelcomePayload": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.DeliveryMatch": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.DeliveryWaiter": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.DeliveryWaitIndex": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.register": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.prior": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.dispatch": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.fail": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.Position": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.Row": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.ReadOptions": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.Scalar": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.Expr": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.Params": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.Plan": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.Page": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.WriteOptions": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.BatchWrite": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.PublishReceipt": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.EntryOutcome": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.BatchReceipt": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.TransactionEntry": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.TransactionOptions": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.TransactionResult": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.WriteError": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.UInt64": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.u64": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.FixedDecimal": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.fixedDecimal": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.CheckedPosition": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.CheckedRow": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.int": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.eq": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.lt": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.lte": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.gt": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.gte": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.and": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.or": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.not": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.Client": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.Topic": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.Query": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.CollectionState": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.LiveCollection": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.ChangeOptions": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.ChangeBatch": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.ChangeImage": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.JoinOptions": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.EventWindowOptions": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.AggregateOptions": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.QueryView": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.QueryStore": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.CallOptions": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.RequestHandler": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.super": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.object": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.supports": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.request": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.serve": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.cancel": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.close": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.u64": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.get": {
+      "snippet": "await topic.get(\"S-1048\");",
+      "verified": "compiled"
+    },
+    "typescript.method.getMany": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.count": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.describe": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.position": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.query": {
+      "snippet": "topic.query()",
+      "verified": "compiled"
+    },
+    "typescript.method.insert": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.compareAndSet": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.put": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.delete": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.batch": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.catch": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.transact": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.changeBatches": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.window": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.aggregate": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.watch": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.describePlan": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.where": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.orderBy": {
+      "snippet": "topic.query().orderBy(\"value\", \"desc\").limit(20)",
+      "verified": "compiled"
+    },
+    "typescript.method.bind": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.limit": {
+      "snippet": "topic.query().limit(20)",
+      "verified": "compiled"
+    },
+    "typescript.method.explain": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.BigInt": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.start": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.touch": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.replace": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.move": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.queue": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.detach": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.disconnect": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.finish": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.resolve": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.clearTimeout": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.FeedState": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.LinkHealth": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.evaluateHealth": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.VisibleRange": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.viewport": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.viewportController": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.sortPlan": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.tableOptions": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.GridApi": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.rowId": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.connectGrid": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.schedule": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.setGridOption": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.applyTransactionAsync": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.flushAsyncTransactions": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.refresh": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.AppliedOffsetSet": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.has": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.partitionId": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.add": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.absorbSparse": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.clear": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.forEach": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.keys": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.values": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.entries": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.parseFrame": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.asBigInt": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.ReducerStats": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.AuthoritativeStore": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.subscription": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.ingest": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.getStats": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.InspectorRing": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.push": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.freeze": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.HelloOptions": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.SessionOptions": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.VoltsError": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.VoltsSession": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.onDisconnect": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.open": {
+      "snippet": "await session.open();",
+      "verified": "compiled"
+    },
+    "typescript.method.publish": {
+      "snippet": "await session.publish(\"sensors\", \"S-1048\", { status: \"ONLINE\", value: \"0\" });",
+      "verified": "compiled"
+    },
+    "typescript.method.subscribe": {
+      "snippet": "await session.subscribe(\"online\", \"sensors\", \"/status = 'ONLINE'\");",
+      "verified": "compiled"
+    },
+    "typescript.method.unsubscribe": {
+      "snippet": "await session.unsubscribe(\"online\", 1);",
+      "verified": "compiled"
+    },
+    "typescript.method.send": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.sendBatch": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.waitFor": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.waitForDelivery": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.onData": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.SnapshotEpoch": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.acceptsEpoch": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.apply": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.isComplete": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.snapshotCut": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.sql": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.expect": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.WireOp": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.ReceiptAchieved": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.WireMessage": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.WireRow": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.SUBPROTOCOL": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.RepairRequest": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.VersionedReducerOptions": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.VersionedReducerStats": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.DEFAULT_MAX_PENDING_BYTES": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.VersionedSnapshotEpoch": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.isPaused": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.pendingCount": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.needsResync": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "typescript.method.stats": {
+      "snippet": "Runnable program: examples/typescript/readings.mts",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts",
+      "verified": "linked-example"
+    },
+    "python.class.Position": {
+      "snippet": "Runnable program: examples/python/readings.py",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/python/readings.py",
+      "verified": "linked-example"
+    },
+    "python.class.Row": {
+      "snippet": "Runnable program: examples/python/readings.py",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/python/readings.py",
+      "verified": "linked-example"
+    },
+    "python.class.Read": {
+      "snippet": "Runnable program: examples/python/readings.py",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/python/readings.py",
+      "verified": "linked-example"
+    },
+    "python.class.Topic": {
+      "snippet": "Runnable program: examples/python/readings.py",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/python/readings.py",
+      "verified": "linked-example"
+    },
+    "python.method.wire": {
+      "snippet": "Runnable program: examples/python/readings.py",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/python/readings.py",
+      "verified": "linked-example"
+    },
+    "python.method.get": {
+      "snippet": "Runnable program: examples/python/readings.py",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/python/readings.py",
+      "verified": "linked-example"
+    },
+    "python.method.get_many": {
+      "snippet": "Runnable program: examples/python/readings.py",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/python/readings.py",
+      "verified": "linked-example"
+    },
+    "python.method.count": {
+      "snippet": "Runnable program: examples/python/readings.py",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/python/readings.py",
+      "verified": "linked-example"
+    },
+    "python.method.describe": {
+      "snippet": "Runnable program: examples/python/readings.py",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/python/readings.py",
+      "verified": "linked-example"
+    },
+    "python.method.explain": {
+      "snippet": "Runnable program: examples/python/readings.py",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/python/readings.py",
+      "verified": "linked-example"
+    },
+    "python.method.pages": {
+      "snippet": "Runnable program: examples/python/readings.py",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/python/readings.py",
+      "verified": "linked-example"
+    },
+    "python.method.as_of": {
+      "snippet": "Runnable program: examples/python/readings.py",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/python/readings.py",
+      "verified": "linked-example"
+    },
+    "python.method.as_of_time": {
+      "snippet": "Runnable program: examples/python/readings.py",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/python/readings.py",
+      "verified": "linked-example"
+    },
+    "python.fn.fixed_decimal": {
+      "snippet": "Runnable program: examples/python/readings.py",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/python/readings.py",
+      "verified": "linked-example"
+    },
+    "python.fn._uint": {
+      "snippet": "Runnable program: examples/python/readings.py",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/python/readings.py",
+      "verified": "linked-example"
+    },
+    "python.fn._document": {
+      "snippet": "Runnable program: examples/python/readings.py",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/python/readings.py",
+      "verified": "linked-example"
+    },
+    "python.class.Delivery": {
+      "snippet": "Runnable program: examples/python/readings.py",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/python/readings.py",
+      "verified": "linked-example"
+    },
+    "python.class.JobQueue": {
+      "snippet": "Runnable program: examples/python/readings.py",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/python/readings.py",
+      "verified": "linked-example"
+    },
+    "python.method.complete": {
+      "snippet": "Runnable program: examples/python/readings.py",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/python/readings.py",
+      "verified": "linked-example"
+    },
+    "python.method.release": {
+      "snippet": "Runnable program: examples/python/readings.py",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/python/readings.py",
+      "verified": "linked-example"
+    },
+    "python.method.extend": {
+      "snippet": "Runnable program: examples/python/readings.py",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/python/readings.py",
+      "verified": "linked-example"
+    },
+    "python.method.enqueue": {
+      "snippet": "Runnable program: examples/python/readings.py",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/python/readings.py",
+      "verified": "linked-example"
+    },
+    "python.method.claim": {
+      "snippet": "Runnable program: examples/python/readings.py",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/python/readings.py",
+      "verified": "linked-example"
+    },
+    "python.method.work": {
+      "snippet": "Runnable program: examples/python/readings.py",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/python/readings.py",
+      "verified": "linked-example"
+    },
+    "python.fn._bound": {
+      "snippet": "Runnable program: examples/python/readings.py",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/python/readings.py",
+      "verified": "linked-example"
+    },
+    "python.fn._text": {
+      "snippet": "Runnable program: examples/python/readings.py",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/python/readings.py",
+      "verified": "linked-example"
+    },
+    "python.class.VoltsError": {
+      "snippet": "Runnable program: examples/python/readings.py",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/python/readings.py",
+      "verified": "linked-example"
+    },
+    "python.class.VoltsSessionError": {
+      "snippet": "Runnable program: examples/python/readings.py",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/python/readings.py",
+      "verified": "linked-example"
+    },
+    "python.class.VoltsTimeoutError": {
+      "snippet": "Runnable program: examples/python/readings.py",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/python/readings.py",
+      "verified": "linked-example"
+    },
+    "python.class.VoltsDisconnectError": {
+      "snippet": "Runnable program: examples/python/readings.py",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/python/readings.py",
+      "verified": "linked-example"
+    },
+    "python.class._PendingRequest": {
+      "snippet": "Runnable program: examples/python/readings.py",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/python/readings.py",
+      "verified": "linked-example"
+    },
+    "python.class._Snapshot": {
+      "snippet": "Runnable program: examples/python/readings.py",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/python/readings.py",
+      "verified": "linked-example"
+    },
+    "python.class._SnapshotSink": {
+      "snippet": "Runnable program: examples/python/readings.py",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/python/readings.py",
+      "verified": "linked-example"
+    },
+    "python.class.VoltsSession": {
+      "snippet": "Runnable program: examples/python/readings.py",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/python/readings.py",
+      "verified": "linked-example"
+    },
+    "python.method.open": {
+      "snippet": "await session.open()",
+      "verified": "compiled"
+    },
+    "python.method.reconnect": {
+      "snippet": "Runnable program: examples/python/readings.py",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/python/readings.py",
+      "verified": "linked-example"
+    },
+    "python.method.subscribe_sow": {
+      "snippet": "await session.subscribe_sow(\"online\", \"sensors\", where=\"/status = 'ONLINE'\")",
+      "verified": "compiled"
+    },
+    "python.method.subscribe_sow_sink": {
+      "snippet": "Runnable program: examples/python/readings.py",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/python/readings.py",
+      "verified": "linked-example"
+    },
+    "python.method.unsubscribe": {
+      "snippet": "await session.unsubscribe(\"online\")",
+      "verified": "compiled"
+    },
+    "python.method.supports": {
+      "snippet": "session.supports(\"snapshot\")",
+      "verified": "compiled"
+    },
+    "python.method.queue": {
+      "snippet": "Runnable program: examples/python/readings.py",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/python/readings.py",
+      "verified": "linked-example"
+    },
+    "python.method.topic": {
+      "snippet": "session.topic(\"sensors\")",
+      "verified": "compiled"
+    },
+    "python.method.publish": {
+      "snippet": "await session.publish(\"S-1048\", {\"status\": \"ONLINE\", \"value\": \"0\"}, topic=\"sensors\")",
+      "verified": "compiled"
+    },
+    "python.method.receive": {
+      "snippet": "await session.receive()",
+      "verified": "compiled"
+    },
+    "python.method.on_data": {
+      "snippet": "Runnable program: examples/python/readings.py",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/python/readings.py",
+      "verified": "linked-example"
+    },
+    "python.method.close": {
+      "snippet": "await session.close()",
+      "verified": "compiled"
+    },
+    "python.method.smoke": {
+      "snippet": "Runnable program: examples/python/readings.py",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/python/readings.py",
+      "verified": "linked-example"
+    },
+    "python.fn.encode_frame": {
+      "snippet": "Runnable program: examples/python/readings.py",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/python/readings.py",
+      "verified": "linked-example"
+    },
+    "python.fn.run_live_smoke": {
+      "snippet": "Runnable program: examples/python/readings.py",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/python/readings.py",
+      "verified": "linked-example"
+    },
+    "python.class._DropAck": {
+      "snippet": "Runnable program: examples/python/readings.py",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/python/readings.py",
+      "verified": "linked-example"
+    },
+    "python.class.VoltsTestBroker": {
+      "snippet": "Runnable program: examples/python/readings.py",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/python/readings.py",
+      "verified": "linked-example"
+    },
+    "python.method.endpoint": {
+      "snippet": "Runnable program: examples/python/readings.py",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/python/readings.py",
+      "verified": "linked-example"
+    },
+    "python.method.directory": {
+      "snippet": "Runnable program: examples/python/readings.py",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/python/readings.py",
+      "verified": "linked-example"
+    },
+    "python.method.copy_storage": {
+      "snippet": "Runnable program: examples/python/readings.py",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/python/readings.py",
+      "verified": "linked-example"
+    },
+    "python.method.restart": {
+      "snippet": "Runnable program: examples/python/readings.py",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/python/readings.py",
+      "verified": "linked-example"
+    },
+    "python.method.client": {
+      "snippet": "Runnable program: examples/python/readings.py",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/python/readings.py",
+      "verified": "linked-example"
+    },
+    "python.method.drop_ack": {
+      "snippet": "Runnable program: examples/python/readings.py",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/python/readings.py",
+      "verified": "linked-example"
+    },
+    "python.method.seed": {
+      "snippet": "Runnable program: examples/python/readings.py",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/python/readings.py",
+      "verified": "linked-example"
+    },
+    "python.method.assert_state": {
+      "snippet": "Runnable program: examples/python/readings.py",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/python/readings.py",
+      "verified": "linked-example"
+    },
+    "python.method.wait_for_cut": {
+      "snippet": "Runnable program: examples/python/readings.py",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/python/readings.py",
+      "verified": "linked-example"
+    },
+    "python.fn._ports": {
+      "snippet": "Runnable program: examples/python/readings.py",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/python/readings.py",
+      "verified": "linked-example"
+    },
+    "c.volts_session_supports": {
+      "snippet": "Runnable program: examples/c/readings.c",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/c/readings.c",
+      "verified": "linked-example"
+    },
+    "c.volts_session_get": {
+      "snippet": "volts_session_get(session, \"g1\", \"sensors\", \"S-1048\");",
+      "verified": "compiled"
+    },
+    "c.volts_session_read": {
+      "snippet": "Runnable program: examples/c/readings.c",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/c/readings.c",
+      "verified": "linked-example"
+    },
+    "c.volts_session_close": {
+      "snippet": "Runnable program: examples/c/readings.c",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/c/readings.c",
+      "verified": "linked-example"
+    },
+    "c.volts_session_subscribe": {
+      "snippet": "volts_session_subscribe(session, \"sub\", \"online\", \"sensors\", \"/status = 'ONLINE'\");",
+      "verified": "compiled"
+    },
+    "c.volts_session_publish": {
+      "snippet": "volts_session_publish(session, \"update\", \"sensors\", \"S-1048\", \"{\\\"status\\\":\\\"ONLINE\\\"}\");",
+      "verified": "compiled"
+    },
+    "c.volts_session_publish_batch": {
+      "snippet": "Runnable program: examples/c/readings.c",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/c/readings.c",
+      "verified": "linked-example"
+    },
+    "c.volts_session_send": {
+      "snippet": "Runnable program: examples/c/readings.c",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/c/readings.c",
+      "verified": "linked-example"
+    },
+    "c.volts_session_next": {
+      "snippet": "Runnable program: examples/c/readings.c",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/c/readings.c",
+      "verified": "linked-example"
+    },
+    "c.volts_decode_frame": {
+      "snippet": "Runnable program: examples/c/readings.c",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/c/readings.c",
+      "verified": "linked-example"
+    },
+    "c.volts_golden_welcome_frame": {
+      "snippet": "Runnable program: examples/c/readings.c",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/c/readings.c",
+      "verified": "linked-example"
+    },
+    "c.volts_validate_welcome_json": {
+      "snippet": "Runnable program: examples/c/readings.c",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/c/readings.c",
+      "verified": "linked-example"
+    },
+    "java.connect": {
+      "snippet": "Runnable program: examples/java/FirstReading.java",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/java/FirstReading.java",
+      "verified": "linked-example"
+    },
+    "java.connectDx": {
+      "snippet": "Runnable program: examples/java/FirstReading.java",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/java/FirstReading.java",
+      "verified": "linked-example"
+    },
+    "java.welcome": {
+      "snippet": "Runnable program: examples/java/FirstReading.java",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/java/FirstReading.java",
+      "verified": "linked-example"
+    },
+    "java.supports": {
+      "snippet": "session.supports(\"snapshot\");",
+      "verified": "compiled"
+    },
+    "java.topic": {
+      "snippet": "Runnable program: examples/java/FirstReading.java",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/java/FirstReading.java",
+      "verified": "linked-example"
+    },
+    "java.subscribe": {
+      "snippet": "session.subscribe(\"online\", \"sensors\", \"/status = 'ONLINE'\");",
+      "verified": "compiled"
+    },
+    "java.publish": {
+      "snippet": "session.publish(\"sensors\", \"S-1048\", Map.of(\"status\", \"ONLINE\", \"value\", \"0\"));",
+      "verified": "compiled"
+    },
+    "java.unsubscribe": {
+      "snippet": "session.unsubscribe(\"online\", 1);",
+      "verified": "compiled"
+    },
+    "java.receive": {
+      "snippet": "session.receive(Duration.ofSeconds(1));",
+      "verified": "compiled"
+    },
+    "java.close": {
+      "snippet": "Runnable program: examples/java/FirstReading.java",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/java/FirstReading.java",
+      "verified": "linked-example"
+    },
+    "csharp.ConnectAsync": {
+      "snippet": "Runnable program: examples/csharp/Program.cs",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/csharp/Program.cs",
+      "verified": "linked-example"
+    },
+    "csharp.SubscribeAsync": {
+      "snippet": "await session.SubscribeAsync(\"online\", \"sensors\", \"/status = 'ONLINE'\");",
+      "verified": "compiled"
+    },
+    "csharp.PublishAsync": {
+      "snippet": "await session.PublishAsync(\"sensors\", \"S-1048\", new { status = \"ONLINE\", value = \"0\" });",
+      "verified": "compiled"
+    },
+    "csharp.UnsubscribeAsync": {
+      "snippet": "await session.UnsubscribeAsync(\"online\", 1);",
+      "verified": "compiled"
+    },
+    "csharp.ReceiveAsync": {
+      "snippet": "await session.ReceiveAsync();",
+      "verified": "compiled"
+    },
+    "csharp.Dispose": {
+      "snippet": "Runnable program: examples/csharp/Program.cs",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/csharp/Program.cs",
+      "verified": "linked-example"
+    },
+    "csharp.BrokerException": {
+      "snippet": "Runnable program: examples/csharp/Program.cs",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/csharp/Program.cs",
+      "verified": "linked-example"
+    },
+    "go.MarshalJSON": {
+      "snippet": "Runnable program: clients/go/session.go",
+      "href": "https://github.com/etaubman/volts/blob/main/clients/go/session.go",
+      "verified": "linked-example"
+    },
+    "go.UnmarshalJSON": {
+      "snippet": "Runnable program: clients/go/session.go",
+      "href": "https://github.com/etaubman/volts/blob/main/clients/go/session.go",
+      "verified": "linked-example"
+    },
+    "go.Error": {
+      "snippet": "Runnable program: clients/go/session.go",
+      "href": "https://github.com/etaubman/volts/blob/main/clients/go/session.go",
+      "verified": "linked-example"
+    },
+    "go.Connect": {
+      "snippet": "Runnable program: clients/go/session.go",
+      "href": "https://github.com/etaubman/volts/blob/main/clients/go/session.go",
+      "verified": "linked-example"
+    },
+    "go.Reconnect": {
+      "snippet": "Runnable program: clients/go/session.go",
+      "href": "https://github.com/etaubman/volts/blob/main/clients/go/session.go",
+      "verified": "linked-example"
+    },
+    "go.Supports": {
+      "snippet": "client.Supports(\"dx_read_v1\")",
+      "verified": "compiled"
+    },
+    "go.Close": {
+      "snippet": "Runnable program: clients/go/session.go",
+      "href": "https://github.com/etaubman/volts/blob/main/clients/go/session.go",
+      "verified": "linked-example"
+    },
+    "go.Get": {
+      "snippet": "topic.Get(ctx, \"S-1048\")",
+      "verified": "compiled"
+    },
+    "go.GetAfter": {
+      "snippet": "Runnable program: clients/go/session.go",
+      "href": "https://github.com/etaubman/volts/blob/main/clients/go/session.go",
+      "verified": "linked-example"
+    },
+    "go.GetMany": {
+      "snippet": "topic.GetMany(ctx, []string{\"S-1048\"})",
+      "verified": "compiled"
+    },
+    "go.Count": {
+      "snippet": "Runnable program: clients/go/session.go",
+      "href": "https://github.com/etaubman/volts/blob/main/clients/go/session.go",
+      "verified": "linked-example"
+    },
+    "go.Describe": {
+      "snippet": "topic.Describe(ctx)",
+      "verified": "compiled"
+    },
+    "go.Query": {
+      "snippet": "Runnable program: clients/go/session.go",
+      "href": "https://github.com/etaubman/volts/blob/main/clients/go/session.go",
+      "verified": "linked-example"
+    },
+    "go.Explain": {
+      "snippet": "Runnable program: clients/go/session.go",
+      "href": "https://github.com/etaubman/volts/blob/main/clients/go/session.go",
+      "verified": "linked-example"
+    },
+    "go.Pages": {
+      "snippet": "Runnable program: clients/go/session.go",
+      "href": "https://github.com/etaubman/volts/blob/main/clients/go/session.go",
+      "verified": "linked-example"
+    }
+  }
+}

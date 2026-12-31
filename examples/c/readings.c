@@ -49,7 +49,7 @@ static int sensors(volts_session *session) {
         if (!read_frame(session, &frame)) return 1;
         if (strcmp(frame.sid, "online")) continue;
         if (!strcmp(frame.op, "ROWS")) {
-            printf("Snapshot %s\n", frame.json);
+            printf("Snapshot row\n");
             rows = 1;
         }
         complete = !strcmp(frame.op, "SNAPSHOT_END");
@@ -68,7 +68,7 @@ static int sensors(volts_session *session) {
             snprintf(ack, sizeof ack, "%s", frame.offset);
         if (!strcmp(frame.op, "UPSERT") && !strcmp(frame.sid, "online") && !strcmp(frame.key, key)) {
             snprintf(live, sizeof live, "%s", frame.offset);
-            printf("Live %s\n", frame.json);
+            printf("Live %s %s\n", frame.key, frame.offset);
         }
     }
     if (!*ack || strcmp(ack, live)) {

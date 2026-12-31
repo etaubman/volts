@@ -7,6 +7,7 @@ const html = (s) => String(s).replaceAll("&", "&amp;").replaceAll("<", "&lt;")
   .replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 
 const inventory = JSON.parse(await read("website/data/api-inventory.json"));
+const verified = JSON.parse(await read("website/data/api-examples.json"));
 const release = await read("docs/releases/v0.1.4.md");
 
 const examples = {
@@ -23,27 +24,9 @@ const examples = {
 };
 
 function exampleFor(item) {
-  if (examples[item.name]) return examples[item.name];
-  if (item.kind === "cli-flag") {
-    return `cargo run --locked -p volts-broker --bin volts-broker -- ${item.name}${item.default ? "" : " VALUE"}`;
-  }
-  if (item.kind === "wire-op") {
-    return `{"op":"${item.name}","rid":"r1"}`;
-  }
-  if (item.kind === "error-code") {
-    return `{"op":"ERROR","rid":"r1","code":"${item.name}","retryable":false}`;
-  }
-  if (item.kind === "capability") {
-    return `{"op":"HELLO","rid":"h1","versions":[1],"capabilities":["dx_extensions_v1","${item.name}"]}`;
-  }
-  if (item.language === "python") return `await session.${item.name}(...)`;
-  if (item.language === "typescript") return `session.${item.name}(...)`;
-  if (item.language === "rust") return `client.${item.name}(...)`;
-  if (item.language === "c") return `${item.name}(...)`;
-  if (item.language === "java") return `session.${item.name}(...)`;
-  if (item.language === "csharp") return `await session.${item.name}(...)`;
-  if (item.language === "go") return `client.${item.name}(...)`;
-  return item.name;
+  const entry = verified.examples[item.id];
+  if (!entry) throw new Error(`Missing verified example for ${item.id}`);
+  return entry;
 }
 
 function signature(item) {
@@ -78,20 +61,24 @@ const groups = [
   ["sdk-method", "SDK methods"],
 ];
 
-let api = `<p class="lead">This reference lists public v0.1.4 items extracted from source. Each entry has a signature, parameters or defaults, return value, errors and a copy-paste example. Generated inventory: <code>website/data/api-inventory.json</code>.</p>
-<p id="api-coverage"><strong>${inventory.items.length}</strong> public items extracted. The drift check fails if source and this inventory diverge.</p>`;
+let api = `<p class="lead">This reference lists public v0.1.4 items extracted from source. Each entry has a signature, parameters or defaults, return value, errors and an example. Snippets are compiled or source-checked by <code>scripts/verify-api-examples.mjs</code>. Where a call needs a live session, the entry links to a runnable program under <code>examples/</code>.</p>
+<p id="api-coverage"><strong>${inventory.items.length}</strong> public items documented. <strong>${verified.compiledOrChecked}</strong> examples compiled or source-checked. <strong>${verified.linkedToRunnableProgram}</strong> entries link to a runnable program.</p>`;
 
 for (const [kind, title] of groups) {
   const rows = inventory.items.filter((item) => item.kind === kind);
   api += `<h2 id="api-${kind}">${title}<a aria-label="Link to ${title}" class="anchor" href="#api/api-${kind}">#</a></h2>`;
   for (const item of rows) {
+    const example = exampleFor(item);
+    const exampleHtml = example.href
+      ? `<p><a href="${html(example.href)}">${html(example.snippet)}</a></p>`
+      : `<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>${html(example.snippet)}</code></pre></div>`;
     api += `<article class="api-item" id="api-${html(item.id).replaceAll(".", "-")}" data-api-id="${html(item.id)}">
 <h3><code>${html(item.name)}</code></h3>
 <p><strong>Signature.</strong> <code>${html(signature(item))}</code></p>
 <p><strong>Parameters.</strong> ${html(item.docs || (item.default ? `Default ${item.default}.` : "See the signature and the surrounding protocol notes."))}</p>
 <p><strong>Returns.</strong> ${html(returns(item))}</p>
 <p><strong>Errors.</strong> ${html(errors(item))}</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>${html(exampleFor(item))}</code></pre></div>
+${exampleHtml}
 </article>`;
   }
 }
@@ -101,7 +88,7 @@ const changelog = `<p class="lead">Release notes for Volts, starting with v0.1.4
 
 const architecture = `<p class="lead">This chapter records the v0.1.4 data model, journal, replication, threading, backpressure, recovery and published limits. Claims below point at code, ADRs or release notes.</p>
 <h2 id="arch-data-model">Data model<a class="anchor" href="#architecture-detail/arch-data-model">#</a></h2>
-<p>A topic stores the latest JSON document for each key. The default development topic name in <code>BrokerConfig</code> is <code>orders</code>. Application examples in this guide publish to <code>sensors</code> or <code>config</code>. On delivery, the engine still writes the historical row fields <code>orderId</code>, <code>filled</code>, <code>status</code> and <code>region</code> onto the document. See <code>crates/volts-broker/src/doc.rs</code> and <code>engine.rs</code>.</p>
+<p>A topic stores the latest JSON document for each key. Publish to an explicit topic such as <code>sensors</code> or <code>config</code>. The configuration chapter notes the historical default topic name and demo row fields.</p>
 <h2 id="arch-journal">Journal and checkpoints<a class="anchor" href="#architecture-detail/arch-journal">#</a></h2>
 <p>With <code>--data-dir</code>, each durable topic writes a segmented journal. Segment magic is <code>VLOG</code>. Ordinary publishes keep format version 1. See <a href="https://github.com/etaubman/volts/blob/main/docs/decisions/0004-r2-storage-format.md">ADR 0004</a> and <code>crates/volts-storage/src/format.rs</code>.</p>
 <p>The first transaction rotates the journal to version <code>65537</code> (<code>TRANSACTION_VERSION = 0x0001_0001</code>). A v0.1.3 reader rejects that header. Read <a href="https://github.com/etaubman/volts/blob/main/docs/adr/0006-transaction-journal.md">ADR 0006</a> before enabling <code>--transactions</code> on an existing directory. Downgrade requires export and restore into a fresh generation.</p>
@@ -143,9 +130,9 @@ const architecture = `<p class="lead">This chapter records the v0.1.4 data model
 
 const guides = `<p class="lead">Task guides for v0.1.4. Each guide uses the runnable examples or the commands already checked in this repository.</p>
 <h2 id="guides-pubsub">Publish and subscribe<a class="anchor" href="#guides/guides-pubsub">#</a></h2>
-<p>Run <code>./examples/run rust readings</code>. The publisher ACK and the subscriber UPSERT share a key and offset. See <a href="#examples/rust-readings">the Rust example</a>.</p>
+<p>Run <code>./examples/run rust readings</code>. That program publishes to topic <code>sensors</code>. The publisher ACK and the subscriber UPSERT share a key and offset. See <a href="#examples/rust-readings">the Rust example</a>.</p>
 <h2 id="guides-queries">Live queries<a class="anchor" href="#guides/guides-queries">#</a></h2>
-<p>Offer <code>dx_extensions_v1</code> and <code>dx_query_v1</code>. Query indexes stay off until <code>--query-indexes</code> points at an operator file. See <a href="#views">Views, joins and SQL</a>.</p>
+<p>Offer <code>dx_extensions_v1</code> and <code>dx_query_v1</code> and query topic <code>sensors</code> or <code>config</code>. Query indexes stay off until <code>--query-indexes</code> points at an operator file. See <a href="#views">Views, joins and SQL</a>.</p>
 <h2 id="guides-history">History and replay<a class="anchor" href="#guides/guides-history">#</a></h2>
 <p>Save generation and offset. Replay while history remains. After <code>CURSOR_EXPIRED</code>, take a new snapshot. Run <code>./examples/run rust replay</code>.</p>
 <h2 id="guides-txn">Transactions<a class="anchor" href="#guides/guides-txn">#</a></h2>
