@@ -25,5 +25,7 @@ const html = await readFile(new URL("../website/index.html", import.meta.url), "
 assert.match(html, /v0\.1\.4/);
 assert.match(html, new RegExp(pin.productCommit.slice(0, 8)));
 assert.match(html, /39/);
-assert.match(html, /blob\/[0-9a-f]{40}\/examples\/typescript\/readings\.mts/);
+const pinned = html.match(/blob\/([0-9a-f]{40})\/examples\/typescript\/readings\.mts/);
+assert.ok(pinned, "example source links must pin a commit");
+execFileSync("git", ["cat-file", "-e", `${pinned[1]}^{commit}`], { cwd: root });
 console.log(`Product ${pin.productTag} has ${tagIds.length} examples; this guide checkout has ${ids.length}.`);
