@@ -26,7 +26,7 @@ class ApplicationCli(unittest.TestCase):
         self.env["PATH"] = str(BIN) + os.pathsep + self.env["PATH"]
         self.env["VOLTS_ADMIN_TOKEN"] = "unused-admin-canary"
         self.settings = []
-        self.invoke("init", "demo", "--template", "trading")
+        self.invoke("init", "demo")
         self.directory /= "demo"
 
     def invoke(self, *args, code=0):
@@ -39,6 +39,12 @@ class ApplicationCli(unittest.TestCase):
         if code and code != 8:
             self.assertFalse(result.stdout)
         return [json.loads(line) for line in result.stdout.splitlines()]
+
+    def invoke_raw(self, *args, cwd=None, code=0):
+        result = subprocess.run([CLI, *args], cwd=cwd or self.directory, env=self.env,
+                                text=True, capture_output=True, timeout=15)
+        self.assertEqual(result.returncode, code, (args, result.stderr))
+        return result
 
     @contextmanager
     def dev(self):
@@ -64,7 +70,12 @@ class ApplicationCli(unittest.TestCase):
                     proc.kill()
                     proc.wait()
                     raise
-                self.assertEqual((proc.returncode, output, errors), (0, "", ""))
+                self.assertEqual((proc.returncode, output), (0, ""))
+                self.assertTrue(
+                    errors == ""
+                    or errors.startswith("warning: development topic `orders` is deprecated"),
+                    errors,
+                )
         self.assertFalse(token_file.parent.exists())
 
     def test_scaffold_and_development_boundary(self):
@@ -76,7 +87,7 @@ class ApplicationCli(unittest.TestCase):
         config.write_text('{"environment":"production"}')
         self.invoke("dev", "--stop-on-input", code=2)
         config.write_bytes(original)
-        self.invoke("publish", "orders", "A", "--data", "{}", code=2)
+        self.invoke("publish", "events", "A", "--data", "{}", code=2)
         with self.dev() as info:
             conn = HTTPConnection("127.0.0.1", info["adminPort"], timeout=3)
             try:
@@ -91,7 +102,7 @@ class ApplicationCli(unittest.TestCase):
 
     def test_read_write_and_authorization(self):
         with self.dev() as info:
-            self.assertFalse(self.invoke("get", "orders", "absent")[0]["found"])
+            self.assertFalse(self.invoke("get", "events", "absent")[0]["found"])
             run = subprocess.run([sys.executable, "client.py", info["endpoint"], info["tokenFile"]],
                                  check=True, cwd=self.directory, text=True, capture_output=True,
                                  env=self.env, timeout=30)
@@ -102,12 +113,12 @@ class ApplicationCli(unittest.TestCase):
             self.invoke("get", "restricted", "A", code=3)
             self.invoke("publish", "restricted", "A", "--data", "{}", code=3)
             batch = self.directory / "batch.json"
-            batch.write_text(json.dumps([{"key": "B", "data": {"qty": 200}},
-                                         {"key": "A", "data": {"qty": 300}, "ifAbsent": True}]))
-            replies = self.invoke("batch", "orders", "--file", batch, code=8)
+            batch.write_text(json.dumps([{"key": "B", "data": {"value": 200}},
+                                         {"key": "A", "data": {"value": 300}, "ifAbsent": True}]))
+            replies = self.invoke("batch", "events", "--file", batch, code=8)
             self.assertEqual(len(replies), 1)
-            self.assertEqual(self.invoke("get", "orders", "A")[0]["row"]["data"]["qty"], 100)
-            self.assertTrue(self.invoke("get", "orders", "B")[0]["found"])
+            self.assertEqual(self.invoke("get", "events", "A")[0]["row"]["data"]["value"], 100)
+            self.assertTrue(self.invoke("get", "events", "B")[0]["found"])
 
     def test_profile_paging_and_streams(self):
         with self.dev() as info:
@@ -120,18 +131,18 @@ class ApplicationCli(unittest.TestCase):
             self.invoke("doctor", "--endpoint", info["endpoint"], code=2)
             self.invoke("topic", "list", code=4)
             for key in "ABC":
-                self.invoke("publish", "orders", key, "--data", "@order.json", "--guarantee", "journaled")
-            desc = self.invoke("topic", "describe", "orders")[0]
-            query = ["orders", "--where", "qty >= :min", "--param", "min=100", "--select", "qty"]
+                self.invoke("publish", "events", key, "--data", "@record.json", "--guarantee", "journaled")
+            desc = self.invoke("topic", "describe", "events")[0]
+            query = ["events", "--where", "value >= :min", "--param", "min=100", "--select", "value"]
             self.invoke("explain", *query)
             result = self.invoke("query", *query, "--page-size", "1", "--format", "jsonl")
             self.assertEqual([item["row"]["key"] for item in result], list("ABC"))
             self.invoke("query", *query, "--page-size", "1", "--max-rows", "2", code=4)
             self.invoke("query", *query, "--param", "unused=1", code=2)
             self.assertEqual(self.invoke("watch", *query, "--snapshot-only")[-1]["op"], "SNAPSHOT_END")
-            view = self.invoke("viewport", "orders", "--limit", "1", "--move", "1", "--move", "2")
+            view = self.invoke("viewport", "events", "--limit", "1", "--move", "1", "--move", "2")
             self.assertEqual(view[-1]["revision"], 3)
-            replay = ["replay", "orders", "--after", "1", "--through", "3", "--generation"]
+            replay = ["replay", "events", "--after", "1", "--through", "3", "--generation"]
             self.assertEqual([f["key"] for f in self.invoke(*replay, desc["generation"])], ["B", "C"])
             self.invoke(*replay, "invalid", code=7)
             profile.write_text('{"profiles":{"desk":{"token":"secret"}}}')
@@ -151,9 +162,47 @@ class ApplicationCli(unittest.TestCase):
 
             async with websockets.serve(peer, "127.0.0.1", 0) as server:
                 self.settings = ["--endpoint", f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1/ws"]
-                await asyncio.to_thread(self.invoke, "publish", "orders", "A", "--data", "{}", code=5)
-                await asyncio.to_thread(self.invoke, "get", "orders", "A", "--deadline-ms", "500", code=6)
+                await asyncio.to_thread(self.invoke, "publish", "events", "A", "--data", "{}", code=5)
+                await asyncio.to_thread(self.invoke, "get", "events", "A", "--deadline-ms", "500", code=6)
         asyncio.run(run())
+
+    def test_starter_is_default_and_trading_remains_an_alias(self):
+        starter = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(starter, ignore_errors=True))
+        created = self.invoke_raw("init", "fresh", cwd=starter)
+        self.assertEqual(json.loads(created.stdout)["config"], "volts.yaml")
+        config = json.loads((starter / "fresh" / "volts.yaml").read_text())
+        self.assertEqual(config["topic"], "events")
+        self.assertTrue((starter / "fresh" / "record.json").exists())
+        self.assertTrue((starter / "fresh" / "events.schema.json").exists())
+        self.assertNotIn("deprecated", created.stderr)
+
+        trading = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(trading, ignore_errors=True))
+        warned = self.invoke_raw("init", "legacy", "--template", "trading", cwd=trading)
+        self.assertIn("deprecated", warned.stderr)
+        self.assertIn("starter", warned.stderr)
+        legacy = json.loads((trading / "legacy" / "volts.yaml").read_text())
+        self.assertEqual(legacy["topic"], "orders")
+        self.assertTrue((trading / "legacy" / "order.json").exists())
+        self.assertIn("qty", (trading / "legacy" / "order.json").read_text())
+
+        previous = self.directory
+        self.directory = trading / "legacy"
+        try:
+            with self.dev() as info:
+                run = subprocess.run(
+                    [sys.executable, "client.py", info["endpoint"], info["tokenFile"]],
+                    check=True, cwd=self.directory, text=True, capture_output=True,
+                    env=self.env, timeout=30)
+                receipt, result = map(json.loads, run.stdout.splitlines())
+                self.assertEqual(receipt["achieved"], "DURABLE")
+                self.assertEqual(result["key"], "A")
+                self.assertEqual(self.invoke("get", "orders", "A")[0]["row"]["data"]["qty"], 100)
+                self.assertEqual(self.invoke("get", "events", "A")[0]["row"]["data"]["qty"], 100)
+        finally:
+            self.directory = previous
+            self.settings = []
 
 
 if __name__ == "__main__":

@@ -210,6 +210,8 @@ impl BrokerRuntime {
         config: BrokerConfig,
         partition_lock: Option<Arc<std::fs::File>>,
     ) -> Result<Self, BrokerInitError> {
+        let mut config = config;
+        config.canonicalize_deprecated_topics();
         if (config.transactions || !config.work_queues.is_empty())
             && (config.data_dir.is_none()
                 || config.cluster.is_some()
@@ -3155,12 +3157,9 @@ impl Session {
     }
 
     /// The session's shared copy of a topic name, the default topic's when `topic` is empty.
+    /// The deprecated `orders` alias resolves to the current default topic.
     fn resolve_topic(&mut self, topic: &str) -> Arc<str> {
-        let name = if topic.is_empty() {
-            self.state.topics.default_topic()
-        } else {
-            topic
-        };
+        let name = self.state.topics.canonical_topic(Some(topic));
         if let Some(known) = self.topic_intern.get(name) {
             return known.clone();
         }
@@ -3183,7 +3182,13 @@ impl Session {
             }
             self.grant_cache.clear_entries();
         }
-        hub.authorize(self.cred.as_ref(), action, topic)?;
+        if hub.authorize(self.cred.as_ref(), action, topic).is_err() {
+            if let Some(alias) = self.state.topics.alias_partner(topic) {
+                hub.authorize(self.cred.as_ref(), action, alias)?;
+            } else {
+                hub.authorize(self.cred.as_ref(), action, topic)?;
+            }
+        }
         self.grant_cache.insert_positive(action, topic.clone());
         Ok(())
     }
@@ -3210,11 +3215,7 @@ impl Session {
     }
 
     fn visible_fields(&self, topic: &str) -> Option<crate::read_fields::Allowed> {
-        let topic = if topic.is_empty() {
-            self.state.topics.default_topic()
-        } else {
-            topic
-        };
+        let topic = self.state.topics.canonical_topic(Some(topic));
         self.state.read_fields.for_topic(self.cred.as_ref(), topic)
     }
 
@@ -5026,11 +5027,7 @@ impl Session {
             },
             None => Filter::match_all(),
         };
-        let topic_name = if topic.is_empty() {
-            self.state.topics.default_topic().to_string()
-        } else {
-            topic
-        };
+        let topic_name = self.state.topics.canonical_topic(Some(&topic)).to_string();
         if self.state.replication.topic_reads_quarantined(&topic_name) {
             let err = json!({
                 "op": "ERROR",

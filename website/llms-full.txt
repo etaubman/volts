@@ -316,7 +316,7 @@ Shell
 VOLTS_WS_URL=ws://127.0.0.1:9000/v1/ws ./examples/javascript/run.sh
 ```
 
-Expect a fresh key on each run. The offset below assumes an empty broker with no other writers. On a fresh instance the only open topic is `orders`. This example writes `sensors` explicitly.
+Expect a fresh key on each run. The offset below assumes an empty broker with no other writers. On a fresh instance the only open topic is `events`. This example writes `sensors` explicitly.
 
 Text
 
@@ -1319,7 +1319,7 @@ JSON
 }
 ```
 
-The key is a non-empty string. The topic registry opens additional topics on first use, so a spelling mistake can put records in a different, empty topic. Check the exact topic name on both ends. A fresh broker opens `orders` by default. This chapter writes `sensors` explicitly.
+The key is a non-empty string. The topic registry opens additional topics on first use, so a spelling mistake can put records in a different, empty topic. Check the exact topic name on both ends. A fresh broker opens `events` by default. This chapter writes `sensors` explicitly.
 
 A reply from a volatile broker might look like this.
 
@@ -2590,7 +2590,7 @@ Typed reads, compare-and-set, live queries and reconnect helpers are opt-in. The
 
 The Go client in `clients/go` starts with `volts.Connect`, then `OpenTopic` and `Topic.Get`. It reads and queries. It does not publish. The embed crate starts with `VoltsBuilder::default().topic("orders").build()` and the [inventory example](https://github.com/etaubman/volts/blob/main/crates/volts-embed/examples/inventory.rs).
 
-Build `volts` and `volts-broker` into the same directory and put it on PATH. For a private local demo, run `volts init demo --template trading`, enter the directory and run `volts dev`. In a second terminal, run `python client.py` with the printed endpoint and token file path. The example publishes one reading, waits for a local durable receipt and reads it back. Ctrl-C removes the temporary journal and credentials.
+Build `volts` and `volts-broker` into the same directory and put it on PATH. For a private local demo, run `volts init demo --template starter`, enter the directory and run `volts dev`. In a second terminal, run `python client.py` with the printed endpoint and token file path. The example publishes one reading, waits for a local durable receipt and reads it back. Ctrl-C removes the temporary journal and credentials.
 
 Validate a schema with `volts schema validate examples/manifests/orders.yaml`. Generate Python and TypeScript types with `volts schema generate examples/manifests/orders.yaml --lang python,ts --out target/sensors-demo`. To enforce the revision, start a standalone broker with a fresh data directory and `--topic-manifest examples/manifests/orders.yaml`. Send exact integers and decimals as strings.
 
@@ -2862,12 +2862,12 @@ This runs offline and prints `seed`, `count`, `digest` and `golden_digest`. Repe
 
 ## Put a subscriber under light load[#](https://volts.ethantaubman.com/#tools/tools-put-a-subscriber-under-light-load)
 
-Start the [local broker](https://volts.ethantaubman.com/#quickstart) and open the [console](https://volts.ethantaubman.com/#console) on `orders`. In a separate terminal, take a baseline, run the stream and inspect the topic again.
+Start the [local broker](https://volts.ethantaubman.com/#quickstart) and open the [console](https://volts.ethantaubman.com/#console) on `events`. In a separate terminal, take a baseline, run the stream and inspect the topic again.
 
 Shell
 
 ```
-stats_url='http://127.0.0.1:9100/admin/v1/stats?topic=orders'
+stats_url='http://127.0.0.1:9100/admin/v1/stats?topic=events'
 curl -fsS "$stats_url" | jq '.topics[] | {committedOffset,sowRecords,subscriptionCount}'
 
 cargo run --locked -p volts-sim --bin volts-sim --release -- \
@@ -2876,7 +2876,7 @@ cargo run --locked -p volts-sim --bin volts-sim --release -- \
 curl -fsS "$stats_url" | jq '.topics[] | {committedOffset,sowRecords,subscriptionCount}'
 ```
 
-- The generator writes to `orders`. The simulator help has no topic option. An advancing offset shows activity. Replacements and deletes can leave fewer current keys than requested events.
+- The generator writes to `events`. The simulator help has no topic option. An advancing offset shows activity. Replacements and deletes can leave fewer current keys than requested events.
 
 - Inspect a matching event on the tape and confirm that your subscriber applies its new state. A filtered subscriber receives a different population from the publisher.
 
@@ -14878,7 +14878,7 @@ A client upgrades to a WebSocket, negotiates `flux.json.v1` and sends `HELLO`. A
 
 The session handles inbound commands, outbound deliveries, heartbeats and changes to authorization or leadership. It checks whether it has consumed 256 operations, 1 MiB or 2 ms of work before yielding for a flush. An individual operation can cross a threshold. These are scheduling checks, not response-time guarantees.
 
-The default `orders` topic exists at startup. For additional topics a directory split into 16 shards resolves each name to an engine. Requests for the same cold topic share one open operation. Disk recovery happens outside the directory lock. A failed durable open returns an error instead of creating an empty in-memory topic.
+The default `events` topic exists at startup. For additional topics a directory split into 16 shards resolves each name to an engine. Requests for the same cold topic share one open operation. Disk recovery happens outside the directory lock. A failed durable open returns an error instead of creating an empty in-memory topic.
 
 **Where contention occurs.** The shards distribute lookup work. All writes to one hot topic still meet at its engine’s write lock. Separate topics permit independent progress, but a reader must then track independent positions. Decide which records need a common order before splitting traffic.
 
@@ -15434,11 +15434,11 @@ Shell
 cargo run --locked -p volts-broker --bin volts-broker -- --help
 ```
 
-A fresh broker opens the default topic `orders`. Demo mode seeds `td.orders` and related `td.*` topics. Application examples that use `sensors` create that topic on the first explicit publish. Inspect `/admin/v1/topics` before an admin query that may open a cold topic.
+A fresh broker opens the default topic `events`. The previous default name `orders` remains a deprecated alias for one release. Demo mode seeds `td.orders` and related `td.*` topics. Application examples that use `sensors` create that topic on the first explicit publish. Inspect `/admin/v1/topics` before an admin query that may open a cold topic.
 
 | Topic | When it appears |
 | --- | --- |
-| `orders` | Default topic on a fresh broker |
+| `events` | Default topic on a fresh broker |
 | `td.orders` | Demo seed |
 | `sensors` | Created by an explicit publish |
 
@@ -15881,7 +15881,7 @@ Check `replication.role`, `replication.epoch`, `replication.replicasStalled` and
 
 ## Trace a message without changing state[#](https://volts.ethantaubman.com/#monitoring/monitoring-trace-a-message-without-changing-state)
 
-Start with open topics. Select an existing name from the response. On a clean development broker, use `orders`. On a demo broker, try `td.orders`. Create `sensors` only after an explicit publish.
+Start with open topics. Select an existing name from the response. On a clean development broker, use `events`. On a demo broker, try `td.orders`. Create `sensors` only after an explicit publish.
 
 Shell
 
@@ -16126,7 +16126,7 @@ curl -fsS http://127.0.0.1:8080/admin/v1/topics
 
 Compare the [received frame](https://volts.ethantaubman.com/#screens/screens-stream) with the [current record](https://volts.ethantaubman.com/#screens/screens-state) in the illustrated walkthrough.
 
-- On a clean instance the topic selector resolves `orders`. Open **Topics & SOW**. The initial chip is `WORKING` and the filter is `/status = 'WORKING'`.
+- On a clean instance the topic selector resolves `events`. Open **Topics & SOW**. The initial chip is `WORKING` and the filter is `/status = 'WORKING'`.
 
 - On this disposable broker only, choose **Publish test** once. This writes a real record on the active topic with a key beginning `test-`, region `EMEA`, status `WORKING`, desk `desk-ui` and filled `0`.
 
@@ -16140,7 +16140,7 @@ Shell
 
 ```
 curl -fsS --get http://127.0.0.1:9100/admin/v1/sow \
-  --data-urlencode 'topic=orders' \
+  --data-urlencode 'topic=events' \
   --data-urlencode "where=/status = 'WORKING'" \
   --data-urlencode 'limit=25'
 ```
@@ -16170,7 +16170,7 @@ The tape holds up to 400 entries and renders the newest 120 matching rows. The g
 
 ## Put activity on the tape[#](https://volts.ethantaubman.com/#console/console-put-activity-on-the-tape)
 
-In another terminal at the repository root, run a short synthetic workload against the isolated broker. The simulator sends mutations to `orders`. The requested rate is a pacing target.
+In another terminal at the repository root, run a short synthetic workload against the isolated broker. The simulator sends mutations to `events`. The requested rate is a pacing target.
 
 Shell
 
@@ -16285,7 +16285,7 @@ The monitor derives the displayed p50 from mean queue delay and p99 from three t
 
 ## Run the console demonstration[#](https://volts.ethantaubman.com/#screens/screens-recreate)
 
-Use a new, disposable [local development broker](https://volts.ethantaubman.com/#console/console-start-the-local-console) on ports 9000 and 9100. Run the console on port 8080, select **Same-origin proxy** and leave the default `orders` topic. Use the theme button to choose **Dark**. Leave the default `WORKING` filter in place. Recapture with `node scripts/capture-console-guide.mjs`.
+Use a new, disposable [local development broker](https://volts.ethantaubman.com/#console/console-start-the-local-console) on ports 9000 and 9100. Run the console on port 8080, select **Same-origin proxy** and leave the default `events` topic. Use the theme button to choose **Dark**. Leave the default `WORKING` filter in place. Recapture with `node scripts/capture-console-guide.mjs`.
 
 The maintained feed is [examples/console-demo.mjs](https://github.com/etaubman/volts/blob/main/examples/console-demo.mjs). It writes the fixture in `examples/console-capture-fixture.json`.
 

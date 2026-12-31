@@ -72,7 +72,7 @@ try {
       document.body.classList.add("theme-dark");
       document.documentElement.dataset.theme = "dark";
     });
-    const topic = await page.locator("#topic-select, select").first().inputValue().catch(() => "orders");
+    const topic = await page.locator("#topic-select, select").first().inputValue().catch(() => "events");
     await mkdir(outDir, { recursive: true });
     for (const [name, panel, file] of shots) {
       await page.evaluate((id) => document.querySelector(`[data-panel="${id}"]`)?.dispatchEvent(new MouseEvent("click", { bubbles: true })), panel);

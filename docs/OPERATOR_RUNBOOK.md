@@ -26,7 +26,7 @@ cargo run --locked -p volts-broker --release -- --demo --demo-seed 9001
 
 ### What gets seeded
 
-Inspect `td.orders` first. The demo also seeds quotes, executions, control records, `stack.health` and AI state topics. SDK examples write to the separate `orders` topic.
+Inspect `td.orders` first. The demo also seeds quotes, executions, control records, `stack.health` and AI state topics. SDK examples write to the separate default topic. A broker started with no topic flag serves `events`, and `orders` remains a deprecated alias for one release.
 
 ### Docker compose (broker + sim + console)
 
@@ -36,7 +36,7 @@ Run from the repository root with the local broker stopped.
 docker compose up --build
 ```
 
-Open `http://127.0.0.1:8080` and select `orders`. Compose starts a development broker on loopback ports `9000` and `9100`. After the readiness check passes, the simulator streams orders with seed 42 and a default rate of 2,000 events per second. Use `docker compose down` to stop the stack.
+Open `http://127.0.0.1:8080` and select `events`. Compose starts a development broker on loopback ports `9000` and `9100`. After the readiness check passes, the simulator streams orders with seed 42 and a default rate of 2,000 events per second. Use `docker compose down` to stop the stack.
 
 ## Health endpoints
 

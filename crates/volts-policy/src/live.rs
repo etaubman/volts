@@ -481,7 +481,15 @@ impl LiveAuth {
                     .remove(&RoleKey::from(*role));
             }
             Revocation::Topic { principal, topic } => {
-                self.principal_mut(principal)?.topics.remove(topic);
+                let grants = &mut self.principal_mut(principal)?.topics;
+                grants.remove(topic);
+                // One-release alias: `orders` and the neutral default `events`
+                // name the same development topic.
+                if topic == "orders" {
+                    grants.remove("events");
+                } else if topic == "events" {
+                    grants.remove("orders");
+                }
             }
         }
         self.revision += 1;

@@ -169,14 +169,14 @@ describe("Operations Console", () => {
   it("keeps the data connection usable when the admin listener is unavailable", async () => {
     const peer = await start(true);
     await tick(1000);
-    expect(peer.sent.at(-1)).toMatchObject({ topic: "orders" });
+    expect(peer.sent.at(-1)).toMatchObject({ topic: "events" });
     expect(text("#policy-view")).toContain("unavailable");
     expect(text("#metrics-table-body")).toContain("unavailable");
     expect(text("#subscribers-table-body")).toContain("unavailable");
     expect(text("#join-lineage")).toContain("status unavailable");
     expect(text("#parity-view")).toContain("missing");
     el("#wb-publish").click();
-    expect(peer.sent.at(-1)).toMatchObject({ op: "PUBLISH", topic: "orders" });
+    expect(peer.sent.at(-1)).toMatchObject({ op: "PUBLISH", topic: "events" });
   });
 
   it("renders admin data, live telemetry and the verification manifests", async () => {

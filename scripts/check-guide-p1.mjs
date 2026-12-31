@@ -30,8 +30,8 @@ assert.equal(intro.length, 8);
 await withBroker(() => [], async ({ url, http }) => {
   // V22 · default topic
   const topics = await getJson(http, "/admin/v1/topics");
-  assert.deepEqual(topics.body.topics, ["orders"]);
-  assert.equal(topics.body.default, "orders");
+  assert.deepEqual(topics.body.topics, ["events"]);
+  assert.equal(topics.body.default, "events");
 
   const session = await openSession(url);
   // V23 · lab seed payload
@@ -69,7 +69,7 @@ await withBroker(() => [], async ({ url, http }) => {
   const session = await openSession(url);
   await session.send({ op: "PUBLISH", rid: "p", topic: "sensors", key: "S-1048", data: { sensor: "sensor-a", site: "hall-a", status: "ONLINE", threshold: 120000, value: 0 } });
   const topics = await getJson(http, "/admin/v1/topics");
-  assert.ok(topics.body.topics.includes("orders"));
+  assert.ok(topics.body.topics.includes("events"));
   assert.ok(topics.body.topics.includes("sensors"));
   session.close();
 });

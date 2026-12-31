@@ -174,6 +174,9 @@ impl Session {
         reply["txnId"] = json!(frame.txn_id);
         reply["topic"] = json!(topic);
         reply["generation"] = json!(generation);
+        if let Some(cut) = reply.get_mut("cut") {
+            cut["topic"] = json!(topic);
+        }
         self.feed_value(&reply).await;
         Ok(())
     }

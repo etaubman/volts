@@ -33,7 +33,7 @@ flowchart LR
 
 ### Per-topic `TopicRegistry`
 
-- A **default topic** (`orders` in dev) shares the primary `Engine` attached at startup.
+- A **default topic** (`events` in dev) shares the primary `Engine` attached at startup. The previous name `orders` is a deprecated alias for one release.
 - Additional topic names get lazily created `Engine` instances (same generation, shared counters, optional shared `data_dir` for durable lanes).
 - Admin `GET /admin/v1/topics` lists known topics. SOW and views APIs accept a `topic` query parameter.
 
