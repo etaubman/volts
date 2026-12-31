@@ -89,7 +89,8 @@ if (/data-api-id="[^"]+"[\s\S]{0,800}(?:publish|subscribe|session|client)\(\.\.\
   console.error("API reference still contains placeholder snippets");
   process.exit(1);
 }
-const table = page.slice(page.indexOf('id="api-surface-table"'), page.indexOf('id="api-cli-flag"'));
+const tableSource = apiBody || page;
+const table = tableSource.slice(tableSource.indexOf('id="api-surface-table"'), tableSource.indexOf('id="api-cli-flag"'));
 if (!table.includes(`<th>${inventory.items.length}</th>`)) {
   console.error("API surface table totals drifted from inventory");
   process.exit(1);

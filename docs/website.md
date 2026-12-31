@@ -47,6 +47,8 @@ npm ci --prefix apps/console
 apps/console/node_modules/.bin/playwright install chromium
 node scripts/sync-examples.mjs --check
 node scripts/check-links.mjs
+# Optional live pass against a static server of website/:
+# VOLTS_GUIDE_ORIGIN=http://127.0.0.1:4173 node scripts/check-links.mjs --live
 node scripts/check-guide-claims.mjs
 node scripts/check-duplicate-json.mjs
 node scripts/check-guide-revisions.mjs
