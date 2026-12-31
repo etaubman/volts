@@ -54,7 +54,7 @@ impl DeskPerformanceConfig {
             },
             "fallback": {
                 "multiTopicPublish": if self.multi_topic_publish { "idle-until-negotiated-request" } else { "serial-default" },
-                "dxCommitWake": if self.dx_commit_wake { "poll-until-later-phase" } else { "20ms-poll" },
+                "dxCommitWake": if self.dx_commit_wake { "signal-ready-20ms-poll" } else { "20ms-poll" },
                 "dxViewBatches": if self.dx_view_batches { "exact-until-later-phase" } else { "exact-default" },
                 "dxSharePlans": if self.dx_share_plans { "private-until-later-phase" } else { "private-default" },
             },
