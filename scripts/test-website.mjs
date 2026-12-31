@@ -648,6 +648,20 @@ try {
     }),
     "benchmark catalog table wrapper should stay inside the column at 402px",
   );
+  await page.goto(base + "#roadmap/roadmap-packages");
+  await page.locator("#roadmap-packages-status").waitFor();
+  const packageRows = await page.locator("#roadmap-packages-status tbody tr").evaluateAll((rows) =>
+    rows.map((row) => [...row.querySelectorAll("td")].map((cell) => cell.textContent.trim())),
+  );
+  assert.deepEqual(
+    packageRows.map((row) => row[1]),
+    ["Desk Performance", "Native SBE profile", "Protocol Buffers profile"],
+    "roadmap packages must stay in Desk Performance, SBE, Protocol Buffers order",
+  );
+  assert.match(packageRows[0][2], /Planned\. Work starts at P00/);
+  assert.match(packageRows[1][2], /Planned after Desk Performance/);
+  assert.match(packageRows[1][2], /P00–P01 may run alongside/);
+  assert.match(packageRows[2][2], /Planned after Native SBE P05 and P06/);
   await page.goto(base + "#roadmap/roadmap-v014");
   await page.locator("#roadmap-v014-results").waitFor();
   assert.ok(

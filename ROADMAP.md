@@ -6,6 +6,28 @@ That cadence targets low-latency, high-throughput primitives for real-time tradi
 
 Browse the same roadmap on the [user guide](https://volts.ethantaubman.com/#roadmap).
 
+## Planned packages
+
+Three packages are planned. None of them has shipped. This checkout records no new throughput, latency, CPU or desk-capacity measurement for these packages.
+
+| Order | Package | Status |
+| --- | --- | --- |
+| 1 | Desk Performance | Planned. Work starts at P00 (pin the checkout and establish ground truth). |
+| 2 | Native SBE profile | Planned after Desk Performance. Its baseline and ADR phases P00–P01 may run alongside Desk Performance. |
+| 3 | Protocol Buffers profile | Planned after Native SBE P05 and P06. |
+
+### 1. Desk Performance
+
+Planned. Nineteen phases cover a baseline (P00–P02) and four opt-in tracks: multi-topic publish batching, event-driven live subscription processing, pre-serialization conflation with viewport batches, and shared live query execution. Existing JSON sessions keep the current publish order, receipts and exact delivery unless a later change is negotiated and enabled. Every new switch stays off by default. Proposed performance thresholds in the package are decisions to ratify before measurement. They are not results.
+
+### 2. Native SBE profile
+
+Planned after Desk Performance. The package would add an explicitly negotiated binary profile for operator-registered topics. Existing JSON sessions stay the default. Native SBE P00–P01 (baseline and ADR) may run alongside Desk Performance. This repository currently contains no SBE implementation and no SBE measurement.
+
+### 3. Protocol Buffers profile
+
+Planned after Native SBE P05 (connection negotiation) and P06 (native publication with the topic owner). This repository currently contains no Protocol Buffers implementation and no Protocol Buffers measurement.
+
 ## Shipped releases (`v0.1.0` – `v0.1.4`)
 
 ### v0.1.0
