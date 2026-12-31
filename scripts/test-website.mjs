@@ -77,12 +77,35 @@ try {
   });
   assert.ok(await page.locator(".globalnav a").count() >= 5);
   assert.equal(await page.locator(".home-demo").count(), 0);
-  assert.match(await page.locator("#page-home h1").innerText(), /Install and run/);
+  assert.match(await page.locator("#page-home h1").innerText(), /What is Volts\?/);
+  const homeSectionIds = ["home-what", "home-why", "home-when", "home-when-not", "home-get-started"];
+  const homeSectionOrder = await page.locator("#page-home .home-section").evaluateAll((nodes) => nodes.map((n) => n.id));
+  assert.deepEqual(homeSectionOrder, homeSectionIds);
+  assert.deepEqual(
+    await page.locator("#page-home .home-section > h2").allTextContents(),
+    ["What it is", "Why use it", "When to use it", "When not to use it", "Get started"],
+  );
   assert.ok(await page.locator("#home-install").count() === 1);
   assert.ok(await page.locator("#home-broker").count() === 1);
-  assert.ok(await page.locator("[data-sdk-tab]").count() >= 5);
-  await page.click('[data-sdk-tab="python"]');
-  assert.equal(await page.locator('[data-sdk-panel="python"]').evaluate((el) => el.hidden), false);
+  assert.ok(await page.locator("#home-pubsub").count() === 1);
+  await page.goto(base + "#home-install");
+  await page.locator("#page-home").waitFor();
+  assert.equal(await page.evaluate(() => document.body.dataset.page), "home");
+  assert.equal(await page.locator("#home-install").evaluate((el) => el.getBoundingClientRect().top < innerHeight), true);
+  assert.equal(await page.locator('nav a[data-nav="home"]').innerText(), "What is Volts?");
+  assert.equal(await page.locator('nav a[data-nav="quickstart"]').innerText(), "Install and run");
+  const homeHrefs = await page.locator("#page-home a[href^='#']").evaluateAll((links) => links.map((a) => a.getAttribute("href")));
+  assert.ok(homeHrefs.length > 0);
+  for (const href of homeHrefs) {
+    const [name, section] = href.slice(1).split("/");
+    if (!section && (await page.locator(`[id="${name}"]`).count()) > 0) continue;
+    const chapter = name === "sources" ? "about" : name;
+    assert.ok(await page.locator("#page-" + chapter).count() === 1, "home link missing chapter " + href);
+    if (section) assert.ok(await page.locator(`#page-${chapter} [id="${section}"]`).count() === 1, "home link missing section " + href);
+  }
+  for (const useCase of ["use-live-grid", "use-replication", "use-cache", "use-dashboards", "use-queues", "use-config", "use-replay", "use-collab"]) {
+    assert.ok(homeHrefs.includes("#" + useCase), "home missing use-case link " + useCase);
+  }
   await page.goto(base + "#why-volts");
   await page.locator("#page-why-volts").waitFor();
   assert.equal(await page.evaluate(() => document.body.dataset.page), "why-volts");
@@ -142,7 +165,7 @@ try {
   await page.locator("#page-architecture").waitFor();
   assert.equal(await page.evaluate(() => document.body.dataset.page), "architecture");
   assert.equal(await page.evaluate(() => location.hash), "#page-architecture");
-  assert.match(await page.locator("#page-home h1").innerText(), /Install and run/);
+  assert.match(await page.locator("#page-home h1").innerText(), /What is Volts\?/);
   assert.ok((await page.locator(".ack-boundary").allTextContents()).length >= 2);
   const hashes = (s) => Array.from(s.matchAll(/\]\(https:\/\/volts\.ethantaubman\.com\/(#[^)]+)\)/g), m => m[1]);
   const expected = chapters.map(name => "#" + name);

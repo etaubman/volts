@@ -51,7 +51,7 @@
 <div class="toptools"><button aria-label="Search the guide" id="search"><svg fill="none" height="17" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" width="17"><circle cx="10.5" cy="10.5" r="7.2"></circle><path d="m16 16 5 5"></path></svg><span>Search the guide</span><kbd>Ctrl K</kbd></button>
 <div class="top-end"><button id="ai-open" type="button" data-ai-open="" aria-haspopup="dialog" aria-controls="ai-dialog" title="Copy page as Markdown"><span>Copy page as Markdown</span></button><button aria-label="Switch theme" id="theme" title="Switch theme">☼</button><button id="print">Print <span>⌄</span></button></div></div></header>
 <div hidden="" id="veil"></div><aside class="rail"><nav aria-label="Guide chapters">
-<div class="menu-group"><button type="button" class="menu-toggle caps" data-nav-group="get-started" aria-expanded="true">Get started</button><div class="menu-panel"><a data-nav="home" href="#home">Install and run</a><a data-nav="quickstart" href="#quickstart">Start a local broker</a><a data-nav="first-reading" href="#first-reading">Publish and subscribe</a><a data-nav="whats-new" href="#whats-new">What's new</a><a data-nav="why-volts" href="#why-volts">When to use Volts</a><a data-nav="lab" href="#lab">Inspect frames locally</a><a data-nav="concepts" href="#concepts">Data model</a></div></div>
+<div class="menu-group"><button type="button" class="menu-toggle caps" data-nav-group="get-started" aria-expanded="true">Get started</button><div class="menu-panel"><a data-nav="home" href="#home">What is Volts?</a><a data-nav="quickstart" href="#quickstart">Install and run</a><a data-nav="first-reading" href="#first-reading">Publish and subscribe</a><a data-nav="whats-new" href="#whats-new">What's new</a><a data-nav="why-volts" href="#why-volts">When to use Volts</a><a data-nav="lab" href="#lab">Inspect frames locally</a><a data-nav="concepts" href="#concepts">Data model</a></div></div>
 <div class="menu-group"><button type="button" class="menu-toggle caps" data-nav-group="use-cases" aria-expanded="true">Use cases</button><div class="menu-panel"><a data-nav="use-cases" href="#use-cases">Use cases</a><a data-nav="use-live-grid" href="#use-live-grid">Live grid UI</a><a data-nav="use-replication" href="#use-replication">Inter-host state sync</a><a data-nav="use-cache" href="#use-cache">Shared-state cache</a><a data-nav="use-dashboards" href="#use-dashboards">Dashboards and metrics</a><a data-nav="use-queues" href="#use-queues">Work queue and jobs</a><a data-nav="use-config" href="#use-config">Config and feature flags</a><a data-nav="use-replay" href="#use-replay">Event replay and audit</a><a data-nav="use-collab" href="#use-collab">Collaborative app state</a></div></div>
 <div class="menu-group"><button type="button" class="menu-toggle caps" data-nav-group="guides" aria-expanded="true">Guides</button><div class="menu-panel"><a data-nav="guides" href="#guides">Task recipes</a><a data-nav="publishing" href="#publishing">Publish a document</a><a data-nav="subscriptions" href="#subscriptions">Subscribe with a snapshot</a><a data-nav="filters" href="#filters">Subscribe with a filter</a><a data-nav="query" href="#query">Query with the fluent builder</a><a data-nav="views" href="#views">Views, joins and SQL Studio</a><a data-nav="queues" href="#queues">Claim work from a queue</a><a data-nav="reconnect" href="#reconnect">Resume a subscription</a><a data-nav="durability" href="#durability">Persist state across restarts</a><a data-nav="clustering" href="#clustering">Replicate and fail over</a><a data-nav="examples" href="#examples">Run SDK examples</a><a data-nav="sdks" href="#sdks">Choose a client</a><a data-nav="typescript" href="#typescript">TypeScript client</a><a data-nav="rust" href="#rust">Rust client</a><a data-nav="binary" href="#binary">Decode a binary frame</a><a data-nav="tools" href="#tools">Generate fixtures</a><div class="nav-examples" aria-label="SDK example languages"><a href="#examples/rust-readings">Rust</a><a href="#examples/typescript-readings">TypeScript</a><a href="#examples/python-readings">Python</a><a href="#examples/c-readings">C</a><a href="#examples/cpp-readings">C++</a><a href="#examples/java-readings">Java</a><a href="#examples/csharp-readings">C#</a><a href="#examples/javascript-readings">JavaScript</a></div></div></div>
 <div class="menu-group"><button type="button" class="menu-toggle caps" data-nav-group="api-reference" aria-expanded="true">API reference</button><div class="menu-panel"><a data-nav="api" href="#api">API reference</a><a data-nav="query-builders" href="#query-builders">Query builders</a><a data-nav="wire" href="#wire">WebSocket commands</a><a data-nav="http" href="#http">HTTP endpoints</a><a data-nav="errors" href="#errors">Error codes</a></div></div>
@@ -61,52 +61,92 @@
 <main id="main" tabindex="-1">
 <section class="page home" data-key="home" id="page-home">
 <div class="docs-home">
-  <h1>Install and run</h1>
-  <p class="lead">Clone the repository, start a loopback broker, then publish and subscribe.</p>
-  <h2 id="home-install">Install</h2>
+  <h1>What is Volts?</h1>
+  <section class="home-section" id="home-what" aria-labelledby="home-what-heading">
+  <h2 id="home-what-heading">What it is</h2>
+  <p class="lead">Volts is a Rust broker that stores the latest JSON document for each key and streams later changes to subscribers.</p>
+  <p>A client publishes a keyed document. The broker keeps current state, and a journal when a data directory is set. A subscriber receives a snapshot of matching rows, then deltas.</p>
+  <figure class="home-flow">
+    <ol>
+      <li><strong>Publishers</strong><span>PUBLISH a keyed document</span></li>
+      <li class="home-flow-arrow" aria-hidden="true">→</li>
+      <li><strong>Broker</strong><span>Keyed state and journal</span></li>
+      <li class="home-flow-arrow" aria-hidden="true">→</li>
+      <li><strong>Subscribers</strong><span>Snapshot, then deltas</span></li>
+    </ol>
+    <figcaption>Publishers write to the broker. Subscribers read current rows, then later changes on the same subscription.</figcaption>
+  </figure>
+  <ul class="home-props">
+    <li>One topic holds the latest document for each key. See <a href="#concepts">Data model</a>.</li>
+    <li>A snapshot subscription records a cut, then sends later <code>UPSERT</code> or <code>REMOVE</code> frames. See <a href="#read-path">Read and subscription path</a>.</li>
+    <li>A <code>where</code> filter selects rows. A write that stops matching produces <code>REMOVE</code> with <code>FILTER_EXIT</code>. See <a href="#filters">Subscribe with a filter</a>.</li>
+    <li>Without <code>--data-dir</code>, state lives in memory. With a data directory, the broker journals changes. See <a href="#durability">Persist state across restarts</a>.</li>
+    <li>Live clients use JSON over WebSocket with subprotocol <code>flux.json.v1</code>. See <a href="#wire">WebSocket commands</a>.</li>
+  </ul>
+  </section>
+  <section class="home-section" id="home-why" aria-labelledby="home-why-heading">
+  <h2 id="home-why-heading">Why use it</h2>
+  <ul>
+    <li><strong>One system for current state and live changes.</strong> A snapshot plus later updates can replace a separate cache and pub/sub pair. See <a href="#use-cache">Shared-state cache</a> and <a href="#why-volts">When to use Volts</a>.</li>
+    <li><strong>Snapshot-then-delta consistency.</strong> The reader stages the image until <code>SNAPSHOT_END</code>, then applies later frames from that cut. See <a href="#subscriptions">Subscribe with a snapshot</a>.</li>
+    <li><strong>Filtered and query subscriptions.</strong> Each subscriber can receive matching rows, a viewport, or a negotiated query. See <a href="#filters">Subscribe with a filter</a> and <a href="#query">Query with the fluent builder</a>.</li>
+    <li><strong>Journal with replay.</strong> A journaled topic can resume after a saved offset while that history remains. <code>CURSOR_EXPIRED</code> means the client must take a new snapshot. See <a href="#reconnect">Resume a subscription</a>.</li>
+    <li><strong>Replication to a second host.</strong> A replica follows the primary admin listener and can be promoted after an operator fences the old writer. See <a href="#clustering">Replicate and fail over</a>.</li>
+    <li><strong>Clients in this checkout.</strong> <code>examples/catalog.json</code> lists eight runnable languages: Rust, TypeScript, Python, C, C++, Java, C# and JavaScript. <code>clients/</code> also contains C, C++, C#, Go, Java, Python, TypeScript and React packages. The Rust client lives in <code>crates/volts-client</code>. See <a href="#sdks">Choose a client</a> and <a href="#examples">Run SDK examples</a>.</li>
+  </ul>
+  </section>
+  <section class="home-section" id="home-when" aria-labelledby="home-when-heading">
+  <h2 id="home-when-heading">When to use it</h2>
+  <ul class="home-when">
+    <li><a href="#use-live-grid">Live grid UI</a> — current rows, then later changes, including a slow tab.</li>
+    <li><a href="#use-replication">Inter-host state sync</a> — the same keyed documents on a second host, with a rehearsed promotion path.</li>
+    <li><a href="#use-cache">Shared-state cache</a> — the current document for a key and a stream of later changes.</li>
+    <li><a href="#use-dashboards">Dashboards and metrics</a> — the latest reading per device and a live update stream.</li>
+    <li><a href="#use-queues">Work queue and jobs</a> — one worker claims a job, finishes it, and acknowledges the lease.</li>
+    <li><a href="#use-config">Config and feature flags</a> — the current flag document and a live update when it changes.</li>
+    <li><a href="#use-replay">Event replay and audit</a> — changes after a saved offset, or a new snapshot if history expired.</li>
+    <li><a href="#use-collab">Collaborative app state</a> — several clients editing the same keyed documents.</li>
+  </ul>
+  </section>
+  <section class="home-section" id="home-when-not" aria-labelledby="home-when-not-heading">
+  <h2 id="home-when-not-heading">When not to use it</h2>
+  <ul>
+    <li>Not a general-purpose SQL database. Admin SQL is a bounded read path. See <a href="#why-volts">When to use Volts</a> and <a href="#views">Views, joins and SQL Studio</a>.</li>
+    <li>Not for documents larger than the negotiated payload limit of 262,144 bytes, or frames larger than 1,048,576 bytes. See <a href="#wire/wire-negotiated-limits">WebSocket limits</a>.</li>
+    <li>Not multi-region consensus. The two-node replication path has no majority vote. Cluster crates in this checkout do not turn that example into a voting cluster. See <a href="#guarantees">Guarantees and limits</a> and <a href="#clustering">Replicate and fail over</a>.</li>
+    <li>Asynchronous replica lag, with manual or guarded failover. An async replica can lag acknowledged writes. Promotion requires operator steps, including fencing the former writer. Automatic promotion is disabled by default. See <a href="#recovery">Storage and recovery</a> and <a href="#clustering">Replicate and fail over</a>.</li>
+    <li>A default broker keeps state in memory and loses it on restart. <code>APPLIED</code> does not prove disk sync. See <a href="#durability">Persist state across restarts</a> and <a href="#guarantees">Guarantees and limits</a>.</li>
+    <li>Cross-topic ordering is not implied. Ordering is per topic. See <a href="#guarantees">Guarantees and limits</a>.</li>
+    <li><code>SUBSCRIBE_VIEWPORT</code> reads <code>orderBy</code>. A <code>sort</code> field is accepted and silently ignored, and the default order is <code>/key</code> descending. See <a href="#subscriptions/subscriptions-scroll-a-sorted-viewport">Scroll a sorted viewport</a>.</li>
+    <li>The 500-user site screen is not qualified. See <a href="#guarantees">Guarantees and limits</a>.</li>
+  </ul>
+  </section>
+  <section class="home-section" id="home-get-started" aria-labelledby="home-get-started-heading">
+  <h2 id="home-get-started-heading">Get started</h2>
+  <h3 id="home-install">Install</h3>
   <div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>git clone https://github.com/etaubman/volts.git
 cd volts</code></pre></div>
-  <h2 id="home-broker">Start the broker</h2>
+  <h3 id="home-broker">Start the broker</h3>
   <div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100</code></pre></div>
-  <h2 id="home-pubsub">Publish and subscribe</h2>
-  <div class="sdk-tabs" role="tablist" aria-label="SDK examples">
-    <button type="button" role="tab" aria-selected="true" data-sdk-tab="typescript">TypeScript</button>
-    <button type="button" role="tab" aria-selected="false" data-sdk-tab="python">Python</button>
-    <button type="button" role="tab" aria-selected="false" data-sdk-tab="rust">Rust</button>
-    <button type="button" role="tab" aria-selected="false" data-sdk-tab="javascript">JavaScript</button>
-    <button type="button" role="tab" aria-selected="false" data-sdk-tab="go">Go</button>
-  </div>
-  <div class="sdk-panel" data-sdk-panel="typescript"><div class="codebox"><div><span>TypeScript</span><button class="copy">Copy</button></div><pre tabindex="0"><code>import { VoltsSession } from &quot;./clients/typescript/dist/index.js&quot;;
-const session = new VoltsSession({ url: &quot;ws://127.0.0.1:9000/v1/ws&quot;, hello: { rid: &quot;hello&quot;, client: &quot;docs&quot; } });
-await session.open();
-session.onData((msg) =&gt; { if (msg.op === &quot;UPSERT&quot;) console.log(msg.key, msg.data); });
-await session.subscribe(&quot;live&quot;, &quot;sensors&quot;);
-await session.publish(&quot;sensors&quot;, &quot;S-1048&quot;, { status: &quot;ONLINE&quot;, value: &quot;0&quot; });</code></pre></div></div>
-  <div class="sdk-panel" data-sdk-panel="python" hidden><div class="codebox"><div><span>Python</span><button class="copy">Copy</button></div><pre tabindex="0"><code>import asyncio
-from volts_client import VoltsSession
-async def main():
-    async with VoltsSession(&quot;ws://127.0.0.1:9000/v1/ws&quot;) as session:
-        await session.publish(&quot;S-1048&quot;, {&quot;status&quot;: &quot;ONLINE&quot;, &quot;value&quot;: &quot;0&quot;}, topic=&quot;sensors&quot;)
-        rows = await session.subscribe_sow(&quot;live&quot;, &quot;sensors&quot;)
-        print(len(rows))
-asyncio.run(main())</code></pre></div></div>
-  <div class="sdk-panel" data-sdk-panel="rust" hidden><div class="codebox"><div><span>Rust</span><button class="copy">Copy</button></div><pre tabindex="0"><code>let mut client = FailoverClient::connect(FailoverConfig::new([&quot;ws://127.0.0.1:9000/v1/ws&quot;])).await?;
-client.subscribe(&quot;live&quot;, &quot;sensors&quot;, None, Start::Now).await?;
-client.publish(&quot;sensors&quot;, &quot;S-1048&quot;, json!({&quot;status&quot;:&quot;ONLINE&quot;,&quot;value&quot;:&quot;0&quot;})).await?;</code></pre></div></div>
-  <div class="sdk-panel" data-sdk-panel="javascript" hidden><div class="codebox"><div><span>JavaScript</span><button class="copy">Copy</button></div><pre tabindex="0"><code>const ws = new WebSocket(&quot;ws://127.0.0.1:9000/v1/ws&quot;, &quot;flux.json.v1&quot;);
-ws.addEventListener(&quot;open&quot;, () =&gt; ws.send(JSON.stringify({ op: &quot;HELLO&quot;, rid: &quot;h1&quot;, versions: [1], client: &quot;docs&quot; })));</code></pre></div></div>
-  <div class="sdk-panel" data-sdk-panel="go" hidden><div class="codebox"><div><span>Go</span><button class="copy">Copy</button></div><pre tabindex="0"><code>client, err := volts.Connect(ctx, &quot;ws://127.0.0.1:9000/v1/ws&quot;, &quot;&quot;)
-topic := volts.OpenTopic[map[string]any](client, &quot;sensors&quot;)
-row, err := topic.Get(ctx, &quot;S-1048&quot;)</code></pre></div><p>The Go client in this checkout implements negotiated reads and queries. It has no publish or subscribe helper.</p></div>
-  <h2 id="home-reference">Reference</h2>
-  <p><a href="#api">API reference</a> · <a href="#query-builders">Query builders</a> · <a href="#wire">WebSocket commands</a> · <a href="#http">HTTP endpoints</a> · <a href="#architecture-detail">Architecture</a> · <a href="#use-cases">Use cases</a> · <a href="#whats-new">What's new</a></p>
+  <h3 id="home-pubsub">Publish one document</h3>
+  <p>Save the following as <code>hello.mjs</code> and run <code>node hello.mjs</code> with Node.js 24 while the broker is up. Expect <code>APPLIED</code> and an offset.</p>
+  <div class="codebox"><div><span>JavaScript</span><button class="copy">Copy</button></div><pre tabindex="0"><code>const ws = new WebSocket(&quot;ws://127.0.0.1:9000/v1/ws&quot;, &quot;flux.json.v1&quot;);
+const send = (frame) =&gt; ws.send(JSON.stringify(frame));
+ws.addEventListener(&quot;open&quot;, () =&gt; send({ op: &quot;HELLO&quot;, rid: &quot;h1&quot;, versions: [1], client: &quot;docs&quot; }));
+ws.addEventListener(&quot;message&quot;, ({ data }) =&gt; {
+  const msg = JSON.parse(data);
+  if (msg.op === &quot;WELCOME&quot;) send({ op: &quot;PUBLISH&quot;, rid: &quot;p1&quot;, topic: &quot;sensors&quot;, key: &quot;S-1048&quot;, data: { status: &quot;ONLINE&quot;, value: &quot;0&quot; } });
+  if (msg.op === &quot;ACK&quot;) { console.log(msg.level, msg.offset); ws.close(); }
+});</code></pre></div>
+  <p id="home-reference">Full steps: <a href="#quickstart">Install and run</a>. Then <a href="#first-reading">Publish and subscribe</a>.</p>
+  </section>
 </div>
-<div class="hub"><section class="hub-group"><h3>Get started</h3><a href="#quickstart">Start a local broker<span>→</span></a><a href="#first-reading">Publish and subscribe<span>→</span></a><a href="#whats-new">What's new<span>→</span></a><a href="#why-volts">When to use Volts<span>→</span></a><a href="#lab">Inspect frames locally<span>→</span></a><a href="#concepts">Data model<span>→</span></a></section><section class="hub-group"><h3>Use cases</h3><a href="#use-cases">Use cases<span>→</span></a><a href="#use-live-grid">Live grid UI<span>→</span></a><a href="#use-replication">Inter-host state sync<span>→</span></a><a href="#use-cache">Shared-state cache<span>→</span></a><a href="#use-dashboards">Dashboards and metrics<span>→</span></a><a href="#use-queues">Work queue and jobs<span>→</span></a><a href="#use-config">Config and feature flags<span>→</span></a><a href="#use-replay">Event replay and audit<span>→</span></a><a href="#use-collab">Collaborative app state<span>→</span></a></section><section class="hub-group"><h3>Guides</h3><a href="#guides">Task recipes<span>→</span></a><a href="#publishing">Publish a document<span>→</span></a><a href="#subscriptions">Subscribe with a snapshot<span>→</span></a><a href="#filters">Subscribe with a filter<span>→</span></a><a href="#query">Query with the fluent builder<span>→</span></a><a href="#views">Views, joins and SQL Studio<span>→</span></a><a href="#queues">Claim work from a queue<span>→</span></a><a href="#reconnect">Resume a subscription<span>→</span></a><a href="#durability">Persist state across restarts<span>→</span></a><a href="#clustering">Replicate and fail over<span>→</span></a><a href="#examples">Run SDK examples<span>→</span></a><a href="#sdks">Choose a client<span>→</span></a><a href="#typescript">TypeScript client<span>→</span></a><a href="#rust">Rust client<span>→</span></a><a href="#binary">Decode a binary frame<span>→</span></a><a href="#tools">Generate fixtures<span>→</span></a></section><section class="hub-group"><h3>API reference</h3><a href="#api">API reference<span>→</span></a><a href="#query-builders">Query builders<span>→</span></a><a href="#wire">WebSocket commands<span>→</span></a><a href="#http">HTTP endpoints<span>→</span></a><a href="#errors">Error codes<span>→</span></a></section><section class="hub-group"><h3>Architecture</h3><a href="#architecture">System map<span>→</span></a><a href="#write-path">Write path<span>→</span></a><a href="#read-path">Read and subscription path<span>→</span></a><a href="#architecture-detail">Architecture deep dive<span>→</span></a><a href="#latency">Latency<span>→</span></a><a href="#guarantees">Guarantees and limits<span>→</span></a><a href="#recovery">Storage and recovery<span>→</span></a></section><section class="hub-group"><h3>Operations</h3><a href="#configuration">Configure the broker<span>→</span></a><a href="#sizing">Hardware sizing<span>→</span></a><a href="#monitoring">Health and metrics<span>→</span></a><a href="#incidents">Troubleshoot<span>→</span></a><a href="#console">Operations console<span>→</span></a><a href="#screens">Console screenshots<span>→</span></a><a href="#performance">Performance<span>→</span></a><a href="#roadmap">Roadmap<span>→</span></a><a href="#changelog">Changelog<span>→</span></a><a href="#about">About this guide<span>→</span></a></section></div>
-<div class="paper-index"><h2>Contents</h2><a href="#quickstart"><b>01</b>Start a local broker</a><a href="#first-reading"><b>02</b>Publish and subscribe</a><a href="#whats-new"><b>03</b>What's new</a><a href="#why-volts"><b>04</b>When to use Volts</a><a href="#lab"><b>05</b>Inspect frames locally</a><a href="#concepts"><b>06</b>Data model</a><a href="#use-cases"><b>07</b>Use cases</a><a href="#use-live-grid"><b>08</b>Live grid UI</a><a href="#use-replication"><b>09</b>Inter-host state sync</a><a href="#use-cache"><b>10</b>Shared-state cache</a><a href="#use-dashboards"><b>11</b>Dashboards and metrics</a><a href="#use-queues"><b>12</b>Work queue and jobs</a><a href="#use-config"><b>13</b>Config and feature flags</a><a href="#use-replay"><b>14</b>Event replay and audit</a><a href="#use-collab"><b>15</b>Collaborative app state</a><a href="#guides"><b>16</b>Task recipes</a><a href="#publishing"><b>17</b>Publish a document</a><a href="#subscriptions"><b>18</b>Subscribe with a snapshot</a><a href="#filters"><b>19</b>Subscribe with a filter</a><a href="#query"><b>20</b>Query with the fluent builder</a><a href="#views"><b>21</b>Views, joins and SQL Studio</a><a href="#queues"><b>22</b>Claim work from a queue</a><a href="#reconnect"><b>23</b>Resume a subscription</a><a href="#durability"><b>24</b>Persist state across restarts</a><a href="#clustering"><b>25</b>Replicate and fail over</a><a href="#examples"><b>26</b>Run SDK examples</a><a href="#sdks"><b>27</b>Choose a client</a><a href="#typescript"><b>28</b>TypeScript client</a><a href="#rust"><b>29</b>Rust client</a><a href="#binary"><b>30</b>Decode a binary frame</a><a href="#tools"><b>31</b>Generate fixtures</a><a href="#api"><b>32</b>API reference</a><a href="#query-builders"><b>33</b>Query builders</a><a href="#wire"><b>34</b>WebSocket commands</a><a href="#http"><b>35</b>HTTP endpoints</a><a href="#errors"><b>36</b>Error codes</a><a href="#architecture"><b>37</b>System map</a><a href="#write-path"><b>38</b>Write path</a><a href="#read-path"><b>39</b>Read and subscription path</a><a href="#architecture-detail"><b>40</b>Architecture deep dive</a><a href="#latency"><b>41</b>Latency</a><a href="#guarantees"><b>42</b>Guarantees and limits</a><a href="#recovery"><b>43</b>Storage and recovery</a><a href="#configuration"><b>44</b>Configure the broker</a><a href="#sizing"><b>45</b>Hardware sizing</a><a href="#monitoring"><b>46</b>Health and metrics</a><a href="#incidents"><b>47</b>Troubleshoot</a><a href="#console"><b>48</b>Operations console</a><a href="#screens"><b>49</b>Console screenshots</a><a href="#performance"><b>50</b>Performance</a><a href="#roadmap"><b>51</b>Roadmap</a><a href="#changelog"><b>52</b>Changelog</a><a href="#about"><b>53</b>About this guide</a></div>
+<div class="hub"><section class="hub-group"><h3>Get started</h3><a href="#quickstart">Install and run<span>→</span></a><a href="#first-reading">Publish and subscribe<span>→</span></a><a href="#whats-new">What's new<span>→</span></a><a href="#why-volts">When to use Volts<span>→</span></a><a href="#lab">Inspect frames locally<span>→</span></a><a href="#concepts">Data model<span>→</span></a></section><section class="hub-group"><h3>Use cases</h3><a href="#use-cases">Use cases<span>→</span></a><a href="#use-live-grid">Live grid UI<span>→</span></a><a href="#use-replication">Inter-host state sync<span>→</span></a><a href="#use-cache">Shared-state cache<span>→</span></a><a href="#use-dashboards">Dashboards and metrics<span>→</span></a><a href="#use-queues">Work queue and jobs<span>→</span></a><a href="#use-config">Config and feature flags<span>→</span></a><a href="#use-replay">Event replay and audit<span>→</span></a><a href="#use-collab">Collaborative app state<span>→</span></a></section><section class="hub-group"><h3>Guides</h3><a href="#guides">Task recipes<span>→</span></a><a href="#publishing">Publish a document<span>→</span></a><a href="#subscriptions">Subscribe with a snapshot<span>→</span></a><a href="#filters">Subscribe with a filter<span>→</span></a><a href="#query">Query with the fluent builder<span>→</span></a><a href="#views">Views, joins and SQL Studio<span>→</span></a><a href="#queues">Claim work from a queue<span>→</span></a><a href="#reconnect">Resume a subscription<span>→</span></a><a href="#durability">Persist state across restarts<span>→</span></a><a href="#clustering">Replicate and fail over<span>→</span></a><a href="#examples">Run SDK examples<span>→</span></a><a href="#sdks">Choose a client<span>→</span></a><a href="#typescript">TypeScript client<span>→</span></a><a href="#rust">Rust client<span>→</span></a><a href="#binary">Decode a binary frame<span>→</span></a><a href="#tools">Generate fixtures<span>→</span></a></section><section class="hub-group"><h3>API reference</h3><a href="#api">API reference<span>→</span></a><a href="#query-builders">Query builders<span>→</span></a><a href="#wire">WebSocket commands<span>→</span></a><a href="#http">HTTP endpoints<span>→</span></a><a href="#errors">Error codes<span>→</span></a></section><section class="hub-group"><h3>Architecture</h3><a href="#architecture">System map<span>→</span></a><a href="#write-path">Write path<span>→</span></a><a href="#read-path">Read and subscription path<span>→</span></a><a href="#architecture-detail">Architecture deep dive<span>→</span></a><a href="#latency">Latency<span>→</span></a><a href="#guarantees">Guarantees and limits<span>→</span></a><a href="#recovery">Storage and recovery<span>→</span></a></section><section class="hub-group"><h3>Operations</h3><a href="#configuration">Configure the broker<span>→</span></a><a href="#sizing">Hardware sizing<span>→</span></a><a href="#monitoring">Health and metrics<span>→</span></a><a href="#incidents">Troubleshoot<span>→</span></a><a href="#console">Operations console<span>→</span></a><a href="#screens">Console screenshots<span>→</span></a><a href="#performance">Performance<span>→</span></a><a href="#roadmap">Roadmap<span>→</span></a><a href="#changelog">Changelog<span>→</span></a><a href="#about">About this guide<span>→</span></a></section></div>
+<div class="paper-index"><h2>Contents</h2><a href="#quickstart"><b>01</b>Install and run</a><a href="#first-reading"><b>02</b>Publish and subscribe</a><a href="#whats-new"><b>03</b>What's new</a><a href="#why-volts"><b>04</b>When to use Volts</a><a href="#lab"><b>05</b>Inspect frames locally</a><a href="#concepts"><b>06</b>Data model</a><a href="#use-cases"><b>07</b>Use cases</a><a href="#use-live-grid"><b>08</b>Live grid UI</a><a href="#use-replication"><b>09</b>Inter-host state sync</a><a href="#use-cache"><b>10</b>Shared-state cache</a><a href="#use-dashboards"><b>11</b>Dashboards and metrics</a><a href="#use-queues"><b>12</b>Work queue and jobs</a><a href="#use-config"><b>13</b>Config and feature flags</a><a href="#use-replay"><b>14</b>Event replay and audit</a><a href="#use-collab"><b>15</b>Collaborative app state</a><a href="#guides"><b>16</b>Task recipes</a><a href="#publishing"><b>17</b>Publish a document</a><a href="#subscriptions"><b>18</b>Subscribe with a snapshot</a><a href="#filters"><b>19</b>Subscribe with a filter</a><a href="#query"><b>20</b>Query with the fluent builder</a><a href="#views"><b>21</b>Views, joins and SQL Studio</a><a href="#queues"><b>22</b>Claim work from a queue</a><a href="#reconnect"><b>23</b>Resume a subscription</a><a href="#durability"><b>24</b>Persist state across restarts</a><a href="#clustering"><b>25</b>Replicate and fail over</a><a href="#examples"><b>26</b>Run SDK examples</a><a href="#sdks"><b>27</b>Choose a client</a><a href="#typescript"><b>28</b>TypeScript client</a><a href="#rust"><b>29</b>Rust client</a><a href="#binary"><b>30</b>Decode a binary frame</a><a href="#tools"><b>31</b>Generate fixtures</a><a href="#api"><b>32</b>API reference</a><a href="#query-builders"><b>33</b>Query builders</a><a href="#wire"><b>34</b>WebSocket commands</a><a href="#http"><b>35</b>HTTP endpoints</a><a href="#errors"><b>36</b>Error codes</a><a href="#architecture"><b>37</b>System map</a><a href="#write-path"><b>38</b>Write path</a><a href="#read-path"><b>39</b>Read and subscription path</a><a href="#architecture-detail"><b>40</b>Architecture deep dive</a><a href="#latency"><b>41</b>Latency</a><a href="#guarantees"><b>42</b>Guarantees and limits</a><a href="#recovery"><b>43</b>Storage and recovery</a><a href="#configuration"><b>44</b>Configure the broker</a><a href="#sizing"><b>45</b>Hardware sizing</a><a href="#monitoring"><b>46</b>Health and metrics</a><a href="#incidents"><b>47</b>Troubleshoot</a><a href="#console"><b>48</b>Operations console</a><a href="#screens"><b>49</b>Console screenshots</a><a href="#performance"><b>50</b>Performance</a><a href="#roadmap"><b>51</b>Roadmap</a><a href="#changelog"><b>52</b>Changelog</a><a href="#about"><b>53</b>About this guide</a></div>
 </section>
 <section class="page articlepage" data-key="quickstart" hidden="" id="page-quickstart"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Get started <span>/</span> 02</div>
-<h1 tabindex="-1">Start a local broker</h1>
+<h1 tabindex="-1">Install and run</h1>
 <div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>git clone https://github.com/etaubman/volts.git
 cd volts
 cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100</code></pre></div>
@@ -154,7 +194,10 @@ Unsubscribed. The offline sensor remains on the topic.</code></pre></div>
 <p>The playground runs in your browser. The sample client connects to a broker only when you run it separately.</p>
 </blockquote></div>
 
-<div class="pager"><a href="#home"><small>← Previous</small>Install and run</a><a href="#first-reading"><small>Next →</small>Publish and subscribe</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#quickstart/quickstart-choose-your-starting-point">Choose your starting point</a><a href="#quickstart/quickstart-1-check-the-toolchain">1. Check the toolchain</a><a href="#quickstart/quickstart-2-start-the-server">2. Start the server</a><a href="#quickstart/quickstart-3-verify-both-surfaces">3. Verify both surfaces</a><a href="#quickstart/quickstart-4-inspect-or-stop">4. Inspect or stop</a><hr/><a href="#architecture">System map →</a></aside></section>
+<div class="pager"><a href="#home"><small>← Previous</small>What is Volts?</a><a href="#first-reading"><small>Next →</small>Publish and subscribe</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#quickstart/quickstart-choose-your-starting-point">Choose your starting point</a><a href="#quickstart/quickstart-1-check-the-toolchain">1. Check the toolchain</a><a href="#quickstart/quickstart-2-start-the-server">2. Start the server</a><a href="#quickstart/quickstart-3-verify-both-surfaces">3. Verify both surfaces</a><a href="#quickstart/quickstart-4-inspect-or-stop">4. Inspect or stop</a><hr/><a href="#architecture">System map →</a></aside></section>
+
+
+
 
 
 
@@ -254,7 +297,10 @@ assert.equal(String(UPSERT.data.value), "54000");</code></pre></div>
 <p>Add <code>AND /status = 'ONLINE'</code> and subscribe again. The completed reading disappears from the view. Removing a row from this view leaves its document on the topic.</p>
 </div>
 
-<div class="pager"><a href="#quickstart"><small>← Previous</small>Start a local broker</a><a href="#whats-new"><small>Next →</small>What's new</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#first-reading/first-reading-the-test-case">The test case</a><a href="#first-reading/first-reading-run-the-example">Run the example</a><a href="#first-reading/first-reading-read-the-code">Read the code</a><a href="#first-reading/first-reading-why-the-checks-work">Why the checks work</a><a href="#first-reading/first-reading-prove-that-the-reading-still-exists">Prove that the reading still exists</a><hr/><a href="#architecture">System map →</a></aside></section>
+<div class="pager"><a href="#quickstart"><small>← Previous</small>Install and run</a><a href="#whats-new"><small>Next →</small>What's new</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#first-reading/first-reading-the-test-case">The test case</a><a href="#first-reading/first-reading-run-the-example">Run the example</a><a href="#first-reading/first-reading-read-the-code">Read the code</a><a href="#first-reading/first-reading-why-the-checks-work">Why the checks work</a><a href="#first-reading/first-reading-prove-that-the-reading-still-exists">Prove that the reading still exists</a><hr/><a href="#architecture">System map →</a></aside></section>
+
+
+
 
 
 
@@ -9769,6 +9815,7 @@ curl -fsS -X POST -H 'Content-Type: application/json' --data-binary '{}' http://
 
 
 
+
 <section class="page articlepage" data-key="query-builders" hidden="" id="page-query-builders"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> API reference</div>
 <h1 tabindex="-1">Query builders</h1>
@@ -12659,7 +12706,10 @@ INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
 DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
-</pre></details></div><div class="pager"><a href="#changelog"><small>← Previous</small>Changelog</a><a href="#home"><small>Next →</small>Install and run</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#about/about-use">How to use the guide</a><a href="#about/about-scope">Version and verification</a><a href="#about/about-license">Project license</a><a href="#about/about-type">Typography and credits</a><hr/><a href="#architecture">System map →</a></aside></section>
+</pre></details></div><div class="pager"><a href="#changelog"><small>← Previous</small>Changelog</a><a href="#home"><small>Next →</small>What is Volts?</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#about/about-use">How to use the guide</a><a href="#about/about-scope">Version and verification</a><a href="#about/about-license">Project license</a><a href="#about/about-type">Typography and credits</a><hr/><a href="#architecture">System map →</a></aside></section>
+
+
+
 
 
 

@@ -13,8 +13,8 @@ This is the developer guide for Volts v0.1.4, published at https://volts.ethanta
 
 ## Chapters
 
-- [Install and run](https://volts.ethantaubman.com/#home): Clone the repository, start a loopback broker, then publish and subscribe.
-- [Start a local broker](https://volts.ethantaubman.com/#quickstart): Clone the repository, start a loopback broker, and run one client.
+- [What is Volts?](https://volts.ethantaubman.com/#home): Volts is a Rust broker that stores the latest JSON document for each key and streams later changes to subscribers.
+- [Install and run](https://volts.ethantaubman.com/#quickstart): Clone the repository, start a loopback broker, and run one client.
 - [Publish and subscribe](https://volts.ethantaubman.com/#first-reading): Publish one document, subscribe with a filter, then match the live update to the ACK.
 - [What's new](https://volts.ethantaubman.com/#whats-new): Product commits after tag v0.1.4 are documentation-only in this checkout. The pages below cover APIs that shipped in v0.1.4 and were incomplete on the previous guide.
 - [When to use Volts](https://volts.ethantaubman.com/#why-volts): Use Volts when a client needs the current keyed document and later changes on one subscription.
