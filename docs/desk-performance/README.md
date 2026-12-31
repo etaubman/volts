@@ -9,6 +9,7 @@ This directory tracks the planned Desk Performance package. Default JSON session
 | P02 | [Independent oracles](p02-oracles.md) |
 | P14 | [Shared-plan identity and shadow registry](p14-shared-plans.md) |
 | P15 | [Shared ranked evaluator](p15-ranked-eval.md) |
+| P16 | [Subscriber cursors and isolation](p16-shared-cursors.md) |
 | Ledgers | [Tasks](Tasks.csv) · [Acceptance](Acceptance.csv) |
 
 P00 records ground truth. It does not enable multi-topic publish, commit wake, view batches or shared plans. Proposed performance thresholds are not applied here.

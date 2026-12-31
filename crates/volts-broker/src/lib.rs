@@ -61,6 +61,7 @@ mod runtime_tuning;
 pub mod safety_gate;
 pub mod server;
 mod service_state;
+pub mod shared_cursor;
 mod shared_ordered_fanout;
 mod sow_index;
 pub mod stage_trace;

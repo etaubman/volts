@@ -1,7 +1,7 @@
 //! Shared ranked evaluator for one authorized plan.
 //!
 //! Incremental updates publish one immutable revision per complete cut.
-//! Private per-stream execution stays authoritative until P16.
+//! Private per-stream execution stays authoritative until the P16 switch.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
