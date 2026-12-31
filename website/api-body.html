@@ -291,7 +291,7 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>op</td><td><code>ACCEPTED</code></td><td>JSON command or delivery name</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> A matching reply frame, delivery frames, or ERROR.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;ACCEPTED&quot;,&quot;rid&quot;:&quot;r1&quot;}</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;ACCEPTED&quot;,&quot;rid&quot;:&quot;s1&quot;,&quot;sid&quot;:&quot;online&quot;}</code></pre></div>
 </article><article class="api-item" id="api-wire-ACK" data-api-id="wire.ACK">
 <p class="api-name"><code>ACK</code></p>
 <p><strong>Signature.</strong> <code>op: &quot;ACK&quot;</code></p>
@@ -299,7 +299,7 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>op</td><td><code>ACK</code></td><td>JSON command or delivery name</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> A matching reply frame, delivery frames, or ERROR.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;ACK&quot;,&quot;rid&quot;:&quot;r1&quot;}</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;ACK&quot;,&quot;rid&quot;:&quot;p1&quot;,&quot;level&quot;:&quot;APPLIED&quot;,&quot;achieved&quot;:&quot;APPLIED&quot;,&quot;offset&quot;:&quot;1&quot;}</code></pre></div>
 </article><article class="api-item" id="api-wire-BATCH" data-api-id="wire.BATCH">
 <p class="api-name"><code>BATCH</code></p>
 <p><strong>Signature.</strong> <code>op: &quot;BATCH&quot;</code></p>
@@ -307,7 +307,7 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>op</td><td><code>BATCH</code></td><td>JSON command or delivery name</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> A matching reply frame, delivery frames, or ERROR.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;BATCH&quot;,&quot;rid&quot;:&quot;r1&quot;}</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;BATCH&quot;,&quot;rid&quot;:&quot;batch-1&quot;,&quot;entries&quot;:[{&quot;op&quot;:&quot;PUBLISH&quot;,&quot;rid&quot;:&quot;b-1&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;key&quot;:&quot;K-1&quot;,&quot;data&quot;:{&quot;status&quot;:&quot;ONLINE&quot;,&quot;value&quot;:0}}]}</code></pre></div>
 </article><article class="api-item" id="api-wire-BOOKMARK_ACK" data-api-id="wire.BOOKMARK_ACK">
 <p class="api-name"><code>BOOKMARK_ACK</code></p>
 <p><strong>Signature.</strong> <code>op: &quot;BOOKMARK_ACK&quot;</code></p>
@@ -315,7 +315,7 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>op</td><td><code>BOOKMARK_ACK</code></td><td>JSON command or delivery name</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> A matching reply frame, delivery frames, or ERROR.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;BOOKMARK_ACK&quot;,&quot;rid&quot;:&quot;r1&quot;}</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;BOOKMARK_ACK&quot;,&quot;rid&quot;:&quot;save-1&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;name&quot;:&quot;guide-emea-v1&quot;,&quot;bookmark&quot;:&quot;1&quot;}</code></pre></div>
 </article><article class="api-item" id="api-wire-COUNT" data-api-id="wire.COUNT">
 <p class="api-name"><code>COUNT</code></p>
 <p><strong>Signature.</strong> <code>op: &quot;COUNT&quot;</code></p>
@@ -347,7 +347,7 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>op</td><td><code>END</code></td><td>JSON command or delivery name</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> A matching reply frame, delivery frames, or ERROR.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;END&quot;,&quot;rid&quot;:&quot;r1&quot;}</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;END&quot;,&quot;sid&quot;:&quot;online&quot;}</code></pre></div>
 </article><article class="api-item" id="api-wire-ENQUEUE" data-api-id="wire.ENQUEUE">
 <p class="api-name"><code>ENQUEUE</code></p>
 <p><strong>Signature.</strong> <code>op: &quot;ENQUEUE&quot;</code></p>
@@ -363,7 +363,7 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>op</td><td><code>ERROR</code></td><td>JSON command or delivery name</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> A matching reply frame, delivery frames, or ERROR.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;ERROR&quot;,&quot;rid&quot;:&quot;r1&quot;}</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;ERROR&quot;,&quot;rid&quot;:&quot;r1&quot;,&quot;code&quot;:&quot;BAD_SCHEMA&quot;,&quot;retryable&quot;:false}</code></pre></div>
 </article><article class="api-item" id="api-wire-EXPLAIN_QUERY" data-api-id="wire.EXPLAIN_QUERY">
 <p class="api-name"><code>EXPLAIN_QUERY</code></p>
 <p><strong>Signature.</strong> <code>op: &quot;EXPLAIN_QUERY&quot;</code></p>
@@ -379,7 +379,7 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>op</td><td><code>GET</code></td><td>JSON command or delivery name</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> A matching reply frame, delivery frames, or ERROR.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;GET&quot;,&quot;rid&quot;:&quot;r1&quot;}</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;GET&quot;,&quot;rid&quot;:&quot;g1&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;key&quot;:&quot;S-1048&quot;}</code></pre></div>
 </article><article class="api-item" id="api-wire-GET_MANY" data-api-id="wire.GET_MANY">
 <p class="api-name"><code>GET_MANY</code></p>
 <p><strong>Signature.</strong> <code>op: &quot;GET_MANY&quot;</code></p>
@@ -395,7 +395,7 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>op</td><td><code>HEARTBEAT</code></td><td>JSON command or delivery name</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> A matching reply frame, delivery frames, or ERROR.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HEARTBEAT&quot;,&quot;rid&quot;:&quot;r1&quot;}</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HEARTBEAT&quot;}</code></pre></div>
 </article><article class="api-item" id="api-wire-HELLO" data-api-id="wire.HELLO">
 <p class="api-name"><code>HELLO</code></p>
 <p><strong>Signature.</strong> <code>op: &quot;HELLO&quot;</code></p>
@@ -403,7 +403,7 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>op</td><td><code>HELLO</code></td><td>JSON command or delivery name</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> A matching reply frame, delivery frames, or ERROR.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HELLO&quot;,&quot;rid&quot;:&quot;r1&quot;}</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HELLO&quot;,&quot;rid&quot;:&quot;h1&quot;,&quot;versions&quot;:[1],&quot;client&quot;:&quot;docs&quot;,&quot;capabilities&quot;:[&quot;snapshot&quot;,&quot;progress&quot;]}</code></pre></div>
 </article><article class="api-item" id="api-wire-MOVE_VIEWPORT" data-api-id="wire.MOVE_VIEWPORT">
 <p class="api-name"><code>MOVE_VIEWPORT</code></p>
 <p><strong>Signature.</strong> <code>op: &quot;MOVE_VIEWPORT&quot;</code></p>
@@ -411,7 +411,7 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>op</td><td><code>MOVE_VIEWPORT</code></td><td>JSON command or delivery name</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> A matching reply frame, delivery frames, or ERROR.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;MOVE_VIEWPORT&quot;,&quot;rid&quot;:&quot;r1&quot;}</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;MOVE_VIEWPORT&quot;,&quot;rid&quot;:&quot;vp-2&quot;,&quot;subId&quot;:&quot;fixed&quot;,&quot;offset&quot;:1,&quot;limit&quot;:2}</code></pre></div>
 </article><article class="api-item" id="api-wire-PING" data-api-id="wire.PING">
 <p class="api-name"><code>PING</code></p>
 <p><strong>Signature.</strong> <code>op: &quot;PING&quot;</code></p>
@@ -419,7 +419,7 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>op</td><td><code>PING</code></td><td>JSON command or delivery name</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> A matching reply frame, delivery frames, or ERROR.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;PING&quot;,&quot;rid&quot;:&quot;r1&quot;}</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;PING&quot;,&quot;rid&quot;:&quot;p1&quot;}</code></pre></div>
 </article><article class="api-item" id="api-wire-PONG" data-api-id="wire.PONG">
 <p class="api-name"><code>PONG</code></p>
 <p><strong>Signature.</strong> <code>op: &quot;PONG&quot;</code></p>
@@ -427,7 +427,7 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>op</td><td><code>PONG</code></td><td>JSON command or delivery name</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> A matching reply frame, delivery frames, or ERROR.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;PONG&quot;,&quot;rid&quot;:&quot;r1&quot;}</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;PONG&quot;,&quot;rid&quot;:&quot;p1&quot;}</code></pre></div>
 </article><article class="api-item" id="api-wire-PUBLISH" data-api-id="wire.PUBLISH">
 <p class="api-name"><code>PUBLISH</code></p>
 <p><strong>Signature.</strong> <code>op: &quot;PUBLISH&quot;</code></p>
@@ -435,7 +435,7 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>op</td><td><code>PUBLISH</code></td><td>JSON command or delivery name</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> A matching reply frame, delivery frames, or ERROR.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;PUBLISH&quot;,&quot;rid&quot;:&quot;p1&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;key&quot;:&quot;S-1048&quot;,&quot;data&quot;:{&quot;status&quot;:&quot;ONLINE&quot;,&quot;value&quot;:&quot;0&quot;}}</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;PUBLISH&quot;,&quot;rid&quot;:&quot;p1&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;key&quot;:&quot;S-1048&quot;,&quot;data&quot;:{&quot;sensor&quot;:&quot;sensor-a&quot;,&quot;site&quot;:&quot;hall-a&quot;,&quot;status&quot;:&quot;ONLINE&quot;,&quot;threshold&quot;:120000,&quot;value&quot;:0}}</code></pre></div>
 </article><article class="api-item" id="api-wire-QUERY" data-api-id="wire.QUERY">
 <p class="api-name"><code>QUERY</code></p>
 <p><strong>Signature.</strong> <code>op: &quot;QUERY&quot;</code></p>
@@ -491,7 +491,7 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>op</td><td><code>REMOVE</code></td><td>JSON command or delivery name</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> A matching reply frame, delivery frames, or ERROR.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;REMOVE&quot;,&quot;rid&quot;:&quot;r1&quot;}</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;REMOVE&quot;,&quot;sid&quot;:&quot;online&quot;,&quot;key&quot;:&quot;S-1048&quot;,&quot;reason&quot;:&quot;FILTER_EXIT&quot;}</code></pre></div>
 </article><article class="api-item" id="api-wire-REPLAY_BEGIN" data-api-id="wire.REPLAY_BEGIN">
 <p class="api-name"><code>REPLAY_BEGIN</code></p>
 <p><strong>Signature.</strong> <code>op: &quot;REPLAY_BEGIN&quot;</code></p>
@@ -515,7 +515,7 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>op</td><td><code>REPL_ACK</code></td><td>JSON command or delivery name</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> A matching reply frame, delivery frames, or ERROR.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;REPL_ACK&quot;,&quot;rid&quot;:&quot;r1&quot;}</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;REPL_ACK&quot;}</code></pre></div>
 </article><article class="api-item" id="api-wire-REPL_BOOKMARKS" data-api-id="wire.REPL_BOOKMARKS">
 <p class="api-name"><code>REPL_BOOKMARKS</code></p>
 <p><strong>Signature.</strong> <code>op: &quot;REPL_BOOKMARKS&quot;</code></p>
@@ -523,7 +523,7 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>op</td><td><code>REPL_BOOKMARKS</code></td><td>JSON command or delivery name</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> A matching reply frame, delivery frames, or ERROR.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;REPL_BOOKMARKS&quot;,&quot;rid&quot;:&quot;r1&quot;}</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;REPL_BOOKMARKS&quot;}</code></pre></div>
 </article><article class="api-item" id="api-wire-REPL_BOOKMARKS_ACK" data-api-id="wire.REPL_BOOKMARKS_ACK">
 <p class="api-name"><code>REPL_BOOKMARKS_ACK</code></p>
 <p><strong>Signature.</strong> <code>op: &quot;REPL_BOOKMARKS_ACK&quot;</code></p>
@@ -531,7 +531,7 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>op</td><td><code>REPL_BOOKMARKS_ACK</code></td><td>JSON command or delivery name</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> A matching reply frame, delivery frames, or ERROR.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;REPL_BOOKMARKS_ACK&quot;,&quot;rid&quot;:&quot;r1&quot;}</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;REPL_BOOKMARKS_ACK&quot;}</code></pre></div>
 </article><article class="api-item" id="api-wire-REPL_ERROR" data-api-id="wire.REPL_ERROR">
 <p class="api-name"><code>REPL_ERROR</code></p>
 <p><strong>Signature.</strong> <code>op: &quot;REPL_ERROR&quot;</code></p>
@@ -539,7 +539,7 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>op</td><td><code>REPL_ERROR</code></td><td>JSON command or delivery name</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> A matching reply frame, delivery frames, or ERROR.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;REPL_ERROR&quot;,&quot;rid&quot;:&quot;r1&quot;}</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;REPL_ERROR&quot;}</code></pre></div>
 </article><article class="api-item" id="api-wire-REPL_FROM" data-api-id="wire.REPL_FROM">
 <p class="api-name"><code>REPL_FROM</code></p>
 <p><strong>Signature.</strong> <code>op: &quot;REPL_FROM&quot;</code></p>
@@ -547,7 +547,7 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>op</td><td><code>REPL_FROM</code></td><td>JSON command or delivery name</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> A matching reply frame, delivery frames, or ERROR.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;REPL_FROM&quot;,&quot;rid&quot;:&quot;r1&quot;}</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;REPL_FROM&quot;}</code></pre></div>
 </article><article class="api-item" id="api-wire-REPL_HEAD" data-api-id="wire.REPL_HEAD">
 <p class="api-name"><code>REPL_HEAD</code></p>
 <p><strong>Signature.</strong> <code>op: &quot;REPL_HEAD&quot;</code></p>
@@ -555,7 +555,7 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>op</td><td><code>REPL_HEAD</code></td><td>JSON command or delivery name</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> A matching reply frame, delivery frames, or ERROR.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;REPL_HEAD&quot;,&quot;rid&quot;:&quot;r1&quot;}</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;REPL_HEAD&quot;}</code></pre></div>
 </article><article class="api-item" id="api-wire-REPL_HELLO" data-api-id="wire.REPL_HELLO">
 <p class="api-name"><code>REPL_HELLO</code></p>
 <p><strong>Signature.</strong> <code>op: &quot;REPL_HELLO&quot;</code></p>
@@ -563,7 +563,7 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>op</td><td><code>REPL_HELLO</code></td><td>JSON command or delivery name</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> A matching reply frame, delivery frames, or ERROR.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;REPL_HELLO&quot;,&quot;rid&quot;:&quot;r1&quot;}</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;REPL_HELLO&quot;}</code></pre></div>
 </article><article class="api-item" id="api-wire-REPL_QUORUM_FENCE" data-api-id="wire.REPL_QUORUM_FENCE">
 <p class="api-name"><code>REPL_QUORUM_FENCE</code></p>
 <p><strong>Signature.</strong> <code>op: &quot;REPL_QUORUM_FENCE&quot;</code></p>
@@ -571,7 +571,7 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>op</td><td><code>REPL_QUORUM_FENCE</code></td><td>JSON command or delivery name</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> A matching reply frame, delivery frames, or ERROR.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;REPL_QUORUM_FENCE&quot;,&quot;rid&quot;:&quot;r1&quot;}</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;REPL_QUORUM_FENCE&quot;}</code></pre></div>
 </article><article class="api-item" id="api-wire-REPL_SNAPSHOT" data-api-id="wire.REPL_SNAPSHOT">
 <p class="api-name"><code>REPL_SNAPSHOT</code></p>
 <p><strong>Signature.</strong> <code>op: &quot;REPL_SNAPSHOT&quot;</code></p>
@@ -579,7 +579,7 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>op</td><td><code>REPL_SNAPSHOT</code></td><td>JSON command or delivery name</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> A matching reply frame, delivery frames, or ERROR.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;REPL_SNAPSHOT&quot;,&quot;rid&quot;:&quot;r1&quot;}</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;REPL_SNAPSHOT&quot;}</code></pre></div>
 </article><article class="api-item" id="api-wire-REPL_SNAPSHOT_BEGIN" data-api-id="wire.REPL_SNAPSHOT_BEGIN">
 <p class="api-name"><code>REPL_SNAPSHOT_BEGIN</code></p>
 <p><strong>Signature.</strong> <code>op: &quot;REPL_SNAPSHOT_BEGIN&quot;</code></p>
@@ -587,7 +587,7 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>op</td><td><code>REPL_SNAPSHOT_BEGIN</code></td><td>JSON command or delivery name</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> A matching reply frame, delivery frames, or ERROR.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;REPL_SNAPSHOT_BEGIN&quot;,&quot;rid&quot;:&quot;r1&quot;}</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;REPL_SNAPSHOT_BEGIN&quot;}</code></pre></div>
 </article><article class="api-item" id="api-wire-REPL_SNAPSHOT_CHUNK" data-api-id="wire.REPL_SNAPSHOT_CHUNK">
 <p class="api-name"><code>REPL_SNAPSHOT_CHUNK</code></p>
 <p><strong>Signature.</strong> <code>op: &quot;REPL_SNAPSHOT_CHUNK&quot;</code></p>
@@ -595,7 +595,7 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>op</td><td><code>REPL_SNAPSHOT_CHUNK</code></td><td>JSON command or delivery name</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> A matching reply frame, delivery frames, or ERROR.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;REPL_SNAPSHOT_CHUNK&quot;,&quot;rid&quot;:&quot;r1&quot;}</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;REPL_SNAPSHOT_CHUNK&quot;}</code></pre></div>
 </article><article class="api-item" id="api-wire-REPL_SNAPSHOT_END" data-api-id="wire.REPL_SNAPSHOT_END">
 <p class="api-name"><code>REPL_SNAPSHOT_END</code></p>
 <p><strong>Signature.</strong> <code>op: &quot;REPL_SNAPSHOT_END&quot;</code></p>
@@ -603,7 +603,7 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>op</td><td><code>REPL_SNAPSHOT_END</code></td><td>JSON command or delivery name</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> A matching reply frame, delivery frames, or ERROR.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;REPL_SNAPSHOT_END&quot;,&quot;rid&quot;:&quot;r1&quot;}</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;REPL_SNAPSHOT_END&quot;}</code></pre></div>
 </article><article class="api-item" id="api-wire-REPL_TOPICS" data-api-id="wire.REPL_TOPICS">
 <p class="api-name"><code>REPL_TOPICS</code></p>
 <p><strong>Signature.</strong> <code>op: &quot;REPL_TOPICS&quot;</code></p>
@@ -611,7 +611,7 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>op</td><td><code>REPL_TOPICS</code></td><td>JSON command or delivery name</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> A matching reply frame, delivery frames, or ERROR.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;REPL_TOPICS&quot;,&quot;rid&quot;:&quot;r1&quot;}</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;REPL_TOPICS&quot;}</code></pre></div>
 </article><article class="api-item" id="api-wire-REPL_TXN" data-api-id="wire.REPL_TXN">
 <p class="api-name"><code>REPL_TXN</code></p>
 <p><strong>Signature.</strong> <code>op: &quot;REPL_TXN&quot;</code></p>
@@ -619,7 +619,7 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>op</td><td><code>REPL_TXN</code></td><td>JSON command or delivery name</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> A matching reply frame, delivery frames, or ERROR.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;REPL_TXN&quot;,&quot;rid&quot;:&quot;r1&quot;}</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;REPL_TXN&quot;}</code></pre></div>
 </article><article class="api-item" id="api-wire-REQUEST" data-api-id="wire.REQUEST">
 <p class="api-name"><code>REQUEST</code></p>
 <p><strong>Signature.</strong> <code>op: &quot;REQUEST&quot;</code></p>
@@ -667,7 +667,7 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>op</td><td><code>RESUME</code></td><td>JSON command or delivery name</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> A matching reply frame, delivery frames, or ERROR.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;RESUME&quot;,&quot;rid&quot;:&quot;r1&quot;}</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;RESUME&quot;,&quot;rid&quot;:&quot;r1&quot;,&quot;sid&quot;:&quot;online&quot;,&quot;generation&quot;:&quot;g1&quot;,&quot;cursor&quot;:{&quot;0&quot;:&quot;1&quot;}}</code></pre></div>
 </article><article class="api-item" id="api-wire-RESUME_BEGIN" data-api-id="wire.RESUME_BEGIN">
 <p class="api-name"><code>RESUME_BEGIN</code></p>
 <p><strong>Signature.</strong> <code>op: &quot;RESUME_BEGIN&quot;</code></p>
@@ -691,7 +691,7 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>op</td><td><code>SNAPSHOT_BEGIN</code></td><td>JSON command or delivery name</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> A matching reply frame, delivery frames, or ERROR.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;SNAPSHOT_BEGIN&quot;,&quot;rid&quot;:&quot;r1&quot;}</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;SNAPSHOT_BEGIN&quot;,&quot;sid&quot;:&quot;online&quot;,&quot;cut&quot;:{&quot;0&quot;:&quot;1&quot;}}</code></pre></div>
 </article><article class="api-item" id="api-wire-SNAPSHOT_END" data-api-id="wire.SNAPSHOT_END">
 <p class="api-name"><code>SNAPSHOT_END</code></p>
 <p><strong>Signature.</strong> <code>op: &quot;SNAPSHOT_END&quot;</code></p>
@@ -699,7 +699,7 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>op</td><td><code>SNAPSHOT_END</code></td><td>JSON command or delivery name</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> A matching reply frame, delivery frames, or ERROR.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;SNAPSHOT_END&quot;,&quot;rid&quot;:&quot;r1&quot;}</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;SNAPSHOT_END&quot;,&quot;sid&quot;:&quot;online&quot;,&quot;count&quot;:&quot;1&quot;,&quot;cut&quot;:{&quot;0&quot;:&quot;1&quot;}}</code></pre></div>
 </article><article class="api-item" id="api-wire-SUBSCRIBE" data-api-id="wire.SUBSCRIBE">
 <p class="api-name"><code>SUBSCRIBE</code></p>
 <p><strong>Signature.</strong> <code>op: &quot;SUBSCRIBE&quot;</code></p>
@@ -707,7 +707,7 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>op</td><td><code>SUBSCRIBE</code></td><td>JSON command or delivery name</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> A matching reply frame, delivery frames, or ERROR.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;SUBSCRIBE&quot;,&quot;rid&quot;:&quot;s1&quot;,&quot;sid&quot;:&quot;online&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;mode&quot;:&quot;snapshot_live&quot;}</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;SUBSCRIBE&quot;,&quot;rid&quot;:&quot;s1&quot;,&quot;sid&quot;:&quot;online&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;mode&quot;:&quot;snapshot_live&quot;,&quot;where&quot;:&quot;/status = 'ONLINE'&quot;,&quot;slowClient&quot;:&quot;disconnect&quot;}</code></pre></div>
 </article><article class="api-item" id="api-wire-SUBSCRIBE_QUERY" data-api-id="wire.SUBSCRIBE_QUERY">
 <p class="api-name"><code>SUBSCRIBE_QUERY</code></p>
 <p><strong>Signature.</strong> <code>op: &quot;SUBSCRIBE_QUERY&quot;</code></p>
@@ -731,7 +731,7 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>op</td><td><code>SUBSCRIBE_VIEWPORT</code></td><td>JSON command or delivery name</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> A matching reply frame, delivery frames, or ERROR.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;SUBSCRIBE_VIEWPORT&quot;,&quot;rid&quot;:&quot;r1&quot;}</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;SUBSCRIBE_VIEWPORT&quot;,&quot;rid&quot;:&quot;vp-1&quot;,&quot;subId&quot;:&quot;fixed&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;where&quot;:&quot;/status = 'ONLINE'&quot;,&quot;orderBy&quot;:{&quot;field&quot;:&quot;/sensor&quot;,&quot;direction&quot;:&quot;asc&quot;},&quot;offset&quot;:0,&quot;limit&quot;:50}</code></pre></div>
 </article><article class="api-item" id="api-wire-TOPIC_DESCRIPTION" data-api-id="wire.TOPIC_DESCRIPTION">
 <p class="api-name"><code>TOPIC_DESCRIPTION</code></p>
 <p><strong>Signature.</strong> <code>op: &quot;TOPIC_DESCRIPTION&quot;</code></p>
@@ -755,7 +755,7 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>op</td><td><code>UPSERT</code></td><td>JSON command or delivery name</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> A matching reply frame, delivery frames, or ERROR.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;UPSERT&quot;,&quot;rid&quot;:&quot;r1&quot;}</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;UPSERT&quot;,&quot;sid&quot;:&quot;online&quot;,&quot;key&quot;:&quot;S-1048&quot;,&quot;version&quot;:&quot;2&quot;}</code></pre></div>
 </article><article class="api-item" id="api-wire-VIEWPORT_BEGIN" data-api-id="wire.VIEWPORT_BEGIN">
 <p class="api-name"><code>VIEWPORT_BEGIN</code></p>
 <p><strong>Signature.</strong> <code>op: &quot;VIEWPORT_BEGIN&quot;</code></p>
@@ -763,7 +763,7 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>op</td><td><code>VIEWPORT_BEGIN</code></td><td>JSON command or delivery name</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> A matching reply frame, delivery frames, or ERROR.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;VIEWPORT_BEGIN&quot;,&quot;rid&quot;:&quot;r1&quot;}</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;VIEWPORT_BEGIN&quot;,&quot;rid&quot;:&quot;vp-1&quot;,&quot;subId&quot;:&quot;fixed&quot;,&quot;offset&quot;:0,&quot;limit&quot;:50}</code></pre></div>
 </article><article class="api-item" id="api-wire-VIEWPORT_DELTA" data-api-id="wire.VIEWPORT_DELTA">
 <p class="api-name"><code>VIEWPORT_DELTA</code></p>
 <p><strong>Signature.</strong> <code>op: &quot;VIEWPORT_DELTA&quot;</code></p>
@@ -771,7 +771,7 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>op</td><td><code>VIEWPORT_DELTA</code></td><td>JSON command or delivery name</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> A matching reply frame, delivery frames, or ERROR.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;VIEWPORT_DELTA&quot;,&quot;rid&quot;:&quot;r1&quot;}</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;VIEWPORT_DELTA&quot;,&quot;rid&quot;:&quot;vp-2&quot;,&quot;subId&quot;:&quot;fixed&quot;}</code></pre></div>
 </article><article class="api-item" id="api-wire-VIEWPORT_END" data-api-id="wire.VIEWPORT_END">
 <p class="api-name"><code>VIEWPORT_END</code></p>
 <p><strong>Signature.</strong> <code>op: &quot;VIEWPORT_END&quot;</code></p>
@@ -779,7 +779,7 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>op</td><td><code>VIEWPORT_END</code></td><td>JSON command or delivery name</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> A matching reply frame, delivery frames, or ERROR.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;VIEWPORT_END&quot;,&quot;rid&quot;:&quot;r1&quot;}</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;VIEWPORT_END&quot;,&quot;rid&quot;:&quot;vp-1&quot;,&quot;subId&quot;:&quot;fixed&quot;,&quot;count&quot;:0}</code></pre></div>
 </article><article class="api-item" id="api-wire-VIEWPORT_ROWS" data-api-id="wire.VIEWPORT_ROWS">
 <p class="api-name"><code>VIEWPORT_ROWS</code></p>
 <p><strong>Signature.</strong> <code>op: &quot;VIEWPORT_ROWS&quot;</code></p>
@@ -787,7 +787,7 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>op</td><td><code>VIEWPORT_ROWS</code></td><td>JSON command or delivery name</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> A matching reply frame, delivery frames, or ERROR.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;VIEWPORT_ROWS&quot;,&quot;rid&quot;:&quot;r1&quot;}</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;VIEWPORT_ROWS&quot;,&quot;rid&quot;:&quot;vp-1&quot;,&quot;subId&quot;:&quot;fixed&quot;,&quot;rows&quot;:[]}</code></pre></div>
 </article><article class="api-item" id="api-wire-VIEW_GROUPED" data-api-id="wire.VIEW_GROUPED">
 <p class="api-name"><code>VIEW_GROUPED</code></p>
 <p><strong>Signature.</strong> <code>op: &quot;VIEW_GROUPED&quot;</code></p>
@@ -803,7 +803,7 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>op</td><td><code>WELCOME</code></td><td>JSON command or delivery name</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> A matching reply frame, delivery frames, or ERROR.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;WELCOME&quot;,&quot;rid&quot;:&quot;r1&quot;}</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;WELCOME&quot;,&quot;rid&quot;:&quot;h1&quot;,&quot;version&quot;:1}</code></pre></div>
 </article><h2 id="api-capability">Negotiated capabilities<a aria-label="Link to Negotiated capabilities" class="anchor" href="#api/api-capability">#</a></h2><article class="api-item" id="api-cap-dx_aggregate_v1" data-api-id="cap.dx_aggregate_v1">
 <p class="api-name"><code>dx_aggregate_v1</code></p>
 <p><strong>Signature.</strong> <code>dx_aggregate_v1</code></p>
@@ -811,7 +811,7 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>name</td><td><code>dx_aggregate_v1</code></td><td>See the signature</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> WELCOME.extensions entry when the broker accepts the offer.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HELLO&quot;,&quot;rid&quot;:&quot;h1&quot;,&quot;versions&quot;:[1],&quot;capabilities&quot;:[&quot;dx_extensions_v1&quot;,&quot;dx_aggregate_v1&quot;]}</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HELLO&quot;,&quot;rid&quot;:&quot;h1&quot;,&quot;versions&quot;:[1],&quot;client&quot;:&quot;docs&quot;,&quot;capabilities&quot;:[&quot;dx_extensions_v1&quot;,&quot;dx_aggregate_v1&quot;]}</code></pre></div>
 </article><article class="api-item" id="api-cap-dx_changefeed_v1" data-api-id="cap.dx_changefeed_v1">
 <p class="api-name"><code>dx_changefeed_v1</code></p>
 <p><strong>Signature.</strong> <code>dx_changefeed_v1</code></p>
@@ -819,7 +819,7 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>name</td><td><code>dx_changefeed_v1</code></td><td>See the signature</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> WELCOME.extensions entry when the broker accepts the offer.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HELLO&quot;,&quot;rid&quot;:&quot;h1&quot;,&quot;versions&quot;:[1],&quot;capabilities&quot;:[&quot;dx_extensions_v1&quot;,&quot;dx_changefeed_v1&quot;]}</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HELLO&quot;,&quot;rid&quot;:&quot;h1&quot;,&quot;versions&quot;:[1],&quot;client&quot;:&quot;docs&quot;,&quot;capabilities&quot;:[&quot;dx_extensions_v1&quot;,&quot;dx_changefeed_v1&quot;]}</code></pre></div>
 </article><article class="api-item" id="api-cap-dx_conditional_insert_v1" data-api-id="cap.dx_conditional_insert_v1">
 <p class="api-name"><code>dx_conditional_insert_v1</code></p>
 <p><strong>Signature.</strong> <code>dx_conditional_insert_v1</code></p>
@@ -827,7 +827,7 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>name</td><td><code>dx_conditional_insert_v1</code></td><td>See the signature</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> WELCOME.extensions entry when the broker accepts the offer.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HELLO&quot;,&quot;rid&quot;:&quot;h1&quot;,&quot;versions&quot;:[1],&quot;capabilities&quot;:[&quot;dx_extensions_v1&quot;,&quot;dx_conditional_insert_v1&quot;]}</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HELLO&quot;,&quot;rid&quot;:&quot;h1&quot;,&quot;versions&quot;:[1],&quot;client&quot;:&quot;docs&quot;,&quot;capabilities&quot;:[&quot;dx_extensions_v1&quot;,&quot;dx_conditional_insert_v1&quot;]}</code></pre></div>
 </article><article class="api-item" id="api-cap-dx_extensions_v1" data-api-id="cap.dx_extensions_v1">
 <p class="api-name"><code>dx_extensions_v1</code></p>
 <p><strong>Signature.</strong> <code>dx_extensions_v1</code></p>
@@ -835,7 +835,7 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>name</td><td><code>dx_extensions_v1</code></td><td>See the signature</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> WELCOME.extensions entry when the broker accepts the offer.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HELLO&quot;,&quot;rid&quot;:&quot;h1&quot;,&quot;versions&quot;:[1],&quot;capabilities&quot;:[&quot;dx_extensions_v1&quot;,&quot;dx_extensions_v1&quot;]}</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HELLO&quot;,&quot;rid&quot;:&quot;h1&quot;,&quot;versions&quot;:[1],&quot;client&quot;:&quot;docs&quot;,&quot;capabilities&quot;:[&quot;dx_extensions_v1&quot;,&quot;dx_extensions_v1&quot;]}</code></pre></div>
 </article><article class="api-item" id="api-cap-dx_history_v1" data-api-id="cap.dx_history_v1">
 <p class="api-name"><code>dx_history_v1</code></p>
 <p><strong>Signature.</strong> <code>dx_history_v1</code></p>
@@ -843,7 +843,7 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>name</td><td><code>dx_history_v1</code></td><td>See the signature</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> WELCOME.extensions entry when the broker accepts the offer.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HELLO&quot;,&quot;rid&quot;:&quot;h1&quot;,&quot;versions&quot;:[1],&quot;capabilities&quot;:[&quot;dx_extensions_v1&quot;,&quot;dx_history_v1&quot;]}</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HELLO&quot;,&quot;rid&quot;:&quot;h1&quot;,&quot;versions&quot;:[1],&quot;client&quot;:&quot;docs&quot;,&quot;capabilities&quot;:[&quot;dx_extensions_v1&quot;,&quot;dx_history_v1&quot;]}</code></pre></div>
 </article><article class="api-item" id="api-cap-dx_index_v1" data-api-id="cap.dx_index_v1">
 <p class="api-name"><code>dx_index_v1</code></p>
 <p><strong>Signature.</strong> <code>dx_index_v1</code></p>
@@ -851,7 +851,7 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>name</td><td><code>dx_index_v1</code></td><td>See the signature</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> WELCOME.extensions entry when the broker accepts the offer.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HELLO&quot;,&quot;rid&quot;:&quot;h1&quot;,&quot;versions&quot;:[1],&quot;capabilities&quot;:[&quot;dx_extensions_v1&quot;,&quot;dx_index_v1&quot;]}</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HELLO&quot;,&quot;rid&quot;:&quot;h1&quot;,&quot;versions&quot;:[1],&quot;client&quot;:&quot;docs&quot;,&quot;capabilities&quot;:[&quot;dx_extensions_v1&quot;,&quot;dx_index_v1&quot;]}</code></pre></div>
 </article><article class="api-item" id="api-cap-dx_join_v1" data-api-id="cap.dx_join_v1">
 <p class="api-name"><code>dx_join_v1</code></p>
 <p><strong>Signature.</strong> <code>dx_join_v1</code></p>
@@ -859,7 +859,7 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>name</td><td><code>dx_join_v1</code></td><td>See the signature</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> WELCOME.extensions entry when the broker accepts the offer.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HELLO&quot;,&quot;rid&quot;:&quot;h1&quot;,&quot;versions&quot;:[1],&quot;capabilities&quot;:[&quot;dx_extensions_v1&quot;,&quot;dx_join_v1&quot;]}</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HELLO&quot;,&quot;rid&quot;:&quot;h1&quot;,&quot;versions&quot;:[1],&quot;client&quot;:&quot;docs&quot;,&quot;capabilities&quot;:[&quot;dx_extensions_v1&quot;,&quot;dx_join_v1&quot;]}</code></pre></div>
 </article><article class="api-item" id="api-cap-dx_live_query_v1" data-api-id="cap.dx_live_query_v1">
 <p class="api-name"><code>dx_live_query_v1</code></p>
 <p><strong>Signature.</strong> <code>dx_live_query_v1</code></p>
@@ -867,7 +867,7 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>name</td><td><code>dx_live_query_v1</code></td><td>See the signature</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> WELCOME.extensions entry when the broker accepts the offer.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HELLO&quot;,&quot;rid&quot;:&quot;h1&quot;,&quot;versions&quot;:[1],&quot;capabilities&quot;:[&quot;dx_extensions_v1&quot;,&quot;dx_live_query_v1&quot;]}</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HELLO&quot;,&quot;rid&quot;:&quot;h1&quot;,&quot;versions&quot;:[1],&quot;client&quot;:&quot;docs&quot;,&quot;capabilities&quot;:[&quot;dx_extensions_v1&quot;,&quot;dx_live_query_v1&quot;]}</code></pre></div>
 </article><article class="api-item" id="api-cap-dx_query_reset_v1" data-api-id="cap.dx_query_reset_v1">
 <p class="api-name"><code>dx_query_reset_v1</code></p>
 <p><strong>Signature.</strong> <code>dx_query_reset_v1</code></p>
@@ -875,7 +875,7 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>name</td><td><code>dx_query_reset_v1</code></td><td>See the signature</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> WELCOME.extensions entry when the broker accepts the offer.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HELLO&quot;,&quot;rid&quot;:&quot;h1&quot;,&quot;versions&quot;:[1],&quot;capabilities&quot;:[&quot;dx_extensions_v1&quot;,&quot;dx_query_reset_v1&quot;]}</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HELLO&quot;,&quot;rid&quot;:&quot;h1&quot;,&quot;versions&quot;:[1],&quot;client&quot;:&quot;docs&quot;,&quot;capabilities&quot;:[&quot;dx_extensions_v1&quot;,&quot;dx_query_reset_v1&quot;]}</code></pre></div>
 </article><article class="api-item" id="api-cap-dx_query_v1" data-api-id="cap.dx_query_v1">
 <p class="api-name"><code>dx_query_v1</code></p>
 <p><strong>Signature.</strong> <code>dx_query_v1</code></p>
@@ -883,7 +883,7 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>name</td><td><code>dx_query_v1</code></td><td>See the signature</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> WELCOME.extensions entry when the broker accepts the offer.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HELLO&quot;,&quot;rid&quot;:&quot;h1&quot;,&quot;versions&quot;:[1],&quot;capabilities&quot;:[&quot;dx_extensions_v1&quot;,&quot;dx_query_v1&quot;]}</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HELLO&quot;,&quot;rid&quot;:&quot;h1&quot;,&quot;versions&quot;:[1],&quot;client&quot;:&quot;docs&quot;,&quot;capabilities&quot;:[&quot;dx_extensions_v1&quot;,&quot;dx_query_v1&quot;]}</code></pre></div>
 </article><article class="api-item" id="api-cap-dx_queue_v1" data-api-id="cap.dx_queue_v1">
 <p class="api-name"><code>dx_queue_v1</code></p>
 <p><strong>Signature.</strong> <code>dx_queue_v1</code></p>
@@ -891,7 +891,7 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>name</td><td><code>dx_queue_v1</code></td><td>See the signature</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> WELCOME.extensions entry when the broker accepts the offer.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HELLO&quot;,&quot;rid&quot;:&quot;h1&quot;,&quot;versions&quot;:[1],&quot;capabilities&quot;:[&quot;dx_extensions_v1&quot;,&quot;dx_queue_v1&quot;]}</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HELLO&quot;,&quot;rid&quot;:&quot;h1&quot;,&quot;versions&quot;:[1],&quot;client&quot;:&quot;docs&quot;,&quot;capabilities&quot;:[&quot;dx_extensions_v1&quot;,&quot;dx_queue_v1&quot;]}</code></pre></div>
 </article><article class="api-item" id="api-cap-dx_rank_updates_v1" data-api-id="cap.dx_rank_updates_v1">
 <p class="api-name"><code>dx_rank_updates_v1</code></p>
 <p><strong>Signature.</strong> <code>dx_rank_updates_v1</code></p>
@@ -899,7 +899,7 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>name</td><td><code>dx_rank_updates_v1</code></td><td>See the signature</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> WELCOME.extensions entry when the broker accepts the offer.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HELLO&quot;,&quot;rid&quot;:&quot;h1&quot;,&quot;versions&quot;:[1],&quot;capabilities&quot;:[&quot;dx_extensions_v1&quot;,&quot;dx_rank_updates_v1&quot;]}</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HELLO&quot;,&quot;rid&quot;:&quot;h1&quot;,&quot;versions&quot;:[1],&quot;client&quot;:&quot;docs&quot;,&quot;capabilities&quot;:[&quot;dx_extensions_v1&quot;,&quot;dx_rank_updates_v1&quot;]}</code></pre></div>
 </article><article class="api-item" id="api-cap-dx_read_v1" data-api-id="cap.dx_read_v1">
 <p class="api-name"><code>dx_read_v1</code></p>
 <p><strong>Signature.</strong> <code>dx_read_v1</code></p>
@@ -907,7 +907,7 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>name</td><td><code>dx_read_v1</code></td><td>See the signature</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> WELCOME.extensions entry when the broker accepts the offer.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HELLO&quot;,&quot;rid&quot;:&quot;h1&quot;,&quot;versions&quot;:[1],&quot;capabilities&quot;:[&quot;dx_extensions_v1&quot;,&quot;dx_read_v1&quot;]}</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HELLO&quot;,&quot;rid&quot;:&quot;h1&quot;,&quot;versions&quot;:[1],&quot;client&quot;:&quot;docs&quot;,&quot;capabilities&quot;:[&quot;dx_extensions_v1&quot;,&quot;dx_read_v1&quot;]}</code></pre></div>
 </article><article class="api-item" id="api-cap-dx_rpc_v1" data-api-id="cap.dx_rpc_v1">
 <p class="api-name"><code>dx_rpc_v1</code></p>
 <p><strong>Signature.</strong> <code>dx_rpc_v1</code></p>
@@ -915,7 +915,7 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>name</td><td><code>dx_rpc_v1</code></td><td>See the signature</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> WELCOME.extensions entry when the broker accepts the offer.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HELLO&quot;,&quot;rid&quot;:&quot;h1&quot;,&quot;versions&quot;:[1],&quot;capabilities&quot;:[&quot;dx_extensions_v1&quot;,&quot;dx_rpc_v1&quot;]}</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HELLO&quot;,&quot;rid&quot;:&quot;h1&quot;,&quot;versions&quot;:[1],&quot;client&quot;:&quot;docs&quot;,&quot;capabilities&quot;:[&quot;dx_extensions_v1&quot;,&quot;dx_rpc_v1&quot;]}</code></pre></div>
 </article><article class="api-item" id="api-cap-dx_txn_v1" data-api-id="cap.dx_txn_v1">
 <p class="api-name"><code>dx_txn_v1</code></p>
 <p><strong>Signature.</strong> <code>dx_txn_v1</code></p>
@@ -923,7 +923,7 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>name</td><td><code>dx_txn_v1</code></td><td>See the signature</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> WELCOME.extensions entry when the broker accepts the offer.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HELLO&quot;,&quot;rid&quot;:&quot;h1&quot;,&quot;versions&quot;:[1],&quot;capabilities&quot;:[&quot;dx_extensions_v1&quot;,&quot;dx_txn_v1&quot;]}</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HELLO&quot;,&quot;rid&quot;:&quot;h1&quot;,&quot;versions&quot;:[1],&quot;client&quot;:&quot;docs&quot;,&quot;capabilities&quot;:[&quot;dx_extensions_v1&quot;,&quot;dx_txn_v1&quot;]}</code></pre></div>
 </article><article class="api-item" id="api-cap-dx_viewport_v1" data-api-id="cap.dx_viewport_v1">
 <p class="api-name"><code>dx_viewport_v1</code></p>
 <p><strong>Signature.</strong> <code>dx_viewport_v1</code></p>
@@ -931,7 +931,7 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>name</td><td><code>dx_viewport_v1</code></td><td>See the signature</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> WELCOME.extensions entry when the broker accepts the offer.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HELLO&quot;,&quot;rid&quot;:&quot;h1&quot;,&quot;versions&quot;:[1],&quot;capabilities&quot;:[&quot;dx_extensions_v1&quot;,&quot;dx_viewport_v1&quot;]}</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HELLO&quot;,&quot;rid&quot;:&quot;h1&quot;,&quot;versions&quot;:[1],&quot;client&quot;:&quot;docs&quot;,&quot;capabilities&quot;:[&quot;dx_extensions_v1&quot;,&quot;dx_viewport_v1&quot;]}</code></pre></div>
 </article><article class="api-item" id="api-cap-dx_window_v1" data-api-id="cap.dx_window_v1">
 <p class="api-name"><code>dx_window_v1</code></p>
 <p><strong>Signature.</strong> <code>dx_window_v1</code></p>
@@ -939,7 +939,7 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>name</td><td><code>dx_window_v1</code></td><td>See the signature</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> WELCOME.extensions entry when the broker accepts the offer.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HELLO&quot;,&quot;rid&quot;:&quot;h1&quot;,&quot;versions&quot;:[1],&quot;capabilities&quot;:[&quot;dx_extensions_v1&quot;,&quot;dx_window_v1&quot;]}</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HELLO&quot;,&quot;rid&quot;:&quot;h1&quot;,&quot;versions&quot;:[1],&quot;client&quot;:&quot;docs&quot;,&quot;capabilities&quot;:[&quot;dx_extensions_v1&quot;,&quot;dx_window_v1&quot;]}</code></pre></div>
 </article><h2 id="api-http-route">HTTP routes<a aria-label="Link to HTTP routes" class="anchor" href="#api/api-http-route">#</a></h2><article class="api-item" id="api-http-GET-_healthz" data-api-id="http.GET._healthz">
 <p class="api-name"><code>GET /healthz</code></p>
 <p><strong>Signature.</strong> <code>GET /healthz</code></p>
@@ -995,7 +995,8 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>method</td><td><code>POST</code></td><td>HTTP method</td></tr><tr><td>path</td><td><code>/admin/v1/generation/bump</code></td><td>Admin listener path</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> HTTP response from the admin listener.</p>
 <p><strong>Errors.</strong> HTTP 401 when an admin token is required and missing.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS -X POST http://127.0.0.1:9100/admin/v1/generation/bump</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code># Disposable lab only. Confirm the target process before sending this mutation.
+curl -fsS -X POST -H 'Content-Type: application/json' --data-binary '{}' http://127.0.0.1:9100/admin/v1/generation/bump</code></pre></div>
 </article><article class="api-item" id="api-http-GET-_admin_v1_policy" data-api-id="http.GET._admin_v1_policy">
 <p class="api-name"><code>GET /admin/v1/policy</code></p>
 <p><strong>Signature.</strong> <code>GET /admin/v1/policy</code></p>
@@ -1099,7 +1100,8 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>method</td><td><code>POST</code></td><td>HTTP method</td></tr><tr><td>path</td><td><code>/admin/v1/auth/principals</code></td><td>Admin listener path</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> HTTP response from the admin listener.</p>
 <p><strong>Errors.</strong> HTTP 401 when an admin token is required and missing.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS -X POST http://127.0.0.1:9100/admin/v1/auth/principals</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code># Disposable lab only. Confirm the target process before sending this mutation.
+curl -fsS -X POST -H 'Content-Type: application/json' --data-binary '{&quot;id&quot;:&quot;reader&quot;,&quot;tenant&quot;:&quot;desk-a&quot;,&quot;roles&quot;:[&quot;read&quot;],&quot;topics&quot;:[&quot;sensors&quot;],&quot;tokens&quot;:[&quot;replace-me&quot;]}' http://127.0.0.1:9100/admin/v1/auth/principals</code></pre></div>
 </article><article class="api-item" id="api-http-POST-_admin_v1_auth_revoke" data-api-id="http.POST._admin_v1_auth_revoke">
 <p class="api-name"><code>POST /admin/v1/auth/revoke</code></p>
 <p><strong>Signature.</strong> <code>POST /admin/v1/auth/revoke</code></p>
@@ -1107,7 +1109,8 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>method</td><td><code>POST</code></td><td>HTTP method</td></tr><tr><td>path</td><td><code>/admin/v1/auth/revoke</code></td><td>Admin listener path</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> HTTP response from the admin listener.</p>
 <p><strong>Errors.</strong> HTTP 401 when an admin token is required and missing.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS -X POST http://127.0.0.1:9100/admin/v1/auth/revoke</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code># Disposable lab only. Confirm the target process before sending this mutation.
+curl -fsS -X POST -H 'Content-Type: application/json' --data-binary '{&quot;id&quot;:&quot;reader&quot;}' http://127.0.0.1:9100/admin/v1/auth/revoke</code></pre></div>
 </article><article class="api-item" id="api-http-POST-_admin_v1_auth_reload" data-api-id="http.POST._admin_v1_auth_reload">
 <p class="api-name"><code>POST /admin/v1/auth/reload</code></p>
 <p><strong>Signature.</strong> <code>POST /admin/v1/auth/reload</code></p>
@@ -1115,7 +1118,8 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>method</td><td><code>POST</code></td><td>HTTP method</td></tr><tr><td>path</td><td><code>/admin/v1/auth/reload</code></td><td>Admin listener path</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> HTTP response from the admin listener.</p>
 <p><strong>Errors.</strong> HTTP 401 when an admin token is required and missing.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS -X POST http://127.0.0.1:9100/admin/v1/auth/reload</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code># Disposable lab only. Confirm the target process before sending this mutation.
+curl -fsS -X POST -H 'Content-Type: application/json' --data-binary '{}' http://127.0.0.1:9100/admin/v1/auth/reload</code></pre></div>
 </article><article class="api-item" id="api-http-GET-_admin_v1_tls" data-api-id="http.GET._admin_v1_tls">
 <p class="api-name"><code>GET /admin/v1/tls</code></p>
 <p><strong>Signature.</strong> <code>GET /admin/v1/tls</code></p>
@@ -1131,7 +1135,8 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>method</td><td><code>POST</code></td><td>HTTP method</td></tr><tr><td>path</td><td><code>/admin/v1/tls/reload</code></td><td>Admin listener path</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> HTTP response from the admin listener.</p>
 <p><strong>Errors.</strong> HTTP 401 when an admin token is required and missing.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS -X POST http://127.0.0.1:9100/admin/v1/tls/reload</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code># Disposable lab only. Confirm the target process before sending this mutation.
+curl -fsS -X POST -H 'Content-Type: application/json' --data-binary '{}' http://127.0.0.1:9100/admin/v1/tls/reload</code></pre></div>
 </article><article class="api-item" id="api-http-GET-_admin_v1_replication" data-api-id="http.GET._admin_v1_replication">
 <p class="api-name"><code>GET /admin/v1/replication</code></p>
 <p><strong>Signature.</strong> <code>GET /admin/v1/replication</code></p>
@@ -1147,7 +1152,8 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>method</td><td><code>POST</code></td><td>HTTP method</td></tr><tr><td>path</td><td><code>/admin/v1/replication/promote</code></td><td>Admin listener path</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> HTTP response from the admin listener.</p>
 <p><strong>Errors.</strong> HTTP 401 when an admin token is required and missing.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS -X POST http://127.0.0.1:9100/admin/v1/replication/promote</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code># Disposable lab only. Confirm the target process before sending this mutation.
+curl -fsS -X POST -H 'Content-Type: application/json' --data-binary '{}' http://127.0.0.1:9100/admin/v1/replication/promote</code></pre></div>
 </article><article class="api-item" id="api-http-POST-_admin_v1_replication_fence" data-api-id="http.POST._admin_v1_replication_fence">
 <p class="api-name"><code>POST /admin/v1/replication/fence</code></p>
 <p><strong>Signature.</strong> <code>POST /admin/v1/replication/fence</code></p>
@@ -1155,7 +1161,8 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>method</td><td><code>POST</code></td><td>HTTP method</td></tr><tr><td>path</td><td><code>/admin/v1/replication/fence</code></td><td>Admin listener path</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> HTTP response from the admin listener.</p>
 <p><strong>Errors.</strong> HTTP 401 when an admin token is required and missing.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS -X POST http://127.0.0.1:9100/admin/v1/replication/fence</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code># Disposable lab only. Confirm the target process before sending this mutation.
+curl -fsS -X POST -H 'Content-Type: application/json' --data-binary '{}' http://127.0.0.1:9100/admin/v1/replication/fence</code></pre></div>
 </article><article class="api-item" id="api-http-GET-_replication_v1_stream" data-api-id="http.GET._replication_v1_stream">
 <p class="api-name"><code>GET /replication/v1/stream</code></p>
 <p><strong>Signature.</strong> <code>GET /replication/v1/stream</code></p>
@@ -1163,7 +1170,7 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>method</td><td><code>GET</code></td><td>HTTP method</td></tr><tr><td>path</td><td><code>/replication/v1/stream</code></td><td>Admin listener path</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> HTTP response from the admin listener.</p>
 <p><strong>Errors.</strong> HTTP 401 when an admin token is required and missing.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS http://127.0.0.1:9100/replication/v1/stream</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>Replica setup uses this admin WebSocket. See the clustering chapter; do not curl it as a JSON GET.</code></pre></div>
 </article><article class="api-item" id="api-http-GET-_admin_v1_sow" data-api-id="http.GET._admin_v1_sow">
 <p class="api-name"><code>GET /admin/v1/sow</code></p>
 <p><strong>Signature.</strong> <code>GET /admin/v1/sow</code></p>
@@ -1195,7 +1202,7 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>method</td><td><code>POST</code></td><td>HTTP method</td></tr><tr><td>path</td><td><code>/admin/v1/sql</code></td><td>Admin listener path</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> HTTP response from the admin listener.</p>
 <p><strong>Errors.</strong> HTTP 401 when an admin token is required and missing.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS -X POST http://127.0.0.1:9100/admin/v1/sql</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS -X POST -H 'Content-Type: application/json' --data-binary '{&quot;topic&quot;:&quot;sensors&quot;,&quot;sql&quot;:&quot;SELECT order_key, region, status FROM sensors WHERE /status = 'ONLINE' LIMIT 25&quot;,&quot;explain&quot;:false}' http://127.0.0.1:9100/admin/v1/sql</code></pre></div>
 </article><article class="api-item" id="api-http-POST-_admin_v1_disk-pressure" data-api-id="http.POST._admin_v1_disk-pressure">
 <p class="api-name"><code>POST /admin/v1/disk-pressure</code></p>
 <p><strong>Signature.</strong> <code>POST /admin/v1/disk-pressure</code></p>
@@ -1203,7 +1210,8 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>method</td><td><code>POST</code></td><td>HTTP method</td></tr><tr><td>path</td><td><code>/admin/v1/disk-pressure</code></td><td>Admin listener path</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> HTTP response from the admin listener.</p>
 <p><strong>Errors.</strong> HTTP 401 when an admin token is required and missing.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS -X POST http://127.0.0.1:9100/admin/v1/disk-pressure</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code># Disposable lab only. Confirm the target process before sending this mutation.
+curl -fsS -X POST -H 'Content-Type: application/json' --data-binary '{&quot;level&quot;:&quot;ok&quot;}' http://127.0.0.1:9100/admin/v1/disk-pressure</code></pre></div>
 </article><article class="api-item" id="api-http-GET-_admin_v1_safety" data-api-id="http.GET._admin_v1_safety">
 <p class="api-name"><code>GET /admin/v1/safety</code></p>
 <p><strong>Signature.</strong> <code>GET /admin/v1/safety</code></p>
@@ -1219,7 +1227,8 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>method</td><td><code>POST</code></td><td>HTTP method</td></tr><tr><td>path</td><td><code>/admin/v1/demo/reset</code></td><td>Admin listener path</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> HTTP response from the admin listener.</p>
 <p><strong>Errors.</strong> HTTP 401 when an admin token is required and missing.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS -X POST http://127.0.0.1:9100/admin/v1/demo/reset</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code># Disposable lab only. Confirm the target process before sending this mutation.
+curl -fsS -X POST -H 'Content-Type: application/json' --data-binary '{}' http://127.0.0.1:9100/admin/v1/demo/reset</code></pre></div>
 </article><article class="api-item" id="api-http-POST-_admin_v1_demo_reset_demo" data-api-id="http.POST._admin_v1_demo_reset_demo">
 <p class="api-name"><code>POST /admin/v1/demo/reset_demo</code></p>
 <p><strong>Signature.</strong> <code>POST /admin/v1/demo/reset_demo</code></p>
@@ -1227,7 +1236,8 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>method</td><td><code>POST</code></td><td>HTTP method</td></tr><tr><td>path</td><td><code>/admin/v1/demo/reset_demo</code></td><td>Admin listener path</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> HTTP response from the admin listener.</p>
 <p><strong>Errors.</strong> HTTP 401 when an admin token is required and missing.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS -X POST http://127.0.0.1:9100/admin/v1/demo/reset_demo</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code># Disposable lab only. Confirm the target process before sending this mutation.
+curl -fsS -X POST -H 'Content-Type: application/json' --data-binary '{}' http://127.0.0.1:9100/admin/v1/demo/reset_demo</code></pre></div>
 </article><article class="api-item" id="api-http-POST-_admin_v1_demo_chaos_drill" data-api-id="http.POST._admin_v1_demo_chaos_drill">
 <p class="api-name"><code>POST /admin/v1/demo/chaos_drill</code></p>
 <p><strong>Signature.</strong> <code>POST /admin/v1/demo/chaos_drill</code></p>
@@ -1235,7 +1245,8 @@
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>method</td><td><code>POST</code></td><td>HTTP method</td></tr><tr><td>path</td><td><code>/admin/v1/demo/chaos_drill</code></td><td>Admin listener path</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> HTTP response from the admin listener.</p>
 <p><strong>Errors.</strong> HTTP 401 when an admin token is required and missing.</p>
-<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS -X POST http://127.0.0.1:9100/admin/v1/demo/chaos_drill</code></pre></div>
+<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code># Disposable lab only. Confirm the target process before sending this mutation.
+curl -fsS -X POST -H 'Content-Type: application/json' --data-binary '{}' http://127.0.0.1:9100/admin/v1/demo/chaos_drill</code></pre></div>
 </article><article class="api-item" id="api-http-GET-_admin_v1_demo_telemetry" data-api-id="http.GET._admin_v1_demo_telemetry">
 <p class="api-name"><code>GET /admin/v1/demo/telemetry</code></p>
 <p><strong>Signature.</strong> <code>GET /admin/v1/demo/telemetry</code></p>

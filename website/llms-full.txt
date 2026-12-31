@@ -88,7 +88,8 @@ cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:900
     Go
   
 
-  TypeScriptCopy
+  TypeScript
+TypeScriptCopy
 import { VoltsSession } from "./clients/typescript/dist/index.js";
 const session = new VoltsSession({ url: "ws://127.0.0.1:9000/v1/ws", hello: { rid: "hello", client: "docs" } });
 await session.open();
@@ -96,7 +97,8 @@ session.onData((msg) => { if (msg.op === "UPSERT") console.log(msg.key, msg.data
 await session.subscribe("live", "sensors");
 await session.publish("sensors", "S-1048", { status: "ONLINE", value: "0" });
 
-  PythonCopy
+  Python
+PythonCopy
 import asyncio
 from volts_client import VoltsSession
 async def main():
@@ -106,16 +108,19 @@ async def main():
         print(len(rows))
 asyncio.run(main())
 
-  RustCopy
+  Rust
+RustCopy
 let mut client = FailoverClient::connect(FailoverConfig::new(["ws://127.0.0.1:9000/v1/ws"])).await?;
 client.subscribe("live", "sensors", None, Start::Now).await?;
 client.publish("sensors", "S-1048", json!({"status":"ONLINE","value":"0"})).await?;
 
-  JavaScriptCopy
+  JavaScript
+JavaScriptCopy
 const ws = new WebSocket("ws://127.0.0.1:9000/v1/ws", "flux.json.v1");
 ws.addEventListener("open", () => ws.send(JSON.stringify({ op: "HELLO", rid: "h1", versions: [1], client: "docs" })));
 
-  GoCopy
+  Go
+GoCopy
 client, err := volts.Connect(ctx, "ws://127.0.0.1:9000/v1/ws", "")
 topic := volts.OpenTopic[map[string]any](client, "sensors")
 row, err := topic.Get(ctx, "S-1048")
@@ -145,7 +150,7 @@ Contents
 
 # Start a local broker
 
-Guide / Get started / 02
+Guide / Get started
 
 Start a local broker
 
@@ -242,7 +247,7 @@ Choose your starting point1. Check the toolchain2. Start the server3. Verify bot
 
 # Publish and subscribe
 
-Guide / Get started / 03
+Guide / Get started
 
 Publish and subscribe
 
@@ -351,6 +356,18 @@ git log v0.1.4..main --oneline
 
 Product commits after tag v0.1.4 are documentation-only in this checkout. The pages below cover APIs that shipped in v0.1.4 and were incomplete on the previous guide.
 
+Shipped capabilities#
+
+v0.1.4 includes raw SUBSCRIBE_VIEWPORT windows, negotiated live queries, and opt-in transactions and named queues. Future coalesced frame caps are a separate proposal.
+
+New documentation#
+
+This guide added query, use-case and architecture pages after the tag. Those pages describe the checkout, not a new product release.
+
+Remaining qualification#
+
+The paired performance gate, 500-user screen and 24-hour soak remain open. See Changelog.
+
 Query builders#
 
 Query builders · Query with the fluent builder · TypeScript query example
@@ -366,41 +383,43 @@ Use cases
 ← PreviousInstall and runNext →Install and run
 
 On this page
-Query buildersNegotiated application APIsUse cases
+Shipped capabilitiesNew documentationRemaining qualificationQuery buildersNegotiated application APIsUse cases
 
 [Open this chapter on the site](https://volts.ethantaubman.com/#whats-new)
 
 # When to use Volts
 
-Guide / Get started / 01
+Guide / Get started
 
 When to use Volts
 
 Use Volts when a client needs the current keyed document and later changes on one subscription.
 
-What separate systems leave to the client#
+Choose the primitive#
 
-ApproachWhat it does wellWhat it does not combine
+Start from the reader’s job. A keyed snapshot plus live updates is the default. Then ask which extra obligation the client has.
 
-Pub/sub brokerOrdered streaming fan-outA snapshot of current filtered rows, then live changes, on one subscription without a gap between the two
+If the client needsUseProof to collect
 
-Cache or databaseCurrent-state snapshots and queriesPer-subscriber filtered fan-out at the rates recorded on this host. The WSL2 run delivered 256 µs p99 with ten readers at 200,000 writes/s
+A live table of current rowsLive grid UI with a filtered snapshot, then deltasSNAPSHOT_END, then UPSERT or REMOVE FILTER_EXIT for the watched key
 
-Custom glueCopies data between two stores after a writeDeterministic reconnect from a saved generation and offset, without a full reload or silent duplicate apply
+Every change after a saved positionEvent replay and audit from generation and offsetThe missed interval returns, or CURSOR_EXPIRED forces a recorded gap
 
-A queue can deliver events. A cache can answer “what is the row now?”. Combining those answers without dropping or duplicating a filtered update is the client’s problem unless the broker records a cut and holds later changes until the snapshot ends. Volts implements that handover in the topic engine. See Snapshots and fan-out.
+One worker to own a jobWork queue and jobs with a leaseEmpty claim, one lease, complete after the handler effect
+
+A current flag or documentShared-state cache or Config and feature flagsSnapshot, live update, and expectedVersion rejection of a stale edit
+
+Compare required integration work, not a single-host delivery number. A queue, a cache and a SQL database can each solve one of those jobs. Combining a current filtered image with later changes on one subscription is the handover Volts records at the cut. See Read and subscription path.
 
 What this broker provides#
 
-Snapshot then live stream. One subscription emits SNAPSHOT_BEGIN, ROWS, SNAPSHOT_END, then later UPSERT or REMOVE frames. The reader stages the image until the end marker. See Snapshots and streams.
+Snapshot then live stream. One subscription emits SNAPSHOT_BEGIN, ROWS, SNAPSHOT_END, then later UPSERT or REMOVE frames.
 
-Filtered fan-out and derived views. Each subscriber receives rows that match its predicate or a grouped or joined view. Admin SQL is a separate, bounded read path. See Views, joins and SQL.
+Filtered fan-out. Each subscriber receives rows that match its predicate. Admin SQL is a separate bounded read.
 
-Replay from a saved position. Journaled topics and bookmarks let a client resume after the last processed offset when that history is still retained. CURSOR_EXPIRED means the client must take a new snapshot. See Replay and recovery.
+Replay from a saved position. Journaled topics can resume after the last processed offset while history remains.
 
-Separate client and admin listeners. Applications use JSON over WebSocket. Operators use the HTTP admin listener. The binary codec is a library, not the default live transport. See Start a local broker and Operations Console.
-
-Negotiated application commands from this checkout, including typed reads, queries, transactions and named queues, are opt-in. They require capability negotiation and, for some features, extra broker flags. Local acceptance evidence is incomplete. See Guarantees and limitations and WebSocket commands.
+Negotiated application commands are opt-in. Local acceptance evidence is incomplete. See Guarantees and limits.
 
 Measured delivery on WSL2#
 
@@ -410,31 +429,26 @@ APPLIED acknowledges application of the write. Disk sync may still be pending. T
 2,000,000Deliveries/s across ten readers
 256 µsMedian p99 delivery latency
 
-Four publishers, a 16,384-request window per publisher, one volatile topic and ten matching subscribers on WSL2 loopback. All 540 million expected deliveries arrived across 18 trials. See Performance benchmarks for the CSV, host and receipt level.
+Four publishers, a 16,384-request window per publisher, one volatile topic and ten matching subscribers on WSL2 loopback. Across 18 trials the run recorded 108 million acknowledged writes and 540 million deliveries. The three ten-reader trials contributed 180 million of those deliveries. See Performance.
 
-Use cases and trade-offs#
+Poor fit#
 
-Sensor and session screens. One row per key, a filtered online set, and a live update. The trade-off is that a default in-memory broker loses state on restart, and APPLIED is not a disk sync.
-
-Operations consoles and work queues. Current-state tables plus worker leases. Named leased queues in this checkout are opt-in, standalone, and not yet fully qualified. The older Rust WorkQueue library remains available in-process.
-
-Services that keep a local cache of keyed state. A snapshot plus ordered changes can replace a separate cache invalidation path. Cross-topic ordering is not implied. A slow consumer can be disconnected or can miss conflated updates, depending on policy.
-
-Volts is a poor fit when you need a general SQL database, multi-site automatic failover without operator steps, or a qualified 500-user site workload. Those limits are listed on Guarantees and limitations.
+Volts is a poor fit when you need a general SQL database, multi-site automatic failover without operator steps, or a qualified 500-user site workload. Those limits are listed on Guarantees and limits.
 
 Continue from here#
 
-Start a local broker · WebSocket commands · System overview
+Start a local broker · Use cases · WebSocket commands
 
-← PreviousWhat's newNext →Inspect frames locally
+← PreviousInstall and runNext →Install and run
+
 On this page
-What separate systems leave to the clientWhat this broker providesMeasured delivery on WSL2Use cases and trade-offsContinue from hereSystem map →
+Choose the primitiveWhat this broker providesMeasured delivery on WSL2Poor fitContinue from here
 
 [Open this chapter on the site](https://volts.ethantaubman.com/#why-volts)
 
 # Inspect frames locally
 
-Guide / Get started / 04
+Guide / Get started
 
 Inspect frames locally
 
@@ -481,7 +495,7 @@ Three things to tryRead the traceSystem map →
 
 # Data model
 
-Guide / Get started / 05
+Guide / Get started
 
 Data model
 
@@ -513,7 +527,7 @@ Symbol, status and value threshold
 
 SOW
 State of the world, the current retained records
-An reading book as of a cut
+A snapshot of current rows as of a cut
 
 Subscription
 One continuing interest in a topic
@@ -641,10 +655,22 @@ Live grid UI
 
 A browser grid needs the current rows, then later changes, including when a slow tab cannot apply every intermediate value.
 
-TypeScriptCopy
-const session = new VoltsSession({ url: "ws://127.0.0.1:9000/v1/ws", hello: { rid: "hello", client: "grid" } });
-await session.open();
-await session.subscribe("desk", "grid", "/status = 'ONLINE'");
+Reproduce this pattern#
+
+Precondition. From the repository root, start a disposable loopback broker. The TypeScript snippet needs a built client; otherwise run the JavaScript readings example.
+
+ShellCopy
+cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100
+
+Expected observation. Publish three ONLINE rows whose key order and sort field disagree, open a two-row viewport, then move it by one. Compare the visible keys with a fresh sorted read.
+
+Failure drill. Pause rendering, reconnect, rebuild from a snapshot, and keep the previous image marked stale until SNAPSHOT_END. A FILTER_EXIT must remove only the key that left the filter.
+
+Cleanup. Stop the broker with Ctrl+C. No data directory is required for this volatile lab.
+
+Still unqualified. Viewport sort uses orderBy. A raw sort array is a different grammar. Cross-host grids are not qualified here.
+
+Hardware and latency estimates live on Hardware sizing and Latency.
 
 Deployment#
 
@@ -680,34 +706,12 @@ Limits#
 
 Conflation and drop_newest can skip intermediate values. Volts does not provide a CRDT or operational transform. Timed conflation uses mode:"conflated" or conflationScope:"replaceable_state" as documented in docs/protocol.md. Raw viewport sorting uses orderBy. A request that sends sort is accepted and ignored.
 
-Suggested hardware#
-
-ItemValue
-CPURecorded run used 5 broker workers. Broker CPU was 370% at 1 subscriber and 436% at 10 subscribers. Scaling protocol. WSL2 results.
-RAMEstimate: keys × 512 + subscribers × queue slots × frame bytes. desktop-8g sets 65,536 queue slots. Retention bytes. Queue slots.
-DiskEstimate. Volatile unless the grid must survive restart. No IOPS figure is recorded.
-NetworkEstimate. Recorded path was loopback. No NIC figure is recorded.
-
-Full profile: Live grid UI.
-
-Latency considerations#
-
-ItemDetail
-
-BudgetPublish-to-subscriber delivery p99, and snapshot time to SNAPSHOT_END.
-
-Main contributorsFilter evaluation, snapshot scan, fan-out, and slow-tab conflation.
-
-SettingsSUBSCRIBE.slowClient conflate drops intermediate values. --memory-profile desktop-8g raises delivery_queue_capacity to 65,536. Queue slots.
-
-Monitorslow_clients, snapshot_overruns, gauges.activeSubscribers. See Health and metrics.
-
-Stage notes and recorded percentiles: Latency.
+Use the shared tables on Live grid UI rather than a second copy of the same estimates.
 
 ← PreviousInstall and runNext →Install and run
 
 On this page
-DeploymentTopic and key designBroker configClientGuaranteesScaling and failoverLimitsSuggested hardwareLatency considerations
+Reproduce this patternDeploymentTopic and key designBroker configClientGuaranteesScaling and failoverLimits
 
 [Open this chapter on the site](https://volts.ethantaubman.com/#use-live-grid)
 
@@ -719,9 +723,23 @@ Inter-host state sync
 
 A second host needs the same keyed documents and a rehearsed promotion path.
 
+Reproduce this pattern#
+
+Precondition. Use two loopback processes with distinct data directories and ports. This short recipe only observes replication status.
+
 ShellCopy
 curl -fsS http://127.0.0.1:9100/admin/v1/replication | jq '{role,epoch,ownership,connected,topics,pendingReseed,lastError}'
 curl -fsS http://127.0.0.1:9101/admin/v1/replication | jq '{role,epoch,ownership,connected,topics,pendingReseed,lastError}'
+
+Expected observation. Each response reports role, epoch, ownership, connected state and per-topic offsets. A unique key published on the primary should appear in the follower offset after catch-up.
+
+Failure drill. If a topic is missing, lagging, or reseed is pending, stop. Do not fence or promote from this page. Planned promotion is the guarded exercise on Replicate and fail over.
+
+Cleanup. Stop both processes. Delete the temporary data directories.
+
+Still unqualified. Cross-host production HA is not qualified in the v0.1.4 notes. A peer fence requires communication with the former writer.
+
+Hardware and latency estimates live on Hardware sizing and Latency.
 
 Deployment#
 
@@ -754,34 +772,12 @@ Limits#
 
 --transactions and --work-queues cannot combine with --cluster-dir. Cross-host production HA is not qualified in the v0.1.4 notes.
 
-Suggested hardware#
-
-ItemValue
-CPUEstimate. No two-host CPU measurement is recorded.
-RAMEstimate each host with the RAM formula on Hardware sizing.
-DiskBoth hosts need --data-dir. No replica disk IOPS figure is recorded. Estimate.
-NetworkEstimate. No cross-host bandwidth or latency figure is recorded.
-
-Full profile: Inter-host sync with a replica.
-
-Latency considerations#
-
-ItemDetail
-
-BudgetReplica apply lag after a primary commit. No cross-host latency figure is recorded.
-
-Main contributorsAsync shipping lag, or --replication-sync-ack wait up to --replication-sync-timeout-ms (default 1000). Broker CLI.
-
-Settings--replicate-from, --replication-sync-ack, --replica-stall-after-ms (default 5000). Sync-ack waits for a replica journal write; remote fsync can still be pending.
-
-Monitorgauges.replicaLagEntries, gauges.replicaLagBytes, GET /readyz replication.replicasStalled. See Health and metrics.
-
-Stage notes and recorded percentiles: Latency.
+Use the shared tables on Inter-host sync with a replica rather than a second copy of the same estimates.
 
 ← PreviousInstall and runNext →Install and run
 
 On this page
-DeploymentTopic and key designBroker configClientGuaranteesScaling and failoverLimitsSuggested hardwareLatency considerations
+Reproduce this patternDeploymentTopic and key designBroker configClientGuaranteesScaling and failoverLimits
 
 [Open this chapter on the site](https://volts.ethantaubman.com/#use-replication)
 
@@ -793,13 +789,22 @@ Shared-state cache
 
 Services need the current document for a key and a stream of later changes, without a separate cache plus pub/sub pair.
 
-TypeScriptCopy
-import { VoltsSession } from "./clients/typescript/dist/index.js";
-const session = new VoltsSession({ url: "ws://127.0.0.1:9000/v1/ws", hello: { rid: "hello", client: "docs" } });
-await session.open();
-session.onData((msg) => { if (msg.op === "UPSERT") console.log(msg.key, msg.data); });
-await session.subscribe("live", "sensors");
-await session.publish("sensors", "S-1048", { status: "ONLINE", value: "0" });
+Reproduce this pattern#
+
+Precondition. Start a disposable loopback broker. Seed two keys before the reader connects so the snapshot is not empty.
+
+ShellCopy
+./examples/run javascript
+
+Expected observation. The snapshot contains the seeded rows. An UPSERT replaces one key. A delete or expire removes it. Rebuild after a gap and compare keys with a fresh snapshot.
+
+Failure drill. Discard an incomplete staging map. After rebuild, the application map must match a new snapshot, including removals.
+
+Cleanup. The launcher stops its temporary broker. If you started a manual broker, stop it and delete any data directory.
+
+Still unqualified. Top-level expiration is parsed in seconds. This cache recipe is not a Redis protocol server.
+
+Hardware and latency estimates live on Hardware sizing and Latency.
 
 Deployment#
 
@@ -835,34 +840,12 @@ Limits#
 
 Volts is not a Redis protocol server. There is no Redis command set, TTL primitive, or Redis cluster mode. Default storage is volatile.
 
-Suggested hardware#
-
-ItemValue
-CPUEstimate from the volatile scorecard: 1,004,045 writes/s with one reader. WSL2 scorecard.
-RAMEstimate: keys × 512. Retention bytes.
-DiskNone for a volatile cache. Durable cache: no IOPS figure is recorded. Estimate.
-NetworkEstimate. No service-to-service bandwidth figure is recorded.
-
-Full profile: Shared-state cache.
-
-Latency considerations#
-
-ItemDetail
-
-BudgetGET or snapshot time, then live UPSERT delivery p99.
-
-Main contributorsTopic-owner commit and fan-out. Volatile mode skips journal fsync.
-
-Settings--memory-profile desktop-8g. Add --data-dir only if the cache must survive restart; journaled writes use WRITTEN receipts.
-
-Monitorcommitted, gauges.sowRowCount, slow_clients. See Health and metrics.
-
-Stage notes and recorded percentiles: Latency.
+Use the shared tables on Shared-state cache rather than a second copy of the same estimates.
 
 ← PreviousInstall and runNext →Install and run
 
 On this page
-DeploymentTopic and key designBroker configClientGuaranteesScaling and failoverLimitsSuggested hardwareLatency considerations
+Reproduce this patternDeploymentTopic and key designBroker configClientGuaranteesScaling and failoverLimits
 
 [Open this chapter on the site](https://volts.ethantaubman.com/#use-cache)
 
@@ -874,9 +857,22 @@ Dashboards and metrics
 
 A dashboard needs the latest reading per device and a live update stream.
 
-TypeScriptCopy
-await session.subscribe("dash", "sensors", "/site = 'hall-a'");
-await session.publish("sensors", "S-1048", { site: "hall-a", value: "21.5" });
+Reproduce this pattern#
+
+Precondition. Start a disposable loopback broker. Publish numeric samples 2 and 10 on topic sensors.
+
+ShellCopy
+cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100
+
+Expected observation. A numeric filter /value >= 2 includes both samples. Removing one key produces REMOVE for that key only.
+
+Failure drill. Slow the reader or use conflation. Record displayed data age separately from transport time. A conflated dashboard can skip intermediate samples.
+
+Cleanup. Stop the broker.
+
+Still unqualified. No dashboard frame-time percentile is recorded in this checkout.
+
+Hardware and latency estimates live on Hardware sizing and Latency.
 
 Deployment#
 
@@ -893,8 +889,9 @@ cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:900
 Client#
 
 TypeScriptCopy
-await session.subscribe("dash", "sensors", "/site = 'hall-a'");
-await session.publish("sensors", "S-1048", { site: "hall-a", value: "21.5" });
+await session.subscribe("dash", "sensors", "/value >= 2");
+await session.publish("sensors", "S-2", { status: "ONLINE", value: 2 });
+await session.publish("sensors", "S-10", { status: "ONLINE", value: 10 });
 
 Guarantees#
 
@@ -908,34 +905,12 @@ Limits#
 
 Volts is not a time-series database. History is the retained journal or volatile window, not arbitrary long-range downsampling.
 
-Suggested hardware#
-
-ItemValue
-CPURecorded: 200,000 writes/s with 10 readers, broker CPU 436%. Subscriber scaling. WSL2 results.
-RAMEstimate with the RAM formula. Ten readers were the largest published subscriber count. Subscriber scaling.
-DiskJournaled 10-reader throughput was 409,338 writes/s. No IOPS figure is recorded. WSL2 scorecard.
-Network2,000,000 deliveries/s across ten readers on loopback. When to use Volts. No NIC figure is recorded.
-
-Full profile: High-rate dashboards and metrics.
-
-Latency considerations#
-
-ItemDetail
-
-BudgetDelivery p99 at the offered write rate. The recorded 200,000 writes/s run is the closest published point.
-
-Main contributorsFan-out to each filtered dashboard, plus conflation if a browser falls behind.
-
-SettingsSUBSCRIBE.slowClient and VOLTS_SLOW_CLIENT_POLICY. Conflation lowers update count and can skip intermediate samples.
-
-Monitorcommitted, transmitted, slow_clients. See Health and metrics.
-
-Stage notes and recorded percentiles: Latency.
+Use the shared tables on High-rate dashboards and metrics rather than a second copy of the same estimates.
 
 ← PreviousInstall and runNext →Install and run
 
 On this page
-DeploymentTopic and key designBroker configClientGuaranteesScaling and failoverLimitsSuggested hardwareLatency considerations
+Reproduce this patternDeploymentTopic and key designBroker configClientGuaranteesScaling and failoverLimits
 
 [Open this chapter on the site](https://volts.ethantaubman.com/#use-dashboards)
 
@@ -947,12 +922,22 @@ Work queue and jobs
 
 One worker should claim a job, finish it, and acknowledge the lease.
 
-PythonCopy
-async with VoltsSession(url, dx=True, token=token) as session:
-    queue = session.queue("jobs")
-    await queue.enqueue("job-1", {"task": "resize"}, producer_id="p1", producer_seq=1)
-    jobs = await queue.claim()
-    await jobs[0].complete()
+Reproduce this pattern#
+
+Precondition. Create a temporary data directory, an auth file and a queue declaration. Named queues need --work-queues, authentication and --data-dir.
+
+ShellCopy
+cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data --auth-file ./auth.json --work-queues ./queues.json
+
+Expected observation. An empty CLAIM returns no jobs. After ENQUEUE, one worker receives the lease. Inspect GET /admin/v1/queues under named.
+
+Failure drill. Lose the lease after the external effect is committed. A second attempt must find the effect already stored, avoid duplication, and complete with the current token.
+
+Cleanup. Stop the broker. Delete the temporary data directory, auth file and queue file.
+
+Still unqualified. Replicated queue handoff is not qualified. In-process WorkQueue is a library API.
+
+Hardware and latency estimates live on Hardware sizing and Latency.
 
 Deployment#
 
@@ -970,10 +955,13 @@ Client#
 
 PythonCopy
 async with VoltsSession(url, dx=True, token=token) as session:
-    queue = session.queue("jobs")
-    await queue.enqueue("job-1", {"task": "resize"}, producer_id="p1", producer_seq=1)
+    queue = session.queue("fills")
     jobs = await queue.claim()
-    await jobs[0].complete()
+    if not jobs:
+        print("empty claim")
+    else:
+        # Commit the handler effect before complete().
+        await jobs[0].complete()
 
 Guarantees#
 
@@ -987,34 +975,12 @@ Limits#
 
 Named queues need authentication and --data-dir. They cannot combine with --cluster-dir. Replicated handoff is not qualified. In-process WorkQueue is a library API, not a network protocol by itself.
 
-Suggested hardware#
-
-ItemValue
-CPUEstimate. No named-queue throughput measurement is recorded.
-RAMEstimate from queue depth × payload size.
-DiskNamed queues require --data-dir. No queue IOPS figure is recorded. Estimate.
-NetworkEstimate. No queue bandwidth figure is recorded.
-
-Full profile: Work queue.
-
-Latency considerations#
-
-ItemDetail
-
-BudgetEnqueue-to-claim time. No queue latency percentile is recorded in this checkout.
-
-Main contributorsLease claim, handler time, and journal writes. Named queues require --data-dir.
-
-Settings--work-queues, --auth-file, --data-dir. A restart invalidates prior leases.
-
-MonitorGET /admin/v1/queues, committed, gauges.walBytes. See Health and metrics.
-
-Stage notes and recorded percentiles: Latency.
+Use the shared tables on Work queue rather than a second copy of the same estimates.
 
 ← PreviousInstall and runNext →Install and run
 
 On this page
-DeploymentTopic and key designBroker configClientGuaranteesScaling and failoverLimitsSuggested hardwareLatency considerations
+Reproduce this patternDeploymentTopic and key designBroker configClientGuaranteesScaling and failoverLimits
 
 [Open this chapter on the site](https://volts.ethantaubman.com/#use-queues)
 
@@ -1026,9 +992,22 @@ Config and feature flags
 
 Processes need the current flag document and a live update when it changes.
 
-TypeScriptCopy
-await session.subscribe("flags", "config");
-await session.publish("config", "checkout", { enabled: true, ratio: "0.1" });
+Reproduce this pattern#
+
+Precondition. Start a journaled loopback broker so the flag survives restart.
+
+ShellCopy
+cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100
+
+Expected observation. Publish a versioned flag, update it with expectedVersion, restart, and read the recovered document.
+
+Failure drill. Race two operators from the same version. The stale edit must be rejected. Document the application's fallback when disconnected.
+
+Cleanup. Stop the broker and delete ./volts-data.
+
+Still unqualified. Volts stores the flag document. It does not evaluate targeting rules or percentage rollouts.
+
+Hardware and latency estimates live on Hardware sizing and Latency.
 
 Deployment#
 
@@ -1060,34 +1039,12 @@ Limits#
 
 Volts does not evaluate flag rules, targeting cohorts, or percentage rollouts. Clients interpret the document.
 
-Suggested hardware#
-
-ItemValue
-CPUEstimate from the volatile scorecard: 1,004,045 writes/s with one reader. WSL2 scorecard.
-RAMEstimate: keys × 512. Retention bytes.
-DiskUse --data-dir if flags must survive restart. No IOPS figure is recorded. Estimate.
-NetworkEstimate. No flag-update bandwidth figure is recorded.
-
-Full profile: Hardware sizing.
-
-Latency considerations#
-
-ItemDetail
-
-BudgetPublish-to-subscriber delivery for a flag change. No separate config-path percentile is recorded.
-
-Main contributorsCommit, optional journal append, and one subscription per process.
-
-Settings--data-dir if flags must survive restart. expectedVersion rejects a stale write and does not add a measured latency budget.
-
-Monitorcommitted, rejected, gauges.activeSubscribers. See Health and metrics.
-
-Stage notes and recorded percentiles: Latency.
+Use the shared tables on Hardware sizing rather than a second copy of the same estimates.
 
 ← PreviousInstall and runNext →Install and run
 
 On this page
-DeploymentTopic and key designBroker configClientGuaranteesScaling and failoverLimitsSuggested hardwareLatency considerations
+Reproduce this patternDeploymentTopic and key designBroker configClientGuaranteesScaling and failoverLimits
 
 [Open this chapter on the site](https://volts.ethantaubman.com/#use-config)
 
@@ -1099,8 +1056,22 @@ Event replay and audit
 
 An auditor needs changes after a saved offset. If history expired, stop and reconcile the missing interval; a snapshot restores current state only.
 
-RustCopy
-client.subscribe("audit", "sensors", None, Start::After(saved_offset)).await?;
+Reproduce this pattern#
+
+Precondition. Start a journaled broker. Save the applied offset together with the view identity.
+
+ShellCopy
+./examples/run rust replay
+
+Expected observation. The resumed reader recovers the missed change after the saved offset.
+
+Failure drill. Expire or remove retained history in a disposable lab. Record the missing interval. A new snapshot restores current membership only; do not claim a complete audit until the gap is reconciled.
+
+Cleanup. The launcher stops its temporary broker.
+
+Still unqualified. Replay is not an independent long-term archive. Volatile brokers lose history on restart.
+
+Hardware and latency estimates live on Hardware sizing and Latency.
 
 Deployment#
 
@@ -1131,34 +1102,12 @@ Limits#
 
 Volatile brokers lose history on restart. Exact commit-time history requires --exact-history. Replay is not an independent long-term archive.
 
-Suggested hardware#
-
-ItemValue
-CPURecorded memory replay 6,008,043 messages/s, or 1,609,616/s with client validation. WSL2 results.
-RAMEstimate: retained keys × 512 plus catch-up. Retention bytes.
-DiskJournal bytes ≈ writes × (8 + payload). Checkpoint defaults 30 s, 5000 commits, retain 2. Broker CLI. No IOPS figure is recorded.
-NetworkEstimate. Replay rate above is loopback. No WAN figure is recorded.
-
-Full profile: Event replay with a large journal.
-
-Latency considerations#
-
-ItemDetail
-
-BudgetReplay catch-up rate after a saved offset. Snapshot time if the cursor expired.
-
-Main contributorsJournal read, checkpoint load, and catch-up hold. Volatile history disappears on restart.
-
-Settings--data-dir, --exact-history, --checkpoint-interval-secs, --checkpoint-every-commits, --checkpoint-retain.
-
-Monitorgauges.walBytes, checkpoints, retention_floor, snapshot_overruns. See Health and metrics.
-
-Stage notes and recorded percentiles: Latency.
+Use the shared tables on Event replay with a large journal rather than a second copy of the same estimates.
 
 ← PreviousInstall and runNext →Install and run
 
 On this page
-DeploymentTopic and key designBroker configClientGuaranteesScaling and failoverLimitsSuggested hardwareLatency considerations
+Reproduce this patternDeploymentTopic and key designBroker configClientGuaranteesScaling and failoverLimits
 
 [Open this chapter on the site](https://volts.ethantaubman.com/#use-replay)
 
@@ -1170,9 +1119,22 @@ Collaborative app state
 
 Several clients edit the same keyed documents and need the current value plus later changes.
 
-TypeScriptCopy
-await session.subscribe("room", "docs");
-await session.publish("docs", "note-1", { text: "hello", versionHint: "1" });
+Reproduce this pattern#
+
+Precondition. Start a disposable loopback broker. Two clients read the same base version.
+
+ShellCopy
+cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100
+
+Expected observation. The first guarded write applies. The second write from the same version is rejected. Fetch the current version before merging.
+
+Failure drill. A versionHint inside the document is ordinary data and cannot enforce concurrency. Use expectedVersion on the command.
+
+Cleanup. Stop the broker.
+
+Still unqualified. Volts does not merge concurrent edits. Last accepted write wins unless the client sends a version guard.
+
+Hardware and latency estimates live on Hardware sizing and Latency.
 
 Deployment#
 
@@ -1188,9 +1150,8 @@ cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:900
 
 Client#
 
-TypeScriptCopy
-await session.subscribe("room", "docs");
-await session.publish("docs", "note-1", { text: "hello", versionHint: "1" });
+JSONCopy
+{"op":"PUBLISH","rid":"c1","topic":"docs","key":"note-1","expectedVersion":"1","data":{"text":"hello"}}
 
 Guarantees#
 
@@ -1204,34 +1165,12 @@ Limits#
 
 Volts does not merge concurrent edits. Last accepted write wins unless the client sends expectedVersion or uses a transaction.
 
-Suggested hardware#
-
-ItemValue
-CPURecorded run used 5 broker workers. Broker CPU was 370% at 1 subscriber and 436% at 10 subscribers. Scaling protocol. WSL2 results.
-RAMEstimate: keys × 512 + subscribers × queue slots × frame bytes. desktop-8g sets 65,536 queue slots. Retention bytes. Queue slots.
-DiskEstimate. Volatile unless the room must survive restart. No IOPS figure is recorded.
-NetworkEstimate. Recorded path was loopback. No NIC figure is recorded.
-
-Full profile: Live grid UI.
-
-Latency considerations#
-
-ItemDetail
-
-BudgetPublish-to-other-client delivery p99. No collaborative-session percentile is recorded.
-
-Main contributorsPer-key commit and fan-out to every room subscriber.
-
-SettingsSUBSCRIBE.slowClient. Last write wins unless the client sends expectedVersion.
-
-Monitorcommitted, slow_clients, gauges.activeSubscribers. See Health and metrics.
-
-Stage notes and recorded percentiles: Latency.
+Use the shared tables on Live grid UI rather than a second copy of the same estimates.
 
 ← PreviousInstall and runNext →Install and run
 
 On this page
-DeploymentTopic and key designBroker configClientGuaranteesScaling and failoverLimitsSuggested hardwareLatency considerations
+Reproduce this patternDeploymentTopic and key designBroker configClientGuaranteesScaling and failoverLimits
 
 [Open this chapter on the site](https://volts.ethantaubman.com/#use-collab)
 
@@ -1298,7 +1237,7 @@ Publish and subscribeQuery with the fluent builderReplay from a saved offsetEnab
 
 # Publish a document
 
-Guide / Messaging / 14
+Guide / Guides
 
 Publish a document
 
@@ -1431,7 +1370,7 @@ Use up to 256 PUBLISH entries within the frame limit. Check each entry by its ow
 
 Pipeline strict durable receipts#
 
-On a durable topic you can leave several publishes in flight and still require each ACK to meet a receipt:"durable" floor. The broker pipelines replies up to the configured depth and flushes WAL groups on demand: unsynced batches for partitions that strict receipts are waiting on are synced in FIFO reading per session. Run the Rust pipeline example to match each outcome to its producer sequence. Deferred group commit without strict receipts can still return APPLIED before fsync; check achieved on every reply.
+On a durable topic you can leave several publishes in flight and still require each ACK to meet a receipt:"durable" floor. The broker pipelines replies up to the configured depth and flushes WAL groups on demand: unsynced batches for partitions that strict receipts are waiting on are synced in FIFO order per session. Run the Rust pipeline example to match each outcome to its producer sequence. Deferred group commit without strict receipts can still return APPLIED before fsync; check achieved on every reply.
 
 Expire or delete a record#
 
@@ -1455,7 +1394,7 @@ Publish a full readingKnow which values survive an updateCheck a version before 
 
 # Subscribe with a snapshot
 
-Guide / Messaging / 15
+Guide / Guides
 
 Subscribe with a snapshot
 
@@ -1669,7 +1608,7 @@ Register an interestAssemble a snapshotUpdate a local replicaDecide how much to 
 
 # Subscribe with a filter
 
-Guide / Messaging / 16
+Guide / Guides
 
 Subscribe with a filter
 
@@ -1746,7 +1685,7 @@ Inspect the four sample recordsJSONCopy
 
 Write an expression#
 
-The examples below are predicates, not entire JSON frames. Put the predicate in where as a JSON string. Begin each field path with / and use single config for string literals inside it.
+The examples below are predicates, not entire JSON frames. Put the predicate in where as a JSON string. Begin each field path with / and use single quotes for string literals inside it.
 
 Question
 Predicate
@@ -1863,7 +1802,7 @@ Run the example
 
 # Views, joins and SQL Studio
 
-Guide / Messaging / 17
+Guide / Guides
 
 Views, joins and SQL Studio
 
@@ -2018,7 +1957,7 @@ Publish two sensors and one securityRead the grouped and joined outputUnderstand
 
 # Claim work from a queue
 
-Guide / Messaging / 18
+Guide / Guides
 
 Claim work from a queue
 
@@ -2156,7 +2095,7 @@ Choose the right queueNamed leased queuesInspect the brokerExercise two workers 
 
 # Resume a subscription
 
-Guide / Reliability / 12
+Guide / Guides
 
 Resume a subscription
 
@@ -2290,7 +2229,7 @@ Choose what you need to recoverTry a disconnect in a disposable workspaceStore a
 
 # Persist state across restarts
 
-Guide / Reliability / 11
+Guide / Guides
 
 Persist state across restarts
 
@@ -2425,7 +2364,7 @@ Understand the receiptSingle-partition transactionsExercise a durable restartCho
 
 # Replicate and fail over
 
-Guide / Reliability / 13
+Guide / Guides
 
 Replicate and fail over
 
@@ -2567,7 +2506,7 @@ Choose the correct mechanismLaunch the pairProve the transferDecide when to ackn
 
 # Run SDK examples
 
-Guide / Developers / 20
+Guide / Guides
 
 Run SDK examples
 
@@ -4962,7 +4901,7 @@ Rust · Publish and subscribeRust · Publish a documentRust · Pipeline writesRu
 
 # Choose a client
 
-Guide / Developers / 19
+Guide / Guides
 
 Choose a client
 
@@ -5060,7 +4999,7 @@ Client capabilitiesRun the native conformance gateCheck a live Python sessionMak
 
 # TypeScript client
 
-Guide / Developers / 21
+Guide / Guides
 
 TypeScript client
 
@@ -5095,7 +5034,7 @@ assert.equal(view.rows.get(key)?.version, seed.offset);
 
 The client then registers a wait for UPSERT before publishing a value update. Look for Snapshot and Live lines with the same key. The update moves from 0 to 25, and the new version equals the second receipt’s offset.
 
-Try the filtered snapshot with three sensors, then finish a online sensor to see why the reducer removes it.
+Try the filtered snapshot with three sensors, then finish an online sensor to see why the reducer removes it.
 
 Keep replies and deliveries separate#
 
@@ -5124,7 +5063,7 @@ Build the checkoutTake a snapshot and observe a changeKeep replies and deliverie
 
 # Rust client
 
-Guide / Developers / 22
+Guide / Guides
 
 Rust client
 
@@ -5213,7 +5152,7 @@ Choose the starting pointRun one round tripControl outstanding writesHandle lead
 
 # Decode a binary frame
 
-Guide / Developers / 23
+Guide / Guides
 
 Decode a binary frame
 
@@ -5326,7 +5265,7 @@ Establish the transport boundaryRead the first 44 bytesRun the cross-language ch
 
 # Generate fixtures
 
-Guide / Reference / 34
+Guide / Guides
 
 Generate fixtures
 
@@ -5451,14 +5390,11 @@ Choose a toolGenerate a repeatable fixturePut a subscriber under light loadTry t
 
 # API reference
 
-Guide / Reference
+Guide / API reference
 API reference
-ShellCopy
-node scripts/generate-api-docs.mjs
-node scripts/verify-api-examples.mjs
-node scripts/check-api-docs.mjs
-
 Public items extracted from source. Each entry lists signature, parameters, returns, errors and an example.
+
+Maintainer generation commands are in About this guide and docs/website.md.
 
 540 public items documented. 267 examples compiled or source-checked. 273 entries link to a runnable program.
 
@@ -14008,7 +13944,7 @@ TypeScript QueryJoins, views and SQL StudioOther clients
 
 # WebSocket commands
 
-Guide / Reference / 31
+Guide / API reference
 
 WebSocket commands
 
@@ -14187,7 +14123,7 @@ These commands are opt-in. Offer dx_extensions_v1 and each required capability i
 
 CapabilityCommandsNotes
 
-dx_read_v1GET, GET_MANY, COUNT, DESCRIBE_TOPICGET_MANY accepts up to 256 keys and returns items in request reading, including duplicates and missing keys, at one cut.
+dx_read_v1GET, GET_MANY, COUNT, DESCRIBE_TOPICGET_MANY accepts up to 256 keys and returns items in request order, including duplicates and missing keys, at one cut.
 
 dx_query_v1QUERY, QUERY_NEXT, QUERY_CANCEL, EXPLAIN_QUERYA page holds at most 256 rows. A cursor is single-use and bound to the authorized session.
 
@@ -14213,7 +14149,7 @@ JSONCopy
   "keys":["A","missing","A"]
 }
 
-The reply keeps request reading. A missing key returns found: false. Pass the shared cut as minPosition on a later lookup to wait for the same generation and offset.
+The reply keeps request order. A missing key returns found: false. Pass the shared cut as minPosition on a later lookup to wait for the same generation and offset.
 
 Commands to avoid assuming#
 
@@ -14234,7 +14170,7 @@ Open a sessionClient commandsSubscription optionsRead a complete streamNegotiate
 
 # HTTP endpoints
 
-Guide / Reference / 32
+Guide / API reference
 
 HTTP endpoints
 
@@ -14370,7 +14306,7 @@ Agent activity and subscription summaries plus topicNames. Some identities are i
 GET
 /admin/v1/copilot/snapshot
 Read
-Summary of open agent.*, site.state and td.* topics. Probe lag and staleness inputs are fixed at zero here.
+Summary of open agent.*, desk.state and td.* topics. Probe lag and staleness inputs are fixed at zero here. This route observes state.
 
 POST
 /admin/v1/generation/bump
@@ -14499,7 +14435,7 @@ Listeners and accessHealth and global metricsTopics and queriesDiagnostics and p
 
 # Error codes
 
-Guide / Reference / 33
+Guide / API reference
 
 Error codes
 
@@ -14555,7 +14491,7 @@ BAD_FILTERv1 inventory
 Validate the record shape, key, field type and filter. Preserve the last valid image.
 
 BAD_SCHEMAv1 inventory
-Validate the record shape, key, field type and filter. Preserve the last valid image.
+Example: {"op":"ERROR","code":"BAD_SCHEMA","retryable":false}. Scope: one command. Stop: do not apply a partial write. Next read: GET or snapshot the key. Retry: only after correcting the frame. A stale version is a different outcome.
 
 BUSYv1 inventory
 Check load, reader capacity or leader identity. Back off and retry only operations with a safe identity.
@@ -14564,7 +14500,7 @@ CORRUPT_LOGv1 inventory
 Treat the write as unresolved. Inspect the journal, leadership and peer progress. Avoid automatic resubmission.
 
 CURSOR_EXPIREDv1 inventory
-Rebuild a current snapshot. Record the missing interval separately if history matters.
+Example: resume after a compacted offset. Scope: one subscription. Stop: do not invent the missing events from a snapshot. Next read: new snapshot of current rows. Retry: snapshot is safe; a complete audit still needs independent reconciliation of the gap.
 
 DENIEDv1 inventory
 Stop affected deliveries, remove data the principal can no longer view and reauthorize.
@@ -14612,7 +14548,7 @@ POLICY_CHANGEDv1 inventory
 Stop affected deliveries, remove data the principal can no longer view and reauthorize.
 
 REPLICATION_TIMEOUTv1 inventory
-Treat the write as unresolved. Inspect the journal, leadership and peer progress. Avoid automatic resubmission.
+Example: sync-ack wait expired. Scope: one publish with --replication-sync-ack. Stop: the primary may already have committed. Next read: current row and replica offsets. Retry: unsafe until the original write is reconciled.
 
 SEQUENCE_CONFLICTv1 inventory
 Read the current version and reconcile the producer sequence before deciding whether to write again.
@@ -14621,7 +14557,7 @@ SEQUENCE_GAPv1 inventory
 Read the current version and reconcile the producer sequence before deciding whether to write again.
 
 SLOW_CLIENTRuntime
-Stop applying partial data. Compare the reported cursor with the position your application actually committed.
+Example: disconnect policy closed the socket. Scope: one session. Stop: the reported cursor can be ahead of application processing. Next read: replay from the last processed offset, or snapshot if history expired. Retry: reconnect is safe; applying frames after a gap is not.
 
 TOO_LARGEv1 inventory
 Check text framing, the supported version list and the encoded byte count.
@@ -14645,15 +14581,27 @@ Consumer fell behind. Stop applying frames after the first delivery discontinuit
 
 See the incident procedures for operator commands and recovery for client behavior.
 
+Operator drills#
+
+DrillSafe next stepUnsafe next step
+
+BAD_SCHEMACorrect the frame and send a new ridRetry the same invalid payload
+
+SLOW_CLIENTResume from the last processed offsetTrust the disconnect cursor as applied state
+
+CURSOR_EXPIREDSnapshot current rows and record the missing intervalTreat the snapshot as a complete audit
+
+REPLICATION_TIMEOUTRead the key and replica offsetsRepeat the write blindly
+
 ← PreviousHTTP endpointsNext →System map
 On this page
-Read the envelopeClassify a write receiptFind a codeHandle three common failuresSystem map →
+Read the envelopeClassify a write receiptFind a codeHandle three common failuresOperator drillsSystem map →
 
 [Open this chapter on the site](https://volts.ethantaubman.com/#errors)
 
 # System map
 
-Guide / Architecture / 06
+Guide / Architecture
 System map
 One broker process owns topics. Clients use the JSON WebSocket. Operators use the admin HTTP listener.
 System map#
@@ -14715,7 +14663,7 @@ Who owns the state?#
 
 Topic engine. Its keyed map, called the state of the world or SOW, answers “What does each retained record look like now?” A replacement changes one key. Deletion, expiry and eviction can remove it.
 
-History. The broker can replay changes after a saved position within its retention window. An reading can survive in the SOW long after its first update has fallen outside the replay window.
+History. The broker can replay changes after a saved position within its retention window. A document can survive in the SOW long after its first update has fallen outside the replay window.
 
 Reader. Each application owns its cache and its last successfully processed position. A socket can be ahead of both. Persisting a cursor before updating the cache risks skipping work after a restart.
 
@@ -14744,7 +14692,7 @@ System mapSnapshot and two subscribersWho owns the state?Two listeners, one runt
 
 # Write path
 
-Guide / Architecture / 07
+Guide / Architecture
 Write path
 A publish is checked on the session, ordered by the topic owner, and acknowledged with a receipt.
 
@@ -14765,7 +14713,7 @@ Publisher · ridACKCheck receipt level
 Online set · sidREMOVEFILTER_EXIT
 All sensors · sidUPSERTOFFLINE
 
-A single publish can yield a reply and several independent events. The topic owner sensors writes to one topic. Sessions can reuse the same encoded data for compatible readers, while each reader still has its own delivery sequence and backlog. The publisher can receive its ACK before or after the event reaches a subscriber.
+A single publish can yield a reply and several independent events. The topic owner serializes writes to one topic. Sessions can reuse the same encoded data for compatible readers, while each reader still has its own delivery sequence and backlog. The publisher can receive its ACK before or after the event reaches a subscriber.
 
 From socket to topic#
 
@@ -14827,7 +14775,7 @@ From socket to topicFour identities on a writeInside the topic lockWhy writes tr
 
 # Read and subscription path
 
-Guide / Architecture / 08
+Guide / Architecture
 Read and subscription path
 A snapshot records a cut, then later changes follow on the same subscription.
 
@@ -14888,7 +14836,7 @@ The reader removes S-1048. The broker still holds the completed reading at offse
 
 ← BackNext step →
 
-The seven steps show one possible interleaving for a full-image subscription without conflation. Suppose the broker instead read the latest image of each key as the scan passed it. A fast writer could replace a online sensor with its completed image before the scan reached the key, making that reading vanish from the starting set.
+The seven steps show one possible interleaving for a full-image subscription without conflation. An unrelated write can advance the topic offset without delivering a row. A delayed filter exit stays hidden until SNAPSHOT_END. If the snapshot aborts, discard the staging map and keep the last valid image marked stale. Suppose the broker instead read the latest image of each key as the scan passed it. A fast writer could replace an online sensor with its completed image before the scan reached the key, making that row vanish from the starting set.
 
 How the broker preserves the cut#
 
@@ -14919,7 +14867,7 @@ Three places can hold work. Catch-up holds changes while a snapshot or replay co
 
 Two bounded channels on a socket let protected messages take priority. A write in progress still has to finish. Normal live flushes gather up to 1,024 frames or roughly 256 KiB. Large shared bodies can be referenced directly for a vectored write. The scheduling and batching thresholds describe implementation choices, not a delivery deadline.
 
-For an indicative reading, coalescing by key can preserve a useful latest value. That strategy loses intermediate events. For a reader that must see every change, use an appropriate disconnect policy, retain a processing cursor and reconcile gaps. A SLOW_CLIENT position can be ahead of application processing. Start recovery from the last position the application actually completed.
+When the reader only needs the latest value, coalescing by key can preserve a useful latest value. That strategy loses intermediate events. For a reader that must see every change, use an appropriate disconnect policy, retain a processing cursor and reconcile gaps. A SLOW_CLIENT position can be ahead of application processing. Start recovery from the last position the application actually completed.
 
 Why two reads can disagree#
 
@@ -15021,7 +14969,7 @@ SNAPSHOT_END
 later write held
 UPSERT / REMOVE
 
-Snapshot-then-delta: the image is the store at the cut, then every later change in order. Source: crates/volts-broker/src/engine.rs.
+Snapshot-then-delta for one full-image subscription: the image is the store at the cut, then later matching changes for that subscription. A filter, conflation or a dropping consumer can omit frames. Source: crates/volts-broker/src/engine.rs.
 
 Journal, checkpoints, compaction#
 
@@ -15239,7 +15187,7 @@ Recorded methodPath stagesDocument size and subscriber count
 
 # Guarantees and limits
 
-Guide / Reliability / 09
+Guide / Architecture
 Guarantees and limits
 This matrix lists documented contracts, observed local results, and features that remain opt-in.
 
@@ -15295,13 +15243,13 @@ Opt-in features and open qualificationSystem map →
 
 # Storage and recovery
 
-Guide / Reliability / 10
+Guide / Architecture
 Storage and recovery
 Restart recovery, subscriber reconnect and replica promotion use different positions.
 
 Which position matters?#
 
-An reading reaches offset 50. The broker, operating system, replica and reader can all be at different points. Record both the topic and generation with the offset. A higher number on another topic says nothing about this one.
+A write reaches offset 50. The broker, operating system, replica and reader can all be at different points. Record both the topic and generation with the offset. A higher number on another topic says nothing about this one.
 
 Illustrative positions   /   sensors · partition 0
 Primary applied
@@ -15381,7 +15329,7 @@ Which position matters?What reaches durable storageRebuild a topic after restart
 
 # Configure the broker
 
-Guide / Operate Volts / 28
+Guide / Operations
 
 Configure the broker
 
@@ -15851,7 +15799,7 @@ Recorded hostMethodDev laptopLive grid UIInter-host sync with a replicaShared-st
 
 # Health and metrics
 
-Guide / Operate Volts / 29
+Guide / Operations
 
 Health and metrics
 
@@ -15864,6 +15812,8 @@ Check probes, topic offsets, current rows and subscriber queues.
 See the metrics panel   ·   View measured latency and throughput
 
 Separate liveness from readiness#
+
+These commands observe the broker. They do not prove application freshness. A ready probe can succeed while a replica still lags. An admin query can open a cold topic; list topics first if the name might be absent.
 
 Run these commands in a second Bash terminal. Use port 19852 for the explicitly bound broker demo. The remaining commands assume a private, token-free local lab. When admin authentication is enabled, send the configured bearer credential through your approved HTTP client for /admin/ requests.
 
@@ -16023,7 +15973,7 @@ Separate liveness from readinessTrace a message without changing stateInspect a 
 
 # Troubleshoot
 
-Guide / Operate Volts / 30
+Guide / Operations
 
 Troubleshoot
 
@@ -16173,7 +16123,7 @@ Capture evidence before restartingThe process will not startA client connects bu
 
 # Operations console
 
-Guide / Operate Volts / 26
+Guide / Operations
 
 Operations console
 
@@ -16337,7 +16287,7 @@ Start the local consoleFind one test readingCompare two different filtersPause w
 
 # Console screenshots
 
-Guide / Operate Volts / 27
+Guide / Operations
 
 Console screenshots
 
@@ -16504,7 +16454,7 @@ OverviewLive Stream & SOWTopics & SOWSQL StudioViews & JoinsSubscribersMetrics &
 
 # Performance
 
-Guide / Performance / 24
+Guide / Operations
 
 Performance
 
@@ -16669,7 +16619,7 @@ Subscriber scalingWSL2 scorecard · 30 Dec 2026v0.1.4 paired comparison · 31 De
 
 # Roadmap
 
-Guide / Roadmap / 25
+Guide / Operations
 
 Roadmap
 
@@ -16735,8 +16685,8 @@ Upcoming weekly releases (v0.1.5 → v0.2.0)#
 v0.1.5 — Live view-server and desktop primitives#
 
 Incremental server-side aggregations and group-by views
-Deterministic sort-reading stability
-Viewport-scoped delta subscriptions with coalesced frame caps
+Deterministic sort-order stability
+Raw viewport subscriptions already exist. Proposed work is coalesced frame caps and negotiated viewport moves, not the first viewport feature.
 Presentation-age and freshness metadata
 Snapshot-to-live handoff cursors
 Slow-consumer shedding that isolates backpressure from other subscriptions
@@ -16778,77 +16728,96 @@ Release cadenceShipped releases (v0.1.0 – v0.1.4)Upcoming weekly releases (v0.
 
 # Changelog
 
-Guide / Reference
+Guide / Operations
 Changelog
 Release notes for Volts, starting with v0.1.4.
 
-# Volts v0.1.4
+Volts v0.1.4#
 
-This note covers the weekly tag after [v0.1.3](https://github.com/etaubman/volts/releases/tag/v0.1.3). It includes broker throughput work already on `main` ([#253](https://github.com/etaubman/volts/pull/253), [#254](https://github.com/etaubman/volts/pull/254), [#255](https://github.com/etaubman/volts/pull/255)), the negotiated application APIs from [#256](https://github.com/etaubman/volts/pull/256) through commit `08f89ab`, and the remaining `release/v0.1.4` harness and crash-consistency fixes that those pull requests had not already landed.
+This note covers the weekly tag after v0.1.3. It includes broker throughput work already on main (#253, #254, #255), the negotiated application APIs from #256 through commit 08f89ab, and the remaining release/v0.1.4 harness and crash-consistency fixes that those pull requests had not already landed.
 
-Package versions in this checkout stay `0.0.0-f1` / `0.0.0.dev1`, matching v0.1.0 through v0.1.3. The public version is the Git tag.
+Package versions in this checkout stay 0.0.0-f1 / 0.0.0.dev1, matching v0.1.0 through v0.1.3. The public version is the Git tag.
 
-## Highlights
+Highlights#
 
-- **Broker throughput and subscriber scaling (#253).** Ring progress, publisher batch boundaries, shared fan-out buffers, bounded replay, paced and saturation benches, and joint-election dual-majority checks.
-- **Public guide refresh (#254, #255).** WSL2 scorecard, architecture diagrams, and hardware-tuning notes. The owner-hardware paired comparison for this candidate is recorded below.
-- **Negotiated application APIs (#256).** Typed reads, queries, live views, viewports, derived results, history, change streams, RPC, conditional inserts, and optional transactions, named queues, indexes, manifests, and field allowlists. Existing `flux.json.v1` sessions keep the previous publish, subscribe, replay, and receipt path unless the client offers `dx_extensions_v1` and the matching capability.
-- **Crash-consistency and CI harness.** Checkpoint failpoints restore the in-memory lane shadow, the crash-consistency publisher reads acknowledgements in batches of 64, and the cluster metadata persist-failure test no longer depends on Unix permission bits.
-- **Benchmark harness.** Alternating A/B paired rounds (`scripts/paired-bench.mjs`), paced-driver diagnostics, and an opt-in lab pacer. Default pacing stays stock.
+Broker throughput and subscriber scaling (#253). Ring progress, publisher batch boundaries, shared fan-out buffers, bounded replay, paced and saturation benches, and joint-election dual-majority checks.
 
-## Defaults
+Public guide refresh (#254, #255). WSL2 scorecard, architecture diagrams, and hardware-tuning notes. The owner-hardware paired comparison for this candidate is recorded below.
 
-| Feature | Default | How to enable |
-| --- | --- | --- |
-| Transactions and journal version 65537 | Off | `--transactions` with `--data-dir`. Clients must also negotiate `dx_txn_v1`. |
-| Named work queues | Off | `--work-queues` plus application authentication |
-| Query indexes | Off | `--query-indexes` |
-| Exact commit-time history | Off | `--exact-history` |
-| Topic manifests and read-field allowlists | Off | `--topic-manifest`, `--read-fields` |
-| Application reads, queries, live views, RPC | Negotiated | Client offers `dx_extensions_v1` and the operation capability |
-| Lab pacer | Stock sleep | `--pacer-mode deadline` or `VOLTS_BENCH_PACER_MODE=deadline` |
+Negotiated application APIs (#256). Typed reads, queries, live views, viewports, derived results, history, change streams, RPC, conditional inserts, and optional transactions, named queues, indexes, manifests, and field allowlists. Existing flux.json.v1 sessions keep the previous publish, subscribe, replay, and receipt path unless the client offers dx_extensions_v1 and the matching capability.
+
+Crash-consistency and CI harness. Checkpoint failpoints restore the in-memory lane shadow, the crash-consistency publisher reads acknowledgements in batches of 64, and the cluster metadata persist-failure test no longer depends on Unix permission bits.
+
+Benchmark harness. Alternating A/B paired rounds (scripts/paired-bench.mjs), paced-driver diagnostics, and an opt-in lab pacer. Default pacing stays stock.
+
+Defaults#
+
+FeatureDefaultHow to enable
+
+Transactions and journal version 65537Off--transactions with --data-dir. Clients must also negotiate dx_txn_v1.
+
+Named work queuesOff--work-queues plus application authentication
+
+Query indexesOff--query-indexes
+
+Exact commit-time historyOff--exact-history
+
+Topic manifests and read-field allowlistsOff--topic-manifest, --read-fields
+
+Application reads, queries, live views, RPCNegotiatedClient offers dx_extensions_v1 and the operation capability
+
+Lab pacerStock sleep--pacer-mode deadline or VOLTS_BENCH_PACER_MODE=deadline
 
 A default broker still serves volatile state on loopback. Ordinary publishes keep journal segment version 1. The first transaction rotates the journal to version 65537.
 
-## One-way journal upgrade
+One-way journal upgrade#
 
-Read [ADR 0006](https://github.com/etaubman/volts/blob/main/docs/adr/0006-transaction-journal.md) before enabling transactions on an existing directory.
+Read ADR 0006 before enabling transactions on an existing directory.
 
-1. Upgrade every durable follower, then the owner. A replica must advertise transaction support before the primary enables `--transactions`.
-2. Keep `--transactions` on every node that can become a source of upgraded history.
-3. A local sync receipt does not prove that an asynchronous replica received the commit. Inspect replica offsets before a planned promotion.
-4. To stop admitting new transactions, disable `--transactions` and keep a transaction-aware reader. Downgrading a data directory requires export and restore into a fresh generation. A v0.1.3 reader rejects the new segment header.
+Upgrade every durable follower, then the owner. A replica must advertise transaction support before the primary enables --transactions.
+
+Keep --transactions on every node that can become a source of upgraded history.
+
+A local sync receipt does not prove that an asynchronous replica received the commit. Inspect replica offsets before a planned promotion.
+
+To stop admitting new transactions, disable --transactions and keep a transaction-aware reader. Downgrading a data directory requires export and restore into a fresh generation. A v0.1.3 reader rejects the new segment header.
 
 Transactions are refused with cluster mode, synchronous replica receipts, demo mode, and volatile storage.
 
-## Cluster-mode limits
+Cluster-mode limits#
 
-- `--transactions` and `--work-queues` cannot combine with `--cluster-dir`.
-- Cluster membership, joint elections, and the file-based leadership harness remain the v0.1.3 model. This release does not add rolling upgrades, multi-node snapshot compaction, or production cross-host HA qualification.
-- Asynchronous replicas can still lag acknowledged writes. Fence the former writer before promotion.
+--transactions and --work-queues cannot combine with --cluster-dir.
 
-## Open gates
+Cluster membership, joint elections, and the file-based leadership harness remain the v0.1.3 model. This release does not add rolling upgrades, multi-node snapshot compaction, or production cross-host HA qualification.
+
+Asynchronous replicas can still lag acknowledged writes. Fence the former writer before promotion.
+
+Open gates#
 
 Do not treat the following as passed:
 
-- Formal paired performance comparison on the owner hardware
-- Bounded 500-user desk run described in [docs/dx-local-screen.md](https://github.com/etaubman/volts/blob/main/docs/dx-local-screen.md)
-- Changefeed overhead, both desk scenarios, signed clean-install qualification, and the remaining acceptance cases listed in [docs/dx-progress.md](https://github.com/etaubman/volts/blob/main/docs/dx-progress.md)
-- 24-hour soak
+Formal paired performance comparison on the owner hardware
 
-### Owner hardware results
+Bounded 500-user desk run described in docs/dx-local-screen.md
 
-These numbers come from the owner WSL2 PC on 31 Dec 2026. Base is `main` `4acbf139`. Each comparison used 7 alternating paired rounds under `scripts/roadmap_bench.py`, with the flags in [docs/dx-local-screen.md](https://github.com/etaubman/volts/blob/main/docs/dx-local-screen.md). Steps lasted 3 seconds. The reference procedure uses 30-second steps. No comparison with negotiated idle sessions was collected.
+Changefeed overhead, both desk scenarios, signed clean-install qualification, and the remaining acceptance cases listed in docs/dx-progress.md
 
-**The formal paired performance gate did not pass.**
+24-hour soak
 
-One-reader volatile p99 at 200,000 writes/s (`p1`) is the remaining gap:
+Owner hardware results#
+These numbers come from the owner WSL2 PC on 31 Dec 2026. Base is main 4acbf139. Each comparison used 7 alternating paired rounds under scripts/roadmap_bench.py, with the flags in docs/dx-local-screen.md. Steps lasted 3 seconds. The reference procedure uses 30-second steps. No comparison with negotiated idle sessions was collected.
 
-- [#256](https://github.com/etaubman/volts/pull/256) at `333fff06`: dedicated rerun median ratio 1.18 (168 µs versus 142 µs). Across the main run and that rerun, the candidate was slower in 10 of 14 pairs. The main run had 2 of 7 candidate rounds over the 400 µs limit; the base had none.
-- `87e5d71`, after the unnegotiated select-loop and ordinary commit-path changes: median ratio 1.110 (182 µs versus 164 µs). The candidate was slower in 6 of 7 rounds.
-- `b3a044e`, after boxing the default session extension tables and moving the query counters off the owner cache line: two further 7-round passes. Pooled over those 14 pairs, the median ratio is 1.064. Base median p99 is 170 µs and candidate median p99 is 173 µs, a gap of about 3 µs. The candidate was slower in 8 of 14 pairs. The candidate exceeded 400 µs in 1 of 14 rounds, with a 776 µs spike; the base exceeded 400 µs in 0 of 14 rounds.
+The formal paired performance gate did not pass.
 
-The pooled `p1` median ratio is still above the 1.05 limit. Throughput on the `b3a044e` passes was neutral: raw `r0` 1.004, volatile ten-reader `v10` 0.996, strict ten-reader `d10` 1.000, paced ten-reader `p10` 1.000. Completed trials had zero drops, gaps, duplicates, unresolved publishes, errors, or receipt-audit problems.
+One-reader volatile p99 at 200,000 writes/s (p1) is the remaining gap:
+
+#256 at 333fff06: dedicated rerun median ratio 1.18 (168 µs versus 142 µs). Across the main run and that rerun, the candidate was slower in 10 of 14 pairs. The main run had 2 of 7 candidate rounds over the 400 µs limit; the base had none.
+
+87e5d71, after the unnegotiated select-loop and ordinary commit-path changes: median ratio 1.110 (182 µs versus 164 µs). The candidate was slower in 6 of 7 rounds.
+
+b3a044e, after boxing the default session extension tables and moving the query counters off the owner cache line: two further 7-round passes. Pooled over those 14 pairs, the median ratio is 1.064. Base median p99 is 170 µs and candidate median p99 is 173 µs, a gap of about 3 µs. The candidate was slower in 8 of 14 pairs. The candidate exceeded 400 µs in 1 of 14 rounds, with a 776 µs spike; the base exceeded 400 µs in 0 of 14 rounds.
+
+The pooled p1 median ratio is still above the 1.05 limit. Throughput on the b3a044e passes was neutral: raw r0 1.004, volatile ten-reader v10 0.996, strict ten-reader d10 1.000, paced ten-reader p10 1.000. Completed trials had zero drops, gaps, duplicates, unresolved publishes, errors, or receipt-audit problems.
 
 The 500-user desk screen is not qualified.
 
@@ -16856,29 +16825,33 @@ At the target rate of 20,000 protected updates/s and 50,000 market updates/s, th
 
 At the reduced rate of 5,000 protected and 10,000 market updates/s with 500 users, display p99 was 316 ms, under the 500 ms limit. Access denial, reconnect, and view-move checks passed. 99.1% of protected deliveries arrived. 350 of 500 views reconciled. The same 150 views stalled on every run, so the recovery and final-image gates failed.
 
-Those 150 views are three of the ten 50-user driver shards. `scripts/dx_desk_load.py` marks a shard reconciled only when every view in that process matches the independent oracle, and the parent records a timeout if a shard does not finish. The same three shards failing every run is consistent with a driver-process drain timeout. That explanation is unproven. The recorded pass did not identify which shards failed or why `current()` stayed false, so it remains unresolved whether the stall is in the harness or the broker.
+Those 150 views are three of the ten 50-user driver shards. scripts/dx_desk_load.py marks a shard reconciled only when every view in that process matches the independent oracle, and the parent records a timeout if a shard does not finish. The same three shards failing every run is consistent with a driver-process drain timeout. That explanation is unproven. The recorded pass did not identify which shards failed or why current() stayed false, so it remains unresolved whether the stall is in the harness or the broker.
 
 No 24-hour soak was run.
 
-| Run | Status |
-| --- | --- |
-| Paired performance comparison | Failed. Throughput on the final candidate was neutral. `p1` improved from about 11–18% to a pooled median ratio of 1.064, with a remaining gap of about 3 µs and one 776 µs spike in 14 rounds. |
-| Bounded 500-user desk run | Not qualified. Target rate was unreachable. Reduced-rate recovery and final-image gates failed on the same 150 views. |
-| 24-hour soak | Not run |
+RunStatus
 
-## Upgrade notes
+Paired performance comparisonFailed. Throughput on the final candidate was neutral. p1 improved from about 11–18% to a pooled median ratio of 1.064, with a remaining gap of about 3 µs and one 776 µs spike in 14 rounds.
 
-Follow [upgrade and rollback](https://github.com/etaubman/volts/blob/main/docs/runbooks/upgrade-rollback.md). Rehearse on a copy of the data directory. After the first transaction, keep a v0.1.4 or later reader with that directory.
+Bounded 500-user desk runNot qualified. Target rate was unreachable. Reduced-rate recovery and final-image gates failed on the same 150 views.
+
+24-hour soakNot run
+
+Upgrade notes#
+
+Follow upgrade and rollback. Rehearse on a copy of the data directory. After the first transaction, keep a v0.1.4 or later reader with that directory.
+
+Upgrade and rollback: upgrade-rollback.md.
 
 ← PreviousRoadmapNext →About this guide
 On this page
-Changelog
+Volts v0.1.4System map →
 
 [Open this chapter on the site](https://volts.ethantaubman.com/#changelog)
 
 # About this guide
 
-Guide / Reference / 35
+Guide / Operations
 About this guide
 Developer documentation for Volts JSON v1 and broker operation.
 
@@ -16887,10 +16860,16 @@ Use Ctrl K, ⌘ K or the slash key to search chapters, commands and error messag
 
 The system map, playground, filter builder and snapshot exercise run locally in the browser. The console walkthrough contains eight 1920 × 1280 screenshots from an isolated development broker with synthetic sensors. The site never connects to a broker.
 
+The repository build of this guide has no visitor tracking. A public deployment may add an overlay: extra CSS, a source link, and a privacy-oriented analytics script that records chapter paths. Overlay files are not part of the repository checkout. See docs/website.md.
+
+Old bookmarks from the v0.1.4 guide, including #first-order and #examples/python-orders, redirect to the current chapters. An unknown hash opens an explanatory recovery page.
+
 Version and verification#
 Use the guide from the same checkout as your broker. Run git rev-parse HEAD to identify it. The WebSocket subprotocol is flux.json.v1. The binary fixture uses flux.bin.v1.
 
 The SDK examples come from the programs under examples/. Run ./scripts/test-sdks.sh to exercise the SDKs and the JavaScript walkthrough against temporary brokers. Run node scripts/sync-examples.mjs --check to compare those files with the examples in this guide and its Markdown export.
+
+Maintainers regenerate the guide with node scripts/generate-api-docs.mjs, node scripts/verify-api-examples.mjs, node scripts/render-docs-pages.mjs, node scripts/rewrite-docs.mjs and node scripts/sync-examples.mjs. Check mode must leave tracked files unchanged. Reader pages do not list those commands.
 
 The benchmark results include a WSL2 run on 30 December 2026, a v0.1.4 paired comparison on 31 December 2026, and a separate Windows window sweep on 23 December. The formal paired gate for v0.1.4 did not pass. Negotiated application commands in this checkout have local acceptance evidence and open qualification gates. The diagrams explain implementation behavior. Test failover, durability and operating limits on the intended deployment.
 
