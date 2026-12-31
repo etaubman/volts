@@ -99,6 +99,20 @@ const leads = {
   guides: "Short task recipes with the commands and programs in this checkout.",
   changelog: "Release notes for Volts, starting with v0.1.4.",
   about: "Developer documentation for Volts JSON v1 and broker operation.",
+  "whats-new": "Product commits after tag v0.1.4 are documentation-only in this checkout. The pages below cover APIs that shipped in v0.1.4 and were incomplete on the previous guide.",
+  "use-cases": "Each page is a deployment pattern with real flags, client calls and limits.",
+  "use-live-grid": "A browser grid needs the current rows, then later changes, including when a slow tab cannot apply every intermediate value.",
+  "use-replication": "A second host needs the same keyed documents and a rehearsed promotion path.",
+  "use-cache": "Services need the current document for a key and a stream of later changes, without a separate cache plus pub/sub pair.",
+  "use-dashboards": "A dashboard needs the latest reading per device and a live update stream.",
+  "use-queues": "One worker should claim a job, finish it, and acknowledge the lease.",
+  "use-config": "Processes need the current flag document and a live update when it changes.",
+  "use-replay": "An auditor needs changes after a saved offset, or a new snapshot if history expired.",
+  "use-collab": "Several clients edit the same keyed documents and need the current value plus later changes.",
+  query: "TypeScript Topic.query() returns a fluent Query. Other SDKs send a JSON plan.",
+  api: "Public items extracted from source. Each entry lists signature, parameters, returns, errors and an example.",
+  "query-builders": "Each builder method below exists on TypeScript Query. Plan-based clients send the same fields as JSON.",
+  "architecture-detail": "Implementation facts from this checkout. Numbers cite source constants or recorded tests.",
 };
 
 const starters = {
@@ -123,15 +137,32 @@ function codebox(label, text) {
   return `<div class="codebox"><div><span>${html(label)}</span><button class="copy">Copy</button></div><pre tabindex="0"><code>${html(text)}</code></pre></div>`;
 }
 
-function svgBox(title, desc, boxes) {
-  const width = 640;
-  const height = 40 + boxes.length * 56;
-  const rects = boxes.map((label, i) => {
-    const y = 16 + i * 56;
-    return `<rect x="40" y="${y}" width="560" height="40" rx="4" fill="none" stroke="currentColor"/><text x="320" y="${y + 25}" text-anchor="middle" fill="currentColor" font-size="13">${html(label)}</text>${i < boxes.length - 1 ? `<path d="M320 ${y + 40} V${y + 56}" fill="none" stroke="currentColor"/>` : ""}`;
-  }).join("");
-  return `<figure class="arch-diagram"><svg role="img" aria-labelledby="${title}-t ${title}-d" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}"><title id="${title}-t">${html(title)}</title><desc id="${title}-d">${html(desc)}</desc>${rects}</svg><figcaption>${html(desc)}</figcaption></figure>`;
+function topo(id, desc, viewBox, body) {
+  const [,, w, h] = viewBox.split(" ");
+  return `<figure class="arch-diagram"><svg role="img" aria-labelledby="${id}-t ${id}-d" viewBox="${viewBox}" width="${w}" height="${h}"><title id="${id}-t">${html(id)}</title><desc id="${id}-d">${html(desc)}</desc><defs><marker id="${id}-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="currentColor"/></marker></defs>${body}</svg><figcaption>${html(desc)}</figcaption></figure>`;
 }
+function box(x, y, w, h, label) {
+  return `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="4" fill="none" stroke="currentColor"/><text x="${x + w / 2}" y="${y + h / 2 + 4}" text-anchor="middle" fill="currentColor" font-size="12">${html(label)}</text>`;
+}
+function arrow(id, d, label, lx, ly) {
+  return `<path d="${d}" fill="none" stroke="currentColor" marker-end="url(#${id}-arrow)"/>${label ? `<text x="${lx}" y="${ly}" text-anchor="middle" fill="currentColor" font-size="11">${html(label)}</text>` : ""}`;
+}
+function thumbBox(x, y, w, h) {
+  return `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="3" fill="none" stroke="currentColor"/>`;
+}
+function thumbArrow(d) {
+  return `<path d="${d}" fill="none" stroke="currentColor"/>`;
+}
+const thumbs = {
+  "use-live-grid": `${thumbBox(8, 8, 40, 16)}${thumbBox(8, 48, 40, 16)}${thumbBox(86, 26, 52, 20)}${thumbBox(168, 6, 44, 14)}${thumbBox(168, 28, 44, 14)}${thumbBox(168, 50, 44, 14)}${thumbArrow("M48 16 H70 V36 H86")}${thumbArrow("M48 56 H70 V36 H86")}${thumbArrow("M138 32 H168")}${thumbArrow("M138 40 H168")}${thumbArrow("M138 44 H156 V57 H168")}`,
+  "use-replication": `${thumbBox(8, 10, 96, 52)}${thumbBox(116, 10, 96, 52)}${thumbBox(18, 28, 28, 14)}${thumbBox(54, 28, 36, 14)}${thumbBox(128, 28, 36, 14)}${thumbBox(172, 28, 28, 14)}${thumbArrow("M46 35 H54")}${thumbArrow("M90 35 H128")}${thumbArrow("M164 35 H172")}`,
+  "use-cache": `${thumbBox(8, 8, 40, 16)}${thumbBox(8, 48, 40, 16)}${thumbBox(86, 26, 52, 20)}${thumbBox(168, 8, 44, 16)}${thumbBox(168, 48, 44, 16)}${thumbArrow("M48 16 H70 V36 H86")}${thumbArrow("M48 56 H70 V36 H86")}${thumbArrow("M138 32 H156 V16 H168")}${thumbArrow("M138 40 H156 V56 H168")}`,
+  "use-dashboards": `${thumbBox(8, 6, 36, 12)}${thumbBox(8, 30, 36, 12)}${thumbBox(8, 54, 36, 12)}${thumbBox(86, 26, 52, 20)}${thumbBox(168, 6, 44, 12)}${thumbBox(168, 30, 44, 12)}${thumbBox(168, 54, 44, 12)}${thumbArrow("M44 12 H70 V36 H86")}${thumbArrow("M44 36 H86")}${thumbArrow("M44 60 H70 V36 H86")}${thumbArrow("M138 32 H156 V12 H168")}${thumbArrow("M138 36 H168")}${thumbArrow("M138 40 H156 V60 H168")}`,
+  "use-queues": `${thumbBox(8, 12, 44, 16)}${thumbBox(86, 24, 56, 24)}${thumbBox(168, 12, 44, 16)}${thumbBox(168, 44, 44, 16)}${thumbArrow("M52 20 H86")}${thumbArrow("M142 32 H168")}${thumbArrow("M168 52 H142")}`,
+  "use-config": `${thumbBox(8, 28, 44, 16)}${thumbBox(86, 16, 52, 20)}${thumbBox(86, 46, 52, 14)}${thumbBox(168, 8, 44, 16)}${thumbBox(168, 48, 44, 16)}${thumbArrow("M52 36 H86")}${thumbArrow("M112 36 V46")}${thumbArrow("M138 24 H156 V16 H168")}${thumbArrow("M138 30 H156 V56 H168")}`,
+  "use-replay": `${thumbBox(8, 12, 40, 16)}${thumbBox(86, 12, 48, 16)}${thumbBox(86, 44, 48, 16)}${thumbBox(168, 28, 44, 16)}${thumbArrow("M48 20 H86")}${thumbArrow("M110 28 V44")}${thumbArrow("M134 52 H156 V36 H168")}${thumbArrow("M134 20 H156 V32 H168")}`,
+  "use-collab": `${thumbBox(8, 8, 40, 16)}${thumbBox(8, 48, 40, 16)}${thumbBox(86, 26, 52, 20)}${thumbBox(168, 8, 44, 16)}${thumbBox(168, 48, 44, 16)}${thumbArrow("M48 16 H70 V36 H86")}${thumbArrow("M138 32 H156 V16 H168")}${thumbArrow("M168 56 H156 V40 H138")}${thumbArrow("M86 40 H70 V56 H48")}`,
+};
 
 function pageShell(key, title, body, prev, next) {
   const toc = [...body.matchAll(/<h2 id="([^"]+)">([^<]+)/g)]
@@ -174,7 +205,15 @@ const useCases = {
   "use-live-grid": {
     title: "Live grid UI",
     problem: "A browser grid needs the current rows, then later changes, including when a slow tab cannot apply every intermediate value.",
-    diagram: svgBox("live-grid", "Browsers subscribe with a filter. The broker sends a snapshot, then deltas. Slow tabs can conflate by key.", ["Browser grid", "JSON WebSocket /v1/ws", "Topic owner + snapshot cut", "Optional replica"]),
+    diagram: topo("live-grid", "Publishers write keyed rows. Each browser opens a filtered subscription, receives a snapshot, then deltas. A slow tab can conflate by key.", "0 0 760 250",
+      box(16, 28, 120, 44, "Publisher") + box(16, 168, 120, 44, "Publisher") +
+      box(250, 92, 180, 56, "Broker topic grid") +
+      box(560, 20, 170, 44, "Browser A filter") + box(560, 98, 170, 44, "Browser B filter") + box(560, 176, 170, 44, "Slow tab conflate") +
+      arrow("live-grid", "M136 50 H190 V120 H250", "PUBLISH", 168, 42) +
+      arrow("live-grid", "M136 190 H190 V120 H250", "PUBLISH", 168, 206) +
+      arrow("live-grid", "M430 108 H500 V42 H560", "snapshot + deltas", 500, 34) +
+      arrow("live-grid", "M430 120 H560", "deltas", 495, 112) +
+      arrow("live-grid", "M430 132 H500 V198 H560", "conflated", 500, 214)),
     topics: `<div class="tablewrap"><table><thead><tr><th>Topic</th><th>Key</th><th>Document</th></tr></thead><tbody><tr><td><code>grid</code></td><td>Stable row id</td><td>Current row fields used by the UI</td></tr></tbody></table></div><p>One filtered subscription per user or desk. A trading blotter is one grid; the same pattern applies to any live table.</p>`,
     config: "cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100",
     client: { label: "TypeScript", code: `const session = new VoltsSession({ url: "ws://127.0.0.1:9000/v1/ws", hello: { rid: "hello", client: "grid" } });
@@ -187,7 +226,16 @@ await session.subscribe("desk", "grid", "/status = 'ONLINE'");` },
   "use-replication": {
     title: "Inter-host state sync",
     problem: "A second host needs the same keyed documents and a rehearsed promotion path.",
-    diagram: svgBox("replication", "Primary journal ships to a replica. Promotion requires fencing the former writer.", ["Primary --data-dir", "Replica --replicate-from", "Admin promote / fence"]),
+    diagram: topo("replication", "Host A runs the primary and its journal. Host B runs the replica. The replication link ships committed entries. Promotion fences the former writer.", "0 0 740 240",
+      `<rect x="16" y="16" width="330" height="208" rx="6" fill="none" stroke="currentColor" stroke-dasharray="4 3"/><text x="32" y="38" fill="currentColor" font-size="12">Host A / region A</text>` +
+      `<rect x="394" y="16" width="330" height="208" rx="6" fill="none" stroke="currentColor" stroke-dasharray="4 3"/><text x="410" y="38" fill="currentColor" font-size="12">Host B / region B</text>` +
+      box(36, 78, 110, 44, "Clients") + box(186, 78, 120, 44, "Primary") + box(186, 156, 120, 44, "Journal A") +
+      box(430, 78, 120, 44, "Replica") + box(590, 78, 110, 44, "Readers") + box(430, 156, 120, 44, "Journal B") +
+      arrow("replication", "M146 100 H186", "PUBLISH", 166, 70) +
+      arrow("replication", "M246 122 V156", "append", 272, 142) +
+      arrow("replication", "M306 100 H430", "REPL_ENTRIES", 368, 70) +
+      arrow("replication", "M490 122 V156", "append", 516, 142) +
+      arrow("replication", "M550 100 H590", "snapshot", 570, 70)),
     topics: `<p>Replicate the same topic names and keys. Save generation and offset on each reader.</p>`,
     config: "cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./primary --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100\ncargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./replica --ws-bind 127.0.0.1:9001 --admin-bind 127.0.0.1:9101 --replicate-from ws://127.0.0.1:9100",
     client: { label: "Shell", code: "curl -fsS http://127.0.0.1:9100/admin/v1/replication\ncurl -fsS -X POST http://127.0.0.1:9101/admin/v1/replication/fence\ncurl -fsS -X POST http://127.0.0.1:9101/admin/v1/replication/promote" },
@@ -198,7 +246,12 @@ await session.subscribe("desk", "grid", "/status = 'ONLINE'");` },
   "use-cache": {
     title: "Shared-state cache",
     problem: "Services need the current document for a key and a stream of later changes, without a separate cache plus pub/sub pair.",
-    diagram: svgBox("cache", "Services publish and subscribe on one broker. Latest document per key is the cache.", ["Service A publish", "Volts topic", "Service B snapshot + live"]),
+    diagram: topo("cache", "Services publish the current document for a key. Other services snapshot the topic and then apply live changes.", "0 0 720 220",
+      box(24, 28, 140, 44, "Service A") + box(24, 148, 140, 44, "Service C") +
+      box(270, 88, 180, 56, "Broker topic") +
+      box(540, 28, 150, 44, "Service B") + box(540, 148, 150, 44, "Service D") +
+      arrow("cache", "M164 50 H270 V100", "PUBLISH", 210, 42) + arrow("cache", "M164 170 H270 V140", "PUBLISH", 210, 186) +
+      arrow("cache", "M450 104 H540 V50", "snapshot + live", 500, 42) + arrow("cache", "M450 128 H540 V170", "GET / subscribe", 510, 186)),
     topics: `<p>One topic per entity type. Key is the entity id. Document is the current state.</p>`,
     config: "cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100",
     client: { label: "TypeScript", code: tsPubSub },
@@ -209,7 +262,12 @@ await session.subscribe("desk", "grid", "/status = 'ONLINE'");` },
   "use-dashboards": {
     title: "Dashboards and metrics",
     problem: "A dashboard needs the latest reading per device and a live update stream.",
-    diagram: svgBox("dashboards", "Devices or collectors publish keyed readings. Dashboards subscribe with filters.", ["Collector publish", "Topic metrics", "Dashboard snapshot + live", "Admin /metrics"]),
+    diagram: topo("dashboards", "Many producers publish into one metrics topic. Many browser dashboards subscribe with filters. Operators can also read admin /metrics.", "0 0 740 250",
+      box(20, 24, 130, 40, "Device 1") + box(20, 104, 130, 40, "Device 2") + box(20, 184, 130, 40, "Collector") +
+      box(270, 96, 180, 56, "Topic metrics") +
+      box(560, 24, 150, 40, "Dashboard 1") + box(560, 104, 150, 40, "Dashboard 2") + box(560, 184, 150, 40, "Admin /metrics") +
+      arrow("dashboards", "M150 44 H270 V110", "PUBLISH", 200, 36) + arrow("dashboards", "M150 124 H270", "PUBLISH", 210, 116) + arrow("dashboards", "M150 204 H270 V140", "PUBLISH", 200, 220) +
+      arrow("dashboards", "M450 110 H560 V44", "filtered snapshot", 510, 36) + arrow("dashboards", "M450 124 H560", "deltas", 505, 116) + arrow("dashboards", "M450 140 H560 V204", "GET /metrics", 520, 220)),
     topics: `<p>Topic <code>metrics</code> or <code>sensors</code>. Key is device id. Fields are the latest sample.</p>`,
     config: "cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100",
     client: { label: "TypeScript", code: `await session.subscribe("dash", "sensors", "/site = 'hall-a'");
@@ -221,7 +279,15 @@ await session.publish("sensors", "S-1048", { site: "hall-a", value: "21.5" });` 
   "use-queues": {
     title: "Work queue and jobs",
     problem: "One worker should claim a job, finish it, and acknowledge the lease.",
-    diagram: svgBox("queues", "Named queues use ENQUEUE, CLAIM, COMPLETE. In-process WorkQueue is a separate library.", ["Producer ENQUEUE", "Named queue --work-queues", "Worker CLAIM / COMPLETE"]),
+    diagram: topo("queues", "A producer sends ENQUEUE. The broker stores the job in the named queue and journal. A worker CLAIMs a lease and later COMPLETE or RELEASE.", "0 0 740 220",
+      box(20, 40, 140, 44, "Producer") + box(20, 140, 140, 44, "Worker B") +
+      box(260, 80, 200, 56, "Named queue + journal") +
+      box(560, 40, 150, 44, "Worker A") + box(560, 140, 150, 44, "Admin /queues") +
+      arrow("queues", "M160 62 H260 V96", "ENQUEUE", 200, 54) +
+      arrow("queues", "M460 96 H560 V62", "CLAIM lease", 520, 54) +
+      arrow("queues", "M560 84 H460", "COMPLETE", 510, 100) +
+      arrow("queues", "M160 162 H260 V124", "CLAIM", 200, 178) +
+      arrow("queues", "M460 124 H560 V162", "counters", 520, 178)),
     topics: `<p>Queue name is declared in the <code>--work-queues</code> file. Job id is unique. Payload is a JSON object.</p>`,
     config: "cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data --auth-file ./auth.json --work-queues ./queues.json",
     client: { label: "Python", code: `async with VoltsSession(url, dx=True, token=token) as session:
@@ -236,7 +302,14 @@ await session.publish("sensors", "S-1048", { site: "hall-a", value: "21.5" });` 
   "use-config": {
     title: "Config and feature flags",
     problem: "Processes need the current flag document and a live update when it changes.",
-    diagram: svgBox("config", "Operators publish flag documents. Processes subscribe to the config topic.", ["Operator publish", "Topic config", "Process snapshot + live"]),
+    diagram: topo("config", "An operator publishes the current flag document. Processes subscribe to topic config, take a snapshot, then apply later changes. The journal keeps the last document across restart.", "0 0 740 220",
+      box(20, 88, 140, 44, "Operator") +
+      box(250, 70, 180, 56, "Topic config") + box(250, 168, 180, 40, "Journal") +
+      box(540, 28, 160, 44, "Process 1") + box(540, 148, 160, 44, "Process 2") +
+      arrow("config", "M160 110 H250", "PUBLISH", 205, 102) +
+      arrow("config", "M340 126 V168", "append", 368, 150) +
+      arrow("config", "M430 86 H500 V50 H540", "snapshot + live", 500, 42) +
+      arrow("config", "M430 110 H500 V170 H540", "snapshot + live", 500, 186)),
     topics: `<p>Topic <code>config</code>. Key is the flag or service name. Document holds the current values.</p>`,
     config: "cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100",
     client: { label: "TypeScript", code: `await session.subscribe("flags", "config");
@@ -248,7 +321,14 @@ await session.publish("config", "checkout", { enabled: true, ratio: "0.1" });` }
   "use-replay": {
     title: "Event replay and audit",
     problem: "An auditor needs changes after a saved offset, or a new snapshot if history expired.",
-    diagram: svgBox("replay", "Journal retains committed entries. A subscriber resumes after a saved offset while history remains.", ["Publisher", "Journal --data-dir", "Replay SUBSCRIBE after offset"]),
+    diagram: topo("replay", "Publishers append to the journal. An auditor saves generation and offset, then subscribes after that offset. If history expired, the auditor takes a new snapshot.", "0 0 740 220",
+      box(20, 40, 140, 44, "Publisher") +
+      box(250, 40, 160, 44, "Broker") + box(250, 140, 160, 44, "Journal") +
+      box(540, 88, 170, 56, "Auditor") +
+      arrow("replay", "M160 62 H250", "PUBLISH", 205, 54) +
+      arrow("replay", "M330 84 V140", "append", 358, 116) +
+      arrow("replay", "M410 150 H540 V120", "replay after offset", 480, 168) +
+      arrow("replay", "M410 62 H540 V100", "live after catch-up", 490, 54)),
     topics: `<p>Same topic and key as the live system. Save generation and offset with the local view.</p>`,
     config: "cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data --exact-history",
     client: { label: "Rust", code: `client.subscribe("audit", "sensors", None, Start::After(saved_offset)).await?;` },
@@ -259,7 +339,14 @@ await session.publish("config", "checkout", { enabled: true, ratio: "0.1" });` }
   "use-collab": {
     title: "Collaborative app state",
     problem: "Several clients edit the same keyed documents and need the current value plus later changes.",
-    diagram: svgBox("collab", "Each client publishes a document at a key and subscribes to the topic.", ["Client A publish", "Topic docs", "Client B snapshot + live"]),
+    diagram: topo("collab", "Each client publishes a document at a key and subscribes to the same topic. The broker keeps the latest document per key and fans changes to the other clients.", "0 0 720 220",
+      box(24, 28, 140, 44, "Client A") + box(24, 148, 140, 44, "Client C") +
+      box(270, 88, 180, 56, "Topic docs") +
+      box(540, 28, 150, 44, "Client B") + box(540, 148, 150, 44, "Client D") +
+      arrow("collab", "M164 50 H270 V100", "PUBLISH", 210, 42) +
+      arrow("collab", "M450 104 H540 V50", "deltas", 500, 42) +
+      arrow("collab", "M540 170 H450 V128", "PUBLISH", 500, 186) +
+      arrow("collab", "M270 128 H164 V170", "deltas", 210, 186)),
     topics: `<p>Topic per document collection. Key is the document id. Use <code>expectedVersion</code> to reject stale writes.</p>`,
     config: "cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100",
     client: { label: "TypeScript", code: `await session.subscribe("room", "docs");
@@ -272,6 +359,12 @@ await session.publish("docs", "note-1", { text: "hello", versionHint: "1" });` }
 
 const generated = JSON.parse(await read("website/data/generated-pages.json"));
 let index = await read("website/index.html");
+index = index.replaceAll('href="https://volts.ethantaubman.com/llms.txt"', 'href="llms.txt"');
+index = index.replaceAll('href="https://volts.ethantaubman.com/llms-full.txt"', 'href="llms-full.txt"');
+index = index.replace(/\n?<meta name="robots" content="noindex"\/>/, "");
+if (process.env.PREVIEW === "1") {
+  index = index.replace("<head>", '<head>\n<meta name="robots" content="noindex"/>');
+}
 
 const pageStarts = [...index.matchAll(/<section class="page /g)].map((m) => m.index);
 const footerAt = index.indexOf("<footer>");
@@ -381,10 +474,9 @@ ${codebox("Shell", "./examples/run typescript query")}
 <p><code>Topic.join</code>, <code>Topic.aggregate</code>, <code>Topic.window</code> and admin <code>POST /admin/v1/sql</code> are documented on <a href="#views">Views, joins and SQL Studio</a>.</p>
 <h2 id="qb-other">Other clients<a class="anchor" href="#query-builders/qb-other">#</a></h2>
 <p>Python <code>Topic.pages</code>, Rust <code>Topic::query</code>, Go <code>Query.Pages</code>, Java <code>Topic.query</code> and C# <code>PagesAsync</code> take a plan object. They are not fluent builders.</p>`,
-  "use-cases": `${codebox("Shell", "cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100")}
-<p class="lead">Each page is a deployment pattern with real flags, client calls and limits.</p>
+  "use-cases": `<p class="lead">Each page is a deployment pattern with real flags, client calls and limits.</p>
 <h2 id="use-cases-index">Patterns<a class="anchor" href="#use-cases/use-cases-index">#</a></h2>
-<ul>${Object.entries(useCases).map(([id, item]) => `<li><a href="#${id}">${html(item.title)}</a> — ${html(item.problem)}</li>`).join("")}</ul>`,
+<div class="use-grid">${Object.entries(useCases).map(([id, item]) => `<a class="use-card" href="#${id}"><svg class="use-thumb-svg" role="img" aria-label="${html(item.title)} topology" viewBox="0 0 220 72" width="220" height="72">${thumbs[id]}</svg><strong>${html(item.title)}</strong><span>${html(item.problem)}</span></a>`).join("")}</div>`,
 };
 
 for (const [key, , title] of chapters) {
@@ -410,7 +502,7 @@ const pagesHtml = chapters.map((chapter, i) => {
   return chunk;
 }).join("\n");
 
-index = index.replace(/<nav class="globalnav"[\s\S]*?<\/nav>/, `<nav class="globalnav" aria-label="Primary"><a href="#quickstart" data-global-nav="quickstart">Quickstart</a><a href="#guides" data-global-nav="guides">Guides</a><a href="#use-cases" data-global-nav="use-cases">Use cases</a><a href="#api" data-global-nav="api">API reference</a><a href="#architecture-detail" data-global-nav="architecture">Architecture</a><a href="#configuration" data-global-nav="operations">Operations</a></nav>`);
+index = index.replace(/<nav class="globalnav"[\s\S]*?<\/nav>/, `<nav class="globalnav" aria-label="Primary"><a href="#home" data-global-nav="quickstart">Get started</a><a href="#guides" data-global-nav="guides">Guides</a><a href="#use-cases" data-global-nav="use-cases">Use cases</a><a href="#api" data-global-nav="api">API reference</a><a href="#architecture-detail" data-global-nav="architecture">Architecture</a><a href="#configuration" data-global-nav="operations">Operations</a></nav>`);
 index = index.replace(/<aside class="rail"><nav aria-label="Guide chapters">[\s\S]*?<\/nav>/, `<aside class="rail"><nav aria-label="Guide chapters">\n${sidebar}\n</nav>`);
 const mainStart = index.indexOf('<main id="main"');
 const mainEnd = index.indexOf("</main>");
@@ -470,6 +562,8 @@ const full = `# Volts · Developer guide
 ${chapters.map(([key]) => `- [${key}](https://volts.ethantaubman.com/#${key})`).join("\n")}
 
 > Volts is a Rust broker for keyed documents, filtered snapshots and live change streams.
+
+The Volts source code is available under the [MIT License](https://volts.ethantaubman.com/LICENSE.txt).
 
 ${chapters.map(([key, , title]) => {
   const chunk = key === "home" ? home : (newPages[key] ? pageShell(key, title, newPages[key], chapters[0], chapters[0]) : useCases[key] ? pageShell(key, title, useCase({ id: key, ...useCases[key] }), chapters[0], chapters[0]) : extracted[key]);

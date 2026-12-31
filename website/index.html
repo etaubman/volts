@@ -11,8 +11,8 @@
 <link href="css/architecture.css" rel="stylesheet"/>
 <link href="css/ai-context.css" rel="stylesheet"/>
 <link href="css/experience.css" rel="stylesheet"/>
-<link rel="alternate" type="text/plain" title="LLMs Index" href="https://volts.ethantaubman.com/llms.txt"/>
-<link rel="alternate" type="text/plain" title="LLMs Full Guide" href="https://volts.ethantaubman.com/llms-full.txt"/>
+<link rel="alternate" type="text/plain" title="LLMs Index" href="llms.txt"/>
+<link rel="alternate" type="text/plain" title="LLMs Full Guide" href="llms-full.txt"/>
 <meta content="Volts is a Rust broker for keyed documents, filtered snapshots and live change streams. This guide covers the JSON WebSocket protocol, client APIs, durability, limits and recorded benchmarks." name="description"/>
 <meta content="#090c0f" name="theme-color"/>
 <link rel="canonical" href="https://volts.ethantaubman.com/"/>
@@ -47,7 +47,7 @@
 <a class="skip" href="#main">Skip to content</a>
 <header class="top"><button aria-expanded="false" aria-label="Open chapter list" class="mobilemenu">☰</button>
 <a aria-label="Volts developer guide" class="brand" href="#home"><img alt="Volts" class="logo-dark" height="96" src="images/volts-on-dark.svg" width="549"/><img alt="Volts" class="logo-light" height="96" src="images/volts-on-light.svg" width="549"/><span class="brand-version">v0.1.4</span></a>
-<nav class="globalnav" aria-label="Primary"><a href="#quickstart" data-global-nav="quickstart">Quickstart</a><a href="#guides" data-global-nav="guides">Guides</a><a href="#use-cases" data-global-nav="use-cases">Use cases</a><a href="#api" data-global-nav="api">API reference</a><a href="#architecture-detail" data-global-nav="architecture">Architecture</a><a href="#configuration" data-global-nav="operations">Operations</a></nav>
+<nav class="globalnav" aria-label="Primary"><a href="#home" data-global-nav="quickstart">Get started</a><a href="#guides" data-global-nav="guides">Guides</a><a href="#use-cases" data-global-nav="use-cases">Use cases</a><a href="#api" data-global-nav="api">API reference</a><a href="#architecture-detail" data-global-nav="architecture">Architecture</a><a href="#configuration" data-global-nav="operations">Operations</a></nav>
 <div class="toptools"><button aria-label="Search the guide" id="search"><svg fill="none" height="17" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" width="17"><circle cx="10.5" cy="10.5" r="7.2"></circle><path d="m16 16 5 5"></path></svg><span>Search the guide</span><kbd>Ctrl K</kbd></button>
 <div class="top-end"><button id="ai-open" type="button" data-ai-open="" aria-haspopup="dialog" aria-controls="ai-dialog" title="Copy page as Markdown"><span>Copy page as Markdown</span></button><button aria-label="Switch theme" id="theme" title="Switch theme">☼</button><button id="print">Print <span>⌄</span></button></div></div></header>
 <div hidden="" id="veil"></div><aside class="rail"><nav aria-label="Guide chapters">
@@ -113,6 +113,33 @@ cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:900
 <div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>git clone https://github.com/etaubman/volts.git
 cd volts
 cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>git clone https://github.com/etaubman/volts.git
+cd volts
+cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>git clone https://github.com/etaubman/volts.git
+cd volts
+cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>git clone https://github.com/etaubman/volts.git
+cd volts
+cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>git clone https://github.com/etaubman/volts.git
+cd volts
+cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>git clone https://github.com/etaubman/volts.git
+cd volts
+cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>git clone https://github.com/etaubman/volts.git
+cd volts
+cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>git clone https://github.com/etaubman/volts.git
+cd volts
+cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>git clone https://github.com/etaubman/volts.git
+cd volts
+cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>git clone https://github.com/etaubman/volts.git
+cd volts
+cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100</code></pre></div>
 <div class="prose"><p class="lead">Clone the repository, start a loopback broker, and run one client.</p><p class="consolejump"><a href="#screens">Console screenshots</a>   ·   <a href="#performance">Performance results</a></p>
 
 <p>For a new checkout, run these commands once. If you already have Volts, open its root directory.</p><div class="codebox"><div><span>Bash</span><button class="copy">Copy</button></div><pre tabindex="0"><code>git clone https://github.com/etaubman/volts.git
@@ -160,9 +187,27 @@ Unsubscribed. The offline sensor remains on the topic.</code></pre></div>
 <div class="pager"><a href="#home"><small>← Previous</small>Install and run</a><a href="#first-reading"><small>Next →</small>Publish and subscribe</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#quickstart/quickstart-choose-your-starting-point">Choose your starting point</a><a href="#quickstart/quickstart-1-check-the-toolchain">1. Check the toolchain</a><a href="#quickstart/quickstart-2-start-the-server">2. Start the server</a><a href="#quickstart/quickstart-3-verify-both-surfaces">3. Verify both surfaces</a><a href="#quickstart/quickstart-4-inspect-or-stop">4. Inspect or stop</a><hr/><a href="#architecture">System map →</a></aside></section>
 
 
+
+
+
+
+
+
+
+
+
 <section class="page articlepage" data-key="first-reading" hidden="" id="page-first-reading"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Get started <span>/</span> 03</div>
 <h1 tabindex="-1">Publish and subscribe</h1>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>VOLTS_WS_URL=ws://127.0.0.1:9000/v1/ws ./examples/javascript/run.sh</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>VOLTS_WS_URL=ws://127.0.0.1:9000/v1/ws ./examples/javascript/run.sh</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>VOLTS_WS_URL=ws://127.0.0.1:9000/v1/ws ./examples/javascript/run.sh</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>VOLTS_WS_URL=ws://127.0.0.1:9000/v1/ws ./examples/javascript/run.sh</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>VOLTS_WS_URL=ws://127.0.0.1:9000/v1/ws ./examples/javascript/run.sh</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>VOLTS_WS_URL=ws://127.0.0.1:9000/v1/ws ./examples/javascript/run.sh</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>VOLTS_WS_URL=ws://127.0.0.1:9000/v1/ws ./examples/javascript/run.sh</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>VOLTS_WS_URL=ws://127.0.0.1:9000/v1/ws ./examples/javascript/run.sh</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>VOLTS_WS_URL=ws://127.0.0.1:9000/v1/ws ./examples/javascript/run.sh</code></pre></div>
 <div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>VOLTS_WS_URL=ws://127.0.0.1:9000/v1/ws ./examples/javascript/run.sh</code></pre></div>
 <div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>VOLTS_WS_URL=ws://127.0.0.1:9000/v1/ws ./examples/javascript/run.sh</code></pre></div>
 <div class="prose"><p class="lead">Publish one document, subscribe with a filter, then match the live update to the ACK.</p>
@@ -239,6 +284,15 @@ assert.equal(String(UPSERT.data.value), "54000");</code></pre></div>
 <div class="pager"><a href="#quickstart"><small>← Previous</small>Start a local broker</a><a href="#whats-new"><small>Next →</small>What's new</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#first-reading/first-reading-the-test-case">The test case</a><a href="#first-reading/first-reading-run-the-example">Run the example</a><a href="#first-reading/first-reading-read-the-code">Read the code</a><a href="#first-reading/first-reading-why-the-checks-work">Why the checks work</a><a href="#first-reading/first-reading-prove-that-the-reading-still-exists">Prove that the reading still exists</a><hr/><a href="#architecture">System map →</a></aside></section>
 
 
+
+
+
+
+
+
+
+
+
 <section class="page articlepage" data-key="whats-new" hidden="" id="page-whats-new"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Get started</div>
 <h1 tabindex="-1">What's new</h1>
@@ -297,6 +351,15 @@ assert.equal(String(UPSERT.data.value), "54000");</code></pre></div>
 <div class="pager"><a href="#whats-new"><small>← Previous</small>What's new</a><a href="#lab"><small>Next →</small>Inspect frames locally</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#why-volts/why-volts-gap">What separate systems leave to the client</a><a href="#why-volts/why-volts-delivers">What this broker provides</a><a href="#why-volts/why-volts-measured">Measured delivery on WSL2</a><a href="#why-volts/why-volts-use-cases">Use cases and trade-offs</a><a href="#why-volts/why-volts-next">Continue from here</a><hr/><a href="#architecture">System map →</a></aside></section>
 
 
+
+
+
+
+
+
+
+
+
 <section class="page articlepage" data-key="lab" hidden="" id="page-lab"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Get started <span>/</span> 04</div>
 <h1 tabindex="-1">Inspect frames locally</h1>
@@ -332,6 +395,15 @@ assert.equal(String(UPSERT.data.value), "54000");</code></pre></div>
 <p>For a real connection, <a href="#quickstart">start a broker</a> and run <a href="#first-reading">the Node.js client</a>. Use the <a href="#filters">filter builder</a> to change the selected site, status and value threshold.</p></div>
 
 <div class="pager"><a href="#why-volts"><small>← Previous</small>When to use Volts</a><a href="#concepts"><small>Next →</small>Data model</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#lab/lab-three-things-to-try">Three things to try</a><a href="#lab/lab-read-the-trace">Read the trace</a><hr/><a href="#architecture">System map →</a></aside></section>
+
+
+
+
+
+
+
+
+
 
 
 <section class="page articlepage" data-key="concepts" hidden="" id="page-concepts"><article>
@@ -501,13 +573,21 @@ assert.equal(String(UPSERT.data.value), "54000");</code></pre></div>
 <div class="pager"><a href="#lab"><small>← Previous</small>Inspect frames locally</a><a href="#use-cases"><small>Next →</small>Use cases</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#concepts/concepts-a-key-identifies-a-record">A key identifies a record</a><a href="#concepts/concepts-follow-the-data">Follow the data</a><a href="#concepts/concepts-choose-a-delivery-pattern">Choose a delivery pattern</a><a href="#concepts/concepts-five-numbers-that-look-similar">Five numbers that look similar</a><a href="#concepts/concepts-what-crosses-the-boundary">What crosses the boundary</a><hr/><a href="#architecture">System map →</a></aside></section>
 
 
+
+
+
+
+
+
+
+
+
 <section class="page articlepage" data-key="use-cases" hidden="" id="page-use-cases"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Use cases</div>
 <h1 tabindex="-1">Use cases</h1>
-<div class="prose"><div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100</code></pre></div>
-<p class="lead">Each page is a deployment pattern with real flags, client calls and limits.</p>
+<div class="prose"><p class="lead">Each page is a deployment pattern with real flags, client calls and limits.</p>
 <h2 id="use-cases-index">Patterns<a class="anchor" href="#use-cases/use-cases-index">#</a></h2>
-<ul><li><a href="#use-live-grid">Live grid UI</a> — A browser grid needs the current rows, then later changes, including when a slow tab cannot apply every intermediate value.</li><li><a href="#use-replication">Inter-host state sync</a> — A second host needs the same keyed documents and a rehearsed promotion path.</li><li><a href="#use-cache">Shared-state cache</a> — Services need the current document for a key and a stream of later changes, without a separate cache plus pub/sub pair.</li><li><a href="#use-dashboards">Dashboards and metrics</a> — A dashboard needs the latest reading per device and a live update stream.</li><li><a href="#use-queues">Work queue and jobs</a> — One worker should claim a job, finish it, and acknowledge the lease.</li><li><a href="#use-config">Config and feature flags</a> — Processes need the current flag document and a live update when it changes.</li><li><a href="#use-replay">Event replay and audit</a> — An auditor needs changes after a saved offset, or a new snapshot if history expired.</li><li><a href="#use-collab">Collaborative app state</a> — Several clients edit the same keyed documents and need the current value plus later changes.</li></ul></div>
+<div class="use-grid"><a class="use-card" href="#use-live-grid"><svg class="use-thumb-svg" role="img" aria-label="Live grid UI topology" viewBox="0 0 220 72" width="220" height="72"><rect x="8" y="8" width="40" height="16" rx="3" fill="none" stroke="currentColor"/><rect x="8" y="48" width="40" height="16" rx="3" fill="none" stroke="currentColor"/><rect x="86" y="26" width="52" height="20" rx="3" fill="none" stroke="currentColor"/><rect x="168" y="6" width="44" height="14" rx="3" fill="none" stroke="currentColor"/><rect x="168" y="28" width="44" height="14" rx="3" fill="none" stroke="currentColor"/><rect x="168" y="50" width="44" height="14" rx="3" fill="none" stroke="currentColor"/><path d="M48 16 H70 V36 H86" fill="none" stroke="currentColor"/><path d="M48 56 H70 V36 H86" fill="none" stroke="currentColor"/><path d="M138 32 H168" fill="none" stroke="currentColor"/><path d="M138 40 H168" fill="none" stroke="currentColor"/><path d="M138 44 H156 V57 H168" fill="none" stroke="currentColor"/></svg><strong>Live grid UI</strong><span>A browser grid needs the current rows, then later changes, including when a slow tab cannot apply every intermediate value.</span></a><a class="use-card" href="#use-replication"><svg class="use-thumb-svg" role="img" aria-label="Inter-host state sync topology" viewBox="0 0 220 72" width="220" height="72"><rect x="8" y="10" width="96" height="52" rx="3" fill="none" stroke="currentColor"/><rect x="116" y="10" width="96" height="52" rx="3" fill="none" stroke="currentColor"/><rect x="18" y="28" width="28" height="14" rx="3" fill="none" stroke="currentColor"/><rect x="54" y="28" width="36" height="14" rx="3" fill="none" stroke="currentColor"/><rect x="128" y="28" width="36" height="14" rx="3" fill="none" stroke="currentColor"/><rect x="172" y="28" width="28" height="14" rx="3" fill="none" stroke="currentColor"/><path d="M46 35 H54" fill="none" stroke="currentColor"/><path d="M90 35 H128" fill="none" stroke="currentColor"/><path d="M164 35 H172" fill="none" stroke="currentColor"/></svg><strong>Inter-host state sync</strong><span>A second host needs the same keyed documents and a rehearsed promotion path.</span></a><a class="use-card" href="#use-cache"><svg class="use-thumb-svg" role="img" aria-label="Shared-state cache topology" viewBox="0 0 220 72" width="220" height="72"><rect x="8" y="8" width="40" height="16" rx="3" fill="none" stroke="currentColor"/><rect x="8" y="48" width="40" height="16" rx="3" fill="none" stroke="currentColor"/><rect x="86" y="26" width="52" height="20" rx="3" fill="none" stroke="currentColor"/><rect x="168" y="8" width="44" height="16" rx="3" fill="none" stroke="currentColor"/><rect x="168" y="48" width="44" height="16" rx="3" fill="none" stroke="currentColor"/><path d="M48 16 H70 V36 H86" fill="none" stroke="currentColor"/><path d="M48 56 H70 V36 H86" fill="none" stroke="currentColor"/><path d="M138 32 H156 V16 H168" fill="none" stroke="currentColor"/><path d="M138 40 H156 V56 H168" fill="none" stroke="currentColor"/></svg><strong>Shared-state cache</strong><span>Services need the current document for a key and a stream of later changes, without a separate cache plus pub/sub pair.</span></a><a class="use-card" href="#use-dashboards"><svg class="use-thumb-svg" role="img" aria-label="Dashboards and metrics topology" viewBox="0 0 220 72" width="220" height="72"><rect x="8" y="6" width="36" height="12" rx="3" fill="none" stroke="currentColor"/><rect x="8" y="30" width="36" height="12" rx="3" fill="none" stroke="currentColor"/><rect x="8" y="54" width="36" height="12" rx="3" fill="none" stroke="currentColor"/><rect x="86" y="26" width="52" height="20" rx="3" fill="none" stroke="currentColor"/><rect x="168" y="6" width="44" height="12" rx="3" fill="none" stroke="currentColor"/><rect x="168" y="30" width="44" height="12" rx="3" fill="none" stroke="currentColor"/><rect x="168" y="54" width="44" height="12" rx="3" fill="none" stroke="currentColor"/><path d="M44 12 H70 V36 H86" fill="none" stroke="currentColor"/><path d="M44 36 H86" fill="none" stroke="currentColor"/><path d="M44 60 H70 V36 H86" fill="none" stroke="currentColor"/><path d="M138 32 H156 V12 H168" fill="none" stroke="currentColor"/><path d="M138 36 H168" fill="none" stroke="currentColor"/><path d="M138 40 H156 V60 H168" fill="none" stroke="currentColor"/></svg><strong>Dashboards and metrics</strong><span>A dashboard needs the latest reading per device and a live update stream.</span></a><a class="use-card" href="#use-queues"><svg class="use-thumb-svg" role="img" aria-label="Work queue and jobs topology" viewBox="0 0 220 72" width="220" height="72"><rect x="8" y="12" width="44" height="16" rx="3" fill="none" stroke="currentColor"/><rect x="86" y="24" width="56" height="24" rx="3" fill="none" stroke="currentColor"/><rect x="168" y="12" width="44" height="16" rx="3" fill="none" stroke="currentColor"/><rect x="168" y="44" width="44" height="16" rx="3" fill="none" stroke="currentColor"/><path d="M52 20 H86" fill="none" stroke="currentColor"/><path d="M142 32 H168" fill="none" stroke="currentColor"/><path d="M168 52 H142" fill="none" stroke="currentColor"/></svg><strong>Work queue and jobs</strong><span>One worker should claim a job, finish it, and acknowledge the lease.</span></a><a class="use-card" href="#use-config"><svg class="use-thumb-svg" role="img" aria-label="Config and feature flags topology" viewBox="0 0 220 72" width="220" height="72"><rect x="8" y="28" width="44" height="16" rx="3" fill="none" stroke="currentColor"/><rect x="86" y="16" width="52" height="20" rx="3" fill="none" stroke="currentColor"/><rect x="86" y="46" width="52" height="14" rx="3" fill="none" stroke="currentColor"/><rect x="168" y="8" width="44" height="16" rx="3" fill="none" stroke="currentColor"/><rect x="168" y="48" width="44" height="16" rx="3" fill="none" stroke="currentColor"/><path d="M52 36 H86" fill="none" stroke="currentColor"/><path d="M112 36 V46" fill="none" stroke="currentColor"/><path d="M138 24 H156 V16 H168" fill="none" stroke="currentColor"/><path d="M138 30 H156 V56 H168" fill="none" stroke="currentColor"/></svg><strong>Config and feature flags</strong><span>Processes need the current flag document and a live update when it changes.</span></a><a class="use-card" href="#use-replay"><svg class="use-thumb-svg" role="img" aria-label="Event replay and audit topology" viewBox="0 0 220 72" width="220" height="72"><rect x="8" y="12" width="40" height="16" rx="3" fill="none" stroke="currentColor"/><rect x="86" y="12" width="48" height="16" rx="3" fill="none" stroke="currentColor"/><rect x="86" y="44" width="48" height="16" rx="3" fill="none" stroke="currentColor"/><rect x="168" y="28" width="44" height="16" rx="3" fill="none" stroke="currentColor"/><path d="M48 20 H86" fill="none" stroke="currentColor"/><path d="M110 28 V44" fill="none" stroke="currentColor"/><path d="M134 52 H156 V36 H168" fill="none" stroke="currentColor"/><path d="M134 20 H156 V32 H168" fill="none" stroke="currentColor"/></svg><strong>Event replay and audit</strong><span>An auditor needs changes after a saved offset, or a new snapshot if history expired.</span></a><a class="use-card" href="#use-collab"><svg class="use-thumb-svg" role="img" aria-label="Collaborative app state topology" viewBox="0 0 220 72" width="220" height="72"><rect x="8" y="8" width="40" height="16" rx="3" fill="none" stroke="currentColor"/><rect x="8" y="48" width="40" height="16" rx="3" fill="none" stroke="currentColor"/><rect x="86" y="26" width="52" height="20" rx="3" fill="none" stroke="currentColor"/><rect x="168" y="8" width="44" height="16" rx="3" fill="none" stroke="currentColor"/><rect x="168" y="48" width="44" height="16" rx="3" fill="none" stroke="currentColor"/><path d="M48 16 H70 V36 H86" fill="none" stroke="currentColor"/><path d="M138 32 H156 V16 H168" fill="none" stroke="currentColor"/><path d="M168 56 H156 V40 H138" fill="none" stroke="currentColor"/><path d="M86 40 H70 V56 H48" fill="none" stroke="currentColor"/></svg><strong>Collaborative app state</strong><span>Several clients edit the same keyed documents and need the current value plus later changes.</span></a></div></div>
 <div class="pager"><a href="#concepts"><small>← Previous</small>Data model</a><a href="#use-live-grid"><small>Next →</small>Live grid UI</a></div></article>
 <aside class="toc"><div class="caps">On this page</div><a href="#use-cases/use-cases-index">Patterns</a></aside></section>
 <section class="page articlepage" data-key="use-live-grid" hidden="" id="page-use-live-grid"><article>
@@ -518,7 +598,7 @@ await session.open();
 await session.subscribe(&quot;desk&quot;, &quot;grid&quot;, &quot;/status = 'ONLINE'&quot;);</code></pre></div>
 <p class="lead">A browser grid needs the current rows, then later changes, including when a slow tab cannot apply every intermediate value.</p>
 <h2 id="use-live-grid-diagram">Deployment<a class="anchor" href="#use-live-grid/use-live-grid-diagram">#</a></h2>
-<figure class="arch-diagram"><svg role="img" aria-labelledby="live-grid-t live-grid-d" viewBox="0 0 640 264" width="640" height="264"><title id="live-grid-t">live-grid</title><desc id="live-grid-d">Browsers subscribe with a filter. The broker sends a snapshot, then deltas. Slow tabs can conflate by key.</desc><rect x="40" y="16" width="560" height="40" rx="4" fill="none" stroke="currentColor"/><text x="320" y="41" text-anchor="middle" fill="currentColor" font-size="13">Browser grid</text><path d="M320 56 V72" fill="none" stroke="currentColor"/><rect x="40" y="72" width="560" height="40" rx="4" fill="none" stroke="currentColor"/><text x="320" y="97" text-anchor="middle" fill="currentColor" font-size="13">JSON WebSocket /v1/ws</text><path d="M320 112 V128" fill="none" stroke="currentColor"/><rect x="40" y="128" width="560" height="40" rx="4" fill="none" stroke="currentColor"/><text x="320" y="153" text-anchor="middle" fill="currentColor" font-size="13">Topic owner + snapshot cut</text><path d="M320 168 V184" fill="none" stroke="currentColor"/><rect x="40" y="184" width="560" height="40" rx="4" fill="none" stroke="currentColor"/><text x="320" y="209" text-anchor="middle" fill="currentColor" font-size="13">Optional replica</text></svg><figcaption>Browsers subscribe with a filter. The broker sends a snapshot, then deltas. Slow tabs can conflate by key.</figcaption></figure>
+<figure class="arch-diagram"><svg role="img" aria-labelledby="live-grid-t live-grid-d" viewBox="0 0 760 250" width="760" height="250"><title id="live-grid-t">live-grid</title><desc id="live-grid-d">Publishers write keyed rows. Each browser opens a filtered subscription, receives a snapshot, then deltas. A slow tab can conflate by key.</desc><defs><marker id="live-grid-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="currentColor"/></marker></defs><rect x="16" y="28" width="120" height="44" rx="4" fill="none" stroke="currentColor"/><text x="76" y="54" text-anchor="middle" fill="currentColor" font-size="12">Publisher</text><rect x="16" y="168" width="120" height="44" rx="4" fill="none" stroke="currentColor"/><text x="76" y="194" text-anchor="middle" fill="currentColor" font-size="12">Publisher</text><rect x="250" y="92" width="180" height="56" rx="4" fill="none" stroke="currentColor"/><text x="340" y="124" text-anchor="middle" fill="currentColor" font-size="12">Broker topic grid</text><rect x="560" y="20" width="170" height="44" rx="4" fill="none" stroke="currentColor"/><text x="645" y="46" text-anchor="middle" fill="currentColor" font-size="12">Browser A filter</text><rect x="560" y="98" width="170" height="44" rx="4" fill="none" stroke="currentColor"/><text x="645" y="124" text-anchor="middle" fill="currentColor" font-size="12">Browser B filter</text><rect x="560" y="176" width="170" height="44" rx="4" fill="none" stroke="currentColor"/><text x="645" y="202" text-anchor="middle" fill="currentColor" font-size="12">Slow tab conflate</text><path d="M136 50 H190 V120 H250" fill="none" stroke="currentColor" marker-end="url(#live-grid-arrow)"/><text x="168" y="42" text-anchor="middle" fill="currentColor" font-size="11">PUBLISH</text><path d="M136 190 H190 V120 H250" fill="none" stroke="currentColor" marker-end="url(#live-grid-arrow)"/><text x="168" y="206" text-anchor="middle" fill="currentColor" font-size="11">PUBLISH</text><path d="M430 108 H500 V42 H560" fill="none" stroke="currentColor" marker-end="url(#live-grid-arrow)"/><text x="500" y="34" text-anchor="middle" fill="currentColor" font-size="11">snapshot + deltas</text><path d="M430 120 H560" fill="none" stroke="currentColor" marker-end="url(#live-grid-arrow)"/><text x="495" y="112" text-anchor="middle" fill="currentColor" font-size="11">deltas</text><path d="M430 132 H500 V198 H560" fill="none" stroke="currentColor" marker-end="url(#live-grid-arrow)"/><text x="500" y="214" text-anchor="middle" fill="currentColor" font-size="11">conflated</text></svg><figcaption>Publishers write keyed rows. Each browser opens a filtered subscription, receives a snapshot, then deltas. A slow tab can conflate by key.</figcaption></figure>
 <h2 id="use-live-grid-topics">Topic and key design<a class="anchor" href="#use-live-grid/use-live-grid-topics">#</a></h2>
 <div class="tablewrap"><table><thead><tr><th>Topic</th><th>Key</th><th>Document</th></tr></thead><tbody><tr><td><code>grid</code></td><td>Stable row id</td><td>Current row fields used by the UI</td></tr></tbody></table></div><p>One filtered subscription per user or desk. A trading blotter is one grid; the same pattern applies to any live table.</p>
 <h2 id="use-live-grid-config">Broker config<a class="anchor" href="#use-live-grid/use-live-grid-config">#</a></h2>
@@ -543,7 +623,7 @@ curl -fsS -X POST http://127.0.0.1:9101/admin/v1/replication/fence
 curl -fsS -X POST http://127.0.0.1:9101/admin/v1/replication/promote</code></pre></div>
 <p class="lead">A second host needs the same keyed documents and a rehearsed promotion path.</p>
 <h2 id="use-replication-diagram">Deployment<a class="anchor" href="#use-replication/use-replication-diagram">#</a></h2>
-<figure class="arch-diagram"><svg role="img" aria-labelledby="replication-t replication-d" viewBox="0 0 640 208" width="640" height="208"><title id="replication-t">replication</title><desc id="replication-d">Primary journal ships to a replica. Promotion requires fencing the former writer.</desc><rect x="40" y="16" width="560" height="40" rx="4" fill="none" stroke="currentColor"/><text x="320" y="41" text-anchor="middle" fill="currentColor" font-size="13">Primary --data-dir</text><path d="M320 56 V72" fill="none" stroke="currentColor"/><rect x="40" y="72" width="560" height="40" rx="4" fill="none" stroke="currentColor"/><text x="320" y="97" text-anchor="middle" fill="currentColor" font-size="13">Replica --replicate-from</text><path d="M320 112 V128" fill="none" stroke="currentColor"/><rect x="40" y="128" width="560" height="40" rx="4" fill="none" stroke="currentColor"/><text x="320" y="153" text-anchor="middle" fill="currentColor" font-size="13">Admin promote / fence</text></svg><figcaption>Primary journal ships to a replica. Promotion requires fencing the former writer.</figcaption></figure>
+<figure class="arch-diagram"><svg role="img" aria-labelledby="replication-t replication-d" viewBox="0 0 740 240" width="740" height="240"><title id="replication-t">replication</title><desc id="replication-d">Host A runs the primary and its journal. Host B runs the replica. The replication link ships committed entries. Promotion fences the former writer.</desc><defs><marker id="replication-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="currentColor"/></marker></defs><rect x="16" y="16" width="330" height="208" rx="6" fill="none" stroke="currentColor" stroke-dasharray="4 3"/><text x="32" y="38" fill="currentColor" font-size="12">Host A / region A</text><rect x="394" y="16" width="330" height="208" rx="6" fill="none" stroke="currentColor" stroke-dasharray="4 3"/><text x="410" y="38" fill="currentColor" font-size="12">Host B / region B</text><rect x="36" y="78" width="110" height="44" rx="4" fill="none" stroke="currentColor"/><text x="91" y="104" text-anchor="middle" fill="currentColor" font-size="12">Clients</text><rect x="186" y="78" width="120" height="44" rx="4" fill="none" stroke="currentColor"/><text x="246" y="104" text-anchor="middle" fill="currentColor" font-size="12">Primary</text><rect x="186" y="156" width="120" height="44" rx="4" fill="none" stroke="currentColor"/><text x="246" y="182" text-anchor="middle" fill="currentColor" font-size="12">Journal A</text><rect x="430" y="78" width="120" height="44" rx="4" fill="none" stroke="currentColor"/><text x="490" y="104" text-anchor="middle" fill="currentColor" font-size="12">Replica</text><rect x="590" y="78" width="110" height="44" rx="4" fill="none" stroke="currentColor"/><text x="645" y="104" text-anchor="middle" fill="currentColor" font-size="12">Readers</text><rect x="430" y="156" width="120" height="44" rx="4" fill="none" stroke="currentColor"/><text x="490" y="182" text-anchor="middle" fill="currentColor" font-size="12">Journal B</text><path d="M146 100 H186" fill="none" stroke="currentColor" marker-end="url(#replication-arrow)"/><text x="166" y="70" text-anchor="middle" fill="currentColor" font-size="11">PUBLISH</text><path d="M246 122 V156" fill="none" stroke="currentColor" marker-end="url(#replication-arrow)"/><text x="272" y="142" text-anchor="middle" fill="currentColor" font-size="11">append</text><path d="M306 100 H430" fill="none" stroke="currentColor" marker-end="url(#replication-arrow)"/><text x="368" y="70" text-anchor="middle" fill="currentColor" font-size="11">REPL_ENTRIES</text><path d="M490 122 V156" fill="none" stroke="currentColor" marker-end="url(#replication-arrow)"/><text x="516" y="142" text-anchor="middle" fill="currentColor" font-size="11">append</text><path d="M550 100 H590" fill="none" stroke="currentColor" marker-end="url(#replication-arrow)"/><text x="570" y="70" text-anchor="middle" fill="currentColor" font-size="11">snapshot</text></svg><figcaption>Host A runs the primary and its journal. Host B runs the replica. The replication link ships committed entries. Promotion fences the former writer.</figcaption></figure>
 <h2 id="use-replication-topics">Topic and key design<a class="anchor" href="#use-replication/use-replication-topics">#</a></h2>
 <p>Replicate the same topic names and keys. Save generation and offset on each reader.</p>
 <h2 id="use-replication-config">Broker config<a class="anchor" href="#use-replication/use-replication-config">#</a></h2>
@@ -572,7 +652,7 @@ await session.subscribe(&quot;live&quot;, &quot;sensors&quot;);
 await session.publish(&quot;sensors&quot;, &quot;S-1048&quot;, { status: &quot;ONLINE&quot;, value: &quot;0&quot; });</code></pre></div>
 <p class="lead">Services need the current document for a key and a stream of later changes, without a separate cache plus pub/sub pair.</p>
 <h2 id="use-cache-diagram">Deployment<a class="anchor" href="#use-cache/use-cache-diagram">#</a></h2>
-<figure class="arch-diagram"><svg role="img" aria-labelledby="cache-t cache-d" viewBox="0 0 640 208" width="640" height="208"><title id="cache-t">cache</title><desc id="cache-d">Services publish and subscribe on one broker. Latest document per key is the cache.</desc><rect x="40" y="16" width="560" height="40" rx="4" fill="none" stroke="currentColor"/><text x="320" y="41" text-anchor="middle" fill="currentColor" font-size="13">Service A publish</text><path d="M320 56 V72" fill="none" stroke="currentColor"/><rect x="40" y="72" width="560" height="40" rx="4" fill="none" stroke="currentColor"/><text x="320" y="97" text-anchor="middle" fill="currentColor" font-size="13">Volts topic</text><path d="M320 112 V128" fill="none" stroke="currentColor"/><rect x="40" y="128" width="560" height="40" rx="4" fill="none" stroke="currentColor"/><text x="320" y="153" text-anchor="middle" fill="currentColor" font-size="13">Service B snapshot + live</text></svg><figcaption>Services publish and subscribe on one broker. Latest document per key is the cache.</figcaption></figure>
+<figure class="arch-diagram"><svg role="img" aria-labelledby="cache-t cache-d" viewBox="0 0 720 220" width="720" height="220"><title id="cache-t">cache</title><desc id="cache-d">Services publish the current document for a key. Other services snapshot the topic and then apply live changes.</desc><defs><marker id="cache-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="currentColor"/></marker></defs><rect x="24" y="28" width="140" height="44" rx="4" fill="none" stroke="currentColor"/><text x="94" y="54" text-anchor="middle" fill="currentColor" font-size="12">Service A</text><rect x="24" y="148" width="140" height="44" rx="4" fill="none" stroke="currentColor"/><text x="94" y="174" text-anchor="middle" fill="currentColor" font-size="12">Service C</text><rect x="270" y="88" width="180" height="56" rx="4" fill="none" stroke="currentColor"/><text x="360" y="120" text-anchor="middle" fill="currentColor" font-size="12">Broker topic</text><rect x="540" y="28" width="150" height="44" rx="4" fill="none" stroke="currentColor"/><text x="615" y="54" text-anchor="middle" fill="currentColor" font-size="12">Service B</text><rect x="540" y="148" width="150" height="44" rx="4" fill="none" stroke="currentColor"/><text x="615" y="174" text-anchor="middle" fill="currentColor" font-size="12">Service D</text><path d="M164 50 H270 V100" fill="none" stroke="currentColor" marker-end="url(#cache-arrow)"/><text x="210" y="42" text-anchor="middle" fill="currentColor" font-size="11">PUBLISH</text><path d="M164 170 H270 V140" fill="none" stroke="currentColor" marker-end="url(#cache-arrow)"/><text x="210" y="186" text-anchor="middle" fill="currentColor" font-size="11">PUBLISH</text><path d="M450 104 H540 V50" fill="none" stroke="currentColor" marker-end="url(#cache-arrow)"/><text x="500" y="42" text-anchor="middle" fill="currentColor" font-size="11">snapshot + live</text><path d="M450 128 H540 V170" fill="none" stroke="currentColor" marker-end="url(#cache-arrow)"/><text x="510" y="186" text-anchor="middle" fill="currentColor" font-size="11">GET / subscribe</text></svg><figcaption>Services publish the current document for a key. Other services snapshot the topic and then apply live changes.</figcaption></figure>
 <h2 id="use-cache-topics">Topic and key design<a class="anchor" href="#use-cache/use-cache-topics">#</a></h2>
 <p>One topic per entity type. Key is the entity id. Document is the current state.</p>
 <h2 id="use-cache-config">Broker config<a class="anchor" href="#use-cache/use-cache-config">#</a></h2>
@@ -599,7 +679,7 @@ await session.publish(&quot;sensors&quot;, &quot;S-1048&quot;, { status: &quot;O
 await session.publish(&quot;sensors&quot;, &quot;S-1048&quot;, { site: &quot;hall-a&quot;, value: &quot;21.5&quot; });</code></pre></div>
 <p class="lead">A dashboard needs the latest reading per device and a live update stream.</p>
 <h2 id="use-dashboards-diagram">Deployment<a class="anchor" href="#use-dashboards/use-dashboards-diagram">#</a></h2>
-<figure class="arch-diagram"><svg role="img" aria-labelledby="dashboards-t dashboards-d" viewBox="0 0 640 264" width="640" height="264"><title id="dashboards-t">dashboards</title><desc id="dashboards-d">Devices or collectors publish keyed readings. Dashboards subscribe with filters.</desc><rect x="40" y="16" width="560" height="40" rx="4" fill="none" stroke="currentColor"/><text x="320" y="41" text-anchor="middle" fill="currentColor" font-size="13">Collector publish</text><path d="M320 56 V72" fill="none" stroke="currentColor"/><rect x="40" y="72" width="560" height="40" rx="4" fill="none" stroke="currentColor"/><text x="320" y="97" text-anchor="middle" fill="currentColor" font-size="13">Topic metrics</text><path d="M320 112 V128" fill="none" stroke="currentColor"/><rect x="40" y="128" width="560" height="40" rx="4" fill="none" stroke="currentColor"/><text x="320" y="153" text-anchor="middle" fill="currentColor" font-size="13">Dashboard snapshot + live</text><path d="M320 168 V184" fill="none" stroke="currentColor"/><rect x="40" y="184" width="560" height="40" rx="4" fill="none" stroke="currentColor"/><text x="320" y="209" text-anchor="middle" fill="currentColor" font-size="13">Admin /metrics</text></svg><figcaption>Devices or collectors publish keyed readings. Dashboards subscribe with filters.</figcaption></figure>
+<figure class="arch-diagram"><svg role="img" aria-labelledby="dashboards-t dashboards-d" viewBox="0 0 740 250" width="740" height="250"><title id="dashboards-t">dashboards</title><desc id="dashboards-d">Many producers publish into one metrics topic. Many browser dashboards subscribe with filters. Operators can also read admin /metrics.</desc><defs><marker id="dashboards-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="currentColor"/></marker></defs><rect x="20" y="24" width="130" height="40" rx="4" fill="none" stroke="currentColor"/><text x="85" y="48" text-anchor="middle" fill="currentColor" font-size="12">Device 1</text><rect x="20" y="104" width="130" height="40" rx="4" fill="none" stroke="currentColor"/><text x="85" y="128" text-anchor="middle" fill="currentColor" font-size="12">Device 2</text><rect x="20" y="184" width="130" height="40" rx="4" fill="none" stroke="currentColor"/><text x="85" y="208" text-anchor="middle" fill="currentColor" font-size="12">Collector</text><rect x="270" y="96" width="180" height="56" rx="4" fill="none" stroke="currentColor"/><text x="360" y="128" text-anchor="middle" fill="currentColor" font-size="12">Topic metrics</text><rect x="560" y="24" width="150" height="40" rx="4" fill="none" stroke="currentColor"/><text x="635" y="48" text-anchor="middle" fill="currentColor" font-size="12">Dashboard 1</text><rect x="560" y="104" width="150" height="40" rx="4" fill="none" stroke="currentColor"/><text x="635" y="128" text-anchor="middle" fill="currentColor" font-size="12">Dashboard 2</text><rect x="560" y="184" width="150" height="40" rx="4" fill="none" stroke="currentColor"/><text x="635" y="208" text-anchor="middle" fill="currentColor" font-size="12">Admin /metrics</text><path d="M150 44 H270 V110" fill="none" stroke="currentColor" marker-end="url(#dashboards-arrow)"/><text x="200" y="36" text-anchor="middle" fill="currentColor" font-size="11">PUBLISH</text><path d="M150 124 H270" fill="none" stroke="currentColor" marker-end="url(#dashboards-arrow)"/><text x="210" y="116" text-anchor="middle" fill="currentColor" font-size="11">PUBLISH</text><path d="M150 204 H270 V140" fill="none" stroke="currentColor" marker-end="url(#dashboards-arrow)"/><text x="200" y="220" text-anchor="middle" fill="currentColor" font-size="11">PUBLISH</text><path d="M450 110 H560 V44" fill="none" stroke="currentColor" marker-end="url(#dashboards-arrow)"/><text x="510" y="36" text-anchor="middle" fill="currentColor" font-size="11">filtered snapshot</text><path d="M450 124 H560" fill="none" stroke="currentColor" marker-end="url(#dashboards-arrow)"/><text x="505" y="116" text-anchor="middle" fill="currentColor" font-size="11">deltas</text><path d="M450 140 H560 V204" fill="none" stroke="currentColor" marker-end="url(#dashboards-arrow)"/><text x="520" y="220" text-anchor="middle" fill="currentColor" font-size="11">GET /metrics</text></svg><figcaption>Many producers publish into one metrics topic. Many browser dashboards subscribe with filters. Operators can also read admin /metrics.</figcaption></figure>
 <h2 id="use-dashboards-topics">Topic and key design<a class="anchor" href="#use-dashboards/use-dashboards-topics">#</a></h2>
 <p>Topic <code>metrics</code> or <code>sensors</code>. Key is device id. Fields are the latest sample.</p>
 <h2 id="use-dashboards-config">Broker config<a class="anchor" href="#use-dashboards/use-dashboards-config">#</a></h2>
@@ -625,7 +705,7 @@ await session.publish(&quot;sensors&quot;, &quot;S-1048&quot;, { site: &quot;hal
     await jobs[0].complete()</code></pre></div>
 <p class="lead">One worker should claim a job, finish it, and acknowledge the lease.</p>
 <h2 id="use-queues-diagram">Deployment<a class="anchor" href="#use-queues/use-queues-diagram">#</a></h2>
-<figure class="arch-diagram"><svg role="img" aria-labelledby="queues-t queues-d" viewBox="0 0 640 208" width="640" height="208"><title id="queues-t">queues</title><desc id="queues-d">Named queues use ENQUEUE, CLAIM, COMPLETE. In-process WorkQueue is a separate library.</desc><rect x="40" y="16" width="560" height="40" rx="4" fill="none" stroke="currentColor"/><text x="320" y="41" text-anchor="middle" fill="currentColor" font-size="13">Producer ENQUEUE</text><path d="M320 56 V72" fill="none" stroke="currentColor"/><rect x="40" y="72" width="560" height="40" rx="4" fill="none" stroke="currentColor"/><text x="320" y="97" text-anchor="middle" fill="currentColor" font-size="13">Named queue --work-queues</text><path d="M320 112 V128" fill="none" stroke="currentColor"/><rect x="40" y="128" width="560" height="40" rx="4" fill="none" stroke="currentColor"/><text x="320" y="153" text-anchor="middle" fill="currentColor" font-size="13">Worker CLAIM / COMPLETE</text></svg><figcaption>Named queues use ENQUEUE, CLAIM, COMPLETE. In-process WorkQueue is a separate library.</figcaption></figure>
+<figure class="arch-diagram"><svg role="img" aria-labelledby="queues-t queues-d" viewBox="0 0 740 220" width="740" height="220"><title id="queues-t">queues</title><desc id="queues-d">A producer sends ENQUEUE. The broker stores the job in the named queue and journal. A worker CLAIMs a lease and later COMPLETE or RELEASE.</desc><defs><marker id="queues-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="currentColor"/></marker></defs><rect x="20" y="40" width="140" height="44" rx="4" fill="none" stroke="currentColor"/><text x="90" y="66" text-anchor="middle" fill="currentColor" font-size="12">Producer</text><rect x="20" y="140" width="140" height="44" rx="4" fill="none" stroke="currentColor"/><text x="90" y="166" text-anchor="middle" fill="currentColor" font-size="12">Worker B</text><rect x="260" y="80" width="200" height="56" rx="4" fill="none" stroke="currentColor"/><text x="360" y="112" text-anchor="middle" fill="currentColor" font-size="12">Named queue + journal</text><rect x="560" y="40" width="150" height="44" rx="4" fill="none" stroke="currentColor"/><text x="635" y="66" text-anchor="middle" fill="currentColor" font-size="12">Worker A</text><rect x="560" y="140" width="150" height="44" rx="4" fill="none" stroke="currentColor"/><text x="635" y="166" text-anchor="middle" fill="currentColor" font-size="12">Admin /queues</text><path d="M160 62 H260 V96" fill="none" stroke="currentColor" marker-end="url(#queues-arrow)"/><text x="200" y="54" text-anchor="middle" fill="currentColor" font-size="11">ENQUEUE</text><path d="M460 96 H560 V62" fill="none" stroke="currentColor" marker-end="url(#queues-arrow)"/><text x="520" y="54" text-anchor="middle" fill="currentColor" font-size="11">CLAIM lease</text><path d="M560 84 H460" fill="none" stroke="currentColor" marker-end="url(#queues-arrow)"/><text x="510" y="100" text-anchor="middle" fill="currentColor" font-size="11">COMPLETE</text><path d="M160 162 H260 V124" fill="none" stroke="currentColor" marker-end="url(#queues-arrow)"/><text x="200" y="178" text-anchor="middle" fill="currentColor" font-size="11">CLAIM</text><path d="M460 124 H560 V162" fill="none" stroke="currentColor" marker-end="url(#queues-arrow)"/><text x="520" y="178" text-anchor="middle" fill="currentColor" font-size="11">counters</text></svg><figcaption>A producer sends ENQUEUE. The broker stores the job in the named queue and journal. A worker CLAIMs a lease and later COMPLETE or RELEASE.</figcaption></figure>
 <h2 id="use-queues-topics">Topic and key design<a class="anchor" href="#use-queues/use-queues-topics">#</a></h2>
 <p>Queue name is declared in the <code>--work-queues</code> file. Job id is unique. Payload is a JSON object.</p>
 <h2 id="use-queues-config">Broker config<a class="anchor" href="#use-queues/use-queues-config">#</a></h2>
@@ -651,7 +731,7 @@ await session.publish(&quot;sensors&quot;, &quot;S-1048&quot;, { site: &quot;hal
 await session.publish(&quot;config&quot;, &quot;checkout&quot;, { enabled: true, ratio: &quot;0.1&quot; });</code></pre></div>
 <p class="lead">Processes need the current flag document and a live update when it changes.</p>
 <h2 id="use-config-diagram">Deployment<a class="anchor" href="#use-config/use-config-diagram">#</a></h2>
-<figure class="arch-diagram"><svg role="img" aria-labelledby="config-t config-d" viewBox="0 0 640 208" width="640" height="208"><title id="config-t">config</title><desc id="config-d">Operators publish flag documents. Processes subscribe to the config topic.</desc><rect x="40" y="16" width="560" height="40" rx="4" fill="none" stroke="currentColor"/><text x="320" y="41" text-anchor="middle" fill="currentColor" font-size="13">Operator publish</text><path d="M320 56 V72" fill="none" stroke="currentColor"/><rect x="40" y="72" width="560" height="40" rx="4" fill="none" stroke="currentColor"/><text x="320" y="97" text-anchor="middle" fill="currentColor" font-size="13">Topic config</text><path d="M320 112 V128" fill="none" stroke="currentColor"/><rect x="40" y="128" width="560" height="40" rx="4" fill="none" stroke="currentColor"/><text x="320" y="153" text-anchor="middle" fill="currentColor" font-size="13">Process snapshot + live</text></svg><figcaption>Operators publish flag documents. Processes subscribe to the config topic.</figcaption></figure>
+<figure class="arch-diagram"><svg role="img" aria-labelledby="config-t config-d" viewBox="0 0 740 220" width="740" height="220"><title id="config-t">config</title><desc id="config-d">An operator publishes the current flag document. Processes subscribe to topic config, take a snapshot, then apply later changes. The journal keeps the last document across restart.</desc><defs><marker id="config-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="currentColor"/></marker></defs><rect x="20" y="88" width="140" height="44" rx="4" fill="none" stroke="currentColor"/><text x="90" y="114" text-anchor="middle" fill="currentColor" font-size="12">Operator</text><rect x="250" y="70" width="180" height="56" rx="4" fill="none" stroke="currentColor"/><text x="340" y="102" text-anchor="middle" fill="currentColor" font-size="12">Topic config</text><rect x="250" y="168" width="180" height="40" rx="4" fill="none" stroke="currentColor"/><text x="340" y="192" text-anchor="middle" fill="currentColor" font-size="12">Journal</text><rect x="540" y="28" width="160" height="44" rx="4" fill="none" stroke="currentColor"/><text x="620" y="54" text-anchor="middle" fill="currentColor" font-size="12">Process 1</text><rect x="540" y="148" width="160" height="44" rx="4" fill="none" stroke="currentColor"/><text x="620" y="174" text-anchor="middle" fill="currentColor" font-size="12">Process 2</text><path d="M160 110 H250" fill="none" stroke="currentColor" marker-end="url(#config-arrow)"/><text x="205" y="102" text-anchor="middle" fill="currentColor" font-size="11">PUBLISH</text><path d="M340 126 V168" fill="none" stroke="currentColor" marker-end="url(#config-arrow)"/><text x="368" y="150" text-anchor="middle" fill="currentColor" font-size="11">append</text><path d="M430 86 H500 V50 H540" fill="none" stroke="currentColor" marker-end="url(#config-arrow)"/><text x="500" y="42" text-anchor="middle" fill="currentColor" font-size="11">snapshot + live</text><path d="M430 110 H500 V170 H540" fill="none" stroke="currentColor" marker-end="url(#config-arrow)"/><text x="500" y="186" text-anchor="middle" fill="currentColor" font-size="11">snapshot + live</text></svg><figcaption>An operator publishes the current flag document. Processes subscribe to topic config, take a snapshot, then apply later changes. The journal keeps the last document across restart.</figcaption></figure>
 <h2 id="use-config-topics">Topic and key design<a class="anchor" href="#use-config/use-config-topics">#</a></h2>
 <p>Topic <code>config</code>. Key is the flag or service name. Document holds the current values.</p>
 <h2 id="use-config-config">Broker config<a class="anchor" href="#use-config/use-config-config">#</a></h2>
@@ -673,7 +753,7 @@ await session.publish(&quot;config&quot;, &quot;checkout&quot;, { enabled: true,
 <div class="prose"><div class="codebox"><div><span>Rust</span><button class="copy">Copy</button></div><pre tabindex="0"><code>client.subscribe(&quot;audit&quot;, &quot;sensors&quot;, None, Start::After(saved_offset)).await?;</code></pre></div>
 <p class="lead">An auditor needs changes after a saved offset, or a new snapshot if history expired.</p>
 <h2 id="use-replay-diagram">Deployment<a class="anchor" href="#use-replay/use-replay-diagram">#</a></h2>
-<figure class="arch-diagram"><svg role="img" aria-labelledby="replay-t replay-d" viewBox="0 0 640 208" width="640" height="208"><title id="replay-t">replay</title><desc id="replay-d">Journal retains committed entries. A subscriber resumes after a saved offset while history remains.</desc><rect x="40" y="16" width="560" height="40" rx="4" fill="none" stroke="currentColor"/><text x="320" y="41" text-anchor="middle" fill="currentColor" font-size="13">Publisher</text><path d="M320 56 V72" fill="none" stroke="currentColor"/><rect x="40" y="72" width="560" height="40" rx="4" fill="none" stroke="currentColor"/><text x="320" y="97" text-anchor="middle" fill="currentColor" font-size="13">Journal --data-dir</text><path d="M320 112 V128" fill="none" stroke="currentColor"/><rect x="40" y="128" width="560" height="40" rx="4" fill="none" stroke="currentColor"/><text x="320" y="153" text-anchor="middle" fill="currentColor" font-size="13">Replay SUBSCRIBE after offset</text></svg><figcaption>Journal retains committed entries. A subscriber resumes after a saved offset while history remains.</figcaption></figure>
+<figure class="arch-diagram"><svg role="img" aria-labelledby="replay-t replay-d" viewBox="0 0 740 220" width="740" height="220"><title id="replay-t">replay</title><desc id="replay-d">Publishers append to the journal. An auditor saves generation and offset, then subscribes after that offset. If history expired, the auditor takes a new snapshot.</desc><defs><marker id="replay-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="currentColor"/></marker></defs><rect x="20" y="40" width="140" height="44" rx="4" fill="none" stroke="currentColor"/><text x="90" y="66" text-anchor="middle" fill="currentColor" font-size="12">Publisher</text><rect x="250" y="40" width="160" height="44" rx="4" fill="none" stroke="currentColor"/><text x="330" y="66" text-anchor="middle" fill="currentColor" font-size="12">Broker</text><rect x="250" y="140" width="160" height="44" rx="4" fill="none" stroke="currentColor"/><text x="330" y="166" text-anchor="middle" fill="currentColor" font-size="12">Journal</text><rect x="540" y="88" width="170" height="56" rx="4" fill="none" stroke="currentColor"/><text x="625" y="120" text-anchor="middle" fill="currentColor" font-size="12">Auditor</text><path d="M160 62 H250" fill="none" stroke="currentColor" marker-end="url(#replay-arrow)"/><text x="205" y="54" text-anchor="middle" fill="currentColor" font-size="11">PUBLISH</text><path d="M330 84 V140" fill="none" stroke="currentColor" marker-end="url(#replay-arrow)"/><text x="358" y="116" text-anchor="middle" fill="currentColor" font-size="11">append</text><path d="M410 150 H540 V120" fill="none" stroke="currentColor" marker-end="url(#replay-arrow)"/><text x="480" y="168" text-anchor="middle" fill="currentColor" font-size="11">replay after offset</text><path d="M410 62 H540 V100" fill="none" stroke="currentColor" marker-end="url(#replay-arrow)"/><text x="490" y="54" text-anchor="middle" fill="currentColor" font-size="11">live after catch-up</text></svg><figcaption>Publishers append to the journal. An auditor saves generation and offset, then subscribes after that offset. If history expired, the auditor takes a new snapshot.</figcaption></figure>
 <h2 id="use-replay-topics">Topic and key design<a class="anchor" href="#use-replay/use-replay-topics">#</a></h2>
 <p>Same topic and key as the live system. Save generation and offset with the local view.</p>
 <h2 id="use-replay-config">Broker config<a class="anchor" href="#use-replay/use-replay-config">#</a></h2>
@@ -695,7 +775,7 @@ await session.publish(&quot;config&quot;, &quot;checkout&quot;, { enabled: true,
 await session.publish(&quot;docs&quot;, &quot;note-1&quot;, { text: &quot;hello&quot;, versionHint: &quot;1&quot; });</code></pre></div>
 <p class="lead">Several clients edit the same keyed documents and need the current value plus later changes.</p>
 <h2 id="use-collab-diagram">Deployment<a class="anchor" href="#use-collab/use-collab-diagram">#</a></h2>
-<figure class="arch-diagram"><svg role="img" aria-labelledby="collab-t collab-d" viewBox="0 0 640 208" width="640" height="208"><title id="collab-t">collab</title><desc id="collab-d">Each client publishes a document at a key and subscribes to the topic.</desc><rect x="40" y="16" width="560" height="40" rx="4" fill="none" stroke="currentColor"/><text x="320" y="41" text-anchor="middle" fill="currentColor" font-size="13">Client A publish</text><path d="M320 56 V72" fill="none" stroke="currentColor"/><rect x="40" y="72" width="560" height="40" rx="4" fill="none" stroke="currentColor"/><text x="320" y="97" text-anchor="middle" fill="currentColor" font-size="13">Topic docs</text><path d="M320 112 V128" fill="none" stroke="currentColor"/><rect x="40" y="128" width="560" height="40" rx="4" fill="none" stroke="currentColor"/><text x="320" y="153" text-anchor="middle" fill="currentColor" font-size="13">Client B snapshot + live</text></svg><figcaption>Each client publishes a document at a key and subscribes to the topic.</figcaption></figure>
+<figure class="arch-diagram"><svg role="img" aria-labelledby="collab-t collab-d" viewBox="0 0 720 220" width="720" height="220"><title id="collab-t">collab</title><desc id="collab-d">Each client publishes a document at a key and subscribes to the same topic. The broker keeps the latest document per key and fans changes to the other clients.</desc><defs><marker id="collab-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="currentColor"/></marker></defs><rect x="24" y="28" width="140" height="44" rx="4" fill="none" stroke="currentColor"/><text x="94" y="54" text-anchor="middle" fill="currentColor" font-size="12">Client A</text><rect x="24" y="148" width="140" height="44" rx="4" fill="none" stroke="currentColor"/><text x="94" y="174" text-anchor="middle" fill="currentColor" font-size="12">Client C</text><rect x="270" y="88" width="180" height="56" rx="4" fill="none" stroke="currentColor"/><text x="360" y="120" text-anchor="middle" fill="currentColor" font-size="12">Topic docs</text><rect x="540" y="28" width="150" height="44" rx="4" fill="none" stroke="currentColor"/><text x="615" y="54" text-anchor="middle" fill="currentColor" font-size="12">Client B</text><rect x="540" y="148" width="150" height="44" rx="4" fill="none" stroke="currentColor"/><text x="615" y="174" text-anchor="middle" fill="currentColor" font-size="12">Client D</text><path d="M164 50 H270 V100" fill="none" stroke="currentColor" marker-end="url(#collab-arrow)"/><text x="210" y="42" text-anchor="middle" fill="currentColor" font-size="11">PUBLISH</text><path d="M450 104 H540 V50" fill="none" stroke="currentColor" marker-end="url(#collab-arrow)"/><text x="500" y="42" text-anchor="middle" fill="currentColor" font-size="11">deltas</text><path d="M540 170 H450 V128" fill="none" stroke="currentColor" marker-end="url(#collab-arrow)"/><text x="500" y="186" text-anchor="middle" fill="currentColor" font-size="11">PUBLISH</text><path d="M270 128 H164 V170" fill="none" stroke="currentColor" marker-end="url(#collab-arrow)"/><text x="210" y="186" text-anchor="middle" fill="currentColor" font-size="11">deltas</text></svg><figcaption>Each client publishes a document at a key and subscribes to the same topic. The broker keeps the latest document per key and fans changes to the other clients.</figcaption></figure>
 <h2 id="use-collab-topics">Topic and key design<a class="anchor" href="#use-collab/use-collab-topics">#</a></h2>
 <p>Topic per document collection. Key is the document id. Use <code>expectedVersion</code> to reject stale writes.</p>
 <h2 id="use-collab-config">Broker config<a class="anchor" href="#use-collab/use-collab-config">#</a></h2>
@@ -730,9 +810,27 @@ await session.publish(&quot;docs&quot;, &quot;note-1&quot;, { text: &quot;hello&
 <h2 id="guides-upgrade">Upgrade<a class="anchor" href="#guides/guides-upgrade">#</a></h2>
 <ol><li>Read <a href="https://github.com/etaubman/volts/blob/main/docs/runbooks/upgrade-rollback.md">upgrade-rollback.md</a>.</li><li>After the first transaction, keep a v0.1.4 or later reader.</li></ol></div><div class="pager"><a href="#use-collab"><small>← Previous</small>Collaborative app state</a><a href="#publishing"><small>Next →</small>Publish a document</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#guides/guides-pubsub">Publish and subscribe</a><a href="#guides/guides-queries">Query with the fluent builder</a><a href="#guides/guides-history">Replay from a saved offset</a><a href="#guides/guides-txn">Enable transactions</a><a href="#guides/guides-queues">Claim a job</a><a href="#guides/guides-cluster">Replicate and fail over</a><a href="#guides/guides-operate">Check health</a><a href="#guides/guides-upgrade">Upgrade</a><hr/><a href="#architecture">System map →</a></aside></section>
 
+
+
+
+
+
+
+
+
+
 <section class="page articlepage" data-key="publishing" hidden="" id="page-publishing"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Messaging <span>/</span> 14</div>
 <h1 tabindex="-1">Publish a document</h1>
+<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;PUBLISH&quot;,&quot;rid&quot;:&quot;p1&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;key&quot;:&quot;S-1048&quot;,&quot;data&quot;:{&quot;status&quot;:&quot;ONLINE&quot;,&quot;value&quot;:&quot;0&quot;}}</code></pre></div>
+<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;PUBLISH&quot;,&quot;rid&quot;:&quot;p1&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;key&quot;:&quot;S-1048&quot;,&quot;data&quot;:{&quot;status&quot;:&quot;ONLINE&quot;,&quot;value&quot;:&quot;0&quot;}}</code></pre></div>
+<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;PUBLISH&quot;,&quot;rid&quot;:&quot;p1&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;key&quot;:&quot;S-1048&quot;,&quot;data&quot;:{&quot;status&quot;:&quot;ONLINE&quot;,&quot;value&quot;:&quot;0&quot;}}</code></pre></div>
+<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;PUBLISH&quot;,&quot;rid&quot;:&quot;p1&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;key&quot;:&quot;S-1048&quot;,&quot;data&quot;:{&quot;status&quot;:&quot;ONLINE&quot;,&quot;value&quot;:&quot;0&quot;}}</code></pre></div>
+<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;PUBLISH&quot;,&quot;rid&quot;:&quot;p1&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;key&quot;:&quot;S-1048&quot;,&quot;data&quot;:{&quot;status&quot;:&quot;ONLINE&quot;,&quot;value&quot;:&quot;0&quot;}}</code></pre></div>
+<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;PUBLISH&quot;,&quot;rid&quot;:&quot;p1&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;key&quot;:&quot;S-1048&quot;,&quot;data&quot;:{&quot;status&quot;:&quot;ONLINE&quot;,&quot;value&quot;:&quot;0&quot;}}</code></pre></div>
+<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;PUBLISH&quot;,&quot;rid&quot;:&quot;p1&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;key&quot;:&quot;S-1048&quot;,&quot;data&quot;:{&quot;status&quot;:&quot;ONLINE&quot;,&quot;value&quot;:&quot;0&quot;}}</code></pre></div>
+<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;PUBLISH&quot;,&quot;rid&quot;:&quot;p1&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;key&quot;:&quot;S-1048&quot;,&quot;data&quot;:{&quot;status&quot;:&quot;ONLINE&quot;,&quot;value&quot;:&quot;0&quot;}}</code></pre></div>
+<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;PUBLISH&quot;,&quot;rid&quot;:&quot;p1&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;key&quot;:&quot;S-1048&quot;,&quot;data&quot;:{&quot;status&quot;:&quot;ONLINE&quot;,&quot;value&quot;:&quot;0&quot;}}</code></pre></div>
 <div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;PUBLISH&quot;,&quot;rid&quot;:&quot;p1&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;key&quot;:&quot;S-1048&quot;,&quot;data&quot;:{&quot;status&quot;:&quot;ONLINE&quot;,&quot;value&quot;:&quot;0&quot;}}</code></pre></div>
 <div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;PUBLISH&quot;,&quot;rid&quot;:&quot;p1&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;key&quot;:&quot;S-1048&quot;,&quot;data&quot;:{&quot;status&quot;:&quot;ONLINE&quot;,&quot;value&quot;:&quot;0&quot;}}</code></pre></div>
 <div class="prose"><p class="lead">Publish a full document at a stable key. The write receipt and the subscriber event are separate observations.</p>
@@ -868,9 +966,27 @@ await session.publish(&quot;docs&quot;, &quot;note-1&quot;, { text: &quot;hello&
 <div class="pager"><a href="#guides"><small>← Previous</small>Task recipes</a><a href="#subscriptions"><small>Next →</small>Subscribe with a snapshot</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#publishing/publishing-publish-a-full-reading">Publish a full reading</a><a href="#publishing/publishing-know-which-values-survive-an-update">Know which values survive an update</a><a href="#publishing/publishing-check-a-version-before-writing">Check a version before writing</a><a href="#publishing/publishing-patch-a-supported-field">Patch a supported field</a><a href="#publishing/publishing-retry-a-publish-safely">Retry a publish safely</a><a href="#publishing/publishing-batch-independent-publications">Batch independent publications</a><a href="#publishing/publishing-pipeline-strict-durable-receipts">Pipeline strict durable receipts</a><a href="#publishing/publishing-expire-or-delete-a-record">Expire or delete a record</a><hr/><a href="#architecture">System map →</a></aside></section>
 
 
+
+
+
+
+
+
+
+
+
 <section class="page articlepage" data-key="subscriptions" hidden="" id="page-subscriptions"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Messaging <span>/</span> 15</div>
 <h1 tabindex="-1">Subscribe with a snapshot</h1>
+<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;SUBSCRIBE&quot;,&quot;rid&quot;:&quot;s1&quot;,&quot;sid&quot;:&quot;online&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;mode&quot;:&quot;snapshot_live&quot;}</code></pre></div>
+<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;SUBSCRIBE&quot;,&quot;rid&quot;:&quot;s1&quot;,&quot;sid&quot;:&quot;online&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;mode&quot;:&quot;snapshot_live&quot;}</code></pre></div>
+<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;SUBSCRIBE&quot;,&quot;rid&quot;:&quot;s1&quot;,&quot;sid&quot;:&quot;online&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;mode&quot;:&quot;snapshot_live&quot;}</code></pre></div>
+<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;SUBSCRIBE&quot;,&quot;rid&quot;:&quot;s1&quot;,&quot;sid&quot;:&quot;online&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;mode&quot;:&quot;snapshot_live&quot;}</code></pre></div>
+<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;SUBSCRIBE&quot;,&quot;rid&quot;:&quot;s1&quot;,&quot;sid&quot;:&quot;online&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;mode&quot;:&quot;snapshot_live&quot;}</code></pre></div>
+<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;SUBSCRIBE&quot;,&quot;rid&quot;:&quot;s1&quot;,&quot;sid&quot;:&quot;online&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;mode&quot;:&quot;snapshot_live&quot;}</code></pre></div>
+<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;SUBSCRIBE&quot;,&quot;rid&quot;:&quot;s1&quot;,&quot;sid&quot;:&quot;online&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;mode&quot;:&quot;snapshot_live&quot;}</code></pre></div>
+<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;SUBSCRIBE&quot;,&quot;rid&quot;:&quot;s1&quot;,&quot;sid&quot;:&quot;online&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;mode&quot;:&quot;snapshot_live&quot;}</code></pre></div>
+<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;SUBSCRIBE&quot;,&quot;rid&quot;:&quot;s1&quot;,&quot;sid&quot;:&quot;online&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;mode&quot;:&quot;snapshot_live&quot;}</code></pre></div>
 <div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;SUBSCRIBE&quot;,&quot;rid&quot;:&quot;s1&quot;,&quot;sid&quot;:&quot;online&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;mode&quot;:&quot;snapshot_live&quot;}</code></pre></div>
 <div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;SUBSCRIBE&quot;,&quot;rid&quot;:&quot;s1&quot;,&quot;sid&quot;:&quot;online&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;mode&quot;:&quot;snapshot_live&quot;}</code></pre></div>
 <div class="prose"><p class="lead">Take a snapshot at a known cut, wait for SNAPSHOT_END, then apply later frames.</p>
@@ -1079,9 +1195,27 @@ const stop = top.listen(() =&gt; render(top.read()));</code></pre></div>
 <div class="pager"><a href="#publishing"><small>← Previous</small>Publish a document</a><a href="#filters"><small>Next →</small>Subscribe with a filter</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#subscriptions/subscriptions-register-an-interest">Register an interest</a><a href="#subscriptions/subscriptions-assemble-a-snapshot">Assemble a snapshot</a><a href="#subscriptions/subscriptions-update-a-local-replica">Update a local replica</a><a href="#subscriptions/subscriptions-decide-how-much-to-receive">Decide how much to receive</a><a href="#subscriptions/subscriptions-conflate-a-reading-display">Conflate a reading display</a><a href="#subscriptions/subscriptions-timed-wire-conflation">Timed wire conflation</a><a href="#subscriptions/subscriptions-scroll-a-sorted-viewport">Scroll a sorted viewport</a><a href="#subscriptions/subscriptions-subscribe-to-several-topics">Subscribe to several topics</a><a href="#subscriptions/subscriptions-live-query">Negotiated live queries</a><a href="#subscriptions/subscriptions-distinguish-the-four-removal-reasons">Distinguish the four removal reasons</a><a href="#subscriptions/subscriptions-change-the-filter-or-leave">Change the filter or leave</a><hr/><a href="#architecture">System map →</a></aside></section>
 
 
+
+
+
+
+
+
+
+
+
 <section class="page articlepage" data-key="filters" hidden="" id="page-filters"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Messaging <span>/</span> 16</div>
 <h1 tabindex="-1">Subscribe with a filter</h1>
+<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;SUBSCRIBE&quot;,&quot;rid&quot;:&quot;s1&quot;,&quot;sid&quot;:&quot;online&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;mode&quot;:&quot;snapshot_live&quot;,&quot;where&quot;:&quot;/status = 'ONLINE'&quot;}</code></pre></div>
+<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;SUBSCRIBE&quot;,&quot;rid&quot;:&quot;s1&quot;,&quot;sid&quot;:&quot;online&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;mode&quot;:&quot;snapshot_live&quot;,&quot;where&quot;:&quot;/status = 'ONLINE'&quot;}</code></pre></div>
+<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;SUBSCRIBE&quot;,&quot;rid&quot;:&quot;s1&quot;,&quot;sid&quot;:&quot;online&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;mode&quot;:&quot;snapshot_live&quot;,&quot;where&quot;:&quot;/status = 'ONLINE'&quot;}</code></pre></div>
+<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;SUBSCRIBE&quot;,&quot;rid&quot;:&quot;s1&quot;,&quot;sid&quot;:&quot;online&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;mode&quot;:&quot;snapshot_live&quot;,&quot;where&quot;:&quot;/status = 'ONLINE'&quot;}</code></pre></div>
+<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;SUBSCRIBE&quot;,&quot;rid&quot;:&quot;s1&quot;,&quot;sid&quot;:&quot;online&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;mode&quot;:&quot;snapshot_live&quot;,&quot;where&quot;:&quot;/status = 'ONLINE'&quot;}</code></pre></div>
+<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;SUBSCRIBE&quot;,&quot;rid&quot;:&quot;s1&quot;,&quot;sid&quot;:&quot;online&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;mode&quot;:&quot;snapshot_live&quot;,&quot;where&quot;:&quot;/status = 'ONLINE'&quot;}</code></pre></div>
+<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;SUBSCRIBE&quot;,&quot;rid&quot;:&quot;s1&quot;,&quot;sid&quot;:&quot;online&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;mode&quot;:&quot;snapshot_live&quot;,&quot;where&quot;:&quot;/status = 'ONLINE'&quot;}</code></pre></div>
+<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;SUBSCRIBE&quot;,&quot;rid&quot;:&quot;s1&quot;,&quot;sid&quot;:&quot;online&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;mode&quot;:&quot;snapshot_live&quot;,&quot;where&quot;:&quot;/status = 'ONLINE'&quot;}</code></pre></div>
+<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;SUBSCRIBE&quot;,&quot;rid&quot;:&quot;s1&quot;,&quot;sid&quot;:&quot;online&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;mode&quot;:&quot;snapshot_live&quot;,&quot;where&quot;:&quot;/status = 'ONLINE'&quot;}</code></pre></div>
 <div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;SUBSCRIBE&quot;,&quot;rid&quot;:&quot;s1&quot;,&quot;sid&quot;:&quot;online&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;mode&quot;:&quot;snapshot_live&quot;,&quot;where&quot;:&quot;/status = 'ONLINE'&quot;}</code></pre></div>
 <div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;SUBSCRIBE&quot;,&quot;rid&quot;:&quot;s1&quot;,&quot;sid&quot;:&quot;online&quot;,&quot;topic&quot;:&quot;sensors&quot;,&quot;mode&quot;:&quot;snapshot_live&quot;,&quot;where&quot;:&quot;/status = 'ONLINE'&quot;}</code></pre></div>
 <div class="prose"><p class="lead">A where predicate selects rows. A later write that stops matching produces REMOVE with FILTER_EXIT.</p>
@@ -1253,6 +1387,15 @@ const stop = top.listen(() =&gt; render(top.read()));</code></pre></div>
 <div class="pager"><a href="#subscriptions"><small>← Previous</small>Subscribe with a snapshot</a><a href="#query"><small>Next →</small>Query with the fluent builder</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#filters/filters-try-a-predicate">Try a predicate</a><a href="#filters/filters-write-an-expression">Write an expression</a><a href="#filters/filters-choose-the-right-comparison">Choose the right comparison</a><a href="#filters/filters-check-the-transition-not-just-the-result">Check the transition, not just the result</a><a href="#filters/filters-diagnose-a-surprising-result">Diagnose a surprising result</a><hr/><a href="#architecture">System map →</a></aside></section>
 
 
+
+
+
+
+
+
+
+
+
 <section class="page articlepage" data-key="query" hidden="" id="page-query"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Guides</div>
 <h1 tabindex="-1">Query with the fluent builder</h1>
@@ -1394,6 +1537,15 @@ console.log((await book.get()).rows);</code></pre></div>
 <div class="pager"><a href="#query"><small>← Previous</small>Query with the fluent builder</a><a href="#queues"><small>Next →</small>Claim work from a queue</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#views/views-publish-two-sensors-and-one-security">Publish two sensors and one security</a><a href="#views/views-read-the-grouped-and-joined-output">Read the grouped and joined output</a><a href="#views/views-understand-the-mapping">Understand the mapping</a><a href="#views/views-subscribe-to-the-derived-rows">Subscribe to the derived rows</a><a href="#views/views-run-a-bounded-inspection-query">Run a bounded inspection query</a><a href="#views/views-negotiated-queries">Negotiated application queries</a><a href="#views/views-verify-the-view-implementation">Verify the view implementation</a><hr/><a href="#architecture">System map →</a></aside></section>
 
 
+
+
+
+
+
+
+
+
+
 <section class="page articlepage" data-key="queues" hidden="" id="page-queues"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Messaging <span>/</span> 18</div>
 <h1 tabindex="-1">Claim work from a queue</h1>
@@ -1530,6 +1682,15 @@ cargo<span class="w"> </span>run<span class="w"> </span>--locked<span class="w">
 <div class="pager"><a href="#views"><small>← Previous</small>Views, joins and SQL Studio</a><a href="#reconnect"><small>Next →</small>Resume a subscription</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#queues/queues-choose-the-right-queue">Choose the right queue</a><a href="#queues/queues-named">Named leased queues</a><a href="#queues/queues-inspect-the-broker">Inspect the broker</a><a href="#queues/queues-exercise-two-workers-locally">Exercise two workers locally</a><a href="#queues/queues-handle-a-long-running-task">Handle a long-running task</a><a href="#queues/queues-know-what-survives">Know what survives</a><hr/><a href="#architecture">System map →</a></aside></section>
 
 
+
+
+
+
+
+
+
+
+
 <section class="page articlepage" data-key="reconnect" hidden="" id="page-reconnect"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reliability <span>/</span> 12</div>
 <h1 tabindex="-1">Resume a subscription</h1>
@@ -1646,9 +1807,27 @@ cargo<span class="w"> </span>run<span class="w"> </span>--locked<span class="w">
 <div class="pager"><a href="#queues"><small>← Previous</small>Claim work from a queue</a><a href="#durability"><small>Next →</small>Persist state across restarts</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#reconnect/reconnect-choose-what-you-need-to-recover">Choose what you need to recover</a><a href="#reconnect/reconnect-try-a-disconnect-in-a-disposable-workspace">Try a disconnect in a disposable workspace</a><a href="#reconnect/reconnect-store-a-named-position">Store a named position</a><a href="#reconnect/reconnect-repair-an-active-session">Repair an active session</a><a href="#reconnect/reconnect-manage-pressure-and-gaps">Manage pressure and gaps</a><a href="#reconnect/reconnect-retry-a-write-safely">Retry a write safely</a><hr/><a href="#architecture">System map →</a></aside></section>
 
 
+
+
+
+
+
+
+
+
+
 <section class="page articlepage" data-key="durability" hidden="" id="page-durability"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reliability <span>/</span> 11</div>
 <h1 tabindex="-1">Persist state across restarts</h1>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data</code></pre></div>
 <div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data</code></pre></div>
 <div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data</code></pre></div>
 <div class="prose"><p class="lead">Start a journaled broker, publish one row, restart, and compare the recovered document.</p>
@@ -1772,9 +1951,27 @@ curl<span class="w"> </span>-fsS<span class="w"> </span><span class="s2">"</span
 <div class="pager"><a href="#reconnect"><small>← Previous</small>Resume a subscription</a><a href="#clustering"><small>Next →</small>Replicate and fail over</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#durability/durability-understand-the-receipt">Understand the receipt</a><a href="#durability/durability-transactions">Single-partition transactions</a><a href="#durability/durability-exercise-a-durable-restart">Exercise a durable restart</a><a href="#durability/durability-choose-a-replay-window">Choose a replay window</a><a href="#durability/durability-verify-a-stopped-copy">Verify a stopped copy</a><hr/><a href="#architecture">System map →</a></aside></section>
 
 
+
+
+
+
+
+
+
+
+
 <section class="page articlepage" data-key="clustering" hidden="" id="page-clustering"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reliability <span>/</span> 13</div>
 <h1 tabindex="-1">Replicate and fail over</h1>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./replica --replicate-from ws://127.0.0.1:9100</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./replica --replicate-from ws://127.0.0.1:9100</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./replica --replicate-from ws://127.0.0.1:9100</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./replica --replicate-from ws://127.0.0.1:9100</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./replica --replicate-from ws://127.0.0.1:9100</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./replica --replicate-from ws://127.0.0.1:9100</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./replica --replicate-from ws://127.0.0.1:9100</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./replica --replicate-from ws://127.0.0.1:9100</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./replica --replicate-from ws://127.0.0.1:9100</code></pre></div>
 <div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./replica --replicate-from ws://127.0.0.1:9100</code></pre></div>
 <div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./replica --replicate-from ws://127.0.0.1:9100</code></pre></div>
 <div class="prose"><p class="lead">Run a primary and a replica, confirm a named offset reached the replica, then promote in an isolated exercise.</p>
@@ -1904,9 +2101,27 @@ curl<span class="w"> </span>-fsS<span class="w"> </span>-X<span class="w"> </spa
 <div class="pager"><a href="#durability"><small>← Previous</small>Persist state across restarts</a><a href="#examples"><small>Next →</small>Run SDK examples</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#clustering/clustering-choose-the-correct-mechanism">Choose the correct mechanism</a><a href="#clustering/clustering-launch-the-pair">Launch the pair</a><a href="#clustering/clustering-prove-the-transfer">Prove the transfer</a><a href="#clustering/clustering-decide-when-to-acknowledge">Decide when to acknowledge</a><a href="#clustering/clustering-rehearse-a-planned-promotion">Rehearse a planned promotion</a><a href="#clustering/clustering-interpret-refusal-and-fencing">Interpret refusal and fencing</a><hr/><a href="#architecture">System map →</a></aside></section>
 
 
+
+
+
+
+
+
+
+
+
 <section class="page articlepage" data-key="examples" hidden="" id="page-examples"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Developers <span>/</span> 20</div>
 <h1 tabindex="-1">Run SDK examples</h1>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run rust</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run rust</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run rust</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run rust</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run rust</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run rust</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run rust</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run rust</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run rust</code></pre></div>
 <div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run rust</code></pre></div>
 <div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run rust</code></pre></div>
 <div class="prose"><p class="lead">Each program starts a fresh broker, runs one task, and checks the frames it receives.</p>
@@ -4034,6 +4249,15 @@ try {
 <div class="pager"><a href="#clustering"><small>← Previous</small>Replicate and fail over</a><a href="#sdks"><small>Next →</small>Choose a client</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#examples/rust-readings">Rust · Publish and subscribe</a><a href="#examples/rust-publish">Rust · Publish a document</a><a href="#examples/rust-pipeline">Rust · Pipeline writes</a><a href="#examples/rust-filter-exit">Rust · Subscribe with a filter</a><a href="#examples/rust-replay">Rust · Replay from a saved offset</a><a href="#examples/rust-query">Rust · Query with a filter and projection</a><a href="#examples/typescript-readings">TypeScript · Publish and subscribe</a><a href="#examples/typescript-publish">TypeScript · Publish a document</a><a href="#examples/typescript-snapshot">TypeScript · Read a filtered snapshot</a><a href="#examples/typescript-filter-exit">TypeScript · Subscribe with a filter</a><a href="#examples/typescript-replay">TypeScript · Replay from a saved offset</a><a href="#examples/typescript-query">TypeScript · Query with a filter and projection</a><a href="#examples/python-readings">Python · Publish and subscribe</a><a href="#examples/python-publish">Python · Publish a document</a><a href="#examples/python-snapshot">Python · Read a filtered snapshot</a><a href="#examples/python-filter-exit">Python · Subscribe with a filter</a><a href="#examples/python-unsubscribe">Python · Unsubscribe from a topic</a><a href="#examples/python-query">Python · Query with a filter and projection</a><a href="#examples/c-readings">C · Publish and subscribe</a><a href="#examples/c-publish">C · Publish a document</a><a href="#examples/c-snapshot">C · Read a filtered snapshot</a><a href="#examples/c-filter-exit">C · Subscribe with a filter</a><a href="#examples/c-replay">C · Replay from a saved offset</a><a href="#examples/cpp-readings">C++ · Publish and subscribe</a><a href="#examples/cpp-publish">C++ · Publish a document</a><a href="#examples/cpp-snapshot">C++ · Read a filtered snapshot</a><a href="#examples/cpp-filter-exit">C++ · Subscribe with a filter</a><a href="#examples/cpp-replay">C++ · Replay from a saved offset</a><a href="#examples/java-readings">Java · Publish and subscribe</a><a href="#examples/java-publish">Java · Publish a document</a><a href="#examples/java-snapshot">Java · Read a filtered snapshot</a><a href="#examples/java-filter-exit">Java · Subscribe with a filter</a><a href="#examples/java-unsubscribe">Java · Unsubscribe from a topic</a><a href="#examples/csharp-readings">C# · Publish and subscribe</a><a href="#examples/csharp-publish">C# · Publish a document</a><a href="#examples/csharp-snapshot">C# · Read a filtered snapshot</a><a href="#examples/csharp-filter-exit">C# · Subscribe with a filter</a><a href="#examples/csharp-unsubscribe">C# · Unsubscribe from a topic</a><a href="#examples/javascript-readings">JavaScript · Publish and subscribe</a><hr/><a href="#architecture">System map →</a></aside></section>
 
 
+
+
+
+
+
+
+
+
+
 <section class="page articlepage" data-key="sdks" hidden="" id="page-sdks"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Developers <span>/</span> 19</div>
 <h1 tabindex="-1">Choose a client</h1>
@@ -4086,9 +4310,27 @@ mono<span class="w"> </span>target/release/WireConformance.exe</code></pre></div
 <div class="pager"><a href="#examples"><small>← Previous</small>Run SDK examples</a><a href="#typescript"><small>Next →</small>TypeScript client</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#sdks/sdks-client-capabilities">Client capabilities</a><a href="#sdks/sdks-run-the-native-conformance-gate">Run the native conformance gate</a><a href="#sdks/sdks-check-a-live-python-session">Check a live Python session</a><a href="#sdks/sdks-make-optional-checks-explicit">Make optional checks explicit</a><a href="#sdks/sdks-negotiated-clients">Negotiated clients, CLI and schema</a><hr/><a href="#architecture">System map →</a></aside></section>
 
 
+
+
+
+
+
+
+
+
+
 <section class="page articlepage" data-key="typescript" hidden="" id="page-typescript"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Developers <span>/</span> 21</div>
 <h1 tabindex="-1">TypeScript client</h1>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run typescript</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run typescript</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run typescript</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run typescript</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run typescript</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run typescript</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run typescript</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run typescript</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run typescript</code></pre></div>
 <div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run typescript</code></pre></div>
 <div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run typescript</code></pre></div>
 <div class="prose"><p class="lead">Open a TypeScript session, publish one document, and match the live update.</p>
@@ -4121,9 +4363,27 @@ assert.equal(view.rows.get(key)?.version, seed.offset);</code></pre></div>
 <div class="pager"><a href="#sdks"><small>← Previous</small>Choose a client</a><a href="#rust"><small>Next →</small>Rust client</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#typescript/typescript-build-the-checkout">Build the checkout</a><a href="#typescript/typescript-take-a-snapshot-and-observe-a-change">Take a snapshot and observe a change</a><a href="#typescript/typescript-keep-replies-and-deliveries-separate">Keep replies and deliveries separate</a><a href="#typescript/typescript-build-a-long-lived-view">Build a long-lived view</a><hr/><a href="#architecture">System map →</a></aside></section>
 
 
+
+
+
+
+
+
+
+
+
 <section class="page articlepage" data-key="rust" hidden="" id="page-rust"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Developers <span>/</span> 22</div>
 <h1 tabindex="-1">Rust client</h1>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run rust</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run rust</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run rust</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run rust</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run rust</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run rust</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run rust</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run rust</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run rust</code></pre></div>
 <div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run rust</code></pre></div>
 <div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>./examples/run rust</code></pre></div>
 <div class="prose"><p class="lead">Open a Rust failover session, publish one document, and match the live event.</p>
@@ -4193,6 +4453,15 @@ assert.equal(view.rows.get(key)?.version, seed.offset);</code></pre></div>
 <p><code>PublishAck</code> exposes <code>offset</code> and <code>achieved</code>. The typed helper does not expose the original <code>ACK.level</code>. Use the raw JSON route when the distinction between <code>APPLIED</code>, <code>UNCHANGED</code> and <code>REJECTED</code> is essential.</p></div>
 
 <div class="pager"><a href="#typescript"><small>← Previous</small>TypeScript client</a><a href="#binary"><small>Next →</small>Decode a binary frame</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#rust/rust-choose-the-starting-point">Choose the starting point</a><a href="#rust/rust-run-one-round-trip">Run one round trip</a><a href="#rust/rust-control-outstanding-writes">Control outstanding writes</a><a href="#rust/rust-handle-leadership-changes">Handle leadership changes</a><hr/><a href="#architecture">System map →</a></aside></section>
+
+
+
+
+
+
+
+
+
 
 
 <section class="page articlepage" data-key="binary" hidden="" id="page-binary"><article>
@@ -4306,6 +4575,15 @@ JS</code></pre></div>
 <p>Expected output is <code>133 9007199254740993 bin-fixture</code>. For a stream, keep unread input when the decoder requests more bytes. On success consume exactly <code>consumed</code> in TypeScript or <code>header.total_len</code> in Rust. Check your size limit before buffering an advertised length. Reject invalid frames and preserve the error category for diagnosis.</p></div>
 
 <div class="pager"><a href="#rust"><small>← Previous</small>Rust client</a><a href="#tools"><small>Next →</small>Generate fixtures</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#binary/binary-establish-the-transport-boundary">Establish the transport boundary</a><a href="#binary/binary-read-the-first-44-bytes">Read the first 44 bytes</a><a href="#binary/binary-run-the-cross-language-check">Run the cross-language check</a><a href="#binary/binary-inspect-the-bytes-in-node">Inspect the bytes in Node</a><hr/><a href="#architecture">System map →</a></aside></section>
+
+
+
+
+
+
+
+
+
 
 
 <section class="page articlepage" data-key="tools" hidden="" id="page-tools"><article>
@@ -4427,6 +4705,15 @@ cargo<span class="w"> </span>run<span class="w"> </span>--locked<span class="w">
 </div>
 
 <div class="pager"><a href="#binary"><small>← Previous</small>Decode a binary frame</a><a href="#api"><small>Next →</small>API reference</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#tools/tools-choose-a-tool">Choose a tool</a><a href="#tools/tools-generate-a-repeatable-fixture">Generate a repeatable fixture</a><a href="#tools/tools-put-a-subscriber-under-light-load">Put a subscriber under light load</a><a href="#tools/tools-try-the-offline-cli">Try the offline CLI</a><a href="#tools/tools-check-an-export-reader">Check an export reader</a><a href="#tools/tools-run-targeted-checks">Run targeted checks</a><hr/><a href="#architecture">System map →</a></aside></section>
+
+
+
+
+
+
+
+
+
 
 
 <section class="page articlepage" data-key="api" hidden="" id="page-api"><article><div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reference</div><h1 tabindex="-1">API reference</h1><div class="prose"><div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>node scripts/generate-api-docs.mjs
@@ -8775,6 +9062,15 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <p><a href="https://github.com/etaubman/volts/blob/main/crates/volts-embed/examples/inventory.rs">Runnable program: crates/volts-embed/examples/inventory.rs</a></p>
 </article></div><div class="pager"><a href="#tools"><small>← Previous</small>Generate fixtures</a><a href="#query-builders"><small>Next →</small>Query builders</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#api/api-surfaces">Surfaces</a><a href="#api/api-cli-flag">Broker CLI flags</a><a href="#api/api-cli-command">CLI commands</a><a href="#api/api-wire-op">Wire operations</a><a href="#api/api-capability">Negotiated capabilities</a><a href="#api/api-http-route">HTTP routes</a><a href="#api/api-error-code">Error codes</a><a href="#api/api-query-method">Query builder methods</a><a href="#api/api-sdk-export">TypeScript exports</a><a href="#api/api-sdk-type">SDK types</a><a href="#api/api-sdk-method">SDK methods</a><hr/><a href="#architecture">System map →</a></aside></section>
 
+
+
+
+
+
+
+
+
+
 <section class="page articlepage" data-key="query-builders" hidden="" id="page-query-builders"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> API reference</div>
 <h1 tabindex="-1">Query builders</h1>
@@ -8801,6 +9097,15 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <section class="page articlepage" data-key="wire" hidden="" id="page-wire"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reference <span>/</span> 31</div>
 <h1 tabindex="-1">WebSocket commands</h1>
+<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HELLO&quot;,&quot;rid&quot;:&quot;h1&quot;,&quot;versions&quot;:[1],&quot;client&quot;:&quot;docs&quot;,&quot;capabilities&quot;:[&quot;snapshot&quot;,&quot;progress&quot;]}</code></pre></div>
+<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HELLO&quot;,&quot;rid&quot;:&quot;h1&quot;,&quot;versions&quot;:[1],&quot;client&quot;:&quot;docs&quot;,&quot;capabilities&quot;:[&quot;snapshot&quot;,&quot;progress&quot;]}</code></pre></div>
+<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HELLO&quot;,&quot;rid&quot;:&quot;h1&quot;,&quot;versions&quot;:[1],&quot;client&quot;:&quot;docs&quot;,&quot;capabilities&quot;:[&quot;snapshot&quot;,&quot;progress&quot;]}</code></pre></div>
+<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HELLO&quot;,&quot;rid&quot;:&quot;h1&quot;,&quot;versions&quot;:[1],&quot;client&quot;:&quot;docs&quot;,&quot;capabilities&quot;:[&quot;snapshot&quot;,&quot;progress&quot;]}</code></pre></div>
+<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HELLO&quot;,&quot;rid&quot;:&quot;h1&quot;,&quot;versions&quot;:[1],&quot;client&quot;:&quot;docs&quot;,&quot;capabilities&quot;:[&quot;snapshot&quot;,&quot;progress&quot;]}</code></pre></div>
+<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HELLO&quot;,&quot;rid&quot;:&quot;h1&quot;,&quot;versions&quot;:[1],&quot;client&quot;:&quot;docs&quot;,&quot;capabilities&quot;:[&quot;snapshot&quot;,&quot;progress&quot;]}</code></pre></div>
+<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HELLO&quot;,&quot;rid&quot;:&quot;h1&quot;,&quot;versions&quot;:[1],&quot;client&quot;:&quot;docs&quot;,&quot;capabilities&quot;:[&quot;snapshot&quot;,&quot;progress&quot;]}</code></pre></div>
+<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HELLO&quot;,&quot;rid&quot;:&quot;h1&quot;,&quot;versions&quot;:[1],&quot;client&quot;:&quot;docs&quot;,&quot;capabilities&quot;:[&quot;snapshot&quot;,&quot;progress&quot;]}</code></pre></div>
+<div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HELLO&quot;,&quot;rid&quot;:&quot;h1&quot;,&quot;versions&quot;:[1],&quot;client&quot;:&quot;docs&quot;,&quot;capabilities&quot;:[&quot;snapshot&quot;,&quot;progress&quot;]}</code></pre></div>
 <div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HELLO&quot;,&quot;rid&quot;:&quot;h1&quot;,&quot;versions&quot;:[1],&quot;client&quot;:&quot;docs&quot;,&quot;capabilities&quot;:[&quot;snapshot&quot;,&quot;progress&quot;]}</code></pre></div>
 <div class="codebox"><div><span>JSON</span><button class="copy">Copy</button></div><pre tabindex="0"><code>{&quot;op&quot;:&quot;HELLO&quot;,&quot;rid&quot;:&quot;h1&quot;,&quot;versions&quot;:[1],&quot;client&quot;:&quot;docs&quot;,&quot;capabilities&quot;:[&quot;snapshot&quot;,&quot;progress&quot;]}</code></pre></div>
 <div class="prose"><p class="lead">The JSON listener accepts one UTF-8 object per text frame on flux.json.v1.</p>
@@ -9041,9 +9346,27 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <div class="pager"><a href="#query-builders"><small>← Previous</small>Query builders</a><a href="#http"><small>Next →</small>HTTP endpoints</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#wire/wire-open-a-session">Open a session</a><a href="#wire/wire-client-commands">Client commands</a><a href="#wire/wire-subscription-options">Subscription options</a><a href="#wire/wire-read-a-complete-stream">Read a complete stream</a><a href="#wire/wire-negotiated-limits">Negotiated limits</a><a href="#wire/wire-negotiated-commands">Negotiated application commands</a><a href="#wire/wire-commands-to-avoid-assuming">Commands to avoid assuming</a><a href="#wire/wire-close-a-session">Close a session</a><hr/><a href="#architecture">System map →</a></aside></section>
 
 
+
+
+
+
+
+
+
+
+
 <section class="page articlepage" data-key="http" hidden="" id="page-http"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reference <span>/</span> 32</div>
 <h1 tabindex="-1">HTTP endpoints</h1>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS http://127.0.0.1:9100/admin/v1/topics</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS http://127.0.0.1:9100/admin/v1/topics</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS http://127.0.0.1:9100/admin/v1/topics</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS http://127.0.0.1:9100/admin/v1/topics</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS http://127.0.0.1:9100/admin/v1/topics</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS http://127.0.0.1:9100/admin/v1/topics</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS http://127.0.0.1:9100/admin/v1/topics</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS http://127.0.0.1:9100/admin/v1/topics</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS http://127.0.0.1:9100/admin/v1/topics</code></pre></div>
 <div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS http://127.0.0.1:9100/admin/v1/topics</code></pre></div>
 <div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS http://127.0.0.1:9100/admin/v1/topics</code></pre></div>
 <div class="prose"><p class="lead">The admin listener exposes the routes listed below. The client WebSocket upgrade is a separate path.</p>
@@ -9372,6 +9695,15 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <div class="pager"><a href="#wire"><small>← Previous</small>WebSocket commands</a><a href="#errors"><small>Next →</small>Error codes</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#http/http-listeners-and-access">Listeners and access</a><a href="#http/http-health-and-global-metrics">Health and global metrics</a><a href="#http/http-topics-and-queries">Topics and queries</a><a href="#http/http-diagnostics-and-policy">Diagnostics and policy</a><a href="#http/http-session-credentials-and-tls">Session credentials and TLS</a><a href="#http/http-leadership-and-transport">Leadership and transport</a><a href="#http/http-demo-only-controls">Demo-only controls</a><hr/><a href="#architecture">System map →</a></aside></section>
 
 
+
+
+
+
+
+
+
+
+
 <section class="page articlepage" data-key="errors" hidden="" id="page-errors"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reference <span>/</span> 33</div>
 <h1 tabindex="-1">Error codes</h1>
@@ -9431,6 +9763,15 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <div class="pager"><a href="#http"><small>← Previous</small>HTTP endpoints</a><a href="#architecture"><small>Next →</small>System map</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#errors/errors-read-the-envelope">Read the envelope</a><a href="#errors/errors-classify-a-write-receipt">Classify a write receipt</a><a href="#errors/errors-find-a-code">Find a code</a><a href="#errors/errors-handle-three-common-failures">Handle three common failures</a><hr/><a href="#architecture">System map →</a></aside></section>
 
 
+
+
+
+
+
+
+
+
+
 <section class="page articlepage" data-key="architecture" hidden="" id="page-architecture"><article><div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Architecture <span>/</span> 06</div><h1 tabindex="-1">System map</h1><div class="prose"><p class="lead">One broker process owns topics. Clients use the JSON WebSocket. Operators use the admin HTTP listener.</p><h2 id="system-map">System map<a class="anchor" aria-label="Link to system map" href="#architecture/system-map">#</a></h2><div aria-label="Volts system map" class="system-map" role="group">
 <div class="map-head"><span class="caps">Trace a path</span><span>Choose a component for details</span></div>
 <div class="map-modes" role="group" aria-label="System path"><button data-route="publish" aria-pressed="true">Publish</button><button data-route="subscribe" aria-pressed="false">Subscribe</button><button data-route="storage" aria-pressed="false">Journal</button><button data-route="replica" aria-pressed="false">Replicate</button></div>
@@ -9459,6 +9800,15 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <blockquote><p>The ports shown are local development defaults. This guide is a static site. It opens no connection to a broker. The Operations Console is a separate application.</p></blockquote>
 <h2 id="architecture-next">Follow a request<a aria-label="Link to Follow a request" class="anchor" href="#architecture/architecture-next">#</a></h2>
 <p>Read <a href="#write-path">Inside a publish</a> to see how concurrent requests reach one ordered topic. Continue to <a href="#read-path">Snapshots and fan-out</a> for the handover from initial state to live changes. Use <a href="#recovery">Storage and failover</a> to decide what can be recovered after a failure.</p></div><div class="pager"><a href="#errors"><small>← Previous</small>Error codes</a><a href="#write-path"><small>Next →</small>Write path</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#architecture/system-map">System map</a><a href="#architecture/architecture-readers">Snapshot and two subscribers</a><a href="#architecture/architecture-state">Who owns the state?</a><a href="#architecture/architecture-interfaces">Two listeners, one runtime</a><a href="#architecture/architecture-next">Follow a request</a><hr/><a href="#architecture">System map →</a></aside></section>
+
+
+
+
+
+
+
+
+
 
 
 <section class="page articlepage" data-key="write-path" hidden="" id="page-write-path"><article><div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Architecture <span>/</span> 07</div><h1 tabindex="-1">Write path</h1><div class="prose"><p class="lead">A publish is checked on the session, ordered by the topic owner, and acknowledged with a receipt.</p>
@@ -9498,6 +9848,15 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <p>The recent retry window covers 16,384 producer writes per topic in this build. Account for the longest expected publisher outage when choosing how much retry information to retain yourself. See <a href="#performance">the measured effects of outstanding writes</a>.</p></div><div class="pager"><a href="#architecture"><small>← Previous</small>System map</a><a href="#read-path"><small>Next →</small>Read and subscription path</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#write-path/write-path-socket">From socket to topic</a><a href="#write-path/write-path-identities">Four identities on a write</a><a href="#write-path/write-path-commit">Inside the topic lock</a><a href="#write-path/write-path-groups">Why writes travel in groups</a><a href="#write-path/write-path-retry">If the reply is lost</a><hr/><a href="#architecture">System map →</a></aside></section>
 
 
+
+
+
+
+
+
+
+
+
 <section class="page articlepage" data-key="read-path" hidden="" id="page-read-path"><article><div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Architecture <span>/</span> 08</div><h1 tabindex="-1">Read and subscription path</h1><div class="prose"><p class="lead">A snapshot records a cut, then later changes follow on the same subscription.</p>
 <h2 id="read-path-cut">What happens during a snapshot<a aria-label="Link to What happens during a snapshot" class="anchor" href="#read-path/read-path-cut">#</a></h2>
 <p>A reader selects <code>S-1048</code> while it is <code>ONLINE</code>. The topic is at offset 41. Publishers continue to write while the broker scans. Step through the example to compare the current row, the initial snapshot and what the reader is allowed to display.</p><section aria-label="Snapshot handover example" class="cut-demo"><div class="cut-top"><span class="caps">S-1048   /   Cut 41</span><span id="cut-counter" aria-live="polite">1 / 7</span></div>
@@ -9523,11 +9882,20 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <p>A first view request can activate maintenance that later writes must pay for. A direct first view subscription can complete outstanding build work synchronously. Measure startup, first query and steady-state updates separately. See <a href="#views">Views, joins and SQL</a> for a two-reading exercise.</p></div><div class="pager"><a href="#write-path"><small>← Previous</small>Write path</a><a href="#architecture-detail"><small>Next →</small>Architecture deep dive</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#read-path/read-path-cut">What happens during a snapshot</a><a href="#read-path/read-path-scan">How the broker preserves the cut</a><a href="#read-path/read-path-route">How one write reaches many readers</a><a href="#read-path/read-path-pressure">Where a slow reader creates pressure</a><a href="#read-path/read-path-reads">Why two reads can disagree</a><hr/><a href="#architecture">System map →</a></aside></section>
 
 
+
+
+
+
+
+
+
+
+
 <section class="page articlepage" data-key="architecture-detail" hidden="" id="page-architecture-detail"><article><div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Architecture</div><h1 tabindex="-1">Architecture deep dive</h1><div class="prose"><div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100</code></pre></div>
 <p class="lead">Implementation facts from this checkout. Numbers cite source constants or recorded tests.</p>
 <h2 id="arch-system">System diagram<a class="anchor" href="#architecture-detail/arch-system">#</a></h2>
 <figure class="arch-diagram">
-<svg role="img" aria-labelledby="arch-system-title arch-system-desc" viewBox="0 0 640 220" width="640" height="220">
+<svg role="img" aria-labelledby="arch-system-title arch-system-desc" viewBox="0 0 640 160" width="640" height="160">
 <title id="arch-system-title">Volts system</title>
 <desc id="arch-system-desc">Clients and the console reach one broker process. Optional journal and replica sit beside that process.</desc>
 <rect x="16" y="20" width="140" height="44" rx="4" fill="none" stroke="currentColor"/>
@@ -9574,17 +9942,26 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <h2 id="arch-read">Read and subscription path<a class="anchor" href="#architecture-detail/arch-read">#</a></h2>
 <p><code>Engine::subscribe_begin</code> records <code>cut = committed_offset()</code>, registers the subscription, and emits <code>SNAPSHOT_BEGIN</code>. Live changes after the cut are held until <code>SNAPSHOT_END</code>. A change to a key the scan has not reached saves the preimage at the cut. Source: <code>crates/volts-broker/src/engine.rs</code>.</p>
 <figure class="arch-diagram">
-<svg role="img" aria-labelledby="arch-read-title arch-read-desc" viewBox="0 0 720 220" width="720" height="220">
-<title id="arch-read-title">Snapshot then delta</title>
-<desc id="arch-read-desc">SUBSCRIBE, ACCEPTED, SNAPSHOT_BEGIN, ROWS, SNAPSHOT_END, then live frames.</desc>
-<text x="30" y="30" fill="currentColor" font-size="12">SUBSCRIBE → ACCEPTED → SNAPSHOT_BEGIN → ROWS* → SNAPSHOT_END → UPSERT/REMOVE</text>
-<rect x="30" y="60" width="150" height="40" rx="4" fill="none" stroke="currentColor"/><text x="105" y="85" text-anchor="middle" fill="currentColor" font-size="12">cut recorded</text>
-<rect x="210" y="60" width="150" height="40" rx="4" fill="none" stroke="currentColor"/><text x="285" y="85" text-anchor="middle" fill="currentColor" font-size="12">scan keys</text>
-<rect x="390" y="60" width="150" height="40" rx="4" fill="none" stroke="currentColor"/><text x="465" y="85" text-anchor="middle" fill="currentColor" font-size="12">hold later writes</text>
-<rect x="540" y="60" width="150" height="40" rx="4" fill="none" stroke="currentColor"/><text x="615" y="85" text-anchor="middle" fill="currentColor" font-size="12">release deltas</text>
-<path d="M180 80 H210 M360 80 H390 M540 80 H540" stroke="currentColor"/>
+<svg role="img" aria-labelledby="arch-read-title arch-read-desc" viewBox="0 0 740 340" width="740" height="340">
+<title id="arch-read-title">Read path sequence</title>
+<desc id="arch-read-desc">Client SUBSCRIBE, session routes to the topic owner, owner records the cut, scans the store, sends SNAPSHOT_BEGIN, ROWS and SNAPSHOT_END, then releases held deltas.</desc>
+<text x="36" y="22" fill="currentColor" font-size="12">Client</text>
+<text x="190" y="22" fill="currentColor" font-size="12">Session</text>
+<text x="360" y="22" fill="currentColor" font-size="12">Topic owner</text>
+<text x="560" y="22" fill="currentColor" font-size="12">Store</text>
+<path d="M50 32 V328 M210 32 V328 M390 32 V328 M580 32 V328" stroke="currentColor" fill="none"/>
+<path d="M50 56 H210" stroke="currentColor"/><text x="78" y="50" fill="currentColor" font-size="11">SUBSCRIBE</text>
+<path d="M210 84 H390" stroke="currentColor"/><text x="230" y="78" fill="currentColor" font-size="11">subscribe_begin</text>
+<path d="M390 112 H580" stroke="currentColor"/><text x="410" y="106" fill="currentColor" font-size="11">cut = committed_offset</text>
+<path d="M390 140 H210" stroke="currentColor"/><text x="230" y="134" fill="currentColor" font-size="11">SNAPSHOT_BEGIN</text>
+<path d="M210 168 H50" stroke="currentColor"/><text x="78" y="162" fill="currentColor" font-size="11">SNAPSHOT_BEGIN</text>
+<path d="M390 196 H580" stroke="currentColor"/><text x="410" y="190" fill="currentColor" font-size="11">scan keys / preimages</text>
+<path d="M390 224 H50" stroke="currentColor"/><text x="78" y="218" fill="currentColor" font-size="11">ROWS</text>
+<path d="M390 252 H50" stroke="currentColor"/><text x="78" y="246" fill="currentColor" font-size="11">SNAPSHOT_END</text>
+<path d="M580 280 H390" stroke="currentColor"/><text x="410" y="274" fill="currentColor" font-size="11">later write held</text>
+<path d="M390 308 H50" stroke="currentColor"/><text x="78" y="302" fill="currentColor" font-size="11">UPSERT / REMOVE</text>
 </svg>
-<figcaption>Snapshot-then-delta: the image is the store at the cut, then every later change in order.</figcaption>
+<figcaption>Snapshot-then-delta: the image is the store at the cut, then every later change in order. Source: <code>crates/volts-broker/src/engine.rs</code>.</figcaption>
 </figure>
 <h2 id="arch-journal">Journal, checkpoints, compaction<a class="anchor" href="#architecture-detail/arch-journal">#</a></h2>
 <div class="tablewrap"><table><thead><tr><th>Field</th><th>Bytes</th><th>Source</th></tr></thead><tbody>
@@ -9614,12 +9991,34 @@ node scripts/check-api-docs.mjs</code></pre></div>
 </tbody></table></div>
 <p>Source: <code>crates/volts-protocol/src/binary.rs</code>. Payload starts at byte 44 when the extension length is zero. The live examples use JSON.</p>
 <h2 id="arch-replication">Replication and failover<a class="anchor" href="#architecture-detail/arch-replication">#</a></h2>
+<figure class="arch-diagram">
+<svg role="img" aria-labelledby="arch-repl-title arch-repl-desc" viewBox="0 0 760 360" width="760" height="360">
+<title id="arch-repl-title">Replication failover sequence</title>
+<desc id="arch-repl-desc">Replica receives REPL_ENTRIES, primary fails, operator promotes the replica, replica persists a new epoch and sends REPL_FENCE, clients reconnect.</desc>
+<text x="28" y="22" fill="currentColor" font-size="12">Primary</text>
+<text x="190" y="22" fill="currentColor" font-size="12">Replica(s)</text>
+<text x="340" y="22" fill="currentColor" font-size="12">Fence/lease authority</text>
+<text x="600" y="22" fill="currentColor" font-size="12">Client</text>
+<path d="M50 32 V348 M220 32 V348 M430 32 V348 M620 32 V348" stroke="currentColor" fill="none"/>
+<path d="M220 56 H50" stroke="currentColor"/><text x="70" y="50" fill="currentColor" font-size="11">REPL_FROM</text>
+<path d="M50 84 H220" stroke="currentColor"/><text x="70" y="78" fill="currentColor" font-size="11">REPL_ENTRIES</text>
+<path d="M220 112 H248 V124 H220" stroke="currentColor"/><text x="252" y="122" fill="currentColor" font-size="11">append replica WAL</text>
+<path d="M50 148 H58" stroke="currentColor"/><text x="64" y="152" fill="currentColor" font-size="11">primary unreachable</text>
+<path d="M220 180 H248 V192 H220" stroke="currentColor"/><text x="228" y="190" fill="currentColor" font-size="11">POST promote</text>
+<path d="M220 216 H430" stroke="currentColor"/><text x="250" y="210" fill="currentColor" font-size="11">persist epoch + 1</text>
+<path d="M220 244 H50" stroke="currentColor"/><text x="70" y="238" fill="currentColor" font-size="11">REPL_FENCE</text>
+<path d="M50 272 H430" stroke="currentColor"/><text x="70" y="266" fill="currentColor" font-size="11">persist fence; writes return NOT_LEADER</text>
+<path d="M620 304 H220" stroke="currentColor"/><text x="250" y="298" fill="currentColor" font-size="11">HELLO with highest epoch</text>
+<path d="M220 332 H620" stroke="currentColor"/><text x="250" y="326" fill="currentColor" font-size="11">WELCOME from new leader</text>
+</svg>
+<figcaption>Live replica failover uses <code>crates/volts-broker/src/replication.rs</code>. The fence/lease authority lane is the persisted <code>replication_epoch.json</code> record, not a separate process. Frames and routes: <code>REPL_FROM</code>, <code>REPL_ENTRIES</code>, <code>POST /admin/v1/replication/promote</code>, <code>REPL_FENCE</code>. <code>crates/volts-raft</code> is the separate <code>--cluster-dir</code> simulation, not this shipping path.</figcaption>
+</figure>
 <ol>
 <li>Start the primary with <code>--data-dir</code>.</li>
-<li>Start the replica with <code>--replicate-from</code> pointing at the primary admin endpoint.</li>
-<li>Read <code>GET /admin/v1/replication</code> and compare offsets.</li>
-<li>Fence the former writer with <code>POST /admin/v1/replication/fence</code>.</li>
-<li>Promote with <code>POST /admin/v1/replication/promote</code>.</li>
+<li>Start the replica with <code>--replicate-from</code> pointing at the primary admin endpoint. The replica opens the admin WebSocket and sends <code>REPL_FROM</code>.</li>
+<li>The primary streams <code>REPL_ENTRIES</code>. Read <code>GET /admin/v1/replication</code> and compare offsets.</li>
+<li>Promote the replica with <code>POST /admin/v1/replication/promote</code>. Promotion persists <code>epoch + 1</code> in <code>replication_epoch.json</code> before the replica accepts writes.</li>
+<li>The promoted replica delivers <code>REPL_FENCE</code> to the former primary. <code>POST /admin/v1/replication/fence</code> applies the same fence on a broker that receives it.</li>
 </ol>
 <div class="tablewrap"><table><thead><tr><th>Failure</th><th>Result</th></tr></thead><tbody>
 <tr><td>Async replica lag</td><td>Acknowledged writes may be missing after promotion</td></tr>
@@ -9652,6 +10051,15 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <h2 id="arch-recovery">Recovery<a class="anchor" href="#architecture-detail/arch-recovery">#</a></h2>
 <p>Volatile state is lost on restart. Journaled recovery loads a checkpoint and replays the contiguous committed prefix. A subscriber resumes from generation and offset while history remains.</p></div><div class="pager"><a href="#read-path"><small>← Previous</small>Read and subscription path</a><a href="#guarantees"><small>Next →</small>Guarantees and limits</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#architecture-detail/arch-system">System diagram</a><a href="#architecture-detail/arch-threading">Threading and runtime</a><a href="#architecture-detail/arch-write">Write path</a><a href="#architecture-detail/arch-read">Read and subscription path</a><a href="#architecture-detail/arch-journal">Journal, checkpoints, compaction</a><a href="#architecture-detail/arch-wire">Wire framing</a><a href="#architecture-detail/arch-replication">Replication and failover</a><a href="#architecture-detail/arch-backpressure">Backpressure</a><a href="#architecture-detail/arch-memory">Memory profiles</a><a href="#architecture-detail/arch-guarantees">Guarantees and limits</a><a href="#architecture-detail/arch-recovery">Recovery</a><hr/><a href="#architecture">System map →</a></aside></section>
 
+
+
+
+
+
+
+
+
+
 <section class="page articlepage" data-key="guarantees" hidden="" id="page-guarantees"><article><div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reliability <span>/</span> 09</div><h1 tabindex="-1">Guarantees and limits</h1><div class="prose"><p class="lead">This matrix lists documented contracts, observed local results, and features that remain opt-in.</p>
 <div class="tablewrap" tabindex="0"><table><thead><tr><th scope="col">Question</th><th scope="col">Documented contract</th><th scope="col">Observed in tests</th><th scope="col">Notes</th></tr></thead><tbody>
 <tr><td>Can an acknowledged write be lost?</td><td><code>ACK.level</code> and <code>achieved</code> distinguish <code>APPLIED</code>, <code>WRITTEN</code>, and <code>DURABLE</code>.</td><td><a href="#durability">Controlled restart exercise</a> compares receipts with recovered rows.</td><td><code>APPLIED</code> does not prove disk sync. See <a href="#performance">benchmark boundaries</a>.</td></tr>
@@ -9678,6 +10086,15 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <li><strong>Packaging.</strong> Isolated npm and Python installs passed on Windows and Linux, including a runtime inventory for those consumers. Isolated Linux consumers for Rust, Go, C, C++, the CLI, Java and .NET also passed. Publisher signatures, dependency inventories beyond npm and Python, registry publication and the remaining platform matrix remain open. T04-1 is still unchecked.</li>
 </ul>
 <p>Use this matrix with the <a href="#architecture">architecture traces</a>, <a href="#examples">SDK examples</a>, and operator guides. When a cell reads <strong>Not documented</strong>, plan an isolated measurement before relying on the behavior.</p></div><div class="pager"><a href="#architecture-detail"><small>← Previous</small>Architecture deep dive</a><a href="#recovery"><small>Next →</small>Storage and recovery</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#guarantees/guarantees-opt-in">Opt-in features and open qualification</a><hr/><a href="#architecture">System map →</a></aside></section>
+
+
+
+
+
+
+
+
+
 
 
 <section class="page articlepage" data-key="recovery" hidden="" id="page-recovery"><article><div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reliability <span>/</span> 10</div><h1 tabindex="-1">Storage and recovery</h1><div class="prose"><p class="lead">Restart recovery, subscriber reconnect and replica promotion use different positions.</p>
@@ -9709,9 +10126,27 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <blockquote><p>The two-node replication path has no majority vote. The separate file-lock election harness coordinates leadership without shipping data. Automatic promotion is disabled by default. See <a href="#clustering">Replication and failover</a> for the isolated two-process exercise.</p></blockquote></div><div class="pager"><a href="#guarantees"><small>← Previous</small>Guarantees and limits</a><a href="#configuration"><small>Next →</small>Configure the broker</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#recovery/recovery-positions">Which position matters?</a><a href="#recovery/recovery-journal">What reaches durable storage</a><a href="#recovery/recovery-restart">Rebuild a topic after restart</a><a href="#recovery/recovery-bridge">Bridge a gap between disk and memory</a><a href="#recovery/recovery-failover">When another broker takes over</a><hr/><a href="#architecture">System map →</a></aside></section>
 
 
+
+
+
+
+
+
+
+
+
 <section class="page articlepage" data-key="configuration" hidden="" id="page-configuration"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Operate Volts <span>/</span> 28</div>
 <h1 tabindex="-1">Configure the broker</h1>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100</code></pre></div>
 <div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100</code></pre></div>
 <div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100</code></pre></div>
 <div class="prose"><p class="lead">Set bind addresses, storage mode and readiness checks.</p>
@@ -9979,9 +10414,45 @@ target/release/volts_stress_bench --broker target/release/volts-broker \
 <div class="pager"><a href="#recovery"><small>← Previous</small>Storage and recovery</a><a href="#monitoring"><small>Next →</small>Health and metrics</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#configuration/configuration-start-from-the-volts-workspace">Start from the Volts workspace</a><a href="#configuration/configuration-choose-a-launch-mode">Choose a launch mode</a><a href="#configuration/configuration-resolve-overrides">Resolve overrides</a><a href="#configuration/hardware">Tune for your hardware</a><a href="#configuration/configuration-size-memory-by-workload">Size memory by workload</a><a href="#configuration/configuration-check-the-listener-boundaries">Check the listener boundaries</a><hr/><a href="#architecture">System map →</a></aside></section>
 
 
+
+
+
+
+
+
+
+
+
 <section class="page articlepage" data-key="monitoring" hidden="" id="page-monitoring"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Operate Volts <span>/</span> 29</div>
 <h1 tabindex="-1">Health and metrics</h1>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS http://127.0.0.1:9100/healthz
+curl -fsS http://127.0.0.1:9100/readyz
+curl -fsS http://127.0.0.1:9100/metrics</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS http://127.0.0.1:9100/healthz
+curl -fsS http://127.0.0.1:9100/readyz
+curl -fsS http://127.0.0.1:9100/metrics</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS http://127.0.0.1:9100/healthz
+curl -fsS http://127.0.0.1:9100/readyz
+curl -fsS http://127.0.0.1:9100/metrics</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS http://127.0.0.1:9100/healthz
+curl -fsS http://127.0.0.1:9100/readyz
+curl -fsS http://127.0.0.1:9100/metrics</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS http://127.0.0.1:9100/healthz
+curl -fsS http://127.0.0.1:9100/readyz
+curl -fsS http://127.0.0.1:9100/metrics</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS http://127.0.0.1:9100/healthz
+curl -fsS http://127.0.0.1:9100/readyz
+curl -fsS http://127.0.0.1:9100/metrics</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS http://127.0.0.1:9100/healthz
+curl -fsS http://127.0.0.1:9100/readyz
+curl -fsS http://127.0.0.1:9100/metrics</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS http://127.0.0.1:9100/healthz
+curl -fsS http://127.0.0.1:9100/readyz
+curl -fsS http://127.0.0.1:9100/metrics</code></pre></div>
+<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS http://127.0.0.1:9100/healthz
+curl -fsS http://127.0.0.1:9100/readyz
+curl -fsS http://127.0.0.1:9100/metrics</code></pre></div>
 <div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>curl -fsS http://127.0.0.1:9100/healthz
 curl -fsS http://127.0.0.1:9100/readyz
 curl -fsS http://127.0.0.1:9100/metrics</code></pre></div>
@@ -10162,6 +10633,15 @@ jq<span class="w"> </span>-n<span class="w"> </span>--argjson<span class="w"> </
 <div class="pager"><a href="#configuration"><small>← Previous</small>Configure the broker</a><a href="#incidents"><small>Next →</small>Troubleshoot</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#monitoring/monitoring-separate-liveness-from-readiness">Separate liveness from readiness</a><a href="#monitoring/monitoring-trace-a-message-without-changing-state">Trace a message without changing state</a><a href="#monitoring/monitoring-inspect-a-bounded-sample">Inspect a bounded sample</a><a href="#monitoring/monitoring-measure-activity-over-time">Measure activity over time</a><a href="#monitoring/monitoring-use-the-right-operator-view">Use the right operator view</a><hr/><a href="#architecture">System map →</a></aside></section>
 
 
+
+
+
+
+
+
+
+
+
 <section class="page articlepage" data-key="incidents" hidden="" id="page-incidents"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Operate Volts <span>/</span> 30</div>
 <h1 tabindex="-1">Troubleshoot</h1>
@@ -10340,6 +10820,15 @@ curl<span class="w"> </span>-fsSG<span class="w"> </span><span class="s2">"</spa
 <div class="pager"><a href="#monitoring"><small>← Previous</small>Health and metrics</a><a href="#console"><small>Next →</small>Operations console</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#incidents/incidents-capture-evidence-before-restarting">Capture evidence before restarting</a><a href="#incidents/incidents-the-process-will-not-start">The process will not start</a><a href="#incidents/incidents-a-client-connects-but-sees-nothing">A client connects but sees nothing</a><a href="#incidents/incidents-a-subscriber-falls-behind">A subscriber falls behind</a><a href="#incidents/incidents-recovery-and-write-errors">Recovery and write errors</a><a href="#incidents/incidents-read-a-recovery-report-correctly">Read a recovery report correctly</a><a href="#incidents/incidents-shut-down-and-return-to-service">Shut down and return to service</a><hr/><a href="#architecture">System map →</a></aside></section>
 
 
+
+
+
+
+
+
+
+
+
 <section class="page articlepage" data-key="console" hidden="" id="page-console"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Operate Volts <span>/</span> 26</div>
 <h1 tabindex="-1">Operations console</h1>
@@ -10505,6 +10994,15 @@ curl<span class="w"> </span>-fsS<span class="w"> </span>http://127.0.0.1:8080/ad
 <div class="pager"><a href="#incidents"><small>← Previous</small>Troubleshoot</a><a href="#screens"><small>Next →</small>Console screenshots</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#console/console-start-the-local-console">Start the local console</a><a href="#console/console-find-one-test-reading">Find one test reading</a><a href="#console/console-compare-two-different-filters">Compare two different filters</a><a href="#console/console-pause-without-losing-your-place">Pause without losing your place</a><a href="#console/console-put-activity-on-the-tape">Put activity on the tape</a><a href="#console/console-choose-the-right-panel">Choose the right panel</a><a href="#console/console-shortcuts-and-connection-settings">Shortcuts and connection settings</a><hr/><a href="#architecture">System map →</a></aside></section>
 
 
+
+
+
+
+
+
+
+
+
 <section class="page articlepage" data-key="screens" hidden="" id="page-screens"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Operate Volts <span>/</span> 27</div>
 <h1 tabindex="-1">Console screenshots</h1>
@@ -10631,6 +11129,15 @@ try {
 <div class="pager"><a href="#console"><small>← Previous</small>Operations console</a><a href="#performance"><small>Next →</small>Performance</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#screens/screens-overview">Overview</a><a href="#screens/screens-stream">Live Stream &amp; SOW</a><a href="#screens/screens-state">Topics &amp; SOW</a><a href="#screens/screens-sql">SQL Studio</a><a href="#screens/screens-joins">Views &amp; Joins</a><a href="#screens/screens-subscribers">Subscribers</a><a href="#screens/screens-metrics">Metrics &amp; Telemetry</a><a href="#screens/screens-health">Broker Health</a><a href="#screens/screens-recreate">Run the console demonstration</a><hr/><a href="#architecture">System map →</a></aside></section>
 
 
+
+
+
+
+
+
+
+
+
 <section class="page articlepage" data-key="performance" hidden="" id="page-performance"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Performance <span>/</span> 24</div>
 <h1 tabindex="-1">Performance</h1>
@@ -10706,6 +11213,15 @@ try {
 <div class="pager"><a href="#screens"><small>← Previous</small>Console screenshots</a><a href="#roadmap"><small>Next →</small>Roadmap</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#performance/scaling">Subscriber scaling</a><a href="#performance/scorecard">WSL2 scorecard · 30 Dec 2026</a><a href="#performance/performance-paired">v0.1.4 paired comparison · 31 Dec 2026</a><a href="#performance/performance-inflight-archive">Archived publisher window sweep (23 Dec 2026)</a><a href="#performance/performance-window">How the in-flight limit changed delivery</a><a href="#performance/performance-wait">When to send the next request</a><a href="#performance/performance-method">What the test measured</a><a href="#performance/performance-catalogue">Benchmark catalog</a><a href="#performance/performance-verify">Check the results</a><hr/><a href="#architecture">System map →</a></aside></section>
 
 
+
+
+
+
+
+
+
+
+
 <section class="page articlepage" data-key="roadmap" hidden="" id="page-roadmap"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Roadmap <span>/</span> 25</div>
 <h1 tabindex="-1">Roadmap</h1>
@@ -10746,6 +11262,15 @@ try {
 <p>Four of five Stretch goals passed on this desktop. The latency goal requires both reader counts. The journaled test used WRITTEN receipts with background sync. A strict DURABLE receipt waits for local sync and needs its own throughput test.</p><p><a href="#performance/scaling">Subscriber scaling</a> · <a href="#configuration/hardware">Hardware settings</a></p>
 <blockquote><p>Use these targets to compare benchmark runs. Measure your production workload on its deployment hardware before committing to a service level.</p></blockquote></div>
 <div class="pager"><a href="#performance"><small>← Previous</small>Performance</a><a href="#changelog"><small>Next →</small>Changelog</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#roadmap/roadmap-cadence">Release cadence</a><a href="#roadmap/roadmap-shipped">Shipped releases (v0.1.0 – v0.1.4)</a><a href="#roadmap/roadmap-upcoming">Upcoming weekly releases (v0.1.5 → v0.2.0)</a><hr/><a href="#architecture">System map →</a></aside></section>
+
+
+
+
+
+
+
+
+
 
 
 <section class="page articlepage" data-key="changelog" hidden="" id="page-changelog"><article><div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reference</div><h1 tabindex="-1">Changelog</h1><div class="prose"><p class="lead">Release notes for Volts, starting with v0.1.4.</p>
@@ -10837,6 +11362,15 @@ No 24-hour soak was run.
 
 Follow [upgrade and rollback](https://github.com/etaubman/volts/blob/main/docs/runbooks/upgrade-rollback.md). Rehearse on a copy of the data directory. After the first transaction, keep a v0.1.4 or later reader with that directory.
 </pre></div><div class="pager"><a href="#roadmap"><small>← Previous</small>Roadmap</a><a href="#about"><small>Next →</small>About this guide</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#changelog">Changelog</a></aside></section>
+
+
+
+
+
+
+
+
+
 
 <section class="page articlepage" data-key="about" hidden="" id="page-about"><article><div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reference <span>/</span> 35</div><h1 tabindex="-1">About this guide</h1><div class="prose"><p class="lead">Developer documentation for Volts JSON v1 and broker operation.</p>
 
@@ -11131,6 +11665,15 @@ DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 </pre></details></div><div class="pager"><a href="#changelog"><small>← Previous</small>Changelog</a><a href="#home"><small>Next →</small>Install and run</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#about/about-use">How to use the guide</a><a href="#about/about-scope">Version and verification</a><a href="#about/about-license">Project license</a><a href="#about/about-type">Typography and credits</a><hr/><a href="#architecture">System map →</a></aside></section>
+
+
+
+
+
+
+
+
+
 
 <footer>Volts · Developer guide <span>JSON v1 · Volts</span></footer></main>
 <dialog aria-label="Guide search" id="find"><div class="qline"><input aria-label="Search text" autocomplete="off" id="q" placeholder="Search topics, code or error messages…" type="search"/><button class="dismiss">Esc</button></div><div id="results"></div><div class="hint">↑ ↓ Navigate   ·   Enter to open</div></dialog>

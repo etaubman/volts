@@ -57,6 +57,8 @@
 
 > Volts is a Rust broker for keyed documents, filtered snapshots and live change streams.
 
+The Volts source code is available under the [MIT License](https://volts.ethantaubman.com/LICENSE.txt).
+
 # Install and run
 
 Install and run
@@ -144,6 +146,51 @@ Contents
 Guide / Get started / 02
 
 Start a local broker
+
+ShellCopy
+git clone https://github.com/etaubman/volts.git
+cd volts
+cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100
+
+ShellCopy
+git clone https://github.com/etaubman/volts.git
+cd volts
+cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100
+
+ShellCopy
+git clone https://github.com/etaubman/volts.git
+cd volts
+cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100
+
+ShellCopy
+git clone https://github.com/etaubman/volts.git
+cd volts
+cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100
+
+ShellCopy
+git clone https://github.com/etaubman/volts.git
+cd volts
+cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100
+
+ShellCopy
+git clone https://github.com/etaubman/volts.git
+cd volts
+cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100
+
+ShellCopy
+git clone https://github.com/etaubman/volts.git
+cd volts
+cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100
+
+ShellCopy
+git clone https://github.com/etaubman/volts.git
+cd volts
+cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100
+
+ShellCopy
+git clone https://github.com/etaubman/volts.git
+cd volts
+cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100
 
 ShellCopy
 git clone https://github.com/etaubman/volts.git
@@ -246,6 +293,33 @@ Choose your starting point1. Check the toolchain2. Start the server3. Verify bot
 Guide / Get started / 03
 
 Publish and subscribe
+
+ShellCopy
+VOLTS_WS_URL=ws://127.0.0.1:9000/v1/ws ./examples/javascript/run.sh
+
+ShellCopy
+VOLTS_WS_URL=ws://127.0.0.1:9000/v1/ws ./examples/javascript/run.sh
+
+ShellCopy
+VOLTS_WS_URL=ws://127.0.0.1:9000/v1/ws ./examples/javascript/run.sh
+
+ShellCopy
+VOLTS_WS_URL=ws://127.0.0.1:9000/v1/ws ./examples/javascript/run.sh
+
+ShellCopy
+VOLTS_WS_URL=ws://127.0.0.1:9000/v1/ws ./examples/javascript/run.sh
+
+ShellCopy
+VOLTS_WS_URL=ws://127.0.0.1:9000/v1/ws ./examples/javascript/run.sh
+
+ShellCopy
+VOLTS_WS_URL=ws://127.0.0.1:9000/v1/ws ./examples/javascript/run.sh
+
+ShellCopy
+VOLTS_WS_URL=ws://127.0.0.1:9000/v1/ws ./examples/javascript/run.sh
+
+ShellCopy
+VOLTS_WS_URL=ws://127.0.0.1:9000/v1/ws ./examples/javascript/run.sh
 
 ShellCopy
 VOLTS_WS_URL=ws://127.0.0.1:9000/v1/ws ./examples/javascript/run.sh
@@ -621,21 +695,11 @@ Guide / Use cases
 
 Use cases
 
-ShellCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100
-
 Each page is a deployment pattern with real flags, client calls and limits.
 
 Patterns#
 
-Live grid UI — A browser grid needs the current rows, then later changes, including when a slow tab cannot apply every intermediate value.
-Inter-host state sync — A second host needs the same keyed documents and a rehearsed promotion path.
-Shared-state cache — Services need the current document for a key and a stream of later changes, without a separate cache plus pub/sub pair.
-Dashboards and metrics — A dashboard needs the latest reading per device and a live update stream.
-Work queue and jobs — One worker should claim a job, finish it, and acknowledge the lease.
-Config and feature flags — Processes need the current flag document and a live update when it changes.
-Event replay and audit — An auditor needs changes after a saved offset, or a new snapshot if history expired.
-Collaborative app state — Several clients edit the same keyed documents and need the current value plus later changes.
+Live grid UIA browser grid needs the current rows, then later changes, including when a slow tab cannot apply every intermediate value.Inter-host state syncA second host needs the same keyed documents and a rehearsed promotion path.Shared-state cacheServices need the current document for a key and a stream of later changes, without a separate cache plus pub/sub pair.Dashboards and metricsA dashboard needs the latest reading per device and a live update stream.Work queue and jobsOne worker should claim a job, finish it, and acknowledge the lease.Config and feature flagsProcesses need the current flag document and a live update when it changes.Event replay and auditAn auditor needs changes after a saved offset, or a new snapshot if history expired.Collaborative app stateSeveral clients edit the same keyed documents and need the current value plus later changes.
 
 ← PreviousInstall and runNext →Install and run
 
@@ -659,7 +723,7 @@ A browser grid needs the current rows, then later changes, including when a slow
 
 Deployment#
 
-live-gridBrowsers subscribe with a filter. The broker sends a snapshot, then deltas. Slow tabs can conflate by key.Browser gridJSON WebSocket /v1/wsTopic owner + snapshot cutOptional replicaBrowsers subscribe with a filter. The broker sends a snapshot, then deltas. Slow tabs can conflate by key.
+live-gridPublishers write keyed rows. Each browser opens a filtered subscription, receives a snapshot, then deltas. A slow tab can conflate by key.PublisherPublisherBroker topic gridBrowser A filterBrowser B filterSlow tab conflatePUBLISHPUBLISHsnapshot + deltasdeltasconflatedPublishers write keyed rows. Each browser opens a filtered subscription, receives a snapshot, then deltas. A slow tab can conflate by key.
 Topic and key design#
 
 TopicKeyDocument
@@ -713,7 +777,7 @@ A second host needs the same keyed documents and a rehearsed promotion path.
 
 Deployment#
 
-replicationPrimary journal ships to a replica. Promotion requires fencing the former writer.Primary --data-dirReplica --replicate-fromAdmin promote / fencePrimary journal ships to a replica. Promotion requires fencing the former writer.
+replicationHost A runs the primary and its journal. Host B runs the replica. The replication link ships committed entries. Promotion fences the former writer.Host A / region AHost B / region BClientsPrimaryJournal AReplicaReadersJournal BPUBLISHappendREPL_ENTRIESappendsnapshotHost A runs the primary and its journal. Host B runs the replica. The replication link ships committed entries. Promotion fences the former writer.
 Topic and key design#
 
 Replicate the same topic names and keys. Save generation and offset on each reader.
@@ -768,7 +832,7 @@ Services need the current document for a key and a stream of later changes, with
 
 Deployment#
 
-cacheServices publish and subscribe on one broker. Latest document per key is the cache.Service A publishVolts topicService B snapshot + liveServices publish and subscribe on one broker. Latest document per key is the cache.
+cacheServices publish the current document for a key. Other services snapshot the topic and then apply live changes.Service AService CBroker topicService BService DPUBLISHPUBLISHsnapshot + liveGET / subscribeServices publish the current document for a key. Other services snapshot the topic and then apply live changes.
 Topic and key design#
 
 One topic per entity type. Key is the entity id. Document is the current state.
@@ -821,7 +885,7 @@ A dashboard needs the latest reading per device and a live update stream.
 
 Deployment#
 
-dashboardsDevices or collectors publish keyed readings. Dashboards subscribe with filters.Collector publishTopic metricsDashboard snapshot + liveAdmin /metricsDevices or collectors publish keyed readings. Dashboards subscribe with filters.
+dashboardsMany producers publish into one metrics topic. Many browser dashboards subscribe with filters. Operators can also read admin /metrics.Device 1Device 2CollectorTopic metricsDashboard 1Dashboard 2Admin /metricsPUBLISHPUBLISHPUBLISHfiltered snapshotdeltasGET /metricsMany producers publish into one metrics topic. Many browser dashboards subscribe with filters. Operators can also read admin /metrics.
 Topic and key design#
 
 Topic metrics or sensors. Key is device id. Fields are the latest sample.
@@ -873,7 +937,7 @@ One worker should claim a job, finish it, and acknowledge the lease.
 
 Deployment#
 
-queuesNamed queues use ENQUEUE, CLAIM, COMPLETE. In-process WorkQueue is a separate library.Producer ENQUEUENamed queue --work-queuesWorker CLAIM / COMPLETENamed queues use ENQUEUE, CLAIM, COMPLETE. In-process WorkQueue is a separate library.
+queuesA producer sends ENQUEUE. The broker stores the job in the named queue and journal. A worker CLAIMs a lease and later COMPLETE or RELEASE.ProducerWorker BNamed queue + journalWorker AAdmin /queuesENQUEUECLAIM leaseCOMPLETECLAIMcountersA producer sends ENQUEUE. The broker stores the job in the named queue and journal. A worker CLAIMs a lease and later COMPLETE or RELEASE.
 Topic and key design#
 
 Queue name is declared in the --work-queues file. Job id is unique. Payload is a JSON object.
@@ -925,7 +989,7 @@ Processes need the current flag document and a live update when it changes.
 
 Deployment#
 
-configOperators publish flag documents. Processes subscribe to the config topic.Operator publishTopic configProcess snapshot + liveOperators publish flag documents. Processes subscribe to the config topic.
+configAn operator publishes the current flag document. Processes subscribe to topic config, take a snapshot, then apply later changes. The journal keeps the last document across restart.OperatorTopic configJournalProcess 1Process 2PUBLISHappendsnapshot + livesnapshot + liveAn operator publishes the current flag document. Processes subscribe to topic config, take a snapshot, then apply later changes. The journal keeps the last document across restart.
 Topic and key design#
 
 Topic config. Key is the flag or service name. Document holds the current values.
@@ -973,7 +1037,7 @@ An auditor needs changes after a saved offset, or a new snapshot if history expi
 
 Deployment#
 
-replayJournal retains committed entries. A subscriber resumes after a saved offset while history remains.PublisherJournal --data-dirReplay SUBSCRIBE after offsetJournal retains committed entries. A subscriber resumes after a saved offset while history remains.
+replayPublishers append to the journal. An auditor saves generation and offset, then subscribes after that offset. If history expired, the auditor takes a new snapshot.PublisherBrokerJournalAuditorPUBLISHappendreplay after offsetlive after catch-upPublishers append to the journal. An auditor saves generation and offset, then subscribes after that offset. If history expired, the auditor takes a new snapshot.
 Topic and key design#
 
 Same topic and key as the live system. Save generation and offset with the local view.
@@ -1021,7 +1085,7 @@ Several clients edit the same keyed documents and need the current value plus la
 
 Deployment#
 
-collabEach client publishes a document at a key and subscribes to the topic.Client A publishTopic docsClient B snapshot + liveEach client publishes a document at a key and subscribes to the topic.
+collabEach client publishes a document at a key and subscribes to the same topic. The broker keeps the latest document per key and fans changes to the other clients.Client AClient CTopic docsClient BClient DPUBLISHdeltasPUBLISHdeltasEach client publishes a document at a key and subscribes to the same topic. The broker keeps the latest document per key and fans changes to the other clients.
 Topic and key design#
 
 Topic per document collection. Key is the document id. Use expectedVersion to reject stale writes.
@@ -1122,6 +1186,33 @@ Publish and subscribeQuery with the fluent builderReplay from a saved offsetEnab
 Guide / Messaging / 14
 
 Publish a document
+
+JSONCopy
+{"op":"PUBLISH","rid":"p1","topic":"sensors","key":"S-1048","data":{"status":"ONLINE","value":"0"}}
+
+JSONCopy
+{"op":"PUBLISH","rid":"p1","topic":"sensors","key":"S-1048","data":{"status":"ONLINE","value":"0"}}
+
+JSONCopy
+{"op":"PUBLISH","rid":"p1","topic":"sensors","key":"S-1048","data":{"status":"ONLINE","value":"0"}}
+
+JSONCopy
+{"op":"PUBLISH","rid":"p1","topic":"sensors","key":"S-1048","data":{"status":"ONLINE","value":"0"}}
+
+JSONCopy
+{"op":"PUBLISH","rid":"p1","topic":"sensors","key":"S-1048","data":{"status":"ONLINE","value":"0"}}
+
+JSONCopy
+{"op":"PUBLISH","rid":"p1","topic":"sensors","key":"S-1048","data":{"status":"ONLINE","value":"0"}}
+
+JSONCopy
+{"op":"PUBLISH","rid":"p1","topic":"sensors","key":"S-1048","data":{"status":"ONLINE","value":"0"}}
+
+JSONCopy
+{"op":"PUBLISH","rid":"p1","topic":"sensors","key":"S-1048","data":{"status":"ONLINE","value":"0"}}
+
+JSONCopy
+{"op":"PUBLISH","rid":"p1","topic":"sensors","key":"S-1048","data":{"status":"ONLINE","value":"0"}}
 
 JSONCopy
 {"op":"PUBLISH","rid":"p1","topic":"sensors","key":"S-1048","data":{"status":"ONLINE","value":"0"}}
@@ -1279,6 +1370,33 @@ Publish a full readingKnow which values survive an updateCheck a version before 
 Guide / Messaging / 15
 
 Subscribe with a snapshot
+
+JSONCopy
+{"op":"SUBSCRIBE","rid":"s1","sid":"online","topic":"sensors","mode":"snapshot_live"}
+
+JSONCopy
+{"op":"SUBSCRIBE","rid":"s1","sid":"online","topic":"sensors","mode":"snapshot_live"}
+
+JSONCopy
+{"op":"SUBSCRIBE","rid":"s1","sid":"online","topic":"sensors","mode":"snapshot_live"}
+
+JSONCopy
+{"op":"SUBSCRIBE","rid":"s1","sid":"online","topic":"sensors","mode":"snapshot_live"}
+
+JSONCopy
+{"op":"SUBSCRIBE","rid":"s1","sid":"online","topic":"sensors","mode":"snapshot_live"}
+
+JSONCopy
+{"op":"SUBSCRIBE","rid":"s1","sid":"online","topic":"sensors","mode":"snapshot_live"}
+
+JSONCopy
+{"op":"SUBSCRIBE","rid":"s1","sid":"online","topic":"sensors","mode":"snapshot_live"}
+
+JSONCopy
+{"op":"SUBSCRIBE","rid":"s1","sid":"online","topic":"sensors","mode":"snapshot_live"}
+
+JSONCopy
+{"op":"SUBSCRIBE","rid":"s1","sid":"online","topic":"sensors","mode":"snapshot_live"}
 
 JSONCopy
 {"op":"SUBSCRIBE","rid":"s1","sid":"online","topic":"sensors","mode":"snapshot_live"}
@@ -1494,6 +1612,33 @@ Register an interestAssemble a snapshotUpdate a local replicaDecide how much to 
 Guide / Messaging / 16
 
 Subscribe with a filter
+
+JSONCopy
+{"op":"SUBSCRIBE","rid":"s1","sid":"online","topic":"sensors","mode":"snapshot_live","where":"/status = 'ONLINE'"}
+
+JSONCopy
+{"op":"SUBSCRIBE","rid":"s1","sid":"online","topic":"sensors","mode":"snapshot_live","where":"/status = 'ONLINE'"}
+
+JSONCopy
+{"op":"SUBSCRIBE","rid":"s1","sid":"online","topic":"sensors","mode":"snapshot_live","where":"/status = 'ONLINE'"}
+
+JSONCopy
+{"op":"SUBSCRIBE","rid":"s1","sid":"online","topic":"sensors","mode":"snapshot_live","where":"/status = 'ONLINE'"}
+
+JSONCopy
+{"op":"SUBSCRIBE","rid":"s1","sid":"online","topic":"sensors","mode":"snapshot_live","where":"/status = 'ONLINE'"}
+
+JSONCopy
+{"op":"SUBSCRIBE","rid":"s1","sid":"online","topic":"sensors","mode":"snapshot_live","where":"/status = 'ONLINE'"}
+
+JSONCopy
+{"op":"SUBSCRIBE","rid":"s1","sid":"online","topic":"sensors","mode":"snapshot_live","where":"/status = 'ONLINE'"}
+
+JSONCopy
+{"op":"SUBSCRIBE","rid":"s1","sid":"online","topic":"sensors","mode":"snapshot_live","where":"/status = 'ONLINE'"}
+
+JSONCopy
+{"op":"SUBSCRIBE","rid":"s1","sid":"online","topic":"sensors","mode":"snapshot_live","where":"/status = 'ONLINE'"}
 
 JSONCopy
 {"op":"SUBSCRIBE","rid":"s1","sid":"online","topic":"sensors","mode":"snapshot_live","where":"/status = 'ONLINE'"}
@@ -2125,6 +2270,33 @@ cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data
 ShellCopy
 cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data
 
+ShellCopy
+cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data
+
+ShellCopy
+cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data
+
+ShellCopy
+cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data
+
+ShellCopy
+cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data
+
+ShellCopy
+cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data
+
+ShellCopy
+cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data
+
+ShellCopy
+cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data
+
+ShellCopy
+cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data
+
+ShellCopy
+cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data
+
 Start a journaled broker, publish one row, restart, and compare the recovered document.
 
 Understand the receipt#
@@ -2256,6 +2428,33 @@ Understand the receiptSingle-partition transactionsExercise a durable restartCho
 Guide / Reliability / 13
 
 Replicate and fail over
+
+ShellCopy
+cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./replica --replicate-from ws://127.0.0.1:9100
+
+ShellCopy
+cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./replica --replicate-from ws://127.0.0.1:9100
+
+ShellCopy
+cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./replica --replicate-from ws://127.0.0.1:9100
+
+ShellCopy
+cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./replica --replicate-from ws://127.0.0.1:9100
+
+ShellCopy
+cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./replica --replicate-from ws://127.0.0.1:9100
+
+ShellCopy
+cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./replica --replicate-from ws://127.0.0.1:9100
+
+ShellCopy
+cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./replica --replicate-from ws://127.0.0.1:9100
+
+ShellCopy
+cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./replica --replicate-from ws://127.0.0.1:9100
+
+ShellCopy
+cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./replica --replicate-from ws://127.0.0.1:9100
 
 ShellCopy
 cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./replica --replicate-from ws://127.0.0.1:9100
@@ -2401,6 +2600,33 @@ Choose the correct mechanismLaunch the pairProve the transferDecide when to ackn
 Guide / Developers / 20
 
 Run SDK examples
+
+ShellCopy
+./examples/run rust
+
+ShellCopy
+./examples/run rust
+
+ShellCopy
+./examples/run rust
+
+ShellCopy
+./examples/run rust
+
+ShellCopy
+./examples/run rust
+
+ShellCopy
+./examples/run rust
+
+ShellCopy
+./examples/run rust
+
+ShellCopy
+./examples/run rust
+
+ShellCopy
+./examples/run rust
 
 ShellCopy
 ./examples/run rust
@@ -4904,6 +5130,33 @@ ShellCopy
 ShellCopy
 ./examples/run typescript
 
+ShellCopy
+./examples/run typescript
+
+ShellCopy
+./examples/run typescript
+
+ShellCopy
+./examples/run typescript
+
+ShellCopy
+./examples/run typescript
+
+ShellCopy
+./examples/run typescript
+
+ShellCopy
+./examples/run typescript
+
+ShellCopy
+./examples/run typescript
+
+ShellCopy
+./examples/run typescript
+
+ShellCopy
+./examples/run typescript
+
 Open a TypeScript session, publish one document, and match the live update.
 
 Build the checkout#
@@ -4967,6 +5220,33 @@ Build the checkoutTake a snapshot and observe a changeKeep replies and deliverie
 Guide / Developers / 22
 
 Rust client
+
+ShellCopy
+./examples/run rust
+
+ShellCopy
+./examples/run rust
+
+ShellCopy
+./examples/run rust
+
+ShellCopy
+./examples/run rust
+
+ShellCopy
+./examples/run rust
+
+ShellCopy
+./examples/run rust
+
+ShellCopy
+./examples/run rust
+
+ShellCopy
+./examples/run rust
+
+ShellCopy
+./examples/run rust
 
 ShellCopy
 ./examples/run rust
@@ -13850,6 +14130,33 @@ JSONCopy
 JSONCopy
 {"op":"HELLO","rid":"h1","versions":[1],"client":"docs","capabilities":["snapshot","progress"]}
 
+JSONCopy
+{"op":"HELLO","rid":"h1","versions":[1],"client":"docs","capabilities":["snapshot","progress"]}
+
+JSONCopy
+{"op":"HELLO","rid":"h1","versions":[1],"client":"docs","capabilities":["snapshot","progress"]}
+
+JSONCopy
+{"op":"HELLO","rid":"h1","versions":[1],"client":"docs","capabilities":["snapshot","progress"]}
+
+JSONCopy
+{"op":"HELLO","rid":"h1","versions":[1],"client":"docs","capabilities":["snapshot","progress"]}
+
+JSONCopy
+{"op":"HELLO","rid":"h1","versions":[1],"client":"docs","capabilities":["snapshot","progress"]}
+
+JSONCopy
+{"op":"HELLO","rid":"h1","versions":[1],"client":"docs","capabilities":["snapshot","progress"]}
+
+JSONCopy
+{"op":"HELLO","rid":"h1","versions":[1],"client":"docs","capabilities":["snapshot","progress"]}
+
+JSONCopy
+{"op":"HELLO","rid":"h1","versions":[1],"client":"docs","capabilities":["snapshot","progress"]}
+
+JSONCopy
+{"op":"HELLO","rid":"h1","versions":[1],"client":"docs","capabilities":["snapshot","progress"]}
+
 The JSON listener accepts one UTF-8 object per text frame on flux.json.v1.
 
 Open a session#
@@ -14072,6 +14379,33 @@ Open a sessionClient commandsSubscription optionsRead a complete streamNegotiate
 Guide / Reference / 32
 
 HTTP endpoints
+
+ShellCopy
+curl -fsS http://127.0.0.1:9100/admin/v1/topics
+
+ShellCopy
+curl -fsS http://127.0.0.1:9100/admin/v1/topics
+
+ShellCopy
+curl -fsS http://127.0.0.1:9100/admin/v1/topics
+
+ShellCopy
+curl -fsS http://127.0.0.1:9100/admin/v1/topics
+
+ShellCopy
+curl -fsS http://127.0.0.1:9100/admin/v1/topics
+
+ShellCopy
+curl -fsS http://127.0.0.1:9100/admin/v1/topics
+
+ShellCopy
+curl -fsS http://127.0.0.1:9100/admin/v1/topics
+
+ShellCopy
+curl -fsS http://127.0.0.1:9100/admin/v1/topics
+
+ShellCopy
+curl -fsS http://127.0.0.1:9100/admin/v1/topics
 
 ShellCopy
 curl -fsS http://127.0.0.1:9100/admin/v1/topics
@@ -14841,15 +15175,25 @@ Read and subscription path#
 
 Engine::subscribe_begin records cut = committed_offset(), registers the subscription, and emits SNAPSHOT_BEGIN. Live changes after the cut are held until SNAPSHOT_END. A change to a key the scan has not reached saves the preimage at the cut. Source: crates/volts-broker/src/engine.rs.
 
-Snapshot then delta
-SUBSCRIBE, ACCEPTED, SNAPSHOT_BEGIN, ROWS, SNAPSHOT_END, then live frames.
-SUBSCRIBE → ACCEPTED → SNAPSHOT_BEGIN → ROWS* → SNAPSHOT_END → UPSERT/REMOVE
-cut recorded
-scan keys
-hold later writes
-release deltas
+Read path sequence
+Client SUBSCRIBE, session routes to the topic owner, owner records the cut, scans the store, sends SNAPSHOT_BEGIN, ROWS and SNAPSHOT_END, then releases held deltas.
+Client
+Session
+Topic owner
+Store
 
-Snapshot-then-delta: the image is the store at the cut, then every later change in order.
+SUBSCRIBE
+subscribe_begin
+cut = committed_offset
+SNAPSHOT_BEGIN
+SNAPSHOT_BEGIN
+scan keys / preimages
+ROWS
+SNAPSHOT_END
+later write held
+UPSERT / REMOVE
+
+Snapshot-then-delta: the image is the store at the cut, then every later change in order. Source: crates/volts-broker/src/engine.rs.
 
 Journal, checkpoints, compaction#
 
@@ -14903,15 +15247,35 @@ Source: crates/volts-protocol/src/binary.rs. Payload starts at byte 44 when the 
 
 Replication and failover#
 
+Replication failover sequence
+Replica receives REPL_ENTRIES, primary fails, operator promotes the replica, replica persists a new epoch and sends REPL_FENCE, clients reconnect.
+Primary
+Replica(s)
+Fence/lease authority
+Client
+
+REPL_FROM
+REPL_ENTRIES
+append replica WAL
+primary unreachable
+POST promote
+persist epoch + 1
+REPL_FENCE
+persist fence; writes return NOT_LEADER
+HELLO with highest epoch
+WELCOME from new leader
+
+Live replica failover uses crates/volts-broker/src/replication.rs. The fence/lease authority lane is the persisted replication_epoch.json record, not a separate process. Frames and routes: REPL_FROM, REPL_ENTRIES, POST /admin/v1/replication/promote, REPL_FENCE. crates/volts-raft is the separate --cluster-dir simulation, not this shipping path.
+
 Start the primary with --data-dir.
 
-Start the replica with --replicate-from pointing at the primary admin endpoint.
+Start the replica with --replicate-from pointing at the primary admin endpoint. The replica opens the admin WebSocket and sends REPL_FROM.
 
-Read GET /admin/v1/replication and compare offsets.
+The primary streams REPL_ENTRIES. Read GET /admin/v1/replication and compare offsets.
 
-Fence the former writer with POST /admin/v1/replication/fence.
+Promote the replica with POST /admin/v1/replication/promote. Promotion persists epoch + 1 in replication_epoch.json before the replica accepts writes.
 
-Promote with POST /admin/v1/replication/promote.
+The promoted replica delivers REPL_FENCE to the former primary. POST /admin/v1/replication/fence applies the same fence on a broker that receives it.
 
 FailureResult
 
@@ -15118,6 +15482,33 @@ Which position matters?What reaches durable storageRebuild a topic after restart
 Guide / Operate Volts / 28
 
 Configure the broker
+
+ShellCopy
+cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100
+
+ShellCopy
+cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100
+
+ShellCopy
+cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100
+
+ShellCopy
+cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100
+
+ShellCopy
+cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100
+
+ShellCopy
+cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100
+
+ShellCopy
+cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100
+
+ShellCopy
+cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100
+
+ShellCopy
+cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100
 
 ShellCopy
 cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100
@@ -15402,6 +15793,51 @@ Start from the Volts workspaceChoose a launch modeResolve overridesTune for your
 Guide / Operate Volts / 29
 
 Health and metrics
+
+ShellCopy
+curl -fsS http://127.0.0.1:9100/healthz
+curl -fsS http://127.0.0.1:9100/readyz
+curl -fsS http://127.0.0.1:9100/metrics
+
+ShellCopy
+curl -fsS http://127.0.0.1:9100/healthz
+curl -fsS http://127.0.0.1:9100/readyz
+curl -fsS http://127.0.0.1:9100/metrics
+
+ShellCopy
+curl -fsS http://127.0.0.1:9100/healthz
+curl -fsS http://127.0.0.1:9100/readyz
+curl -fsS http://127.0.0.1:9100/metrics
+
+ShellCopy
+curl -fsS http://127.0.0.1:9100/healthz
+curl -fsS http://127.0.0.1:9100/readyz
+curl -fsS http://127.0.0.1:9100/metrics
+
+ShellCopy
+curl -fsS http://127.0.0.1:9100/healthz
+curl -fsS http://127.0.0.1:9100/readyz
+curl -fsS http://127.0.0.1:9100/metrics
+
+ShellCopy
+curl -fsS http://127.0.0.1:9100/healthz
+curl -fsS http://127.0.0.1:9100/readyz
+curl -fsS http://127.0.0.1:9100/metrics
+
+ShellCopy
+curl -fsS http://127.0.0.1:9100/healthz
+curl -fsS http://127.0.0.1:9100/readyz
+curl -fsS http://127.0.0.1:9100/metrics
+
+ShellCopy
+curl -fsS http://127.0.0.1:9100/healthz
+curl -fsS http://127.0.0.1:9100/readyz
+curl -fsS http://127.0.0.1:9100/metrics
+
+ShellCopy
+curl -fsS http://127.0.0.1:9100/healthz
+curl -fsS http://127.0.0.1:9100/readyz
+curl -fsS http://127.0.0.1:9100/metrics
 
 ShellCopy
 curl -fsS http://127.0.0.1:9100/healthz
@@ -16451,7 +16887,7 @@ Tagged releases are listed on the roadmap. v0.1.4 shipped on 31 Dec 2026. See th
 
 Project license#
 
-Volts, its SDKs, examples and documentation are available under the [MIT License](https://volts.ethantaubman.com/LICENSE.txt). Include the copyright and permission notice when redistributing copies or substantial portions of the software. Third-party dependencies retain their own licenses.
+Volts, its SDKs, examples and documentation are available under the MIT License. Include the copyright and permission notice when redistributing copies or substantial portions of the software. Third-party dependencies retain their own licenses.
 
 Typography and credits#
 The guide uses the Volts artwork, Space Grotesk, Inter and DM Mono. Each typeface has its own notice below.

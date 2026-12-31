@@ -169,7 +169,7 @@ const architecture = `<div class="codebox"><div><span>Shell</span><button class=
 <p class="lead">Implementation facts from this checkout. Numbers cite source constants or recorded tests.</p>
 <h2 id="arch-system">System diagram<a class="anchor" href="#architecture-detail/arch-system">#</a></h2>
 <figure class="arch-diagram">
-<svg role="img" aria-labelledby="arch-system-title arch-system-desc" viewBox="0 0 640 220" width="640" height="220">
+<svg role="img" aria-labelledby="arch-system-title arch-system-desc" viewBox="0 0 640 160" width="640" height="160">
 <title id="arch-system-title">Volts system</title>
 <desc id="arch-system-desc">Clients and the console reach one broker process. Optional journal and replica sit beside that process.</desc>
 <rect x="16" y="20" width="140" height="44" rx="4" fill="none" stroke="currentColor"/>
@@ -216,17 +216,26 @@ const architecture = `<div class="codebox"><div><span>Shell</span><button class=
 <h2 id="arch-read">Read and subscription path<a class="anchor" href="#architecture-detail/arch-read">#</a></h2>
 <p><code>Engine::subscribe_begin</code> records <code>cut = committed_offset()</code>, registers the subscription, and emits <code>SNAPSHOT_BEGIN</code>. Live changes after the cut are held until <code>SNAPSHOT_END</code>. A change to a key the scan has not reached saves the preimage at the cut. Source: <code>crates/volts-broker/src/engine.rs</code>.</p>
 <figure class="arch-diagram">
-<svg role="img" aria-labelledby="arch-read-title arch-read-desc" viewBox="0 0 720 220" width="720" height="220">
-<title id="arch-read-title">Snapshot then delta</title>
-<desc id="arch-read-desc">SUBSCRIBE, ACCEPTED, SNAPSHOT_BEGIN, ROWS, SNAPSHOT_END, then live frames.</desc>
-<text x="30" y="30" fill="currentColor" font-size="12">SUBSCRIBE → ACCEPTED → SNAPSHOT_BEGIN → ROWS* → SNAPSHOT_END → UPSERT/REMOVE</text>
-<rect x="30" y="60" width="150" height="40" rx="4" fill="none" stroke="currentColor"/><text x="105" y="85" text-anchor="middle" fill="currentColor" font-size="12">cut recorded</text>
-<rect x="210" y="60" width="150" height="40" rx="4" fill="none" stroke="currentColor"/><text x="285" y="85" text-anchor="middle" fill="currentColor" font-size="12">scan keys</text>
-<rect x="390" y="60" width="150" height="40" rx="4" fill="none" stroke="currentColor"/><text x="465" y="85" text-anchor="middle" fill="currentColor" font-size="12">hold later writes</text>
-<rect x="540" y="60" width="150" height="40" rx="4" fill="none" stroke="currentColor"/><text x="615" y="85" text-anchor="middle" fill="currentColor" font-size="12">release deltas</text>
-<path d="M180 80 H210 M360 80 H390 M540 80 H540" stroke="currentColor"/>
+<svg role="img" aria-labelledby="arch-read-title arch-read-desc" viewBox="0 0 740 340" width="740" height="340">
+<title id="arch-read-title">Read path sequence</title>
+<desc id="arch-read-desc">Client SUBSCRIBE, session routes to the topic owner, owner records the cut, scans the store, sends SNAPSHOT_BEGIN, ROWS and SNAPSHOT_END, then releases held deltas.</desc>
+<text x="36" y="22" fill="currentColor" font-size="12">Client</text>
+<text x="190" y="22" fill="currentColor" font-size="12">Session</text>
+<text x="360" y="22" fill="currentColor" font-size="12">Topic owner</text>
+<text x="560" y="22" fill="currentColor" font-size="12">Store</text>
+<path d="M50 32 V328 M210 32 V328 M390 32 V328 M580 32 V328" stroke="currentColor" fill="none"/>
+<path d="M50 56 H210" stroke="currentColor"/><text x="78" y="50" fill="currentColor" font-size="11">SUBSCRIBE</text>
+<path d="M210 84 H390" stroke="currentColor"/><text x="230" y="78" fill="currentColor" font-size="11">subscribe_begin</text>
+<path d="M390 112 H580" stroke="currentColor"/><text x="410" y="106" fill="currentColor" font-size="11">cut = committed_offset</text>
+<path d="M390 140 H210" stroke="currentColor"/><text x="230" y="134" fill="currentColor" font-size="11">SNAPSHOT_BEGIN</text>
+<path d="M210 168 H50" stroke="currentColor"/><text x="78" y="162" fill="currentColor" font-size="11">SNAPSHOT_BEGIN</text>
+<path d="M390 196 H580" stroke="currentColor"/><text x="410" y="190" fill="currentColor" font-size="11">scan keys / preimages</text>
+<path d="M390 224 H50" stroke="currentColor"/><text x="78" y="218" fill="currentColor" font-size="11">ROWS</text>
+<path d="M390 252 H50" stroke="currentColor"/><text x="78" y="246" fill="currentColor" font-size="11">SNAPSHOT_END</text>
+<path d="M580 280 H390" stroke="currentColor"/><text x="410" y="274" fill="currentColor" font-size="11">later write held</text>
+<path d="M390 308 H50" stroke="currentColor"/><text x="78" y="302" fill="currentColor" font-size="11">UPSERT / REMOVE</text>
 </svg>
-<figcaption>Snapshot-then-delta: the image is the store at the cut, then every later change in order.</figcaption>
+<figcaption>Snapshot-then-delta: the image is the store at the cut, then every later change in order. Source: <code>crates/volts-broker/src/engine.rs</code>.</figcaption>
 </figure>
 <h2 id="arch-journal">Journal, checkpoints, compaction<a class="anchor" href="#architecture-detail/arch-journal">#</a></h2>
 <div class="tablewrap"><table><thead><tr><th>Field</th><th>Bytes</th><th>Source</th></tr></thead><tbody>
@@ -256,12 +265,34 @@ const architecture = `<div class="codebox"><div><span>Shell</span><button class=
 </tbody></table></div>
 <p>Source: <code>crates/volts-protocol/src/binary.rs</code>. Payload starts at byte 44 when the extension length is zero. The live examples use JSON.</p>
 <h2 id="arch-replication">Replication and failover<a class="anchor" href="#architecture-detail/arch-replication">#</a></h2>
+<figure class="arch-diagram">
+<svg role="img" aria-labelledby="arch-repl-title arch-repl-desc" viewBox="0 0 760 360" width="760" height="360">
+<title id="arch-repl-title">Replication failover sequence</title>
+<desc id="arch-repl-desc">Replica receives REPL_ENTRIES, primary fails, operator promotes the replica, replica persists a new epoch and sends REPL_FENCE, clients reconnect.</desc>
+<text x="28" y="22" fill="currentColor" font-size="12">Primary</text>
+<text x="190" y="22" fill="currentColor" font-size="12">Replica(s)</text>
+<text x="340" y="22" fill="currentColor" font-size="12">Fence/lease authority</text>
+<text x="600" y="22" fill="currentColor" font-size="12">Client</text>
+<path d="M50 32 V348 M220 32 V348 M430 32 V348 M620 32 V348" stroke="currentColor" fill="none"/>
+<path d="M220 56 H50" stroke="currentColor"/><text x="70" y="50" fill="currentColor" font-size="11">REPL_FROM</text>
+<path d="M50 84 H220" stroke="currentColor"/><text x="70" y="78" fill="currentColor" font-size="11">REPL_ENTRIES</text>
+<path d="M220 112 H248 V124 H220" stroke="currentColor"/><text x="252" y="122" fill="currentColor" font-size="11">append replica WAL</text>
+<path d="M50 148 H58" stroke="currentColor"/><text x="64" y="152" fill="currentColor" font-size="11">primary unreachable</text>
+<path d="M220 180 H248 V192 H220" stroke="currentColor"/><text x="228" y="190" fill="currentColor" font-size="11">POST promote</text>
+<path d="M220 216 H430" stroke="currentColor"/><text x="250" y="210" fill="currentColor" font-size="11">persist epoch + 1</text>
+<path d="M220 244 H50" stroke="currentColor"/><text x="70" y="238" fill="currentColor" font-size="11">REPL_FENCE</text>
+<path d="M50 272 H430" stroke="currentColor"/><text x="70" y="266" fill="currentColor" font-size="11">persist fence; writes return NOT_LEADER</text>
+<path d="M620 304 H220" stroke="currentColor"/><text x="250" y="298" fill="currentColor" font-size="11">HELLO with highest epoch</text>
+<path d="M220 332 H620" stroke="currentColor"/><text x="250" y="326" fill="currentColor" font-size="11">WELCOME from new leader</text>
+</svg>
+<figcaption>Live replica failover uses <code>crates/volts-broker/src/replication.rs</code>. The fence/lease authority lane is the persisted <code>replication_epoch.json</code> record, not a separate process. Frames and routes: <code>REPL_FROM</code>, <code>REPL_ENTRIES</code>, <code>POST /admin/v1/replication/promote</code>, <code>REPL_FENCE</code>. <code>crates/volts-raft</code> is the separate <code>--cluster-dir</code> simulation, not this shipping path.</figcaption>
+</figure>
 <ol>
 <li>Start the primary with <code>--data-dir</code>.</li>
-<li>Start the replica with <code>--replicate-from</code> pointing at the primary admin endpoint.</li>
-<li>Read <code>GET /admin/v1/replication</code> and compare offsets.</li>
-<li>Fence the former writer with <code>POST /admin/v1/replication/fence</code>.</li>
-<li>Promote with <code>POST /admin/v1/replication/promote</code>.</li>
+<li>Start the replica with <code>--replicate-from</code> pointing at the primary admin endpoint. The replica opens the admin WebSocket and sends <code>REPL_FROM</code>.</li>
+<li>The primary streams <code>REPL_ENTRIES</code>. Read <code>GET /admin/v1/replication</code> and compare offsets.</li>
+<li>Promote the replica with <code>POST /admin/v1/replication/promote</code>. Promotion persists <code>epoch + 1</code> in <code>replication_epoch.json</code> before the replica accepts writes.</li>
+<li>The promoted replica delivers <code>REPL_FENCE</code> to the former primary. <code>POST /admin/v1/replication/fence</code> applies the same fence on a broker that receives it.</li>
 </ol>
 <div class="tablewrap"><table><thead><tr><th>Failure</th><th>Result</th></tr></thead><tbody>
 <tr><td>Async replica lag</td><td>Acknowledged writes may be missing after promotion</td></tr>

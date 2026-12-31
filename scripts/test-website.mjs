@@ -2,8 +2,10 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { readFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
+import { extname, join } from "node:path";
 
 const drift = spawnSync(process.execPath, ["scripts/check-api-docs.mjs"], {
   cwd: fileURLToPath(new URL("..", import.meta.url)),
@@ -584,7 +586,74 @@ try {
   assert.equal(await page.locator(".trace-point:visible").count(), 7);
   assert.equal(await page.locator("[data-detail]:visible").count(), 9);
   assert.deepEqual(errors, []);
-  console.log(`Verified ${chapters.length} guide pages, ${programs} example sources and commands, seven widths, print, search, filters, theme, playground, screenshots, diagrams, placement commands and benchmark data.`);
+  await page.emulateMedia({ media: "screen" });
+  await page.goto(base + "#use-cases");
+  await page.locator("#page-use-cases").waitFor();
+  const subpath = await page.evaluate(async () => {
+    const css = [...document.styleSheets].some((sheet) => String(sheet.href || "").includes("/guide/css/guide.css"));
+    const nav = document.querySelector('.rail a[data-nav="use-live-grid"]');
+    nav?.click();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const llms = await fetch("llms.txt").then((response) => response.ok);
+    return {
+      css,
+      page: document.body.dataset.page,
+      llms,
+      path: location.pathname,
+    };
+  });
+  assert.equal(subpath.css, true, "stylesheet must resolve under the /guide/ subpath");
+  assert.equal(subpath.page, "use-live-grid");
+  assert.equal(subpath.llms, true, "llms.txt must resolve under the subpath");
+  assert.equal(subpath.path, "/guide/");
+
+  const previewRoot = fileURLToPath(root);
+  const types = { ".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".svg": "image/svg+xml", ".png": "image/png", ".txt": "text/plain", ".json": "application/json", ".csv": "text/csv" };
+  const preview = createServer(async (req, res) => {
+    const url = new URL(req.url ?? "/", "http://127.0.0.1");
+    if (!url.pathname.startsWith("/preview-262/")) {
+      res.writeHead(404).end();
+      return;
+    }
+    const rel = url.pathname.slice("/preview-262/".length) || "index.html";
+    try {
+      const body = await readFile(join(previewRoot, rel));
+      res.writeHead(200, { "content-type": types[extname(rel)] ?? "application/octet-stream" }).end(body);
+    } catch {
+      res.writeHead(404).end();
+    }
+  });
+  await new Promise((resolve) => preview.listen(0, "127.0.0.1", resolve));
+  const previewPort = preview.address().port;
+  const previewPage = await browser.newPage({ serviceWorkers: "block" });
+  try {
+    await previewPage.goto(`http://127.0.0.1:${previewPort}/preview-262/#use-cases`);
+    await previewPage.locator("#page-use-cases").waitFor();
+    const previewState = await previewPage.evaluate(async () => {
+      const css = [...document.styleSheets].some((sheet) => String(sheet.href || "").includes("/preview-262/css/guide.css"));
+      document.querySelector('.rail a[data-nav="use-replication"]')?.click();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const llms = await fetch("llms.txt").then((response) => response.ok);
+      const search = document.querySelector("#search");
+      search?.click();
+      return {
+        css,
+        page: document.body.dataset.page,
+        llms,
+        path: location.pathname,
+        hash: location.hash,
+      };
+    });
+    assert.equal(previewState.css, true, "stylesheet must resolve under /preview-262/");
+    assert.equal(previewState.page, "use-replication");
+    assert.equal(previewState.llms, true, "llms.txt must resolve under /preview-262/");
+    assert.equal(previewState.path, "/preview-262/");
+    assert.match(previewState.hash, /use-replication/);
+  } finally {
+    await previewPage.close();
+    await new Promise((resolve, reject) => preview.close((error) => error ? reject(error) : resolve()));
+  }
+  console.log(`Verified ${chapters.length} guide pages, ${programs} example sources and commands, seven widths, print, search, filters, theme, playground, screenshots, diagrams, placement commands, benchmark data and subpath links.`);
 } finally {
   await browser.close();
 }
