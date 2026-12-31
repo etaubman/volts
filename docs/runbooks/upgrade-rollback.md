@@ -10,6 +10,7 @@
 ## Downgrade
 
 - **Unsupported** if storage `format_version` or cluster metadata V2 would move backward.
+- **Unsupported** as an in-place downgrade after the first transaction. Segment version `65537` requires a transaction-aware reader. Export and restore into a fresh generation, or restore the pre-upgrade backup. See [ADR 0006](../adr/0006-transaction-journal.md).
 - If downgrade is required, restore from a backup taken on the target release (see `recovery.md`).
 
 ## Soak / endurance (P07)

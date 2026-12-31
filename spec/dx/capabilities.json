@@ -1,0 +1,125 @@
+{
+  "status": "Request catalog. Each connection uses only WELCOME.extensions with version 1.",
+  "rootOffer": "dx_extensions_v1",
+  "welcomeField": "extensions",
+  "legacyEchoNotProof": true,
+  "capabilities": {
+    "dx_read_v1": {
+      "version": 1,
+      "requests": [
+        "GET",
+        "GET_MANY",
+        "COUNT",
+        "DESCRIBE_TOPIC"
+      ]
+    },
+    "dx_query_v1": {
+      "version": 1,
+      "requests": [
+        "QUERY",
+        "QUERY_NEXT",
+        "QUERY_CANCEL",
+        "EXPLAIN_QUERY"
+      ]
+    },
+    "dx_live_query_v1": {
+      "version": 1,
+      "requests": [
+        "SUBSCRIBE_QUERY",
+        "MODIFY_QUERY"
+      ]
+    },
+    "dx_query_reset_v1": {
+      "version": 1,
+      "requests": [],
+      "extends": [
+        "MODIFY_QUERY",
+        "MODIFY_VIEWPORT"
+      ]
+    },
+    "dx_rank_updates_v1": {
+      "version": 1,
+      "requests": [],
+      "extends": [
+        "QUERY_DIFF_END"
+      ]
+    },
+    "dx_viewport_v1": {
+      "version": 1,
+      "requests": [
+        "MODIFY_VIEWPORT"
+      ]
+    },
+    "dx_aggregate_v1": {
+      "version": 1,
+      "requests": [
+        "SUBSCRIBE_AGGREGATE"
+      ]
+    },
+    "dx_join_v1": {
+      "version": 1,
+      "requests": [
+        "SUBSCRIBE_JOIN"
+      ]
+    },
+    "dx_window_v1": {
+      "version": 1,
+      "requests": [
+        "SUBSCRIBE_WINDOW"
+      ]
+    },
+    "dx_txn_v1": {
+      "version": 1,
+      "requests": [
+        "TRANSACT"
+      ]
+    },
+    "dx_history_v1": {
+      "version": 1,
+      "requests": [
+        "QUERY_AS_OF"
+      ]
+    },
+    "dx_changefeed_v1": {
+      "version": 1,
+      "requests": [
+        "SUBSCRIBE_CHANGES"
+      ]
+    },
+    "dx_rpc_v1": {
+      "version": 1,
+      "requests": [
+        "REQUEST",
+        "RESPOND",
+        "CANCEL_REQUEST",
+        "SUBSCRIBE_REQUESTS"
+      ]
+    },
+    "dx_queue_v1": {
+      "version": 1,
+      "requests": [
+        "ENQUEUE",
+        "CLAIM",
+        "COMPLETE",
+        "RELEASE",
+        "EXTEND_LEASE"
+      ]
+    },
+    "dx_index_v1": {
+      "version": 1,
+      "requests": [],
+      "extends": [
+        "EXPLAIN_QUERY"
+      ],
+      "operatorOnlyConfig": true
+    },
+    "dx_conditional_insert_v1": {
+      "version": 1,
+      "requests": [],
+      "extends": [
+        "PUBLISH"
+      ],
+      "requires": "ifAbsent:true atomic owner preparation, no legacy fallback"
+    }
+  }
+}

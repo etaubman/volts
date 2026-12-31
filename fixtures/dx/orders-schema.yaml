@@ -1,0 +1,14 @@
+# Proposed manifest, not accepted by current volts-schema until T01.
+manifestVersion: 1
+topic: td.orders
+schemaId: trading.order
+schemaVersion: 1.0.0
+key: orderId
+mode: journaled
+fields:
+  orderId: {type: string, required: true, immutable: true, maxLength: 64}
+  symbol: {type: string, required: true, maxLength: 16}
+  status: {type: enum, values: [WORKING, FILLED, CANCELLED], required: true}
+  leavesQty: {type: uint64, wire: decimal-string, required: true}
+  limitPrice: {type: decimal, precision: 18, scale: 6, wire: decimal-string, nullable: true}
+  eventTime: {type: timestamp-ns, wire: decimal-string}

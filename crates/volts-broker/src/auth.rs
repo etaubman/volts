@@ -242,6 +242,16 @@ impl AuthHub {
         live.check(cred.ok_or(Denial::MissingToken)?)
     }
 
+    /// An unauthenticated dev broker has a single application namespace.
+    pub fn tenant_for(&self, cred: Option<&Credential>) -> Result<String, Denial> {
+        let live = self.live.read();
+        if !live.required() {
+            return Ok(String::new());
+        }
+        live.tenant_for(cred.ok_or(Denial::MissingToken)?)
+            .map(str::to_owned)
+    }
+
     pub fn authorize(
         &self,
         cred: Option<&Credential>,

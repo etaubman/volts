@@ -1,0 +1,11 @@
+{
+  "topic":"td.orders",
+  "generation":"synthetic-fixture-g1",
+  "rows":[
+    {"key":"A","version":"1","data":{"orderId":"A","symbol":"IBM","status":"WORKING","leavesQty":"100","limitPrice":"123.450000"}},
+    {"key":"B","version":"2","data":{"orderId":"B","symbol":"IBM","status":"WORKING","leavesQty":"50","limitPrice":"123.450000"}},
+    {"key":"C","version":"3","data":{"orderId":"C","symbol":"MSFT","status":"WORKING","leavesQty":"9007199254740993","limitPrice":"490.120000"}},
+    {"key":"D","version":"4","data":{"orderId":"D","symbol":"MSFT","status":"FILLED","leavesQty":"0","limitPrice":null}}
+  ],
+  "expected":{"workingKeysSortedQtyDesc":["C","A","B"],"workingCount":"3","workingGroups":{"IBM":{"count":"2","sum":"150"},"MSFT":{"count":"1","sum":"9007199254740993"}}}
+}

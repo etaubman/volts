@@ -1,0 +1,219 @@
+{
+  "invalid": [
+    {
+      "eventTime": "1710000000123456789",
+      "leavesQty": "9007199254740993",
+      "limitPrice": "12.340000",
+      "orderId": "B",
+      "status": "FILLED",
+      "symbol": "A"
+    },
+    {
+      "eventTime": "-0",
+      "leavesQty": "9007199254740993",
+      "limitPrice": "12.340000",
+      "orderId": "A",
+      "status": "FILLED",
+      "symbol": "A"
+    },
+    {
+      "eventTime": "01",
+      "leavesQty": "9007199254740993",
+      "limitPrice": "12.340000",
+      "orderId": "A",
+      "status": "FILLED",
+      "symbol": "A"
+    },
+    {
+      "eventTime": "+3",
+      "leavesQty": "9007199254740993",
+      "limitPrice": "12.340000",
+      "orderId": "A",
+      "status": "FILLED",
+      "symbol": "A"
+    },
+    {
+      "eventTime": 23,
+      "leavesQty": "9007199254740993",
+      "limitPrice": "12.340000",
+      "orderId": "A",
+      "status": "FILLED",
+      "symbol": "A"
+    },
+    {
+      "eventTime": "1710000000123456789",
+      "leavesQty": "-0",
+      "limitPrice": "12.340000",
+      "orderId": "A",
+      "status": "FILLED",
+      "symbol": "A"
+    },
+    {
+      "eventTime": "1710000000123456789",
+      "leavesQty": "01",
+      "limitPrice": "12.340000",
+      "orderId": "A",
+      "status": "FILLED",
+      "symbol": "A"
+    },
+    {
+      "eventTime": "1710000000123456789",
+      "leavesQty": "+3",
+      "limitPrice": "12.340000",
+      "orderId": "A",
+      "status": "FILLED",
+      "symbol": "A"
+    },
+    {
+      "eventTime": "1710000000123456789",
+      "leavesQty": 23,
+      "limitPrice": "12.340000",
+      "orderId": "A",
+      "status": "FILLED",
+      "symbol": "A"
+    },
+    {
+      "eventTime": "1710000000123456789",
+      "leavesQty": "9007199254740993",
+      "limitPrice": "12.1e0",
+      "orderId": "A",
+      "status": "FILLED",
+      "symbol": "A"
+    },
+    {
+      "eventTime": "1710000000123456789",
+      "leavesQty": "9007199254740993",
+      "limitPrice": "-0",
+      "orderId": "A",
+      "status": "FILLED",
+      "symbol": "A"
+    },
+    {
+      "eventTime": "1710000000123456789",
+      "leavesQty": "9007199254740993",
+      "limitPrice": "1.234567890123456789012345678901234567890",
+      "orderId": "A",
+      "status": "FILLED",
+      "symbol": "A"
+    },
+    {
+      "eventTime": "1710000000123456789",
+      "leavesQty": "9007199254740993",
+      "limitPrice": "0.",
+      "orderId": "A",
+      "status": "FILLED",
+      "symbol": "A"
+    },
+    {
+      "eventTime": "18446744073709551616",
+      "leavesQty": "9007199254740993",
+      "limitPrice": "12.340000",
+      "orderId": "A",
+      "status": "FILLED",
+      "symbol": "A"
+    },
+    {
+      "eventTime": "1710000000123456789",
+      "limitPrice": "12.340000",
+      "orderId": "A",
+      "status": "FILLED",
+      "symbol": "A"
+    },
+    {
+      "eventTime": "1710000000123456789",
+      "leavesQty": "18446744073709551616",
+      "limitPrice": "12.340000",
+      "orderId": "A",
+      "status": "FILLED",
+      "symbol": "A"
+    },
+    {
+      "eventTime": "1710000000123456789",
+      "leavesQty": "9007199254740993",
+      "limitPrice": "12e-3",
+      "orderId": "A",
+      "status": "FILLED",
+      "symbol": "A"
+    },
+    {
+      "eventTime": "1710000000123456789",
+      "leavesQty": "9007199254740993",
+      "limitPrice": "12.340000",
+      "status": "FILLED",
+      "symbol": "A"
+    },
+    {
+      "eventTime": "1710000000123456789",
+      "leavesQty": "9007199254740993",
+      "limitPrice": "12.340000",
+      "orderId": 42,
+      "status": "FILLED",
+      "symbol": "A"
+    },
+    {
+      "eventTime": "1710000000123456789",
+      "leavesQty": "9007199254740993",
+      "limitPrice": "12.340000",
+      "orderId": "A",
+      "symbol": "A"
+    },
+    {
+      "eventTime": "1710000000123456789",
+      "leavesQty": "9007199254740993",
+      "limitPrice": "12.340000",
+      "orderId": "A",
+      "status": "?",
+      "symbol": "A"
+    },
+    {
+      "eventTime": "1710000000123456789",
+      "leavesQty": "9007199254740993",
+      "limitPrice": "12.340000",
+      "orderId": "A",
+      "status": "FILLED"
+    },
+    {
+      "eventTime": "1710000000123456789",
+      "leavesQty": "9007199254740993",
+      "limitPrice": "12.340000",
+      "orderId": "A",
+      "status": "FILLED",
+      "symbol": 42
+    }
+  ],
+  "key": "A",
+  "schemaVersion": "1.0.0",
+  "topic": "desk.orders",
+  "valid": [
+    {
+      "eventTime": "1710000000123456789",
+      "leavesQty": "9007199254740993",
+      "limitPrice": "12.340000",
+      "orderId": "A",
+      "status": "FILLED",
+      "symbol": "A"
+    },
+    {
+      "leavesQty": "9007199254740993",
+      "orderId": "A",
+      "status": "FILLED",
+      "symbol": "A"
+    },
+    {
+      "eventTime": "1710000000123456789",
+      "leavesQty": "9007199254740993",
+      "limitPrice": null,
+      "orderId": "A",
+      "status": "FILLED",
+      "symbol": "A"
+    },
+    {
+      "eventTime": "1710000000123456789",
+      "leavesQty": "9007199254740993",
+      "limitPrice": "12.340000",
+      "orderId": "A",
+      "status": "FILLED",
+      "symbol": "\"\n\\V"
+    }
+  ]
+}

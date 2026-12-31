@@ -208,6 +208,7 @@ pub enum JournalError {
 /// Drop attempts a buffered write and discards errors. Call [`Self::sync`]
 /// explicitly when the caller needs to observe a final flush failure.
 pub struct JournalWriter {
+    segment_version: u32,
     dir: PathBuf,
     generation: [u8; 16],
     partition: u32,
@@ -458,11 +459,23 @@ impl JournalWriter {
             truncate(&segment_path, 0)?;
             len = 0;
         }
+        let segment_version = if len == 0 && segment_id > 0 {
+            let prior = dir.join(format!("segment-{:08}.log", segment_id - 1));
+            if prior.is_file() {
+                read_segment_version(&mut File::open(prior)?)?
+            } else {
+                FORMAT_VERSION
+            }
+        } else if len >= 48 {
+            read_segment_version(&mut file)?
+        } else {
+            FORMAT_VERSION
+        };
         let mut next_offset = start_offset + 1;
         if len == 0 {
             let hdr = SegmentHeader {
                 magic: MAGIC_SEGMENT,
-                format_version: FORMAT_VERSION,
+                format_version: segment_version,
                 generation,
                 partition,
                 first_offset: start_offset + 1,
@@ -489,6 +502,7 @@ impl JournalWriter {
             segment_id,
             segment_path,
             file,
+            segment_version,
             segment_bytes,
             next_offset,
             pending_bytes: 0,
@@ -646,6 +660,39 @@ impl JournalWriter {
     /// [`Self::write_buffered`] before another reader needs to see it.
     pub fn append_entry(&mut self, entry: &JournalEntry) -> Result<(), JournalError> {
         self.append_with(entry.offset, |out| serde_json::to_writer(out, entry))
+    }
+
+    /// Append exactly one physical record for a prepared owner transaction.
+    /// This path is synchronous and cannot run alongside a background fsync.
+    pub(crate) fn append_transaction(
+        &mut self,
+        entries: &[JournalEntry],
+    ) -> Result<(), JournalError> {
+        if self.in_flight.is_some() || self.poisoned.is_some() {
+            return Err(JournalError::Other("transaction writer unavailable".into()));
+        }
+        let payload = crate::transaction::encode(entries)?;
+        if entries[0].offset != self.next_offset {
+            return Err(JournalError::Other("transaction offset gap".into()));
+        }
+        let end = entries.last().unwrap().offset;
+        let mut install = || -> Result<(), JournalError> {
+            if self.segment_version != crate::format::TRANSACTION_VERSION {
+                self.segment_version = crate::format::TRANSACTION_VERSION;
+                self.rotate_segment()?;
+                self.file.sync_all()?;
+            }
+            self.append_with(end, |out| {
+                out.extend_from_slice(&payload);
+                Ok(())
+            })?;
+            self.sync()
+        };
+        if let Err(error) = install() {
+            self.fence(error.to_string());
+            return Err(error);
+        }
+        Ok(())
     }
 
     /// Append the [`JournalEntry`] encoding that `encode` writes.
@@ -1103,7 +1150,7 @@ impl JournalWriter {
         }
         let hdr = SegmentHeader {
             magic: MAGIC_SEGMENT,
-            format_version: FORMAT_VERSION,
+            format_version: self.segment_version,
             generation: self.generation,
             partition: self.partition,
             first_offset: self.next_offset,
@@ -1146,6 +1193,10 @@ impl JournalWriter {
         &self.segment_path
     }
 
+    pub(crate) fn require_transaction_reader(&mut self) {
+        self.segment_version = crate::format::TRANSACTION_VERSION;
+    }
+
     /// Start a fresh segment whose first entry is `start + 1` and delete every older one
     /// (installing a snapshot received from a replication primary).
     pub fn restart_at(&mut self, start: u64) -> Result<(), JournalError> {
@@ -1177,6 +1228,16 @@ impl JournalWriter {
     }
 }
 
+fn read_segment_version(file: &mut File) -> Result<u32, JournalError> {
+    Ok(read_segment_header(file)?.format_version)
+}
+fn read_segment_header(file: &mut File) -> Result<SegmentHeader, JournalError> {
+    file.seek(SeekFrom::Start(0))?;
+    let mut header = [0; 48];
+    file.read_exact(&mut header)?;
+    Ok(SegmentHeader::decode(&header)?)
+}
+
 fn segment_header_valid(file: &mut File) -> Result<bool, JournalError> {
     let mut header = [0u8; 48];
     file.seek(SeekFrom::Start(0))?;
@@ -1201,8 +1262,9 @@ fn truncate(path: &Path, len: u64) -> Result<(), JournalError> {
 }
 
 fn scan_segment_last_offset(file: &mut File, path: &Path) -> Result<u64, JournalError> {
-    file.seek(SeekFrom::Start(48))?;
-    let mut last = 0u64;
+    let header = read_segment_header(file)?;
+    let version = header.format_version;
+    let mut last = header.first_offset.saturating_sub(1);
     let mut buf = Vec::new();
     file.read_to_end(&mut buf)?;
     let mut off = 0usize;
@@ -1219,12 +1281,28 @@ fn scan_segment_last_offset(file: &mut File, path: &Path) -> Result<u64, Journal
         }
         let end = off + 4 + len + 4;
         let offset = match unwrap_record(&buf[off..end]) {
+            Ok(payload) if payload.starts_with(crate::transaction::TAG) => {
+                if version != crate::format::TRANSACTION_VERSION {
+                    return Err(FormatError::Version.into());
+                }
+                let records = crate::transaction::members(payload)?;
+                Some(
+                    decode_entry_text(records.last().unwrap())
+                        .ok_or(FormatError::Truncated)?
+                        .0
+                        .offset,
+                )
+            }
             Ok(payload) => peek_offset(payload).or_else(|| {
                 serde_json::from_slice::<JournalEntry>(payload)
                     .ok()
                     .map(|e| e.offset)
             }),
-            Err(FormatError::Checksum) if is_torn_tail(&buf, off, end) => None,
+            Err(FormatError::Checksum)
+                if version == FORMAT_VERSION && is_torn_tail(&buf, off, end) =>
+            {
+                None
+            }
             Err(e) => return Err(e.into()),
         };
         match offset {
@@ -1376,6 +1454,46 @@ pub fn replay_dir_visit(
             }
             let frame = &rest[off..off + 4 + len + 4];
             match unwrap_record(frame) {
+                Ok(payload) if payload.starts_with(crate::transaction::TAG) => {
+                    if hdr.format_version != crate::format::TRANSACTION_VERSION {
+                        return Err(FormatError::Version.into());
+                    }
+                    let entries = crate::transaction::members(payload)?
+                        .into_iter()
+                        .map(|body| decode_entry_text(body).ok_or(FormatError::Truncated))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    let first = entries[0].0.offset;
+                    let last = entries.last().unwrap().0.offset;
+                    if last > min_offset_exclusive {
+                        if reached.checked_add(1) != Some(first)
+                            || store.committed_offset() != reached
+                        {
+                            return Err(JournalError::Other(
+                                "transaction cut is discontinuous".into(),
+                            ));
+                        }
+                        let mut prepared = Vec::with_capacity(entries.len());
+                        for (entry, _) in &entries {
+                            let decision = store
+                                .try_prepare(&entry.mutation)
+                                .ok()
+                                .flatten()
+                                .ok_or_else(|| {
+                                    JournalError::Other("invalid transaction decision".into())
+                                })?;
+                            prepared.push(decision);
+                        }
+                        for ((entry, _), decision) in entries.iter().zip(prepared) {
+                            store.apply_prepared(entry.offset, decision);
+                        }
+                        for (entry, doc) in &entries {
+                            visit(entry, *doc);
+                        }
+                        reached = last;
+                        stats.entries += entries.len() as u64;
+                        stats.last_offset = last;
+                    }
+                }
                 Ok(payload) if peek_offset(payload).is_some_and(|o| o <= min_offset_exclusive) => {}
                 Ok(payload) => match serde_json::from_slice::<JournalEntryRaw>(payload) {
                     Ok(raw) => {
@@ -1398,6 +1516,11 @@ pub fn replay_dir_visit(
                         break;
                     }
                 },
+                Err(FormatError::Checksum)
+                    if hdr.format_version == crate::format::TRANSACTION_VERSION =>
+                {
+                    return Err(FormatError::Checksum.into())
+                }
                 Err(FormatError::Checksum) => {
                     stats.quarantined = true;
                     break;
@@ -1409,6 +1532,12 @@ pub fn replay_dir_visit(
                 Err(e) => return Err(e.into()),
             }
             off += 4 + len + 4;
+        }
+        if hdr.format_version == crate::format::TRANSACTION_VERSION
+            && idx + 1 < segments.len()
+            && off != rest.len()
+        {
+            return Err(FormatError::Truncated.into());
         }
         if idx + 1 == segments.len() && !stats.quarantined && stats.missing_after.is_none() {
             resume = Some(WalResume {
@@ -1918,6 +2047,31 @@ fn scan_wal_buffer(
             });
         };
         off += frame_len;
+        if payload.starts_with(crate::transaction::TAG) {
+            *byte_pos = frame_start;
+            for body in crate::transaction::members(payload)? {
+                let (entry, doc) = decode(body).ok_or(FormatError::Truncated)?;
+                if entry.offset <= after {
+                    continue;
+                }
+                if entry.offset > through {
+                    return Ok(BufferScan::Halt {
+                        reason: WalScanStop::BeyondThrough,
+                    });
+                }
+                if !wanted(entry.offset) {
+                    continue;
+                }
+                *last = (*last).max(entry.offset);
+                if !visit(entry, doc, body.len() + 8) {
+                    return Ok(BufferScan::Halt {
+                        reason: WalScanStop::VisitStopped,
+                    });
+                }
+            }
+            *byte_pos = frame_start + frame_len as u64;
+            continue;
+        }
         if let Some(o) = peek_offset(payload) {
             if o > through.max(*last) {
                 *byte_pos = frame_start;
@@ -2265,6 +2419,31 @@ impl WalTailer {
         max_bytes: usize,
         out: &mut String,
     ) -> Result<u64, WalGap> {
+        self.repl_batch(topic, epoch, max_entries, max_bytes, out, false)
+    }
+
+    /// Replication protocol with negotiated transaction support. A transaction
+    /// occupies a whole message even when the ordinary row budget is smaller.
+    pub fn poll_atomic_batch(
+        &mut self,
+        topic: &str,
+        epoch: u64,
+        max_entries: usize,
+        max_bytes: usize,
+        out: &mut String,
+    ) -> Result<u64, WalGap> {
+        self.repl_batch(topic, epoch, max_entries, max_bytes, out, true)
+    }
+
+    fn repl_batch(
+        &mut self,
+        topic: &str,
+        epoch: u64,
+        max_entries: usize,
+        max_bytes: usize,
+        out: &mut String,
+        atomic: bool,
+    ) -> Result<u64, WalGap> {
         out.clear();
         let topic_json = self.repl_topic_json(topic);
         let head_reserve = topic_json.len() + 48;
@@ -2279,7 +2458,50 @@ impl WalTailer {
         let budget = max_bytes.saturating_sub(head_len + 2);
         let mut taken = 0usize;
         let read_ahead = max_entries.saturating_mul(512).min(budget).max(64 << 10);
-        self.advance(read_ahead as u64, |last, payload| {
+        let mut transaction = false;
+        let mut invalid = false;
+        self.advance_mode(read_ahead as u64, atomic, |last, payload| {
+            if transaction || invalid {
+                return Next::Full;
+            }
+            if payload.starts_with(crate::transaction::TAG) {
+                if taken != 0 {
+                    return Next::Full;
+                }
+                let record = crate::transaction::members(payload)
+                    .ok()
+                    .and_then(|members| {
+                        let first = serde_json::from_slice::<JournalEntry>(members.first()?)
+                            .ok()?
+                            .offset;
+                        let end = first.checked_add(members.len() as u64 - 1)?;
+                        Some((first, end, members))
+                    });
+                let Some((first, end, rows)) = record else {
+                    invalid = true;
+                    return Next::Full;
+                };
+                if end <= last {
+                    return Next::Skipped;
+                }
+                if first != last.saturating_add(1) {
+                    invalid = true;
+                    return Next::Full;
+                }
+                // All member JSON was validated by the envelope decoder. Preserve
+                // the bytes, including exact textual numbers, in transport.
+                let name = out.find("REPL_ENTRIES").expect("replication header");
+                out.replace_range(name..name + "REPL_ENTRIES".len(), "REPL_TXN");
+                for (i, row) in rows.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    out.push_str(std::str::from_utf8(row).expect("validated journal JSON"));
+                }
+                taken = rows.len();
+                transaction = true;
+                return Next::Taken(end);
+            }
             if taken >= max_entries
                 || (taken > 0 && out.len() + 1 + payload.len() > head_len + budget)
             {
@@ -2306,6 +2528,13 @@ impl WalTailer {
                 _ => Next::Skipped,
             }
         })?;
+        if invalid {
+            out.clear();
+            return Err(WalGap {
+                needed: self.last.saturating_add(1),
+                earliest: self.last.saturating_add(1),
+            });
+        }
         if taken == 0 {
             out.clear();
             return Ok(0);
@@ -2380,6 +2609,15 @@ impl WalTailer {
     fn advance(
         &mut self,
         read_bytes: u64,
+        visit: impl FnMut(u64, &[u8]) -> Next,
+    ) -> Result<(), WalGap> {
+        self.advance_mode(read_bytes, false, visit)
+    }
+
+    fn advance_mode(
+        &mut self,
+        read_bytes: u64,
+        atomic: bool,
         mut visit: impl FnMut(u64, &[u8]) -> Next,
     ) -> Result<(), WalGap> {
         let read_bytes = read_bytes.clamp(64 * 1024, 4 << 20);
@@ -2431,6 +2669,14 @@ impl WalTailer {
                     let Ok(payload) = unwrap_record(&buf[off..end]) else {
                         break;
                     };
+                    // Transport V1 only knows single entries. Keep the cursor on
+                    // the envelope until a transaction-aware consumer takes over.
+                    if !atomic && payload.starts_with(crate::transaction::TAG) {
+                        return Err(WalGap {
+                            needed: self.last.saturating_add(1),
+                            earliest: self.last.saturating_add(1),
+                        });
+                    }
                     match visit(self.last, payload) {
                         Next::Full => {
                             full = true;

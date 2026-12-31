@@ -300,6 +300,12 @@ pub(crate) struct LoadStep {
     pub worst_reader_over_400us: u64,
     #[serde(rename = "worstReaderP99Le400usExact")]
     pub worst_reader_p99_le_400us_exact: bool,
+    /// Submit stamp to subscriber delivery on paced steps.
+    #[serde(skip_serializing_if = "pct_unsampled")]
+    pub submit_to_reader: Pct,
+    /// Fixed-rate driver diagnostics.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paced_driver: Option<crate::pacer::PacedDriverReport>,
 }
 
 impl LoadStep {

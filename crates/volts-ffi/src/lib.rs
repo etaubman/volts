@@ -62,6 +62,10 @@ pub unsafe extern "C" fn volts_decode_frame(
         set_error("null data");
         return -1;
     }
+    if len > isize::MAX as usize {
+        set_error("invalid frame length");
+        return -1;
+    }
     let slice = unsafe { std::slice::from_raw_parts(data, len) };
     match decode_binary_frame(slice) {
         DecodeOutcome::Complete(decoded) => {

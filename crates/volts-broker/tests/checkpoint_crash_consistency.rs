@@ -36,6 +36,10 @@ fn admin_port() -> u16 {
 
 const KEYS: u64 = 300;
 const OPS_PER_ROUND: u64 = 600;
+/// Match the broker session's [`volts_broker::server::MAX_PUBLISH_RUN`]: the publisher must
+/// read ACKs before pipelining more publishes, otherwise a commit awaiting checkpoint I/O can
+/// hold the session off the socket longer than [`FRAME_WAIT`].
+const PIPELINE_BATCH: usize = 64;
 /// Longest a test waits for one frame; heartbeats do not extend it. Recovery snapshots
 /// on a loaded CI host can be slow to start streaming after a process restart.
 const FRAME_WAIT: Duration = Duration::from_secs(30);
@@ -214,7 +218,10 @@ struct Model {
 /// One round of churn, pipelined in batches. Every write carries the same field set, so
 /// each upsert replaces the document.
 async fn churn(ws: &mut Ws, model: &mut Model, round: u64) {
-    for batch in (0..OPS_PER_ROUND).collect::<Vec<_>>().chunks(100) {
+    for batch in (0..OPS_PER_ROUND)
+        .collect::<Vec<_>>()
+        .chunks(PIPELINE_BATCH)
+    {
         let mut sent = Vec::new();
         for &i in batch {
             let key = format!("K{:04}", (i * 7_919 + round * 131) % KEYS);

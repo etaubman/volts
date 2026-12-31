@@ -395,6 +395,12 @@ impl LiveAuth {
     }
 
     /// Require both a role permitting the action and a matching topic grant.
+    /// Return the namespace of a valid application credential from the current policy.
+    pub fn tenant_for(&self, cred: &Credential) -> Result<&str, Denial> {
+        self.check(cred)?;
+        Ok(&self.principals[&cred.principal].tenant)
+    }
+
     /// Even an admin role needs a topic grant in this credential model.
     pub fn authorize(&self, cred: &Credential, action: Action, topic: &str) -> Result<(), Denial> {
         self.check(cred)?;

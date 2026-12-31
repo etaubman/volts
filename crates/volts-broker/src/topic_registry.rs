@@ -35,6 +35,9 @@ pub struct TopicRegistry {
     pub(crate) follower: Arc<std::sync::atomic::AtomicBool>,
     data_dir: Option<PathBuf>,
     default_engine: SharedEngine,
+    query_indexes: Vec<crate::QueryIndex>,
+    exact_history: bool,
+    schemas: crate::manifest::Catalog,
     extra: Arc<ShardedTopicEngines>,
     /// Durable lanes with writes waiting for the background fsync.
     pub(crate) wal_sync: Arc<WalSyncQueue>,
@@ -73,6 +76,9 @@ impl TopicRegistry {
             follower: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             data_dir,
             default_engine,
+            query_indexes: Vec::new(),
+            exact_history: false,
+            schemas: Default::default(),
             extra: Arc::new(ShardedTopicEngines::new()),
             wal_sync: Arc::default(),
         }
@@ -168,6 +174,39 @@ impl TopicRegistry {
             .unwrap_or(self.default_topic.as_str())
     }
 
+    /// Resolve only a known topic. Secondary journals open lazily, including
+    /// after a restart when no publisher has opened the reference side yet.
+    pub(crate) async fn open_known(&self, topic: &str) -> Result<Option<SharedEngine>, VoltsError> {
+        if let Some(handle) = self.existing(Some(topic)) {
+            return Ok(Some(handle));
+        }
+        let declared = self.schema_for(topic).is_some();
+        if !declared {
+            let Some(root) = &self.data_dir else {
+                return Ok(None);
+            };
+            if !topic
+                .as_bytes()
+                .first()
+                .is_some_and(u8::is_ascii_alphanumeric)
+                || !topic
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+                || topic.ends_with('.')
+            {
+                return Ok(None);
+            }
+            let path = root.join("topics").join(topic);
+            if !tokio::fs::symlink_metadata(path)
+                .await
+                .is_ok_and(|m| m.is_dir() && !m.is_symlink())
+            {
+                return Ok(None);
+            }
+        }
+        self.engine_for(Some(topic)).await.map(Some)
+    }
+
     /// The engine for `topic`, opening it on first use. A broker with a data dir promises
     /// durability for every topic, so a lane that cannot be opened is an error: the topic is
     /// never served from memory only instead. Without a data dir topics are volatile by
@@ -216,6 +255,38 @@ impl TopicRegistry {
         self.extra.get_or_open(key, build, publish).await
     }
 
+    /// Retire one operator-defined index on an open topic. Existing query cursors
+    /// own their pages. Remove the definition from configuration for the next boot.
+    pub async fn retire_query_index(&self, topic: &str, name: &str) -> bool {
+        let Some(engine) = self.existing(Some(topic)) else {
+            return false;
+        };
+        let mut owner = engine.write().await;
+        owner
+            .query_indexes
+            .as_mut()
+            .is_some_and(|catalog| catalog.retire(name))
+    }
+
+    pub(crate) fn with_topic_schemas(mut self, schemas: crate::manifest::Catalog) -> Self {
+        self.schemas = schemas;
+        self
+    }
+
+    pub(crate) fn schema_for(&self, topic: &str) -> Option<&Arc<volts_schema::manifest::Compiled>> {
+        self.schemas.get(topic)
+    }
+
+    pub(crate) fn with_exact_history(mut self, enabled: bool) -> Self {
+        self.exact_history = enabled;
+        self
+    }
+
+    pub(crate) fn with_query_indexes(mut self, indexes: Vec<crate::QueryIndex>) -> Self {
+        self.query_indexes = indexes;
+        self
+    }
+
     fn new_engine(&self, name: &str) -> Engine {
         let mut engine = Engine::new(
             self.generation.clone(),
@@ -228,6 +299,9 @@ impl TopicRegistry {
         );
         engine.set_volatile_retention_bytes(self.volatile_retention_bytes);
         engine.set_sow_max_keys(self.sow_max_keys);
+        engine.topic_schema = self.schemas.get(name).cloned();
+        engine.configure_query_indexes(&self.query_indexes);
+        engine.enable_exact_history(self.exact_history);
         engine.set_hold_budget_bytes(self.hold_budget_bytes);
         engine.set_snapshot_held_bytes(self.snapshot_held_bytes);
         if self.data_dir.is_none() {

@@ -4,6 +4,7 @@
 //! replay and publisher receipts. The binary codec exports work independently
 //! on byte buffers and require neither a connection nor a Tokio runtime.
 
+pub mod dx;
 pub mod failover;
 
 pub use failover::PublishAck;

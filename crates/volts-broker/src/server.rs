@@ -127,17 +127,30 @@ pub struct AppState {
     pub(crate) commit_lanes: Arc<TopicCommitLanes>,
     pub(crate) publish_pipeline: Arc<PublishPipelineTelemetry>,
     pub(crate) stage_trace: Arc<StageTraceHub>,
+    pub exact_history: bool,
+    pub transactions: bool,
+    pub(crate) queues: Arc<crate::named_queues::Catalog>,
+    read_fields: Arc<crate::read_fields::Restrictions>,
+    pub(crate) request_router: Arc<dx::rpc::Router>,
 }
 
 /// Failures while opening configured resources, before either listener binds.
 #[derive(Debug, thiserror::Error)]
 pub enum BrokerInitError {
+    #[error("transactions require local journaled storage without synchronous replication and named queues require standalone storage")]
+    Transactions,
+    #[error("cannot initialize named queues: {0}")]
+    Queues(String),
     #[error("failed to open durable partition lane: {0}")]
     Durable(#[from] volts_storage::partition::DurableError),
     #[error("failed to open bookmark store: {0}")]
     Bookmarks(std::io::Error),
     #[error("failed to open auth state: {0}")]
     Auth(String),
+    #[error("invalid query indexes: {0}")]
+    Indexes(String),
+    #[error("invalid topic manifest: {0}")]
+    Manifest(String),
     #[error("failed to load TLS certificate: {0}")]
     Tls(String),
 }
@@ -153,6 +166,8 @@ pub struct BrokerRuntime {
     pub engine: SharedEngine,
     pub topics: Arc<TopicRegistry>,
     pub counters: Arc<Counters>,
+    queues: Arc<crate::named_queues::Catalog>,
+    read_fields: Arc<crate::read_fields::Restrictions>,
     pub service: Arc<ServiceState>,
     shutting_down_tx: watch::Sender<bool>,
     _partition_lock: Option<Arc<std::fs::File>>,
@@ -166,6 +181,7 @@ pub struct BrokerRuntime {
     pub bookmarks: Arc<BookmarkStore>,
     /// Live session authentication and revocation.
     pub auth: Arc<AuthHub>,
+    pub(crate) request_router: Arc<dx::rpc::Router>,
     pub tls: Option<Arc<TlsReloader>>,
     pub transport: Arc<TransportCounters>,
     transport_admission: Arc<crate::transport::TransportAdmission>,
@@ -194,6 +210,31 @@ impl BrokerRuntime {
         config: BrokerConfig,
         partition_lock: Option<Arc<std::fs::File>>,
     ) -> Result<Self, BrokerInitError> {
+        if (config.transactions || !config.work_queues.is_empty())
+            && (config.data_dir.is_none()
+                || config.cluster.is_some()
+                || (config.replication.is_some() && !config.work_queues.is_empty())
+                || config.replication_sync_ack.is_some()
+                || config.demo.is_some())
+        {
+            return Err(BrokerInitError::Transactions);
+        }
+        if !config.work_queues.is_empty()
+            && config.auth_principals.as_ref().is_none_or(Vec::is_empty)
+        {
+            return Err(BrokerInitError::Queues(
+                "work queues require application authentication".into(),
+            ));
+        }
+        let read_fields = Arc::new(
+            crate::read_fields::Restrictions::new(&config).map_err(BrokerInitError::Auth)?,
+        );
+        let queues = Arc::new(
+            crate::named_queues::Catalog::open(config.data_dir.as_deref(), &config.work_queues)
+                .map_err(BrokerInitError::Queues)?,
+        );
+        dx::index::validate(&config.query_indexes).map_err(BrokerInitError::Indexes)?;
+        let catalog = crate::manifest::registry(&config).map_err(BrokerInitError::Manifest)?;
         let counters = Arc::new(Counters::default());
         let mut replication = ReplicationState::new(
             config.replication.clone(),
@@ -251,6 +292,9 @@ impl BrokerRuntime {
         if let Some(feed) = &join_feed {
             engine.set_join_feed(feed.clone(), config.topic_name == config.join_right_topic);
         }
+        engine.topic_schema = catalog.get(&config.topic_name).cloned();
+        engine.configure_query_indexes(&config.query_indexes);
+        engine.enable_exact_history(config.exact_history);
         let engine = Arc::new(RwLock::new(engine));
         let topics = Arc::new(
             TopicRegistry::new(
@@ -273,6 +317,9 @@ impl BrokerRuntime {
             .with_sow_max_keys(config.effective_sow_max_keys())
             .with_hold_budget_bytes(config.topic_hold_max_bytes)
             .with_snapshot_held_bytes(config.memory.snapshot_catchup_bytes)
+            .with_topic_schemas(catalog.clone())
+            .with_query_indexes(config.query_indexes.clone())
+            .with_exact_history(config.exact_history)
             .with_join_feed(join_feed, config.join_right_topic.clone()),
         );
         if let Some(lane) = default_lane {
@@ -316,7 +363,7 @@ impl BrokerRuntime {
             safety,
             disk_stats,
             reloader_started: Arc::new(AtomicBool::new(false)),
-            commit_lanes: Arc::new(TopicCommitLanes::default()),
+            commit_lanes: Arc::new(TopicCommitLanes::with_schemas(catalog)),
             config,
             engine,
             topics,
@@ -331,6 +378,9 @@ impl BrokerRuntime {
             persist,
             replication,
             bookmarks,
+            request_router: Arc::default(),
+            read_fields,
+            queues,
             auth,
         })
     }
@@ -440,6 +490,10 @@ impl BrokerRuntime {
             topics: self.topics.clone(),
             counters: self.counters.clone(),
             limits: ProtocolLimits::default(),
+            exact_history: self.config.exact_history,
+            transactions: self.config.transactions,
+            queues: self.queues.clone(),
+            read_fields: self.read_fields.clone(),
             generation: self.config.generation.clone(),
             ready,
             shutting_down: self.shutting_down_tx.subscribe(),
@@ -457,6 +511,7 @@ impl BrokerRuntime {
             slow_client: self.config.slow_client,
             bookmarks: self.bookmarks.clone(),
             auth: self.auth.clone(),
+            request_router: self.request_router.clone(),
             tls: self.tls.clone(),
             transport: self.transport.clone(),
             hello_timeout: Duration::from_secs(self.config.hello_timeout_secs.max(1)),
@@ -970,6 +1025,7 @@ async fn admin_queues(State(state): State<AppState>) -> Json<Value> {
     Json(json!({
         "stats": stats,
         "dlqLen": q.dlq().len(),
+        "named":state.queues.diagnostics(),
     }))
 }
 
@@ -1587,6 +1643,7 @@ fn publisher_run_hint_expires_and_never_shortens_strict_or_durable_work() {
 }
 
 struct PublishJob {
+    if_absent: bool,
     rid: String,
     key: String,
     data: Option<Value>,
@@ -1945,6 +2002,8 @@ enum Flow {
     Close,
 }
 
+pub(crate) mod dx;
+
 /// One owner of the WebSocket and of all subscription IDs on that socket.
 ///
 /// A bookmark read may reserve an ID in `preparing_sids` before registration.
@@ -2005,6 +2064,9 @@ struct Session {
     heartbeat_frame: Option<OutFrame>,
     /// Optional batched normal-lane handoff (one FIFO per socket when eligible).
     batch_handoff: Option<SessionBatchHandoff>,
+    /// Negotiated application APIs. Boxed so a default `flux.json.v1` session
+    /// does not carry the extension tables inline.
+    dx: Box<dx::Extensions>,
 }
 
 /// Batched delivery on the session's normal lane while exactly one eligible subscription is active.
@@ -2158,6 +2220,7 @@ pub(crate) async fn handle_socket(ws: WsStream, state: AppState) {
         slow_close: None,
         heartbeat_frame: None,
         batch_handoff: None,
+        dx: Box::new(dx::Extensions::default()),
     };
     let slow_kick = s.slow_kick.clone();
 
@@ -2168,7 +2231,8 @@ pub(crate) async fn handle_socket(ws: WsStream, state: AppState) {
     let mut fenced = s.state.replication.subscribe_fence();
 
     loop {
-        if s.strict_receipt || s.strict_pending.has_pending() {
+        let dx_wait = s.dx.needs_wait();
+        if (s.strict_receipt || s.strict_pending.has_pending()) && !dx_wait {
             tokio::select! {
                 _ = tokio::time::sleep_until(s.hello_deadline), if !s.active => {
                     s.state.counters.auth.hello_timeouts.fetch_add(1, Ordering::Relaxed);
@@ -2249,7 +2313,102 @@ pub(crate) async fn handle_socket(ws: WsStream, state: AppState) {
                     }
                 }
             }
-        } else {
+        } else if s.strict_receipt || s.strict_pending.has_pending() {
+            let expiry = s.dx.page_timeout();
+            tokio::select! {
+                _ = tokio::time::sleep_until(s.hello_deadline), if !s.active => {
+                    s.state.counters.auth.hello_timeouts.fetch_add(1, Ordering::Relaxed);
+                    let err = json!({"op":"ERROR","code":"HELLO_TIMEOUT","retryable":true,
+                        "message":"no HELLO before the handshake deadline"});
+                    s.feed_value(&err).await;
+                    s.close(1008).await;
+                    break;
+                }
+                changed = fenced.changed() => {
+                    if changed.is_err() || !*fenced.borrow() {
+                        continue;
+                    }
+                    // A newer leader took over: send clients there instead of serving stale state.
+                    s.flush_publish_barrier().await;
+                    if let Some(err) = s.state.replication.write_rejection("0") {
+                        s.feed_value(&err).await;
+                    }
+                    s.close(1000).await;
+                    break;
+                }
+                changed = auth_rx.changed() => {
+                    if changed.is_err() {
+                        continue;
+                    }
+                    let revision = *auth_rx.borrow_and_update();
+                    if s.enforce_auth(revision).await == Flow::Close {
+                        break;
+                    }
+                }
+                _ = slow_kick.notify.notified() => {
+                    s.begin_slow_close(slow_kick.take()).await;
+                }
+                _ = heartbeat.tick(), if s.active => {
+                    if s.heartbeat_frame.is_none() {
+                        let hb = json!({"op":"HEARTBEAT","sessionId": s.session_id, "generation": s.state.generation});
+                        s.heartbeat_frame = Some(OutFrame::from_value(&hb));
+                    }
+                    if let Some(ref hb) = s.heartbeat_frame {
+                        s.out.push(hb.clone());
+                        s.flush().await;
+                    }
+                }
+                frame = s.delivery_rx.recv(), if s.slow_close.is_none() => {
+                    let Some(frame) = frame else { break };
+                    if !s.active { continue; }
+                    s.deliver(frame).await;
+                }
+                Some(event) = s.dx.rpc.receive(), if s.dx.rpc_enabled => {
+                    s.dx_rpc_event(event).await;
+                    s.flush().await;
+                }
+                Some(batch) = s.dx.live.receive(), if !s.dx.live.handles.is_empty() => {
+                    s.dx_deliver(batch).await;
+                    s.flush().await;
+                }
+                () = expiry => s.dx.prune(),
+                Some(done) = s.dx.jobs.join_next_with_id(), if !s.dx.jobs.is_empty() => {
+                    s.dx_finish(done).await;
+                    s.flush().await;
+                }
+                Some(done) = s.preparing.join_next(), if !s.preparing.is_empty() => {
+                    s.prepared(done).await;
+                    s.flush().await;
+                }
+                () = next_catch_up(&mut s.catching_up), if !s.catching_up.is_empty() => {
+                    s.catch_up_step().await;
+                    s.deliver_critical().await;
+                    tokio::task::yield_now().await;
+                    if let Some(msg) = s.ws.next().now_or_never() {
+                        if s.inbound_turn(msg).await == Flow::Close {
+                            break;
+                        }
+                    }
+                }
+                () = s.strict_pending.wait_for_head(), if s.strict_pending.has_pending() => {
+                    // Only the ready FIFO prefix can leave the session. Flush it
+                    // here even if the client sends no more requests.
+                    while matches!(
+                        s.strict_pending.peek_front_status(),
+                        Some(crate::strict_receipt::StrictRunStatus::Ready
+                            | crate::strict_receipt::StrictRunStatus::TimedOut)
+                    ) {
+                        s.advance_strict_pending_head().await;
+                    }
+                    s.flush_ready_replies().await;
+                }
+                msg = s.ws.next(), if !s.strict_pending.is_full() => {
+                    if s.inbound_turn(msg).await == Flow::Close {
+                        break;
+                    }
+                }
+            }
+        } else if !dx_wait {
             tokio::select! {
                 _ = tokio::time::sleep_until(s.hello_deadline), if !s.active => {
                     s.state.counters.auth.hello_timeouts.fetch_add(1, Ordering::Relaxed);
@@ -2296,6 +2455,90 @@ pub(crate) async fn handle_socket(ws: WsStream, state: AppState) {
                     let Some(frame) = frame else { break };
                     if !s.active { continue; }
                     s.deliver(frame).await;
+                }
+                Some(done) = s.preparing.join_next(), if !s.preparing.is_empty() => {
+                    s.prepared(done).await;
+                    s.flush().await;
+                }
+                () = next_catch_up(&mut s.catching_up), if !s.catching_up.is_empty() => {
+                    s.catch_up_step().await;
+                    s.deliver_critical().await;
+                    tokio::task::yield_now().await;
+                    // This branch is ready most of the time: requests get their turn between its
+                    // steps.
+                    if let Some(msg) = s.ws.next().now_or_never() {
+                        if s.inbound_turn(msg).await == Flow::Close {
+                            break;
+                        }
+                    }
+                }
+                msg = s.ws.next() => {
+                    if s.inbound_turn(msg).await == Flow::Close {
+                        break;
+                    }
+                }
+            }
+        } else {
+            let expiry = s.dx.page_timeout();
+            tokio::select! {
+                _ = tokio::time::sleep_until(s.hello_deadline), if !s.active => {
+                    s.state.counters.auth.hello_timeouts.fetch_add(1, Ordering::Relaxed);
+                    let err = json!({"op":"ERROR","code":"HELLO_TIMEOUT","retryable":true,
+                        "message":"no HELLO before the handshake deadline"});
+                    s.feed_value(&err).await;
+                    s.close(1008).await;
+                    break;
+                }
+                changed = fenced.changed() => {
+                    if changed.is_err() || !*fenced.borrow() {
+                        continue;
+                    }
+                    s.flush_publishes().await;
+                    if let Some(err) = s.state.replication.write_rejection("0") {
+                        s.feed_value(&err).await;
+                    }
+                    s.close(1000).await;
+                    break;
+                }
+                changed = auth_rx.changed() => {
+                    if changed.is_err() {
+                        continue;
+                    }
+                    let revision = *auth_rx.borrow_and_update();
+                    if s.enforce_auth(revision).await == Flow::Close {
+                        break;
+                    }
+                }
+                _ = slow_kick.notify.notified() => {
+                    s.begin_slow_close(slow_kick.take()).await;
+                }
+                _ = heartbeat.tick(), if s.active => {
+                    if s.heartbeat_frame.is_none() {
+                        let hb = json!({"op":"HEARTBEAT","sessionId": s.session_id, "generation": s.state.generation});
+                        s.heartbeat_frame = Some(OutFrame::from_value(&hb));
+                    }
+                    if let Some(ref hb) = s.heartbeat_frame {
+                        s.out.push(hb.clone());
+                        s.flush().await;
+                    }
+                }
+                frame = s.delivery_rx.recv(), if s.slow_close.is_none() => {
+                    let Some(frame) = frame else { break };
+                    if !s.active { continue; }
+                    s.deliver(frame).await;
+                }
+                Some(event) = s.dx.rpc.receive(), if s.dx.rpc_enabled => {
+                    s.dx_rpc_event(event).await;
+                    s.flush().await;
+                }
+                Some(batch) = s.dx.live.receive(), if !s.dx.live.handles.is_empty() => {
+                    s.dx_deliver(batch).await;
+                    s.flush().await;
+                }
+                () = expiry => s.dx.prune(),
+                Some(done) = s.dx.jobs.join_next_with_id(), if !s.dx.jobs.is_empty() => {
+                    s.dx_finish(done).await;
+                    s.flush().await;
                 }
                 Some(done) = s.preparing.join_next(), if !s.preparing.is_empty() => {
                     s.prepared(done).await;
@@ -2850,6 +3093,7 @@ impl Session {
             self.close(1008).await;
             return Flow::Close;
         }
+        self.purge_read_state(revision).await;
         let default_topic = self.state.topics.default_topic().to_string();
         let mut revoked = Vec::new();
         let checks: Vec<(String, String)> = self
@@ -2946,6 +3190,35 @@ impl Session {
 
     /// `Some(error frame)` when this session may not perform `action` on `topic` now.
     fn auth_denial(
+        &mut self,
+        action: Action,
+        topic: &str,
+        rid: &str,
+        sid: Option<&str>,
+    ) -> Option<Value> {
+        // Raw subscriptions and operator-style readers do not project every
+        // delivered image. A scoped reader must use an enforcing command.
+        if action == Action::Subscribe && self.visible_fields(topic).is_some() {
+            let mut denial =
+                json!({"op":"ERROR","rid":rid,"code":"NOT_ENTITLED","retryable":false});
+            if let Some(sid) = sid {
+                denial["sid"] = json!(sid)
+            }
+            return Some(denial);
+        }
+        self.entitlement_error(action, topic, rid, sid)
+    }
+
+    fn visible_fields(&self, topic: &str) -> Option<crate::read_fields::Allowed> {
+        let topic = if topic.is_empty() {
+            self.state.topics.default_topic()
+        } else {
+            topic
+        };
+        self.state.read_fields.for_topic(self.cred.as_ref(), topic)
+    }
+
+    fn entitlement_error(
         &mut self,
         action: Action,
         topic: &str,
@@ -3190,6 +3463,10 @@ impl Session {
         }
         let write =
             PreparedWrite::publish(job.key, job.data, job.delete, job.expected, job.expiration);
+        let write = write.map(|mut write| {
+            write.if_absent = job.if_absent;
+            write
+        });
         self.run.push(Some(QueuedWrite {
             rid: job.rid,
             write,
@@ -3904,6 +4181,28 @@ impl Session {
         Flow::Continue
     }
 
+    fn insert_condition(
+        &self,
+        rid: &str,
+        enabled: Option<bool>,
+        delete: Option<bool>,
+        expected: Option<&str>,
+    ) -> Result<bool, Value> {
+        if !enabled.unwrap_or(false) {
+            return Ok(false);
+        }
+        if !self.dx.insert {
+            return Err(dx::error(rid, "UNSUPPORTED_CAPABILITY"));
+        }
+        if delete.unwrap_or(false) || expected.is_some() {
+            return Err(self.bad_schema(
+                rid,
+                "ifAbsent requires a document and excludes expectedVersion",
+            ));
+        }
+        Ok(true)
+    }
+
     async fn handle_message(&mut self, frame: Option<Result<WsMessage, WsError>>) -> Flow {
         let Some(Ok(msg)) = frame else {
             self.flush_publish_barrier().await;
@@ -3944,11 +4243,25 @@ impl Session {
                         data,
                         delete,
                         expected_version,
+                        if_absent,
                         producer_id,
                         producer_seq,
                         receipt,
                         ..
                     } = *p;
+                    let if_absent = match self.insert_condition(
+                        &rid,
+                        if_absent,
+                        delete,
+                        expected_version.as_deref(),
+                    ) {
+                        Ok(v) => v,
+                        Err(err) => {
+                            self.flush_publish_barrier().await;
+                            self.feed_value(&err).await;
+                            return Flow::Continue;
+                        }
+                    };
                     let expected = match parse_expected_version(expected_version.as_deref()) {
                         Ok(v) => v,
                         Err(why) => {
@@ -3983,6 +4296,7 @@ impl Session {
                         &topic,
                     );
                     let job = PublishJob {
+                        if_absent,
                         rid,
                         key,
                         data,
@@ -4016,6 +4330,12 @@ impl Session {
         let op = value.get("op").and_then(|v| v.as_str()).unwrap_or("");
         if op != "PUBLISH" {
             self.flush_publish_barrier().await;
+        }
+        if self.active {
+            if let Some(cap) = dx::capability(op) {
+                self.dx_dispatch(value, cap).await;
+                return Flow::Continue;
+            }
         }
         if self.active && op == "SUBSCRIBE_VIEWPORT" {
             self.handle_subscribe_viewport(value).await;
@@ -4135,7 +4455,7 @@ impl Session {
                     .expect("policy lock")
                     .epoch()
                     .0;
-                let welcome = json!({
+                let mut welcome = json!({
                     "op": "WELCOME",
                     "rid": rid,
                     "version": 1,
@@ -4157,6 +4477,21 @@ impl Session {
                     "role": self.state.replication.role(),
                     "leaderWs": self.state.replication.leader_ws(),
                 });
+                self.dx.negotiate(
+                    &capabilities,
+                    &mut welcome,
+                    self.strict_receipt,
+                    self.state.exact_history,
+                    self.state.transactions,
+                    !self.state.queues.is_empty(),
+                );
+                if self.dx.rpc_enabled {
+                    self.dx.rpc.init(
+                        self.state.request_router.clone(),
+                        self.session_id.clone(),
+                        self.hello_revision,
+                    );
+                }
                 self.feed_value(&welcome).await;
                 self.active = true;
                 let hb = json!({"op":"HEARTBEAT","sessionId": self.session_id, "generation": self.state.generation});
@@ -4183,10 +4518,24 @@ impl Session {
                 data,
                 delete,
                 expected_version,
+                if_absent,
                 producer_id,
                 producer_seq,
                 receipt,
             } => {
+                let if_absent = match self.insert_condition(
+                    &rid,
+                    if_absent,
+                    delete,
+                    expected_version.as_deref(),
+                ) {
+                    Ok(v) => v,
+                    Err(err) => {
+                        self.flush_publish_barrier().await;
+                        self.feed_value(&err).await;
+                        return Flow::Continue;
+                    }
+                };
                 let expected = match parse_expected_version(expected_version.as_deref()) {
                     Ok(v) => v,
                     Err(why) => {
@@ -4213,6 +4562,7 @@ impl Session {
                     &topic,
                 );
                 let job = PublishJob {
+                    if_absent,
                     rid,
                     key,
                     data,
@@ -4315,6 +4665,14 @@ impl Session {
             Command::Unsubscribe { rid, sid, epoch } => {
                 if !self.active {
                     return Flow::Close;
+                }
+                if self.dx.rpc.owns(&sid) {
+                    self.dx_rpc_unsubscribe(&rid, &sid, epoch).await;
+                    return Flow::Continue;
+                }
+                if self.dx.live.handles.contains_key(&sid) {
+                    self.dx_unsubscribe(&rid, &sid, epoch).await;
+                    return Flow::Continue;
                 }
                 self.settle_prepared(&sid).await;
                 let topic = self
@@ -4447,10 +4805,24 @@ impl Session {
                     data,
                     delete,
                     expected_version,
+                    if_absent,
                     producer_id,
                     producer_seq,
                     receipt,
                 }) => {
+                    let if_absent = match self.insert_condition(
+                        &rid,
+                        if_absent,
+                        delete,
+                        expected_version.as_deref(),
+                    ) {
+                        Ok(v) => v,
+                        Err(err) => {
+                            self.flush_publish_barrier().await;
+                            self.feed_value(&err).await;
+                            continue;
+                        }
+                    };
                     let expected = match parse_expected_version(expected_version.as_deref()) {
                         Ok(v) => v,
                         Err(why) => {
@@ -4477,6 +4849,7 @@ impl Session {
                         &topic,
                     );
                     let job = PublishJob {
+                        if_absent,
                         rid,
                         key,
                         data,
@@ -4605,7 +4978,15 @@ impl Session {
         extras: SubscribeExtras,
     ) {
         self.settle_prepared(&sid).await;
-        let open = self.my_sids.len() + self.preparing_sids.len();
+        if self.dx.rpc.owns(&sid) || self.dx.live.handles.contains_key(&sid) {
+            self.feed_value(&self.bad_schema(&rid, "duplicate subscription"))
+                .await;
+            return;
+        }
+        let open = self.my_sids.len()
+            + self.preparing_sids.len()
+            + self.dx.live.handles.len()
+            + self.dx.rpc.count();
         if open >= self.state.limits.limits.max_subscriptions {
             let err = json!({"op":"ERROR","rid":rid,"code":"NO_SPACE","retryable":true,"message":"session subscription limit"});
             self.feed_value(&err).await;
@@ -5334,7 +5715,11 @@ impl Session {
                 return;
             }
         }
-        if self.viewport_subs.contains(&sub_id) || self.my_sids.contains(&sub_id) {
+        if self.viewport_subs.contains(&sub_id)
+            || self.my_sids.contains(&sub_id)
+            || self.dx.live.handles.contains_key(&sub_id)
+            || self.dx.rpc.owns(&sub_id)
+        {
             let err = json!({"op":"ERROR","rid":rid,"code":"CONFLICT","retryable":false,"message":"subId already active on this session"});
             self.feed_value(&err).await;
             return;
@@ -5594,6 +5979,36 @@ mod tests {
         assert_eq!(admin.commit_lanes.stats(Some(&topic)).len(), 1);
         assert!(Arc::ptr_eq(&owner, &admin.commit_lanes.lane(&topic)));
         assert!(!Arc::ptr_eq(&admin.readers, &ws.readers));
+    }
+
+    #[test]
+    fn default_session_keeps_hot_fields_ahead_of_dx_state() {
+        use std::mem::{offset_of, size_of};
+        assert_eq!(size_of::<Box<dx::Extensions>>(), size_of::<usize>());
+        assert!(
+            size_of::<Session>() < 2500,
+            "default session grew to {} bytes",
+            size_of::<Session>()
+        );
+        assert!(offset_of!(AppState, generation) < offset_of!(AppState, queues));
+        assert!(
+            offset_of!(crate::engine::Engine, topic_id)
+                < offset_of!(crate::engine::Engine, topic_schema)
+        );
+    }
+
+    #[test]
+    fn default_broker_keeps_read_field_allowlists_empty() {
+        let config = BrokerConfig::default();
+        assert!(config.read_fields.is_empty());
+        assert!(!config.transactions);
+        assert!(config.work_queues.is_empty());
+        assert!(config.query_indexes.is_empty());
+        assert!(!config.exact_history);
+        let state = state(config);
+        assert!(!state.transactions);
+        assert!(state.queues.is_empty());
+        assert!(!state.exact_history);
     }
 
     fn queued(key: String, bytes: usize) -> QueuedWriteSlot {

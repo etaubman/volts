@@ -31,6 +31,21 @@ internal static partial class Program
         Check((await session.ReceiveAsync()).GetProperty("op").GetString() == "PROGRESS");
     }
 
+    static async Task PipelineOverflow()
+    {
+        var script = new PipelineScriptSocket();
+        await using var session = new VoltsPipelinedSession(script, Timeout);
+        using var stop = new CancellationTokenSource();
+        var pending = session.ReceiveAsync(stop.Token);
+        stop.Cancel();
+        await Fails<OperationCanceledException>(() => pending);
+        for (var i = 0; i < 1025; ++i) script.Deliver();
+        await script.Aborted.Task.WaitAsync(Timeout);
+        await Fails<ObjectDisposedException>(() => session.ReceiveAsync());
+        await session.DisposeAsync();
+        Check(script.Disposals == 1);
+    }
+
     static async Task CorrelatedReplies()
     {
         var socket = new ScriptSocket(
@@ -135,7 +150,7 @@ internal static partial class Program
         }
 
         await PipelinedReplies();
-        await PipelinedReplies();
+        await PipelineOverflow();
         await Loopback();
         Console.WriteLine("csharp_session_tests_ok");
     }
@@ -184,8 +199,11 @@ sealed class PipelineScriptSocket : WebSocket
         return new WebSocketReceiveResult(message.Length, WebSocketMessageType.Text, true);
     }
 
-    public override void Dispose() {}
-    public override void Abort() => Dispose();
+    public int Disposals { get; private set; }
+    public TaskCompletionSource Aborted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public void Deliver() => ready.Writer.TryWrite("""{"op":"PROGRESS"}"""u8.ToArray());
+    public override void Dispose() => Disposals++;
+    public override void Abort() => Aborted.TrySetResult();
     public override WebSocketState State => WebSocketState.Open;
     public override string SubProtocol => "flux.json.v1";
     public override WebSocketCloseStatus? CloseStatus => null;

@@ -87,6 +87,14 @@ The pipeline bounds outstanding commands at 256 and their combined serialized si
 
 A correlated `ERROR` fails its own command with `VoltsSession.BrokerException`. A command deadline or transport failure can leave the write outcome unknown. Reconcile before resending. A read deadline ends that wait only. Cancelling a derived future does not retract a submitted command or a reserved receive. There is no automatic replay or leader failover. See `tests/AsyncLiveTest.java` for two streams, 128 outstanding publishes and exact offset comparisons against a live broker.
 
+## Consume an accepted stream with demand
+
+After snapshot completion, call `session.deliveries(sid, Duration.ofSeconds(10)).subscribe(subscriber)`. In onSubscribe save the handle and call request(1). Request the next frame after applying the current one. Each request counts an entire frame, including a boundary. END completes the publisher. A second reader on the same sid receives an error. The session buffers up to 1,024 frames or 4,194,304 UTF-16 code units. Overflow closes the connection. A timeout starts when the consumer asks for a frame.
+
+Cancel the local subscription before switching readers. Use unsubscribeAsync with the accepted epoch to stop delivery at the broker. Call reconnectAsync with the selected URI, deadline and current credentials to replace the socket. Subscribe and verify a new snapshot before displaying live state. Check the original outcome of outstanding writes after a disconnect.
+
+Use `Topic.fixedDecimal(new BigDecimal("9007199254740993.00"), 18, 2)` for schema decimal strings. Scale and precision are checked before conversion to plain text.
+
 ## Blocking session failures
 
 Drain the inbox regularly. It holds up to 1,024 interleaved messages or 4,194,304 UTF-16 code units. Overflow, a broker `ERROR`, transport failure or network timeout closes the session. Inspect `VoltsSession.BrokerException.frame` for a refusal.

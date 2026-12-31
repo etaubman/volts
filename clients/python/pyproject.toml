@@ -14,3 +14,6 @@ dependencies = ["websockets>=12,<17"]
 
 [tool.setuptools]
 packages = ["volts_client"]
+
+[tool.setuptools.package-data]
+volts_client = ["py.typed"]

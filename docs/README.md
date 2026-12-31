@@ -13,6 +13,7 @@ Start with [one order in Rust](../README.md#run-your-first-order) or open the [i
 
 | I want to… | Run or inspect | Read next |
 |---|---|---|
+| Read keys, page a query and follow changes | [Application API](developer-experience.md) · [Implementation checklist](dx-progress.md) | [JSON extensions](../spec/dx/README.md) · [Live session test](../scripts/test-dx.py) |
 | Pick a client and install its local package | [Seven SDKs](../README.md#choose-a-client) | [Examples by language](../examples/README.md) · [Capability matrix](CLIENT_CAPABILITY_MATRIX.md) |
 | See the JSON exchange | [Plain JavaScript](../examples/javascript/first-order.mjs) | [Handshake, snapshot and live messages](wire-examples.md#session-lifecycle-json) |
 | Load the current rows before following changes | [TypeScript reducer](../examples/typescript/orders.mts) · [Python snapshot](../examples/python/snapshot.py) | [Subscription options](wire-examples.md#subscription-options) |
@@ -44,7 +45,7 @@ Run `./examples/run --list` at the repository root to find a command. Use [your 
 
 - [Architecture](architecture/README.md) follows a write through routing, storage and delivery. The [crate map](../AGENTS.md#repository-layout) locates the code.
 - [Protocol contracts](../spec/v1/) and [fixtures](../fixtures/) define wire behavior. [Requirements](REQUIREMENTS.md), the [engineering addendum](ADDENDUM-01.md) and [traceability matrix](traceability.csv) connect behavior to verification.
-- [Qualification](operations/qualification.md) lists test commands and [coverage reports](operations/qualification.md#coverage). Use the [benchmark methodology](PERFORMANCE_BENCHMARKS.md) to interpret performance results. [Repository statistics](REPOSITORY_STATS.md) pin revision, test counts and the latest public benchmark headline.
+- [Qualification](operations/qualification.md) lists test commands and [coverage reports](operations/qualification.md#coverage). Use the [benchmark methodology](PERFORMANCE_BENCHMARKS.md) to interpret performance results. [Repository statistics](REPOSITORY_STATS.md) pin revision, test counts and the latest public benchmark headline. [v0.1.4 release notes](releases/v0.1.4.md) record defaults, the journal upgrade, and open gates.
 - [Website maintenance](website.md) covers local previews, example generation and browser checks. [Brand assets](brand/README.md) includes logos, colors and repository artwork.
 
 The [online guide](https://volts.ethantaubman.com/) is also [available in this checkout](../website/). For a specific revision, read the guide and run the broker from the same checkout.

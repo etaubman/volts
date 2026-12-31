@@ -1,0 +1,1799 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:volts:proposal:dx:1:requests",
+  "title": "Volts JSON v1 application extension request catalog",
+  "description": "Structural contracts for implemented and reserved requests. Check negotiated extensions for availability. See README.md for broker budgets and semantic checks.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/GET"
+    },
+    {
+      "$ref": "#/$defs/GET_MANY"
+    },
+    {
+      "$ref": "#/$defs/COUNT"
+    },
+    {
+      "$ref": "#/$defs/DESCRIBE_TOPIC"
+    },
+    {
+      "$ref": "#/$defs/QUERY"
+    },
+    {
+      "$ref": "#/$defs/QUERY_NEXT"
+    },
+    {
+      "$ref": "#/$defs/QUERY_CANCEL"
+    },
+    {
+      "$ref": "#/$defs/EXPLAIN_QUERY"
+    },
+    {
+      "$ref": "#/$defs/SUBSCRIBE_QUERY"
+    },
+    {
+      "$ref": "#/$defs/MODIFY_QUERY"
+    },
+    {
+      "$ref": "#/$defs/MODIFY_VIEWPORT"
+    },
+    {
+      "$ref": "#/$defs/SUBSCRIBE_AGGREGATE"
+    },
+    {
+      "$ref": "#/$defs/SUBSCRIBE_JOIN"
+    },
+    {
+      "$ref": "#/$defs/SUBSCRIBE_WINDOW"
+    },
+    {
+      "$ref": "#/$defs/TRANSACT"
+    },
+    {
+      "$ref": "#/$defs/QUERY_AS_OF"
+    },
+    {
+      "$ref": "#/$defs/SUBSCRIBE_CHANGES"
+    },
+    {
+      "$ref": "#/$defs/REQUEST"
+    },
+    {
+      "$ref": "#/$defs/RESPOND"
+    },
+    {
+      "$ref": "#/$defs/CANCEL_REQUEST"
+    },
+    {
+      "$ref": "#/$defs/SUBSCRIBE_REQUESTS"
+    },
+    {
+      "$ref": "#/$defs/ENQUEUE"
+    },
+    {
+      "$ref": "#/$defs/CLAIM"
+    },
+    {
+      "$ref": "#/$defs/COMPLETE"
+    },
+    {
+      "$ref": "#/$defs/RELEASE"
+    },
+    {
+      "$ref": "#/$defs/EXTEND_LEASE"
+    }
+  ],
+  "$defs": {
+    "u64": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,19})$",
+      "description": "semantic parser also enforces <=18446744073709551615"
+    },
+    "path": {
+      "type": "string",
+      "pattern": "^/[^/]{1,128}$"
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "topic": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "key": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "gen": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "deadline": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 10000
+    },
+    "position": {
+      "type": "object",
+      "properties": {
+        "topic": {
+          "$ref": "#/$defs/topic"
+        },
+        "generation": {
+          "$ref": "#/$defs/gen"
+        },
+        "partition": {
+          "$ref": "#/$defs/u64"
+        },
+        "offset": {
+          "$ref": "#/$defs/u64"
+        }
+      },
+      "required": [
+        "topic",
+        "generation",
+        "partition",
+        "offset"
+      ],
+      "additionalProperties": false
+    },
+    "scalar": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "string"
+            },
+            "value": {
+              "type": "string",
+              "maxLength": 4096
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "bool"
+            },
+            "value": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "int"
+            },
+            "value": {
+              "type": "string",
+              "pattern": "^-?(0|[1-9][0-9]{0,38})$"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "decimal"
+            },
+            "value": {
+              "type": "string",
+              "pattern": "^-?(0|[1-9][0-9]{0,37})(\\.[0-9]{1,38})?$"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "timestamp"
+            },
+            "value": {
+              "type": "string",
+              "pattern": "^-?(0|[1-9][0-9]{0,19})$"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "null"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "expr": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "enum": [
+                "eq",
+                "ne",
+                "lt",
+                "lte",
+                "gt",
+                "gte"
+              ]
+            },
+            "field": {
+              "$ref": "#/$defs/path"
+            },
+            "value": {
+              "$ref": "#/$defs/scalar"
+            }
+          },
+          "required": [
+            "op",
+            "field",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "enum": [
+                "eq",
+                "ne",
+                "lt",
+                "lte",
+                "gt",
+                "gte"
+              ]
+            },
+            "field": {
+              "$ref": "#/$defs/path"
+            },
+            "param": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "op",
+            "field",
+            "param"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "in"
+            },
+            "field": {
+              "$ref": "#/$defs/path"
+            },
+            "values": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/scalar"
+              },
+              "minItems": 1,
+              "maxItems": 128
+            }
+          },
+          "required": [
+            "op",
+            "field",
+            "values"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "enum": [
+                "is_null",
+                "is_missing"
+              ]
+            },
+            "field": {
+              "$ref": "#/$defs/path"
+            }
+          },
+          "required": [
+            "op",
+            "field"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "enum": [
+                "and",
+                "or"
+              ]
+            },
+            "args": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/expr"
+              },
+              "minItems": 1,
+              "maxItems": 128
+            }
+          },
+          "required": [
+            "op",
+            "args"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "not"
+            },
+            "arg": {
+              "$ref": "#/$defs/expr"
+            }
+          },
+          "required": [
+            "op",
+            "arg"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "filter": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "enum": [
+                "eq",
+                "ne",
+                "lt",
+                "lte",
+                "gt",
+                "gte"
+              ]
+            },
+            "field": {
+              "$ref": "#/$defs/path"
+            },
+            "value": {
+              "$ref": "#/$defs/scalar"
+            },
+            "v": {
+              "const": 1
+            }
+          },
+          "required": [
+            "op",
+            "field",
+            "value",
+            "v"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "enum": [
+                "eq",
+                "ne",
+                "lt",
+                "lte",
+                "gt",
+                "gte"
+              ]
+            },
+            "field": {
+              "$ref": "#/$defs/path"
+            },
+            "param": {
+              "$ref": "#/$defs/id"
+            },
+            "v": {
+              "const": 1
+            }
+          },
+          "required": [
+            "op",
+            "field",
+            "param",
+            "v"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "in"
+            },
+            "field": {
+              "$ref": "#/$defs/path"
+            },
+            "values": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/scalar"
+              },
+              "minItems": 1,
+              "maxItems": 128
+            },
+            "v": {
+              "const": 1
+            }
+          },
+          "required": [
+            "op",
+            "field",
+            "values",
+            "v"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "enum": [
+                "is_null",
+                "is_missing"
+              ]
+            },
+            "field": {
+              "$ref": "#/$defs/path"
+            },
+            "v": {
+              "const": 1
+            }
+          },
+          "required": [
+            "op",
+            "field",
+            "v"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "enum": [
+                "and",
+                "or"
+              ]
+            },
+            "args": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/expr"
+              },
+              "minItems": 1,
+              "maxItems": 128
+            },
+            "v": {
+              "const": 1
+            }
+          },
+          "required": [
+            "op",
+            "args",
+            "v"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "op": {
+              "const": "not"
+            },
+            "arg": {
+              "$ref": "#/$defs/expr"
+            },
+            "v": {
+              "const": 1
+            }
+          },
+          "required": [
+            "op",
+            "arg",
+            "v"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "params": {
+      "type": "object",
+      "maxProperties": 32,
+      "propertyNames": {
+        "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/scalar"
+      }
+    },
+    "sort": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "$ref": "#/$defs/path"
+        },
+        "dir": {
+          "enum": [
+            "asc",
+            "desc"
+          ]
+        },
+        "nulls": {
+          "const": "last"
+        }
+      },
+      "required": [
+        "field",
+        "dir"
+      ],
+      "additionalProperties": false
+    },
+    "plan": {
+      "type": "object",
+      "properties": {
+        "filter": {
+          "$ref": "#/$defs/filter"
+        },
+        "select": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/path"
+          },
+          "minItems": 0,
+          "maxItems": 128
+        },
+        "sort": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/sort"
+          },
+          "minItems": 0,
+          "maxItems": 4
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100000
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "measure": {
+      "type": "object",
+      "properties": {
+        "as": {
+          "$ref": "#/$defs/id"
+        },
+        "fn": {
+          "enum": [
+            "count",
+            "sum",
+            "min",
+            "max",
+            "avg"
+          ]
+        },
+        "field": {
+          "$ref": "#/$defs/path"
+        },
+        "scale": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18
+        }
+      },
+      "required": [
+        "as",
+        "fn"
+      ],
+      "additionalProperties": false
+    },
+    "writeEntry": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "key": {
+              "$ref": "#/$defs/key"
+            },
+            "kind": {
+              "const": "put"
+            },
+            "data": {
+              "type": "object"
+            },
+            "expectedVersion": {
+              "$ref": "#/$defs/u64"
+            }
+          },
+          "required": [
+            "key",
+            "kind",
+            "data"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "key": {
+              "$ref": "#/$defs/key"
+            },
+            "kind": {
+              "const": "patch"
+            },
+            "baseVersion": {
+              "$ref": "#/$defs/u64"
+            },
+            "ops": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              },
+              "minItems": 1,
+              "maxItems": 128
+            },
+            "expectedVersion": {
+              "$ref": "#/$defs/u64"
+            }
+          },
+          "required": [
+            "key",
+            "kind",
+            "baseVersion",
+            "ops"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "key": {
+              "$ref": "#/$defs/key"
+            },
+            "kind": {
+              "const": "delete"
+            },
+            "expectedVersion": {
+              "$ref": "#/$defs/u64"
+            }
+          },
+          "required": [
+            "key",
+            "kind"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "receipt": {
+      "enum": [
+        "memory",
+        "journaled",
+        "local-durable",
+        "replica-written",
+        "quorum-durable"
+      ]
+    },
+    "GET": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "const": "GET"
+        },
+        "rid": {
+          "$ref": "#/$defs/id"
+        },
+        "topic": {
+          "$ref": "#/$defs/topic"
+        },
+        "key": {
+          "$ref": "#/$defs/key"
+        },
+        "minPosition": {
+          "$ref": "#/$defs/position"
+        },
+        "deadlineMs": {
+          "$ref": "#/$defs/deadline"
+        }
+      },
+      "required": [
+        "op",
+        "rid",
+        "topic",
+        "key"
+      ],
+      "additionalProperties": false
+    },
+    "GET_MANY": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "const": "GET_MANY"
+        },
+        "rid": {
+          "$ref": "#/$defs/id"
+        },
+        "topic": {
+          "$ref": "#/$defs/topic"
+        },
+        "keys": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/key"
+          },
+          "minItems": 1,
+          "maxItems": 256
+        },
+        "minPosition": {
+          "$ref": "#/$defs/position"
+        },
+        "deadlineMs": {
+          "$ref": "#/$defs/deadline"
+        }
+      },
+      "required": [
+        "op",
+        "rid",
+        "topic",
+        "keys"
+      ],
+      "additionalProperties": false
+    },
+    "COUNT": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "const": "COUNT"
+        },
+        "rid": {
+          "$ref": "#/$defs/id"
+        },
+        "topic": {
+          "$ref": "#/$defs/topic"
+        },
+        "filter": {
+          "$ref": "#/$defs/filter"
+        },
+        "params": {
+          "$ref": "#/$defs/params"
+        },
+        "deadlineMs": {
+          "$ref": "#/$defs/deadline"
+        }
+      },
+      "required": [
+        "op",
+        "rid",
+        "topic"
+      ],
+      "additionalProperties": false
+    },
+    "DESCRIBE_TOPIC": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "const": "DESCRIBE_TOPIC"
+        },
+        "rid": {
+          "$ref": "#/$defs/id"
+        },
+        "topic": {
+          "$ref": "#/$defs/topic"
+        }
+      },
+      "required": [
+        "op",
+        "rid",
+        "topic"
+      ],
+      "additionalProperties": false
+    },
+    "QUERY": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "const": "QUERY"
+        },
+        "rid": {
+          "$ref": "#/$defs/id"
+        },
+        "topic": {
+          "$ref": "#/$defs/topic"
+        },
+        "plan": {
+          "$ref": "#/$defs/plan"
+        },
+        "params": {
+          "$ref": "#/$defs/params"
+        },
+        "deadlineMs": {
+          "$ref": "#/$defs/deadline"
+        },
+        "pageSize": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 256
+        }
+      },
+      "required": [
+        "op",
+        "rid",
+        "topic",
+        "plan"
+      ],
+      "additionalProperties": false
+    },
+    "QUERY_NEXT": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "const": "QUERY_NEXT"
+        },
+        "rid": {
+          "$ref": "#/$defs/id"
+        },
+        "cursor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "deadlineMs": {
+          "$ref": "#/$defs/deadline"
+        }
+      },
+      "required": [
+        "op",
+        "rid",
+        "cursor"
+      ],
+      "additionalProperties": false
+    },
+    "QUERY_CANCEL": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "const": "QUERY_CANCEL"
+        },
+        "rid": {
+          "$ref": "#/$defs/id"
+        },
+        "queryId": {
+          "$ref": "#/$defs/id"
+        }
+      },
+      "required": [
+        "op",
+        "rid",
+        "queryId"
+      ],
+      "additionalProperties": false
+    },
+    "EXPLAIN_QUERY": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "const": "EXPLAIN_QUERY"
+        },
+        "rid": {
+          "$ref": "#/$defs/id"
+        },
+        "topic": {
+          "$ref": "#/$defs/topic"
+        },
+        "plan": {
+          "$ref": "#/$defs/plan"
+        },
+        "params": {
+          "$ref": "#/$defs/params"
+        },
+        "deadlineMs": {
+          "$ref": "#/$defs/deadline"
+        }
+      },
+      "required": [
+        "op",
+        "rid",
+        "topic",
+        "plan"
+      ],
+      "additionalProperties": false
+    },
+    "SUBSCRIBE_QUERY": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "const": "SUBSCRIBE_QUERY"
+        },
+        "rid": {
+          "$ref": "#/$defs/id"
+        },
+        "topic": {
+          "$ref": "#/$defs/topic"
+        },
+        "sid": {
+          "$ref": "#/$defs/id"
+        },
+        "plan": {
+          "$ref": "#/$defs/plan"
+        },
+        "params": {
+          "$ref": "#/$defs/params"
+        },
+        "deadlineMs": {
+          "$ref": "#/$defs/deadline"
+        },
+        "start": {
+          "enum": [
+            "snapshot",
+            "after"
+          ]
+        },
+        "checkpoint": {
+          "$ref": "#/$defs/position"
+        }
+      },
+      "required": [
+        "op",
+        "rid",
+        "topic",
+        "sid",
+        "plan"
+      ],
+      "additionalProperties": false
+    },
+    "MODIFY_QUERY": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "const": "MODIFY_QUERY"
+        },
+        "rid": {
+          "$ref": "#/$defs/id"
+        },
+        "sid": {
+          "$ref": "#/$defs/id"
+        },
+        "epoch": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "plan": {
+          "$ref": "#/$defs/plan"
+        },
+        "params": {
+          "$ref": "#/$defs/params"
+        },
+        "deadlineMs": {
+          "$ref": "#/$defs/deadline"
+        }
+      },
+      "required": [
+        "op",
+        "rid",
+        "sid",
+        "epoch",
+        "expectedRevision"
+      ],
+      "additionalProperties": false
+    },
+    "MODIFY_VIEWPORT": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "const": "MODIFY_VIEWPORT"
+        },
+        "rid": {
+          "$ref": "#/$defs/id"
+        },
+        "subId": {
+          "$ref": "#/$defs/id"
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "plan": {
+          "$ref": "#/$defs/plan"
+        },
+        "params": {
+          "$ref": "#/$defs/params"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 250
+        }
+      },
+      "required": [
+        "op",
+        "rid",
+        "subId",
+        "expectedRevision"
+      ],
+      "additionalProperties": false
+    },
+    "SUBSCRIBE_AGGREGATE": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "const": "SUBSCRIBE_AGGREGATE"
+        },
+        "rid": {
+          "$ref": "#/$defs/id"
+        },
+        "topic": {
+          "$ref": "#/$defs/topic"
+        },
+        "sid": {
+          "$ref": "#/$defs/id"
+        },
+        "filter": {
+          "$ref": "#/$defs/filter"
+        },
+        "params": {
+          "$ref": "#/$defs/params"
+        },
+        "groupBy": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/path"
+          },
+          "minItems": 0,
+          "maxItems": 4
+        },
+        "measures": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/measure"
+          },
+          "minItems": 1,
+          "maxItems": 16
+        },
+        "having": {
+          "$ref": "#/$defs/filter"
+        }
+      },
+      "required": [
+        "op",
+        "rid",
+        "topic",
+        "sid",
+        "groupBy",
+        "measures"
+      ],
+      "additionalProperties": false
+    },
+    "SUBSCRIBE_JOIN": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "const": "SUBSCRIBE_JOIN"
+        },
+        "rid": {
+          "$ref": "#/$defs/id"
+        },
+        "sid": {
+          "$ref": "#/$defs/id"
+        },
+        "leftTopic": {
+          "$ref": "#/$defs/topic"
+        },
+        "rightTopic": {
+          "$ref": "#/$defs/topic"
+        },
+        "kind": {
+          "enum": [
+            "inner",
+            "left"
+          ]
+        },
+        "leftKey": {
+          "$ref": "#/$defs/path"
+        },
+        "rightKey": {
+          "$ref": "#/$defs/path"
+        },
+        "select": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "source": {
+                "enum": [
+                  "left",
+                  "right"
+                ]
+              },
+              "path": {
+                "$ref": "#/$defs/path"
+              },
+              "as": {
+                "$ref": "#/$defs/id"
+              }
+            },
+            "required": [
+              "source",
+              "path",
+              "as"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 1,
+          "maxItems": 128
+        },
+        "filter": {
+          "$ref": "#/$defs/filter"
+        },
+        "maxMatchesPerLeft": {
+          "const": 1
+        }
+      },
+      "required": [
+        "op",
+        "rid",
+        "sid",
+        "leftTopic",
+        "rightTopic",
+        "kind",
+        "leftKey",
+        "rightKey",
+        "select",
+        "maxMatchesPerLeft"
+      ],
+      "additionalProperties": false
+    },
+    "SUBSCRIBE_WINDOW": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "const": "SUBSCRIBE_WINDOW"
+        },
+        "rid": {
+          "$ref": "#/$defs/id"
+        },
+        "topic": {
+          "$ref": "#/$defs/topic"
+        },
+        "sid": {
+          "$ref": "#/$defs/id"
+        },
+        "timeField": {
+          "$ref": "#/$defs/path"
+        },
+        "groupBy": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/path"
+          },
+          "minItems": 0,
+          "maxItems": 4
+        },
+        "window": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "enum": [
+                "tumbling",
+                "sliding"
+              ]
+            },
+            "sizeMs": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 86400000
+            },
+            "stepMs": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 86400000
+            },
+            "allowedLatenessMs": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 86400000
+            }
+          },
+          "required": [
+            "kind",
+            "sizeMs",
+            "allowedLatenessMs"
+          ],
+          "additionalProperties": false
+        },
+        "measures": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/measure"
+          },
+          "minItems": 1,
+          "maxItems": 16
+        },
+        "latePolicy": {
+          "enum": [
+            "drop",
+            "revise"
+          ]
+        }
+      },
+      "required": [
+        "op",
+        "rid",
+        "topic",
+        "sid",
+        "timeField",
+        "groupBy",
+        "window",
+        "measures",
+        "latePolicy"
+      ],
+      "additionalProperties": false
+    },
+    "TRANSACT": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "const": "TRANSACT"
+        },
+        "rid": {
+          "$ref": "#/$defs/id"
+        },
+        "topic": {
+          "$ref": "#/$defs/topic"
+        },
+        "producerId": {
+          "$ref": "#/$defs/id"
+        },
+        "producerSeq": {
+          "$ref": "#/$defs/u64"
+        },
+        "txnId": {
+          "$ref": "#/$defs/id"
+        },
+        "receipt": {
+          "$ref": "#/$defs/receipt"
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/writeEntry"
+          },
+          "minItems": 1,
+          "maxItems": 64
+        }
+      },
+      "required": [
+        "op",
+        "rid",
+        "topic",
+        "producerId",
+        "producerSeq",
+        "txnId",
+        "receipt",
+        "entries"
+      ],
+      "additionalProperties": false
+    },
+    "QUERY_AS_OF": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "const": "QUERY_AS_OF"
+        },
+        "rid": {
+          "$ref": "#/$defs/id"
+        },
+        "topic": {
+          "$ref": "#/$defs/topic"
+        },
+        "plan": {
+          "$ref": "#/$defs/plan"
+        },
+        "params": {
+          "$ref": "#/$defs/params"
+        },
+        "deadlineMs": {
+          "$ref": "#/$defs/deadline"
+        },
+        "asOf": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "generation": {
+                  "$ref": "#/$defs/gen"
+                },
+                "offset": {
+                  "$ref": "#/$defs/u64"
+                }
+              },
+              "required": [
+                "generation",
+                "offset"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "generation": {
+                  "$ref": "#/$defs/gen"
+                },
+                "timestampNs": {
+                  "type": "string",
+                  "pattern": "^-?[0-9]{1,20}$"
+                }
+              },
+              "required": [
+                "generation",
+                "timestampNs"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "pageSize": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 256
+        }
+      },
+      "required": [
+        "op",
+        "rid",
+        "topic",
+        "plan",
+        "asOf"
+      ],
+      "additionalProperties": false
+    },
+    "SUBSCRIBE_CHANGES": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "const": "SUBSCRIBE_CHANGES"
+        },
+        "rid": {
+          "$ref": "#/$defs/id"
+        },
+        "topic": {
+          "$ref": "#/$defs/topic"
+        },
+        "sid": {
+          "$ref": "#/$defs/id"
+        },
+        "after": {
+          "$ref": "#/$defs/position"
+        },
+        "where": {
+          "$ref": "#/$defs/filter"
+        },
+        "select": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/path"
+          },
+          "minItems": 0,
+          "maxItems": 128
+        },
+        "includeBefore": {
+          "type": "boolean"
+        },
+        "includeAfter": {
+          "type": "boolean"
+        },
+        "allowBeforeUnavailable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "op",
+        "rid",
+        "topic",
+        "sid",
+        "includeBefore",
+        "includeAfter"
+      ],
+      "additionalProperties": false
+    },
+    "REQUEST": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "const": "REQUEST"
+        },
+        "rid": {
+          "$ref": "#/$defs/id"
+        },
+        "service": {
+          "$ref": "#/$defs/id"
+        },
+        "correlationId": {
+          "$ref": "#/$defs/id"
+        },
+        "payload": {
+          "type": "object"
+        },
+        "deadlineMs": {
+          "$ref": "#/$defs/deadline"
+        },
+        "idempotencyKey": {
+          "$ref": "#/$defs/id"
+        }
+      },
+      "required": [
+        "op",
+        "rid",
+        "service",
+        "correlationId",
+        "payload",
+        "deadlineMs"
+      ],
+      "additionalProperties": false
+    },
+    "RESPOND": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "const": "RESPOND"
+        },
+        "rid": {
+          "$ref": "#/$defs/id"
+        },
+        "correlationId": {
+          "$ref": "#/$defs/id"
+        },
+        "handlerToken": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "result": {
+          "type": "object"
+        },
+        "error": {
+          "type": "object",
+          "properties": {
+            "code": {
+              "$ref": "#/$defs/id"
+            },
+            "message": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            }
+          },
+          "required": [
+            "code",
+            "message"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "op",
+        "rid",
+        "correlationId",
+        "handlerToken"
+      ],
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "result"
+          ],
+          "not": {
+            "required": [
+              "error"
+            ]
+          }
+        },
+        {
+          "required": [
+            "error"
+          ],
+          "not": {
+            "required": [
+              "result"
+            ]
+          }
+        }
+      ]
+    },
+    "CANCEL_REQUEST": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "const": "CANCEL_REQUEST"
+        },
+        "rid": {
+          "$ref": "#/$defs/id"
+        },
+        "correlationId": {
+          "$ref": "#/$defs/id"
+        }
+      },
+      "required": [
+        "op",
+        "rid",
+        "correlationId"
+      ],
+      "additionalProperties": false
+    },
+    "SUBSCRIBE_REQUESTS": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "const": "SUBSCRIBE_REQUESTS"
+        },
+        "rid": {
+          "$ref": "#/$defs/id"
+        },
+        "sid": {
+          "$ref": "#/$defs/id"
+        },
+        "service": {
+          "$ref": "#/$defs/id"
+        },
+        "maxInFlight": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 128
+        }
+      },
+      "required": [
+        "op",
+        "rid",
+        "sid",
+        "service",
+        "maxInFlight"
+      ],
+      "additionalProperties": false
+    },
+    "ENQUEUE": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "const": "ENQUEUE"
+        },
+        "rid": {
+          "$ref": "#/$defs/id"
+        },
+        "queue": {
+          "$ref": "#/$defs/id"
+        },
+        "jobId": {
+          "$ref": "#/$defs/id"
+        },
+        "producerId": {
+          "$ref": "#/$defs/id"
+        },
+        "producerSeq": {
+          "$ref": "#/$defs/u64"
+        },
+        "payload": {
+          "type": "object"
+        },
+        "receipt": {
+          "$ref": "#/$defs/receipt"
+        }
+      },
+      "required": [
+        "op",
+        "rid",
+        "queue",
+        "jobId",
+        "producerId",
+        "producerSeq",
+        "payload",
+        "receipt"
+      ],
+      "additionalProperties": false
+    },
+    "CLAIM": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "const": "CLAIM"
+        },
+        "rid": {
+          "$ref": "#/$defs/id"
+        },
+        "queue": {
+          "$ref": "#/$defs/id"
+        },
+        "max": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 32
+        },
+        "leaseMs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 300000
+        }
+      },
+      "required": [
+        "op",
+        "rid",
+        "queue",
+        "max",
+        "leaseMs"
+      ],
+      "additionalProperties": false
+    },
+    "COMPLETE": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "const": "COMPLETE"
+        },
+        "rid": {
+          "$ref": "#/$defs/id"
+        },
+        "queue": {
+          "$ref": "#/$defs/id"
+        },
+        "jobId": {
+          "$ref": "#/$defs/id"
+        },
+        "leaseToken": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "resultHash": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "op",
+        "rid",
+        "queue",
+        "jobId",
+        "leaseToken"
+      ],
+      "additionalProperties": false
+    },
+    "RELEASE": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "const": "RELEASE"
+        },
+        "rid": {
+          "$ref": "#/$defs/id"
+        },
+        "queue": {
+          "$ref": "#/$defs/id"
+        },
+        "jobId": {
+          "$ref": "#/$defs/id"
+        },
+        "leaseToken": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "delayMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 300000
+        }
+      },
+      "required": [
+        "op",
+        "rid",
+        "queue",
+        "jobId",
+        "leaseToken"
+      ],
+      "additionalProperties": false
+    },
+    "EXTEND_LEASE": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "const": "EXTEND_LEASE"
+        },
+        "rid": {
+          "$ref": "#/$defs/id"
+        },
+        "queue": {
+          "$ref": "#/$defs/id"
+        },
+        "jobId": {
+          "$ref": "#/$defs/id"
+        },
+        "leaseToken": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "leaseMs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 300000
+        }
+      },
+      "required": [
+        "op",
+        "rid",
+        "queue",
+        "jobId",
+        "leaseToken",
+        "leaseMs"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

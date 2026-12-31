@@ -9,6 +9,8 @@ import java.util.Map;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Flow;
+import java.math.BigDecimal;
 import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -142,8 +144,70 @@ final class AsyncSessionTest {
         assert demand.get() == 9;
     }
 
+    private static final class Consumer implements Flow.Subscriber<JsonObject> {
+        final LinkedBlockingQueue<JsonObject> rows = new LinkedBlockingQueue<>();
+        final LinkedBlockingQueue<Throwable> errors = new LinkedBlockingQueue<>();
+        final CountDownLatch finished = new CountDownLatch(1);
+        Flow.Subscription handle;
+
+        public void onSubscribe(Flow.Subscription s) { handle = s; }
+        public void onNext(JsonObject frame) { rows.add(frame); }
+        public void onError(Throwable reason) { errors.add(reason); }
+        public void onComplete() { finished.countDown(); }
+    }
+
+    private static void streams() throws Exception {
+        var value = new BigDecimal("9007199254740993.00");
+        assert Topic.fixedDecimal(value, 18, 2).equals("9007199254740993.00");
+        for (var bad : new String[]{"10.0", "10.000", "100.00", "1E+5"}) {
+            try {
+                Topic.fixedDecimal(new BigDecimal(bad), 4, 2);
+                throw new AssertionError(bad);
+            } catch (IllegalArgumentException expected) { }
+        }
+        var wire = new Script();
+        try (var session = new VoltsPipelinedSession(wire, WAIT)) {
+            var owner = new Consumer();
+            var other = new Consumer();
+            var source = session.deliveries("screen", WAIT);
+            source.subscribe(owner);
+            source.subscribe(other);
+            assert other.errors.poll(1, TimeUnit.SECONDS) instanceof IOException;
+            assert failure(session.receiveAsync("screen", WAIT)) instanceof IOException;
+            for (int i = 1; i <= 3; i++) {
+                wire.frames.add("{\"op\":\"UPSERT\",\"sid\":\"screen\",\"dseq\":\"" + i + "\"}");
+            }
+            wire.frames.add("{\"op\":\"END\",\"sid\":\"screen\"}");
+            wire.frames.add("{\"op\":\"UPSERT\",\"sid\":\"second\"}");
+            assert result(session.receiveAsync("second", WAIT)).get("sid").getAsString().equals("second");
+            assert owner.rows.isEmpty();
+            owner.handle.request(1);
+            assert owner.rows.poll(2, TimeUnit.SECONDS).get("dseq").getAsInt() == 1;
+            assert owner.rows.poll(50, TimeUnit.MILLISECONDS) == null;
+            owner.handle.request(Long.MAX_VALUE);
+            assert owner.finished.await(2, TimeUnit.SECONDS);
+            assert owner.rows.size() == 3;
+            assert owner.rows.remove().get("dseq").getAsInt() == 2;
+            assert owner.rows.remove().get("dseq").getAsInt() == 3;
+            assert owner.rows.remove().get("op").getAsString().equals("END");
+            var idle = new Consumer();
+            source.subscribe(idle);
+            idle.handle.request(1);
+            idle.handle.cancel();
+            var pending = session.receiveAsync("screen", WAIT);
+            wire.frames.add("{\"op\":\"UPSERT\",\"sid\":\"screen\"}");
+            assert result(pending).get("op").getAsString().equals("UPSERT");
+            var invalid = new Consumer();
+            source.subscribe(invalid);
+            invalid.handle.request(1);
+            invalid.handle.request(0);
+            assert invalid.errors.poll(2, TimeUnit.SECONDS) instanceof IllegalArgumentException;
+        }
+    }
+
     static void run() throws Exception {
         demand();
+        streams();
         snapshots();
         var wire = new Script();
         try (var session = new VoltsPipelinedSession(wire, WAIT)) {

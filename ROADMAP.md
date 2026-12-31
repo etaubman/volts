@@ -6,7 +6,7 @@ That cadence targets low-latency, high-throughput primitives for real-time tradi
 
 Browse the same roadmap on the [user guide](https://volts.ethantaubman.com/#roadmap).
 
-## Shipped foundation (`v0.1.0` – `v0.1.2`)
+## Shipped releases (`v0.1.0` – `v0.1.4`)
 
 ### v0.1.0
 
@@ -36,21 +36,15 @@ Additional verified result: 96–97% wire reduction on 30–40 user Trading Floo
 - Broker-backed CLI mode
 - Full durable work-queue snapshot and lease recovery
 
-## Upcoming weekly releases (`v0.1.3` → `v0.2.0`)
+### [v0.1.3](https://github.com/etaubman/volts/releases/tag/v0.1.3)
 
-### v0.1.3 — Consensus and client wire hardening _(in progress)_
+Raft/cluster joint-consensus hardening; Python and multi-language binding hardening; public roadmap; documentation site fixes.
 
-- Strict Raft pending-vs-committed request separation
-- Cross-leader idempotent retries
-- Fail-closed atomic on-disk vote persistence
-- Cluster fault-model election and joint voter-set membership transitions _(joint-quorum regressions and election fault tests landed in #253)_
-- Java pipelined async session coverage _(AsyncSession / AsyncLive tests in #253)_
-- Python client monotonic send/snapshot deadlines and structured disconnect recovery
-- Strict JSON, UTF-8, and fixture validation across C, C++, Java, and C# bindings
+### v0.1.4 — 31 Dec 2026
 
-### v0.1.4 — Next throughput and tail-latency milestone
+Broker throughput and subscriber-scaling work already on `main`, opt-in negotiated application APIs, paced-driver diagnostics, and checkpoint crash-consistency fixes. Transactions, named queues, query indexes, exact history, topic manifests, and read-field allowlists stay off unless an operator enables them. Existing `flux.json.v1` sessions keep the previous publish, subscribe, replay, and receipt path unless the client offers `dx_extensions_v1` and the matching capability. The first transaction is a one-way journal upgrade. See [docs/releases/v0.1.4.md](docs/releases/v0.1.4.md).
 
-Paced-driver latency diagnostics, batch-coalescing and lock-free fan-out tuning targeting the **Next** performance bar. WSL2 on an i9-13900KF cleared **7 of 7 Next** and **4 of 5 Stretch** targets in the December 2026 scorecard ([details](docs/operations/wsl2-performance.md)).
+The December 2026 WSL2 scorecard on an i9-13900KF is the last published measurement set ([details](docs/operations/wsl2-performance.md)). The owner-hardware paired comparison for this release did not pass the formal gate. The 500-user desk screen is not qualified. No 24-hour soak was run.
 
 | Scenario | Target (Next) | Measured (WSL2) |
 | --- | --- | --- |
@@ -63,7 +57,9 @@ Paced-driver latency diagnostics, batch-coalescing and lock-free fan-out tuning 
 | Delivery p99 · 10 readers · 200k/s | ≤400 µs | 256 µs |
 | Memory replay | 2.5M/s | 6.0M/s |
 
-Reproducible paired-round benchmark harnesses ship in `scripts/roadmap_bench.py` and `scripts/roadmap_scale.py`.
+Reproducible paired-round benchmark harnesses ship in `scripts/roadmap_bench.py`, `scripts/roadmap_scale.py`, and `scripts/paired-bench.mjs`.
+
+## Upcoming weekly releases (`v0.1.5` → `v0.2.0`)
 
 ### v0.1.5 — Live view-server and desktop primitives
 

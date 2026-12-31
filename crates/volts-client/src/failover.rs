@@ -365,6 +365,7 @@ pub struct FailoverClient {
     epoch: u64,
     subs: BTreeMap<String, Subscription>,
     events: VecDeque<Event>,
+    extensions: Option<Value>,
     next_rid: u64,
     producer_id: String,
     /// Sequence of the last logical publish (`producerSeq`).
@@ -408,6 +409,15 @@ impl FailoverClient {
     /// An authentication refusal ends discovery immediately. Otherwise the
     /// search shares one [`FailoverConfig::failover_timeout`] across attempts.
     pub async fn connect(config: FailoverConfig) -> Result<Self, ClientError> {
+        Self::open(config, None).await
+    }
+
+    /// Offer negotiated JSON reads and queries on every connection, including failover.
+    pub async fn connect_dx(config: FailoverConfig) -> Result<Self, ClientError> {
+        Self::open(config, Some(Value::Null)).await
+    }
+
+    async fn open(config: FailoverConfig, extensions: Option<Value>) -> Result<Self, ClientError> {
         let mut client = Self {
             config,
             ws: None,
@@ -415,6 +425,7 @@ impl FailoverClient {
             epoch: 0,
             subs: BTreeMap::new(),
             events: VecDeque::new(),
+            extensions,
             next_rid: 1,
             producer_id: new_producer_id(),
             producer_seq: 0,
@@ -429,6 +440,55 @@ impl FailoverClient {
         client.find_leader(None, None).await?;
         client.events.clear();
         Ok(client)
+    }
+
+    /// Accepted extension versions from the current leader.
+    pub fn supports(&self, name: &str) -> bool {
+        self.extensions
+            .as_ref()
+            .is_some_and(|ext| ext[name]["version"] == 1)
+    }
+
+    /// Bind data-plane operations to one topic.
+    pub fn topic(&mut self, name: impl Into<String>) -> crate::dx::Topic<'_> {
+        crate::dx::Topic::new(self, name.into())
+    }
+
+    /// Send a negotiated read. Delivery frames continue to use the session event queue.
+    pub async fn read_request(&mut self, mut frame: Value) -> Result<Value, ClientError> {
+        let (cap, response) = match frame["op"].as_str() {
+            Some("GET") => ("dx_read_v1", "GET_RESULT"),
+            Some("GET_MANY") => ("dx_read_v1", "GET_MANY_RESULT"),
+            Some("COUNT") => ("dx_read_v1", "COUNT_RESULT"),
+            Some("DESCRIBE_TOPIC") => ("dx_read_v1", "TOPIC_DESCRIPTION"),
+            Some("EXPLAIN_QUERY") => ("dx_query_v1", "QUERY_EXPLAIN"),
+            Some("QUERY_AS_OF") => ("dx_history_v1", "QUERY_PAGE"),
+            Some("QUERY" | "QUERY_NEXT") => ("dx_query_v1", "QUERY_PAGE"),
+            Some("QUERY_CANCEL") => ("dx_query_v1", "ACK"),
+            _ => {
+                return Err(ClientError::Rejected(
+                    json!({"code":"UNSUPPORTED_CAPABILITY"}),
+                ))
+            }
+        };
+        if self.ws.is_none() {
+            self.find_leader(None, None).await?;
+        }
+        if !self.supports(cap) {
+            return Err(ClientError::Rejected(
+                json!({"code":"UNSUPPORTED_CAPABILITY","capability":cap}),
+            ));
+        }
+        let rid = self.rid();
+        frame["rid"] = json!(rid);
+        let reply = self
+            .request(&frame, &rid)
+            .await
+            .map_err(|_| ClientError::Timeout("read"))?;
+        if reply["op"] != response {
+            return Err(ClientError::Rejected(reply));
+        }
+        Ok(reply)
     }
 
     /// Client URL of the current leader.
@@ -850,7 +910,9 @@ impl FailoverClient {
         };
         self.outstanding_bytes -= p.frame.len();
         self.release_write_credit();
-        let offset = frame["offset"].as_str().and_then(|o| o.parse().ok());
+        let offset = frame["offset"]
+            .as_str()
+            .and_then(|o| o.parse::<u64>().ok().filter(|n| n.to_string() == o));
         self.outcomes.push_back(WriteOutcome {
             seq,
             result: match offset {
@@ -1208,6 +1270,14 @@ impl FailoverClient {
         };
         let mut hello =
             json!({"op": "HELLO", "rid": "hello", "versions": [1], "epoch": self.epoch});
+        if self.extensions.is_some() {
+            hello["capabilities"] = json!([
+                "dx_extensions_v1",
+                "dx_read_v1",
+                "dx_query_v1",
+                "dx_history_v1"
+            ]);
+        }
         if let Some(token) = &self.config.token {
             hello["token"] = json!(token);
         }
@@ -1232,7 +1302,12 @@ impl FailoverClient {
             self.auth_refused = Some(reply.clone());
         }
         match (reply["op"].as_str(), reply["role"].as_str()) {
-            (Some("WELCOME"), Some("primary")) => Ok(ws),
+            (Some("WELCOME"), Some("primary")) => {
+                if let Some(extensions) = &mut self.extensions {
+                    extensions.clone_from(&reply["extensions"]);
+                }
+                Ok(ws)
+            }
             (Some("WELCOME"), role) => {
                 let _ = ws.close(None).await;
                 Err((format!("role {}", role.unwrap_or("unknown")), hint(&reply)))
@@ -1387,6 +1462,7 @@ mod tests {
                 },
             )]),
             events: VecDeque::new(),
+            extensions: None,
             next_rid: 1,
             producer_id: new_producer_id(),
             producer_seq: 0,

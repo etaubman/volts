@@ -53,6 +53,31 @@ public:
         if (!session_) throw std::runtime_error(volts_last_error());
     }
 
+    /// Opt in to negotiated application reads and queries.
+    struct Application {};
+    Session(Application, const std::string& url, uint32_t timeout_ms = 5000,
+            const std::optional<std::string>& token = std::nullopt)
+        : session_(volts_session_open_dx(text(url), token ? text(*token) : nullptr, timeout_ms),
+                   &volts_session_close) {
+        if (!session_) throw std::runtime_error(volts_last_error());
+    }
+
+    bool supports(const std::string& name) const {
+        const auto result = volts_session_supports(session_.get(), text(name));
+        check(result);
+        return result == 1;
+    }
+
+    /// Read the matching GET_RESULT or ERROR via next().
+    void get(const std::string& rid, const std::string& topic, const std::string& key) {
+        check(volts_session_get(session_.get(), text(rid), text(topic), text(key)));
+    }
+
+    /// Send a negotiated application request. fields excludes op and rid.
+    void read(const std::string& op, const std::string& rid, const std::string& fields) {
+        check(volts_session_read(session_.get(), text(op), text(rid), text(fields)));
+    }
+
     /// Copy the original WELCOME frame, including negotiated limits.
     std::string welcome() const {
         const auto* json = volts_session_welcome(session_.get());

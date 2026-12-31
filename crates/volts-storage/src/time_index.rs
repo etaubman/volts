@@ -96,6 +96,10 @@ impl<'a> Iterator for Records<'a> {
 
 /// `offset` and `ingest_ns` lead every entry, so the rest is decoded only when they do not.
 fn commit_time(payload: &[u8]) -> Result<(u64, u64), FormatError> {
+    if payload.starts_with(crate::transaction::TAG) {
+        let members = crate::transaction::members(payload)?;
+        return commit_time(members[0]);
+    }
     let peek = || {
         let (offset, rest) = take_number(payload, b"{\"offset\":")?;
         Some((offset, take_number(rest, b",\"ingest_ns\":")?.0))

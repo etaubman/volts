@@ -26,6 +26,7 @@ i5-preencode-ungated = []
 i5-preencode-off = []
 
 [dependencies]
+volts-schema = { path = "../volts-schema" }
 volts-types = { path = "../volts-types" }
 volts-instrument = { path = "../volts-instrument" }
 volts-model = { path = "../volts-model" }

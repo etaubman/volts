@@ -288,18 +288,42 @@ async fn viewport_critical_event_jumps_ahead_of_replaceable_burst() {
     let burst = tokio::spawn({
         let url = url.clone();
         async move {
-            let mut ws = hello(&url).await;
-            for i in 0..8000u64 {
-                let _ = ws
-                    .send(Message::Text(
+            // A publisher is full duplex. Drain receipts while sending so a
+            // small TCP receive window cannot deadlock the burst on Windows.
+            let (mut tx, mut rx) = hello(&url).await.split();
+            let write = async {
+                for i in 0..8000u64 {
+                    tx.send(Message::Text(
                         json!({
                             "op":"PUBLISH","rid":format!("w{i}"),"topic":"burst","key":"K-TICK",
                             "data":{"seq":i,"status":"WORKING"}
                         })
                         .to_string(),
                     ))
-                    .await;
-            }
+                    .await
+                    .expect("send burst");
+                }
+            };
+            let drain = async {
+                let mut received = 0;
+                while received < 8000 {
+                    let msg = rx.next().await.expect("connected").expect("reply");
+                    if let Message::Text(t) = msg {
+                        let frame: serde_json::Value = serde_json::from_str(&t).unwrap();
+                        if frame["op"] == "HEARTBEAT" {
+                            continue;
+                        }
+                        assert_eq!(frame["op"], "ACK", "{frame}");
+                        assert_eq!(frame["rid"], format!("w{received}"));
+                        received += 1;
+                    }
+                }
+            };
+            tokio::time::timeout(Duration::from_secs(30), async {
+                tokio::join!(write, drain);
+            })
+            .await
+            .expect("burst did not complete");
         }
     });
     tokio::time::sleep(Duration::from_millis(30)).await;
@@ -326,7 +350,7 @@ async fn viewport_critical_event_jumps_ahead_of_replaceable_burst() {
             break t0.elapsed();
         }
     };
-    let _ = burst.await;
+    burst.await.expect("publisher failed");
     assert!(
         fill_at < Duration::from_millis(100),
         "critical viewport update took {fill_at:?} behind replaceable burst"

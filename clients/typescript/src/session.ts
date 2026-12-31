@@ -17,6 +17,10 @@ export interface SessionOptions {
   hello: HelloOptions;
   /** Deadline for each connection, request or delivery wait. Defaults to 10 seconds. */
   timeoutMs?: number;
+  /** Maximum concurrently pending command replies per socket, including batch members. */
+  maxPending?: number;
+  /** Observer failures never prevent ACK routing or delivery to another observer. */
+  onObserverError?: (error:unknown) => void;
 }
 
 type Match = (msg: WireMessage) => boolean;
@@ -43,14 +47,29 @@ export class VoltsError extends Error {
 export class VoltsSession {
   private ws?: WebSocket;
   private nextId = 0;
+  private readonly disconnected = new Set<() => void>();
+  private brokerGeneration = "";
+
+  private terminated = false;
+  get connected(): boolean { return this.ws?.readyState === 1 && !this.terminated; }
+  get generation(): string { return this.brokerGeneration; }
+  onDisconnect(handler: () => void): () => void {
+    this.disconnected.add(handler);
+    return () => { this.disconnected.delete(handler); };
+  }
+
   private readonly pending = new Map<string, Waiter>();
   private readonly deliveries = new Map<Match, Waiter>();
   private readonly structured = new DeliveryWaitIndex();
   private readonly handlers = new Set<Handler>();
   private readonly timeoutMs: number;
+  private readonly maxPending: number;
 
   constructor(private readonly options: SessionOptions) {
     this.timeoutMs = options.timeoutMs ?? 10_000;
+    this.maxPending = options.maxPending ?? 4096;
+    if (!Number.isSafeInteger(this.maxPending) || this.maxPending < 1 || this.maxPending > 65536)
+      throw new RangeError("Invalid pending limit");
   }
 
   /** Negotiate version 1 and return WELCOME with the session limits. */
@@ -79,7 +98,7 @@ export class VoltsSession {
           waiter.reject(error as Error);
         }
       }
-      for (const handler of this.handlers) handler(frame);
+      for (const handler of this.handlers) this.observe(() => handler(frame));
     });
     ws.addEventListener("error", () => this.fail(new Error("WebSocket error")));
     ws.addEventListener("close", () => this.fail(new Error("WebSocket closed")));
@@ -92,6 +111,7 @@ export class VoltsSession {
       if (welcome.op !== "WELCOME" || welcome.version !== 1) {
         throw new VoltsError(welcome);
       }
+      this.brokerGeneration = String(welcome.generation ?? "");
       return welcome;
     } catch (error) {
       this.close();
@@ -148,6 +168,7 @@ export class VoltsSession {
       ws.send(text);
       return { op: "UNKNOWN" };
     }
+    if (this.pending.size >= this.maxPending) throw new Error("Pending limit reached");
     if (this.pending.has(rid)) throw new Error(`Duplicate pending request ID: ${rid}`);
     return this.wait(this.pending, rid, `No reply for ${rid}`, (waiter) => {
       const submit = () => {
@@ -160,6 +181,36 @@ export class VoltsSession {
       if (opening) ws.addEventListener("open", submit, { once: true });
       else submit();
     });
+  }
+
+  /** Register every child before the single send. A batch ACK is a transport
+   * boundary only. Each entry can still have a different result or time out. */
+  async sendBatch(rid:string, entries:readonly {op:"PUBLISH";rid:string}[]) {
+    const ws=this.ws;
+    if (!ws || !this.connected) throw new Error("WebSocket is not open");
+    const ids=[rid,...entries.map(entry=>entry.rid)];
+    if (!entries.length || entries.length>1024 || this.pending.size+ids.length>this.maxPending)
+      throw new Error("Pending limit reached");
+    if (new Set(ids).size!==ids.length || ids.some(id=>!id || this.pending.has(id)))
+      throw new Error("Invalid or duplicate batch request ID");
+    const text=JSON.stringify({op:"BATCH",rid,entries});
+    const waits=ids.map(id=>this.wait(this.pending,id,"No reply for "+id));
+    const outer=waits[0];
+    const result=Promise.allSettled(waits);
+    void outer!.then(frame=>{
+      if(frame.op==="ERROR"){
+        for(const entry of entries)this.pending.get(entry.rid)?.resolve({...frame,rid:entry.rid});
+      }
+    },()=>{ /* Child timeouts preserve independently observed receipts. */ });
+    try { ws.send(text); }
+    catch (error) {
+      for(const id of ids)this.pending.get(id)?.reject(error as Error);
+    }
+    const [envelope,...members]=await result;
+    return {
+      received:envelope.status==="fulfilled" && envelope.value.op==="ACK" && envelope.value.level==="RECEIVED",
+      members
+    };
   }
 
   /** Wait for a future frame. Register the wait before issuing the triggering command. */
@@ -230,7 +281,22 @@ export class VoltsSession {
     return () => this.handlers.delete(handler);
   }
 
+  private observe(handler: () => void): void {
+    try {
+      const delivery: unknown = handler();
+      if (delivery && typeof (delivery as PromiseLike<unknown>).then === "function")
+        void Promise.resolve(delivery).catch(reason => this.observerFailure(reason));
+    } catch (error) { this.observerFailure(error); }
+  }
+
+  private observerFailure(error:unknown) {
+    try { this.options.onObserverError?.(error); } catch { /* Keep request routing independent. */ }
+  }
+
   private fail(error: Error): void {
+    this.terminated = true;
+    for (const handler of this.disconnected) this.observe(handler);
+    this.disconnected.clear();
     for (const waiter of this.pending.values()) waiter.reject(error);
     this.structured.fail(error);
     for (const waiter of this.deliveries.values()) waiter.reject(error);

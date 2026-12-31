@@ -1,0 +1,58 @@
+{
+  "fields": {
+    "eventTime": {
+      "immutable": false,
+      "nullable": false,
+      "required": false,
+      "type": "timestamp-ns",
+      "wire": "decimal-string"
+    },
+    "leavesQty": {
+      "immutable": false,
+      "nullable": false,
+      "required": true,
+      "type": "uint64",
+      "wire": "decimal-string"
+    },
+    "limitPrice": {
+      "immutable": false,
+      "nullable": true,
+      "precision": 18,
+      "required": false,
+      "scale": 6,
+      "type": "decimal",
+      "wire": "decimal-string"
+    },
+    "orderId": {
+      "immutable": true,
+      "maxLength": 64,
+      "nullable": false,
+      "required": true,
+      "type": "string"
+    },
+    "status": {
+      "immutable": false,
+      "nullable": false,
+      "required": true,
+      "type": "enum",
+      "values": [
+        "FILLED",
+        "OPEN",
+        "REJECTED"
+      ]
+    },
+    "symbol": {
+      "immutable": false,
+      "maxLength": 16,
+      "nullable": false,
+      "required": true,
+      "type": "string"
+    }
+  },
+  "key": "orderId",
+  "manifestVersion": 1,
+  "mode": "journaled",
+  "schemaId": "trading.order",
+  "schemaVersion": "1.0.0",
+  "topic": "desk.orders"
+}

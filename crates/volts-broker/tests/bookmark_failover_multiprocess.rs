@@ -53,8 +53,9 @@ impl Broker {
             ws_port,
             admin_port,
         };
-        wait_for(Duration::from_secs(10), "admin up", || {
+        wait_for(Duration::from_secs(10), "admin and WS up", || {
             http_json(broker.admin_port, "GET", "/admin/v1/replication").is_ok()
+                && TcpStream::connect(("127.0.0.1", broker.ws_port)).is_ok()
         });
         broker
     }

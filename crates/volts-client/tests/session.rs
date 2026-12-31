@@ -526,3 +526,92 @@ async fn redirected_filter_refusal_reaches_caller_and_releases_subscription_id()
     };
     run(server, client).await;
 }
+
+#[tokio::test]
+async fn paged_sink_blocks_the_cursor_and_recovers_a_lost_receipt_at_the_next_epoch() {
+    let (listener, config) = setup().await;
+    let top = u64::MAX.to_string();
+    let cut = json!({"topic":"orders","partition":"0","generation":"same","offset":top});
+    let server = async {
+        let mut ws = primary(&listener).await;
+        let write = receive(&mut ws).await;
+        drop(ws);
+        let (mut ws, hello) = accept(&listener).await;
+        assert_eq!(hello["epoch"], 1);
+        send(
+            &mut ws,
+            json!({"op":"WELCOME","role":"primary","epoch":2,
+            "extensions":{"dx_query_v1":{"version":1},"dx_read_v1":{"version":1}}}),
+        )
+        .await;
+        let retry = receive(&mut ws).await;
+        assert_eq!(retry, write);
+        send(&mut ws, json!({"op":"ACK","rid":retry["rid"],"offset":top,"duplicate":true,"achieved":"DURABLE"})).await;
+        for (op, key) in [("QUERY", "A"), ("QUERY_NEXT", "B")] {
+            let req = receive(&mut ws).await;
+            assert_eq!(req["op"], op);
+            let row = json!({"key":key,"version":top,"data":{"qty":10}});
+            send(&mut ws,json!({"op":"QUERY_PAGE","rid":req["rid"],"queryId":"q1","cut":cut,"cursor":key,"done":false,"rows":[row]})).await;
+        }
+        let cancel = receive(&mut ws).await;
+        assert_eq!(cancel["op"], "QUERY_CANCEL");
+        assert_eq!(cancel["queryId"], "q1");
+        send(&mut ws, json!({"op":"ACK","rid":cancel["rid"]})).await;
+        let get = receive(&mut ws).await;
+        assert_eq!(get["minPosition"], cut);
+        send(
+            &mut ws,
+            json!({"op":"GET_RESULT","rid":get["rid"],"cut":cut,"key":"A","found":true,
+            "row":{"key":"A","version":top,"data":{"qty":10}}}),
+        )
+        .await;
+        let publish = receive(&mut ws).await;
+        send(
+            &mut ws,
+            json!({"op":"ACK","rid":publish["rid"],"offset":"01"}),
+        )
+        .await;
+    };
+    let client = async {
+        let mut session = FailoverClient::connect_dx(config).await.unwrap();
+        let seq = session
+            .submit("orders", "A", json!({"qty":10}))
+            .await
+            .unwrap();
+        let result = session.next_outcome(WAIT).await.unwrap().unwrap();
+        assert_eq!(session.epoch(), 2);
+        assert_eq!(
+            (result.seq, result.attempts, result.duplicate),
+            (seq, 2, true)
+        );
+        let receipt = result.result.unwrap();
+        assert_eq!(
+            (receipt.offset, receipt.achieved.as_str()),
+            (u64::MAX, "DURABLE")
+        );
+        let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+        {
+            let mut topic = session.topic("orders");
+            let pump = topic.query_into(json!({}), json!({}), 1, tx);
+            tokio::pin!(pump);
+            assert!(tokio::time::timeout(Duration::from_millis(100), &mut pump)
+                .await
+                .is_err());
+            assert_eq!(rx.len(), 1);
+            rx.close();
+            assert!(matches!(pump.await,Err(ClientError::Rejected(e)) if e["code"]=="SINK_CLOSED"));
+        }
+        let page = rx.recv().await.unwrap();
+        assert_eq!(page.value[0].key, "A");
+        assert_eq!(page.cut.offset, receipt.offset);
+        let read = session
+            .topic("orders")
+            .get_after("A", Some(&page.cut))
+            .await
+            .unwrap();
+        assert_eq!(read.cut, page.cut);
+        assert_eq!(read.value.unwrap().version, u64::MAX);
+        assert!(session.publish("orders", "B", json!({})).await.is_err());
+    };
+    run(server, client).await;
+}

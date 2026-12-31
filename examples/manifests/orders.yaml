@@ -1,0 +1,13 @@
+manifestVersion: 1
+topic: desk.orders
+schemaId: trading.order
+schemaVersion: 1.0.0
+mode: journaled
+key: orderId
+fields:
+  orderId: {type: string, required: true, immutable: true, maxLength: 64}
+  symbol: {type: string, required: true, maxLength: 16}
+  status: {type: enum, required: true, values: [OPEN, FILLED, REJECTED]}
+  leavesQty: {type: uint64, required: true, wire: decimal-string}
+  limitPrice: {type: decimal, precision: 18, scale: 6, wire: decimal-string, nullable: true}
+  eventTime: {type: timestamp-ns, wire: decimal-string}

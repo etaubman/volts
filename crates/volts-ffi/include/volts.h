@@ -39,6 +39,16 @@ typedef struct volts_frame {
  * timeout_ms must be positive and applies separately to open and each I/O call.
  * Returns NULL on failure. Close a successful session exactly once. */
 volts_session *volts_session_open(const char *url, const char *token, uint32_t timeout_ms);
+
+/** Offer dx_read_v1 and dx_query_v1. Existing open keeps its original HELLO. */
+volts_session *volts_session_open_dx(const char *url, const char *token, uint32_t timeout_ms);
+/** 1 for confirmed version 1, 0 when unsupported, -1 on local error. */
+int32_t volts_session_supports(const volts_session *session, const char *name);
+/** Queue GET. Read the matching rid with volts_session_next, including ERROR. */
+int32_t volts_session_get(volts_session *session, const char *rid, const char *topic, const char *key);
+/** Queue a negotiated read or query. fields_json excludes op and rid. */
+int32_t volts_session_read(volts_session *session, const char *operation, const char *rid,
+                           const char *fields_json);
 /** Original WELCOME JSON including negotiated limits, borrowed until close. */
 const char *volts_session_welcome(const volts_session *session);
 void volts_session_close(volts_session *session);

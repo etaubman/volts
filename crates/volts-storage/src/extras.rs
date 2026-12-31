@@ -116,6 +116,13 @@ impl PartialEq for ProducerWindow {
 }
 
 impl ProducerWindow {
+    /// A checkpoint can bring in an atomic decision without its original WAL.
+    pub(crate) fn contains_transactions(&self) -> bool {
+        self.writes
+            .iter()
+            .any(|write| write.digest.starts_with("txn1:"))
+    }
+
     pub fn is_empty(&self) -> bool {
         self.writes.is_empty() && self.producers.is_empty()
     }

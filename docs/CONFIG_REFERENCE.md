@@ -28,6 +28,12 @@ The default process serves volatile state on loopback. Supply distinct numeric I
 | `--tls-key` | none | Requires `--tls-cert` |
 | `--demo` | false | Seed an in-memory demo on the configured ports |
 | `--demo-seed` | `42` | Showcase RNG seed |
+| `--query-indexes` | none | Operator JSON catalog of application query indexes |
+| `--read-fields` | none | Per-principal application read allowlists; requires authentication |
+| `--exact-history` | false | Record exact commit times for historical reads |
+| `--transactions` | false | Admit local transactions and atomic WAL shipping; requires `--data-dir` |
+| `--work-queues` | none | Operator JSON catalog of named durable queues; requires authentication |
+| `--topic-manifest` | none | Bind one topic to a schema manifest; repeat per topic |
 
 `--replicate-from` cannot combine with `--cluster-dir`. `--replication-sync-ack` requires `--data-dir`. A timeout can follow a local commit. See [replication and promotion](runbooks/multi-site-dr.md).
 
@@ -57,6 +63,12 @@ Run [demo mode](OPERATOR_RUNBOOK.md) separately. It switches to volatile state a
 | `reload_poll` | 2s | TLS/auth file poll (`None` in demo) |
 | `admin_token` | none | Admin bearer token |
 | `demo` | none | `DemoConfig` when `--demo` |
+| `transactions` | false | Local transactions and atomic WAL shipping |
+| `work_queues` | empty | Named durable queues |
+| `query_indexes` | empty | Application query indexes |
+| `exact_history` | false | Exact commit-time history |
+| `topic_manifests` | empty | Per-topic schema manifests |
+| `read_fields` | empty | Application read allowlists |
 
 These library defaults precede CLI sizing. A default CLI process applies the [memory profile](#memory-profile-presets-voltsmemoryprofile) and starts with 8,192 retained entries, 8,192 keys and 256 queue slots.
 

@@ -1,0 +1,713 @@
+{
+  "valid": [
+    {
+      "op": "GET",
+      "rid": "r1",
+      "topic": "td.orders",
+      "key": "A",
+      "minPosition": {
+        "topic": "td.orders",
+        "generation": "g1",
+        "partition": "0",
+        "offset": "42"
+      }
+    },
+    {
+      "op": "GET_MANY",
+      "rid": "r2",
+      "topic": "td.orders",
+      "keys": [
+        "A",
+        "Z",
+        "A",
+        "B"
+      ]
+    },
+    {
+      "op": "COUNT",
+      "rid": "r3",
+      "topic": "td.orders",
+      "filter": {
+        "v": 1,
+        "op": "eq",
+        "field": "/status",
+        "value": {
+          "type": "string",
+          "value": "WORKING"
+        }
+      }
+    },
+    {
+      "op": "DESCRIBE_TOPIC",
+      "rid": "r4",
+      "topic": "td.orders"
+    },
+    {
+      "op": "QUERY",
+      "rid": "r5",
+      "topic": "td.orders",
+      "plan": {
+        "filter": {
+          "v": 1,
+          "op": "eq",
+          "field": "/status",
+          "value": {
+            "type": "string",
+            "value": "WORKING"
+          }
+        },
+        "select": [
+          "/symbol",
+          "/leavesQty"
+        ],
+        "sort": [
+          {
+            "field": "/leavesQty",
+            "dir": "desc"
+          }
+        ],
+        "limit": 100
+      },
+      "pageSize": 2
+    },
+    {
+      "op": "QUERY_NEXT",
+      "rid": "r6",
+      "cursor": "opaque-test-cursor"
+    },
+    {
+      "op": "QUERY_CANCEL",
+      "rid": "r7",
+      "queryId": "q1"
+    },
+    {
+      "op": "EXPLAIN_QUERY",
+      "rid": "r8",
+      "topic": "td.orders",
+      "plan": {
+        "filter": {
+          "v": 1,
+          "op": "eq",
+          "field": "/status",
+          "value": {
+            "type": "string",
+            "value": "WORKING"
+          }
+        },
+        "select": [
+          "/symbol",
+          "/leavesQty"
+        ],
+        "sort": [
+          {
+            "field": "/leavesQty",
+            "dir": "desc"
+          }
+        ],
+        "limit": 100
+      }
+    },
+    {
+      "op": "SUBSCRIBE_QUERY",
+      "rid": "r9",
+      "topic": "td.orders",
+      "sid": "s1",
+      "plan": {
+        "filter": {
+          "v": 1,
+          "op": "eq",
+          "field": "/status",
+          "value": {
+            "type": "string",
+            "value": "WORKING"
+          }
+        },
+        "select": [
+          "/symbol",
+          "/leavesQty"
+        ],
+        "sort": [
+          {
+            "field": "/leavesQty",
+            "dir": "desc"
+          }
+        ],
+        "limit": 100
+      },
+      "start": "snapshot"
+    },
+    {
+      "op": "MODIFY_QUERY",
+      "rid": "r10",
+      "sid": "s1",
+      "epoch": 1,
+      "expectedRevision": 1,
+      "plan": {
+        "filter": {
+          "v": 1,
+          "op": "eq",
+          "field": "/status",
+          "value": {
+            "type": "string",
+            "value": "WORKING"
+          }
+        },
+        "select": [
+          "/symbol",
+          "/leavesQty"
+        ],
+        "sort": [
+          {
+            "field": "/leavesQty",
+            "dir": "desc"
+          }
+        ],
+        "limit": 100
+      }
+    },
+    {
+      "op": "MODIFY_VIEWPORT",
+      "rid": "r11",
+      "subId": "v1",
+      "expectedRevision": 1,
+      "offset": 20,
+      "limit": 80
+    },
+    {
+      "op": "SUBSCRIBE_AGGREGATE",
+      "rid": "r12",
+      "topic": "td.orders",
+      "sid": "ag1",
+      "groupBy": [
+        "/symbol"
+      ],
+      "measures": [
+        {
+          "as": "count",
+          "fn": "count"
+        },
+        {
+          "as": "total",
+          "fn": "sum",
+          "field": "/leavesQty"
+        }
+      ]
+    },
+    {
+      "op": "SUBSCRIBE_JOIN",
+      "rid": "r13",
+      "sid": "j1",
+      "leftTopic": "td.orders",
+      "rightTopic": "ref.security",
+      "kind": "left",
+      "leftKey": "/symbol",
+      "rightKey": "/symbol",
+      "select": [
+        {
+          "source": "left",
+          "path": "/leavesQty",
+          "as": "qty"
+        },
+        {
+          "source": "right",
+          "path": "/exchange",
+          "as": "exchange"
+        }
+      ],
+      "maxMatchesPerLeft": 1
+    },
+    {
+      "op": "SUBSCRIBE_WINDOW",
+      "rid": "r14",
+      "topic": "td.executions",
+      "sid": "w1",
+      "timeField": "/eventTime",
+      "groupBy": [
+        "/symbol"
+      ],
+      "window": {
+        "kind": "tumbling",
+        "sizeMs": 1000,
+        "allowedLatenessMs": 200
+      },
+      "measures": [
+        {
+          "as": "volume",
+          "fn": "sum",
+          "field": "/qty"
+        }
+      ],
+      "latePolicy": "drop"
+    },
+    {
+      "op": "TRANSACT",
+      "rid": "r15",
+      "topic": "td.orders",
+      "txnId": "tx1",
+      "producerId": "p1",
+      "producerSeq": "1",
+      "receipt": "local-durable",
+      "entries": [
+        {
+          "key": "A",
+          "kind": "put",
+          "data": {
+            "status": "WORKING"
+          },
+          "expectedVersion": "1"
+        },
+        {
+          "key": "B",
+          "kind": "delete",
+          "expectedVersion": "2"
+        }
+      ]
+    },
+    {
+      "op": "QUERY_AS_OF",
+      "rid": "r16",
+      "topic": "td.orders",
+      "asOf": {
+        "generation": "g1",
+        "offset": "42"
+      },
+      "plan": {
+        "filter": {
+          "v": 1,
+          "op": "eq",
+          "field": "/status",
+          "value": {
+            "type": "string",
+            "value": "WORKING"
+          }
+        },
+        "select": [
+          "/symbol",
+          "/leavesQty"
+        ],
+        "sort": [
+          {
+            "field": "/leavesQty",
+            "dir": "desc"
+          }
+        ],
+        "limit": 100
+      }
+    },
+    {
+      "op": "SUBSCRIBE_CHANGES",
+      "rid": "r17",
+      "topic": "td.orders",
+      "sid": "ch1",
+      "after": {
+        "topic": "td.orders",
+        "generation": "g1",
+        "partition": "0",
+        "offset": "42"
+      },
+      "includeBefore": true,
+      "includeAfter": true
+    },
+    {
+      "op": "REQUEST",
+      "rid": "r18",
+      "service": "pricing",
+      "correlationId": "c1",
+      "payload": {
+        "symbol": "IBM"
+      },
+      "deadlineMs": 1000
+    },
+    {
+      "op": "RESPOND",
+      "rid": "r19",
+      "correlationId": "c1",
+      "handlerToken": "opaque-handler-token",
+      "result": {
+        "price": "123.450000"
+      }
+    },
+    {
+      "op": "CANCEL_REQUEST",
+      "rid": "r20",
+      "correlationId": "c1"
+    },
+    {
+      "op": "SUBSCRIBE_REQUESTS",
+      "rid": "r21",
+      "sid": "rpc1",
+      "service": "pricing",
+      "maxInFlight": 16
+    },
+    {
+      "op": "ENQUEUE",
+      "rid": "r22",
+      "queue": "reports",
+      "jobId": "J1",
+      "producerId": "p1",
+      "producerSeq": "2",
+      "payload": {
+        "report": "daily"
+      },
+      "receipt": "local-durable"
+    },
+    {
+      "op": "CLAIM",
+      "rid": "r23",
+      "queue": "reports",
+      "max": 1,
+      "leaseMs": 30000
+    },
+    {
+      "op": "COMPLETE",
+      "rid": "r24",
+      "queue": "reports",
+      "jobId": "J1",
+      "leaseToken": "fence-2",
+      "resultHash": "abc"
+    },
+    {
+      "op": "RELEASE",
+      "rid": "r25",
+      "queue": "reports",
+      "jobId": "J1",
+      "leaseToken": "fence-2",
+      "delayMs": 500
+    },
+    {
+      "op": "EXTEND_LEASE",
+      "rid": "r26",
+      "queue": "reports",
+      "jobId": "J1",
+      "leaseToken": "fence-2",
+      "leaseMs": 30000
+    }
+  ],
+  "invalid": [
+    {
+      "op": "GET",
+      "rid": "x",
+      "topic": "td.orders"
+    },
+    {
+      "op": "GET_MANY",
+      "rid": "x",
+      "topic": "td.orders",
+      "keys": [
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A"
+      ]
+    },
+    {
+      "op": "QUERY",
+      "rid": "x",
+      "topic": "td.orders",
+      "plan": {
+        "filter": {
+          "v": 1,
+          "op": "eq",
+          "field": "/status",
+          "value": {
+            "type": "int",
+            "value": 1
+          }
+        }
+      }
+    },
+    {
+      "op": "MODIFY_QUERY",
+      "rid": "x",
+      "sid": "s1",
+      "epoch": 1,
+      "expectedRevision": 0
+    },
+    {
+      "op": "CLAIM",
+      "rid": "x",
+      "queue": "reports",
+      "max": 33,
+      "leaseMs": 100
+    },
+    {
+      "op": "RESPOND",
+      "rid": "x",
+      "correlationId": "c",
+      "handlerToken": "h",
+      "result": {},
+      "error": {
+        "code": "X",
+        "message": "X"
+      }
+    },
+    {
+      "op": "TRANSACT",
+      "rid": "x",
+      "topic": "td.orders",
+      "txnId": "tx",
+      "producerId": "p",
+      "producerSeq": 1,
+      "receipt": "memory",
+      "entries": [
+        {
+          "key": "A",
+          "kind": "delete"
+        }
+      ]
+    }
+  ]
+}
