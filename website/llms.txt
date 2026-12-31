@@ -60,7 +60,7 @@ This is the developer guide for Volts, published at https://volts.ethantaubman.c
 
 ## Roadmap
 
-- [Release roadmap](https://volts.ethantaubman.com/#roadmap): This page lists tagged releases, recorded single-host measurements, and reliability work that still needs production testing. Numbers match the current ROADMAP.md and WSL2 report in this checkout.
+- [Release roadmap](https://volts.ethantaubman.com/#roadmap): This page lists tagged releases through v0.1.4, recorded single-host measurements, and reliability work that still needs production testing. Numbers follow ROADMAP.md, the v0.1.4 release notes, and the WSL2 report in this checkout.
 
 ## Operate Volts
 

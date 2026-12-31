@@ -172,6 +172,7 @@ try {
       routes.push(path.slice(base.length));
       continue;
     }
+    if (/^https:\/\/github\.com\/etaubman\/volts\/releases\/tag\/v0\.1\.[34]$/.test(path)) continue;
     const prefix = path.startsWith(base) ? base : repo + "/blob/main/";
     assert.ok(path.startsWith(prefix), path);
     const dir = prefix === base ? root : new URL("../", root);

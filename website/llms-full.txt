@@ -708,9 +708,10 @@ This matrix separates documented v1 contracts, results observed on isolated brok
 This checkout implements negotiated application commands described in `spec/dx/README.md`. A client must offer `dx_extensions_v1` and the specific capability, then check `WELCOME.extensions`. An echoed capability on a legacy welcome is not proof of support.
 
 - **Local evidence.** 107 of 112 acceptance cases have local evidence. Open cases are paired performance (F00-3, B13-6), desk traffic (P500-1, P500-2) and packaged client installs (T04-1).
-- **Paired performance gate.** The local screen failed. Journaled ten-reader throughput ratio was 0.929. Candidate ten-reader p99 reached 464 µs in one round, above the 400 µs gate. Strict local durability trials were incomplete or failed. These figures are screening results, not a published scorecard.
-- **Desk screen.** A reduced-rate run opened 500 sockets and delivered 15,000 protected events, but missed the 500 ms freshness limit. The target-rate run stopped when the generator hit its backlog. Neither run qualifies the target.
-- **Transactions.** The first commit writes journal segment version 65537. A version 1 broker rejects that header. Upgrade durable replicas before the primary. A local durable receipt does not prove the replica received the commit. Cluster mode and synchronous replica receipts are rejected for this feature. Sustained write qualification at 2, 8, 32 and 64 entries remains open.
+- **Paired performance gate.** The formal paired comparison on the owner WSL2 PC did not pass. On the final v0.1.4 candidate, throughput ratios were neutral: raw `r0` 1.004, volatile ten-reader `v10` 0.996, strict ten-reader `d10` 1.000. One-reader p99 was 173 µs versus 170 µs, with a pooled median ratio of 1.064 over 14 pairs and one 776 µs spike. Completed trials had zero correctness failures. See [the paired comparison note](https://volts.ethantaubman.com/#performance/performance-paired).
+- **Desk screen.** The 500-user desk screen is not qualified. At the target rate the load generator could not reach the offered rate. At a reduced rate, 350 of 500 views reconciled and recovery failed on the same 150 views. No 24-hour soak was run.
+- **Transactions.** The first commit writes journal segment version 65537. A v0.1.3 reader rejects that header. Upgrade every durable follower, then the owner. Keep `--transactions` on every node that can become a source of upgraded history. A local sync receipt does not prove that an asynchronous replica received the commit. Downgrading a data directory requires export and restore into a fresh generation. `--transactions` and `--work-queues` cannot combine with `--cluster-dir`. Transactions are also refused with synchronous replica receipts, demo mode, and volatile storage.
+- **Cluster mode.** Cluster membership, joint elections, and the file-based leadership harness remain the v0.1.3 model. This release does not add rolling upgrades, multi-node snapshot compaction, or production cross-host HA qualification. Asynchronous replicas can still lag acknowledged writes. Fence the former writer before promotion.
 - **Strict receipts.** Default sessions treat `receipt` as advisory. Local sync requires negotiated `strict_receipt` . Replicated floors, failover and paired idle baselines remain open.
 - **Packaging.** Isolated npm and Python installs passed on Windows and Linux, including a runtime inventory for those consumers. Isolated Linux consumers for Rust, Go, C, C++, the CLI, Java and .NET also passed. Publisher signatures, dependency inventories beyond npm and Python, registry publication and the remaining platform matrix remain open. T04-1 is still unchecked.
 
@@ -865,9 +866,11 @@ By default the broker treats `receipt` as advisory. For local sync, negotiate `s
 
 ### Single-partition transactions
 
-Transactions are opt-in. Start an isolated broker with `volts-broker --transactions --data-dir ./orders-txn`. The first commit upgrades the local journal to segment version 65537. A version 1 broker rejects that header. For asynchronous replication, upgrade each durable replica first and enable `--transactions` on both ends. The broker rejects cluster mode and synchronous replica receipts for this feature.
+Transactions are opt-in. Start an isolated broker with `volts-broker --transactions --data-dir ./orders-txn`. Ordinary publishes keep journal segment version 1. The first committed transaction upgrades the local journal to segment version 65537. A v0.1.3 reader rejects that header. Upgrade every durable follower, then the owner. A replica must advertise transaction support before the primary enables `--transactions`. Keep `--transactions` on every node that can become a source of upgraded history. To stop admitting new transactions, disable `--transactions` and keep a transaction-aware reader. Downgrading a data directory requires export and restore into a fresh generation.
 
-Offer `dx_txn_v1` and check the welcome. `TRANSACT` accepts 1 to 64 distinct keys on one topic. A failed `expectedVersion` aborts every entry. An applied receipt covers the final offset after local sync. That receipt does not prove a replica received the commit. Retry a lost reply with the same producer ID, producer sequence, transaction ID and payload. TypeScript `orders.changeBatches` stages events until `TXN_END`. A delivery gap discards the pending batch. Qualify 2, 8, 32 and 64 entry batches under sustained writes before enabling this path by default.
+`--transactions` cannot combine with `--cluster-dir`. The broker also refuses transactions with synchronous replica receipts, demo mode, and volatile storage. A local sync receipt does not prove that an asynchronous replica received the commit. Inspect replica offsets before a planned promotion.
+
+Offer `dx_txn_v1` and check the welcome. `TRANSACT` accepts 1 to 64 distinct keys on one topic. A failed `expectedVersion` aborts every entry. An applied receipt covers the final offset after local sync. Retry a lost reply with the same producer ID, producer sequence, transaction ID and payload. TypeScript `orders.changeBatches` stages events until `TXN_END`. A delivery gap discards the pending batch. Qualify 2, 8, 32 and 64 entry batches under sustained writes before enabling this path by default.
 
 ### Exercise a durable restart
 
@@ -1093,7 +1096,7 @@ Run a primary and a replica on one machine, confirm that a named offset reached 
 | Mechanism | Purpose | Boundary |
 | --- | --- | --- |
 | `--replicate-from` | Follow a primary over its admin listener. Ship journals and, when necessary, checkpoint state. | This is the broker's data replication path. Promotion can race an isolated old writer. |
-| `--cluster-dir` | Coordinate a multi-process election harness with `leader.lock` and `leader.json`. Only a node with a data directory can campaign. | File-lock leadership supplies no data copy. The CLI rejects combining it with `--replicate-from`. |
+| `--cluster-dir` | Coordinate a multi-process election harness with `leader.lock` and `leader.json`. Only a node with a data directory can campaign. | File-lock leadership supplies no data copy. The CLI rejects combining it with `--replicate-from`, `--transactions`, or `--work-queues`. |
 | `volts-raft` and `volts-cluster` | Consensus components, simulations and qualification exercises | The presence of these crates does not turn the two-process replication example into a voting cluster. |
 
 Keep `--promote-after-ms` unset for the exercise. A communication failure alone cannot distinguish a dead primary from a network partition. Both processes on the same machine also share a failure domain.
@@ -1845,7 +1848,7 @@ The admin listener reports queue counters. It does not enqueue or claim work. In
 
 ### Named leased queues
 
-Declare each queue before start. On an authenticated standalone broker with a data directory, pass `--work-queues`. Offer `dx_extensions_v1` and `dx_queue_v1`. Grant write on `queue.fills` for `ENQUEUE` and subscribe on the same scope for `CLAIM`, `EXTEND_LEASE`, `RELEASE` and `COMPLETE`. Replication receipt floors are rejected at admission. Replicated handoff is not qualified.
+Declare each queue before start. On an authenticated standalone broker with a data directory, pass `--work-queues`. `--work-queues` cannot combine with `--cluster-dir`. Offer `dx_extensions_v1` and `dx_queue_v1`. Grant write on `queue.fills` for `ENQUEUE` and subscribe on the same scope for `CLAIM`, `EXTEND_LEASE`, `RELEASE` and `COMPLETE`. Replication receipt floors are rejected at admission. Replicated handoff is not qualified.
 
 In Python, open `session.queue("fills")` with `dx=True`. Claim a delivery, commit the external effect under the job ID, then complete the lease. Delivery is at least once. A restart invalidates prior leases. Another worker can receive the same job with a new token. Renew with `delivery.extend(10000)`. Inspect dead-letter counts at `/admin/v1/queues`.
 
@@ -4853,6 +4856,23 @@ Rates are writes/s except replay, which counts delivered records/s. These are se
 
 [Build flags, executable hashes and commands ↗](https://github.com/etaubman/volts/blob/main/docs/operations/wsl2-performance.md) · [Stretch goals](https://volts.ethantaubman.com/#roadmap/roadmap-v020)
 
+### v0.1.4 paired comparison · 31 Dec 2026
+
+These figures are separate from the 30 Dec 2026 scorecard above. The v0.1.4 release-candidate comparison ran on the owner WSL2 PC. Base was `main` `4acbf139`. Each comparison used 7 alternating paired rounds. Timed steps lasted 3 seconds. The reference procedure uses 30-second steps. No comparison with negotiated idle sessions was collected.
+
+**The formal paired performance gate did not pass.**
+
+| Case | Result |
+| --- | --- |
+| Raw `r0` throughput ratio | 1.004 |
+| Volatile ten-reader `v10` throughput ratio | 0.996 |
+| Strict ten-reader `d10` throughput ratio | 1.000 |
+| One-reader p99, candidate vs base | 173 µs vs 170 µs |
+| Pooled one-reader p99 ratio, 14 pairs | 1.064 |
+| Candidate rounds over 400 µs | 1 of 14, with a 776 µs spike |
+
+Throughput on the final candidate was neutral. The pooled one-reader median ratio stayed above the 1.05 limit. Completed trials had zero correctness failures: no drops, gaps, duplicates, unresolved publishes, errors, or receipt-audit problems. See [the v0.1.4 release notes](https://github.com/etaubman/volts/blob/main/docs/releases/v0.1.4.md).
+
 ### Archived publisher window sweep (23 Dec 2026)
 
 The chart below is from an earlier journaled-topic run at build `f320d36d` that varied the per-publisher ACK window.
@@ -4900,6 +4920,7 @@ Use these settings as candidates for a local test. Measure the age of the oldest
 | --- | --- | --- |
 | [Subscriber scaling](https://volts.ethantaubman.com/#performance/scaling) | 18 measured trials | Scheduled arrival to receipt |
 | [WSL2 scorecard](https://volts.ethantaubman.com/#performance/scorecard) | Eight cases | Volatile, journaled, replay and paced delivery |
+| [v0.1.4 paired comparison](https://volts.ethantaubman.com/#performance/performance-paired) | Formal gate did not pass | 7 alternating rounds, 3 s steps, owner WSL2 PC |
 | In-flight window sweep (Dec 2026) | Measured · CSV in repo | `APPLIED` ingress · subscriber delivery latency |
 | Fixed arrival rate under slow consumers | Planned test category | Not documented |
 | Multi-site WAN failover | Not measured in this guide | Not documented |
@@ -4920,13 +4941,13 @@ For a fresh measurement, match the build and acknowledgement level on an isolate
 
 ## Release roadmap
 
-This page lists tagged releases, recorded single-host measurements, and reliability work that still needs production testing. Numbers match the current `ROADMAP.md` and WSL2 report in this checkout.
+This page lists tagged releases through v0.1.4, recorded single-host measurements, and reliability work that still needs production testing. Numbers follow `ROADMAP.md`, the v0.1.4 release notes, and the WSL2 report in this checkout.
 
 ### Release cadence
 
-The repository roadmap targets a pinned weekly tag with release notes and comparable benchmark results. Treat unreleased items as plans. This page copies the current `ROADMAP.md` in the checkout. A later revision may replace these figures.
+The repository roadmap targets a pinned weekly tag with release notes and comparable benchmark results. Treat unreleased items as plans. A later revision may replace these figures.
 
-### Shipped foundation (v0.1.0 – v0.1.2)
+### Shipped releases (v0.1.0 – v0.1.4)
 
 #### v0.1.0
 
@@ -4938,8 +4959,6 @@ Standalone broker, current-state and view engine, priority framing, and the reco
 | Lossless volatile, 1 subscriber | 310.3k/s |
 | Lossless volatile, 10 subscribers | 238.4k/s |
 | Durable, 1 subscriber | 213.0k/s |
-
-The v0.1.0 roadmap also records a 96–97% wire-reduction figure for 30–40 user view workloads. That figure is not in this guide’s CSV archives. Reproduce it with the trading-floor scenario in `volts_stress_bench` before relying on it.
 
 #### v0.1.1
 
@@ -4956,15 +4975,15 @@ The v0.1.0 roadmap also records a 96–97% wire-reduction figure for 30–40 use
 - Broker-backed CLI mode
 - Full durable work-queue snapshot and lease recovery
 
-### Upcoming weekly releases (v0.1.3 → v0.2.0)
-
 #### v0.1.3 — Consensus and client wire hardening
 
-**In progress.** Strict Raft pending-vs-committed request separation; cross-leader idempotent retries; fail-closed atomic on-disk vote persistence; cluster fault-model election and joint voter-set membership transitions; Python client monotonic send/snapshot deadlines and structured disconnect recovery; strict JSON, UTF-8, and fixture validation across C, C++, Java, and C# bindings.
+Shipped. Raft and cluster joint-consensus hardening, Python and multi-language binding hardening, the public roadmap, and documentation site fixes. [v0.1.3 release](https://github.com/etaubman/volts/releases/tag/v0.1.3).
 
-#### v0.1.4 — Throughput and tail-latency targets
+#### v0.1.4 — Throughput, negotiated application APIs, and harness diagnostics
 
-This item covers paced-driver latency diagnostics, batch coalescing and fan-out work against the Next targets. On WSL2 with an i9-13900KF, the December 2026 scorecard met 7 of 7 Next targets and 4 of 5 Stretch targets ([details](https://github.com/etaubman/volts/blob/main/docs/operations/wsl2-performance.md)).
+Shipped 31 Dec 2026. Broker throughput and subscriber-scaling work, opt-in negotiated application APIs, paced-driver diagnostics, and checkpoint crash-consistency fixes. Transactions, named queues, query indexes, and exact history stay off unless an operator enables them. [v0.1.4 release](https://github.com/etaubman/volts/releases/tag/v0.1.4) · [release notes](https://github.com/etaubman/volts/blob/main/docs/releases/v0.1.4.md).
+
+The December 2026 WSL2 scorecard on an i9-13900KF remains the last published measurement set ([details](https://github.com/etaubman/volts/blob/main/docs/operations/wsl2-performance.md)). The owner-hardware paired comparison for this candidate did not pass the formal gate. Throughput on the final candidate was neutral. One-reader p99 was 173 µs versus 170 µs, with a pooled ratio of 1.064 and one 776 µs spike in 14 rounds. See [the paired comparison](https://volts.ethantaubman.com/#performance/performance-paired).
 
 | Scenario | Target (Next) | Measured (WSL2) |
 | --- | --- | --- |
@@ -4976,6 +4995,10 @@ This item covers paced-driver latency diagnostics, batch coalescing and fan-out 
 | Delivery p99 · 1 reader · 200k/s | ≤400 µs | 124 µs |
 | Delivery p99 · 10 readers · 200k/s | ≤400 µs | 256 µs |
 | Memory replay | 2.5M/s | 6.0M/s |
+
+Open gates for this tag: the formal paired performance comparison, the 500-user desk screen, and a 24-hour soak. None of those is recorded as passed.
+
+### Upcoming weekly releases (v0.1.5 → v0.2.0)
 
 #### v0.1.5 — Live view-server and desktop primitives
 
@@ -5412,7 +5435,7 @@ For the last launch expect `demo: false`, `durable: true`, generation `g1` and `
 | `--replicate-from` and `--promote-after-ms` | Explicit flags take priority over `VOLTS_REPLICATE_FROM` and `VOLTS_PROMOTE_AFTER_MS`. Both are unset by default. |
 | `--replication-sync-ack` | The flag or a truthy `VOLTS_REPLICATION_SYNC_ACK` enables this mode. Requires a data directory. |
 | `--replication-sync-timeout-ms` and `--replica-stall-after-ms` | Defaults are 1,000 and 5,000 ms. `VOLTS_REPLICATION_SYNC_TIMEOUT_MS` and `VOLTS_REPLICA_STALL_AFTER_MS` take priority. Minimum 1 ms. |
-| `--cluster-dir` and `--cluster-node-id` | File-lock election harness. Node ID defaults to 1. Incompatible with `--replicate-from`. |
+| `--cluster-dir` and `--cluster-node-id` | File-lock election harness. Node ID defaults to 1. Incompatible with `--replicate-from`, `--transactions`, and `--work-queues`. |
 | `--auth-file`, `--tls-cert` and `--tls-key` | CLI paths precede `VOLTS_AUTH_FILE`, `VOLTS_TLS_CERT` and `VOLTS_TLS_KEY`. Supply certificate and key together through the same interface. |
 | `VOLTS_ADMIN_TOKEN_FILE` | A nonempty path takes priority over `VOLTS_ADMIN_TOKEN`. Use a protected file with a nonempty secret. |
 
@@ -6388,7 +6411,9 @@ Use the guide from the same checkout as your broker. Run `git rev-parse HEAD` to
 
 The [SDK examples](https://volts.ethantaubman.com/#examples) come from the programs under `examples/`. Run `./scripts/test-sdks.sh` to exercise the SDKs and the JavaScript walkthrough against temporary brokers. Run `node scripts/sync-examples.mjs --check` to compare those files with the examples in this guide and its Markdown export.
 
-The [benchmark results](https://volts.ethantaubman.com/#performance) include a WSL2 run on 30 December 2026 and a separate Windows window sweep on 23 December. Negotiated application commands in this checkout have local acceptance evidence and open qualification gates. The diagrams explain implementation behavior. Test failover, durability and operating limits on the intended deployment.
+The [benchmark results](https://volts.ethantaubman.com/#performance) include a WSL2 run on 30 December 2026, a v0.1.4 paired comparison on 31 December 2026, and a separate Windows window sweep on 23 December. The formal paired gate for v0.1.4 did not pass. Negotiated application commands in this checkout have local acceptance evidence and open qualification gates. The diagrams explain implementation behavior. Test failover, durability and operating limits on the intended deployment.
+
+Tagged releases are listed on the [roadmap](https://volts.ethantaubman.com/#roadmap). v0.1.4 shipped on 31 Dec 2026. See the [v0.1.4 release](https://github.com/etaubman/volts/releases/tag/v0.1.4) and [release notes](https://github.com/etaubman/volts/blob/main/docs/releases/v0.1.4.md).
 
 ### Project license
 
