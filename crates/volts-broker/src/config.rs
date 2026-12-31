@@ -92,8 +92,8 @@ impl Default for BrokerConfig {
             ws_bind: loopback_addr(9000),
             admin_bind: loopback_addr(9100),
             generation: "g1".into(),
-            topic_name: "orders".into(),
-            topic_id: "orders-fixture".into(),
+            topic_name: crate::defaults::DEFAULT_TOPIC.into(),
+            topic_id: crate::defaults::DEFAULT_TOPIC_ID.into(),
             hello_timeout_secs: 5,
             volatile_retention_entries: 100_000,
             sow_max_keys: 0,
@@ -130,6 +130,29 @@ impl Default for BrokerConfig {
 }
 
 impl BrokerConfig {
+    /// Map the deprecated `orders` alias onto the configured default topic.
+    pub fn canonicalize_deprecated_topics(&mut self) {
+        let default = self.topic_name.clone();
+        let rewrite = |name: &mut String| {
+            if crate::defaults::is_deprecated_topic_alias(name, &default) {
+                *name = default.clone();
+            }
+        };
+        for index in &mut self.query_indexes {
+            rewrite(&mut index.topic);
+        }
+        for rule in &mut self.read_fields {
+            rewrite(&mut rule.topic);
+        }
+        if let Some(principals) = &mut self.auth_principals {
+            for principal in principals {
+                for topic in &mut principal.topics {
+                    rewrite(topic);
+                }
+            }
+        }
+    }
+
     pub fn effective_sow_max_keys(&self) -> usize {
         match self.sow_max_keys {
             0 => self.volatile_retention_entries,

@@ -231,7 +231,7 @@ export function bootConsole(): void {
   let tapeFrozen: TapeRow[] | null = null;
   let tapePaused = false;
   let livePaused = false;
-  let activeTopic = "orders";
+  let activeTopic = "events";
   let lastMetrics: Record<string, unknown> | null = null;
   let metricsText = "";
   const activeMetricCategories = new Set<MetricCategory>();
@@ -1016,7 +1016,7 @@ export function bootConsole(): void {
     if (!session) {
       await connect();
     }
-    const topic = activeTopic || topicSelect.value || "orders";
+    const topic = activeTopic || topicSelect.value || "events";
     const burstAt = Date.now();
     for (let i = 0; i < count; i++) {
       await session?.send(buildDemoPublishFrame(topic, i, burstAt));
@@ -1580,25 +1580,25 @@ export function bootConsole(): void {
       const body = (await readJsonResponse(res)) as Record<string, unknown>;
       adminPathOk = true;
       lastAdminOkAt = Date.now();
-      const topics = (body.topics ?? ["orders"]) as string[];
+      const topics = (body.topics ?? ["events"]) as string[];
       topicSelect.innerHTML = topics
         .map((t) => `<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`)
         .join("");
       const preferred = topics.includes("td.orders")
         ? "td.orders"
-        : (typeof body.default === "string" && body.default) || topics[0] || "orders";
+        : (typeof body.default === "string" && body.default) || topics[0] || "events";
       activeTopic = preferred;
       topicSelect.value = activeTopic;
       if (sqlInput.value === sqlInput.defaultValue) {
-        sqlInput.value = sqlInput.defaultValue.replace("FROM orders", () => `FROM ${activeTopic}`);
+        sqlInput.value = sqlInput.defaultValue.replace("FROM events", () => `FROM ${activeTopic}`);
       }
     } catch (e) {
       if ((e as Error).name === "AbortError") {
         return;
       }
       adminPathOk = false;
-      topicSelect.innerHTML = `<option value="orders">orders</option>`;
-      activeTopic = "orders";
+      topicSelect.innerHTML = `<option value="events">events</option>`;
+      activeTopic = "events";
     }
   }
 
@@ -1626,7 +1626,7 @@ export function bootConsole(): void {
         if (!preset) {
           return;
         }
-        sqlInput.value = preset.sql.replace("FROM orders", () => `FROM ${activeTopic}`);
+        sqlInput.value = preset.sql.replace("FROM events", () => `FROM ${activeTopic}`);
         sqlPresetChips.querySelectorAll(".sql-preset").forEach((chip) => {
           chip.classList.toggle("active", chip === btn);
         });
@@ -2456,7 +2456,7 @@ export function bootConsole(): void {
   adminFetchAbort = new AbortController();
   syncPanelLiveBadges();
   // Choose the seeded or default topic before the first subscription. If
-  // discovery fails, loadTopics falls back to orders so the socket can proceed.
+  // discovery fails, loadTopics falls back to events so the socket can proceed.
   void loadTopics().then(() => connect());
   void refreshMetrics();
   void refreshAdminPanels();

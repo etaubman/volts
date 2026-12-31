@@ -4,7 +4,7 @@ Start here if startup fails, a write lane is fenced or a restore is due. Work fr
 
 ## Symptoms
 
-- Check logs for I/O errors and the affected partition. If the broker is running, inspect `GET /admin/v1/stats?topic=orders` and the topic’s `durable.recoveryStatus`.
+- Check logs for I/O errors and the affected partition. If the broker is running, inspect `GET /admin/v1/stats?topic=events` and the topic’s `durable.recoveryStatus`.
 - Track `wal.syncFailures`, `wal.fencedLanes` and `checkpoint_failures` in [metrics](../operations/metrics.md). The top-level `recovery_status` describes replay position. It cannot certify journal integrity.
 
 ## Safe startup sequence

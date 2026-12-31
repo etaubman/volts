@@ -124,7 +124,7 @@ fn wait_for(timeout: Duration, what: &str, mut ok: impl FnMut() -> bool) {
 
 fn caught_up(primary: &Broker, replica: &Broker) -> bool {
     let head = primary.committed();
-    replica.replication()["topics"]["orders"]["appliedOffset"].as_u64() == Some(head)
+    replica.replication()["topics"]["events"]["appliedOffset"].as_u64() == Some(head)
         && replica.committed() == head
 }
 

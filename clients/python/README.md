@@ -32,7 +32,7 @@ async def main():
 asyncio.run(main())
 ```
 
-The two numbers should match. Both calls default to the `orders` topic. Set `topic=` on both to use a different one. Pass `token=` to `VoltsSession` over `wss://` for a protected listener. To inspect the opening `WELCOME`, use `await session.open()` and `await session.close()` in `finally`.
+The two numbers should match. Both calls default to the `events` topic. Set `topic=` on both to use a different one. The previous default `orders` remains a deprecated alias on the broker for one release. Pass `token=` to `VoltsSession` over `wss://` for a protected listener. To inspect the opening `WELCOME`, use `await session.open()` and `await session.close()` in `finally`.
 
 ## Keep the subscription live
 

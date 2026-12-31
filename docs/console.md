@@ -19,12 +19,12 @@ cargo run --locked -p volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.
 (cd apps/console && npm ci && npm run dev)
 ```
 
-1. Open [the console](http://127.0.0.1:8080/) or the local URL printed by Vite. Select **Same-origin proxy** and **orders**. A [demo broker](OPERATOR_RUNBOOK.md) initially selects `td.orders`.
+1. Open [the console](http://127.0.0.1:8080/) or the local URL printed by Vite. Select **Same-origin proxy** and **events**. A [demo broker](OPERATOR_RUNBOOK.md) initially selects `td.orders`.
 2. Open **Topics & SOW** and choose **Publish test** once. This writes a real working order under a `test-` key. Select the row to inspect its current state.
 3. Open **Live Stream & SOW**. Search for that key and click its `UPSERT` to see the received frame. Copy the JSON before another frame replaces the inspector contents.
 4. For a moving example, open a third terminal and run `./examples/javascript/run.sh`. The order keeps its key as its filled quantity changes. Find the two writes on the tape and the latest value in the grid.
 
-For a short workload on `orders`, run this from the repository root.
+For a short workload on `events`, run this from the repository root.
 
 ```bash
 cargo run --locked -p volts-sim -- stream --url ws://127.0.0.1:9000/v1/ws --rate 2000 --events 50000
@@ -80,7 +80,7 @@ To verify the test order independently on an otherwise empty local broker, query
 
 ```bash
 curl -fsS --get http://127.0.0.1:9100/admin/v1/sow \
-  --data-urlencode 'topic=orders' \
+  --data-urlencode 'topic=events' \
   --data-urlencode "where=/status = 'WORKING'" \
   --data-urlencode 'limit=25'
 ```

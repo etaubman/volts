@@ -34,7 +34,12 @@ fn decimal(value: &Value) -> Result<u64, ClientError> {
 
 impl Position {
     fn parse(topic: &str, v: &Value) -> Result<Self, ClientError> {
-        if v["topic"] != topic || v["partition"] != "0" {
+        let cut_topic = v["topic"].as_str().unwrap_or("");
+        let alias = matches!(
+            (topic, cut_topic),
+            ("orders", "events") | ("events", "orders")
+        );
+        if (cut_topic != topic && !alias) || v["partition"] != "0" {
             return Err(malformed());
         }
         let generation = v["generation"]

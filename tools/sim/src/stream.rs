@@ -27,7 +27,7 @@ impl Default for StreamConfig {
             seed: SynthConfig::default().seed,
             rate: 1000.0,
             count: usize::MAX,
-            topic: "orders".into(),
+            topic: "events".into(),
         }
     }
 }

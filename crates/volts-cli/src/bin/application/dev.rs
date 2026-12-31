@@ -6,16 +6,44 @@ use tokio::{
 };
 use uuid::Uuid;
 
-const CONFIG: &str =
+const STARTER_CONFIG: &str =
+    "{\"environment\":\"development\",\"topic\":\"events\",\"storage\":\"ephemeral\"}\n";
+const TRADING_CONFIG: &str =
     "{\"environment\":\"development\",\"topic\":\"orders\",\"storage\":\"ephemeral\"}\n";
-const GUIDE: &str = r#"# Trading demo
+
+const STARTER_GUIDE: &str = r#"# Starter demo
 
 From this directory run volts dev --config volts.yaml. Keep the process running.
 In another terminal run python client.py with the reported endpoint and token file
 path as the two arguments. Press Ctrl-C in the first terminal to stop the broker.
 Credentials and journal are temporary. Use only this isolated example.
 "#;
-const CLIENT: &str = r#""""Use the installed volts binary with the private token from the running demo."""
+const TRADING_GUIDE: &str = r#"# Trading demo
+
+From this directory run volts dev --config volts.yaml. Keep the process running.
+In another terminal run python client.py with the reported endpoint and token file
+path as the two arguments. Press Ctrl-C in the first terminal to stop the broker.
+Credentials and journal are temporary. Use only this isolated example.
+The `trading` template and the `orders` topic are deprecated for one release.
+Use `--template starter` and the `events` topic for new projects.
+"#;
+
+const STARTER_CLIENT: &str = r#""""Use the installed volts binary with the private token from the running demo."""
+import json
+import os
+from pathlib import Path
+from subprocess import run
+import sys
+
+endpoint, token_file = sys.argv[1:]
+env = dict(os.environ, VOLTS_TOKEN=Path(token_file).read_text(encoding="utf-8").strip())
+for command in (["publish","events","A","--data","@record.json","--guarantee","local-durable"],
+                ["get","events","A"]):
+    result = run(["volts","--endpoint",endpoint,*command], check=True, env=env,
+                 text=True, capture_output=True, timeout=15)
+    print(json.dumps(json.loads(result.stdout)))
+"#;
+const TRADING_CLIENT: &str = r#""""Use the installed volts binary with the private token from the running demo."""
 import json
 import os
 from pathlib import Path
@@ -31,7 +59,60 @@ for command in (["publish","orders","A","--data","@order.json","--guarantee","lo
     print(json.dumps(json.loads(result.stdout)))
 "#;
 
-pub(super) fn init(path: &Path, fmt: &Format) -> Result<()> {
+struct Template {
+    config: &'static str,
+    guide: &'static str,
+    client: &'static str,
+    data_file: &'static str,
+    data_body: &'static str,
+    schema_file: &'static str,
+    schema_body: &'static str,
+}
+
+fn template_named(name: &str) -> Result<Template> {
+    match name {
+        "starter" => Ok(Template {
+            config: STARTER_CONFIG,
+            guide: STARTER_GUIDE,
+            client: STARTER_CLIENT,
+            data_file: "record.json",
+            data_body: "{\"value\": 100, \"state\": \"READY\"}\n",
+            schema_file: "events.schema.json",
+            schema_body: r#"{"type":"object","required":["value","state"],"properties":{"value":{"type":"integer"},"state":{"type":"string"}}}"#,
+        }),
+        "trading" => {
+            eprintln!(
+                "warning: `--template trading` is deprecated for one release; use `--template starter`"
+            );
+            Ok(Template {
+                config: TRADING_CONFIG,
+                guide: TRADING_GUIDE,
+                client: TRADING_CLIENT,
+                data_file: "order.json",
+                data_body: "{\"qty\": 100, \"status\": \"WORKING\"}\n",
+                schema_file: "orders.schema.json",
+                schema_body: r#"{"type":"object","required":["qty","status"],"properties":{"qty":{"type":"integer"},"status":{"type":"string"}}}"#,
+            })
+        }
+        _ => Err(INPUT),
+    }
+}
+
+fn config_topic(manifest: &serde_json::Value) -> Result<&str> {
+    if manifest == &serde_json::from_str::<serde_json::Value>(STARTER_CONFIG).unwrap() {
+        return Ok("events");
+    }
+    if manifest == &serde_json::from_str::<serde_json::Value>(TRADING_CONFIG).unwrap() {
+        eprintln!(
+            "warning: development topic `orders` is deprecated for one release; use the `events` topic from `--template starter`"
+        );
+        return Ok("orders");
+    }
+    Err(INPUT)
+}
+
+pub(super) fn init(path: &Path, template: &str, fmt: &Format) -> Result<()> {
+    let spec = template_named(template)?;
     if !path.exists() {
         std::fs::create_dir(path).map_err(|_| INPUT)?;
     }
@@ -40,14 +121,11 @@ pub(super) fn init(path: &Path, fmt: &Format) -> Result<()> {
         return Err(INPUT);
     }
     let files = [
-        ("volts.yaml", CONFIG),
-        ("README.md", GUIDE),
-        ("client.py", CLIENT),
-        ("order.json", "{\"qty\": 100, \"status\": \"WORKING\"}\n"),
-        (
-            "orders.schema.json",
-            r#"{"type":"object","required":["qty","status"],"properties":{"qty":{"type":"integer"},"status":{"type":"string"}}}"#,
-        ),
+        ("volts.yaml", spec.config),
+        ("README.md", spec.guide),
+        ("client.py", spec.client),
+        (spec.data_file, spec.data_body),
+        (spec.schema_file, spec.schema_body),
     ];
     for (name, body) in files {
         use std::io::Write;
@@ -77,9 +155,7 @@ fn private_file(path: &Path, content: &str) -> Result<()> {
 
 pub(super) async fn start(config: &Path, stop_on_input: bool, fmt: &Format) -> Result<()> {
     let manifest = super::read_json(config)?;
-    if manifest != serde_json::from_str::<serde_json::Value>(CONFIG).unwrap() {
-        return Err(INPUT);
-    }
+    let topic = config_topic(&manifest)?;
     let dir = tempfile::Builder::new()
         .prefix("volts-dev-")
         .tempdir()
@@ -98,7 +174,11 @@ pub(super) async fn start(config: &Path, stop_on_input: bool, fmt: &Format) -> R
     )?;
     let credentials = dir.path().join("auth.json");
     let token_file = dir.path().join("app.token");
-    private_file(&credentials,&json!({"principals":[{"id":"local","roles":["reader","writer"],"topics":["orders"],"tokens":[token]}]}).to_string())?;
+    private_file(
+        &credentials,
+        &json!({"principals":[{"id":"local","roles":["reader","writer"],"topics":[topic],"tokens":[token]}]})
+            .to_string(),
+    )?;
     private_file(&token_file, &token)?;
     let mut binary = std::env::current_exe().map_err(|_| OFFLINE)?;
     binary.set_file_name(format!("volts-broker{}", std::env::consts::EXE_SUFFIX));
@@ -149,7 +229,7 @@ pub(super) async fn start(config: &Path, stop_on_input: bool, fmt: &Format) -> R
             )
             .await
             {
-                if matches!(timeout(Duration::from_secs(1),session.request(json!({"op":"DESCRIBE_TOPIC","topic":"orders"}))).await,Ok(Ok(info)) if info["topic"]=="orders")
+                if matches!(timeout(Duration::from_secs(1),session.request(json!({"op":"DESCRIBE_TOPIC","topic":topic}))).await,Ok(Ok(info)) if info["topic"]==topic)
                 {
                     fmt.print(&json!({"endpoint":url,"adminPort":admin_port,"pid":broker.id(),"tokenFile":token_file}));
                     child = Some(broker);

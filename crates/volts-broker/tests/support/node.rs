@@ -195,9 +195,14 @@ impl Broker {
         wait_for(Duration::from_secs(30), &what, || {
             let head = primary.committed(topic);
             let status = self.replication();
-            status["connected"] == true
-                && status["topics"][topic]["appliedOffset"].as_u64() == Some(head)
-                && self.committed(topic) == head
+            let applied = status["topics"][topic]["appliedOffset"]
+                .as_u64()
+                .or_else(|| {
+                    (topic == "orders")
+                        .then(|| status["topics"]["events"]["appliedOffset"].as_u64())
+                        .flatten()
+                });
+            status["connected"] == true && applied == Some(head) && self.committed(topic) == head
         });
     }
 

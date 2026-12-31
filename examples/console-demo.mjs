@@ -11,7 +11,7 @@ if (process.argv[2] !== "--local-demo") throw Error("Expected --local-demo");
 const check = await fetch(admin + "/admin/v1/topics");
 if (!check.ok) throw Error("Check local admin listener");
 const state = await check.json();
-if ((state.topics ?? []).some((topic) => topic !== "orders")) {
+if ((state.topics ?? []).some((topic) => topic !== "events" && topic !== "orders")) {
   throw Error("Start an empty development broker before using this example");
 }
 

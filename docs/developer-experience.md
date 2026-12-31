@@ -12,7 +12,7 @@ npm ci --prefix clients/typescript
 npm --prefix clients/typescript run build
 ```
 
-Start an isolated broker with `target/debug/volts-broker`. The development default uses a volatile topic named orders. Use the data WebSocket and an application token when authentication is enabled. Token input for the data CLI comes from VOLTS_TOKEN. Keep admin tokens out of application processes.
+Start an isolated broker with `target/debug/volts-broker`. The development default uses a volatile topic named events. The previous default name `orders` is accepted as a deprecated alias for one release. Use the data WebSocket and an application token when authentication is enabled. Token input for the data CLI comes from VOLTS_TOKEN. Keep admin tokens out of application processes.
 
 ```ts
 import { Client, eq, int } from "./clients/typescript/dist/index.js";
@@ -91,10 +91,10 @@ Grant the principal topic access separately. A rule narrows an existing permissi
 
 Build both binaries in the first example and put the resulting debug directory on PATH. The application program is `volts`. Existing admin, demo, export and raw data commands use `volts-cli`.
 
-Start a loopback instance from an empty directory or a new project path. The generated volts.yaml uses the JSON subset of YAML. Development accepts exactly this ephemeral trading configuration. It creates separate random application and admin credentials and a temporary data directory. The broker executable must be next to the CLI.
+Start a loopback instance from an empty directory or a new project path. The generated volts.yaml uses the JSON subset of YAML. Development accepts the ephemeral starter configuration, and still accepts the deprecated trading configuration for one release. It creates separate random application and admin credentials and a temporary data directory. The broker executable must be next to the CLI.
 
 ```sh
-volts init demo --template trading
+volts init demo --template starter
 cd demo
 volts dev --config volts.yaml
 ```
@@ -110,17 +110,17 @@ For application commands, supply a WebSocket endpoint and set VOLTS_TOKEN in the
 ```sh
 volts --profile desk doctor
 volts --profile desk inspect
-volts --profile desk topic describe orders
-volts --profile desk get orders A
-volts --profile desk query orders --where 'qty >= :min' --param min=100 --select qty,status --sort qty:desc --page-size 64 --max-rows 2000 --format jsonl
-volts --profile desk explain orders --where 'qty >= :min' --param min=100
-volts --profile desk watch orders --limit 80 --snapshot-only
-volts --profile desk viewport orders --sort qty:desc --limit 80 --move 40 --move 80
+volts --profile desk topic describe events
+volts --profile desk get events A
+volts --profile desk query events --where 'value >= :min' --param min=100 --select value,state --sort value:desc --page-size 64 --max-rows 2000 --format jsonl
+volts --profile desk explain events --where 'value >= :min' --param min=100
+volts --profile desk watch events --limit 80 --snapshot-only
+volts --profile desk viewport events --sort value:desc --limit 80 --move 40 --move 80
 ```
 
-The predicate accepts one bound comparison. Bind integers, decimals such as min=decimal:12.50, booleans or JSON strings. Query follows pages on one connection and fails before emitting rows if the result exceeds --max-rows. The default JSON output includes the cut. JSONL emits one row with its cut per line. Table output prints top-level fields. The operation deadline defaults to 10 seconds, including the complete watch stream. Set --deadline-ms up to 300000. Without --snapshot-only, watch follows live frames until interruption, a stream error or the deadline. Apply full batches at their end frames. Standard output provides no durable checkpoint. To replay a retained range use `volts --profile desk replay orders --generation g1 --after 1 --through 3` with the generation from topic describe. The range excludes the starting position and includes the final position. Topic list reports unsupported until an authorized catalog is available.
+The predicate accepts one bound comparison. Bind integers, decimals such as min=decimal:12.50, booleans or JSON strings. Query follows pages on one connection and fails before emitting rows if the result exceeds --max-rows. The default JSON output includes the cut. JSONL emits one row with its cut per line. Table output prints top-level fields. The operation deadline defaults to 10 seconds, including the complete watch stream. Set --deadline-ms up to 300000. Without --snapshot-only, watch follows live frames until interruption, a stream error or the deadline. Apply full batches at their end frames. Standard output provides no durable checkpoint. To replay a retained range use `volts --profile desk replay events --generation g1 --after 1 --through 3` with the generation from topic describe. The range excludes the starting position and includes the final position. Topic list reports unsupported until an authorized catalog is available.
 
-Send an object from a file using `volts --profile desk publish orders A --data @order.json --producer-id demo --producer-seq 1 --guarantee local-durable`. Use --if-absent to require a missing key. Keep identity and payload stable on retry. Memory accepts an applied receipt, journaled checks for a journal and a written or durable receipt, and local-durable requires negotiated strict receipts and durable confirmation. The batch command takes a JSON array of up to 256 objects with key, data and optional ifAbsent set to true. It validates the file before writing, reports each receipt and stops at the first failure. Earlier successful items stay committed.
+Send an object from a file using `volts --profile desk publish events A --data @record.json --producer-id demo --producer-seq 1 --guarantee local-durable`. Use --if-absent to require a missing key. Keep identity and payload stable on retry. Memory accepts an applied receipt, journaled checks for a journal and a written or durable receipt, and local-durable requires negotiated strict receipts and durable confirmation. The batch command takes a JSON array of up to 256 objects with key, data and optional ifAbsent set to true. It validates the file before writing, reports each receipt and stops at the first failure. Earlier successful items stay committed.
 
 | Exit | Meaning |
 |---|---|
