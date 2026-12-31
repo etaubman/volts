@@ -4,20 +4,20 @@ import java.util.Map;
 import java.util.UUID;
 import volts.client.VoltsSession;
 
-public final class FirstOrder {
-    private static Map<String, String> order(String filled) {
-        return Map.of("symbol", "VOD.L", "region", "EMEA", "status", "WORKING", "filled", filled);
+public final class FirstReading {
+    private static Map<String, String> reading(String value) {
+        return Map.of("sensor", "sensor-a", "site", "hall-a", "status", "ONLINE", "value", value);
     }
 
     public static void main(String[] args) throws Exception {
         var uri = URI.create(System.getenv().getOrDefault("VOLTS_WS_URL", "ws://127.0.0.1:9000/v1/ws"));
         var key = "JAVA-" + UUID.randomUUID();
-        var sid = "orders-" + key;
+        var sid = "sensors-" + key;
         var timeout = Duration.ofSeconds(10);
 
         try (var session = VoltsSession.connect(uri, timeout)) {
-            var seed = session.publish("orders", key, order("0"));
-            var subscription = session.subscribe(sid, "orders", "/key = '" + key + "'");
+            var seed = session.publish("sensors", key, reading("0"));
+            var subscription = session.subscribe(sid, "sensors", "/key = '" + key + "'");
             long deadline = System.nanoTime() + timeout.toNanos();
             int rows = 0;
             while (true) {
@@ -38,9 +38,9 @@ public final class FirstOrder {
                 }
             }
             if (rows != 1) throw new IllegalStateException("Expected one snapshot row, got " + rows);
-            System.out.println("Snapshot " + key + " working");
+            System.out.println("Snapshot " + key + " online");
 
-            var ack = session.publish("orders", key, order("25"));
+            var ack = session.publish("sensors", key, reading("25"));
             deadline = System.nanoTime() + timeout.toNanos();
             while (true) {
                 var frame = session.receive(Duration.ofNanos(deadline - System.nanoTime()));
@@ -50,10 +50,10 @@ public final class FirstOrder {
                 if (!"UPSERT".equals(op)) continue;
                 if (!key.equals(frame.get("key").getAsString())
                         || !ack.get("offset").equals(frame.get("version"))
-                        || !"25".equals(frame.getAsJsonObject("data").get("filled").getAsString())) {
-                    throw new IllegalStateException("Unexpected live order " + frame);
+                        || !"25".equals(frame.getAsJsonObject("data").get("value").getAsString())) {
+                    throw new IllegalStateException("Unexpected live reading " + frame);
                 }
-                System.out.println("Live " + key + " fill 25 ACK " + ack.get("offset").getAsString());
+                System.out.println("Live " + key + " value 25 ACK " + ack.get("offset").getAsString());
                 break;
             }
             session.unsubscribe(sid, subscription.get("epoch").getAsInt());

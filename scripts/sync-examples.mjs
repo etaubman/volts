@@ -26,9 +26,9 @@ for (const { id, label, tools, recipes } of catalog) {
   assert.match(id, /^[a-z]+$/);
   assert(!languages.has(id) && id !== "all", id);
   languages.add(id);
-  // The launcher defaults to orders. The guide uses the first program
+  // The launcher defaults to readings. The guide uses the first program
   // as a fallback when a language lacks the selected task.
-  assert.equal(recipes[0].id, "orders");
+  assert.equal(recipes[0].id, "readings");
   const sdk = id === "rust" ? "crates/volts-client" : "clients/" + id;
   const docs = id === "javascript" ? "[Wire protocol](../docs/protocol.md)" : `[${label} SDK](../${sdk}/README.md)`;
   const heading = ["cpp", "csharp"].includes(id) ? `<a id="${id}"></a>\n\n## ${label}` : "## " + label;

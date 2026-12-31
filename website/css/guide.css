@@ -239,11 +239,13 @@ main:focus {
   height: auto
 }
 
-.brand span {
+.brand span,
+.brand-version {
   border-left: 1px solid var(--line);
-  padding-left: 14px;
-  color: var(--body);
-  font: 500 15px var(--head)
+  padding-left: 10px;
+  color: var(--muted);
+  font: 500 12px var(--mono);
+  white-space: nowrap
 }
 
 [data-theme=dark] .logo-light,
@@ -1234,6 +1236,16 @@ h2:hover .anchor,
   border-color: var(--mint)
 }
 
+.toc a.toc-h3 {
+  padding-left: 22px;
+  font-size: 12px
+}
+
+.toc a:focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: 2px
+}
+
 .toc a:hover,
 .toc button:hover {
   color: var(--text)
@@ -1801,8 +1813,14 @@ dialog::backdrop {
     width: 99px
   }
 
-  .brand span {
+  .brand span:not(.brand-version) {
     display: none
+  }
+
+  .brand-version {
+    display: inline;
+    border: 0;
+    padding-left: 8px
   }
 
   nav a {
@@ -3644,3 +3662,6 @@ body[data-page=home] main {
     display: block
   }
 }
+
+.arch-diagram svg { max-width: 100%; height: auto; }
+.api-item { margin: 1.25rem 0; }

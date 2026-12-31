@@ -33,19 +33,19 @@ static int run(volts_session *session) {
     const char *ids[] = {"a", "b", "c"};
     for (int i = 0; i < 3; ++i) {
         snprintf(keys[i], sizeof keys[i], "%s-%s", key, ids[i]);
-        char order[160];
-        snprintf(order, sizeof order, "{\"desk\":\"%s\",\"status\":\"%s\"}",
-                 key, i == 2 ? "FILLED" : "WORKING");
-        if (volts_session_publish(session, ids[i], "orders", keys[i], order) < 0) goto failed;
+        char reading[160];
+        snprintf(reading, sizeof reading, "{\"site\":\"%s\",\"status\":\"%s\"}",
+                 key, i == 2 ? "OFFLINE" : "ONLINE");
+        if (volts_session_publish(session, ids[i], "sensors", keys[i], reading) < 0) goto failed;
         if (!read_frame(session, &frame) || strcmp(frame.op, "ACK") ||
             strcmp(frame.rid, ids[i]) || strcmp(frame.level, "APPLIED")) return 1;
     }
 
-    snprintf(filter, sizeof filter, "/desk = '%s' AND /status = 'WORKING'", key);
-    if (volts_session_subscribe(session, "watch", "desk", "orders", filter) < 0) goto failed;
+    snprintf(filter, sizeof filter, "/site = '%s' AND /status = 'ONLINE'", key);
+    if (volts_session_subscribe(session, "watch", "site", "sensors", filter) < 0) goto failed;
     int a = 0, b = 0;
     for (int i = 0; i < 16; ++i) {
-        if (!read_frame(session, &frame) || strcmp(frame.sid, "desk")) return 1;
+        if (!read_frame(session, &frame) || strcmp(frame.sid, "site")) return 1;
         if (!strcmp(frame.op, "ROWS")) {
             // These unique strings occur only in the two matching rows.
             if (strstr(frame.json, keys[0])) a = 1;

@@ -1,4 +1,4 @@
-"""Stop one subscription while another keeps receiving fills."""
+"""Stop one subscription while another keeps receiving updates."""
 
 import asyncio
 import os
@@ -11,9 +11,9 @@ async def main() -> None:
     url = os.getenv("VOLTS_WS_URL", "ws://127.0.0.1:9000/v1/ws")
     key = f"PY-{uuid4()}"
     async with VoltsSession(url) as session:
-        await session.publish(key, {"filled": "0"})
+        await session.publish(key, {"value": "0"}, topic="sensors")
         for sid in ("panel", "audit"):
-            await session.subscribe_sow(sid, where=f"/key = '{key}'")
+            await session.subscribe_sow(sid, "sensors", where=f"/key = '{key}'")
 
         # unsubscribe waits for its ACK. END comes through the delivery queue.
         await session.unsubscribe("panel")
@@ -26,16 +26,16 @@ async def main() -> None:
                 raise RuntimeError(f"expected panel to end: {event}")
             print("Panel closed")
 
-            ack = await session.publish(key, {"filled": "25"})
+            ack = await session.publish(key, {"value": "25"}, topic="sensors")
             while True:
                 event = await session.receive()
                 if event.get("sid") and event["op"] != "PROGRESS":
                     break
             if (event.get("sid"), event["op"], event.get("key")) != ("audit", "UPSERT", key):
                 raise RuntimeError(f"expected audit update: {event}")
-            if event["version"] != ack["offset"] or event["data"]["filled"] != "25":
-                raise RuntimeError(f"unexpected fill: {event}")
-            print("Audit received", key, "fill", event["data"]["filled"])
+            if event["version"] != ack["offset"] or event["data"]["value"] != "25":
+                raise RuntimeError(f"unexpected update: {event}")
+            print("Audit received", key, "update", event["data"]["value"])
         await session.unsubscribe("audit")
 
 

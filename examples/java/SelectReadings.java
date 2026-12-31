@@ -5,7 +5,7 @@ import java.util.Map;
 import java.util.UUID;
 import volts.client.VoltsSession;
 
-public final class SelectOrders {
+public final class SelectReadings {
     public static void main(String[] args) throws Exception {
         var uri = URI.create(System.getenv().getOrDefault("VOLTS_WS_URL", "ws://127.0.0.1:9000/v1/ws"));
         var timeout = Duration.ofSeconds(10);
@@ -14,13 +14,13 @@ public final class SelectOrders {
             var expected = new HashSet<String>();
             for (int i = 1; i <= 3; i++) {
                 var key = batch + "-" + i;
-                var status = i == 2 ? "FILLED" : "WORKING";
-                session.publish("orders", key, Map.of("batch", batch, "status", status));
-                if (status.equals("WORKING")) expected.add(key);
+                var status = i == 2 ? "OFFLINE" : "ONLINE";
+                session.publish("sensors", key, Map.of("batch", batch, "status", status));
+                if (status.equals("ONLINE")) expected.add(key);
             }
 
-            var where = "/batch = '" + batch + "' AND /status = 'WORKING'";
-            var sub = session.subscribe("desk", "orders", where);
+            var where = "/batch = '" + batch + "' AND /status = 'ONLINE'";
+            var sub = session.subscribe("site", "sensors", where);
             long deadline = System.nanoTime() + timeout.toNanos();
             while (true) {
                 var frame = session.receive(Duration.ofNanos(deadline - System.nanoTime()));
@@ -32,10 +32,10 @@ public final class SelectOrders {
                 for (var row : frame.getAsJsonArray("rows")) {
                     var key = row.getAsJsonObject().get("key").getAsString();
                     if (!expected.remove(key)) throw new IllegalStateException("Unexpected key " + key);
-                    System.out.println("Working order " + key);
+                    System.out.println("Online sensor " + key);
                 }
             }
-            if (!expected.isEmpty()) throw new IllegalStateException("Missing orders " + expected);
+            if (!expected.isEmpty()) throw new IllegalStateException("Missing sensors " + expected);
         }
     }
 }

@@ -3,6 +3,17 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { spawnSync } from "node:child_process";
+
+const drift = spawnSync(process.execPath, ["scripts/check-api-docs.mjs"], {
+  cwd: fileURLToPath(new URL("..", import.meta.url)),
+  encoding: "utf8",
+});
+if (drift.status !== 0) {
+  console.error(drift.stdout, drift.stderr);
+  process.exit(drift.status ?? 1);
+}
+console.log(drift.stdout.trim());
 
 const require = createRequire(new URL("../apps/console/package.json", import.meta.url));
 const { chromium } = require("playwright");
@@ -26,7 +37,7 @@ try {
     const url = request.url();
     const path = url.slice(base.length) || "index.html";
     if (request.method() === "GET" && url.startsWith(base) &&
-        /^[a-zA-Z0-9_/-]+\.(html|css|js|svg|png|woff2|csv|txt)$/.test(path)) {
+        /^[a-zA-Z0-9_/-]+\.(html|css|js|svg|png|woff2|csv|txt|json)$/.test(path)) {
       const file = new URL(path, root);
       if (file.href.startsWith(root.href)) {
         try {
@@ -44,7 +55,7 @@ try {
   await page.goto(base);
   const chapters = await page.locator("nav a[data-nav]").evaluateAll((links) =>
     links.map((a) => a.dataset.nav));
-  assert.equal(chapters.length, 36);
+  assert.equal(chapters.length, 40);
   assert.deepEqual(await page.evaluate(() => Object.keys(window.VOLTS_CONTENT.pages)), chapters);
   const index = await readFile(new URL("llms.txt", root), "utf8");
   const full = await readFile(new URL("llms-full.txt", root), "utf8");
@@ -155,6 +166,31 @@ try {
     nodes.map(pager => [...pager.querySelectorAll("a")].map(a => a.hash)));
   assert.deepEqual(pagers, expected.slice(1).map((_, i) => [expected[i], expected[i + 2] ?? "#home"]));
 
+  for (const chapter of chapters) {
+    if (chapter === "home") continue;
+    await page.goto(base + "#" + chapter);
+    await page.locator("#page-" + chapter).waitFor();
+    const tocCheck = await page.evaluate((name) => {
+      const section = document.getElementById("page-" + name);
+      const headings = [...section.querySelectorAll(".prose h2, .prose h3")].filter((heading) => !heading.closest("[hidden]"));
+      const links = [...section.querySelectorAll(".toc a[href*='/']")];
+      const missing = headings.filter((heading) => !heading.id || !links.some((link) => link.hash === "#" + name + "/" + heading.id));
+      return { headingCount: headings.length, linkCount: links.length, missing: missing.map((heading) => heading.textContent.trim()) };
+    }, chapter);
+    assert.equal(tocCheck.missing.length, 0, `#${chapter} TOC missing headings: ${tocCheck.missing.join(", ")}`);
+    assert.equal(tocCheck.linkCount, tocCheck.headingCount, `#${chapter} TOC link count`);
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(base + "#quickstart");
+  await page.locator("#quickstart-4-inspect-or-stop").evaluate((heading) => heading.scrollIntoView({ block: "start" }));
+  await page.waitForTimeout(400);
+  assert.equal(
+    await page.locator("#page-quickstart .toc a.here").getAttribute("href"),
+    "#quickstart/quickstart-4-inspect-or-stop",
+  );
+  await page.locator('#page-quickstart .toc a[href="#quickstart/quickstart-2-start-the-server"]').focus();
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("href")), "#quickstart/quickstart-2-start-the-server");
+
   // Check HTML, generated navigation and both downloads without allowing external requests.
   const ids = await page.locator("[id]").evaluateAll(nodes => nodes.map(node => node.id));
   assert.deepEqual(ids.filter((id, i) => ids.indexOf(id) !== i), []);
@@ -172,7 +208,7 @@ try {
       routes.push(path.slice(base.length));
       continue;
     }
-    if (/^https:\/\/github\.com\/etaubman\/volts\/releases\/tag\/v0\.1\.[34]$/.test(path)) continue;
+    if (/^https:\/\/github\.com\/etaubman\/volts\/(releases\/tag\/v0\.1\.[34]|pull\/\d+|issues\/\d+|commit\/[0-9a-f]+)$/.test(path)) continue;
     const prefix = path.startsWith(base) ? base : repo + "/blob/main/";
     assert.ok(path.startsWith(prefix), path);
     const dir = prefix === base ? root : new URL("../", root);
@@ -264,7 +300,7 @@ try {
   await page.click('.tasks a[href="#examples/rust-replay"]');
   await page.click('.languages a[href="#examples/cpp-replay"]');
   await page.waitForURL(base + "#examples/cpp-replay");
-  await page.click('.languages a[href="#examples/java-orders"]');
+  await page.click('.languages a[href="#examples/java-readings"]');
   await page.goBack();
   await page.locator(".recipe.is-current #cpp-replay").waitFor();
   await page.click("#search");
@@ -284,17 +320,17 @@ try {
   await active.locator("button.copy").nth(1).click();
   await page.waitForFunction(async (expected) =>
     await navigator.clipboard.readText() === expected, pythonSource);
-  await page.goto(base + "#examples/rust-orders");
-  await page.locator(".recipe.is-current #rust-orders").waitFor();
+  await page.goto(base + "#examples/rust-readings");
+  await page.locator(".recipe.is-current #rust-readings").waitFor();
   const rustBox = page.locator(".recipe.is-current .codebox").nth(1);
   assert.ok(await rustBox.evaluate((el) => el.classList.contains("is-collapsed")));
   await rustBox.locator("button.expand").click();
   assert.equal(await rustBox.evaluate((el) => el.classList.contains("is-collapsed")), false);
-  await page.click('.nav-examples a[href="#examples/javascript-orders"]');
-  await page.locator(".recipe.is-current #javascript-orders").waitFor();
+  await page.click('.nav-examples a[href="#examples/javascript-readings"]');
+  await page.locator(".recipe.is-current #javascript-readings").waitFor();
   await page.goto(base + "#sdks");
-  await page.click('.sdk-index a[href="#examples/csharp-orders"]');
-  await page.locator(".recipe.is-current #csharp-orders").waitFor();
+  await page.click('.sdk-index a[href="#examples/csharp-readings"]');
+  await page.locator(".recipe.is-current #csharp-readings").waitFor();
 
 
   await openChapter("home");
@@ -306,7 +342,7 @@ try {
   assert.equal((await frame()).reason, "FILTER_EXIT");
   await page.click('[data-reader="1"]');
   assert.equal((await frame()).op, "UPSERT");
-  assert.equal((await frame()).sid, "screen-all");
+  assert.equal((await frame()).sid, "all-1");
   await page.click('[data-stage="0"]');
   assert.equal((await frame()).op, "ROWS");
   await page.click(".flow-open");
@@ -484,7 +520,7 @@ try {
   await page.keyboard.press("Escape");
   await openChapter("quickstart");
   await page.click(".mobilemenu");
-  assert.equal(await page.locator("body.menu-open .rail nav a[data-nav]").count(), 36);
+  assert.equal(await page.locator("body.menu-open .rail nav a[data-nav]").count(), 40);
   await page.keyboard.press("Escape");
   await page.setViewportSize({ width: 390, height: 844 });
   await page.click(".mobilemenu");
@@ -497,7 +533,7 @@ try {
   assert.equal(await page.getAttribute(".mobilemenu", "aria-expanded"), "false");
   assert.equal(await page.getAttribute(".rail nav a[aria-current=page]", "data-nav"), "quickstart");
   await openChapter("examples");
-  await page.click('.languages a[href="#examples/csharp-orders"]');
+  await page.click('.languages a[href="#examples/csharp-readings"]');
   await page.click('.tasks a[href="#examples/csharp-unsubscribe"]');
   await page.locator(".recipe.is-current #csharp-unsubscribe").waitFor();
   assert.equal(await active.locator(".example-output").evaluate((el) => el.open), true);

@@ -23,36 +23,36 @@ int main() try {
         throw std::runtime_error("Read timed out");
     };
 
-    session.publish("seed", "orders", key,
-                    R"({"symbol":"VOD.L","region":"EMEA","status":"WORKING","filled":"0"})");
+    session.publish("seed", "sensors", key,
+                    R"({"sensor":"sensor-a","site":"hall-a","status":"ONLINE","value":"0"})");
     auto seed = read();
     if (seed.op != "ACK" || seed.rid != "seed" || seed.level != "APPLIED")
         throw std::runtime_error("Unexpected seed reply: " + seed.json);
 
-    session.subscribe("sub", "working", "orders", "/key = '" + key + "'");
+    session.subscribe("sub", "online", "sensors", "/key = '" + key + "'");
     bool rows = false, complete = false;
     for (int i = 0; i < 32 && !complete; ++i) {
         auto frame = read();
-        if (frame.sid != "working") continue;
+        if (frame.sid != "online") continue;
         if (frame.op == "ROWS") {
-            std::cout << "Snapshot " << frame.json << '\n';
+            std::cout << "Snapshot row\n";
             rows = true;
         }
         complete = frame.op == "SNAPSHOT_END";
     }
     if (!rows || !complete) throw std::runtime_error("Missing snapshot row or boundary");
 
-    session.publish("fill", "orders", key,
-                    R"({"symbol":"VOD.L","region":"EMEA","status":"WORKING","filled":"25"})");
+    session.publish("update", "sensors", key,
+                    R"({"sensor":"sensor-a","site":"hall-a","status":"ONLINE","value":"25"})");
     // The live event can precede its ACK.
     std::string ack, live;
     for (int i = 0; i < 32 && (ack.empty() || live.empty()); ++i) {
         auto frame = read();
-        if (frame.op == "ACK" && frame.rid == "fill" && frame.level == "APPLIED")
+        if (frame.op == "ACK" && frame.rid == "update" && frame.level == "APPLIED")
             ack = frame.offset;
-        if (frame.op == "UPSERT" && frame.sid == "working" && frame.key == key) {
+        if (frame.op == "UPSERT" && frame.sid == "online" && frame.key == key) {
             live = frame.offset;
-            std::cout << "Live " << frame.json << '\n';
+            std::cout << "Live " << frame.key << " " << frame.offset << '\n';
         }
     }
     if (ack.empty() || live != ack) throw std::runtime_error("Missing or mismatched ACK and live event");

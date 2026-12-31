@@ -5,11 +5,11 @@ import type { WireMessage } from "../../clients/typescript/dist/index.js";
 
 const session = new VoltsSession({
   url: process.env.VOLTS_WS_URL ?? "ws://127.0.0.1:9000/v1/ws",
-  hello: { rid: "hello", client: "typescript-orders" },
+  hello: { rid: "hello", client: "typescript-readings" },
 });
 const key = `TS-${randomUUID()}`;
-const sid = `working-${key}`;
-const topic = "orders";
+const sid = `online-${key}`;
+const topic = "sensors";
 const view = new VersionedSnapshotEpoch();
 
 function delivery(op: string) {
@@ -20,9 +20,9 @@ function delivery(op: string) {
   });
 }
 
-async function publish(filled: string) {
+async function publish(value: string) {
   const reply = await session.publish(topic, key, {
-    symbol: "VOD.L", region: "EMEA", status: "WORKING", filled,
+    sensor: "sensor-a", site: "hall-a", status: "ONLINE", value,
   });
   assert.equal(reply.level, "APPLIED");
   return reply;
@@ -40,16 +40,16 @@ try {
   ]);
   assert.ok(view.isComplete());
   assert.equal(view.rows.get(key)?.version, seed.offset);
-  assert.equal(view.rows.get(key)?.data.filled, "0");
-  console.log("Snapshot", key, "fill", view.rows.get(key)?.data.filled);
+  assert.equal(view.rows.get(key)?.data.value, "0");
+  console.log("Snapshot", key, "update", view.rows.get(key)?.data.value);
 
   // Either frame can arrive first. Start listening before publishing the change.
   const [change, ack] = await Promise.all([delivery("UPSERT"), publish("25")]);
   assert.equal(change.key, key);
   assert.equal(change.version, ack.offset);
-  assert.equal(view.rows.get(key)?.data.filled, "25");
+  assert.equal(view.rows.get(key)?.data.value, "25");
   assert.ok(!view.needsResync());
-  console.log("Live", key, "fill", change.data?.filled, "ACK", ack.offset);
+  console.log("Live", key, "update", change.data?.value, "ACK", ack.offset);
   assert.ok(accepted.epoch !== undefined);
   await session.unsubscribe(sid, accepted.epoch);
 } finally {

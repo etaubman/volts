@@ -12,16 +12,16 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let mut client = FailoverClient::connect(config).await?;
     let mut pending = BTreeMap::new();
 
-    for symbol in ["VOD.L", "AZN.L", "SHEL.L"] {
-        let key = format!("{symbol}-{}", client.producer_id());
+    for sensor in ["sensor-a", "sensor-b", "sensor-c"] {
+        let key = format!("{sensor}-{}", client.producer_id());
         let seq = client
             .submit(
-                "orders",
+                "sensors",
                 &key,
-                json!({"symbol": symbol, "status":"WORKING"}),
+                json!({"sensor": sensor, "status":"ONLINE"}),
             )
             .await?;
-        pending.insert(seq, symbol);
+        pending.insert(seq, sensor);
     }
 
     // submit() only returns a sequence. The broker can still refuse that write.
@@ -30,10 +30,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .next_outcome(Duration::from_secs(5))
             .await?
             .ok_or("missing receipt, check the outstanding writes before retrying")?;
-        let symbol = pending.remove(&outcome.seq).ok_or("unexpected sequence")?;
+        let sensor = pending.remove(&outcome.seq).ok_or("unexpected sequence")?;
         let ack = outcome.result?;
         println!(
-            "{symbol} sequence {} reached offset {}",
+            "{sensor} sequence {} reached offset {}",
             outcome.seq, ack.offset
         );
     }

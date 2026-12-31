@@ -23,29 +23,29 @@ int main() try {
         throw std::runtime_error("Read timed out");
     };
 
-    session.publish("seed", "orders", key, R"({"status":"WORKING"})");
+    session.publish("seed", "sensors", key, R"({"status":"ONLINE"})");
     auto seed = read();
     if (seed.op != "ACK" || seed.rid != "seed" || seed.level != "APPLIED" || seed.offset.empty())
         throw std::runtime_error("Missing seed receipt");
 
-    session.subscribe("watch", "working", "orders", "/key = '" + key + "' AND /status = 'WORKING'");
+    session.subscribe("watch", "online", "sensors", "/key = '" + key + "' AND /status = 'ONLINE'");
     bool seen = false, complete = false;
     for (int i = 0; i < 16 && !complete; ++i) {
         auto frame = read();
-        if (frame.sid != "working") throw std::runtime_error("Unexpected subscription");
+        if (frame.sid != "online") throw std::runtime_error("Unexpected subscription");
         if (frame.op == "ROWS" && frame.json.find(key) != std::string::npos) seen = true;
         complete = frame.op == "SNAPSHOT_END";
     }
-    if (!seen || !complete) throw std::runtime_error("Missing working order");
+    if (!seen || !complete) throw std::runtime_error("Missing online sensor");
 
-    session.publish("fill", "orders", key, R"({"status":"FILLED"})");
+    session.publish("update", "sensors", key, R"({"status":"OFFLINE"})");
     // Delivery can precede the ACK.
     std::string ack, removed;
     for (int i = 0; i < 2; ++i) {
         auto frame = read();
-        if (frame.op == "ACK" && frame.rid == "fill" && frame.level == "APPLIED")
+        if (frame.op == "ACK" && frame.rid == "update" && frame.level == "APPLIED")
             ack = frame.offset;
-        if (frame.op == "REMOVE" && frame.sid == "working" && frame.key == key &&
+        if (frame.op == "REMOVE" && frame.sid == "online" && frame.key == key &&
             frame.json.find("FILTER_EXIT") != std::string::npos)
             removed = frame.offset;
     }

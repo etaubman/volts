@@ -60,9 +60,9 @@
     if (el.matches('button.copy')) copy(el.closest('.codebox').querySelector('code').textContent);
   });
   const board = $('.filter-slot');
-  board.innerHTML = `<div class="fg-controls"><label>Region<select id="fg-region"><option value="EMEA">EMEA</option><option value="AMER">AMER</option><option value="">All regions</option></select></label>
-<label>Status<select id="fg-status"><option>WORKING</option><option>PAUSED</option><option>FILLED</option><option value="">All statuses</option></select></label>
-<label>Minimum filled<select id="fg-min"><option value="0">Any</option><option value="1">1 share</option><option value="10000">10,000 shares</option><option value="50000">50,000 shares</option><option value="60000">60,000 shares</option></select></label>
+  board.innerHTML = `<div class="fg-controls"><label>Site<select id="fg-region"><option value="hall-a">hall-a</option><option value="hall-b">hall-b</option><option value="">All sites</option></select></label>
+<label>Status<select id="fg-status"><option>ONLINE</option><option>STALE</option><option>OFFLINE</option><option value="">All statuses</option></select></label>
+<label>Minimum value<select id="fg-min"><option value="0">Any</option><option value="1">1</option><option value="10000">10,000</option><option value="50000">50,000</option><option value="60000">60,000</option></select></label>
 <button class="btn" id="fg-reset">Reset</button></div>
 <div class="fg-predicate"><span><b id="fg-count"></b> match</span><code id="fg-expr"></code></div>
 <div class="fg-grid"></div>
@@ -77,22 +77,22 @@
    * control. Clearing all conditions should omit the optional where field.
    */
   function predicate() {
-    const expr = [reg.value && "/region = '" + reg.value + "'", st.value && "/status = '" + st.value + "'", +min.value > 0 && '/filled >= ' + min.value].filter(Boolean).join(' AND ');
+    const expr = [reg.value && "/site = '" + reg.value + "'", st.value && "/status = '" + st.value + "'", +min.value > 0 && '/value >= ' + min.value].filter(Boolean).join(' AND ');
     id('fg-expr').textContent = expr || 'All records · where omitted';
     const cmd = {
       op: 'SUBSCRIBE',
       rid: 'filter-read',
       sid: 'guide-filter-1',
-      topic: 'guide.orders',
+      topic: 'guide.sensors',
       mode: 'snapshot_live'
     };
     if (expr) cmd.where = expr;
     id('fg-json').textContent = JSON.stringify(cmd, null, 2);
     let count = 0;
-    $('.fg-grid').innerHTML = '<table><thead><tr><th>Key</th><th>Symbol</th><th>Region</th><th>Status</th><th>Filled</th><th>Result</th></tr></thead><tbody>' + fixture.map(r => {
-      let match = (!reg.value || reg.value === r.region) && (!st.value || st.value === r.status) && +min.value <= r.filled;
+    $('.fg-grid').innerHTML = '<table><thead><tr><th>Key</th><th>Sensor</th><th>Site</th><th>Status</th><th>Value</th><th>Result</th></tr></thead><tbody>' + fixture.map(r => {
+      let match = (!reg.value || reg.value === r.site) && (!st.value || st.value === r.status) && +min.value <= r.value;
       if (match) count++;
-      return '<tr class="' + (match ? 'yes' : 'no') + '">' + [r.key, r.symbol, r.region, r.status, r.filled.toLocaleString('en-GB'), match ? '✓ In' : '– Out'].map(v => '<td>' + v + '</td>').join('') + '</tr>'
+      return '<tr class="' + (match ? 'yes' : 'no') + '">' + [r.key, r.sensor, r.site, r.status, r.value.toLocaleString('en-GB'), match ? '✓ In' : '– Out'].map(v => '<td>' + v + '</td>').join('') + '</tr>'
     }).join('') + '</tbody></table>';
     id('fg-count').textContent = count + ' / ' + fixture.length
   }
@@ -182,23 +182,66 @@
     toc = [],
     queued = false;
 
-  // Coalesce scroll events into one layout read per animation frame. At the
-  // bottom, a short final section may never reach the active heading line.
-  function spy() {
-    if (!toc.length || queued) return;
-    queued = true;
-    requestAnimationFrame(() => {
-      queued = false;
-      let s = toc[0];
-      for (let a of toc)
-        if (id(a.hash.split('/')[1])?.getBoundingClientRect().top <= 145) s = a;
-      if (window.scrollY + innerHeight >= document.documentElement.scrollHeight - 8) s = toc.at(-1);
-      for (let a of toc) a.classList.toggle('here', a === s)
-    })
+  let observer = null;
+
+  function headingLabel(heading) {
+    return heading.childNodes[0]?.textContent?.trim() || heading.textContent.trim();
   }
-  window.addEventListener('scroll', spy, {
-    passive: true
-  });
+
+  function buildToc(section) {
+    let aside = $('.toc', section);
+    if (!aside && section.dataset.key !== 'home') {
+      aside = document.createElement('aside');
+      aside.className = 'toc';
+      section.append(aside);
+    }
+    if (!aside) return;
+    const headings = all('.prose h2, .prose h3', section).filter((heading) => !heading.closest('[hidden]'));
+    const print = $('.print-current', aside);
+    aside.replaceChildren();
+    const caps = document.createElement('div');
+    caps.className = 'caps';
+    caps.textContent = 'On this page';
+    aside.append(caps);
+    for (const heading of headings) {
+      if (!heading.id) {
+        const apiId = heading.closest('[data-api-id]')?.dataset.apiId;
+        heading.id = apiId
+          ? 'toc-' + apiId.replaceAll('.', '-')
+          : headingLabel(heading).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + '-' + headings.indexOf(heading);
+      }
+      const link = document.createElement('a');
+      link.href = '#' + section.dataset.key + '/' + heading.id;
+      link.textContent = headingLabel(heading);
+      if (heading.tagName === 'H3') link.className = 'toc-h3';
+      aside.append(link);
+    }
+    if (print) {
+      aside.append(document.createElement('hr'));
+      aside.append(print);
+    }
+  }
+
+  function markHere(link) {
+    for (const a of toc) a.classList.toggle('here', a === link);
+    if (link) link.setAttribute('aria-current', 'location');
+    for (const a of toc) if (a !== link) a.removeAttribute('aria-current');
+  }
+
+  function spy() {
+    if (observer) observer.disconnect();
+    if (!toc.length) return;
+    const visible = new Map();
+    observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) visible.set(entry.target.id, entry.isIntersecting);
+      const current = toc.find((a) => visible.get(a.hash.split('/')[1])) || toc[0];
+      markHere(current);
+    }, { rootMargin: '-90px 0px -45% 0px', threshold: [0, 0.1, 1] });
+    for (const a of toc) {
+      const heading = id(a.hash.split('/')[1]);
+      if (heading) observer.observe(heading);
+    }
+  }
 
   // Each recipe heading has a stable fragment that selects a language and
   // task together. The first recipe in each language is its fallback.
@@ -227,7 +270,7 @@
     $('#page-examples .tasks').replaceChildren(...recipes.filter(r => r.dataset.language === language)
       .map(r => option(r, r.dataset.title, r === active)));
     all('.nav-examples a').forEach(a => {
-      if (a.getAttribute('href') === '#examples/' + language + '-orders') a.setAttribute('aria-current', 'true');
+      if (a.getAttribute('href') === '#examples/' + language + '-readings') a.setAttribute('aria-current', 'true');
       else a.removeAttribute('aria-current');
     });
     $('.example-setup summary').textContent = 'Setup · Linux, Bash, Rustup and a C compiler. ' + tools;
@@ -257,27 +300,39 @@
       else a.removeAttribute('aria-current')
     });
     const globalFor = {
-      home: 'product',
-      'why-volts': 'product',
+      quickstart: 'quickstart',
+      'first-reading': 'quickstart',
+      'first-order': 'quickstart',
+      concepts: 'quickstart',
+      lab: 'quickstart',
+      guides: 'guides',
+      publishing: 'guides',
+      subscriptions: 'guides',
+      filters: 'guides',
+      views: 'guides',
+      queues: 'guides',
+      reconnect: 'guides',
+      api: 'api',
+      wire: 'api',
+      http: 'api',
+      errors: 'api',
+      binary: 'api',
+      sdks: 'api',
+      examples: 'api',
+      typescript: 'api',
+      rust: 'api',
+      configuration: 'api',
       architecture: 'architecture',
+      'architecture-detail': 'architecture',
       'write-path': 'architecture',
       'read-path': 'architecture',
       recovery: 'architecture',
       durability: 'architecture',
-      reconnect: 'architecture',
       clustering: 'architecture',
       guarantees: 'architecture',
       performance: 'performance',
-      roadmap: 'roadmap',
-      quickstart: 'quickstart',
-      'first-order': 'quickstart',
-      concepts: 'quickstart',
-      lab: 'playground',
-      wire: 'documentation',
-      http: 'documentation',
-      errors: 'documentation',
-      tools: 'documentation',
-      about: 'documentation'
+      changelog: 'changelog',
+      roadmap: 'changelog'
     };
     all('a[data-global-nav]').forEach(a => {
       const match = (globalFor[k] || 'documentation') === a.dataset.globalNav;
@@ -306,6 +361,7 @@
       block: 'start'
     });
     else window.scrollTo(0, 0);
+    buildToc(section);
     toc = all('.toc a[href*="/"]', section);
     spy();
   }

@@ -29,12 +29,12 @@ static int run(volts_session *session) {
     snprintf(key, sizeof key, "C-%ld-%ld-%ld", (long)getpid(), (long)now.tv_sec, now.tv_nsec);
     volts_frame frame;
 
-    const char *quote = "{\"symbol\":\"VOD.L\",\"bid\":72.30,\"ask\":72.32}";
-    if (volts_session_publish(session, "quote", "quotes", key, quote) < 0) goto failed;
+    const char *reading = "{\"sensor\":\"sensor-a\",\"revision\":72.30,\"ttl\":72.32}";
+    if (volts_session_publish(session, "reading", "config", key, reading) < 0) goto failed;
     if (!read_frame(session, &frame)) return 1;
-    if (strcmp(frame.op, "ACK") || strcmp(frame.rid, "quote") ||
+    if (strcmp(frame.op, "ACK") || strcmp(frame.rid, "reading") ||
         strcmp(frame.level, "APPLIED") || !*frame.offset) return 1;
-    printf("Quote %s applied at %s\n", key, frame.offset);
+    printf("Config %s applied at %s\n", key, frame.offset);
     return 0;
 failed:
     fprintf(stderr, "%s\n", volts_last_error());
