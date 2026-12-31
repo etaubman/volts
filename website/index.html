@@ -172,6 +172,7 @@ Unsubscribed. The offline sensor remains on the topic.</code></pre></div>
 
 
 
+
 <section class="page articlepage" data-key="first-reading" hidden="" id="page-first-reading"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Get started <span>/</span> 03</div>
 <h1 tabindex="-1">Publish and subscribe</h1>
@@ -265,6 +266,7 @@ assert.equal(String(UPSERT.data.value), "54000");</code></pre></div>
 
 
 
+
 <section class="page articlepage" data-key="whats-new" hidden="" id="page-whats-new"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Get started</div>
 <h1 tabindex="-1">What's new</h1>
@@ -338,6 +340,7 @@ assert.equal(String(UPSERT.data.value), "54000");</code></pre></div>
 
 
 
+
 <section class="page articlepage" data-key="lab" hidden="" id="page-lab"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Get started <span>/</span> 04</div>
 <h1 tabindex="-1">Inspect frames locally</h1>
@@ -373,6 +376,7 @@ assert.equal(String(UPSERT.data.value), "54000");</code></pre></div>
 <p>For a real connection, <a href="#quickstart">start a broker</a> and run <a href="#first-reading">the Node.js client</a>. Use the <a href="#filters">filter builder</a> to change the selected site, status and value threshold.</p></div>
 
 <div class="pager"><a href="#why-volts"><small>← Previous</small>When to use Volts</a><a href="#concepts"><small>Next →</small>Data model</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#lab/lab-three-things-to-try">Three things to try</a><a href="#lab/lab-read-the-trace">Read the trace</a><hr/><a href="#architecture">System map →</a></aside></section>
+
 
 
 
@@ -572,6 +576,7 @@ assert.equal(String(UPSERT.data.value), "54000");</code></pre></div>
 
 
 
+
 <section class="page articlepage" data-key="use-cases" hidden="" id="page-use-cases"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Use cases</div>
 <h1 tabindex="-1">Use cases</h1>
@@ -604,12 +609,13 @@ await session.subscribe(&quot;desk&quot;, &quot;grid&quot;, &quot;/status = 'ONL
 <h2 id="use-live-grid-limits">Limits<a class="anchor" href="#use-live-grid/use-live-grid-limits">#</a></h2>
 <p>Conflation and <code>drop_newest</code> can skip intermediate values. Volts does not provide a CRDT or operational transform. Timed conflation uses <code>mode:"conflated"</code> or <code>conflationScope:"replaceable_state"</code> as documented in <code>docs/protocol.md</code>.</p>
 <h2 id="use-live-grid-hardware">Suggested hardware<a class="anchor" href="#use-live-grid/use-live-grid-hardware">#</a></h2>
-<p>Use the <a href="#sizing/sizing-live-grid">Live grid UI</a> profile on <a href="#sizing">Hardware sizing</a>. Figures there are either recorded on the WSL2 host or labeled Estimate.</p>
+<div class="tablewrap"><table><thead><tr><th>Item</th><th>Value</th></tr></thead><tbody><tr><td>CPU</td><td>Recorded run used 5 broker workers. Broker CPU was 370% at 1 subscriber and 436% at 10 subscribers. <a href="https://github.com/etaubman/volts/blob/main/docs/operations/subscriber-scaling.md">Scaling protocol</a>. <a href="https://github.com/etaubman/volts/blob/main/docs/operations/wsl2-performance.md">WSL2 results</a>.</td></tr><tr><td>RAM</td><td>Estimate: keys × 512 + subscribers × queue slots × frame bytes. <code>desktop-8g</code> sets 65,536 queue slots. <a href="https://github.com/etaubman/volts/blob/main/crates/volts-model/src/memory_profile.rs#L4">Retention bytes</a>. <a href="https://github.com/etaubman/volts/blob/main/crates/volts-model/src/memory_profile.rs#L59">Queue slots</a>.</td></tr><tr><td>Disk</td><td>Estimate. Volatile unless the grid must survive restart. No IOPS figure is recorded.</td></tr><tr><td>Network</td><td>Estimate. Recorded path was loopback. No NIC figure is recorded.</td></tr></tbody></table></div>
+<p>Full profile: <a href="#sizing/sizing-live-grid">Live grid UI</a>.</p>
 <h2 id="use-live-grid-latency">Latency considerations<a class="anchor" href="#use-live-grid/use-live-grid-latency">#</a></h2>
 <div class="tablewrap"><table><thead><tr><th>Item</th><th>Detail</th></tr></thead><tbody>
 <tr><td>Budget</td><td>Publish-to-subscriber delivery p99, and snapshot time to SNAPSHOT_END.</td></tr>
 <tr><td>Main contributors</td><td>Filter evaluation, snapshot scan, fan-out, and slow-tab conflation.</td></tr>
-<tr><td>Settings</td><td><code>SUBSCRIBE.slowClient</code> <code>conflate</code> drops intermediate values. <code>--memory-profile desktop-8g</code> raises <code>delivery_queue_capacity</code> to 65,536.</td></tr>
+<tr><td>Settings</td><td><code>SUBSCRIBE.slowClient</code> <code>conflate</code> drops intermediate values. <code>--memory-profile desktop-8g</code> raises <code>delivery_queue_capacity</code> to 65,536. <a href="https://github.com/etaubman/volts/blob/main/crates/volts-model/src/memory_profile.rs#L59">Queue slots</a>.</td></tr>
 <tr><td>Monitor</td><td><code>slow_clients</code>, <code>snapshot_overruns</code>, <code>gauges.activeSubscribers</code>. See <a href="#monitoring">Health and metrics</a>.</td></tr>
 </tbody></table></div>
 <p>Stage notes and recorded percentiles: <a href="#latency">Latency</a>.</p></div>
@@ -640,11 +646,12 @@ curl -fsS -X POST http://127.0.0.1:9101/admin/v1/replication/promote</code></pre
 <h2 id="use-replication-limits">Limits<a class="anchor" href="#use-replication/use-replication-limits">#</a></h2>
 <p><code>--transactions</code> and <code>--work-queues</code> cannot combine with <code>--cluster-dir</code>. Cross-host production HA is not qualified in the v0.1.4 notes.</p>
 <h2 id="use-replication-hardware">Suggested hardware<a class="anchor" href="#use-replication/use-replication-hardware">#</a></h2>
-<p>Use the <a href="#sizing/sizing-replica">Inter-host sync with a replica</a> profile on <a href="#sizing">Hardware sizing</a>. Figures there are either recorded on the WSL2 host or labeled Estimate.</p>
+<div class="tablewrap"><table><thead><tr><th>Item</th><th>Value</th></tr></thead><tbody><tr><td>CPU</td><td>Estimate. No two-host CPU measurement is recorded.</td></tr><tr><td>RAM</td><td>Estimate each host with the RAM formula on Hardware sizing.</td></tr><tr><td>Disk</td><td>Both hosts need <code>--data-dir</code>. No replica disk IOPS figure is recorded. Estimate.</td></tr><tr><td>Network</td><td>Estimate. No cross-host bandwidth or latency figure is recorded.</td></tr></tbody></table></div>
+<p>Full profile: <a href="#sizing/sizing-replica">Inter-host sync with a replica</a>.</p>
 <h2 id="use-replication-latency">Latency considerations<a class="anchor" href="#use-replication/use-replication-latency">#</a></h2>
 <div class="tablewrap"><table><thead><tr><th>Item</th><th>Detail</th></tr></thead><tbody>
 <tr><td>Budget</td><td>Replica apply lag after a primary commit. No cross-host latency figure is recorded.</td></tr>
-<tr><td>Main contributors</td><td>Async shipping lag, or <code>--replication-sync-ack</code> wait up to <code>--replication-sync-timeout-ms</code> (default 1000).</td></tr>
+<tr><td>Main contributors</td><td>Async shipping lag, or <code>--replication-sync-ack</code> wait up to <code>--replication-sync-timeout-ms</code> (default 1000). <a href="https://github.com/etaubman/volts/blob/main/crates/volts-broker/src/main.rs#L70">Broker CLI</a>.</td></tr>
 <tr><td>Settings</td><td><code>--replicate-from</code>, <code>--replication-sync-ack</code>, <code>--replica-stall-after-ms</code> (default 5000). Sync-ack waits for a replica journal write; remote fsync can still be pending.</td></tr>
 <tr><td>Monitor</td><td><code>gauges.replicaLagEntries</code>, <code>gauges.replicaLagBytes</code>, <code>GET /readyz</code> <code>replication.replicasStalled</code>. See <a href="#monitoring">Health and metrics</a>.</td></tr>
 </tbody></table></div>
@@ -681,7 +688,8 @@ await session.publish(&quot;sensors&quot;, &quot;S-1048&quot;, { status: &quot;O
 <h2 id="use-cache-limits">Limits<a class="anchor" href="#use-cache/use-cache-limits">#</a></h2>
 <p>Volts is not a Redis protocol server. There is no Redis command set, TTL primitive, or Redis cluster mode. Default storage is volatile.</p>
 <h2 id="use-cache-hardware">Suggested hardware<a class="anchor" href="#use-cache/use-cache-hardware">#</a></h2>
-<p>Use the <a href="#sizing/sizing-cache">Shared-state cache</a> profile on <a href="#sizing">Hardware sizing</a>. Figures there are either recorded on the WSL2 host or labeled Estimate.</p>
+<div class="tablewrap"><table><thead><tr><th>Item</th><th>Value</th></tr></thead><tbody><tr><td>CPU</td><td>Estimate from the volatile scorecard: 1,004,045 writes/s with one reader. <a href="#performance/scorecard">WSL2 scorecard</a>.</td></tr><tr><td>RAM</td><td>Estimate: keys × 512. <a href="https://github.com/etaubman/volts/blob/main/crates/volts-model/src/memory_profile.rs#L4">Retention bytes</a>.</td></tr><tr><td>Disk</td><td>None for a volatile cache. Durable cache: no IOPS figure is recorded. Estimate.</td></tr><tr><td>Network</td><td>Estimate. No service-to-service bandwidth figure is recorded.</td></tr></tbody></table></div>
+<p>Full profile: <a href="#sizing/sizing-cache">Shared-state cache</a>.</p>
 <h2 id="use-cache-latency">Latency considerations<a class="anchor" href="#use-cache/use-cache-latency">#</a></h2>
 <div class="tablewrap"><table><thead><tr><th>Item</th><th>Detail</th></tr></thead><tbody>
 <tr><td>Budget</td><td>GET or snapshot time, then live UPSERT delivery p99.</td></tr>
@@ -714,7 +722,8 @@ await session.publish(&quot;sensors&quot;, &quot;S-1048&quot;, { site: &quot;hal
 <h2 id="use-dashboards-limits">Limits<a class="anchor" href="#use-dashboards/use-dashboards-limits">#</a></h2>
 <p>Volts is not a time-series database. History is the retained journal or volatile window, not arbitrary long-range downsampling.</p>
 <h2 id="use-dashboards-hardware">Suggested hardware<a class="anchor" href="#use-dashboards/use-dashboards-hardware">#</a></h2>
-<p>Use the <a href="#sizing/sizing-dashboards">High-rate dashboards and metrics</a> profile on <a href="#sizing">Hardware sizing</a>. Figures there are either recorded on the WSL2 host or labeled Estimate.</p>
+<div class="tablewrap"><table><thead><tr><th>Item</th><th>Value</th></tr></thead><tbody><tr><td>CPU</td><td>Recorded: 200,000 writes/s with 10 readers, broker CPU 436%. <a href="#performance/scaling">Subscriber scaling</a>. <a href="https://github.com/etaubman/volts/blob/main/docs/operations/wsl2-performance.md">WSL2 results</a>.</td></tr><tr><td>RAM</td><td>Estimate with the RAM formula. Ten readers were the largest published subscriber count. <a href="#performance/scaling">Subscriber scaling</a>.</td></tr><tr><td>Disk</td><td>Journaled 10-reader throughput was 409,338 writes/s. No IOPS figure is recorded. <a href="#performance/scorecard">WSL2 scorecard</a>.</td></tr><tr><td>Network</td><td>2,000,000 deliveries/s across ten readers on loopback. <a href="#why-volts">When to use Volts</a>. No NIC figure is recorded.</td></tr></tbody></table></div>
+<p>Full profile: <a href="#sizing/sizing-dashboards">High-rate dashboards and metrics</a>.</p>
 <h2 id="use-dashboards-latency">Latency considerations<a class="anchor" href="#use-dashboards/use-dashboards-latency">#</a></h2>
 <div class="tablewrap"><table><thead><tr><th>Item</th><th>Detail</th></tr></thead><tbody>
 <tr><td>Budget</td><td>Delivery p99 at the offered write rate. The recorded 200,000 writes/s run is the closest published point.</td></tr>
@@ -753,7 +762,8 @@ await session.publish(&quot;sensors&quot;, &quot;S-1048&quot;, { site: &quot;hal
 <h2 id="use-queues-limits">Limits<a class="anchor" href="#use-queues/use-queues-limits">#</a></h2>
 <p>Named queues need authentication and <code>--data-dir</code>. They cannot combine with <code>--cluster-dir</code>. Replicated handoff is not qualified. In-process <code>WorkQueue</code> is a library API, not a network protocol by itself.</p>
 <h2 id="use-queues-hardware">Suggested hardware<a class="anchor" href="#use-queues/use-queues-hardware">#</a></h2>
-<p>Use the <a href="#sizing/sizing-queue">Work queue</a> profile on <a href="#sizing">Hardware sizing</a>. Figures there are either recorded on the WSL2 host or labeled Estimate.</p>
+<div class="tablewrap"><table><thead><tr><th>Item</th><th>Value</th></tr></thead><tbody><tr><td>CPU</td><td>Estimate. No named-queue throughput measurement is recorded.</td></tr><tr><td>RAM</td><td>Estimate from queue depth × payload size.</td></tr><tr><td>Disk</td><td>Named queues require <code>--data-dir</code>. No queue IOPS figure is recorded. Estimate.</td></tr><tr><td>Network</td><td>Estimate. No queue bandwidth figure is recorded.</td></tr></tbody></table></div>
+<p>Full profile: <a href="#sizing/sizing-queue">Work queue</a>.</p>
 <h2 id="use-queues-latency">Latency considerations<a class="anchor" href="#use-queues/use-queues-latency">#</a></h2>
 <div class="tablewrap"><table><thead><tr><th>Item</th><th>Detail</th></tr></thead><tbody>
 <tr><td>Budget</td><td>Enqueue-to-claim time. No queue latency percentile is recorded in this checkout.</td></tr>
@@ -786,7 +796,8 @@ await session.publish(&quot;config&quot;, &quot;checkout&quot;, { enabled: true,
 <h2 id="use-config-limits">Limits<a class="anchor" href="#use-config/use-config-limits">#</a></h2>
 <p>Volts does not evaluate flag rules, targeting cohorts, or percentage rollouts. Clients interpret the document.</p>
 <h2 id="use-config-hardware">Suggested hardware<a class="anchor" href="#use-config/use-config-hardware">#</a></h2>
-<p>Use the <a href="#sizing/sizing-cache">Shared-state cache</a> profile on <a href="#sizing">Hardware sizing</a>. Figures there are either recorded on the WSL2 host or labeled Estimate.</p>
+<div class="tablewrap"><table><thead><tr><th>Item</th><th>Value</th></tr></thead><tbody><tr><td>CPU</td><td>Estimate from the volatile scorecard: 1,004,045 writes/s with one reader. <a href="#performance/scorecard">WSL2 scorecard</a>.</td></tr><tr><td>RAM</td><td>Estimate: keys × 512. <a href="https://github.com/etaubman/volts/blob/main/crates/volts-model/src/memory_profile.rs#L4">Retention bytes</a>.</td></tr><tr><td>Disk</td><td>None for a volatile cache. Durable cache: no IOPS figure is recorded. Estimate.</td></tr><tr><td>Network</td><td>Estimate. No service-to-service bandwidth figure is recorded.</td></tr></tbody></table></div>
+<p>Full profile: <a href="#sizing/sizing-cache">Shared-state cache</a>.</p>
 <h2 id="use-config-latency">Latency considerations<a class="anchor" href="#use-config/use-config-latency">#</a></h2>
 <div class="tablewrap"><table><thead><tr><th>Item</th><th>Detail</th></tr></thead><tbody>
 <tr><td>Budget</td><td>Publish-to-subscriber delivery for a flag change. No separate config-path percentile is recorded.</td></tr>
@@ -817,7 +828,8 @@ await session.publish(&quot;config&quot;, &quot;checkout&quot;, { enabled: true,
 <h2 id="use-replay-limits">Limits<a class="anchor" href="#use-replay/use-replay-limits">#</a></h2>
 <p>Volatile brokers lose history on restart. Exact commit-time history requires <code>--exact-history</code>. Replay is not an independent long-term archive.</p>
 <h2 id="use-replay-hardware">Suggested hardware<a class="anchor" href="#use-replay/use-replay-hardware">#</a></h2>
-<p>Use the <a href="#sizing/sizing-replay">Event replay with a large journal</a> profile on <a href="#sizing">Hardware sizing</a>. Figures there are either recorded on the WSL2 host or labeled Estimate.</p>
+<div class="tablewrap"><table><thead><tr><th>Item</th><th>Value</th></tr></thead><tbody><tr><td>CPU</td><td>Recorded memory replay 6,008,043 messages/s, or 1,609,616/s with client validation. <a href="https://github.com/etaubman/volts/blob/main/docs/operations/wsl2-performance.md">WSL2 results</a>.</td></tr><tr><td>RAM</td><td>Estimate: retained keys × 512 plus catch-up. <a href="https://github.com/etaubman/volts/blob/main/crates/volts-model/src/memory_profile.rs#L4">Retention bytes</a>.</td></tr><tr><td>Disk</td><td>Journal bytes ≈ writes × (8 + payload). Checkpoint defaults 30 s, 5000 commits, retain 2. <a href="https://github.com/etaubman/volts/blob/main/crates/volts-broker/src/main.rs#L43">Broker CLI</a>. No IOPS figure is recorded.</td></tr><tr><td>Network</td><td>Estimate. Replay rate above is loopback. No WAN figure is recorded.</td></tr></tbody></table></div>
+<p>Full profile: <a href="#sizing/sizing-replay">Event replay with a large journal</a>.</p>
 <h2 id="use-replay-latency">Latency considerations<a class="anchor" href="#use-replay/use-replay-latency">#</a></h2>
 <div class="tablewrap"><table><thead><tr><th>Item</th><th>Detail</th></tr></thead><tbody>
 <tr><td>Budget</td><td>Replay catch-up rate after a saved offset. Snapshot time if the cursor expired.</td></tr>
@@ -850,7 +862,8 @@ await session.publish(&quot;docs&quot;, &quot;note-1&quot;, { text: &quot;hello&
 <h2 id="use-collab-limits">Limits<a class="anchor" href="#use-collab/use-collab-limits">#</a></h2>
 <p>Volts does not merge concurrent edits. Last accepted write wins unless the client sends <code>expectedVersion</code> or uses a transaction.</p>
 <h2 id="use-collab-hardware">Suggested hardware<a class="anchor" href="#use-collab/use-collab-hardware">#</a></h2>
-<p>Use the <a href="#sizing/sizing-live-grid">Live grid UI</a> profile on <a href="#sizing">Hardware sizing</a>. Figures there are either recorded on the WSL2 host or labeled Estimate.</p>
+<div class="tablewrap"><table><thead><tr><th>Item</th><th>Value</th></tr></thead><tbody><tr><td>CPU</td><td>Recorded run used 5 broker workers. Broker CPU was 370% at 1 subscriber and 436% at 10 subscribers. <a href="https://github.com/etaubman/volts/blob/main/docs/operations/subscriber-scaling.md">Scaling protocol</a>. <a href="https://github.com/etaubman/volts/blob/main/docs/operations/wsl2-performance.md">WSL2 results</a>.</td></tr><tr><td>RAM</td><td>Estimate: keys × 512 + subscribers × queue slots × frame bytes. <code>desktop-8g</code> sets 65,536 queue slots. <a href="https://github.com/etaubman/volts/blob/main/crates/volts-model/src/memory_profile.rs#L4">Retention bytes</a>. <a href="https://github.com/etaubman/volts/blob/main/crates/volts-model/src/memory_profile.rs#L59">Queue slots</a>.</td></tr><tr><td>Disk</td><td>Estimate. Volatile unless the grid must survive restart. No IOPS figure is recorded.</td></tr><tr><td>Network</td><td>Estimate. Recorded path was loopback. No NIC figure is recorded.</td></tr></tbody></table></div>
+<p>Full profile: <a href="#sizing/sizing-live-grid">Live grid UI</a>.</p>
 <h2 id="use-collab-latency">Latency considerations<a class="anchor" href="#use-collab/use-collab-latency">#</a></h2>
 <div class="tablewrap"><table><thead><tr><th>Item</th><th>Detail</th></tr></thead><tbody>
 <tr><td>Budget</td><td>Publish-to-other-client delivery p99. No collaborative-session percentile is recorded.</td></tr>
@@ -879,6 +892,7 @@ await session.publish(&quot;docs&quot;, &quot;note-1&quot;, { text: &quot;hello&
 <ol><li><code>curl -fsS http://127.0.0.1:9100/healthz</code></li><li><code>curl -fsS http://127.0.0.1:9100/readyz</code></li><li><code>curl -fsS http://127.0.0.1:9100/metrics</code></li></ol>
 <h2 id="guides-upgrade">Upgrade<a class="anchor" href="#guides/guides-upgrade">#</a></h2>
 <ol><li>Read <a href="https://github.com/etaubman/volts/blob/main/docs/runbooks/upgrade-rollback.md">upgrade-rollback.md</a>.</li><li>After the first transaction, keep a v0.1.4 or later reader.</li></ol></div><div class="pager"><a href="#use-collab"><small>← Previous</small>Collaborative app state</a><a href="#publishing"><small>Next →</small>Publish a document</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#guides/guides-pubsub">Publish and subscribe</a><a href="#guides/guides-queries">Query with the fluent builder</a><a href="#guides/guides-history">Replay from a saved offset</a><a href="#guides/guides-txn">Enable transactions</a><a href="#guides/guides-queues">Claim a job</a><a href="#guides/guides-cluster">Replicate and fail over</a><a href="#guides/guides-operate">Check health</a><a href="#guides/guides-upgrade">Upgrade</a><hr/><a href="#architecture">System map →</a></aside></section>
+
 
 
 
@@ -1030,6 +1044,7 @@ await session.publish(&quot;docs&quot;, &quot;note-1&quot;, { text: &quot;hello&
 <p>A completed reading normally stays in the reading topic. Change its status to <code>OFFLINE</code> and let subscribers decide whether it still belongs in their view.</p></div>
 
 <div class="pager"><a href="#guides"><small>← Previous</small>Task recipes</a><a href="#subscriptions"><small>Next →</small>Subscribe with a snapshot</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#publishing/publishing-publish-a-full-reading">Publish a full reading</a><a href="#publishing/publishing-know-which-values-survive-an-update">Know which values survive an update</a><a href="#publishing/publishing-check-a-version-before-writing">Check a version before writing</a><a href="#publishing/publishing-patch-a-supported-field">Patch a supported field</a><a href="#publishing/publishing-retry-a-publish-safely">Retry a publish safely</a><a href="#publishing/publishing-batch-independent-publications">Batch independent publications</a><a href="#publishing/publishing-pipeline-strict-durable-receipts">Pipeline strict durable receipts</a><a href="#publishing/publishing-expire-or-delete-a-record">Expire or delete a record</a><hr/><a href="#architecture">System map →</a></aside></section>
+
 
 
 
@@ -1272,6 +1287,7 @@ const stop = top.listen(() =&gt; render(top.read()));</code></pre></div>
 
 
 
+
 <section class="page articlepage" data-key="filters" hidden="" id="page-filters"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Messaging <span>/</span> 16</div>
 <h1 tabindex="-1">Subscribe with a filter</h1>
@@ -1460,6 +1476,7 @@ const stop = top.listen(() =&gt; render(top.read()));</code></pre></div>
 
 
 
+
 <section class="page articlepage" data-key="query" hidden="" id="page-query"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Guides</div>
 <h1 tabindex="-1">Query with the fluent builder</h1>
@@ -1599,6 +1616,7 @@ console.log((await book.get()).rows);</code></pre></div>
 <p>V20 compares incremental view state with reference scans. A passing case checks the library's calculations. The two-reading exercise separately checks the broker's field mapping and transport.</p></div>
 
 <div class="pager"><a href="#query"><small>← Previous</small>Query with the fluent builder</a><a href="#queues"><small>Next →</small>Claim work from a queue</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#views/views-publish-two-sensors-and-one-security">Publish two sensors and one security</a><a href="#views/views-read-the-grouped-and-joined-output">Read the grouped and joined output</a><a href="#views/views-understand-the-mapping">Understand the mapping</a><a href="#views/views-subscribe-to-the-derived-rows">Subscribe to the derived rows</a><a href="#views/views-run-a-bounded-inspection-query">Run a bounded inspection query</a><a href="#views/views-negotiated-queries">Negotiated application queries</a><a href="#views/views-verify-the-view-implementation">Verify the view implementation</a><hr/><a href="#architecture">System map →</a></aside></section>
+
 
 
 
@@ -1767,6 +1785,7 @@ cargo<span class="w"> </span>run<span class="w"> </span>--locked<span class="w">
 
 
 
+
 <section class="page articlepage" data-key="reconnect" hidden="" id="page-reconnect"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reliability <span>/</span> 12</div>
 <h1 tabindex="-1">Resume a subscription</h1>
@@ -1881,6 +1900,7 @@ cargo<span class="w"> </span>run<span class="w"> </span>--locked<span class="w">
 <p>The recent window covers 16,384 producer writes per topic. Older sequences at or below a recorded high-water mark can have an unknown outcome. Reconcile the original business operation before issuing another write. The same precaution applies to <code>REPLICATION_TIMEOUT</code> because the primary may already have committed it.</p></div>
 
 <div class="pager"><a href="#queues"><small>← Previous</small>Claim work from a queue</a><a href="#durability"><small>Next →</small>Persist state across restarts</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#reconnect/reconnect-choose-what-you-need-to-recover">Choose what you need to recover</a><a href="#reconnect/reconnect-try-a-disconnect-in-a-disposable-workspace">Try a disconnect in a disposable workspace</a><a href="#reconnect/reconnect-store-a-named-position">Store a named position</a><a href="#reconnect/reconnect-repair-an-active-session">Repair an active session</a><a href="#reconnect/reconnect-manage-pressure-and-gaps">Manage pressure and gaps</a><a href="#reconnect/reconnect-retry-a-write-safely">Retry a write safely</a><hr/><a href="#architecture">System map →</a></aside></section>
+
 
 
 
@@ -2038,6 +2058,7 @@ curl<span class="w"> </span>-fsS<span class="w"> </span><span class="s2">"</span
 
 
 
+
 <section class="page articlepage" data-key="clustering" hidden="" id="page-clustering"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reliability <span>/</span> 13</div>
 <h1 tabindex="-1">Replicate and fail over</h1>
@@ -2167,6 +2188,7 @@ curl<span class="w"> </span>-fsS<span class="w"> </span>-X<span class="w"> </spa
 </table></div></div>
 
 <div class="pager"><a href="#durability"><small>← Previous</small>Persist state across restarts</a><a href="#examples"><small>Next →</small>Run SDK examples</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#clustering/clustering-choose-the-correct-mechanism">Choose the correct mechanism</a><a href="#clustering/clustering-launch-the-pair">Launch the pair</a><a href="#clustering/clustering-prove-the-transfer">Prove the transfer</a><a href="#clustering/clustering-decide-when-to-acknowledge">Decide when to acknowledge</a><a href="#clustering/clustering-rehearse-a-planned-promotion">Rehearse a planned promotion</a><a href="#clustering/clustering-interpret-refusal-and-fencing">Interpret refusal and fencing</a><hr/><a href="#architecture">System map →</a></aside></section>
+
 
 
 
@@ -4328,6 +4350,7 @@ try {
 
 
 
+
 <section class="page articlepage" data-key="sdks" hidden="" id="page-sdks"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Developers <span>/</span> 19</div>
 <h1 tabindex="-1">Choose a client</h1>
@@ -4395,6 +4418,7 @@ mono<span class="w"> </span>target/release/WireConformance.exe</code></pre></div
 
 
 
+
 <section class="page articlepage" data-key="typescript" hidden="" id="page-typescript"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Developers <span>/</span> 21</div>
 <h1 tabindex="-1">TypeScript client</h1>
@@ -4426,6 +4450,7 @@ assert.equal(view.rows.get(key)?.version, seed.offset);</code></pre></div>
 </div>
 
 <div class="pager"><a href="#sdks"><small>← Previous</small>Choose a client</a><a href="#rust"><small>Next →</small>Rust client</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#typescript/typescript-build-the-checkout">Build the checkout</a><a href="#typescript/typescript-take-a-snapshot-and-observe-a-change">Take a snapshot and observe a change</a><a href="#typescript/typescript-keep-replies-and-deliveries-separate">Keep replies and deliveries separate</a><a href="#typescript/typescript-build-a-long-lived-view">Build a long-lived view</a><hr/><a href="#architecture">System map →</a></aside></section>
+
 
 
 
@@ -4514,6 +4539,7 @@ assert.equal(view.rows.get(key)?.version, seed.offset);</code></pre></div>
 <p><code>PublishAck</code> exposes <code>offset</code> and <code>achieved</code>. The typed helper does not expose the original <code>ACK.level</code>. Use the raw JSON route when the distinction between <code>APPLIED</code>, <code>UNCHANGED</code> and <code>REJECTED</code> is essential.</p></div>
 
 <div class="pager"><a href="#typescript"><small>← Previous</small>TypeScript client</a><a href="#binary"><small>Next →</small>Decode a binary frame</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#rust/rust-choose-the-starting-point">Choose the starting point</a><a href="#rust/rust-run-one-round-trip">Run one round trip</a><a href="#rust/rust-control-outstanding-writes">Control outstanding writes</a><a href="#rust/rust-handle-leadership-changes">Handle leadership changes</a><hr/><a href="#architecture">System map →</a></aside></section>
+
 
 
 
@@ -4659,6 +4685,7 @@ JS</code></pre></div>
 
 
 
+
 <section class="page articlepage" data-key="tools" hidden="" id="page-tools"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reference <span>/</span> 34</div>
 <h1 tabindex="-1">Generate fixtures</h1>
@@ -4778,6 +4805,7 @@ cargo<span class="w"> </span>run<span class="w"> </span>--locked<span class="w">
 </div>
 
 <div class="pager"><a href="#binary"><small>← Previous</small>Decode a binary frame</a><a href="#api"><small>Next →</small>API reference</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#tools/tools-choose-a-tool">Choose a tool</a><a href="#tools/tools-generate-a-repeatable-fixture">Generate a repeatable fixture</a><a href="#tools/tools-put-a-subscriber-under-light-load">Put a subscriber under light load</a><a href="#tools/tools-try-the-offline-cli">Try the offline CLI</a><a href="#tools/tools-check-an-export-reader">Check an export reader</a><a href="#tools/tools-run-targeted-checks">Run targeted checks</a><hr/><a href="#architecture">System map →</a></aside></section>
+
 
 
 
@@ -9156,6 +9184,7 @@ node scripts/check-api-docs.mjs</code></pre></div>
 
 
 
+
 <section class="page articlepage" data-key="query-builders" hidden="" id="page-query-builders"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> API reference</div>
 <h1 tabindex="-1">Query builders</h1>
@@ -9419,6 +9448,7 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <p>For a controlled shutdown stop new writes, settle outstanding requests, save the last safely applied positions, and then end the session. Closing a socket alone cannot establish the outcome of in-flight writes.</p></div>
 
 <div class="pager"><a href="#query-builders"><small>← Previous</small>Query builders</a><a href="#http"><small>Next →</small>HTTP endpoints</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#wire/wire-open-a-session">Open a session</a><a href="#wire/wire-client-commands">Client commands</a><a href="#wire/wire-subscription-options">Subscription options</a><a href="#wire/wire-read-a-complete-stream">Read a complete stream</a><a href="#wire/wire-negotiated-limits">Negotiated limits</a><a href="#wire/wire-negotiated-commands">Negotiated application commands</a><a href="#wire/wire-commands-to-avoid-assuming">Commands to avoid assuming</a><a href="#wire/wire-close-a-session">Close a session</a><hr/><a href="#architecture">System map →</a></aside></section>
+
 
 
 
@@ -9781,6 +9811,7 @@ node scripts/check-api-docs.mjs</code></pre></div>
 
 
 
+
 <section class="page articlepage" data-key="errors" hidden="" id="page-errors"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reference <span>/</span> 33</div>
 <h1 tabindex="-1">Error codes</h1>
@@ -9855,6 +9886,7 @@ node scripts/check-api-docs.mjs</code></pre></div>
 
 
 
+
 <section class="page articlepage" data-key="architecture" hidden="" id="page-architecture"><article><div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Architecture <span>/</span> 06</div><h1 tabindex="-1">System map</h1><div class="prose"><p class="lead">One broker process owns topics. Clients use the JSON WebSocket. Operators use the admin HTTP listener.</p><h2 id="system-map">System map<a class="anchor" aria-label="Link to system map" href="#architecture/system-map">#</a></h2><div aria-label="Volts system map" class="system-map" role="group">
 <div class="map-head"><span class="caps">Trace a path</span><span>Choose a component for details</span></div>
 <div class="map-modes" role="group" aria-label="System path"><button data-route="publish" aria-pressed="true">Publish</button><button data-route="subscribe" aria-pressed="false">Subscribe</button><button data-route="storage" aria-pressed="false">Journal</button><button data-route="replica" aria-pressed="false">Replicate</button></div>
@@ -9883,6 +9915,7 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <blockquote><p>The ports shown are local development defaults. This guide is a static site. It opens no connection to a broker. The Operations Console is a separate application.</p></blockquote>
 <h2 id="architecture-next">Follow a request<a aria-label="Link to Follow a request" class="anchor" href="#architecture/architecture-next">#</a></h2>
 <p>Read <a href="#write-path">Inside a publish</a> to see how concurrent requests reach one ordered topic. Continue to <a href="#read-path">Snapshots and fan-out</a> for the handover from initial state to live changes. Use <a href="#recovery">Storage and failover</a> to decide what can be recovered after a failure.</p></div><div class="pager"><a href="#errors"><small>← Previous</small>Error codes</a><a href="#write-path"><small>Next →</small>Write path</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#architecture/system-map">System map</a><a href="#architecture/architecture-readers">Snapshot and two subscribers</a><a href="#architecture/architecture-state">Who owns the state?</a><a href="#architecture/architecture-interfaces">Two listeners, one runtime</a><a href="#architecture/architecture-next">Follow a request</a><hr/><a href="#architecture">System map →</a></aside></section>
+
 
 
 
@@ -9952,6 +9985,7 @@ node scripts/check-api-docs.mjs</code></pre></div>
 
 
 
+
 <section class="page articlepage" data-key="read-path" hidden="" id="page-read-path"><article><div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Architecture <span>/</span> 08</div><h1 tabindex="-1">Read and subscription path</h1><div class="prose"><p class="lead">A snapshot records a cut, then later changes follow on the same subscription.</p>
 <h2 id="read-path-cut">What happens during a snapshot<a aria-label="Link to What happens during a snapshot" class="anchor" href="#read-path/read-path-cut">#</a></h2>
 <p>A reader selects <code>S-1048</code> while it is <code>ONLINE</code>. The topic is at offset 41. Publishers continue to write while the broker scans. Step through the example to compare the current row, the initial snapshot and what the reader is allowed to display.</p><section aria-label="Snapshot handover example" class="cut-demo"><div class="cut-top"><span class="caps">S-1048   /   Cut 41</span><span id="cut-counter" aria-live="polite">1 / 7</span></div>
@@ -9975,6 +10009,7 @@ node scripts/check-api-docs.mjs</code></pre></div>
 <p>Negotiated application reads, queries and live views are documented on <a href="#wire/wire-negotiated-commands">WebSocket commands</a>, <a href="#sdks/sdks-negotiated-clients">Choose a client</a> and <a href="#views/views-negotiated-queries">Views, joins and SQL</a>. Those commands are opt-in. A legacy session that omits the extension root still uses the v1 snapshot and stream path described on this page.</p>
 <div class="tablewrap" tabindex="0"><table><thead><tr><th scope="col">Read path</th><th scope="col">How it is built</th><th scope="col">Interpretation</th></tr></thead><tbody><tr><td>Subscription snapshot</td><td>A cut plus protection for keys that change during the scan.</td><td>Use the completed image as a starting point for a live cache.</td></tr><tr><td>Admin SOW or SQL</td><td>Key-ordered pages can examine up to 4,096 keys per read-lock hold. The operation can yield between pages.</td><td>The first committed offset marks the start. Later pages can observe subsequent mutations.</td></tr><tr><td>Grouped view</td><td>The built-in grouping aggregates reading threshold by site and currency. Startup or admin activation can build 256 rows per write-lock hold.</td><td>Keys already scanned must update their group if they change. Keys still ahead of the scan contribute when visited.</td></tr><tr><td>Joined view</td><td>A separate stream of reference changes updates security fields on matching sensors. A reader that falls behind can require a full refresh.</td><td>Check the stale flag and source and publication watermarks. The admin sample can contain fewer rows than the total.</td></tr><tr><td>Negotiated <code>GET</code> / <code>QUERY</code></td><td>An authorized application session that negotiated the matching extension reads at one committed cut.</td><td>Requires <code>dx_extensions_v1</code> plus the specific capability. Not qualified for production load in this checkout.</td></tr></tbody></table></div>
 <p>A first view request can activate maintenance that later writes must pay for. A direct first view subscription can complete outstanding build work synchronously. Measure startup, first query and steady-state updates separately. See <a href="#views">Views, joins and SQL</a> for a two-reading exercise.</p></div><div class="pager"><a href="#write-path"><small>← Previous</small>Write path</a><a href="#architecture-detail"><small>Next →</small>Architecture deep dive</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#read-path/read-path-cut">What happens during a snapshot</a><a href="#read-path/read-path-scan">How the broker preserves the cut</a><a href="#read-path/read-path-route">How one write reaches many readers</a><a href="#read-path/read-path-pressure">Where a slow reader creates pressure</a><a href="#read-path/read-path-reads">Why two reads can disagree</a><hr/><a href="#architecture">System map →</a></aside></section>
+
 
 
 
@@ -10178,6 +10213,7 @@ node scripts/check-api-docs.mjs</code></pre></div>
 
 
 
+
 <section class="page articlepage" data-key="latency" hidden="" id="page-latency"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Architecture</div>
 <h1 tabindex="-1">Latency</h1>
@@ -10186,9 +10222,9 @@ target/release/volts_stress_bench --scenarios 'ramp.volatile.1sub' --subs 1 --mo
 <p class="lead">End-to-end delivery stages, recorded WSL2 percentiles, and what remains unmeasured.</p>
 <h2 id="latency-host">Recorded method<a class="anchor" href="#latency/latency-host">#</a></h2>
 <p>Latency starts at the scheduled send time and ends at subscriber receipt. The published run used four publishers, one volatile topic, WSL2 loopback, and an i9-13900KF host. See <a href="#performance/scaling">Subscriber scaling</a>.</p>
-<div class="tablewrap"><table><thead><tr><th>Subscribers</th><th>Median p99</th><th>Median worst p99.9</th></tr></thead><tbody>
-<tr><td>1</td><td>124 µs</td><td>236 µs</td></tr>
-<tr><td>10</td><td>256 µs</td><td>392 µs</td></tr>
+<div class="tablewrap"><table><thead><tr><th>Subscribers</th><th>Median p99</th><th>Median worst p99.9</th><th>Source</th></tr></thead><tbody>
+<tr><td>1</td><td>124 µs</td><td>236 µs</td><td><a href="#performance/scaling">Subscriber scaling</a></td></tr>
+<tr><td>10</td><td>256 µs</td><td>392 µs</td><td><a href="#performance/scaling">Subscriber scaling</a></td></tr>
 </tbody></table></div>
 <p>No desk-soak p50/p99 is recorded in this checkout. The 24-hour soak was not run. Console p50/p99 values are derived from mean queue delay and are not measured percentiles. See <a href="#monitoring">Health and metrics</a>.</p>
 <h2 id="latency-stages">Path stages<a class="anchor" href="#latency/latency-stages">#</a></h2>
@@ -10196,17 +10232,17 @@ target/release/volts_stress_bench --scenarios 'ramp.volatile.1sub' --subs 1 --mo
 <tr><td>Client encode</td><td>Estimate. No encode-only percentile is published. Measure with <code>volts_stress_bench --scenarios 'payload*'</code>.</td></tr>
 <tr><td>Network hop</td><td>Published runs used WSL2 loopback. WAN hop time is not recorded.</td></tr>
 <tr><td>Session validation</td><td>Estimate. No isolated validation percentile is published.</td></tr>
-<tr><td>Topic owner commit</td><td>Included in the end-to-end p99 above. Raw publish throughput was 1,019,361 writes/s with 0 readers.</td></tr>
-<tr><td>Journal append and fsync</td><td>Journaled 1-reader throughput was 541,729 writes/s with WRITTEN receipts and background sync. Volatile 1-reader throughput was 1,004,045 writes/s. No fsync p99 is published. A strict DURABLE receipt requires a completed sync.</td></tr>
-<tr><td>Replication ack</td><td>Async replication is the default. <code>--replication-sync-ack</code> waits up to <code>--replication-sync-timeout-ms</code> (default 1000) for one replica journal write. No sync-versus-async latency figure is published.</td></tr>
-<tr><td>Fan-out</td><td>Ten readers at 200,000 writes/s delivered 2,000,000 updates/s. Median p99 rose from 124 µs to 256 µs.</td></tr>
+<tr><td>Topic owner commit</td><td>Included in the end-to-end p99 above. Raw publish throughput was 1,019,361 writes/s with 0 readers. <a href="#performance/scorecard">WSL2 scorecard</a>.</td></tr>
+<tr><td>Journal append and fsync</td><td>Journaled 1-reader throughput was 541,729 writes/s with WRITTEN receipts and background sync. Volatile 1-reader throughput was 1,004,045 writes/s. <a href="#performance/scorecard">WSL2 scorecard</a>. No fsync p99 is published. A strict DURABLE receipt requires a completed sync.</td></tr>
+<tr><td>Replication ack</td><td>Async replication is the default. <code>--replication-sync-ack</code> waits up to <code>--replication-sync-timeout-ms</code> (default 1000) for one replica journal write. <a href="https://github.com/etaubman/volts/blob/main/crates/volts-broker/src/main.rs#L70">Broker CLI</a>. No sync-versus-async latency figure is published.</td></tr>
+<tr><td>Fan-out</td><td>Ten readers at 200,000 writes/s delivered 2,000,000 updates/s. <a href="#why-volts">When to use Volts</a>. Median p99 rose from 124 µs to 256 µs. <a href="#performance/scaling">Subscriber scaling</a>.</td></tr>
 <tr><td>Conflation</td><td>A conflated subscriber can skip intermediate values. No conflation latency percentile is published.</td></tr>
 <tr><td>Backpressure</td><td>The publisher window sweep cut median p99 from 93.478 ms at limit 2,048 to 7.393 ms at limit 128. That archive is a separate Windows run. See <a href="#performance">Performance</a>.</td></tr>
-<tr><td>Subscriber decode</td><td>Replay with client validation was 1,609,616 messages/s, versus 6,008,043/s through the end marker. That is throughput, not a decode percentile.</td></tr>
+<tr><td>Subscriber decode</td><td>Replay with client validation was 1,609,616 messages/s, versus 6,008,043/s through the end marker. <a href="https://github.com/etaubman/volts/blob/main/docs/operations/wsl2-performance.md">WSL2 results</a>. That is throughput, not a decode percentile.</td></tr>
 </tbody></table></div>
 <h2 id="latency-scale">Document size and subscriber count<a class="anchor" href="#latency/latency-scale">#</a></h2>
 <div class="tablewrap"><table><thead><tr><th>Factor</th><th>Recorded result</th></tr></thead><tbody>
-<tr><td>Subscriber count 1 to 10</td><td>Median p99 rose from 124 µs to 256 µs. Counts 3, 6, 7 and 9 were not measured. Do not infer beyond 10 from that budget.</td></tr>
+<tr><td>Subscriber count 1 to 10</td><td>Median p99 rose from 124 µs to 256 µs. <a href="#performance/scaling">Subscriber scaling</a>. Counts 3, 6, 7 and 9 were not measured. Do not infer beyond 10 from that budget.</td></tr>
 <tr><td>Document size</td><td>The stress client has <code>payload.256b</code>, <code>payload.1kb</code>, <code>payload.4kb</code> and <code>payload.16kb</code>. No payload-size latency table is published in this checkout. Run <code>target/release/volts_stress_bench --scenarios 'payload*'</code>.</td></tr>
 </tbody></table></div>
 <p>Measure a new path with the command at the top of this page, then read worst-reader p99 from the JSON report.</p></div>
@@ -10255,6 +10291,7 @@ target/release/volts_stress_bench --scenarios 'ramp.volatile.1sub' --subs 1 --mo
 
 
 
+
 <section class="page articlepage" data-key="recovery" hidden="" id="page-recovery"><article><div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Reliability <span>/</span> 10</div><h1 tabindex="-1">Storage and recovery</h1><div class="prose"><p class="lead">Restart recovery, subscriber reconnect and replica promotion use different positions.</p>
 <h2 id="recovery-positions">Which position matters?<a aria-label="Link to Which position matters?" class="anchor" href="#recovery/recovery-positions">#</a></h2>
 <p>An reading reaches offset 50. The broker, operating system, replica and reader can all be at different points. Record both the topic and generation with the offset. A higher number on another topic says nothing about this one.</p>
@@ -10282,6 +10319,7 @@ target/release/volts_stress_bench --scenarios 'ramp.volatile.1sub' --subs 1 --mo
 <li><strong>Verify the new history.</strong> Promotion persists a higher leadership epoch and topic start positions. Verify the client-facing role and epoch. Reconcile any missing writes before reopening traffic.</li>
 <li><strong>Repair readers.</strong> A client can present the highest epoch it has seen. A shorter history on the new leader requires reconciliation. Discard incompatible caches and use a fresh image where necessary.</li></ol>
 <blockquote><p>The two-node replication path has no majority vote. The separate file-lock election harness coordinates leadership without shipping data. Automatic promotion is disabled by default. See <a href="#clustering">Replication and failover</a> for the isolated two-process exercise.</p></blockquote></div><div class="pager"><a href="#guarantees"><small>← Previous</small>Guarantees and limits</a><a href="#configuration"><small>Next →</small>Configure the broker</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#recovery/recovery-positions">Which position matters?</a><a href="#recovery/recovery-journal">What reaches durable storage</a><a href="#recovery/recovery-restart">Rebuild a topic after restart</a><a href="#recovery/recovery-bridge">Bridge a gap between disk and memory</a><a href="#recovery/recovery-failover">When another broker takes over</a><hr/><a href="#architecture">System map →</a></aside></section>
+
 
 
 
@@ -10583,6 +10621,7 @@ target/release/volts_stress_bench --broker target/release/volts-broker \
 
 
 
+
 <section class="page articlepage" data-key="sizing" hidden="" id="page-sizing"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Operations</div>
 <h1 tabindex="-1">Hardware sizing</h1>
@@ -10591,25 +10630,25 @@ target/release/volts_stress_bench --quick</code></pre></div>
 <p class="lead">Hardware profiles from recorded WSL2 measurements, memory-profile constants, and labeled estimates.</p>
 <h2 id="sizing-host">Recorded host<a class="anchor" href="#sizing/sizing-host">#</a></h2>
 <div class="tablewrap"><table><thead><tr><th>Item</th><th>Recorded value</th><th>Source</th></tr></thead><tbody>
-<tr><td>Host</td><td>Intel Core i9-13900KF, 32 GiB RAM, NVMe, WSL2</td><td><a href="https://github.com/etaubman/volts/blob/main/docs/operations/wsl2-performance.md">docs/operations/wsl2-performance.md</a></td></tr>
-<tr><td>Guest CPUs</td><td>28 logical CPUs in 14 pairs</td><td><a href="#configuration/hardware">Tune for your hardware</a></td></tr>
-<tr><td>Broker workers in the sustained run</td><td>5</td><td><a href="https://github.com/etaubman/volts/blob/main/docs/operations/subscriber-scaling.md">subscriber-scaling.md</a></td></tr>
-<tr><td>Memory profile in that run</td><td><code>desktop-8g</code></td><td>same WSL2 note</td></tr>
+<tr><td>Host</td><td>Intel Core i9-13900KF, 32 GiB RAM, NVMe, WSL2</td><td><a href="https://github.com/etaubman/volts/blob/main/docs/operations/wsl2-performance.md">WSL2 results</a></td></tr>
+<tr><td>Guest CPUs</td><td>28 logical CPUs in 14 pairs</td><td><a href="#configuration/hardware">Hardware tuning</a></td></tr>
+<tr><td>Broker workers in the sustained run</td><td>5</td><td><a href="https://github.com/etaubman/volts/blob/main/docs/operations/subscriber-scaling.md">Scaling protocol</a></td></tr>
+<tr><td>Memory profile in that run</td><td><code>desktop-8g</code></td><td><a href="https://github.com/etaubman/volts/blob/main/docs/operations/wsl2-performance.md">WSL2 results</a></td></tr>
 </tbody></table></div>
 <p>Published numbers come from WSL2 on that single desktop. On bare metal or a cloud instance, virtualized disk and fsync cost, NIC latency, CPU frequency and noisy neighbors can change the result. Those effects are not measured in this checkout.</p>
 <h2 id="sizing-method">Method<a class="anchor" href="#sizing/sizing-method">#</a></h2>
 <div class="tablewrap"><table><thead><tr><th>Quantity</th><th>Formula or recorded value</th><th>Kind</th></tr></thead><tbody>
 <tr><td>Messages per second</td><td>Volatile 1 reader 1,004,045 writes/s; journaled 1 reader 541,729 writes/s; 10 readers at 200,000 writes/s scheduled</td><td>Measured. <a href="#performance/scorecard">WSL2 scorecard</a></td></tr>
 <tr><td>Latency</td><td>Delivery p99 124 µs with 1 reader and 256 µs with 10 readers at 200,000 writes/s</td><td>Measured. <a href="#performance/scaling">Subscriber scaling</a></td></tr>
-<tr><td>Bytes per key</td><td><code>BYTES_PER_RETENTION_ENTRY = 512</code> estimated bytes per retained oracle row</td><td>Code constant. <code>crates/volts-model/src/memory_profile.rs</code></td></tr>
+<tr><td>Bytes per key</td><td><code>BYTES_PER_RETENTION_ENTRY = 512</code> estimated bytes per retained oracle row</td><td>Code constant. <a href="https://github.com/etaubman/volts/blob/main/crates/volts-model/src/memory_profile.rs#L4">Memory profile</a></td></tr>
 <tr><td>RAM</td><td>RAM ≈ keys × 512 + subscribers × <code>delivery_queue_capacity</code> × frame bytes + snapshot catch-up</td><td>Estimate. Measure <code>gauges.processRssBytes</code> on <code>GET /metrics</code></td></tr>
 <tr><td>Journal growth</td><td>bytes/write = 8 + encoded record payload. Segment header is 48 bytes. Keep <code>--checkpoint-retain</code> checkpoints and sealed segments until compaction</td><td>Format from <a href="#architecture-detail/arch-journal">Journal, checkpoints, compaction</a>. Bytes per write for the published run are not recorded</td></tr>
 <tr><td>Disk IOPS</td><td>No IOPS figure is recorded. The host disk was NVMe</td><td>Unmeasured. Run the journaled scorecard cases on the target disk</td></tr>
 <tr><td>Network</td><td>Published runs used WSL2 loopback. No NIC bandwidth figure is recorded</td><td>Unmeasured. Run <code>volts_stress_bench</code> on the target network</td></tr>
 <tr><td>File descriptors</td><td>No nofile or ulimit setting is documented in this checkout</td><td>Unmeasured</td></tr>
 </tbody></table></div>
-<p><code>ci_defaults()</code> budget is 512 MiB, 8,192 retained entries, 256 queue slots, 64 MiB snapshot catch-up. <code>desktop_8g()</code> budget is 8,192 MiB, 2,000,000 retained entries, 65,536 queue slots, 512 MiB snapshot catch-up. Source: <a href="https://github.com/etaubman/volts/blob/main/docs/CONFIG_REFERENCE.md">docs/CONFIG_REFERENCE.md</a>.</p>
-<p><a href="https://github.com/etaubman/volts/blob/main/docs/REQUIREMENTS.md">docs/REQUIREMENTS.md</a> gives a requirements calculation, not a measurement: a 512-byte payload at 10,000/s is 442.368 GB of raw payload per 24 hours.</p>
+<p><code>ci_defaults()</code> budget is 512 MiB, 8,192 retained entries, 256 queue slots, 64 MiB snapshot catch-up. <code>desktop_8g()</code> budget is 8,192 MiB, 2,000,000 retained entries, 65,536 queue slots, 512 MiB snapshot catch-up. Source: <a href="https://github.com/etaubman/volts/blob/main/docs/CONFIG_REFERENCE.md">Config reference</a> and <a href="https://github.com/etaubman/volts/blob/main/crates/volts-model/src/memory_profile.rs#L59">queue slots</a>.</p>
+<p><a href="https://github.com/etaubman/volts/blob/main/docs/REQUIREMENTS.md">Requirements</a> gives a requirements calculation, not a measurement: a 512-byte payload at 10,000/s is 442.368 GB of raw payload per 24 hours.</p>
 <h2 id="sizing-dev">Dev laptop<a class="anchor" href="#sizing/sizing-dev">#</a></h2>
 <div class="tablewrap"><table><thead><tr><th>Item</th><th>Value</th></tr></thead><tbody>
 <tr><td>CPU</td><td>Estimate. No laptop measurement is recorded. Start with the default worker count and run <code>volts_stress_bench --quick</code>.</td></tr>
@@ -10621,8 +10660,8 @@ target/release/volts_stress_bench --quick</code></pre></div>
 </tbody></table></div>
 <h2 id="sizing-live-grid">Live grid UI<a class="anchor" href="#sizing/sizing-live-grid">#</a></h2>
 <div class="tablewrap"><table><thead><tr><th>Item</th><th>Value</th></tr></thead><tbody>
-<tr><td>CPU</td><td>Recorded run used 5 broker workers. Broker CPU was 370% at 1 subscriber and 436% at 10 subscribers. Estimate any other core count by repeating the scaling recipe.</td></tr>
-<tr><td>RAM</td><td>Estimate: keys × 512 + subscribers × queue slots × frame bytes. <code>desktop-8g</code> sets 65,536 queue slots.</td></tr>
+<tr><td>CPU</td><td>Recorded run used 5 broker workers. Broker CPU was 370% at 1 subscriber and 436% at 10 subscribers. <a href="https://github.com/etaubman/volts/blob/main/docs/operations/subscriber-scaling.md">Scaling protocol</a>. <a href="https://github.com/etaubman/volts/blob/main/docs/operations/wsl2-performance.md">WSL2 results</a>. Estimate any other core count by repeating the scaling recipe.</td></tr>
+<tr><td>RAM</td><td>Estimate: keys × 512 + subscribers × queue slots × frame bytes. <code>desktop-8g</code> sets 65,536 queue slots. <a href="https://github.com/etaubman/volts/blob/main/crates/volts-model/src/memory_profile.rs#L4">Retention bytes</a>. <a href="https://github.com/etaubman/volts/blob/main/crates/volts-model/src/memory_profile.rs#L59">Queue slots</a>.</td></tr>
 <tr><td>Disk</td><td>Volatile unless the grid must survive restart. No IOPS figure is recorded.</td></tr>
 <tr><td>Network</td><td>Recorded path was loopback. Estimate egress ≈ writes/s × subscribers × frame bytes, then measure.</td></tr>
 <tr><td>Memory profile</td><td><code>desktop-8g</code></td></tr>
@@ -10639,8 +10678,8 @@ target/release/volts_stress_bench --quick</code></pre></div>
 </tbody></table></div>
 <h2 id="sizing-cache">Shared-state cache<a class="anchor" href="#sizing/sizing-cache">#</a></h2>
 <div class="tablewrap"><table><thead><tr><th>Item</th><th>Value</th></tr></thead><tbody>
-<tr><td>CPU</td><td>Estimate from the volatile scorecard: 1,004,045 writes/s with one reader on the recorded host.</td></tr>
-<tr><td>RAM</td><td>Estimate: keys × 512. Add journal retention only if <code>--data-dir</code> is set.</td></tr>
+<tr><td>CPU</td><td>Estimate from the volatile scorecard: 1,004,045 writes/s with one reader on the recorded host. <a href="#performance/scorecard">WSL2 scorecard</a>.</td></tr>
+<tr><td>RAM</td><td>Estimate: keys × 512. Add journal retention only if <code>--data-dir</code> is set. <a href="https://github.com/etaubman/volts/blob/main/crates/volts-model/src/memory_profile.rs#L4">Retention bytes</a>.</td></tr>
 <tr><td>Disk</td><td>None for a volatile cache. Durable cache: no IOPS figure is recorded.</td></tr>
 <tr><td>Network</td><td>No service-to-service bandwidth figure is recorded.</td></tr>
 <tr><td>Memory profile</td><td><code>desktop-8g</code> for the recorded desktop runs; default profile for a small cache.</td></tr>
@@ -10648,10 +10687,10 @@ target/release/volts_stress_bench --quick</code></pre></div>
 </tbody></table></div>
 <h2 id="sizing-dashboards">High-rate dashboards and metrics<a class="anchor" href="#sizing/sizing-dashboards">#</a></h2>
 <div class="tablewrap"><table><thead><tr><th>Item</th><th>Value</th></tr></thead><tbody>
-<tr><td>CPU</td><td>Recorded: 200,000 writes/s with 10 readers, broker CPU 436%. Five broker workers.</td></tr>
-<tr><td>RAM</td><td>Estimate with the RAM formula. Ten readers were the largest published subscriber count.</td></tr>
-<tr><td>Disk</td><td>Volatile in the latency run. Journaled 10-reader throughput was 409,338 writes/s. No IOPS figure is recorded.</td></tr>
-<tr><td>Network</td><td>2,000,000 deliveries/s across ten readers on loopback. No NIC figure is recorded.</td></tr>
+<tr><td>CPU</td><td>Recorded: 200,000 writes/s with 10 readers, broker CPU 436%. Five broker workers. <a href="#performance/scaling">Subscriber scaling</a>. <a href="https://github.com/etaubman/volts/blob/main/docs/operations/wsl2-performance.md">WSL2 results</a>.</td></tr>
+<tr><td>RAM</td><td>Estimate with the RAM formula. Ten readers were the largest published subscriber count. <a href="#performance/scaling">Subscriber scaling</a>.</td></tr>
+<tr><td>Disk</td><td>Volatile in the latency run. Journaled 10-reader throughput was 409,338 writes/s. No IOPS figure is recorded. <a href="#performance/scorecard">WSL2 scorecard</a>.</td></tr>
+<tr><td>Network</td><td>2,000,000 deliveries/s across ten readers on loopback. <a href="#why-volts">When to use Volts</a>. No NIC figure is recorded.</td></tr>
 <tr><td>Memory profile</td><td><code>desktop-8g</code></td></tr>
 <tr><td>Flags</td><td><code>--memory-profile desktop-8g</code>. Use <code>SUBSCRIBE.slowClient</code> for slow dashboards.</td></tr>
 </tbody></table></div>
@@ -10666,9 +10705,9 @@ target/release/volts_stress_bench --quick</code></pre></div>
 </tbody></table></div>
 <h2 id="sizing-replay">Event replay with a large journal<a class="anchor" href="#sizing/sizing-replay">#</a></h2>
 <div class="tablewrap"><table><thead><tr><th>Item</th><th>Value</th></tr></thead><tbody>
-<tr><td>CPU</td><td>Recorded memory replay 6,008,043 messages/s, or 1,609,616/s with client validation.</td></tr>
-<tr><td>RAM</td><td>Estimate: retained keys × 512 plus catch-up. <code>desktop-8g</code> snapshot catch-up is 512 MiB.</td></tr>
-<tr><td>Disk</td><td>Journal bytes ≈ writes × (8 + payload) plus retained checkpoints. No IOPS figure is recorded. Defaults: <code>--checkpoint-interval-secs 30</code>, <code>--checkpoint-every-commits 5000</code>, <code>--checkpoint-retain 2</code>.</td></tr>
+<tr><td>CPU</td><td>Recorded memory replay 6,008,043 messages/s, or 1,609,616/s with client validation. <a href="https://github.com/etaubman/volts/blob/main/docs/operations/wsl2-performance.md">WSL2 results</a>.</td></tr>
+<tr><td>RAM</td><td>Estimate: retained keys × 512 plus catch-up. <code>desktop-8g</code> snapshot catch-up is 512 MiB. <a href="https://github.com/etaubman/volts/blob/main/crates/volts-model/src/memory_profile.rs#L4">Retention bytes</a>.</td></tr>
+<tr><td>Disk</td><td>Journal bytes ≈ writes × (8 + payload) plus retained checkpoints. No IOPS figure is recorded. Defaults: <code>--checkpoint-interval-secs 30</code>, <code>--checkpoint-every-commits 5000</code>, <code>--checkpoint-retain 2</code>. <a href="https://github.com/etaubman/volts/blob/main/crates/volts-broker/src/main.rs#L43">Broker CLI</a>.</td></tr>
 <tr><td>Network</td><td>Replay delivery rate above is loopback. No WAN figure is recorded.</td></tr>
 <tr><td>Memory profile</td><td><code>desktop-8g</code></td></tr>
 <tr><td>Flags</td><td><code>--data-dir</code>, <code>--exact-history</code>, checkpoint flags above.</td></tr>
@@ -10686,7 +10725,7 @@ target/release/volts_stress_bench --scenarios 'ramp*' --memory-profile desktop-8
 target/release/volts_stress_bench --scenarios 'payload*' --json target/payload.json
 target/release/volts_stress_bench --scenarios 'fanout*' --json target/fanout.json
 python3 -B scripts/roadmap_bench.py --base &quot;$BASELINE_BROKER&quot; --candidate target/release/volts-broker --client target/release/volts_stress_bench --out sizing-run --seconds 30 --rounds 3 --cases v10 j10 p1 p10 replay</code></pre></div>
-<p>Commands come from <a href="https://github.com/etaubman/volts/blob/main/docs/PERFORMANCE_BENCHMARKS.md">docs/PERFORMANCE_BENCHMARKS.md</a> and <a href="https://github.com/etaubman/volts/blob/main/docs/operations/subscriber-scaling.md">subscriber-scaling.md</a>. <code>roadmap_bench.py</code> paired mode also expects <code>--base</code>.</p></div>
+<p>Commands come from <a href="https://github.com/etaubman/volts/blob/main/docs/PERFORMANCE_BENCHMARKS.md">Benchmark notes</a> and <a href="https://github.com/etaubman/volts/blob/main/docs/operations/subscriber-scaling.md">Scaling protocol</a>. <code>roadmap_bench.py</code> paired mode also expects <code>--base</code>.</p></div>
 <div class="pager"><a href="#configuration"><small>← Previous</small>Configure the broker</a><a href="#monitoring"><small>Next →</small>Health and metrics</a></div></article>
 <aside class="toc"><div class="caps">On this page</div><a href="#sizing/sizing-host">Recorded host</a><a href="#sizing/sizing-method">Method</a><a href="#sizing/sizing-dev">Dev laptop</a><a href="#sizing/sizing-live-grid">Live grid UI</a><a href="#sizing/sizing-replica">Inter-host sync with a replica</a><a href="#sizing/sizing-cache">Shared-state cache</a><a href="#sizing/sizing-dashboards">High-rate dashboards and metrics</a><a href="#sizing/sizing-queue">Work queue</a><a href="#sizing/sizing-replay">Event replay with a large journal</a><a href="#sizing/sizing-measure">Measure your own workload</a></aside></section>
 <section class="page articlepage" data-key="monitoring" hidden="" id="page-monitoring"><article>
@@ -10867,6 +10906,7 @@ jq<span class="w"> </span>-n<span class="w"> </span>--argjson<span class="w"> </
 </table></div></div>
 
 <div class="pager"><a href="#sizing"><small>← Previous</small>Hardware sizing</a><a href="#incidents"><small>Next →</small>Troubleshoot</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#monitoring/monitoring-separate-liveness-from-readiness">Separate liveness from readiness</a><a href="#monitoring/monitoring-trace-a-message-without-changing-state">Trace a message without changing state</a><a href="#monitoring/monitoring-inspect-a-bounded-sample">Inspect a bounded sample</a><a href="#monitoring/monitoring-measure-activity-over-time">Measure activity over time</a><a href="#monitoring/monitoring-use-the-right-operator-view">Use the right operator view</a><hr/><a href="#architecture">System map →</a></aside></section>
+
 
 
 
@@ -11077,6 +11117,7 @@ curl<span class="w"> </span>-fsSG<span class="w"> </span><span class="s2">"</spa
 
 
 
+
 <section class="page articlepage" data-key="console" hidden="" id="page-console"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Operate Volts <span>/</span> 26</div>
 <h1 tabindex="-1">Operations console</h1>
@@ -11257,6 +11298,7 @@ curl<span class="w"> </span>-fsS<span class="w"> </span>http://127.0.0.1:8080/ad
 
 
 
+
 <section class="page articlepage" data-key="screens" hidden="" id="page-screens"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Operate Volts <span>/</span> 27</div>
 <h1 tabindex="-1">Console screenshots</h1>
@@ -11398,6 +11440,7 @@ try {
 
 
 
+
 <section class="page articlepage" data-key="performance" hidden="" id="page-performance"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Performance <span>/</span> 24</div>
 <h1 tabindex="-1">Performance</h1>
@@ -11488,6 +11531,7 @@ try {
 
 
 
+
 <section class="page articlepage" data-key="roadmap" hidden="" id="page-roadmap"><article>
 <div class="eyebrow caps"><a href="#home">Guide</a> <span>/</span> Roadmap <span>/</span> 25</div>
 <h1 tabindex="-1">Roadmap</h1>
@@ -11528,6 +11572,7 @@ try {
 <p>Four of five Stretch goals passed on this desktop. The latency goal requires both reader counts. The journaled test used WRITTEN receipts with background sync. A strict DURABLE receipt waits for local sync and needs its own throughput test.</p><p><a href="#performance/scaling">Subscriber scaling</a> · <a href="#configuration/hardware">Hardware settings</a></p>
 <blockquote><p>Use these targets to compare benchmark runs. Measure your production workload on its deployment hardware before committing to a service level.</p></blockquote></div>
 <div class="pager"><a href="#performance"><small>← Previous</small>Performance</a><a href="#changelog"><small>Next →</small>Changelog</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#roadmap/roadmap-cadence">Release cadence</a><a href="#roadmap/roadmap-shipped">Shipped releases (v0.1.0 – v0.1.4)</a><a href="#roadmap/roadmap-upcoming">Upcoming weekly releases (v0.1.5 → v0.2.0)</a><hr/><a href="#architecture">System map →</a></aside></section>
+
 
 
 
@@ -11634,6 +11679,7 @@ No 24-hour soak was run.
 
 Follow [upgrade and rollback](https://github.com/etaubman/volts/blob/main/docs/runbooks/upgrade-rollback.md). Rehearse on a copy of the data directory. After the first transaction, keep a v0.1.4 or later reader with that directory.
 </pre></div><div class="pager"><a href="#roadmap"><small>← Previous</small>Roadmap</a><a href="#about"><small>Next →</small>About this guide</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#changelog">Changelog</a></aside></section>
+
 
 
 
@@ -11943,6 +11989,7 @@ DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 </pre></details></div><div class="pager"><a href="#changelog"><small>← Previous</small>Changelog</a><a href="#home"><small>Next →</small>Install and run</a></div></article><aside class="toc"><div class="caps">On this page</div><a href="#about/about-use">How to use the guide</a><a href="#about/about-scope">Version and verification</a><a href="#about/about-license">Project license</a><a href="#about/about-type">Typography and credits</a><hr/><a href="#architecture">System map →</a></aside></section>
+
 
 
 

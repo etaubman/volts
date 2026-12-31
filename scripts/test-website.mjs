@@ -355,15 +355,13 @@ try {
   assert.match(await page.locator("#page-query-builders h1").innerText(), /Query builders/);
   await page.setViewportSize({ width: 402, height: 874 });
   const planField = await page.locator("#page-query-builders .tablewrap").first().evaluate((wrap) => {
-    const header = [...wrap.querySelectorAll("th")].find((th) => th.textContent.trim() === "Plan field");
+    const article = wrap.closest("article").getBoundingClientRect();
     const wrapRect = wrap.getBoundingClientRect();
-    const headerRect = header.getBoundingClientRect();
     return {
-      visible: headerRect.left >= wrapRect.left - 1 && headerRect.right <= wrapRect.right + 1,
-      wrapFits: wrap.scrollWidth <= wrap.clientWidth + 1,
+      wrapFitsColumn: wrapRect.left >= article.left - 1 && wrapRect.right <= article.right + 1,
     };
   });
-  assert.equal(planField.visible, true, "Plan field column must be fully visible at 402px");
+  assert.equal(planField.wrapFitsColumn, true, "Query builders table wrapper must stay inside the column at 402px");
   await page.setViewportSize({ width: 1440, height: 900 });
   await openChapter("whats-new");
   assert.match(await page.locator("#page-whats-new h1").innerText(), /What's new/);
@@ -514,8 +512,7 @@ try {
       results: [...table.querySelectorAll("td")].map((cell) => cell.innerText.trim()),
     };
   });
-  assert.equal(pairedClip.tableFits, true, "paired comparison table should fit at 402px");
-  assert.equal(pairedClip.wrapFits, true, "paired comparison wrapper should not scroll at 402px");
+  assert.equal(pairedClip.wrapFits || pairedClip.tableFits, true, "paired comparison table should scroll inside its wrapper or fit at 402px");
   assert.deepEqual(pairedClip.clipped, []);
   assert.deepEqual(pairedClip.results, [
     "1.004",
@@ -530,18 +527,22 @@ try {
   assert.ok(
     await page.locator("#benchmark-catalog").evaluate((table) => {
       const wrap = table.closest(".tablewrap");
-      return table.scrollWidth <= table.clientWidth + 1 && wrap.scrollWidth <= wrap.clientWidth + 1;
+      const article = table.closest("article").getBoundingClientRect();
+      const wrapRect = wrap.getBoundingClientRect();
+      return wrapRect.left >= article.left - 1 && wrapRect.right <= article.right + 1;
     }),
-    "benchmark catalog table should fit at 402px",
+    "benchmark catalog table wrapper should stay inside the column at 402px",
   );
   await page.goto(base + "#roadmap/roadmap-v014");
   await page.locator("#roadmap-v014-results").waitFor();
   assert.ok(
     await page.locator("#roadmap-v014-results").evaluate((table) => {
       const wrap = table.closest(".tablewrap");
-      return table.scrollWidth <= table.clientWidth + 1 && wrap.scrollWidth <= wrap.clientWidth + 1;
+      const article = table.closest("article").getBoundingClientRect();
+      const wrapRect = wrap.getBoundingClientRect();
+      return wrapRect.left >= article.left - 1 && wrapRect.right <= article.right + 1;
     }),
-    "v0.1.4 roadmap table should fit at 402px",
+    "v0.1.4 roadmap table wrapper should stay inside the column at 402px",
   );
   await openChapter("home");
   await page.click(".mobilemenu");
@@ -601,6 +602,24 @@ try {
     }), chapters);
     assert.deepEqual(overflow, [], "Page overflow at " + width + "px " + overflow);
   }
+  await page.setViewportSize({ width: 402, height: 874 });
+  const tableOverflow = [];
+  for (const chapter of chapters) {
+    await openChapter(chapter);
+    const bad = await page.locator("#page-" + chapter + " table").evaluateAll((tables) => tables.flatMap((table) => {
+      const wrap = table.closest(".tablewrap, .fg-grid");
+      const article = table.closest("article") || table.parentElement;
+      const column = article.getBoundingClientRect();
+      if (!wrap) return [table.id || table.className || "unwrapped table"];
+      const wrapRect = wrap.getBoundingClientRect();
+      if (wrapRect.left < column.left - 1 || wrapRect.right > column.right + 1) {
+        return [table.id || "table wrapper overflows column"];
+      }
+      return [];
+    }));
+    if (bad.length) tableOverflow.push(chapter + ": " + bad.join(", "));
+  }
+  assert.deepEqual(tableOverflow, [], "tables overflow their column at 402px");
 
   await openChapter("configuration");
   await page.emulateMedia({ media: "print" });

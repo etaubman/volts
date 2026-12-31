@@ -211,22 +211,63 @@ const profileFor = {
   "use-collab": ["sizing-live-grid", "Live grid UI"],
 };
 
+const hardwareRows = {
+  "sizing-live-grid": [
+    ["CPU", `Recorded run used 5 broker workers. Broker CPU was 370% at 1 subscriber and 436% at 10 subscribers. <a href="https://github.com/etaubman/volts/blob/main/docs/operations/subscriber-scaling.md">Scaling protocol</a>. <a href="https://github.com/etaubman/volts/blob/main/docs/operations/wsl2-performance.md">WSL2 results</a>.`],
+    ["RAM", `Estimate: keys × 512 + subscribers × queue slots × frame bytes. <code>desktop-8g</code> sets 65,536 queue slots. <a href="https://github.com/etaubman/volts/blob/main/crates/volts-model/src/memory_profile.rs#L4">Retention bytes</a>. <a href="https://github.com/etaubman/volts/blob/main/crates/volts-model/src/memory_profile.rs#L59">Queue slots</a>.`],
+    ["Disk", "Estimate. Volatile unless the grid must survive restart. No IOPS figure is recorded."],
+    ["Network", "Estimate. Recorded path was loopback. No NIC figure is recorded."],
+  ],
+  "sizing-replica": [
+    ["CPU", "Estimate. No two-host CPU measurement is recorded."],
+    ["RAM", "Estimate each host with the RAM formula on Hardware sizing."],
+    ["Disk", "Both hosts need <code>--data-dir</code>. No replica disk IOPS figure is recorded. Estimate."],
+    ["Network", "Estimate. No cross-host bandwidth or latency figure is recorded."],
+  ],
+  "sizing-cache": [
+    ["CPU", `Estimate from the volatile scorecard: 1,004,045 writes/s with one reader. <a href="#performance/scorecard">WSL2 scorecard</a>.`],
+    ["RAM", `Estimate: keys × 512. <a href="https://github.com/etaubman/volts/blob/main/crates/volts-model/src/memory_profile.rs#L4">Retention bytes</a>.`],
+    ["Disk", "None for a volatile cache. Durable cache: no IOPS figure is recorded. Estimate."],
+    ["Network", "Estimate. No service-to-service bandwidth figure is recorded."],
+  ],
+  "sizing-dashboards": [
+    ["CPU", `Recorded: 200,000 writes/s with 10 readers, broker CPU 436%. <a href="#performance/scaling">Subscriber scaling</a>. <a href="https://github.com/etaubman/volts/blob/main/docs/operations/wsl2-performance.md">WSL2 results</a>.`],
+    ["RAM", `Estimate with the RAM formula. Ten readers were the largest published subscriber count. <a href="#performance/scaling">Subscriber scaling</a>.`],
+    ["Disk", `Journaled 10-reader throughput was 409,338 writes/s. No IOPS figure is recorded. <a href="#performance/scorecard">WSL2 scorecard</a>.`],
+    ["Network", `2,000,000 deliveries/s across ten readers on loopback. <a href="#why-volts">When to use Volts</a>. No NIC figure is recorded.`],
+  ],
+  "sizing-queue": [
+    ["CPU", "Estimate. No named-queue throughput measurement is recorded."],
+    ["RAM", "Estimate from queue depth × payload size."],
+    ["Disk", "Named queues require <code>--data-dir</code>. No queue IOPS figure is recorded. Estimate."],
+    ["Network", "Estimate. No queue bandwidth figure is recorded."],
+  ],
+  "sizing-replay": [
+    ["CPU", `Recorded memory replay 6,008,043 messages/s, or 1,609,616/s with client validation. <a href="https://github.com/etaubman/volts/blob/main/docs/operations/wsl2-performance.md">WSL2 results</a>.`],
+    ["RAM", `Estimate: retained keys × 512 plus catch-up. <a href="https://github.com/etaubman/volts/blob/main/crates/volts-model/src/memory_profile.rs#L4">Retention bytes</a>.`],
+    ["Disk", `Journal bytes ≈ writes × (8 + payload). Checkpoint defaults 30 s, 5000 commits, retain 2. <a href="https://github.com/etaubman/volts/blob/main/crates/volts-broker/src/main.rs#L43">Broker CLI</a>. No IOPS figure is recorded.`],
+    ["Network", "Estimate. Replay rate above is loopback. No WAN figure is recorded."],
+  ],
+};
+
 function suggestedHardware(id) {
   const [anchor, name] = profileFor[id];
+  const rows = hardwareRows[anchor].map(([item, value]) => `<tr><td>${item}</td><td>${value}</td></tr>`).join("");
   return `<h2 id="${id}-hardware">Suggested hardware<a class="anchor" href="#${id}/${id}-hardware">#</a></h2>
-<p>Use the <a href="#sizing/${anchor}">${html(name)}</a> profile on <a href="#sizing">Hardware sizing</a>. Figures there are either recorded on the WSL2 host or labeled Estimate.</p>`;
+<div class="tablewrap"><table><thead><tr><th>Item</th><th>Value</th></tr></thead><tbody>${rows}</tbody></table></div>
+<p>Full profile: <a href="#sizing/${anchor}">${html(name)}</a>.</p>`;
 }
 
 const latencyFor = {
   "use-live-grid": {
     budget: "Publish-to-subscriber delivery p99, and snapshot time to SNAPSHOT_END.",
     contributors: "Filter evaluation, snapshot scan, fan-out, and slow-tab conflation.",
-    tune: `<code>SUBSCRIBE.slowClient</code> <code>conflate</code> drops intermediate values. <code>--memory-profile desktop-8g</code> raises <code>delivery_queue_capacity</code> to 65,536.`,
+    tune: `<code>SUBSCRIBE.slowClient</code> <code>conflate</code> drops intermediate values. <code>--memory-profile desktop-8g</code> raises <code>delivery_queue_capacity</code> to 65,536. <a href="https://github.com/etaubman/volts/blob/main/crates/volts-model/src/memory_profile.rs#L59">Queue slots</a>.`,
     monitor: `<code>slow_clients</code>, <code>snapshot_overruns</code>, <code>gauges.activeSubscribers</code>`,
   },
   "use-replication": {
     budget: "Replica apply lag after a primary commit. No cross-host latency figure is recorded.",
-    contributors: "Async shipping lag, or <code>--replication-sync-ack</code> wait up to <code>--replication-sync-timeout-ms</code> (default 1000).",
+    contributors: `Async shipping lag, or <code>--replication-sync-ack</code> wait up to <code>--replication-sync-timeout-ms</code> (default 1000). <a href="https://github.com/etaubman/volts/blob/main/crates/volts-broker/src/main.rs#L70">Broker CLI</a>.`,
     tune: `<code>--replicate-from</code>, <code>--replication-sync-ack</code>, <code>--replica-stall-after-ms</code> (default 5000). Sync-ack waits for a replica journal write; remote fsync can still be pending.`,
     monitor: `<code>gauges.replicaLagEntries</code>, <code>gauges.replicaLagBytes</code>, <code>GET /readyz</code> <code>replication.replicasStalled</code>`,
   },
@@ -566,25 +607,25 @@ target/release/volts_stress_bench --quick`)}
 <p class="lead">Hardware profiles from recorded WSL2 measurements, memory-profile constants, and labeled estimates.</p>
 <h2 id="sizing-host">Recorded host<a class="anchor" href="#sizing/sizing-host">#</a></h2>
 <div class="tablewrap"><table><thead><tr><th>Item</th><th>Recorded value</th><th>Source</th></tr></thead><tbody>
-<tr><td>Host</td><td>Intel Core i9-13900KF, 32 GiB RAM, NVMe, WSL2</td><td><a href="https://github.com/etaubman/volts/blob/main/docs/operations/wsl2-performance.md">docs/operations/wsl2-performance.md</a></td></tr>
-<tr><td>Guest CPUs</td><td>28 logical CPUs in 14 pairs</td><td><a href="#configuration/hardware">Tune for your hardware</a></td></tr>
-<tr><td>Broker workers in the sustained run</td><td>5</td><td><a href="https://github.com/etaubman/volts/blob/main/docs/operations/subscriber-scaling.md">subscriber-scaling.md</a></td></tr>
-<tr><td>Memory profile in that run</td><td><code>desktop-8g</code></td><td>same WSL2 note</td></tr>
+<tr><td>Host</td><td>Intel Core i9-13900KF, 32 GiB RAM, NVMe, WSL2</td><td><a href="https://github.com/etaubman/volts/blob/main/docs/operations/wsl2-performance.md">WSL2 results</a></td></tr>
+<tr><td>Guest CPUs</td><td>28 logical CPUs in 14 pairs</td><td><a href="#configuration/hardware">Hardware tuning</a></td></tr>
+<tr><td>Broker workers in the sustained run</td><td>5</td><td><a href="https://github.com/etaubman/volts/blob/main/docs/operations/subscriber-scaling.md">Scaling protocol</a></td></tr>
+<tr><td>Memory profile in that run</td><td><code>desktop-8g</code></td><td><a href="https://github.com/etaubman/volts/blob/main/docs/operations/wsl2-performance.md">WSL2 results</a></td></tr>
 </tbody></table></div>
 <p>Published numbers come from WSL2 on that single desktop. On bare metal or a cloud instance, virtualized disk and fsync cost, NIC latency, CPU frequency and noisy neighbors can change the result. Those effects are not measured in this checkout.</p>
 <h2 id="sizing-method">Method<a class="anchor" href="#sizing/sizing-method">#</a></h2>
 <div class="tablewrap"><table><thead><tr><th>Quantity</th><th>Formula or recorded value</th><th>Kind</th></tr></thead><tbody>
 <tr><td>Messages per second</td><td>Volatile 1 reader 1,004,045 writes/s; journaled 1 reader 541,729 writes/s; 10 readers at 200,000 writes/s scheduled</td><td>Measured. <a href="#performance/scorecard">WSL2 scorecard</a></td></tr>
 <tr><td>Latency</td><td>Delivery p99 124 µs with 1 reader and 256 µs with 10 readers at 200,000 writes/s</td><td>Measured. <a href="#performance/scaling">Subscriber scaling</a></td></tr>
-<tr><td>Bytes per key</td><td><code>BYTES_PER_RETENTION_ENTRY = 512</code> estimated bytes per retained oracle row</td><td>Code constant. <code>crates/volts-model/src/memory_profile.rs</code></td></tr>
+<tr><td>Bytes per key</td><td><code>BYTES_PER_RETENTION_ENTRY = 512</code> estimated bytes per retained oracle row</td><td>Code constant. <a href="https://github.com/etaubman/volts/blob/main/crates/volts-model/src/memory_profile.rs#L4">Memory profile</a></td></tr>
 <tr><td>RAM</td><td>RAM ≈ keys × 512 + subscribers × <code>delivery_queue_capacity</code> × frame bytes + snapshot catch-up</td><td>Estimate. Measure <code>gauges.processRssBytes</code> on <code>GET /metrics</code></td></tr>
 <tr><td>Journal growth</td><td>bytes/write = 8 + encoded record payload. Segment header is 48 bytes. Keep <code>--checkpoint-retain</code> checkpoints and sealed segments until compaction</td><td>Format from <a href="#architecture-detail/arch-journal">Journal, checkpoints, compaction</a>. Bytes per write for the published run are not recorded</td></tr>
 <tr><td>Disk IOPS</td><td>No IOPS figure is recorded. The host disk was NVMe</td><td>Unmeasured. Run the journaled scorecard cases on the target disk</td></tr>
 <tr><td>Network</td><td>Published runs used WSL2 loopback. No NIC bandwidth figure is recorded</td><td>Unmeasured. Run <code>volts_stress_bench</code> on the target network</td></tr>
 <tr><td>File descriptors</td><td>No nofile or ulimit setting is documented in this checkout</td><td>Unmeasured</td></tr>
 </tbody></table></div>
-<p><code>ci_defaults()</code> budget is 512 MiB, 8,192 retained entries, 256 queue slots, 64 MiB snapshot catch-up. <code>desktop_8g()</code> budget is 8,192 MiB, 2,000,000 retained entries, 65,536 queue slots, 512 MiB snapshot catch-up. Source: <a href="https://github.com/etaubman/volts/blob/main/docs/CONFIG_REFERENCE.md">docs/CONFIG_REFERENCE.md</a>.</p>
-<p><a href="https://github.com/etaubman/volts/blob/main/docs/REQUIREMENTS.md">docs/REQUIREMENTS.md</a> gives a requirements calculation, not a measurement: a 512-byte payload at 10,000/s is 442.368 GB of raw payload per 24 hours.</p>
+<p><code>ci_defaults()</code> budget is 512 MiB, 8,192 retained entries, 256 queue slots, 64 MiB snapshot catch-up. <code>desktop_8g()</code> budget is 8,192 MiB, 2,000,000 retained entries, 65,536 queue slots, 512 MiB snapshot catch-up. Source: <a href="https://github.com/etaubman/volts/blob/main/docs/CONFIG_REFERENCE.md">Config reference</a> and <a href="https://github.com/etaubman/volts/blob/main/crates/volts-model/src/memory_profile.rs#L59">queue slots</a>.</p>
+<p><a href="https://github.com/etaubman/volts/blob/main/docs/REQUIREMENTS.md">Requirements</a> gives a requirements calculation, not a measurement: a 512-byte payload at 10,000/s is 442.368 GB of raw payload per 24 hours.</p>
 <h2 id="sizing-dev">Dev laptop<a class="anchor" href="#sizing/sizing-dev">#</a></h2>
 <div class="tablewrap"><table><thead><tr><th>Item</th><th>Value</th></tr></thead><tbody>
 <tr><td>CPU</td><td>Estimate. No laptop measurement is recorded. Start with the default worker count and run <code>volts_stress_bench --quick</code>.</td></tr>
@@ -596,8 +637,8 @@ target/release/volts_stress_bench --quick`)}
 </tbody></table></div>
 <h2 id="sizing-live-grid">Live grid UI<a class="anchor" href="#sizing/sizing-live-grid">#</a></h2>
 <div class="tablewrap"><table><thead><tr><th>Item</th><th>Value</th></tr></thead><tbody>
-<tr><td>CPU</td><td>Recorded run used 5 broker workers. Broker CPU was 370% at 1 subscriber and 436% at 10 subscribers. Estimate any other core count by repeating the scaling recipe.</td></tr>
-<tr><td>RAM</td><td>Estimate: keys × 512 + subscribers × queue slots × frame bytes. <code>desktop-8g</code> sets 65,536 queue slots.</td></tr>
+<tr><td>CPU</td><td>Recorded run used 5 broker workers. Broker CPU was 370% at 1 subscriber and 436% at 10 subscribers. <a href="https://github.com/etaubman/volts/blob/main/docs/operations/subscriber-scaling.md">Scaling protocol</a>. <a href="https://github.com/etaubman/volts/blob/main/docs/operations/wsl2-performance.md">WSL2 results</a>. Estimate any other core count by repeating the scaling recipe.</td></tr>
+<tr><td>RAM</td><td>Estimate: keys × 512 + subscribers × queue slots × frame bytes. <code>desktop-8g</code> sets 65,536 queue slots. <a href="https://github.com/etaubman/volts/blob/main/crates/volts-model/src/memory_profile.rs#L4">Retention bytes</a>. <a href="https://github.com/etaubman/volts/blob/main/crates/volts-model/src/memory_profile.rs#L59">Queue slots</a>.</td></tr>
 <tr><td>Disk</td><td>Volatile unless the grid must survive restart. No IOPS figure is recorded.</td></tr>
 <tr><td>Network</td><td>Recorded path was loopback. Estimate egress ≈ writes/s × subscribers × frame bytes, then measure.</td></tr>
 <tr><td>Memory profile</td><td><code>desktop-8g</code></td></tr>
@@ -614,8 +655,8 @@ target/release/volts_stress_bench --quick`)}
 </tbody></table></div>
 <h2 id="sizing-cache">Shared-state cache<a class="anchor" href="#sizing/sizing-cache">#</a></h2>
 <div class="tablewrap"><table><thead><tr><th>Item</th><th>Value</th></tr></thead><tbody>
-<tr><td>CPU</td><td>Estimate from the volatile scorecard: 1,004,045 writes/s with one reader on the recorded host.</td></tr>
-<tr><td>RAM</td><td>Estimate: keys × 512. Add journal retention only if <code>--data-dir</code> is set.</td></tr>
+<tr><td>CPU</td><td>Estimate from the volatile scorecard: 1,004,045 writes/s with one reader on the recorded host. <a href="#performance/scorecard">WSL2 scorecard</a>.</td></tr>
+<tr><td>RAM</td><td>Estimate: keys × 512. Add journal retention only if <code>--data-dir</code> is set. <a href="https://github.com/etaubman/volts/blob/main/crates/volts-model/src/memory_profile.rs#L4">Retention bytes</a>.</td></tr>
 <tr><td>Disk</td><td>None for a volatile cache. Durable cache: no IOPS figure is recorded.</td></tr>
 <tr><td>Network</td><td>No service-to-service bandwidth figure is recorded.</td></tr>
 <tr><td>Memory profile</td><td><code>desktop-8g</code> for the recorded desktop runs; default profile for a small cache.</td></tr>
@@ -623,10 +664,10 @@ target/release/volts_stress_bench --quick`)}
 </tbody></table></div>
 <h2 id="sizing-dashboards">High-rate dashboards and metrics<a class="anchor" href="#sizing/sizing-dashboards">#</a></h2>
 <div class="tablewrap"><table><thead><tr><th>Item</th><th>Value</th></tr></thead><tbody>
-<tr><td>CPU</td><td>Recorded: 200,000 writes/s with 10 readers, broker CPU 436%. Five broker workers.</td></tr>
-<tr><td>RAM</td><td>Estimate with the RAM formula. Ten readers were the largest published subscriber count.</td></tr>
-<tr><td>Disk</td><td>Volatile in the latency run. Journaled 10-reader throughput was 409,338 writes/s. No IOPS figure is recorded.</td></tr>
-<tr><td>Network</td><td>2,000,000 deliveries/s across ten readers on loopback. No NIC figure is recorded.</td></tr>
+<tr><td>CPU</td><td>Recorded: 200,000 writes/s with 10 readers, broker CPU 436%. Five broker workers. <a href="#performance/scaling">Subscriber scaling</a>. <a href="https://github.com/etaubman/volts/blob/main/docs/operations/wsl2-performance.md">WSL2 results</a>.</td></tr>
+<tr><td>RAM</td><td>Estimate with the RAM formula. Ten readers were the largest published subscriber count. <a href="#performance/scaling">Subscriber scaling</a>.</td></tr>
+<tr><td>Disk</td><td>Volatile in the latency run. Journaled 10-reader throughput was 409,338 writes/s. No IOPS figure is recorded. <a href="#performance/scorecard">WSL2 scorecard</a>.</td></tr>
+<tr><td>Network</td><td>2,000,000 deliveries/s across ten readers on loopback. <a href="#why-volts">When to use Volts</a>. No NIC figure is recorded.</td></tr>
 <tr><td>Memory profile</td><td><code>desktop-8g</code></td></tr>
 <tr><td>Flags</td><td><code>--memory-profile desktop-8g</code>. Use <code>SUBSCRIBE.slowClient</code> for slow dashboards.</td></tr>
 </tbody></table></div>
@@ -641,9 +682,9 @@ target/release/volts_stress_bench --quick`)}
 </tbody></table></div>
 <h2 id="sizing-replay">Event replay with a large journal<a class="anchor" href="#sizing/sizing-replay">#</a></h2>
 <div class="tablewrap"><table><thead><tr><th>Item</th><th>Value</th></tr></thead><tbody>
-<tr><td>CPU</td><td>Recorded memory replay 6,008,043 messages/s, or 1,609,616/s with client validation.</td></tr>
-<tr><td>RAM</td><td>Estimate: retained keys × 512 plus catch-up. <code>desktop-8g</code> snapshot catch-up is 512 MiB.</td></tr>
-<tr><td>Disk</td><td>Journal bytes ≈ writes × (8 + payload) plus retained checkpoints. No IOPS figure is recorded. Defaults: <code>--checkpoint-interval-secs 30</code>, <code>--checkpoint-every-commits 5000</code>, <code>--checkpoint-retain 2</code>.</td></tr>
+<tr><td>CPU</td><td>Recorded memory replay 6,008,043 messages/s, or 1,609,616/s with client validation. <a href="https://github.com/etaubman/volts/blob/main/docs/operations/wsl2-performance.md">WSL2 results</a>.</td></tr>
+<tr><td>RAM</td><td>Estimate: retained keys × 512 plus catch-up. <code>desktop-8g</code> snapshot catch-up is 512 MiB. <a href="https://github.com/etaubman/volts/blob/main/crates/volts-model/src/memory_profile.rs#L4">Retention bytes</a>.</td></tr>
+<tr><td>Disk</td><td>Journal bytes ≈ writes × (8 + payload) plus retained checkpoints. No IOPS figure is recorded. Defaults: <code>--checkpoint-interval-secs 30</code>, <code>--checkpoint-every-commits 5000</code>, <code>--checkpoint-retain 2</code>. <a href="https://github.com/etaubman/volts/blob/main/crates/volts-broker/src/main.rs#L43">Broker CLI</a>.</td></tr>
 <tr><td>Network</td><td>Replay delivery rate above is loopback. No WAN figure is recorded.</td></tr>
 <tr><td>Memory profile</td><td><code>desktop-8g</code></td></tr>
 <tr><td>Flags</td><td><code>--data-dir</code>, <code>--exact-history</code>, checkpoint flags above.</td></tr>
@@ -661,15 +702,15 @@ target/release/volts_stress_bench --scenarios 'ramp*' --memory-profile desktop-8
 target/release/volts_stress_bench --scenarios 'payload*' --json target/payload.json
 target/release/volts_stress_bench --scenarios 'fanout*' --json target/fanout.json
 python3 -B scripts/roadmap_bench.py --base "$BASELINE_BROKER" --candidate target/release/volts-broker --client target/release/volts_stress_bench --out sizing-run --seconds 30 --rounds 3 --cases v10 j10 p1 p10 replay`)}
-<p>Commands come from <a href="https://github.com/etaubman/volts/blob/main/docs/PERFORMANCE_BENCHMARKS.md">docs/PERFORMANCE_BENCHMARKS.md</a> and <a href="https://github.com/etaubman/volts/blob/main/docs/operations/subscriber-scaling.md">subscriber-scaling.md</a>. <code>roadmap_bench.py</code> paired mode also expects <code>--base</code>.</p>`,
+<p>Commands come from <a href="https://github.com/etaubman/volts/blob/main/docs/PERFORMANCE_BENCHMARKS.md">Benchmark notes</a> and <a href="https://github.com/etaubman/volts/blob/main/docs/operations/subscriber-scaling.md">Scaling protocol</a>. <code>roadmap_bench.py</code> paired mode also expects <code>--base</code>.</p>`,
   latency: `${codebox("Shell", `cargo build --release --locked -p volts-broker --bin volts-broker --bin volts_stress_bench
 target/release/volts_stress_bench --scenarios 'ramp.volatile.1sub' --subs 1 --modes volatile --steps 10000,200000 --step-secs 30`)}
 <p class="lead">End-to-end delivery stages, recorded WSL2 percentiles, and what remains unmeasured.</p>
 <h2 id="latency-host">Recorded method<a class="anchor" href="#latency/latency-host">#</a></h2>
 <p>Latency starts at the scheduled send time and ends at subscriber receipt. The published run used four publishers, one volatile topic, WSL2 loopback, and an i9-13900KF host. See <a href="#performance/scaling">Subscriber scaling</a>.</p>
-<div class="tablewrap"><table><thead><tr><th>Subscribers</th><th>Median p99</th><th>Median worst p99.9</th></tr></thead><tbody>
-<tr><td>1</td><td>124 µs</td><td>236 µs</td></tr>
-<tr><td>10</td><td>256 µs</td><td>392 µs</td></tr>
+<div class="tablewrap"><table><thead><tr><th>Subscribers</th><th>Median p99</th><th>Median worst p99.9</th><th>Source</th></tr></thead><tbody>
+<tr><td>1</td><td>124 µs</td><td>236 µs</td><td><a href="#performance/scaling">Subscriber scaling</a></td></tr>
+<tr><td>10</td><td>256 µs</td><td>392 µs</td><td><a href="#performance/scaling">Subscriber scaling</a></td></tr>
 </tbody></table></div>
 <p>No desk-soak p50/p99 is recorded in this checkout. The 24-hour soak was not run. Console p50/p99 values are derived from mean queue delay and are not measured percentiles. See <a href="#monitoring">Health and metrics</a>.</p>
 <h2 id="latency-stages">Path stages<a class="anchor" href="#latency/latency-stages">#</a></h2>
@@ -677,17 +718,17 @@ target/release/volts_stress_bench --scenarios 'ramp.volatile.1sub' --subs 1 --mo
 <tr><td>Client encode</td><td>Estimate. No encode-only percentile is published. Measure with <code>volts_stress_bench --scenarios 'payload*'</code>.</td></tr>
 <tr><td>Network hop</td><td>Published runs used WSL2 loopback. WAN hop time is not recorded.</td></tr>
 <tr><td>Session validation</td><td>Estimate. No isolated validation percentile is published.</td></tr>
-<tr><td>Topic owner commit</td><td>Included in the end-to-end p99 above. Raw publish throughput was 1,019,361 writes/s with 0 readers.</td></tr>
-<tr><td>Journal append and fsync</td><td>Journaled 1-reader throughput was 541,729 writes/s with WRITTEN receipts and background sync. Volatile 1-reader throughput was 1,004,045 writes/s. No fsync p99 is published. A strict DURABLE receipt requires a completed sync.</td></tr>
-<tr><td>Replication ack</td><td>Async replication is the default. <code>--replication-sync-ack</code> waits up to <code>--replication-sync-timeout-ms</code> (default 1000) for one replica journal write. No sync-versus-async latency figure is published.</td></tr>
-<tr><td>Fan-out</td><td>Ten readers at 200,000 writes/s delivered 2,000,000 updates/s. Median p99 rose from 124 µs to 256 µs.</td></tr>
+<tr><td>Topic owner commit</td><td>Included in the end-to-end p99 above. Raw publish throughput was 1,019,361 writes/s with 0 readers. <a href="#performance/scorecard">WSL2 scorecard</a>.</td></tr>
+<tr><td>Journal append and fsync</td><td>Journaled 1-reader throughput was 541,729 writes/s with WRITTEN receipts and background sync. Volatile 1-reader throughput was 1,004,045 writes/s. <a href="#performance/scorecard">WSL2 scorecard</a>. No fsync p99 is published. A strict DURABLE receipt requires a completed sync.</td></tr>
+<tr><td>Replication ack</td><td>Async replication is the default. <code>--replication-sync-ack</code> waits up to <code>--replication-sync-timeout-ms</code> (default 1000) for one replica journal write. <a href="https://github.com/etaubman/volts/blob/main/crates/volts-broker/src/main.rs#L70">Broker CLI</a>. No sync-versus-async latency figure is published.</td></tr>
+<tr><td>Fan-out</td><td>Ten readers at 200,000 writes/s delivered 2,000,000 updates/s. <a href="#why-volts">When to use Volts</a>. Median p99 rose from 124 µs to 256 µs. <a href="#performance/scaling">Subscriber scaling</a>.</td></tr>
 <tr><td>Conflation</td><td>A conflated subscriber can skip intermediate values. No conflation latency percentile is published.</td></tr>
 <tr><td>Backpressure</td><td>The publisher window sweep cut median p99 from 93.478 ms at limit 2,048 to 7.393 ms at limit 128. That archive is a separate Windows run. See <a href="#performance">Performance</a>.</td></tr>
-<tr><td>Subscriber decode</td><td>Replay with client validation was 1,609,616 messages/s, versus 6,008,043/s through the end marker. That is throughput, not a decode percentile.</td></tr>
+<tr><td>Subscriber decode</td><td>Replay with client validation was 1,609,616 messages/s, versus 6,008,043/s through the end marker. <a href="https://github.com/etaubman/volts/blob/main/docs/operations/wsl2-performance.md">WSL2 results</a>. That is throughput, not a decode percentile.</td></tr>
 </tbody></table></div>
 <h2 id="latency-scale">Document size and subscriber count<a class="anchor" href="#latency/latency-scale">#</a></h2>
 <div class="tablewrap"><table><thead><tr><th>Factor</th><th>Recorded result</th></tr></thead><tbody>
-<tr><td>Subscriber count 1 to 10</td><td>Median p99 rose from 124 µs to 256 µs. Counts 3, 6, 7 and 9 were not measured. Do not infer beyond 10 from that budget.</td></tr>
+<tr><td>Subscriber count 1 to 10</td><td>Median p99 rose from 124 µs to 256 µs. <a href="#performance/scaling">Subscriber scaling</a>. Counts 3, 6, 7 and 9 were not measured. Do not infer beyond 10 from that budget.</td></tr>
 <tr><td>Document size</td><td>The stress client has <code>payload.256b</code>, <code>payload.1kb</code>, <code>payload.4kb</code> and <code>payload.16kb</code>. No payload-size latency table is published in this checkout. Run <code>target/release/volts_stress_bench --scenarios 'payload*'</code>.</td></tr>
 </tbody></table></div>
 <p>Measure a new path with the command at the top of this page, then read worst-reader p99 from the JSON report.</p>`,
@@ -731,6 +772,10 @@ index = index.replaceAll("One reading, two readers", "Snapshot and two subscribe
 index = index.replaceAll("Sensor reading simulation", "Local frame stepper");
 index = index.replaceAll("Follow a sensor reading", "Publish and subscribe");
 
+index = index.replace(/<table\b[\s\S]*?<\/table>/g, (table, offset) => {
+  const before = index.slice(Math.max(0, offset - 80), offset);
+  return before.includes("tablewrap") ? table : `<div class="tablewrap">${table}</div>`;
+});
 await writeFile(new URL("website/index.html", root), index);
 
 const contentPages = Object.fromEntries(chapters.map(([key, group, title]) => [key, [group, "terminal", title]]));

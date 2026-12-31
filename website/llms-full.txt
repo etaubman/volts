@@ -679,7 +679,13 @@ Conflation and drop_newest can skip intermediate values. Volts does not provide 
 
 Suggested hardware#
 
-Use the Live grid UI profile on Hardware sizing. Figures there are either recorded on the WSL2 host or labeled Estimate.
+ItemValue
+CPURecorded run used 5 broker workers. Broker CPU was 370% at 1 subscriber and 436% at 10 subscribers. Scaling protocol. WSL2 results.
+RAMEstimate: keys × 512 + subscribers × queue slots × frame bytes. desktop-8g sets 65,536 queue slots. Retention bytes. Queue slots.
+DiskEstimate. Volatile unless the grid must survive restart. No IOPS figure is recorded.
+NetworkEstimate. Recorded path was loopback. No NIC figure is recorded.
+
+Full profile: Live grid UI.
 
 Latency considerations#
 
@@ -689,7 +695,7 @@ BudgetPublish-to-subscriber delivery p99, and snapshot time to SNAPSHOT_END.
 
 Main contributorsFilter evaluation, snapshot scan, fan-out, and slow-tab conflation.
 
-SettingsSUBSCRIBE.slowClient conflate drops intermediate values. --memory-profile desktop-8g raises delivery_queue_capacity to 65,536.
+SettingsSUBSCRIBE.slowClient conflate drops intermediate values. --memory-profile desktop-8g raises delivery_queue_capacity to 65,536. Queue slots.
 
 Monitorslow_clients, snapshot_overruns, gauges.activeSubscribers. See Health and metrics.
 
@@ -749,7 +755,13 @@ Limits#
 
 Suggested hardware#
 
-Use the Inter-host sync with a replica profile on Hardware sizing. Figures there are either recorded on the WSL2 host or labeled Estimate.
+ItemValue
+CPUEstimate. No two-host CPU measurement is recorded.
+RAMEstimate each host with the RAM formula on Hardware sizing.
+DiskBoth hosts need --data-dir. No replica disk IOPS figure is recorded. Estimate.
+NetworkEstimate. No cross-host bandwidth or latency figure is recorded.
+
+Full profile: Inter-host sync with a replica.
 
 Latency considerations#
 
@@ -757,7 +769,7 @@ ItemDetail
 
 BudgetReplica apply lag after a primary commit. No cross-host latency figure is recorded.
 
-Main contributorsAsync shipping lag, or --replication-sync-ack wait up to --replication-sync-timeout-ms (default 1000).
+Main contributorsAsync shipping lag, or --replication-sync-ack wait up to --replication-sync-timeout-ms (default 1000). Broker CLI.
 
 Settings--replicate-from, --replication-sync-ack, --replica-stall-after-ms (default 5000). Sync-ack waits for a replica journal write; remote fsync can still be pending.
 
@@ -824,7 +836,13 @@ Volts is not a Redis protocol server. There is no Redis command set, TTL primiti
 
 Suggested hardware#
 
-Use the Shared-state cache profile on Hardware sizing. Figures there are either recorded on the WSL2 host or labeled Estimate.
+ItemValue
+CPUEstimate from the volatile scorecard: 1,004,045 writes/s with one reader. WSL2 scorecard.
+RAMEstimate: keys × 512. Retention bytes.
+DiskNone for a volatile cache. Durable cache: no IOPS figure is recorded. Estimate.
+NetworkEstimate. No service-to-service bandwidth figure is recorded.
+
+Full profile: Shared-state cache.
 
 Latency considerations#
 
@@ -891,7 +909,13 @@ Volts is not a time-series database. History is the retained journal or volatile
 
 Suggested hardware#
 
-Use the High-rate dashboards and metrics profile on Hardware sizing. Figures there are either recorded on the WSL2 host or labeled Estimate.
+ItemValue
+CPURecorded: 200,000 writes/s with 10 readers, broker CPU 436%. Subscriber scaling. WSL2 results.
+RAMEstimate with the RAM formula. Ten readers were the largest published subscriber count. Subscriber scaling.
+DiskJournaled 10-reader throughput was 409,338 writes/s. No IOPS figure is recorded. WSL2 scorecard.
+Network2,000,000 deliveries/s across ten readers on loopback. When to use Volts. No NIC figure is recorded.
+
+Full profile: High-rate dashboards and metrics.
 
 Latency considerations#
 
@@ -964,7 +988,13 @@ Named queues need authentication and --data-dir. They cannot combine with --clus
 
 Suggested hardware#
 
-Use the Work queue profile on Hardware sizing. Figures there are either recorded on the WSL2 host or labeled Estimate.
+ItemValue
+CPUEstimate. No named-queue throughput measurement is recorded.
+RAMEstimate from queue depth × payload size.
+DiskNamed queues require --data-dir. No queue IOPS figure is recorded. Estimate.
+NetworkEstimate. No queue bandwidth figure is recorded.
+
+Full profile: Work queue.
 
 Latency considerations#
 
@@ -1031,7 +1061,13 @@ Volts does not evaluate flag rules, targeting cohorts, or percentage rollouts. C
 
 Suggested hardware#
 
-Use the Shared-state cache profile on Hardware sizing. Figures there are either recorded on the WSL2 host or labeled Estimate.
+ItemValue
+CPUEstimate from the volatile scorecard: 1,004,045 writes/s with one reader. WSL2 scorecard.
+RAMEstimate: keys × 512. Retention bytes.
+DiskNone for a volatile cache. Durable cache: no IOPS figure is recorded. Estimate.
+NetworkEstimate. No service-to-service bandwidth figure is recorded.
+
+Full profile: Shared-state cache.
 
 Latency considerations#
 
@@ -1096,7 +1132,13 @@ Volatile brokers lose history on restart. Exact commit-time history requires --e
 
 Suggested hardware#
 
-Use the Event replay with a large journal profile on Hardware sizing. Figures there are either recorded on the WSL2 host or labeled Estimate.
+ItemValue
+CPURecorded memory replay 6,008,043 messages/s, or 1,609,616/s with client validation. WSL2 results.
+RAMEstimate: retained keys × 512 plus catch-up. Retention bytes.
+DiskJournal bytes ≈ writes × (8 + payload). Checkpoint defaults 30 s, 5000 commits, retain 2. Broker CLI. No IOPS figure is recorded.
+NetworkEstimate. Replay rate above is loopback. No WAN figure is recorded.
+
+Full profile: Event replay with a large journal.
 
 Latency considerations#
 
@@ -1163,7 +1205,13 @@ Volts does not merge concurrent edits. Last accepted write wins unless the clien
 
 Suggested hardware#
 
-Use the Live grid UI profile on Hardware sizing. Figures there are either recorded on the WSL2 host or labeled Estimate.
+ItemValue
+CPURecorded run used 5 broker workers. Broker CPU was 370% at 1 subscriber and 436% at 10 subscribers. Scaling protocol. WSL2 results.
+RAMEstimate: keys × 512 + subscribers × queue slots × frame bytes. desktop-8g sets 65,536 queue slots. Retention bytes. Queue slots.
+DiskEstimate. Volatile unless the grid must survive restart. No IOPS figure is recorded.
+NetworkEstimate. Recorded path was loopback. No NIC figure is recorded.
+
+Full profile: Live grid UI.
 
 Latency considerations#
 
@@ -15099,7 +15147,7 @@ Recovery#
 
 Volatile state is lost on restart. Journaled recovery loads a checkpoint and replays the contiguous committed prefix. A subscriber resumes from generation and offset while history remains.
 
-← PreviousRead and subscription pathNext →Guarantees and limits
+← PreviousRead and subscription pathNext →Latency
 On this page
 System diagramThreading and runtimeWrite pathRead and subscription pathJournal, checkpoints, compactionWire framingReplication and failoverBackpressureMemory profilesGuarantees and limitsRecoverySystem map →
 
@@ -15121,11 +15169,11 @@ Recorded method#
 
 Latency starts at the scheduled send time and ends at subscriber receipt. The published run used four publishers, one volatile topic, WSL2 loopback, and an i9-13900KF host. See Subscriber scaling.
 
-SubscribersMedian p99Median worst p99.9
+SubscribersMedian p99Median worst p99.9Source
 
-1124 µs236 µs
+1124 µs236 µsSubscriber scaling
 
-10256 µs392 µs
+10256 µs392 µsSubscriber scaling
 
 No desk-soak p50/p99 is recorded in this checkout. The 24-hour soak was not run. Console p50/p99 values are derived from mean queue delay and are not measured percentiles. See Health and metrics.
 
@@ -15139,25 +15187,25 @@ Network hopPublished runs used WSL2 loopback. WAN hop time is not recorded.
 
 Session validationEstimate. No isolated validation percentile is published.
 
-Topic owner commitIncluded in the end-to-end p99 above. Raw publish throughput was 1,019,361 writes/s with 0 readers.
+Topic owner commitIncluded in the end-to-end p99 above. Raw publish throughput was 1,019,361 writes/s with 0 readers. WSL2 scorecard.
 
-Journal append and fsyncJournaled 1-reader throughput was 541,729 writes/s with WRITTEN receipts and background sync. Volatile 1-reader throughput was 1,004,045 writes/s. No fsync p99 is published. A strict DURABLE receipt requires a completed sync.
+Journal append and fsyncJournaled 1-reader throughput was 541,729 writes/s with WRITTEN receipts and background sync. Volatile 1-reader throughput was 1,004,045 writes/s. WSL2 scorecard. No fsync p99 is published. A strict DURABLE receipt requires a completed sync.
 
-Replication ackAsync replication is the default. --replication-sync-ack waits up to --replication-sync-timeout-ms (default 1000) for one replica journal write. No sync-versus-async latency figure is published.
+Replication ackAsync replication is the default. --replication-sync-ack waits up to --replication-sync-timeout-ms (default 1000) for one replica journal write. Broker CLI. No sync-versus-async latency figure is published.
 
-Fan-outTen readers at 200,000 writes/s delivered 2,000,000 updates/s. Median p99 rose from 124 µs to 256 µs.
+Fan-outTen readers at 200,000 writes/s delivered 2,000,000 updates/s. When to use Volts. Median p99 rose from 124 µs to 256 µs. Subscriber scaling.
 
 ConflationA conflated subscriber can skip intermediate values. No conflation latency percentile is published.
 
 BackpressureThe publisher window sweep cut median p99 from 93.478 ms at limit 2,048 to 7.393 ms at limit 128. That archive is a separate Windows run. See Performance.
 
-Subscriber decodeReplay with client validation was 1,609,616 messages/s, versus 6,008,043/s through the end marker. That is throughput, not a decode percentile.
+Subscriber decodeReplay with client validation was 1,609,616 messages/s, versus 6,008,043/s through the end marker. WSL2 results. That is throughput, not a decode percentile.
 
 Document size and subscriber count#
 
 FactorRecorded result
 
-Subscriber count 1 to 10Median p99 rose from 124 µs to 256 µs. Counts 3, 6, 7 and 9 were not measured. Do not infer beyond 10 from that budget.
+Subscriber count 1 to 10Median p99 rose from 124 µs to 256 µs. Subscriber scaling. Counts 3, 6, 7 and 9 were not measured. Do not infer beyond 10 from that budget.
 
 Document sizeThe stress client has payload.256b, payload.1kb, payload.4kb and payload.16kb. No payload-size latency table is published in this checkout. Run target/release/volts_stress_bench --scenarios 'payload*'.
 
@@ -15220,7 +15268,7 @@ Packaging. Isolated npm and Python installs passed on Windows and Linux, includi
 
 Use this matrix with the architecture traces, SDK examples, and operator guides. When a cell reads Not documented, plan an isolated measurement before relying on the behavior.
 
-← PreviousArchitecture deep diveNext →Storage and recovery
+← PreviousLatencyNext →Storage and recovery
 On this page
 Opt-in features and open qualificationSystem map →
 
@@ -15587,7 +15635,7 @@ Set the three file variables and export VOLTS_ADMIN_TOKEN_FILE in the broker env
 
 The session file seeds identities on a fresh start. Persisted auth_state.json takes precedence on restart with a data directory. Reconcile any principal or revocation changes before reloading the file. The default polling interval is two seconds. VOLTS_RELOAD_POLL_MS=0 disables polling. The TLS handshake, header read and HELLO waits each default to five seconds, controlled by VOLTS_TLS_HANDSHAKE_TIMEOUT_MS, VOLTS_HEADER_READ_TIMEOUT_MS and VOLTS_HELLO_TIMEOUT_SECS respectively.
 
-← PreviousStorage and recoveryNext →Health and metrics
+← PreviousStorage and recoveryNext →Hardware sizing
 On this page
 Start from the Volts workspaceChoose a launch modeResolve overridesTune for your hardwareSize memory by workloadCheck the listener boundariesSystem map →
 
@@ -15609,13 +15657,13 @@ Recorded host#
 
 ItemRecorded valueSource
 
-HostIntel Core i9-13900KF, 32 GiB RAM, NVMe, WSL2docs/operations/wsl2-performance.md
+HostIntel Core i9-13900KF, 32 GiB RAM, NVMe, WSL2WSL2 results
 
-Guest CPUs28 logical CPUs in 14 pairsTune for your hardware
+Guest CPUs28 logical CPUs in 14 pairsHardware tuning
 
-Broker workers in the sustained run5subscriber-scaling.md
+Broker workers in the sustained run5Scaling protocol
 
-Memory profile in that rundesktop-8gsame WSL2 note
+Memory profile in that rundesktop-8gWSL2 results
 
 Published numbers come from WSL2 on that single desktop. On bare metal or a cloud instance, virtualized disk and fsync cost, NIC latency, CPU frequency and noisy neighbors can change the result. Those effects are not measured in this checkout.
 
@@ -15627,7 +15675,7 @@ Messages per secondVolatile 1 reader 1,004,045 writes/s; journaled 1 reader 541,
 
 LatencyDelivery p99 124 µs with 1 reader and 256 µs with 10 readers at 200,000 writes/sMeasured. Subscriber scaling
 
-Bytes per keyBYTES_PER_RETENTION_ENTRY = 512 estimated bytes per retained oracle rowCode constant. crates/volts-model/src/memory_profile.rs
+Bytes per keyBYTES_PER_RETENTION_ENTRY = 512 estimated bytes per retained oracle rowCode constant. Memory profile
 
 RAMRAM ≈ keys × 512 + subscribers × delivery_queue_capacity × frame bytes + snapshot catch-upEstimate. Measure gauges.processRssBytes on GET /metrics
 
@@ -15639,9 +15687,9 @@ NetworkPublished runs used WSL2 loopback. No NIC bandwidth figure is recordedUnm
 
 File descriptorsNo nofile or ulimit setting is documented in this checkoutUnmeasured
 
-ci_defaults() budget is 512 MiB, 8,192 retained entries, 256 queue slots, 64 MiB snapshot catch-up. desktop_8g() budget is 8,192 MiB, 2,000,000 retained entries, 65,536 queue slots, 512 MiB snapshot catch-up. Source: docs/CONFIG_REFERENCE.md.
+ci_defaults() budget is 512 MiB, 8,192 retained entries, 256 queue slots, 64 MiB snapshot catch-up. desktop_8g() budget is 8,192 MiB, 2,000,000 retained entries, 65,536 queue slots, 512 MiB snapshot catch-up. Source: Config reference and queue slots.
 
-docs/REQUIREMENTS.md gives a requirements calculation, not a measurement: a 512-byte payload at 10,000/s is 442.368 GB of raw payload per 24 hours.
+Requirements gives a requirements calculation, not a measurement: a 512-byte payload at 10,000/s is 442.368 GB of raw payload per 24 hours.
 
 Dev laptop#
 
@@ -15663,9 +15711,9 @@ Live grid UI#
 
 ItemValue
 
-CPURecorded run used 5 broker workers. Broker CPU was 370% at 1 subscriber and 436% at 10 subscribers. Estimate any other core count by repeating the scaling recipe.
+CPURecorded run used 5 broker workers. Broker CPU was 370% at 1 subscriber and 436% at 10 subscribers. Scaling protocol. WSL2 results. Estimate any other core count by repeating the scaling recipe.
 
-RAMEstimate: keys × 512 + subscribers × queue slots × frame bytes. desktop-8g sets 65,536 queue slots.
+RAMEstimate: keys × 512 + subscribers × queue slots × frame bytes. desktop-8g sets 65,536 queue slots. Retention bytes. Queue slots.
 
 DiskVolatile unless the grid must survive restart. No IOPS figure is recorded.
 
@@ -15695,9 +15743,9 @@ Shared-state cache#
 
 ItemValue
 
-CPUEstimate from the volatile scorecard: 1,004,045 writes/s with one reader on the recorded host.
+CPUEstimate from the volatile scorecard: 1,004,045 writes/s with one reader on the recorded host. WSL2 scorecard.
 
-RAMEstimate: keys × 512. Add journal retention only if --data-dir is set.
+RAMEstimate: keys × 512. Add journal retention only if --data-dir is set. Retention bytes.
 
 DiskNone for a volatile cache. Durable cache: no IOPS figure is recorded.
 
@@ -15711,13 +15759,13 @@ High-rate dashboards and metrics#
 
 ItemValue
 
-CPURecorded: 200,000 writes/s with 10 readers, broker CPU 436%. Five broker workers.
+CPURecorded: 200,000 writes/s with 10 readers, broker CPU 436%. Five broker workers. Subscriber scaling. WSL2 results.
 
-RAMEstimate with the RAM formula. Ten readers were the largest published subscriber count.
+RAMEstimate with the RAM formula. Ten readers were the largest published subscriber count. Subscriber scaling.
 
-DiskVolatile in the latency run. Journaled 10-reader throughput was 409,338 writes/s. No IOPS figure is recorded.
+DiskVolatile in the latency run. Journaled 10-reader throughput was 409,338 writes/s. No IOPS figure is recorded. WSL2 scorecard.
 
-Network2,000,000 deliveries/s across ten readers on loopback. No NIC figure is recorded.
+Network2,000,000 deliveries/s across ten readers on loopback. When to use Volts. No NIC figure is recorded.
 
 Memory profiledesktop-8g
 
@@ -15743,11 +15791,11 @@ Event replay with a large journal#
 
 ItemValue
 
-CPURecorded memory replay 6,008,043 messages/s, or 1,609,616/s with client validation.
+CPURecorded memory replay 6,008,043 messages/s, or 1,609,616/s with client validation. WSL2 results.
 
-RAMEstimate: retained keys × 512 plus catch-up. desktop-8g snapshot catch-up is 512 MiB.
+RAMEstimate: retained keys × 512 plus catch-up. desktop-8g snapshot catch-up is 512 MiB. Retention bytes.
 
-DiskJournal bytes ≈ writes × (8 + payload) plus retained checkpoints. No IOPS figure is recorded. Defaults: --checkpoint-interval-secs 30, --checkpoint-every-commits 5000, --checkpoint-retain 2.
+DiskJournal bytes ≈ writes × (8 + payload) plus retained checkpoints. No IOPS figure is recorded. Defaults: --checkpoint-interval-secs 30, --checkpoint-every-commits 5000, --checkpoint-retain 2. Broker CLI.
 
 NetworkReplay delivery rate above is loopback. No WAN figure is recorded.
 
@@ -15773,7 +15821,7 @@ target/release/volts_stress_bench --scenarios 'payload*' --json target/payload.j
 target/release/volts_stress_bench --scenarios 'fanout*' --json target/fanout.json
 python3 -B scripts/roadmap_bench.py --base "$BASELINE_BROKER" --candidate target/release/volts-broker --client target/release/volts_stress_bench --out sizing-run --seconds 30 --rounds 3 --cases v10 j10 p1 p10 replay
 
-Commands come from docs/PERFORMANCE_BENCHMARKS.md and subscriber-scaling.md. roadmap_bench.py paired mode also expects --base.
+Commands come from Benchmark notes and Scaling protocol. roadmap_bench.py paired mode also expects --base.
 
 ← PreviousInstall and runNext →Install and run
 
@@ -15948,7 +15996,7 @@ Inspect agent activity and the operator summary
 demo/telemetry
 Demo-only status. This route is absent in normal mode.
 
-← PreviousConfigure the brokerNext →Troubleshoot
+← PreviousHardware sizingNext →Troubleshoot
 On this page
 Separate liveness from readinessTrace a message without changing stateInspect a bounded sampleMeasure activity over timeUse the right operator viewSystem map →
 
