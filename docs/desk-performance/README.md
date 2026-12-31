@@ -9,6 +9,7 @@ This directory tracks the planned Desk Performance package. Default JSON session
 | P02 | [Independent oracles](p02-oracles.md) |
 | P07 | [Complete change signal](p07-commit-signal.md) |
 | P08 | [Event-driven exact drain](p08-event-drain.md) |
+| P09 | [Fairness and protected delivery](p09-fairness.md) |
 | Ledgers | [Tasks](Tasks.csv) · [Acceptance](Acceptance.csv) · [Results](results-ledger.md) · [Frozen thresholds](frozen-thresholds.json) |
 
 P00 records ground truth. It does not enable multi-topic publish, commit wake, view batches or shared plans. Thresholds were ratified on 2026-12-31 23:34 GMT and frozen. P00 numbers were not judged against them.
