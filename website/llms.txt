@@ -58,7 +58,7 @@ This is the developer guide for Volts v0.1.4, published at https://volts.ethanta
 - [Guarantees and limits](https://volts.ethantaubman.com/#guarantees): This matrix lists documented contracts, observed local results, and features that remain opt-in.
 - [Storage and recovery](https://volts.ethantaubman.com/#recovery): Restart recovery, subscriber reconnect and replica promotion use different positions.
 - [Configure the broker](https://volts.ethantaubman.com/#configuration): Set bind addresses, storage mode and readiness checks.
-- [Hardware sizing](https://volts.ethantaubman.com/#sizing): Hardware profiles from recorded WSL2 measurements, memory-profile constants, and labeled estimates.
+- [Hardware sizing](https://volts.ethantaubman.com/#sizing): Size a host from measured RSS, then from the memory-profile bounds. The 512-byte constant is a retention estimate, not a resident document size.
 - [Health and metrics](https://volts.ethantaubman.com/#monitoring): Check probes, topic offsets, current rows and subscriber queues.
 - [Troubleshoot](https://volts.ethantaubman.com/#incidents): Compare the receipt, topic row and subscriber frame, then retest the first divergence.
 - [Operations console](https://volts.ethantaubman.com/#console): The console reads the client WebSocket and the admin HTTP listener.

@@ -406,9 +406,28 @@
     printer = id('printer'),
     entries = [];
 
-  // Build once on first search. A heading owns its following siblings up to
-  // the next heading. For examples, index the task and prose before the code
-  // so repeated SDK boilerplate cannot dominate the search results.
+  all('.erritem').forEach((item) => {
+    const code = item.querySelector('code')?.textContent?.trim();
+    if (code && !item.id) item.id = 'err-' + code;
+  });
+  const changelogPre = $('#page-changelog pre.license');
+  if (changelogPre && !changelogPre.dataset.headed) {
+    changelogPre.dataset.headed = '1';
+  }
+
+  const surfaceEl = id('find-surface');
+  const languageEl = id('find-language');
+
+  function surfaceOf(k) {
+    if (['api', 'wire', 'http', 'errors', 'query-builders', 'binary', 'sdks'].includes(k)) return k === 'errors' ? 'errors' : 'api';
+    if (['guides', 'publishing', 'subscriptions', 'filters', 'query', 'views', 'queues', 'reconnect', 'durability', 'clustering', 'examples', 'tools'].includes(k)) return 'guides';
+    if (['architecture', 'architecture-detail', 'write-path', 'read-path', 'latency', 'guarantees', 'recovery'].includes(k)) return 'architecture';
+    if (['configuration', 'sizing', 'monitoring', 'incidents', 'console', 'screens', 'performance', 'roadmap', 'changelog', 'about'].includes(k)) return 'operations';
+    return 'guides';
+  }
+
+  // Build once on first search. Index chapter headings, API members, error
+  // codes, flags and changelog headings so an exact symbol reaches its entry.
   function index() {
     for (const [k, [group, symbol, label]] of Object.entries(pages)) {
       const page = id('page-' + k);
@@ -420,41 +439,109 @@
         label,
         hash: '#' + k,
         body: $('.lead', page)?.textContent || $('.product-lead', page)?.textContent || 'Keyed documents and live subscriptions',
-        page: true
+        page: true,
+        surface: surfaceOf(k),
+        language: '',
+        kind: 'page'
       });
-      for (let h of all('.prose h2', page)) {
+      for (let h of all('.prose h2, .prose h3', page)) {
         let body = '',
           node = h.nextElementSibling;
-        while (node && node.tagName !== 'H2') {
+        while (node && node.tagName !== 'H2' && node.tagName !== 'H3') {
           if (k === 'examples' && node.classList.contains('codebox')) break;
           if (!node.classList.contains('licences-slot') && !node.querySelector('.license')) body += ' ' + node.textContent;
           node = node.nextElementSibling
         }
+        const recipe = h.closest('.recipe');
         entries.push({
           k,
           group: label,
           title: h.textContent.replace(/#$/, ''),
-          label: k === 'examples' ? h.closest('.recipe').dataset.task : '',
+          label: k === 'examples' && recipe ? recipe.dataset.task : '',
           hash: '#' + k + '/' + h.id,
-          body: body.replace(/\s+/g, ' ').trim()
+          body: (body + (h.id === 'clustering-rehearse-a-planned-promotion' ? ' promotion path guarded runbook' : '')).replace(/\s+/g, ' ').trim(),
+          surface: surfaceOf(k),
+          language: recipe?.dataset.language || '',
+          kind: h.id.includes('rehearse-a-planned-promotion') ? 'runbook' : 'heading',
+          runbook: /rehearse-a-planned-promotion|clustering-/.test(h.id)
+        });
+      }
+      for (const article of all('[data-api-id]', page)) {
+        const apiId = article.dataset.apiId;
+        const name = article.querySelector('.api-name')?.textContent?.trim() || apiId;
+        const parts = apiId.split('.');
+        entries.push({
+          k,
+          group: label,
+          title: name,
+          label: apiId,
+          hash: '#api/' + article.id,
+          body: article.textContent.replace(/\s+/g, ' ').trim(),
+          surface: 'api',
+          language: parts.includes('typescript') ? 'typescript' : parts.includes('rust') ? 'rust' : parts.includes('python') ? 'python' : '',
+          kind: 'api',
+          symbol: name.toLowerCase(),
+          owner: parts.length > 2 ? parts.slice(0, -1).join('.') : parts[0]
+        });
+      }
+      for (const item of all('.erritem', page)) {
+        const code = item.querySelector('code')?.textContent?.trim();
+        if (!code) continue;
+        entries.push({
+          k,
+          group: label,
+          title: code,
+          label: 'error',
+          hash: '#errors/' + item.id,
+          body: item.textContent.replace(/\s+/g, ' ').trim(),
+          surface: 'errors',
+          language: '',
+          kind: 'error',
+          symbol: code.toLowerCase()
         });
       }
     }
+    const notes = changelogPre?.textContent || '';
+    for (const line of notes.split('\n')) {
+      const heading = line.match(/^##\s+(.+)/);
+      if (!heading) continue;
+      const slug = heading[1].toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+      entries.push({
+        k: 'changelog',
+        group: 'Changelog',
+        title: heading[1],
+        label: 'changelog',
+        hash: '#changelog',
+        body: heading[1],
+        surface: 'operations',
+        language: '',
+        kind: 'changelog',
+        symbol: slug
+      });
+    }
     for (let item of entries) {
-      item.i = (item.title + ' ' + item.label + ' ' + item.body).toLowerCase()
+      item.i = (item.title + ' ' + item.label + ' ' + item.body + ' ' + (item.symbol || '') + ' ' + (item.owner || '')).toLowerCase()
     }
   }
 
   function search() {
     const s = q.value.toLowerCase().trim(),
-      terms = s.split(/\s+/);
-    const rows = (s ? entries.filter(a => terms.every(v => a.i.includes(v))).map(a => {
+      terms = s.split(/\s+/).filter(Boolean);
+    const surface = surfaceEl?.value || '';
+    const language = languageEl?.value || '';
+    const pool = entries.filter((a) => (!surface || a.surface === surface) && (!language || a.language === language));
+    const rows = (s ? pool.filter(a => terms.every(v => a.i.includes(v))).map(a => {
       let title = (a.title + ' ' + a.label).toLowerCase();
-      return {
-        ...a,
-        score: (title.includes(s) ? 100 : 0) + (a.title.toLowerCase().startsWith(s) ? 25 : 0) + (a.page ? 5 : 0) + terms.filter(v => title.includes(v)).length * 12 + (a.body.toLowerCase().includes(s) ? 4 : 0)
-      }
-    }).sort((a, b) => b.score - a.score) : entries.filter(a => a.page && ['architecture', 'quickstart', 'lab', 'read-path', 'screens', 'performance', 'incidents'].includes(a.k))).slice(0, 35);
+      const symbol = (a.symbol || a.title).toLowerCase();
+      let score = (title.includes(s) ? 100 : 0) + (a.title.toLowerCase().startsWith(s) ? 25 : 0) + (a.page ? 5 : 0) + terms.filter(v => title.includes(v)).length * 12 + (a.body.toLowerCase().includes(s) ? 4 : 0);
+      if (symbol === s || a.title.toLowerCase() === s) score += 1000;
+      if (a.owner && (a.owner + '.' + symbol === s || a.label.toLowerCase() === s)) score += 1200;
+      if (a.kind === 'api' || a.kind === 'error') score += 80;
+      if (a.runbook && /promot/.test(s)) score += 400;
+      if (a.k === 'use-replication' && /promot/.test(s)) score -= 200;
+      if (a.kind === 'runbook') score += 40;
+      return { ...a, score };
+    }).sort((a, b) => b.score - a.score) : pool.filter(a => a.page && ['architecture', 'quickstart', 'lab', 'read-path', 'screens', 'performance', 'incidents'].includes(a.k))).slice(0, 35);
     results.innerHTML = rows.map(r => {
       const low = r.body.toLowerCase(),
         pos = s ? low.indexOf(s) : -1,
@@ -464,7 +551,7 @@
       // for characters such as ampersands and split the highlighted word.
       let bit = escape(b);
       if (pos >= 0) bit = escape(b.slice(0, pos - start)) + '<mark>' + escape(b.slice(pos - start, pos - start + s.length)) + '</mark>' + escape(b.slice(pos - start + s.length));
-      return '<a class="result" href="' + r.hash + '"><small>' + escape(r.group) + '</small><b>' + escape(r.title) + '</b><span>' + (start ? '…' : '') + bit + '</span></a>'
+      return '<a class="result" href="' + r.hash + '"><small>' + escape(r.group) + (r.kind === 'api' || r.kind === 'error' ? ' · ' + escape(r.label) : '') + '</small><b>' + escape(r.title) + '</b><span>' + (start ? '…' : '') + bit + '</span></a>'
     }).join('') || '<p class="nohits">No matching chapters. Try a shorter term such as “cursor” or “snapshot”.</p>';
     results.scrollTop = 0;
   }
@@ -479,6 +566,8 @@
   }
   id('search').onclick = showFind;
   q.oninput = search;
+  if (surfaceEl) surfaceEl.onchange = search;
+  if (languageEl) languageEl.onchange = search;
   results.onclick = e => {
     if (e.target.closest('a')) dialog.close()
   };
@@ -498,6 +587,14 @@
     if (e.key === 'Escape' && document.body.classList.contains('menu-open')) {
       toggleMenu(false);
       menu.focus()
+    }
+    if (dialog.open && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c') {
+      const link = results.querySelector('.result:focus, .result');
+      if (link) {
+        e.preventDefault();
+        copy(location.origin + location.pathname + link.getAttribute('href'));
+      }
+      return;
     }
     if (dialog.open || printer.open || e.altKey || e.target.closest('input,select,textarea,[contenteditable=true]')) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' || e.key === '/') {

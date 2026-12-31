@@ -45,6 +45,8 @@ The [browser test](../scripts/test-website.mjs) uses the console’s Playwright 
 npm ci --prefix apps/console
 apps/console/node_modules/.bin/playwright install chromium
 node scripts/sync-examples.mjs --check
+node scripts/check-links.mjs
+node scripts/check-guide-claims.mjs
 node scripts/test-website.mjs
 cargo build --locked -p volts-broker --bin volts-broker -p volts-cli --bin volts-cli
 node scripts/check-cli-args.mjs

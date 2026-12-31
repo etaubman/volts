@@ -292,6 +292,56 @@ try {
   await page.locator("#find").waitFor();
   await page.keyboard.press("Escape");
 
+  async function firstSearch(term) {
+    await page.click("#search");
+    await page.fill("#q", term);
+    const hit = page.locator("#results .result").first();
+    await hit.waitFor();
+    return hit;
+  }
+  let hit = await firstSearch("SLOW_CLIENT");
+  assert.equal(await hit.getAttribute("href"), "#errors/err-SLOW_CLIENT");
+  await hit.click();
+  await page.waitForURL(base + "#errors/err-SLOW_CLIENT");
+  const slow = page.locator("#err-SLOW_CLIENT");
+  await slow.waitFor();
+  assert.ok(await slow.evaluate((el) => el.getBoundingClientRect().top >= 60));
+  hit = await firstSearch("--ws-bind");
+  assert.equal(await hit.getAttribute("href"), "#api/api-cli-ws_bind");
+  await hit.click();
+  await page.waitForURL(base + "#api/api-cli-ws_bind");
+  assert.ok(await page.locator("#api-cli-ws_bind").evaluate((el) => el.getBoundingClientRect().top >= 60));
+  hit = await firstSearch("asOfTime");
+  assert.equal(await hit.getAttribute("href"), "#api/api-query-typescript-asOfTime");
+  await hit.click();
+  await page.waitForURL(base + "#api/api-query-typescript-asOfTime");
+  hit = await firstSearch("promotion path");
+  const promotionHref = await hit.getAttribute("href");
+  assert.match(promotionHref, /clustering-rehearse-a-planned-promotion/);
+  await page.keyboard.press("Escape");
+
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.goto(base + "#examples/javascript-readings");
+  await page.locator(".recipe.is-current #javascript-readings").waitFor();
+  await page.click("#ai-open");
+  await page.locator("#ai-dialog").waitFor();
+  await page.click("#ai-copy-page");
+  const exampleCopy = await page.evaluate(() => navigator.clipboard.readText());
+  assert.match(exampleCopy, /Volts developer guide/);
+  assert.match(exampleCopy, /javascript-readings|#examples\/javascript-readings|Publish and subscribe/);
+  assert.equal((exampleCopy.match(/```/g) || []).length % 2, 0);
+  assert.ok(!exampleCopy.includes("Copy page as Markdown"));
+  await page.keyboard.press("Escape");
+  await page.goto(base + "#api/api-query-typescript-asOfTime");
+  await page.locator("#api-query-typescript-asOfTime").waitFor();
+  await page.click("#ai-open");
+  await page.click("#ai-copy-page");
+  const apiCopy = await page.evaluate(() => navigator.clipboard.readText());
+  assert.match(apiCopy, /asOfTime/);
+  assert.equal((apiCopy.match(/asOfTime/g) || []).length >= 1, true);
+  assert.ok(!apiCopy.includes("Copy this page"));
+  await page.keyboard.press("Escape");
+
   const catalog = JSON.parse(await readFile(new URL("../examples/catalog.json", root), "utf8"));
   const active = page.locator(".recipe:visible");
   let programs = 0;
@@ -513,6 +563,9 @@ try {
   await page.keyboard.press("Escape");
 
   await page.click("#ai-open");
+  await page.locator("#ai-dialog").waitFor();
+  assert.doesNotMatch(await page.innerText("#ai-size"), /KB/);
+  await page.click("#ai-copy-full");
   await page.locator("#ai-size").filter({ hasText: "KB" }).waitFor();
   await page.click("#ai-close");
 
