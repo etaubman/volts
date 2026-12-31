@@ -529,7 +529,7 @@ target/dx-package-tools/bin/python scripts/dx_artifact_smoke.py --broker target/
 
 On Windows use `target/dx-package-tools/Scripts/python.exe` and `target/debug/volts-broker.exe`. The [staging check](../scripts/dx_artifact_smoke.py) builds the Python wheel from its source distribution and compares both npm archives with their dry runs. It verifies the manifest signature, file hashes and component inventory, then tests rejection of modified and unexpected files. Each Python archive gets a separate virtual environment. pip builds the source archive with cached build tools and checks installed dependencies. An offline npm project compiles a strict TypeScript program against the packaged declarations, loads the React provider and query hook, then reads an order written by the installed Python client. Each run starts its own temporary broker.
 
-Look for `smoke.json` with status `verified`. The signing key lasts one run. The component inventory covers the four staged files.
+Look for `smoke.json` with status `verified`. The signing key lasts one run. The signed manifest records the SHA-256 digest of `bom.json`. This CycloneDX 1.5 inventory links both Python archives to the resolved websockets wheel and the React SDK to its client and React peers. It records each component’s version, license and archive digest. The check compares pip’s install report with this inventory in both environments and compares installed npm versions and runtime dependency names with the recorded graph. The inventory covers these consumers’ runtime dependencies. It excludes build tooling and the other language packages.
 
 ### Install the other SDKs on Linux
 
