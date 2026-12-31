@@ -1,7 +1,7 @@
 {
-  "total": 457,
-  "compiledOrChecked": 207,
-  "linkedToRunnableProgram": 250,
+  "total": 540,
+  "compiledOrChecked": 267,
+  "linkedToRunnableProgram": 273,
   "examples": {
     "cli.ws_bind": {
       "snippet": "cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind",
@@ -2079,6 +2079,360 @@
     "go.Pages": {
       "snippet": "Runnable program: clients/go/session.go",
       "href": "https://github.com/etaubman/volts/blob/main/clients/go/session.go",
+      "verified": "linked-example"
+    },
+    "cpp.Session": {
+      "snippet": "Runnable program: examples/cpp/readings.cpp",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/cpp/readings.cpp",
+      "verified": "linked-example"
+    },
+    "cpp.supports": {
+      "snippet": "Runnable program: examples/cpp/readings.cpp",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/cpp/readings.cpp",
+      "verified": "linked-example"
+    },
+    "cpp.get": {
+      "snippet": "Runnable program: examples/cpp/readings.cpp",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/cpp/readings.cpp",
+      "verified": "linked-example"
+    },
+    "cpp.read": {
+      "snippet": "Runnable program: examples/cpp/readings.cpp",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/cpp/readings.cpp",
+      "verified": "linked-example"
+    },
+    "cpp.welcome": {
+      "snippet": "Runnable program: examples/cpp/readings.cpp",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/cpp/readings.cpp",
+      "verified": "linked-example"
+    },
+    "cpp.subscribe": {
+      "snippet": "Runnable program: examples/cpp/readings.cpp",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/cpp/readings.cpp",
+      "verified": "linked-example"
+    },
+    "cpp.publish": {
+      "snippet": "Runnable program: examples/cpp/readings.cpp",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/cpp/readings.cpp",
+      "verified": "linked-example"
+    },
+    "cpp.send": {
+      "snippet": "Runnable program: examples/cpp/readings.cpp",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/cpp/readings.cpp",
+      "verified": "linked-example"
+    },
+    "cpp.next": {
+      "snippet": "Runnable program: examples/cpp/readings.cpp",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/cpp/readings.cpp",
+      "verified": "linked-example"
+    },
+    "cpp.visit": {
+      "snippet": "Runnable program: examples/cpp/readings.cpp",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/cpp/readings.cpp",
+      "verified": "linked-example"
+    },
+    "cpp.payload": {
+      "snippet": "Runnable program: examples/cpp/readings.cpp",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/cpp/readings.cpp",
+      "verified": "linked-example"
+    },
+    "cpp.golden_welcome_frame": {
+      "snippet": "Runnable program: examples/cpp/readings.cpp",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/cpp/readings.cpp",
+      "verified": "linked-example"
+    },
+    "cpp.decode_welcome_payload": {
+      "snippet": "Runnable program: examples/cpp/readings.cpp",
+      "href": "https://github.com/etaubman/volts/blob/main/examples/cpp/readings.cpp",
+      "verified": "linked-example"
+    },
+    "http.GET._healthz": {
+      "snippet": "curl -fsS http://127.0.0.1:9100/healthz",
+      "verified": "source"
+    },
+    "http.GET._livez": {
+      "snippet": "curl -fsS http://127.0.0.1:9100/livez",
+      "verified": "source"
+    },
+    "http.GET._readyz": {
+      "snippet": "curl -fsS http://127.0.0.1:9100/readyz",
+      "verified": "source"
+    },
+    "http.GET._startupz": {
+      "snippet": "curl -fsS http://127.0.0.1:9100/startupz",
+      "verified": "source"
+    },
+    "http.GET._metrics": {
+      "snippet": "curl -fsS http://127.0.0.1:9100/metrics",
+      "verified": "source"
+    },
+    "http.GET._stats": {
+      "snippet": "curl -fsS http://127.0.0.1:9100/stats",
+      "verified": "source"
+    },
+    "http.POST._admin_v1_generation_bump": {
+      "snippet": "curl -fsS http://127.0.0.1:9100/admin/v1/generation/bump",
+      "verified": "source"
+    },
+    "http.GET._admin_v1_policy": {
+      "snippet": "curl -fsS http://127.0.0.1:9100/admin/v1/policy",
+      "verified": "source"
+    },
+    "http.GET._admin_v1_audit": {
+      "snippet": "curl -fsS http://127.0.0.1:9100/admin/v1/audit",
+      "verified": "source"
+    },
+    "http.GET._admin_v1_queues": {
+      "snippet": "curl -fsS http://127.0.0.1:9100/admin/v1/queues",
+      "verified": "source"
+    },
+    "http.GET._admin_v1_diagnostics": {
+      "snippet": "curl -fsS http://127.0.0.1:9100/admin/v1/diagnostics",
+      "verified": "source"
+    },
+    "http.GET._admin_v1_multi-agent_monitor": {
+      "snippet": "curl -fsS http://127.0.0.1:9100/admin/v1/multi-agent/monitor",
+      "verified": "source"
+    },
+    "http.GET._admin_v1_copilot_snapshot": {
+      "snippet": "curl -fsS http://127.0.0.1:9100/admin/v1/copilot/snapshot",
+      "verified": "source"
+    },
+    "http.GET._admin_v1_cluster": {
+      "snippet": "curl -fsS http://127.0.0.1:9100/admin/v1/cluster",
+      "verified": "source"
+    },
+    "http.GET._admin_v1_topics": {
+      "snippet": "curl -fsS http://127.0.0.1:9100/admin/v1/topics",
+      "verified": "source"
+    },
+    "http.GET._admin_v1_stats": {
+      "snippet": "curl -fsS http://127.0.0.1:9100/admin/v1/stats",
+      "verified": "source"
+    },
+    "http.GET._admin_v1_monitor": {
+      "snippet": "curl -fsS http://127.0.0.1:9100/admin/v1/monitor",
+      "verified": "source"
+    },
+    "http.GET._admin_v1_bookmarks": {
+      "snippet": "curl -fsS http://127.0.0.1:9100/admin/v1/bookmarks",
+      "verified": "source"
+    },
+    "http.GET._admin_v1_auth": {
+      "snippet": "curl -fsS http://127.0.0.1:9100/admin/v1/auth",
+      "verified": "source"
+    },
+    "http.POST._admin_v1_auth_principals": {
+      "snippet": "curl -fsS http://127.0.0.1:9100/admin/v1/auth/principals",
+      "verified": "source"
+    },
+    "http.POST._admin_v1_auth_revoke": {
+      "snippet": "curl -fsS http://127.0.0.1:9100/admin/v1/auth/revoke",
+      "verified": "source"
+    },
+    "http.POST._admin_v1_auth_reload": {
+      "snippet": "curl -fsS http://127.0.0.1:9100/admin/v1/auth/reload",
+      "verified": "source"
+    },
+    "http.GET._admin_v1_tls": {
+      "snippet": "curl -fsS http://127.0.0.1:9100/admin/v1/tls",
+      "verified": "source"
+    },
+    "http.POST._admin_v1_tls_reload": {
+      "snippet": "curl -fsS http://127.0.0.1:9100/admin/v1/tls/reload",
+      "verified": "source"
+    },
+    "http.GET._admin_v1_replication": {
+      "snippet": "curl -fsS http://127.0.0.1:9100/admin/v1/replication",
+      "verified": "source"
+    },
+    "http.POST._admin_v1_replication_promote": {
+      "snippet": "curl -fsS http://127.0.0.1:9100/admin/v1/replication/promote",
+      "verified": "source"
+    },
+    "http.POST._admin_v1_replication_fence": {
+      "snippet": "curl -fsS http://127.0.0.1:9100/admin/v1/replication/fence",
+      "verified": "source"
+    },
+    "http.GET._replication_v1_stream": {
+      "snippet": "curl -fsS http://127.0.0.1:9100/replication/v1/stream",
+      "verified": "source"
+    },
+    "http.GET._admin_v1_sow": {
+      "snippet": "curl -fsS http://127.0.0.1:9100/admin/v1/sow",
+      "verified": "source"
+    },
+    "http.GET._admin_v1_views_status": {
+      "snippet": "curl -fsS http://127.0.0.1:9100/admin/v1/views/status",
+      "verified": "source"
+    },
+    "http.GET._admin_v1_views": {
+      "snippet": "curl -fsS http://127.0.0.1:9100/admin/v1/views",
+      "verified": "source"
+    },
+    "http.POST._admin_v1_sql": {
+      "snippet": "curl -fsS http://127.0.0.1:9100/admin/v1/sql",
+      "verified": "source"
+    },
+    "http.POST._admin_v1_disk-pressure": {
+      "snippet": "curl -fsS http://127.0.0.1:9100/admin/v1/disk-pressure",
+      "verified": "source"
+    },
+    "http.GET._admin_v1_safety": {
+      "snippet": "curl -fsS http://127.0.0.1:9100/admin/v1/safety",
+      "verified": "source"
+    },
+    "http.POST._admin_v1_demo_reset": {
+      "snippet": "curl -fsS http://127.0.0.1:9100/admin/v1/demo/reset",
+      "verified": "source"
+    },
+    "http.POST._admin_v1_demo_reset_demo": {
+      "snippet": "curl -fsS http://127.0.0.1:9100/admin/v1/demo/reset_demo",
+      "verified": "source"
+    },
+    "http.POST._admin_v1_demo_chaos_drill": {
+      "snippet": "curl -fsS http://127.0.0.1:9100/admin/v1/demo/chaos_drill",
+      "verified": "source"
+    },
+    "http.GET._admin_v1_demo_telemetry": {
+      "snippet": "curl -fsS http://127.0.0.1:9100/admin/v1/demo/telemetry",
+      "verified": "source"
+    },
+    "query.typescript.constructor": {
+      "verified": "source"
+    },
+    "query.typescript.describePlan": {
+      "snippet": "topic.query().describePlan()",
+      "verified": "source"
+    },
+    "query.typescript.where": {
+      "snippet": "topic.query().where(eq(\"status\", { type: \"string\", value: \"ONLINE\" }))",
+      "verified": "source"
+    },
+    "query.typescript.orderBy": {
+      "snippet": "topic.query().orderBy(\"value\", \"desc\")",
+      "verified": "source"
+    },
+    "query.typescript.bind": {
+      "snippet": "topic.query().bind({})",
+      "verified": "source"
+    },
+    "query.typescript.limit": {
+      "snippet": "topic.query().limit(20)",
+      "verified": "source"
+    },
+    "query.typescript.count": {
+      "snippet": "await topic.query().count()",
+      "verified": "source"
+    },
+    "query.typescript.explain": {
+      "snippet": "await topic.query().explain()",
+      "verified": "source"
+    },
+    "query.typescript.watch": {
+      "snippet": "await topic.query().watch()",
+      "verified": "source"
+    },
+    "query.typescript.get": {
+      "snippet": "await topic.query().get(20)",
+      "verified": "source"
+    },
+    "query.typescript.BigInt": {
+      "snippet": "topic.query().BigInt",
+      "verified": "source"
+    },
+    "query.typescript.pages": {
+      "snippet": "for await (const page of topic.query().pages(20)) console.log(page.rows.length)",
+      "verified": "source"
+    },
+    "query.typescript.asOf": {
+      "snippet": "for await (const page of topic.query().asOf(cut, 20)) console.log(page.rows.length)",
+      "verified": "source"
+    },
+    "query.typescript.asOfTime": {
+      "snippet": "for await (const page of topic.query().asOfTime(generation, 1n, 20)) console.log(page.rows.length)",
+      "verified": "source"
+    },
+    "query.typescript.sql": {
+      "snippet": "sql(sensors, \"SELECT status FROM sensors WHERE status = 'ONLINE'\", [\"status\"])",
+      "verified": "source"
+    },
+    "cli-cmd.Data": {
+      "snippet": "cargo run --locked -p volts-cli -- data",
+      "verified": "source"
+    },
+    "cli-cmd.Topics": {
+      "snippet": "cargo run --locked -p volts-cli -- topics",
+      "verified": "source"
+    },
+    "cli-cmd.Explain": {
+      "snippet": "cargo run --locked -p volts-cli -- explain",
+      "verified": "source"
+    },
+    "cli-cmd.Query": {
+      "snippet": "cargo run --locked -p volts-cli -- query",
+      "verified": "source"
+    },
+    "cli-cmd.Export": {
+      "snippet": "cargo run --locked -p volts-cli -- export",
+      "verified": "source"
+    },
+    "cli-cmd.Extensions": {
+      "snippet": "cargo run --locked -p volts-cli -- extensions",
+      "verified": "source"
+    },
+    "cli-cmd.PolicyCheck": {
+      "snippet": "cargo run --locked -p volts-cli -- policycheck",
+      "verified": "source"
+    },
+    "embed.topic": {
+      "snippet": "Runnable program: crates/volts-embed/examples/inventory.rs",
+      "href": "https://github.com/etaubman/volts/blob/main/crates/volts-embed/examples/inventory.rs",
+      "verified": "linked-example"
+    },
+    "embed.generation": {
+      "snippet": "Runnable program: crates/volts-embed/examples/inventory.rs",
+      "href": "https://github.com/etaubman/volts/blob/main/crates/volts-embed/examples/inventory.rs",
+      "verified": "linked-example"
+    },
+    "embed.build": {
+      "snippet": "Runnable program: crates/volts-embed/examples/inventory.rs",
+      "href": "https://github.com/etaubman/volts/blob/main/crates/volts-embed/examples/inventory.rs",
+      "verified": "linked-example"
+    },
+    "embed.publish_replace": {
+      "snippet": "Runnable program: crates/volts-embed/examples/inventory.rs",
+      "href": "https://github.com/etaubman/volts/blob/main/crates/volts-embed/examples/inventory.rs",
+      "verified": "linked-example"
+    },
+    "embed.query_visible": {
+      "snippet": "Runnable program: crates/volts-embed/examples/inventory.rs",
+      "href": "https://github.com/etaubman/volts/blob/main/crates/volts-embed/examples/inventory.rs",
+      "verified": "linked-example"
+    },
+    "embed.register_filter": {
+      "snippet": "Runnable program: crates/volts-embed/examples/inventory.rs",
+      "href": "https://github.com/etaubman/volts/blob/main/crates/volts-embed/examples/inventory.rs",
+      "verified": "linked-example"
+    },
+    "embed.subscribe_transitions": {
+      "snippet": "Runnable program: crates/volts-embed/examples/inventory.rs",
+      "href": "https://github.com/etaubman/volts/blob/main/crates/volts-embed/examples/inventory.rs",
+      "verified": "linked-example"
+    },
+    "embed.checkpoint": {
+      "snippet": "Runnable program: crates/volts-embed/examples/inventory.rs",
+      "href": "https://github.com/etaubman/volts/blob/main/crates/volts-embed/examples/inventory.rs",
+      "verified": "linked-example"
+    },
+    "embed.drain_and_shutdown": {
+      "snippet": "Runnable program: crates/volts-embed/examples/inventory.rs",
+      "href": "https://github.com/etaubman/volts/blob/main/crates/volts-embed/examples/inventory.rs",
+      "verified": "linked-example"
+    },
+    "embed.verify_x07": {
+      "snippet": "Runnable program: crates/volts-embed/examples/inventory.rs",
+      "href": "https://github.com/etaubman/volts/blob/main/crates/volts-embed/examples/inventory.rs",
       "verified": "linked-example"
     }
   }

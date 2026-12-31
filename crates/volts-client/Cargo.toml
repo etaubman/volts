@@ -34,5 +34,9 @@ name = "replay"
 path = "../../examples/rust/replay.rs"
 
 [[example]]
+name = "query"
+path = "../../examples/rust/query.rs"
+
+[[example]]
 name = "api-snippets"
 path = "../../examples/rust/api_snippets.rs"

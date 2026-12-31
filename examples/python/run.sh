@@ -2,9 +2,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 case "${1:-readings}" in
-  readings|publish|snapshot|unsubscribe) name=${1:-readings} ;;
+  readings|publish|snapshot|unsubscribe|query) name=${1:-readings} ;;
   filter-exit) name=filter_exit ;;
-  *) echo "Choose readings, publish, snapshot, filter-exit or unsubscribe" >&2; exit 2 ;;
+  *) echo "Choose readings, publish, snapshot, filter-exit, unsubscribe or query" >&2; exit 2 ;;
 esac
 venv=target/examples/python
 export PIP_CACHE_DIR="${PIP_CACHE_DIR:-$PWD/target/examples/pip-cache}"

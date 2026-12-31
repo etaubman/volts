@@ -4,11 +4,14 @@
   "counts": {
     "cli-flag": 26,
     "error-code": 24,
-    "sdk-method": 205,
+    "sdk-method": 228,
     "sdk-type": 27,
     "wire-op": 65,
     "capability": 17,
-    "sdk-export": 93
+    "sdk-export": 93,
+    "http-route": 38,
+    "query-method": 15,
+    "cli-command": 7
   },
   "items": [
     {
@@ -2960,6 +2963,535 @@
       "kind": "sdk-method",
       "name": "Pages",
       "language": "go"
+    },
+    {
+      "id": "cpp.Session",
+      "kind": "sdk-method",
+      "name": "Session",
+      "language": "cpp"
+    },
+    {
+      "id": "cpp.supports",
+      "kind": "sdk-method",
+      "name": "supports",
+      "language": "cpp"
+    },
+    {
+      "id": "cpp.get",
+      "kind": "sdk-method",
+      "name": "get",
+      "language": "cpp"
+    },
+    {
+      "id": "cpp.read",
+      "kind": "sdk-method",
+      "name": "read",
+      "language": "cpp"
+    },
+    {
+      "id": "cpp.welcome",
+      "kind": "sdk-method",
+      "name": "welcome",
+      "language": "cpp"
+    },
+    {
+      "id": "cpp.subscribe",
+      "kind": "sdk-method",
+      "name": "subscribe",
+      "language": "cpp"
+    },
+    {
+      "id": "cpp.publish",
+      "kind": "sdk-method",
+      "name": "publish",
+      "language": "cpp"
+    },
+    {
+      "id": "cpp.send",
+      "kind": "sdk-method",
+      "name": "send",
+      "language": "cpp"
+    },
+    {
+      "id": "cpp.next",
+      "kind": "sdk-method",
+      "name": "next",
+      "language": "cpp"
+    },
+    {
+      "id": "cpp.visit",
+      "kind": "sdk-method",
+      "name": "visit",
+      "language": "cpp"
+    },
+    {
+      "id": "cpp.payload",
+      "kind": "sdk-method",
+      "name": "payload",
+      "language": "cpp"
+    },
+    {
+      "id": "cpp.golden_welcome_frame",
+      "kind": "sdk-method",
+      "name": "golden_welcome_frame",
+      "language": "cpp"
+    },
+    {
+      "id": "cpp.decode_welcome_payload",
+      "kind": "sdk-method",
+      "name": "decode_welcome_payload",
+      "language": "cpp"
+    },
+    {
+      "id": "http.GET._healthz",
+      "kind": "http-route",
+      "name": "GET /healthz",
+      "method": "GET",
+      "path": "/healthz"
+    },
+    {
+      "id": "http.GET._livez",
+      "kind": "http-route",
+      "name": "GET /livez",
+      "method": "GET",
+      "path": "/livez"
+    },
+    {
+      "id": "http.GET._readyz",
+      "kind": "http-route",
+      "name": "GET /readyz",
+      "method": "GET",
+      "path": "/readyz"
+    },
+    {
+      "id": "http.GET._startupz",
+      "kind": "http-route",
+      "name": "GET /startupz",
+      "method": "GET",
+      "path": "/startupz"
+    },
+    {
+      "id": "http.GET._metrics",
+      "kind": "http-route",
+      "name": "GET /metrics",
+      "method": "GET",
+      "path": "/metrics"
+    },
+    {
+      "id": "http.GET._stats",
+      "kind": "http-route",
+      "name": "GET /stats",
+      "method": "GET",
+      "path": "/stats"
+    },
+    {
+      "id": "http.POST._admin_v1_generation_bump",
+      "kind": "http-route",
+      "name": "POST /admin/v1/generation/bump",
+      "method": "POST",
+      "path": "/admin/v1/generation/bump"
+    },
+    {
+      "id": "http.GET._admin_v1_policy",
+      "kind": "http-route",
+      "name": "GET /admin/v1/policy",
+      "method": "GET",
+      "path": "/admin/v1/policy"
+    },
+    {
+      "id": "http.GET._admin_v1_audit",
+      "kind": "http-route",
+      "name": "GET /admin/v1/audit",
+      "method": "GET",
+      "path": "/admin/v1/audit"
+    },
+    {
+      "id": "http.GET._admin_v1_queues",
+      "kind": "http-route",
+      "name": "GET /admin/v1/queues",
+      "method": "GET",
+      "path": "/admin/v1/queues"
+    },
+    {
+      "id": "http.GET._admin_v1_diagnostics",
+      "kind": "http-route",
+      "name": "GET /admin/v1/diagnostics",
+      "method": "GET",
+      "path": "/admin/v1/diagnostics"
+    },
+    {
+      "id": "http.GET._admin_v1_multi-agent_monitor",
+      "kind": "http-route",
+      "name": "GET /admin/v1/multi-agent/monitor",
+      "method": "GET",
+      "path": "/admin/v1/multi-agent/monitor"
+    },
+    {
+      "id": "http.GET._admin_v1_copilot_snapshot",
+      "kind": "http-route",
+      "name": "GET /admin/v1/copilot/snapshot",
+      "method": "GET",
+      "path": "/admin/v1/copilot/snapshot"
+    },
+    {
+      "id": "http.GET._admin_v1_cluster",
+      "kind": "http-route",
+      "name": "GET /admin/v1/cluster",
+      "method": "GET",
+      "path": "/admin/v1/cluster"
+    },
+    {
+      "id": "http.GET._admin_v1_topics",
+      "kind": "http-route",
+      "name": "GET /admin/v1/topics",
+      "method": "GET",
+      "path": "/admin/v1/topics"
+    },
+    {
+      "id": "http.GET._admin_v1_stats",
+      "kind": "http-route",
+      "name": "GET /admin/v1/stats",
+      "method": "GET",
+      "path": "/admin/v1/stats"
+    },
+    {
+      "id": "http.GET._admin_v1_monitor",
+      "kind": "http-route",
+      "name": "GET /admin/v1/monitor",
+      "method": "GET",
+      "path": "/admin/v1/monitor"
+    },
+    {
+      "id": "http.GET._admin_v1_bookmarks",
+      "kind": "http-route",
+      "name": "GET /admin/v1/bookmarks",
+      "method": "GET",
+      "path": "/admin/v1/bookmarks"
+    },
+    {
+      "id": "http.GET._admin_v1_auth",
+      "kind": "http-route",
+      "name": "GET /admin/v1/auth",
+      "method": "GET",
+      "path": "/admin/v1/auth"
+    },
+    {
+      "id": "http.POST._admin_v1_auth_principals",
+      "kind": "http-route",
+      "name": "POST /admin/v1/auth/principals",
+      "method": "POST",
+      "path": "/admin/v1/auth/principals"
+    },
+    {
+      "id": "http.POST._admin_v1_auth_revoke",
+      "kind": "http-route",
+      "name": "POST /admin/v1/auth/revoke",
+      "method": "POST",
+      "path": "/admin/v1/auth/revoke"
+    },
+    {
+      "id": "http.POST._admin_v1_auth_reload",
+      "kind": "http-route",
+      "name": "POST /admin/v1/auth/reload",
+      "method": "POST",
+      "path": "/admin/v1/auth/reload"
+    },
+    {
+      "id": "http.GET._admin_v1_tls",
+      "kind": "http-route",
+      "name": "GET /admin/v1/tls",
+      "method": "GET",
+      "path": "/admin/v1/tls"
+    },
+    {
+      "id": "http.POST._admin_v1_tls_reload",
+      "kind": "http-route",
+      "name": "POST /admin/v1/tls/reload",
+      "method": "POST",
+      "path": "/admin/v1/tls/reload"
+    },
+    {
+      "id": "http.GET._admin_v1_replication",
+      "kind": "http-route",
+      "name": "GET /admin/v1/replication",
+      "method": "GET",
+      "path": "/admin/v1/replication"
+    },
+    {
+      "id": "http.POST._admin_v1_replication_promote",
+      "kind": "http-route",
+      "name": "POST /admin/v1/replication/promote",
+      "method": "POST",
+      "path": "/admin/v1/replication/promote"
+    },
+    {
+      "id": "http.POST._admin_v1_replication_fence",
+      "kind": "http-route",
+      "name": "POST /admin/v1/replication/fence",
+      "method": "POST",
+      "path": "/admin/v1/replication/fence"
+    },
+    {
+      "id": "http.GET._replication_v1_stream",
+      "kind": "http-route",
+      "name": "GET /replication/v1/stream",
+      "method": "GET",
+      "path": "/replication/v1/stream"
+    },
+    {
+      "id": "http.GET._admin_v1_sow",
+      "kind": "http-route",
+      "name": "GET /admin/v1/sow",
+      "method": "GET",
+      "path": "/admin/v1/sow"
+    },
+    {
+      "id": "http.GET._admin_v1_views_status",
+      "kind": "http-route",
+      "name": "GET /admin/v1/views/status",
+      "method": "GET",
+      "path": "/admin/v1/views/status"
+    },
+    {
+      "id": "http.GET._admin_v1_views",
+      "kind": "http-route",
+      "name": "GET /admin/v1/views",
+      "method": "GET",
+      "path": "/admin/v1/views"
+    },
+    {
+      "id": "http.POST._admin_v1_sql",
+      "kind": "http-route",
+      "name": "POST /admin/v1/sql",
+      "method": "POST",
+      "path": "/admin/v1/sql"
+    },
+    {
+      "id": "http.POST._admin_v1_disk-pressure",
+      "kind": "http-route",
+      "name": "POST /admin/v1/disk-pressure",
+      "method": "POST",
+      "path": "/admin/v1/disk-pressure"
+    },
+    {
+      "id": "http.GET._admin_v1_safety",
+      "kind": "http-route",
+      "name": "GET /admin/v1/safety",
+      "method": "GET",
+      "path": "/admin/v1/safety"
+    },
+    {
+      "id": "http.POST._admin_v1_demo_reset",
+      "kind": "http-route",
+      "name": "POST /admin/v1/demo/reset",
+      "method": "POST",
+      "path": "/admin/v1/demo/reset"
+    },
+    {
+      "id": "http.POST._admin_v1_demo_reset_demo",
+      "kind": "http-route",
+      "name": "POST /admin/v1/demo/reset_demo",
+      "method": "POST",
+      "path": "/admin/v1/demo/reset_demo"
+    },
+    {
+      "id": "http.POST._admin_v1_demo_chaos_drill",
+      "kind": "http-route",
+      "name": "POST /admin/v1/demo/chaos_drill",
+      "method": "POST",
+      "path": "/admin/v1/demo/chaos_drill"
+    },
+    {
+      "id": "http.GET._admin_v1_demo_telemetry",
+      "kind": "http-route",
+      "name": "GET /admin/v1/demo/telemetry",
+      "method": "GET",
+      "path": "/admin/v1/demo/telemetry"
+    },
+    {
+      "id": "query.typescript.constructor",
+      "kind": "query-method",
+      "name": "constructor",
+      "language": "typescript"
+    },
+    {
+      "id": "query.typescript.describePlan",
+      "kind": "query-method",
+      "name": "describePlan",
+      "language": "typescript"
+    },
+    {
+      "id": "query.typescript.where",
+      "kind": "query-method",
+      "name": "where",
+      "language": "typescript"
+    },
+    {
+      "id": "query.typescript.orderBy",
+      "kind": "query-method",
+      "name": "orderBy",
+      "language": "typescript"
+    },
+    {
+      "id": "query.typescript.bind",
+      "kind": "query-method",
+      "name": "bind",
+      "language": "typescript"
+    },
+    {
+      "id": "query.typescript.limit",
+      "kind": "query-method",
+      "name": "limit",
+      "language": "typescript"
+    },
+    {
+      "id": "query.typescript.count",
+      "kind": "query-method",
+      "name": "count",
+      "language": "typescript"
+    },
+    {
+      "id": "query.typescript.explain",
+      "kind": "query-method",
+      "name": "explain",
+      "language": "typescript"
+    },
+    {
+      "id": "query.typescript.watch",
+      "kind": "query-method",
+      "name": "watch",
+      "language": "typescript"
+    },
+    {
+      "id": "query.typescript.get",
+      "kind": "query-method",
+      "name": "get",
+      "language": "typescript"
+    },
+    {
+      "id": "query.typescript.BigInt",
+      "kind": "query-method",
+      "name": "BigInt",
+      "language": "typescript"
+    },
+    {
+      "id": "query.typescript.pages",
+      "kind": "query-method",
+      "name": "pages",
+      "language": "typescript"
+    },
+    {
+      "id": "query.typescript.asOf",
+      "kind": "query-method",
+      "name": "asOf",
+      "language": "typescript"
+    },
+    {
+      "id": "query.typescript.asOfTime",
+      "kind": "query-method",
+      "name": "asOfTime",
+      "language": "typescript"
+    },
+    {
+      "id": "query.typescript.sql",
+      "kind": "query-method",
+      "name": "sql",
+      "language": "typescript"
+    },
+    {
+      "id": "cli-cmd.Data",
+      "kind": "cli-command",
+      "name": "Data"
+    },
+    {
+      "id": "cli-cmd.Topics",
+      "kind": "cli-command",
+      "name": "Topics"
+    },
+    {
+      "id": "cli-cmd.Explain",
+      "kind": "cli-command",
+      "name": "Explain"
+    },
+    {
+      "id": "cli-cmd.Query",
+      "kind": "cli-command",
+      "name": "Query"
+    },
+    {
+      "id": "cli-cmd.Export",
+      "kind": "cli-command",
+      "name": "Export"
+    },
+    {
+      "id": "cli-cmd.Extensions",
+      "kind": "cli-command",
+      "name": "Extensions"
+    },
+    {
+      "id": "cli-cmd.PolicyCheck",
+      "kind": "cli-command",
+      "name": "PolicyCheck"
+    },
+    {
+      "id": "embed.topic",
+      "kind": "sdk-method",
+      "name": "topic",
+      "language": "embed"
+    },
+    {
+      "id": "embed.generation",
+      "kind": "sdk-method",
+      "name": "generation",
+      "language": "embed"
+    },
+    {
+      "id": "embed.build",
+      "kind": "sdk-method",
+      "name": "build",
+      "language": "embed"
+    },
+    {
+      "id": "embed.publish_replace",
+      "kind": "sdk-method",
+      "name": "publish_replace",
+      "language": "embed"
+    },
+    {
+      "id": "embed.query_visible",
+      "kind": "sdk-method",
+      "name": "query_visible",
+      "language": "embed"
+    },
+    {
+      "id": "embed.register_filter",
+      "kind": "sdk-method",
+      "name": "register_filter",
+      "language": "embed"
+    },
+    {
+      "id": "embed.subscribe_transitions",
+      "kind": "sdk-method",
+      "name": "subscribe_transitions",
+      "language": "embed"
+    },
+    {
+      "id": "embed.checkpoint",
+      "kind": "sdk-method",
+      "name": "checkpoint",
+      "language": "embed"
+    },
+    {
+      "id": "embed.drain_and_shutdown",
+      "kind": "sdk-method",
+      "name": "drain_and_shutdown",
+      "language": "embed"
+    },
+    {
+      "id": "embed.verify_x07",
+      "kind": "sdk-method",
+      "name": "verify_x07",
+      "language": "embed"
     }
   ]
 }

@@ -177,6 +177,53 @@ for (const source of [goSession, goTopic]) {
   }
 }
 
+const cpp = await read("clients/cpp/volts.hpp");
+items.push({ id: "cpp.Session", kind: "sdk-method", name: "Session", language: "cpp" });
+for (const m of cpp.matchAll(/^\s+(?:bool|void|std::string|std::optional<Frame>)\s+([A-Za-z0-9_]+)\(/gm)) {
+  items.push({ id: `cpp.${m[1]}`, kind: "sdk-method", name: m[1], language: "cpp" });
+}
+for (const name of ["golden_welcome_frame", "decode_welcome_payload"]) {
+  if (cpp.includes(name)) items.push({ id: `cpp.${name}`, kind: "sdk-method", name, language: "cpp" });
+}
+
+const server = await read("crates/volts-broker/src/server.rs");
+for (const m of server.matchAll(/\.route\(\s*"([^"]+)"\s*,\s*(get|post)\(/g)) {
+  const path = m[1];
+  const method = m[2].toUpperCase();
+  items.push({
+    id: `http.${method}.${path.replaceAll("/", "_").replaceAll(".", "_")}`,
+    kind: "http-route",
+    name: `${method} ${path}`,
+    method,
+    path,
+  });
+}
+
+const tsQuery = await read("clients/typescript/src/dx.ts");
+const queryBlock = tsQuery.match(/export class Query<T> \{([\s\S]*?)\n\}/);
+if (!queryBlock) throw new Error("TypeScript Query class not found");
+for (const m of queryBlock[1].matchAll(/^\s+(?:async )?(?:\*)?([A-Za-z0-9_]+)\(/gm)) {
+  items.push({
+    id: `query.typescript.${m[1]}`,
+    kind: "query-method",
+    name: m[1],
+    language: "typescript",
+  });
+}
+items.push({ id: "query.typescript.sql", kind: "query-method", name: "sql", language: "typescript" });
+
+const cliMain = await read("crates/volts-cli/src/main.rs");
+const cmdBlock = cliMain.match(/enum Cmd \{([\s\S]*?)\n\}/);
+if (!cmdBlock) throw new Error("CLI Cmd enum not found");
+for (const m of cmdBlock[1].matchAll(/^\s{4}([A-Z][A-Za-z0-9]+)\b/gm)) {
+  items.push({ id: `cli-cmd.${m[1]}`, kind: "cli-command", name: m[1] });
+}
+
+const embed = await read("crates/volts-embed/src/lib.rs");
+for (const m of embed.matchAll(/^\s*pub fn ([A-Za-z0-9_]+)/gm)) {
+  items.push({ id: `embed.${m[1]}`, kind: "sdk-method", name: m[1], language: "embed" });
+}
+
 const unique = [];
 const seen = new Set();
 for (const item of items) {

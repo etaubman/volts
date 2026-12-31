@@ -290,6 +290,9 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
       - uses: dtolnay/rust-toolchain@1.88.0
         with:
           components: rustfmt, clippy
@@ -314,4 +317,5 @@ jobs:
         run: |
           apps/console/node_modules/.bin/playwright install --with-deps chromium
           node scripts/sync-examples.mjs --check
+          node scripts/check-links.mjs
           node scripts/test-website.mjs

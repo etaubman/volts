@@ -28,6 +28,21 @@ if (verify.status !== 0) {
 const inventory = JSON.parse(after);
 const examples = JSON.parse(await readFile(new URL("website/data/api-examples.json", root), "utf8"));
 const page = await readFile(new URL("website/index.html", root), "utf8");
+const server = await readFile(new URL("crates/volts-broker/src/server.rs", root), "utf8");
+const routes = [...server.matchAll(/\.route\(\s*"([^"]+)"\s*,\s*(get|post)\(/g)].map((m) => `${m[2].toUpperCase()} ${m[1]}`);
+const missingRoutes = routes.filter((name) => !inventory.items.some((item) => item.kind === "http-route" && item.name === name));
+if (missingRoutes.length) {
+  console.error("HTTP routes missing from inventory:", missingRoutes.join(", "));
+  process.exit(1);
+}
+const querySource = await readFile(new URL("clients/typescript/src/dx.ts", root), "utf8");
+const queryBlock = querySource.match(/export class Query<T> \{([\s\S]*?)\n\}/);
+const queryMethods = [...queryBlock[1].matchAll(/^\s+(?:async )?(?:\*)?([A-Za-z0-9_]+)\(/gm)].map((m) => m[1]);
+const missingQuery = queryMethods.filter((name) => !inventory.items.some((item) => item.id === `query.typescript.${name}`));
+if (missingQuery.length) {
+  console.error("Query builder methods missing from inventory:", missingQuery.join(", "));
+  process.exit(1);
+}
 const missing = inventory.items.filter((item) => !page.includes(`data-api-id="${item.id}"`));
 if (missing.length) {
   console.error("Undocumented API items:", missing.map((item) => item.id).join(", "));

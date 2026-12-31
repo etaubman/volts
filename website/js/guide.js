@@ -321,18 +321,36 @@
       examples: 'api',
       typescript: 'api',
       rust: 'api',
-      configuration: 'api',
       architecture: 'architecture',
       'architecture-detail': 'architecture',
+      latency: 'architecture',
       'write-path': 'architecture',
       'read-path': 'architecture',
       recovery: 'architecture',
       durability: 'architecture',
       clustering: 'architecture',
       guarantees: 'architecture',
-      performance: 'performance',
-      changelog: 'changelog',
-      roadmap: 'changelog'
+      performance: 'operations',
+      changelog: 'operations',
+      roadmap: 'operations',
+      configuration: 'operations',
+      sizing: 'operations',
+      monitoring: 'operations',
+      incidents: 'operations',
+      console: 'operations',
+      screens: 'operations',
+      'use-cases': 'use-cases',
+      'use-live-grid': 'use-cases',
+      'use-replication': 'use-cases',
+      'use-cache': 'use-cases',
+      'use-dashboards': 'use-cases',
+      'use-queues': 'use-cases',
+      'use-config': 'use-cases',
+      'use-replay': 'use-cases',
+      'use-collab': 'use-cases',
+      query: 'guides',
+      'query-builders': 'api',
+      'whats-new': 'quickstart'
     };
     all('a[data-global-nav]').forEach(a => {
       const match = (globalFor[k] || 'documentation') === a.dataset.globalNav;
@@ -489,6 +507,13 @@
     }
   });
   id('print').onclick = () => printer.showModal();
+  all('[data-sdk-tab]').forEach((button) => {
+    button.onclick = () => {
+      const name = button.dataset.sdkTab;
+      all('[data-sdk-tab]').forEach((tab) => tab.setAttribute('aria-selected', String(tab === button)));
+      all('[data-sdk-panel]').forEach((panel) => { panel.hidden = panel.dataset.sdkPanel !== name; });
+    };
+  });
 
   function print(allChapters) {
     printer.close();

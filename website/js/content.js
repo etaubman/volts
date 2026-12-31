@@ -1,45 +1,275 @@
 window.VOLTS_CONTENT = {
   "pages": {
-    "home": ["Get started", "terminal", "Overview"],
-    "why-volts": ["Get started", "terminal", "Why Volts?"],
-    "quickstart": ["Get started", "terminal", "Start a local broker"],
-    "first-reading": ["Get started", "terminal", "Follow one reading"],
-    "lab": ["Get started", "terminal", "Playground"],
-    "concepts": ["Get started", "terminal", "How live state works"],
-    "architecture": ["Architecture", "database", "System overview"],
-    "write-path": ["Architecture", "database", "Inside a publish"],
-    "read-path": ["Architecture", "database", "Snapshots and fan-out"],
-    "guarantees": ["Reliability", "shield", "Guarantees and limitations"],
-    "recovery": ["Reliability", "shield", "Storage and failover"],
-    "durability": ["Reliability", "shield", "Durability and restart"],
-    "reconnect": ["Reliability", "shield", "Replay and recovery"],
-    "clustering": ["Reliability", "shield", "Replication and failover"],
-    "publishing": ["Messaging", "live-stream", "Publish and amend"],
-    "subscriptions": ["Messaging", "live-stream", "Snapshots and streams"],
-    "filters": ["Messaging", "live-stream", "Filters"],
-    "views": ["Messaging", "live-stream", "Views, joins and SQL"],
-    "queues": ["Messaging", "live-stream", "Work queues"],
-    "sdks": ["Developers", "subscriber", "Choose a client"],
-    "examples": ["Developers", "subscriber", "SDK examples"],
-    "typescript": ["Developers", "subscriber", "TypeScript"],
-    "rust": ["Developers", "subscriber", "Rust"],
-    "binary": ["Developers", "subscriber", "Binary frames"],
-    "performance": ["Performance", "chart", "Performance benchmarks"],
-    "roadmap": ["Roadmap", "chart", "Release roadmap"],
-    "console": ["Operate Volts", "broker", "Operations Console"],
-    "screens": ["Operate Volts", "broker", "Console walkthrough"],
-    "configuration": ["Operate Volts", "broker", "Broker configuration"],
-    "monitoring": ["Operate Volts", "broker", "Health and metrics"],
-    "incidents": ["Operate Volts", "broker", "Troubleshooting"],
-    "wire": ["Reference", "inspect", "WebSocket commands"],
-    "http": ["Reference", "inspect", "HTTP endpoints"],
-    "errors": ["Reference", "inspect", "Error codes"],
-    "tools": ["Reference", "inspect", "Tools and verification"],
-    "guides": ["Get started", "terminal", "Task guides"],
-    "api": ["Reference", "inspect", "API reference"],
-    "architecture-detail": ["Architecture", "database", "Architecture deep dive"],
-    "changelog": ["Reference", "inspect", "Changelog"],
-    "about": ["Reference", "inspect", "About this guide"]
+      "home": [
+          "Get started",
+          "terminal",
+          "Install and run"
+      ],
+      "quickstart": [
+          "Get started",
+          "terminal",
+          "Start a local broker"
+      ],
+      "first-reading": [
+          "Get started",
+          "terminal",
+          "Publish and subscribe"
+      ],
+      "whats-new": [
+          "Get started",
+          "terminal",
+          "What's new"
+      ],
+      "why-volts": [
+          "Get started",
+          "terminal",
+          "When to use Volts"
+      ],
+      "lab": [
+          "Get started",
+          "terminal",
+          "Inspect frames locally"
+      ],
+      "concepts": [
+          "Get started",
+          "terminal",
+          "Data model"
+      ],
+      "use-cases": [
+          "Use cases",
+          "terminal",
+          "Use cases"
+      ],
+      "use-live-grid": [
+          "Use cases",
+          "terminal",
+          "Live grid UI"
+      ],
+      "use-replication": [
+          "Use cases",
+          "terminal",
+          "Inter-host state sync"
+      ],
+      "use-cache": [
+          "Use cases",
+          "terminal",
+          "Shared-state cache"
+      ],
+      "use-dashboards": [
+          "Use cases",
+          "terminal",
+          "Dashboards and metrics"
+      ],
+      "use-queues": [
+          "Use cases",
+          "terminal",
+          "Work queue and jobs"
+      ],
+      "use-config": [
+          "Use cases",
+          "terminal",
+          "Config and feature flags"
+      ],
+      "use-replay": [
+          "Use cases",
+          "terminal",
+          "Event replay and audit"
+      ],
+      "use-collab": [
+          "Use cases",
+          "terminal",
+          "Collaborative app state"
+      ],
+      "guides": [
+          "Guides",
+          "terminal",
+          "Task recipes"
+      ],
+      "publishing": [
+          "Guides",
+          "terminal",
+          "Publish a document"
+      ],
+      "subscriptions": [
+          "Guides",
+          "terminal",
+          "Subscribe with a snapshot"
+      ],
+      "filters": [
+          "Guides",
+          "terminal",
+          "Subscribe with a filter"
+      ],
+      "query": [
+          "Guides",
+          "terminal",
+          "Query with the fluent builder"
+      ],
+      "views": [
+          "Guides",
+          "terminal",
+          "Views, joins and SQL Studio"
+      ],
+      "queues": [
+          "Guides",
+          "terminal",
+          "Claim work from a queue"
+      ],
+      "reconnect": [
+          "Guides",
+          "terminal",
+          "Resume a subscription"
+      ],
+      "durability": [
+          "Guides",
+          "terminal",
+          "Persist state across restarts"
+      ],
+      "clustering": [
+          "Guides",
+          "terminal",
+          "Replicate and fail over"
+      ],
+      "examples": [
+          "Guides",
+          "terminal",
+          "Run SDK examples"
+      ],
+      "sdks": [
+          "Guides",
+          "terminal",
+          "Choose a client"
+      ],
+      "typescript": [
+          "Guides",
+          "terminal",
+          "TypeScript client"
+      ],
+      "rust": [
+          "Guides",
+          "terminal",
+          "Rust client"
+      ],
+      "binary": [
+          "Guides",
+          "terminal",
+          "Decode a binary frame"
+      ],
+      "tools": [
+          "Guides",
+          "terminal",
+          "Generate fixtures"
+      ],
+      "api": [
+          "API reference",
+          "terminal",
+          "API reference"
+      ],
+      "query-builders": [
+          "API reference",
+          "terminal",
+          "Query builders"
+      ],
+      "wire": [
+          "API reference",
+          "terminal",
+          "WebSocket commands"
+      ],
+      "http": [
+          "API reference",
+          "terminal",
+          "HTTP endpoints"
+      ],
+      "errors": [
+          "API reference",
+          "terminal",
+          "Error codes"
+      ],
+      "architecture": [
+          "Architecture",
+          "terminal",
+          "System map"
+      ],
+      "write-path": [
+          "Architecture",
+          "terminal",
+          "Write path"
+      ],
+      "read-path": [
+          "Architecture",
+          "terminal",
+          "Read and subscription path"
+      ],
+      "architecture-detail": [
+          "Architecture",
+          "terminal",
+          "Architecture deep dive"
+      ],
+      "latency": [
+          "Architecture",
+          "terminal",
+          "Latency"
+      ],
+      "guarantees": [
+          "Architecture",
+          "terminal",
+          "Guarantees and limits"
+      ],
+      "recovery": [
+          "Architecture",
+          "terminal",
+          "Storage and recovery"
+      ],
+      "configuration": [
+          "Operations",
+          "terminal",
+          "Configure the broker"
+      ],
+      "sizing": [
+          "Operations",
+          "terminal",
+          "Hardware sizing"
+      ],
+      "monitoring": [
+          "Operations",
+          "terminal",
+          "Health and metrics"
+      ],
+      "incidents": [
+          "Operations",
+          "terminal",
+          "Troubleshoot"
+      ],
+      "console": [
+          "Operations",
+          "terminal",
+          "Operations console"
+      ],
+      "screens": [
+          "Operations",
+          "terminal",
+          "Console screenshots"
+      ],
+      "performance": [
+          "Operations",
+          "terminal",
+          "Performance"
+      ],
+      "roadmap": [
+          "Operations",
+          "terminal",
+          "Roadmap"
+      ],
+      "changelog": [
+          "Operations",
+          "terminal",
+          "Changelog"
+      ],
+      "about": [
+          "Operations",
+          "terminal",
+          "About this guide"
+      ]
   },
   "fixture": [{
       "key": "S-1048",

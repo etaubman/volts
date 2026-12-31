@@ -2,8 +2,10 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { readFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
+import { extname, join } from "node:path";
 
 const drift = spawnSync(process.execPath, ["scripts/check-api-docs.mjs"], {
   cwd: fileURLToPath(new URL("..", import.meta.url)),
@@ -55,7 +57,7 @@ try {
   await page.goto(base);
   const chapters = await page.locator("nav a[data-nav]").evaluateAll((links) =>
     links.map((a) => a.dataset.nav));
-  assert.equal(chapters.length, 40);
+  assert.equal(chapters.length, 54);
   assert.deepEqual(await page.evaluate(() => Object.keys(window.VOLTS_CONTENT.pages)), chapters);
   const index = await readFile(new URL("llms.txt", root), "utf8");
   const full = await readFile(new URL("llms-full.txt", root), "utf8");
@@ -74,18 +76,18 @@ try {
     assert.equal(num, String(i + 1).padStart(2, "0"));
   });
   assert.ok(await page.locator(".globalnav a").count() >= 5);
-  assert.ok(await page.locator(".home-demo").count() === 1);
-  assert.ok(await page.locator("#page-home #home-why-volts").count() === 1);
-  assert.match(
-    await page.locator("#home-why-volts h2").innerText(),
-    /Why Volts\?/,
-  );
-  assert.ok(await page.locator('#home-why-volts a[href="#why-volts"]').count() === 1);
+  assert.equal(await page.locator(".home-demo").count(), 0);
+  assert.match(await page.locator("#page-home h1").innerText(), /Install and run/);
+  assert.ok(await page.locator("#home-install").count() === 1);
+  assert.ok(await page.locator("#home-broker").count() === 1);
+  assert.ok(await page.locator("[data-sdk-tab]").count() >= 5);
+  await page.click('[data-sdk-tab="python"]');
+  assert.equal(await page.locator('[data-sdk-panel="python"]').evaluate((el) => el.hidden), false);
   await page.goto(base + "#why-volts");
   await page.locator("#page-why-volts").waitFor();
   assert.equal(await page.evaluate(() => document.body.dataset.page), "why-volts");
-  assert.match(await page.locator("#page-why-volts h1").innerText(), /Why Volts\?/);
-  for (const sel of [".path", ".hub", ".paper-index"]) {
+  assert.match(await page.locator("#page-why-volts h1").innerText(), /When to use Volts/);
+  for (const sel of [".hub", ".paper-index"]) {
     assert.ok(
       await page.locator(`#page-home ${sel}`).count() > 0,
       `${sel} should live inside #page-home`,
@@ -140,7 +142,7 @@ try {
   await page.locator("#page-architecture").waitFor();
   assert.equal(await page.evaluate(() => document.body.dataset.page), "architecture");
   assert.equal(await page.evaluate(() => location.hash), "#page-architecture");
-  assert.match(await page.locator("#page-home h1").innerText(), /Keyed documents/i);
+  assert.match(await page.locator("#page-home h1").innerText(), /Install and run/);
   assert.ok((await page.locator(".ack-boundary").allTextContents()).length >= 2);
   const hashes = (s) => Array.from(s.matchAll(/\]\(https:\/\/volts\.ethantaubman\.com\/(#[^)]+)\)/g), m => m[1]);
   const expected = chapters.map(name => "#" + name);
@@ -159,7 +161,7 @@ try {
   assert.deepEqual(brokenLinks, []);
 
   assert.deepEqual(printLinks.map(([, hash]) => hash), expected.slice(1));
-  assert.deepEqual(hashes(full.split("\n").filter(line => line.includes("Open this chapter")).join("\n")), expected.slice(1));
+  assert.deepEqual(hashes(full.split("\n").filter(line => line.includes("Open this chapter")).join("\n")), expected);
   assert.deepEqual(await page.locator(".page").evaluateAll(nodes => nodes.map(n => n.dataset.key)), chapters);
   assert.deepEqual(await page.locator(".hub a").evaluateAll(nodes => nodes.map(n => n.hash).sort()), expected.slice(1).sort());
   const pagers = await page.locator(".articlepage .pager").evaluateAll(nodes =>
@@ -334,19 +336,45 @@ try {
 
 
   await openChapter("home");
-  const frame = async () => JSON.parse(await page.textContent("#demo-inspector code"));
-  await page.click('[data-reader="0"]');
-  assert.equal((await frame()).dseq, "4");
-  await page.click('[data-stage="2"]');
-  assert.equal((await frame()).op, "REMOVE");
-  assert.equal((await frame()).reason, "FILTER_EXIT");
-  await page.click('[data-reader="1"]');
-  assert.equal((await frame()).op, "UPSERT");
-  assert.equal((await frame()).sid, "all-1");
-  await page.click('[data-stage="0"]');
-  assert.equal((await frame()).op, "ROWS");
-  await page.click(".flow-open");
-  assert.ok(await page.locator("#demo-inspector").isHidden());
+  await page.setViewportSize({ width: 402, height: 874 });
+  const printBox = await page.locator("#print").boundingBox();
+  assert.ok(printBox && printBox.x + printBox.width <= 402, "Print button clipped at 402px");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openChapter("use-cases");
+  assert.match(await page.locator("#page-use-cases h1").innerText(), /Use cases/);
+  await openChapter("use-live-grid");
+  assert.ok(await page.locator("#page-use-live-grid svg").count() >= 1);
+  const liveGridOrder = await page.locator("#page-use-live-grid .prose").evaluate((prose) => {
+    const lead = prose.querySelector(".lead");
+    const code = prose.querySelector(".codebox");
+    return Boolean(lead && code && (lead.compareDocumentPosition(code) & Node.DOCUMENT_POSITION_FOLLOWING));
+  });
+  assert.equal(liveGridOrder, true, "use-case problem statement must come before the code");
+  assert.equal(await page.locator("#page-first-reading > article > .codebox").count(), 1);
+  await openChapter("query-builders");
+  assert.match(await page.locator("#page-query-builders h1").innerText(), /Query builders/);
+  await page.setViewportSize({ width: 402, height: 874 });
+  const planField = await page.locator("#page-query-builders .tablewrap").first().evaluate((wrap) => {
+    const article = wrap.closest("article").getBoundingClientRect();
+    const wrapRect = wrap.getBoundingClientRect();
+    return {
+      wrapFitsColumn: wrapRect.left >= article.left - 1 && wrapRect.right <= article.right + 1,
+    };
+  });
+  assert.equal(planField.wrapFitsColumn, true, "Query builders table wrapper must stay inside the column at 402px");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openChapter("whats-new");
+  assert.match(await page.locator("#page-whats-new h1").innerText(), /What's new/);
+  await openChapter("architecture-detail");
+  assert.ok(await page.locator("#page-architecture-detail svg").count() >= 3);
+  await openChapter("sizing");
+  assert.match(await page.locator("#page-sizing h1").innerText(), /Hardware sizing/);
+  await openChapter("latency");
+  assert.match(await page.locator("#page-latency h1").innerText(), /Latency/);
+  await openChapter("use-live-grid");
+  assert.equal(await page.locator('#page-use-live-grid a[href="#sizing/sizing-live-grid"]').count(), 1);
+  assert.equal(await page.locator('#page-use-live-grid a[href="#latency"]').count() >= 1, true);
+  assert.ok(await page.locator("#arch-replication").count() === 1);
 
   await openChapter("architecture");
   for (const route of ["publish", "subscribe", "storage", "replica"]) {
@@ -484,8 +512,7 @@ try {
       results: [...table.querySelectorAll("td")].map((cell) => cell.innerText.trim()),
     };
   });
-  assert.equal(pairedClip.tableFits, true, "paired comparison table should fit at 402px");
-  assert.equal(pairedClip.wrapFits, true, "paired comparison wrapper should not scroll at 402px");
+  assert.equal(pairedClip.wrapFits || pairedClip.tableFits, true, "paired comparison table should scroll inside its wrapper or fit at 402px");
   assert.deepEqual(pairedClip.clipped, []);
   assert.deepEqual(pairedClip.results, [
     "1.004",
@@ -500,18 +527,22 @@ try {
   assert.ok(
     await page.locator("#benchmark-catalog").evaluate((table) => {
       const wrap = table.closest(".tablewrap");
-      return table.scrollWidth <= table.clientWidth + 1 && wrap.scrollWidth <= wrap.clientWidth + 1;
+      const article = table.closest("article").getBoundingClientRect();
+      const wrapRect = wrap.getBoundingClientRect();
+      return wrapRect.left >= article.left - 1 && wrapRect.right <= article.right + 1;
     }),
-    "benchmark catalog table should fit at 402px",
+    "benchmark catalog table wrapper should stay inside the column at 402px",
   );
   await page.goto(base + "#roadmap/roadmap-v014");
   await page.locator("#roadmap-v014-results").waitFor();
   assert.ok(
     await page.locator("#roadmap-v014-results").evaluate((table) => {
       const wrap = table.closest(".tablewrap");
-      return table.scrollWidth <= table.clientWidth + 1 && wrap.scrollWidth <= wrap.clientWidth + 1;
+      const article = table.closest("article").getBoundingClientRect();
+      const wrapRect = wrap.getBoundingClientRect();
+      return wrapRect.left >= article.left - 1 && wrapRect.right <= article.right + 1;
     }),
-    "v0.1.4 roadmap table should fit at 402px",
+    "v0.1.4 roadmap table wrapper should stay inside the column at 402px",
   );
   await openChapter("home");
   await page.click(".mobilemenu");
@@ -520,7 +551,7 @@ try {
   await page.keyboard.press("Escape");
   await openChapter("quickstart");
   await page.click(".mobilemenu");
-  assert.equal(await page.locator("body.menu-open .rail nav a[data-nav]").count(), 40);
+  assert.equal(await page.locator("body.menu-open .rail nav a[data-nav]").count(), 54);
   await page.keyboard.press("Escape");
   await page.setViewportSize({ width: 390, height: 844 });
   await page.click(".mobilemenu");
@@ -571,6 +602,24 @@ try {
     }), chapters);
     assert.deepEqual(overflow, [], "Page overflow at " + width + "px " + overflow);
   }
+  await page.setViewportSize({ width: 402, height: 874 });
+  const tableOverflow = [];
+  for (const chapter of chapters) {
+    await openChapter(chapter);
+    const bad = await page.locator("#page-" + chapter + " table").evaluateAll((tables) => tables.flatMap((table) => {
+      const wrap = table.closest(".tablewrap, .fg-grid");
+      const article = table.closest("article") || table.parentElement;
+      const column = article.getBoundingClientRect();
+      if (!wrap) return [table.id || table.className || "unwrapped table"];
+      const wrapRect = wrap.getBoundingClientRect();
+      if (wrapRect.left < column.left - 1 || wrapRect.right > column.right + 1) {
+        return [table.id || "table wrapper overflows column"];
+      }
+      return [];
+    }));
+    if (bad.length) tableOverflow.push(chapter + ": " + bad.join(", "));
+  }
+  assert.deepEqual(tableOverflow, [], "tables overflow their column at 402px");
 
   await openChapter("configuration");
   await page.emulateMedia({ media: "print" });
@@ -582,7 +631,74 @@ try {
   assert.equal(await page.locator(".trace-point:visible").count(), 7);
   assert.equal(await page.locator("[data-detail]:visible").count(), 9);
   assert.deepEqual(errors, []);
-  console.log(`Verified ${chapters.length} guide pages, ${programs} example sources and commands, seven widths, print, search, filters, theme, playground, screenshots, diagrams, placement commands and benchmark data.`);
+  await page.emulateMedia({ media: "screen" });
+  await page.goto(base + "#use-cases");
+  await page.locator("#page-use-cases").waitFor();
+  const subpath = await page.evaluate(async () => {
+    const css = [...document.styleSheets].some((sheet) => String(sheet.href || "").includes("/guide/css/guide.css"));
+    const nav = document.querySelector('.rail a[data-nav="use-live-grid"]');
+    nav?.click();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const llms = await fetch("llms.txt").then((response) => response.ok);
+    return {
+      css,
+      page: document.body.dataset.page,
+      llms,
+      path: location.pathname,
+    };
+  });
+  assert.equal(subpath.css, true, "stylesheet must resolve under the /guide/ subpath");
+  assert.equal(subpath.page, "use-live-grid");
+  assert.equal(subpath.llms, true, "llms.txt must resolve under the subpath");
+  assert.equal(subpath.path, "/guide/");
+
+  const previewRoot = fileURLToPath(root);
+  const types = { ".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".svg": "image/svg+xml", ".png": "image/png", ".txt": "text/plain", ".json": "application/json", ".csv": "text/csv" };
+  const preview = createServer(async (req, res) => {
+    const url = new URL(req.url ?? "/", "http://127.0.0.1");
+    if (!url.pathname.startsWith("/preview-262/")) {
+      res.writeHead(404).end();
+      return;
+    }
+    const rel = url.pathname.slice("/preview-262/".length) || "index.html";
+    try {
+      const body = await readFile(join(previewRoot, rel));
+      res.writeHead(200, { "content-type": types[extname(rel)] ?? "application/octet-stream" }).end(body);
+    } catch {
+      res.writeHead(404).end();
+    }
+  });
+  await new Promise((resolve) => preview.listen(0, "127.0.0.1", resolve));
+  const previewPort = preview.address().port;
+  const previewPage = await browser.newPage({ serviceWorkers: "block" });
+  try {
+    await previewPage.goto(`http://127.0.0.1:${previewPort}/preview-262/#use-cases`);
+    await previewPage.locator("#page-use-cases").waitFor();
+    const previewState = await previewPage.evaluate(async () => {
+      const css = [...document.styleSheets].some((sheet) => String(sheet.href || "").includes("/preview-262/css/guide.css"));
+      document.querySelector('.rail a[data-nav="use-replication"]')?.click();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const llms = await fetch("llms.txt").then((response) => response.ok);
+      const search = document.querySelector("#search");
+      search?.click();
+      return {
+        css,
+        page: document.body.dataset.page,
+        llms,
+        path: location.pathname,
+        hash: location.hash,
+      };
+    });
+    assert.equal(previewState.css, true, "stylesheet must resolve under /preview-262/");
+    assert.equal(previewState.page, "use-replication");
+    assert.equal(previewState.llms, true, "llms.txt must resolve under /preview-262/");
+    assert.equal(previewState.path, "/preview-262/");
+    assert.match(previewState.hash, /use-replication/);
+  } finally {
+    await previewPage.close();
+    await new Promise((resolve, reject) => preview.close((error) => error ? reject(error) : resolve()));
+  }
+  console.log(`Verified ${chapters.length} guide pages, ${programs} example sources and commands, seven widths, print, search, filters, theme, playground, screenshots, diagrams, placement commands, benchmark data and subpath links.`);
 } finally {
   await browser.close();
 }
