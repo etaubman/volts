@@ -77,7 +77,7 @@
    * control. Clearing all conditions should omit the optional where field.
    */
   function predicate() {
-    const expr = [reg.value && "/site = '" + reg.value + "'", st.value && "/status = '" + st.value + "'", +min.value > 0 && '/value >= ' + min.value].filter(Boolean).join(' AND ');
+    const expr = [reg.value && "/site = '" + reg.value + "'", st.value && "/status = '" + st.value + "'", +min.value > 0 && '/threshold >= ' + min.value].filter(Boolean).join(' AND ');
     id('fg-expr').textContent = expr || 'All records · where omitted';
     const cmd = {
       op: 'SUBSCRIBE',

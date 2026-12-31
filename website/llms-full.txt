@@ -65,18 +65,26 @@ The Volts source code is available under the [MIT License](https://volts.ethanta
 
 Install and run
 
-  Clone the repository, start a loopback broker, then publish and subscribe.
+  Clone this guide checkout, run one temporary-broker example, then inspect the printed snapshot.
+
+  Product v0.1.4 is commit 35804e91 and ships 36 examples whose introductory task is orders. This guide checkout has 39 examples and uses readings. Record git rev-parse HEAD after clone. Go is a separate read/query client and has no introductory catalog task.
 
   Install
 
   ShellCopy
 git clone https://github.com/etaubman/volts.git
 cd volts
+git rev-parse HEAD
+./examples/run javascript
 
-  Start the broker
+  The launcher starts a temporary loopback broker and stops it on exit. Expect a line ending in online, a live update with value 54000 and ACK 2, then FILTER_EXIT. Use Linux, Git, Bash, Rust 1.88.0, a C compiler and Node.js 24.
+
+  Keep a broker running
 
   ShellCopy
 cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100
+
+  The two-terminal path is separate from the temporary launcher. Wait for /readyz, then run ./examples/javascript/run.sh. Stop the broker with Ctrl+C when finished.
 
   Publish and subscribe
 
@@ -119,7 +127,7 @@ ws.addEventListener("open", () => ws.send(JSON.stringify({ op: "HELLO", rid: "h1
 client, err := volts.Connect(ctx, "ws://127.0.0.1:9000/v1/ws", "")
 topic := volts.OpenTopic[map[string]any](client, "sensors")
 row, err := topic.Get(ctx, "S-1048")
-The Go client in this checkout implements negotiated reads and queries. It has no publish or subscribe helper.
+The Go client is read-only in this checkout. It implements negotiated reads and queries. It has no publish or subscribe helper and no introductory launcher task.
 
   Reference
 
@@ -152,22 +160,25 @@ Start a local broker
 ShellCopy
 git clone https://github.com/etaubman/volts.git
 cd volts
-cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100
+git rev-parse HEAD
+./examples/run javascript
 
-Clone the repository, start a loopback broker, and run one client.
+Run one temporary-broker example, then keep a broker only if you need to inspect the result.
 Console screenshots   ·   Performance results
 
-For a new checkout, run these commands once. If you already have Volts, open its root directory.
+Product v0.1.4 is 35804e91. This guide checkout uses the readings examples. After clone, record git rev-parse HEAD.
 BashCopy
 git clone https://github.com/etaubman/volts.git
 cd volts
+git rev-parse HEAD
+./examples/run javascript
 
 Choose your starting point#
 
-For a first run on Linux, open a shell at the root of the Volts checkout. With Bash, Rustup and a C compiler installed, one command starts an in-memory broker, runs a client and stops the broker.
+The command above starts a temporary loopback broker, runs the JavaScript walkthrough and stops the broker. Expect online, value 54000, ACK 2 and FILTER_EXIT. Keep a broker running only for the two-terminal path below.
 
 ShellCopy
-./examples/run rust
+./examples/run javascript
 
 Look for ACK and UPSERT with the same reading key and offset. The first confirms the write. The second shows what reached the subscription. Try the same exercise in another language or follow the steps below to keep the broker running.
 
@@ -218,10 +229,10 @@ Now use the JavaScript client to check the WebSocket listener. The language scri
 ShellCopy
 VOLTS_WS_URL=ws://127.0.0.1:9000/v1/ws ./examples/javascript/run.sh
 
-Expect a fresh key on each run. The offset below assumes an empty broker with no other writers.
+Expect a fresh key on each run. The offset below assumes an empty broker with no other writers. On a fresh instance the only open topic is orders. This example writes sensors explicitly.
 
 TextCopy
-Snapshot JS-… working
+Snapshot JS-… online
 Live JS-… update 54000 ACK 2
 Left the online set FILTER_EXIT
 Unsubscribed. The offline sensor remains on the topic.
@@ -283,9 +294,6 @@ Run the example#
 
 From the Volts checkout, run the complete JavaScript program with Node.js 24 and the broker build tools. This version uses a temporary broker.
 
-ShellCopy
-./examples/run javascript
-
 To inspect the result afterwards, start a local broker and run the client directly instead.
 
 ShellCopy
@@ -322,6 +330,7 @@ Prove that the reading still exists#
 On the broker you kept running, inspect the current state. Admin /sow and SQL return only order_key, key, region, status and filled. Confirm OFFLINE there, then take a filtered WebSocket snapshot and check the application field threshold is 120000.
 
 ShellCopy
+curl -fsS 'http://127.0.0.1:9100/admin/v1/topics'
 curl -fsS 'http://127.0.0.1:9100/admin/v1/sow?topic=sensors'
 
 JSONCopy
@@ -450,7 +459,7 @@ Choose Delta updates and return to the value update. The outgoing update contain
 
 Read the trace#
 
-The trace shows a synthetic, isolated volatile topic. Frames use illustrative IDs and abbreviated metadata. The lab fixes one valid ordering for readability. In the broker, a write receipt and its resulting subscriber event can arrive in either order.
+The trace is captured from a loopback broker. Session IDs and generation are normalized. The delivered document includes orderId, default region and status, and filled. The Node walkthrough filters on status; this lab filters on temp. The lab fixes one valid ordering for readability. In the broker, a write receipt and its resulting subscriber event can arrive in either order.
 
 The sequence starts at a snapshot cut of 1. The second version reflects the value update. Version 3 cools the reading below 20 °C. The filtered subscriber receives REMOVE with FILTER_EXIT. That event counts toward dseq even though the subscriber loses a row.
 
@@ -462,11 +471,11 @@ Read the full sample exchangeJSON LinesCopy
 {"op":"SUBSCRIBE","rid":"watch","sid":"warm-1","topic":"sensors","mode":"snapshot_live","where":"/temp > 20","delta":false}
 {"op":"ACCEPTED","rid":"watch","sid":"warm-1","epoch":1,"topicId":"sensors-1","generation":"g1","partitions":[0]}
 {"op":"SNAPSHOT_BEGIN","sid":"warm-1","epoch":1,"dseq":"1","cut":{"0":"1"}}
-{"op":"ROWS","sid":"warm-1","epoch":1,"dseq":"2","rows":[{"key":"sensor-a/temp","version":"1","data":{"sensorId":"sensor-a/temp","sensor":"sensor-a","site":"hall-a","temp":21.4}}]}
+{"op":"ROWS","sid":"warm-1","epoch":1,"dseq":"2","rows":[{"key":"sensor-a/temp","version":"1","data":{"filled":"0","orderId":"sensor-a/temp","region":"EMEA","sensor":"sensor-a","site":"hall-a","status":"WORKING","temp":21.4}}]}
 {"op":"SNAPSHOT_END","sid":"warm-1","epoch":1,"dseq":"3","cut":{"0":"1"},"count":"1"}
 {"op":"PUBLISH","rid":"partial","topic":"sensors","key":"sensor-a/temp","data":{"sensor":"sensor-a","site":"hall-a","temp":22.0}}
 {"op":"ACK","rid":"partial","level":"APPLIED","offset":"2","achieved":"APPLIED"}
-{"op":"UPSERT","sid":"warm-1","epoch":1,"dseq":"4","p":0,"offset":"2","key":"sensor-a/temp","version":"2","data":{"sensorId":"sensor-a/temp","sensor":"sensor-a","site":"hall-a","temp":22.0}}
+{"op":"UPSERT","sid":"warm-1","epoch":1,"dseq":"4","p":0,"offset":"2","key":"sensor-a/temp","version":"2","data":{"filled":"0","orderId":"sensor-a/temp","region":"EMEA","sensor":"sensor-a","site":"hall-a","status":"WORKING","temp":22}}
 {"op":"PUBLISH","rid":"finish","topic":"sensors","key":"sensor-a/temp","data":{"sensor":"sensor-a","site":"hall-a","temp":18.6}}
 {"op":"ACK","rid":"finish","level":"APPLIED","offset":"3","achieved":"APPLIED"}
 {"op":"REMOVE","sid":"warm-1","epoch":1,"dseq":"5","p":0,"offset":"3","key":"sensor-a/temp","reason":"FILTER_EXIT"}
@@ -794,12 +803,14 @@ Shared-state cache
 Services need the current document for a key and a stream of later changes, without a separate cache plus pub/sub pair.
 
 TypeScriptCopy
-import { VoltsSession } from "./clients/typescript/dist/index.js";
-const session = new VoltsSession({ url: "ws://127.0.0.1:9000/v1/ws", hello: { rid: "hello", client: "docs" } });
-await session.open();
-session.onData((msg) => { if (msg.op === "UPSERT") console.log(msg.key, msg.data); });
+const cache = new Map();
+session.onData((msg) => {
+  if (msg.op === "ROWS") for (const row of msg.rows) cache.set(row.key, row);
+  if (msg.op === "SNAPSHOT_END") ready = true;
+  if (msg.op === "UPSERT") cache.set(msg.key, msg);
+  if (msg.op === "REMOVE") cache.delete(msg.key);
+});
 await session.subscribe("live", "sensors");
-await session.publish("sensors", "S-1048", { status: "ONLINE", value: "0" });
 
 Deployment#
 
@@ -816,12 +827,14 @@ cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:900
 Client#
 
 TypeScriptCopy
-import { VoltsSession } from "./clients/typescript/dist/index.js";
-const session = new VoltsSession({ url: "ws://127.0.0.1:9000/v1/ws", hello: { rid: "hello", client: "docs" } });
-await session.open();
-session.onData((msg) => { if (msg.op === "UPSERT") console.log(msg.key, msg.data); });
+const cache = new Map();
+session.onData((msg) => {
+  if (msg.op === "ROWS") for (const row of msg.rows) cache.set(row.key, row);
+  if (msg.op === "SNAPSHOT_END") ready = true;
+  if (msg.op === "UPSERT") cache.set(msg.key, msg);
+  if (msg.op === "REMOVE") cache.delete(msg.key);
+});
 await session.subscribe("live", "sensors");
-await session.publish("sensors", "S-1048", { status: "ONLINE", value: "0" });
 
 Guarantees#
 
@@ -833,7 +846,7 @@ Add subscribers on the same topic. Use --data-dir if the cache must survive rest
 
 Limits#
 
-Volts is not a Redis protocol server. There is no Redis command set, TTL primitive, or Redis cluster mode. Default storage is volatile.
+Volts is not a Redis protocol server. There is no Redis command set or Redis cluster mode. A publish can set top-level expiration in seconds. Stage every initial ROWS batch, apply UPSERT and REMOVE, and rebuild after a gap. Default storage is volatile.
 
 Suggested hardware#
 
@@ -876,7 +889,7 @@ A dashboard needs the latest reading per device and a live update stream.
 
 TypeScriptCopy
 await session.subscribe("dash", "sensors", "/site = 'hall-a'");
-await session.publish("sensors", "S-1048", { site: "hall-a", value: "21.5" });
+await session.publish("sensors", "S-1048", { site: "hall-a", status: "ONLINE", threshold: 120000, value: 21.5 });
 
 Deployment#
 
@@ -894,7 +907,7 @@ Client#
 
 TypeScriptCopy
 await session.subscribe("dash", "sensors", "/site = 'hall-a'");
-await session.publish("sensors", "S-1048", { site: "hall-a", value: "21.5" });
+await session.publish("sensors", "S-1048", { site: "hall-a", status: "ONLINE", threshold: 120000, value: 21.5 });
 
 Guarantees#
 
@@ -952,7 +965,11 @@ async with VoltsSession(url, dx=True, token=token) as session:
     queue = session.queue("jobs")
     await queue.enqueue("job-1", {"task": "resize"}, producer_id="p1", producer_seq=1)
     jobs = await queue.claim()
-    await jobs[0].complete()
+    if not jobs:
+        print("empty claim")
+    else:
+        effects[jobs[0].job_id] = jobs[0].payload
+        await jobs[0].complete()
 
 Deployment#
 
@@ -973,7 +990,11 @@ async with VoltsSession(url, dx=True, token=token) as session:
     queue = session.queue("jobs")
     await queue.enqueue("job-1", {"task": "resize"}, producer_id="p1", producer_seq=1)
     jobs = await queue.claim()
-    await jobs[0].complete()
+    if not jobs:
+        print("empty claim")
+    else:
+        effects[jobs[0].job_id] = jobs[0].payload
+        await jobs[0].complete()
 
 Guarantees#
 
@@ -1172,7 +1193,7 @@ Several clients edit the same keyed documents and need the current value plus la
 
 TypeScriptCopy
 await session.subscribe("room", "docs");
-await session.publish("docs", "note-1", { text: "hello", versionHint: "1" });
+await session.send({ op: "PUBLISH", rid: "edit-1", topic: "docs", key: "note-1", expectedVersion: "1", data: { text: "hello" } });
 
 Deployment#
 
@@ -1190,7 +1211,7 @@ Client#
 
 TypeScriptCopy
 await session.subscribe("room", "docs");
-await session.publish("docs", "note-1", { text: "hello", versionHint: "1" });
+await session.send({ op: "PUBLISH", rid: "edit-1", topic: "docs", key: "note-1", expectedVersion: "1", data: { text: "hello" } });
 
 Guarantees#
 
@@ -1438,7 +1459,7 @@ Expire or delete a record#
 For a temporary record, place a positive duration in seconds at the top level. A later write can replace or cancel that deadline. Use expiration for records whose absence has a well-defined meaning.
 
 JSONCopy
-{"op":"PUBLISH","rid":"ttl-1","topic":"guide.presence","key":"site-7","expiration":30,"data":{"site":"LDN","status":"ONLINE","site":"hall-a","value":0}}
+{"op":"PUBLISH","rid":"ttl-1","topic":"guide.presence","key":"site-7","expiration":30,"data":{"site":"hall-a","status":"ONLINE","value":0}}
 
 For explicit removal, send delete:true on PUBLISH. Use the current version for a conditional delete. Only use this example on a disposable key you created.
 
@@ -1699,7 +1720,7 @@ Inspect the four sample recordsJSONCopy
         "site": "hall-a",
         "status": "ONLINE",
         "value": 54000,
-        "qty": 120000
+        "threshold": 120000
       }
     },
     {
@@ -1712,7 +1733,7 @@ Inspect the four sample recordsJSONCopy
         "site": "hall-a",
         "status": "OFFLINE",
         "value": 32000,
-        "qty": 32000
+        "threshold": 32000
       }
     },
     {
@@ -1725,7 +1746,7 @@ Inspect the four sample recordsJSONCopy
         "site": "hall-b",
         "status": "ONLINE",
         "value": 0,
-        "qty": 20000
+        "threshold": 20000
       }
     },
     {
@@ -1738,7 +1759,7 @@ Inspect the four sample recordsJSONCopy
         "site": "hall-a",
         "status": "STALE",
         "value": 2400,
-        "qty": 9000
+        "threshold": 9000
       }
     }
   ]
@@ -1770,10 +1791,10 @@ Was a null explicitly supplied?
 /note IS NULL
 
 Is the threshold in an inclusive range?
-/qty BETWEEN 1000 AND 100000
+/threshold BETWEEN 1000 AND 100000
 
 Do the two fields imply a large notional?
-/qty * /px > 1000000
+/threshold * /value > 1000000
 
 Does the sensor begin with VO, ignoring case?
 UPPER(/sensor) LIKE 'VO%'
@@ -1785,7 +1806,7 @@ TextCopy
 
 Choose the right comparison#
 
-The engine evaluates the typed fields /key, /site, /status and /value directly. Other paths read from the document. Compare /value numerically even when the delivered JSON shows a decimal string. Preserve number types in your own fields if you want arithmetic.
+The engine evaluates the typed core fields /key, /region, /status and /filled directly. Paths such as /site, /value and /threshold read application extensions from the document. Keep one JSON type for each numeric extension. Numeric 10 and text "10" are different values.
 
 A missing field, an explicit null and the number zero can have different meanings. Test missing and null directly. Only a true predicate admits a row. An expression that evaluates to unknown does not admit it.
 
@@ -2052,7 +2073,7 @@ Named leased queues#
 
 Declare each queue before start. On an authenticated standalone broker with a data directory, pass --work-queues. --work-queues cannot combine with --cluster-dir. Offer dx_extensions_v1 and dx_queue_v1. Grant write on queue.jobs for ENQUEUE and subscribe on the same scope for CLAIM, EXTEND_LEASE, RELEASE and COMPLETE. Replication receipt floors are rejected at admission. Replicated handoff is not qualified.
 
-In Python, open session.queue("jobs") with dx=True. Claim a delivery, commit the external effect under the job ID, then complete the lease. Delivery is at least once. A restart invalidates prior leases. Another worker can receive the same job with a new token. Renew with delivery.extend(10000). Inspect dead-letter counts at /admin/v1/queues.
+Copy the disposable files in examples/named-queue-lab/. Start a journaled broker with --auth-file examples/named-queue-lab/auth.json --work-queues examples/named-queue-lab/queues.json --data-dir and a fresh directory. In Python, open session.queue("jobs") with dx=True and a worker token. An empty claim() is valid. Commit the external effect under the job ID, then complete the lease. Delivery is at least once. A restart invalidates prior leases. Inspect named diagnostics under named on /admin/v1/queues. The in-process V21 exercise is a separate library check.
 
 Inspect the broker#
 
@@ -5084,7 +5105,7 @@ In your own application, install the built directory with npm install /path/to/v
 
 Take a snapshot and observe a change#
 
-In sensors.mts, the client registers a handler that passes frames for one subscription into a VersionedSnapshotEpoch. Publishing the seed first puts an reading in the snapshot. Wait for both the subscription acceptance and the end of the snapshot.
+In readings.mts, the client registers a handler that passes frames for one subscription into a VersionedSnapshotEpoch. Publishing the seed first puts an reading in the snapshot. Wait for both the subscription acceptance and the end of the snapshot.
 
 TypeScriptCopy
 const [, accepted] = await Promise.all([
@@ -5366,10 +5387,10 @@ This runs offline and prints seed, count, digest and golden_digest. Repeat with 
 
 Put a subscriber under light load#
 
-Start the local broker and open the console on sensors. In a separate terminal, take a baseline, run the stream and inspect the topic again.
+Start the local broker and open the console on orders. In a separate terminal, take a baseline, run the stream and inspect the topic again.
 
 ShellCopy
-stats_url='http://127.0.0.1:9100/admin/v1/stats?topic=sensors'
+stats_url='http://127.0.0.1:9100/admin/v1/stats?topic=orders'
 curl -fsS "$stats_url" | jq '.topics[] | {committedOffset,sowRecords,subscriptionCount}'
 
 cargo run --locked -p volts-sim --bin volts-sim --release -- \
@@ -5377,7 +5398,7 @@ cargo run --locked -p volts-sim --bin volts-sim --release -- \
 
 curl -fsS "$stats_url" | jq '.topics[] | {committedOffset,sowRecords,subscriptionCount}'
 
-The generator writes to sensors. An advancing offset shows activity. Replacements and deletes can leave fewer current keys than requested events.
+The generator writes to orders. The simulator help has no topic option. An advancing offset shows activity. Replacements and deletes can leave fewer current keys than requested events.
 
 Inspect a matching event on the tape and confirm that your subscriber applies its new state. A filtered subscriber receives a different population from the publisher.
 
@@ -14773,7 +14794,7 @@ A client upgrades to a WebSocket, negotiates flux.json.v1 and sends HELLO. A suc
 
 The session handles inbound commands, outbound deliveries, heartbeats and changes to authorization or leadership. It checks whether it has consumed 256 operations, 1 MiB or 2 ms of work before yielding for a flush. An individual operation can cross a threshold. These are scheduling checks, not response-time guarantees.
 
-The default sensors topic exists at startup. For additional topics a directory split into 16 shards resolves each name to an engine. Requests for the same cold topic share one open operation. Disk recovery happens outside the directory lock. A failed durable open returns an error instead of creating an empty in-memory topic.
+The default orders topic exists at startup. For additional topics a directory split into 16 shards resolves each name to an engine. Requests for the same cold topic share one open operation. Disk recovery happens outside the directory lock. A failed durable open returns an error instead of creating an empty in-memory topic.
 
 Where contention occurs. The shards distribute lookup work. All writes to one hot topic still meet at its engine’s write lock. Separate topics permit independent progress, but a reader must then track independent positions. Decide which records need a common order before splitting traffic.
 
@@ -15245,9 +15266,13 @@ This matrix lists documented contracts, observed local results, and features tha
 
 QuestionDocumented contractObserved in testsNotes
 
-Can an acknowledged write be lost?ACK.level and achieved distinguish APPLIED, WRITTEN, and DURABLE.Controlled restart exercise compares receipts with recovered rows.APPLIED does not prove disk sync. See benchmark boundaries.
+Was a mutation applied?ACK.level and the correlated offset report the application result. Check duplicate and rejection separately.A volatile publish returns APPLIED.The write receipt and the subscriber event are separate observations.
 
-Can subscribers see duplicates?Idempotent retries within the producer window may return duplicate:true.SDK examples and fixtures check ordering for fresh keys.Applications must dedupe by offset or business id when retrying.
+Did local storage sync?Negotiate dx_extensions_v1 and strict_receipt. Require a DURABLE floor on WELCOME and check achieved.Both durable and DURABLE receipts reached DURABLE after negotiation on a journaled broker.Default sessions treat receipt as advisory. A missing extension falls back to the legacy path.
+
+Did another host apply it?Inspect follower progress for every topic and its persisted state.Durability distinguishes local sync from replica progress.Do not infer remote fsync from a local DURABLE receipt or a follower write.
+
+Can a producer retry duplicate a write?Idempotent retries within the producer window may return duplicate:true.Retry the identical producer identity and payload.A replayed subscriber delivery is a different event from a producer retry.
 
 Ordering scopeTotal order per topic partition for writes.Conformance traces and SDK tests on single-partition topics.Cross-topic ordering is not implied.
 
@@ -15397,7 +15422,15 @@ Run the shell examples from the repository root in a clean development shell. Th
 ShellCopy
 cargo run --locked -p volts-broker --bin volts-broker -- --help
 
-The default topic name and the demo row fields written onto delivered documents are historical. Application examples in this guide pass an explicit topic such as sensors or config.
+A fresh broker opens the default topic orders. Demo mode seeds td.orders and related td.* topics. Application examples that use sensors create that topic on the first explicit publish. Inspect /admin/v1/topics before an admin query that may open a cold topic.
+
+TopicWhen it appears
+
+ordersDefault topic on a fresh broker
+
+td.ordersDemo seed
+
+sensorsCreated by an explicit publish
 
 The first -- separates Cargo options from broker flags. The broker reads command-line options and environment variables. Its --auth-file accepts a principal list. It is not a general configuration file.
 
@@ -15898,7 +15931,7 @@ Check replication.role, replication.epoch, replication.replicasStalled and the s
 
 Trace a message without changing state#
 
-Start with open topics. Select an existing name from the response. On a clean development broker, use sensors. On a seeded broker, try td.sensors.
+Start with open topics. Select an existing name from the response. On a clean development broker, use orders. On a demo broker, try td.orders. Create sensors only after an explicit publish.
 
 ShellCopy
 curl -fsS "$ADMIN/admin/v1/topics" | jq .
@@ -16065,7 +16098,7 @@ A second process can wait on the exclusive partition.lock. Check the current own
 Run one broker per directory and check durable=true.
 
 Demo has no expected data
-Verify both explicit binds, demo=true and the seed. Compare sensors with td.sensors.
+Verify both explicit binds, demo=true and the seed. Compare orders with td.orders.
 Inspect the topic list and a bounded sample from the intended topic.
 
 Unexpected volatile startup
@@ -16210,20 +16243,20 @@ curl -fsS http://127.0.0.1:8080/admin/v1/topics
 Find one test reading#
 Compare the received frame with the current record in the illustrated walkthrough.
 
-Choose sensors in the top Topic selector. Open Topics & SOW. The initial subscription requests snapshot_live and filters for /status = 'ONLINE'.
+On a clean instance the topic selector resolves orders. Open Topics & SOW. The initial chip is WORKING and the filter is /status = 'WORKING'.
 
-On this disposable broker only, choose Publish test once. This writes a real record on the active topic with a key beginning test-, site hall-a, status ONLINE, site site-ui and a value threshold of zero.
+On this disposable broker only, choose Publish test once. This writes a real record on the active topic with a key beginning test-, region EMEA, status WORKING, desk desk-ui and filled 0.
 
 Click that key in the current state grid. The inspector shows a row assembled from the browser's keyed state. Record the full key.
 
-Open Live Stream & SOW. Enter the key in the stream filter. Select the matching update to inspect the received frame. Compare the operation, key and payload with the grid entry. Use Copy JSON while the intended message is displayed. Incoming events can replace the inspector contents.
+Open Live Stream & SOW. Enter the key in the stream filter. Select the matching update to inspect the received frame. Compare the operation, key and payload with the grid entry. The local tape is not the admin projection.
 
 Independently check the broker's current state with the request below. Find the same key in rows. The HTTP projection includes order_key, key, region, status and filled. Use the WebSocket payload for application fields such as site and value.
 
 ShellCopy
 curl -fsS --get http://127.0.0.1:9100/admin/v1/sow \
-  --data-urlencode 'topic=sensors' \
-  --data-urlencode "where=/status = 'ONLINE'" \
+  --data-urlencode 'topic=orders' \
+  --data-urlencode "where=/status = 'WORKING'" \
   --data-urlencode 'limit=25'
 
 The request returns at most 25 matching records. Start with an empty broker for this walkthrough. The console shows Patch and Delete buttons, but this revision wires the test publish handler only. Dispose of the isolated in-memory broker at the end of the exercise.
@@ -16244,7 +16277,7 @@ Turn it on to inspect progress frames alongside data.
 
 SOW filter expression
 Broker subscription
-Try /site = 'hall-a' with Apply. The hall-a and ONLINE chips each replace the whole expression.
+Try /region = 'EMEA' with Apply. The WORKING and EMEA chips each replace the whole expression.
 
 Metrics filter
 Browser, metric names and values
@@ -16274,7 +16307,7 @@ The tape holds up to 400 entries and renders the newest 120 matching rows. The g
 
 Put activity on the tape#
 
-In another terminal at the repository root, run a short synthetic workload against the isolated broker. The simulator sends mutations to sensors. The requested rate is a pacing target.
+In another terminal at the repository root, run a short synthetic workload against the isolated broker. The simulator sends mutations to orders. The requested rate is a pacing target.
 
 ShellCopy
 cargo run --locked -p volts-sim --bin volts-sim -- stream --url ws://127.0.0.1:9000/v1/ws --rate 100 --events 1500
@@ -16349,7 +16382,7 @@ Captured from the Volts web console connected to a local development broker. Sen
 Open screenshots   ↗Run this example ↓Measured performance →
 
 Overview#
-Start with Health, the chosen endpoint and the active topic. These two topics hold 72 sensors and 16 securities. The console is one of seven subscribers. The throughput chart counts messages handled by this browser.
+Start with Health, the chosen endpoint and the active topic. These two topics hold 72 orders and 16 securities. After the seed script exits, the console is the remaining subscriber. The throughput chart counts messages handled by this browser.
 
 01 / 08 Read the session before the chart
 1920 × 1280   ↗
@@ -16363,28 +16396,28 @@ Open Live Stream & SOW, choose the top Pause and select an update. The drawer sh
 Use Copy JSON for a single frame. The client keeps updating its keyed state during the pause. Resume to see the latest rows.
 
 Topics & SOW#
-Choose Topics & SOW and select S-1048. Read the key and site on the left, then check value and threshold in the drawer. The inspector shows the selected row and its stored fields.
+Choose Topics & SOW and select P-1048. Read the key, region and status, then check filled and desk in the drawer. The inspector shows the selected row and its stored fields.
 
 03 / 08 Check the current record
 1920 × 1280   ↗
 The ROWS object here comes from the local keyed view. Use the live tape when you need the sequence or offset of a particular delivery.
 
 SQL Studio#
-In SQL Studio, run the default working-reading query. Its plan shows a topic size of 72 and a limit of 25. In the result table, compare the first row’s key and value amount with the grid.
+In SQL Studio, run the default working-order query. Its plan shows a topic size of 72 and a limit of 25. In the result table, compare the first row’s key, region and status with the grid.
 
 04 / 08 Verify a bounded result
 1920 × 1280   ↗
 LIMIT bounds the rows returned. To understand how the broker found them, inspect the operator in the plan. This example shows PrimaryKeyScan.
 
 Views & Joins#
-Open Views & Joins and inspect the watermarks and stale flag first. Find S-1048 in the joined rows. The security lookup gives sensor-a. Its site and currency put the reading into the LON / GBP group.
+Open Views & Joins and inspect the watermarks and stale flag first. Find P-1048 in the joined rows. The security lookup gives VOD.L. Its desk and currency put the order into the LON / GBP group.
 
 05 / 08 Trace a row to its group
 1920 × 1280   ↗
-The three group counts add up to 72. The London group contains 40 sensors and 6,900,000 units of reading threshold. A separate unused field is not included in that total.
+The three group counts add up to 72. The London group contains 40 orders and sumQty 1,098,000 from the capture fixture. Quantity comes from the integer quantity field, with filled as the fallback.
 
 Subscribers#
-Select Subscribers and find the console subscription. Compare its queue depth, capacity, slow-client policy and dropped count with the other six readers.
+Select Subscribers and find the console subscription. Compare its queue depth, capacity, slow-client policy and dropped count. After the seed script exits, this capture shows that remaining console reader.
 
 06 / 08 Check a slow reader
 1920 × 1280   ↗
@@ -16406,93 +16439,18 @@ The monitor derives the displayed p50 from mean queue delay and p99 from three t
 
 Run the console demonstration#
 
-Use a new, disposable local development broker on ports 9000 and 9100. Run the console on port 8080, select Same-origin proxy and choose sensors. Use the theme button to choose Dark. Leave the default working-reading filter in place.
+Use a new, disposable local development broker on ports 9000 and 9100. Run the console on port 8080, select Same-origin proxy and leave the default orders topic. Use the theme button to choose Dark. Leave the default WORKING filter in place. Recapture with node scripts/capture-console-guide.mjs.
 
-Copy the sample feed into console-demo.mjsJavaScriptCopy
-// Sample data for the Volts console walkthrough. Node.js 24+.
-// Only run on a disposable, empty, local development broker.
-// This creates or updates synthetic keys on sensors and securities.
-import { setTimeout as sleep } from "node:timers/promises";
-const url = "ws://127.0.0.1:9000/v1/ws";
-if (process.argv[2] !== "--local-demo") throw Error("Expected --local-demo");
-const check = await fetch("http://127.0.0.1:9100/admin/v1/monitor");
-if (!check.ok) throw Error("Check local admin listener");
-const state = await check.json();
-if (state.sowTopics?.some(t => t.sowRecords > 0 && ["sensors","securities"].includes(t.topic)))
-  throw Error("Start an empty development broker before using this example");
-const sockets = [];
-const send = (s,m) => s.send(JSON.stringify(m));
-let replies=0, writes=0, failure;
-async function connect(id) {
-  const s = new WebSocket(url,"flux.json.v1");
-  sockets.push(s);
-  await new Promise((ok,bad) => {
-    const timer=setTimeout(()=>bad(Error("Handshake timeout")),5000);
-    s.onopen=()=> send(s,{op:"HELLO",rid:"start",versions:[1],client:id});
-    s.onmessage=e=>{
-      const f=JSON.parse(e.data);
-      if (f.op==="WELCOME") {clearTimeout(timer);ok()}
-      if (f.op==="ACK") replies++;
-      if (f.op==="PING") send(s,{op:"PONG",rid:f.rid});
-      if (["GAP","ERROR","END"].includes(f.op)) failure=Error(JSON.stringify(f));
-    };
-    s.onerror=()=>{failure=Error("Socket failed");bad(failure)};
-  });
-  return s;
-}
-try {
-  const producer=await connect("guide-publisher");
-  const symbols=["sensor-a","sensor-b","BP.L","GSK.L","sensor-c","HSBA.L","BARC.L","ULVR.L",
-                 "sensor-d","BNP.PA","SAN.PA","OR.PA","SAP.DE","DTE.DE","SIE.DE","BMW.DE"];
-  const put=(topic,key,data)=>{
-    if (failure) throw failure;
-    send(producer,{op:"PUBLISH",rid:"p"+(++writes),topic,key,data});
-  };
-  const id=i=>"INS-"+(42+i%16);
-  for(let i=0;i<16;i++) put("securities",id(i),{sensor:symbols[i],price:7250+i*1023});
-  for(const [sid,where] of Object.entries({
-    "all-sensors":"/status = 'ONLINE'", "london":"/site = 'LON'",
-    "paris":"/site = 'PAR'", "frankfurt":"/site = 'FRA'", "site":"/site = 'hall-a'",
-    "positive":"/value > 0"})) {
-    const s=await connect("guide-"+sid);
-    send(s,{op:"SUBSCRIBE",rid:"read",sid,topic:"sensors",where,mode:"snapshot_live"});
-  }
-  const value=Array.from({length:72},(_,i)=>i===0?54000:(i*3700)%32000);
-  function reading(i) {
-    const j=i%16;
-    put("sensors","P-"+(1048+i),{
-      site:"hall-a",status:"ONLINE",value:String(value[i]),
-      site:j<8?"LON":j<12?"PAR":"FRA",currency:j<8?"GBP":"EUR",
-      instrument_id:id(i),sensor:symbols[j],threshold:120000+(i%8)*15000
-    });
-  }
-  for(let i=0;i<72;i++) reading(i);
-  console.log("Seeded 72 sensors and 16 securities. Open the console on topic sensors.");
-  let n=0;
-  for(let tick=0;tick<1000;tick++){
-    const size=3+Math.round(1.7*Math.sin(tick/36)+0.8*Math.sin(tick/11));
-    for(let r=0;r<size;r++){
-      const i=1+((n++*17)%71);
-      value[i]+=100*(1+i%7);
-      reading(i);
-    }
-    await sleep(100);
-  }
-  reading(0);
-  for(let j=0;replies<writes && j<50;j++) await sleep(100);
-  if(failure) throw failure;
-  if(replies!==writes) throw Error("Missing write receipts");
-  console.log(replies+" acknowledgements. S-1048 has 54000 value.");
-  await sleep(15000);
-} finally {
-  for (const s of sockets) s.close();
-}
+The maintained feed is examples/console-demo.mjs. It writes the fixture in examples/console-capture-fixture.json.
+
+ShellCopy
+node examples/console-demo.mjs --local-demo
 
 In the directory where you saved the script, run the following command. It writes synthetic records to sensors and securities. Keep the development instance separate from any broker holding real data.
 ShellCopy
 node console-demo.mjs --local-demo
 
-The script opens six sample subscriptions alongside the console and publishes changing value quantities for about 100 seconds. The reading S-1048 stays at value 54,000 for cross-checks. Refresh the console if the securities topic was created after the selector loaded.
+From the repository root, run node examples/console-demo.mjs --local-demo. The script seeds 72 orders and 16 securities, opens six sample subscriptions and can keep publishing. P-1048 stays at quantity 54,000 for cross-checks. Refresh the console if the securities topic was created after the selector loaded. The capture manifest is website/images/console/capture-manifest.json.
 
 The sample readers disconnect shortly after the last update. Stop the disposable in-memory broker to discard the records. Start a fresh instance before repeating the exercise. For keyboard controls and the single-record example, see Operations Console.
 
@@ -16885,10 +16843,10 @@ Developer documentation for Volts JSON v1 and broker operation.
 How to use the guide#
 Use Ctrl K, ⌘ K or the slash key to search chapters, commands and error messages. Select Print to save the current chapter or the full guide. Each chapter and section has a shareable address. Old hashes such as #why-volts and #lab still open the same chapters.
 
-The system map, playground, filter builder and snapshot exercise run locally in the browser. The console walkthrough contains eight 1920 × 1280 screenshots from an isolated development broker with synthetic sensors. The site never connects to a broker.
+The system map, playground, filter builder and snapshot exercise run locally in the browser. The console walkthrough contains eight 1920 × 1280 screenshots from a scripted loopback session on topic orders. Recapture with node scripts/capture-console-guide.mjs. The site never connects to a broker.
 
 Version and verification#
-Use the guide from the same checkout as your broker. Run git rev-parse HEAD to identify it. The WebSocket subprotocol is flux.json.v1. The binary fixture uses flux.bin.v1.
+Product v0.1.4 is commit 35804e910f5d6f2bbe5021f55c658555806b98e7 with 36 examples and introductory task orders. This guide checkout has 39 examples and introductory task readings. Run git rev-parse HEAD to identify the guide revision. The WebSocket subprotocol is flux.json.v1. The binary fixture uses flux.bin.v1.
 
 The SDK examples come from the programs under examples/. Run ./scripts/test-sdks.sh to exercise the SDKs and the JavaScript walkthrough against temporary brokers. Run node scripts/sync-examples.mjs --check to compare those files with the examples in this guide and its Markdown export.
 
@@ -17207,7 +17165,7 @@ ACK rust-… at 1 (APPLIED)
 UPSERT rust-… at 1 sensorId="rust-…" site="hall-a" status="ONLINE" value="0"
 ~~~
 
-[`examples/rust/first_reading.rs`](https://volts.ethantaubman.com/#examples/rust-readings) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/rust/first_reading.rs)
+[`examples/rust/first_reading.rs`](https://volts.ethantaubman.com/#examples/rust-readings) · [View on GitHub](https://github.com/etaubman/volts/blob/f6931d35e832528b4e7edad4f3925dbae18332e3/examples/rust/first_reading.rs)
 
 ~~~rust
 //! Subscribe from the current head, then correlate a write with its live update.
@@ -17288,7 +17246,7 @@ sensor-a-… revision 7230 at offset 1 (APPLIED)
 sensor-a-… revision 7235 at offset 2 (APPLIED)
 ~~~
 
-[`examples/rust/publish.rs`](https://volts.ethantaubman.com/#examples/rust-publish) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/rust/publish.rs)
+[`examples/rust/publish.rs`](https://volts.ethantaubman.com/#examples/rust-publish) · [View on GitHub](https://github.com/etaubman/volts/blob/f6931d35e832528b4e7edad4f3925dbae18332e3/examples/rust/publish.rs)
 
 ~~~rust
 //! Replace a reading at a stable key and compare the two publish receipts.
@@ -17341,7 +17299,7 @@ sensor-b sequence 2 reached offset 2
 sensor-c sequence 3 reached offset 3
 ~~~
 
-[`examples/rust/pipeline.rs`](https://volts.ethantaubman.com/#examples/rust-pipeline) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/rust/pipeline.rs)
+[`examples/rust/pipeline.rs`](https://volts.ethantaubman.com/#examples/rust-pipeline) · [View on GitHub](https://github.com/etaubman/volts/blob/f6931d35e832528b4e7edad4f3925dbae18332e3/examples/rust/pipeline.rs)
 
 ~~~rust
 //! Submit a bounded group of writes and reconcile each result with its input.
@@ -17407,7 +17365,7 @@ Visible reading-…
 FILTER_EXIT reading-… remains on the topic
 ~~~
 
-[`examples/rust/filter_exit.rs`](https://volts.ethantaubman.com/#examples/rust-filter-exit) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/rust/filter_exit.rs)
+[`examples/rust/filter_exit.rs`](https://volts.ethantaubman.com/#examples/rust-filter-exit) · [View on GitHub](https://github.com/etaubman/volts/blob/f6931d35e832528b4e7edad4f3925dbae18332e3/examples/rust/filter_exit.rs)
 
 ~~~rust
 //! Watch one online sensor enter a view, then leave when it goes offline.
@@ -17476,7 +17434,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 Resumed after 1, recovered reading-… at 2
 ~~~
 
-[`examples/rust/replay.rs`](https://volts.ethantaubman.com/#examples/rust-replay) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/rust/replay.rs)
+[`examples/rust/replay.rs`](https://volts.ethantaubman.com/#examples/rust-replay) · [View on GitHub](https://github.com/etaubman/volts/blob/f6931d35e832528b4e7edad4f3925dbae18332e3/examples/rust/replay.rs)
 
 ~~~rust
 //! Open a new session and recover a change published after a saved offset.
@@ -17546,7 +17504,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 rows 1
 ~~~
 
-[`examples/rust/query.rs`](https://volts.ethantaubman.com/#examples/rust-query) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/rust/query.rs)
+[`examples/rust/query.rs`](https://volts.ethantaubman.com/#examples/rust-query) · [View on GitHub](https://github.com/etaubman/volts/blob/f6931d35e832528b4e7edad4f3925dbae18332e3/examples/rust/query.rs)
 
 ~~~rust
 //! Query sensors with a JSON plan on a negotiated Rust session.
@@ -17602,7 +17560,7 @@ Snapshot TS-… value 0
 Live TS-… value 25 ACK 2
 ~~~
 
-[`examples/typescript/readings.mts`](https://volts.ethantaubman.com/#examples/typescript-readings) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts)
+[`examples/typescript/readings.mts`](https://volts.ethantaubman.com/#examples/typescript-readings) · [View on GitHub](https://github.com/etaubman/volts/blob/f6931d35e832528b4e7edad4f3925dbae18332e3/examples/typescript/readings.mts)
 
 ~~~typescript
 import assert from "node:assert/strict";
@@ -17683,7 +17641,7 @@ sensor-a-… revision 7230 at offset 1 APPLIED
 sensor-a-… revision 7235 at offset 2 APPLIED
 ~~~
 
-[`examples/typescript/publish.mts`](https://volts.ethantaubman.com/#examples/typescript-publish) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/typescript/publish.mts)
+[`examples/typescript/publish.mts`](https://volts.ethantaubman.com/#examples/typescript-publish) · [View on GitHub](https://github.com/etaubman/volts/blob/f6931d35e832528b4e7edad4f3925dbae18332e3/examples/typescript/publish.mts)
 
 ~~~typescript
 // Replace a reading at a stable key and compare the two publish receipts.
@@ -17733,7 +17691,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 Online sensors: sensor-a sensor-d
 ~~~
 
-[`examples/typescript/snapshot.mts`](https://volts.ethantaubman.com/#examples/typescript-snapshot) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/typescript/snapshot.mts)
+[`examples/typescript/snapshot.mts`](https://volts.ethantaubman.com/#examples/typescript-snapshot) · [View on GitHub](https://github.com/etaubman/volts/blob/f6931d35e832528b4e7edad4f3925dbae18332e3/examples/typescript/snapshot.mts)
 
 ~~~typescript
 // Select the two online sensors from a batch of three.
@@ -17794,7 +17752,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 TS-… left the online set FILTER_EXIT
 ~~~
 
-[`examples/typescript/filter_exit.mts`](https://volts.ethantaubman.com/#examples/typescript-filter-exit) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/typescript/filter_exit.mts)
+[`examples/typescript/filter_exit.mts`](https://volts.ethantaubman.com/#examples/typescript-filter-exit) · [View on GitHub](https://github.com/etaubman/volts/blob/f6931d35e832528b4e7edad4f3925dbae18332e3/examples/typescript/filter_exit.mts)
 
 ~~~typescript
 // Observe an offline sensor leaving the online set.
@@ -17859,7 +17817,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 Resumed after 1 recovered TS-… at 2
 ~~~
 
-[`examples/typescript/replay.mts`](https://volts.ethantaubman.com/#examples/typescript-replay) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/typescript/replay.mts)
+[`examples/typescript/replay.mts`](https://volts.ethantaubman.com/#examples/typescript-replay) · [View on GitHub](https://github.com/etaubman/volts/blob/f6931d35e832528b4e7edad4f3925dbae18332e3/examples/typescript/replay.mts)
 
 ~~~typescript
 // Open a new session and recover a change published after a saved offset.
@@ -17928,7 +17886,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 rows 1 cut 1
 ~~~
 
-[`examples/typescript/query.mts`](https://volts.ethantaubman.com/#examples/typescript-query) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/typescript/query.mts)
+[`examples/typescript/query.mts`](https://volts.ethantaubman.com/#examples/typescript-query) · [View on GitHub](https://github.com/etaubman/volts/blob/f6931d35e832528b4e7edad4f3925dbae18332e3/examples/typescript/query.mts)
 
 ~~~typescript
 // Query sensors with the TypeScript fluent builder.
@@ -17970,7 +17928,7 @@ Snapshot PY-… 0
 Live PY-… value 25 ACK 2
 ~~~
 
-[`examples/python/readings.py`](https://volts.ethantaubman.com/#examples/python-readings) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/python/readings.py)
+[`examples/python/readings.py`](https://volts.ethantaubman.com/#examples/python-readings) · [View on GitHub](https://github.com/etaubman/volts/blob/f6931d35e832528b4e7edad4f3925dbae18332e3/examples/python/readings.py)
 
 ~~~python
 """Observe a seeded reading in a snapshot and its next update in the live feed."""
@@ -18038,7 +17996,7 @@ sensor-a-… revision 7230 at offset 1 APPLIED
 sensor-a-… revision 7235 at offset 2 APPLIED
 ~~~
 
-[`examples/python/publish.py`](https://volts.ethantaubman.com/#examples/python-publish) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/python/publish.py)
+[`examples/python/publish.py`](https://volts.ethantaubman.com/#examples/python-publish) · [View on GitHub](https://github.com/etaubman/volts/blob/f6931d35e832528b4e7edad4f3925dbae18332e3/examples/python/publish.py)
 
 ~~~python
 """Replace a reading at a stable key and compare the two publish receipts."""
@@ -18088,7 +18046,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 Online sensors: sensor-a sensor-d
 ~~~
 
-[`examples/python/snapshot.py`](https://volts.ethantaubman.com/#examples/python-snapshot) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/python/snapshot.py)
+[`examples/python/snapshot.py`](https://volts.ethantaubman.com/#examples/python-snapshot) · [View on GitHub](https://github.com/etaubman/volts/blob/f6931d35e832528b4e7edad4f3925dbae18332e3/examples/python/snapshot.py)
 
 ~~~python
 """Select the two online sensors from a batch of three."""
@@ -18142,7 +18100,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 PY-… left the online set FILTER_EXIT
 ~~~
 
-[`examples/python/filter_exit.py`](https://volts.ethantaubman.com/#examples/python-filter-exit) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/python/filter_exit.py)
+[`examples/python/filter_exit.py`](https://volts.ethantaubman.com/#examples/python-filter-exit) · [View on GitHub](https://github.com/etaubman/volts/blob/f6931d35e832528b4e7edad4f3925dbae18332e3/examples/python/filter_exit.py)
 
 ~~~python
 """Observe an offline sensor leaving the online set."""
@@ -18202,7 +18160,7 @@ Panel closed
 Audit received PY-… value 25
 ~~~
 
-[`examples/python/unsubscribe.py`](https://volts.ethantaubman.com/#examples/python-unsubscribe) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/python/unsubscribe.py)
+[`examples/python/unsubscribe.py`](https://volts.ethantaubman.com/#examples/python-unsubscribe) · [View on GitHub](https://github.com/etaubman/volts/blob/f6931d35e832528b4e7edad4f3925dbae18332e3/examples/python/unsubscribe.py)
 
 ~~~python
 """Stop one subscription while another keeps receiving updates."""
@@ -18268,7 +18226,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 rows 1 cut 1
 ~~~
 
-[`examples/python/query.py`](https://volts.ethantaubman.com/#examples/python-query) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/python/query.py)
+[`examples/python/query.py`](https://volts.ethantaubman.com/#examples/python-query) · [View on GitHub](https://github.com/etaubman/volts/blob/f6931d35e832528b4e7edad4f3925dbae18332e3/examples/python/query.py)
 
 ~~~python
 """Query sensors with a JSON plan on a negotiated Python session."""
@@ -18324,7 +18282,7 @@ Live C-… 2
 ACK 2
 ~~~
 
-[`examples/c/readings.c`](https://volts.ethantaubman.com/#examples/c-readings) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/c/readings.c)
+[`examples/c/readings.c`](https://volts.ethantaubman.com/#examples/c-readings) · [View on GitHub](https://github.com/etaubman/volts/blob/f6931d35e832528b4e7edad4f3925dbae18332e3/examples/c/readings.c)
 
 ~~~c
 #include "volts.h"
@@ -18442,7 +18400,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 Config C-… applied at 1
 ~~~
 
-[`examples/c/publish.c`](https://volts.ethantaubman.com/#examples/c-publish) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/c/publish.c)
+[`examples/c/publish.c`](https://volts.ethantaubman.com/#examples/c-publish) · [View on GitHub](https://github.com/etaubman/volts/blob/f6931d35e832528b4e7edad4f3925dbae18332e3/examples/c/publish.c)
 
 ~~~c
 #include "volts.h"
@@ -18521,7 +18479,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 {"count":"2","cut":{"0":"3"},"dseq":"3","epoch":1,"op":"SNAPSHOT_END","sid":"site"}
 ~~~
 
-[`examples/c/snapshot.c`](https://volts.ethantaubman.com/#examples/c-snapshot) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/c/snapshot.c)
+[`examples/c/snapshot.c`](https://volts.ethantaubman.com/#examples/c-snapshot) · [View on GitHub](https://github.com/etaubman/volts/blob/f6931d35e832528b4e7edad4f3925dbae18332e3/examples/c/snapshot.c)
 
 ~~~c
 #include "volts.h"
@@ -18618,7 +18576,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 {"op":"REMOVE","sid":"online","epoch":1,"dseq":"4","p":0,"offset":"2","key":"C-…","reason":"FILTER_EXIT"}
 ~~~
 
-[`examples/c/filter-exit.c`](https://volts.ethantaubman.com/#examples/c-filter-exit) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/c/filter-exit.c)
+[`examples/c/filter-exit.c`](https://volts.ethantaubman.com/#examples/c-filter-exit) · [View on GitHub](https://github.com/etaubman/volts/blob/f6931d35e832528b4e7edad4f3925dbae18332e3/examples/c/filter-exit.c)
 
 ~~~c
 #include "volts.h"
@@ -18720,7 +18678,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 {"count":"1","dseq":"3","epoch":1,"op":"REPLAY_END","sid":"catchup","through":{"0":"2"}}
 ~~~
 
-[`examples/c/replay.c`](https://volts.ethantaubman.com/#examples/c-replay) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/c/replay.c)
+[`examples/c/replay.c`](https://volts.ethantaubman.com/#examples/c-replay) · [View on GitHub](https://github.com/etaubman/volts/blob/f6931d35e832528b4e7edad4f3925dbae18332e3/examples/c/replay.c)
 
 ~~~c
 #include "volts.h"
@@ -18823,7 +18781,7 @@ Live CPP-… 2
 ACK 2
 ~~~
 
-[`examples/cpp/readings.cpp`](https://volts.ethantaubman.com/#examples/cpp-readings) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/cpp/readings.cpp)
+[`examples/cpp/readings.cpp`](https://volts.ethantaubman.com/#examples/cpp-readings) · [View on GitHub](https://github.com/etaubman/volts/blob/f6931d35e832528b4e7edad4f3925dbae18332e3/examples/cpp/readings.cpp)
 
 ~~~cpp
 #include "volts.hpp"
@@ -18910,7 +18868,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 Config CPP-… applied at 1
 ~~~
 
-[`examples/cpp/publish.cpp`](https://volts.ethantaubman.com/#examples/cpp-publish) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/cpp/publish.cpp)
+[`examples/cpp/publish.cpp`](https://volts.ethantaubman.com/#examples/cpp-publish) · [View on GitHub](https://github.com/etaubman/volts/blob/f6931d35e832528b4e7edad4f3925dbae18332e3/examples/cpp/publish.cpp)
 
 ~~~cpp
 #include "volts.hpp"
@@ -18968,7 +18926,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 {"count":"2","cut":{"0":"3"},"dseq":"3","epoch":1,"op":"SNAPSHOT_END","sid":"site"}
 ~~~
 
-[`examples/cpp/snapshot.cpp`](https://volts.ethantaubman.com/#examples/cpp-snapshot) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/cpp/snapshot.cpp)
+[`examples/cpp/snapshot.cpp`](https://volts.ethantaubman.com/#examples/cpp-snapshot) · [View on GitHub](https://github.com/etaubman/volts/blob/f6931d35e832528b4e7edad4f3925dbae18332e3/examples/cpp/snapshot.cpp)
 
 ~~~cpp
 #include "volts.hpp"
@@ -19044,7 +19002,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 {"op":"REMOVE","sid":"online","epoch":1,"dseq":"4","p":0,"offset":"2","key":"CPP-…","reason":"FILTER_EXIT"}
 ~~~
 
-[`examples/cpp/filter-exit.cpp`](https://volts.ethantaubman.com/#examples/cpp-filter-exit) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/cpp/filter-exit.cpp)
+[`examples/cpp/filter-exit.cpp`](https://volts.ethantaubman.com/#examples/cpp-filter-exit) · [View on GitHub](https://github.com/etaubman/volts/blob/f6931d35e832528b4e7edad4f3925dbae18332e3/examples/cpp/filter-exit.cpp)
 
 ~~~cpp
 #include "volts.hpp"
@@ -19125,7 +19083,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 {"count":"1","dseq":"3","epoch":1,"op":"REPLAY_END","sid":"catchup","through":{"0":"2"}}
 ~~~
 
-[`examples/cpp/replay.cpp`](https://volts.ethantaubman.com/#examples/cpp-replay) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/cpp/replay.cpp)
+[`examples/cpp/replay.cpp`](https://volts.ethantaubman.com/#examples/cpp-replay) · [View on GitHub](https://github.com/etaubman/volts/blob/f6931d35e832528b4e7edad4f3925dbae18332e3/examples/cpp/replay.cpp)
 
 ~~~cpp
 #include "volts.hpp"
@@ -19206,7 +19164,7 @@ Snapshot JAVA-… online
 Live JAVA-… value 25 ACK 2
 ~~~
 
-[`examples/java/FirstReading.java`](https://volts.ethantaubman.com/#examples/java-readings) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/java/FirstReading.java)
+[`examples/java/FirstReading.java`](https://volts.ethantaubman.com/#examples/java-readings) · [View on GitHub](https://github.com/etaubman/volts/blob/f6931d35e832528b4e7edad4f3925dbae18332e3/examples/java/FirstReading.java)
 
 ~~~java
 import java.net.URI;
@@ -19291,7 +19249,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 sensor-a-… revision 7120 -> 7125, ACK offsets 1 -> 2
 ~~~
 
-[`examples/java/PublishReading.java`](https://volts.ethantaubman.com/#examples/java-publish) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/java/PublishReading.java)
+[`examples/java/PublishReading.java`](https://volts.ethantaubman.com/#examples/java-publish) · [View on GitHub](https://github.com/etaubman/volts/blob/f6931d35e832528b4e7edad4f3925dbae18332e3/examples/java/PublishReading.java)
 
 ~~~java
 import java.net.URI;
@@ -19338,7 +19296,7 @@ Online sensor …-1
 Online sensor …-3
 ~~~
 
-[`examples/java/SelectReadings.java`](https://volts.ethantaubman.com/#examples/java-snapshot) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/java/SelectReadings.java)
+[`examples/java/SelectReadings.java`](https://volts.ethantaubman.com/#examples/java-snapshot) · [View on GitHub](https://github.com/etaubman/volts/blob/f6931d35e832528b4e7edad4f3925dbae18332e3/examples/java/SelectReadings.java)
 
 ~~~java
 import java.net.URI;
@@ -19402,7 +19360,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 JAVA-… went offline, removed from the online sensors view
 ~~~
 
-[`examples/java/FilterExit.java`](https://volts.ethantaubman.com/#examples/java-filter-exit) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/java/FilterExit.java)
+[`examples/java/FilterExit.java`](https://volts.ethantaubman.com/#examples/java-filter-exit) · [View on GitHub](https://github.com/etaubman/volts/blob/f6931d35e832528b4e7edad4f3925dbae18332e3/examples/java/FilterExit.java)
 
 ~~~java
 import java.net.URI;
@@ -19462,7 +19420,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 Panel stopped, audit received JAVA-…
 ~~~
 
-[`examples/java/Unsubscribe.java`](https://volts.ethantaubman.com/#examples/java-unsubscribe) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/java/Unsubscribe.java)
+[`examples/java/Unsubscribe.java`](https://volts.ethantaubman.com/#examples/java-unsubscribe) · [View on GitHub](https://github.com/etaubman/volts/blob/f6931d35e832528b4e7edad4f3925dbae18332e3/examples/java/Unsubscribe.java)
 
 ~~~java
 import java.net.URI;
@@ -19522,7 +19480,7 @@ Snapshot CS-… online
 Live CS-… value 25 ACK 2
 ~~~
 
-[`examples/csharp/Program.cs`](https://volts.ethantaubman.com/#examples/csharp-readings) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/csharp/Program.cs)
+[`examples/csharp/Program.cs`](https://volts.ethantaubman.com/#examples/csharp-readings) · [View on GitHub](https://github.com/etaubman/volts/blob/f6931d35e832528b4e7edad4f3925dbae18332e3/examples/csharp/Program.cs)
 
 ~~~csharp
 using Volts;
@@ -19594,7 +19552,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 sensor-a-… revision 7120 -> 7125, ACK offsets 1 -> 2
 ~~~
 
-[`examples/csharp/PublishReading.cs`](https://volts.ethantaubman.com/#examples/csharp-publish) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/csharp/PublishReading.cs)
+[`examples/csharp/PublishReading.cs`](https://volts.ethantaubman.com/#examples/csharp-publish) · [View on GitHub](https://github.com/etaubman/volts/blob/f6931d35e832528b4e7edad4f3925dbae18332e3/examples/csharp/PublishReading.cs)
 
 ~~~csharp
 using Volts;
@@ -19633,7 +19591,7 @@ Online sensor …-1
 Online sensor …-3
 ~~~
 
-[`examples/csharp/SelectReadings.cs`](https://volts.ethantaubman.com/#examples/csharp-snapshot) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/csharp/SelectReadings.cs)
+[`examples/csharp/SelectReadings.cs`](https://volts.ethantaubman.com/#examples/csharp-snapshot) · [View on GitHub](https://github.com/etaubman/volts/blob/f6931d35e832528b4e7edad4f3925dbae18332e3/examples/csharp/SelectReadings.cs)
 
 ~~~csharp
 using Volts;
@@ -19690,7 +19648,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 CS-… went offline, removed from the online sensors view
 ~~~
 
-[`examples/csharp/FilterExit.cs`](https://volts.ethantaubman.com/#examples/csharp-filter-exit) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/csharp/FilterExit.cs)
+[`examples/csharp/FilterExit.cs`](https://volts.ethantaubman.com/#examples/csharp-filter-exit) · [View on GitHub](https://github.com/etaubman/volts/blob/f6931d35e832528b4e7edad4f3925dbae18332e3/examples/csharp/FilterExit.cs)
 
 ~~~csharp
 using Volts;
@@ -19744,7 +19702,7 @@ Sample output with abbreviated keys and frames on a fresh broker
 Panel stopped, audit received CS-…
 ~~~
 
-[`examples/csharp/Unsubscribe.cs`](https://volts.ethantaubman.com/#examples/csharp-unsubscribe) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/csharp/Unsubscribe.cs)
+[`examples/csharp/Unsubscribe.cs`](https://volts.ethantaubman.com/#examples/csharp-unsubscribe) · [View on GitHub](https://github.com/etaubman/volts/blob/f6931d35e832528b4e7edad4f3925dbae18332e3/examples/csharp/Unsubscribe.cs)
 
 ~~~csharp
 using Volts;
@@ -19797,7 +19755,7 @@ Left the online set FILTER_EXIT
 Unsubscribed. The offline sensor remains on the topic.
 ~~~
 
-[`examples/javascript/first-reading.mjs`](https://volts.ethantaubman.com/#examples/javascript-readings) · [View on GitHub](https://github.com/etaubman/volts/blob/main/examples/javascript/first-reading.mjs)
+[`examples/javascript/first-reading.mjs`](https://volts.ethantaubman.com/#examples/javascript-readings) · [View on GitHub](https://github.com/etaubman/volts/blob/f6931d35e832528b4e7edad4f3925dbae18332e3/examples/javascript/first-reading.mjs)
 
 ~~~javascript
 // Node.js 24+ with no packages. Use a disposable development broker.

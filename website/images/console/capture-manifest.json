@@ -1,0 +1,60 @@
+{
+  "viewport": {
+    "width": 1920,
+    "height": 1280
+  },
+  "topic": "orders",
+  "filter": "/region = 'EMEA' AND /status = 'WORKING'",
+  "selectedKey": "P-1048",
+  "sowRows": 72,
+  "grouped": [
+    {
+      "avgQty": 25750,
+      "count": 16,
+      "currency": "EUR",
+      "desk": "FRA",
+      "maxQty": 35500,
+      "minQty": 16000,
+      "sumQty": 412000
+    },
+    {
+      "avgQty": 27450,
+      "count": 40,
+      "currency": "GBP",
+      "desk": "LON",
+      "maxQty": 54000,
+      "minQty": 10300,
+      "sumQty": 1098000
+    },
+    {
+      "avgQty": 20950,
+      "count": 16,
+      "currency": "EUR",
+      "desk": "PAR",
+      "maxQty": 41200,
+      "minQty": 10900,
+      "sumQty": 335200
+    }
+  ],
+  "selected": {
+    "key": "P-1048",
+    "region": "EMEA",
+    "status": "WORKING",
+    "desk": "LON",
+    "currency": "GBP",
+    "instrument_id": "INS-42",
+    "quantity": 54000,
+    "filled": 54000,
+    "symbol": "VOD.L"
+  },
+  "files": [
+    "volts-overview.png",
+    "volts-stream.png",
+    "volts-state.png",
+    "volts-sql.png",
+    "volts-joins.png",
+    "volts-subscribers.png",
+    "volts-metrics.png",
+    "volts-health.png"
+  ]
+}

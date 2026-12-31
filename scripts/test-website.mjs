@@ -211,7 +211,8 @@ try {
       continue;
     }
     if (/^https:\/\/github\.com\/etaubman\/volts\/(releases\/tag\/v0\.1\.[34]|pull\/\d+|issues\/\d+|commit\/[0-9a-f]+)$/.test(path)) continue;
-    const prefix = path.startsWith(base) ? base : repo + "/blob/main/";
+    const shaPrefix = path.match(/^https:\/\/github\.com\/etaubman\/volts\/blob\/[0-9a-f]{40}\//);
+    const prefix = path.startsWith(base) ? base : (shaPrefix ? shaPrefix[0] : repo + "/blob/main/");
     assert.ok(path.startsWith(prefix), path);
     const dir = prefix === base ? root : new URL("../", root);
     const file = new URL(path.slice(prefix.length), dir);
@@ -290,8 +291,9 @@ try {
       const notes = await active.locator(".example-notes li").count();
       assert.ok(notes >= 2 && notes <= 4);
       const github = active.locator("a.source-link");
+      const revision = spawnSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).stdout.trim();
       assert.equal(await github.getAttribute("href"),
-        `https://github.com/etaubman/volts/blob/main/examples/${language.id}/${task.file}`);
+        `https://github.com/etaubman/volts/blob/${revision}/examples/${language.id}/${task.file}`);
       assert.equal(await github.getAttribute("rel"), "noopener noreferrer");
       assert.equal(await github.getAttribute("target"), "_blank");
       assert.ok(await active.locator("pre code span").count() > 0);

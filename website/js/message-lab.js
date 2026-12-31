@@ -56,7 +56,7 @@
     const compact = JSON.stringify(f, null, 2).replace(/\[\s+(\d+)\s+\]/g, '[$1]').replace(/\{\s+"0": "1"\s+\}/g, '{"0": "1"}');
     code.innerHTML = compact.replace(/"([^"]+)"(\s*:)?/g, (m, word, colon) => colon ? m : `<span>"${word}"</span>`)
       .replace(/,\n  (?="(?:rid|epoch|dseq|sid|p|offset|version|prev|key|topic|delta|generation|mode|partitions|level|achieved|heartbeatSecs|role|count|cut|client|versions|sessionId)")/g, ', ')
-      .replace(/,\n    (?="(?:site|temp|sensor|sensorId)")/g, ', ');
+      .replace(/,\n    (?="(?:site|temp|sensor|orderId|region|status|filled)")/g, ', ');
     code.scrollTop = 0;
   }
 
@@ -74,8 +74,9 @@
         key,
         version: String(Number(broker?.version || 0) + 1),
         data: {
+          ...(broker?.data || {}),
           ...m.data,
-          sensorId: key
+          orderId: key
         }
       };
       // This stage contains one ROWS frame followed by SNAPSHOT_END. No

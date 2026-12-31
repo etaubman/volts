@@ -1,12 +1,14 @@
 // Build the three views of the same examples the broker launcher runs.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 
 const root = new URL("../", import.meta.url);
 const read = (path) => readFile(new URL(path, root), "utf8");
 const catalog = JSON.parse(await read("examples/catalog.json"));
 const site = "https://volts.ethantaubman.com/";
-const github = "https://github.com/etaubman/volts/blob/main/";
+const revision = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+const github = `https://github.com/etaubman/volts/blob/${revision}/`;
 const html = (s) => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;")
   .replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 const code = (label, text, path) => {
