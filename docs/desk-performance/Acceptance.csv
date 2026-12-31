@@ -1,0 +1,10 @@
+case_id,phase,stimulus,required_result,state,observed,evidence
+P00-AC1,P00,Run identical builds against one another with the same seeded trace,"Exact per-topic state, ACK levels and full membership histories agree. No result is silently omitted.",PASS,Two copies of debug broker 408a6899 agreed on the seeded events trace.,docs/desk-performance/evidence/identical-builds.json
+P00-AC2,P00,Inspect one forced under-driven trial,Report fails the requested rate even if every transmitted event arrived.,PASS,100-user 5s full-rate trial: fillsAck 100000 equals fillsSent and 20000*5; fillsIngress 4317; rate gate failed.,docs/desk-performance/evidence/underdriven.json
+P00-AC3,P00,Compare T1 with T6 session counts,The report distinguishes authenticated 500-socket operation from the clamped mesh and flags missing browser measurements.,PASS,T1 official run opened 500 authenticated sockets. T6 clamps 25-40. Browser measurements missing.,docs/desk-performance/evidence/session-counts.json
+P01-AC1,P01,Connect all existing clients to disabled and enabled-idle modes,"No unoffered operation, altered ACK or new active processing path.",NOT RUN,,
+P01-AC2,P01,Send an explicit new-mode request without positive negotiation,"Rejected before applying the requested semantics, with a documented error and no hidden fallback.",NOT RUN,,
+P01-AC3,P01,Cancel at every sampled stage,Trace accounting distinguishes incomplete samples and never associates a reused rid with another connection.,NOT RUN,,
+P02-AC1,P02,Swap one expected ID for a duplicate and corrupt one rank with unchanged key set,Both corruptions fail the new oracle.,NOT RUN,,
+P02-AC2,P02,Freeze one live screen with valid old rows while quotes advance,Staleness rises under all-sample measurement even if the old changed-only metric sees no samples.,NOT RUN,,
+P02-AC3,P02,Throttle one socket indefinitely below protected arrival,Healthy peers reconcile. The stalled peer exhibits explicit bounded lag or recovery behavior and the trial cannot claim continuous full delivery.,NOT RUN,,
