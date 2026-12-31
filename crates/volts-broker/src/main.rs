@@ -91,6 +91,21 @@ struct Cli {
     /// Allow local transactions and atomic WAL shipping to upgraded durable replicas.
     #[arg(long)]
     transactions: bool,
+    /// Offer independent-topic publish after explicit negotiation. Off by default.
+    #[arg(long)]
+    multi_topic_publish: bool,
+    /// Offer event-driven DX wakeups. Off by default.
+    #[arg(long)]
+    dx_commit_wake: bool,
+    /// Offer latest-state viewport batches. Requires --dx-commit-wake. Off by default.
+    #[arg(long)]
+    dx_view_batches: bool,
+    /// Offer shared live query plans. Requires --dx-commit-wake. Off by default.
+    #[arg(long)]
+    dx_share_plans: bool,
+    /// Compare shared plans without serving shared output. Requires --dx-share-plans. Off by default.
+    #[arg(long)]
+    dx_plan_shadow: bool,
     /// Read operator-declared named queues and their quotas from this JSON file.
     #[arg(long, value_name = "FILE")]
     work_queues: Option<std::path::PathBuf>,
@@ -265,6 +280,11 @@ async fn main() -> anyhow::Result<()> {
     // failures before exposing the service.
     config.exact_history = cli.exact_history;
     config.transactions = cli.transactions;
+    config.desk_performance.multi_topic_publish = cli.multi_topic_publish;
+    config.desk_performance.dx_commit_wake = cli.dx_commit_wake;
+    config.desk_performance.dx_view_batches = cli.dx_view_batches;
+    config.desk_performance.dx_share_plans = cli.dx_share_plans;
+    config.desk_performance.dx_plan_shadow = cli.dx_plan_shadow;
     for path in cli.topic_manifest {
         use std::io::Read;
         let mut data = Vec::new();

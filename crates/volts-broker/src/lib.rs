@@ -34,6 +34,7 @@ mod config;
 mod conflation;
 mod defaults;
 pub mod demo;
+pub mod desk_performance;
 mod disk_stats_cache;
 mod doc;
 mod durable_lane;
@@ -96,6 +97,7 @@ pub use checkpoint_policy::CheckpointPolicy;
 pub use cluster::{acquire_data_dir_lock, ClusterConfig, ClusterLeadership, LeaderRecord};
 pub use config::BrokerConfig;
 pub use demo::DemoConfig;
+pub use desk_performance::DeskPerformanceConfig;
 pub use disk_stats_cache::{DiskStatsCache, DiskStatsSnapshot};
 pub use engine::{
     Bookmark, ConflationOptions, Engine, PendingFrame, ReplayCursor, ReplayPage, SharedEngine,

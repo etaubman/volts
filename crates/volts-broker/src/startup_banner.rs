@@ -27,6 +27,9 @@ pub fn validate_startup(config: &BrokerConfig) -> Result<(), Vec<String>> {
     if config.ws_bind == config.admin_bind {
         errs.push("ws_bind and admin_bind must use different addresses".into());
     }
+    if let Err(why) = config.desk_performance.validate() {
+        errs.push(why);
+    }
     if let Some(ref dir) = config.data_dir {
         validate_data_dir(dir, &mut errs);
     }
