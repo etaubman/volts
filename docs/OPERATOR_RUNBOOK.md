@@ -26,7 +26,7 @@ cargo run --locked -p volts-broker --release -- --demo --demo-seed 9001
 
 ### What gets seeded
 
-Inspect `td.orders` first. The demo also seeds quotes, executions, control records, `stack.health` and [AI state topics](AI_SOW_TOPICS.md). SDK examples write to the separate `orders` topic.
+Inspect `td.orders` first. The demo also seeds quotes, executions, control records, `stack.health` and AI state topics. SDK examples write to the separate `orders` topic.
 
 ### Docker compose (broker + sim + console)
 

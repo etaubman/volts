@@ -1,6 +1,6 @@
 # Wave 6 — live AI integration with Volts
 
-Brief contract for operators and integrators. Full catalog: [`AI_SOW_TOPICS.md`](AI_SOW_TOPICS.md).
+Brief contract for operators and integrators. The Wave 6 channels below are the live AI topic catalog for this checkout.
 
 ## New telemetry channels (`volts_agent::wave6`)
 

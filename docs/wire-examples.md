@@ -166,7 +166,7 @@ Each `PUBLISH` updates the keyed row and drives delivery to matching subscriptio
 
 Merge a delta `UPSERT` into the current row only when its version matches `prev`. Request a fresh snapshot if the base is missing or stale. If a delta would skip past a change still held for a slow consumer, the broker disconnects with `SLOW_CLIENT` (`DeltaResync`) so the client can rebuild from its last processed state.
 
-### Protected Trader Desktop topics
+### Protected desk topics
 
 Topics `td.orders`, `td.executions`, `td.control`, and `td.control_ack` use `disconnect` with a backlog of at least 4,096. The broker rejects lossy overrides and conflation windows with `BAD_SCHEMA`. Save a recovery point so the client can replay after a disconnect.
 
@@ -250,4 +250,4 @@ See the [admin routes and authentication](protocol.md#admin-http-default-1270019
 - Starter conformance · [`spec/v1/wire-conformance.md`](../spec/v1/wire-conformance.md)
 - Error codes · [`spec/v1/errors.json`](../spec/v1/errors.json)
 - Message schema · [`spec/v1/message.schema.json`](../spec/v1/message.schema.json)
-- AI / desk SOW catalogs · [`AI_SOW_TOPICS.md`](AI_SOW_TOPICS.md)
+- AI / desk SOW catalogs · [`WAVE6_AI_WIRING.md`](WAVE6_AI_WIRING.md)

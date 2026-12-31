@@ -1,4 +1,4 @@
-//! Trader Desktop Backend Monitor snapshot: counters, latency estimates, SOW stats, safety.
+//! Backend Monitor snapshot: counters, latency estimates, SOW stats, safety.
 
 use serde::Serialize;
 use serde_json::{json, Value};

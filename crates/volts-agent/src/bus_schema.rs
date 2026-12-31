@@ -1,4 +1,4 @@
-//! Canonical Agent-Bus topic schema shared by the AI Agent Fleet and Trader Desktop.
+//! Canonical Agent-Bus topic schema shared by the AI agent bus and desktop consumers.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

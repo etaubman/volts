@@ -1,4 +1,4 @@
-//! Deterministic cold-start showcase rows for Trader Desktop + Agent Fleet SOW topics.
+//! Deterministic cold-start showcase rows for demo desk and agent SOW topics.
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -160,7 +160,7 @@ pub async fn seed_showcase_snapshot(
         json!({
             "region": "DEMO",
             "status": "WORKING",
-            "component": "execution-stack",
+            "component": "volts-broker",
             "healthy": true,
             "seed": seed,
         }),

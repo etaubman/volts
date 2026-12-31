@@ -45,7 +45,7 @@ pub struct CopilotReadModelInput<'a> {
     pub max_activity: usize,
 }
 
-/// Build a single JSON snapshot for Trader Desktop copilot and Backend Monitor.
+/// Build a single JSON snapshot for operations copilot and Backend Monitor.
 pub fn build_copilot_read_model(input: CopilotReadModelInput<'_>) -> CopilotReadModel {
     let alerts_q = CopilotQueryPreset::ActiveRiskAlerts.build(input.generated_at_ms, None);
     let proposals_q = CopilotQueryPreset::PendingProposals.build(input.generated_at_ms, None);
