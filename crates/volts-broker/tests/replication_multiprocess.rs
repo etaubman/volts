@@ -71,8 +71,9 @@ impl Broker {
             ws_port,
             admin_port,
         };
-        wait_for(Duration::from_secs(10), "admin up", || {
+        wait_for(Duration::from_secs(10), "admin and WS up", || {
             http_json(broker.admin_port, "GET", "/admin/v1/replication").is_ok()
+                && TcpStream::connect(("127.0.0.1", broker.ws_port)).is_ok()
         });
         broker
     }
@@ -462,8 +463,18 @@ async fn paired_order(url: &str, sequence: u64) -> Value {
         "producerSeq":sequence.to_string(),"txnId":format!("pair-{sequence}"),"receipt":"local-durable",
         "entries":[{"kind":"put","key":"left","data":{"qty":sequence}},
                    {"kind":"put","key":"right","data":{"qty":sequence*2}}]});
-    write.send(Message::Text(tx.to_string())).await.unwrap();
-    let receipt = read_json(&mut read).await;
+    // A concurrent WAL sync can reject admission. Retry only explicit backpressure
+    // with the identical producer sequence and body, preserving duplicate checks.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let receipt = loop {
+        write.send(Message::Text(tx.to_string())).await.unwrap();
+        let reply = read_json(&mut read).await;
+        if reply["op"] != "ERROR" || reply["code"] != "BUSY" || reply["retryable"] != true {
+            break reply;
+        }
+        assert!(Instant::now() < deadline, "transaction still busy: {reply}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
     assert_eq!(receipt["outcome"], "applied", "{receipt}");
     assert_eq!(receipt["achieved"], "DURABLE");
     receipt

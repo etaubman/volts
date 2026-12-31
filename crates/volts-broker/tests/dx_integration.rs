@@ -2830,9 +2830,17 @@ async fn transaction_client(url: &str) -> Ws {
 async fn transaction_abort_commit_and_retry() {
     let dir = tempfile::tempdir().unwrap();
     let (_runtime, url) = transaction_broker(dir.path()).await;
+    // APPLIED can arrive during the journal sync. Finish the seed writes before
+    // testing transaction decisions so admission cannot race the previous flush.
+    let (mut setup, _) = connect(&url, vec!["dx_extensions_v1", "strict_receipt"]).await;
+    for (key, qty) in [("A", 100), ("B", 200)] {
+        let publish = json!({"op":"PUBLISH","rid":key,"topic":"orders","key":key,
+            "receipt":"DURABLE","data":{"qty":qty,"status":"WORKING"}});
+        let ack = call(&mut setup, publish).await;
+        assert_eq!(ack["achieved"], "DURABLE", "{ack}");
+    }
+    setup.close(None).await.unwrap();
     let mut writer = transaction_client(&url).await;
-    seed(&mut writer, "A", 100).await;
-    seed(&mut writer, "B", 200).await;
     let mut watcher = transaction_client(&url).await;
     let mut feed = transaction_client(&url).await;
     let listen =
