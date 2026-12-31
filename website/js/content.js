@@ -255,11 +255,6 @@ window.VOLTS_CONTENT = {
           "terminal",
           "Performance"
       ],
-      "roadmap": [
-          "Operations",
-          "terminal",
-          "Roadmap"
-      ],
       "changelog": [
           "Operations",
           "terminal",
@@ -269,6 +264,11 @@ window.VOLTS_CONTENT = {
           "Operations",
           "terminal",
           "About this guide"
+      ],
+      "roadmap": [
+          "Roadmap",
+          "terminal",
+          "Roadmap"
       ]
   },
   "globalNav": {
@@ -277,7 +277,8 @@ window.VOLTS_CONTENT = {
       "Use cases": "use-cases",
       "API reference": "api",
       "Architecture": "architecture",
-      "Operations": "operations"
+      "Operations": "operations",
+      "Roadmap": "roadmap"
   },
   "aliases": {
       "first-order": "first-reading",
@@ -289,7 +290,21 @@ window.VOLTS_CONTENT = {
       "examples/cpp-orders": "examples/cpp-readings",
       "examples/java-orders": "examples/java-readings",
       "examples/csharp-orders": "examples/csharp-readings",
-      "examples/javascript-orders": "examples/javascript-readings"
+      "examples/javascript-orders": "examples/javascript-readings",
+      "roadmap/roadmap-packages": "roadmap/overview",
+      "roadmap/roadmap-desk-performance": "roadmap/desk-foundation",
+      "roadmap/roadmap-enhancements": "roadmap/perf-baseline",
+      "roadmap/roadmap-cadence": "roadmap",
+      "roadmap/roadmap-shipped": "changelog",
+      "roadmap/roadmap-v010": "changelog",
+      "roadmap/roadmap-v011": "changelog",
+      "roadmap/roadmap-v012": "changelog",
+      "roadmap/roadmap-v013": "changelog",
+      "roadmap/roadmap-v014": "changelog",
+      "roadmap/roadmap-upcoming": "roadmap",
+      "roadmap/roadmap-v015": "roadmap",
+      "roadmap/roadmap-v016": "roadmap",
+      "roadmap/roadmap-v020": "performance"
   },
   "fixture": [{
       "key": "S-1048",

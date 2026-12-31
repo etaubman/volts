@@ -16,6 +16,15 @@ if (drift.status !== 0) {
   process.exit(drift.status ?? 1);
 }
 console.log(drift.stdout.trim());
+const roadmapCheck = spawnSync(process.execPath, ["scripts/check-roadmap.mjs"], {
+  cwd: fileURLToPath(new URL("..", import.meta.url)),
+  encoding: "utf8",
+});
+if (roadmapCheck.status !== 0) {
+  console.error(roadmapCheck.stdout, roadmapCheck.stderr);
+  process.exit(roadmapCheck.status ?? 1);
+}
+console.log(roadmapCheck.stdout.trim());
 
 const require = createRequire(new URL("../apps/console/package.json", import.meta.url));
 const { chromium } = require("playwright");
@@ -649,53 +658,61 @@ try {
     "benchmark catalog table wrapper should stay inside the column at 402px",
   );
   await page.goto(base + "#roadmap/roadmap-packages");
-  await page.locator("#roadmap-packages-status").waitFor();
-  const packageRows = await page.locator("#roadmap-packages-status tbody tr").evaluateAll((rows) =>
+  await page.locator("#roadmap-overview").waitFor();
+  assert.equal(await page.evaluate(() => location.hash), "#roadmap/overview");
+  const overviewRows = await page.locator("#roadmap-overview tbody tr").evaluateAll((rows) =>
     rows.map((row) => [...row.querySelectorAll("td")].map((cell) => cell.textContent.trim())),
   );
-  assert.deepEqual(
-    packageRows.map((row) => row[1]),
-    [
-      "Desk Performance P00–P18, tracks A–D",
-      "Enhancements 05–15 P19–P56, including SBE S00–S16 and protobuf under E05",
-    ],
-    "combined plan must list Desk Performance before Enhancements 05-15",
-  );
-  assert.equal(packageRows[0][2], "in progress");
-  assert.equal(packageRows[1][2], "planned");
-  const deskPhases = await page.locator("#roadmap-desk-plan tbody tr").evaluateAll((rows) =>
-    rows.map((row) => row.querySelectorAll("td")[1].textContent.trim()),
-  );
-  assert.deepEqual(deskPhases.slice(0, 3), ["P00", "P01", "P02"]);
-  assert.equal(deskPhases.at(-1), "P18");
-  const enhancementPhases = await page.locator("#roadmap-enhancements-plan tbody tr").evaluateAll((rows) =>
-    rows.map((row) => [...row.querySelectorAll("td")].map((cell) => cell.textContent.trim())),
-  );
-  assert.equal(enhancementPhases[0][1], "P19");
-  assert.ok(enhancementPhases.some((row) => row[1] === "S00"));
-  assert.ok(enhancementPhases.some((row) => row[1] === "S16"));
-  assert.ok(enhancementPhases.some((row) => row[3].includes("Protobuf adapter")));
-  assert.equal(enhancementPhases.at(-1)[1], "P56");
-  assert.equal(
-    await page.locator("#page-roadmap").innerText().then((text) => /Native SBE profile|Protocol Buffers profile/.test(text)),
-    false,
-    "standalone SBE and Protocol Buffers package rows must not remain",
-  );
-  await page.goto(base + "#roadmap/roadmap-v014");
-  await page.locator("#roadmap-v014-results").waitFor();
+  assert.equal(overviewRows.length, 36);
+  assert.equal(overviewRows[0][0], "Multi-topic publish batching");
+  assert.equal(overviewRows[3][0], "Shared live queries");
+  assert.equal(overviewRows[4][0], "SBE and pluggable codecs");
+  assert.equal(overviewRows[14][0], "Hardware-aware profiles");
+  assert.equal(overviewRows[15][0], "VOLTS Connect platform");
+  assert.equal(overviewRows[15][4], "In progress");
+  assert.equal(overviewRows[16][0], "Apache Kafka · both");
+  assert.equal(overviewRows.at(-1)[0], "IBM MQ · both");
+  assert.ok(overviewRows.every((row) => ["Planned", "In progress", "Blocked", "Shipped, behind flag", "Default"].includes(row[4])));
+  assert.equal(await page.locator("#roadmap-desk-foundation tbody tr").count(), 3);
+  assert.equal(await page.locator("#roadmap-desk-foundation tbody tr").nth(0).locator("td").nth(3).innerText(), "In progress");
+  assert.equal(await page.locator("#roadmap-desk-foundation tbody tr").nth(1).locator("td").nth(3).innerText(), "In progress");
+  assert.match(await page.locator("#roadmap-desk-foundation tbody tr").nth(0).innerText(), /#272/);
+  assert.equal(await page.locator("#connect-platform-phases tbody tr").nth(0).locator("td").nth(3).innerText(), "In progress");
+  assert.match(await page.locator("#e05").innerText(), /SBE and pluggable codecs/);
+  assert.match(await page.locator("#page-roadmap").innerText(), /codec_registry/);
+  assert.match(await page.locator("#page-roadmap").innerText(), /Protobuf is a later adapter/);
+  assert.match(await page.locator("#page-roadmap").innerText(), /Not yet measured/);
+  assert.equal(await page.locator("#page-roadmap svg[role=img]").count(), 1);
+  assert.ok(await page.locator("#page-roadmap .roadmap-sequence li").count() >= 5);
+  await page.selectOption("#roadmap-track", "desk");
+  assert.equal(await page.locator("#roadmap-overview tbody tr:not([hidden])").count(), 4);
+  await page.selectOption("#roadmap-track", "all");
+  await page.selectOption("#roadmap-status", "In progress");
+  assert.equal(await page.locator("#roadmap-overview tbody tr:not([hidden])").count(), 1);
+  await page.selectOption("#roadmap-status", "all");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(base + "#roadmap");
+  await page.locator("#roadmap-overview").waitFor();
   assert.ok(
-    await page.locator("#roadmap-v014-results").evaluate((table) => {
+    await page.locator("#roadmap-overview").evaluate((table) => {
       const wrap = table.closest(".tablewrap");
       const article = table.closest("article").getBoundingClientRect();
       const wrapRect = wrap.getBoundingClientRect();
       return wrapRect.left >= article.left - 1 && wrapRect.right <= article.right + 1;
     }),
-    "v0.1.4 roadmap table wrapper should stay inside the column at 402px",
+    "roadmap overview table wrapper should stay inside the column at 390px",
   );
+  await page.goto(base + "#roadmap/roadmap-v014");
+  await page.locator("#page-changelog").waitFor();
+  assert.equal(await page.evaluate(() => document.body.dataset.page), "changelog");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(base + "#roadmap");
+  await page.locator('.globalnav a[data-global-nav="roadmap"][aria-current=page]').waitFor();
+  await page.setViewportSize({ width: 402, height: 874 });
   await openChapter("home");
   await page.click(".mobilemenu");
   assert.equal(await page.getAttribute(".mobilemenu", "aria-expanded"), "true");
-  assert.equal(await page.locator("body.menu-open .globalnav a").count(), 6);
+  assert.equal(await page.locator("body.menu-open .globalnav a").count(), 7);
   await page.keyboard.press("Escape");
   await openChapter("quickstart");
   await page.click(".mobilemenu");
