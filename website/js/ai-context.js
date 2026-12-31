@@ -6,9 +6,9 @@
   const BASE = 'https://volts.ethantaubman.com/';
   const FULL = BASE + 'llms-full.txt';
   const INDEX = BASE + 'llms.txt';
-  const PROMPT = 'Read the Volts User Guide at ' + FULL + ' (a Markdown export of ' + BASE + '). ' +
-    'Use it as your reference for Volts, including its commands, message formats, configuration and operations guidance. ' +
-    'Then help me get started: ask what I want to build or operate, and base your steps, commands and examples on the guide.';
+  const PROMPT = 'Read the Volts developer guide at ' + FULL + ' (a Markdown export of ' + BASE + '). ' +
+    'Use it as the reference for Volts commands, message formats, configuration, durability and operations. ' +
+    'Ask what I need to run or integrate, then give steps, commands and examples from the guide. Mark opt-in or unqualified features as such.';
 
   const dialog = document.getElementById('ai-dialog');
   if (!dialog) return;

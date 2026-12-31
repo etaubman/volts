@@ -32,9 +32,11 @@
 }
 .product-kicker { letter-spacing:.09em; text-transform:uppercase; display:flex; align-items:center; gap:10px; margin:0 0 22px }
 .product-kicker span { height:2px; width:26px; background:var(--mint) }
-.product-home h1 { font:600 clamp(42px,4.25vw,62px)/1.04 var(--head); letter-spacing:-.044em; text-wrap:balance }
+.product-home h1 { font:600 clamp(32px,3.4vw,48px)/1.08 var(--head); letter-spacing:-.036em; text-wrap:balance }
+.product-home .codebox { margin:18px 0 10px; max-width:100% }
+.home-run-note { margin:0 0 16px; color:var(--body); font-size:14px; max-width:52ch }
 .product-home h1 span { color:var(--mint) }
-.product-lead { margin:23px 0; color:var(--body); font-size:clamp(16px,1.4vw,19px); max-width:46ch }
+.product-lead { margin:23px 0; color:var(--body); font-size:clamp(16px,1.4vw,19px); max-width:54ch }
 .product-actions { display:flex; gap:12px; flex-wrap:wrap; margin:26px 0 16px }
 .product-actions .btn { padding:12px 18px; min-height:44px; justify-content:center; font-size:15px; font-weight:600; border-radius:7px; gap:12px }
 .intro-map,.home-why-volts a,.bench-label a,.flow-foot a,.recipe-start a { color:var(--mint); font-size:14px; text-decoration:none; font-weight:500 }

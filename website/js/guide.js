@@ -269,10 +269,15 @@
       guarantees: 'architecture',
       performance: 'performance',
       roadmap: 'roadmap',
-      quickstart: 'documentation',
-      'first-order': 'documentation',
-      concepts: 'documentation',
-      lab: 'playground'
+      quickstart: 'quickstart',
+      'first-order': 'quickstart',
+      concepts: 'quickstart',
+      lab: 'playground',
+      wire: 'documentation',
+      http: 'documentation',
+      errors: 'documentation',
+      tools: 'documentation',
+      about: 'documentation'
     };
     all('a[data-global-nav]').forEach(a => {
       const match = (globalFor[k] || 'documentation') === a.dataset.globalNav;
@@ -280,7 +285,7 @@
       else a.removeAttribute('aria-current');
     });
     syncMenuGroups(k);
-    document.title = k === 'home' ? 'Volts · User guide' : $('h1', section).textContent + ' · Volts';
+    document.title = k === 'home' ? 'Volts · Developer guide' : $('h1', section).textContent + ' · Volts';
     if (k === 'examples') showExample(fragment);
     else all('.nav-examples a').forEach(a => a.removeAttribute('aria-current'));
     const nav = $('aside.rail nav');
@@ -336,7 +341,7 @@
         title,
         label,
         hash: '#' + k,
-        body: $('.lead', page)?.textContent || $('.product-lead', page)?.textContent || 'Real-time messaging and state distribution',
+        body: $('.lead', page)?.textContent || $('.product-lead', page)?.textContent || 'Keyed documents and live subscriptions',
         page: true
       });
       for (let h of all('.prose h2', page)) {

@@ -961,6 +961,70 @@ h2:hover .anchor,
     margin-bottom: 6px;
     letter-spacing: .02em
   }
+
+  .prose .tablewrap.stack-rows {
+    overflow: visible;
+    border: 0;
+    border-radius: 0;
+    margin: 19px 0 24px
+  }
+
+  .prose .stack-rows-table {
+    min-width: 0;
+    width: 100%;
+    display: block
+  }
+
+  .prose .stack-rows-table thead {
+    display: none
+  }
+
+  .prose .stack-rows-table tbody {
+    display: block
+  }
+
+  .prose .stack-rows-table tr {
+    display: block;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    margin-bottom: 12px;
+    background: var(--surface);
+    overflow: hidden
+  }
+
+  .prose .stack-rows-table tr:last-child {
+    margin-bottom: 0
+  }
+
+  .prose .stack-rows-table :is(th, td) {
+    display: block;
+    min-width: 0;
+    max-width: none;
+    width: auto;
+    padding: 11px 14px;
+    border-bottom: 1px solid var(--line);
+    white-space: normal
+  }
+
+  .prose .stack-rows-table :is(th, td):last-child {
+    border-bottom: 0
+  }
+
+  .prose .stack-rows-table :is(th, td):first-child {
+    font-weight: 700;
+    background: var(--panel);
+    border-bottom: 1px solid var(--line)
+  }
+
+  .prose .stack-rows-table [data-label]::before {
+    content: attr(data-label);
+    display: block;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--muted);
+    margin-bottom: 6px;
+    letter-spacing: .02em
+  }
 }
 
 .codebox {
