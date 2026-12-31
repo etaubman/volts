@@ -45,7 +45,7 @@ This is the developer guide for Volts v0.1.4, published at https://volts.ethanta
 - [Rust client](https://volts.ethantaubman.com/#rust): Open a Rust failover session, publish one document, and match the live event.
 - [Decode a binary frame](https://volts.ethantaubman.com/#binary): Decode the golden flux.bin.v1 fixture before using a binary adapter.
 - [Generate fixtures](https://volts.ethantaubman.com/#tools): Offline fixtures check codecs and traces. Live checks need an isolated broker.
-- [API reference](https://volts.ethantaubman.com/#api): Public items extracted from source. Each entry lists signature, parameters, returns, errors and an example.
+- [API reference](https://volts.ethantaubman.com/#api): Public items extracted from source. Each entry lists owner, signature, parameters, returns, errors, evidence level and an example.
 - [Query builders](https://volts.ethantaubman.com/#query-builders): Each builder method below exists on TypeScript Query. Plan-based clients send the same fields as JSON.
 - [WebSocket commands](https://volts.ethantaubman.com/#wire): The JSON listener accepts one UTF-8 object per text frame on flux.json.v1.
 - [HTTP endpoints](https://volts.ethantaubman.com/#http): The admin listener exposes the routes listed below. The client WebSocket upgrade is a separate path.

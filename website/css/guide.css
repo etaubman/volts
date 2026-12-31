@@ -3734,3 +3734,5 @@ body[data-page=home] main {
   }
 }
 .api-item { margin: 1.25rem 0; }
+.api-item code, .api-item pre { overflow-wrap: anywhere; }
+.api-item pre { white-space: pre-wrap; max-width: 100%; }

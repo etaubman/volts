@@ -35,45 +35,51 @@ function cliCommand(name) {
 }
 
 function signature(item) {
-  if (item.kind === "cli-flag") return `${item.name}${item.default ? `  default ${item.default}` : ""}`;
+  if (item.signature) return item.signature;
+  if (item.kind === "cli-flag") return `${item.name}${item.takesValue === false ? "" : " <value>"}${item.default ? `  default ${item.default}` : ""}`;
   if (item.kind === "cli-command") return `volts-cli ${cliCommand(item.name)}`;
   if (item.kind === "wire-op") return `op: "${item.name}"`;
   if (item.kind === "error-code") return `code: "${item.name}"`;
   if (item.kind === "capability") return item.name;
   if (item.kind === "http-route") return item.name;
-  if (item.kind === "query-method") return `${item.language} Query.${item.name}`;
-  return `${item.language ?? "api"} ${item.name}`;
+  if (item.kind === "query-method") return item.owner ? `Query.${item.name}` : item.name;
+  return `${item.owner ? item.owner + "." : ""}${item.name}`;
 }
 
 function returns(item) {
   if (item.kind === "cli-flag") return "Process starts with this setting, or exits if validation fails.";
-  if (item.kind === "cli-command") return "Command output on stdout, or a nonzero exit.";
-  if (item.kind === "wire-op") return "A matching reply frame, delivery frames, or ERROR.";
+  if (item.kind === "cli-command") return "Command output on stdout, or a nonzero exit. This card uses volts-cli, not the volts application binary.";
+  if (item.kind === "wire-op") return item.reply || (item.direction === "receive" ? "Broker-emitted frame. Do not send it." : "A matching reply frame, delivery frames, or ERROR.");
   if (item.kind === "error-code") return "ERROR frame. Check retryable before repeating a write.";
   if (item.kind === "capability") return "WELCOME.extensions entry when the broker accepts the offer.";
-  if (item.kind === "http-route") return "HTTP response from the admin listener.";
+  if (item.kind === "http-route") return item.websocket ? "WebSocket upgrade on the admin listener." : "HTTP response from the admin listener.";
+  if (item.kind === "binary-codec") return "Decoded payload or a codec error. This is not a live binary socket.";
   return "See the language client. Failures surface as that client's error type.";
 }
 
 function errors(item) {
   if (item.kind === "error-code") return item.name;
   if (item.kind === "cli-flag" || item.kind === "cli-command") return "Invalid values fail startup or the command.";
-  if (item.kind === "http-route") return "HTTP 401 when an admin token is required and missing.";
+  if (item.kind === "http-route") return "HTTP 401 when an admin token is required and missing. HTTP 405 if the method is wrong.";
   return "BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.";
 }
 
 function paramsTable(item) {
   const rows = [];
   if (item.kind === "cli-flag") {
-    rows.push(["flag", item.name, item.default ? `Default ${item.default}` : "Required or optional"]);
+    rows.push(["flag", item.name, item.takesValue === false ? "Boolean switch; do not append a value" : (item.default ? `Default ${item.default}` : "Requires a value")]);
     if (item.docs) rows.push(["docs", "—", item.docs]);
   } else if (item.kind === "http-route") {
     rows.push(["method", item.method, "HTTP method"]);
     rows.push(["path", item.path, "Admin listener path"]);
+    rows.push(["effect", item.effect ?? "see HTTP chapter", item.demo ? "Present only with --demo" : "Listener effect"]);
+    rows.push(["auth", item.auth ? "Bearer token when configured" : "Open on the local listener", "Admin authentication"]);
   } else if (item.kind === "wire-op") {
-    rows.push(["op", item.name, "JSON command or delivery name"]);
+    rows.push(["op", item.name, `${item.direction ?? "send"} on ${item.listener ?? "json"}`]);
+    for (const field of item.required ?? []) rows.push(["required", field, "Required field"]);
+    if (item.capability) rows.push(["capability", item.capability, "Negotiate before sending"]);
   } else {
-    rows.push(["name", item.name, item.docs || "See the signature"]);
+    rows.push(["name", item.owner ? `${item.owner}.${item.name}` : item.name, item.docs || item.signature || "See the signature"]);
   }
   return `<div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody>${
     rows.map(([a, b, c]) => `<tr><td>${html(a)}</td><td><code>${html(b)}</code></td><td>${html(c)}</td></tr>`).join("")
@@ -91,6 +97,7 @@ const groups = [
   ["sdk-export", "TypeScript exports"],
   ["sdk-type", "SDK types"],
   ["sdk-method", "SDK methods"],
+  ["binary-codec", "Binary codecs"],
 ];
 
 const surfaces = [
@@ -101,50 +108,55 @@ const surfaces = [
   ["C++ SDK", "#examples/cpp-readings", (item) => item.language === "cpp"],
   ["Java SDK", "#examples/java-readings", (item) => item.language === "java"],
   ["C# SDK", "#examples/csharp-readings", (item) => item.language === "csharp"],
-  ["Go SDK", "#sdks", (item) => item.language === "go"],
-  ["Embed API", "#api", (item) => item.language === "embed"],
+  ["Go SDK", "#sdks/sdks-negotiated-clients", (item) => item.language === "go"],
+  ["Embed API", "#api/api-sdk-method", (item) => item.language === "embed"],
   ["Query builders", "#query-builders", (item) => item.kind === "query-method"],
-  ["WebSocket commands", "#wire", (item) => item.kind === "wire-op" || item.kind === "capability"],
+  ["WebSocket commands", "#wire", (item) => item.kind === "wire-op"],
+  ["Negotiated capabilities", "#wire", (item) => item.kind === "capability"],
   ["HTTP endpoints", "#http", (item) => item.kind === "http-route"],
-  ["Binary frames", "#binary", () => false],
+  ["Binary frames", "#binary", (item) => item.kind === "binary-codec" || item.language === "binary"],
   ["CLI and configuration", "#configuration", (item) => item.kind === "cli-flag" || item.kind === "cli-command"],
   ["Error codes", "#errors", (item) => item.kind === "error-code"],
 ];
 
+function evidenceOf(item) {
+  return verified.examples[item.id]?.evidence ?? verified.examples[item.id]?.verified ?? "untested";
+}
+
 function surfaceCounts(match) {
   const rows = inventory.items.filter(match);
-  let checked = 0;
-  let linked = 0;
+  const counts = { documented: rows.length, compiled: 0, parsed: 0, linked: 0, other: 0 };
   for (const item of rows) {
-    const example = verified.examples[item.id];
-    if (example?.verified === "linked-example") linked += 1;
-    else if (example?.verified) checked += 1;
+    const evidence = evidenceOf(item);
+    if (evidence === "compiled" || evidence === "live") counts.compiled += 1;
+    else if (evidence === "parsed") counts.parsed += 1;
+    else if (evidence === "linked") counts.linked += 1;
+    else counts.other += 1;
   }
-  return { documented: rows.length, checked, linked };
+  return counts;
 }
 
 const surfaceRows = surfaces.map(([name, href, match]) => ({ name, href, ...surfaceCounts(match) }));
 const surfaceTotals = surfaceRows.reduce((acc, row) => ({
   documented: acc.documented + row.documented,
-  checked: acc.checked + row.checked,
+  compiled: acc.compiled + row.compiled,
+  parsed: acc.parsed + row.parsed,
   linked: acc.linked + row.linked,
-}), { documented: 0, checked: 0, linked: 0 });
-if (surfaceTotals.documented !== inventory.items.length
-  || surfaceTotals.checked !== verified.compiledOrChecked
-  || surfaceTotals.linked !== verified.linkedToRunnableProgram) {
-  throw new Error(`Surface totals drifted: ${JSON.stringify(surfaceTotals)}`);
+  other: acc.other + row.other,
+}), { documented: 0, compiled: 0, parsed: 0, linked: 0, other: 0 });
+if (surfaceTotals.documented !== inventory.items.length) {
+  throw new Error(`Surface totals drifted: ${JSON.stringify(surfaceTotals)} inventory ${inventory.items.length}`);
 }
 
-let api = `<div class="codebox"><div><span>Shell</span><button class="copy">Copy</button></div><pre tabindex="0"><code>node scripts/generate-api-docs.mjs
-node scripts/verify-api-examples.mjs
-node scripts/check-api-docs.mjs</code></pre></div>
-<p class="lead">Public items extracted from source. Each entry lists signature, parameters, returns, errors and an example.</p>
-<p id="api-coverage"><strong>${inventory.items.length}</strong> public items documented. <strong>${verified.compiledOrChecked}</strong> examples compiled or source-checked. <strong>${verified.linkedToRunnableProgram}</strong> entries link to a runnable program.</p>
+const evidence = verified.evidence ?? {};
+let api = `<p class="lead">Public items extracted from source. Each entry lists owner, signature, parameters, returns, errors, evidence level and one example.</p>
+<p id="api-coverage"><strong>${inventory.items.length}</strong> public items documented. Evidence: <strong>${evidence.live ?? 0}</strong> live, <strong>${evidence.compiled ?? 0}</strong> compiled, <strong>${evidence.parsed ?? 0}</strong> parsed, <strong>${evidence["symbol-only"] ?? 0}</strong> symbol-only, <strong>${evidence.linked ?? 0}</strong> linked, <strong>${evidence.untested ?? 0}</strong> untested. Parsing JSON or matching a source file is not a behavior check.</p>
+<p>The wire inventory lists accepted commands, emitted events and replication frames separately. Planned spec names are not sendable. See <code>website/data/wire-registry.json</code>.</p>
 <h2 id="api-surfaces">Surfaces<a class="anchor" href="#api/api-surfaces">#</a></h2>
 <p>Counts come from <code>website/data/api-inventory.json</code> and <code>website/data/api-examples.json</code>.</p>
-<div class="tablewrap"><table id="api-surface-table"><thead><tr><th>Surface</th><th>Items documented</th><th>Snippets checked</th><th>Linked to a runnable program</th></tr></thead><tbody>
-${surfaceRows.map((row) => `<tr><td><a href="${row.href}">${html(row.name)}</a></td><td>${row.documented}</td><td>${row.checked}</td><td>${row.linked}</td></tr>`).join("\n")}
-<tr><th>Total</th><th>${surfaceTotals.documented}</th><th>${surfaceTotals.checked}</th><th>${surfaceTotals.linked}</th></tr>
+<div class="tablewrap"><table id="api-surface-table"><thead><tr><th>Surface</th><th>Items documented</th><th>Compiled or live</th><th>Parsed</th><th>Linked usage</th><th>Other evidence</th></tr></thead><tbody>
+${surfaceRows.map((row) => `<tr><td><a href="${row.href}">${html(row.name)}</a></td><td>${row.documented}</td><td>${row.compiled}</td><td>${row.parsed}</td><td>${row.linked}</td><td>${row.other}</td></tr>`).join("\n")}
+<tr><th>Total</th><th>${surfaceTotals.documented}</th><th>${surfaceTotals.compiled}</th><th>${surfaceTotals.parsed}</th><th>${surfaceTotals.linked}</th><th>${surfaceTotals.other}</th></tr>
 </tbody></table></div>`;
 
 for (const [kind, title] of groups) {
@@ -152,16 +164,20 @@ for (const [kind, title] of groups) {
   api += `<h2 id="api-${kind}">${title}<a aria-label="Link to ${title}" class="anchor" href="#api/api-${kind}">#</a></h2>`;
   for (const item of rows) {
     const example = exampleFor(item);
+    const evidenceLabel = example.evidence ?? example.verified ?? "untested";
     const exampleHtml = example.href
       ? `<p><a href="${html(example.href)}">${html(example.snippet)}</a></p>`
-      : `<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>${html(example.snippet)}</code></pre></div>`;
+      : example.copy === false
+        ? `<p>Received or internal frame. Do not copy this as a client request.</p><div class="codebox"><div><span>Received frame</span></div><pre tabindex="0"><code>${html(example.snippet)}</code></pre></div>`
+        : `<div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>${html(example.snippet)}</code></pre></div>`;
     api += `<article class="api-item" id="api-${html(item.id).replaceAll(".", "-")}" data-api-id="${html(item.id)}">
-<p class="api-name"><code>${html(item.name)}</code></p>
+<p class="api-name"><code>${html(item.owner ? item.owner + "." + item.name : item.name)}</code></p>
 <p><strong>Signature.</strong> <code>${html(signature(item))}</code></p>
 <p><strong>Parameters.</strong></p>
 ${paramsTable(item)}
 <p><strong>Returns.</strong> ${html(returns(item))}</p>
 <p><strong>Errors.</strong> ${html(errors(item))}</p>
+<p><strong>Evidence.</strong> ${html(evidenceLabel)}</p>
 ${exampleHtml}
 </article>`;
   }

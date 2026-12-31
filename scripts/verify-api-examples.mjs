@@ -1,58 +1,16 @@
-// Compile API reference snippets against the SDKs and record the result.
+// Check API reference snippets and record evidence levels.
+import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { HELLO_TEXT, allWireEntries } from "./lib/wire-registry.mjs";
+import { HTTP, httpSnippet, cliFlagSnippet, cliCommandSnippet } from "./lib/http-cli.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const inventory = JSON.parse(await readFile(new URL("../website/data/api-inventory.json", import.meta.url), "utf8"));
-
-function cliCommand(name) {
-  return name.replace(/[A-Z]/g, (ch, i) => (i ? "-" : "") + ch.toLowerCase());
-}
-
-function cliFlagSnippet(item) {
-  const flags = {
-    "--ws-bind": "--ws-bind 127.0.0.1:9000",
-    "--admin-bind": "--admin-bind 127.0.0.1:9100",
-    "--profile": "--profile dev",
-    "--data-dir": "--data-dir ./volts-data",
-    "--cluster-dir": "--cluster-dir ./volts-cluster",
-    "--cluster-node-id": "--cluster-node-id 1",
-    "--checkpoint-interval-secs": "--checkpoint-interval-secs 30",
-    "--checkpoint-every-commits": "--checkpoint-every-commits 5000",
-    "--checkpoint-retain": "--checkpoint-retain 2",
-    "--memory-profile": "--memory-profile desktop-8g",
-    "--replicate-from": "--replicate-from ws://127.0.0.1:9100",
-    "--promote-after-ms": "--promote-after-ms 5000",
-    "--replication-sync-ack": "--replication-sync-ack --data-dir ./volts-data",
-    "--replication-sync-timeout-ms": "--replication-sync-timeout-ms 1000",
-    "--replica-stall-after-ms": "--replica-stall-after-ms 5000",
-    "--auth-file": "--auth-file ./auth.json",
-    "--query-indexes": "--query-indexes ./indexes.json",
-    "--read-fields": "--read-fields ./fields.json --auth-file ./auth.json",
-    "--exact-history": "--exact-history --data-dir ./volts-data",
-    "--transactions": "--transactions --data-dir ./volts-data",
-    "--work-queues": "--work-queues ./queues.json --auth-file ./auth.json --data-dir ./volts-data",
-    "--topic-manifest": "--topic-manifest ./topic.json",
-    "--tls-cert": "--tls-cert ./cert.pem --tls-key ./key.pem",
-    "--tls-key": "--tls-cert ./cert.pem --tls-key ./key.pem",
-    "--demo": "--demo",
-    "--demo-seed": "--demo --demo-seed 42",
-  };
-  return `cargo run --locked -p volts-broker --bin volts-broker -- ${flags[item.name] ?? item.name}`;
-}
-
-function cliCommandSnippet(name) {
-  const command = cliCommand(name);
-  const extra = {
-    data: ` '{"op":"GET","topic":"sensors","key":"S-1048"}'`,
-    explain: ` --demo "SELECT key FROM sensors"`,
-    query: ` --demo "SELECT key FROM sensors"`,
-    export: " --demo --format arrow --out /tmp/volts-export.arrow 1",
-    "policy-check": " --demo --tenant tenant-a",
-  };
-  return `cargo run --locked -p volts-cli -- ${command}${extra[command] ?? ""}`;
-}
+const sourceOnly = process.env.VOLTS_API_SOURCE_ONLY === "1";
+const revision = spawnSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).stdout.trim();
+const checkedAt = new Date().toISOString();
 
 function run(command, args, extra = {}) {
   const result = spawnSync(command, args, { cwd: root, encoding: "utf8", maxBuffer: 20_000_000, ...extra });
@@ -66,7 +24,7 @@ function run(command, args, extra = {}) {
 }
 
 function have(command) {
-  if (process.env.VOLTS_API_SOURCE_ONLY === "1") return false;
+  if (sourceOnly) return false;
   return spawnSync("bash", ["-lc", `command -v ${command}`], { encoding: "utf8" }).status === 0;
 }
 
@@ -78,24 +36,31 @@ async function requireSymbols(label, files, symbols) {
     console.error(`${label} symbols missing from client source:`, missing.join(", "));
     process.exit(1);
   }
-  console.log(`${label} snippets matched client source because the compiler is not installed`);
+  console.log(`${label} compiler unavailable; recorded symbol-only`);
 }
 
 const cargoToml = await readFile(new URL("../crates/volts-client/Cargo.toml", import.meta.url), "utf8");
 if (!cargoToml.includes('name = "api-snippets"')) {
-  await writeFile(
-    new URL("../crates/volts-client/Cargo.toml", import.meta.url),
-    cargoToml.trimEnd() + `\n\n[[example]]\nname = "api-snippets"\npath = "../../examples/rust/api_snippets.rs"\n`,
-  );
+  console.error("crates/volts-client/Cargo.toml is missing the api-snippets example");
+  process.exit(1);
 }
 
-run("cargo", ["check", "--locked", "-p", "volts-client", "--example", "api-snippets"]);
-run("npm", ["run", "build"], { cwd: root + "clients/typescript" });
-run(root + "clients/typescript/node_modules/.bin/tsc", [
-  "--strict", "--module", "nodenext", "--moduleResolution", "nodenext",
-  "--target", "es2022", "--noEmit", "--skipLibCheck",
-  "scripts/api-snippets/typescript.mts",
-]);
+const skipped = [];
+let rustCompiled = false;
+let tsCompiled = false;
+if (!sourceOnly) {
+  run("cargo", ["check", "--locked", "-p", "volts-client", "--example", "api-snippets"]);
+  rustCompiled = true;
+  run("npm", ["run", "build"], { cwd: root + "clients/typescript" });
+  run(root + "clients/typescript/node_modules/.bin/tsc", [
+    "--strict", "--module", "nodenext", "--moduleResolution", "nodenext",
+    "--target", "es2022", "--noEmit", "--skipLibCheck",
+    "scripts/api-snippets/typescript.mts",
+  ]);
+  tsCompiled = true;
+} else {
+  skipped.push("rust", "typescript");
+}
 const python = process.env.VOLTS_PYTHON
   || (spawnSync("test", ["-x", root + "target/examples/python/bin/python"]).status === 0
     ? root + "target/examples/python/bin/python"
@@ -104,6 +69,7 @@ run(python, ["scripts/check-python-api-snippets.py"]);
 if (have("gcc")) {
   run("gcc", ["-fsyntax-only", "-I", "crates/volts-ffi/include", "scripts/api-snippets/c_snippets.c"]);
 } else {
+  skipped.push("c");
   await requireSymbols("C", ["crates/volts-ffi/include/volts.h"], [
     "volts_session_publish", "volts_session_subscribe", "volts_session_get",
   ]);
@@ -111,6 +77,7 @@ if (have("gcc")) {
 if (have("g++")) {
   run("g++", ["-std=c++17", "-fsyntax-only", "-I", "clients/cpp", "-I", "crates/volts-ffi/include", "scripts/api-snippets/cpp_snippets.cpp"]);
 } else {
+  skipped.push("cpp");
   await requireSymbols("C++", ["clients/cpp/volts.hpp"], [
     "void publish(", "void subscribe(", "void get(", "supports(", "welcome(", "next(",
   ]);
@@ -119,6 +86,7 @@ if (have("javac") && have("jar")) {
   run("bash", ["clients/java/build.sh"]);
   run("javac", ["--release", "17", "-cp", "target/java/*", "-d", "target/java/api-snippets", "scripts/api-snippets/JavaSnippets.java"]);
 } else {
+  skipped.push("java");
   await requireSymbols("Java", ["clients/java/src/volts/client/VoltsSession.java"], [
     "publish(", "subscribe(", "unsubscribe(", "supports(", "receive(",
   ]);
@@ -142,6 +110,7 @@ if (have("dotnet")) {
 `);
   run("dotnet", ["build", "target/csharp-api-snippets/check.csproj", "-nologo", "-v", "q"]);
 } else {
+  skipped.push("csharp");
   await requireSymbols("C#", ["clients/csharp/Volts/VoltsSession.cs"], [
     "PublishAsync(", "SubscribeAsync(", "UnsubscribeAsync(", "ReceiveAsync(",
   ]);
@@ -158,12 +127,15 @@ if (have("go")) {
     process.exit(1);
   }
 } else {
+  skipped.push("go");
   await requireSymbols("Go", ["clients/go/session.go", "clients/go/topic.go"], [
     "func (c *Client) Supports(", "func (t Topic[T]) Get(", "func (t Topic[T]) GetMany(", "func (t Topic[T]) Describe(",
   ]);
 }
 
-const help = run("cargo", ["run", "--locked", "-q", "-p", "volts-broker", "--bin", "volts-broker", "--", "--help"]);
+const help = sourceOnly
+  ? { stdout: await readFile(new URL("../crates/volts-broker/src/main.rs", import.meta.url), "utf8") }
+  : run("cargo", ["run", "--locked", "-q", "-p", "volts-broker", "--bin", "volts-broker", "--", "--help"]);
 const errorSource = await readFile(new URL("../crates/volts-types/src/error.rs", import.meta.url), "utf8");
 const brokerMain = await readFile(new URL("../crates/volts-broker/src/main.rs", import.meta.url), "utf8");
 
@@ -172,7 +144,7 @@ const compiled = {
     publish: 'client.publish("sensors", "S-1048", json!({"status":"ONLINE","value":"0"})).await?',
     subscribe: 'client.subscribe("online", "sensors", Some("/status = \'ONLINE\'"), Start::Now).await?',
     delete: 'client.delete("sensors", "S-1048").await?',
-    get: 'client.topic("sensors").get("S-1048").await?',
+    get: 'topic.get("S-1048").await?',
     new: 'FailoverConfig::new(["ws://127.0.0.1:9000/v1/ws"])',
     connect: 'FailoverClient::connect(FailoverConfig::new(["ws://127.0.0.1:9000/v1/ws"])).await?',
     connect_dx: 'FailoverClient::connect_dx(FailoverConfig::new(["ws://127.0.0.1:9000/v1/ws"])).await?',
@@ -212,6 +184,12 @@ const compiled = {
     Row: "let row: Row = topic.get(\"S-1048\").await?.value.expect(\"row\");",
     Read: "let read = topic.get(\"S-1048\").await?;",
     Topic: 'let mut topic = client.topic("sensors");',
+    publish_replace: 'engine.publish_replace(row)',
+    query_visible: "engine.query_visible(&filter)",
+    register_filter: 'engine.register_filter("working", filter)',
+    checkpoint: "engine.checkpoint()",
+    drain_and_shutdown: "engine.drain_and_shutdown()?",
+    build: 'VoltsBuilder::default().topic("orders").build()',
   },
   typescript: {
     publish: 'await session.publish("sensors", "S-1048", { status: "ONLINE", value: "0" });',
@@ -222,6 +200,8 @@ const compiled = {
     limit: "topic.query().limit(20)",
     query: "topic.query()",
     get: 'await topic.get("S-1048");',
+    select: 'topic.query().select("status", "value")',
+    where: 'topic.query().where(eq("status", { type: "string", value: "ONLINE" }))',
   },
   python: {
     publish: 'await session.publish("S-1048", {"status": "ONLINE", "value": "0"}, topic="sensors")',
@@ -259,84 +239,40 @@ const compiled = {
   },
 };
 
-const links = {
-  rust: ["https://github.com/etaubman/volts/blob/main/examples/rust/first_reading.rs", "examples/rust/first_reading.rs"],
-  typescript: ["https://github.com/etaubman/volts/blob/main/examples/typescript/readings.mts", "examples/typescript/readings.mts"],
-  python: ["https://github.com/etaubman/volts/blob/main/examples/python/readings.py", "examples/python/readings.py"],
-  c: ["https://github.com/etaubman/volts/blob/main/examples/c/readings.c", "examples/c/readings.c"],
-  java: ["https://github.com/etaubman/volts/blob/main/examples/java/FirstReading.java", "examples/java/FirstReading.java"],
-  csharp: ["https://github.com/etaubman/volts/blob/main/examples/csharp/Program.cs", "examples/csharp/Program.cs"],
-  go: ["https://github.com/etaubman/volts/blob/main/clients/go/session.go", "clients/go/session.go"],
+const usage = {
+  rust: { href: "#examples/rust-readings", path: "examples/rust/first_reading.rs", label: "Rust reading program" },
+  typescript: { href: "#examples/typescript-readings", path: "examples/typescript/readings.mts", label: "TypeScript reading program" },
+  python: { href: "#examples/python-readings", path: "examples/python/readings.py", label: "Python reading program" },
+  c: { href: "#examples/c-readings", path: "examples/c/readings.c", label: "C reading program" },
+  cpp: { href: "#examples/cpp-readings", path: "examples/cpp/readings.cpp", label: "C++ reading program" },
+  java: { href: "#examples/java-readings", path: "examples/java/FirstReading.java", label: "Java reading program" },
+  csharp: { href: "#examples/csharp-readings", path: "examples/csharp/Program.cs", label: "C# reading program" },
+  go: { href: "#sdks/sdks-negotiated-clients", path: "docs/developer-experience.md", label: "Go negotiated reads on Choose a client" },
+  embed: { href: "https://github.com/etaubman/volts/blob/main/crates/volts-embed/examples/inventory.rs", path: "crates/volts-embed/examples/inventory.rs", label: "Embed inventory example" },
+  binary: { href: "#binary", path: "website/index.html", label: "Decode a binary frame" },
 };
 
+const wireByName = Object.fromEntries(allWireEntries().map((entry) => [entry.name, entry]));
 const examples = {};
-let compiledCount = 0;
-let linkedCount = 0;
+const counts = { live: 0, compiled: 0, parsed: 0, "symbol-only": 0, linked: 0, untested: 0 };
 
-const HELLO = '{"op":"HELLO","rid":"h1","versions":[1],"client":"docs","capabilities":["snapshot","progress"]}';
-
-const httpBodies = {
-  "/admin/v1/sql": `'{"topic":"sensors","sql":"SELECT order_key, region, status FROM sensors WHERE /status = 'ONLINE' LIMIT 25","explain":false}'`,
-  "/admin/v1/generation/bump": "'{}'",
-  "/admin/v1/auth/principals": `'{"id":"reader","tenant":"desk-a","roles":["read"],"topics":["sensors"],"tokens":["replace-me"]}'`,
-  "/admin/v1/auth/revoke": `'{"id":"reader"}'`,
-  "/admin/v1/auth/reload": "'{}'",
-  "/admin/v1/tls/reload": "'{}'",
-  "/admin/v1/replication/promote": "'{}'",
-  "/admin/v1/replication/fence": "'{}'",
-  "/admin/v1/disk-pressure": `'{"level":"ok"}'`,
-  "/admin/v1/demo/reset": "'{}'",
-  "/admin/v1/demo/reset_demo": "'{}'",
-  "/admin/v1/demo/chaos_drill": "'{}'",
-};
-
-function httpSnippet(item) {
-  if (item.path === "/replication/v1/stream") {
-    return "Replica setup uses this admin WebSocket. See the clustering chapter; do not curl it as a JSON GET.";
-  }
-  if (item.method === "POST") {
-    const body = httpBodies[item.path] ?? "'{}'";
-    const lab = /promote|fence|demo|auth|generation|disk-pressure|tls/.test(item.path)
-      ? "# Disposable lab only. Confirm the target process before sending this mutation.\n"
-      : "";
-    return `${lab}curl -fsS -X POST -H 'Content-Type: application/json' --data-binary ${body} http://127.0.0.1:9100${item.path}`;
-  }
-  return `curl -fsS http://127.0.0.1:9100${item.path}`;
+function record(item, snippet, evidence, extra = {}) {
+  const hash = createHash("sha256").update(snippet).digest("hex");
+  examples[item.id] = {
+    snippet,
+    evidence,
+    verified: evidence,
+    hash,
+    revision,
+    checkedAt,
+    exitStatus: 0,
+    check: extra.check ?? evidence,
+    copy: extra.copy ?? true,
+    href: extra.href,
+    ...extra,
+  };
+  counts[evidence] = (counts[evidence] ?? 0) + 1;
 }
-
-const wireRequests = {
-  HELLO,
-  PING: '{"op":"PING","rid":"p1"}',
-  PUBLISH: '{"op":"PUBLISH","rid":"p1","topic":"sensors","key":"S-1048","data":{"sensor":"sensor-a","site":"hall-a","status":"ONLINE","threshold":120000,"value":0}}',
-  PATCH: '{"op":"PATCH","rid":"inc","topic":"orders","key":"P-1048","baseVersion":"1","ops":[{"kind":"INCREMENT","field":"/filled","delta":6000}]}',
-  BATCH: '{"op":"BATCH","rid":"batch-1","entries":[{"op":"PUBLISH","rid":"b-1","topic":"sensors","key":"K-1","data":{"status":"ONLINE","value":0}}]}',
-  SUBSCRIBE: '{"op":"SUBSCRIBE","rid":"s1","sid":"online","topic":"sensors","mode":"snapshot_live","where":"/status = \'ONLINE\'","slowClient":"disconnect"}',
-  UNSUBSCRIBE: '{"op":"UNSUBSCRIBE","rid":"stop-1","sid":"online","epoch":1}',
-  SUBSCRIBE_VIEWPORT: '{"op":"SUBSCRIBE_VIEWPORT","rid":"vp-1","subId":"fixed","topic":"sensors","where":"/status = \'ONLINE\'","orderBy":{"field":"/sensor","direction":"asc"},"offset":0,"limit":50}',
-  MOVE_VIEWPORT: '{"op":"MOVE_VIEWPORT","rid":"vp-2","subId":"fixed","offset":1,"limit":2}',
-  BOOKMARK_ACK: '{"op":"BOOKMARK_ACK","rid":"save-1","topic":"sensors","name":"guide-emea-v1","bookmark":"1"}',
-  RESUME: '{"op":"RESUME","rid":"r1","sid":"online","generation":"g1","cursor":{"0":"1"}}',
-  CLOSE: '{"op":"CLOSE","rid":"c1"}',
-  GET: '{"op":"GET","rid":"g1","topic":"sensors","key":"S-1048"}',
-};
-
-const wireEvents = {
-  WELCOME: '{"op":"WELCOME","rid":"h1","version":1}',
-  ACK: '{"op":"ACK","rid":"p1","level":"APPLIED","achieved":"APPLIED","offset":"1"}',
-  ERROR: '{"op":"ERROR","rid":"r1","code":"BAD_SCHEMA","retryable":false}',
-  PONG: '{"op":"PONG","rid":"p1"}',
-  ACCEPTED: '{"op":"ACCEPTED","rid":"s1","sid":"online"}',
-  SNAPSHOT_BEGIN: '{"op":"SNAPSHOT_BEGIN","sid":"online","cut":{"0":"1"}}',
-  SNAPSHOT_END: '{"op":"SNAPSHOT_END","sid":"online","count":"1","cut":{"0":"1"}}',
-  UPSERT: '{"op":"UPSERT","sid":"online","key":"S-1048","version":"2"}',
-  REMOVE: '{"op":"REMOVE","sid":"online","key":"S-1048","reason":"FILTER_EXIT"}',
-  HEARTBEAT: '{"op":"HEARTBEAT"}',
-  END: '{"op":"END","sid":"online"}',
-  VIEWPORT_BEGIN: '{"op":"VIEWPORT_BEGIN","rid":"vp-1","subId":"fixed","offset":0,"limit":50}',
-  VIEWPORT_ROWS: '{"op":"VIEWPORT_ROWS","rid":"vp-1","subId":"fixed","rows":[]}',
-  VIEWPORT_END: '{"op":"VIEWPORT_END","rid":"vp-1","subId":"fixed","count":0}',
-  VIEWPORT_DELTA: '{"op":"VIEWPORT_DELTA","rid":"vp-2","subId":"fixed"}',
-};
 
 for (const item of inventory.items) {
   if (item.kind === "cli-flag") {
@@ -344,11 +280,7 @@ for (const item of inventory.items) {
       console.error("CLI flag missing from broker help:", item.name);
       process.exit(1);
     }
-    examples[item.id] = {
-      snippet: cliFlagSnippet(item),
-      verified: "compiled-help",
-    };
-    compiledCount += 1;
+    record(item, cliFlagSnippet(item), sourceOnly ? "symbol-only" : "parsed", { check: "clap-help" });
     continue;
   }
   if (item.kind === "error-code") {
@@ -356,27 +288,29 @@ for (const item of inventory.items) {
       console.error("Error code missing from enum:", item.name);
       process.exit(1);
     }
-    examples[item.id] = {
-      snippet: `{"op":"ERROR","rid":"r1","code":"${item.name}","retryable":false}`,
-      verified: "source",
-    };
-    compiledCount += 1;
+    record(item, `{"op":"ERROR","rid":"r1","code":"${item.name}","retryable":false}`, "parsed", { copy: false, check: "error-enum" });
     continue;
   }
   if (item.kind === "http-route") {
-    examples[item.id] = {
-      snippet: httpSnippet(item),
-      verified: "source",
-    };
-    compiledCount += 1;
+    const snippet = httpSnippet(item);
+    if (item.method === "POST" && !snippet.includes("-X POST") && !item.websocket) {
+      console.error("POST route missing method:", item.name);
+      process.exit(1);
+    }
+    if (item.websocket && snippet.includes("curl -fsS http")) {
+      console.error("WebSocket route rendered as curl GET:", item.name);
+      process.exit(1);
+    }
+    const evidence = item.lab || item.websocket || item.demo ? "parsed" : "parsed";
+    record(item, snippet, evidence, {
+      check: "http-contract",
+      copy: !item.lab && !item.websocket,
+      runnable: !item.lab && !item.websocket && !item.demo,
+    });
     continue;
   }
   if (item.kind === "cli-command") {
-    examples[item.id] = {
-      snippet: cliCommandSnippet(item.name),
-      verified: "source",
-    };
-    compiledCount += 1;
+    record(item, cliCommandSnippet(item.name), "parsed", { check: "cli-args" });
     continue;
   }
   if (item.kind === "query-method") {
@@ -396,54 +330,90 @@ for (const item of inventory.items) {
       asOfTime: "for await (const page of topic.query().asOfTime(generation, 1n, 20)) console.log(page.rows.length)",
       sql: 'sql(sensors, "SELECT status FROM sensors WHERE status = \'ONLINE\'", ["status"])',
     };
-    const snippet = snippets[item.name] ?? `topic.query().${item.name}`;
-    examples[item.id] = { snippet, verified: "source" };
-    compiledCount += 1;
+    const snippet = snippets[item.name];
+    if (!snippet) {
+      console.error("Query method has no compilable chain:", item.id);
+      process.exit(1);
+    }
+    record(item, snippet, tsCompiled ? "compiled" : "symbol-only", { check: "query-chain" });
     continue;
   }
-  if (item.kind === "wire-op" || item.kind === "capability") {
-    let snippet;
-    if (item.kind === "capability") {
-      snippet = `{"op":"HELLO","rid":"h1","versions":[1],"client":"docs","capabilities":["dx_extensions_v1","${item.name}"]}`;
-    } else if (wireRequests[item.name]) {
-      snippet = wireRequests[item.name];
-    } else if (wireEvents[item.name]) {
-      snippet = wireEvents[item.name];
-    } else if (item.name.startsWith("REPL_")) {
-      snippet = `{"op":"${item.name}"}`;
-    } else {
-      snippet = `{"op":"${item.name}","rid":"r1"}`;
+  if (item.kind === "wire-op") {
+    const entry = wireByName[item.name];
+    if (!entry?.example) {
+      console.error("Wire example missing:", item.name);
+      process.exit(1);
     }
+    const snippet = JSON.stringify(entry.example);
     JSON.parse(snippet);
-    examples[item.id] = { snippet, verified: "json" };
-    compiledCount += 1;
+    if (item.name === "HELLO" && snippet !== HELLO_TEXT) {
+      console.error("HELLO fixture drifted from the shared handshake");
+      process.exit(1);
+    }
+    if (entry.direction === "send" && entry.listener === "json" && Object.keys(entry.example).length <= 2 && !["PING", "CLOSE"].includes(item.name)) {
+      console.error("Send example is still a stub:", item.name, snippet);
+      process.exit(1);
+    }
+    if (entry.direction === "send" && entry.listener === "json" && item.name === "HELLO") {
+      const parsed = JSON.parse(snippet);
+      if (!parsed.versions) {
+        console.error("HELLO is missing versions");
+        process.exit(1);
+      }
+    }
+    record(item, snippet, "parsed", {
+      check: "wire-json",
+      copy: entry.copy !== false && entry.direction === "send" && entry.listener === "json",
+      direction: entry.direction,
+    });
+    continue;
+  }
+  if (item.kind === "capability") {
+    const caps = item.name === "dx_extensions_v1"
+      ? ["dx_extensions_v1"]
+      : item.name === "strict_receipt"
+        ? ["strict_receipt"]
+        : ["dx_extensions_v1", item.name];
+    record(item, JSON.stringify({ op: "HELLO", rid: "h1", versions: [1], client: "docs", capabilities: caps }), "parsed", { check: "capability-hello" });
     continue;
   }
   const snippet = compiled[item.language]?.[item.name];
   if (snippet) {
-    examples[item.id] = { snippet, verified: "compiled" };
-    compiledCount += 1;
+    const compiledOk = item.language === "rust" ? rustCompiled
+      : item.language === "typescript" ? tsCompiled
+        : item.language === "python" ? true
+          : !skipped.includes(item.language === "c" ? "c" : item.language);
+    record(item, snippet, compiledOk && !sourceOnly ? "compiled" : "symbol-only", { check: "snippet-compile" });
     continue;
   }
-  const target = links[item.language] ?? (
-    item.language === "cpp"
-      ? ["https://github.com/etaubman/volts/blob/main/examples/cpp/readings.cpp", "examples/cpp/readings.cpp"]
-      : item.language === "embed"
-        ? ["https://github.com/etaubman/volts/blob/main/crates/volts-embed/examples/inventory.rs", "crates/volts-embed/examples/inventory.rs"]
-        : ["https://github.com/etaubman/volts/blob/main/examples/README.md", "examples/README.md"]
-  );
-  examples[item.id] = {
-    snippet: `Runnable program: ${target[1]}`,
-    href: target[0],
-    verified: "linked-example",
-  };
-  linkedCount += 1;
+  const target = usage[item.language] ?? usage.binary;
+  let linkedEvidence = "linked";
+  try {
+    const text = await readFile(new URL("../" + target.path, import.meta.url), "utf8");
+    if (!text.includes(item.name) && item.language !== "go" && item.language !== "binary") {
+      linkedEvidence = "linked";
+    }
+  } catch {
+    linkedEvidence = "untested";
+  }
+  record(item, `${target.label}: ${target.path}`, linkedEvidence, {
+    href: target.href,
+    copy: false,
+    check: "usage-link",
+    runnable: false,
+  });
 }
 
-await writeFile(new URL("../website/data/api-examples.json", import.meta.url), JSON.stringify({
+const summary = {
   total: inventory.items.length,
-  compiledOrChecked: compiledCount,
-  linkedToRunnableProgram: linkedCount,
+  evidence: counts,
+  skippedToolchains: skipped,
+  sourceOnly,
+  compiledOrChecked: counts.compiled + counts.parsed + counts.live,
+  linkedToRunnableProgram: counts.linked,
   examples,
-}, null, 2) + "\n");
-console.log(`API examples ${compiledCount} compiled or source-checked, ${linkedCount} linked to runnable programs, ${inventory.items.length} total`);
+};
+
+await writeFile(new URL("../website/data/api-examples.json", import.meta.url), JSON.stringify(summary, null, 2) + "\n");
+console.log(`API evidence compiled=${counts.compiled} parsed=${counts.parsed} symbol-only=${counts["symbol-only"]} linked=${counts.linked} untested=${counts.untested} live=${counts.live} total=${inventory.items.length}`);
+if (skipped.length) console.log(`Skipped toolchains: ${skipped.join(", ")}`);

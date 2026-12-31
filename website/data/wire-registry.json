@@ -1,0 +1,2248 @@
+{
+  "hello": {
+    "op": "HELLO",
+    "rid": "h1",
+    "versions": [
+      1
+    ],
+    "client": "docs",
+    "capabilities": [
+      "snapshot",
+      "progress"
+    ]
+  },
+  "accepted": [
+    {
+      "name": "HELLO",
+      "listener": "json",
+      "direction": "send",
+      "status": "accepted",
+      "capability": null,
+      "minRelease": "v1",
+      "handler": "Command::Hello",
+      "family": "handshake",
+      "required": [
+        "op",
+        "rid",
+        "versions"
+      ],
+      "reply": "WELCOME",
+      "example": {
+        "op": "HELLO",
+        "rid": "h1",
+        "versions": [
+          1
+        ],
+        "client": "docs",
+        "capabilities": [
+          "snapshot",
+          "progress"
+        ]
+      },
+      "negative": {
+        "op": "HELLO",
+        "rid": "h1"
+      },
+      "copy": true
+    },
+    {
+      "name": "PING",
+      "listener": "json",
+      "direction": "send",
+      "status": "accepted",
+      "capability": null,
+      "minRelease": "v1",
+      "handler": "Command::Ping",
+      "family": "handshake",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "PONG",
+      "example": {
+        "op": "PING",
+        "rid": "p1"
+      },
+      "negative": {
+        "op": "PING"
+      },
+      "copy": true
+    },
+    {
+      "name": "CLOSE",
+      "listener": "json",
+      "direction": "send",
+      "status": "accepted",
+      "capability": null,
+      "minRelease": "v1",
+      "handler": "Command::Close",
+      "family": "handshake",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "END",
+      "example": {
+        "op": "CLOSE",
+        "rid": "c1"
+      },
+      "negative": null,
+      "copy": true
+    },
+    {
+      "name": "PUBLISH",
+      "listener": "json",
+      "direction": "send",
+      "status": "accepted",
+      "capability": null,
+      "minRelease": "v1",
+      "handler": "Command::Publish",
+      "family": "write",
+      "required": [
+        "op",
+        "rid",
+        "topic",
+        "key"
+      ],
+      "reply": "ACK",
+      "example": {
+        "op": "PUBLISH",
+        "rid": "p1",
+        "topic": "sensors",
+        "key": "S-1048",
+        "data": {
+          "sensor": "sensor-a",
+          "site": "hall-a",
+          "status": "ONLINE",
+          "threshold": 120000,
+          "value": 0
+        }
+      },
+      "negative": {
+        "op": "PUBLISH",
+        "rid": "p-bad",
+        "topic": "sensors"
+      },
+      "copy": true
+    },
+    {
+      "name": "PATCH",
+      "listener": "json",
+      "direction": "send",
+      "status": "accepted",
+      "capability": null,
+      "minRelease": "v1",
+      "handler": "Command::Patch",
+      "family": "write",
+      "required": [
+        "op",
+        "rid",
+        "topic",
+        "key",
+        "baseVersion",
+        "ops"
+      ],
+      "reply": "ACK",
+      "example": {
+        "op": "PATCH",
+        "rid": "inc",
+        "topic": "orders",
+        "key": "P-1048",
+        "baseVersion": "1",
+        "ops": [
+          {
+            "kind": "INCREMENT",
+            "field": "/filled",
+            "delta": 6000
+          }
+        ]
+      },
+      "negative": {
+        "op": "PATCH",
+        "rid": "inc-bad",
+        "topic": "orders",
+        "key": "P-1048"
+      },
+      "copy": true
+    },
+    {
+      "name": "BATCH",
+      "listener": "json",
+      "direction": "send",
+      "status": "accepted",
+      "capability": null,
+      "minRelease": "v1",
+      "handler": "handle_batch",
+      "family": "write",
+      "required": [
+        "op",
+        "rid",
+        "entries"
+      ],
+      "reply": "per-entry ACK and outer RECEIVED",
+      "example": {
+        "op": "BATCH",
+        "rid": "batch-1",
+        "entries": [
+          {
+            "op": "PUBLISH",
+            "rid": "b-1",
+            "topic": "sensors",
+            "key": "K-1",
+            "data": {
+              "status": "ONLINE",
+              "value": 0
+            }
+          }
+        ]
+      },
+      "negative": null,
+      "copy": true
+    },
+    {
+      "name": "SUBSCRIBE",
+      "listener": "json",
+      "direction": "send",
+      "status": "accepted",
+      "capability": null,
+      "minRelease": "v1",
+      "handler": "Command::Subscribe",
+      "family": "subscribe",
+      "required": [
+        "op",
+        "rid",
+        "sid",
+        "topic"
+      ],
+      "reply": "ACCEPTED, SNAPSHOT_BEGIN, ROWS, SNAPSHOT_END",
+      "example": {
+        "op": "SUBSCRIBE",
+        "rid": "s1",
+        "sid": "online",
+        "topic": "sensors",
+        "mode": "snapshot_live",
+        "where": "/status = 'ONLINE'",
+        "slowClient": "disconnect"
+      },
+      "negative": {
+        "op": "SUBSCRIBE",
+        "rid": "s-bad",
+        "topic": "sensors"
+      },
+      "copy": true
+    },
+    {
+      "name": "UNSUBSCRIBE",
+      "listener": "json",
+      "direction": "send",
+      "status": "accepted",
+      "capability": null,
+      "minRelease": "v1",
+      "handler": "Command::Unsubscribe",
+      "family": "subscribe",
+      "required": [
+        "op",
+        "rid",
+        "sid",
+        "epoch"
+      ],
+      "reply": "END and ACK",
+      "example": {
+        "op": "UNSUBSCRIBE",
+        "rid": "stop-1",
+        "sid": "online",
+        "epoch": 1
+      },
+      "negative": {
+        "op": "UNSUBSCRIBE",
+        "rid": "stop-bad",
+        "sid": "online"
+      },
+      "copy": true
+    },
+    {
+      "name": "SUBSCRIBE_VIEWPORT",
+      "listener": "json",
+      "direction": "send",
+      "status": "accepted",
+      "capability": null,
+      "minRelease": "v1",
+      "handler": "handle_subscribe_viewport",
+      "family": "viewport",
+      "required": [
+        "op",
+        "rid",
+        "subId",
+        "topic",
+        "offset",
+        "limit"
+      ],
+      "reply": "VIEWPORT_BEGIN, VIEWPORT_ROWS, VIEWPORT_END",
+      "example": {
+        "op": "SUBSCRIBE_VIEWPORT",
+        "rid": "vp-1",
+        "subId": "fixed",
+        "topic": "sensors",
+        "where": "/status = 'ONLINE'",
+        "orderBy": {
+          "field": "/sensor",
+          "direction": "asc"
+        },
+        "offset": 0,
+        "limit": 50
+      },
+      "negative": null,
+      "copy": true
+    },
+    {
+      "name": "MOVE_VIEWPORT",
+      "listener": "json",
+      "direction": "send",
+      "status": "accepted",
+      "capability": null,
+      "minRelease": "v1",
+      "handler": "handle_move_viewport",
+      "family": "viewport",
+      "required": [
+        "op",
+        "rid",
+        "subId",
+        "offset",
+        "limit"
+      ],
+      "reply": "VIEWPORT_DELTA",
+      "example": {
+        "op": "MOVE_VIEWPORT",
+        "rid": "vp-2",
+        "subId": "fixed",
+        "offset": 1,
+        "limit": 2
+      },
+      "negative": null,
+      "copy": true
+    },
+    {
+      "name": "BOOKMARK_ACK",
+      "listener": "json",
+      "direction": "send",
+      "status": "accepted",
+      "capability": null,
+      "minRelease": "v1",
+      "handler": "handle_bookmark_ack",
+      "family": "subscribe",
+      "required": [
+        "op",
+        "rid",
+        "topic",
+        "name",
+        "bookmark"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "BOOKMARK_ACK",
+        "rid": "save-1",
+        "topic": "sensors",
+        "name": "guide-online",
+        "bookmark": "1"
+      },
+      "negative": null,
+      "copy": true
+    },
+    {
+      "name": "RESUME",
+      "listener": "json",
+      "direction": "send",
+      "status": "accepted",
+      "capability": null,
+      "minRelease": "v1",
+      "handler": "handle_resume",
+      "family": "subscribe",
+      "required": [
+        "op",
+        "rid",
+        "sid",
+        "generation",
+        "cursor"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "RESUME",
+        "rid": "r1",
+        "sid": "online",
+        "generation": "g1",
+        "cursor": {
+          "0": "1"
+        }
+      },
+      "negative": null,
+      "copy": true
+    },
+    {
+      "name": "GET",
+      "listener": "json",
+      "direction": "send",
+      "status": "accepted",
+      "capability": "dx_read_v1",
+      "minRelease": "dx",
+      "handler": "dx::capability GET",
+      "family": "read",
+      "required": [
+        "op",
+        "rid",
+        "topic",
+        "key"
+      ],
+      "reply": "GET_RESULT",
+      "example": {
+        "op": "GET",
+        "rid": "g1",
+        "topic": "sensors",
+        "key": "S-1048"
+      },
+      "negative": null,
+      "copy": true
+    },
+    {
+      "name": "GET_MANY",
+      "listener": "json",
+      "direction": "send",
+      "status": "accepted",
+      "capability": "dx_read_v1",
+      "minRelease": "dx",
+      "handler": "dx::capability GET_MANY",
+      "family": "read",
+      "required": [
+        "op",
+        "rid",
+        "topic",
+        "keys"
+      ],
+      "reply": "GET_MANY_RESULT",
+      "example": {
+        "op": "GET_MANY",
+        "rid": "g2",
+        "topic": "sensors",
+        "keys": [
+          "S-1048"
+        ]
+      },
+      "negative": null,
+      "copy": true
+    },
+    {
+      "name": "COUNT",
+      "listener": "json",
+      "direction": "send",
+      "status": "accepted",
+      "capability": "dx_read_v1",
+      "minRelease": "dx",
+      "handler": "dx::capability COUNT",
+      "family": "read",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "COUNT_RESULT",
+      "example": {
+        "op": "COUNT",
+        "rid": "c1",
+        "topic": "sensors"
+      },
+      "negative": null,
+      "copy": true
+    },
+    {
+      "name": "DESCRIBE_TOPIC",
+      "listener": "json",
+      "direction": "send",
+      "status": "accepted",
+      "capability": "dx_read_v1",
+      "minRelease": "dx",
+      "handler": "dx::capability DESCRIBE_TOPIC",
+      "family": "read",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "TOPIC_DESCRIPTION",
+      "example": {
+        "op": "DESCRIBE_TOPIC",
+        "rid": "d1",
+        "topic": "sensors"
+      },
+      "negative": null,
+      "copy": true
+    },
+    {
+      "name": "QUERY",
+      "listener": "json",
+      "direction": "send",
+      "status": "accepted",
+      "capability": "dx_query_v1",
+      "minRelease": "dx",
+      "handler": "dx::capability QUERY",
+      "family": "query",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "QUERY_PAGE",
+      "example": {
+        "op": "QUERY",
+        "rid": "q1",
+        "topic": "sensors",
+        "plan": {},
+        "pageSize": 20
+      },
+      "negative": null,
+      "copy": true
+    },
+    {
+      "name": "QUERY_NEXT",
+      "listener": "json",
+      "direction": "send",
+      "status": "accepted",
+      "capability": "dx_query_v1",
+      "minRelease": "dx",
+      "handler": "dx::capability QUERY_NEXT",
+      "family": "query",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "QUERY_NEXT",
+        "rid": "q2",
+        "cursor": "opaque-cursor"
+      },
+      "negative": null,
+      "copy": true
+    },
+    {
+      "name": "QUERY_CANCEL",
+      "listener": "json",
+      "direction": "send",
+      "status": "accepted",
+      "capability": "dx_query_v1",
+      "minRelease": "dx",
+      "handler": "dx::capability QUERY_CANCEL",
+      "family": "query",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "QUERY_CANCEL",
+        "rid": "q3",
+        "queryId": "q1"
+      },
+      "negative": null,
+      "copy": true
+    },
+    {
+      "name": "EXPLAIN_QUERY",
+      "listener": "json",
+      "direction": "send",
+      "status": "accepted",
+      "capability": "dx_query_v1",
+      "minRelease": "dx",
+      "handler": "dx::capability EXPLAIN_QUERY",
+      "family": "query",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "QUERY_EXPLAIN",
+      "example": {
+        "op": "EXPLAIN_QUERY",
+        "rid": "q4",
+        "topic": "sensors",
+        "plan": {}
+      },
+      "negative": null,
+      "copy": true
+    },
+    {
+      "name": "QUERY_AS_OF",
+      "listener": "json",
+      "direction": "send",
+      "status": "accepted",
+      "capability": "dx_history_v1",
+      "minRelease": "dx",
+      "handler": "dx::capability QUERY_AS_OF",
+      "family": "query",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "QUERY_AS_OF",
+        "rid": "q5",
+        "topic": "sensors",
+        "asOf": {
+          "generation": "g1",
+          "offset": "1"
+        },
+        "plan": {}
+      },
+      "negative": null,
+      "copy": true
+    },
+    {
+      "name": "SUBSCRIBE_QUERY",
+      "listener": "json",
+      "direction": "send",
+      "status": "accepted",
+      "capability": "dx_live_query_v1",
+      "minRelease": "dx",
+      "handler": "dx::capability SUBSCRIBE_QUERY",
+      "family": "live",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "SUBSCRIBE_QUERY",
+        "rid": "lq1",
+        "sid": "live-1",
+        "topic": "sensors",
+        "plan": {},
+        "start": "snapshot"
+      },
+      "negative": null,
+      "copy": true
+    },
+    {
+      "name": "MODIFY_QUERY",
+      "listener": "json",
+      "direction": "send",
+      "status": "accepted",
+      "capability": "dx_live_query_v1",
+      "minRelease": "dx",
+      "handler": "dx::capability MODIFY_QUERY",
+      "family": "live",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "MODIFY_QUERY",
+        "rid": "lq2",
+        "sid": "live-1",
+        "epoch": 1,
+        "expectedRevision": 1,
+        "plan": {}
+      },
+      "negative": null,
+      "copy": true
+    },
+    {
+      "name": "MODIFY_VIEWPORT",
+      "listener": "json",
+      "direction": "send",
+      "status": "accepted",
+      "capability": "dx_viewport_v1",
+      "minRelease": "dx",
+      "handler": "dx::capability MODIFY_VIEWPORT",
+      "family": "viewport",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "MODIFY_VIEWPORT",
+        "rid": "vp-3",
+        "subId": "fixed",
+        "expectedRevision": 1,
+        "offset": 0,
+        "limit": 20
+      },
+      "negative": null,
+      "copy": true
+    },
+    {
+      "name": "SUBSCRIBE_AGGREGATE",
+      "listener": "json",
+      "direction": "send",
+      "status": "accepted",
+      "capability": "dx_aggregate_v1",
+      "minRelease": "dx",
+      "handler": "dx::capability SUBSCRIBE_AGGREGATE",
+      "family": "live",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "SUBSCRIBE_AGGREGATE",
+        "rid": "ag1",
+        "sid": "agg",
+        "topic": "sensors",
+        "groupBy": [
+          "/status"
+        ],
+        "measures": [
+          {
+            "as": "count",
+            "fn": "count"
+          }
+        ]
+      },
+      "negative": null,
+      "copy": true
+    },
+    {
+      "name": "SUBSCRIBE_JOIN",
+      "listener": "json",
+      "direction": "send",
+      "status": "accepted",
+      "capability": "dx_join_v1",
+      "minRelease": "dx",
+      "handler": "dx::capability SUBSCRIBE_JOIN",
+      "family": "live",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "SUBSCRIBE_JOIN",
+        "rid": "j1",
+        "sid": "join-1",
+        "leftTopic": "sensors",
+        "rightTopic": "securities",
+        "kind": "left",
+        "leftKey": "/instrument_id",
+        "rightKey": "/key",
+        "select": [
+          {
+            "source": "left",
+            "path": "/quantity",
+            "as": "qty"
+          }
+        ],
+        "maxMatchesPerLeft": 1
+      },
+      "negative": null,
+      "copy": true
+    },
+    {
+      "name": "SUBSCRIBE_WINDOW",
+      "listener": "json",
+      "direction": "send",
+      "status": "accepted",
+      "capability": "dx_window_v1",
+      "minRelease": "dx",
+      "handler": "dx::capability SUBSCRIBE_WINDOW",
+      "family": "live",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "SUBSCRIBE_WINDOW",
+        "rid": "w1",
+        "sid": "win",
+        "topic": "sensors",
+        "timeField": "/eventTime",
+        "groupBy": [
+          "/sensor"
+        ],
+        "window": {
+          "kind": "tumbling",
+          "sizeMs": 1000,
+          "allowedLatenessMs": 200
+        },
+        "measures": [
+          {
+            "as": "count",
+            "fn": "count"
+          }
+        ],
+        "latePolicy": "drop"
+      },
+      "negative": null,
+      "copy": true
+    },
+    {
+      "name": "SUBSCRIBE_CHANGES",
+      "listener": "json",
+      "direction": "send",
+      "status": "accepted",
+      "capability": "dx_changefeed_v1",
+      "minRelease": "dx",
+      "handler": "dx::capability SUBSCRIBE_CHANGES",
+      "family": "live",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "SUBSCRIBE_CHANGES",
+        "rid": "ch1",
+        "sid": "feed",
+        "topic": "sensors",
+        "after": {
+          "topic": "sensors",
+          "generation": "g1",
+          "partition": "0",
+          "offset": "1"
+        }
+      },
+      "negative": null,
+      "copy": true
+    },
+    {
+      "name": "TRANSACT",
+      "listener": "json",
+      "direction": "send",
+      "status": "accepted",
+      "capability": "dx_txn_v1",
+      "minRelease": "dx",
+      "handler": "dx::capability TRANSACT",
+      "family": "write",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "TXN_RESULT",
+      "example": {
+        "op": "TRANSACT",
+        "rid": "tx1",
+        "topic": "orders",
+        "txnId": "tx1",
+        "producerId": "p1",
+        "producerSeq": "1",
+        "receipt": "memory",
+        "entries": [
+          {
+            "key": "P-1048",
+            "kind": "put",
+            "data": {
+              "status": "WORKING"
+            }
+          }
+        ]
+      },
+      "negative": null,
+      "copy": true
+    },
+    {
+      "name": "REQUEST",
+      "listener": "json",
+      "direction": "send",
+      "status": "accepted",
+      "capability": "dx_rpc_v1",
+      "minRelease": "dx",
+      "handler": "dx::capability REQUEST",
+      "family": "rpc",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "REQUEST",
+        "rid": "rpc1",
+        "service": "pricing",
+        "correlationId": "c1",
+        "payload": {
+          "symbol": "S-1048"
+        },
+        "deadlineMs": 1000
+      },
+      "negative": null,
+      "copy": true
+    },
+    {
+      "name": "RESPOND",
+      "listener": "json",
+      "direction": "send",
+      "status": "accepted",
+      "capability": "dx_rpc_v1",
+      "minRelease": "dx",
+      "handler": "dx::capability RESPOND",
+      "family": "rpc",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "RESPOND",
+        "rid": "rpc2",
+        "correlationId": "c1",
+        "handlerToken": "token",
+        "result": {
+          "ok": true
+        }
+      },
+      "negative": null,
+      "copy": true
+    },
+    {
+      "name": "CANCEL_REQUEST",
+      "listener": "json",
+      "direction": "send",
+      "status": "accepted",
+      "capability": "dx_rpc_v1",
+      "minRelease": "dx",
+      "handler": "dx::capability CANCEL_REQUEST",
+      "family": "rpc",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "CANCEL_REQUEST",
+        "rid": "rpc3",
+        "correlationId": "c1"
+      },
+      "negative": null,
+      "copy": true
+    },
+    {
+      "name": "SUBSCRIBE_REQUESTS",
+      "listener": "json",
+      "direction": "send",
+      "status": "accepted",
+      "capability": "dx_rpc_v1",
+      "minRelease": "dx",
+      "handler": "dx::capability SUBSCRIBE_REQUESTS",
+      "family": "rpc",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "SUBSCRIBE_REQUESTS",
+        "rid": "rpc4",
+        "sid": "rpc-worker",
+        "service": "pricing",
+        "maxInFlight": 16
+      },
+      "negative": null,
+      "copy": true
+    },
+    {
+      "name": "ENQUEUE",
+      "listener": "json",
+      "direction": "send",
+      "status": "accepted",
+      "capability": "dx_queue_v1",
+      "minRelease": "dx",
+      "handler": "dx::capability ENQUEUE",
+      "family": "queue",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "QUEUE_RESULT",
+      "example": {
+        "op": "ENQUEUE",
+        "rid": "job1",
+        "queue": "reports",
+        "jobId": "J1",
+        "producerId": "p1",
+        "producerSeq": "1",
+        "payload": {
+          "report": "daily"
+        },
+        "receipt": "memory"
+      },
+      "negative": null,
+      "copy": true
+    },
+    {
+      "name": "CLAIM",
+      "listener": "json",
+      "direction": "send",
+      "status": "accepted",
+      "capability": "dx_queue_v1",
+      "minRelease": "dx",
+      "handler": "dx::capability CLAIM",
+      "family": "queue",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "QUEUE_RESULT",
+      "example": {
+        "op": "CLAIM",
+        "rid": "job2",
+        "queue": "reports",
+        "max": 1,
+        "leaseMs": 30000
+      },
+      "negative": null,
+      "copy": true
+    },
+    {
+      "name": "COMPLETE",
+      "listener": "json",
+      "direction": "send",
+      "status": "accepted",
+      "capability": "dx_queue_v1",
+      "minRelease": "dx",
+      "handler": "dx::capability COMPLETE",
+      "family": "queue",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "COMPLETE",
+        "rid": "job3",
+        "queue": "reports",
+        "jobId": "J1",
+        "leaseToken": "fence-2"
+      },
+      "negative": null,
+      "copy": true
+    },
+    {
+      "name": "RELEASE",
+      "listener": "json",
+      "direction": "send",
+      "status": "accepted",
+      "capability": "dx_queue_v1",
+      "minRelease": "dx",
+      "handler": "dx::capability RELEASE",
+      "family": "queue",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "RELEASE",
+        "rid": "job4",
+        "queue": "reports",
+        "jobId": "J1",
+        "leaseToken": "fence-2",
+        "delayMs": 500
+      },
+      "negative": null,
+      "copy": true
+    },
+    {
+      "name": "EXTEND_LEASE",
+      "listener": "json",
+      "direction": "send",
+      "status": "accepted",
+      "capability": "dx_queue_v1",
+      "minRelease": "dx",
+      "handler": "dx::capability EXTEND_LEASE",
+      "family": "queue",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "EXTEND_LEASE",
+        "rid": "job5",
+        "queue": "reports",
+        "jobId": "J1",
+        "leaseToken": "fence-2",
+        "leaseMs": 30000
+      },
+      "negative": null,
+      "copy": true
+    }
+  ],
+  "emitted": [
+    {
+      "name": "WELCOME",
+      "listener": "json",
+      "direction": "receive",
+      "status": "emitted",
+      "capability": null,
+      "minRelease": "v1",
+      "handler": "HELLO reply",
+      "family": "handshake",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "WELCOME",
+        "rid": "h1",
+        "version": 1
+      },
+      "negative": null,
+      "copy": false
+    },
+    {
+      "name": "PONG",
+      "listener": "json",
+      "direction": "receive",
+      "status": "emitted",
+      "capability": null,
+      "minRelease": "v1",
+      "handler": "PING reply",
+      "family": "handshake",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "PONG",
+        "rid": "p1"
+      },
+      "negative": null,
+      "copy": false
+    },
+    {
+      "name": "ACK",
+      "listener": "json",
+      "direction": "receive",
+      "status": "emitted",
+      "capability": null,
+      "minRelease": "v1",
+      "handler": "write reply",
+      "family": "write",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "ACK",
+        "rid": "p1",
+        "level": "APPLIED",
+        "offset": "1"
+      },
+      "negative": null,
+      "copy": false
+    },
+    {
+      "name": "ERROR",
+      "listener": "json",
+      "direction": "receive",
+      "status": "emitted",
+      "capability": null,
+      "minRelease": "v1",
+      "handler": "error_frame",
+      "family": "handshake",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "ERROR",
+        "rid": "r1",
+        "code": "BAD_SCHEMA",
+        "retryable": false
+      },
+      "negative": null,
+      "copy": false
+    },
+    {
+      "name": "HEARTBEAT",
+      "listener": "json",
+      "direction": "receive",
+      "status": "emitted",
+      "capability": null,
+      "minRelease": "v1",
+      "handler": "session heartbeat",
+      "family": "handshake",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "HEARTBEAT"
+      },
+      "negative": null,
+      "copy": false
+    },
+    {
+      "name": "ACCEPTED",
+      "listener": "json",
+      "direction": "receive",
+      "status": "emitted",
+      "capability": null,
+      "minRelease": "v1",
+      "handler": "SUBSCRIBE reply",
+      "family": "subscribe",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "ACCEPTED",
+        "rid": "s1",
+        "sid": "online"
+      },
+      "negative": null,
+      "copy": false
+    },
+    {
+      "name": "SNAPSHOT_BEGIN",
+      "listener": "json",
+      "direction": "receive",
+      "status": "emitted",
+      "capability": null,
+      "minRelease": "v1",
+      "handler": "subscribe snapshot",
+      "family": "subscribe",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "SNAPSHOT_BEGIN",
+        "sid": "online"
+      },
+      "negative": null,
+      "copy": false
+    },
+    {
+      "name": "ROWS",
+      "listener": "json",
+      "direction": "receive",
+      "status": "emitted",
+      "capability": null,
+      "minRelease": "v1",
+      "handler": "snapshot chunk",
+      "family": "subscribe",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "ROWS",
+        "sid": "online",
+        "rows": []
+      },
+      "negative": null,
+      "copy": false
+    },
+    {
+      "name": "SNAPSHOT_END",
+      "listener": "json",
+      "direction": "receive",
+      "status": "emitted",
+      "capability": null,
+      "minRelease": "v1",
+      "handler": "snapshot cut",
+      "family": "subscribe",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "SNAPSHOT_END",
+        "sid": "online",
+        "count": "1"
+      },
+      "negative": null,
+      "copy": false
+    },
+    {
+      "name": "UPSERT",
+      "listener": "json",
+      "direction": "receive",
+      "status": "emitted",
+      "capability": null,
+      "minRelease": "v1",
+      "handler": "live change",
+      "family": "subscribe",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "UPSERT",
+        "sid": "online",
+        "key": "S-1048",
+        "version": "2"
+      },
+      "negative": null,
+      "copy": false
+    },
+    {
+      "name": "REMOVE",
+      "listener": "json",
+      "direction": "receive",
+      "status": "emitted",
+      "capability": null,
+      "minRelease": "v1",
+      "handler": "live removal",
+      "family": "subscribe",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "REMOVE",
+        "sid": "online",
+        "key": "S-1048",
+        "reason": "FILTER_EXIT"
+      },
+      "negative": null,
+      "copy": false
+    },
+    {
+      "name": "END",
+      "listener": "json",
+      "direction": "receive",
+      "status": "emitted",
+      "capability": null,
+      "minRelease": "v1",
+      "handler": "subscription or session end",
+      "family": "subscribe",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "END",
+        "sid": "online"
+      },
+      "negative": null,
+      "copy": false
+    },
+    {
+      "name": "REPLAY_BEGIN",
+      "listener": "json",
+      "direction": "receive",
+      "status": "emitted",
+      "capability": null,
+      "minRelease": "v1",
+      "handler": "resume replay",
+      "family": "subscribe",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "REPLAY_BEGIN",
+        "sid": "online"
+      },
+      "negative": null,
+      "copy": false
+    },
+    {
+      "name": "REPLAY_END",
+      "listener": "json",
+      "direction": "receive",
+      "status": "emitted",
+      "capability": null,
+      "minRelease": "v1",
+      "handler": "resume replay",
+      "family": "subscribe",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "REPLAY_END",
+        "sid": "online"
+      },
+      "negative": null,
+      "copy": false
+    },
+    {
+      "name": "RESUME_BEGIN",
+      "listener": "json",
+      "direction": "receive",
+      "status": "emitted",
+      "capability": null,
+      "minRelease": "v1",
+      "handler": "RESUME",
+      "family": "subscribe",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "RESUME_BEGIN",
+        "sid": "online"
+      },
+      "negative": null,
+      "copy": false
+    },
+    {
+      "name": "RESUME_END",
+      "listener": "json",
+      "direction": "receive",
+      "status": "emitted",
+      "capability": null,
+      "minRelease": "v1",
+      "handler": "RESUME",
+      "family": "subscribe",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "RESUME_END",
+        "sid": "online"
+      },
+      "negative": null,
+      "copy": false
+    },
+    {
+      "name": "VIEWPORT_BEGIN",
+      "listener": "json",
+      "direction": "receive",
+      "status": "emitted",
+      "capability": null,
+      "minRelease": "v1",
+      "handler": "SUBSCRIBE_VIEWPORT",
+      "family": "viewport",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "VIEWPORT_BEGIN",
+        "rid": "vp-1",
+        "subId": "fixed",
+        "offset": 0,
+        "limit": 50
+      },
+      "negative": null,
+      "copy": false
+    },
+    {
+      "name": "VIEWPORT_ROWS",
+      "listener": "json",
+      "direction": "receive",
+      "status": "emitted",
+      "capability": null,
+      "minRelease": "v1",
+      "handler": "SUBSCRIBE_VIEWPORT",
+      "family": "viewport",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "VIEWPORT_ROWS",
+        "rid": "vp-1",
+        "subId": "fixed",
+        "rows": []
+      },
+      "negative": null,
+      "copy": false
+    },
+    {
+      "name": "VIEWPORT_END",
+      "listener": "json",
+      "direction": "receive",
+      "status": "emitted",
+      "capability": null,
+      "minRelease": "v1",
+      "handler": "SUBSCRIBE_VIEWPORT",
+      "family": "viewport",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "VIEWPORT_END",
+        "rid": "vp-1",
+        "subId": "fixed",
+        "count": 0
+      },
+      "negative": null,
+      "copy": false
+    },
+    {
+      "name": "VIEWPORT_DELTA",
+      "listener": "json",
+      "direction": "receive",
+      "status": "emitted",
+      "capability": null,
+      "minRelease": "v1",
+      "handler": "MOVE_VIEWPORT",
+      "family": "viewport",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "VIEWPORT_DELTA",
+        "rid": "vp-2",
+        "subId": "fixed"
+      },
+      "negative": null,
+      "copy": false
+    },
+    {
+      "name": "GET_RESULT",
+      "listener": "json",
+      "direction": "receive",
+      "status": "emitted",
+      "capability": "dx_read_v1",
+      "minRelease": "v1",
+      "handler": "GET",
+      "family": "read",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "GET_RESULT",
+        "rid": "g1",
+        "key": "S-1048",
+        "found": false
+      },
+      "negative": null,
+      "copy": false
+    },
+    {
+      "name": "GET_MANY_RESULT",
+      "listener": "json",
+      "direction": "receive",
+      "status": "emitted",
+      "capability": "dx_read_v1",
+      "minRelease": "v1",
+      "handler": "GET_MANY",
+      "family": "read",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "GET_MANY_RESULT",
+        "rid": "g2",
+        "items": []
+      },
+      "negative": null,
+      "copy": false
+    },
+    {
+      "name": "COUNT_RESULT",
+      "listener": "json",
+      "direction": "receive",
+      "status": "emitted",
+      "capability": "dx_read_v1",
+      "minRelease": "v1",
+      "handler": "COUNT",
+      "family": "read",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "COUNT_RESULT",
+        "rid": "c1",
+        "count": "0"
+      },
+      "negative": null,
+      "copy": false
+    },
+    {
+      "name": "TOPIC_DESCRIPTION",
+      "listener": "json",
+      "direction": "receive",
+      "status": "emitted",
+      "capability": "dx_read_v1",
+      "minRelease": "v1",
+      "handler": "DESCRIBE_TOPIC",
+      "family": "read",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "TOPIC_DESCRIPTION",
+        "rid": "d1",
+        "topic": "sensors"
+      },
+      "negative": null,
+      "copy": false
+    },
+    {
+      "name": "QUERY_PAGE",
+      "listener": "json",
+      "direction": "receive",
+      "status": "emitted",
+      "capability": "dx_query_v1",
+      "minRelease": "v1",
+      "handler": "QUERY",
+      "family": "query",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "QUERY_PAGE",
+        "rid": "q1",
+        "rows": [],
+        "done": true
+      },
+      "negative": null,
+      "copy": false
+    },
+    {
+      "name": "QUERY_EXPLAIN",
+      "listener": "json",
+      "direction": "receive",
+      "status": "emitted",
+      "capability": "dx_query_v1",
+      "minRelease": "v1",
+      "handler": "EXPLAIN_QUERY",
+      "family": "query",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "QUERY_EXPLAIN",
+        "rid": "q4"
+      },
+      "negative": null,
+      "copy": false
+    },
+    {
+      "name": "TXN_RESULT",
+      "listener": "json",
+      "direction": "receive",
+      "status": "emitted",
+      "capability": "dx_txn_v1",
+      "minRelease": "v1",
+      "handler": "TRANSACT",
+      "family": "write",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "TXN_RESULT",
+        "rid": "tx1"
+      },
+      "negative": null,
+      "copy": false
+    },
+    {
+      "name": "QUEUE_RESULT",
+      "listener": "json",
+      "direction": "receive",
+      "status": "emitted",
+      "capability": "dx_queue_v1",
+      "minRelease": "v1",
+      "handler": "queue commands",
+      "family": "queue",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "QUEUE_RESULT",
+        "rid": "job2"
+      },
+      "negative": null,
+      "copy": false
+    },
+    {
+      "name": "REQUEST_ACCEPTED",
+      "listener": "json",
+      "direction": "receive",
+      "status": "emitted",
+      "capability": "dx_rpc_v1",
+      "minRelease": "v1",
+      "handler": "REQUEST",
+      "family": "rpc",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "REQUEST_ACCEPTED",
+        "rid": "rpc1",
+        "correlationId": "c1"
+      },
+      "negative": null,
+      "copy": false
+    },
+    {
+      "name": "REQUEST_DELIVERY",
+      "listener": "json",
+      "direction": "receive",
+      "status": "emitted",
+      "capability": "dx_rpc_v1",
+      "minRelease": "v1",
+      "handler": "SUBSCRIBE_REQUESTS",
+      "family": "rpc",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "REQUEST_DELIVERY",
+        "sid": "rpc-worker",
+        "correlationId": "c1"
+      },
+      "negative": null,
+      "copy": false
+    },
+    {
+      "name": "REQUEST_CANCELED",
+      "listener": "json",
+      "direction": "receive",
+      "status": "emitted",
+      "capability": "dx_rpc_v1",
+      "minRelease": "v1",
+      "handler": "CANCEL_REQUEST",
+      "family": "rpc",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "REQUEST_CANCELED",
+        "correlationId": "c1"
+      },
+      "negative": null,
+      "copy": false
+    },
+    {
+      "name": "RESPONSE",
+      "listener": "json",
+      "direction": "receive",
+      "status": "emitted",
+      "capability": "dx_rpc_v1",
+      "minRelease": "v1",
+      "handler": "RESPOND",
+      "family": "rpc",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "RESPONSE",
+        "rid": "rpc1"
+      },
+      "negative": null,
+      "copy": false
+    },
+    {
+      "name": "VIEW_GROUPED",
+      "listener": "json",
+      "direction": "receive",
+      "status": "emitted",
+      "capability": null,
+      "minRelease": "v1",
+      "handler": "admin view stream",
+      "family": "live",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "VIEW_GROUPED"
+      },
+      "negative": null,
+      "copy": false
+    }
+  ],
+  "replication": [
+    {
+      "name": "REPL_FROM",
+      "listener": "replication",
+      "direction": "send",
+      "status": "accepted",
+      "capability": null,
+      "minRelease": "replication",
+      "handler": "replication REPL_FROM",
+      "family": "replication",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "REPL_FROM",
+        "topic": "orders",
+        "after": 0,
+        "snapshot": false,
+        "durable": true
+      },
+      "negative": null,
+      "copy": false
+    },
+    {
+      "name": "REPL_HELLO",
+      "listener": "replication",
+      "direction": "receive",
+      "status": "emitted",
+      "capability": null,
+      "minRelease": "replication",
+      "handler": "replication REPL_HELLO",
+      "family": "replication",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "REPL_HELLO"
+      },
+      "negative": null,
+      "copy": false
+    },
+    {
+      "name": "REPL_TOPICS",
+      "listener": "replication",
+      "direction": "receive",
+      "status": "emitted",
+      "capability": null,
+      "minRelease": "replication",
+      "handler": "replication REPL_TOPICS",
+      "family": "replication",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "REPL_TOPICS"
+      },
+      "negative": null,
+      "copy": false
+    },
+    {
+      "name": "REPL_HEAD",
+      "listener": "replication",
+      "direction": "receive",
+      "status": "emitted",
+      "capability": null,
+      "minRelease": "replication",
+      "handler": "replication REPL_HEAD",
+      "family": "replication",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "REPL_HEAD"
+      },
+      "negative": null,
+      "copy": false
+    },
+    {
+      "name": "REPL_ENTRIES",
+      "listener": "replication",
+      "direction": "receive",
+      "status": "emitted",
+      "capability": null,
+      "minRelease": "replication",
+      "handler": "replication REPL_ENTRIES",
+      "family": "replication",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "REPL_ENTRIES"
+      },
+      "negative": null,
+      "copy": false
+    },
+    {
+      "name": "REPL_TXN",
+      "listener": "replication",
+      "direction": "receive",
+      "status": "emitted",
+      "capability": null,
+      "minRelease": "replication",
+      "handler": "replication REPL_TXN",
+      "family": "replication",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "REPL_TXN"
+      },
+      "negative": null,
+      "copy": false
+    },
+    {
+      "name": "REPL_ACK",
+      "listener": "replication",
+      "direction": "send",
+      "status": "accepted",
+      "capability": null,
+      "minRelease": "replication",
+      "handler": "replication REPL_ACK",
+      "family": "replication",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "REPL_ACK"
+      },
+      "negative": null,
+      "copy": false
+    },
+    {
+      "name": "REPL_BOOKMARKS",
+      "listener": "replication",
+      "direction": "receive",
+      "status": "emitted",
+      "capability": null,
+      "minRelease": "replication",
+      "handler": "replication REPL_BOOKMARKS",
+      "family": "replication",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "REPL_BOOKMARKS"
+      },
+      "negative": null,
+      "copy": false
+    },
+    {
+      "name": "REPL_BOOKMARK_CHANGES",
+      "listener": "replication",
+      "direction": "receive",
+      "status": "emitted",
+      "capability": null,
+      "minRelease": "replication",
+      "handler": "replication REPL_BOOKMARK_CHANGES",
+      "family": "replication",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "REPL_BOOKMARK_CHANGES"
+      },
+      "negative": null,
+      "copy": false
+    },
+    {
+      "name": "REPL_BOOKMARKS_ACK",
+      "listener": "replication",
+      "direction": "send",
+      "status": "accepted",
+      "capability": null,
+      "minRelease": "replication",
+      "handler": "replication REPL_BOOKMARKS_ACK",
+      "family": "replication",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "REPL_BOOKMARKS_ACK"
+      },
+      "negative": null,
+      "copy": false
+    },
+    {
+      "name": "REPL_SNAPSHOT",
+      "listener": "replication",
+      "direction": "receive",
+      "status": "emitted",
+      "capability": null,
+      "minRelease": "replication",
+      "handler": "replication REPL_SNAPSHOT",
+      "family": "replication",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "REPL_SNAPSHOT"
+      },
+      "negative": null,
+      "copy": false
+    },
+    {
+      "name": "REPL_SNAPSHOT_BEGIN",
+      "listener": "replication",
+      "direction": "receive",
+      "status": "emitted",
+      "capability": null,
+      "minRelease": "replication",
+      "handler": "replication REPL_SNAPSHOT_BEGIN",
+      "family": "replication",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "REPL_SNAPSHOT_BEGIN"
+      },
+      "negative": null,
+      "copy": false
+    },
+    {
+      "name": "REPL_SNAPSHOT_CHUNK",
+      "listener": "replication",
+      "direction": "receive",
+      "status": "emitted",
+      "capability": null,
+      "minRelease": "replication",
+      "handler": "replication REPL_SNAPSHOT_CHUNK",
+      "family": "replication",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "REPL_SNAPSHOT_CHUNK"
+      },
+      "negative": null,
+      "copy": false
+    },
+    {
+      "name": "REPL_SNAPSHOT_END",
+      "listener": "replication",
+      "direction": "receive",
+      "status": "emitted",
+      "capability": null,
+      "minRelease": "replication",
+      "handler": "replication REPL_SNAPSHOT_END",
+      "family": "replication",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "REPL_SNAPSHOT_END"
+      },
+      "negative": null,
+      "copy": false
+    },
+    {
+      "name": "REPL_FENCE",
+      "listener": "replication",
+      "direction": "internal",
+      "status": "accepted",
+      "capability": null,
+      "minRelease": "replication",
+      "handler": "replication REPL_FENCE",
+      "family": "replication",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "REPL_FENCE"
+      },
+      "negative": null,
+      "copy": false
+    },
+    {
+      "name": "REPL_FENCED",
+      "listener": "replication",
+      "direction": "receive",
+      "status": "emitted",
+      "capability": null,
+      "minRelease": "replication",
+      "handler": "replication REPL_FENCED",
+      "family": "replication",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "REPL_FENCED"
+      },
+      "negative": null,
+      "copy": false
+    },
+    {
+      "name": "REPL_QUORUM_FENCE",
+      "listener": "replication",
+      "direction": "internal",
+      "status": "accepted",
+      "capability": null,
+      "minRelease": "replication",
+      "handler": "replication REPL_QUORUM_FENCE",
+      "family": "replication",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "REPL_QUORUM_FENCE"
+      },
+      "negative": null,
+      "copy": false
+    },
+    {
+      "name": "REPL_ERROR",
+      "listener": "replication",
+      "direction": "receive",
+      "status": "emitted",
+      "capability": null,
+      "minRelease": "replication",
+      "handler": "replication REPL_ERROR",
+      "family": "replication",
+      "required": [
+        "op",
+        "rid"
+      ],
+      "reply": "ACK or ERROR",
+      "example": {
+        "op": "REPL_ERROR"
+      },
+      "negative": null,
+      "copy": false
+    }
+  ],
+  "planned": [
+    "PUBLISH_BATCH",
+    "DELETE",
+    "MODIFY",
+    "REPLAY",
+    "PAUSE",
+    "SEEK",
+    "CONTINUE",
+    "FETCH_KEY",
+    "CREDIT",
+    "CHECKPOINT",
+    "ACK_LEASE",
+    "NACK",
+    "EXTEND",
+    "CREATE_VIEW",
+    "DROP_VIEW",
+    "EXPLAIN"
+  ],
+  "capabilities": [
+    {
+      "name": "dx_extensions_v1",
+      "root": true,
+      "notes": "Root offer. Without it the session stays on legacy JSON commands."
+    },
+    {
+      "name": "strict_receipt",
+      "root": false,
+      "notes": "WELCOME.extensions.strict_receipt when the client offers it. Floor DURABLE."
+    },
+    {
+      "name": "dx_read_v1",
+      "root": false
+    },
+    {
+      "name": "dx_query_v1",
+      "root": false
+    },
+    {
+      "name": "dx_live_query_v1",
+      "root": false
+    },
+    {
+      "name": "dx_query_reset_v1",
+      "root": false
+    },
+    {
+      "name": "dx_rank_updates_v1",
+      "root": false
+    },
+    {
+      "name": "dx_viewport_v1",
+      "root": false
+    },
+    {
+      "name": "dx_aggregate_v1",
+      "root": false
+    },
+    {
+      "name": "dx_join_v1",
+      "root": false
+    },
+    {
+      "name": "dx_window_v1",
+      "root": false
+    },
+    {
+      "name": "dx_txn_v1",
+      "root": false
+    },
+    {
+      "name": "dx_history_v1",
+      "root": false
+    },
+    {
+      "name": "dx_changefeed_v1",
+      "root": false
+    },
+    {
+      "name": "dx_rpc_v1",
+      "root": false
+    },
+    {
+      "name": "dx_queue_v1",
+      "root": false
+    },
+    {
+      "name": "dx_index_v1",
+      "root": false
+    },
+    {
+      "name": "dx_conditional_insert_v1",
+      "root": false
+    }
+  ]
+}

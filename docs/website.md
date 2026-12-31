@@ -49,6 +49,8 @@ node scripts/test-website.mjs
 cargo build --locked -p volts-broker --bin volts-broker -p volts-cli --bin volts-cli
 node scripts/check-cli-args.mjs
 python3 scripts/check-guide-recipes.py
+python3 scripts/check-api-audit.py
+node scripts/check-api-evidence.mjs
 ```
 
 If Chromium is already installed, skip the browser download and run `CHROMIUM_PATH=/usr/bin/chromium node scripts/test-website.mjs` with its path. For the live SDK tests, use [the qualification guide](operations/qualification.md).

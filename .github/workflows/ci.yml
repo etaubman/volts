@@ -324,3 +324,12 @@ jobs:
           cargo build --locked -p volts-broker --bin volts-broker -p volts-cli --bin volts-cli
           node scripts/check-cli-args.mjs
           python3 scripts/check-guide-recipes.py
+      - name: Guide API, CLI and evidence checks
+        run: |
+          cargo build --locked -p volts-broker --bin volts-broker -p volts-cli --bin volts-cli
+          node scripts/check-api-docs.mjs
+          node scripts/verify-api-examples.mjs
+          python3 scripts/check-python-api-snippets.py
+          node scripts/check-cli-args.mjs
+          python3 scripts/check-api-audit.py
+          node scripts/check-api-evidence.mjs
