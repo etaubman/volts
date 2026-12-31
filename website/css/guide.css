@@ -2186,6 +2186,32 @@ dialog::backdrop {
   }
 }
 
+@media (max-width: 430px) {
+  header.top {
+    overflow: visible
+  }
+  .toptools {
+    min-width: 0;
+    padding: 0 8px 0 10px;
+    gap: 6px
+  }
+  .top-end {
+    gap: 6px;
+    flex: none
+  }
+  #print {
+    padding-left: 8px;
+    font-size: 12px;
+    white-space: nowrap
+  }
+  #ai-open {
+    padding: 0 4px
+  }
+  .brand img {
+    width: 72px
+  }
+}
+
 @media print {
   @page {
     size: A4;

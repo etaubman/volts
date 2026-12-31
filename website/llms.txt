@@ -1,6 +1,6 @@
 # Volts · Developer guide
 
-> Volts is a Rust broker for keyed documents, filtered snapshots and live change streams. This guide covers the JSON WebSocket protocol, client APIs, durability, limits and recorded benchmarks.
+> Volts is a Rust broker for keyed documents, filtered snapshots and live change streams.
 
 This is the developer guide for Volts v0.1.4, published at https://volts.ethantaubman.com/. The full guide text is at https://volts.ethantaubman.com/llms-full.txt.
 
@@ -13,45 +13,57 @@ This is the developer guide for Volts v0.1.4, published at https://volts.ethanta
 
 ## Chapters
 
-- [Keyed documents and live subscriptions](https://volts.ethantaubman.com/#home): Volts is a Rust broker for keyed documents, snapshots and live subscriptions.
-- [Why Volts?](https://volts.ethantaubman.com/#why-volts): Applications that need both the current keyed state and a live change stream often combine a pub/sub broker, a cache or database, and custom reconnect logic. Volts keeps the latest document per key, serves a snapshot at a recorded cut, and then delivers later changes on the same subscription.
-- [Start a local broker](https://volts.ethantaubman.com/#quickstart): Clone the public Volts repository, run ./examples/run rust from the checkout root, and confirm that the publisher ACK and subscriber UPSERT share a key and offset. The browser playground simulates the same lifecycle without a broker.
-- [Follow one reading](https://volts.ethantaubman.com/#first-reading): The Node.js program in examples/javascript/first-reading.mjs publishes one reading, takes a filtered snapshot, applies a value update, and checks the FILTER_EXIT removal. It uses the standard WebSocket API and a temporary broker.
-- [Playground](https://volts.ethantaubman.com/#lab): This page is a local browser simulation. It does not connect to a broker. Step through connect, publish, subscribe, snapshot, value update and a filter exit. Switch between Warm readings and All readings, toggle Delta updates, and inspect each wire frame.
-- [How live state works](https://volts.ethantaubman.com/#concepts): A topic stores the latest document for each key. A subscription can return the matching rows at a cut, then the later changes that affect that view.
-- [How Volts works](https://volts.ethantaubman.com/#architecture): The broker stores the latest document for each key and fans changes out to matching subscriptions. A new reader takes a snapshot at a cut, then receives later changes on the same subscription.
-- [Inside a publish](https://volts.ethantaubman.com/#write-path): A publish is checked on the session, ordered by the topic owner, and acknowledged with a receipt. The receipt level states what the broker has applied or persisted, not what a subscriber has processed.
-- [Snapshots and fan-out](https://volts.ethantaubman.com/#read-path): A snapshot records a cut, scans matching keys, and holds later changes until SNAPSHOT_END. Publishers can keep writing during the scan.
-- [Guarantees and limitations](https://volts.ethantaubman.com/#guarantees): This matrix separates documented v1 contracts, results observed on isolated brokers, and features that remain opt-in, experimental or unqualified in this checkout.
-- [Storage and failover](https://volts.ethantaubman.com/#recovery): Restart recovery, subscriber reconnect and primary promotion use different positions: journal and checkpoint offsets, the reader’s processed cursor, and replica progress.
-- [Keep state across restarts](https://volts.ethantaubman.com/#durability): Start a journaled broker, publish one row, restart from the same data directory, and compare the recovered document with the original receipt.
-- [Recover a subscription](https://volts.ethantaubman.com/#reconnect): Save the generation and offset with the local view. After a disconnect, replay from that position if history remains, or take a new snapshot if the cursor expired.
-- [Replicate a broker and rehearse failover](https://volts.ethantaubman.com/#clustering): Run a primary and a replica on one machine, confirm that a named offset reached the replica, then promote the replica in an isolated exercise. Asynchronous replication can lose unreplicated writes.
-- [Publish and amend records](https://volts.ethantaubman.com/#publishing): Use a stable key for a record that changes over time. Treat the write receipt and the subscriber event as separate observations of the same commit.
-- [Subscribe to current and future state](https://volts.ethantaubman.com/#subscriptions): Take a snapshot at a known cut, wait for SNAPSHOT_END, then apply later frames in dseq reading. Sorted viewports, timed conflation and multi-topic subscriptions are documented below.
-- [Filter a subscription](https://volts.ethantaubman.com/#filters): A where predicate selects rows for a subscription. When a later write makes a row stop matching, the subscriber receives REMOVE with FILTER_EXIT.
-- [Views, joins and SQL Studio](https://volts.ethantaubman.com/#views): Grouped views sum sensor values by site and currency. Joined views attach security fields. Admin SQL checks the underlying keys. Negotiated application queries are a separate opt-in path.
-- [Work queues and dead letters](https://volts.ethantaubman.com/#queues): The admin listener reports work-queue counters. In-process claims use the Rust library. Named leased queues on the application WebSocket are opt-in and require authentication plus a data directory.
-- [Choose a client and check compatibility](https://volts.ethantaubman.com/#sdks): Each SDK in this checkout speaks JSON over WebSocket for live traffic. Use the capability table and the runnable examples to see which session features a language implements.
-- [SDK examples](https://volts.ethantaubman.com/#examples): Each program starts a fresh broker, runs one task, and checks the frames it receives. Commands and source are generated from examples/catalog.json.
-- [Build a TypeScript subscriber](https://volts.ethantaubman.com/#typescript): The TypeScript client publishes one synthetic reading, takes a filtered snapshot, and checks that the later write updates the same key in the live stream.
-- [Publish and follow changes in Rust](https://volts.ethantaubman.com/#rust): volts_client::failover opens a JSON session, publishes a reading, and matches the live event to the committed offset.
-- [Decode a binary frame](https://volts.ethantaubman.com/#binary): Decode the golden flux.bin.v1 fixture and compare the payload before using a binary adapter. Live clients in this guide use JSON over WebSocket.
-- [Throughput and delivery latency](https://volts.ethantaubman.com/#performance): On one WSL2 host, at 200,000 scheduled writes per second, median delivery p99 was 124 µs with one subscriber and 256 µs with ten. All 540 million expected deliveries arrived across 18 trials. Receipts were APPLIED.
-- [Release roadmap](https://volts.ethantaubman.com/#roadmap): This page lists tagged releases through v0.1.4, recorded single-host measurements, and reliability work that still needs production testing. Numbers follow ROADMAP.md, the v0.1.4 release notes, and the WSL2 report in this checkout.
-- [Volts Operations Console](https://volts.ethantaubman.com/#console): The console reads the client WebSocket for live rows and the admin HTTP listener for state, views and metrics. Start both against the same isolated broker.
-- [Console walkthrough](https://volts.ethantaubman.com/#screens): These eight 1920 × 1280 screenshots come from an isolated development broker with synthetic sensors. Select a capture to enlarge it, view it at actual size, or save the PNG.
-- [Configure the broker](https://volts.ethantaubman.com/#configuration): Set the WebSocket and admin bind addresses, choose volatile or journaled storage, and confirm readiness before connecting clients. CPU placement commands are on this page.
-- [Read broker health and activity](https://volts.ethantaubman.com/#monitoring): Check process probes, topic offsets, current rows, and subscriber queues after a publish. The console metrics panel is a separate view of the same broker.
-- [Troubleshoot a running system](https://volts.ethantaubman.com/#incidents): Compare the expected receipt, topic row and subscriber frame. Change one setting, then retest the first point that diverged.
-- [WebSocket command reference](https://volts.ethantaubman.com/#wire): The JSON listener accepts one UTF-8 object per text frame on flux.json.v1. Legacy commands work without extensions. Negotiated application commands require matching WELCOME.extensions versions.
-- [HTTP endpoint reference](https://volts.ethantaubman.com/#http): The admin listener exposes 37 HTTP routes. The client WebSocket upgrade is a separate path. Some reads can open a topic or advance a sampling interval.
-- [Errors and acknowledgements](https://volts.ethantaubman.com/#errors): Match the error code to the connection, a single write, or the subscriber’s local copy. Recovery depends on which of those failed.
-- [Generate data and verify an integration](https://volts.ethantaubman.com/#tools): Offline fixtures check codecs and traces. Live checks need an isolated development broker and a real subscriber.
-- [Task guides](https://volts.ethantaubman.com/#guides): Task guides for v0.1.4. Each guide uses the runnable examples or the commands already checked in this repository.
-- [API reference](https://volts.ethantaubman.com/#api): This reference lists public v0.1.4 items extracted from source. Each entry has a signature, parameters or defaults, return value, errors and an example. Snippets are compiled or source-checked by scripts/verify-api-examples.mjs. Where a call needs a live session, the entry links to a runnable program under examples/.
-- [Architecture deep dive](https://volts.ethantaubman.com/#architecture-detail): This chapter records the v0.1.4 data model, journal, replication, threading, backpressure, recovery and published limits. Claims below point at code, ADRs or release notes.
-- [Changelog](https://volts.ethantaubman.com/#changelog): Release notes for Volts, starting with v0.1.4. Later versions will add files under docs/releases/.
-- [About this guide](https://volts.ethantaubman.com/#about): Developer documentation for Volts JSON v1, the negotiated application commands in this checkout, and broker operation.
+- [Install and run](https://volts.ethantaubman.com/#home): Clone the repository, start a loopback broker, then publish and subscribe.
+- [Start a local broker](https://volts.ethantaubman.com/#quickstart): Clone the repository, start a loopback broker, and run one client.
+- [Publish and subscribe](https://volts.ethantaubman.com/#first-reading): Publish one document, subscribe with a filter, then match the live update to the ACK.
+- [What's new](https://volts.ethantaubman.com/#whats-new): Product commits after tag v0.1.4 are documentation-only in this checkout. The pages below cover APIs that shipped in v0.1.4 and were incomplete on the previous guide.
+- [When to use Volts](https://volts.ethantaubman.com/#why-volts): Use Volts when a client needs the current keyed document and later changes on one subscription.
+- [Inspect frames locally](https://volts.ethantaubman.com/#lab): Step through HELLO, PUBLISH, SUBSCRIBE and FILTER_EXIT frames in the browser. This page does not connect to a broker.
+- [Data model](https://volts.ethantaubman.com/#concepts): A topic stores the latest JSON document for each key. A subscription can snapshot matching rows, then receive later changes.
+- [Use cases](https://volts.ethantaubman.com/#use-cases): Each page is a deployment pattern with real flags, client calls and limits.
+- [Live grid UI](https://volts.ethantaubman.com/#use-live-grid): A browser grid needs the current rows, then later changes, including when a slow tab cannot apply every intermediate value.
+- [Inter-host state sync](https://volts.ethantaubman.com/#use-replication): A second host needs the same keyed documents and a rehearsed promotion path.
+- [Shared-state cache](https://volts.ethantaubman.com/#use-cache): Services need the current document for a key and a stream of later changes, without a separate cache plus pub/sub pair.
+- [Dashboards and metrics](https://volts.ethantaubman.com/#use-dashboards): A dashboard needs the latest reading per device and a live update stream.
+- [Work queue and jobs](https://volts.ethantaubman.com/#use-queues): One worker should claim a job, finish it, and acknowledge the lease.
+- [Config and feature flags](https://volts.ethantaubman.com/#use-config): Processes need the current flag document and a live update when it changes.
+- [Event replay and audit](https://volts.ethantaubman.com/#use-replay): An auditor needs changes after a saved offset, or a new snapshot if history expired.
+- [Collaborative app state](https://volts.ethantaubman.com/#use-collab): Several clients edit the same keyed documents and need the current value plus later changes.
+- [Task recipes](https://volts.ethantaubman.com/#guides): Short task recipes with the commands and programs in this checkout.
+- [Publish a document](https://volts.ethantaubman.com/#publishing): Publish a full document at a stable key. The write receipt and the subscriber event are separate observations.
+- [Subscribe with a snapshot](https://volts.ethantaubman.com/#subscriptions): Take a snapshot at a known cut, wait for SNAPSHOT_END, then apply later frames.
+- [Subscribe with a filter](https://volts.ethantaubman.com/#filters): A where predicate selects rows. A later write that stops matching produces REMOVE with FILTER_EXIT.
+- [Query with the fluent builder](https://volts.ethantaubman.com/#query): TypeScript Topic.query() returns a fluent Query. Other SDKs send a JSON plan.
+- [Views, joins and SQL Studio](https://volts.ethantaubman.com/#views): Grouped views, joined views and admin SQL read current keys. Negotiated application queries are a separate opt-in path.
+- [Claim work from a queue](https://volts.ethantaubman.com/#queues): Named leased queues need --work-queues, authentication and a data directory.
+- [Resume a subscription](https://volts.ethantaubman.com/#reconnect): Save generation and offset. Replay while history remains, or take a new snapshot after CURSOR_EXPIRED.
+- [Persist state across restarts](https://volts.ethantaubman.com/#durability): Start a journaled broker, publish one row, restart, and compare the recovered document.
+- [Replicate and fail over](https://volts.ethantaubman.com/#clustering): Run a primary and a replica, confirm a named offset reached the replica, then promote in an isolated exercise.
+- [Run SDK examples](https://volts.ethantaubman.com/#examples): Each program starts a fresh broker, runs one task, and checks the frames it receives.
+- [Choose a client](https://volts.ethantaubman.com/#sdks): Each SDK in this checkout speaks JSON over WebSocket for live traffic.
+- [TypeScript client](https://volts.ethantaubman.com/#typescript): Open a TypeScript session, publish one document, and match the live update.
+- [Rust client](https://volts.ethantaubman.com/#rust): Open a Rust failover session, publish one document, and match the live event.
+- [Decode a binary frame](https://volts.ethantaubman.com/#binary): Decode the golden flux.bin.v1 fixture before using a binary adapter.
+- [Generate fixtures](https://volts.ethantaubman.com/#tools): Offline fixtures check codecs and traces. Live checks need an isolated broker.
+- [API reference](https://volts.ethantaubman.com/#api): Public items extracted from source. Each entry lists signature, parameters, returns, errors and an example.
+- [Query builders](https://volts.ethantaubman.com/#query-builders): Each builder method below exists on TypeScript Query. Plan-based clients send the same fields as JSON.
+- [WebSocket commands](https://volts.ethantaubman.com/#wire): The JSON listener accepts one UTF-8 object per text frame on flux.json.v1.
+- [HTTP endpoints](https://volts.ethantaubman.com/#http): The admin listener exposes the routes listed below. The client WebSocket upgrade is a separate path.
+- [Error codes](https://volts.ethantaubman.com/#errors): Match the error code to the connection, a single write, or the local subscriber copy.
+- [System map](https://volts.ethantaubman.com/#architecture): One broker process owns topics. Clients use the JSON WebSocket. Operators use the admin HTTP listener.
+- [Write path](https://volts.ethantaubman.com/#write-path): A publish is checked on the session, ordered by the topic owner, and acknowledged with a receipt.
+- [Read and subscription path](https://volts.ethantaubman.com/#read-path): A snapshot records a cut, then later changes follow on the same subscription.
+- [Architecture deep dive](https://volts.ethantaubman.com/#architecture-detail): Implementation facts from this checkout. Numbers cite source constants or recorded tests.
+- [Guarantees and limits](https://volts.ethantaubman.com/#guarantees): This matrix lists documented contracts, observed local results, and features that remain opt-in.
+- [Storage and recovery](https://volts.ethantaubman.com/#recovery): Restart recovery, subscriber reconnect and replica promotion use different positions.
+- [Configure the broker](https://volts.ethantaubman.com/#configuration): Set bind addresses, storage mode and readiness checks.
+- [Health and metrics](https://volts.ethantaubman.com/#monitoring): Check probes, topic offsets, current rows and subscriber queues.
+- [Troubleshoot](https://volts.ethantaubman.com/#incidents): Compare the receipt, topic row and subscriber frame, then retest the first divergence.
+- [Operations console](https://volts.ethantaubman.com/#console): The console reads the client WebSocket and the admin HTTP listener.
+- [Console screenshots](https://volts.ethantaubman.com/#screens): Eight console screenshots from an isolated development broker.
+- [Performance](https://volts.ethantaubman.com/#performance): Recorded WSL2 measurements, methods and CSV archives.
+- [Roadmap](https://volts.ethantaubman.com/#roadmap): Tagged releases through v0.1.4 and remaining qualification gates.
+- [Changelog](https://volts.ethantaubman.com/#changelog): Release notes for Volts, starting with v0.1.4.
+- [About this guide](https://volts.ethantaubman.com/#about): Developer documentation for Volts JSON v1 and broker operation.
 
 Includes the [MIT License](https://volts.ethantaubman.com/LICENSE.txt) and font notices.

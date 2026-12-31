@@ -27,6 +27,9 @@
 @media (max-width:700px) {
   .brand-version { font-size:11px; padding-left:6px }
 }
+.sdk-tabs { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0 }
+.sdk-tabs button { border:1px solid var(--line); background:var(--panel); color:var(--text); padding:6px 10px; border-radius:6px }
+.sdk-tabs button[aria-selected=true] { border-color:var(--mint); color:var(--mint) }
 .docs-home { max-width:920px; margin:0 auto 28px }
 .docs-home h1 { font:600 clamp(28px,3vw,40px)/1.15 var(--head); margin:0 0 12px }
 .docs-home .lead { max-width:62ch; margin:0 0 16px }

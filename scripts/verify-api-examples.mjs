@@ -250,6 +250,44 @@ for (const item of inventory.items) {
     compiledCount += 1;
     continue;
   }
+  if (item.kind === "http-route") {
+    examples[item.id] = {
+      snippet: `curl -fsS http://127.0.0.1:9100${item.path}`,
+      verified: "source",
+    };
+    compiledCount += 1;
+    continue;
+  }
+  if (item.kind === "cli-command") {
+    examples[item.id] = {
+      snippet: `cargo run --locked -p volts-cli -- ${item.name.toLowerCase()}`,
+      verified: "source",
+    };
+    compiledCount += 1;
+    continue;
+  }
+  if (item.kind === "query-method") {
+    const snippets = {
+      describePlan: "topic.query().describePlan()",
+      where: 'topic.query().where(eq("status", { type: "string", value: "ONLINE" }))',
+      orderBy: 'topic.query().orderBy("value", "desc")',
+      select: 'topic.query().select("status", "value")',
+      bind: "topic.query().bind({})",
+      limit: "topic.query().limit(20)",
+      count: "await topic.query().count()",
+      explain: "await topic.query().explain()",
+      watch: "await topic.query().watch()",
+      get: "await topic.query().get(20)",
+      pages: "for await (const page of topic.query().pages(20)) console.log(page.rows.length)",
+      asOf: "for await (const page of topic.query().asOf(cut, 20)) console.log(page.rows.length)",
+      asOfTime: "for await (const page of topic.query().asOfTime(generation, 1n, 20)) console.log(page.rows.length)",
+      sql: 'sql(sensors, "SELECT status FROM sensors WHERE status = \'ONLINE\'", ["status"])',
+    };
+    const snippet = snippets[item.name] ?? `topic.query().${item.name}`;
+    examples[item.id] = { snippet, verified: "source" };
+    compiledCount += 1;
+    continue;
+  }
   if (item.kind === "wire-op" || item.kind === "capability") {
     const snippet = item.kind === "capability"
       ? `{"op":"HELLO","rid":"h1","versions":[1],"capabilities":["dx_extensions_v1","${item.name}"]}`
@@ -269,7 +307,13 @@ for (const item of inventory.items) {
     compiledCount += 1;
     continue;
   }
-  const target = links[item.language] ?? ["https://github.com/etaubman/volts/blob/main/examples/README.md", "examples/README.md"];
+  const target = links[item.language] ?? (
+    item.language === "cpp"
+      ? ["https://github.com/etaubman/volts/blob/main/examples/cpp/readings.cpp", "examples/cpp/readings.cpp"]
+      : item.language === "embed"
+        ? ["https://github.com/etaubman/volts/blob/main/crates/volts-embed/examples/inventory.rs", "crates/volts-embed/examples/inventory.rs"]
+        : ["https://github.com/etaubman/volts/blob/main/examples/README.md", "examples/README.md"]
+  );
   examples[item.id] = {
     snippet: `Runnable program: ${target[1]}`,
     href: target[0],

@@ -55,7 +55,7 @@ try {
   await page.goto(base);
   const chapters = await page.locator("nav a[data-nav]").evaluateAll((links) =>
     links.map((a) => a.dataset.nav));
-  assert.equal(chapters.length, 40);
+  assert.equal(chapters.length, 52);
   assert.deepEqual(await page.evaluate(() => Object.keys(window.VOLTS_CONTENT.pages)), chapters);
   const index = await readFile(new URL("llms.txt", root), "utf8");
   const full = await readFile(new URL("llms-full.txt", root), "utf8");
@@ -74,18 +74,18 @@ try {
     assert.equal(num, String(i + 1).padStart(2, "0"));
   });
   assert.ok(await page.locator(".globalnav a").count() >= 5);
-  assert.ok(await page.locator(".home-demo").count() === 1);
-  assert.ok(await page.locator("#page-home #home-why-volts").count() === 1);
-  assert.match(
-    await page.locator("#home-why-volts h2").innerText(),
-    /Why Volts\?/,
-  );
-  assert.ok(await page.locator('#home-why-volts a[href="#why-volts"]').count() === 1);
+  assert.equal(await page.locator(".home-demo").count(), 0);
+  assert.match(await page.locator("#page-home h1").innerText(), /Install and run/);
+  assert.ok(await page.locator("#home-install").count() === 1);
+  assert.ok(await page.locator("#home-broker").count() === 1);
+  assert.ok(await page.locator("[data-sdk-tab]").count() >= 5);
+  await page.click('[data-sdk-tab="python"]');
+  assert.equal(await page.locator('[data-sdk-panel="python"]').evaluate((el) => el.hidden), false);
   await page.goto(base + "#why-volts");
   await page.locator("#page-why-volts").waitFor();
   assert.equal(await page.evaluate(() => document.body.dataset.page), "why-volts");
-  assert.match(await page.locator("#page-why-volts h1").innerText(), /Why Volts\?/);
-  for (const sel of [".path", ".hub", ".paper-index"]) {
+  assert.match(await page.locator("#page-why-volts h1").innerText(), /When to use Volts/);
+  for (const sel of [".hub", ".paper-index"]) {
     assert.ok(
       await page.locator(`#page-home ${sel}`).count() > 0,
       `${sel} should live inside #page-home`,
@@ -140,7 +140,7 @@ try {
   await page.locator("#page-architecture").waitFor();
   assert.equal(await page.evaluate(() => document.body.dataset.page), "architecture");
   assert.equal(await page.evaluate(() => location.hash), "#page-architecture");
-  assert.match(await page.locator("#page-home h1").innerText(), /Keyed documents/i);
+  assert.match(await page.locator("#page-home h1").innerText(), /Install and run/);
   assert.ok((await page.locator(".ack-boundary").allTextContents()).length >= 2);
   const hashes = (s) => Array.from(s.matchAll(/\]\(https:\/\/volts\.ethantaubman\.com\/(#[^)]+)\)/g), m => m[1]);
   const expected = chapters.map(name => "#" + name);
@@ -159,7 +159,7 @@ try {
   assert.deepEqual(brokenLinks, []);
 
   assert.deepEqual(printLinks.map(([, hash]) => hash), expected.slice(1));
-  assert.deepEqual(hashes(full.split("\n").filter(line => line.includes("Open this chapter")).join("\n")), expected.slice(1));
+  assert.deepEqual(hashes(full.split("\n").filter(line => line.includes("Open this chapter")).join("\n")), expected);
   assert.deepEqual(await page.locator(".page").evaluateAll(nodes => nodes.map(n => n.dataset.key)), chapters);
   assert.deepEqual(await page.locator(".hub a").evaluateAll(nodes => nodes.map(n => n.hash).sort()), expected.slice(1).sort());
   const pagers = await page.locator(".articlepage .pager").evaluateAll(nodes =>
@@ -334,19 +334,21 @@ try {
 
 
   await openChapter("home");
-  const frame = async () => JSON.parse(await page.textContent("#demo-inspector code"));
-  await page.click('[data-reader="0"]');
-  assert.equal((await frame()).dseq, "4");
-  await page.click('[data-stage="2"]');
-  assert.equal((await frame()).op, "REMOVE");
-  assert.equal((await frame()).reason, "FILTER_EXIT");
-  await page.click('[data-reader="1"]');
-  assert.equal((await frame()).op, "UPSERT");
-  assert.equal((await frame()).sid, "all-1");
-  await page.click('[data-stage="0"]');
-  assert.equal((await frame()).op, "ROWS");
-  await page.click(".flow-open");
-  assert.ok(await page.locator("#demo-inspector").isHidden());
+  await page.setViewportSize({ width: 402, height: 874 });
+  const printBox = await page.locator("#print").boundingBox();
+  assert.ok(printBox && printBox.x + printBox.width <= 402, "Print button clipped at 402px");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openChapter("use-cases");
+  assert.match(await page.locator("#page-use-cases h1").innerText(), /Use cases/);
+  await openChapter("use-live-grid");
+  assert.ok(await page.locator("#page-use-live-grid svg").count() >= 1);
+  await openChapter("query-builders");
+  assert.match(await page.locator("#page-query-builders h1").innerText(), /Query builders/);
+  await openChapter("whats-new");
+  assert.match(await page.locator("#page-whats-new h1").innerText(), /What's new/);
+  await openChapter("architecture-detail");
+  assert.ok(await page.locator("#page-architecture-detail svg").count() >= 3);
+  assert.ok(await page.locator("#arch-replication").count() === 1);
 
   await openChapter("architecture");
   for (const route of ["publish", "subscribe", "storage", "replica"]) {
@@ -520,7 +522,7 @@ try {
   await page.keyboard.press("Escape");
   await openChapter("quickstart");
   await page.click(".mobilemenu");
-  assert.equal(await page.locator("body.menu-open .rail nav a[data-nav]").count(), 40);
+  assert.equal(await page.locator("body.menu-open .rail nav a[data-nav]").count(), 52);
   await page.keyboard.press("Escape");
   await page.setViewportSize({ width: 390, height: 844 });
   await page.click(".mobilemenu");

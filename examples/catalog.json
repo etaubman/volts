@@ -7,21 +7,21 @@
       {
         "id": "readings",
         "file": "first_reading.rs",
-        "title": "Follow a sensor reading",
-        "check": "Subscribe from the current head. Match the reading key, published fields and offset in the live update to the acknowledged write.",
-        "output": "ACK rust-… at 1 (APPLIED)\nUPSERT rust-… at 1 sensorId=\"rust-…\" site=\"hall-a\" status=\"ONLINE\" value=\"0\"",
+        "title": "Publish and subscribe",
+        "check": "Subscribe, publish one document, and match the live update key and offset to the ACK.",
+        "output": "ACK rust-\u2026 at 1 (APPLIED)\nUPSERT rust-\u2026 at 1 sensorId=\"rust-\u2026\" site=\"hall-a\" status=\"ONLINE\" value=\"0\"",
         "notes": [
-          "Connect with volts_client::failover and subscribe from Start::Now so the reader begins at the current head.",
-          "Publish one hall-a reading, then wait for the matching UPSERT on the same subscription.",
-          "The live key, document and offset must equal the APPLIED receipt."
+          "Open a session and subscribe to topic sensors.",
+          "Publish one document at a stable key.",
+          "Match the subscriber frame key and offset to the publish receipt."
         ]
       },
       {
         "id": "publish",
         "file": "publish.rs",
-        "title": "Publish a config revision",
+        "title": "Publish a document",
         "check": "Send two revisions for the same key. Compare their receipt offsets to see which write came later.",
-        "output": "sensor-a-… revision 7230 at offset 1 (APPLIED)\nsensor-a-… revision 7235 at offset 2 (APPLIED)",
+        "output": "sensor-a-\u2026 revision 7230 at offset 1 (APPLIED)\nsensor-a-\u2026 revision 7235 at offset 2 (APPLIED)",
         "notes": [
           "Replace the reading at one stable key so later writes overwrite the same record.",
           "Compare the two APPLIED receipt offsets to see which revision the broker committed last.",
@@ -43,9 +43,9 @@
       {
         "id": "filter-exit",
         "file": "filter_exit.rs",
-        "title": "Watch a filter exit",
-        "check": "Take an online sensor offline. Match the final write to the REMOVE event that takes it out of the subscriber’s view.",
-        "output": "Visible reading-…\nFILTER_EXIT reading-… remains on the topic",
+        "title": "Subscribe with a filter",
+        "check": "Take an online sensor offline. Match the final write to the REMOVE event that takes it out of the subscriber\u2019s view.",
+        "output": "Visible reading-\u2026\nFILTER_EXIT reading-\u2026 remains on the topic",
         "notes": [
           "Subscribe to online sensors, then update the watched key so it leaves the filter.",
           "The subscriber receives REMOVE with reason FILTER_EXIT for that key.",
@@ -55,13 +55,25 @@
       {
         "id": "replay",
         "file": "replay.rs",
-        "title": "Resume from a bookmark",
+        "title": "Replay from a saved offset",
         "check": "Save an offset, publish a change and start a reader after the saved position. Check that it recovers the missed change.",
-        "output": "Resumed after 1, recovered reading-… at 2",
+        "output": "Resumed after 1, recovered reading-\u2026 at 2",
         "notes": [
           "Save the last processed offset as a bookmark after the first observed change.",
           "Publish another change, then start a reader after that saved position.",
           "Replay recovers the missed update without skipping the stored offset."
+        ]
+      },
+      {
+        "id": "query",
+        "file": "query.rs",
+        "title": "Query with a filter and projection",
+        "check": "Publish one ONLINE sensor, query with a filter, projection, sort and limit, and print the row count.",
+        "output": "rows 1",
+        "notes": [
+          "Open a negotiated session that offers dx_query_v1.",
+          "Publish one ONLINE document on topic sensors.",
+          "Run the query plan and check that at least one row returns."
         ]
       }
     ]
@@ -74,21 +86,21 @@
       {
         "id": "readings",
         "file": "readings.mts",
-        "title": "Follow a sensor reading",
-        "check": "Build a versioned view from a snapshot. Apply a value update and compare the resulting row version to the receipt.",
-        "output": "Snapshot TS-… value 0\nLive TS-… value 25 ACK 2",
+        "title": "Publish and subscribe",
+        "check": "Subscribe, publish one document, and match the live update key and offset to the ACK.",
+        "output": "Snapshot TS-\u2026 value 0\nLive TS-\u2026 value 25 ACK 2",
         "notes": [
-          "Attach the data handler before subscribing so the snapshot and live update cannot race the listener.",
-          "VersionedSnapshotEpoch builds the local row from SNAPSHOT frames, then applies the UPSERT.",
-          "The live row version must match the publish receipt offset."
+          "Open a session and subscribe to topic sensors.",
+          "Publish one document at a stable key.",
+          "Match the subscriber frame key and offset to the publish receipt."
         ]
       },
       {
         "id": "publish",
         "file": "publish.mts",
-        "title": "Publish a config revision",
+        "title": "Publish a document",
         "check": "Send two revisions for the same key. Compare their receipt offsets to see which write came later.",
-        "output": "sensor-a-… revision 7230 at offset 1 APPLIED\nsensor-a-… revision 7235 at offset 2 APPLIED",
+        "output": "sensor-a-\u2026 revision 7230 at offset 1 APPLIED\nsensor-a-\u2026 revision 7235 at offset 2 APPLIED",
         "notes": [
           "Publish two revisions for the same reading key on one VoltsSession.",
           "Each APPLIED receipt carries the committed offset for that write.",
@@ -98,7 +110,7 @@
       {
         "id": "snapshot",
         "file": "snapshot.mts",
-        "title": "Select online sensors",
+        "title": "Read a filtered snapshot",
         "check": "Write three sensors, then verify that the initial snapshot contains only the two that match the filter.",
         "output": "Online sensors: sensor-a sensor-d",
         "notes": [
@@ -110,9 +122,9 @@
       {
         "id": "filter-exit",
         "file": "filter_exit.mts",
-        "title": "Watch a filter exit",
-        "check": "Take an online sensor offline. Match the final write to the REMOVE event that takes it out of the subscriber’s view.",
-        "output": "TS-… left the online set FILTER_EXIT",
+        "title": "Subscribe with a filter",
+        "check": "Take an online sensor offline. Match the final write to the REMOVE event that takes it out of the subscriber\u2019s view.",
+        "output": "TS-\u2026 left the online set FILTER_EXIT",
         "notes": [
           "Watch one online sensor, then publish the update that takes it out of the filter.",
           "The same subscription delivers REMOVE with FILTER_EXIT for that key.",
@@ -122,13 +134,25 @@
       {
         "id": "replay",
         "file": "replay.mts",
-        "title": "Resume from a bookmark",
+        "title": "Replay from a saved offset",
         "check": "Save an offset, publish a change and start a reader after the saved position. Check that it recovers the missed change.",
-        "output": "Resumed after 1 recovered TS-… at 2",
+        "output": "Resumed after 1 recovered TS-\u2026 at 2",
         "notes": [
           "Record the offset of the last applied change as a bookmark.",
           "Publish a later change, then resume a reader after the saved offset.",
           "Replay delivers the missed update and stops at the requested through position."
+        ]
+      },
+      {
+        "id": "query",
+        "file": "query.mts",
+        "title": "Query with a filter and projection",
+        "check": "Publish one ONLINE sensor, query with a filter, projection, sort and limit, and print the row count.",
+        "output": "rows 1 cut 1",
+        "notes": [
+          "Open a negotiated session that offers dx_query_v1.",
+          "Publish one ONLINE document on topic sensors.",
+          "Run the query plan and check that at least one row returns."
         ]
       }
     ]
@@ -141,21 +165,21 @@
       {
         "id": "readings",
         "file": "readings.py",
-        "title": "Follow a sensor reading",
-        "check": "Await the initial reading, then consume a value update from the asynchronous event stream.",
-        "output": "Snapshot PY-… 0\nLive PY-… value 25 ACK 2",
+        "title": "Publish and subscribe",
+        "check": "Subscribe, publish one document, and match the live update key and offset to the ACK.",
+        "output": "Snapshot PY-\u2026 0\nLive PY-\u2026 value 25 ACK 2",
         "notes": [
-          "Use VoltsSession as an async context manager against the JSON WebSocket.",
-          "subscribe_sow collects the filtered snapshot in memory before live reads.",
-          "The next UPSERT update and version must match the second publish receipt."
+          "Open a session and subscribe to topic sensors.",
+          "Publish one document at a stable key.",
+          "Match the subscriber frame key and offset to the publish receipt."
         ]
       },
       {
         "id": "publish",
         "file": "publish.py",
-        "title": "Publish a config revision",
+        "title": "Publish a document",
         "check": "Send two revisions for the same key. Compare their receipt offsets to see which write came later.",
-        "output": "sensor-a-… revision 7230 at offset 1 APPLIED\nsensor-a-… revision 7235 at offset 2 APPLIED",
+        "output": "sensor-a-\u2026 revision 7230 at offset 1 APPLIED\nsensor-a-\u2026 revision 7235 at offset 2 APPLIED",
         "notes": [
           "Publish two revisions for one key through the Python session helper.",
           "Each receipt reports APPLIED and the committed offset.",
@@ -165,7 +189,7 @@
       {
         "id": "snapshot",
         "file": "snapshot.py",
-        "title": "Select online sensors",
+        "title": "Read a filtered snapshot",
         "check": "Write three sensors, then verify that the initial snapshot contains only the two that match the filter.",
         "output": "Online sensors: sensor-a sensor-d",
         "notes": [
@@ -177,9 +201,9 @@
       {
         "id": "filter-exit",
         "file": "filter_exit.py",
-        "title": "Watch a filter exit",
-        "check": "Take an online sensor offline. Match the final write to the REMOVE event that takes it out of the subscriber’s view.",
-        "output": "PY-… left the online set FILTER_EXIT",
+        "title": "Subscribe with a filter",
+        "check": "Take an online sensor offline. Match the final write to the REMOVE event that takes it out of the subscriber\u2019s view.",
+        "output": "PY-\u2026 left the online set FILTER_EXIT",
         "notes": [
           "Keep a filtered subscription open while the watched reading is updated.",
           "The live stream reports that the key left the online set with FILTER_EXIT.",
@@ -189,13 +213,25 @@
       {
         "id": "unsubscribe",
         "file": "unsubscribe.py",
-        "title": "Stop one subscription",
+        "title": "Unsubscribe from a topic",
         "check": "Subscribe twice. End one subscription, then verify that the other still receives the next change.",
-        "output": "Panel closed\nAudit received PY-… value 25",
+        "output": "Panel closed\nAudit received PY-\u2026 value 25",
         "notes": [
           "Open two subscriptions on the same session: a panel view and an audit view.",
           "Unsubscribe the panel, then publish another change.",
           "The remaining audit subscription still receives the update."
+        ]
+      },
+      {
+        "id": "query",
+        "file": "query.py",
+        "title": "Query with a filter and projection",
+        "check": "Publish one ONLINE sensor, query with a filter, projection, sort and limit, and print the row count.",
+        "output": "rows 1 cut 1",
+        "notes": [
+          "Open a negotiated session that offers dx_query_v1.",
+          "Publish one ONLINE document on topic sensors.",
+          "Run the query plan and check that at least one row returns."
         ]
       }
     ]
@@ -208,21 +244,21 @@
       {
         "id": "readings",
         "file": "readings.c",
-        "title": "Follow a sensor reading",
-        "check": "Read a reading through the C API. Copy borrowed fields before the next read and handle live data arriving ahead of its receipt.",
-        "output": "Snapshot row\nLive C-… 2\nACK 2",
+        "title": "Publish and subscribe",
+        "check": "Subscribe, publish one document, and match the live update key and offset to the ACK.",
+        "output": "Snapshot row\nLive C-\u2026 2\nACK 2",
         "notes": [
-          "Drive the native session with volts_session_publish and volts_session_next.",
-          "Copy borrowed frame fields before the next read overwrites them.",
-          "A live UPSERT can arrive before its ACK; match both to the same offset."
+          "Open a session and subscribe to topic sensors.",
+          "Publish one document at a stable key.",
+          "Match the subscriber frame key and offset to the publish receipt."
         ]
       },
       {
         "id": "publish",
         "file": "publish.c",
-        "title": "Publish a config revision",
-        "check": "Publish a config revision and check the broker’s acknowledgement for the request ID, receipt level and offset.",
-        "output": "Config C-… applied at 1",
+        "title": "Publish a document",
+        "check": "Publish a config revision and check the broker\u2019s acknowledgement for the request ID, receipt level and offset.",
+        "output": "Config C-\u2026 applied at 1",
         "notes": [
           "Publish one reading and wait for the ACK that echoes the request ID.",
           "Check the receipt level is APPLIED and capture the committed offset.",
@@ -232,9 +268,9 @@
       {
         "id": "snapshot",
         "file": "snapshot.c",
-        "title": "Select online sensors",
+        "title": "Read a filtered snapshot",
         "check": "Write three sensors, then verify that the initial snapshot contains only the two that match the filter.",
-        "output": "{\"op\":\"ROWS\",…}\n{\"count\":\"2\",\"cut\":{\"0\":\"3\"},\"dseq\":\"3\",\"epoch\":1,\"op\":\"SNAPSHOT_END\",\"sid\":\"site\"}",
+        "output": "{\"op\":\"ROWS\",\u2026}\n{\"count\":\"2\",\"cut\":{\"0\":\"3\"},\"dseq\":\"3\",\"epoch\":1,\"op\":\"SNAPSHOT_END\",\"sid\":\"site\"}",
         "notes": [
           "Write three sensors, then subscribe with a ONLINE filter.",
           "Read ROWS frames until SNAPSHOT_END for that subscription ID.",
@@ -244,9 +280,9 @@
       {
         "id": "filter-exit",
         "file": "filter-exit.c",
-        "title": "Watch a filter exit",
-        "check": "Take an online sensor offline. Match the final write to the REMOVE event that takes it out of the subscriber’s view.",
-        "output": "{\"op\":\"REMOVE\",\"sid\":\"online\",\"epoch\":1,\"dseq\":\"4\",\"p\":0,\"offset\":\"2\",\"key\":\"C-…\",\"reason\":\"FILTER_EXIT\"}",
+        "title": "Subscribe with a filter",
+        "check": "Take an online sensor offline. Match the final write to the REMOVE event that takes it out of the subscriber\u2019s view.",
+        "output": "{\"op\":\"REMOVE\",\"sid\":\"online\",\"epoch\":1,\"dseq\":\"4\",\"p\":0,\"offset\":\"2\",\"key\":\"C-\u2026\",\"reason\":\"FILTER_EXIT\"}",
         "notes": [
           "Subscribe to online sensors and update the watched key.",
           "The next matching frame is REMOVE with reason FILTER_EXIT.",
@@ -256,9 +292,9 @@
       {
         "id": "replay",
         "file": "replay.c",
-        "title": "Resume from a bookmark",
+        "title": "Replay from a saved offset",
         "check": "Save an offset, publish a change and start a reader after the saved position. Check that it recovers the missed change.",
-        "output": "{\"op\":\"REPLAY_BEGIN\",…}\n{\"op\":\"UPSERT\",…,\"offset\":\"2\",…}\n{\"count\":\"1\",\"dseq\":\"3\",\"epoch\":1,\"op\":\"REPLAY_END\",\"sid\":\"catchup\",\"through\":{\"0\":\"2\"}}",
+        "output": "{\"op\":\"REPLAY_BEGIN\",\u2026}\n{\"op\":\"UPSERT\",\u2026,\"offset\":\"2\",\u2026}\n{\"count\":\"1\",\"dseq\":\"3\",\"epoch\":1,\"op\":\"REPLAY_END\",\"sid\":\"catchup\",\"through\":{\"0\":\"2\"}}",
         "notes": [
           "Save an offset, publish a later change, then subscribe after the bookmark.",
           "The session emits REPLAY_BEGIN, the missed UPSERT, then REPLAY_END.",
@@ -275,21 +311,21 @@
       {
         "id": "readings",
         "file": "readings.cpp",
-        "title": "Follow a sensor reading",
-        "check": "Keep the snapshot and live frames in owning C++ objects. Check the update before the session goes out of scope.",
-        "output": "Snapshot row\nLive CPP-… 2\nACK 2",
+        "title": "Publish and subscribe",
+        "check": "Subscribe, publish one document, and match the live update key and offset to the ACK.",
+        "output": "Snapshot row\nLive CPP-\u2026 2\nACK 2",
         "notes": [
-          "volts::Session owns the connection and releases it when the object leaves scope.",
-          "Keep snapshot and live frames in owning C++ objects before the next read.",
-          "Check the live update against the publish receipt before the session ends."
+          "Open a session and subscribe to topic sensors.",
+          "Publish one document at a stable key.",
+          "Match the subscriber frame key and offset to the publish receipt."
         ]
       },
       {
         "id": "publish",
         "file": "publish.cpp",
-        "title": "Publish a config revision",
-        "check": "Publish a config revision and check the broker’s acknowledgement for the request ID, receipt level and offset.",
-        "output": "Config CPP-… applied at 1",
+        "title": "Publish a document",
+        "check": "Publish a config revision and check the broker\u2019s acknowledgement for the request ID, receipt level and offset.",
+        "output": "Config CPP-\u2026 applied at 1",
         "notes": [
           "Publish one reading through the C++17 wrapper around the native session.",
           "Confirm the ACK request ID, APPLIED level and committed offset.",
@@ -299,9 +335,9 @@
       {
         "id": "snapshot",
         "file": "snapshot.cpp",
-        "title": "Select online sensors",
+        "title": "Read a filtered snapshot",
         "check": "Write three sensors, then verify that the initial snapshot contains only the two that match the filter.",
-        "output": "{\"op\":\"ROWS\",…}\n{\"count\":\"2\",\"cut\":{\"0\":\"3\"},\"dseq\":\"3\",\"epoch\":1,\"op\":\"SNAPSHOT_END\",\"sid\":\"site\"}",
+        "output": "{\"op\":\"ROWS\",\u2026}\n{\"count\":\"2\",\"cut\":{\"0\":\"3\"},\"dseq\":\"3\",\"epoch\":1,\"op\":\"SNAPSHOT_END\",\"sid\":\"site\"}",
         "notes": [
           "Seed three sensors and subscribe with a ONLINE filter.",
           "Read ROWS until SNAPSHOT_END on the site subscription.",
@@ -311,9 +347,9 @@
       {
         "id": "filter-exit",
         "file": "filter-exit.cpp",
-        "title": "Watch a filter exit",
-        "check": "Take an online sensor offline. Match the final write to the REMOVE event that takes it out of the subscriber’s view.",
-        "output": "{\"op\":\"REMOVE\",\"sid\":\"online\",\"epoch\":1,\"dseq\":\"4\",\"p\":0,\"offset\":\"2\",\"key\":\"CPP-…\",\"reason\":\"FILTER_EXIT\"}",
+        "title": "Subscribe with a filter",
+        "check": "Take an online sensor offline. Match the final write to the REMOVE event that takes it out of the subscriber\u2019s view.",
+        "output": "{\"op\":\"REMOVE\",\"sid\":\"online\",\"epoch\":1,\"dseq\":\"4\",\"p\":0,\"offset\":\"2\",\"key\":\"CPP-\u2026\",\"reason\":\"FILTER_EXIT\"}",
         "notes": [
           "Watch an online sensor, then publish the update that breaks the filter.",
           "The wrapper surfaces REMOVE with FILTER_EXIT for that key.",
@@ -323,9 +359,9 @@
       {
         "id": "replay",
         "file": "replay.cpp",
-        "title": "Resume from a bookmark",
+        "title": "Replay from a saved offset",
         "check": "Save an offset, publish a change and start a reader after the saved position. Check that it recovers the missed change.",
-        "output": "{\"op\":\"REPLAY_BEGIN\",…}\n{\"op\":\"UPSERT\",…,\"offset\":\"2\",…}\n{\"count\":\"1\",\"dseq\":\"3\",\"epoch\":1,\"op\":\"REPLAY_END\",\"sid\":\"catchup\",\"through\":{\"0\":\"2\"}}",
+        "output": "{\"op\":\"REPLAY_BEGIN\",\u2026}\n{\"op\":\"UPSERT\",\u2026,\"offset\":\"2\",\u2026}\n{\"count\":\"1\",\"dseq\":\"3\",\"epoch\":1,\"op\":\"REPLAY_END\",\"sid\":\"catchup\",\"through\":{\"0\":\"2\"}}",
         "notes": [
           "Bookmark an offset, publish a missed change, then resume after the bookmark.",
           "Replay delivers REPLAY_BEGIN, the missed UPSERT and REPLAY_END.",
@@ -342,21 +378,21 @@
       {
         "id": "readings",
         "file": "FirstReading.java",
-        "title": "Follow a sensor reading",
-        "check": "Read a filtered snapshot and a value update over one WebSocket session. Bound the wait for each phase.",
-        "output": "Snapshot JAVA-… online\nLive JAVA-… value 25 ACK 2",
+        "title": "Publish and subscribe",
+        "check": "Subscribe, publish one document, and match the live update key and offset to the ACK.",
+        "output": "Snapshot JAVA-\u2026 online\nLive JAVA-\u2026 value 25 ACK 2",
         "notes": [
-          "Connect VoltsSession with a deadline, then publish and subscribe on one session.",
-          "Use one caller for receive and bound each wait with the remaining timeout.",
-          "The snapshot row version and later update must match the publish receipts."
+          "Open a session and subscribe to topic sensors.",
+          "Publish one document at a stable key.",
+          "Match the subscriber frame key and offset to the publish receipt."
         ]
       },
       {
         "id": "publish",
         "file": "PublishReading.java",
-        "title": "Publish a config revision",
+        "title": "Publish a document",
         "check": "Send two revisions for the same key. Compare their receipt offsets to see which write came later.",
-        "output": "sensor-a-… revision 7120 -> 7125, ACK offsets 1 -> 2",
+        "output": "sensor-a-\u2026 revision 7120 -> 7125, ACK offsets 1 -> 2",
         "notes": [
           "Publish two revisions for the same key on one Java session.",
           "Each receipt reports the committed ACK offset.",
@@ -366,9 +402,9 @@
       {
         "id": "snapshot",
         "file": "SelectReadings.java",
-        "title": "Select online sensors",
+        "title": "Read a filtered snapshot",
         "check": "Write three sensors, then verify that the initial snapshot contains only the two that match the filter.",
-        "output": "Online sensor …-1\nOnline sensor …-3",
+        "output": "Online sensor \u2026-1\nOnline sensor \u2026-3",
         "notes": [
           "Write three sensors and subscribe with a ONLINE filter.",
           "Read until SNAPSHOT_END before treating the image as complete.",
@@ -378,9 +414,9 @@
       {
         "id": "filter-exit",
         "file": "FilterExit.java",
-        "title": "Watch a filter exit",
-        "check": "Take an online sensor offline. Match the final write to the REMOVE event that takes it out of the subscriber’s view.",
-        "output": "JAVA-… went offline, removed from the online sensors view",
+        "title": "Subscribe with a filter",
+        "check": "Take an online sensor offline. Match the final write to the REMOVE event that takes it out of the subscriber\u2019s view.",
+        "output": "JAVA-\u2026 went offline, removed from the online sensors view",
         "notes": [
           "Subscribe to online sensors and update the watched key.",
           "The session reports that the key was removed from the online view.",
@@ -390,9 +426,9 @@
       {
         "id": "unsubscribe",
         "file": "Unsubscribe.java",
-        "title": "Stop one subscription",
+        "title": "Unsubscribe from a topic",
         "check": "Subscribe twice. End one subscription, then verify that the other still receives the next change.",
-        "output": "Panel stopped, audit received JAVA-…",
+        "output": "Panel stopped, audit received JAVA-\u2026",
         "notes": [
           "Open a panel subscription and an audit subscription on one session.",
           "Unsubscribe the panel, then publish another change.",
@@ -409,21 +445,21 @@
       {
         "id": "readings",
         "file": "Program.cs",
-        "title": "Follow a sensor reading",
-        "check": "Use one cancellation token to bound a snapshot, a publish and the matching live delivery.",
-        "output": "Snapshot CS-… online\nLive CS-… value 25 ACK 2",
+        "title": "Publish and subscribe",
+        "check": "Subscribe, publish one document, and match the live update key and offset to the ACK.",
+        "output": "Snapshot CS-\u2026 online\nLive CS-\u2026 value 25 ACK 2",
         "notes": [
-          "Connect with VoltsSession.ConnectAsync and one cancellation token for the whole exchange.",
-          "Await publish, snapshot and the matching live delivery in order.",
-          "The live update and ACK offset must agree before the token expires."
+          "Open a session and subscribe to topic sensors.",
+          "Publish one document at a stable key.",
+          "Match the subscriber frame key and offset to the publish receipt."
         ]
       },
       {
         "id": "publish",
         "file": "PublishReading.cs",
-        "title": "Publish a config revision",
+        "title": "Publish a document",
         "check": "Send two revisions for the same key. Compare their receipt offsets to see which write came later.",
-        "output": "sensor-a-… revision 7120 -> 7125, ACK offsets 1 -> 2",
+        "output": "sensor-a-\u2026 revision 7120 -> 7125, ACK offsets 1 -> 2",
         "notes": [
           "Publish two revisions for one key with the same cancellation token.",
           "Each PublishAsync result carries the committed ACK offset.",
@@ -433,9 +469,9 @@
       {
         "id": "snapshot",
         "file": "SelectReadings.cs",
-        "title": "Select online sensors",
+        "title": "Read a filtered snapshot",
         "check": "Write three sensors, then verify that the initial snapshot contains only the two that match the filter.",
-        "output": "Online sensor …-1\nOnline sensor …-3",
+        "output": "Online sensor \u2026-1\nOnline sensor \u2026-3",
         "notes": [
           "Write three sensors, then subscribe with a ONLINE filter.",
           "Receive frames until SNAPSHOT_END for that subscription.",
@@ -445,9 +481,9 @@
       {
         "id": "filter-exit",
         "file": "FilterExit.cs",
-        "title": "Watch a filter exit",
-        "check": "Take an online sensor offline. Match the final write to the REMOVE event that takes it out of the subscriber’s view.",
-        "output": "CS-… went offline, removed from the online sensors view",
+        "title": "Subscribe with a filter",
+        "check": "Take an online sensor offline. Match the final write to the REMOVE event that takes it out of the subscriber\u2019s view.",
+        "output": "CS-\u2026 went offline, removed from the online sensors view",
         "notes": [
           "Watch an online sensor and publish the update that leaves the filter.",
           "The live stream reports that the key left the online sensors view.",
@@ -457,9 +493,9 @@
       {
         "id": "unsubscribe",
         "file": "Unsubscribe.cs",
-        "title": "Stop one subscription",
+        "title": "Unsubscribe from a topic",
         "check": "Subscribe twice. End one subscription, then verify that the other still receives the next change.",
-        "output": "Panel stopped, audit received CS-…",
+        "output": "Panel stopped, audit received CS-\u2026",
         "notes": [
           "Subscribe twice, then stop the panel subscription.",
           "Publish another change after the panel is closed.",
@@ -476,13 +512,13 @@
       {
         "id": "readings",
         "file": "first-reading.mjs",
-        "title": "Follow a complete reading",
-        "check": "Follow one reading from a snapshot through a value update and a filter exit, then unsubscribe using the raw JSON protocol.",
-        "output": "Snapshot JS-… online\nLive JS-… value 54000 ACK 2\nLeft the online set FILTER_EXIT\nUnsubscribed. The offline sensor remains on the topic.",
+        "title": "Publish and subscribe",
+        "check": "Subscribe, publish one document, and match the live update key and offset to the ACK.",
+        "output": "Snapshot JS-\u2026 online\nLive JS-\u2026 value 54000 ACK 2\nLeft the online set FILTER_EXIT\nUnsubscribed. The offline sensor remains on the topic.",
         "notes": [
-          "Open a flux.json.v1 WebSocket with the Node.js standard API and no packages.",
-          "Keep one inbox so a live UPSERT can arrive before its publish ACK.",
-          "Follow snapshot, value update, FILTER_EXIT and unsubscribe; the offline sensor stays on the topic."
+          "Open a session and subscribe to topic sensors.",
+          "Publish one document at a stable key.",
+          "Match the subscriber frame key and offset to the publish receipt."
         ]
       }
     ]

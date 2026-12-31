@@ -37,11 +37,12 @@ Rustup selects the pinned toolchain. [Run this set](rust/run.sh) with `./example
 
 | Source | Run from the repository root | What to check |
 |---|---|---|
-| [Follow a sensor reading](rust/first_reading.rs) | `./examples/run rust readings` | Subscribe from the current head. Match the reading key, published fields and offset in the live update to the acknowledged write. |
-| [Publish a config revision](rust/publish.rs) | `./examples/run rust publish` | Send two revisions for the same key. Compare their receipt offsets to see which write came later. |
+| [Publish and subscribe](rust/first_reading.rs) | `./examples/run rust readings` | Subscribe, publish one document, and match the live update key and offset to the ACK. |
+| [Publish a document](rust/publish.rs) | `./examples/run rust publish` | Send two revisions for the same key. Compare their receipt offsets to see which write came later. |
 | [Pipeline writes](rust/pipeline.rs) | `./examples/run rust pipeline` | Submit three sensors before awaiting their receipts. Map each result back to the right sensor by its producer sequence. |
-| [Watch a filter exit](rust/filter_exit.rs) | `./examples/run rust filter-exit` | Take an online sensor offline. Match the final write to the REMOVE event that takes it out of the subscriber’s view. |
-| [Resume from a bookmark](rust/replay.rs) | `./examples/run rust replay` | Save an offset, publish a change and start a reader after the saved position. Check that it recovers the missed change. |
+| [Subscribe with a filter](rust/filter_exit.rs) | `./examples/run rust filter-exit` | Take an online sensor offline. Match the final write to the REMOVE event that takes it out of the subscriber’s view. |
+| [Replay from a saved offset](rust/replay.rs) | `./examples/run rust replay` | Save an offset, publish a change and start a reader after the saved position. Check that it recovers the missed change. |
+| [Query with a filter and projection](rust/query.rs) | `./examples/run rust query` | Publish one ONLINE sensor, query with a filter, projection, sort and limit, and print the row count. |
 
 <details>
 <summary>Sample output for Rust</summary>
@@ -68,6 +69,9 @@ FILTER_EXIT reading-… remains on the topic
 
 $ ./examples/run rust replay
 Resumed after 1, recovered reading-… at 2
+
+$ ./examples/run rust query
+rows 1
 ~~~
 
 </details>
@@ -78,11 +82,12 @@ Use Node.js 24 and npm. [Run this set](typescript/run.sh) with `./examples/run t
 
 | Source | Run from the repository root | What to check |
 |---|---|---|
-| [Follow a sensor reading](typescript/readings.mts) | `./examples/run typescript readings` | Build a versioned view from a snapshot. Apply a value update and compare the resulting row version to the receipt. |
-| [Publish a config revision](typescript/publish.mts) | `./examples/run typescript publish` | Send two revisions for the same key. Compare their receipt offsets to see which write came later. |
-| [Select online sensors](typescript/snapshot.mts) | `./examples/run typescript snapshot` | Write three sensors, then verify that the initial snapshot contains only the two that match the filter. |
-| [Watch a filter exit](typescript/filter_exit.mts) | `./examples/run typescript filter-exit` | Take an online sensor offline. Match the final write to the REMOVE event that takes it out of the subscriber’s view. |
-| [Resume from a bookmark](typescript/replay.mts) | `./examples/run typescript replay` | Save an offset, publish a change and start a reader after the saved position. Check that it recovers the missed change. |
+| [Publish and subscribe](typescript/readings.mts) | `./examples/run typescript readings` | Subscribe, publish one document, and match the live update key and offset to the ACK. |
+| [Publish a document](typescript/publish.mts) | `./examples/run typescript publish` | Send two revisions for the same key. Compare their receipt offsets to see which write came later. |
+| [Read a filtered snapshot](typescript/snapshot.mts) | `./examples/run typescript snapshot` | Write three sensors, then verify that the initial snapshot contains only the two that match the filter. |
+| [Subscribe with a filter](typescript/filter_exit.mts) | `./examples/run typescript filter-exit` | Take an online sensor offline. Match the final write to the REMOVE event that takes it out of the subscriber’s view. |
+| [Replay from a saved offset](typescript/replay.mts) | `./examples/run typescript replay` | Save an offset, publish a change and start a reader after the saved position. Check that it recovers the missed change. |
+| [Query with a filter and projection](typescript/query.mts) | `./examples/run typescript query` | Publish one ONLINE sensor, query with a filter, projection, sort and limit, and print the row count. |
 
 <details>
 <summary>Sample output for TypeScript</summary>
@@ -106,6 +111,9 @@ TS-… left the online set FILTER_EXIT
 
 $ ./examples/run typescript replay
 Resumed after 1 recovered TS-… at 2
+
+$ ./examples/run typescript query
+rows 1 cut 1
 ~~~
 
 </details>
@@ -116,11 +124,12 @@ Use Python 3.11 or later with venv and pip. [Run this set](python/run.sh) with `
 
 | Source | Run from the repository root | What to check |
 |---|---|---|
-| [Follow a sensor reading](python/readings.py) | `./examples/run python readings` | Await the initial reading, then consume a value update from the asynchronous event stream. |
-| [Publish a config revision](python/publish.py) | `./examples/run python publish` | Send two revisions for the same key. Compare their receipt offsets to see which write came later. |
-| [Select online sensors](python/snapshot.py) | `./examples/run python snapshot` | Write three sensors, then verify that the initial snapshot contains only the two that match the filter. |
-| [Watch a filter exit](python/filter_exit.py) | `./examples/run python filter-exit` | Take an online sensor offline. Match the final write to the REMOVE event that takes it out of the subscriber’s view. |
-| [Stop one subscription](python/unsubscribe.py) | `./examples/run python unsubscribe` | Subscribe twice. End one subscription, then verify that the other still receives the next change. |
+| [Publish and subscribe](python/readings.py) | `./examples/run python readings` | Subscribe, publish one document, and match the live update key and offset to the ACK. |
+| [Publish a document](python/publish.py) | `./examples/run python publish` | Send two revisions for the same key. Compare their receipt offsets to see which write came later. |
+| [Read a filtered snapshot](python/snapshot.py) | `./examples/run python snapshot` | Write three sensors, then verify that the initial snapshot contains only the two that match the filter. |
+| [Subscribe with a filter](python/filter_exit.py) | `./examples/run python filter-exit` | Take an online sensor offline. Match the final write to the REMOVE event that takes it out of the subscriber’s view. |
+| [Unsubscribe from a topic](python/unsubscribe.py) | `./examples/run python unsubscribe` | Subscribe twice. End one subscription, then verify that the other still receives the next change. |
+| [Query with a filter and projection](python/query.py) | `./examples/run python query` | Publish one ONLINE sensor, query with a filter, projection, sort and limit, and print the row count. |
 
 <details>
 <summary>Sample output for Python</summary>
@@ -145,6 +154,9 @@ PY-… left the online set FILTER_EXIT
 $ ./examples/run python unsubscribe
 Panel closed
 Audit received PY-… value 25
+
+$ ./examples/run python query
+rows 1 cut 1
 ~~~
 
 </details>
@@ -155,11 +167,11 @@ Use a C11 compiler. [Run this set](c/run.sh) with `./examples/run c all`. [C SDK
 
 | Source | Run from the repository root | What to check |
 |---|---|---|
-| [Follow a sensor reading](c/readings.c) | `./examples/run c readings` | Read a reading through the C API. Copy borrowed fields before the next read and handle live data arriving ahead of its receipt. |
-| [Publish a config revision](c/publish.c) | `./examples/run c publish` | Publish a config revision and check the broker’s acknowledgement for the request ID, receipt level and offset. |
-| [Select online sensors](c/snapshot.c) | `./examples/run c snapshot` | Write three sensors, then verify that the initial snapshot contains only the two that match the filter. |
-| [Watch a filter exit](c/filter-exit.c) | `./examples/run c filter-exit` | Take an online sensor offline. Match the final write to the REMOVE event that takes it out of the subscriber’s view. |
-| [Resume from a bookmark](c/replay.c) | `./examples/run c replay` | Save an offset, publish a change and start a reader after the saved position. Check that it recovers the missed change. |
+| [Publish and subscribe](c/readings.c) | `./examples/run c readings` | Subscribe, publish one document, and match the live update key and offset to the ACK. |
+| [Publish a document](c/publish.c) | `./examples/run c publish` | Publish a config revision and check the broker’s acknowledgement for the request ID, receipt level and offset. |
+| [Read a filtered snapshot](c/snapshot.c) | `./examples/run c snapshot` | Write three sensors, then verify that the initial snapshot contains only the two that match the filter. |
+| [Subscribe with a filter](c/filter-exit.c) | `./examples/run c filter-exit` | Take an online sensor offline. Match the final write to the REMOVE event that takes it out of the subscriber’s view. |
+| [Replay from a saved offset](c/replay.c) | `./examples/run c replay` | Save an offset, publish a change and start a reader after the saved position. Check that it recovers the missed change. |
 
 <details>
 <summary>Sample output for C</summary>
@@ -198,11 +210,11 @@ Use a C++17 compiler. [Run this set](cpp/run.sh) with `./examples/run cpp all`. 
 
 | Source | Run from the repository root | What to check |
 |---|---|---|
-| [Follow a sensor reading](cpp/readings.cpp) | `./examples/run cpp readings` | Keep the snapshot and live frames in owning C++ objects. Check the update before the session goes out of scope. |
-| [Publish a config revision](cpp/publish.cpp) | `./examples/run cpp publish` | Publish a config revision and check the broker’s acknowledgement for the request ID, receipt level and offset. |
-| [Select online sensors](cpp/snapshot.cpp) | `./examples/run cpp snapshot` | Write three sensors, then verify that the initial snapshot contains only the two that match the filter. |
-| [Watch a filter exit](cpp/filter-exit.cpp) | `./examples/run cpp filter-exit` | Take an online sensor offline. Match the final write to the REMOVE event that takes it out of the subscriber’s view. |
-| [Resume from a bookmark](cpp/replay.cpp) | `./examples/run cpp replay` | Save an offset, publish a change and start a reader after the saved position. Check that it recovers the missed change. |
+| [Publish and subscribe](cpp/readings.cpp) | `./examples/run cpp readings` | Subscribe, publish one document, and match the live update key and offset to the ACK. |
+| [Publish a document](cpp/publish.cpp) | `./examples/run cpp publish` | Publish a config revision and check the broker’s acknowledgement for the request ID, receipt level and offset. |
+| [Read a filtered snapshot](cpp/snapshot.cpp) | `./examples/run cpp snapshot` | Write three sensors, then verify that the initial snapshot contains only the two that match the filter. |
+| [Subscribe with a filter](cpp/filter-exit.cpp) | `./examples/run cpp filter-exit` | Take an online sensor offline. Match the final write to the REMOVE event that takes it out of the subscriber’s view. |
+| [Replay from a saved offset](cpp/replay.cpp) | `./examples/run cpp replay` | Save an offset, publish a change and start a reader after the saved position. Check that it recovers the missed change. |
 
 <details>
 <summary>Sample output for C++</summary>
@@ -239,11 +251,11 @@ Use JDK 17 or later, curl and sha256sum or shasum. [Run this set](java/run.sh) w
 
 | Source | Run from the repository root | What to check |
 |---|---|---|
-| [Follow a sensor reading](java/FirstReading.java) | `./examples/run java readings` | Read a filtered snapshot and a value update over one WebSocket session. Bound the wait for each phase. |
-| [Publish a config revision](java/PublishReading.java) | `./examples/run java publish` | Send two revisions for the same key. Compare their receipt offsets to see which write came later. |
-| [Select online sensors](java/SelectReadings.java) | `./examples/run java snapshot` | Write three sensors, then verify that the initial snapshot contains only the two that match the filter. |
-| [Watch a filter exit](java/FilterExit.java) | `./examples/run java filter-exit` | Take an online sensor offline. Match the final write to the REMOVE event that takes it out of the subscriber’s view. |
-| [Stop one subscription](java/Unsubscribe.java) | `./examples/run java unsubscribe` | Subscribe twice. End one subscription, then verify that the other still receives the next change. |
+| [Publish and subscribe](java/FirstReading.java) | `./examples/run java readings` | Subscribe, publish one document, and match the live update key and offset to the ACK. |
+| [Publish a document](java/PublishReading.java) | `./examples/run java publish` | Send two revisions for the same key. Compare their receipt offsets to see which write came later. |
+| [Read a filtered snapshot](java/SelectReadings.java) | `./examples/run java snapshot` | Write three sensors, then verify that the initial snapshot contains only the two that match the filter. |
+| [Subscribe with a filter](java/FilterExit.java) | `./examples/run java filter-exit` | Take an online sensor offline. Match the final write to the REMOVE event that takes it out of the subscriber’s view. |
+| [Unsubscribe from a topic](java/Unsubscribe.java) | `./examples/run java unsubscribe` | Subscribe twice. End one subscription, then verify that the other still receives the next change. |
 
 <details>
 <summary>Sample output for Java</summary>
@@ -279,11 +291,11 @@ Use the .NET 8 SDK. [Run this set](csharp/run.sh) with `./examples/run csharp al
 
 | Source | Run from the repository root | What to check |
 |---|---|---|
-| [Follow a sensor reading](csharp/Program.cs) | `./examples/run csharp readings` | Use one cancellation token to bound a snapshot, a publish and the matching live delivery. |
-| [Publish a config revision](csharp/PublishReading.cs) | `./examples/run csharp publish` | Send two revisions for the same key. Compare their receipt offsets to see which write came later. |
-| [Select online sensors](csharp/SelectReadings.cs) | `./examples/run csharp snapshot` | Write three sensors, then verify that the initial snapshot contains only the two that match the filter. |
-| [Watch a filter exit](csharp/FilterExit.cs) | `./examples/run csharp filter-exit` | Take an online sensor offline. Match the final write to the REMOVE event that takes it out of the subscriber’s view. |
-| [Stop one subscription](csharp/Unsubscribe.cs) | `./examples/run csharp unsubscribe` | Subscribe twice. End one subscription, then verify that the other still receives the next change. |
+| [Publish and subscribe](csharp/Program.cs) | `./examples/run csharp readings` | Subscribe, publish one document, and match the live update key and offset to the ACK. |
+| [Publish a document](csharp/PublishReading.cs) | `./examples/run csharp publish` | Send two revisions for the same key. Compare their receipt offsets to see which write came later. |
+| [Read a filtered snapshot](csharp/SelectReadings.cs) | `./examples/run csharp snapshot` | Write three sensors, then verify that the initial snapshot contains only the two that match the filter. |
+| [Subscribe with a filter](csharp/FilterExit.cs) | `./examples/run csharp filter-exit` | Take an online sensor offline. Match the final write to the REMOVE event that takes it out of the subscriber’s view. |
+| [Unsubscribe from a topic](csharp/Unsubscribe.cs) | `./examples/run csharp unsubscribe` | Subscribe twice. End one subscription, then verify that the other still receives the next change. |
 
 <details>
 <summary>Sample output for C#</summary>
@@ -317,7 +329,7 @@ Use Node.js 24. No packages are needed. [Run this set](javascript/run.sh) with `
 
 | Source | Run from the repository root | What to check |
 |---|---|---|
-| [Follow a complete reading](javascript/first-reading.mjs) | `./examples/run javascript readings` | Follow one reading from a snapshot through a value update and a filter exit, then unsubscribe using the raw JSON protocol. |
+| [Publish and subscribe](javascript/first-reading.mjs) | `./examples/run javascript readings` | Subscribe, publish one document, and match the live update key and offset to the ACK. |
 
 <details>
 <summary>Sample output for JavaScript</summary>
