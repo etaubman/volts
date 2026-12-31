@@ -2,10 +2,13 @@
 """Loopback checks for the developer-guide P0 recipes and generated handshake/SQL examples."""
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import os
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -34,6 +37,108 @@ def free_port() -> str:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         return str(sock.getsockname()[1])
+
+
+class JsonSocket:
+    """Minimal RFC 6455 client for flux.json.v1 text frames. Stdlib only."""
+
+    def __init__(self, host: str, port: str, path: str, protocol: str, timeout: float = 3) -> None:
+        self.sock = socket.create_connection((host, int(port)), timeout=timeout)
+        self.sock.settimeout(timeout)
+        key = base64.b64encode(os.urandom(16)).decode()
+        request = (
+            f"GET {path} HTTP/1.1\r\n"
+            f"Host: {host}:{port}\r\n"
+            "Upgrade: websocket\r\n"
+            "Connection: Upgrade\r\n"
+            f"Sec-WebSocket-Key: {key}\r\n"
+            "Sec-WebSocket-Version: 13\r\n"
+            f"Sec-WebSocket-Protocol: {protocol}\r\n"
+            "\r\n"
+        )
+        self.sock.sendall(request.encode())
+        buf = b""
+        while b"\r\n\r\n" not in buf:
+            chunk = self.sock.recv(4096)
+            if not chunk:
+                raise OSError("websocket handshake closed")
+            buf += chunk
+        header, rest = buf.split(b"\r\n\r\n", 1)
+        status = header.split(b"\r\n", 1)[0]
+        if b" 101 " not in status:
+            raise OSError(f"websocket upgrade failed: {status!r}")
+        accept = base64.b64encode(
+            hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()
+        )
+        if accept not in header:
+            raise OSError("websocket accept key mismatch")
+        self._buf = rest
+
+    def _read(self, n: int) -> bytes:
+        while len(self._buf) < n:
+            chunk = self.sock.recv(max(4096, n - len(self._buf)))
+            if not chunk:
+                raise OSError("websocket closed")
+            self._buf += chunk
+        out, self._buf = self._buf[:n], self._buf[n:]
+        return out
+
+    def _send_frame(self, opcode: int, payload: bytes) -> None:
+        header = bytearray([0x80 | opcode])
+        n = len(payload)
+        if n < 126:
+            header.append(0x80 | n)
+        elif n < 65536:
+            header.append(0x80 | 126)
+            header.extend(struct.pack("!H", n))
+        else:
+            header.append(0x80 | 127)
+            header.extend(struct.pack("!Q", n))
+        mask = os.urandom(4)
+        header.extend(mask)
+        masked = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+        self.sock.sendall(header + masked)
+
+    def send(self, text: str) -> None:
+        self._send_frame(0x1, text.encode())
+
+    def recv(self, timeout: float = 3) -> str:
+        self.sock.settimeout(timeout)
+        chunks: list[bytes] = []
+        while True:
+            b1, b2 = self._read(2)
+            fin = b1 & 0x80
+            opcode = b1 & 0x0F
+            masked = b2 & 0x80
+            n = b2 & 0x7F
+            if n == 126:
+                n = struct.unpack("!H", self._read(2))[0]
+            elif n == 127:
+                n = struct.unpack("!Q", self._read(8))[0]
+            mask = self._read(4) if masked else b""
+            payload = self._read(n)
+            if masked:
+                payload = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+            if opcode == 0x9:
+                self._send_frame(0xA, payload)
+                continue
+            if opcode == 0xA:
+                continue
+            if opcode == 0x8:
+                raise OSError("websocket closed by peer")
+            if opcode in (0x1, 0x2, 0x0):
+                chunks.append(payload)
+                if fin:
+                    return b"".join(chunks).decode()
+                continue
+            raise OSError(f"unsupported websocket opcode {opcode}")
+
+    def close(self) -> None:
+        try:
+            self._send_frame(0x8, b"")
+        except OSError:
+            pass
+        self.sock.close()
 
 
 class Broker:
@@ -71,15 +176,7 @@ class Broker:
                 time.sleep(0.05)
         else:
             fail("loopback broker did not become ready")
-        try:
-            from websockets.sync.client import connect
-        except ImportError:
-            fail("install websockets to run guide recipe checks")
-        self.ws = connect(
-            f"ws://127.0.0.1:{self.ws_port}/v1/ws",
-            subprotocols=["flux.json.v1"],
-            proxy=None,
-        )
+        self.ws = JsonSocket("127.0.0.1", self.ws_port, "/v1/ws", "flux.json.v1")
 
     def close(self) -> None:
         try:

@@ -47,7 +47,6 @@ apps/console/node_modules/.bin/playwright install chromium
 node scripts/sync-examples.mjs --check
 node scripts/test-website.mjs
 cargo build --locked -p volts-broker --bin volts-broker -p volts-cli --bin volts-cli
-python3 -m pip install 'websockets==16.0'
 node scripts/check-cli-args.mjs
 python3 scripts/check-guide-recipes.py
 ```
