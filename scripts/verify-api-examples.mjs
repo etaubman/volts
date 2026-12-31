@@ -273,6 +273,71 @@ const examples = {};
 let compiledCount = 0;
 let linkedCount = 0;
 
+const HELLO = '{"op":"HELLO","rid":"h1","versions":[1],"client":"docs","capabilities":["snapshot","progress"]}';
+
+const httpBodies = {
+  "/admin/v1/sql": `'{"topic":"sensors","sql":"SELECT order_key, region, status FROM sensors WHERE /status = 'ONLINE' LIMIT 25","explain":false}'`,
+  "/admin/v1/generation/bump": "'{}'",
+  "/admin/v1/auth/principals": `'{"id":"reader","tenant":"desk-a","roles":["read"],"topics":["sensors"],"tokens":["replace-me"]}'`,
+  "/admin/v1/auth/revoke": `'{"id":"reader"}'`,
+  "/admin/v1/auth/reload": "'{}'",
+  "/admin/v1/tls/reload": "'{}'",
+  "/admin/v1/replication/promote": "'{}'",
+  "/admin/v1/replication/fence": "'{}'",
+  "/admin/v1/disk-pressure": `'{"level":"ok"}'`,
+  "/admin/v1/demo/reset": "'{}'",
+  "/admin/v1/demo/reset_demo": "'{}'",
+  "/admin/v1/demo/chaos_drill": "'{}'",
+};
+
+function httpSnippet(item) {
+  if (item.path === "/replication/v1/stream") {
+    return "Replica setup uses this admin WebSocket. See the clustering chapter; do not curl it as a JSON GET.";
+  }
+  if (item.method === "POST") {
+    const body = httpBodies[item.path] ?? "'{}'";
+    const lab = /promote|fence|demo|auth|generation|disk-pressure|tls/.test(item.path)
+      ? "# Disposable lab only. Confirm the target process before sending this mutation.\n"
+      : "";
+    return `${lab}curl -fsS -X POST -H 'Content-Type: application/json' --data-binary ${body} http://127.0.0.1:9100${item.path}`;
+  }
+  return `curl -fsS http://127.0.0.1:9100${item.path}`;
+}
+
+const wireRequests = {
+  HELLO,
+  PING: '{"op":"PING","rid":"p1"}',
+  PUBLISH: '{"op":"PUBLISH","rid":"p1","topic":"sensors","key":"S-1048","data":{"sensor":"sensor-a","site":"hall-a","status":"ONLINE","threshold":120000,"value":0}}',
+  PATCH: '{"op":"PATCH","rid":"inc","topic":"orders","key":"P-1048","baseVersion":"1","ops":[{"kind":"INCREMENT","field":"/filled","delta":6000}]}',
+  BATCH: '{"op":"BATCH","rid":"batch-1","entries":[{"op":"PUBLISH","rid":"b-1","topic":"sensors","key":"K-1","data":{"status":"ONLINE","value":0}}]}',
+  SUBSCRIBE: '{"op":"SUBSCRIBE","rid":"s1","sid":"online","topic":"sensors","mode":"snapshot_live","where":"/status = \'ONLINE\'","slowClient":"disconnect"}',
+  UNSUBSCRIBE: '{"op":"UNSUBSCRIBE","rid":"stop-1","sid":"online","epoch":1}',
+  SUBSCRIBE_VIEWPORT: '{"op":"SUBSCRIBE_VIEWPORT","rid":"vp-1","subId":"fixed","topic":"sensors","where":"/status = \'ONLINE\'","orderBy":{"field":"/sensor","direction":"asc"},"offset":0,"limit":50}',
+  MOVE_VIEWPORT: '{"op":"MOVE_VIEWPORT","rid":"vp-2","subId":"fixed","offset":1,"limit":2}',
+  BOOKMARK_ACK: '{"op":"BOOKMARK_ACK","rid":"save-1","topic":"sensors","name":"guide-emea-v1","bookmark":"1"}',
+  RESUME: '{"op":"RESUME","rid":"r1","sid":"online","generation":"g1","cursor":{"0":"1"}}',
+  CLOSE: '{"op":"CLOSE","rid":"c1"}',
+  GET: '{"op":"GET","rid":"g1","topic":"sensors","key":"S-1048"}',
+};
+
+const wireEvents = {
+  WELCOME: '{"op":"WELCOME","rid":"h1","version":1}',
+  ACK: '{"op":"ACK","rid":"p1","level":"APPLIED","achieved":"APPLIED","offset":"1"}',
+  ERROR: '{"op":"ERROR","rid":"r1","code":"BAD_SCHEMA","retryable":false}',
+  PONG: '{"op":"PONG","rid":"p1"}',
+  ACCEPTED: '{"op":"ACCEPTED","rid":"s1","sid":"online"}',
+  SNAPSHOT_BEGIN: '{"op":"SNAPSHOT_BEGIN","sid":"online","cut":{"0":"1"}}',
+  SNAPSHOT_END: '{"op":"SNAPSHOT_END","sid":"online","count":"1","cut":{"0":"1"}}',
+  UPSERT: '{"op":"UPSERT","sid":"online","key":"S-1048","version":"2"}',
+  REMOVE: '{"op":"REMOVE","sid":"online","key":"S-1048","reason":"FILTER_EXIT"}',
+  HEARTBEAT: '{"op":"HEARTBEAT"}',
+  END: '{"op":"END","sid":"online"}',
+  VIEWPORT_BEGIN: '{"op":"VIEWPORT_BEGIN","rid":"vp-1","subId":"fixed","offset":0,"limit":50}',
+  VIEWPORT_ROWS: '{"op":"VIEWPORT_ROWS","rid":"vp-1","subId":"fixed","rows":[]}',
+  VIEWPORT_END: '{"op":"VIEWPORT_END","rid":"vp-1","subId":"fixed","count":0}',
+  VIEWPORT_DELTA: '{"op":"VIEWPORT_DELTA","rid":"vp-2","subId":"fixed"}',
+};
+
 for (const item of inventory.items) {
   if (item.kind === "cli-flag") {
     if (!help.stdout.includes(item.name) && !brokerMain.includes(item.field)) {
@@ -300,9 +365,7 @@ for (const item of inventory.items) {
   }
   if (item.kind === "http-route") {
     examples[item.id] = {
-      snippet: item.method === "POST"
-        ? `curl -fsS -X POST http://127.0.0.1:9100${item.path}`
-        : `curl -fsS http://127.0.0.1:9100${item.path}`,
+      snippet: httpSnippet(item),
       verified: "source",
     };
     compiledCount += 1;
@@ -339,13 +402,18 @@ for (const item of inventory.items) {
     continue;
   }
   if (item.kind === "wire-op" || item.kind === "capability") {
-    const snippet = item.kind === "capability"
-      ? `{"op":"HELLO","rid":"h1","versions":[1],"capabilities":["dx_extensions_v1","${item.name}"]}`
-      : item.name === "PUBLISH"
-        ? '{"op":"PUBLISH","rid":"p1","topic":"sensors","key":"S-1048","data":{"status":"ONLINE","value":"0"}}'
-        : item.name === "SUBSCRIBE"
-          ? '{"op":"SUBSCRIBE","rid":"s1","sid":"online","topic":"sensors","mode":"snapshot_live"}'
-          : `{"op":"${item.name}","rid":"r1"}`;
+    let snippet;
+    if (item.kind === "capability") {
+      snippet = `{"op":"HELLO","rid":"h1","versions":[1],"client":"docs","capabilities":["dx_extensions_v1","${item.name}"]}`;
+    } else if (wireRequests[item.name]) {
+      snippet = wireRequests[item.name];
+    } else if (wireEvents[item.name]) {
+      snippet = wireEvents[item.name];
+    } else if (item.name.startsWith("REPL_")) {
+      snippet = `{"op":"${item.name}"}`;
+    } else {
+      snippet = `{"op":"${item.name}","rid":"r1"}`;
+    }
     JSON.parse(snippet);
     examples[item.id] = { snippet, verified: "json" };
     compiledCount += 1;

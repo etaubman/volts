@@ -17,6 +17,7 @@ const examples = {
   "PUBLISH": '{"op":"PUBLISH","rid":"p1","topic":"sensors","key":"S-1048","data":{"status":"ONLINE","value":"0"}}',
   "SUBSCRIBE": '{"op":"SUBSCRIBE","rid":"s1","sid":"online","topic":"sensors","mode":"snapshot_live","where":"/status = \'ONLINE\'"}',
   "HELLO": '{"op":"HELLO","rid":"h1","versions":[1],"client":"docs","capabilities":["snapshot","progress"]}',
+  "SUBSCRIBE_VIEWPORT": '{"op":"SUBSCRIBE_VIEWPORT","rid":"vp-1","subId":"fixed","topic":"sensors","orderBy":{"field":"/sensor","direction":"asc"},"offset":0,"limit":50}',
   "GET": '{"op":"GET","rid":"g1","topic":"sensors","key":"S-1048"}',
   "dx_extensions_v1": '{"op":"HELLO","rid":"h1","versions":[1],"client":"docs","capabilities":["dx_extensions_v1","dx_read_v1"]}',
   "FailoverClient::publish": "let ack = client.publish(\"sensors\", \"S-1048\", json!({\"status\":\"ONLINE\"})).await?;",
@@ -306,8 +307,9 @@ const architecture = `<div class="codebox"><div><span>Shell</span><button class=
 <li>Start the primary with <code>--data-dir</code>.</li>
 <li>Start the replica with <code>--replicate-from</code> pointing at the primary admin endpoint. The replica opens the admin WebSocket and sends <code>REPL_FROM</code>.</li>
 <li>The primary streams <code>REPL_ENTRIES</code>. Read <code>GET /admin/v1/replication</code> and compare offsets.</li>
-<li>Promote the replica with <code>POST /admin/v1/replication/promote</code>. Promotion persists <code>epoch + 1</code> in <code>replication_epoch.json</code> before the replica accepts writes.</li>
-<li>The promoted replica delivers <code>REPL_FENCE</code> to the former primary. <code>POST /admin/v1/replication/fence</code> applies the same fence on a broker that receives it.</li>
+<li>Quiesce writes, record source offsets and epoch, verify target catch-up on every topic, ownership and reseed status, then independently isolate the former writer. Stop if any check cannot be proven.</li>
+<li>Promote the replica with <code>POST /admin/v1/replication/promote</code> only after that isolation. Promotion persists <code>epoch + 1</code> in <code>replication_epoch.json</code> before the replica accepts writes.</li>
+<li>The promoted replica attempts <code>REPL_FENCE</code> toward the former primary. <code>POST /admin/v1/replication/fence</code> acts on the broker that receives it. A partition can prevent that message and leave two writers. Follow the <a href="#clustering/clustering-rehearse-a-planned-promotion">guarded planned promotion</a>.</li>
 </ol>
 <div class="tablewrap"><table><thead><tr><th>Failure</th><th>Result</th></tr></thead><tbody>
 <tr><td>Async replica lag</td><td>Acknowledged writes may be missing after promotion</td></tr>

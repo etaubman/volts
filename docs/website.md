@@ -46,6 +46,9 @@ npm ci --prefix apps/console
 apps/console/node_modules/.bin/playwright install chromium
 node scripts/sync-examples.mjs --check
 node scripts/test-website.mjs
+cargo build --locked -p volts-broker --bin volts-broker -p volts-cli --bin volts-cli
+node scripts/check-cli-args.mjs
+python3 scripts/check-guide-recipes.py
 ```
 
 If Chromium is already installed, skip the browser download and run `CHROMIUM_PATH=/usr/bin/chromium node scripts/test-website.mjs` with its path. For the live SDK tests, use [the qualification guide](operations/qualification.md).

@@ -20,6 +20,7 @@
       "name": "--ws-bind",
       "field": "ws_bind",
       "default": "127.0.0.1:9000",
+      "takesValue": true,
       "docs": null
     },
     {
@@ -28,6 +29,7 @@
       "name": "--admin-bind",
       "field": "admin_bind",
       "default": "127.0.0.1:9100",
+      "takesValue": true,
       "docs": null
     },
     {
@@ -36,6 +38,7 @@
       "name": "--profile",
       "field": "profile",
       "default": "dev",
+      "takesValue": true,
       "docs": null
     },
     {
@@ -44,6 +47,7 @@
       "name": "--data-dir",
       "field": "data_dir",
       "default": null,
+      "takesValue": true,
       "docs": null
     },
     {
@@ -52,6 +56,7 @@
       "name": "--cluster-dir",
       "field": "cluster_dir",
       "default": null,
+      "takesValue": true,
       "docs": null
     },
     {
@@ -60,6 +65,7 @@
       "name": "--cluster-node-id",
       "field": "cluster_node_id",
       "default": "1",
+      "takesValue": true,
       "docs": null
     },
     {
@@ -68,6 +74,7 @@
       "name": "--checkpoint-interval-secs",
       "field": "checkpoint_interval_secs",
       "default": "30",
+      "takesValue": true,
       "docs": null
     },
     {
@@ -76,6 +83,7 @@
       "name": "--checkpoint-every-commits",
       "field": "checkpoint_every_commits",
       "default": "5000",
+      "takesValue": true,
       "docs": null
     },
     {
@@ -84,6 +92,7 @@
       "name": "--checkpoint-retain",
       "field": "checkpoint_retain",
       "default": "2",
+      "takesValue": true,
       "docs": null
     },
     {
@@ -92,6 +101,7 @@
       "name": "--memory-profile",
       "field": "memory_profile",
       "default": null,
+      "takesValue": true,
       "docs": "High-memory sizing: `desktop-8g` (or set `VOLTS_MEMORY_BUDGET_MB`)."
     },
     {
@@ -100,6 +110,7 @@
       "name": "--replicate-from",
       "field": "replicate_from",
       "default": null,
+      "takesValue": true,
       "docs": "Run as a replica of this primary admin endpoint (`ws://host:port`; or `VOLTS_REPLICATE_FROM`)."
     },
     {
@@ -108,6 +119,7 @@
       "name": "--promote-after-ms",
       "field": "promote_after_ms",
       "default": null,
+      "takesValue": true,
       "docs": "Promote this replica automatically after the primary has been unreachable this long (or `VOLTS_PROMOTE_AFTER_MS`). Off by default: without a quorum an automatic promotion can split-brain when the primary is only partitioned away."
     },
     {
@@ -116,6 +128,7 @@
       "name": "--replication-sync-ack",
       "field": "replication_sync_ack",
       "default": null,
+      "takesValue": false,
       "docs": "Acknowledge durable publishes only after one replica has applied them and written them to its journal file (or `VOLTS_REPLICATION_SYNC_ACK=1`). Neither side has necessarily fsynced yet: the write survives losing either process or machine, not both losing power within the flush interval. Replicas must run with `--data-dir`. Publishes that no replica confirms in time get `REPLICATION_TIMEOUT`. Off by default (asynchronous replication)."
     },
     {
@@ -124,6 +137,7 @@
       "name": "--replication-sync-timeout-ms",
       "field": "replication_sync_timeout_ms",
       "default": "1000",
+      "takesValue": true,
       "docs": "How long a sync-ack publish waits for a replica (or `VOLTS_REPLICATION_SYNC_TIMEOUT_MS`)."
     },
     {
@@ -132,6 +146,7 @@
       "name": "--replica-stall-after-ms",
       "field": "replica_stall_after_ms",
       "default": "5000",
+      "takesValue": true,
       "docs": "Report a connected replica as stalled once it is behind and has acknowledged no progress for this long (or `VOLTS_REPLICA_STALL_AFTER_MS`)."
     },
     {
@@ -140,6 +155,7 @@
       "name": "--auth-file",
       "field": "auth_file",
       "default": null,
+      "takesValue": true,
       "docs": "Require token authentication for every session, seeded from this JSON file (`{\"principals\": [{\"id\", \"tenant\", \"roles\", \"topics\", \"tokens\"}]}`; or `VOLTS_AUTH_FILE`). With `--data-dir`, later admin changes and revocations persist there and win over the file on restart."
     },
     {
@@ -148,6 +164,7 @@
       "name": "--query-indexes",
       "field": "query_indexes",
       "default": null,
+      "takesValue": true,
       "docs": "Read-only operator definitions for per-topic application query indexes."
     },
     {
@@ -156,6 +173,7 @@
       "name": "--read-fields",
       "field": "read_fields",
       "default": null,
+      "takesValue": true,
       "docs": "Per-principal field allowlists for application reads, requires application authentication."
     },
     {
@@ -164,6 +182,7 @@
       "name": "--exact-history",
       "field": "exact_history",
       "default": null,
+      "takesValue": false,
       "docs": "Record exact server commit times for retained offsets eligible for history."
     },
     {
@@ -172,6 +191,7 @@
       "name": "--transactions",
       "field": "transactions",
       "default": null,
+      "takesValue": false,
       "docs": "Allow local transactions and atomic WAL shipping to upgraded durable replicas."
     },
     {
@@ -180,6 +200,7 @@
       "name": "--work-queues",
       "field": "work_queues",
       "default": null,
+      "takesValue": true,
       "docs": "Read operator-declared named queues and their quotas from this JSON file."
     },
     {
@@ -188,6 +209,7 @@
       "name": "--topic-manifest",
       "field": "topic_manifest",
       "default": null,
+      "takesValue": true,
       "docs": "Bind one topic to a manifest, repeat once per topic."
     },
     {
@@ -196,6 +218,7 @@
       "name": "--tls-cert",
       "field": "tls_cert",
       "default": null,
+      "takesValue": true,
       "docs": "PEM certificate chain for TLS on the WebSocket listener (or `VOLTS_TLS_CERT`); reloaded when the file changes or on `POST /admin/v1/tls/reload`."
     },
     {
@@ -204,6 +227,7 @@
       "name": "--tls-key",
       "field": "tls_key",
       "default": null,
+      "takesValue": true,
       "docs": "PEM private key for `--tls-cert` (or `VOLTS_TLS_KEY`)."
     },
     {
@@ -212,6 +236,7 @@
       "name": "--demo",
       "field": "demo",
       "default": null,
+      "takesValue": false,
       "docs": "Seed in-memory AI and td.* topics on the configured WebSocket and admin ports."
     },
     {
@@ -220,6 +245,7 @@
       "name": "--demo-seed",
       "field": "demo_seed",
       "default": "42",
+      "takesValue": true,
       "docs": null
     },
     {

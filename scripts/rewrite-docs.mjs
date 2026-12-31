@@ -109,7 +109,7 @@ const leads = {
   "use-dashboards": "A dashboard needs the latest reading per device and a live update stream.",
   "use-queues": "One worker should claim a job, finish it, and acknowledge the lease.",
   "use-config": "Processes need the current flag document and a live update when it changes.",
-  "use-replay": "An auditor needs changes after a saved offset, or a new snapshot if history expired.",
+  "use-replay": "An auditor needs changes after a saved offset. If history expired, stop and reconcile the missing interval; a snapshot restores current state only.",
   "use-collab": "Several clients edit the same keyed documents and need the current value plus later changes.",
   query: "TypeScript Topic.query() returns a fluent Query. Other SDKs send a JSON plan.",
   api: "Public items extracted from source. Each entry lists signature, parameters, returns, errors and an example.",
@@ -126,7 +126,7 @@ const starters = {
   subscriptions: ["JSON", '{"op":"SUBSCRIBE","rid":"s1","sid":"online","topic":"sensors","mode":"snapshot_live"}'],
   filters: ["JSON", '{"op":"SUBSCRIBE","rid":"s1","sid":"online","topic":"sensors","mode":"snapshot_live","where":"/status = \'ONLINE\'"}'],
   durability: ["Shell", "cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data"],
-  clustering: ["Shell", "cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./replica --replicate-from ws://127.0.0.1:9100"],
+  clustering: ["Shell", "cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./replica --ws-bind 127.0.0.1:9001 --admin-bind 127.0.0.1:9101 --replicate-from ws://127.0.0.1:9100"],
   configuration: ["Shell", "cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100"],
   monitoring: ["Shell", "curl -fsS http://127.0.0.1:9100/healthz\ncurl -fsS http://127.0.0.1:9100/readyz\ncurl -fsS http://127.0.0.1:9100/metrics"],
   wire: ["JSON", '{"op":"HELLO","rid":"h1","versions":[1],"client":"docs","capabilities":["snapshot","progress"]}'],
@@ -360,12 +360,12 @@ await session.open();
 await session.subscribe("desk", "grid", "/status = 'ONLINE'");` },
     guarantees: `<p>Snapshot-then-delta consistency is described on <a href="#read-path">Read and subscription path</a> and <a href="#architecture-detail/arch-read">Architecture deep dive</a>. Filter exit is <code>REMOVE</code> with <code>FILTER_EXIT</code>. See <a href="#guarantees">Guarantees and limits</a>.</p>`,
     scaling: `<p>Set <code>SUBSCRIBE.slowClient</code> to <code>conflate</code> when the UI only needs the latest document per key. Check <code>dseq</code> for gaps. A replica can serve reads after promotion; see <a href="#clustering">Replicate and fail over</a>.</p>`,
-    limits: `<p>Conflation and <code>drop_newest</code> can skip intermediate values. Volts does not provide a CRDT or operational transform. Timed conflation uses <code>mode:"conflated"</code> or <code>conflationScope:"replaceable_state"</code> as documented in <code>docs/protocol.md</code>.</p>`,
+    limits: `<p>Conflation and <code>drop_newest</code> can skip intermediate values. Volts does not provide a CRDT or operational transform. Timed conflation uses <code>mode:"conflated"</code> or <code>conflationScope:"replaceable_state"</code> as documented in <code>docs/protocol.md</code>. Raw viewport sorting uses <code>orderBy</code>. A request that sends <code>sort</code> is accepted and ignored.</p>`,
   },
   "use-replication": {
     title: "Inter-host state sync",
     problem: "A second host needs the same keyed documents and a rehearsed promotion path.",
-    diagram: topo("replication", "Host A runs the primary and its journal. Host B runs the replica. The replication link ships committed entries. Promotion fences the former writer.", "0 0 740 240",
+    diagram: topo("replication", "Host A runs the primary and its journal. Host B runs the replica. The replication link ships committed entries. A planned promotion requires independent isolation of the former writer.", "0 0 740 240",
       `<rect x="16" y="16" width="330" height="208" rx="6" fill="none" stroke="currentColor" stroke-dasharray="4 3"/><text x="32" y="38" fill="currentColor" font-size="12">Host A / region A</text>` +
       `<rect x="394" y="16" width="330" height="208" rx="6" fill="none" stroke="currentColor" stroke-dasharray="4 3"/><text x="410" y="38" fill="currentColor" font-size="12">Host B / region B</text>` +
       box(36, 78, 110, 44, "Clients") + box(186, 78, 120, 44, "Primary") + box(186, 156, 120, 44, "Journal A") +
@@ -377,9 +377,9 @@ await session.subscribe("desk", "grid", "/status = 'ONLINE'");` },
       arrow("replication", "M550 100 H590", "snapshot", 570, 70)),
     topics: `<p>Replicate the same topic names and keys. Save generation and offset on each reader.</p>`,
     config: "cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./primary --ws-bind 127.0.0.1:9000 --admin-bind 127.0.0.1:9100\ncargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./replica --ws-bind 127.0.0.1:9001 --admin-bind 127.0.0.1:9101 --replicate-from ws://127.0.0.1:9100",
-    client: { label: "Shell", code: "curl -fsS http://127.0.0.1:9100/admin/v1/replication\ncurl -fsS -X POST http://127.0.0.1:9101/admin/v1/replication/fence\ncurl -fsS -X POST http://127.0.0.1:9101/admin/v1/replication/promote" },
-    guarantees: `<p>Asynchronous replication can lag acknowledged writes. A local sync receipt does not prove the replica has the commit. See <a href="#architecture-detail/arch-replication">Architecture deep dive</a> and <a href="#guarantees">Guarantees and limits</a>.</p>`,
-    scaling: `<p>Inspect replica offsets before promotion. Fence the former writer. <code>--replication-sync-ack</code> waits for one replica journal write.</p>`,
+    client: { label: "Shell", code: "curl -fsS http://127.0.0.1:9100/admin/v1/replication | jq '{role,epoch,ownership,connected,topics,pendingReseed,lastError}'\ncurl -fsS http://127.0.0.1:9101/admin/v1/replication | jq '{role,epoch,ownership,connected,topics,pendingReseed,lastError}'" },
+    guarantees: `<p>Asynchronous replication can lag acknowledged writes. A local sync receipt does not prove the replica has the commit. Peer fencing requires communication; a partition can leave two writers. Follow the <a href="#clustering/clustering-rehearse-a-planned-promotion">guarded planned promotion</a>. See <a href="#architecture-detail/arch-replication">Architecture deep dive</a> and <a href="#guarantees">Guarantees and limits</a>.</p>`,
+    scaling: `<p>Inspect replica offsets on every topic before promotion. Independently isolate the former writer. A fence request acts on the broker that receives it and cannot prove the old writer has stopped. <code>--replication-sync-ack</code> waits for one replica journal write.</p>`,
     limits: `<p><code>--transactions</code> and <code>--work-queues</code> cannot combine with <code>--cluster-dir</code>. Cross-host production HA is not qualified in the v0.1.4 notes.</p>`,
   },
   "use-cache": {
@@ -459,8 +459,8 @@ await session.publish("config", "checkout", { enabled: true, ratio: "0.1" });` }
   },
   "use-replay": {
     title: "Event replay and audit",
-    problem: "An auditor needs changes after a saved offset, or a new snapshot if history expired.",
-    diagram: topo("replay", "Publishers append to the journal. An auditor saves generation and offset, then subscribes after that offset. If history expired, the auditor takes a new snapshot.", "0 0 740 220",
+    problem: "An auditor needs changes after a saved offset. If history expired, stop and reconcile the missing interval; a snapshot restores current state only.",
+    diagram: topo("replay", "Publishers append to the journal. An auditor saves generation and offset, then subscribes after that offset. If history expired, the auditor records the missing interval and reconciles it independently.", "0 0 740 220",
       box(20, 40, 140, 44, "Publisher") +
       box(250, 40, 160, 44, "Broker") + box(250, 140, 160, 44, "Journal") +
       box(540, 88, 170, 56, "Auditor") +
@@ -471,7 +471,7 @@ await session.publish("config", "checkout", { enabled: true, ratio: "0.1" });` }
     topics: `<p>Same topic and key as the live system. Save generation and offset with the local view.</p>`,
     config: "cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./volts-data --exact-history",
     client: { label: "Rust", code: `client.subscribe("audit", "sensors", None, Start::After(saved_offset)).await?;` },
-    guarantees: `<p>Replay while retained history remains. <code>CURSOR_EXPIRED</code> requires a new snapshot. See <a href="#reconnect">Resume a subscription</a> and <a href="#architecture-detail/arch-journal">Journal and checkpoints</a>.</p>`,
+    guarantees: `<p>Persist the applied offset with topic, partition, generation and subscription definition. <code>dseq</code> tracks continuity inside one subscription. A jump in topic offset can be normal under a filter. On <code>CURSOR_EXPIRED</code>, stop advancing, identify the missing interval and reconcile it against an independent source. A snapshot-only rebuild is current state with historical coverage lost. See <a href="#reconnect">Resume a subscription</a> and <a href="#architecture-detail/arch-journal">Journal and checkpoints</a>.</p>`,
     scaling: `<p>Checkpoint interval and retain counts are CLI flags. Compaction deletes sealed segments behind the retain floor.</p>`,
     limits: `<p>Volatile brokers lose history on restart. Exact commit-time history requires <code>--exact-history</code>. Replay is not an independent long-term archive.</p>`,
   },

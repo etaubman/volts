@@ -319,10 +319,13 @@ Business state. Completion and deletion have different meanings. The program del
 
 Prove that the reading still exists#
 
-On the broker you kept running, inspect the current state. Find the key printed by the client and check for OFFLINE and 120000.
+On the broker you kept running, inspect the current state. Admin /sow and SQL return only order_key, key, region, status and filled. Confirm OFFLINE there, then take a filtered WebSocket snapshot and check the application field threshold is 120000.
 
 ShellCopy
 curl -fsS 'http://127.0.0.1:9100/admin/v1/sow?topic=sensors'
+
+JSONCopy
+{"op":"SUBSCRIBE","rid":"verify-1","sid":"verify-offline","topic":"sensors","mode":"snapshot_live","where":"/key = 'JS-replace-with-the-printed-key'"}
 
 In the console, select sensors and filter on just the key. Replace the quoted value with the one you printed.
 
@@ -621,7 +624,7 @@ Each page is a deployment pattern with real flags, client calls and limits.
 
 Patterns#
 
-PublisherPublisherBrokerBrowserBrowserSlow tabLive grid UIA browser grid needs the current rows, then later changes, including when a slow tab cannot apply every intermediate value.PrimaryJournalReplicaJournalHost AHost BInter-host state syncA second host needs the same keyed documents and a rehearsed promotion path.Service AService CBrokerService BService DShared-state cacheServices need the current document for a key and a stream of later changes, without a separate cache plus pub/sub pair.DeviceDeviceCollectorTopicDashDashMetricsDashboards and metricsA dashboard needs the latest reading per device and a live update stream.ProducerQueueWorkerWorkerWork queue and jobsOne worker should claim a job, finish it, and acknowledge the lease.OperatorConfigJournalProcessProcessConfig and feature flagsProcesses need the current flag document and a live update when it changes.PublisherBrokerJournalAuditorEvent replay and auditAn auditor needs changes after a saved offset, or a new snapshot if history expired.Client AClient CTopicClient BClient DCollaborative app stateSeveral clients edit the same keyed documents and need the current value plus later changes.
+PublisherPublisherBrokerBrowserBrowserSlow tabLive grid UIA browser grid needs the current rows, then later changes, including when a slow tab cannot apply every intermediate value.PrimaryJournalReplicaJournalHost AHost BInter-host state syncA second host needs the same keyed documents and a rehearsed promotion path.Service AService CBrokerService BService DShared-state cacheServices need the current document for a key and a stream of later changes, without a separate cache plus pub/sub pair.DeviceDeviceCollectorTopicDashDashMetricsDashboards and metricsA dashboard needs the latest reading per device and a live update stream.ProducerQueueWorkerWorkerWork queue and jobsOne worker should claim a job, finish it, and acknowledge the lease.OperatorConfigJournalProcessProcessConfig and feature flagsProcesses need the current flag document and a live update when it changes.PublisherBrokerJournalAuditorEvent replay and auditAn auditor needs changes after a saved offset. If history expired, stop and reconcile the missing interval; a snapshot restores current state only.Client AClient CTopicClient BClient DCollaborative app stateSeveral clients edit the same keyed documents and need the current value plus later changes.
 
 ← PreviousInstall and runNext →Install and run
 
@@ -675,7 +678,7 @@ Set SUBSCRIBE.slowClient to conflate when the UI only needs the latest document 
 
 Limits#
 
-Conflation and drop_newest can skip intermediate values. Volts does not provide a CRDT or operational transform. Timed conflation uses mode:"conflated" or conflationScope:"replaceable_state" as documented in docs/protocol.md.
+Conflation and drop_newest can skip intermediate values. Volts does not provide a CRDT or operational transform. Timed conflation uses mode:"conflated" or conflationScope:"replaceable_state" as documented in docs/protocol.md. Raw viewport sorting uses orderBy. A request that sends sort is accepted and ignored.
 
 Suggested hardware#
 
@@ -717,13 +720,12 @@ Inter-host state sync
 A second host needs the same keyed documents and a rehearsed promotion path.
 
 ShellCopy
-curl -fsS http://127.0.0.1:9100/admin/v1/replication
-curl -fsS -X POST http://127.0.0.1:9101/admin/v1/replication/fence
-curl -fsS -X POST http://127.0.0.1:9101/admin/v1/replication/promote
+curl -fsS http://127.0.0.1:9100/admin/v1/replication | jq '{role,epoch,ownership,connected,topics,pendingReseed,lastError}'
+curl -fsS http://127.0.0.1:9101/admin/v1/replication | jq '{role,epoch,ownership,connected,topics,pendingReseed,lastError}'
 
 Deployment#
 
-replicationHost A runs the primary and its journal. Host B runs the replica. The replication link ships committed entries. Promotion fences the former writer.Host A / region AHost B / region BClientsPrimaryJournal AReplicaReadersJournal BPUBLISHappendREPL_ENTRIESappendsnapshotHost A runs the primary and its journal. Host B runs the replica. The replication link ships committed entries. Promotion fences the former writer.
+replicationHost A runs the primary and its journal. Host B runs the replica. The replication link ships committed entries. A planned promotion requires independent isolation of the former writer.Host A / region AHost B / region BClientsPrimaryJournal AReplicaReadersJournal BPUBLISHappendREPL_ENTRIESappendsnapshotHost A runs the primary and its journal. Host B runs the replica. The replication link ships committed entries. A planned promotion requires independent isolation of the former writer.
 Topic and key design#
 
 Replicate the same topic names and keys. Save generation and offset on each reader.
@@ -737,17 +739,16 @@ cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./replica --
 Client#
 
 ShellCopy
-curl -fsS http://127.0.0.1:9100/admin/v1/replication
-curl -fsS -X POST http://127.0.0.1:9101/admin/v1/replication/fence
-curl -fsS -X POST http://127.0.0.1:9101/admin/v1/replication/promote
+curl -fsS http://127.0.0.1:9100/admin/v1/replication | jq '{role,epoch,ownership,connected,topics,pendingReseed,lastError}'
+curl -fsS http://127.0.0.1:9101/admin/v1/replication | jq '{role,epoch,ownership,connected,topics,pendingReseed,lastError}'
 
 Guarantees#
 
-Asynchronous replication can lag acknowledged writes. A local sync receipt does not prove the replica has the commit. See Architecture deep dive and Guarantees and limits.
+Asynchronous replication can lag acknowledged writes. A local sync receipt does not prove the replica has the commit. Peer fencing requires communication; a partition can leave two writers. Follow the guarded planned promotion. See Architecture deep dive and Guarantees and limits.
 
 Scaling and failover#
 
-Inspect replica offsets before promotion. Fence the former writer. --replication-sync-ack waits for one replica journal write.
+Inspect replica offsets on every topic before promotion. Independently isolate the former writer. A fence request acts on the broker that receives it and cannot prove the old writer has stopped. --replication-sync-ack waits for one replica journal write.
 
 Limits#
 
@@ -1096,14 +1097,14 @@ Guide / Use cases
 
 Event replay and audit
 
-An auditor needs changes after a saved offset, or a new snapshot if history expired.
+An auditor needs changes after a saved offset. If history expired, stop and reconcile the missing interval; a snapshot restores current state only.
 
 RustCopy
 client.subscribe("audit", "sensors", None, Start::After(saved_offset)).await?;
 
 Deployment#
 
-replayPublishers append to the journal. An auditor saves generation and offset, then subscribes after that offset. If history expired, the auditor takes a new snapshot.PublisherBrokerJournalAuditorPUBLISHappendreplay after offsetlive after catch-upPublishers append to the journal. An auditor saves generation and offset, then subscribes after that offset. If history expired, the auditor takes a new snapshot.
+replayPublishers append to the journal. An auditor saves generation and offset, then subscribes after that offset. If history expired, the auditor records the missing interval and reconciles it independently.PublisherBrokerJournalAuditorPUBLISHappendreplay after offsetlive after catch-upPublishers append to the journal. An auditor saves generation and offset, then subscribes after that offset. If history expired, the auditor records the missing interval and reconciles it independently.
 Topic and key design#
 
 Same topic and key as the live system. Save generation and offset with the local view.
@@ -1120,7 +1121,7 @@ client.subscribe("audit", "sensors", None, Start::After(saved_offset)).await?;
 
 Guarantees#
 
-Replay while retained history remains. CURSOR_EXPIRED requires a new snapshot. See Resume a subscription and Journal and checkpoints.
+Persist the applied offset with topic, partition, generation and subscription definition. dseq tracks continuity inside one subscription. A jump in topic offset can be normal under a filter. On CURSOR_EXPIRED, stop advancing, identify the missing interval and reconcile it against an independent source. A snapshot-only rebuild is current state with historical coverage lost. See Resume a subscription and Journal and checkpoints.
 
 Scaling and failover#
 
@@ -1315,11 +1316,11 @@ JSONCopy
   "op": "PUBLISH", "rid": "write-1", "topic": "sensors", "key": "S-1048",
   "data": {
     "sensor": "sensor-a", "site": "hall-a", "status": "ONLINE",
-    "qty": 120000, "value": 0, "site": "LDN"
+    "threshold": 120000, "value": 0
   }
 }
 
-The key is a non-empty string. The topic registry opens additional topics on first use, so a spelling mistake can put records in a different, empty topic. Check the exact topic name on both ends. The default in this workspace is sensors.
+The key is a non-empty string. The topic registry opens additional topics on first use, so a spelling mistake can put records in a different, empty topic. Check the exact topic name on both ends. A fresh broker opens orders by default. This chapter writes sensors explicitly.
 
 A reply from a volatile broker might look like this.
 
@@ -1348,27 +1349,30 @@ Storage and application are separate. A successful in-memory update can be lost 
 
 Know which values survive an update#
 
-The broker has special handling for an reading-shaped core. Treat this as part of the contract even when experimenting with other kinds of records.
+The broker normalizes a small core row and keeps every other top-level member as an application extension. Treat this as part of the contract even when experimenting with other kinds of records.
 
 Field
 Behavior in this build
 
-key
-Envelope identity. Delivered data.sensorId is set from the key.
+Envelope key
+Record identity. The delivered document also sets data.orderId from the key. Publish sensorId yourself if the application needs that name.
 
-site
-Missing or non-string input falls back to hall-a.
+region
+Missing or non-string input falls back to EMEA.
 
 status
-Missing or non-string input falls back to ONLINE.
+Missing or non-string input falls back to WORKING. Always supply the application status.
 
-value
-Accepts a signed integer or parseable integer string. The wire document serializes a decimal string. An absent internal value displays as "0".
+filled
+Parsed from an integer or integer text. Full wire output exposes decimal text. A missing internal value can appear as "0" on the subscription and null on admin reads.
+
+site, sensor, threshold, value
+Application members in the sensor example. Keep an agreed type. A numeric value stays numeric. site has no implicit hall-a default.
 
 Extra document members
-Previously stored top-level members can survive a later publish that omits them. A supplied nested object replaces that member as a whole.
+Previously stored top-level members can survive a later publish that omits them. A supplied nested object replaces that member as a whole. Admin /sow and SQL omit these extensions.
 
-Publish the authoritative values for all core fields on each replacement. Never infer that omission clears an extension field. A missing internal value can satisfy a different filter than an explicit zero, even if their displayed strings look identical.
+Publish the authoritative values for the core fields on each replacement. Never infer that omission clears an extension field. Verify extension values with a full subscription or negotiated GET, not with an admin projection.
 
 Check a version before writing#
 
@@ -1378,23 +1382,23 @@ JSONCopy
 {
   "op": "PUBLISH", "rid": "write-2", "topic": "sensors", "key": "S-1048",
   "expectedVersion": "41",
-  "data": {"site":"hall-a","status":"ONLINE","value":54000,"qty":120000,"sensor":"sensor-a"}
+  "data": {"sensor":"sensor-a","site":"hall-a","status":"ONLINE","threshold":120000,"value":54000}
 }
 
 Supply an unsigned decimal string. Omit the field when no guard is needed. A blank, unreadable or malformed expectedVersion or baseVersion is refused with BAD_SCHEMA. On a version mismatch, retrieve the latest image and have the caller decide whether to reapply the edit.
 
 Patch a supported field#
 
-If the previous write produced version 43, this example takes value threshold from 54,000 to 60,000. Substitute the version returned in your own session.
+PATCH has a narrower schema than PUBLISH. Seed a separate orders row with filled 54000, substitute the actual version, and require a final filled value of "60000". Sensor value updates use a version-guarded PUBLISH.
 
 JSONCopy
 {
-  "op": "PATCH", "rid": "patch-1", "topic": "sensors", "key": "S-1048",
-  "baseVersion": "43",
-  "ops": [{"kind":"INCREMENT","field":"/value","delta":6000}]
+  "op": "PATCH", "rid": "inc", "topic": "orders", "key": "P-1048",
+  "baseVersion": "1",
+  "ops": [{"kind":"INCREMENT","field":"/filled","delta":6000}]
 }
 
-Use SET with a value for site, status or value. UNSET can remove the internal value value. Only value supports INCREMENT. Values use checked integer arithmetic. The patch model also recognizes note, but the core reading row has no note field. Use a full document publish for extension fields and verify the result.
+SET supports region, status and filled. UNSET applies to filled. Only filled supports INCREMENT. The patch model also handles note, which is absent from the core row. SET /site and INCREMENT /value return BAD_SCHEMA. Use a full document publish for extension fields and verify the result.
 
 Validate every operation on the client. The current WebSocket handler filters out operations it cannot decode before passing the remaining list to the model. A malformed entry can therefore disappear from the request. Check the returned image and retain the original intended change.
 
@@ -1588,7 +1592,7 @@ JSONCopy
 
 This example assumes the publisher supplies both grouping fields. Distinct records with the same group can replace each other before delivery. Preserve the original record key if that is the identity you need. A latest-only mode without an explicit window defaults to 50 ms. To turn conflation off, omit its fields and request normal snapshot/live delivery.
 
-The broker rejects conflation and explicit lossy policies on td.sensors, td.executions, td.control and td.control_ack. A price display and a ledger have different completeness requirements. See backpressure and recovery.
+The broker rejects conflation and explicit lossy policies on td.orders, td.executions, td.control and td.control_ack. td.quotes keeps the latest document per key under pressure. Ordinary topics such as sensors and td.sensors accept drop_newest. Loss-sensitive readers should request disconnect and persist the applied cursor. See backpressure and recovery.
 
 Timed wire conflation#
 
@@ -1596,16 +1600,18 @@ Set conflationScope:"replaceable_state" with an optional conflationMs (default 2
 
 Scroll a sorted viewport#
 
-For a blotter that shows only part of a large sorted set, open a viewport with SUBSCRIBE_VIEWPORT using subId, topic, where, sort, offset and limit. The broker maintains a shared incremental sorted index. Send MOVE_VIEWPORT with a new offset and limit; overlapping rows are reused and the rest arrives in a VIEWPORT_DELTA frame.
+For a blotter that shows only part of a large sorted set, open a viewport with SUBSCRIBE_VIEWPORT using subId, topic, where, orderBy, offset and limit. orderBy is an object with field and direction. The query-plan sort array belongs to a different API. The broker maintains a shared incremental sorted index. ACCEPTED uses sid; VIEWPORT_* frames use subId. Default order is /key descending. limit defaults to 50 and is capped at 10,000. Send MOVE_VIEWPORT with a new offset and limit; overlapping rows are reused and the rest arrives in a VIEWPORT_DELTA frame.
 
 JSONCopy
 {
   "op":"SUBSCRIBE_VIEWPORT","rid":"vp-1","subId":"blotter",
   "topic":"sensors","where":"/status = 'ONLINE'",
-  "sort":[{"field":"/sensor","dir":"asc"}],
+  "orderBy":{"field":"/sensor","direction":"asc"},
   "offset":0,"limit":50,
   "conflationScope":"replaceable_state","conflationMs":250
 }
+
+Known issue. A SUBSCRIBE_VIEWPORT request that sends sort instead of orderBy is accepted and silently ignored. Rows then follow the default /key order, which can look like a successful sort. Always send orderBy.
 
 Subscribe to several topics#
 
@@ -1868,13 +1874,13 @@ Publish two sensors and one security#
 Use a clean development broker on ports 9000 and 9100. On a WebSocket session that has received WELCOME, send the following JSON objects as three separate text frames in order. Wait for the matching ACK after each write. These examples use the default right-hand topic securities.
 
 JSONCopy
-{"op":"PUBLISH","rid":"s1","topic":"securities","key":"INS-42","data":{"sensor":"sensor-a","price":7250}}
+{"op":"PUBLISH","rid":"s1","topic":"securities","key":"INS-42","data":{"symbol":"sensor-a","price":7250}}
 
 JSONCopy
-{"op":"PUBLISH","rid":"p1","topic":"sensors","key":"LAB-1","data":{"site":"LON","currency":"GBP","instrument_id":"INS-42","threshold":1000,"value":"200","site":"hall-a","status":"ONLINE"}}
+{"op":"PUBLISH","rid":"p1","topic":"sensors","key":"LAB-1","data":{"desk":"LON","currency":"GBP","instrument_id":"INS-42","quantity":1000,"value":"200","status":"ONLINE"}}
 
 JSONCopy
-{"op":"PUBLISH","rid":"p2","topic":"sensors","key":"LAB-2","data":{"site":"LON","currency":"GBP","instrument_id":"INS-42","threshold":3000,"value":"0","site":"hall-a","status":"ONLINE"}}
+{"op":"PUBLISH","rid":"p2","topic":"sensors","key":"LAB-2","data":{"desk":"LON","currency":"GBP","instrument_id":"INS-42","quantity":3000,"value":"0","status":"ONLINE"}}
 
 Use integer quantities and agree a price scale with the consumer. Here 7250 means 72.50 pence in hundredths of a penny. The join adapter rounds a floating-point reference price to an integer. It does not infer market units.
 
@@ -1892,11 +1898,11 @@ Why
 
 Group
 LON and GBP
-Both sensors share a site and currency.
+Both sensors share a desk and currency.
 
 Count and total
 2 and 4,000
-The measure is reading threshold. A separate unused field is not included in the total.
+The measure is integer quantity. Missing quantity falls back to filled.
 
 Minimum, maximum, average
 1,000 / 3,000 / 2,000
@@ -1913,9 +1919,9 @@ The same reference record supplies both values.
 Now send this replacement on the same socket and read the view again.
 
 JSONCopy
-{"op":"PUBLISH","rid":"p3","topic":"sensors","key":"LAB-1","data":{"site":"LON","currency":"GBP","instrument_id":"INS-42","threshold":1500,"value":"200","site":"hall-a","status":"ONLINE"}}
+{"op":"PUBLISH","rid":"p3","topic":"sensors","key":"LAB-1","data":{"desk":"LON","currency":"GBP","instrument_id":"INS-42","quantity":1500,"value":"200","status":"ONLINE"}}
 
-The group should still contain two keys. Its total rises by 500 to 4,500 and its average becomes 2,250. If the count increased, compare the published keys and look for other producers. If the total looks wrong, check that threshold is a top-level JSON integer.
+The group should still contain two keys. Its total rises by 500 to 4,500 and its average becomes 2,250. If the count increased, compare the published keys and look for other producers. If the total looks wrong, check that quantity is a top-level JSON integer. Confirm the same totals on the subscribed view path and on GET /admin/v1/views.
 
 Understand the mapping#
 
@@ -1925,19 +1931,19 @@ View behavior
 Reading key
 Identifies the left-hand record, exposed as orderKey in the join.
 
-site and currency
-Group dimensions. Missing values default to site-1 and USD.
+desk and currency
+Group dimensions. Missing values default to desk-1 and USD.
 
-threshold
-Falls back to the model's value threshold if no integer threshold is present.
+quantity
+Integer measure. Falls back to the core filled quantity if no integer quantity is present.
 
 instrument_id
 Matches the security's record key. Defaults to INS-DEFAULT.
 
-Security sensor and price
-Exposed as securitySymbol and securityPrice. An unmatched security can leave null fields. A present reference with a missing price can yield zero.
+Security symbol and price
+Exposed as securitySymbol and securityPrice. An unmatched security can leave an empty symbol. A present reference with a missing price can yield zero.
 
-A nested reading.qty does not populate the top-level threshold field. Normalize source records before using this fixed view for a site report.
+A nested quantity does not populate the top-level quantity field. Normalize source records before using this fixed view for a desk report.
 
 The first view read or view subscription can build the view from existing records. Set VOLTS_LIVE_VIEW_TOPICS=sensors before broker startup to build it before readiness. VOLTS_JOIN_RIGHT_TOPIC chooses the reference topic. An empty value disables the shared reference feed.
 
@@ -1963,19 +1969,19 @@ See the query, plan and results in SQL Studio →
 Select sensors in the console and open SQL Studio. Choose Explain first, then Run. Cancel aborts the browser request. It gives no confirmation of server-side cancellation. Use JSON or CSV after checking a successful result.
 
 SQLCopy
-SELECT order_key, site, status FROM sensors WHERE /status = 'ONLINE' LIMIT 25
+SELECT order_key, region, status FROM sensors WHERE /status = 'ONLINE' LIMIT 25
 
 To run the same inspection over HTTP, send a body containing the topic explicitly. Set explain to true to retrieve only the plan.
 
 ShellCopy
 curl -fsS -H 'Content-Type: application/json' \
   --data-binary @- http://127.0.0.1:9100/admin/v1/sql <<'JSON'
-{"topic":"sensors","sql":"SELECT * FROM sensors WHERE /status = 'ONLINE' LIMIT 25","explain":false}
+{"topic":"sensors","sql":"SELECT order_key, region, status FROM sensors WHERE /status = 'ONLINE' LIMIT 25","explain":false}
 JSON
 
 Check error in the response even when HTTP succeeded. Expect mode, plan, rows, rowCount and timingMs on success.
 
-The console endpoint scans primary keys in order. The selected topic or JSON topic controls the data source. The result columns are fixed at order_key, key, site, status and value. Projection, arbitrary sorting, joins and SQL aggregation are outside this handler. The volts-views library has a separate query implementation.
+The console endpoint scans primary keys in order. The selected topic or JSON topic controls the data source. The result columns are fixed at order_key, key, region, status and filled. A named SQL column that is not in that projection is omitted. Verify application fields with a WebSocket snapshot. The volts-views library has a separate query implementation.
 
 The default limit is 100. Effective limits run from 1 to 10,000. estimatedRows is an upper bound calculated before row filtering. An explain request returns zero data rows.
 
@@ -2255,7 +2261,7 @@ conflate
 Holds the latest change per distinct key, bounded by key count and memory
 State displays that can skip intermediate values
 
-The sensors example topic and td.sensors have different protections. The broker rejects lossy policies and conflation for td.sensors, td.executions, td.control and td.control_ack. Under the standard default it switches them to disconnect with a 4,096-message backlog. An explicit positive disconnect backlog can override that size. A slow td.config subscriber can receive coalesced changes by key.
+Treat td.orders, td.executions, td.control and td.control_ack as protected. Explicit lossy policies are refused. Under the standard default those topics switch to disconnect with a 4,096-message backlog. An explicit positive disconnect backlog can override that size. td.quotes coalesces latest-by-key under pressure. Ordinary topics, including sensors and td.sensors, can drop or conflate. Loss-sensitive readers should request disconnect and persist the applied cursor.
 
 A jump in dseq indicates loss within that subscription. Filtered-out offsets and nonconsecutive key versions are normal. If delta: true carries a prev different from your held version, pause that key and repair or rebuild.
 
@@ -2347,7 +2353,7 @@ curl -fsS "$ADMIN/admin/v1/sow?topic=sensors&limit=5" |
 curl -fsS "$ADMIN/admin/v1/stats?topic=sensors" |
   jq '.topics[] | {topic,committedOffset,sowRecords,durable}'
 
-Confirm generation g1, durable=true, demo=false and a row with value=125. The committed offset on this isolated topic should equal the applied receipt.
+Confirm generation g1, durable=true, demo=false and a projected row with key restart-001 and status ONLINE. Admin SOW does not return value. Re-read the full document on a WebSocket snapshot and confirm value is 125. The committed offset on this isolated topic should equal the applied receipt.
 
 Stop the publisher and close the client. Press Ctrl+C in the broker terminal. Wait for the shutdown completion log and process exit. A durable shutdown flushes open topics and checkpoints changes still uncovered.
 
@@ -2357,7 +2363,7 @@ ShellCopy
 VOLTS_WAL_SYNC_MODE=inline cargo run --locked -p volts-broker --bin volts-broker -- \
   --data-dir "$DATA" --checkpoint-interval-secs 5
 
-Repeat the second-shell checks before writing anything else. Compare key, status, value threshold, generation and offset. A checkpoint-based recovery typically shows restored_checkpoint_ followed by the cut offset under durable.recoveryStatus.
+Repeat the second-shell checks before writing anything else. Compare key, status, generation and offset on the admin projection, then compare the full WebSocket document including value. A checkpoint-based recovery typically shows restored_checkpoint_ followed by the cut offset under durable.recoveryStatus.
 
 Subscribe again with a snapshot and confirm the same key appears exactly once. This exercise tests a graceful restart. Use separate fault tests for sudden power loss or corrupted media.
 
@@ -2424,7 +2430,7 @@ Guide / Reliability / 13
 Replicate and fail over
 
 ShellCopy
-cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./replica --replicate-from ws://127.0.0.1:9100
+cargo run --locked -p volts-broker --bin volts-broker -- --data-dir ./replica --ws-bind 127.0.0.1:9001 --admin-bind 127.0.0.1:9101 --replicate-from ws://127.0.0.1:9100
 
 Run a primary and a replica, confirm a named offset reached the replica, then promote in an isolated exercise.
 
@@ -2491,7 +2497,7 @@ Expect A to report primary with a connected replica and B to report replica with
 
 Publish a unique key on sensors through A. Keep its applied offset and the expected row values.
 
-On B, check topics.sensors.appliedOffset against that offset. With publishers paused, primaryHead and appliedOffset should converge. Confirm the key and its values independently on B.
+On B, check topics.sensors.appliedOffset against that offset. With publishers paused, primaryHead and appliedOffset should converge. Confirm the key on the admin projection, then compare the full WebSocket document on B before any promotion.
 
 A replica can serve reads while behind. Do not infer freshness from readiness, subscriber counts or an empty lag summary.
 
@@ -6058,7 +6064,7 @@ Returns. A matching reply frame, delivery frames, or ERROR.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"ACCEPTED","rid":"r1"}
+{"op":"ACCEPTED","rid":"s1","sid":"online"}
 
 ACK
 
@@ -6074,7 +6080,7 @@ Returns. A matching reply frame, delivery frames, or ERROR.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"ACK","rid":"r1"}
+{"op":"ACK","rid":"p1","level":"APPLIED","achieved":"APPLIED","offset":"1"}
 
 BATCH
 
@@ -6090,7 +6096,7 @@ Returns. A matching reply frame, delivery frames, or ERROR.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"BATCH","rid":"r1"}
+{"op":"BATCH","rid":"batch-1","entries":[{"op":"PUBLISH","rid":"b-1","topic":"sensors","key":"K-1","data":{"status":"ONLINE","value":0}}]}
 
 BOOKMARK_ACK
 
@@ -6106,7 +6112,7 @@ Returns. A matching reply frame, delivery frames, or ERROR.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"BOOKMARK_ACK","rid":"r1"}
+{"op":"BOOKMARK_ACK","rid":"save-1","topic":"sensors","name":"guide-emea-v1","bookmark":"1"}
 
 COUNT
 
@@ -6170,7 +6176,7 @@ Returns. A matching reply frame, delivery frames, or ERROR.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"END","rid":"r1"}
+{"op":"END","sid":"online"}
 
 ENQUEUE
 
@@ -6202,7 +6208,7 @@ Returns. A matching reply frame, delivery frames, or ERROR.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"ERROR","rid":"r1"}
+{"op":"ERROR","rid":"r1","code":"BAD_SCHEMA","retryable":false}
 
 EXPLAIN_QUERY
 
@@ -6234,7 +6240,7 @@ Returns. A matching reply frame, delivery frames, or ERROR.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"GET","rid":"r1"}
+{"op":"GET","rid":"g1","topic":"sensors","key":"S-1048"}
 
 GET_MANY
 
@@ -6266,7 +6272,7 @@ Returns. A matching reply frame, delivery frames, or ERROR.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"HEARTBEAT","rid":"r1"}
+{"op":"HEARTBEAT"}
 
 HELLO
 
@@ -6282,7 +6288,7 @@ Returns. A matching reply frame, delivery frames, or ERROR.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"HELLO","rid":"r1"}
+{"op":"HELLO","rid":"h1","versions":[1],"client":"docs","capabilities":["snapshot","progress"]}
 
 MOVE_VIEWPORT
 
@@ -6298,7 +6304,7 @@ Returns. A matching reply frame, delivery frames, or ERROR.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"MOVE_VIEWPORT","rid":"r1"}
+{"op":"MOVE_VIEWPORT","rid":"vp-2","subId":"fixed","offset":1,"limit":2}
 
 PING
 
@@ -6314,7 +6320,7 @@ Returns. A matching reply frame, delivery frames, or ERROR.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"PING","rid":"r1"}
+{"op":"PING","rid":"p1"}
 
 PONG
 
@@ -6330,7 +6336,7 @@ Returns. A matching reply frame, delivery frames, or ERROR.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"PONG","rid":"r1"}
+{"op":"PONG","rid":"p1"}
 
 PUBLISH
 
@@ -6346,7 +6352,7 @@ Returns. A matching reply frame, delivery frames, or ERROR.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"PUBLISH","rid":"p1","topic":"sensors","key":"S-1048","data":{"status":"ONLINE","value":"0"}}
+{"op":"PUBLISH","rid":"p1","topic":"sensors","key":"S-1048","data":{"sensor":"sensor-a","site":"hall-a","status":"ONLINE","threshold":120000,"value":0}}
 
 QUERY
 
@@ -6458,7 +6464,7 @@ Returns. A matching reply frame, delivery frames, or ERROR.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"REMOVE","rid":"r1"}
+{"op":"REMOVE","sid":"online","key":"S-1048","reason":"FILTER_EXIT"}
 
 REPLAY_BEGIN
 
@@ -6506,7 +6512,7 @@ Returns. A matching reply frame, delivery frames, or ERROR.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"REPL_ACK","rid":"r1"}
+{"op":"REPL_ACK"}
 
 REPL_BOOKMARKS
 
@@ -6522,7 +6528,7 @@ Returns. A matching reply frame, delivery frames, or ERROR.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"REPL_BOOKMARKS","rid":"r1"}
+{"op":"REPL_BOOKMARKS"}
 
 REPL_BOOKMARKS_ACK
 
@@ -6538,7 +6544,7 @@ Returns. A matching reply frame, delivery frames, or ERROR.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"REPL_BOOKMARKS_ACK","rid":"r1"}
+{"op":"REPL_BOOKMARKS_ACK"}
 
 REPL_ERROR
 
@@ -6554,7 +6560,7 @@ Returns. A matching reply frame, delivery frames, or ERROR.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"REPL_ERROR","rid":"r1"}
+{"op":"REPL_ERROR"}
 
 REPL_FROM
 
@@ -6570,7 +6576,7 @@ Returns. A matching reply frame, delivery frames, or ERROR.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"REPL_FROM","rid":"r1"}
+{"op":"REPL_FROM"}
 
 REPL_HEAD
 
@@ -6586,7 +6592,7 @@ Returns. A matching reply frame, delivery frames, or ERROR.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"REPL_HEAD","rid":"r1"}
+{"op":"REPL_HEAD"}
 
 REPL_HELLO
 
@@ -6602,7 +6608,7 @@ Returns. A matching reply frame, delivery frames, or ERROR.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"REPL_HELLO","rid":"r1"}
+{"op":"REPL_HELLO"}
 
 REPL_QUORUM_FENCE
 
@@ -6618,7 +6624,7 @@ Returns. A matching reply frame, delivery frames, or ERROR.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"REPL_QUORUM_FENCE","rid":"r1"}
+{"op":"REPL_QUORUM_FENCE"}
 
 REPL_SNAPSHOT
 
@@ -6634,7 +6640,7 @@ Returns. A matching reply frame, delivery frames, or ERROR.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"REPL_SNAPSHOT","rid":"r1"}
+{"op":"REPL_SNAPSHOT"}
 
 REPL_SNAPSHOT_BEGIN
 
@@ -6650,7 +6656,7 @@ Returns. A matching reply frame, delivery frames, or ERROR.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"REPL_SNAPSHOT_BEGIN","rid":"r1"}
+{"op":"REPL_SNAPSHOT_BEGIN"}
 
 REPL_SNAPSHOT_CHUNK
 
@@ -6666,7 +6672,7 @@ Returns. A matching reply frame, delivery frames, or ERROR.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"REPL_SNAPSHOT_CHUNK","rid":"r1"}
+{"op":"REPL_SNAPSHOT_CHUNK"}
 
 REPL_SNAPSHOT_END
 
@@ -6682,7 +6688,7 @@ Returns. A matching reply frame, delivery frames, or ERROR.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"REPL_SNAPSHOT_END","rid":"r1"}
+{"op":"REPL_SNAPSHOT_END"}
 
 REPL_TOPICS
 
@@ -6698,7 +6704,7 @@ Returns. A matching reply frame, delivery frames, or ERROR.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"REPL_TOPICS","rid":"r1"}
+{"op":"REPL_TOPICS"}
 
 REPL_TXN
 
@@ -6714,7 +6720,7 @@ Returns. A matching reply frame, delivery frames, or ERROR.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"REPL_TXN","rid":"r1"}
+{"op":"REPL_TXN"}
 
 REQUEST
 
@@ -6810,7 +6816,7 @@ Returns. A matching reply frame, delivery frames, or ERROR.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"RESUME","rid":"r1"}
+{"op":"RESUME","rid":"r1","sid":"online","generation":"g1","cursor":{"0":"1"}}
 
 RESUME_BEGIN
 
@@ -6858,7 +6864,7 @@ Returns. A matching reply frame, delivery frames, or ERROR.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"SNAPSHOT_BEGIN","rid":"r1"}
+{"op":"SNAPSHOT_BEGIN","sid":"online","cut":{"0":"1"}}
 
 SNAPSHOT_END
 
@@ -6874,7 +6880,7 @@ Returns. A matching reply frame, delivery frames, or ERROR.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"SNAPSHOT_END","rid":"r1"}
+{"op":"SNAPSHOT_END","sid":"online","count":"1","cut":{"0":"1"}}
 
 SUBSCRIBE
 
@@ -6890,7 +6896,7 @@ Returns. A matching reply frame, delivery frames, or ERROR.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"SUBSCRIBE","rid":"s1","sid":"online","topic":"sensors","mode":"snapshot_live"}
+{"op":"SUBSCRIBE","rid":"s1","sid":"online","topic":"sensors","mode":"snapshot_live","where":"/status = 'ONLINE'","slowClient":"disconnect"}
 
 SUBSCRIBE_QUERY
 
@@ -6938,7 +6944,7 @@ Returns. A matching reply frame, delivery frames, or ERROR.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"SUBSCRIBE_VIEWPORT","rid":"r1"}
+{"op":"SUBSCRIBE_VIEWPORT","rid":"vp-1","subId":"fixed","topic":"sensors","where":"/status = 'ONLINE'","orderBy":{"field":"/sensor","direction":"asc"},"offset":0,"limit":50}
 
 TOPIC_DESCRIPTION
 
@@ -6986,7 +6992,7 @@ Returns. A matching reply frame, delivery frames, or ERROR.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"UPSERT","rid":"r1"}
+{"op":"UPSERT","sid":"online","key":"S-1048","version":"2"}
 
 VIEWPORT_BEGIN
 
@@ -7002,7 +7008,7 @@ Returns. A matching reply frame, delivery frames, or ERROR.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"VIEWPORT_BEGIN","rid":"r1"}
+{"op":"VIEWPORT_BEGIN","rid":"vp-1","subId":"fixed","offset":0,"limit":50}
 
 VIEWPORT_DELTA
 
@@ -7018,7 +7024,7 @@ Returns. A matching reply frame, delivery frames, or ERROR.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"VIEWPORT_DELTA","rid":"r1"}
+{"op":"VIEWPORT_DELTA","rid":"vp-2","subId":"fixed"}
 
 VIEWPORT_END
 
@@ -7034,7 +7040,7 @@ Returns. A matching reply frame, delivery frames, or ERROR.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"VIEWPORT_END","rid":"r1"}
+{"op":"VIEWPORT_END","rid":"vp-1","subId":"fixed","count":0}
 
 VIEWPORT_ROWS
 
@@ -7050,7 +7056,7 @@ Returns. A matching reply frame, delivery frames, or ERROR.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"VIEWPORT_ROWS","rid":"r1"}
+{"op":"VIEWPORT_ROWS","rid":"vp-1","subId":"fixed","rows":[]}
 
 VIEW_GROUPED
 
@@ -7082,7 +7088,7 @@ Returns. A matching reply frame, delivery frames, or ERROR.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"WELCOME","rid":"r1"}
+{"op":"WELCOME","rid":"h1","version":1}
 
 Negotiated capabilities#
 
@@ -7100,7 +7106,7 @@ Returns. WELCOME.extensions entry when the broker accepts the offer.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"HELLO","rid":"h1","versions":[1],"capabilities":["dx_extensions_v1","dx_aggregate_v1"]}
+{"op":"HELLO","rid":"h1","versions":[1],"client":"docs","capabilities":["dx_extensions_v1","dx_aggregate_v1"]}
 
 dx_changefeed_v1
 
@@ -7116,7 +7122,7 @@ Returns. WELCOME.extensions entry when the broker accepts the offer.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"HELLO","rid":"h1","versions":[1],"capabilities":["dx_extensions_v1","dx_changefeed_v1"]}
+{"op":"HELLO","rid":"h1","versions":[1],"client":"docs","capabilities":["dx_extensions_v1","dx_changefeed_v1"]}
 
 dx_conditional_insert_v1
 
@@ -7132,7 +7138,7 @@ Returns. WELCOME.extensions entry when the broker accepts the offer.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"HELLO","rid":"h1","versions":[1],"capabilities":["dx_extensions_v1","dx_conditional_insert_v1"]}
+{"op":"HELLO","rid":"h1","versions":[1],"client":"docs","capabilities":["dx_extensions_v1","dx_conditional_insert_v1"]}
 
 dx_extensions_v1
 
@@ -7148,7 +7154,7 @@ Returns. WELCOME.extensions entry when the broker accepts the offer.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"HELLO","rid":"h1","versions":[1],"capabilities":["dx_extensions_v1","dx_extensions_v1"]}
+{"op":"HELLO","rid":"h1","versions":[1],"client":"docs","capabilities":["dx_extensions_v1","dx_extensions_v1"]}
 
 dx_history_v1
 
@@ -7164,7 +7170,7 @@ Returns. WELCOME.extensions entry when the broker accepts the offer.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"HELLO","rid":"h1","versions":[1],"capabilities":["dx_extensions_v1","dx_history_v1"]}
+{"op":"HELLO","rid":"h1","versions":[1],"client":"docs","capabilities":["dx_extensions_v1","dx_history_v1"]}
 
 dx_index_v1
 
@@ -7180,7 +7186,7 @@ Returns. WELCOME.extensions entry when the broker accepts the offer.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"HELLO","rid":"h1","versions":[1],"capabilities":["dx_extensions_v1","dx_index_v1"]}
+{"op":"HELLO","rid":"h1","versions":[1],"client":"docs","capabilities":["dx_extensions_v1","dx_index_v1"]}
 
 dx_join_v1
 
@@ -7196,7 +7202,7 @@ Returns. WELCOME.extensions entry when the broker accepts the offer.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"HELLO","rid":"h1","versions":[1],"capabilities":["dx_extensions_v1","dx_join_v1"]}
+{"op":"HELLO","rid":"h1","versions":[1],"client":"docs","capabilities":["dx_extensions_v1","dx_join_v1"]}
 
 dx_live_query_v1
 
@@ -7212,7 +7218,7 @@ Returns. WELCOME.extensions entry when the broker accepts the offer.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"HELLO","rid":"h1","versions":[1],"capabilities":["dx_extensions_v1","dx_live_query_v1"]}
+{"op":"HELLO","rid":"h1","versions":[1],"client":"docs","capabilities":["dx_extensions_v1","dx_live_query_v1"]}
 
 dx_query_reset_v1
 
@@ -7228,7 +7234,7 @@ Returns. WELCOME.extensions entry when the broker accepts the offer.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"HELLO","rid":"h1","versions":[1],"capabilities":["dx_extensions_v1","dx_query_reset_v1"]}
+{"op":"HELLO","rid":"h1","versions":[1],"client":"docs","capabilities":["dx_extensions_v1","dx_query_reset_v1"]}
 
 dx_query_v1
 
@@ -7244,7 +7250,7 @@ Returns. WELCOME.extensions entry when the broker accepts the offer.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"HELLO","rid":"h1","versions":[1],"capabilities":["dx_extensions_v1","dx_query_v1"]}
+{"op":"HELLO","rid":"h1","versions":[1],"client":"docs","capabilities":["dx_extensions_v1","dx_query_v1"]}
 
 dx_queue_v1
 
@@ -7260,7 +7266,7 @@ Returns. WELCOME.extensions entry when the broker accepts the offer.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"HELLO","rid":"h1","versions":[1],"capabilities":["dx_extensions_v1","dx_queue_v1"]}
+{"op":"HELLO","rid":"h1","versions":[1],"client":"docs","capabilities":["dx_extensions_v1","dx_queue_v1"]}
 
 dx_rank_updates_v1
 
@@ -7276,7 +7282,7 @@ Returns. WELCOME.extensions entry when the broker accepts the offer.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"HELLO","rid":"h1","versions":[1],"capabilities":["dx_extensions_v1","dx_rank_updates_v1"]}
+{"op":"HELLO","rid":"h1","versions":[1],"client":"docs","capabilities":["dx_extensions_v1","dx_rank_updates_v1"]}
 
 dx_read_v1
 
@@ -7292,7 +7298,7 @@ Returns. WELCOME.extensions entry when the broker accepts the offer.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"HELLO","rid":"h1","versions":[1],"capabilities":["dx_extensions_v1","dx_read_v1"]}
+{"op":"HELLO","rid":"h1","versions":[1],"client":"docs","capabilities":["dx_extensions_v1","dx_read_v1"]}
 
 dx_rpc_v1
 
@@ -7308,7 +7314,7 @@ Returns. WELCOME.extensions entry when the broker accepts the offer.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"HELLO","rid":"h1","versions":[1],"capabilities":["dx_extensions_v1","dx_rpc_v1"]}
+{"op":"HELLO","rid":"h1","versions":[1],"client":"docs","capabilities":["dx_extensions_v1","dx_rpc_v1"]}
 
 dx_txn_v1
 
@@ -7324,7 +7330,7 @@ Returns. WELCOME.extensions entry when the broker accepts the offer.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"HELLO","rid":"h1","versions":[1],"capabilities":["dx_extensions_v1","dx_txn_v1"]}
+{"op":"HELLO","rid":"h1","versions":[1],"client":"docs","capabilities":["dx_extensions_v1","dx_txn_v1"]}
 
 dx_viewport_v1
 
@@ -7340,7 +7346,7 @@ Returns. WELCOME.extensions entry when the broker accepts the offer.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"HELLO","rid":"h1","versions":[1],"capabilities":["dx_extensions_v1","dx_viewport_v1"]}
+{"op":"HELLO","rid":"h1","versions":[1],"client":"docs","capabilities":["dx_extensions_v1","dx_viewport_v1"]}
 
 dx_window_v1
 
@@ -7356,7 +7362,7 @@ Returns. WELCOME.extensions entry when the broker accepts the offer.
 Errors. BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.
 
 ExampleCopy
-{"op":"HELLO","rid":"h1","versions":[1],"capabilities":["dx_extensions_v1","dx_window_v1"]}
+{"op":"HELLO","rid":"h1","versions":[1],"client":"docs","capabilities":["dx_extensions_v1","dx_window_v1"]}
 
 HTTP routes#
 
@@ -7477,7 +7483,8 @@ Returns. HTTP response from the admin listener.
 Errors. HTTP 401 when an admin token is required and missing.
 
 ExampleCopy
-curl -fsS -X POST http://127.0.0.1:9100/admin/v1/generation/bump
+# Disposable lab only. Confirm the target process before sending this mutation.
+curl -fsS -X POST -H 'Content-Type: application/json' --data-binary '{}' http://127.0.0.1:9100/admin/v1/generation/bump
 
 GET /admin/v1/policy
 
@@ -7698,7 +7705,8 @@ Returns. HTTP response from the admin listener.
 Errors. HTTP 401 when an admin token is required and missing.
 
 ExampleCopy
-curl -fsS -X POST http://127.0.0.1:9100/admin/v1/auth/principals
+# Disposable lab only. Confirm the target process before sending this mutation.
+curl -fsS -X POST -H 'Content-Type: application/json' --data-binary '{"id":"reader","tenant":"desk-a","roles":["read"],"topics":["sensors"],"tokens":["replace-me"]}' http://127.0.0.1:9100/admin/v1/auth/principals
 
 POST /admin/v1/auth/revoke
 
@@ -7715,7 +7723,8 @@ Returns. HTTP response from the admin listener.
 Errors. HTTP 401 when an admin token is required and missing.
 
 ExampleCopy
-curl -fsS -X POST http://127.0.0.1:9100/admin/v1/auth/revoke
+# Disposable lab only. Confirm the target process before sending this mutation.
+curl -fsS -X POST -H 'Content-Type: application/json' --data-binary '{"id":"reader"}' http://127.0.0.1:9100/admin/v1/auth/revoke
 
 POST /admin/v1/auth/reload
 
@@ -7732,7 +7741,8 @@ Returns. HTTP response from the admin listener.
 Errors. HTTP 401 when an admin token is required and missing.
 
 ExampleCopy
-curl -fsS -X POST http://127.0.0.1:9100/admin/v1/auth/reload
+# Disposable lab only. Confirm the target process before sending this mutation.
+curl -fsS -X POST -H 'Content-Type: application/json' --data-binary '{}' http://127.0.0.1:9100/admin/v1/auth/reload
 
 GET /admin/v1/tls
 
@@ -7766,7 +7776,8 @@ Returns. HTTP response from the admin listener.
 Errors. HTTP 401 when an admin token is required and missing.
 
 ExampleCopy
-curl -fsS -X POST http://127.0.0.1:9100/admin/v1/tls/reload
+# Disposable lab only. Confirm the target process before sending this mutation.
+curl -fsS -X POST -H 'Content-Type: application/json' --data-binary '{}' http://127.0.0.1:9100/admin/v1/tls/reload
 
 GET /admin/v1/replication
 
@@ -7800,7 +7811,8 @@ Returns. HTTP response from the admin listener.
 Errors. HTTP 401 when an admin token is required and missing.
 
 ExampleCopy
-curl -fsS -X POST http://127.0.0.1:9100/admin/v1/replication/promote
+# Disposable lab only. Confirm the target process before sending this mutation.
+curl -fsS -X POST -H 'Content-Type: application/json' --data-binary '{}' http://127.0.0.1:9100/admin/v1/replication/promote
 
 POST /admin/v1/replication/fence
 
@@ -7817,7 +7829,8 @@ Returns. HTTP response from the admin listener.
 Errors. HTTP 401 when an admin token is required and missing.
 
 ExampleCopy
-curl -fsS -X POST http://127.0.0.1:9100/admin/v1/replication/fence
+# Disposable lab only. Confirm the target process before sending this mutation.
+curl -fsS -X POST -H 'Content-Type: application/json' --data-binary '{}' http://127.0.0.1:9100/admin/v1/replication/fence
 
 GET /replication/v1/stream
 
@@ -7834,7 +7847,7 @@ Returns. HTTP response from the admin listener.
 Errors. HTTP 401 when an admin token is required and missing.
 
 ExampleCopy
-curl -fsS http://127.0.0.1:9100/replication/v1/stream
+Replica setup uses this admin WebSocket. See the clustering chapter; do not curl it as a JSON GET.
 
 GET /admin/v1/sow
 
@@ -7902,7 +7915,7 @@ Returns. HTTP response from the admin listener.
 Errors. HTTP 401 when an admin token is required and missing.
 
 ExampleCopy
-curl -fsS -X POST http://127.0.0.1:9100/admin/v1/sql
+curl -fsS -X POST -H 'Content-Type: application/json' --data-binary '{"topic":"sensors","sql":"SELECT order_key, region, status FROM sensors WHERE /status = 'ONLINE' LIMIT 25","explain":false}' http://127.0.0.1:9100/admin/v1/sql
 
 POST /admin/v1/disk-pressure
 
@@ -7919,7 +7932,8 @@ Returns. HTTP response from the admin listener.
 Errors. HTTP 401 when an admin token is required and missing.
 
 ExampleCopy
-curl -fsS -X POST http://127.0.0.1:9100/admin/v1/disk-pressure
+# Disposable lab only. Confirm the target process before sending this mutation.
+curl -fsS -X POST -H 'Content-Type: application/json' --data-binary '{"level":"ok"}' http://127.0.0.1:9100/admin/v1/disk-pressure
 
 GET /admin/v1/safety
 
@@ -7953,7 +7967,8 @@ Returns. HTTP response from the admin listener.
 Errors. HTTP 401 when an admin token is required and missing.
 
 ExampleCopy
-curl -fsS -X POST http://127.0.0.1:9100/admin/v1/demo/reset
+# Disposable lab only. Confirm the target process before sending this mutation.
+curl -fsS -X POST -H 'Content-Type: application/json' --data-binary '{}' http://127.0.0.1:9100/admin/v1/demo/reset
 
 POST /admin/v1/demo/reset_demo
 
@@ -7970,7 +7985,8 @@ Returns. HTTP response from the admin listener.
 Errors. HTTP 401 when an admin token is required and missing.
 
 ExampleCopy
-curl -fsS -X POST http://127.0.0.1:9100/admin/v1/demo/reset_demo
+# Disposable lab only. Confirm the target process before sending this mutation.
+curl -fsS -X POST -H 'Content-Type: application/json' --data-binary '{}' http://127.0.0.1:9100/admin/v1/demo/reset_demo
 
 POST /admin/v1/demo/chaos_drill
 
@@ -7987,7 +8003,8 @@ Returns. HTTP response from the admin listener.
 Errors. HTTP 401 when an admin token is required and missing.
 
 ExampleCopy
-curl -fsS -X POST http://127.0.0.1:9100/admin/v1/demo/chaos_drill
+# Disposable lab only. Confirm the target process before sending this mutation.
+curl -fsS -X POST -H 'Content-Type: application/json' --data-binary '{}' http://127.0.0.1:9100/admin/v1/demo/chaos_drill
 
 GET /admin/v1/demo/telemetry
 
@@ -14045,7 +14062,7 @@ rid, sid, topic and/or topics[], optional where, conflationScope, replay setting
 ACCEPTED, initial frames, then live changes
 
 SUBSCRIBE_VIEWPORT
-subId, topic, where, sort, offset, limit
+subId, topic, where, orderBy object, offset, limit
 Viewport snapshot rows, then VIEWPORT_DELTA on MOVE_VIEWPORT
 
 MOVE_VIEWPORT
@@ -14289,7 +14306,7 @@ Optional topic query narrows topics to an already open engine. Also returns coun
 GET
 /admin/v1/sow
 May open
-Optional topic, where and limit query values. Default 500 rows, maximum 10,000. Returns rows, rowCount, committedOffset and coldTopic.
+Optional topic, where and limit query values. Default 500 rows, maximum 10,000. Returns projected rows of order_key, key, region, status and filled, plus rowCount, committedOffset and coldTopic.
 
 GET
 /admin/v1/views
@@ -15091,9 +15108,11 @@ Start the replica with --replicate-from pointing at the primary admin endpoint. 
 
 The primary streams REPL_ENTRIES. Read GET /admin/v1/replication and compare offsets.
 
-Promote the replica with POST /admin/v1/replication/promote. Promotion persists epoch + 1 in replication_epoch.json before the replica accepts writes.
+Quiesce writes, record source offsets and epoch, verify target catch-up on every topic, ownership and reseed status, then independently isolate the former writer. Stop if any check cannot be proven.
 
-The promoted replica delivers REPL_FENCE to the former primary. POST /admin/v1/replication/fence applies the same fence on a broker that receives it.
+Promote the replica with POST /admin/v1/replication/promote only after that isolation. Promotion persists epoch + 1 in replication_epoch.json before the replica accepts writes.
+
+The promoted replica attempts REPL_FENCE toward the former primary. POST /admin/v1/replication/fence acts on the broker that receives it. A partition can prevent that message and leave two writers. Follow the guarded planned promotion.
 
 FailureResult
 
@@ -15232,7 +15251,7 @@ Can subscribers see duplicates?Idempotent retries within the producer window may
 
 Ordering scopeTotal order per topic partition for writes.Conformance traces and SDK tests on single-partition topics.Cross-topic ordering is not implied.
 
-Disconnect and replayResume after last processed dseq / offset when history remains.Replay chapter and reconnect examples.CURSOR_EXPIRED when history was pruned.
+Disconnect and replayPersist the applied topic offset with partition, generation and subscription definition. dseq tracks continuity inside one subscription.Replay chapter and reconnect examples.CURSOR_EXPIRED when history was pruned. A new snapshot restores current membership only.
 
 Slow consumer policyConfigurable buffer, coalesce, drop, or disconnect policies.Documented error codes including SLOW_CLIENT.Exact thresholds depend on broker configuration.
 
@@ -15260,7 +15279,7 @@ Paired performance gate. The formal paired comparison on a single WSL2 desktop d
 
 Transactions. The first commit writes journal segment version 65537. A v0.1.3 reader rejects that header. Upgrade every durable follower, then the owner. Keep --transactions on every node that can become a source of upgraded history. A local sync receipt does not prove that an asynchronous replica received the commit. Downgrading a data directory requires export and restore into a fresh generation. --transactions and --work-queues cannot combine with --cluster-dir. Transactions are also refused with synchronous replica receipts, demo mode, and volatile storage.
 
-Cluster mode. Cluster membership, joint elections, and the file-based leadership harness remain the v0.1.3 model. This release does not add rolling upgrades, multi-node snapshot compaction, or production cross-host HA qualification. Asynchronous replicas can still lag acknowledged writes. Fence the former writer before promotion.
+Cluster mode. Cluster membership, joint elections, and the file-based leadership harness remain the v0.1.3 model. This release does not add rolling upgrades, multi-node snapshot compaction, or production cross-host HA qualification. Asynchronous replicas can still lag acknowledged writes. Independently isolate the former writer before promotion. A peer fence requires communication.
 
 Strict receipts. Default sessions treat receipt as advisory. Local sync requires negotiated strict_receipt. Replicated floors, failover and paired idle baselines remain open.
 
@@ -15909,7 +15928,7 @@ curl -fsSG "$ADMIN/admin/v1/sow" \
   --data-urlencode 'limit=5' |
   jq '{topic,coldTopic,committedOffset,rowCount,rows}'
 
-The response projects order_key, key, site, status and value. The default limit is 500 and the maximum is 10,000. rowCount counts returned rows. A large scan may release the read lock between pages, so rows can be newer than the starting offset.
+The response projects order_key, key, region, status and filled. Application extensions such as site and value are omitted. The default limit is 500 and the maximum is 10,000. rowCount counts returned rows. A large scan may release the read lock between pages, so rows can be newer than the starting offset.
 
 Check the returned rows. The admin filter parser falls back to matching all rows when parsing fails. Test a known positive and a known negative case. A filter is never an access boundary. Use the client snapshot protocol for a consistent handoff to live changes.
 
@@ -16089,7 +16108,7 @@ disconnect
 Emits SLOW_CLIENT and a cursor, then closes the session.
 Reopen, complete the handshake and restore each subscription from processed progress.
 
-The protected topics td.sensors, td.executions, td.control and td.control_ack require disconnect semantics. An explicit lossy policy is rejected. Their fallback backlog is 4,096 messages, subject to the shared byte budget. td.config can coalesce by key under pressure. The plain sensors fixture has a different policy.
+The protected topics td.orders, td.executions, td.control and td.control_ack require disconnect semantics. An explicit lossy policy is rejected. Their fallback backlog is 4,096 messages, subject to the shared byte budget. td.quotes can coalesce by key under pressure. Ordinary topics such as sensors have a different policy.
 
 A SLOW_CLIENT cursor reflects delivery through a broker offset. If the client has not finished applying those frames, resume from the earlier processed bookmark. Make reapplication idempotent. A transport disconnect alone should never advance saved business progress.
 
@@ -16199,7 +16218,7 @@ Click that key in the current state grid. The inspector shows a row assembled fr
 
 Open Live Stream & SOW. Enter the key in the stream filter. Select the matching update to inspect the received frame. Compare the operation, key and payload with the grid entry. Use Copy JSON while the intended message is displayed. Incoming events can replace the inspector contents.
 
-Independently check the broker's current state with the request below. Find the same key in rows. The HTTP projection includes key, site, status and value threshold. Use the WebSocket payload for extra fields such as site.
+Independently check the broker's current state with the request below. Find the same key in rows. The HTTP projection includes order_key, key, region, status and filled. Use the WebSocket payload for application fields such as site and value.
 
 ShellCopy
 curl -fsS --get http://127.0.0.1:9100/admin/v1/sow \
