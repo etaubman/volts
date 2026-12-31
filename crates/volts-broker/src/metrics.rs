@@ -36,12 +36,13 @@ pub struct Counters {
     pub egress_after_close_refused: AtomicU64,
     pub direct_single_reader: DirectSingleReaderCounters,
     pub wire_fanout: WireFanoutCounters,
-    pub queries: std::sync::Arc<QueryCounters>,
     pub committed: AtomicU64,
     pub eligible: AtomicU64,
     pub enqueued: AtomicU64,
     pub egress: EgressCounters,
     pub transmitted: AtomicU64,
+    /// Query accounting stays off the owner and socket counter lines.
+    pub queries: std::sync::Arc<QueryCounters>,
 }
 
 /// Written together by topic owners, isolated from the socket write counters.
@@ -482,4 +483,9 @@ fn ingress_commit_and_egress_counters_are_on_separate_lines() {
     assert_ne!(owner, socket);
     assert_eq!(owner, offset_of!(Counters, enqueued) / 128);
     assert_eq!(owner, offset_of!(Counters, eligible) / 128);
+    assert_eq!(offset_of!(Counters, committed) % 128, 0);
+    assert_ne!(
+        offset_of!(Counters, queries) / 128,
+        offset_of!(Counters, committed) / 128
+    );
 }

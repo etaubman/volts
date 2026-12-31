@@ -97,10 +97,6 @@ pub struct AppState {
     pub topics: Arc<TopicRegistry>,
     pub counters: Arc<Counters>,
     pub limits: ProtocolLimits,
-    pub exact_history: bool,
-    pub transactions: bool,
-    pub(crate) queues: Arc<crate::named_queues::Catalog>,
-    read_fields: Arc<crate::read_fields::Restrictions>,
     pub generation: String,
     pub ready: Arc<AtomicBool>,
     pub shutting_down: watch::Receiver<bool>,
@@ -120,7 +116,6 @@ pub struct AppState {
     pub slow_client: SlowClientPolicy,
     pub bookmarks: Arc<BookmarkStore>,
     pub auth: Arc<AuthHub>,
-    pub(crate) request_router: Arc<dx::rpc::Router>,
     pub tls: Option<Arc<TlsReloader>>,
     pub transport: Arc<TransportCounters>,
     /// A session that has not completed `HELLO` within this is closed.
@@ -132,6 +127,11 @@ pub struct AppState {
     pub(crate) commit_lanes: Arc<TopicCommitLanes>,
     pub(crate) publish_pipeline: Arc<PublishPipelineTelemetry>,
     pub(crate) stage_trace: Arc<StageTraceHub>,
+    pub exact_history: bool,
+    pub transactions: bool,
+    pub(crate) queues: Arc<crate::named_queues::Catalog>,
+    read_fields: Arc<crate::read_fields::Restrictions>,
+    pub(crate) request_router: Arc<dx::rpc::Router>,
 }
 
 /// Failures while opening configured resources, before either listener binds.
@@ -2010,7 +2010,6 @@ pub(crate) mod dx;
 /// Once registered, a scan in `catching_up` holds live changes at the engine.
 /// Other subscriptions on this session continue to make progress meanwhile.
 struct Session {
-    dx: dx::Extensions,
     state: AppState,
     ws: WsStream,
     out: WsOut,
@@ -2065,6 +2064,9 @@ struct Session {
     heartbeat_frame: Option<OutFrame>,
     /// Optional batched normal-lane handoff (one FIFO per socket when eligible).
     batch_handoff: Option<SessionBatchHandoff>,
+    /// Negotiated application APIs. Boxed so a default `flux.json.v1` session
+    /// does not carry the extension tables inline.
+    dx: Box<dx::Extensions>,
 }
 
 /// Batched delivery on the session's normal lane while exactly one eligible subscription is active.
@@ -2208,7 +2210,6 @@ pub(crate) async fn handle_socket(ws: WsStream, state: AppState) {
         audited_denials: HashSet::new(),
         grant_cache: PositiveGrantCache::default(),
         publish_hot: None,
-        dx: dx::Extensions::default(),
         strict_receipt: false,
         strict_pending: crate::strict_receipt::StrictReceiptQueue::new(),
         delivery_rx,
@@ -2219,6 +2220,7 @@ pub(crate) async fn handle_socket(ws: WsStream, state: AppState) {
         slow_close: None,
         heartbeat_frame: None,
         batch_handoff: None,
+        dx: Box::new(dx::Extensions::default()),
     };
     let slow_kick = s.slow_kick.clone();
 
@@ -5977,6 +5979,22 @@ mod tests {
         assert_eq!(admin.commit_lanes.stats(Some(&topic)).len(), 1);
         assert!(Arc::ptr_eq(&owner, &admin.commit_lanes.lane(&topic)));
         assert!(!Arc::ptr_eq(&admin.readers, &ws.readers));
+    }
+
+    #[test]
+    fn default_session_keeps_hot_fields_ahead_of_dx_state() {
+        use std::mem::{offset_of, size_of};
+        assert_eq!(size_of::<Box<dx::Extensions>>(), size_of::<usize>());
+        assert!(
+            size_of::<Session>() < 2500,
+            "default session grew to {} bytes",
+            size_of::<Session>()
+        );
+        assert!(offset_of!(AppState, generation) < offset_of!(AppState, queues));
+        assert!(
+            offset_of!(crate::engine::Engine, topic_id)
+                < offset_of!(crate::engine::Engine, topic_schema)
+        );
     }
 
     #[test]

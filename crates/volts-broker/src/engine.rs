@@ -1738,7 +1738,6 @@ pub struct Engine {
     pub state: OracleState,
     pub generation: String,
     pub topic_name: String,
-    pub(crate) topic_schema: Option<Arc<volts_schema::manifest::Compiled>>,
     pub topic_id: String,
     pub volatile_log: VolatilePartitionLog,
     volatile_retention_entries: usize,
@@ -1781,18 +1780,14 @@ pub struct Engine {
     wire_fanout: wire_fanout::WireFanout,
     /// See [`Engine::wal_sync_behind`].
     wal_behind: bool,
-    /// Retained transaction ranges keyed by their final offset.
-    transaction_spans: BTreeMap<u64, (u64, Arc<str>)>,
     /// WAL installs deferred from [`Self::tick`] expiry batches (completed in order).
     pending_wal_installs: Vec<crate::wal_writer::WalInstallHandle>,
     /// Commit times over the replay window, for timestamp bookmarks.
     commit_times: CommitTimes,
-    exact_commits: Option<crate::bookmarks::ExactTimes>,
     /// Latest delivered document per live key, shared with snapshot frames.
     payloads: HashMap<Arc<str>, StoredDoc>,
     spare_row: Option<OrderRow>,
     sow_index: SowIndexes,
-    pub(crate) query_indexes: Option<Box<crate::server::dx::index::Catalog>>,
     expiry: ExpiryTimers,
     /// Bumped whenever the topic state is replaced wholesale (snapshot install, generation
     /// bump), which invalidates snapshot scans in progress.
@@ -1824,6 +1819,12 @@ pub struct Engine {
     direct_wire_shape_count: u32,
     /// Set when [`Self::direct_wire_shape_count`] is exactly one.
     direct_wire_shape_only: Option<usize>,
+    /// Optional application schema. Absent on the default publish path.
+    pub(crate) topic_schema: Option<Arc<volts_schema::manifest::Compiled>>,
+    /// Retained transaction ranges keyed by their final offset.
+    transaction_spans: BTreeMap<u64, (u64, Arc<str>)>,
+    exact_commits: Option<crate::bookmarks::ExactTimes>,
+    pub(crate) query_indexes: Option<Box<crate::server::dx::index::Catalog>>,
 }
 
 fn shared_delivery_foreground() -> Option<DrainBudget> {
