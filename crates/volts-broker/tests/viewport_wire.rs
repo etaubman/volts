@@ -356,3 +356,144 @@ async fn viewport_critical_event_jumps_ahead_of_replaceable_burst() {
         "critical viewport update took {fill_at:?} behind replaceable burst"
     );
 }
+
+async fn viewport_keys(ws: &mut Ws, request: serde_json::Value) -> Vec<String> {
+    ws.send(Message::Text(request.to_string())).await.unwrap();
+    let mut keys = Vec::new();
+    loop {
+        let text = tokio::time::timeout(Duration::from_secs(10), ws.next())
+            .await
+            .expect("viewport frame")
+            .unwrap()
+            .unwrap()
+            .into_text()
+            .unwrap();
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        if v["op"] == "ERROR" {
+            panic!("viewport error: {text}");
+        }
+        if v["op"] == "VIEWPORT_ROWS" {
+            keys = v["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| row["key"].as_str().unwrap().to_string())
+                .collect();
+        }
+        if v["op"] == "VIEWPORT_END" {
+            return keys;
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn viewport_sort_alias_matches_order_by() {
+    let (_rt, url) = broker().await;
+    let mut pub_ws = hello(&url).await;
+    for (key, sensor) in [("A", "beta"), ("B", "gamma"), ("C", "alpha")] {
+        pub_ws
+            .send(Message::Text(
+                json!({
+                    "op":"PUBLISH","rid":format!("p{key}"),"topic":"sensors","key":key,
+                    "data":{"sensor":sensor,"status":"ONLINE"}
+                })
+                .to_string(),
+            ))
+            .await
+            .unwrap();
+        loop {
+            let text = tokio::time::timeout(Duration::from_secs(10), pub_ws.next())
+                .await
+                .expect("publish ack")
+                .unwrap()
+                .unwrap()
+                .into_text()
+                .unwrap();
+            if text.contains("\"op\":\"ACK\"") && text.contains("APPLIED") {
+                break;
+            }
+        }
+    }
+
+    let mut by_order = hello(&url).await;
+    let order_keys = viewport_keys(
+        &mut by_order,
+        json!({
+            "op":"SUBSCRIBE_VIEWPORT","rid":"vp-order","subId":"by-order","topic":"sensors",
+            "where":"/status = 'ONLINE'",
+            "orderBy":{"field":"/sensor","direction":"asc"},
+            "offset":0,"limit":50
+        }),
+    )
+    .await;
+    assert_eq!(order_keys, ["C", "A", "B"]);
+
+    let mut by_sort = hello(&url).await;
+    let sort_keys = viewport_keys(
+        &mut by_sort,
+        json!({
+            "op":"SUBSCRIBE_VIEWPORT","rid":"vp-sort","subId":"by-sort","topic":"sensors",
+            "where":"/status = 'ONLINE'",
+            "sort":[{"field":"/sensor","dir":"asc"}],
+            "offset":0,"limit":50
+        }),
+    )
+    .await;
+    assert_eq!(sort_keys, ["C", "A", "B"]);
+
+    let mut desc = hello(&url).await;
+    let desc_keys = viewport_keys(
+        &mut desc,
+        json!({
+            "op":"SUBSCRIBE_VIEWPORT","rid":"vp-desc","subId":"by-desc","topic":"sensors",
+            "where":"/status = 'ONLINE'",
+            "sort":[{"field":"/sensor","dir":"desc"}],
+            "offset":0,"limit":50
+        }),
+    )
+    .await;
+    assert_eq!(desc_keys, ["B", "A", "C"]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn viewport_rejects_unknown_keys_and_multi_key_sort() {
+    let (_rt, url) = broker().await;
+    let mut ws = hello(&url).await;
+    ws.send(Message::Text(
+        json!({
+            "op":"SUBSCRIBE_VIEWPORT","rid":"bad-sort","subId":"multi","topic":"sensors",
+            "sort":[{"field":"/sensor","dir":"asc"},{"field":"/key","dir":"asc"}]
+        })
+        .to_string(),
+    ))
+    .await
+    .unwrap();
+    let multi = loop {
+        let text = ws.next().await.unwrap().unwrap().into_text().unwrap();
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        if v["rid"] == "bad-sort" {
+            break v;
+        }
+    };
+    assert_eq!(multi["code"], "BAD_SCHEMA");
+    assert!(multi["message"].as_str().unwrap().contains("one key"));
+
+    ws.send(Message::Text(
+        json!({
+            "op":"SUBSCRIBE_VIEWPORT","rid":"bad-key","subId":"unknown","topic":"sensors",
+            "order":"sensor"
+        })
+        .to_string(),
+    ))
+    .await
+    .unwrap();
+    let unknown = loop {
+        let text = ws.next().await.unwrap().unwrap().into_text().unwrap();
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        if v["rid"] == "bad-key" {
+            break v;
+        }
+    };
+    assert_eq!(unknown["code"], "BAD_SCHEMA");
+    assert!(unknown["message"].as_str().unwrap().contains("order"));
+}

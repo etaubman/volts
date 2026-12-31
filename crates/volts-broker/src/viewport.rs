@@ -46,6 +46,7 @@ impl OrderBy {
         let desc = obj
             .get("desc")
             .or_else(|| obj.get("direction"))
+            .or_else(|| obj.get("dir"))
             .and_then(|d| {
                 d.as_bool()
                     .or_else(|| d.as_str().map(|s| s.eq_ignore_ascii_case("desc")))
@@ -833,7 +834,87 @@ pub fn parse_viewport_limit(
     }
 }
 
+const SUBSCRIBE_VIEWPORT_KEYS: &[&str] = &[
+    "op",
+    "rid",
+    "subId",
+    "sub_id",
+    "sid",
+    "topic",
+    "topics",
+    "where",
+    "filter",
+    "orderBy",
+    "order_by",
+    "sort",
+    "offset",
+    "limit",
+    "conflationScope",
+    "conflation_scope",
+    "conflationMs",
+    "conflation_ms",
+    "criticalEvent",
+    "criticalPredicate",
+];
+
+const MOVE_VIEWPORT_KEYS: &[&str] = &["op", "rid", "subId", "sub_id", "sid", "offset", "limit"];
+
+fn reject_unknown_keys(value: &Value, allowed: &[&str], op: &str) -> Result<(), String> {
+    let Some(obj) = value.as_object() else {
+        return Err(format!("{op} must be a JSON object"));
+    };
+    if let Some(key) = obj.keys().find(|key| !allowed.contains(&key.as_str())) {
+        return Err(format!("{op} does not support field {key}"));
+    }
+    Ok(())
+}
+
+fn parse_sort_alias(value: &Value) -> Result<OrderBy, String> {
+    match value {
+        Value::Array(items) => {
+            if items.is_empty() {
+                return Err("sort must contain one ordering key".into());
+            }
+            if items.len() > 1 {
+                return Err(
+                    "SUBSCRIBE_VIEWPORT sort supports one key; raw viewports order by a single field"
+                        .into(),
+                );
+            }
+            OrderBy::parse(&items[0]).map_err(|e| e.replace("orderBy", "sort"))
+        }
+        Value::Object(_) => OrderBy::parse(value).map_err(|e| e.replace("orderBy", "sort")),
+        _ => Err("sort must be an object or a one-element array of {field, dir}".into()),
+    }
+}
+
+fn parse_viewport_order(value: &Value) -> Result<OrderBy, String> {
+    let order_by = value.get("orderBy").or_else(|| value.get("order_by"));
+    let sort = value.get("sort");
+    match (order_by, sort) {
+        (Some(order), Some(sort)) => {
+            let from_order = OrderBy::parse(order)?;
+            let from_sort = parse_sort_alias(sort)?;
+            if from_order != from_sort {
+                return Err("sort and orderBy disagree".into());
+            }
+            Ok(from_order)
+        }
+        (Some(order), None) => OrderBy::parse(order),
+        (None, Some(sort)) => parse_sort_alias(sort),
+        (None, None) => Ok(OrderBy {
+            field: "/key".into(),
+            desc: true,
+        }),
+    }
+}
+
+pub fn parse_move_viewport_keys(value: &Value) -> Result<(), String> {
+    reject_unknown_keys(value, MOVE_VIEWPORT_KEYS, "MOVE_VIEWPORT")
+}
+
 pub fn parse_subscribe_viewport(value: &Value) -> Result<(String, ViewportSubscribeSpec), String> {
+    reject_unknown_keys(value, SUBSCRIBE_VIEWPORT_KEYS, "SUBSCRIBE_VIEWPORT")?;
     let sub_id = value
         .get("subId")
         .or_else(|| value.get("sub_id"))
@@ -850,13 +931,7 @@ pub fn parse_subscribe_viewport(value: &Value) -> Result<(String, ViewportSubscr
         Some(expr) if !expr.is_empty() => Filter::parse(expr).map_err(|e| e.to_string())?,
         _ => Filter::match_all(),
     };
-    let order_by = match value.get("orderBy").or_else(|| value.get("order_by")) {
-        Some(v) => OrderBy::parse(v)?,
-        None => OrderBy {
-            field: "/key".into(),
-            desc: true,
-        },
-    };
+    let order_by = parse_viewport_order(value)?;
     let offset = parse_viewport_limit(value.get("offset"), "offset", 0, 1_000_000)?;
     let limit = parse_viewport_limit(value.get("limit"), "limit", 50, 10_000)?;
     let mut flush_ms = None;
@@ -981,5 +1056,59 @@ mod tests {
         let d = idx.move_delta(0, 2, 1, 2, lookup);
         assert_eq!(d.leave.len(), 1);
         assert_eq!(d.enter.len(), 1);
+    }
+
+    #[test]
+    fn sort_array_maps_to_order_by() {
+        let (_, spec) = parse_subscribe_viewport(&json!({
+            "op": "SUBSCRIBE_VIEWPORT",
+            "rid": "1",
+            "subId": "s",
+            "topic": "sensors",
+            "sort": [{"field": "/sensor", "dir": "asc"}],
+        }))
+        .unwrap();
+        assert_eq!(spec.order_by.field, "/sensor");
+        assert!(!spec.order_by.desc);
+    }
+
+    #[test]
+    fn sort_and_order_by_must_agree() {
+        let err = parse_subscribe_viewport(&json!({
+            "op": "SUBSCRIBE_VIEWPORT",
+            "subId": "s",
+            "topic": "sensors",
+            "orderBy": {"field": "/sensor", "direction": "asc"},
+            "sort": [{"field": "/sensor", "dir": "desc"}],
+        }))
+        .unwrap_err();
+        assert!(err.contains("disagree"), "{err}");
+    }
+
+    #[test]
+    fn multi_key_sort_is_rejected() {
+        let err = parse_subscribe_viewport(&json!({
+            "op": "SUBSCRIBE_VIEWPORT",
+            "subId": "s",
+            "topic": "sensors",
+            "sort": [
+                {"field": "/sensor", "dir": "asc"},
+                {"field": "/key", "dir": "asc"}
+            ],
+        }))
+        .unwrap_err();
+        assert!(err.contains("one key"), "{err}");
+    }
+
+    #[test]
+    fn unknown_viewport_keys_are_rejected() {
+        let err = parse_subscribe_viewport(&json!({
+            "op": "SUBSCRIBE_VIEWPORT",
+            "subId": "s",
+            "topic": "sensors",
+            "order": "sensor",
+        }))
+        .unwrap_err();
+        assert!(err.contains("order"), "{err}");
     }
 }

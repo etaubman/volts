@@ -406,11 +406,11 @@ await session.subscribe("desk", "grid", "/status = 'ONLINE'");` },
       observe: "Publish three ONLINE rows whose key order and sort field disagree, open a two-row viewport, then move it by one. Compare the visible keys with a fresh sorted read.",
       failure: "Pause rendering, reconnect, rebuild from a snapshot, and keep the previous image marked stale until SNAPSHOT_END. A FILTER_EXIT must remove only the key that left the filter.",
       cleanup: "Stop the broker with Ctrl+C. No data directory is required for this volatile lab.",
-      unqualified: "Viewport sort uses <code>orderBy</code>. A raw <code>sort</code> array is a different grammar. Cross-host grids are not qualified here.",
+      unqualified: "Viewport sort uses <code>orderBy</code> or the <code>sort</code> alias. Cross-host grids are not qualified here.",
     },
     guarantees: `<p>Snapshot-then-delta consistency is described on <a href="#read-path">Read and subscription path</a> and <a href="#architecture-detail/arch-read">Architecture deep dive</a>. Filter exit is <code>REMOVE</code> with <code>FILTER_EXIT</code>. See <a href="#guarantees">Guarantees and limits</a>.</p>`,
     scaling: `<p>Set <code>SUBSCRIBE.slowClient</code> to <code>conflate</code> when the UI only needs the latest document per key. Check <code>dseq</code> for gaps. A replica can serve reads after promotion; see <a href="#clustering">Replicate and fail over</a>.</p>`,
-    limits: `<p>Conflation and <code>drop_newest</code> can skip intermediate values. Volts does not provide a CRDT or operational transform. Timed conflation uses <code>mode:"conflated"</code> or <code>conflationScope:"replaceable_state"</code> as documented in <code>docs/protocol.md</code>. Raw viewport sorting uses <code>orderBy</code>. A request that sends <code>sort</code> is accepted and ignored.</p>`,
+    limits: `<p>Conflation and <code>drop_newest</code> can skip intermediate values. Volts does not provide a CRDT or operational transform. Timed conflation uses <code>mode:"conflated"</code> or <code>conflationScope:"replaceable_state"</code> as documented in <code>docs/protocol.md</code>. Raw viewport sorting uses <code>orderBy</code> or the <code>sort</code> alias.</p>`,
   },
   "use-replication": {
     title: "Inter-host state sync",
@@ -744,7 +744,6 @@ const home = `<section class="page home" data-key="home" id="page-home">
     <li>Asynchronous replica lag, with manual or guarded failover. An async replica can lag acknowledged writes. Promotion requires operator steps, including fencing the former writer. Automatic promotion is disabled by default. See <a href="#recovery">Storage and recovery</a> and <a href="#clustering">Replicate and fail over</a>.</li>
     <li>A default broker keeps state in memory and loses it on restart. <code>APPLIED</code> does not prove disk sync. See <a href="#durability">Persist state across restarts</a> and <a href="#guarantees">Guarantees and limits</a>.</li>
     <li>Cross-topic ordering is not implied. Ordering is per topic. See <a href="#guarantees">Guarantees and limits</a>.</li>
-    <li><code>SUBSCRIBE_VIEWPORT</code> reads <code>orderBy</code>. A <code>sort</code> field is accepted and silently ignored, and the default order is <code>/key</code> descending. See <a href="#subscriptions/subscriptions-scroll-a-sorted-viewport">Scroll a sorted viewport</a>.</li>
     <li>The 500-user site screen is not qualified. See <a href="#guarantees">Guarantees and limits</a>.</li>
   </ul>
   </section>

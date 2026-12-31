@@ -134,3 +134,59 @@ async fn patch_base_and_expected_version_validation() {
     let reply = one_reply(&mut ws, "ok").await;
     assert!(reply["op"] == "ACK" || reply["op"] == "ERROR");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn patch_rejects_undecodable_ops_instead_of_applying_the_rest() {
+    let broker = Broker::start("broker", 38753, 38853, None, &[]);
+    let (mut ws, _) = connect_async(&broker.ws_url()).await.unwrap();
+    hello(&mut ws).await;
+    ws.send(Message::Text(
+        json!({
+            "op":"PUBLISH","rid":"seed","topic":"orders","key":"P-1048",
+            "data":{"filled":54000}
+        })
+        .to_string(),
+    ))
+    .await
+    .unwrap();
+    let seed = one_reply(&mut ws, "seed").await;
+    assert_eq!(seed["level"], "APPLIED");
+
+    ws.send(Message::Text(
+        json!({
+            "op":"PATCH","rid":"mixed","topic":"orders","key":"P-1048",
+            "baseVersion":"1",
+            "ops":[
+                {"kind":"INCREMENT","field":"/filled","delta":6000},
+                {"kind":"NOT_A_PATCH","field":"/filled"}
+            ]
+        })
+        .to_string(),
+    ))
+    .await
+    .unwrap();
+    let err = one_reply(&mut ws, "mixed").await;
+    assert_eq!(err["code"], "BAD_SCHEMA");
+
+    ws.send(Message::Text(
+        json!({
+            "op":"SUBSCRIBE","rid":"s","sid":"check","topic":"orders",
+            "mode":"snapshot_live","where":"/key = 'P-1048'"
+        })
+        .to_string(),
+    ))
+    .await
+    .unwrap();
+    let mut filled = None;
+    loop {
+        let t = ws.next().await.unwrap().unwrap().into_text().unwrap();
+        let v: Value = serde_json::from_str(&t).unwrap();
+        if v["op"] == "ROWS" {
+            filled = v["rows"][0]["data"]["filled"].as_str().map(str::to_string);
+        }
+        if v["op"] == "SNAPSHOT_END" {
+            break;
+        }
+    }
+    assert_eq!(filled.as_deref(), Some("54000"));
+}

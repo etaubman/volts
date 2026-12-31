@@ -139,8 +139,6 @@ Publishers write to the broker. Subscribers read current rows, then later change
 
 - Cross-topic ordering is not implied. Ordering is per topic. See [Guarantees and limits](https://volts.ethantaubman.com/#guarantees).
 
-- `SUBSCRIBE_VIEWPORT` reads `orderBy`. A `sort` field is accepted and silently ignored, and the default order is `/key` descending. See [Scroll a sorted viewport](https://volts.ethantaubman.com/#subscriptions/subscriptions-scroll-a-sorted-viewport).
-
 - The 500-user site screen is not qualified. See [Guarantees and limits](https://volts.ethantaubman.com/#guarantees).
 
 ## Get started
@@ -680,7 +678,7 @@ cargo run --locked -p volts-broker --bin volts-broker -- --ws-bind 127.0.0.1:900
 
 **Cleanup.** Stop the broker with Ctrl+C. No data directory is required for this volatile lab.
 
-**Still unqualified.** Viewport sort uses `orderBy`. A raw `sort` array is a different grammar. Cross-host grids are not qualified here.
+**Still unqualified.** Viewport sort uses `orderBy` or the `sort` alias. Cross-host grids are not qualified here.
 
 Hardware and latency estimates live on Hardware sizing and [Latency](https://volts.ethantaubman.com/#latency).
 
@@ -724,7 +722,7 @@ Set `SUBSCRIBE.slowClient` to `conflate` when the UI only needs the latest docum
 
 ## Limits[#](https://volts.ethantaubman.com/#use-live-grid/use-live-grid-limits)
 
-Conflation and `drop_newest` can skip intermediate values. Volts does not provide a CRDT or operational transform. Timed conflation uses `mode:"conflated"` or `conflationScope:"replaceable_state"` as documented in `docs/protocol.md`. Raw viewport sorting uses `orderBy`. A request that sends `sort` is accepted and ignored.
+Conflation and `drop_newest` can skip intermediate values. Volts does not provide a CRDT or operational transform. Timed conflation uses `mode:"conflated"` or `conflationScope:"replaceable_state"` as documented in `docs/protocol.md`. Raw viewport sorting uses `orderBy` or the `sort` alias.
 
 Use the shared tables on [Live grid UI](https://volts.ethantaubman.com/#sizing/sizing-live-grid) rather than a second copy of the same estimates.
 
@@ -1578,7 +1576,7 @@ Set `conflationScope:"replaceable_state"` with an optional `conflationMs` (defau
 
 ## Scroll a sorted viewport[#](https://volts.ethantaubman.com/#subscriptions/subscriptions-scroll-a-sorted-viewport)
 
-For a blotter that shows only part of a large sorted set, open a viewport with `SUBSCRIBE_VIEWPORT` using `subId`, `topic`, `where`, `orderBy`, `offset` and `limit`. `orderBy` is an object with `field` and `direction`. The query-plan `sort` array belongs to a different API. The broker maintains a shared incremental sorted index. `ACCEPTED` uses `sid`; `VIEWPORT_*` frames use `subId`. Default order is `/key` descending. `limit` defaults to 50 and is capped at 10,000. Send `MOVE_VIEWPORT` with a new offset and limit; overlapping rows are reused and the rest arrives in a `VIEWPORT_DELTA` frame.
+For a blotter that shows only part of a large sorted set, open a viewport with `SUBSCRIBE_VIEWPORT` using `subId`, `topic`, `where`, `orderBy` or `sort`, `offset` and `limit`. `orderBy` is an object with `field` and `direction`. `sort` is an alias: one `{field, dir}` object, or a one-element array of that shape, maps to the same single-key order. A multi-key `sort` array is rejected. Unknown viewport fields are rejected. The broker maintains a shared incremental sorted index. `ACCEPTED` uses `sid`; `VIEWPORT_*` frames use `subId`. Default order is `/key` descending. `limit` defaults to 50 and is capped at 10,000. Send `MOVE_VIEWPORT` with a new offset and limit; overlapping rows are reused and the rest arrives in a `VIEWPORT_DELTA` frame.
 
 JSON
 
@@ -1592,7 +1590,7 @@ JSON
 }
 ```
 
-**Known issue.** A `SUBSCRIBE_VIEWPORT` request that sends `sort` instead of `orderBy` is accepted and silently ignored. Rows then follow the default `/key` order, which can look like a successful sort. Always send `orderBy`.
+`sort` and `orderBy` select the same viewport order. Send one of them. If both are present they must agree.
 
 ## Subscribe to several topics[#](https://volts.ethantaubman.com/#subscriptions/subscriptions-subscribe-to-several-topics)
 
@@ -14389,7 +14387,7 @@ Expect `{"op":"PONG","rid":"p1"}`. This is an application round trip. A WebSocke
 | `PATCH` | `rid`, `topic`, `key`, `baseVersion` string, `ops` array | Version-sensitive write result |
 | `BATCH` | Outer `rid`, `entries` containing independent `PUBLISH` commands with distinct IDs | Entry results and an outer `RECEIVED` receipt |
 | `SUBSCRIBE` | `rid`, `sid`, `topic` and/or `topics[]`, optional `where`, `conflationScope`, replay settings | `ACCEPTED`, initial frames, then live changes |
-| `SUBSCRIBE_VIEWPORT` | `subId`, `topic`, `where`, `orderBy` object, `offset`, `limit` | Viewport snapshot rows, then `VIEWPORT_DELTA` on `MOVE_VIEWPORT` |
+| `SUBSCRIBE_VIEWPORT` | `subId`, `topic`, `where`, `orderBy` object or `sort` alias, `offset`, `limit` | Viewport snapshot rows, then `VIEWPORT_DELTA` on `MOVE_VIEWPORT` |
 | `MOVE_VIEWPORT` | `subId`, new `offset` and `limit` | Overlap-preserving `VIEWPORT_DELTA` |
 | `UNSUBSCRIBE` | `rid`, `sid`, numeric subscription `epoch` | Subscription `END` and request `ACK` |
 | `BOOKMARK_ACK` | `rid`, `topic`, `name`, `bookmark` | Named position receipt or failure |
