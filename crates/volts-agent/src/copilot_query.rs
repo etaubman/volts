@@ -53,7 +53,7 @@ impl Default for CopilotQuery {
     }
 }
 
-/// Named presets for Trader Desktop / Backend Monitor copilot panels.
+/// Named presets for operations console / Backend Monitor copilot panels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CopilotQueryPreset {
     ActiveRiskAlerts,

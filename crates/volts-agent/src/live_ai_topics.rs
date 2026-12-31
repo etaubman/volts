@@ -1,6 +1,6 @@
 //! Wave 6 canonical AI agent topic channels for cross-stack live wiring.
 //!
-//! These names are stable wire contracts for Agent Fleet, Trader Desktop, and MCP consumers.
+//! These names are stable wire contracts for agent services, desktop consumers, and MCP consumers.
 //! Core bus topics (`topics::ALL`) stay unchanged for backward compatibility; extended channels
 //! are listed in [`wave6::ALL`].
 

@@ -7,7 +7,7 @@
 | [Config reference](../CONFIG_REFERENCE.md) | CLI flags, env vars, defaults, validation |
 | [Performance benchmarks](../PERFORMANCE_BENCHMARKS.md) | B01–B08, DESKTOP_ACCEPT, R6_TAIL methodology |
 | [Protocol reference](../wire-examples.md) | SOW wire semantics and examples |
-| [AI SOW topics](../AI_SOW_TOPICS.md) | Agent Fleet + `td.*` catalog |
+| [Wave 6 AI wiring](../WAVE6_AI_WIRING.md) | Live AI topic channels and demo seeding |
 | [Deployment & configuration](deployment.md) | Profiles, TLS, RBAC, CORS, containers |
 | [Metrics & observability](metrics.md) | `/metrics` JSON, suggested alerts, Grafana hints |
 | [Qualification & benchmarking](qualification.md) | Every `volts-xtask verify --id …` gate, evidence paths |

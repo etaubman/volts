@@ -7,7 +7,7 @@ Base SHA-256 — `862d2ba86e82839aac6016e1e63eb592705200c41282880df7ece6ceb7cd96
 
 ## Start here
 
-Continue from the current branch and working implementation. Do not restart F0, regenerate the original specification or replace working modules simply to match suggested crate names. This addendum supplies the missing engineering contracts. Keep Flux independent of the trader desktop, including its repository, runtime, operations UI, seeded offline demo, test data and build pipeline.
+Continue from the current branch and working implementation. Do not restart F0, regenerate the original specification or replace working modules simply to match suggested crate names. This addendum supplies the missing engineering contracts. Keep Flux independent of any external desktop, including its repository, runtime, operations UI, seeded offline demo, test data and build pipeline.
 
 1. Check the base revision and inspect the repository, tests and existing decisions. If the digest differs, reconcile the affected sections and record any conflicts. Continue unaffected work.
 2. Add X01–X15 below to the existing traceability file. For each, record owner, phase, implementation paths, test entry point, dependencies, status, evidence and remaining gap. Accept existing implementations when verified. Never infer a pass from code inspection.

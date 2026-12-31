@@ -5,7 +5,7 @@ Draft 1.1 · 20 December 2026 · Engineering handoff · Working product name
 
 ## 1. Mandate and reading guide
 
-Build a standalone, open-source Rust messaging and live state engine. Deliver the broker, SDKs, first-party operations UI, self-contained seeded demo, conformance suite, adapter for differential tests against a reference broker and reproducible performance laboratory in one independent repository. No trader desktop, external application, external database, sibling checkout or licensed service may be needed to build, run, test native behavior or demonstrate Flux. Only the separate side-by-side qualification job requires access to an authorized reference broker.
+Build a standalone, open-source Rust messaging and live state engine. Deliver the broker, SDKs, first-party operations UI, self-contained seeded demo, conformance suite, adapter for differential tests against a reference broker and reproducible performance laboratory in one independent repository. No external desktop, external application, external database, sibling checkout or licensed service may be needed to build, run, test native behavior or demonstrate Flux. Only the separate side-by-side qualification job requires access to an authorized reference broker.
 
 Start with [the release contract](#2-release-contract), [the transaction path](#4-transaction-path), [the protocol](#6-wire-contract), [the verification matrix](#16-verification-matrix) and [the implementation plan](#19-implementation-plan). The [first assignment](#21-first-assignment) can be pasted into a coding agent.
 
