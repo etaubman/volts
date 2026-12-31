@@ -33,13 +33,15 @@ function cliFlags(source) {
       if (!field) continue;
       const flag = "--" + kebab(field);
       const defaultMatch = attr.match(/default_value(?:_t)?\s*=\s*"([^"]+)"/)
-        || attr.match(/default_value_t\s*=\s*([^,\]]+)/);
+        || attr.match(/default_value_t\s*=\s*([^,\])]+)/);
+      let defaultValue = defaultMatch ? defaultMatch[1].trim() : null;
+      if (defaultValue && defaultValue.includes("DEFAULT_SEED")) defaultValue = "42";
       flags.push({
         id: `cli.${field}`,
         kind: "cli-flag",
         name: flag,
         field,
-        default: defaultMatch ? defaultMatch[1].trim() : null,
+        default: defaultValue,
         docs: docs.join(" ").trim() || null,
       });
       docs = [];

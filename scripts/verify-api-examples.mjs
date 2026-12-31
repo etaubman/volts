@@ -6,6 +6,54 @@ import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const inventory = JSON.parse(await readFile(new URL("../website/data/api-inventory.json", import.meta.url), "utf8"));
 
+function cliCommand(name) {
+  return name.replace(/[A-Z]/g, (ch, i) => (i ? "-" : "") + ch.toLowerCase());
+}
+
+function cliFlagSnippet(item) {
+  const flags = {
+    "--ws-bind": "--ws-bind 127.0.0.1:9000",
+    "--admin-bind": "--admin-bind 127.0.0.1:9100",
+    "--profile": "--profile dev",
+    "--data-dir": "--data-dir ./volts-data",
+    "--cluster-dir": "--cluster-dir ./volts-cluster",
+    "--cluster-node-id": "--cluster-node-id 1",
+    "--checkpoint-interval-secs": "--checkpoint-interval-secs 30",
+    "--checkpoint-every-commits": "--checkpoint-every-commits 5000",
+    "--checkpoint-retain": "--checkpoint-retain 2",
+    "--memory-profile": "--memory-profile desktop-8g",
+    "--replicate-from": "--replicate-from ws://127.0.0.1:9100",
+    "--promote-after-ms": "--promote-after-ms 5000",
+    "--replication-sync-ack": "--replication-sync-ack --data-dir ./volts-data",
+    "--replication-sync-timeout-ms": "--replication-sync-timeout-ms 1000",
+    "--replica-stall-after-ms": "--replica-stall-after-ms 5000",
+    "--auth-file": "--auth-file ./auth.json",
+    "--query-indexes": "--query-indexes ./indexes.json",
+    "--read-fields": "--read-fields ./fields.json --auth-file ./auth.json",
+    "--exact-history": "--exact-history --data-dir ./volts-data",
+    "--transactions": "--transactions --data-dir ./volts-data",
+    "--work-queues": "--work-queues ./queues.json --auth-file ./auth.json --data-dir ./volts-data",
+    "--topic-manifest": "--topic-manifest ./topic.json",
+    "--tls-cert": "--tls-cert ./cert.pem --tls-key ./key.pem",
+    "--tls-key": "--tls-cert ./cert.pem --tls-key ./key.pem",
+    "--demo": "--demo",
+    "--demo-seed": "--demo --demo-seed 42",
+  };
+  return `cargo run --locked -p volts-broker --bin volts-broker -- ${flags[item.name] ?? item.name}`;
+}
+
+function cliCommandSnippet(name) {
+  const command = cliCommand(name);
+  const extra = {
+    data: ` '{"op":"GET","topic":"sensors","key":"S-1048"}'`,
+    explain: ` --demo "SELECT key FROM sensors"`,
+    query: ` --demo "SELECT key FROM sensors"`,
+    export: " --demo --format arrow --out /tmp/volts-export.arrow 1",
+    "policy-check": " --demo --tenant tenant-a",
+  };
+  return `cargo run --locked -p volts-cli -- ${command}${extra[command] ?? ""}`;
+}
+
 function run(command, args, extra = {}) {
   const result = spawnSync(command, args, { cwd: root, encoding: "utf8", maxBuffer: 20_000_000, ...extra });
   if (result.status !== 0) {
@@ -232,7 +280,7 @@ for (const item of inventory.items) {
       process.exit(1);
     }
     examples[item.id] = {
-      snippet: `cargo run --locked -p volts-broker --bin volts-broker -- ${item.name}${item.default ? "" : " VALUE"}`,
+      snippet: cliFlagSnippet(item),
       verified: "compiled-help",
     };
     compiledCount += 1;
@@ -252,7 +300,9 @@ for (const item of inventory.items) {
   }
   if (item.kind === "http-route") {
     examples[item.id] = {
-      snippet: `curl -fsS http://127.0.0.1:9100${item.path}`,
+      snippet: item.method === "POST"
+        ? `curl -fsS -X POST http://127.0.0.1:9100${item.path}`
+        : `curl -fsS http://127.0.0.1:9100${item.path}`,
       verified: "source",
     };
     compiledCount += 1;
@@ -260,7 +310,7 @@ for (const item of inventory.items) {
   }
   if (item.kind === "cli-command") {
     examples[item.id] = {
-      snippet: `cargo run --locked -p volts-cli -- ${item.name.toLowerCase()}`,
+      snippet: cliCommandSnippet(item.name),
       verified: "source",
     };
     compiledCount += 1;
