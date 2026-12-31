@@ -1,0 +1,334 @@
+//! Opt-in Desk Performance controls. Every switch defaults off.
+//!
+//! P01 freezes negotiation, rejection and diagnostics. It does not emit new
+//! frames or change default JSON sessions.
+
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
+
+use serde_json::{json, Value};
+
+pub const MULTI_TOPIC: &str = "dx_multi_topic_publish_v1";
+pub const VIEW_BATCH: &str = "dx_view_batch_v1";
+
+/// Operator switches for tracks A–D and shadow comparison.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DeskPerformanceConfig {
+    pub multi_topic_publish: bool,
+    pub dx_commit_wake: bool,
+    pub dx_view_batches: bool,
+    pub dx_share_plans: bool,
+    pub dx_plan_shadow: bool,
+}
+
+impl DeskPerformanceConfig {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.dx_view_batches && !self.dx_commit_wake {
+            return Err("dx-view-batches requires dx-commit-wake".into());
+        }
+        if self.dx_share_plans && !self.dx_commit_wake {
+            return Err("dx-share-plans requires dx-commit-wake".into());
+        }
+        if self.dx_plan_shadow && !self.dx_share_plans {
+            return Err("dx-plan-shadow requires dx-share-plans".into());
+        }
+        Ok(())
+    }
+
+    pub fn diagnostics(&self) -> Value {
+        json!({
+            "requested": {
+                "multiTopicPublish": self.multi_topic_publish,
+                "dxCommitWake": self.dx_commit_wake,
+                "dxViewBatches": self.dx_view_batches,
+                "dxSharePlans": self.dx_share_plans,
+                "dxPlanShadow": self.dx_plan_shadow,
+            },
+            "effective": {
+                "multiTopicPublish": self.multi_topic_publish,
+                "dxCommitWake": self.dx_commit_wake,
+                "dxViewBatches": self.dx_view_batches && self.dx_commit_wake,
+                "dxSharePlans": self.dx_share_plans && self.dx_commit_wake,
+                "dxPlanShadow": self.dx_plan_shadow && self.dx_share_plans,
+            },
+            "fallback": {
+                "multiTopicPublish": if self.multi_topic_publish { "idle-until-negotiated-request" } else { "serial-default" },
+                "dxCommitWake": if self.dx_commit_wake { "poll-until-later-phase" } else { "20ms-poll" },
+                "dxViewBatches": if self.dx_view_batches { "exact-until-later-phase" } else { "exact-default" },
+                "dxSharePlans": if self.dx_share_plans { "private-until-later-phase" } else { "private-default" },
+            },
+            "bounds": {
+                "maxTopicBuckets": 64,
+                "maxDispatchLanes": 8,
+                "maxResultSlots": 256,
+                "maxDxSessionBytes": 4 * 1024 * 1024,
+                "sharedHistoryBytes": 4 * 1024 * 1024,
+                "sharedHistoryRevisions": 256,
+            },
+            "traceEnabled": trace_enabled(),
+        })
+    }
+}
+
+/// Session-local negotiation result. Capability advertisement is not activation.
+#[derive(Clone, Debug, Default)]
+pub struct DeskNegotiation {
+    pub multi_topic: bool,
+    pub view_batch: bool,
+}
+
+impl DeskNegotiation {
+    pub fn offer(
+        &mut self,
+        offers: &[String],
+        versions: &mut Value,
+        config: &DeskPerformanceConfig,
+        root: bool,
+    ) {
+        if !root {
+            return;
+        }
+        let wants = |name: &str| offers.iter().any(|offer| offer == name);
+        if config.multi_topic_publish && wants(MULTI_TOPIC) {
+            self.multi_topic = true;
+            versions[MULTI_TOPIC] = json!({
+                "version": 1,
+                "requires": ["dx_extensions_v1"],
+                "activation": "independentTopics"
+            });
+        }
+        if config.dx_view_batches && wants(VIEW_BATCH) {
+            self.view_batch = true;
+            versions[VIEW_BATCH] = json!({
+                "version": 1,
+                "requires": ["dx_extensions_v1", "dx_live_query_v1"],
+                "activation": "delivery=latest"
+            });
+        }
+    }
+}
+
+/// Reject a new-mode field before the request can change state.
+pub fn reject_new_mode(req: &Value, negotiated: &DeskNegotiation) -> Option<Value> {
+    let rid = req.get("rid").and_then(Value::as_str).unwrap_or("0");
+    let op = req.get("op").and_then(Value::as_str).unwrap_or("");
+    if op == "PUBLISH" && req.get("independentTopics") == Some(&Value::Bool(true)) {
+        if !negotiated.multi_topic {
+            return Some(error(
+                rid,
+                "UNSUPPORTED_CAPABILITY",
+                "independentTopics requires dx_multi_topic_publish_v1",
+            ));
+        }
+        return Some(error(
+            rid,
+            "UNSUPPORTED",
+            "independent-topic publish is negotiated but not active in this revision",
+        ));
+    }
+    if op == "SUBSCRIBE_QUERY" && req.get("delivery").and_then(Value::as_str) == Some("latest") {
+        if !negotiated.view_batch {
+            return Some(error(
+                rid,
+                "UNSUPPORTED_CAPABILITY",
+                "delivery=latest requires dx_view_batch_v1",
+            ));
+        }
+        return Some(error(
+            rid,
+            "UNSUPPORTED",
+            "latest-state delivery is negotiated but not active in this revision",
+        ));
+    }
+    None
+}
+
+fn error(rid: &str, code: &str, message: &str) -> Value {
+    json!({"op":"ERROR","rid":rid,"code":code,"retryable":false,"message":message})
+}
+
+static TRACE_ON: AtomicBool = AtomicBool::new(false);
+static TRACE_INIT: OnceLock<()> = OnceLock::new();
+
+fn trace_enabled() -> bool {
+    TRACE_INIT.get_or_init(|| {
+        let on = std::env::var("VOLTS_DESK_TRACE").ok().as_deref() == Some("on");
+        TRACE_ON.store(on, Ordering::Relaxed);
+    });
+    TRACE_ON.load(Ordering::Relaxed)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PublishSample {
+    pub conn_id: u64,
+    pub ordinal: u64,
+    pub stage: &'static str,
+    pub complete: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LiveSample {
+    pub generation: String,
+    pub cursor: u64,
+    pub stage: &'static str,
+    pub complete: bool,
+}
+
+#[derive(Default)]
+struct TraceLog {
+    publish: Vec<PublishSample>,
+    live: Vec<LiveSample>,
+    inactive_publish: u64,
+    inactive_live: u64,
+}
+
+fn log() -> &'static Mutex<TraceLog> {
+    static LOG: OnceLock<Mutex<TraceLog>> = OnceLock::new();
+    LOG.get_or_init(|| Mutex::new(TraceLog::default()))
+}
+
+/// Record a publish stage. No-op when tracing is off.
+pub fn sample_publish(conn_id: u64, ordinal: u64, stage: &'static str, complete: bool) {
+    if !trace_enabled() {
+        if let Ok(mut guard) = log().lock() {
+            guard.inactive_publish = guard.inactive_publish.saturating_add(1);
+        }
+        return;
+    }
+    if let Ok(mut guard) = log().lock() {
+        guard.publish.push(PublishSample {
+            conn_id,
+            ordinal,
+            stage,
+            complete,
+        });
+    }
+}
+
+/// Record a live stage. No-op when tracing is off.
+pub fn sample_live(generation: &str, cursor: u64, stage: &'static str, complete: bool) {
+    if !trace_enabled() {
+        if let Ok(mut guard) = log().lock() {
+            guard.inactive_live = guard.inactive_live.saturating_add(1);
+        }
+        return;
+    }
+    if let Ok(mut guard) = log().lock() {
+        guard.live.push(LiveSample {
+            generation: generation.to_string(),
+            cursor,
+            stage,
+            complete,
+        });
+    }
+}
+
+pub fn cancel_publish(conn_id: u64, ordinal: u64) {
+    if !trace_enabled() {
+        return;
+    }
+    if let Ok(mut guard) = log().lock() {
+        guard.publish.push(PublishSample {
+            conn_id,
+            ordinal,
+            stage: "cancel",
+            complete: false,
+        });
+    }
+}
+
+pub fn snapshot() -> Value {
+    let guard = log().lock().unwrap_or_else(|poison| poison.into_inner());
+    json!({
+        "enabled": trace_enabled(),
+        "inactivePublishSamples": guard.inactive_publish,
+        "inactiveLiveSamples": guard.inactive_live,
+        "publish": guard.publish.iter().map(|sample| json!({
+            "connId": sample.conn_id,
+            "ordinal": sample.ordinal,
+            "stage": sample.stage,
+            "complete": sample.complete,
+        })).collect::<Vec<_>>(),
+        "live": guard.live.iter().map(|sample| json!({
+            "generation": sample.generation,
+            "cursor": sample.cursor,
+            "stage": sample.stage,
+            "complete": sample.complete,
+        })).collect::<Vec<_>>(),
+    })
+}
+
+/// Test helper: force tracing without reading the process environment again.
+pub fn set_trace_for_test(on: bool) {
+    TRACE_INIT.get_or_init(|| {});
+    TRACE_ON.store(on, Ordering::Relaxed);
+    if let Ok(mut guard) = log().lock() {
+        *guard = TraceLog::default();
+    }
+}
+
+static CONN_SEQ: AtomicU64 = AtomicU64::new(1);
+
+pub fn next_conn_id() -> u64 {
+    CONN_SEQ.fetch_add(1, Ordering::Relaxed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_are_off_and_valid() {
+        let config = DeskPerformanceConfig::default();
+        assert_eq!(config, DeskPerformanceConfig::default());
+        assert!(config.validate().is_ok());
+        assert!(!config.multi_topic_publish);
+    }
+
+    #[test]
+    fn rejects_unsupported_combinations() {
+        let mut config = DeskPerformanceConfig {
+            dx_view_batches: true,
+            ..DeskPerformanceConfig::default()
+        };
+        assert!(config.validate().is_err());
+        config.dx_commit_wake = true;
+        assert!(config.validate().is_ok());
+        config.dx_plan_shadow = true;
+        assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn unnegotiated_new_mode_is_rejected() {
+        let negotiated = DeskNegotiation::default();
+        let publish = json!({"op":"PUBLISH","rid":"p","independentTopics":true});
+        let err = reject_new_mode(&publish, &negotiated).unwrap();
+        assert_eq!(err["code"], "UNSUPPORTED_CAPABILITY");
+        let query = json!({"op":"SUBSCRIBE_QUERY","rid":"q","delivery":"latest"});
+        let err = reject_new_mode(&query, &negotiated).unwrap();
+        assert_eq!(err["code"], "UNSUPPORTED_CAPABILITY");
+        let ordinary = json!({"op":"PUBLISH","rid":"p"});
+        assert!(reject_new_mode(&ordinary, &negotiated).is_none());
+    }
+
+    #[test]
+    fn cancelled_samples_keep_connection_identity() {
+        set_trace_for_test(true);
+        sample_publish(7, 1, "admit", true);
+        cancel_publish(7, 1);
+        sample_publish(8, 1, "admit", true);
+        let snap = snapshot();
+        let rows = snap["publish"].as_array().unwrap();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[1]["complete"], false);
+        assert_eq!(rows[1]["connId"], 7);
+        assert_eq!(rows[2]["connId"], 8);
+        assert_eq!(rows[2]["ordinal"], 1);
+        set_trace_for_test(false);
+        sample_publish(9, 2, "admit", true);
+        let snap = snapshot();
+        assert_eq!(snap["enabled"], false);
+        assert!(snap["inactivePublishSamples"].as_u64().unwrap() >= 1);
+        assert!(snap["publish"].as_array().unwrap().is_empty());
+    }
+}

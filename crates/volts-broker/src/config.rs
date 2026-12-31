@@ -84,6 +84,8 @@ pub struct BrokerConfig {
     pub admin_token: Option<crate::auth::AdminToken>,
     /// Cold-start AI showcase profile (`--demo`).
     pub demo: Option<crate::demo::DemoConfig>,
+    /// Desk Performance switches. Every field defaults off.
+    pub desk_performance: crate::desk_performance::DeskPerformanceConfig,
 }
 
 impl Default for BrokerConfig {
@@ -125,6 +127,7 @@ impl Default for BrokerConfig {
             reload_poll: Some(std::time::Duration::from_secs(2)),
             admin_token: None,
             demo: None,
+            desk_performance: crate::desk_performance::DeskPerformanceConfig::default(),
         }
     }
 }

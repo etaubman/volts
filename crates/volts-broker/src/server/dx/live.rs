@@ -870,6 +870,7 @@ impl Stream {
     }
 
     async fn advance(&mut self, plan: &Bound, feed: bool) -> Result<(), Fault> {
+        crate::desk_performance::sample_live(&self.generation, self.offset, "advance", true);
         let mut output = Vec::new();
         let mut bytes = 0;
         if let Some(join) = &mut self.join {
