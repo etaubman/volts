@@ -1,6 +1,6 @@
 # Client capability matrix
 
-Volts ships seven language bindings. They share the same `flux.json.v1` wire contract, but they do not all offer the same session ergonomics. This page is the honest split between **full desk sessions**, **decode/framing libraries**, and **wire fixture programs**.
+Volts has eight language bindings. The grid covers the original `flux.json.v1` sessions. The [application client guide](developer-experience.md) covers negotiated operations and the [live tests](../scripts/test-dx.py) exercise each binding against a broker.
 
 For runnable programs per language, see [Examples by language](../examples/README.md).
 
@@ -11,9 +11,10 @@ For runnable programs per language, see [Examples by language](../examples/READM
 | **Full session** | Rust (`volts-client`), TypeScript (`@volts/client`), Python (`volts_client`) | Async or Tokio sessions with multiplexed request and subscription routing, snapshot-of-world (SOW) plus live deltas, and automated loopback tests |
 | **Decode / framing** | C (`libvolts_ffi`), C++ (`volts.hpp`) | Blocking FFI session plus **binary** `flux.bin.v1` frame decode; application code reads frames explicitly |
 | **Async JSON session** | Java (`VoltsPipelinedSession`) | Future-based commands, subscription reads and checked streaming snapshots with the JDK WebSocket client |
-| **Wire fixtures / conformance** | C# | Runnable examples and test harnesses that prove handshake, publish, subscribe, and framing against the same fixtures native code uses |
+| **.NET JSON session** | C# (`VoltsSession`) | Typed reads, cancellation, endpoint fallback and wire fixtures |
+| **Go JSON session** | Go ([local module](../clients/go)) | Context deadlines, typed reads, paged queries and explicit reconnect |
 
-## Capability grid
+## Capability grid for the original seven bindings
 
 | Capability | Rust | TypeScript | Python | C | C++ | Java | C# |
 |---|---|---|---|---|---|---|---|

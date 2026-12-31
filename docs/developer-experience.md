@@ -513,6 +513,24 @@ For the native tests, build volts-ffi, compile clients/c/dx_live.c and clients/c
 
 For Go run `go test ./...` from clients/go, then include --go in the live test. For C# compile the session and Volts.Tests/DxLiveTest.cs with a .NET 8 entry point in target/DxLiveTest.dll and include --dotnet.
 
+## Test private packages
+
+Use Python 3.11+, Node 22.12+ and npm. From the repository root on Linux, prepare the broker and package inputs once. Use a fresh output directory for each run.
+
+```sh
+cargo build --locked -p volts-broker --bin volts-broker
+npm --prefix clients/typescript ci
+npm --prefix clients/react ci
+python3 -m venv target/dx-package-tools
+target/dx-package-tools/bin/python -m pip install build 'setuptools>=77.0.3' wheel cryptography
+target/dx-package-tools/bin/python -m pip download --only-binary=:all: --no-deps --dest target/dx-wheels websockets==16.0
+target/dx-package-tools/bin/python scripts/dx_artifact_smoke.py --broker target/debug/volts-broker --wheelhouse target/dx-wheels --out target/dx-private
+```
+
+On Windows use `target/dx-package-tools/Scripts/python.exe` and `target/debug/volts-broker.exe`. The [staging check](../scripts/dx_artifact_smoke.py) builds the Python wheel from its source distribution and compares both npm archives with their dry runs. It verifies the manifest signature, file hashes and component inventory, then tests rejection of modified and unexpected files. A fresh virtual environment and an offline npm project outside the checkout exercise the installed clients against one temporary broker. Python writes an order and both clients check the same key, count and query results. The React check loads the provider and query hook.
+
+Look for `smoke.json` with status `verified` in the new directory. The signing key lasts one run. The component inventory covers the four staged files. Release qualification still requires a trusted publisher identity, transitive dependency inventory and clean installs across the supported package and platform matrix.
+
 ## Implementation and release status
 
 The [work package checklist](dx-progress.md) links to implementation evidence and tracks open acceptance work.
