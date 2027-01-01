@@ -2151,6 +2151,8 @@ enum Flow {
 pub(crate) mod dx;
 #[cfg(feature = "native-codecs")]
 mod native;
+#[cfg(test)]
+mod track_a_tests;
 
 /// One owner of the WebSocket and of all subscription IDs on that socket.
 ///
@@ -3735,10 +3737,16 @@ impl Session {
         let stage = &mut self.publish_stage;
         if !stage.gather.is_empty() {
             let (runs, counts) = stage.gather.take_ready_runs();
+            #[cfg(test)]
+            let (runs, counts) = track_a_tests::grouping(runs, counts);
             self.state.publish_gather.record(&counts);
             stage.ready.extend(runs);
         }
-        while stage.active.len() < crate::publish_stage::MAX_DISPATCH_LANES {
+        #[cfg(not(test))]
+        let width = crate::publish_stage::MAX_DISPATCH_LANES;
+        #[cfg(test)]
+        let width = track_a_tests::WIDTH.get();
+        while stage.active.len() < width {
             let Some(index) = stage
                 .ready
                 .iter()

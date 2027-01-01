@@ -182,6 +182,69 @@ function scoreDeskLoad(doc, frozen) {
   return rows;
 }
 
+// A fixed-work run can prove CPU savings and matched latency. It cannot
+// establish sustainable capacity. Keep legacy closed-loop evidence separate.
+export function scorePacedTrackA(doc, frozen) {
+  const valid = () => {
+    need(["volatile", "journal"].includes(doc.mode), "strict fallback receives no optimization credit");
+    need(doc.binary_sha256 && doc.revision && doc.host, "missing run identity");
+    need(doc.noise?.length >= 2 && doc.pairs.length === doc.rounds && doc.rounds >= 5, "need A/A then five or more complete pairs");
+    const perLane = doc.rate * doc.seconds / doc.publishers;
+    need(Number.isInteger(perLane) && perLane > 0, "invalid work count");
+    for (const phase of ["noise", "pairs"]) {
+      for (const [i, row] of doc[phase].entries()) {
+        const label = phase + " " + (i + 1);
+        const order = i % 2 ? "candidate,control" : "control,candidate";
+        need(row.order?.join(",") === order, label + " arm order");
+        for (const name of ["control", "candidate"]) {
+          const a = row[name];
+          const enabled = phase === "pairs" && name === "candidate";
+          const key = label + " " + name;
+          need(a?.enabled === enabled && !a.error && a.offered_per_s === doc.rate, key + " unmatched or failed arm");
+          need(a.lanes?.length === doc.publishers && a.acks === perLane * doc.publishers, key + " total ACK count");
+          need(finite(a.elapsed_s) && a.elapsed_s >= doc.seconds && a.acks >= .95 * doc.rate * a.elapsed_s, key + " excessive drain");
+          need(a.gather?.readyItems === (enabled ? a.acks + a.warmup : 0), key + " inactive or unexpected staging");
+          need(a.rss_bytes > 0 && a.rss_bytes <= 3072 * 1024 ** 2, key + " RSS");
+          for (const l of a.lanes) {
+            need(l.acks === perLane && l.sent_in_window >= .95 * perLane && l.sent_in_window <= perLane &&
+              l.in_window >= .95 * perLane && l.in_window <= l.sent_in_window, key + " underdrive or ACK debt");
+            const receipts = doc.mode === "volatile" ? l.levels.APPLIED : (l.levels.WRITTEN ?? 0) + (l.levels.DURABLE ?? 0);
+            need(receipts === perLane, key + " receipt level");
+            need(finite(l.p99_ms) && l.p99_ms > 0, key + " missing latency");
+          }
+        }
+      }
+    }
+  };
+  const compare = (metric, ceiling, unit) => {
+    valid();
+    const ratio = (r) => metric(r.candidate) / metric(r.control);
+    const control = median(doc.pairs.map((r) => metric(r.control)));
+    const candidate = median(doc.pairs.map((r) => metric(r.candidate)));
+    const ratios = (rows) => rows.map((r) => ratio(r).toFixed(3)).join(", ");
+    const adverse = doc.pairs.flatMap((r, i) => ratio(r) > ceiling ? [i + 1] : []);
+    return {
+      verdict: candidate / control <= ceiling ? "PASS" : "FAIL",
+      measured: "control " + control.toFixed(3) + ", candidate " + candidate.toFixed(3) + " " + unit +
+        ", ratio " + (candidate / control).toFixed(4) + " (" + pct(candidate / control - 1) + ")",
+      reason: "A/A ratios " + ratios(doc.noise) + ". Paired ratios " + ratios(doc.pairs) +
+        (adverse.length ? ". Outside gate in rounds " + adverse.join(", ") : "") +
+        (doc.rounds < 10 && unit === "ms" ? ". Small-n p99 is descriptive" : ""),
+    };
+  };
+  return [
+    gate(frozen, "A-benefit", ">=15% more ACK writes/s", () => ({
+      verdict: "INVALID", measured: "", reason: "fixed offered rate, no capacity sweep",
+    })),
+    gate(frozen, "A-benefit", ">=20% less CPU per million writes", () => compare((a) => {
+      need(finite(a.cpu_s) && a.cpu_s > 0, "missing broker CPU");
+      return a.cpu_s * 1e6 / a.acks;
+    }, .8, "CPU s/M")),
+    gate(frozen, "A-guardrail", "p99 ACK <=1.05x control at matched load", () =>
+      compare((a) => Math.max(...a.lanes.map((l) => l.p99_ms)), 1.05, "ms")),
+  ];
+}
+
 // Track A paired ACK-rate runs.
 function scoreTrackAPair(doc, frozen) {
   const pairs = doc.pairs;
@@ -318,6 +381,7 @@ export function detectShape(doc) {
   if (doc?.schema === "volts-paired-bench/v1") return "paired";
   if (Array.isArray(doc?.rounds) && doc.rounds[0]?.control?.sparse && doc.rounds[0]?.candidate?.sparse) return "track-b-pair";
   if (Array.isArray(doc?.rounds) && doc.rounds[0]?.exact && doc.rounds[0]?.latest) return "track-c-pair";
+  if (doc?.format === "track-a-paced-v1") return "track-a-paced";
   if (Array.isArray(doc?.pairs) && doc.pairs[0]?.control && "acks" in (doc.pairs[0].control ?? {})) return "track-a-pair";
   if (Array.isArray(doc?.control) && Array.isArray(doc?.candidate) && "cpu_s" in (doc.control[0] ?? {})) return "track-d-screen";
   if (doc?.configuration && "users" in doc.configuration && "status" in doc) return "desk-load";
@@ -344,6 +408,9 @@ export async function rescoreFile(path, frozen, { scoreStress, scorePaired, late
       break;
     case "track-c-pair":
       rows = scoreTrackCPair(doc, frozen);
+      break;
+    case "track-a-paced":
+      rows = scorePacedTrackA(doc, frozen);
       break;
     case "track-a-pair":
       rows = scoreTrackAPair(doc, frozen);
