@@ -6,7 +6,7 @@ Run one tier at a time because broker tests reserve ports.
 | Tier | Command | Coverage |
 | --- | --- | --- |
 | PR | `python scripts/qualify_durability.py pr` | I/O faults, six crash trials, byte tears, restart, catch-up, fencing, promotion and bookmark replay |
-| Nightly | `python scripts/qualify_durability.py nightly` | PR plus every storage crash site and native broker recovery with both codecs |
+| Nightly | `python scripts/qualify_durability.py nightly` | PR plus the full storage package, 29 abrupt exits, broker checkpoint churn and native recovery with both codecs |
 
 Nightly requires the Python websockets synchronous client. Its output includes
 a fresh directory under the Cargo target for the broker logs, external ACK
@@ -27,7 +27,8 @@ history and delete with history. Run the storage sweep alone with
   inline barrier cannot pass an outstanding job. Legacy foreground sync
   uses sync_all and background jobs use sync_data in file order.
 * `crash_smoke` and `crash_sweep` require the child to exit at the selected
-  point without unwinding. Each run starts from two synced rows and a
+  point without unwinding. The sweep includes a retired-file job, checkpoint
+  directory sync and both sides of native frontier replacement. Each run starts from two synced rows and a
   checkpoint. The parent checks the recovered state, continues writing,
   reopens and checks the ordered suffix at every cursor. A native cursor
   below the checkpoint floor must fail. The native strict path syncs

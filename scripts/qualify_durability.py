@@ -22,9 +22,13 @@ def main():
     storage = ["cargo", "test", "--locked", "-p", "volts-storage"]
     run(*storage, "--lib", "qualification::", "--",
         *(["--include-ignored"] if nightly else []))
-    run(*storage, "--test", "wal_fault_injection", "--test", "native_journal",
-        "--test", "native_rotation")
+    if nightly:
+        run(*storage, "--", "--test-threads=1")
+    else:
+        run(*storage, "--test", "wal_fault_injection", "--test", "native_journal",
+            "--test", "native_rotation")
     run("cargo", "test", "--locked", "-p", "volts-broker",
+        *(["--test", "checkpoint_crash_consistency"] if nightly else []),
         "--test", "bookmark_failover_multiprocess",
         "--test", "ha_failover_multiprocess", "--test", "replication_multiprocess",
         "--test", "reseed_promotion_refused", "--", "--test-threads=1")

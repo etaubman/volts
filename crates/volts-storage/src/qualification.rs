@@ -237,41 +237,61 @@ fn crash_child() {
     };
     let dir = Path::new(&root);
     let site = std::env::var("W0_SITE").unwrap();
+    // The parent supplies only a fresh temporary directory. Arm after
+    // seed sync so none of the first two receipts can be skipped.
     let point = FailPoint::all()
         .iter()
         .chain(FailPoint::native_only())
-        .find(|p| p.name() == site)
+        .map(|p| p.name())
+        .chain(["wal.job", "native.frontier", "directory"])
+        .find(|&name| name == site)
         .unwrap();
     if std::env::var("W0_KIND").unwrap() == "native" {
         let mut j = seed_native(dir);
-        arm(point.name(), Action::Exit);
+        arm(point, Action::Exit);
         j.append(&record(3), true).unwrap();
         j.checkpoint().unwrap();
     } else {
         let mut p = seed_wal(dir);
+        if point == "directory" {
+            put(&mut p, 3).unwrap();
+            p.flush_wal().unwrap();
+            arm(point, Action::Exit);
+            p.checkpoint(2).unwrap();
+            panic!("missed checkpoint directory barrier");
+        }
+        if point == "wal.job" {
+            p.set_background_wal_sync(true);
+        }
         p.set_wal_segment_bytes(1);
-        arm(point.name(), Action::Exit);
+        arm(point, Action::Exit);
         put(&mut p, 3).unwrap();
+        if point == "wal.job" {
+            let job = p.take_idle_wal_sync(Duration::ZERO).unwrap().unwrap();
+            assert!(job.files.len() > 1);
+            job.run().unwrap();
+        }
         p.flush_wal().unwrap();
         p.checkpoint(2).unwrap();
     }
     panic!("missed {site}");
 }
 
-fn crash(kind: &str, point: FailPoint) {
+fn kill_at(kind: &str, site: &str) -> tempfile::TempDir {
     let dir = tempdir().unwrap();
     let output = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "qualification::crash_child"])
         .env("W0_CHILD_DIR", dir.path())
-        .env("W0_SITE", point.name())
+        .env("W0_SITE", site)
         .env("W0_KIND", kind)
         .output()
         .unwrap();
-    assert_eq!(
-        output.status.code(),
-        Some(91),
-        "{kind} {point:?}: {output:?}"
-    );
+    assert_eq!(output.status.code(), Some(91), "{kind} {site}: {output:?}");
+    dir
+}
+
+fn crash(kind: &str, point: FailPoint) {
+    let dir = kill_at(kind, point.name());
     let end = if point == FailPoint::BeforeAppend {
         2
     } else {
@@ -316,4 +336,15 @@ fn crash_sweep() {
         crash("native", *point);
     }
     crash("native", FailPoint::AfterNativeWrite);
+    for site in ["wal.job", "directory"] {
+        let dir = kill_at("wal", site);
+        check_wal(dir.path(), 3, 3);
+    }
+    for (site, synced) in [("native.frontier", 2), ("directory", 3)] {
+        let dir = kill_at("native", site);
+        let reader = NativeJournal::open(dir.path(), "w0", true).unwrap();
+        assert_eq!((reader.written(), reader.synced()), (3, synced), "{site}");
+        drop(reader);
+        check_native(dir.path(), synced, 3);
+    }
 }
