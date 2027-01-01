@@ -16,7 +16,9 @@ pub fn decode_json(schema: &Schema, bytes: &[u8]) -> Result<Normalized, CodecErr
     if value.get("delete") == Some(&Value::Null) {
         return Err(CodecError::NullNotDelete);
     }
-    schema.decode_json(&value)
+    let mut normalized = schema.decode_json(&value)?;
+    normalized.original = bytes.to_vec();
+    Ok(normalized)
 }
 
 fn reject_duplicate_keys(bytes: &[u8]) -> Result<(), CodecError> {

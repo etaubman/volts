@@ -81,6 +81,7 @@ pub enum TimeUnit {
 pub struct Normalized {
     pub fields: Vec<(u16, Field)>,
     pub presence: Vec<u8>,
+    pub original: Vec<u8>,
 }
 
 impl Normalized {
@@ -146,6 +147,28 @@ pub enum CodecError {
     Malformed,
     #[error("lane {0} blocked by unknown schema")]
     LaneBlocked(String),
+    #[error("field {field}: {code}")]
+    Field { field: String, code: &'static str },
+    #[error("schema fetch exceeded the time budget")]
+    FetchTimeout,
+    #[error("schema registry URL is not a loopback endpoint")]
+    RemoteRegistry,
+    #[error("unsupported codec {0}")]
+    UnsupportedCodec(String),
+}
+
+impl CodecError {
+    pub fn diagnostic(&self) -> String {
+        match self {
+            Self::MissingRequired(field) => format!("field {field}: required"),
+            Self::NullNotDelete => "field delete: null is not a delete".into(),
+            Self::LossyDecimal => "field decimal: lossy conversion".into(),
+            Self::LossyTimestamp => "field timestamp: lossy conversion".into(),
+            Self::UnknownEnum => "field enum: unknown value".into(),
+            Self::Field { field, code } => format!("field {field}: {code}"),
+            other => other.to_string(),
+        }
+    }
 }
 
 pub fn json_depth(value: &Value, depth: usize, max: usize) -> Result<(), CodecError> {

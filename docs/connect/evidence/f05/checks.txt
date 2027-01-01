@@ -1,4 +1,9 @@
 cargo test --manifest-path connect/Cargo.toml -p connect-codecs --locked
 F05-C01 two connect-codec processes emit the same mutation bytes and identity
+golden identity 1040020bf22ddb705417f3d15a53e037dafec47cc65b15e5b3bb0597bdfa000c
 F05-C02 100000 malformed or nested samples return errors without panicking
 lossy decimal, null-to-delete and missing currency are rejected
+Avro Obj\x01 container round trip preserves scale 4
+writer schema omission without a reader default is rejected
+Protobuf unknown enum and oneof reuse are rejected
+mapping-only 10000 iterations in 44782917 ns

@@ -9,6 +9,7 @@ pub struct FieldSpec {
     pub name: String,
     pub required: bool,
     pub kind: FieldKind,
+    pub default: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,10 +51,13 @@ impl Schema {
         for (index, spec) in self.fields.iter().enumerate() {
             let field = match object.get(&spec.name) {
                 None => {
-                    if spec.required {
+                    if let Some(default) = &spec.default {
+                        decode_kind(&spec.kind, default)?
+                    } else if spec.required {
                         return Err(CodecError::MissingRequired(spec.name.clone()));
+                    } else {
+                        Field::Absent
                     }
-                    Field::Absent
                 }
                 Some(Value::Null) => {
                     if spec.required {
@@ -69,7 +73,15 @@ impl Schema {
             fields.push((spec.id, field));
         }
         fields.sort_by_key(|(id, _)| *id);
-        Ok(Normalized { fields, presence })
+        Ok(Normalized {
+            fields,
+            presence,
+            original: Vec::new(),
+        })
+    }
+
+    pub fn field(&self, name: &str) -> Option<&FieldSpec> {
+        self.fields.iter().find(|field| field.name == name)
     }
 }
 
@@ -108,11 +120,9 @@ fn decode_kind(kind: &FieldKind, raw: &Value) -> Result<Field, CodecError> {
             .ok_or(CodecError::Malformed),
         FieldKind::Timestamp { unit } => {
             let text = raw.as_str().ok_or(CodecError::LossyTimestamp)?;
-            if !text.ends_with('Z') {
-                return Err(CodecError::LossyTimestamp);
-            }
+            let unix_nanos = parse_utc_nanos(text, *unit)?;
             Ok(Field::Timestamp {
-                unix_nanos: 0,
+                unix_nanos,
                 unit: *unit,
             })
         }
@@ -125,6 +135,86 @@ fn decode_kind(kind: &FieldKind, raw: &Value) -> Result<Field, CodecError> {
             }
         }
     }
+}
+
+pub fn parse_utc_nanos(text: &str, unit: TimeUnit) -> Result<i128, CodecError> {
+    if !text.ends_with('Z') {
+        return Err(CodecError::LossyTimestamp);
+    }
+    let body = &text[..text.len() - 1];
+    let (date, time) = body.split_once('T').ok_or(CodecError::LossyTimestamp)?;
+    let mut date_parts = date.split('-');
+    let year: i32 = date_parts
+        .next()
+        .and_then(|part| part.parse().ok())
+        .ok_or(CodecError::LossyTimestamp)?;
+    let month: u32 = date_parts
+        .next()
+        .and_then(|part| part.parse().ok())
+        .ok_or(CodecError::LossyTimestamp)?;
+    let day: u32 = date_parts
+        .next()
+        .and_then(|part| part.parse().ok())
+        .ok_or(CodecError::LossyTimestamp)?;
+    if date_parts.next().is_some() || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return Err(CodecError::LossyTimestamp);
+    }
+    let (hms, frac) = match time.split_once('.') {
+        Some((hms, frac)) => (hms, frac),
+        None => (time, ""),
+    };
+    if !frac.chars().all(|ch| ch.is_ascii_digit()) {
+        return Err(CodecError::LossyTimestamp);
+    }
+    let allowed = match unit {
+        TimeUnit::Millis => 3,
+        TimeUnit::Micros => 6,
+        TimeUnit::Nanos => 9,
+    };
+    if frac.len() > allowed {
+        return Err(CodecError::LossyTimestamp);
+    }
+    let mut time_parts = hms.split(':');
+    let hour: u32 = time_parts
+        .next()
+        .and_then(|part| part.parse().ok())
+        .ok_or(CodecError::LossyTimestamp)?;
+    let minute: u32 = time_parts
+        .next()
+        .and_then(|part| part.parse().ok())
+        .ok_or(CodecError::LossyTimestamp)?;
+    let second: u32 = time_parts
+        .next()
+        .and_then(|part| part.parse().ok())
+        .ok_or(CodecError::LossyTimestamp)?;
+    if time_parts.next().is_some() || hour > 23 || minute > 59 || second > 60 {
+        return Err(CodecError::LossyTimestamp);
+    }
+    let days = days_from_civil(year, month, day)?;
+    let mut nanos_frac = 0i128;
+    if !frac.is_empty() {
+        let mut padded = frac.to_string();
+        while padded.len() < 9 {
+            padded.push('0');
+        }
+        nanos_frac = padded.parse().map_err(|_| CodecError::LossyTimestamp)?;
+    }
+    let secs = i128::from(days) * 86_400
+        + i128::from(hour) * 3_600
+        + i128::from(minute) * 60
+        + i128::from(second);
+    Ok(secs * 1_000_000_000 + nanos_frac)
+}
+
+fn days_from_civil(year: i32, month: u32, day: u32) -> Result<i32, CodecError> {
+    let mut year = year;
+    let month = month as i32;
+    year -= i32::from(month <= 2);
+    let era = if year >= 0 { year } else { year - 399 } / 400;
+    let yoe = (year - era * 400) as u32;
+    let doy = (153 * (month + if month > 2 { -3 } else { 9 }) as u32 + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    Ok(era * 146_097 + doe as i32 - 719_468)
 }
 
 pub fn mutation_identity(
@@ -149,12 +239,14 @@ pub fn order_schema() -> Schema {
                 name: "id".into(),
                 required: true,
                 kind: FieldKind::Text,
+                default: None,
             },
             FieldSpec {
                 id: 2,
                 name: "price".into(),
                 required: true,
                 kind: FieldKind::Decimal { scale: 4 },
+                default: None,
             },
             FieldSpec {
                 id: 3,
@@ -163,12 +255,14 @@ pub fn order_schema() -> Schema {
                 kind: FieldKind::Enum {
                     values: vec!["WORKING".into(), "FILLED".into()],
                 },
+                default: None,
             },
             FieldSpec {
                 id: 4,
                 name: "currency".into(),
                 required: true,
                 kind: FieldKind::Text,
+                default: None,
             },
         ],
     )
