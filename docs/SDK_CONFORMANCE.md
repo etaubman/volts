@@ -7,23 +7,23 @@ python3 -m pip install -r clients/conformance/requirements.txt
 bash clients/conformance/run.sh typescript
 ```
 
-Available targets are `typescript`, `python`, `java`, `csharp`, `go`, `c`, `cpp`.
+Available targets are `typescript`, `python`, `java`, `csharp`, `go`, `c`, `cpp`, `react`.
 
 **Pass** means every listed case ran through the public SDK session against an isolated broker. **Partial** means a subset passed. **Missing** means no passing evidence in this suite, including clients awaiting an adapter. This measures application access to frames, not the presence of a typed convenience method for each command. See the [capability guide](CLIENT_CAPABILITY_MATRIX.md) for other APIs.
 
 | Feature and fixture names | TypeScript | Python | Java | C# | Go | C | C++ | React |
 |---|---|---|---|---|---|---|---|---|
-| Connect and token authentication · auth, auth-refusal | pass | pass | pass | pass | pass | pass | pass | missing |
-| Write receipts and per-entry outcomes · publish, batch | pass | pass | pass | pass | pass | pass | pass | missing |
-| SOW then live · snapshot | pass | pass | pass | pass | pass | pass | pass | missing |
-| Rank and move · orderBy, sort, sort-array | pass | pass | pass | pass | pass | pass | pass | missing |
-| Unknown viewport field · unknown-key | pass | pass | pass | pass | pass | pass | pass | missing |
-| Exact feed · changes, commit-wake | pass | pass | pass | pass | pass | pass | pass | missing |
-| Reconnect and named replay · bookmark | pass | pass | pass | pass | pass | pass | pass | missing |
-| Repair on active session · resume | pass | pass | pass | pass | pass | pass | pass | missing |
-| Mutation and whole PATCH rejection · patch, patch-atomic, patch-version | pass | pass | pass | pass | pass | pass | pass | missing |
-| Structured refusals · auth-refusal, unknown-key, slow-refusal | pass | pass | pass | pass | pass | pass | pass | missing |
-| Slow consumer · slow-policy, slow-refusal, pressure | pass | pass | pass | pass | pass | pass | pass | missing |
+| Connect and token authentication · auth, auth-refusal | pass | pass | pass | pass | pass | pass | pass | pass |
+| Write receipts and per-entry outcomes · publish, batch | pass | pass | pass | pass | pass | pass | pass | pass |
+| SOW then live · snapshot | pass | pass | pass | pass | pass | pass | pass | pass |
+| Rank and move · orderBy, sort, sort-array | pass | pass | pass | pass | pass | pass | pass | pass |
+| Unknown viewport field · unknown-key | pass | pass | pass | pass | pass | pass | pass | pass |
+| Exact feed · changes, commit-wake | pass | pass | pass | pass | pass | pass | pass | pass |
+| Reconnect and named replay · bookmark | pass | pass | pass | pass | pass | pass | pass | pass |
+| Repair on active session · resume | pass | pass | pass | pass | pass | pass | pass | pass |
+| Mutation and whole PATCH rejection · patch, patch-atomic, patch-version | pass | pass | pass | pass | pass | pass | pass | pass |
+| Structured refusals · auth-refusal, unknown-key, slow-refusal | pass | pass | pass | pass | pass | pass | pass | pass |
+| Slow consumer · slow-policy, slow-refusal, pressure | pass | pass | pass | pass | pass | pass | pass | pass |
 
 ## Contract and adapter rules
 

@@ -69,9 +69,11 @@ async def broker(case):
         async with process(*args, cwd=directory, env=env, stdout=asyncio.subprocess.DEVNULL) as child:
             while child.returncode is None:
                 try:
-                    _, writer = await asyncio.open_connection("127.0.0.1", control)
-                    writer.close()
-                    await writer.wait_closed()
+                    # The admin listener may come up before the client socket.
+                    for endpoint in (control, port):
+                        _, writer = await asyncio.open_connection("127.0.0.1", endpoint)
+                        writer.close()
+                        await writer.wait_closed()
                     break
                 except ConnectionRefusedError:
                     await asyncio.sleep(.02)
