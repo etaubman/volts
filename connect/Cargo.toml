@@ -25,3 +25,6 @@ sha2 = "0.10"
 hex = "0.4"
 thiserror = "2.0"
 volts-protocol = { path = "../crates/volts-protocol" }
+tokio = { version = "1.43", features = ["rt", "macros", "net", "time", "io-util"] }
+tokio-tungstenite = { version = "0.24", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
+futures-util = "0.3.31"
