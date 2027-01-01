@@ -1,0 +1,57 @@
+name: Transaction recovery matrix
+on:
+  schedule:
+    - cron: '48 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency: transaction-recovery-matrix
+
+jobs:
+  journal:
+    if: github.repository == 'etaubman/volts' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # Parent of the first transaction-format commit.
+      - uses: actions/checkout@v4
+        with:
+          ref: 4acbf139eaafd4004b95f0cf09222faa03a8751f
+          path: legacy
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.88.0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install websockets==16.0
+      - name: Build both readers independently
+        run: |
+          mkdir evidence
+          git rev-parse HEAD > evidence/revisions
+          git -C legacy rev-parse HEAD >> evidence/revisions
+          uname -a > evidence/environment
+          rustc -Vv >> evidence/environment
+          python --version >> evidence/environment
+          cargo build --locked -p volts-broker --bin volts-broker
+          (cd legacy && cargo build --locked -p volts-broker --bin volts-broker)
+      - name: Q11-03 through Q11-05
+        env:
+          Q11_RESULTS: ${{ github.workspace }}/evidence
+          Q11_CURRENT: ${{ github.workspace }}/target/debug/volts-broker
+          Q11_LEGACY: ${{ github.workspace }}/legacy/target/debug/volts-broker
+        run: |
+          set -euo pipefail
+          python -B scripts/test_transaction_matrix.py -v 2>&1 | tee evidence/matrix.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: transaction-recovery
+          path: evidence/
+          include-hidden-files: true
+          if-no-files-found: error
