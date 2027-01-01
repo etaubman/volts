@@ -9,8 +9,14 @@ Run one tier at a time because broker tests reserve ports.
 | Nightly | `python scripts/qualify_durability.py nightly` | PR plus the full storage package, 29 abrupt exits, broker checkpoint churn and native recovery with both codecs |
 
 Nightly requires the Python websockets synchronous client. Its output includes
-a fresh directory under the Cargo target for the broker logs, external ACK
+a fresh system temporary directory for the broker logs, external ACK
 ledgers, SHA-256 inventories and per-trial results. Preserve it on failure.
+Use a local scratch directory outside file synchronization services. Set
+TEMP on Windows or TMPDIR on Unix to choose the rehearsal volume before
+starting the command. On Windows a synchronized checkout saw access denied
+during activation and an uncertain write at offset 91 in separate trials.
+The latter recovered all 90 confirmed writes and the complete uncertain
+record on a clone. These observations do not establish the underlying cause.
 Each native codec runs 16 boundaries against insert, delete, replace with
 history and delete with history. Run the storage sweep alone with
 `cargo test --locked -p volts-storage --lib qualification:: -- --include-ignored`.

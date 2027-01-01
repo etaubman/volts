@@ -42,7 +42,9 @@ def main():
     metadata = json.loads(subprocess.check_output(
         ["cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"], cwd=ROOT))
     bins = Path(metadata["target_directory"]) / "debug"
-    out = Path(tempfile.mkdtemp(prefix="w0-", dir=bins.parent))
+    # Keep active journals away from checkout sync tools. Use TMPDIR or
+    # TEMP to select the local filesystem being rehearsed.
+    out = Path(tempfile.mkdtemp(prefix="volts-w0-"))
     print("Native evidence", out, flush=True)
     run(sys.executable, "-B", "scripts/native_recovery.py",
         "--bin-dir", bins, "--out", out / "recovery")
