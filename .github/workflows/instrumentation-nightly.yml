@@ -1,0 +1,32 @@
+name: Instrumentation under load
+on:
+  schedule:
+    - cron: '19 4 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: nightly-instrumentation
+jobs:
+  instrumentation:
+    if: github.repository == 'etaubman/volts' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.88.0
+      - name: Q22-03 and Q22-04
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD > instrumentation.log
+          rustc -Vv >> instrumentation.log
+          uname -a >> instrumentation.log
+          cargo test --locked -p volts-broker --lib instrumentation::q22_ -- --ignored --nocapture --test-threads=1 2>&1 | tee -a instrumentation.log
+          grep -q '2 passed' instrumentation.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: q22-instrumentation
+          path: instrumentation.log
+          if-no-files-found: error

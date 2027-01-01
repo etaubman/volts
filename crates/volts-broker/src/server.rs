@@ -6422,6 +6422,10 @@ async fn shutdown_signal(mut shutting_down: watch::Receiver<bool>) {
 }
 
 #[cfg(test)]
+#[path = "../tests/support/instrumentation.rs"]
+mod instrumentation;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
