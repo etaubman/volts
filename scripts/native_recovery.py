@@ -212,7 +212,12 @@ def json_snapshot(url, cut):
 def check_first_image(data, image):
     # The first WAL record follows the 68-byte segment header. Skip the
     # fixed record header and exclude the trailing checksum.
-    raw = next(data.rglob("*.wal")).read_bytes()
+    # Rotation leaves an empty active segment beside the one holding the
+    # first record, and directory order is arbitrary. Read the oldest
+    # segment that holds records.
+    segments = sorted(path for path in data.rglob("*.wal") if path.stat().st_size > 68)
+    check(segments, "no native WAL segment holds records")
+    raw = segments[0].read_bytes()
     check(raw[68 + 128:-4] == b"ACMEp1" + image, "wrong canonical image on disk")
 
 
