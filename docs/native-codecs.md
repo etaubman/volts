@@ -44,6 +44,10 @@ with connect("ws://127.0.0.1:9000/v1/ws") as ws:
 
 To exercise binary subscriptions and publications, run `./scripts/test-native-clients.sh`. This starts its own disposable brokers, generates Java classes from the checked-in XML and proto definitions, and tests both directions against Rust. The [wire guide](../spec/sbe/v1/README.md) covers prerequisites and message examples. The [Rust API](../crates/volts-client/README.md#experimental-sbe-and-protobuf) and [Java client](../clients/java/README.md) require explicit profile selection. The [TypeScript reference decoder](../clients/typescript/src/native_quote.ts) demonstrates exact browser-side values.
 
+Rust and Java native clients require protocol version 1 in WELCOME and in the selected profile. A durable `volts.sbe.v1` publisher also checks version 1 and the DURABLE floor in `extensions.strict_receipt` before binding. Both clients reject duplicate JSON keys at any depth, trailing data and nesting beyond 32 levels. Generation and epoch are unsigned JSON integers. Receipt offsets and versions are decimal strings, even above 2⁶³.
+
+If a write receives a malformed or ambiguous acknowledgment, the client blocks further sends on that publisher. This includes a matching ERROR with a missing or non-Boolean `retryable` field. Treat the outcome as unknown and reconcile the original producer tuple on a fresh connection.
+
 ## Reproduce the supplied AAPL trace
 
 The [supplied schema](../spec/sbe/v1/provisional/quote.xml) belongs to the separate `md.quotes` topic. The 40-byte record uses template 1, schema 71, acting version 0 and two prices with six decimal places. Use the following command in place of the ACME broker above.
@@ -83,7 +87,7 @@ Keep the administrative address private. Set up the broker's [authentication and
 | Mutations | Full replacement, optional `expectedVersion`, delete, optional paired producer ID and positive sequence. In JSON use `PUBLISH` with `delete:true` and no data. A binary delete has an empty business body. |
 | Receipts | Memory APPLIED. Native journals support WRITTEN and local DURABLE. A requested binary storage floor requires `strict_receipt`. JSON strict sessions request DURABLE on each publication. |
 | Delivery | Snapshot then live, live only, replay then live. An explicit numeric bookmark is exclusive. `EPOCH` starts at the earliest retained position and `NOW` starts at the current cut. A numeric zero requests the entire history. |
-| Filtering | Declared top-level fields, exact comparisons, Boolean combinations and IN. Ordering uses the declared type. A configured single-field equality index accelerates matching and routes both old and new membership. An exhausted index reverts to scanning. |
+| Filtering | Declared top-level fields, exact comparisons, Boolean combinations and IN. Typed predicates compare values in the declared type. A quoted literal in a text expression compares the wire string lexicographically. A configured single-field equality index accelerates matching and routes both old and new membership. An exhausted index reverts to scanning. |
 | JSON reads | Negotiated GET, GET_MANY, COUNT, DESCRIBE_TOPIC, QUERY, QUERY_NEXT, QUERY_CANCEL and EXPLAIN_QUERY. A page cursor keeps the original generation, authorization revision and cut. Use literal filters. Parameterized plans and historical queries are unsupported. |
 | Ranked windows | Single native topic on JSON, one sort field, ascending key as tie-breaker, up to 256 visible rows. MOVE_VIEWPORT reports changes from the previous slice at its processed cut. |
 | Unavailable | Partial updates, TTL, mixed batches, transactions, delta bodies, multi-topic viewports, joins, queues, analytical export, replication, clustering and agent topics. Incompatible configurations fail at startup or the request receives an explicit error. |

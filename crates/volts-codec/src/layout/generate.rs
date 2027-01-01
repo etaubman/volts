@@ -95,8 +95,18 @@ impl Layout {
         if !self.supports(Codec::Protobuf) {
             return Err(Error::Reader);
         }
+        // Only the two originally published ACME bindings share quote.proto.
+        // Qualify every other layout, even a byte-compatible new generation.
+        // Package names affect generated symbols and descriptor pools only.
+        let package = match self.fingerprint() {
+            "e02f84bc83c5a7d47e3e7fb73419cdf566cea2d5b54c9d750bd1b797def2ffc8"
+            | "fb8ca7f83dd3c1358c75490fa11cfd94369910091c24ebe8d511aa2d87c6af6d" => {
+                "org.volts.protobuf".to_owned()
+            }
+            fingerprint => format!("org.volts.protobuf.layout_{fingerprint}"),
+        };
         let mut source = format!(
-            "syntax = \"proto2\";\npackage org.volts.protobuf;\n\nmessage {} {{\n",
+            "syntax = \"proto2\";\npackage {package};\n\nmessage {} {{\n",
             self.sidecar.message
         );
         for col in self.fields().iter().filter(|f| !f.codes.is_empty()) {

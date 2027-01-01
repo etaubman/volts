@@ -54,6 +54,20 @@ The importer accepts the pinned binding bytes and compares the external XML stru
 
 Use the naked 40-byte `quote.sbe` for inspection. The supplied envelope examples are separate compatibility fixtures. Their proposed transport handles have no authority in an active session.
 
+### Keep generated schemas separate
+
+The ACME and AAPL messages are both named `Quote` and have different fields and scales. The published [ACME Protobuf descriptor](../spec/sbe/v1/quote.proto) defines `org.volts.protobuf.Quote`. Compile it once for the memory and journaled ACME bindings. Every other layout uses the package `org.volts.protobuf.layout_<fingerprint>`, with the full lowercase layout fingerprint. This keeps the AAPL type and later generations distinct in a shared descriptor pool. A source package changes neither binary tags nor broker identity checks.
+
+Use distinct file names when compiling multiple definitions together. After the [pinned Java build](../scripts/generate-native-java.sh), check that one descriptor set accepts both quotes.
+
+```sh
+"$tool" "$pilot/quote.yaml" "$spec/aapl.layout.json" proto > target/aapl.proto
+target/sbe/protoc-4.31.1-linux-x86_64.exe -I"$spec" -Itarget \
+  --descriptor_set_out=target/quotes-descriptors.pb quote.proto aapl.proto
+```
+
+Keep any older unqualified AAPL output in a separate descriptor pool or regenerate that client using the qualified source. The supplied SBE XML already uses `io.volts.example` for AAPL and the ACME XML uses `org.volts.sbe`. Use the supplied AAPL XML for its generated reference classes. Isolate any other SBE outputs with overlapping generated class names.
+
 ## Identity and limits
 
 * `profileVersion` is 1 and `byteOrder` is `littleEndian`. The manifest compiler supplies the normalized SHA-256 `manifestHash` over all manifest semantics, including mode, schema ID and schema version. Its schema ID is textual. The sidecar `schemaId`, `templateId` and `layoutVersion` are numeric with IDs from 1 to 65534. Layout versions range from 0 to 65534. Generation is a nonzero unsigned 64-bit integer.
@@ -81,6 +95,16 @@ The [Protobuf message](../spec/sbe/v1/quote.proto) uses a strict proto2 subset w
 
 Signed and unsigned fixed numerics are little-endian. Numeric JSON values use canonical decimal strings. Exponents, leading zeros, negative zero and excess or insufficient fractional digits fail. Decimal precision is at most 18. The schema 42 fixture uses full-width required integers. A sidecar can set `excludeSignedMin` for signed integers or timestamps to reserve the SBE minimum on all input paths. A boolean maps to 0 or 1 only, using a single SBE byte or a Protobuf bool varint. Enum labels are explicit uppercase-initial identifiers and codes range from 1 to 254. Comparisons use labels. A non-key string can be empty. Bind scalar literals to the same field ordinal and fingerprint before comparing. Missing and null are distinct semantic states. This fixed profile refuses optional and nullable mappings at compilation because it has no presence map.
 
+### Predicate compatibility
+
+In a text expression, a quoted literal compares the original JSON string byte by byte. For a price of `"10.0000"`, the predicate `/price > '9.0000'` is false. The unquoted numeric expression `/price > 9.0000` and the typed filter below are true. The typed value must satisfy the declared scale and precision. Canonically spelled quoted equality can use the typed index because each numeric value has exactly one permitted wire spelling. A quoted `'10'` compares unequal to `"10.0000"`.
+
+```json
+{"v":1,"op":"gt","field":"/price","value":{"type":"decimal","value":"9.0000"}}
+```
+
+Native control messages and mixed JSON operations on bound topics must have distinct member names at every nesting level, including escaped names that decode to the same string. A repeated member yields `INVALID_FRAME` before binding or mutation.
+
 ### Compatibility of the existing order example
 
 The [original orders manifest](../examples/manifests/orders.yaml) remains usable as JSON. The quote sidecars cannot be attached to it. A new native layout would need all of these mappings to work together.
@@ -95,3 +119,7 @@ The [original orders manifest](../examples/manifests/orders.yaml) remains usable
 | eventTime | Unsupported. An absent timestamp must remain distinct from zero and all other signed 64-bit values |
 
 Run `cargo test --locked -p volts-codec -- --nocapture` to exercise the corpus, precision boundaries, independent Prost checks, admission failures and allocation controls. See the [benchmark guide](native-bench.md) for isolated and loopback workload commands.
+
+## Check generated Protobuf types together
+
+Run `./scripts/generate-native-java.sh` followed by [`./scripts/test-native-descriptors.sh`](../scripts/test-native-descriptors.sh) on Linux x86-64 with Java 21. The second command uses the pinned compiler and runtime from the first. It compares the frozen ACME schema with both the volatile and durable output, compiles ACME and AAPL into one descriptor pool, and verifies the Java AAPL message in the Rust inspector against the supplied logical values. The generated files stay under `target/sbe`. The full [client check](../scripts/test-native-clients.sh) includes both commands.

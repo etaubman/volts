@@ -1,7 +1,7 @@
 //! Checked little-endian row and tombstone records. A separate prefix CRC
 //! prevents length corruption in the middle looking like an incomplete tail.
 
-use super::invalid;
+use super::{invalid, History};
 use std::{
     io::{self, Read, Write},
     sync::Arc,
@@ -19,6 +19,50 @@ const TOMBSTONE: u8 = 2;
 const REVISION: u8 = 1;
 const PRODUCER: u16 = 1;
 const PREIMAGE: u8 = 1;
+
+// A short read is repairable only if each available byte is consistent
+// with an append at the next offset. Never pad missing bytes with zeroes
+// and validate the resulting invented record.
+fn matching(bytes: &[u8], at: usize, expected: &[u8]) -> io::Result<()> {
+    let present = bytes.get(at..).unwrap_or_default();
+    if !expected.starts_with(&present[..expected.len().min(present.len())]) {
+        return Err(invalid("incompatible partial native record"));
+    }
+    Ok(())
+}
+
+// Smallest in-range value with the observed low bytes of an LE integer.
+fn bounded(bytes: &[u8], at: usize, width: usize, min: u64, max: u64) -> io::Result<u64> {
+    let mut field = [0; 8];
+    let count = width.min(bytes.len().saturating_sub(at));
+    if count != 0 {
+        field[..count].copy_from_slice(&bytes[at..at + count]);
+    }
+    let mut value = u64::from_le_bytes(field);
+    if value < min && count < width {
+        let step = 1u64 << (count * 8);
+        value += (min - value).div_ceil(step) * step;
+    }
+    if !(min..=max).contains(&value) {
+        return Err(invalid("impossible partial native field"));
+    }
+    Ok(value)
+}
+
+fn partial_name(bytes: &[u8], at: usize, len: usize, producer: bool) -> io::Result<()> {
+    let text = bytes.get(at..).unwrap_or_default();
+    let valid = match std::str::from_utf8(&text[..len.min(text.len())]) {
+        Ok(s) => s,
+        Err(e) if e.error_len().is_none() && text.len() < len => {
+            std::str::from_utf8(&text[..e.valid_up_to()]).unwrap()
+        }
+        Err(_) => return Err(invalid("invalid partial native identity")),
+    };
+    if producer && valid.chars().any(char::is_control) {
+        return Err(invalid("invalid partial native producer"));
+    }
+    Ok(())
+}
 
 /// A committed replacement or deletion. Version is the original commit
 /// offset, including in sparse cuts. The previous version also survives
@@ -38,6 +82,99 @@ pub struct NativeRecord {
 }
 
 impl NativeRecord {
+    // Cold path only. Inspect the available bytes after UnexpectedEof,
+    // including partial checksums and the available prior image.
+    pub(super) fn check_tail(
+        input: &mut impl Read,
+        size: u64,
+        id: &[u8; 32],
+        offset: u64,
+        history: &History,
+    ) -> io::Result<()> {
+        if size >= (PREFIX + MAX + 4) as u64 {
+            return Err(invalid("oversized native tail"));
+        }
+        let mut bytes = vec![0; size as usize];
+        input.read_exact(&mut bytes)?;
+        matching(&bytes, 0, MAGIC)?;
+        // At least one key byte and one body or preimage byte.
+        let len = bounded(&bytes, 4, 4, (FIXED + 2) as u64, MAX as u64)? as usize;
+        if bytes.len() < 8 {
+            return Ok(());
+        }
+        matching(&bytes, 8, &crc32c::crc32c(&bytes[..8]).to_le_bytes())?;
+        if bytes.len() <= PREFIX {
+            return Ok(());
+        }
+        let end = PREFIX + len;
+        if bytes.len() >= end + 4 {
+            return Err(invalid("complete native record at torn tail"));
+        }
+        if bytes.len() > end {
+            matching(&bytes, end, &crc32c::crc32c(&bytes[..end]).to_le_bytes())?;
+        }
+        let h = &bytes[PREFIX..bytes.len().min(end)];
+        let deleted = match h[0] {
+            REPLACE => false,
+            TOMBSTONE => true,
+            _ => return Err(invalid("unknown partial native record kind")),
+        };
+        matching(h, 1, &[REVISION])?;
+        let producer = bounded(h, 2, 2, 0, PRODUCER as u64)? != 0;
+        matching(h, 4, &(FIXED as u32).to_le_bytes())?;
+        matching(h, 8, &offset.to_le_bytes())?;
+        let prior = bounded(h, 16, 8, u64::from(deleted), offset - 1)?;
+        matching(h, 32, id)?;
+        let key = bounded(h, 64, 2, 1, NAME_CAP as u64)? as usize;
+        let name = if producer {
+            bounded(h, 66, 2, 1, NAME_CAP as u64)? as usize
+        } else {
+            matching(h, 66, &[0; 2])?;
+            0
+        };
+        let body = if deleted {
+            matching(h, 68, &[0; 4])?;
+            0
+        } else {
+            bounded(h, 68, 4, 1, BODY_CAP as u64)? as usize
+        };
+        let base = FIXED + key + name + body;
+        if base + if deleted { AUX + 1 } else { 0 } > len {
+            return Err(invalid("impossible partial native dimensions"));
+        }
+        if h.len() < 72 {
+            return Ok(());
+        }
+        let aux = len - base;
+        if aux != 0 && (aux <= AUX || aux > BODY_CAP + AUX || prior == 0) {
+            return Err(invalid("impossible partial native preimage"));
+        }
+        matching(h, 72, &(aux as u32).to_le_bytes())?;
+        if producer {
+            bounded(h, 76, 8, 1, u64::MAX)?;
+        } else {
+            matching(h, 76, &[0; 40])?;
+        }
+        partial_name(h, FIXED, key, false)?;
+        partial_name(h, FIXED + key, name, true)?;
+        if h.len() >= FIXED + key {
+            let key = std::str::from_utf8(&h[FIXED..FIXED + key]).unwrap();
+            let old = history.0.get(key);
+            let previous = old.and_then(|r| r.body.as_deref());
+            if prior != old.map_or(0, |r| r.version)
+                || aux != previous.map_or(0, |image| AUX + image.len())
+            {
+                return Err(invalid("partial native record disagrees with key history"));
+            }
+            if let Some(image) = previous {
+                matching(h, base, &[PREIMAGE, REVISION, 0, 0])?;
+                matching(h, base + 4, &(image.len() as u32).to_le_bytes())?;
+                matching(h, base + AUX, image)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Complete encoded size, also charged against a replay page.
     pub fn encoded_len(&self) -> usize {
         PREFIX
@@ -188,10 +325,16 @@ impl NativeRecord {
         let previous = if aux.is_empty() {
             None
         } else {
-            if aux.len() <= AUX
-                || aux[..4] != [PREIMAGE, REVISION, 0, 0]
-                || u32::from_le_bytes(aux[4..AUX].try_into().unwrap()) as usize != aux.len() - AUX
-            {
+            if aux.len() <= AUX {
+                return Err(invalid("invalid native preimage"));
+            }
+            if aux[..4] != [PREIMAGE, REVISION, 0, 0] {
+                return Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "unsupported native auxiliary tag, revision or flags",
+                ));
+            }
+            if u32::from_le_bytes(aux[4..AUX].try_into().unwrap()) as usize != aux.len() - AUX {
                 return Err(invalid("invalid native preimage"));
             }
             Some(Arc::from(&aux[AUX..]))

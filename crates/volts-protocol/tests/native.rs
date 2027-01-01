@@ -403,3 +403,45 @@ fn fixed_sbe_requires_exact_counts_and_reuses_storage() {
     });
     assert!(stats.is_zero(), "{stats:?}");
 }
+
+#[test]
+fn native_controls_are_bounded_unambiguous_objects() {
+    use volts_protocol::FrameError;
+    let valid = r#"{"op":"ACK","epoch":18446744073709551615,"more":[false,null,-2,4.5,"{}"]}"#;
+    let parsed = parse_control(valid, valid.len()).unwrap();
+    assert_eq!(parsed["epoch"], u64::MAX);
+    assert_eq!(
+        parsed["more"],
+        serde_json::json!([false, null, -2, 4.5, "{}"])
+    );
+    assert_eq!(
+        parse_control(valid, valid.len() - 1),
+        Err(FrameError::TooLarge)
+    );
+    for bad in [
+        r#"{"op":"HELLO","op":"BIND"}"#,
+        r#"{"op":"ACK","extra":[{"floor":"WRITTEN","fl\u006for":"DURABLE"}]}"#,
+        r#"{"op":"BIND"}{}"#,
+        r#"{"op":"ACK"} garbage"#,
+    ] {
+        assert_eq!(parse_control(bad, MAX), Err(FrameError::Json));
+    }
+    for bad in [r#"{"op":123}"#, "null", "[]"] {
+        assert_eq!(parse_control(bad, MAX), Err(FrameError::MissingOp));
+    }
+    let nested = |n: usize| {
+        format!(
+            r#"{{"op":"ACK","data":{}0{}}}"#,
+            "[".repeat(n),
+            "]".repeat(n)
+        )
+    };
+    let depth = DEFAULT_LIMITS.max_nesting;
+    assert!(parse_control(&nested(depth - 1), MAX).is_ok());
+    assert_eq!(
+        parse_control(&nested(depth), MAX),
+        Err(FrameError::TooLarge)
+    );
+    let big = format!("{valid}{}", " ".repeat(MAX));
+    assert_eq!(parse_control(&big, usize::MAX), Err(FrameError::TooLarge));
+}

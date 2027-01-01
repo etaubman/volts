@@ -262,6 +262,138 @@ fn only_an_incomplete_unsynced_active_tail_can_be_repaired() -> io::Result<()> {
     Ok(())
 }
 
+fn refuse_without_repair(path: &Path) {
+    let before = contents(path);
+    for read_only in [true, false] {
+        let error = NativeJournal::open(path, ID, read_only).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidData, "{error}");
+        assert_eq!(contents(path), before);
+    }
+}
+
+#[test]
+fn impossible_partial_records_are_not_torn_appends() -> io::Result<()> {
+    let dir = TempDir::new()?;
+    let path = dir.path();
+    let wal = path.join(WAL);
+    let mut journal = open(path);
+    journal.append(&sample(1), true)?;
+    let first = fs::read(&wal)?;
+    journal.append(&sample(2), false)?;
+    drop(journal);
+    let full = fs::read(&wal)?;
+    let second = &full[first.len()..];
+    let mut invalid_length = b"VNR2".to_vec();
+    invalid_length.extend_from_slice(&0u32.to_le_bytes());
+    fs::write(&wal, [first.as_slice(), &invalid_length].concat())?;
+    refuse_without_repair(path);
+
+    // Stop just after the corrupted byte. Each write ends before a complete
+    // checksum, but the available bytes already rule out a valid append.
+    let aux = 12 + 116 + 4 + 2;
+    for index in [
+        8,                // partial prefix checksum
+        12,               // kind
+        13,               // revision
+        15,               // mandatory flags
+        16,               // fixed size
+        20,               // next offset
+        12 + 32,          // descriptor
+        12 + 68,          // tombstone with a body
+        12 + 72,          // auxiliary length
+        aux,              // preimage kind
+        aux + 8,          // prior image
+        second.len() - 4, // partial final checksum
+    ] {
+        let mut tail = second[..=index].to_vec();
+        tail[index] ^= 0x80;
+        fs::write(&wal, [first.as_slice(), &tail].concat())?;
+        refuse_without_repair(path);
+    }
+    Ok(())
+}
+
+#[test]
+fn genuine_replacement_prefixes_with_utf8_names_survive_tail_checks() -> io::Result<()> {
+    let dir = TempDir::new()?;
+    let path = dir.path();
+    let wal = path.join(WAL);
+    let mut journal = open(path);
+    let mut row = sample(1);
+    row.key = "é漢😀".into();
+    row.producer = Some(("€β".into(), 1));
+    journal.append(&row, false)?;
+    drop(journal);
+    let whole = fs::read(&wal)?;
+    for end in 69..whole.len() {
+        fs::write(&wal, &whole[..end])?;
+        let reader = NativeJournal::open(path, ID, true)?;
+        assert_eq!(reader.written(), 0);
+        assert_eq!(fs::metadata(&wal)?.len(), end as u64);
+    }
+    fs::write(&wal, whole)?;
+    assert_eq!(replay(&open(path)), vec![row]);
+    Ok(())
+}
+
+#[test]
+fn divergent_checked_wal_and_cut_are_refused_before_tail_repair() -> io::Result<()> {
+    const SECOND: &str = "native-00000000000000000002.wal";
+    const ACTIVE: &str = "native-00000000000000000005.wal";
+    for with_producer in [false, true] {
+        let dir = TempDir::new()?;
+        let build = |name: &str, alternate: bool| -> io::Result<PathBuf> {
+            let path = dir.path().join(name);
+            let mut journal = open(&path);
+            let mut other = QUOTE.to_vec();
+            *other.last_mut().unwrap() = 2;
+            for offset in 1..=4 {
+                let mut row = sample(offset);
+                if with_producer {
+                    if alternate && offset == 2 {
+                        row.digest = [0x77; 32];
+                    }
+                } else {
+                    row.producer = None;
+                    row.digest = [0; 32];
+                    if alternate && offset == 3 {
+                        row.body = Some(other.clone().into());
+                    }
+                    if alternate && offset == 4 {
+                        row.previous = Some(other.clone().into());
+                    }
+                }
+                journal.append(&row, false)?;
+                if offset == 1 || offset == 4 {
+                    journal.checkpoint()?;
+                }
+            }
+            drop(journal);
+            assert_eq!(open(&path).written(), 4);
+            Ok(path)
+        };
+        let a = build("a", false)?;
+        let b = build("b", true)?;
+        let saved = fs::read(a.join(SECOND))?;
+        // Entire valid stream, same descriptor and offsets, different
+        // producer digest or retained tombstone preimage.
+        fs::copy(b.join(SECOND), a.join(SECOND))?;
+        let mut active = fs::read(a.join(ACTIVE))?;
+        active.extend_from_slice(b"VNR");
+        fs::write(a.join(ACTIVE), active)?;
+        refuse_without_repair(&a);
+        fs::remove_file(a.join("state-00000000000000000001.cut"))?;
+        refuse_without_repair(&a);
+        fs::write(a.join(SECOND), saved)?;
+        // Even without the older cut, the current cut still suffices when
+        // its visible rows agree with the entire surviving WAL interval.
+        let restored = open(&a);
+        assert_eq!(restored.written(), 4);
+        assert_eq!(fs::metadata(a.join(ACTIVE))?.len(), 68);
+    }
+    Ok(())
+}
+
 #[test]
 fn paged_exit_replay_rotation_checkpoint_and_cursor_expiry() -> io::Result<()> {
     let dir = TempDir::new()?;
@@ -706,6 +838,20 @@ fn checksum_valid_incompatible_or_unlinked_records_are_refused() -> io::Result<(
     open(path).checkpoint()?;
     let cut = path.join("state-00000000000000000002.cut");
     let mut data = fs::read(&cut)?;
+    // An unsupported auxiliary tag, revision or mandatory flag cannot be
+    // bypassed by falling back to the older cut plus the WAL.
+    for index in 0..4 {
+        let mut future = data.clone();
+        future[start + 12 + 116 + 6 + index] ^= 2;
+        let crc = crc32c::crc32c(&future[start..end]);
+        future[end..].copy_from_slice(&crc.to_le_bytes());
+        fs::write(&cut, &future)?;
+        assert_eq!(
+            NativeJournal::open(path, ID, false).unwrap_err().kind(),
+            ErrorKind::Unsupported
+        );
+        assert_eq!(fs::read(&cut)?, future);
+    }
     data[4] ^= 1;
     let crc = crc32c::crc32c(&data[..64]);
     data[64..68].copy_from_slice(&crc.to_le_bytes());

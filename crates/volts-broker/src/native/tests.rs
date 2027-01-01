@@ -155,3 +155,48 @@ async fn projection_reuse_is_bounded_and_revision_and_shape_specific() {
     assert!(cache.bytes <= 1 << 20);
     assert_eq!(cache.entries.len(), 256);
 }
+
+#[tokio::test]
+async fn quoted_numeric_predicates_match_json_text_while_typed_predicates_order_exactly() {
+    let topic = topic();
+    let layout = &topic.layout;
+    let mut data: Value =
+        serde_json::from_str(include_str!("../../../../spec/sbe/v1/quote.json")).unwrap();
+    data["size"] = json!(u64::MAX.to_string());
+    data["eventTime"] = json!(i64::MIN.to_string());
+    for price in ["10.0000", "-0.0001", "0.0000", "99999999999999.9999"] {
+        data["price"] = json!(price);
+        for codec in [Codec::Sbe, Codec::Protobuf] {
+            let bytes = layout.from_json(codec, "ACME", &data).unwrap();
+            let row = layout.decode(codec, &bytes).unwrap();
+            for text in [
+                "/price > '9.0000'",
+                "/price < '-1.0000'",
+                "/price = '10'",
+                "/price IN ('10.0000', '000')",
+                "/price >= '0.0000'",
+                "/size < '9'",
+                "/eventTime <= '-9223372036854775808'",
+            ] {
+                let expected =
+                    volts_model::eval_expr(&volts_model::parse_expr(text).unwrap(), &data)
+                        .is_true();
+                let plan = Plan::bind(layout, Some(&json!(text)), None).unwrap();
+                assert_eq!(
+                    plan.matches(&row),
+                    expected,
+                    "{text} on {price} with {codec:?}"
+                );
+            }
+            let typed = json!({"v":1,"op":"gt","field":"/price","value":{"type":"decimal","value":"9.0000"}});
+            let greater = Plan::bind(layout, Some(&typed), None).unwrap();
+            assert_eq!(
+                greater.matches(&row),
+                matches!(price, "10.0000" | "99999999999999.9999")
+            );
+            let canonical = Plan::bind(layout, Some(&json!("/price = '10.0000'")), None).unwrap();
+            assert!(canonical.equality().is_some());
+            assert_eq!(canonical.matches(&row), price == "10.0000");
+        }
+    }
+}

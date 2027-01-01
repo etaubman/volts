@@ -40,11 +40,11 @@ struct Prior {
 }
 
 impl History {
-    fn check(&mut self, row: NativeRecord, sparse: bool) -> io::Result<()> {
+    fn check(&mut self, row: NativeRecord, sparse_through: u64) -> io::Result<()> {
         let previous = self.0.get(&row.key);
         let version = previous.map_or(0, |r| r.version);
         if row.previous_version < version
-            || (!sparse && row.previous_version != version)
+            || (row.previous_version > sparse_through && row.previous_version != version)
             || (row.previous_version == version
                 && previous.and_then(|r| r.body.as_deref()) != row.previous.as_deref())
         {
@@ -184,20 +184,7 @@ impl NativeJournal {
             _lock: lock,
             _root: root_lock,
         };
-        // Only fall back when the previous cut and its entire WAL suffix
-        // validate. The floor is published before any old segment is retired.
-        let mut history = History::default();
-        if let Err(error) = journal.read_cut(head, |row| history.check(row, true)) {
-            if !matches!(
-                error.kind(),
-                io::ErrorKind::NotFound | io::ErrorKind::UnexpectedEof | io::ErrorKind::InvalidData
-            ) {
-                return Err(error);
-            }
-            history = History::default();
-            journal.read_cut(floor, |row| history.check(row, true))?;
-            journal.checkpoint_cut = floor;
-        }
+        let mut recovery = journal.recovery_base()?;
         let mut starts = Vec::new();
         for entry in dir.read_dir()? {
             let name = entry?.file_name();
@@ -213,12 +200,13 @@ impl NativeJournal {
         starts.sort_unstable();
         let &last = starts.last().ok_or_else(|| invalid("missing native WAL"))?;
         for start in starts {
-            let segment = journal.inspect(start, start == last, &mut history)?;
+            let segment = journal.inspect(start, start == last, &mut recovery)?;
             journal.segments.insert(start, segment);
         }
         if journal.written < synced {
             return Err(invalid("missing durable native records"));
         }
+        journal.verify_overlap(recovery)?;
         if !read_only {
             let file = active_file(&dir.join(wal_name(last)))?;
             let end = journal.segments[&last].len;
@@ -232,7 +220,12 @@ impl NativeJournal {
         Ok(journal)
     }
 
-    fn inspect(&mut self, first: u64, active: bool, history: &mut History) -> io::Result<Segment> {
+    fn inspect(
+        &mut self,
+        first: u64,
+        active: bool,
+        recovery: &mut checkpoint::Recovery,
+    ) -> io::Result<Segment> {
         if self.written.checked_add(1) != Some(first) {
             return Err(invalid("native WAL segment gap"));
         }
@@ -252,16 +245,26 @@ impl NativeJournal {
                     segment.positions.push(segment.len);
                     segment.len += record.encoded_len() as u64;
                     self.written = record.offset;
-                    if record.offset > self.checkpoint_cut {
-                        history.check(record, false)?;
-                    }
+                    recovery.accept(self, record)?;
                 }
                 Err(e)
                     if active
                         && self.written >= self.synced
                         && e.kind() == io::ErrorKind::UnexpectedEof =>
                 {
-                    break
+                    let next = self
+                        .written
+                        .checked_add(1)
+                        .ok_or_else(|| invalid("native offset exhausted"))?;
+                    input.seek(SeekFrom::Start(segment.len))?;
+                    NativeRecord::check_tail(
+                        &mut input,
+                        len - segment.len,
+                        &self.id,
+                        next,
+                        &recovery.history,
+                    )?;
+                    break;
                 }
                 Err(e) => return Err(e),
             }

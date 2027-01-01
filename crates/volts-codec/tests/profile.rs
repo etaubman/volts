@@ -39,6 +39,7 @@ fn stable_profile_and_independent_reference_vectors() {
         durable.fingerprint(),
         "fb8ca7f83dd3c1358c75490fa11cfd94369910091c24ebe8d511aa2d87c6af6d"
     );
+    assert_eq!(durable.proto().unwrap(), d.proto().unwrap());
     let document: Value = serde_json::from_slice(JSON).unwrap();
     for (codec, bytes) in [(Sbe, SBE), (Protobuf, PROTO)] {
         let v = d.decode(codec, bytes).unwrap();
@@ -512,4 +513,37 @@ fn supplied_bid_ask_layout_matches_upstream_bytes_and_reserves_null_time() {
         assert!(layout.from_json(codec, "AAPL", &logical).is_err());
         assert!(layout.decode(codec, &data).is_err());
     }
+}
+
+#[test]
+fn protobuf_packages_isolate_same_named_messages_and_generations() {
+    let manifest = Arc::new(
+        Compiled::parse(include_bytes!(
+            "../../../spec/sbe/v1/provisional/quote.yaml"
+        ))
+        .unwrap(),
+    );
+    let mut sidecar: Value =
+        serde_json::from_slice(include_bytes!("../../../spec/sbe/v1/aapl.layout.json")).unwrap();
+    let pilot = Layout::compile(manifest.clone(), sidecar.to_string().as_bytes()).unwrap();
+    sidecar["generation"] = json!(2);
+    let next = Layout::compile(manifest, sidecar.to_string().as_bytes()).unwrap();
+    let source = pilot.proto().unwrap();
+    assert!(source.contains(&format!(
+        "package org.volts.protobuf.layout_{};",
+        pilot.fingerprint()
+    )));
+    assert!(source.contains("message Quote {"));
+    assert!(source.contains("required sfixed64 bid = 2; // Scale 6"));
+    assert_ne!(source, next.proto().unwrap());
+    assert!(layout()
+        .proto()
+        .unwrap()
+        .contains("package org.volts.protobuf;"));
+    let body = include_bytes!("../../../spec/sbe/v1/provisional/quote.sbe");
+    let pb = pilot.decode(Sbe, body).unwrap().encode(Protobuf).unwrap();
+    assert_eq!(
+        next.decode(Protobuf, &pb).unwrap().encode(Sbe).unwrap(),
+        body
+    );
 }

@@ -20,9 +20,16 @@ import volts.wire.NativeWire.Floor;
 final class NativeSessionTest {
     private static final String PROTOCOL = "flux.sbe.v1";
     private static final String WELCOME = """
-            {"op":"WELCOME","rid":"hello","native":{"protocol":"flux.sbe.v1","version":1},
+            {"op":"WELCOME","rid":"hello","version":1,"native":{"protocol":"flux.sbe.v1","version":1},
              "limits":{"maxFrameBytes":1048576,"maxPayloadBytes":262144}}
             """;
+    private static final String FIXED_DOWNGRADE = """
+            {"op":"WELCOME","rid":"hello","version":1,"limits":{"maxFrameBytes":4096,"maxPayloadBytes":1024},
+             "extensions":{"sbe_fixed_v1":{"version":1,"headerLength":8,"byteOrder":"littleEndian",
+             "limits":{"maxFrameBytes":4096,"maxPayloadBytes":1024},"operations":["BIND","PUBLISH"]},
+             "strict_receipt":{"version":2,"floor":"DURABLE"}}}
+            """;
+    private static final String MAX_UNSIGNED = "18446744073709551615";
     private static final String BOUND = """
             {"op":"BOUND","rid":"bind","topic":"quotes","fingerprint":"hash","generation":1,
              "topicHandle":7,"journaled":true}
@@ -50,17 +57,57 @@ final class NativeSessionTest {
     static void run() throws Exception {
         exchange(PROTOCOL, false, null,
                 url -> fails(IOException.class, () -> settings(url).publisher(Floor.DURABLE)));
-        exchange(PROTOCOL, true, (socket, out) -> {
+        for (String bad : new String[]{WELCOME.replace("flux.sbe.v1", "flux.protobuf.v1"),
+                WELCOME.replace("\"version\":1,", "\"version\":2,"),
+                WELCOME.replace("\"version\":1}", "\"version\":2,\"version\":1}")}) {
+            exchange(PROTOCOL, true, (socket, out) -> {
+                readControl(socket);
+                send(out, 0x81, bad);
+                assert socket.getInputStream().read() == -1; // no bind
+            }, url -> fails(IOException.class, () -> settings(url).publisher(Floor.DURABLE)));
+        }
+        exchange("volts.sbe.v1", true, (socket, out) -> {
             readControl(socket);
-            send(out, 0x81, WELCOME.replace("flux.sbe.v1", "flux.protobuf.v1"));
-        }, url -> fails(IOException.class, () -> settings(url).publisher(Floor.DURABLE)));
-        for (String bad : new String[]{BOUND.replace("hash", "other"), BOUND.replace("true", "false")}) {
+            send(out, 0x81, FIXED_DOWNGRADE);
+            assert socket.getInputStream().read() == -1;
+        }, url -> fails(IOException.class, () -> NativeSession.fixedSbe(url, "quotes", 1, "hash",
+                new NativeSession.FixedLayout("manifest", 42, 1, 1, 41), "desk").publisher(Floor.DURABLE)));
+        for (String bad : new String[]{BOUND.replace("hash", "other"), BOUND.replace("true", "false"),
+                BOUND.replace("generation\":1", "generation\":1.25"),
+                BOUND.replace("generation\":1", "generation\":18446744073709551617")}) {
             exchange(PROTOCOL, true, (socket, out) -> bind(socket, out, "publish", bad),
                     url -> fails(IOException.class, () -> settings(url).publisher(Floor.DURABLE)));
         }
 
+        exchange(PROTOCOL, true, (socket, out) -> {
+            readControl(socket);
+            send(out, 0x81, WELCOME);
+            var generation = readControl(socket).getAsJsonPrimitive("generation");
+            assert generation.isNumber() && generation.getAsString().equals(MAX_UNSIGNED);
+            send(out, 0x81, BOUND.replace("generation\":1", "generation\":" + MAX_UNSIGNED));
+            readControl(socket);
+            send(out, 0x81, """
+                    {"op":"ACCEPTED","rid":"sub","sid":"s","subHandle":19,"epoch":18446744073709551615}
+                    """);
+            send(out, 0x81, """
+                    {"op":"REPLAY_BEGIN","sid":"s","epoch":18446744073709551615,"cut":"18446744073709551615"}
+                    """);
+        }, url -> {
+            var session = new NativeSession(url, NativeSession.Profile.SBE, "quotes", -1, "hash", "desk");
+            try (var sub = session.subscriber(-2L, null)) {
+                assert sub.receive().equals(new NativeSession.Boundary(true, -1));
+            }
+        });
+
         byte[] body = Files.readAllBytes(Path.of("spec/sbe/v1/quote.sbe"));
         for (String ack : new String[]{ACK, ACK.replace("DURABLE", "WRITTEN"),
+                ACK.replace("\"" + MAX_UNSIGNED + "\"", MAX_UNSIGNED),
+                ACK.replace("DURABLE", "WRITTEN\",\"achieved\":\"DURABLE"),
+                ACK.replace("\"level\"", "\"x\":" + "[".repeat(32) + "1" + "]".repeat(32) + ",\"level\""),
+                ACK + "{}",
+                "{\"op\":\"ERROR\",\"rid\":\"1\",\"code\":\"BUSY\",\"retryable\":\"true\"}",
+                "{\"op\":\"ERROR\",\"rid\":\"1\",\"code\":\"BUSY\"}",
+                "{\"op\":\"ERROR\",\"rid\":\"1\",\"code\":\"\",\"retryable\":false}",
                 ACK.replace("\"1\"", "\"2\""), ACK.replace("true", "\"true\"")}) {
             exchange(PROTOCOL, true, (socket, out) -> {
                 bind(socket, out, "publish", BOUND);

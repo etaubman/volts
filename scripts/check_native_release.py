@@ -2,6 +2,7 @@
 """Audit the supplied S15 standalone evidence plan. Deployment needs human review."""
 import argparse
 import csv
+from collections import Counter
 import hashlib
 import json
 from pathlib import Path
@@ -99,6 +100,94 @@ def exact(arm, field, expected):
     require(isinstance(counts, list) and [count(n) for n in counts] == expected, f"wrong {field} denominator")
 
 
+def check_idle(proof, metrics, codec, n, fingerprint):
+    """Bind counters alone do not establish that the negotiated sessions stayed connected."""
+    protocol = f"flux.{codec}.v1"
+    require(count(proof["brokerPid"], 1) == count(metrics["brokerPid"], 1), "different broker")
+    require(proof["protocol"] == protocol, "wrong codec")
+    bindings = proof["bindings"]
+    require(isinstance(bindings, list) and len(bindings) == n, "missing idle handles")
+    sessions = set()
+    for evidence in bindings:
+        sid, handle = evidence["session"], evidence["bound"]
+        require(isinstance(sid, str) and sid and sid not in sessions, "missing or repeated session")
+        sessions.add(sid)
+        require(evidence["principal"] == "idle" and evidence["protocol"] == protocol, "authentication or profile")
+        require(handle["op"] == "BOUND" and handle["topic"] == "quotes" and handle["journaled"] is False
+                and count(handle["generation"]) == 1 and handle["fingerprint"] == fingerprint
+                and count(handle["topicHandle"], 1) <= 2**32-1, "wrong idle binding")
+    require(proof["confirmed"] == [row["session"] for row in bindings], "idle session lost")
+    for sample in ("before", "after"):
+        registry, topic = proof[sample]["registry"], proof[sample]["topic"]
+        require(registry["allowBinds"] is True and registry["protobuf"] is True
+                and count(registry["layouts"]) == 1 and count(registry["binds"]) == n,
+                "registry off or unexpected bind count")
+        for key in ("bindDenied", "bindMismatch", "otherBindErrors", "invalidatedHandles",
+                    "invalidBinaryFrames", "invalidBinaryRecords"):
+            require(count(registry[key]) == 0, key)
+        require(topic["fingerprint"] == fingerprint and count(topic["generation"]) == 1, "wrong idle layout")
+        for key in ("committedOffset", "sbeInputs", "protobufInputs", "jsonInputs", "liveRows", "replayRows"):
+            require(count(topic[key]) == 0, "activity on idle topic")
+
+
+def digest_field(value):
+    require(isinstance(value, str) and re.fullmatch("[0-9a-f]{64}", value), "invalid ledger digest")
+    return value
+
+
+def desk_evidence(row, users, *, paint=False):
+    """Reconcile each eligible reader before computing nearest-rank freshness."""
+    require(isinstance(row["trialId"], str) and row["trialId"].strip(), "missing desk trial")
+    require(isinstance(row["userEvidence"], list) and len(row["userEvidence"]) == users,
+            "missing desk user evidence")
+    timeline = digest_field(row["timelineSha256"])
+    cohort, histogram = {}, Counter()
+    for item in row["userEvidence"]:
+        user = item["userId"]
+        require(isinstance(user, str) and user.strip() and user not in cohort, "missing or duplicate user")
+        if paint:
+            require(item["confirmedPaint"] is True, "paint not confirmed for user")
+            cohort[user] = ()
+        else:
+            n = count(item["eligible"])
+            expected = digest_field(item["expectedProtectedSha256"])
+            window = digest_field(item["expectedWindowSha256"])
+            require(count(item["delivered"]) == n and item["deliveredProtectedSha256"] == expected
+                    and item["observedWindowSha256"] == window and count(item["unauthorized"]) == 0,
+                    "protected delivery or window mismatch")
+            cohort[user] = (n, expected, window)
+        # Each bin counts one or more 250 ms display intervals, including quiet
+        # intervals. Churn arms evaluate their measured steady subset separately.
+        require(isinstance(item["ageUs"], list) and item["ageUs"], "empty freshness histogram")
+        last, observed = -1, 0
+        for age, number in item["ageUs"]:
+            require(count(age) > last, "unsorted or duplicate freshness bin")
+            histogram[age] += count(number, 1)
+            observed += number
+            last = age
+        require(observed == count(item["intervals"], 1) and count(item["missing"]) == 0,
+                "missing freshness samples")
+        full = count(row["seconds"], 300) * 4
+        if paint or row["variant"] == "steady":
+            require(observed == full, "incomplete steady sampling")
+        else:
+            require(observed <= full, "excess churn samples")
+    total = sum(histogram.values())
+    rank = (total * 99 + 99) // 100
+    for age, number in sorted(histogram.items()):
+        rank -= number
+        if rank <= 0:
+            break
+    require(age == count(row["renderP99Us" if paint else "modelP99Us"]) <= 500000,
+            "incorrect or slow measured freshness")
+    if paint:
+        require(total == row["timings"], "wrong paint timing denominator")
+    else:
+        require(sum(values[0] for values in cohort.values()) == row["expectedProtected"],
+                "user totals disagree with protected denominator")
+    return timeline, tuple(sorted(cohort.items()))
+
+
 def audit_arm(arm, spec):
     """Return the equal-work unit for a paired comparison."""
     if spec is None:  # E05 codec CPU target, independent of the N1 product result
@@ -119,7 +208,10 @@ def audit_arm(arm, spec):
     binary = {"base": "baseBroker", "excluded": "excludedBroker"}.get(role, "broker")
     require(arm["role"] == role and arm["binary"] == binary, "wrong comparison arm or binary")
     if comparison == "J2":
-        require((count(arm["idleBindings"]) > 0) == candidate, "missing negotiated idle contrast")
+        n = count(arm["idleBindings"])
+        require((n > 0) == candidate, "missing negotiated idle contrast")
+        require(arm["idleCodec"] in ("sbe", "protobuf"), "wrong idle profile")
+        check_idle(arm["idleProof"], arm, arm["idleCodec"], n, digest_field(arm["idleFingerprint"]))
     if role == "native-sbe" or (role == "mixed" and case == "0"):
         require(count(arm["jsonBusinessDecodes"]) == 0, "native JSON materialization")
     if comparison == "U1":
@@ -131,7 +223,7 @@ def audit_arm(arm, spec):
                 and arm["windowsExact"] is True and arm["staleIndicator"] is True
                 and count(arm["modelP99Us"], 1) <= 500000 and arm["boundedQueues"] is True,
                 "protected delivery, window, queue or model freshness")
-        return arm["seconds"]
+        return arm["seconds"], desk_evidence(arm, readers)
     if case == "replay" and not name.startswith("SBE-stress-"):
         require(count(arm["endMarkers"]) == 5, "missing replay end")
         count(arm["elapsedNs"], 1)
@@ -153,11 +245,14 @@ def audit_arm(arm, spec):
         expected = arm["eligible"]
         require(isinstance(expected, list) and len(expected) == readers and arm["reconciled"] is True
                 and count(arm["outstanding"]) == 0, "incomplete stress oracle")
+        expected = [count(value) for value in expected]
         count(arm["rssPeak"], 1)
         count(arm["worstP99Ns"])
         count(arm["drainNs"])
+        if case in ("tls", "keys") or (case == "filter" and arm["variant"] == "100"):
+            require(expected == [n] * readers, "incomplete all-events stress oracle")
         if case == "pressure":
-            require(expected.count(n) >= 9 and arm["blockedReaders"] == 1, "healthy reader loss")
+            require(expected.count(n) >= readers - 1 and count(arm["blockedReaders"]) == 1, "healthy reader loss")
         if case == "filter":
             require(count(arm["selectivityPercent"]) == int(arm["variant"]), "wrong filter workload")
             if arm["variant"] == "0":
@@ -169,7 +264,9 @@ def audit_arm(arm, spec):
         if case == "keys":
             require(count(arm["keys"]) == int(arm["variant"].split("-")[1]), "wrong key workload")
         exact(arm, "delivered", expected)
-        return n
+        # Filters, revocation and replay can legitimately change eligibility.
+        # A pair must still exercise the same oracle at each reader position.
+        return n, floor, tuple(expected)
     exact(arm, "delivered", [n] * readers)
     require(count(arm["seconds"]) >= 30 and count(arm["warmupSeconds"]) >= 30, "short timed arm")
     if case in ("p1", "p10") or name.startswith("SBE-scale-"):
@@ -179,7 +276,7 @@ def audit_arm(arm, spec):
         require(len(late) == readers and all(count(x) <= n // 100 for x in late)
                 and max(count(arm["pooledP99Ns"], 1), count(arm["worstP99Ns"], 1)) <= 400000,
                 "paced p99 or exact late count")
-        count(arm["worstP999Ns"], 1)
+        require(count(arm["worstP999Ns"], 1) >= arm["worstP99Ns"], "p99.9 below p99")
     if comparison in ("M1", "N2"):
         if comparison == "M1":
             json_readers = int(case) // 10 if candidate else 0
@@ -191,6 +288,8 @@ def audit_arm(arm, spec):
         count(arm["cacheHits"])
         count(arm["cpuNs"], 1)
         count(arm["worstP99Ns"], 1)
+        # Mixed-reader and bridge costs use equal traces at the same requested floor.
+        return arm["seconds"], floor, n
     # Unpaced throughput pairs can legitimately achieve different counts.
     return arm["seconds"]
 
@@ -208,6 +307,10 @@ def audit_pairs(name, row, spec):
     pairs = row["pairs"]
     require(len(pairs) == row["planned"] and row["noiseAccepted"] is True, "missing pairs or noisy control")
     count(row["seed"])
+    if spec and spec["comparison"] == "J2":
+        identities = {(a["idleCodec"], a["idleFingerprint"]) for p in pairs for a in p["arms"]}
+        populations = {a["idleBindings"] for p in pairs for a in p["arms"] if a["arm"] == "B"}
+        require(len(identities) == len(populations) == 1, "changing idle contrast")
     for variant in variants(name):
         group = [p for p in pairs if p["variant"] == variant]
         required = 1 if name.startswith("SBE-desk-") else 5
@@ -274,6 +377,7 @@ def validate_report(name, row, spec=None):
         require(count(row["renderedUsers"]) == 500 and row["confirmedPaint"] is True
                 and count(row["timings"]) == total >= 500 and row["fullRate"] is True
                 and count(row["renderP99Us"], 1) <= 500000, "partial or slow render evidence")
+        desk_evidence(row, 500, paint=True)
     elif name == "SBE-soak":
         require(count(row["seconds"]) >= 86400 and count(row["minuteSamples"]) >= 1440
                 and count(row["hourHistograms"]) >= 24 and isinstance(row["mix"], str) and row["mix"].strip()
@@ -317,6 +421,7 @@ def check(path):
     if set(packet.get("reports", {})) - {n for ns in agenda.values() for n in ns}:
         errors["matrix"].append("unexpected reports outside the frozen plan")
     complete = []
+    desk_candidates, render = {}, None
     for area, names in agenda.items():
         for name in names:
             try:
@@ -325,10 +430,24 @@ def check(path):
                         and report["artifacts"] == pinned, "wrong gate, revision or artifact set")
                 validate_report(name, report, definitions.get(name))
                 checked_file(root, report["raw"])
+                if name == "browser-render":
+                    render = report
+                if name == "SBE-desk-500":
+                    for pair in report["pairs"]:
+                        for arm in pair["arms"]:
+                            if arm["arm"] == "B" and arm["variant"] == "steady":
+                                require(arm["trialId"] not in desk_candidates, "reused desk trial identifier")
+                                desk_candidates[arm["trialId"]] = arm
                 if name in definitions:
                     complete.append(name)
             except (OSError, KeyError, ValueError, TypeError, IndexError, OverflowError) as error:
                 errors[area].append(f"{name}: {error}")
+    if render:
+        candidate = desk_candidates.get(render["trialId"])
+        if (not candidate or render["timelineSha256"] != candidate["timelineSha256"]
+                or render["seconds"] != candidate["seconds"]
+                or {r["userId"] for r in render["userEvidence"]} != {r["userId"] for r in candidate["userEvidence"]}):
+            errors["desk"].append("browser-render: no matching steady 500-user candidate trial")
     standalone = not any(v for k, v in errors.items() if k != "desk")
     return {"matrix": {"planned": len(definitions), "complete": len(complete),
                        "pending": sorted(set(definitions) - set(complete))},

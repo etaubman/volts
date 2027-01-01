@@ -4579,13 +4579,9 @@ impl Session {
         let frame_bytes = text.len();
         self.turn.bytes += frame_bytes;
         #[cfg(feature = "native-codecs")]
-        if self.active && !self.state.topics.native.topics.is_empty() {
-            if let Ok(raw) = volts_protocol::decode_frame(&self.state.limits, text.as_bytes()) {
-                if self.native_handles(&raw) {
-                    self.flush_publish_barrier().await;
-                    self.native_control(raw).await;
-                    return Flow::Continue;
-                }
+        if !self.state.topics.native.topics.is_empty() {
+            if let Some(flow) = self.native_text(text.as_str()).await {
+                return flow;
             }
         }
         if self.active && (text.contains("independentTopics") || text.contains("\"delivery\"")) {

@@ -11,6 +11,34 @@ from check_native_release import ROLES, check, matrix, template, validate_report
 PLAN = matrix()
 
 
+def idle_proof(n):
+    profile = "flux.sbe.v1"
+    sample = dict(registry=dict(allowBinds=True, protobuf=True, layouts=1, binds=n, bindDenied=0,
+                  bindMismatch=0, otherBindErrors=0, invalidatedHandles=0, invalidBinaryFrames=0,
+                  invalidBinaryRecords=0), topic=dict(fingerprint="a"*64, generation=1,
+                  committedOffset=0, sbeInputs=0, protobufInputs=0, jsonInputs=0, liveRows=0, replayRows=0))
+    ids = [f"session-{i}" for i in range(n)]
+    bindings = [dict(session=sid, protocol=profile, principal="idle",
+                bound=dict(op="BOUND", topic="quotes", journaled=False, generation=1,
+                           fingerprint="a"*64, topicHandle=i+1)) for i, sid in enumerate(ids)]
+    return dict(protocol=profile, brokerPid=100, before=sample, after=sample, bindings=bindings, confirmed=ids)
+
+
+def desk_users(n, *, paint=False):
+    samples = []
+    for i in range(n):
+        entry = dict(userId=f"user-{i}", ageUs=[[10000, 1187], [500000, 1], [710000, 12]],
+                     intervals=1200, missing=0)
+        if paint:
+            entry.update(confirmedPaint=True)
+        else:
+            entry.update(eligible=500000 // n, delivered=500000 // n, unauthorized=0,
+                         expectedProtectedSha256="a"*64, deliveredProtectedSha256="a"*64,
+                         expectedWindowSha256="b"*64, observedWindowSha256="b"*64)
+        samples.append(entry)
+    return samples
+
+
 def arm(name, variant, label):
     spec = PLAN.get(name, {})
     case = name.split("-")[-1]
@@ -31,8 +59,14 @@ def arm(name, variant, label):
     json_readers = 10 if role in ("native-json", "sbe-to-json") else 0
     if role == "mixed":
         json_readers = int(case) // 10
+    evidence = {}
+    if comparison == "U1":
+        evidence = dict(userEvidence=desk_users(readers), timelineSha256="c"*64, trialId=f"{name}-{variant}-{label}")
+    if comparison == "J2":
+        evidence = dict(brokerPid=100, idleCodec="sbe", idleFingerprint="a"*64,
+                        idleProof=idle_proof(int(role == "bound-idle")))
     return {
-        "arm": label, "environment": "test-only", "role": role, "variant": variant, "auditExact": True,
+        **evidence, "arm": label, "environment": "test-only", "role": role, "variant": variant, "auditExact": True,
         "binary": {"base": "baseBroker", "excluded": "excludedBroker"}.get(role, "broker"),
         "scheduled": n, "acked": n, "accepted": n, "delivered": delivered.copy(), "eligible": delivered,
         "requested": floor, "achieved": floor, "floorErrors": 0, "negotiated": floor, "recovered": True,
@@ -58,7 +92,9 @@ def report(name):
     row = {"planned": 1, "observed": 1, "status": "pass", "invalid": [],
            "command": "test-only", "environment": "test-only", "signedOffBy": "test-only"}
     if name == "browser-render":
-        row.update(planned=500, observed=500, timings=500, renderedUsers=500,
+        row.update(planned=600000, observed=600000, timings=600000, renderedUsers=500,
+                   userEvidence=desk_users(500, paint=True), timelineSha256="c"*64,
+                   seconds=300, trialId="SBE-desk-500-steady-B",
                    fullRate=True, confirmedPaint=True, renderP99Us=500000)
     elif name == "SBE-soak":
         row.update(seconds=86400, minuteSamples=1440, hourHistograms=24, mix="test-only", stableRate=10,
@@ -104,7 +140,8 @@ class Checklist(unittest.TestCase):
                       {"syncedThrough": 1}, {"environment": "other host"}, {"arm": "A"}, {"invalid": ["duplicate"]},
                       {"floorErrors": 1}, {"recovered": False}, {"auditExact": False})
         self.bad_arms("SBE-J1-v1", {"seconds": 29}, {"binary": "excludedBroker"})
-        self.bad_arms("SBE-J2-v1", {"idleBindings": 0})
+        self.bad_arms("SBE-J2-v1", {"idleBindings": 0}, {"idleProof": idle_proof(0)},
+                      {"idleCodec": "protobuf"}, {"brokerPid": 101})
         self.bad_arms("SBE-J0-replay", {"passes": [5000] * 4}, {"endMarkers": 4}, {"elapsedNs": 11000000})
         # Memory replay has neither a scheduled publish count nor a new ACK.
         trial = report("SBE-J0-replay")
@@ -138,6 +175,54 @@ class Checklist(unittest.TestCase):
         pairs = trial["pairs"][:6]
         self.bad_rows("SBE-stress-keys", {"pairs": pairs, "planned": 6, "observed": 6})
 
+    def test_stress_oracles_match_per_reader(self):
+        for name in ("SBE-stress-tls", "SBE-stress-keys", "SBE-stress-filter"):
+            trial = report(name)
+            # Even matching arms cannot silently drop all but one eligible event.
+            for pair in trial["pairs"]:
+                if name.endswith("filter") and pair["variant"] != "100":
+                    continue
+                for a in pair["arms"]:
+                    a.update(eligible=[1] * 10, delivered=[1] * 10)
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "all-events"):
+                validate_report(name, trial, PLAN[name])
+
+        for name in ("SBE-stress-filter", "SBE-stress-churn", "SBE-stress-pressure"):
+            trial = report(name)
+            pair = next(pair for pair in trial["pairs"] if pair["arms"][1]["arm"] == "B"
+                        and (not name.endswith("filter") or pair["variant"] == "50"))
+            for a in pair["arms"]:
+                a["eligible"][0] = a["delivered"][0] = 0
+            # A reader may have zero eligible events. The oracle must still
+            # distinguish a different reader losing the same number of events.
+            validate_report(name, trial, PLAN[name])
+            candidate = pair["arms"][1]
+            for key in ("eligible", "delivered"):
+                candidate[key].reverse()
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "unmatched duration or work"):
+                validate_report(name, trial, PLAN[name])
+        all_revoked = report("SBE-stress-churn")
+        for pair in all_revoked["pairs"]:
+            for a in pair["arms"]:
+                a.update(eligible=[0] * 10, delivered=[0] * 10)
+        validate_report("SBE-stress-churn", all_revoked, PLAN["SBE-stress-churn"])
+
+    def test_mixed_and_bridge_require_equal_trace_and_floor(self):
+        for name in ("SBE-mix-50", "SBE-bridge-JSON", "SBE-bridge-SBE"):
+            self.bad_arms(name, {"scheduled": 1, "accepted": 1, "acked": 1, "delivered": [1] * 10},
+                          {"requested": "WRITTEN", "achieved": "WRITTEN"})
+            # A higher achieved level still satisfies the original requested floor.
+            trial = report(name)
+            trial["pairs"][1]["arms"][1]["achieved"] = "WRITTEN"
+            validate_report(name, trial, PLAN[name])
+
+    def test_paced_quantiles_are_monotonic(self):
+        for name in ("SBE-J0-p1", "SBE-N1-p10", "SBE-scale-16"):
+            self.bad_arms(name, {"worstP999Ns": 399999})
+            trial = report(name)
+            trial["pairs"][1]["arms"][1]["worstP999Ns"] = 400000
+            validate_report(name, trial, PLAN[name])
+
     def test_soak_and_desk(self):
         self.bad_rows("SBE-soak", {"seconds": 86399}, {"hourlyPeaks": 23}, {"injections": {}},
                       {"ledgerRecovered": False}, {"unexplainedGrowth": True}, {"minuteSamples": 1439})
@@ -146,6 +231,29 @@ class Checklist(unittest.TestCase):
                       {"renderedUsers": 499}, {"renderP99Us": 500001})
         self.bad_arms("SBE-desk-25", {"authenticatedSockets": 24}, {"users": 500}, {"market": 14999999},
                       {"staleIndicator": False}, {"deliveredProtected": 1}, {"modelP99Us": 500001})
+
+    def test_desk_per_user_evidence(self):
+        for field, replacement in [
+            ("delivered", 19999), ("unauthorized", 1), ("missing", 1), ("userId", "user-1"),
+            ("observedWindowSha256", "3" * 64), ("deliveredProtectedSha256", "4" * 64),
+            ("ageUs", [[500001, 1200]]), ("ageUs", [[250000, 1199]]),
+        ]:
+            trial = report("SBE-desk-25")
+            users = trial["pairs"][1]["arms"][1]["userEvidence"]
+            users[0][field] = replacement
+            if field == "delivered":
+                users[1]["delivered"] += 1  # unchanged aggregate
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                validate_report("SBE-desk-25", trial, PLAN["SBE-desk-25"])
+        self.bad_arms("SBE-desk-25", {"timelineSha256": "0"*64})
+        rendered = report("browser-render")
+        rendered["userEvidence"][120]["confirmedPaint"] = False
+        with self.assertRaises(ValueError):
+            validate_report("browser-render", rendered)
+        rendered = report("browser-render")
+        rendered["userEvidence"][20]["ageUs"] = [[1, 1187], [500001, 13]]
+        with self.assertRaises(ValueError):
+            validate_report("browser-render", rendered)
 
     def test_packet_artifact_and_desk_boundaries(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -174,6 +282,16 @@ class Checklist(unittest.TestCase):
             self.assertTrue(complete["deskReadyForReview"], complete["blockers"])
             self.assertEqual(complete["matrix"]["complete"], 76)
             self.assertFalse(complete["productionApproved"])
+            browser = json.loads((root / "browser-render").read_text())
+            original = browser["trialId"]
+            browser["trialId"] = "unrelated-recording"
+            packet["reports"]["browser-render"] = save("browser-render", browser)
+            save("checklist", packet)
+            self.assertFalse(inspect()["deskReadyForReview"])
+            self.assertTrue(inspect()["standaloneReadyForReview"])
+            browser["trialId"] = original
+            packet["reports"]["browser-render"] = save("browser-render", browser)
+            save("checklist", packet)
             (root / "SBE-desk-500.log").unlink()
             self.assertTrue(inspect()["standaloneReadyForReview"])
             self.assertFalse(inspect()["deskReadyForReview"])

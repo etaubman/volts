@@ -8,6 +8,9 @@
 use crate::binary::{split_frame, walk_extensions, write_header};
 use crate::{BinaryError, CommandCode, FrameHeader};
 
+mod control;
+pub use control::parse_control;
+
 pub const SBE_SUBPROTOCOL: &str = "flux.sbe.v1";
 pub const PROTOBUF_SUBPROTOCOL: &str = "flux.protobuf.v1";
 const METADATA: u16 = 0x8051;

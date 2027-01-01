@@ -16,7 +16,9 @@ use tokio_tungstenite::tungstenite::{
     client::IntoClientRequest, protocol::WebSocketConfig, Message,
 };
 use tokio_tungstenite::{connect_async_with_config, MaybeTlsStream, WebSocketStream};
-use volts_protocol::native::{decode_delivery, Publish, PROTOBUF_SUBPROTOCOL, SBE_SUBPROTOCOL};
+use volts_protocol::native::{
+    decode_delivery, parse_control, Publish, PROTOBUF_SUBPROTOCOL, SBE_SUBPROTOCOL,
+};
 pub use volts_protocol::native::{Change, Floor};
 use volts_protocol::{sbe_fixed, DEFAULT_LIMITS};
 
@@ -189,11 +191,15 @@ fn decimal(value: &Value) -> Result<u64, Error> {
     s.parse().map_err(|_| Error::Protocol)
 }
 
-fn control(msg: Message) -> Result<Value, Error> {
-    let Message::Text(s) = msg else {
+enum Incoming {
+    Control(Value),
+    Binary(Vec<u8>),
+}
+
+fn control(msg: Incoming) -> Result<Value, Error> {
+    let Incoming::Control(v) = msg else {
         return Err(Error::Protocol);
     };
-    let v: Value = serde_json::from_str(&s).map_err(|_| Error::Protocol)?;
     if v["op"] == "ERROR" {
         return Err(Error::Rejected(
             v["code"].as_str().ok_or(Error::Protocol)?.to_owned(),
@@ -218,7 +224,7 @@ impl Wire {
         Ok(())
     }
 
-    async fn receive(&mut self) -> Result<Message, Error> {
+    async fn receive(&mut self) -> Result<Incoming, Error> {
         loop {
             match self.ws.next().await {
                 Some(Ok(Message::Ping(_))) => {
@@ -227,16 +233,15 @@ impl Wire {
                 Some(Ok(Message::Pong(_))) => {}
                 Some(Ok(Message::Text(s))) if s.len() <= self.max => {
                     self.received = self.received.saturating_add(frame_cost(s.len(), false));
-                    if s.contains("HEARTBEAT")
-                        && serde_json::from_str::<Value>(&s).is_ok_and(|v| v["op"] == "HEARTBEAT")
-                    {
+                    let v = parse_control(&s, self.max).map_err(|_| Error::Protocol)?;
+                    if v["op"] == "HEARTBEAT" {
                         continue;
                     }
-                    return Ok(Message::Text(s));
+                    return Ok(Incoming::Control(v));
                 }
                 Some(Ok(Message::Binary(bytes))) if bytes.len() <= self.max => {
                     self.received = self.received.saturating_add(frame_cost(bytes.len(), false));
-                    return Ok(Message::Binary(bytes));
+                    return Ok(Incoming::Binary(bytes));
                 }
                 _ => return Err(Error::Transport),
             }
@@ -340,6 +345,7 @@ impl Session {
             hello["token"] = json!(token)
         }
         let welcome = wire.request(hello, "WELCOME").await?;
+        require(welcome["version"] == 1)?;
         wire.restrict(&welcome["limits"])?;
         let bound = if let Some(layout) = &self.fixed {
             let ext = &welcome["extensions"][sbe_fixed::CAPABILITY];
@@ -357,7 +363,8 @@ impl Session {
             require(ops.iter().any(|v| v == "BIND") && ops.iter().any(|v| v == operation))?;
             wire.restrict(&ext["limits"])?;
             if floor == Floor::Durable {
-                require(welcome["extensions"]["strict_receipt"]["floor"] == "DURABLE")?;
+                let strict = &welcome["extensions"]["strict_receipt"];
+                require(strict["version"] == 1 && strict["floor"] == "DURABLE")?;
             }
             let b = wire
                 .request(
@@ -505,16 +512,15 @@ impl Publisher {
                 .await
                 .map_err(|_| Error::Unknown)?;
             let msg = self.wire.receive().await.map_err(|_| Error::Unknown)?;
-            let Message::Text(s) = msg else {
+            let Incoming::Control(v) = msg else {
                 return Err(Error::Unknown);
             };
-            let v: Value = serde_json::from_str(&s).map_err(|_| Error::Unknown)?;
             if decimal(&v["rid"]) != Ok(correlation) {
                 return Err(Error::Unknown);
             }
             if v["op"] == "ERROR" {
                 let code = v["code"].as_str().ok_or(Error::Unknown)?;
-                if code.contains("UNKNOWN") || v["retryable"] == true {
+                if code.is_empty() || code.contains("UNKNOWN") || v["retryable"] != false {
                     return Err(Error::Unknown);
                 }
                 return Err(Error::Rejected(code.to_owned()));
@@ -582,7 +588,7 @@ impl Subscriber {
 
     async fn read(&mut self) -> Result<Event, Error> {
         let msg = self.wire.receive().await?;
-        if let Message::Binary(bytes) = msg {
+        if let Incoming::Binary(bytes) = msg {
             let (d, meta) = if let Some(layout) = &self.wire.fixed {
                 let frame = sbe_fixed::decode_delivery(&bytes, self.wire.max)
                     .map_err(|_| Error::Protocol)?;

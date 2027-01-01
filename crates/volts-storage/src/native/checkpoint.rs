@@ -2,8 +2,11 @@
 //! window, and each producer's high-water event. The ordered union can be fed
 //! straight to the live row installer and ProducerWindow on recovery.
 
-use super::{fail, header, invalid, read_header, root, wal_start, NativeJournal, NativeRecord};
+use super::{
+    fail, header, invalid, read_header, root, wal_start, History, NativeJournal, NativeRecord,
+};
 use crate::{checkpoint::sync_dir, extras::PRODUCER_WINDOW, failpoint::FailPoint};
+use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
     fs,
@@ -16,43 +19,139 @@ fn cut_name(cut: u64) -> String {
     format!("state-{cut:020}.cut")
 }
 
-#[derive(Default)]
-struct Shadow {
-    keys: HashMap<String, Arc<NativeRecord>>,
-    watermarks: HashMap<String, Arc<NativeRecord>>,
-    producers: VecDeque<Arc<NativeRecord>>,
+type Event<T> = (u64, T);
+
+// Use the same sparse selection for checkpoint publication and verification.
+// During recovery retain only a digest per selected event, not every body.
+struct Shadow<T> {
+    keys: HashMap<String, Event<T>>,
+    watermarks: HashMap<String, (u64, Event<T>)>,
+    producers: VecDeque<Event<T>>,
 }
 
-impl Shadow {
-    fn apply(&mut self, record: NativeRecord) {
-        let record = Arc::new(record);
-        self.keys.insert(record.key.clone(), record.clone());
+impl<T> Default for Shadow<T> {
+    fn default() -> Self {
+        Self {
+            keys: HashMap::new(),
+            watermarks: HashMap::new(),
+            producers: VecDeque::new(),
+        }
+    }
+}
+
+impl<T: Clone> Shadow<T> {
+    fn apply(&mut self, record: &NativeRecord, value: T) {
+        let event = (record.offset, value);
+        self.keys.insert(record.key.clone(), event.clone());
         if let Some((id, seq)) = &record.producer {
             let high = self
                 .watermarks
                 .entry(id.clone())
-                .or_insert_with(|| record.clone());
-            if high.producer.as_ref().is_some_and(|(_, n)| n < seq) {
-                *high = record.clone();
+                .or_insert_with(|| (*seq, event.clone()));
+            if high.0 < *seq {
+                *high = (*seq, event.clone());
             }
             if self.producers.len() == PRODUCER_WINDOW {
                 self.producers.pop_front();
             }
-            self.producers.push_back(record);
+            self.producers.push_back(event);
         }
     }
 
-    fn ordered(self) -> BTreeMap<u64, Arc<NativeRecord>> {
+    fn ordered(self) -> BTreeMap<u64, T> {
         self.keys
             .into_values()
-            .chain(self.watermarks.into_values())
+            .chain(self.watermarks.into_values().map(|(_, event)| event))
             .chain(self.producers)
-            .map(|record| (record.offset, record))
             .collect()
     }
 }
 
+#[derive(Default)]
+pub(super) struct Recovery {
+    pub(super) history: History,
+    overlap: Shadow<[u8; 32]>,
+    missing_base: bool,
+}
+
+fn recoverable_cut(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::UnexpectedEof | io::ErrorKind::InvalidData
+    )
+}
+
+impl Recovery {
+    fn fingerprint(journal: &NativeJournal, row: &NativeRecord) -> io::Result<[u8; 32]> {
+        let mut hash = Sha256::new();
+        row.write(&mut hash, &journal.id)?;
+        Ok(hash.finalize().into())
+    }
+
+    pub(super) fn accept(&mut self, journal: &NativeJournal, row: NativeRecord) -> io::Result<()> {
+        let covered = row.offset <= journal.checkpoint_cut;
+        if covered && journal.checkpoint_cut > journal.floor {
+            self.overlap.apply(&row, Self::fingerprint(journal, &row)?);
+        }
+        // Sparse cuts can omit versions through the floor. During WAL replay
+        // only a missing base can leave an unknown predecessor in that range.
+        let sparse_through = if row.offset <= journal.floor || (covered && self.missing_base) {
+            journal.floor
+        } else {
+            0
+        };
+        self.history.check(row, sparse_through)
+    }
+}
+
 impl NativeJournal {
+    pub(super) fn recovery_base(&self) -> io::Result<Recovery> {
+        let mut state = Recovery::default();
+        if let Err(error) = self.read_cut(self.floor, |row| state.accept(self, row)) {
+            if self.checkpoint_cut == self.floor || !recoverable_cut(&error) {
+                return Err(error);
+            }
+            // The current cut can stand alone. Seed only the old rows it
+            // retained, then reconstruct its newer rows from the live WAL.
+            state = Recovery {
+                missing_base: true,
+                ..Recovery::default()
+            };
+            self.read_cut(self.checkpoint_cut, |row| {
+                if row.offset <= self.floor {
+                    state.accept(self, row)?;
+                }
+                Ok(())
+            })?;
+        }
+        Ok(state)
+    }
+
+    pub(super) fn verify_overlap(&mut self, state: Recovery) -> io::Result<()> {
+        if self.checkpoint_cut == self.floor {
+            return Ok(());
+        }
+        let mut expected = state.overlap.ordered();
+        let mut disagrees = false;
+        let result = self.read_cut(self.checkpoint_cut, |row| {
+            if expected.remove(&row.offset) != Some(Recovery::fingerprint(self, &row)?) {
+                disagrees = true;
+            }
+            Ok(())
+        });
+        if let Err(error) = result {
+            if state.missing_base || !recoverable_cut(&error) {
+                return Err(error);
+            }
+            // The earlier cut and the entire suffix have already validated.
+            self.checkpoint_cut = self.floor;
+        } else if disagrees || !expected.is_empty() {
+            // Two independently valid histories disagree. Neither wins.
+            return Err(invalid("native checkpoint and retained WAL disagree"));
+        }
+        Ok(())
+    }
+
     pub(super) fn read_cut(
         &self,
         cut: u64,
@@ -99,7 +198,8 @@ impl NativeJournal {
         let cut = self.written;
         let mut shadow = Shadow::default();
         self.recover(|record| {
-            shadow.apply(record);
+            let record = Arc::new(record);
+            shadow.apply(&record, record.clone());
             Ok(())
         })?;
         let ordered = shadow.ordered();

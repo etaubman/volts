@@ -1025,3 +1025,40 @@ async fn controls_and_admin_are_separate_from_native_business_conversions() {
         assert_eq!(stats[counter], 0, "{counter}: {report}");
     }
 }
+
+#[tokio::test]
+async fn duplicate_controls_and_mixed_documents_never_claim_a_sequence() {
+    let (cfg, layout) = settings(None);
+    let broker = Broker::start(cfg).await;
+    for profile in [
+        SBE_SUBPROTOCOL,
+        volts_protocol::native::PROTOBUF_SUBPROTOCOL,
+    ] {
+        let (mut ws, _) = broker.connect(Some(profile), None).await;
+        let valid = bind(&layout, "publish");
+        let repeated = valid
+            .to_string()
+            .replacen('{', r#"{"fingerprint":"unexpected","#, 1);
+        ws.send(Message::Text(repeated)).await.unwrap();
+        assert_eq!(recv(&mut ws).await["code"], "INVALID_FRAME");
+        assert_eq!(call(&mut ws, valid).await["op"], "BOUND");
+    }
+    let (mut ws, _) = broker.connect(None, None).await;
+    let mut write = request(quote());
+    write["producerId"] = json!("duplicate-check");
+    write["producerSeq"] = json!("1");
+    write["expectedVersion"] = json!("0");
+    let raw = write.to_string();
+    for bad in [
+        raw.replacen('{', r#"{"expectedVersion":"1","#, 1),
+        raw.replace(r#""price":"#, r#""pr\u0069ce":"bad","price":"#),
+        r#"{"op":"QUERY","topic":"quotes","rid":"q","plan":{"limit":1,"limit":2}}"#.to_owned(),
+    ] {
+        ws.send(Message::Text(bad)).await.unwrap();
+        assert_eq!(recv(&mut ws).await["code"], "INVALID_FRAME");
+    }
+    let ack = call(&mut ws, write).await;
+    assert_eq!(ack["level"], "APPLIED", "{ack}");
+    assert_eq!(ack["offset"], "1");
+    assert_ne!(ack["duplicate"], true);
+}

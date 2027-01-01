@@ -183,7 +183,9 @@ jobs:
           python3 -B -m unittest discover -s scripts -p 'test_native_*.py'
       - name: Check broker stage tracing and unsampled confirmation
         run: |
-          cargo build --locked -p volts-broker --features native-codecs --bin volts-broker --example native_bench
+          cargo build --locked -p volts-broker --features native-codecs --bin volts-broker --bin volts_stress_bench --example native_bench
+          python3 -B scripts/native_idle.py "$RUNNER_TEMP/native-idle" --bin-dir target/debug --seconds 1 --rounds 1 --idle 2 --cases r0
+          python3 -B scripts/native_idle.py "$RUNNER_TEMP/native-idle" --audit
           python3 -B scripts/native_observer.py "$RUNNER_TEMP/native-observer" --binaries target/debug --rows 6 --rate 1 --readers 2 --sample-every 2
           python3 -B scripts/native_observer.py "$RUNNER_TEMP/native-observer" --audit
           git diff --exit-code -- spec/sbe/

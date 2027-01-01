@@ -146,7 +146,47 @@ impl Session {
             self.feed_value(&json!({"op":"ERROR","code":"AUTH_REVOKED","sid":sid,"revision":revision,"retryable":false})).await;
         }
     }
-    pub(super) fn native_handles(&self, req: &Value) -> bool {
+
+    /// Require unique object keys even in nested filters and business documents.
+    /// The legacy decoder is used on failure only to identify mixed JSON routes.
+    /// A last-wins document must never reach a native owner or binding.
+    pub(super) async fn native_text(&mut self, text: &str) -> Option<Flow> {
+        let binary = self.native.codec != Codec::Json;
+        if !binary && !self.active {
+            return None;
+        }
+        let max_bytes = self.state.limits.limits.max_frame_bytes;
+        match volts_protocol::native::parse_control(text, max_bytes) {
+            Ok(req) if self.active && self.native_handles(&req) => {
+                self.flush_publish_barrier().await;
+                self.native_control(req).await;
+                Some(Flow::Continue)
+            }
+            Err(_)
+                if binary
+                    || volts_protocol::decode_frame(&self.state.limits, text.as_bytes())
+                        .is_ok_and(|req| {
+                            self.native_handles(&req)
+                                || req["topic"].as_str().is_some_and(|name| {
+                                    self.state.topics.native_topic(name).is_some()
+                                })
+                                || matches!(req["op"].as_str(), Some("QUERY_NEXT" | "QUERY_CANCEL"))
+                        }) =>
+            {
+                self.flush_publish_barrier().await;
+                self.native_error("0", "INVALID_FRAME").await;
+                if self.active {
+                    Some(Flow::Continue)
+                } else {
+                    self.close(1008).await;
+                    Some(Flow::Close)
+                }
+            }
+            _ => None,
+        }
+    }
+
+    fn native_handles(&self, req: &Value) -> bool {
         let op = req["op"].as_str().unwrap_or("");
         if op == "MOVE_VIEWPORT"
             && req["subId"]

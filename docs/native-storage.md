@@ -28,7 +28,11 @@ For the standalone quote configuration, a write with a producer tuple records th
 
 ## Recovery, retention and downgrade
 
-A writer opens after the storage reader has verified the frontier, selected a usable checkpoint and checked every retained segment in order. Each record after the cut must link to the previous key version and exact prior image, including deletion and reinsertion. A checksummed record from a different descriptor or revision is refused even when an older checkpoint exists. It may truncate only a partial final record in the active segment beyond the synced offset. A complete bad checksum, a gap, an incompatible header, a missing durable suffix or a torn sealed segment fails startup. A read-only restart ignores a provably incomplete active tail without modifying it.
+The storage reader verifies the frontier and checks every retained segment in order before opening a writer. Each retained transition must link to its predecessor by key version and exact prior image, including deletion and reinsertion. Starting from the older cut, the reader reconstructs the latest checkpoint's selection of key and producer records and compares their offsets and SHA-256 digests. Two independently valid histories that disagree stop startup before any repair. The comparison uses temporary digests over the checked records and leaves the disk format unchanged.
+
+If the latest cut is missing or damaged, the older cut and the complete, contiguous WAL suffix must validate. If only the older cut is missing or damaged, the current cut must validate. Its surviving rows at or below the retention floor seed the comparison. The first retained event for a key may then refer to a predecessor that was pruned. Recovery still checks every link available in the retained interval and every event selected by the current cut. A checksummed record from an unsupported descriptor or revision stops startup.
+
+Only an incomplete final append in the active segment beyond the synced offset is eligible for truncation. The reader checks the available length, checksum bytes, header fields, expected offset and identity. Once the key is available it also checks the prior version and any present preimage bytes against recovered history. A partial header that already contradicts the format stops recovery. Complete bad checksums, gaps, missing durable records and torn sealed segments also stop recovery. A read-only restart leaves an eligible incomplete tail untouched.
 
 The owner requests checkpoints at the configured commit and time intervals (`--checkpoint-every-commits` and `--checkpoint-interval-secs`) and on graceful shutdown. The native format keeps two published cuts regardless of the R2 retention setting. Each cut records the last event per key, including tombstones, and the producer history above, deduplicated by offset. It retains the preimage of each event for exact filter exits. The file is synced, renamed, directory-synced and reread before the frontier advances. A new segment begins at the next offset. Only after this sequence can segments fully covered by the older retained cut be removed. The previous cut and the complete suffix remain a recovery fallback. Unpublished temporary files and retired segments left by a crash have no authority over the frontier. A subsequent checkpoint finishes interrupted retirement.
 
@@ -77,7 +81,7 @@ Absent producer IDs, sequences and digests are empty or zero. Unknown flags and 
 ```sh
 python3 spec/sbe/v1/storage_vectors.py
 cargo test --locked -p volts-storage
-cargo test --locked -p volts-storage --test native_journal -- --nocapture
+cargo test --locked -p volts-storage --test native_journal --test native_rotation -- --nocapture
 VOLTS_LEGACY_BIN_DIR=/path/to/independent/control/target/debug \
   cargo test --locked -p volts-storage --test native_journal -- \
   --ignored --exact unchanged_legacy_executables_refuse_before_modification
@@ -133,8 +137,8 @@ An archived broker also committed seven DURABLE JSON writes to a fresh R2 root. 
 | S11 A03, P23 A02 | [Archived control](native-baseline.md) broker and durable CLI refused both native paths before modification. The storage suite also runs the existing R2 and transaction tests. |
 | S12 A01, P23 A01 | External observers check the 12 shared failpoints and six native-only boundaries, real SIGKILL restarts, typed replay and cross-codec producer retries. |
 | P23 A03 | After the `AUTH_REVOKED` marker, a second writer commits offset 4,097. The viewer can still ping the broker and receives `DENIED` on a new bind. |
-| S12 A02 | A slow storage reader releases ownership between pages while a writer rotates segments. The broker drill independently checks a filter exit across the memory floor, re-entry, delete, reinsert and cursor expiry. |
-| S12 A03–A04 | Separate roots cover wrong identity, corrupt complete records and incomplete tails. Tests exercise pruning, interrupted retirement, fallback, repeated cuts and producer eviction beyond 16,384 entries. |
+| S12 A02 | A storage reader holds a filter exit with a pruned predecessor while a writer rotates segments and evicts the pinned memory suffix. An independent oracle checks order, reason and membership through the original cut, followed by typed cursor expiry. The broker drill separately checks filtered replay across the memory floor. |
+| S12 A03–A04 | Tests split real replacements and tombstones at every byte, reject impossible partial headers and checksums, and splice a valid WAL with a conflicting preimage or producer digest into another root. Other tests cover pruning, interrupted retirement, fallback, repeated cuts and producer eviction beyond 16,384 entries. |
 
 All 128 conditional fault trials passed, 64 for each primary codec. Both case summaries report the same offsets, statuses and binary hash. The input layouts, body hashes and per-trial file inventories distinguish the two runs.
 

@@ -1,7 +1,9 @@
 //! Resolve exact scalars once at admission. A bound plan lives only for the
 //! immutable layout and policy revision held by its reader.
 use super::*;
+use std::cmp::Ordering;
 use std::collections::HashMap;
+use std::io::Write as _;
 use volts_codec::{Scalar, View};
 use volts_model::{CmpOp, Expr, Literal};
 use volts_schema::manifest::Kind;
@@ -48,8 +50,48 @@ pub(crate) struct Plan {
 enum Test {
     All,
     Compare(usize, CmpOp, Key),
+    WireText(usize, CmpOp, String),
     Group(bool, Vec<Test>),
     Not(Box<Test>),
+}
+
+fn compare(op: CmpOp, cmp: Ordering) -> bool {
+    match op {
+        CmpOp::Eq => cmp.is_eq(),
+        CmpOp::Ne => cmp.is_ne(),
+        CmpOp::Lt => cmp.is_lt(),
+        CmpOp::Le => cmp.is_le(),
+        CmpOp::Gt => cmp.is_gt(),
+        CmpOp::Ge => cmp.is_ge(),
+    }
+}
+
+// Raw quoted predicates compare the same decimal strings as the JSON model.
+// At most 21 bytes: a sign, zero, point and 18 fractional digits. Integer
+// extremes need 20 bytes. No business document or heap allocation per row.
+fn wire_order(value: Scalar<'_>, text: &str) -> Option<Ordering> {
+    let mut buf = [0u8; 21];
+    let mut out = &mut buf[..];
+    match value {
+        Scalar::Uint(n) => write!(out, "{n}"),
+        Scalar::Int(n) | Scalar::Decimal(n, 0) => write!(out, "{n}"),
+        Scalar::Decimal(n, scale @ 1..=18) => {
+            let base = 10_u64.pow(u32::from(scale));
+            let sign = if n < 0 { "-" } else { "" };
+            let n = n.unsigned_abs();
+            write!(
+                out,
+                "{sign}{}.{:0width$}",
+                n / base,
+                n % base,
+                width = usize::from(scale)
+            )
+        }
+        _ => return None,
+    }
+    .ok()?;
+    let len = 21 - out.len();
+    Some(buf[..len].cmp(text.as_bytes()))
 }
 
 impl Test {
@@ -59,20 +101,13 @@ impl Test {
             Test::Not(p) => !p.eval(row),
             Test::Group(true, items) => items.iter().any(|p| p.eval(row)),
             Test::Group(false, items) => items.iter().all(|p| p.eval(row)),
-            Test::Compare(i, op, key) => {
-                let Some(actual) = row.at(*i) else {
-                    return false;
-                };
-                let cmp = actual.cmp(&key.value());
-                match op {
-                    CmpOp::Eq => cmp.is_eq(),
-                    CmpOp::Ne => cmp.is_ne(),
-                    CmpOp::Lt => cmp.is_lt(),
-                    CmpOp::Le => cmp.is_le(),
-                    CmpOp::Gt => cmp.is_gt(),
-                    CmpOp::Ge => cmp.is_ge(),
-                }
-            }
+            Test::Compare(i, op, key) => row
+                .at(*i)
+                .is_some_and(|actual| compare(*op, actual.cmp(&key.value()))),
+            Test::WireText(i, op, text) => row
+                .at(*i)
+                .and_then(|actual| wire_order(actual, text))
+                .is_some_and(|order| compare(*op, order)),
         }
     }
 }
@@ -84,14 +119,19 @@ struct Compiler<'a> {
     remaining: usize,
 }
 impl Compiler<'_> {
-    fn test(&mut self, name: &str, op: CmpOp, v: &Value) -> Result<Test> {
+    fn bind_field(&mut self, name: &str) -> Result<usize> {
         self.remaining = self.remaining.checked_sub(1).ok_or(BAD)?;
-        let name = name.strip_prefix('/').unwrap_or(name);
         if self.allowed.is_some_and(|fields| !fields.contains(name)) {
             return Err("DENIED");
         }
         let i = self.layout.field(name).ok_or(BAD)?;
         self.fields.insert(name.to_owned());
+        Ok(i)
+    }
+
+    fn test(&mut self, name: &str, op: CmpOp, v: &Value) -> Result<Test> {
+        let name = name.strip_prefix('/').unwrap_or(name);
+        let i = self.bind_field(name)?;
         let value = if let Some(obj) = v.as_object() {
             let kind = &self.layout.schema().manifest().fields[name].kind;
             let declared = match kind {
@@ -113,27 +153,33 @@ impl Compiler<'_> {
     }
 
     fn literal(&mut self, name: &str, op: CmpOp, literal: &Literal) -> Result<Test> {
-        if matches!(literal, Literal::Dec(_) | Literal::Int(_))
-            && self
-                .layout
-                .schema()
-                .manifest()
-                .fields
-                .get(name)
-                .is_some_and(|f| matches!(f.kind, Kind::String | Kind::Enum))
-        {
-            if self.allowed.is_some_and(|fields| !fields.contains(name)) {
-                return Err("DENIED");
-            }
-            return Err(BAD);
-        }
+        let i = self.bind_field(name)?;
+        let kind = &self.layout.schema().manifest().fields[name].kind;
+        let numeric = matches!(
+            kind,
+            Kind::Decimal | Kind::Int64 | Kind::Uint64 | Kind::TimestampNs
+        );
         let value = match literal {
-            Literal::Str(s) | Literal::Dec(s) => Value::String(s.clone()),
-            Literal::Int(i) => Value::String(i.to_string()),
+            Literal::Str(s) => Value::String(s.clone()),
+            Literal::Dec(s) if numeric => Value::String(s.clone()),
+            Literal::Int(n) if numeric => Value::String(n.to_string()),
             Literal::Bool(b) => json!(b),
-            Literal::Null => Value::Null,
+            _ => return Err(BAD),
         };
-        self.test(name, op, &value)
+        if let Literal::Str(s) = literal {
+            if numeric {
+                // A canonical spelling is one-to-one, so equality may still
+                // use the typed index. Other spellings remain literal text.
+                if matches!(op, CmpOp::Eq | CmpOp::Ne) {
+                    if let Ok(key) = self.layout.literal(i, &value) {
+                        return Ok(Test::Compare(i, op, Key::new(key)?));
+                    }
+                }
+                return Ok(Test::WireText(i, op, s.clone()));
+            }
+        }
+        let key = self.layout.literal(i, &value).map_err(|_| BAD)?;
+        Ok(Test::Compare(i, op, Key::new(key)?))
     }
 
     fn text(&mut self, expr: &Expr) -> Result<Test> {

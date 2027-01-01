@@ -3,7 +3,7 @@ use serde_json::{json, Value};
 use tokio::net::TcpListener;
 use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
 use tokio_tungstenite::tungstenite::Message;
-use volts_client::native::{Error, Floor, Profile, Session, Start};
+use volts_client::native::{Error, FixedLayout, Floor, Profile, Session, Start};
 use volts_protocol::native::{decode_publish, SBE_SUBPROTOCOL};
 
 const BODY: &[u8] = include_bytes!("../../../spec/sbe/v1/quote.sbe");
@@ -15,22 +15,48 @@ async fn mock(
     bound: Value,
     after: Vec<Message>,
 ) -> (Session, tokio::task::JoinHandle<()>) {
+    mock_protocol(SBE_SUBPROTOCOL, selected, welcome, bound, after).await
+}
+
+async fn mock_protocol(
+    protocol: &'static str,
+    selected: bool,
+    welcome: Value,
+    bound: Value,
+    after: Vec<Message>,
+) -> (Session, tokio::task::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let session = Session::new(
-        &format!("ws://{}/v1/ws", listener.local_addr().unwrap()),
-        Profile::Sbe,
-        "quotes",
-        1,
-        "hash",
-    );
+    let session = if protocol == volts_protocol::sbe_fixed::SUBPROTOCOL {
+        Session::fixed_sbe(
+            &format!("ws://{}/v1/ws", listener.local_addr().unwrap()),
+            "quotes",
+            1,
+            "hash",
+            FixedLayout {
+                manifest_hash: "manifest".into(),
+                schema_id: 42,
+                template_id: 1,
+                version: 1,
+                block_length: 41,
+            },
+        )
+    } else {
+        Session::new(
+            &format!("ws://{}/v1/ws", listener.local_addr().unwrap()),
+            Profile::Sbe,
+            "quotes",
+            1,
+            "hash",
+        )
+    };
     let peer = tokio::spawn(async move {
         let (tcp, _) = listener.accept().await.unwrap();
         #[allow(clippy::result_large_err)] // tungstenite's handshake callback signature
         let handshake = move |req: &Request, mut res: Response| {
-            assert_eq!(req.headers()["sec-websocket-protocol"], SBE_SUBPROTOCOL);
+            assert_eq!(req.headers()["sec-websocket-protocol"], protocol);
             if selected {
                 res.headers_mut()
-                    .insert("sec-websocket-protocol", SBE_SUBPROTOCOL.parse().unwrap());
+                    .insert("sec-websocket-protocol", protocol.parse().unwrap());
             }
             Ok(res)
         };
@@ -74,7 +100,7 @@ async fn mock(
     (session, peer)
 }
 fn welcome() -> Value {
-    json!({"op":"WELCOME","rid":"hello","native":{"protocol":SBE_SUBPROTOCOL,"version":1},
+    json!({"op":"WELCOME","rid":"hello","version":1,"native":{"protocol":SBE_SUBPROTOCOL,"version":1},
         "limits":{"maxFrameBytes":1048576,"maxPayloadBytes":262144}})
 }
 fn bound() -> Value {
@@ -89,6 +115,8 @@ async fn rejects_downgrade_echo_and_incompatible_binding_before_any_send() {
     wrong_topic["topic"] = json!("orders");
     let mut volatile = bound();
     volatile["journaled"] = json!(false);
+    let mut wrong_version = welcome();
+    wrong_version["version"] = json!(2);
     let mut wrong_protocol = welcome();
     wrong_protocol["native"]["protocol"] = json!("flux.protobuf.v1");
     for (selected, greeting, binding) in [
@@ -99,6 +127,7 @@ async fn rejects_downgrade_echo_and_incompatible_binding_before_any_send() {
             Value::Null,
         ),
         (true, wrong_protocol, Value::Null),
+        (true, wrong_version, Value::Null),
         (true, welcome(), wrong_hash),
         (true, welcome(), wrong_topic),
         (true, welcome(), volatile),
@@ -166,6 +195,53 @@ async fn verifies_epoch_and_sequence_on_every_row() {
         let mut subscriber = session.subscriber(Start::Live, None).await.unwrap();
         assert_eq!(subscriber.receive().await, Err(Error::Protocol));
         drop(subscriber);
+        peer.await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn rejects_incompatible_strict_receipt_before_fixed_bind() {
+    let mut v = welcome();
+    v.as_object_mut().unwrap().remove("native");
+    v["extensions"] = json!({
+        "sbe_fixed_v1":{"version":1,"headerLength":8,"byteOrder":"littleEndian",
+            "operations":["BIND","PUBLISH"],"limits":v["limits"]},
+        "strict_receipt":{"version":2,"floor":"DURABLE"}
+    });
+    let (session, peer) = mock_protocol(
+        volts_protocol::sbe_fixed::SUBPROTOCOL,
+        true,
+        v,
+        Value::Null,
+        vec![],
+    )
+    .await;
+    assert!(matches!(
+        session.publisher(Floor::Durable).await,
+        Err(Error::Protocol)
+    ));
+    peer.await.unwrap();
+}
+
+#[tokio::test]
+async fn ambiguous_receipts_never_release_the_pending_write() {
+    for reply in [
+        r#"{"op":"ACK","rid":"1","level":"APPLIED","achieved":"WRITTEN","achieved":"DURABLE","offset":"1","version":"1"}"#,
+        r#"{"op":"ERROR","rid":"1","code":"BUSY","retryable":"true"}"#,
+        r#"{"op":"ERROR","rid":"1","code":"BUSY"}"#,
+        r#"{"op":"ERROR","rid":"1","code":"","retryable":false}"#,
+        r#"{"op":"ERROR","rid":"1","code":"OUTCOME_UNKNOWN","retryable":false}"#,
+    ] {
+        let (session, peer) =
+            mock(true, welcome(), bound(), vec![Message::Text(reply.into())]).await;
+        let mut publisher = session.publisher(Floor::Durable).await.unwrap();
+        for seq in 1..=2 {
+            assert_eq!(
+                publisher.publish("ACME", BODY, ("p1", seq), None).await,
+                Err(Error::Unknown)
+            );
+        }
+        drop(publisher);
         peer.await.unwrap();
     }
 }

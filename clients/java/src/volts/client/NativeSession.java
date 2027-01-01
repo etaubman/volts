@@ -91,7 +91,8 @@ public final class NativeSession {
 
     private static long number(JsonObject v, String key) throws IOException {
         check(v.has(key) && v.get(key).isJsonPrimitive() && v.getAsJsonPrimitive(key).isNumber());
-        return v.get(key).getAsLong();
+        try { return Long.parseUnsignedLong(v.get(key).getAsString()); }
+        catch (NumberFormatException e) { throw new IOException("Invalid unsigned control number", e); }
     }
 
     private static boolean bool(JsonObject v, String key) throws IOException {
@@ -176,10 +177,10 @@ public final class NativeSession {
                 if (input instanceof byte[]) return input;
                 byte[] utf8 = ((String) input).getBytes(StandardCharsets.UTF_8);
                 check(utf8.length <= maxFrame);
-                JsonObject v = StrictJson.parseTopObject(utf8).fields;
+                JsonObject v = StrictJson.parseNativeControl(utf8).fields;
                 String op = string(v, "op");
                 if (op.equals("ERROR")) {
-                    string(v, "code");
+                    check(!string(v, "code").isEmpty());
                     throw new VoltsSession.BrokerException(v);
                 }
                 if (!op.equals("HEARTBEAT")) return v;
@@ -229,6 +230,7 @@ public final class NativeSession {
             if (floor != Floor.APPLIED) hello.getAsJsonArray("capabilities").add("strict_receipt");
             if (token != null) hello.addProperty("token", token);
             JsonObject welcome = w.request(hello, "WELCOME");
+            check(number(welcome, "version") == 1);
             w.restrict(object(welcome, "limits"));
             JsonObject bind = command("BIND", "bind");
             bind.addProperty("topic", topic);
@@ -236,7 +238,7 @@ public final class NativeSession {
                 JsonObject nativeProfile = object(welcome, "native");
                 check(protocol.equals(string(nativeProfile, "protocol")) && number(nativeProfile, "version") == 1);
                 bind.addProperty("access", access);
-                bind.addProperty("generation", generation);
+                bind.addProperty("generation", new java.math.BigInteger(Long.toUnsignedString(generation)));
                 bind.addProperty("fingerprint", fingerprint);
             } else {
                 JsonObject extensions = object(welcome, "extensions");
@@ -250,7 +252,8 @@ public final class NativeSession {
                         && ops.contains(new com.google.gson.JsonPrimitive(write ? "PUBLISH" : "SUBSCRIBE")));
                 w.restrict(object(spec, "limits"));
                 if (floor == Floor.DURABLE) {
-                    check(string(object(extensions, "strict_receipt"), "floor").equals("DURABLE"));
+                    JsonObject strict = object(extensions, "strict_receipt");
+                    check(number(strict, "version") == 1 && string(strict, "floor").equals("DURABLE"));
                 }
                 bind.addProperty("access", write ? "write" : "read");
                 bind.addProperty("manifestHash", fixed.manifestHash());
