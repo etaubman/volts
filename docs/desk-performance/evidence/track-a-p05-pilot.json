@@ -1,0 +1,204 @@
+{
+  "format": "track-a-paced-v1",
+  "command": [
+    "C:\\Python312\\python.exe",
+    "-B",
+    "scripts/desk_track_a_pair.py",
+    "--binary",
+    "target/release/volts-broker.exe",
+    "--mode",
+    "volatile",
+    "--rate",
+    "16000",
+    "--seconds",
+    "1",
+    "--rounds",
+    "1",
+    "--noise",
+    "1",
+    "--out",
+    "target/pilot.json"
+  ],
+  "host": "Windows-11-10.0.26300-SP0",
+  "cpu": "Intel64 Family 6 Model 183 Stepping 1, GenuineIntel",
+  "cpus": 32,
+  "python": "3.12.6",
+  "websockets": "16.0",
+  "psutil": "6.1.1",
+  "revision": "cb604be31678ef4109e52029e67d9b9ed4353c51",
+  "binary_sha256": "13e48ec618410edb348ba4959141cd79c345f4787185218a97f75a9e06832668",
+  "mode": "volatile",
+  "seconds": 1,
+  "rate": 16000,
+  "burst": 128,
+  "publishers": 2,
+  "rounds": 1,
+  "noise": [
+    {
+      "order": [
+        "control",
+        "candidate"
+      ],
+      "control": {
+        "enabled": false,
+        "acks": 16000,
+        "elapsed_s": 1.0000188000267372,
+        "offered_per_s": 16000,
+        "cpu_s": 1.15625,
+        "lanes": [
+          {
+            "acks": 8000,
+            "in_window": 8000,
+            "levels": {
+              "APPLIED": 8000
+            },
+            "p99_ms": 11.916100163944066,
+            "last_ack_s": 0.9974941000109538,
+            "sent_in_window": 8000
+          },
+          {
+            "acks": 8000,
+            "in_window": 8000,
+            "levels": {
+              "APPLIED": 8000
+            },
+            "p99_ms": 11.985499993897974,
+            "last_ack_s": 0.9967205000575632,
+            "sent_in_window": 8000
+          }
+        ],
+        "p99_ms": 11.985499993897974,
+        "warmup": 160,
+        "rss_bytes": 28700672,
+        "gather": {
+          "ownerRuns": 0,
+          "readyItems": 0,
+          "sameTopicRepeats": 0,
+          "uniqueTopics": 0
+        }
+      },
+      "candidate": {
+        "enabled": false,
+        "acks": 16000,
+        "elapsed_s": 1.0000652000308037,
+        "offered_per_s": 16000,
+        "cpu_s": 1.0625,
+        "lanes": [
+          {
+            "acks": 8000,
+            "in_window": 8000,
+            "levels": {
+              "APPLIED": 8000
+            },
+            "p99_ms": 13.56410002335906,
+            "last_ack_s": 0.9994639999931678,
+            "sent_in_window": 8000
+          },
+          {
+            "acks": 8000,
+            "in_window": 8000,
+            "levels": {
+              "APPLIED": 8000
+            },
+            "p99_ms": 13.613900053314865,
+            "last_ack_s": 0.9990155999548733,
+            "sent_in_window": 8000
+          }
+        ],
+        "p99_ms": 13.613900053314865,
+        "warmup": 160,
+        "rss_bytes": 28651520,
+        "gather": {
+          "ownerRuns": 0,
+          "readyItems": 0,
+          "sameTopicRepeats": 0,
+          "uniqueTopics": 0
+        }
+      }
+    }
+  ],
+  "pairs": [
+    {
+      "order": [
+        "control",
+        "candidate"
+      ],
+      "control": {
+        "enabled": false,
+        "acks": 16000,
+        "elapsed_s": 1.0006084999768063,
+        "offered_per_s": 16000,
+        "cpu_s": 1.71875,
+        "lanes": [
+          {
+            "acks": 8000,
+            "in_window": 8000,
+            "levels": {
+              "APPLIED": 8000
+            },
+            "p99_ms": 99.46989989839494,
+            "last_ack_s": 0.9999359999783337,
+            "sent_in_window": 8000
+          },
+          {
+            "acks": 8000,
+            "in_window": 8000,
+            "levels": {
+              "APPLIED": 8000
+            },
+            "p99_ms": 99.11419998388737,
+            "last_ack_s": 0.9992541999090463,
+            "sent_in_window": 8000
+          }
+        ],
+        "p99_ms": 99.46989989839494,
+        "warmup": 160,
+        "rss_bytes": 28966912,
+        "gather": {
+          "ownerRuns": 0,
+          "readyItems": 0,
+          "sameTopicRepeats": 0,
+          "uniqueTopics": 0
+        }
+      },
+      "candidate": {
+        "enabled": true,
+        "acks": 16000,
+        "elapsed_s": 1.0000108000822365,
+        "offered_per_s": 16000,
+        "cpu_s": 0.140625,
+        "lanes": [
+          {
+            "acks": 8000,
+            "in_window": 8000,
+            "levels": {
+              "APPLIED": 8000
+            },
+            "p99_ms": 7.946400088258088,
+            "last_ack_s": 0.9953374000033364,
+            "sent_in_window": 8000
+          },
+          {
+            "acks": 8000,
+            "in_window": 8000,
+            "levels": {
+              "APPLIED": 8000
+            },
+            "p99_ms": 8.926100097596645,
+            "last_ack_s": 0.9966261000372469,
+            "sent_in_window": 8000
+          }
+        ],
+        "p99_ms": 8.926100097596645,
+        "warmup": 160,
+        "rss_bytes": 30412800,
+        "gather": {
+          "ownerRuns": 5248,
+          "readyItems": 16160,
+          "sameTopicRepeats": 10912,
+          "uniqueTopics": 40
+        }
+      }
+    }
+  ]
+}

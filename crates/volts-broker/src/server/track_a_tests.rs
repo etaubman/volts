@@ -285,3 +285,78 @@ async fn j1_j10_and_d1_d10_track_each_owner_frontier_and_actual_mode() {
         }
     }
 }
+
+#[tokio::test]
+async fn synchronous_replication_cannot_take_a_local_success() {
+    let dir = tempfile::tempdir().unwrap();
+    let rt = BrokerRuntime::new(BrokerConfig {
+        data_dir: Some(dir.path().to_path_buf()),
+        replication_sync_ack: Some(Duration::from_millis(100)),
+        ..config()
+    })
+    .unwrap();
+    let state = rt.app_state(Arc::new(AtomicBool::new(true)), None);
+    let mut ws = client(state.clone(), false).await;
+    send(
+        &mut ws,
+        json!({"op":"PUBLISH","rid":"sync","topic":"replicated","key":"k",
+        "data":{"qty":1},"independentTopics":true}),
+    )
+    .await;
+    let result = recv(&mut ws).await;
+    assert_eq!(result["rid"], "sync");
+    assert_eq!(result["code"], "REPLICATION_TIMEOUT", "{result}");
+    assert_eq!(result["offset"], "1");
+    assert_eq!(state.publish_gather.snapshot()["readyItems"], 0);
+}
+
+#[tokio::test]
+async fn producer_and_batch_barriers_cannot_leak_independence() {
+    let dir = tempfile::tempdir().unwrap();
+    let rt = BrokerRuntime::new(BrokerConfig {
+        data_dir: Some(dir.path().to_path_buf()),
+        ..config()
+    })
+    .unwrap();
+    let state = rt.app_state(Arc::new(AtomicBool::new(true)), None);
+    let mut ws = client(state.clone(), false).await;
+    let frame =
+        |rid: &str| json!({"op":"PUBLISH","rid":rid,"topic":"barrier","key":"k","data":{"qty":1}});
+    let mut independent = frame("a");
+    independent["independentTopics"] = json!(true);
+    let mut producer = frame("p");
+    producer["independentTopics"] = json!(true);
+    producer["producerId"] = json!("producer");
+    producer["producerSeq"] = json!("1");
+    let mut retry = producer.clone();
+    retry["rid"] = json!("retry");
+    let mut inner = frame("inner");
+    inner["independentTopics"] = json!(true);
+    for request in [
+        independent,
+        producer,
+        frame("plain"),
+        json!({"op":"BATCH","rid":"outer","entries":[inner]}),
+        retry,
+    ] {
+        send(&mut ws, request).await;
+    }
+    for (rid, offset) in [
+        ("a", "1"),
+        ("p", "2"),
+        ("plain", "3"),
+        ("inner", "4"),
+        ("outer", ""),
+        ("retry", "2"),
+    ] {
+        let reply = recv(&mut ws).await;
+        assert_eq!(reply["rid"], rid);
+        if rid == "outer" {
+            assert_eq!(reply["level"], "RECEIVED");
+        } else {
+            assert_eq!(reply["offset"], offset, "{reply}");
+            assert_eq!(reply["duplicate"] == true, rid == "retry");
+        }
+    }
+    assert_eq!(state.publish_gather.snapshot()["readyItems"], 1);
+}

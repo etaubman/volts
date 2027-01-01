@@ -106,6 +106,11 @@ async def drive(sockets, enabled, args, proc):
     def due(i):
         return start + (i // burst * burst) * len(sockets) / args.rate
 
+    async def wait_until(deadline):
+        # Keep draining replies during long gaps without spinning a core.
+        while (remaining := deadline - clock()) > 0:
+            await asyncio.sleep(max(0, remaining - .002))
+
     async def reader(lane):
         levels = Counter()
         samples = []
@@ -126,15 +131,13 @@ async def drive(sockets, enabled, args, proc):
     async with asyncio.TaskGroup() as group:
         readers = [group.create_task(reader(lane)) for lane in range(len(sockets))]
         for first in range(0, count, burst):
-            while clock() < due(first):
-                await asyncio.sleep(0)
+            await wait_until(due(first))
             for lane in range(len(sockets)):
                 for i in range(first, min(first + burst, count)):
                     await send(lane, warm + i)
                     sent[lane] += clock() <= stop
             await asyncio.sleep(0)
-        while clock() < stop:
-            await asyncio.sleep(0)
+        await wait_until(stop)
     elapsed = clock() - start
     used = cpu() - before
     lanes = [dict(task.result(), sent_in_window=s) for task, s in zip(readers, sent)]
@@ -158,8 +161,16 @@ async def arm(args, enabled):
         if args.mode != "volatile":
             cmd += ["--data-dir", tmp]
         with tempfile.TemporaryFile() as log:
-            proc = subprocess.Popen(cmd, stdout=log, stderr=log)
+            env = os.environ.copy()
+            if args.broker_cpus:
+                env["TOKIO_WORKER_THREADS"] = str(len(args.broker_cpus))
+            proc = subprocess.Popen(cmd, stdout=log, stderr=log, env=env)
             try:
+                if args.broker_cpus:
+                    broker = psutil.Process(proc.pid)
+                    broker.cpu_affinity(args.broker_cpus)
+                    if sorted(broker.cpu_affinity()) != sorted(args.broker_cpus):
+                        raise RuntimeError("broker affinity mismatch")
                 async with asyncio.timeout(args.seconds + 30), AsyncExitStack() as stack:
                     sockets = [await connect(stack, port, enabled, args.mode == "strict")
                                for _ in range(args.publishers)]
@@ -187,7 +198,14 @@ async def main():
     parser.add_argument("--rate", type=int, required=True, help="aggregate writes/s")
     parser.add_argument("--burst", type=int, default=128)
     parser.add_argument("--publishers", type=int, default=2)
+    parser.add_argument("--broker-cpus", type=int, nargs="+", help="logical CPUs for both broker arms")
+    parser.add_argument("--driver-cpu", type=int, help="separate logical CPU for the generator")
     args = parser.parse_args()
+    if args.broker_cpus:
+        if len(set(args.broker_cpus)) != len(args.broker_cpus) or args.driver_cpu in args.broker_cpus:
+            parser.error("CPU assignments must be distinct")
+    if args.driver_cpu is not None:
+        psutil.Process().cpu_affinity([args.driver_cpu])
     if (min(args.rounds, args.noise, args.seconds, args.rate, args.burst, args.publishers) < 1
             or args.rate * args.seconds % args.publishers):
         parser.error("positive dimensions and equal integral per-publisher work required")
@@ -199,6 +217,7 @@ async def main():
                websockets=websockets.__version__, psutil=psutil.__version__,
                revision=subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
                binary_sha256=hashlib.sha256(args.binary.read_bytes()).hexdigest(),
+               broker_cpus=args.broker_cpus, driver_cpu=args.driver_cpu,
                mode=args.mode, seconds=args.seconds, rate=args.rate, burst=args.burst,
                publishers=args.publishers, rounds=args.rounds, noise=[], pairs=[])
     for phase, rounds in [("noise", args.noise), ("pairs", args.rounds)]:
@@ -208,7 +227,7 @@ async def main():
             doc[phase].append(row)
             for name in order:
                 row[name] = await arm(args, phase == "pairs" and name == "candidate")
-                args.out.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf8")
+                args.out.write_bytes((json.dumps(doc, indent=2) + "\n").encode())
                 print(phase, i, name, json.dumps(row[name]), flush=True)
 
 
