@@ -27,6 +27,7 @@ import {
   resolveCliPaths,
   runStressBench,
 } from "./paired-bench.mjs";
+import * as pb from "./paired-bench.mjs";
 
 const repoRoot = fileURLToPath(new URL("../", import.meta.url));
 const pairedScript = fileURLToPath(new URL("./paired-bench.mjs", import.meta.url));
@@ -208,7 +209,7 @@ const p = parseArgs([
   "--rounds",
   "7",
   "--latency-threshold-us",
-  "500",
+  "400",
   "--dry-run",
   "--a-label",
   "old",
@@ -403,5 +404,240 @@ const fresh = JSON.parse(await readFile(jsonOutStub, "utf8"));
 assert.equal(fresh.schema, STRESS_SCHEMA);
 assert.notEqual(fresh.stale, true);
 delete process.env.STUB_WRITE;
+
+// ---------------------------------------------------------------------------
+// Verdict accuracy. Each case below encodes a required decision. Failures are
+// collected so one run lists every mismatch instead of stopping at the first.
+// Convention (same as scripts/roadmap_bench.py tail_pass): a sample is late when
+// its duration is strictly above the limit, and a limit holds only when
+// 100 * late <= eligible samples, for the pooled readers and the worst reader.
+// ---------------------------------------------------------------------------
+const verdictFailures = [];
+async function verdictCase(name, fn) {
+  try {
+    await fn();
+  } catch (err) {
+    verdictFailures.push(name + ": " + String(err?.message ?? err).split("\n")[0]);
+  }
+}
+const FOCUS = "ramp.volatile.1sub";
+function probeCase(p99Ms = 0.3) {
+  return {
+    id: FOCUS,
+    passed: true,
+    drops: 0,
+    gaps: 0,
+    duplicates: 0,
+    errors: 0,
+    ingressPerSec: 200000,
+    egressPerSec: 200000,
+    latency: { n: 10000, p99Ms },
+    details: {
+      operatingPoint: {
+        p99Le400usExact: true,
+        worstReaderP99Le400usExact: true,
+        steadyStateHealthy: true,
+      },
+    },
+  };
+}
+function countedCase({ n = 10000, over150 = 0, over400 = 0, worst150 = over150, worst400 = over400 } = {}) {
+  const c = probeCase(0.1);
+  c.details.operatingPoint = {
+    steadyStateHealthy: true,
+    validSamples: n,
+    over150us: over150,
+    worstReaderValidSamples150us: n,
+    worstReaderOver150us: worst150,
+    over400us: over400,
+    worstReaderValidSamples: n,
+    worstReaderOver400us: worst400,
+  };
+  return c;
+}
+function reportOf(...cases) {
+  return { schema: STRESS_SCHEMA, cases };
+}
+function pairedRows(report, arms = ["A", "B"]) {
+  const errors = pb.validateStressReport(report, FOCUS);
+  if (errors.length) throw new Error("fixture invalid: " + errors.join(", "));
+  const metrics = pb.extractMetrics(report, FOCUS);
+  return arms.map((variant) => ({ round: 1, variant, metrics }));
+}
+function verdictsOf(agg) {
+  assert.ok(agg.verdicts, "aggregate has no verdicts object");
+  return agg.verdicts;
+}
+
+await verdictCase("300 us p99 with only the 400 us flag, scored at 150 us, names 150 and does not pass", () => {
+  const agg = pb.aggregatePairedRounds(pairedRows(reportOf(probeCase(0.3))), 150);
+  const label = agg.exceedance.withinThreshold?.B ?? "";
+  assert.match(label, /≤ 150 µs/, "label must name the configured threshold");
+  assert.ok(!label.startsWith("1/1"), "a 300 us p99 cannot count as within 150 us: " + label);
+  assert.notEqual(verdictsOf(agg).latency, "PASS");
+  assert.notEqual(verdictsOf(agg).overall, "PASS");
+  assert.ok(!agg.exceedance.p99Le400usExact.B.startsWith("1/1"), "legacy field still claims 1/1 at 150 us");
+});
+
+await verdictCase("150 us counts that exceed 1% give a latency FAIL at 150 us", () => {
+  const agg = pb.aggregatePairedRounds(pairedRows(reportOf(countedCase({ over150: 500 }))), 150);
+  assert.equal(verdictsOf(agg).latency, "FAIL");
+  assert.equal(verdictsOf(agg).overall, "CAPACITY_FAIL");
+});
+
+for (const limit of [150, 400]) {
+  for (const [late, want] of [[99, "PASS"], [100, "PASS"], [101, "FAIL"]]) {
+    await verdictCase("exact count at " + limit + " us with " + late + " of 10,000 late gives " + want, () => {
+      const counts = limit === 150 ? { over150: late, over400: 0 } : { over150: 0, over400: late };
+      const agg = pb.aggregatePairedRounds(pairedRows(reportOf(countedCase(counts))), limit);
+      assert.equal(verdictsOf(agg).latency, want);
+    });
+  }
+}
+
+await verdictCase("worst reader over 1% fails even when the pooled count is healthy", () => {
+  const agg = pb.aggregatePairedRounds(pairedRows(reportOf(countedCase({ over400: 20, worst400: 200 }))), 400);
+  assert.equal(verdictsOf(agg).latency, "FAIL");
+});
+
+await verdictCase("zero samples is INVALID", () => {
+  const r = reportOf(probeCase());
+  r.cases[0].latency.n = 0;
+  const errors = pb.validateStressReport(r, FOCUS);
+  assert.ok(errors.some((e) => /latency\.n/.test(e)), "no latency.n diagnostic: " + errors.join(", "));
+  const fin = pb.buildFinalReport({
+    rounds: 1, latencyThresholdUs: 400, focusCaseId: FOCUS,
+    variants: { A: { label: "A" }, B: { label: "B" } },
+    roundResults: ["A", "B"].map((variant) => ({ round: 1, order: ["A", "B"], variant, label: variant, metrics: null, validationErrors: errors })),
+    validationGatePassed: false,
+  });
+  assert.equal(fin.verdicts?.overall, "INVALID");
+  assert.equal(fin.passed, false);
+});
+
+for (const field of ["drops", "gaps", "duplicates", "errors", "passed"]) {
+  await verdictCase("missing " + field + " is INVALID with a field diagnostic", () => {
+    const r = reportOf(probeCase());
+    delete r.cases[0][field];
+    const errors = pb.validateStressReport(r, FOCUS);
+    assert.ok(errors.some((e) => e.includes(field)), "no diagnostic naming " + field + ": " + errors.join(", "));
+  });
+}
+
+await verdictCase("explicit zero counters on a passed case stay valid", () => {
+  assert.deepEqual(pb.validateStressReport(reportOf(probeCase()), FOCUS), []);
+});
+
+await verdictCase("unsupported threshold is rejected by the aggregator", () => {
+  assert.throws(() => pb.aggregatePairedRounds(pairedRows(reportOf(probeCase())), 300), /unsupported/i);
+});
+
+await verdictCase("unsupported threshold is rejected on the command line", () => {
+  assert.throws(() => parseArgs(["--latency-threshold-us", "500", "--dry-run"]), /unsupported|150|400/i);
+});
+
+await verdictCase("a missing candidate arm is INVALID and stays visible", () => {
+  const agg = pb.aggregatePairedRounds(pairedRows(reportOf(probeCase()), ["A"]), 400);
+  assert.equal(verdictsOf(agg).validity, "INVALID");
+  assert.equal(verdictsOf(agg).overall, "INVALID");
+  assert.match(agg.exceedance.withinThreshold.B, /^0\/0/);
+});
+
+await verdictCase("one failed round keeps the report from passing", () => {
+  const rows = pairedRows(reportOf(probeCase()));
+  rows.push({ round: 2, variant: "A", metrics: rows[0].metrics }, { round: 2, variant: "B", metrics: null, validationErrors: ["boom"] });
+  const agg = pb.aggregatePairedRounds(rows, 400);
+  assert.equal(verdictsOf(agg).validity, "INVALID");
+  assert.equal(agg.correctnessGatePassed, false);
+});
+
+await verdictCase("overall PASS needs validity, correctness, load and latency", () => {
+  const agg = pb.aggregatePairedRounds(pairedRows(reportOf(countedCase())), 400);
+  const v = verdictsOf(agg);
+  assert.deepEqual([v.validity, v.correctness, v.load, v.latency, v.overall], ["VALID", "PASS", "PASS", "PASS", "PASS"]);
+  const unhealthy = reportOf(countedCase());
+  unhealthy.cases[0].details.operatingPoint.steadyStateHealthy = false;
+  const u = verdictsOf(pb.aggregatePairedRounds(pairedRows(unhealthy), 400));
+  assert.equal(u.load, "FAIL");
+  assert.equal(u.latency, "PASS");
+  assert.equal(u.overall, "CAPACITY_FAIL");
+});
+
+await verdictCase("a loss event is a CORRECTNESS_FAIL that overrides a load miss", () => {
+  const r = reportOf(countedCase());
+  r.cases[0].drops = 1;
+  r.cases[0].details.operatingPoint.steadyStateHealthy = false;
+  const v = verdictsOf(pb.aggregatePairedRounds(pairedRows(r), 400));
+  assert.equal(v.correctness, "FAIL");
+  assert.equal(v.overall, "CORRECTNESS_FAIL");
+});
+
+await verdictCase("counters that disagree with themselves are INVALID", () => {
+  const r = reportOf(countedCase({ over400: 20000 }));
+  const v = verdictsOf(pb.aggregatePairedRounds(pairedRows(r), 400));
+  assert.equal(v.latency, "INVALID");
+});
+
+// The 18 helper-level probe inputs from the review. The adapter below is the
+// probe's own reading of the reporter output, unchanged.
+const probeRows = [];
+function probeAssess(name, change, expected, us = 400, arms = ["A", "B"]) {
+  const r = { schema: STRESS_SCHEMA, cases: [structuredClone(probeCase())] };
+  change(r.cases[0], r);
+  let valid = false;
+  try {
+    const errors = pb.validateStressReport(r, FOCUS);
+    if (!errors.length) {
+      const m = pb.extractMetrics(r, FOCUS);
+      const a = pb.aggregatePairedRounds(arms.map((variant) => ({ variant, metrics: m })), us);
+      valid = Boolean(a.correctnessGatePassed && m.thresholdPass && a.exceedance.p99Le400usExact.A.startsWith("1/1"));
+    }
+  } catch {
+    valid = false;
+  }
+  probeRows.push({ name, expected, valid });
+}
+probeAssess("control", () => {}, true);
+probeAssess("mislabel 150", () => {}, false, 150);
+probeAssess("no samples", (x) => { x.latency.n = 0; }, false);
+probeAssess("negative p99", (x) => { x.latency.p99Ms = -1; }, false);
+probeAssess("empty latency string", (x) => { x.latency.p99Ms = ""; }, false);
+probeAssess("missing p99", (x) => { delete x.latency.p99Ms; }, false);
+probeAssess("missing loss fields", (x) => { for (const k of ["errors", "gaps", "drops", "duplicates"]) delete x[k]; }, false);
+probeAssess("missing passed", (x) => { delete x.passed; }, false);
+probeAssess("one actual drop", (x) => { x.drops = 1; }, false);
+probeAssess("failed case", (x) => { x.passed = false; }, false);
+probeAssess("duplicate case id", (x, r) => { r.cases.push(structuredClone(x)); }, false);
+probeAssess("no candidate arm", () => {}, false, 400, ["A"]);
+probeAssess("negative cancels gap", (x) => { x.drops = -1; x.gaps = 1; }, false);
+probeAssess("reader fails limit", (x) => { x.details.operatingPoint.worstReaderP99Le400usExact = false; }, false);
+probeAssess("explicit unhealthy", (x) => { x.details.operatingPoint.steadyStateHealthy = false; }, false);
+probeAssess("missing operating point", (x) => { delete x.details.operatingPoint; }, false);
+probeAssess("wrong schema", (x, r) => { r.schema = "other"; }, false);
+probeAssess("zero ingress", (x) => { x.ingressPerSec = 0; }, false);
+for (const row of probeRows) {
+  if (row.valid !== row.expected) {
+    verdictFailures.push("probe " + row.name + ": expected " + row.expected + ", got " + row.valid);
+  }
+}
+
+await verdictCase("CLI dry run at 150 us reports the 150 us result, not the 400 us flag", async () => {
+  const cliDir = await mkdtemp(join(tmpdir(), "paired-bench-150-"));
+  const out = join(cliDir, "r.json");
+  const run = await runNode(["scripts/paired-bench.mjs", "--dry-run", "--rounds", "2", "--latency-threshold-us", "150", "--out-json", out]);
+  const rep = JSON.parse(await readFile(out, "utf8"));
+  assert.equal(rep.verdicts?.latency, "FAIL", "dry-run mock p99 is above 150 us");
+  assert.equal(rep.passed, false);
+  assert.notEqual(run.code, 0);
+  assert.match(run.stdout, /≤ 150 µs/);
+});
+
+if (verdictFailures.length) {
+  console.error("verdict cases failing: " + verdictFailures.length);
+  for (const f of verdictFailures) console.error("  - " + f);
+  console.error("probe mismatches: " + probeRows.filter((r) => r.valid !== r.expected).length + "/" + probeRows.length);
+  process.exit(1);
+}
+console.log("verdict cases passed; probe mismatches 0/" + probeRows.length);
 
 console.log("scripts/test-paired-bench.mjs: all tests passed");
