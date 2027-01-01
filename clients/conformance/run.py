@@ -4,12 +4,12 @@ import asyncio
 import json
 import os
 from pathlib import Path
-import socket
 import signal
-
-from websockets.asyncio.client import connect
+import socket
 import tempfile
 from contextlib import asynccontextmanager, AsyncExitStack
+
+from websockets.asyncio.client import connect
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / "clients/fixtures/live.json"
@@ -134,6 +134,10 @@ async def scenario(command, case):
                 child.stdin.write(b"\n")
                 await child.stdin.drain()
             check(frame, step["expect"], f"step {i}")
+            if "flood" in step:
+                position = frame["cursor"].get("0")
+                if not isinstance(position, str) or not position.isdecimal():
+                    raise AssertionError("missing slow-consumer offset")
 
 
 async def main():
@@ -141,6 +145,8 @@ async def main():
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     cases = json.loads(FIXTURES.read_text())
+    if not cases or not args.command:
+        parser.error("expected nonempty fixture set and adapter command")
     passed = 0
     for name, case in cases.items():
         try:

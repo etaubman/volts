@@ -1,0 +1,63 @@
+name: SDK conformance
+on:
+  pull_request:
+    paths:
+      - 'clients/**'
+      - 'spec/**'
+      - 'crates/volts-ffi/**'
+      - '.github/workflows/sdk-conformance.yml'
+permissions:
+  contents: read
+concurrency:
+  group: sdk-conformance-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  live:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_GENERATE_ASPNET_CERTIFICATE: "false"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.88.0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.24.0'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.1'
+          cache-dependency-path: clients/go/go.sum
+      - name: Prepare broker and package tools
+        run: |
+          python3 -m pip install -r clients/conformance/requirements.txt
+          cargo build --locked -p volts-broker -p volts-ffi
+      - name: Run every SDK against the same live cases
+        run: |
+          failed=0
+          for sdk in python java csharp go c cpp typescript react; do
+            echo "::group::$sdk"
+            bash clients/conformance/run.sh "$sdk" || failed=1
+            echo "::endgroup::"
+          done
+          exit "$failed"
+      - name: Run SDK quickstarts
+        run: python3 clients/conformance/quickstarts.py
+      - name: Compare two private package builds
+        run: |
+          python3 clients/conformance/packages.py
+          (cd target/sdk-packages && sha256sum --check SHA256SUMS)
