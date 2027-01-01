@@ -1,0 +1,18 @@
+[package]
+name = "connect-codecs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "VOLTS Connect codec and schema pipeline"
+publish = false
+
+[dependencies]
+connect-contract = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+thiserror = { workspace = true }
+
+[[bin]]
+name = "connect-codec"
+path = "src/bin/connect-codec.rs"

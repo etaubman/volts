@@ -34,3 +34,11 @@ cargo test --manifest-path connect/Cargo.toml -p connect-volts-io --locked
 
 See [the F04 reader notes](../../docs/connect/reader.md).
 
+F05 codec checks:
+
+```sh
+cargo test --manifest-path connect/Cargo.toml -p connect-codecs --locked
+```
+
+See [the F05 codec notes](../../docs/connect/codecs.md).
+

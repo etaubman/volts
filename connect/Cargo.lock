@@ -79,6 +79,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "connect-codecs"
+version = "0.0.0-f1"
+dependencies = [
+ "connect-contract",
+ "hex",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.29",
+]
+
+[[package]]
 name = "connect-contract"
 version = "0.0.0-f1"
 dependencies = [

@@ -9,8 +9,8 @@ Default decisions are in [ADR 0007](../decisions/0007-desk-performance-defaults.
 | `--multi-topic-publish` | off | none | Serial publish runs stay in force. |
 | `--dx-commit-wake` | off | none | DX streams keep the 20 ms poll. When on, P08 drains eligible query and changefeed workers from the complete-cut signal. |
 | `--dx-view-batches` | off | `--dx-commit-wake` | Exact query delivery stays in force. When on, opted-in latest-state queries conflate at the advertised period. |
-| `--dx-share-plans` | off | `--dx-commit-wake` | Each live query keeps a private evaluator. |
-| `--dx-plan-shadow` | off | `--dx-share-plans` | No shadow comparison runs. |
+| `--dx-share-plans` | off | `--dx-commit-wake` | Each live query keeps a private evaluator. Shared delivery stays off until a later phase. |
+| `--dx-plan-shadow` | off | `--dx-share-plans` | When both switches are on, P14 records shadow registry attaches. Private output stays authoritative. See [P14](p14-shared-plans.md). |
 
 Startup rejects `--dx-view-batches` or `--dx-share-plans` without `--dx-commit-wake`, and `--dx-plan-shadow` without `--dx-share-plans`.
 
@@ -23,7 +23,7 @@ Declared capability is separate from per-request activation. In this revision no
 | no offer | no `extensions` object |
 | new capability without `dx_extensions_v1` | no `extensions` object; legacy echo is not proof |
 | echo only | same as root missing |
-| root plus new capability name, switch on | new capability omitted; mode is not implemented |
+| root plus new capability name, switch on | `dx_view_batch_v1` is advertised after P11; other unimplemented Desk Performance capabilities stay omitted |
 | unknown version | omitted from `extensions` |
 | declined offer | omitted from `extensions` |
 | switch off | omitted even if the client offers the name |
