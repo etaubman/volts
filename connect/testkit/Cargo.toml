@@ -8,6 +8,15 @@ publish = false
 
 [dependencies]
 connect-contract = { workspace = true }
+connect-volts-io.workspace = true
+connect-store.workspace = true
+connect-runtime.workspace = true
+serde.workspace = true
+sha2.workspace = true
+hex.workspace = true
+tokio.workspace = true
+tokio-tungstenite.workspace = true
+futures-util.workspace = true
 serde_json = { workspace = true }
 
 [[bin]]

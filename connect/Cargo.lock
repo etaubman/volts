@@ -196,7 +196,16 @@ name = "connect-testkit"
 version = "0.0.0-f1"
 dependencies = [
  "connect-contract",
+ "connect-runtime",
+ "connect-store",
+ "connect-volts-io",
+ "futures-util",
+ "hex",
+ "serde",
  "serde_json",
+ "sha2",
+ "tokio",
+ "tokio-tungstenite",
 ]
 
 [[package]]
