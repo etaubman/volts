@@ -73,7 +73,8 @@ The tape holds 400 entries and renders up to 120 matches. A busy feed can displa
 
 The State of the World (SOW) grid displays up to 800 keyed rows. Use the top topic selector to change subscriptions.
 
-- **SOW filter expression** runs on the broker. The initial expression is `/status = 'WORKING'`. Try `/region = 'EMEA'` and choose **Apply**. If the active subscription ID is already in use, choose **Reconnect** in **Live Stream & SOW** and verify the new snapshot.
+- **SOW filter expression** runs on the broker. The initial expression is `/status = 'WORKING'`. Try `/region = 'EMEA'` and choose **Apply**. Each request uses fresh IDs. The previous grid keeps updating until a complete replacement arrives. A refusal shows the broker code below the filter and leaves the working subscription in place. Reconnect uses the last accepted expression.
+- **STALE** means the current connection has no complete live snapshot. Previously displayed rows may remain visible during reconnection. **PAUSED** freezes the display while ingestion continues.
 - **Search SOW rows** narrows the local grid by key, region or desk. Clear this search when checking a broker filter.
 
 To verify the test order independently on an otherwise empty local broker, query the HTTP projection.
