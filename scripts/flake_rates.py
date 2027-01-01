@@ -18,28 +18,36 @@ def parse(lines):
     suite = None
     seen = {}
     problems = []
-    counts = collections.Counter()
+    verdicts = {}
+    summary = None
+
+    def finish():
+        if not suite:
+            return
+        if summary is None:
+            problems.append(f"incomplete suite {suite}")
+        else:
+            counts = collections.Counter(verdicts.values())
+            if summary != (counts["ok"], counts["FAILED"], counts["ignored"]):
+                problems.append(f"inconsistent test counts for {suite}")
+        seen.update(verdicts)
+
     for line in lines:
         line = line.rstrip()
         if match := HEADER.fullmatch(line):
-            if suite:
-                problems.append(f"missing result for {suite}")
+            finish()
             suite = match[1]
-            counts.clear()
+            verdicts.clear()
+            summary = None
         elif suite and (match := RESULT.fullmatch(line)):
+            # Some tests spawn a filtered copy of their own test binary.
+            # The outer verdict follows the child's output and is authoritative.
             name, status = match.groups()
-            status = status.split(",")[0]
-            counts[status] += 1
-            key = f"{suite} / {name}"
-            if key in seen:
-                problems.append(f"duplicate verdict for {key}")
-            seen[key] = status
+            verdicts[f"{suite} / {name}"] = status.split(",")[0]
+            summary = None
         elif suite and (match := SUMMARY.match(line)):
-            if tuple(map(int, match.groups())) != (counts["ok"], counts["FAILED"], counts["ignored"]):
-                problems.append(f"inconsistent test counts for {suite}")
-            suite = None
-    if suite:
-        problems.append(f"incomplete suite {suite}")
+            summary = tuple(map(int, match.groups()))
+    finish()
     if not seen:
         problems.append("no test verdicts")
     return seen, problems
