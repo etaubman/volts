@@ -24,6 +24,11 @@ class Peer extends EventTarget {
   send(text: string) {
     const frame = JSON.parse(text);
     this.sent.push(frame);
+    if (frame.op === "DESCRIBE_TOPIC") return;
+    if (frame.client === "console-schema") {
+      this.receive({ op: "WELCOME", rid: frame.rid, version: 1, extensions: { dx_read_v1: { version: 1 } } });
+      return;
+    }
     const op = { HELLO: "WELCOME", PUBLISH: "ACK", UNSUBSCRIBE: "ACK", SUBSCRIBE: "ACCEPTED" }[String(frame.op)];
     this.receive({ rid: frame.rid, sid: frame.sid, op, version: 1, epoch: 1 });
   }
@@ -327,6 +332,27 @@ describe("Operations Console", () => {
     el("#filter-preview").click();
     expect(peer.sent).toHaveLength(count);
     expect(text("#subscription-notice")).toContain("Duplicate");
+  });
+
+  it("uses an opt-in read session and fences obsolete topic descriptions", async () => {
+    const peer = await start();
+    peer.receive({ op: "SNAPSHOT_BEGIN", sid: "console-1", epoch: 1 });
+    peer.receive({ op: "SNAPSHOT_END", sid: "console-1", epoch: 1 });
+    expect(sockets).toHaveLength(1);
+    el("#schema-inspect").click();
+    await tick();
+    const reader = sockets[1];
+    expect(reader.sent.at(-1)).toMatchObject({ op: "DESCRIBE_TOPIC", topic: "td.orders" });
+    reader.receive({ op: "TOPIC_DESCRIPTION", topic: "td.orders", rid: "schema-read", cut: { offset: "88" } });
+    await tick();
+    expect(text("#schema-observed")).toContain("88");
+    expect(reader.readyState).toBe(3);
+    el("#schema-inspect").click();
+    await tick();
+    input("#topic-select", "orders", "change");
+    sockets[2].receive({ op: "TOPIC_DESCRIPTION", topic: "td.orders", rid: "schema-read", cut: { offset: "99" } });
+    await tick();
+    expect(text("#schema-observed")).toBe("No live topic");
   });
 
   it("ignores messages and delayed closes from replaced sessions and reconnects on a real close", async () => {

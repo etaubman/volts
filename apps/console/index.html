@@ -622,6 +622,10 @@
           </section>
           <section id="panel-schema" class="view-panel" role="tabpanel" hidden tabindex="0">
             <h2 class="panel-title">Schemas</h2>
+            <div class="topic-inspection">
+              <button type="button" id="schema-inspect" class="btn-sm" disabled>Inspect active topic</button>
+              <output id="schema-observed" role="status">No live topic</output>
+            </div>
             <p>Paste two v1 JSON manifests. Review and generate locally. Broker policy and validation stay unchanged.</p>
             <div class="schema-pair">
               <label>Current manifest<textarea spellcheck="false" id="schema-source"></textarea></label>

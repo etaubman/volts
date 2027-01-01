@@ -1943,3 +1943,6 @@ textarea:focus-visible {
   flex: none;
 }
 .watch-symbols span { color: var(--muted); }
+
+.topic-inspection { display: flex; flex-wrap: wrap; gap: 0.65rem; align-items: start; background: var(--panel); padding: 0.6rem; }
+#schema-observed { flex: 1 1 26rem; white-space: pre-line; font: var(--fs)/1.5 var(--mono); }

@@ -1,7 +1,9 @@
+import { wireTopicSchema } from "./topic_schema.js";
 import example from "../../../examples/generated/orders/manifest.json?raw";
 import { bindings, parseManifest, readerIssues, samplePayload } from "./schema.js";
 
-export function wireSchemaPanel(): void {
+export function wireSchemaPanel() {
+  const observed = wireTopicSchema();
   const source = document.querySelector<HTMLTextAreaElement>("#schema-source")!;
   const target = document.querySelector<HTMLTextAreaElement>("#schema-target")!;
   const status = document.getElementById("schema-status")!;
@@ -10,6 +12,7 @@ export function wireSchemaPanel(): void {
   let revision = 0;
 
   function clear(): void {
+    observed.compare();
     revision++;
     output.hidden = true;
     status.textContent = "Review required after edits";
@@ -58,9 +61,11 @@ export function wireSchemaPanel(): void {
         links[i].hidden = needsRevision;
         if (!needsRevision) links[i].href = "data:text/plain;charset=utf-8," + encodeURIComponent(body);
       }
+      observed.compare(code.hash);
       output.hidden = false;
     } catch (error) {
       if (id === revision) status.textContent = stage + " · " + (error as Error).message;
     }
   });
+  return observed.context;
 }

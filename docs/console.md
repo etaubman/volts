@@ -175,3 +175,7 @@ The endpoint selector changes the WebSocket only. If the tape and counters disag
 ```
 
 Serve `apps/console/dist` via `BrokerConfig.static_ui_dir` or a static host. Configure matching HTTP routes and WebSocket upgrades at the proxy. Keep the console and operator routes on a protected network. Review [listener security](SECURITY_AND_AUTH.md) before deployment.
+
+### Inspect the active topic
+
+In Schemas, **Inspect active topic** opens a separate read session to the active endpoint. It requests the existing dx_read_v1 extension and reports the description's generation, observed offset, key, mode and declared schema identity. Review a proposal to compare its fingerprint with that observation. Inspect again to refresh. Changing topic or endpoint clears the observation. An unavailable extension, denied read or undeclared schema gives no compatibility verdict from the broker. Local review remains available without this read.

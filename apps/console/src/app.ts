@@ -2056,6 +2056,7 @@ export function bootConsole(): void {
   }
 
   function showSubscription(message: string): void {
+    schemaContext(subscriptions?.active ? wsUrl : "", activeTopic);
     updateWatch(subscriptions?.active ? wsUrl : "", activeTopic, acceptedFilter);
     const candidate = subscriptions?.pending;
     const ready = !!candidate?.preview && candidate.grid.isComplete();
@@ -2336,7 +2337,7 @@ export function bootConsole(): void {
     }
   });
 
-  wireSchemaPanel();
+  const schemaContext = wireSchemaPanel();
   wireRecipes();
   wireSqlPresets();
   sqlInput.addEventListener("input", () => updateSqlEditorStatus());
