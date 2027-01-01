@@ -185,3 +185,7 @@ In Schemas, **Inspect active topic** opens a separate read session to the active
 Run `volts-connect inspect route.json other.json > inspection.json` with the nested Connect CLI. Check the exit status before using the report. The compiler checks the plan together and emits only public route IDs, topics, directions, adapters, profiles and signatures. Use public IDs and topics of 1–128 ASCII letters, digits, dots, hyphens or underscores. Never select route files or include credentials in those names.
 
 Open the console with `?connections=offline` and choose **Connections**. Load the report (up to 500 routes and 512 KiB), then use arrow keys to inspect each direction. Clear releases the report. No Connect requests are made. The plan is static and says nothing about deployment, lag or health.
+
+### Tape retention during pause
+
+Pause tape freezes the displayed entries while the book continues updating. If more than 400 new frames arrive, the last resume (including the global pause control) shows how many incoming frames fell outside the retained window. This count covers all tape entries before display filtering. It does not measure broker loss.

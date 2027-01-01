@@ -256,6 +256,22 @@ export function bootConsole(): void {
   const tapeBuffer = new RingBuffer<TapeRow>(TAPE_CAP);
   let tapeFrozen: TapeRow[] | null = null;
   let tapePaused = false;
+  let frozenAt = 0;
+  const tapeGap = document.getElementById("tape-gap")!;
+
+  function freezeTape() {
+    if (tapeFrozen) return;
+    frozenAt = ordinal;
+    tapeFrozen = tapeBuffer.snapshot();
+    tapeGap.textContent = "";
+  }
+
+  function releaseTape() {
+    if (!tapeFrozen || livePaused || tapePaused) return;
+    tapeFrozen = null;
+    const missed = ordinal - frozenAt - TAPE_CAP;
+    if (missed > 0) tapeGap.textContent = "Tape truncated · " + missed + " missed during pause";
+  }
   let livePaused = false;
   let activeTopic = "events";
   let lastMetrics: Record<string, unknown> | null = null;
@@ -346,6 +362,8 @@ export function bootConsole(): void {
     topicMsgCounts.clear();
     topicDrops.clear();
     tapeBuffer.clear();
+    frozenAt = ordinal;
+    tapeGap.textContent = "";
     tapeFrozen = null;
     livePaused = tapePaused = false;
     tapePauseBtn.disabled = false;
@@ -1157,6 +1175,8 @@ export function bootConsole(): void {
     keyboardOrder = keyboardTape = undefined;
     tapeRowByKey.clear();
     tapeBuffer.clear();
+    frozenAt = ordinal;
+    tapeGap.textContent = "";
     tapeFrozen = livePaused || tapePaused ? [] : null;
     tapeBody.replaceChildren();
     overviewTapeBody.replaceChildren();
@@ -2181,9 +2201,9 @@ export function bootConsole(): void {
     applyButton.title = livePaused ? "Resume to apply" : "";
     applyPauseToggleButton(livePauseToggle, livePaused);
     if (livePaused) {
-      tapeFrozen ??= tapeBuffer.snapshot();
+      freezeTape();
     } else {
-      if (!tapePaused) tapeFrozen = null;
+      releaseTape();
       uiFlush.flushNow();
       if (lastInspectorMsg) {
         inspectorAuto.renderIfVisible(lastInspectorMsg);
@@ -2278,14 +2298,14 @@ export function bootConsole(): void {
 
   tapePauseBtn.addEventListener("click", () => {
     tapePaused = true;
-    tapeFrozen ??= tapeBuffer.snapshot();
+    freezeTape();
     tapePauseBtn.disabled = true;
     tapeResumeBtn.disabled = false;
     syncPanelLiveBadges();
   });
   tapeResumeBtn.addEventListener("click", () => {
     tapePaused = false;
-    if (!livePaused) tapeFrozen = null;
+    releaseTape();
     tapePauseBtn.disabled = false;
     tapeResumeBtn.disabled = true;
     paintTape();

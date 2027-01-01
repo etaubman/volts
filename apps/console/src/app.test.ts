@@ -651,3 +651,27 @@ describe("Operations Console", () => {
 function key(selector: string, key: string, options: KeyboardEventInit = {}) {
   el(selector).dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, ...options }));
 }
+
+it("Q21-03 keeps the book current and discloses lost arrivals on final resume", async () => {
+  const peer = await start();
+  const send = (op: string, fields = {}) => peer.receive({ sid: "console-1", epoch: 1, op, ...fields });
+  send("SNAPSHOT_BEGIN");
+  send("SNAPSHOT_END");
+  input("#stream-filter", "FROZEN-KEY");
+  send("UPSERT", { key: "FROZEN-KEY", data: {} });
+  await tick();
+  el("#tape-pause").click();
+  for (let i = 1; i <= 403; i++) {
+    send("UPSERT", { key: "book", offset: String(i), version: String(i), data: { filled: i } });
+  }
+  await tick();
+  expect(text("#live-tape-badge")).toBe("PAUSED");
+  expect(text("#tape")).toContain("FROZEN-KEY");
+  expect(text("#sow-grid")).toContain("403");
+  el("#live-pause-toggle").click();
+  el("#tape-resume").click();
+  expect(text("#live-tape-badge")).toBe("PAUSED");
+  el("#live-pause-toggle").click();
+  expect(text("#panel-live")).toContain("Tape truncated · 3 missed");
+  expect(document.querySelector("#tape tr[data-key]")).toBeNull();
+});

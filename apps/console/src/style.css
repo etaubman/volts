@@ -1954,3 +1954,6 @@ textarea:focus-visible {
 #route-list { height: 12rem; width: 100%; }
 #route-list option { padding: 0.35rem; }
 #route-detail { white-space: pre-line; overflow-wrap: anywhere; background: var(--panel); padding: 1rem; font: var(--fs)/1.65 var(--mono); }
+
+#tape-gap { flex: none; color: var(--accent); font-weight: 600; font-size: var(--fs); }
+#tape-gap:not(:empty) { padding-block: 0.35rem; }
