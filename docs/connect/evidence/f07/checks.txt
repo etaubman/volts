@@ -19,8 +19,9 @@ C01
 - A changed body conflicts. Readiness distinguishes paused, recovering and blocked.
 
 C02
-- Two loopback TLS connections verify different leaf certificates across
-  reload. Secret rotation preserves the original route event identity.
+- New loopback TLS connections observe the replacement certificate after
+  reload. A route request started with the old certificate completes after
+  both mutations with the new revision and the original event identity.
 - Canary checks cover the API, CLI errors, journal, metrics, diagnostics,
   preview, captured process output and generated status bundle.
 - Console rendering remains outside this phase. Core files are disabled.

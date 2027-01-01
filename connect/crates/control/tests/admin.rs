@@ -376,6 +376,22 @@ async fn tls_reload_switches_live_certificate_and_keeps_identity() {
         .with_root_certificates(roots)
         .with_no_client_auth();
     let connector = TlsConnector::from(Arc::new(config));
+    // Hold an authenticated route read open across both mutations. A
+    // connection negotiated with the old certificate must still complete.
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut pending = connector
+        .connect(
+            "localhost".try_into().unwrap(),
+            TcpStream::connect(addr).await.unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(pending.get_ref().1.peer_certificates().unwrap()[0], old);
+    let query = format!(
+        "GET /connect/v1/routes HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\n"
+    );
+    pending.write_all(query.as_bytes()).await.unwrap();
+    pending.flush().await.unwrap();
     for (revision, leaf, path, body) in [
         (
             1,
@@ -405,6 +421,16 @@ async fn tls_reload_switches_live_certificate_and_keeps_identity() {
         assert_eq!(plane.route("orders").unwrap().event_identity, "origin-1");
         assert!(!plane.scan_for_canary("CANARY-SECRET-ROTATED"));
     }
+    pending.write_all(b"\r\n").await.unwrap();
+    let mut reply = String::new();
+    pending.read_to_string(&mut reply).await.unwrap();
+    assert!(reply.starts_with("HTTP/1.1 200"));
+    assert!(!reply.contains("CANARY"));
+    assert!(!reply.contains(token));
+    let routes: serde_json::Value =
+        serde_json::from_str(reply.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!(routes["revision"], 3);
+    assert_eq!(routes["routes"][0]["event_identity"], "origin-1");
     assert_eq!(plane.lock().unwrap().audit().len(), 2);
 }
 
