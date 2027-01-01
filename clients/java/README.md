@@ -1,5 +1,17 @@
 # Volts for Java
 
+## Five-minute quickstart
+
+From the repository root, use a disposable local broker at the URL below. With the broker binary built, start it in another terminal with `target/debug/volts-broker`.
+
+```sh
+bash clients/java/build.sh
+java -cp 'target/java/*' clients/java/Quickstart.java ws://127.0.0.1:9000/v1/ws
+```
+
+Use JDK 17 or later. The example prints the PATCH outcome. Inspect BrokerException.frame on refusal and keep draining outstanding batch members with receiveFrame(). After a disconnect, open a fresh session and subscribe from the last processed bookmark. Never resend an uncertain write automatically. See the [live matrix](../../docs/SDK_CONFORMANCE.md).
+
+
 Use `VoltsSession` for one blocking caller or `VoltsPipelinedSession` for concurrent publishing and subscription routing with the JDK WebSocket client and Gson. Run the [order example](../../examples/java/FirstOrder.java) from the repository root with JDK 17+, curl, `sha256sum` or `shasum`, and the [local broker build tools](../../examples/README.md).
 
 ```sh
