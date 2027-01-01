@@ -1,0 +1,4 @@
+cargo test --manifest-path connect/Cargo.toml -p connect-codecs --locked
+F05-C01 two connect-codec processes emit the same mutation bytes and identity
+F05-C02 100000 malformed or nested samples return errors without panicking
+lossy decimal, null-to-delete and missing currency are rejected
