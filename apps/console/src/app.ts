@@ -12,6 +12,7 @@ import { OrderPin, observeOrder, renderComparison, type Observation } from "./or
 import { wireRecipes } from "./recipe.js";
 import { wireWatch } from "./watch.js";
 import { wireSchemaPanel } from "./schema_panel.js";
+import { scope } from "./watchlist.js";
 import StoreWorker from "./worker?worker";
 import { brokerConfig } from "./config.js";
 import { BatchedFlush } from "./batch.js";
@@ -241,7 +242,10 @@ export function bootConsole(): void {
   const refreshButton = document.querySelector<HTMLButtonElement>("#filter-refresh")!;
   const acceptedLabel = document.getElementById("accepted-filter")!;
   let subscriptions: GridSubscriptions | undefined;
-  let acceptedFilter = filterInput.value;
+  const symbols = document.querySelector<HTMLInputElement>("#watch-symbols")!;
+  let acceptedScope = scope(filterInput.value, "");
+  let draftScope = acceptedScope;
+  let acceptedFilter = acceptedScope.where;
   let session: VoltsSession | undefined;
   let ordinal = 0;
   const displayedRows = new Map<string, WireRow>();
@@ -1971,6 +1975,7 @@ export function bootConsole(): void {
           statusEl.classList.add("ok");
           clearOrderContext();
           sow = active.grid;
+          if (draftScope.where === active.where) acceptedScope = draftScope;
           acceptedFilter = active.where;
           selectedSowKey = "";
           sowGridCellCache.clear();
@@ -2063,8 +2068,17 @@ export function bootConsole(): void {
   }
 
   function previewFilter(): void {
-    if (subscriptions && session?.connected) subscriptions.request(filterInput.value, true);
-    else showSubscription("Disconnected · wait for reconnect");
+    if (!subscriptions || !session?.connected) {
+      showSubscription("Disconnected · wait for reconnect");
+      return;
+    }
+    try {
+      draftScope = scope(filterInput.value, symbols.value);
+      subscriptions.request(draftScope.where, true);
+    } catch (error) {
+      cancelPreview();
+      showSubscription((error as Error).message);
+    }
   }
 
   function cancelPreview(): void {
@@ -2278,15 +2292,17 @@ export function bootConsole(): void {
   reconnectBtn.addEventListener("click", () => void connect());
   previewButton.addEventListener("click", previewFilter);
   filterInput.addEventListener("input", cancelPreview);
+  symbols.addEventListener("input", cancelPreview);
   applyButton.addEventListener("click", () => {
     if (!livePaused && subscriptions?.apply()) previewButton.focus();
   });
   cancelButton.addEventListener("click", () => {
     cancelPreview();
-    filterInput.value = acceptedFilter;
+    filterInput.value = acceptedScope.base;
+    symbols.value = acceptedScope.symbols;
     previewButton.focus();
   });
-  refreshButton.addEventListener("click", () => subscriptions?.refresh(filterInput.value));
+  refreshButton.addEventListener("click", () => subscriptions?.refresh(draftScope.where));
   document.querySelectorAll(".chip").forEach((chip) => {
     chip.addEventListener("click", () => {
       const f = chip.getAttribute("data-filter");
@@ -2487,6 +2503,7 @@ export function bootConsole(): void {
       void connect();
     } else if (kind === "reset-sow-filter") {
       filterInput.value = "";
+      symbols.value = "";
       if (streamFilterInput) {
         streamFilterInput.value = "";
       }

@@ -111,6 +111,9 @@ Build matching executables with `cargo build --locked -p volts-cli --bin volts -
 
 ## SOW explorer
 
+Use **Symbols** to add a case-sensitive `/symbol IN (...)` clause to the draft expression. Separate up to 256 distinct symbols with spaces or commas. Leave it blank to remove that clause. **Preview** uses a separate subscription and shows two independent observations. **Apply** replaces the working subscription. This workflow cannot provide an atomic watchlist revision or historical changes between observations.
+
+
 The State of the World (SOW) grid displays up to 800 keyed rows. Use the top topic selector to change subscriptions.
 
 - **SOW filter expression** runs on the broker. The initial expression is `/status = 'WORKING'`. Enter `/region = 'EMEA'` and choose **Preview**. Preset chips also preview. The existing grid continues receiving updates. The preview shows a count, snapshot position and up to three keys entering and leaving when the candidate completes. The two observations can have different positions and include intervening writes.

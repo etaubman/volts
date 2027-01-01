@@ -305,6 +305,30 @@ describe("Operations Console", () => {
     expect(text("#schema-status")).toContain("$.manifestVersion");
   });
 
+  it("previews symbol changes without nesting old watchlists or publishing partial rows", async () => {
+    const peer = await start();
+    const complete = (sid: string) => {
+      peer.receive({ op: "SNAPSHOT_BEGIN", sid, epoch: 1 });
+      peer.receive({ op: "SNAPSHOT_END", sid, epoch: 1 });
+    };
+    complete("console-1");
+    input("#watch-symbols", "A, B");
+    el("#filter-preview").click();
+    expect(peer.sent.at(-1)?.where).toBe("(/status = 'WORKING') AND /symbol IN ('A', 'B')");
+    complete("console-2");
+    el("#filter-apply").click();
+    input("#watch-symbols", "B, C");
+    el("#filter-preview").click();
+    expect(peer.sent.at(-1)?.where).toBe("(/status = 'WORKING') AND /symbol IN ('B', 'C')");
+    el("#filter-cancel").click();
+    expect(el<HTMLInputElement>("#watch-symbols").value).toBe("A, B");
+    const count = peer.sent.length;
+    input("#watch-symbols", "A,A");
+    el("#filter-preview").click();
+    expect(peer.sent).toHaveLength(count);
+    expect(text("#subscription-notice")).toContain("Duplicate");
+  });
+
   it("ignores messages and delayed closes from replaced sessions and reconnects on a real close", async () => {
     const old = await start();
     input("#topic-select", "orders", "change");

@@ -1933,3 +1933,13 @@ textarea:focus-visible {
   .schema-pair { grid-template-columns: minmax(0, 1fr); gap: 0.45rem; }
   .schema-pair textarea { height: 6.2rem; }
 }
+
+.watch-symbols {
+  display: flex;
+  gap: 0.4rem;
+  align-items: center;
+  flex-wrap: wrap;
+  font-size: var(--fs);
+  flex: none;
+}
+.watch-symbols span { color: var(--muted); }
