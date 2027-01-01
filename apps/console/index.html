@@ -78,6 +78,7 @@
             <button type="button" class="nav-item" data-panel="panel-sow" data-icon="topics"><span>Topics &amp; SOW</span></button>
             <button type="button" class="nav-item" data-panel="panel-subscribers" data-icon="subscriber"><span>Subscribers</span></button>
             <button type="button" class="nav-item" data-panel="panel-joins" data-icon="database"><span>Views &amp; Joins</span></button>
+            <button type="button" class="nav-item" data-panel="panel-schema" data-icon="database"><span>Schemas</span></button>
             <button type="button" class="nav-item" data-panel="panel-sql" data-icon="terminal"><span>SQL Studio</span></button>
           </div>
           <div class="nav-group">
@@ -613,6 +614,31 @@
               <p class="hint panel-hint">R5 verification gate manifests (C01–C07, G01–G06, U08, X15); comparative ratios stay EXTERNAL_UNATTACHED without a reference broker</p>
             </div>
             <pre id="parity-view" class="mono-block panel-scroll-fill" aria-live="polite">loading parity evidence…</pre>
+          </section>
+          <section id="panel-schema" class="view-panel" role="tabpanel" hidden tabindex="0">
+            <h2 class="panel-title">Schemas</h2>
+            <p>Paste two v1 JSON manifests. Review and generate locally. Broker policy and validation stay unchanged.</p>
+            <div class="schema-pair">
+              <label>Current manifest<textarea spellcheck="false" id="schema-source"></textarea></label>
+              <label>Proposed manifest<textarea spellcheck="false" id="schema-target"></textarea></label>
+            </div>
+            <div class="toolbar">
+              <button type="button" id="schema-review" class="btn-sm">Review &amp; generate</button>
+              <button type="button" id="schema-example" class="btn-sm">Load example</button>
+            </div>
+            <output id="schema-status" role="status"></output>
+            <div id="schema-output" hidden>
+              <div class="schema-pair">
+                <article class="card"><strong>Current reader · proposed writes</strong><pre id="schema-current"></pre></article>
+                <article class="card"><strong>Proposed reader · current writes</strong><pre id="schema-proposed"></pre></article>
+              </div>
+              <div class="schema-links">
+                <a id="schema-ts" download="topic.ts">TypeScript model &amp; codec</a>
+                <a id="schema-rust" download="topic.rs">Rust model &amp; codec</a>
+              </div>
+              <p>Proposed SHA-256 · <code id="schema-hash"></code></p>
+              <details><summary>Sample proposed payload</summary><pre id="schema-sample"></pre></details>
+            </div>
           </section>
           <section id="panel-demo" class="view-panel" role="tabpanel" hidden tabindex="0">
             <h2>Seeded demo &amp; load controls</h2>

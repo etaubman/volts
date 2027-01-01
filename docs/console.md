@@ -43,6 +43,7 @@ Use the sidebar to move between these views.
 | **Metrics & Telemetry** | JSON metrics viewer with text filter |
 | **Topics & SOW** | Topic picker, SOW grid, row inspector |
 | **Views & Joins** | Grouped views, joined rows, lineage |
+| **Schemas** | Compare local topic manifests and download TypeScript and Rust bindings |
 | **SQL Studio** | Read-only SQL, explain plan, history, cancel |
 | **Queues & DLQ** | Queue monitor via admin API |
 | **Demo & Load** | Metrics and **Send demo burst**, which writes 40 updates across 16 keys on the active topic |
@@ -130,6 +131,14 @@ curl -fsS --get http://127.0.0.1:9100/admin/v1/sow \
 ## Views & joins
 
 Displays grouped view metadata and joined rows fetched from `GET /admin/v1/views?topic=…`, with lineage text for debugging incremental joins.
+
+## Schemas
+
+Open **Schemas** on HTTPS or localhost. Paste current and proposed v1 JSON topic manifests, or start with **Load example**. **Review & generate** checks strict readers in both directions. An added optional field can pass for existing writers while older readers reject it. Review the field paths, proposed fingerprint and sample payload. Increment the version after changes.
+
+Download `topic.ts` and `topic.rs` for the proposed manifest. The codecs use the CLI templates. They keep decimal strings exact and distinguish absent fields from null. The supported JSON profile covers string, boolean, enum, uint64, int64, decimal and timestamp-ns. Defaults, unsupported unions, unknown constraints and unsafe identifiers are refused. The limits are 64 KiB and 128 fields per manifest.
+
+Generation is local. It leaves broker configuration and policy unchanged. For YAML, migration classification and conformance vectors use [the CLI schema workflow](developer-experience.md).
 
 ## SQL Studio
 

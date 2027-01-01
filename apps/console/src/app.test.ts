@@ -291,6 +291,20 @@ describe("Operations Console", () => {
     expect(command.value).toBe("");
   });
 
+  it("revokes generated files when schema inputs change or fail validation", async () => {
+    await start();
+    el("#schema-review").click();
+    await vi.waitFor(() => expect(el("#schema-output").hidden).toBe(false));
+    expect(text("#schema-current")).toContain("$.fields.venue");
+    expect(text("#schema-proposed")).toContain("Compatible");
+    expect(el("#schema-rust").hasAttribute("href")).toBe(true);
+    input("#schema-target", "{}");
+    expect(el("#schema-output").hidden).toBe(true);
+    expect(el("#schema-ts").hasAttribute("href")).toBe(false);
+    el("#schema-review").click();
+    expect(text("#schema-status")).toContain("$.manifestVersion");
+  });
+
   it("ignores messages and delayed closes from replaced sessions and reconnects on a real close", async () => {
     const old = await start();
     input("#topic-select", "orders", "change");
