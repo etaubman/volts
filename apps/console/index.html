@@ -146,7 +146,7 @@
             <button type="button" id="inspector-toggle" class="btn-sm" title="Toggle inspector">
               Inspector
             </button>
-            <span id="live-indicator" class="live-pill live">LIVE</span>
+            <span id="live-indicator" class="live-pill paused">STALE</span>
             <button
               type="button"
               id="theme-toggle"
@@ -248,7 +248,7 @@
           >
             <div class="panel-head">
               <h2 class="panel-title">Live Stream &amp; SOW</h2>
-              <span id="live-tape-badge" class="live-pill live" aria-live="polite">LIVE</span>
+              <span id="live-tape-badge" class="live-pill paused" aria-live="polite">STALE</span>
             </div>
             <div class="toolbar panel-toolbar">
               <input
@@ -286,7 +286,7 @@
           <section id="panel-sow" class="view-panel view-panel-dense" role="tabpanel" hidden tabindex="0">
             <div class="panel-head">
               <h2 class="panel-title">Topics &amp; SOW</h2>
-              <span id="sow-live-badge" class="live-pill live" aria-live="polite">LIVE</span>
+              <span id="sow-live-badge" class="live-pill paused" aria-live="polite">STALE</span>
             </div>
             <div class="toolbar panel-toolbar">
               <div class="filter-row">
@@ -307,6 +307,7 @@
                 <button type="button" id="wb-delete" class="btn-sm danger">Delete</button>
               </div>
             </div>
+            <div id="subscription-notice" role="status" tabindex="0"></div>
             <input
               id="sow-grid-search"
               type="search"

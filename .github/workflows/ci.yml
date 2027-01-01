@@ -193,7 +193,7 @@ jobs:
   rust-lint:
     needs: changes
     if: always() && !cancelled() && (needs.changes.result == 'failure' || needs.changes.outputs.lint == 'true')
-    runs-on: ${{ ((github.event_name == 'push' && github.repository == 'etaubman/volts') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == 'etaubman/volts')) && fromJSON('["self-hosted", "linux", "x64", "volts"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -443,7 +443,7 @@ jobs:
   frontend:
     needs: changes
     if: always() && !cancelled() && (needs.changes.result == 'failure' || needs.changes.outputs.frontend == 'true')
-    runs-on: ${{ ((github.event_name == 'push' && github.repository == 'etaubman/volts') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == 'etaubman/volts')) && fromJSON('["self-hosted", "linux", "x64", "volts"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4

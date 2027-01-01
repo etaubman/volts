@@ -1,11 +1,13 @@
 import {
   VoltsSession,
+  VoltsError,
   type WireMessage,
   type WireRow,
   SnapshotEpoch,
   allWindowStats,
   type TradeEvent,
 } from "@volts/client";
+import { GridSubscriptions } from "./subscriptions.js";
 import StoreWorker from "./worker?worker";
 import { brokerConfig } from "./config.js";
 import { BatchedFlush } from "./batch.js";
@@ -209,6 +211,7 @@ export function bootConsole(): void {
   // separate SDK reducer and batches wire frames before reporting progress.
   const worker = new StoreWorker();
   const workerBridge = new ConsoleWorkerBridge(worker, (stats) => {
+    if (wsLinkState !== "connected" || !subscriptions?.active) return;
     statusEl.textContent = `live · rev ${stats.revision} · ${latencyMs}ms`;
     statusEl.classList.add("ok");
   });
@@ -226,6 +229,9 @@ export function bootConsole(): void {
       !document.querySelector(".workspace")?.classList.contains("inspector-closed"),
   );
   let sow = new SnapshotEpoch();
+  const subscriptionNotice = document.getElementById("subscription-notice")!;
+  let subscriptions: GridSubscriptions | undefined;
+  let acceptedFilter = filterInput.value;
   let session: VoltsSession | undefined;
   const tapeBuffer = new RingBuffer<TapeRow>(TAPE_CAP);
   let tapeFrozen: TapeRow[] | null = null;
@@ -303,6 +309,7 @@ export function bootConsole(): void {
     }
     adminFetchAbort?.abort();
     adminFetchAbort = new AbortController();
+    subscriptions?.dispose();
     session?.close();
     session = undefined;
     reconnectAttempt = 0;
@@ -537,10 +544,8 @@ export function bootConsole(): void {
           label: `Topic: ${topic}`,
           keywords: topic,
           action: () => {
-            activeTopic = topic;
-            topicSelect.value = topic;
+            selectTopic(topic);
             showPanel("panel-sow");
-            void connect();
           },
         };
       });
@@ -744,13 +749,15 @@ export function bootConsole(): void {
   }
 
   function syncPanelLiveBadges(): void {
-    const tapeLive = !tapePaused && !livePaused;
-    liveTapeBadge?.classList.toggle("live", tapeLive);
-    liveTapeBadge?.classList.toggle("paused", !tapeLive);
-    liveTapeBadge && (liveTapeBadge.textContent = tapeLive ? "LIVE" : "PAUSED");
-    sowLiveBadge?.classList.toggle("live", !livePaused);
-    sowLiveBadge?.classList.toggle("paused", livePaused);
-    sowLiveBadge && (sowLiveBadge.textContent = livePaused ? "PAUSED" : "LIVE");
+    const live = wsLinkState === "connected" && !!subscriptions?.active;
+    for (const badge of [liveIndicator, liveTapeBadge, sowLiveBadge]) {
+      if (!badge) continue;
+      const paused = livePaused || (badge === liveTapeBadge && tapePaused);
+      const label = !live ? "STALE" : paused ? "PAUSED" : "LIVE";
+      if (badge.textContent !== label) badge.textContent = label;
+      badge.classList.toggle("live", label === "LIVE");
+      badge.classList.toggle("paused", label !== "LIVE");
+    }
   }
 
   function paintGrid(): void {
@@ -760,7 +767,7 @@ export function bootConsole(): void {
       sowGridCellCache.clear();
       sowGridSearchNorm = normQ;
     }
-    const subscriptionFilter = filterInput.value.trim();
+    const subscriptionFilter = acceptedFilter.trim();
     const { visible } = collectVisibleSowRows(
       sow.rows as Map<string, WireRow>,
       normQ,
@@ -1003,8 +1010,7 @@ export function bootConsole(): void {
   }
 
   function activateOverviewTopic(topic: string): void {
-    activeTopic = topic;
-    topicSelect.value = activeTopic;
+    selectTopic(topic);
     const row = lastOverviewTopicRows.find((r) => r.topic === topic);
     openInspector();
     if (row) {
@@ -1105,9 +1111,6 @@ export function bootConsole(): void {
     const boundary =
       op === "SNAPSHOT_BEGIN" || op === "SNAPSHOT_END" || op === "REPLAY_BEGIN";
     workerBridge.enqueue(msg, boundary);
-    // Apply every frame before honoring display pause. ROWS stays staged until
-    // SNAPSHOT_END swaps the grid, even when the pause spans that boundary.
-    sow.apply(msg);
     if (op === "SNAPSHOT_END") {
       sowGridCellCache.clear();
     } else if (msg.key && (op === "UPSERT" || op === "REMOVE" || op === "DELTA")) {
@@ -1757,7 +1760,7 @@ export function bootConsole(): void {
     }
     const delay = Math.min(30_000, 1000 * 2 ** reconnectAttempt);
     reconnectAttempt += 1;
-    statusEl.textContent = `↻ ${Math.round(delay / 1000)}s`;
+    statusEl.textContent = `Offline · ↻ ${Math.round(delay / 1000)}s`;
     statusEl.classList.add("reconnecting");
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null;
@@ -1782,12 +1785,16 @@ export function bootConsole(): void {
     // Assign the replacement before calling close. The old session may still
     // finish opening, deliver queued frames or fire a late close. All three
     // paths check ownership before touching the display or scheduling a retry.
+    subscriptions?.dispose();
+    subscriptions = undefined;
+    workerBridge.reset();
     session = current;
     previous?.close();
     wsLinkState = "connecting";
     statusEl.textContent = "connecting…";
     statusEl.classList.remove("ok", "warn", "err", "reconnecting");
     paintClusterTopology();
+    syncPanelLiveBadges();
     connectStarted = performance.now();
     try {
       await current.open();
@@ -1802,17 +1809,46 @@ export function bootConsole(): void {
       paintClusterTopology();
       // Register the reader before SUBSCRIBE so an immediate snapshot can
       // deliver its opening boundary as soon as the request reaches the broker.
+      const owner = subscriptions = new GridSubscriptions(current, activeTopic, (message) => {
+        subscriptionNotice.textContent = message;
+        const active = owner.active;
+        if (!active) {
+          statusEl.textContent = "Connected · stale";
+          statusEl.classList.remove("ok");
+        }
+        if (active && active.grid !== sow) {
+          statusEl.textContent = "Connected";
+          statusEl.classList.add("ok");
+          sow = active.grid;
+          acceptedFilter = active.where;
+          selectedSowKey = "";
+          sowGridCellCache.clear();
+          workerBridge.reset();
+          const { sid, epoch } = active;
+          workerBridge.enqueue({ op: "SNAPSHOT_BEGIN", sid, epoch, cut: sow.snapshotCut() }, true);
+          const rows = Array.from(sow.rows.values());
+          for (let i = 0; i < rows.length; i += 256) {
+            workerBridge.enqueue({ op: "ROWS", sid, epoch, rows: rows.slice(i, i + 256) });
+          }
+          if (!livePaused) paintGrid();
+        }
+        syncPanelLiveBadges();
+        uiFlush.schedule();
+      });
       current.onData((msg: WireMessage) => {
         if (session !== current) return;
         try {
-          handleMessage(msg);
+          if (owner.receive(msg)) handleMessage(msg);
         } catch {
-          // Keep the socket reader active if processing a single frame fails.
+          subscriptionNotice.textContent = "Could not process delivery · reconnecting";
+          current.close();
         }
       });
       onSessionClose(current, () => {
         if (session !== current) return;
+        owner.dispose();
         wsLinkState = "disconnected";
+        syncPanelLiveBadges();
         statusEl.textContent = "disconnected";
         statusEl.classList.remove("ok");
         statusEl.classList.add("warn");
@@ -1820,9 +1856,12 @@ export function bootConsole(): void {
         uiFlush.schedule();
         scheduleReconnect();
       });
-      await resubscribe();
-    } catch {
+      owner.request(acceptedFilter);
+    } catch (error) {
       if (session !== current) return;
+      if (error instanceof VoltsError) {
+        subscriptionNotice.textContent = "Broker error · " + String(error.frame.code ?? error.frame.op);
+      }
       wsLinkState = "error";
       statusEl.textContent = "connect failed";
       statusEl.classList.add("err");
@@ -1832,21 +1871,9 @@ export function bootConsole(): void {
     }
   }
 
-  // send() resolves on the first correlated reply, including ERROR. Only a
-  // subsequent SNAPSHOT_END makes the new grid visible. Reusing this sid on
-  // an active session can produce a duplicate subscription error.
-  async function resubscribe(): Promise<void> {
-    if (!session) {
-      return;
-    }
-    await session.send({
-      op: "SUBSCRIBE",
-      rid: "ui-sub",
-      sid: "console",
-      topic: activeTopic,
-      mode: "snapshot_live",
-      where: filterInput.value,
-    });
+  function resubscribe(): void {
+    if (subscriptions && session?.connected) subscriptions.request(filterInput.value);
+    else subscriptionNotice.textContent = "Disconnected · wait for reconnect";
   }
 
   function exportSql(fmt: "csv" | "json"): void {
@@ -1938,14 +1965,8 @@ export function bootConsole(): void {
     applyPauseToggleButton(livePauseToggle, livePaused);
     if (livePaused) {
       tapeFrozen ??= tapeBuffer.snapshot();
-      liveIndicator.textContent = "PAUSED";
-      liveIndicator.classList.remove("live");
-      liveIndicator.classList.add("paused");
     } else {
       if (!tapePaused) tapeFrozen = null;
-      liveIndicator.textContent = "LIVE";
-      liveIndicator.classList.add("live");
-      liveIndicator.classList.remove("paused");
       uiFlush.flushNow();
       if (lastInspectorMsg) {
         inspectorAuto.renderIfVisible(lastInspectorMsg);
@@ -2026,8 +2047,7 @@ export function bootConsole(): void {
         return;
       }
       const topic = tr.dataset.key;
-      activeTopic = topic;
-      topicSelect.value = topic;
+      selectTopic(topic);
       const row = mergeOverviewTopics(lastMonitor?.sowTopics ?? [], topicMsgCounts, topicDrops).find(
         (r) => r.topic === topic,
       );
@@ -2066,10 +2086,18 @@ export function bootConsole(): void {
       }
     });
   });
+  function selectTopic(topic: string): void {
+    if (topic === activeTopic) return;
+    topicSelect.value = topic;
+    topicSelect.dispatchEvent(new Event("change"));
+  }
+
   topicSelect.addEventListener("change", () => {
     activeTopic = topicSelect.value;
     totalMsgsOnActiveTopic = 0;
     sow = new SnapshotEpoch();
+    sowGridCellCache.clear();
+    paintGrid();
     void connect();
     viewsTopicGeneration = "";
     viewsFetchInflight = null;
@@ -2198,7 +2226,6 @@ export function bootConsole(): void {
       activateOverviewTopic(key);
       if (ev.shiftKey) {
         showPanel("panel-sow");
-        void connect();
       }
     },
     (key) => {
