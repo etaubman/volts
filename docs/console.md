@@ -100,6 +100,14 @@ In **Demo & Load**, select a language and recipe, then **Copy check**. Run the c
 
 For example, run `./examples/run --check --json python snapshot`. Omit `--json` for text. A successful preflight only checks local prerequisites. Cache presence does not establish offline completeness. To verify the actual interaction, run `./examples/run python snapshot` separately. That step can download packages, build and start a disposable broker.
 
+## Export a starter
+
+In **Demo & Load**, choose **Python** or **TypeScript** and **Publish and subscribe**. Choose **Create starter**, review the file list and download the tar archive. Extract it into a new, empty directory. Both projects include the local SDK, its version and file hashes, licenses, configuration and a test adapted from the readings example.
+
+From a checkout with the TypeScript SDK built, preview the same files with `node scripts/starter.mjs init typescript my-reading`. Add `--write` to create a new directory. Existing paths are refused. Substitute `python` for the Python starter.
+
+Build matching executables with `cargo build --locked -p volts-cli --bin volts -p volts-broker --bin volts-broker`. Put both binaries together on PATH. Inside the exported project use Node 24 with `npm test`, or Python 3.11+ in a fresh virtual environment with `python -m pip install -r requirements.lock` followed by `python test.py`. The test starts its own temporary broker, reads a snapshot at value 0 and checks a live update to 25. Edit `key.txt` to try a different key.
+
 ## SOW explorer
 
 The State of the World (SOW) grid displays up to 800 keyed rows. Use the top topic selector to change subscriptions.

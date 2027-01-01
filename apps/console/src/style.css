@@ -1914,3 +1914,8 @@ textarea:focus-visible {
 #tape-table { min-width: 760px; }
 #tape-table th:nth-child(2) { width: 9rem; }
 #tape-table th:nth-child(6) { width: 4rem; }
+
+#starter-create { justify-self: start; }
+#starter-preview { border-left: 2px solid var(--accent); padding: 0.6rem; background: var(--bg); overflow-wrap: anywhere; }
+#starter-files { max-height: 8rem; overflow: auto; font-size: var(--fs); white-space: pre-wrap; }
+#starter-download { display: inline-block; color: var(--accent); margin-bottom: 0.5rem; }

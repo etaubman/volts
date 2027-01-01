@@ -627,6 +627,15 @@
                 <label>Recipe<select id="recipe-task"></select></label>
               </div>
               <p id="recipe-info"></p>
+              <button type="button" class="btn-sm" hidden id="starter-create">Create starter</button>
+              <div id="starter-preview" hidden>
+                <strong id="starter-summary"></strong>
+                <p>Local SDK, disposable broker test and configuration. Expect a snapshot at 0 and an update to 25.</p>
+                <pre id="starter-files" tabindex="0"></pre>
+                <a id="starter-download">Download starter (.tar)</a>
+                <p>Preview from the checkout</p>
+                <code id="starter-init"></code>
+              </div>
               <p>Run this in the checkout on Linux with Bash 5. It checks local tools without installing packages or opening a broker.</p>
               <div class="recipe-line">
                 <textarea id="recipe-command" rows="2" aria-label="Local preflight command" readonly></textarea>

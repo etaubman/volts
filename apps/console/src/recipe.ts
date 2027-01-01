@@ -1,3 +1,4 @@
+import { wireStarter } from "./starter.js";
 import catalog from "../../../examples/catalog.json";
 
 type Recipe = { id: string; title: string; check: string };
@@ -53,6 +54,8 @@ export function wireRecipes(): void {
   const report = document.querySelector<HTMLTextAreaElement>("#recipe-report")!;
   const result = document.getElementById("recipe-result")!;
 
+  const starter = wireStarter();
+
   function option(id: string, label: string): HTMLOptionElement {
     const item = document.createElement("option");
     item.value = id;
@@ -63,6 +66,7 @@ export function wireRecipes(): void {
   function selectTask(): void {
     const entry = languages.find(item => item.id === language.value)!;
     const recipe = entry.recipes.find(item => item.id === task.value)!;
+    starter(entry.id, recipe.id);
     info.textContent = entry.tools + " " + recipe.check;
     command.value = recipeCommand(entry.id, recipe.id);
     copy.textContent = "Copy check";
