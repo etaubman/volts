@@ -57,6 +57,42 @@ difference. This is a local diagnostic rule, with no production capacity
 claim. Review every pair in rounds.md and pairs.jsonl. The latency p99 is
 descriptive for these small samples. Retain adverse runs.
 
+### Shared hosts
+
+For a contention check, replace the two screen commands with the following
+inside the same Docker lab. Supply LAB_CPUS as the Linux VM logical CPU count
+before pinning. Use the same CPU set and quota across all arms.
+
+```sh
+LAB_CPUS=$(getconf _NPROCESSORS_ONLN) sh /src/connect/testkit/quiet-screen.sh screen
+```
+
+This waits up to one hour for both the one-minute and five-minute load
+averages to be at most half the VM logical CPU count. It samples every five
+seconds during the screen and rejects any excursion. Keep the .load trace
+alongside the screen and require the wrapper to exit successfully. CPU
+affinity constrains placement without reserving exclusive cores. This
+precondition leaves the A/A rule and the adverse-round check unchanged.
+
+### Local qualification record
+
+Runner `15c96540dfb28312df923aa0fe9df04165b780cb`, seed 17.
+The independent smoke ledgers matched. The full hour completed with
+14,400 observations and 100 restarts. The checker accepted the soak
+and rejected both initial screens. The first overlapped the soak.
+The second ran after the soak on a busy VM. Each had one adverse
+disabled pair and no adverse idle pairs. Neither qualifies C02.
+The local results volume retains the generated rounds.md for each
+screen, raw observations and executable files in run-15c9654.
+
+| Artifact | SHA-256 |
+|---|---|
+| first/report.json | `9860f8a5fa75127feb2c74923aadfcc365e18f49033aac28799fd60dc143300e` |
+| second/report.json | `1f63540fb5cd5a917efade5eea0049e89021cd4442fd4a4f8954b833c6de670b` |
+| soak/report.json | `77ad7fecb0d9172493f4db2b34d24ac33c98a84b18027c9b28552f2fa2d2542f` |
+| screen-01/pairs.jsonl | `4f8f178beb35be5bf501e6962907087ad3a4c8fd4f14fa92796d405e300cd1c5` |
+| screen-02/pairs.jsonl | `690de0d08f393a7d54b7a3342b1b3b2c65829a5c6c9e43e2b5696623b2e7ae4a` |
+
 ## Disk pressure
 
 Build the disk probe into a dedicated target volume, then execute with a
