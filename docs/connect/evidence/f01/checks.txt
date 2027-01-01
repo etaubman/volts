@@ -1,0 +1,8 @@
+cargo test --manifest-path connect/Cargo.toml --workspace --locked
+connect-contract: 8 passed
+connect-volts-io: 1 passed
+cargo clippy --manifest-path connect/Cargo.toml --workspace --all-targets --locked -- -D warnings: pass
+parent Cargo.lock sha256: b79237f7fbfabde365a95bc8e34e468a113ada71e6d1ec0f36a5fc74ada7c7b2
+parent broker tree sha256: 40b84fbb62085a91b819abf12120f8fe172c569edb3ed3c975a74bb2947b67e8
+F00 Cargo.lock sha256: b79237f7fbfabde365a95bc8e34e468a113ada71e6d1ec0f36a5fc74ada7c7b2
+F00 broker tree sha256: 40b84fbb62085a91b819abf12120f8fe172c569edb3ed3c975a74bb2947b67e8
