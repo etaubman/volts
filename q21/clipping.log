@@ -1,0 +1,42 @@
+Port 18459 is in use, trying another one...
+{"revision":"434cc35797f8010c98041203e7210cd7b124036f","seconds":"7","tabs":"2","hz":"60","mode":"nightly","os":["win32","10.0.26300"],"browser":"Chrome/149.0.7827.55","command":["node","qualification.mjs","7","2","60","nightly"]}
+{"cycle":0,"usedSize":1993048,"dom":{"documents":14,"nodes":4507,"jsEventListeners":120},"workers":1,"subscriptions":1,"backlog":0,"peakBacklog":3,"updates":53,"faults":["not all 80 rows visible","not all 80 rows visible","not all 80 rows visible","not all 80 rows visible","not all 80 rows visible","not all 80 rows visible","not all 80 rows visible","not all 80 rows visible"],"foreground":{"frames":38,"longTasks":1,"maxTask":100,"renders":23,"maxLatency":613.2000000476837,"ticks":50,"maxTick":110.30000007152557,"observedHz":10,"frameMisses":0},"hidden":{"frames":0,"longTasks":0,"maxTask":0,"renders":1,"maxLatency":435.39999997615814,"ticks":5,"maxTick":0,"observedHz":null,"frameMisses":null},"switches":23}
+node:internal/modules/run_main:122
+    triggerUncaughtException(
+    ^
+
+AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
++ actual - expected
+
++ [
++   'not all 80 rows visible',
++   'not all 80 rows visible',
++   'not all 80 rows visible',
++   'not all 80 rows visible',
++   'not all 80 rows visible',
++   'not all 80 rows visible',
++   'not all 80 rows visible',
++   'not all 80 rows visible'
++ ]
+- []
+
+    at sample (file:///apps/console/qualification.mjs:287:10)
+    at process.processTicksAndRejections (node:internal/process/task_queues:105:5)
+    at async file:///apps/console/qualification.mjs:323:22 {
+  generatedMessage: true,
+  code: 'ERR_ASSERTION',
+  actual: [
+    'not all 80 rows visible',
+    'not all 80 rows visible',
+    'not all 80 rows visible',
+    'not all 80 rows visible',
+    'not all 80 rows visible',
+    'not all 80 rows visible',
+    'not all 80 rows visible',
+    'not all 80 rows visible'
+  ],
+  expected: [],
+  operator: 'deepStrictEqual'
+}
+
+Node.js v22.12.0

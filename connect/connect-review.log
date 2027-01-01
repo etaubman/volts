@@ -1,0 +1,260 @@
+   Compiling proc-macro2 v1.0.113
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling version_check v0.9.5
+   Compiling cfg-if v1.0.5
+   Compiling typenum v1.20.1
+   Compiling serde_core v1.0.230
+   Compiling itoa v1.0.19
+   Compiling zmij v1.0.23
+   Compiling serde v1.0.230
+   Compiling serde_json v1.0.158
+   Compiling thiserror v2.0.29
+   Compiling cpufeatures v0.2.17
+   Compiling memchr v2.8.4
+   Compiling hex v0.4.3
+   Compiling zerocopy v0.8.66
+   Compiling libc v0.2.192
+   Compiling once_cell v1.21.4
+   Compiling zeroize v1.9.2
+   Compiling shlex v2.0.1
+   Compiling find-msvc-tools v0.1.18
+   Compiling pkg-config v0.3.34
+   Compiling vcpkg v0.2.15
+   Compiling bytes v1.12.2
+   Compiling untrusted v0.9.0
+   Compiling rustls v0.23.49
+   Compiling subtle v2.6.1
+   Compiling pin-project-lite v0.2.19
+   Compiling anyhow v1.0.105
+   Compiling thiserror v1.0.69
+   Compiling httparse v1.10.1
+   Compiling fallible-streaming-iterator v0.1.9
+   Compiling bitflags v2.13.4
+   Compiling fallible-iterator v0.3.0
+   Compiling smallvec v1.16.8
+   Compiling futures-core v0.3.34
+   Compiling utf-8 v0.7.6
+   Compiling log v0.4.35
+   Compiling futures-sink v0.3.34
+   Compiling cc v1.16.0
+   Compiling slab v0.4.12
+   Compiling byteorder v1.5.1
+   Compiling data-encoding v2.12.0
+   Compiling generic-array v0.14.7
+   Compiling ahash v0.8.17
+   Compiling rustls-pki-types v1.16.0
+   Compiling futures-task v0.3.34
+   Compiling rustls-webpki v0.103.17
+   Compiling webpki-roots v1.0.12
+   Compiling webpki-roots v0.26.11
+   Compiling http v1.6.0
+   Compiling syn v3.0.15
+   Compiling syn v2.0.119
+   Compiling block-buffer v0.10.4
+   Compiling crypto-common v0.1.7
+   Compiling digest v0.10.7
+   Compiling sha2 v0.10.9
+   Compiling sha1 v0.10.7
+   Compiling getrandom v0.2.17
+   Compiling socket2 v0.6.7
+   Compiling mio v1.2.6
+   Compiling libsqlite3-sys v0.30.1
+   Compiling rand_core v0.6.4
+   Compiling thiserror-impl v1.0.69
+   Compiling thiserror-impl v2.0.29
+   Compiling serde_derive v1.0.230
+   Compiling tokio-macros v2.7.2
+   Compiling futures-macro v0.3.34
+   Compiling ppv-lite86 v0.2.21
+   Compiling hashbrown v0.14.5
+   Compiling tokio v1.55.1
+   Compiling rand_chacha v0.3.1
+   Compiling futures-util v0.3.34
+   Compiling rand v0.8.8
+   Compiling hashlink v0.9.1
+   Compiling tungstenite v0.24.0
+   Compiling connect-contract v0.0.0-f1 (/review/connect/crates/contract)
+   Compiling volts-types v0.0.0-f1 (/review/crates/volts-types)
+   Compiling volts-instrument v0.0.0-f1 (/review/crates/volts-instrument)
+   Compiling tokio-rustls v0.26.6
+   Compiling tokio-tungstenite v0.24.0
+   Compiling connect-codecs v0.0.0-f1 (/review/connect/crates/codecs)
+   Compiling connect-cli v0.0.0-f1 (/review/connect/cli)
+   Compiling connect-testkit v0.0.0-f1 (/review/connect/testkit)
+   Compiling volts-protocol v0.0.0-f1 (/review/crates/volts-protocol)
+   Compiling connect-volts-io v0.0.0-f1 (/review/connect/crates/volts-io)
+   Compiling rusqlite v0.32.1
+   Compiling connect-store v0.0.0-f1 (/review/connect/crates/store)
+   Compiling connect-runtime v0.0.0-f1 (/review/connect/crates/runtime)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 13.30s
+     Running unittests src/main.rs (/build/debug/deps/volts_connect-00df60563a573bd8)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/inspect.rs (/build/debug/deps/inspect-b430f94b0df9a6c1)
+
+running 1 test
+test only_public_fields_and_no_partial_results ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src/lib.rs (/build/debug/deps/connect_codecs-f41811f46efdc290)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/connect-codec.rs (/build/debug/deps/connect_codec-8328f35e10e63c40)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/pipeline.rs (/build/debug/deps/pipeline-7eb5ccd4b0d85d4a)
+
+running 13 tests
+test cache_refresh_requires_authorization ... ok
+test lossy_decimal_null_delete_and_missing_currency_fail ... ok
+test avro_container_and_protobuf_round_trip_preserve_scale ... ok
+test golden_order_vector_matches_pinned_identity ... ok
+test mapping_identity_preserves_bytes_and_rejects_scale_change ... ok
+test protobuf_oneof_reuse_fails ... ok
+test protobuf_unknown_enum_fails ... ok
+test unknown_schema_blocks_only_the_affected_lane ... ok
+test timestamp_keeps_nanoseconds_and_rejects_extra_precision ... ok
+test writer_schema_can_omit_a_reader_field_only_with_a_default ... ok
+test pinned_revision_is_identical_across_two_processes ... ok
+test mapping_benchmark_records_real_timings ... ok
+test hundred_thousand_malformed_samples_stay_bounded ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.86s
+
+     Running unittests src/lib.rs (/build/debug/deps/connect_contract-9c8769fa7c3f960b)
+
+running 8 tests
+test compile::tests::composite_keys_stay_distinct ... ok
+test compile::tests::unknown_fields_are_rejected ... ok
+test compile::tests::null_key_without_rule_fails ... ok
+test compile::tests::secret_literal_fails ... ok
+test compile::tests::positive_fixtures_compile_offline ... ok
+test compile::tests::lossy_reliable_option_fails ... ok
+test compile::tests::unknown_version_fails_before_use ... ok
+test compile::tests::overlapping_bidirectional_topics_fail ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running unittests src/lib.rs (/build/debug/deps/connect_runtime-47f04f480c91149d)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/runtime.rs (/build/debug/deps/runtime-dfc17f85a04a60d9)
+
+running 10 tests
+test fixture_sink_commits_only_after_the_cut ... ok
+test poison_and_ambiguous_outcomes_block_the_lane ... ok
+test stale_owner_cannot_write_after_handoff ... ok
+test retry_jitter_stays_inside_the_recorded_cap ... ok
+test stuck_sink_does_not_stall_a_healthy_lane ... ok
+test reader_cut_reaches_the_fixture_sink_only_after_snapshot_end ... ok
+test twice_admitted_load_stays_inside_queue_bounds ... ok
+test delayed_middle_and_out_of_order_confirmations_hold_the_prefix ... ok
+test restart_does_not_report_unresolved_success ... ok
+test fan_out_prefix_waits_for_every_leg ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running unittests src/lib.rs (/build/debug/deps/connect_store-e2a5999d7c19c00e)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (/build/debug/deps/connect_store-f1b79c084eca1391)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/recovery.rs (/build/debug/deps/recovery-c166cdc501c15771)
+
+running 7 tests
+test corrupt_backup_fails_integrity ... ok
+test stale_lease_and_full_disk_stop_admission ... ok
+test divergent_retry_blocks ... ok
+test hole_blocks_later_settlement ... ok
+test stale_backup_is_rejected ... ok
+test independent_route_storage_survives_neighbour_failure ... ok
+test thousand_seeded_crash_schedules_keep_prefix_and_identity ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 58.98s
+
+     Running unittests src/main.rs (/build/debug/deps/connect_testkit-340d537f80dae723)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/build/debug/deps/connect_volts_io-1d54abc377d4c6a1)
+
+running 15 tests
+test reader::tests::expired_generation_and_short_history_never_resume_at_now ... ok
+test reader::tests::filter_exit_keeps_global_row ... ok
+test reader::tests::seen_delivered_and_confirmed_are_distinct ... ok
+test reader::tests::unknown_removal_blocks_destructive_action ... ok
+test reader::tests::zero_row_snapshot_activates_only_at_end ... ok
+test reader::tests::tail_and_replay_match_full_reconstruction ... ok
+test reader::tests::interrupt_every_snapshot_boundary_keeps_prior_revision ... ok
+test writer::tests::capability_echo_without_floor_is_rejected ... ok
+test reader::tests::unsupported_partitions_fail_before_serving ... ok
+test tests::reuses_frozen_json_protocol_constants ... ok
+test writer::tests::durable_floor_is_accepted ... ok
+test writer::tests::conflict_and_unknown_halt_the_lane ... ok
+test writer::tests::echo_missing_achieved_rejected_and_received_are_not_durable ... ok
+test writer::tests::retry_keeps_producer_tuple_and_bytes ... ok
+test writer::tests::weaker_floor_refuses_writes ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/live.rs (/build/debug/deps/live-61c5e176ae7ded32)
+
+running 2 tests
+test live_snapshot_cut_and_live_upsert ... ok
+test live_strict_publish_requires_durable_floor ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests connect_codecs
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests connect_contract
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests connect_runtime
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests connect_store
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests connect_volts_io
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
