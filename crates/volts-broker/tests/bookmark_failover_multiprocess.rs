@@ -156,8 +156,12 @@ async fn next_frame(ws: &mut Ws) -> Value {
 }
 
 async fn session(url: &str) -> Ws {
+    session_with(url, json!([])).await
+}
+
+async fn session_with(url: &str, capabilities: Value) -> Ws {
     let (mut ws, _) = connect_async(url).await.expect("connect");
-    let frame = json!({"op":"HELLO","rid":"h","versions":[1]});
+    let frame = json!({"op":"HELLO","rid":"h","versions":[1],"capabilities":capabilities});
     ws.send(Message::Text(frame.to_string())).await.unwrap();
     let reply = next_frame(&mut ws).await;
     assert_eq!(reply["op"], "WELCOME", "{reply}");
@@ -196,6 +200,7 @@ async fn replay(url: &str, bookmark: Value, name: Option<&str>) -> Vec<u64> {
     }
     ws.send(Message::Text(sub.to_string())).await.unwrap();
     let mut got = Vec::new();
+    let mut bounds = None;
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         assert!(
@@ -205,8 +210,25 @@ async fn replay(url: &str, bookmark: Value, name: Option<&str>) -> Vec<u64> {
         );
         let v = next_frame(&mut ws).await;
         match v["op"].as_str() {
-            Some("UPSERT") => got.push(v["data"]["n"].as_u64().unwrap()),
+            Some("REPLAY_BEGIN") => {
+                let from = v["from"]["0"].as_str().unwrap().parse::<u64>().unwrap();
+                let through = v["through"]["0"].as_str().unwrap().parse::<u64>().unwrap();
+                assert!(bounds.replace((from, through)).is_none(), "{v}");
+            }
+            Some("UPSERT") => {
+                let (from, through) = bounds.expect("row before replay begin");
+                let offset = from + got.len() as u64 + 1;
+                assert!(offset <= through, "outside {bounds:?}: {v}");
+                assert_eq!(v["offset"], offset.to_string(), "{bounds:?} {v}");
+                let n = v["data"]["n"].as_u64().unwrap();
+                assert_eq!(n + 1, offset, "{bounds:?} {v}");
+                got.push(n);
+            }
             Some("REPLAY_END") => {
+                let (from, through) = bounds.expect("missing replay begin");
+                assert_eq!(v["through"]["0"], through.to_string(), "{v}");
+                assert_eq!(v["count"], got.len().to_string(), "{v}");
+                assert_eq!(from + got.len() as u64, through, "{v}");
                 // REPLAY_END transitions to live delivery. Require the
                 // server to release this SID before the next independent
                 // reader uses it. An extra delivery here is also a failure.
@@ -321,8 +343,10 @@ fn replicas_reject_bookmark_acks_and_mirrored_bookmarks_survive_a_replica_restar
 
     drop(primary);
     drop(replica);
+    assert_replica_log(rdir.path(), 20);
     let replica = Broker::spawn(rdir.path(), 37704, 37804, &follow);
     replica.promote();
+    assert_eq!(replica.committed(), 20);
     rt.block_on(async {
         let url = replica.ws_url();
         assert_eq!(
@@ -385,6 +409,20 @@ fn timestamp_bookmarks_use_primary_commit_times_on_a_late_replica_after_failover
     });
 }
 
+async fn publish_strict(url: &str, from: u64, to: u64) {
+    let mut ws = session_with(url, json!(["strict_receipt", "dx_extensions_v1"])).await;
+    for n in from..to {
+        let frame = json!({"op":"PUBLISH","rid":format!("p{n}"),"topic":"orders",
+            "key":format!("K{n:04}"),"data":{"n":n},"receipt":"DURABLE"});
+        ws.send(Message::Text(frame.to_string())).await.unwrap();
+        let ack = next_frame(&mut ws).await;
+        assert_eq!(ack["op"], "ACK", "{ack}");
+        assert_eq!(ack["rid"], frame["rid"], "{ack}");
+        assert_eq!(ack["achieved"], "DURABLE", "{ack}");
+        assert_eq!(ack["offset"], (n + 1).to_string(), "{ack}");
+    }
+}
+
 #[test]
 fn w0_catch_up_promote_restart_preserves_epoch_and_exact_suffix() {
     let rt = tokio::runtime::Runtime::new().unwrap();
@@ -392,7 +430,7 @@ fn w0_catch_up_promote_restart_preserves_epoch_and_exact_suffix() {
     let primary = Broker::spawn(pdir.path(), 37707, 37807, &[]);
     let epoch = primary.replication()["epoch"].as_u64().unwrap();
     rt.block_on(async {
-        publish(&primary.ws_url(), 0, 12).await;
+        publish_strict(&primary.ws_url(), 0, 12).await;
         assert!(is_acked(&bookmark_ack(&primary.ws_url(), "w0", 7).await, 7));
     });
     let replica = Broker::spawn(
@@ -413,7 +451,7 @@ fn w0_catch_up_promote_restart_preserves_epoch_and_exact_suffix() {
             replay(&url, json!("MOST_RECENT"), Some("w0")).await,
             (7..12).collect::<Vec<_>>()
         );
-        publish(&url, 12, 18).await;
+        publish_strict(&url, 12, 18).await;
         assert!(is_acked(&bookmark_ack(&url, "w0", 14).await, 14));
     });
     assert_eq!(replica.committed(), 18);
@@ -425,6 +463,99 @@ fn w0_catch_up_promote_restart_preserves_epoch_and_exact_suffix() {
         assert_eq!(
             replay(&url, json!("MOST_RECENT"), Some("w0")).await,
             (14..18).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            replay(&url, json!("0"), None).await,
+            (0..18).collect::<Vec<_>>()
+        );
+    });
+}
+
+fn assert_replica_log(root: &Path, through: u64) {
+    let mut offsets = Vec::new();
+    volts_storage::journal::scan_entries_after(&root.join("partition"), 0, u64::MAX, |entry| {
+        offsets.push(entry.offset);
+        true
+    })
+    .unwrap();
+    assert_eq!(offsets, (1..=through).collect::<Vec<_>>());
+}
+
+#[test]
+fn w0_torn_replica_catches_up_before_promotion() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let (pdir, rdir) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let primary = Broker::spawn(pdir.path(), 37709, 37809, &[]);
+    let epoch = primary.replication()["epoch"].as_u64().unwrap();
+    let upstream = primary.admin_ws();
+    let follow = ["--replicate-from", upstream.as_str()];
+    let replica = Broker::spawn(rdir.path(), 37710, 37810, &follow);
+    rt.block_on(async {
+        publish_strict(&primary.ws_url(), 0, 8).await;
+        assert!(is_acked(
+            &bookmark_ack(&primary.ws_url(), "cut", 5).await,
+            5
+        ));
+    });
+    wait_for(Duration::from_secs(10), "initial replica cut", || {
+        caught_up(&primary, &replica) && replica.bookmarks_applied() >= 1
+    });
+    drop(replica);
+    assert_replica_log(rdir.path(), 8);
+
+    // Take a real prefix of the next frame, without modifying any
+    // acknowledged bytes. The replica is offline for the entire write.
+    let segment = "partition/segment-00000000.log";
+    let source = pdir.path().join(segment);
+    let cut = std::fs::metadata(&source).unwrap().len() as usize;
+    rt.block_on(publish_strict(&primary.ws_url(), 8, 9));
+    let bytes = std::fs::read(&source).unwrap();
+    let next = &bytes[cut..];
+    assert!(next.len() > 16);
+    let target = rdir.path().join(segment);
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&target)
+        .unwrap();
+    let previous = file.metadata().unwrap().len();
+    file.write_all(&next[..16]).unwrap();
+    file.sync_all().unwrap();
+    drop(file);
+    assert_eq!(std::fs::metadata(&target).unwrap().len(), previous + 16);
+    rt.block_on(async {
+        publish_strict(&primary.ws_url(), 9, 16).await;
+        assert!(is_acked(
+            &bookmark_ack(&primary.ws_url(), "cut", 11).await,
+            11
+        ));
+    });
+
+    let replica = Broker::spawn(rdir.path(), 37710, 37810, &follow);
+    wait_for(Duration::from_secs(10), "repair and catch up", || {
+        caught_up(&primary, &replica) && replica.bookmarks_applied() >= 2
+    });
+    assert_eq!(replica.committed(), 16);
+    drop(primary);
+    replica.promote();
+    assert_eq!(replica.replication()["epoch"], epoch + 1);
+    rt.block_on(async {
+        let url = replica.ws_url();
+        assert_eq!(
+            replay(&url, json!("MOST_RECENT"), Some("cut")).await,
+            (11..16).collect::<Vec<_>>()
+        );
+        publish_strict(&url, 16, 18).await;
+    });
+    drop(replica);
+    assert_replica_log(rdir.path(), 18);
+    let restored = Broker::spawn(rdir.path(), 37710, 37810, &[]);
+    assert_eq!(restored.replication()["epoch"], epoch + 1);
+    assert_eq!(restored.committed(), 18);
+    rt.block_on(async {
+        let url = restored.ws_url();
+        assert_eq!(
+            replay(&url, json!("MOST_RECENT"), Some("cut")).await,
+            (11..18).collect::<Vec<_>>()
         );
         assert_eq!(
             replay(&url, json!("0"), None).await,

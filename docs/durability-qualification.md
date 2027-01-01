@@ -43,7 +43,15 @@ history and delete with history. Run the storage sweep alone with
 * `w0_catch_up_promote_restart_preserves_epoch_and_exact_suffix` kills a
   primary **after** observing the replica reach the data and bookmark cut.
   It checks a single epoch increment, the promoted suffix, new writes and
-  bookmark progress across another restart. Separately,
+  bookmark progress across another restart.
+  `w0_torn_replica_catches_up_before_promotion` stops a replica at 8,
+  appends and syncs only the first 16 bytes of the primary's ninth frame
+  to the replica log, then requires catch-up to 16 and bookmark 11 before
+  killing the primary. It checks the stopped replica's WAL at 8 and 18,
+  including two new writes after promotion, then checks both full and
+  named replay on restart. Both W0 cases require a local DURABLE receipt
+  with the matching request ID and exact offset for every publish.
+  Separately,
   `sync_ack_named_bookmark_resumes_strictly_after_the_ack_on_a_promoted_replica`
   kills immediately after a synchronous bookmark ACK.
   These are JSON replication trials. Native topics are single-node.
