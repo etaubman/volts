@@ -458,6 +458,12 @@ jobs:
           cd clients/typescript
           npm ci
           npm run coverage
+      - name: React lifecycle and viewport tests
+        if: github.event_name == 'pull_request'
+        working-directory: clients/react
+        run: |
+          npm ci
+          npm test
       - name: Console UI
         run: |
           cd apps/console

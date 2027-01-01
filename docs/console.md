@@ -189,3 +189,20 @@ Open the console with `?connections=offline` and choose **Connections**. Load th
 ### Tape retention during pause
 
 Pause tape freezes the displayed entries while the book continues updating. If more than 400 new frames arrive, the last resume (including the global pause control) shows how many incoming frames fell outside the retained window. This count covers all tape entries before display filtering. It does not measure broker loss.
+
+### Dashboard checks (#525)
+
+After building the TypeScript SDK, run `npm test` in `clients/react` and `npm run coverage` in `apps/console`. The React suite exercises disposal during a snapshot and competing viewport requests. The console suite checks ring overflow and the worker bridge across three histories of 5,500 deliveries each.
+
+For the browser cases, run `npm run build` and `npx playwright install chromium` in `apps/console`. Set `CHROMIUM_PATH` if using a different installed Chromium executable. Run the following commands from the same directory.
+
+| Check | Command | What to look for |
+|---|---|---|
+| Negative control | `node qualification.mjs 4 2 60 negative` | Must fail on a false LIVE badge before snapshot completion |
+| Hidden reconnect | `node qualification.mjs 15 2 60 nightly` | Requires an observed hidden → foreground transition and a complete replacement cut |
+| Dashboard soak | `node qualification.mjs 1800 2 60 release` | Switch tabs every 250 ms, reload both documents and their workers every minute, verify zero workers after close |
+| Refresh profile | `Q21_HEADFUL=1 node qualification.mjs 120 5 60 benchmark` | Requires a matching real display and observed cadence. Repeat for 1, 5 and 10 tabs at 60 and 120 Hz |
+
+The harness uses an isolated local browser profile, a deterministic transport and the built console with its real worker. Only the test page expands the 320 px grid scroll area to expose all 80 selected rows from 5,000 symbols. It checks row identity, cut, geometry and the connection badge. It records outstanding worker batches, post-GC page heap, listeners, DOM nodes, long tasks, frame intervals and time from the first pending model input to an observed DOM update. Hidden and foreground samples are separate. Frame misses use the modal observed interval. No frames means no cadence result. A headless run cannot qualify display refresh.
+
+The soak compares each tab with its first minute, allowing 8 MiB additional page heap, 20 additional listeners and 2,000 additional nodes as regression guards. These are test tolerances. Browser workers restart with their owning documents. This check does not model a worker crash inside a surviving page. For benchmark comparisons record every round, including adverse results, starting with A/A and then alternating the two builds on the same host with identical resources. Collect three 120-second repetitions per point. A smoke test or unsupported profile supplies no benchmark verdict.
