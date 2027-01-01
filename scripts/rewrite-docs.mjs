@@ -140,7 +140,7 @@ const leads = {
   guides: "Short task recipes with the commands and programs in this checkout.",
   changelog: "Release notes for Volts, starting with v0.1.4.",
   about: "Developer documentation for Volts JSON v1 and broker operation.",
-  "whats-new": "Product commits after tag v0.1.4 are documentation-only in this checkout. The pages below cover APIs that shipped in v0.1.4 and were incomplete on the previous guide.",
+  "whats-new": "Changes in v0.2.0 since tag v0.1.4. The changelog has the release notes.",
   "use-cases": "Each page is a deployment pattern with real flags, client calls and limits.",
   "use-live-grid": "A browser grid needs the current rows, then later changes, including when a slow tab cannot apply every intermediate value.",
   "use-replication": "A second host needs the same keyed documents and a rehearsed promotion path.",
@@ -402,6 +402,7 @@ const useCases = {
   "use-live-grid": {
     title: "Live grid UI",
     problem: "A browser grid needs the current rows, then later changes, including when a slow tab cannot apply every intermediate value.",
+    examples: ["Order blotter for an equities trading desk, with fills updating each order row in place", "Positions and P&L grid for a risk desk, filtered to the books that desk watches", "Fleet status board for a logistics operator, one row per vehicle with its latest location and state"],
     diagram: topo("live-grid", "Publishers write keyed rows. Each browser opens a filtered subscription, receives a snapshot, then deltas. A slow tab can conflate by key.", "0 0 760 250",
       box(16, 28, 120, 44, "Publisher") + box(16, 168, 120, 44, "Publisher") +
       box(250, 92, 180, 56, "Broker topic grid") +
@@ -431,6 +432,7 @@ await session.subscribe("desk", "grid", "/status = 'ONLINE'");` },
   "use-replication": {
     title: "Inter-host state sync",
     problem: "A second host needs the same keyed documents and a rehearsed promotion path.",
+    examples: ["Warm standby broker on a second host for a trading desk's order and position state", "Read replica in a second data center that serves reporting queries from the same keyed documents", "Disaster-recovery copy of a monitoring system's current device state, promoted after a rehearsed failover"],
     diagram: topo("replication", "Host A runs the primary and its journal. Host B runs the replica. The replication link ships committed entries. A planned promotion requires independent isolation of the former writer.", "0 0 740 240",
       `<rect x="16" y="16" width="330" height="208" rx="6" fill="none" stroke="currentColor" stroke-dasharray="4 3"/><text x="32" y="38" fill="currentColor" font-size="12">Host A / region A</text>` +
       `<rect x="394" y="16" width="330" height="208" rx="6" fill="none" stroke="currentColor" stroke-dasharray="4 3"/><text x="410" y="38" fill="currentColor" font-size="12">Host B / region B</text>` +
@@ -459,6 +461,7 @@ await session.subscribe("desk", "grid", "/status = 'ONLINE'");` },
   "use-cache": {
     title: "Shared-state cache",
     problem: "Services need the current document for a key and a stream of later changes, without a separate cache plus pub/sub pair.",
+    examples: ["Current instrument reference data shared by pricing, risk and order-routing services", "Latest user session and entitlement records read by several API services", "Current inventory levels per SKU shared by a storefront and its warehouse services"],
     diagram: topo("cache", "Services publish the current document for a key. Other services snapshot the topic and then apply live changes.", "0 0 720 220",
       box(24, 28, 140, 44, "Service A") + box(24, 148, 140, 44, "Service C") +
       box(270, 88, 180, 56, "Broker topic") +
@@ -490,6 +493,7 @@ await session.subscribe("live", "sensors");` },
   "use-dashboards": {
     title: "Dashboards and metrics",
     problem: "A dashboard needs the latest reading per device and a live update stream.",
+    examples: ["Risk dashboard showing current exposure and limit usage per trading book", "Operations dashboard with the latest CPU, memory and queue depth for each server", "Building monitoring panel with the latest temperature and power reading per sensor"],
     diagram: topo("dashboards", "Many producers publish into one metrics topic. Many browser dashboards subscribe with filters. Operators can also read admin /metrics.", "0 0 740 250",
       box(20, 24, 130, 40, "Device 1") + box(20, 104, 130, 40, "Device 2") + box(20, 184, 130, 40, "Collector") +
       box(270, 96, 180, 56, "Topic metrics") +
@@ -516,6 +520,7 @@ await session.publish("sensors", "S-10", { status: "ONLINE", value: 10 });` },
   "use-queues": {
     title: "Work queue and jobs",
     problem: "One worker should claim a job, finish it, and acknowledge the lease.",
+    examples: ["End-of-day report generation, with each report job claimed by one worker", "Trade confirmation delivery, where one worker owns each confirmation until it is sent", "Nightly data-import jobs for a back office, each processed once by a single worker"],
     diagram: topo("queues", "A producer sends ENQUEUE. The broker stores the job in the named queue and journal. A worker CLAIMs a lease and later COMPLETE or RELEASE.", "0 0 740 220",
       box(20, 40, 140, 44, "Producer") + box(20, 140, 140, 44, "Worker B") +
       box(260, 80, 200, 56, "Named queue + journal") +
@@ -550,6 +555,7 @@ await session.publish("sensors", "S-10", { status: "ONLINE", value: 10 });` },
   "use-config": {
     title: "Config and feature flags",
     problem: "Processes need the current flag document and a live update when it changes.",
+    examples: ["Maintenance-mode flag that every API process reads at startup and updates live", "Trading gateway connection settings changed by operators and picked up by each gateway", "Log-level setting rolled out to a fleet of services without restarting them"],
     diagram: topo("config", "An operator publishes the current flag document. Processes subscribe to topic config, take a snapshot, then apply later changes. The journal keeps the last document across restart.", "0 0 740 220",
       box(20, 88, 140, 44, "Operator") +
       box(250, 70, 180, 56, "Topic config") + box(250, 168, 180, 40, "Journal") +
@@ -577,6 +583,7 @@ await session.publish("config", "checkout", { enabled: true, ratio: "0.1" });` }
   "use-replay": {
     title: "Event replay and audit",
     problem: "An auditor needs changes after a saved offset. If history expired, stop and reconcile the missing interval; a snapshot restores current state only.",
+    examples: ["Compliance review that replays order-state changes after a saved journal offset", "Downstream ledger catching up on position updates it missed while offline", "Incident review of the configuration changes still retained in the journal"],
     diagram: topo("replay", "Publishers append to the journal. An auditor saves generation and offset, then subscribes after that offset. If history expired, the auditor records the missing interval and reconciles it independently.", "0 0 740 220",
       box(20, 40, 140, 44, "Publisher") +
       box(250, 40, 160, 44, "Broker") + box(250, 140, 160, 44, "Journal") +
@@ -603,6 +610,7 @@ await session.publish("config", "checkout", { enabled: true, ratio: "0.1" });` }
   "use-collab": {
     title: "Collaborative app state",
     problem: "Several clients edit the same keyed documents and need the current value plus later changes.",
+    examples: ["Shared incident board where several operators edit the status of the same incidents", "Multi-user runbook whose readers see the current steps and later edits", "Team planning board with one document per card and stale edits rejected by version"],
     diagram: topo("collab", "Each client publishes a document at a key and subscribes to the same topic. The broker keeps the latest document per key and fans changes to the other clients.", "0 0 720 220",
       box(24, 28, 140, 44, "Client A") + box(24, 148, 140, 44, "Client C") +
       box(270, 88, 180, 56, "Topic docs") +
@@ -784,10 +792,11 @@ const home = `<section class="page home" data-key="home" id="page-home">
 
 const newPages = {
   roadmap: renderRoadmapBody(roadmapData),
-  "whats-new": `${codebox("Shell", "git log v0.1.4..main --oneline")}
-<p class="lead">Product commits after tag v0.1.4 are documentation-only in this checkout. The pages below cover APIs that shipped in v0.1.4 and were incomplete on the previous guide.</p>
+  "whats-new": `${codebox("Shell", "git log v0.1.4..v0.2.0 --oneline")}
+<p class="lead">Changes in <a href="https://github.com/etaubman/volts/releases/tag/v0.2.0">v0.2.0</a> since tag v0.1.4. The <a href="#changelog">changelog</a> has the release notes.</p>
 <h2 id="whats-new-shipped">Shipped capabilities<a class="anchor" href="#whats-new/whats-new-shipped">#</a></h2>
-<p>v0.1.4 includes raw <code>SUBSCRIBE_VIEWPORT</code> windows, negotiated live queries, and opt-in transactions and named queues. Future coalesced frame caps are a separate proposal.</p>
+<p>v0.2.0 adds five Desk Performance broker switches, all off by default. <code>--dx-commit-wake</code> moves ordinary <code>SUBSCRIBE_QUERY</code> and <code>SUBSCRIBE_CHANGES</code> workers from the 20 ms poll to a commit signal. <code>--multi-topic-publish</code> stages eligible volatile publishes by topic; dispatch is still serial, so no throughput benefit is claimed. <code>--dx-view-batches</code> and <code>--dx-share-plans</code> are reserved, and <code>--dx-plan-shadow</code> only records shadow registry attaches. VOLTS Connect F00–F06 adds a separate <code>connect/</code> workspace; the broker does not start it, and no external adapter ships. See <a href="#changelog">Changelog</a>.</p>
+<p>v0.1.4 includes raw <code>SUBSCRIBE_VIEWPORT</code> windows, negotiated live queries, and opt-in transactions and named queues.</p>
 <h2 id="whats-new-docs">New documentation<a class="anchor" href="#whats-new/whats-new-docs">#</a></h2>
 <p>This guide added query, use-case and architecture pages after the tag. Those pages describe the checkout, not a new product release.</p>
 <h2 id="whats-new-gates">Remaining qualification<a class="anchor" href="#whats-new/whats-new-gates">#</a></h2>
@@ -968,7 +977,7 @@ target/release/volts_stress_bench --scenarios 'ramp.volatile.1sub' --subs 1 --mo
 <p>Measure a new path with the command at the top of this page, then read worst-reader p99 from the JSON report.</p>`,
   "use-cases": `<p class="lead">Each page is a deployment pattern with real flags, client calls and limits.</p>
 <h2 id="use-cases-index">Patterns<a class="anchor" href="#use-cases/use-cases-index">#</a></h2>
-<div class="use-grid">${Object.entries(useCases).map(([id, item]) => `<a class="use-card" href="#${id}"><svg class="use-thumb-svg" role="img" aria-label="${html(item.title)} topology" viewBox="0 0 360 120" width="360" height="120">${thumbs[id]}</svg><strong>${html(item.title)}</strong><span>${html(item.problem)}</span></a>`).join("")}</div>`,
+<div class="use-grid">${Object.entries(useCases).map(([id, item]) => `<a class="use-card" href="#${id}"><svg class="use-thumb-svg" role="img" aria-label="${html(item.title)} topology" viewBox="0 0 360 120" width="360" height="120">${thumbs[id]}</svg><strong>${html(item.title)}</strong><span>${html(item.problem)}</span><ul class="use-examples">${item.examples.map((example) => `<li>${html(example)}</li>`).join("")}</ul></a>`).join("")}</div>`,
   "why-volts": `<p class="lead">Use Volts when a client needs the current keyed document and later changes on one subscription.</p>
 <h2 id="why-volts-select">Choose the primitive<a class="anchor" href="#why-volts/why-volts-select">#</a></h2>
 <p>Start from the reader’s job. A keyed snapshot plus live updates is the default. Then ask which extra obligation the client has.</p>
@@ -1063,7 +1072,7 @@ const llms = `# Volts · Developer guide
 
 > Volts is a Rust broker for keyed documents, filtered snapshots and live change streams.
 
-This is the developer guide for product v0.1.4 (35804e91) and the current guide checkout, published at https://volts.ethantaubman.com/. The full guide text is at https://volts.ethantaubman.com/llms-full.txt.
+This is the developer guide for Volts on main, released as v0.2.0. The previous product tag is v0.1.4 (35804e91). Published at https://volts.ethantaubman.com/. The full guide text is at https://volts.ethantaubman.com/llms-full.txt.
 
 ## Full guide
 
@@ -1127,6 +1136,14 @@ function textFrom(htmlChunk) {
     const code = decode(body.replace(/<[^>]+>/g, "")).replace(/\n$/, "");
     fences.push("```\n" + code + "\n```");
     return `\n\n%%FENCE${fences.length - 1}%%\n\n`;
+  });
+  html = html.replace(/<a class="use-card" href="([^"]*)">([\s\S]*?)<\/a>/g, (_, href, body) => {
+    const pick = (re) => { const m = body.match(re); return m ? inlineMd(m[1]) : ""; };
+    const title = pick(/<strong>([\s\S]*?)<\/strong>/);
+    const problem = pick(/<span>([\s\S]*?)<\/span>/);
+    const list = body.match(/<ul class="use-examples">([\s\S]*?)<\/ul>/);
+    const items = list ? [...list[1].matchAll(/<li>([\s\S]*?)<\/li>/g)].map((m) => `- ${inlineMd(m[1])}`) : [];
+    return `\n\n[**${title}**](${absHref(href)})\n\n${problem}\n\n${items.join("\n")}\n\n`;
   });
   html = html.replace(/<table\b[\s\S]*?<\/table>/g, (table) => `\n\n${tableMd(table)}\n\n`);
   html = html

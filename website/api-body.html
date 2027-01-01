@@ -1,6 +1,6 @@
 <p class="lead">Public items extracted from source. Each entry lists owner, signature, parameters, returns, errors, evidence level and one example.</p>
 <p>Maintainer generation commands are in <a href="#about">About this guide</a> and <code>docs/website.md</code>.</p>
-<p id="api-coverage"><strong>548</strong> public items documented. Evidence: <strong>0</strong> live, <strong>86</strong> compiled, <strong>207</strong> parsed, <strong>4</strong> symbol-only, <strong>251</strong> linked, <strong>0</strong> untested. Parsing JSON or matching a source file is not a behavior check.</p>
+<p id="api-coverage"><strong>548</strong> public items documented. Evidence: <strong>0</strong> live, <strong>81</strong> compiled, <strong>207</strong> parsed, <strong>9</strong> symbol-only, <strong>251</strong> linked, <strong>0</strong> untested. Parsing JSON or matching a source file is not a behavior check.</p>
 <p>The wire inventory lists accepted commands, emitted events and replication frames separately. Planned spec names are not sendable. See <code>website/data/wire-registry.json</code>.</p>
 <h2 id="api-surfaces">Surfaces<a class="anchor" href="#api/api-surfaces">#</a></h2>
 <p>Counts come from <code>website/data/api-inventory.json</code> and <code>website/data/api-examples.json</code>.</p>
@@ -10,7 +10,7 @@
 <tr><td><a href="#examples/python-readings">Python SDK</a></td><td>34</td><td>6</td><td>0</td><td>28</td><td>0</td></tr>
 <tr><td><a href="#examples/c-readings">C SDK</a></td><td>9</td><td>3</td><td>0</td><td>6</td><td>0</td></tr>
 <tr><td><a href="#examples/cpp-readings">C++ SDK</a></td><td>11</td><td>0</td><td>0</td><td>11</td><td>0</td></tr>
-<tr><td><a href="#examples/java-readings">Java SDK</a></td><td>10</td><td>5</td><td>0</td><td>5</td><td>0</td></tr>
+<tr><td><a href="#examples/java-readings">Java SDK</a></td><td>10</td><td>0</td><td>0</td><td>5</td><td>5</td></tr>
 <tr><td><a href="#examples/csharp-readings">C# SDK</a></td><td>7</td><td>0</td><td>0</td><td>3</td><td>4</td></tr>
 <tr><td><a href="#sdks/sdks-negotiated-clients">Go SDK</a></td><td>15</td><td>4</td><td>0</td><td>11</td><td>0</td></tr>
 <tr><td><a href="#api/api-sdk-method">Embed API</a></td><td>14</td><td>0</td><td>0</td><td>14</td><td>0</td></tr>
@@ -21,7 +21,7 @@
 <tr><td><a href="#binary">Binary frames</a></td><td>5</td><td>0</td><td>0</td><td>5</td><td>0</td></tr>
 <tr><td><a href="#configuration">CLI and configuration</a></td><td>38</td><td>0</td><td>38</td><td>0</td><td>0</td></tr>
 <tr><td><a href="#errors">Error codes</a></td><td>24</td><td>0</td><td>24</td><td>0</td><td>0</td></tr>
-<tr><th>Total</th><th>548</th><th>86</th><th>207</th><th>251</th><th>4</th></tr>
+<tr><th>Total</th><th>548</th><th>81</th><th>207</th><th>251</th><th>9</th></tr>
 </tbody></table></div><h2 id="api-cli-flag">Broker CLI flags<a aria-label="Link to Broker CLI flags" class="anchor" href="#api/api-cli-flag">#</a></h2><article class="api-item" id="api-cli-ws_bind" data-api-id="cli.ws_bind">
 <p class="api-name"><code>--ws-bind</code></p>
 <p><strong>Signature.</strong> <code>--ws-bind &lt;value&gt;  default 127.0.0.1:9000</code></p>
@@ -4468,7 +4468,7 @@ curl -fsS -X POST -H 'Content-Type: application/json' --data-binary '{}' http://
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>name</td><td><code>VoltsSession.supports</code></td><td>VoltsSession.supports</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> See the language client. Failures surface as that client's error type.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<p><strong>Evidence.</strong> compiled</p>
+<p><strong>Evidence.</strong> symbol-only</p>
 <div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>session.supports(&quot;snapshot&quot;);</code></pre></div>
 </article><article class="api-item" id="api-java-VoltsSession-topic" data-api-id="java.VoltsSession.topic">
 <p class="api-name"><code>VoltsSession.topic</code></p>
@@ -4486,7 +4486,7 @@ curl -fsS -X POST -H 'Content-Type: application/json' --data-binary '{}' http://
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>name</td><td><code>VoltsSession.subscribe</code></td><td>VoltsSession.subscribe</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> See the language client. Failures surface as that client's error type.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<p><strong>Evidence.</strong> compiled</p>
+<p><strong>Evidence.</strong> symbol-only</p>
 <div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>session.subscribe(&quot;online&quot;, &quot;sensors&quot;, &quot;/status = 'ONLINE'&quot;);</code></pre></div>
 </article><article class="api-item" id="api-java-VoltsSession-publish" data-api-id="java.VoltsSession.publish">
 <p class="api-name"><code>VoltsSession.publish</code></p>
@@ -4495,7 +4495,7 @@ curl -fsS -X POST -H 'Content-Type: application/json' --data-binary '{}' http://
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>name</td><td><code>VoltsSession.publish</code></td><td>VoltsSession.publish</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> See the language client. Failures surface as that client's error type.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<p><strong>Evidence.</strong> compiled</p>
+<p><strong>Evidence.</strong> symbol-only</p>
 <div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>session.publish(&quot;sensors&quot;, &quot;S-1048&quot;, Map.of(&quot;status&quot;, &quot;ONLINE&quot;, &quot;value&quot;, &quot;0&quot;));</code></pre></div>
 </article><article class="api-item" id="api-java-VoltsSession-unsubscribe" data-api-id="java.VoltsSession.unsubscribe">
 <p class="api-name"><code>VoltsSession.unsubscribe</code></p>
@@ -4504,7 +4504,7 @@ curl -fsS -X POST -H 'Content-Type: application/json' --data-binary '{}' http://
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>name</td><td><code>VoltsSession.unsubscribe</code></td><td>VoltsSession.unsubscribe</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> See the language client. Failures surface as that client's error type.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<p><strong>Evidence.</strong> compiled</p>
+<p><strong>Evidence.</strong> symbol-only</p>
 <div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>session.unsubscribe(&quot;online&quot;, 1);</code></pre></div>
 </article><article class="api-item" id="api-java-VoltsSession-receive" data-api-id="java.VoltsSession.receive">
 <p class="api-name"><code>VoltsSession.receive</code></p>
@@ -4513,7 +4513,7 @@ curl -fsS -X POST -H 'Content-Type: application/json' --data-binary '{}' http://
 <div class="tablewrap"><table><thead><tr><th>Parameter</th><th>Name</th><th>Notes</th></tr></thead><tbody><tr><td>name</td><td><code>VoltsSession.receive</code></td><td>VoltsSession.receive</td></tr></tbody></table></div>
 <p><strong>Returns.</strong> See the language client. Failures surface as that client's error type.</p>
 <p><strong>Errors.</strong> BAD_SCHEMA, UNSUPPORTED, UNSUPPORTED_CAPABILITY, or a transport error, depending on the call.</p>
-<p><strong>Evidence.</strong> compiled</p>
+<p><strong>Evidence.</strong> symbol-only</p>
 <div class="codebox"><div><span>Example</span><button class="copy">Copy</button></div><pre tabindex="0"><code>session.receive(Duration.ofSeconds(1));</code></pre></div>
 </article><article class="api-item" id="api-java-VoltsSession-close" data-api-id="java.VoltsSession.close">
 <p class="api-name"><code>VoltsSession.close</code></p>

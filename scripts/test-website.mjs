@@ -242,7 +242,7 @@ try {
       routes.push(path.slice(base.length));
       continue;
     }
-    if (/^https:\/\/github\.com\/etaubman\/volts\/(releases\/tag\/v0\.1\.[34]|pull\/\d+|issues\/\d+|commit\/[0-9a-f]+)$/.test(path)) continue;
+    if (/^https:\/\/github\.com\/etaubman\/volts\/(releases\/tag\/v0\.(1\.[34]|2\.0)|pull\/\d+|issues\/\d+|commit\/[0-9a-f]+)$/.test(path)) continue;
     const shaPrefix = path.match(/^https:\/\/github\.com\/etaubman\/volts\/blob\/[0-9a-f]{40}\//);
     const prefix = path.startsWith(base) ? base : (shaPrefix ? shaPrefix[0] : repo + "/blob/main/");
     assert.ok(path.startsWith(prefix), path);
@@ -463,6 +463,27 @@ try {
   await page.setViewportSize({ width: 1440, height: 900 });
   await openChapter("use-cases");
   assert.match(await page.locator("#page-use-cases h1").innerText(), /Use cases/);
+  const useCaseCards = await page.locator("#page-use-cases .use-card").evaluateAll((cards) => cards.map((card) => ({
+    title: card.querySelector("strong")?.textContent ?? "",
+    lists: card.querySelectorAll("ul.use-examples").length,
+    bullets: [...card.querySelectorAll("ul.use-examples > li")].map((li) => li.textContent.trim()),
+    afterDescription: (() => {
+      const description = card.querySelector("span");
+      const list = card.querySelector("ul.use-examples");
+      return Boolean(description && list && (description.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING));
+    })(),
+  })));
+  assert.equal(useCaseCards.length, 8, "Use cases index lists eight pattern cards");
+  const llmsFullUseCases = await readFile(new URL("llms-full.txt", root), "utf8");
+  for (const card of useCaseCards) {
+    assert.equal(card.lists, 1, `${card.title}: exactly one example list`);
+    assert.equal(card.bullets.length, 3, `${card.title}: exactly 3 example bullets`);
+    assert.ok(card.afterDescription, `${card.title}: examples follow the description`);
+    for (const bullet of card.bullets) {
+      assert.ok(bullet.length > 0, `${card.title}: empty example bullet`);
+      assert.ok(llmsFullUseCases.includes(`- ${bullet}`), `${card.title}: llms-full.txt is missing example "${bullet}"`);
+    }
+  }
   await openChapter("use-live-grid");
   assert.ok(await page.locator("#page-use-live-grid svg").count() >= 1);
   const liveGridOrder = await page.locator("#page-use-live-grid .prose").evaluate((prose) => {
@@ -669,6 +690,8 @@ try {
   assert.equal(overviewRows[2][0], "Pre-serialization conflation with viewport batches");
   assert.equal(overviewRows[2][4], "In progress");
   assert.equal(overviewRows[3][0], "Shared live queries");
+  assert.equal(overviewRows[1][4], "Shipped, behind flag");
+  assert.equal(overviewRows[3][4], "In progress");
   assert.equal(overviewRows[4][0], "SBE and pluggable codecs");
   assert.equal(overviewRows[14][0], "Hardware-aware profiles");
   assert.equal(overviewRows[15][0], "VOLTS Connect platform");
@@ -677,10 +700,10 @@ try {
   assert.equal(overviewRows.at(-1)[0], "IBM MQ · both");
   assert.ok(overviewRows.every((row) => ["Planned", "In progress", "Blocked", "Shipped, behind flag", "Default"].includes(row[4])));
   assert.equal(await page.locator("#roadmap-desk-foundation tbody tr").count(), 3);
-  assert.equal(await page.locator("#roadmap-desk-foundation tbody tr").nth(0).locator("td").nth(3).innerText(), "In progress");
-  assert.equal(await page.locator("#roadmap-desk-foundation tbody tr").nth(1).locator("td").nth(3).innerText(), "In progress");
-  assert.match(await page.locator("#roadmap-desk-foundation tbody tr").nth(0).innerText(), /#272/);
-  assert.equal(await page.locator("#connect-platform-phases tbody tr").nth(0).locator("td").nth(3).innerText(), "In progress");
+  assert.equal(await page.locator("#roadmap-desk-foundation tbody tr").nth(0).locator("td").nth(3).innerText(), "Shipped, behind flag");
+  assert.equal(await page.locator("#roadmap-desk-foundation tbody tr").nth(1).locator("td").nth(3).innerText(), "Shipped, behind flag");
+  assert.match(await page.locator("#roadmap-desk-foundation tbody tr").nth(0).innerText(), /#277/);
+  assert.equal(await page.locator("#connect-platform-phases tbody tr").nth(0).locator("td").nth(3).innerText(), "Shipped, behind flag");
   assert.match(await page.locator("#e05").innerText(), /SBE and pluggable codecs/);
   assert.match(await page.locator("#page-roadmap").innerText(), /codec_registry/);
   assert.match(await page.locator("#page-roadmap").innerText(), /Protobuf is a later adapter/);
@@ -691,10 +714,11 @@ try {
   assert.equal(await page.locator("#roadmap-overview tbody tr:not([hidden])").count(), 4);
   await page.selectOption("#roadmap-track", "all");
   await page.selectOption("#roadmap-status", "In progress");
-  assert.equal(await page.locator("#roadmap-overview tbody tr:not([hidden])").count(), 3);
+  assert.equal(await page.locator("#roadmap-overview tbody tr:not([hidden])").count(), 4);
   assert.match(await page.locator("#roadmap-overview tbody tr:not([hidden])").nth(0).innerText(), /Multi-topic publish batching/);
   assert.match(await page.locator("#roadmap-overview tbody tr:not([hidden])").nth(1).innerText(), /Pre-serialization conflation with viewport batches/);
-  assert.match(await page.locator("#roadmap-overview tbody tr:not([hidden])").nth(2).innerText(), /VOLTS Connect platform/);
+  assert.match(await page.locator("#roadmap-overview tbody tr:not([hidden])").nth(2).innerText(), /Shared live queries/);
+  assert.match(await page.locator("#roadmap-overview tbody tr:not([hidden])").nth(3).innerText(), /VOLTS Connect platform/);
   await page.selectOption("#roadmap-status", "all");
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(base + "#roadmap");
