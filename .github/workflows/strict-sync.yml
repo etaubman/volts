@@ -18,6 +18,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@1.88.0
+        with:
+          components: rustfmt, clippy
       - name: Q02-09 and Q02-10
         run: |
           set -euo pipefail
