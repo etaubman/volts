@@ -1,13 +1,13 @@
 # P01 opt-in behavior and observability
 
-Default decisions are in [ADR 0007](../decisions/0007-desk-performance-defaults.md). Every new switch is off. This revision does not advertise a new Desk Performance capability, even when its switch is on. A capability is advertised only after that mode is implemented and passing its acceptance tests. This revision does not emit new data frames.
+Default decisions are in [ADR 0007](../decisions/0007-desk-performance-defaults.md). Every new switch is off. This revision does not advertise a new Desk Performance capability, even when its switch is on. A capability is advertised only after that mode is implemented and passing its acceptance tests. This revision does not emit new data frames. P10 withholds `dx_view_batch_v1` until the batch sender and a real client agree.
 
 ## Flag validation
 
 | Switch | Default | Requires | Inactive behavior |
 | --- | --- | --- | --- |
 | `--multi-topic-publish` | off | none | Serial publish runs stay in force. |
-| `--dx-commit-wake` | off | none | DX streams keep the 20 ms poll. |
+| `--dx-commit-wake` | off | none | DX streams keep the 20 ms poll. When on, P08 drains eligible query and changefeed workers from the complete-cut signal. |
 | `--dx-view-batches` | off | `--dx-commit-wake` | Exact query delivery stays in force. |
 | `--dx-share-plans` | off | `--dx-commit-wake` | Each live query keeps a private evaluator. |
 | `--dx-plan-shadow` | off | `--dx-share-plans` | No shadow comparison runs. |

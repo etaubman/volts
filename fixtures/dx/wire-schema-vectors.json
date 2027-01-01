@@ -385,6 +385,24 @@
   ],
   "invalid": [
     {
+      "op": "SUBSCRIBE_QUERY",
+      "rid": "bad-latest",
+      "topic": "td.orders",
+      "sid": "s1",
+      "plan": { "limit": 2 },
+      "delivery": "batch"
+    },
+    {
+      "op": "SUBSCRIBE_QUERY",
+      "rid": "bad-period",
+      "topic": "td.orders",
+      "sid": "s1",
+      "plan": { "limit": 2 },
+      "delivery": "latest",
+      "scope": "replaceable_state",
+      "periodMs": 75
+    },
+    {
       "op": "GET",
       "rid": "x",
       "topic": "td.orders"

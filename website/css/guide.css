@@ -3787,6 +3787,49 @@ body[data-page=home] main {
     word-break: normal;
   }
 }
+.prose .tablewrap.stack-rows .stack-rows-table {
+  min-width: 0;
+  width: 100%;
+}
+.roadmap-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  margin: 12px 0 8px;
+}
+.roadmap-filters label { font-weight: 600; }
+.roadmap-filters select {
+  min-height: 36px;
+  padding: 4px 8px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.roadmap-filters select:focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: 2px;
+}
+.roadmap-filter-status { color: var(--muted); margin-top: 0; }
+.roadmap-detail {
+  display: grid;
+  gap: 8px 16px;
+  margin: 8px 0 16px;
+}
+.roadmap-detail > div {
+  display: grid;
+  grid-template-columns: 11rem minmax(0, 1fr);
+  gap: 8px 16px;
+}
+.roadmap-detail dt { font-weight: 600; }
+.roadmap-detail dd { margin: 0; }
+.roadmap-diagram { margin: 12px 0 16px; overflow-x: auto; }
+.roadmap-diagram svg { max-width: 100%; height: auto; }
+.roadmap-sequence, .roadmap-lanes { margin: 8px 0 16px; }
+@media (max-width: 640px) {
+  .roadmap-detail > div { grid-template-columns: 1fr; }
+}
 .api-item { margin: 1.25rem 0; }
 .api-item code, .api-item pre { overflow-wrap: anywhere; }
 .api-item pre { white-space: pre-wrap; max-width: 100%; }

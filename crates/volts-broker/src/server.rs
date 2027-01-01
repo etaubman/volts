@@ -4435,7 +4435,11 @@ impl Session {
         self.turn.bytes += frame_bytes;
         if self.active && (text.contains("independentTopics") || text.contains("\"delivery\"")) {
             if let Ok(raw) = serde_json::from_str::<Value>(text.as_str()) {
-                if let Some(err) = crate::desk_performance::reject_new_mode(&raw, &self.dx.desk) {
+                if let Some(err) = crate::desk_performance::reject_new_mode(
+                    &raw,
+                    &self.dx.desk,
+                    &self.state.desk_performance,
+                ) {
                     self.flush_publish_barrier().await;
                     self.state.counters.rejected.fetch_add(1, Ordering::Relaxed);
                     self.feed_value(&err).await;
@@ -4608,7 +4612,11 @@ impl Session {
             .unwrap_or("0")
             .to_string();
         if self.active {
-            if let Some(err) = crate::desk_performance::reject_new_mode(&value, &self.dx.desk) {
+            if let Some(err) = crate::desk_performance::reject_new_mode(
+                &value,
+                &self.dx.desk,
+                &self.state.desk_performance,
+            ) {
                 self.flush_publish_barrier().await;
                 self.state.counters.rejected.fetch_add(1, Ordering::Relaxed);
                 self.feed_value(&err).await;
