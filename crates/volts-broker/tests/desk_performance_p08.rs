@@ -3,7 +3,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Duration;
 
-use futures_util::{SinkExt, StreamExt};
+use futures_util::{FutureExt, SinkExt, StreamExt};
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
 use tokio_tungstenite::{connect_async, tungstenite::Message};
@@ -15,10 +15,10 @@ type Ws =
 async fn with_settings(settings: BrokerConfig) -> (Arc<BrokerRuntime>, String) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
-    drop(listener);
+
     let config = BrokerConfig {
         ws_bind: format!("127.0.0.1:{port}").parse().unwrap(),
-        admin_bind: format!("127.0.0.1:{}", port + 1).parse().unwrap(),
+        admin_bind: "127.0.0.1:0".parse().unwrap(),
         ..settings
     };
     let rt = Arc::new(BrokerRuntime::new(config).unwrap());
@@ -26,9 +26,9 @@ async fn with_settings(settings: BrokerConfig) -> (Arc<BrokerRuntime>, String) {
     let ws_state = rt.app_state(ready.clone(), None);
     tokio::spawn({
         let rt = rt.clone();
-        async move { rt.run_ws(ws_state).await }
+        async move { rt.run_ws_on(listener, ws_state).await }
     });
-    tokio::time::sleep(Duration::from_millis(200)).await;
+
     (rt, format!("ws://127.0.0.1:{port}/v1/ws"))
 }
 
@@ -242,4 +242,204 @@ async fn wake_query_edit_still_completes() {
     )
     .await;
     assert_eq!(edit["op"], "ACK", "{edit}");
+}
+
+async fn audit(url: &str) -> Ws {
+    let mut ws = connect(url, vec!["dx_extensions_v1", "dx_changefeed_v1"]).await;
+    let reply = call(
+        &mut ws,
+        json!({"op":"SUBSCRIBE_CHANGES","rid":"c","sid":"audit","topic":"orders","includeAfter":true}),
+    ).await;
+    assert_eq!(reply["op"], "ACCEPTED", "{reply}");
+    ws
+}
+
+async fn exact(ws: &mut Ws, n: usize) {
+    exact_offset(ws, n, n).await;
+}
+
+async fn exact_offset(ws: &mut Ws, n: usize, offset: usize) {
+    let msg = next_matching(ws, |_| true).await;
+    assert_eq!(msg["op"], "CHANGE", "{msg}");
+    assert_eq!(msg["offset"], offset.to_string());
+    assert_eq!(msg["key"], format!("k{n}"));
+    assert_eq!(msg["after"]["data"]["qty"], n);
+}
+
+#[tokio::test]
+async fn q06_02_change_between_head_check_and_first_poll_is_retained() {
+    let (rt, url) = wake_broker().await;
+    let mut feed = audit(&url).await;
+    let mut owner = rt.engine.write().await;
+    let (mut wake, initial) = owner.register_commit_wake();
+    assert_eq!(wake.mark_seen(), initial);
+    assert_eq!(owner.committed_offset(), initial.head);
+    let pending = wake.changed();
+    owner
+        .publish("k1".into(), Some(json!({"qty":1})), false, None, "p")
+        .unwrap();
+    // No poll of the changed future occurred until after publication.
+    assert_eq!(pending.now_or_never().unwrap().unwrap().head, 1);
+    assert!(!wake.has_changed());
+    drop(owner);
+    tokio::time::pause();
+    tokio::time::timeout(Duration::from_millis(5), exact(&mut feed, 1))
+        .await
+        .unwrap();
+    assert!(
+        tokio::time::timeout(Duration::from_millis(5), next_matching(&mut feed, |_| true))
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn q06_03_silent_tail_drains_in_order_across_slice_boundaries() {
+    for count in [63, 64, 65, 127, 128, 129] {
+        let (rt, url) = wake_broker().await;
+        let mut feed = audit(&url).await;
+        // The worker cannot drain any prefix while the write guard is held.
+        let mut owner = rt.engine.write().await;
+        for n in 1..=count {
+            owner
+                .publish(format!("k{n}"), Some(json!({"qty":n})), false, None, "p")
+                .unwrap();
+        }
+        assert_eq!(owner.committed_offset(), count as u64);
+        drop(owner);
+        tokio::time::pause();
+        tokio::time::timeout(Duration::from_millis(5), async {
+            for n in 1..=count {
+                exact(&mut feed, n).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("stalled with {count} events"));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(5), next_matching(&mut feed, |_| true))
+                .await
+                .is_err()
+        );
+        tokio::time::resume();
+    }
+}
+
+#[tokio::test]
+async fn q06_04_transaction_crossing_the_slice_is_one_complete_cut() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_rt, url) = with_settings(BrokerConfig {
+        transactions: true,
+        data_dir: Some(dir.path().to_owned()),
+        desk_performance: DeskPerformanceConfig {
+            dx_commit_wake: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    })
+    .await;
+    let mut writer = connect(
+        &url,
+        vec![
+            "dx_extensions_v1",
+            "strict_receipt",
+            "dx_read_v1",
+            "dx_txn_v1",
+        ],
+    )
+    .await;
+    let mut start = Value::Null;
+    for n in 0..=63 {
+        let ack=call(&mut writer,json!({"op":"PUBLISH","rid":"p","topic":"orders","receipt":"DURABLE","key":format!("k{n}"),"data":{"qty":n}})).await;
+        assert_eq!(ack["achieved"], "DURABLE", "{ack}");
+        if n == 0 {
+            start = call(
+                &mut writer,
+                json!({"op":"GET","rid":"g","topic":"orders","key":"k0"}),
+            )
+            .await["cut"]
+                .clone();
+            assert_eq!(start["offset"], "1");
+        }
+    }
+    let entries = (64..=66)
+        .map(|n| json!({"kind":"put","key":format!("k{n}"),"data":{"qty":n}}))
+        .collect::<Vec<_>>();
+    let committed=call(&mut writer,json!({"op":"TRANSACT","rid":"t","topic":"orders","producerId":"p","producerSeq":"1","txnId":"three","receipt":"local-durable","entries":entries})).await;
+    assert_eq!(committed["cut"]["offset"], "67", "{committed}");
+    let mut feed = connect(
+        &url,
+        vec!["dx_extensions_v1", "dx_changefeed_v1", "dx_txn_v1"],
+    )
+    .await;
+    let sub=call(&mut feed,json!({"op":"SUBSCRIBE_CHANGES","rid":"c","sid":"audit","topic":"orders","after":start,"includeAfter":true})).await;
+    assert_eq!(sub["op"], "ACCEPTED", "{sub}");
+    for n in 1..=63 {
+        exact_offset(&mut feed, n, n + 1).await;
+    }
+    let begin = next_matching(&mut feed, |_| true).await;
+    assert_eq!(begin["op"], "TXN_BEGIN", "{begin}");
+    assert_eq!(begin["txnId"], "three");
+    for n in 64..=66 {
+        exact_offset(&mut feed, n, n + 1).await;
+    }
+    let end = next_matching(&mut feed, |_| true).await;
+    assert_eq!(end["op"], "TXN_END", "{end}");
+    assert_eq!(end["cut"], committed["cut"]);
+}
+
+#[tokio::test]
+async fn q06_05_generation_change_before_edit_forces_recovery() {
+    let (rt, url) = wake_broker().await;
+    let mut app = connect(
+        &url,
+        vec!["dx_extensions_v1", "dx_live_query_v1", "dx_viewport_v1"],
+    )
+    .await;
+    let accepted = call(
+        &mut app,
+        json!({"op":"SUBSCRIBE_QUERY","rid":"q","sid":"desk","topic":"orders","plan":{"limit":2}}),
+    )
+    .await;
+    assert_eq!(accepted["op"], "ACCEPTED");
+    drain_snapshot(&mut app).await;
+    let mut owner = rt.engine.write().await;
+    owner.bump_generation("replacement".into());
+    app.send(Message::Text(json!({"op":"MODIFY_VIEWPORT","rid":"w","subId":"desk","expectedRevision":1,"offset":1,"limit":1}).to_string())).await.unwrap();
+    drop(owner);
+    let first = next_matching(&mut app, |_| true).await;
+    assert_eq!(first["op"], "END", "{first}");
+    assert_eq!(first["reason"], "HISTORY_UNAVAILABLE", "{first}");
+    assert_eq!(first["epoch"], accepted["epoch"]);
+}
+
+#[tokio::test]
+async fn q06_06_idle_receiver_terminates_and_same_topic_reopens() {
+    let (rt, url) = wake_broker().await;
+    let mut feed = audit(&url).await;
+    let mut owner = rt.engine.write().await;
+    let (mut old, initial) = owner.register_commit_wake();
+    let mut idle = Box::pin(old.changed());
+    assert!(idle.as_mut().now_or_never().is_none());
+    owner.bump_generation("replacement".into());
+    let (mut new, head) = owner.register_commit_wake();
+    assert_eq!(head.generation, "replacement");
+    assert_eq!(head.incarnation, initial.incarnation + 1);
+    assert!(idle.now_or_never().unwrap().unwrap().invalidated);
+    assert!(old.changed().now_or_never().unwrap().is_err());
+    drop(owner);
+    let end = next_matching(&mut feed, |_| true).await;
+    // An idle feed has sent no sequenced rows. Its terminal fault is
+    // correlated to the opening request instead of a delivery epoch.
+    assert_eq!(end["op"], "ERROR", "{end}");
+    assert_eq!(end["rid"], "c");
+    assert_eq!(end["code"], "HISTORY_UNAVAILABLE");
+    let mut reopened = audit(&url).await;
+    rt.engine
+        .write()
+        .await
+        .publish("k1".into(), Some(json!({"qty":1})), false, None, "p")
+        .unwrap();
+    let next = new.changed().now_or_never().unwrap().unwrap();
+    assert_eq!((next.incarnation, next.head), (head.incarnation, 1));
+    exact(&mut reopened, 1).await;
 }
