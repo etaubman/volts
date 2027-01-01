@@ -640,4 +640,71 @@ if (verdictFailures.length) {
 }
 console.log("verdict cases passed; probe mismatches 0/" + probeRows.length);
 
+// Rescore mode: verdicts re-derived from saved JSON without running anything.
+{
+  const rsDir = await mkdtemp(join(tmpdir(), "paired-rescore-"));
+  const rsOut = join(rsDir, "rescore.json");
+  const ev = "docs/desk-performance/evidence/";
+  const rs = await runNode(["scripts/paired-bench.mjs", "--rescore", "--out-json", rsOut, ev + "p09-b-pair.json", ev + "p09-desk-100-low-wake.json", ev + "identical-builds.json"]);
+  assert.equal(rs.code, 0, rs.stderr);
+  const doc = JSON.parse(await readFile(rsOut, "utf8"));
+  const verdictOf = (file, part) => doc.results.find((r) => r.file.endsWith(file)).rows.find((row) => row.part === part)?.verdict;
+  assert.equal(verdictOf("p09-b-pair.json", "sparse p99 reduction >=75%"), "PASS");
+  assert.equal(verdictOf("p09-b-pair.json", "no residual backlog"), "PASS");
+  assert.equal(verdictOf("p09-b-pair.json", "no missed last write"), "PASS");
+  assert.equal(verdictOf("p09-b-pair.json", "mixed p99 <=1.05x control"), "PASS");
+  assert.equal(verdictOf("p09-b-pair.json", "busy spin and interior transaction cut"), "INVALID");
+  assert.equal(verdictOf("p09-desk-100-low-wake.json", "display p99 <=500 ms"), "FAIL");
+  assert.equal(verdictOf("identical-builds.json", "-"), "SKIPPED");
+  assert.match(rs.stdout, /\| File \| Threshold \|/);
+
+  // A changed frozen text has no scorer: UNSUPPORTED and a non-zero exit.
+  const frozen = JSON.parse(await readFile("docs/desk-performance/frozen-thresholds.json", "utf8"));
+  frozen.thresholds.find((t) => t.id === "changed-row-display-p99").value = "<=400 ms";
+  const altered = join(rsDir, "altered.json");
+  await writeFile(altered, JSON.stringify(frozen));
+  const bad = await runNode(["scripts/paired-bench.mjs", "--rescore", "--thresholds", altered, ev + "p09-desk-100-low-wake.json"]);
+  assert.notEqual(bad.code, 0);
+  assert.match(bad.stdout, /UNSUPPORTED/);
+
+  // Raw stress reports: counted evidence scores; zero samples is INVALID.
+  const goodStress = join(rsDir, "good-stress.json");
+  await writeFile(goodStress, JSON.stringify(reportOf(countedCase())));
+  const zeroStress = join(rsDir, "zero-stress.json");
+  const zero = reportOf(countedCase());
+  zero.cases[0].latency.n = 0;
+  await writeFile(zeroStress, JSON.stringify(zero));
+  const sOut = join(rsDir, "stress.json");
+  const s = await runNode(["scripts/paired-bench.mjs", "--rescore", "--latency-threshold-us", "150", "--out-json", sOut, goodStress, zeroStress]);
+  assert.equal(s.code, 0, s.stderr);
+  const sDoc = JSON.parse(await readFile(sOut, "utf8"));
+  assert.equal(sDoc.results[0].rows[0].verdict, "PASS");
+  assert.equal(sDoc.results[1].rows[0].verdict, "INVALID");
+
+  // A saved paired report without raw round JSON or exact counts cannot pass on rescore.
+  const legacy = {
+    schema: PAIRED_SCHEMA,
+    rounds: 1,
+    latencyThresholdUs: 400,
+    focusCaseId: FOCUS,
+    variants: { A: { label: "A" }, B: { label: "B" } },
+    passed: true,
+    roundResults: ["A", "B"].map((variant) => ({
+      round: 1,
+      order: ["A", "B"],
+      variant,
+      jsonPath: join(rsDir, "missing-" + variant + ".json"),
+      metrics: { p99Ms: 0.3, p99Le400usExact: true, thresholdPass: true },
+    })),
+  };
+  const legacyPath = join(rsDir, "legacy-paired.json");
+  await writeFile(legacyPath, JSON.stringify(legacy));
+  const lOut = join(rsDir, "legacy.json");
+  const l = await runNode(["scripts/paired-bench.mjs", "--rescore", "--out-json", lOut, legacyPath]);
+  assert.equal(l.code, 0, l.stderr);
+  const lRow = JSON.parse(await readFile(lOut, "utf8")).results[0].rows[0];
+  assert.equal(lRow.verdict, "INVALID");
+  assert.match(lRow.reason, /saved report said passed/);
+}
+
 console.log("scripts/test-paired-bench.mjs: all tests passed");

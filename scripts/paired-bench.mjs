@@ -11,7 +11,12 @@ import { mkdir, readFile, writeFile, access as accessFile } from "node:fs/promis
 import { constants, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import {
+  loadFrozenThresholds,
+  rescoreFile,
+  renderRescoreMarkdown,
+} from "./lib/bench-rescore.mjs";
 
 export const PAIRED_SCHEMA = "volts-paired-bench/v1";
 export const STRESS_SCHEMA = "volts-stress-bench/v4";
@@ -721,6 +726,101 @@ export async function runStressBench({
   return JSON.parse(text);
 }
 
+
+const DEFAULT_FROZEN_THRESHOLDS = fileURLToPath(
+  new URL("../docs/desk-performance/frozen-thresholds.json", import.meta.url),
+);
+
+/** Rescore one raw stress report at a supported threshold. */
+export function rescoreStressReport(doc, latencyThresholdUs = 400, focusCaseId = "ramp.volatile.1sub") {
+  assertSupportedThreshold(latencyThresholdUs);
+  const part = "exact p99 <= " + latencyThresholdUs + " us";
+  const errors = validateStressReport(doc, focusCaseId);
+  if (errors.length) {
+    return { thresholdId: "stress-tail", part, verdict: "INVALID", measured: "", reason: errors.join("; ") };
+  }
+  const ev = evaluateRound(extractMetrics(doc, focusCaseId), latencyThresholdUs);
+  const verdict = overallVerdict(ev);
+  return {
+    thresholdId: "stress-tail",
+    part,
+    verdict,
+    measured: "validity " + ev.validity + ", correctness " + ev.correctness + ", load " + ev.load + ", latency " + ev.latency,
+    reason: ev.reasons.join("; "),
+  };
+}
+
+/** Rescore a saved paired report from its raw round JSON, or from stored counts when the raw file is gone. */
+export async function rescorePairedReport(doc, baseDir = process.cwd()) {
+  const us = doc.latencyThresholdUs;
+  const part = "paired p99 <= " + us + " us";
+  try {
+    assertSupportedThreshold(us);
+  } catch (err) {
+    return { thresholdId: "paired-tail", part, verdict: "UNSUPPORTED", measured: "", reason: err.message };
+  }
+  const focus = doc.focusCaseId ?? "ramp.volatile.1sub";
+  const roundResults = [];
+  let validationGatePassed = true;
+  for (const row of doc.roundResults ?? []) {
+    let metrics = null;
+    let validationErrors = [];
+    let raw = null;
+    if (row.jsonPath) {
+      try {
+        raw = JSON.parse(await readFile(resolve(baseDir, row.jsonPath), "utf8"));
+      } catch {
+        raw = null;
+      }
+    }
+    if (raw) {
+      validationErrors = validateStressReport(raw, focus);
+      if (validationErrors.length === 0) metrics = extractMetrics(raw, focus);
+    } else if (row.metrics?.tail && row.metrics?.load) {
+      metrics = row.metrics;
+    } else {
+      validationErrors = ["round " + row.round + " arm " + row.variant + ": raw JSON not found and the saved row has no exact tail counts"];
+    }
+    if (validationErrors.length) validationGatePassed = false;
+    roundResults.push({ ...row, metrics, validationErrors });
+  }
+  const fin = buildFinalReport({
+    rounds: doc.rounds,
+    latencyThresholdUs: us,
+    variants: doc.variants ?? { A: { label: "A" }, B: { label: "B" } },
+    focusCaseId: focus,
+    roundResults,
+    dryRun: doc.dryRun,
+    validationGatePassed,
+  });
+  const v = fin.verdicts;
+  const stored = doc.passed === true ? "saved report said passed" : doc.passed === false ? "saved report said failed" : "";
+  const reasons = [stored, ...roundResults.flatMap((r) => r.validationErrors), ...fin.aggregate.verdictReasons].filter(Boolean);
+  return {
+    thresholdId: "paired-tail",
+    part,
+    verdict: v.overall,
+    measured: "A " + fin.aggregate.exceedance.withinThreshold.A + ", B " + fin.aggregate.exceedance.withinThreshold.B + "; validity " + v.validity + ", correctness " + v.correctness + ", load " + v.load + ", latency " + v.latency,
+    reason: [...new Set(reasons)].slice(0, 6).join("; "),
+  };
+}
+
+export async function runRescore({ files, thresholdsPath = DEFAULT_FROZEN_THRESHOLDS, latencyThresholdUs = 400 }) {
+  assert(files.length > 0, "--rescore needs at least one result JSON file");
+  const frozen = await loadFrozenThresholds(thresholdsPath);
+  const results = [];
+  for (const file of files) {
+    results.push(
+      await rescoreFile(file, frozen, {
+        scoreStress: rescoreStressReport,
+        scorePaired: rescorePairedReport,
+        latencyThresholdUs,
+      }),
+    );
+  }
+  return results;
+}
+
 function printHelp() {
   console.log(`Usage: node scripts/paired-bench.mjs [options]
 
@@ -744,6 +844,10 @@ Options:
   --out-md <path>           Write Markdown report (also printed to stdout).
   --work-dir <path>         Temp JSON and data root parent.
   --dry-run                 Mock stress-bench JSON (no subprocess).
+  --rescore <file...>       Re-derive verdicts from saved result JSON without running anything.
+                            Accepts stress-bench, paired-bench and Desk Performance evidence JSON.
+  --thresholds <path>       Frozen threshold file for --rescore.
+                            Default docs/desk-performance/frozen-thresholds.json.
   --help                    Show this help.
 `);
 }
@@ -767,6 +871,8 @@ export function parseArgs(argv) {
     outMd: null,
     workDir: null,
     dryRun: false,
+    rescore: false,
+    thresholdsPath: null,
     extraArgs: [],
   };
   const rest = [...argv];
@@ -778,6 +884,10 @@ export function parseArgs(argv) {
     }
     if (a === "--dry-run") {
       opts.dryRun = true;
+      continue;
+    }
+    if (a === "--rescore") {
+      opts.rescore = true;
       continue;
     }
     if (a === "--quick") {
@@ -836,6 +946,9 @@ export function parseArgs(argv) {
       case "--out-md":
         opts.outMd = need(a);
         break;
+      case "--thresholds":
+        opts.thresholdsPath = need(a);
+        break;
       case "--work-dir":
         opts.workDir = need(a);
         break;
@@ -859,6 +972,7 @@ export function resolveCliPaths(opts, cwd = process.cwd()) {
     workDir: opts.workDir ? abs(opts.workDir) : null,
     outJson: abs(opts.outJson),
     outMd: abs(opts.outMd),
+    thresholdsPath: abs(opts.thresholdsPath),
   };
 }
 
@@ -866,6 +980,20 @@ async function main() {
   const opts = resolveCliPaths(parseArgs(process.argv.slice(2)));
   if (opts.help) {
     printHelp();
+    return;
+  }
+  if (opts.rescore) {
+    const results = await runRescore({
+      files: opts.extraArgs,
+      thresholdsPath: opts.thresholdsPath ?? undefined,
+      latencyThresholdUs: opts.latencyThresholdUs,
+    });
+    if (opts.outJson) await writeFile(opts.outJson, JSON.stringify({ rescoredWith: opts.thresholdsPath ?? "docs/desk-performance/frozen-thresholds.json", results }, null, 2));
+    console.log(renderRescoreMarkdown(results));
+    if (results.some((r) => r.rows.some((row) => row.verdict === "UNSUPPORTED"))) {
+      console.error("paired-bench: at least one gate has no scorer for its frozen threshold text");
+      process.exitCode = 1;
+    }
     return;
   }
   if (!opts.dryRun) {
