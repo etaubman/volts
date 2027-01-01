@@ -1,0 +1,116 @@
+# Recorded on main before reducer fixes (branch test-first commit)
+## Python scripts/test_view_batch_regression.py
+.FFFFF
+======================================================================
+FAIL: test_regression_fixtures (__main__.ViewBatchRegressionTests.test_regression_fixtures) [bad-part-boolean]
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/agent/repos/volts/scripts/test_view_batch_regression.py", line 41, in test_regression_fixtures
+    self.assertEqual(outcome, step["outcome"], case["id"])
+AssertionError: 'commit' != 'invalidate'
+- commit
++ invalidate
+ : bad-part-boolean
+
+======================================================================
+FAIL: test_regression_fixtures (__main__.ViewBatchRegressionTests.test_regression_fixtures) [bad-parts-boolean]
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/agent/repos/volts/scripts/test_view_batch_regression.py", line 41, in test_regression_fixtures
+    self.assertEqual(outcome, step["outcome"], case["id"])
+AssertionError: 'commit' != 'invalidate'
+- commit
++ invalidate
+ : bad-parts-boolean
+
+======================================================================
+FAIL: test_regression_fixtures (__main__.ViewBatchRegressionTests.test_regression_fixtures) [bad-upserts-rank-boolean]
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/agent/repos/volts/scripts/test_view_batch_regression.py", line 41, in test_regression_fixtures
+    self.assertEqual(outcome, step["outcome"], case["id"])
+AssertionError: 'commit' != 'invalidate'
+- commit
++ invalidate
+ : bad-upserts-rank-boolean
+
+======================================================================
+FAIL: test_regression_fixtures (__main__.ViewBatchRegressionTests.test_regression_fixtures) [bad-upserts-key-empty]
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/agent/repos/volts/scripts/test_view_batch_regression.py", line 41, in test_regression_fixtures
+    self.assertEqual(outcome, step["outcome"], case["id"])
+AssertionError: 'commit' != 'invalidate'
+- commit
++ invalidate
+ : bad-upserts-key-empty
+
+======================================================================
+FAIL: test_regression_fixtures (__main__.ViewBatchRegressionTests.test_regression_fixtures) [bad-move-rank-boolean]
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/agent/repos/volts/scripts/test_view_batch_regression.py", line 41, in test_regression_fixtures
+    self.assertEqual(outcome, step["outcome"], case["id"])
+AssertionError: 'commit' != 'invalidate'
+- commit
++ invalidate
+ : bad-move-rank-boolean
+
+----------------------------------------------------------------------
+Ran 2 tests in 0.002s
+
+FAILED (failures=5)
+
+## TypeScript npm test (view_batch_regression only)
+✔ view-batch regression manifest lists six failure classes (0.616033ms)
+✖ view-batch regression: chunk-partition-order (1.331264ms)
+✔ view-batch regression: bad-part-boolean (0.604639ms)
+✔ view-batch regression: bad-parts-boolean (0.135706ms)
+✔ view-batch regression: bad-upserts-rank-boolean (0.169963ms)
+✔ view-batch regression: bad-upserts-key-empty (0.151529ms)
+✔ view-batch regression: bad-move-rank-boolean (0.149491ms)
+ℹ tests 96
+ℹ suites 0
+ℹ pass 95
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2350.715309
+
+✖ failing tests:
+
+test at dist/view_batch_regression.test.js:14:5
+✖ view-batch regression: chunk-partition-order (1.331264ms)
+  AssertionError [ERR_ASSERTION]: chunk-partition-order
+  + actual - expected
+  
+  + 'invalidate'
+  - 'staged'
+  
+      at TestContext.<anonymous> (file:///agent/repos/volts/clients/typescript/dist/view_batch_regression.test.js:19:20)
+      at Test.runInAsyncScope (node:internal/test_runner/test:882:14)
+      at Test.run (node:internal/test_runner/test:1432:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:1004:18)
+      at Test.postRun (node:internal/test_runner/test:1572:19)
+      at Test.run (node:internal/test_runner/test:1497:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:358:3) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'invalidate',
+    expected: 'staged',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+## batch_diff parity
+{
+  "total": 58,
+  "failed": 5,
+  "disagreements": 5
+}
+{
+  "total": 1010,
+  "failed": 169,
+  "disagreements": 169
+}
