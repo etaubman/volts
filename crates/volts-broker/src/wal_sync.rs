@@ -364,16 +364,18 @@ mod tests {
         let mut eng = new_engine("t");
         eng.attach_durable(DurableLane::open(dir.path(), "g", 4 * 1024).unwrap());
         let counters = Arc::new(Counters::default());
-        let release = Arc::new(AtomicBool::new(false));
-        let gate = release.clone();
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let started = entered.clone();
+        let (release, gate) = std::sync::mpsc::channel::<()>();
+        let gate = Mutex::new(gate);
         let flusher = WalSyncFlusher::with_runner(
             Duration::ZERO,
             1,
             counters.clone(),
             Arc::new(move |_, job| {
-                while !gate.load(Ordering::Acquire) {
-                    std::thread::sleep(Duration::from_millis(2));
-                }
+                started.notify_one();
+                // Dropping the sender also releases the worker on a test panic.
+                let _ = gate.lock().unwrap().recv();
                 job.run()
             }),
         );
@@ -381,6 +383,12 @@ mod tests {
         let lanes = [lane(&eng)];
         let stuck = flusher.tick(&lanes);
         assert_eq!(stuck.len(), 1);
+        // tick only schedules the claim. Wait for the blocking runner to own
+        // offset one before appends can trigger the inline backstop.
+        tokio::time::timeout(Duration::from_secs(5), entered.notified())
+            .await
+            .expect("first sync did not reach the runner");
+        assert_eq!(stats(&eng).submitted_through, 1);
         let pad = "x".repeat(1_024);
         for i in 0..40 {
             eng.publish(
@@ -400,7 +408,7 @@ mod tests {
             counters.wal.inline_syncs.load(Ordering::Relaxed),
             s.inline_syncs
         );
-        release.store(true, Ordering::Release);
+        drop(release);
         for j in stuck {
             j.await.unwrap();
         }
