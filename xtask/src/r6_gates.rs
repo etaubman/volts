@@ -417,13 +417,38 @@ pub fn verify_r6_sdk() -> Result<()> {
         bail!("R6_SDK FAIL: C++ runtime");
     }
 
-    let java = std::process::Command::new("javac")
-        .args(["clients/java/src/VoltsWireConformance.java"])
-        .status();
-    if let Ok(s) = java {
-        if s.success() {
+    // The fixture imports the packaged WireDecoder and Gson. Compiling the
+    // source in isolation used to silently skip Java even with a JDK present.
+    match std::process::Command::new("javac").arg("-version").output() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            eprintln!("R6_SDK Java skipped (javac unavailable)");
+        }
+        Err(e) => return Err(e).context("probe javac"),
+        Ok(_) => {
+            let compiled = std::process::Command::new("./clients/java/build.sh").status()?;
+            if !compiled.success() {
+                bail!("R6_SDK FAIL: Java SDK build");
+            }
+            let fixture = std::process::Command::new("javac")
+                .args([
+                    "--release",
+                    "17",
+                    "-cp",
+                    "target/java/*",
+                    "-d",
+                    "target/java/test",
+                    "clients/java/src/VoltsWireConformance.java",
+                ])
+                .status()?;
+            if !fixture.success() {
+                bail!("R6_SDK FAIL: Java fixture compilation");
+            }
             let jr = std::process::Command::new("java")
-                .args(["-cp", "clients/java/src", "VoltsWireConformance"])
+                .args([
+                    "-cp",
+                    "target/java/*:target/java/test",
+                    "VoltsWireConformance",
+                ])
                 .status()?;
             if !jr.success() {
                 bail!("R6_SDK FAIL: Java conformance");

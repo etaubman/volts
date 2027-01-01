@@ -144,6 +144,58 @@ jobs:
           node scripts/test-desk-measure.mjs
           "$stage" -B scripts/desk_campaign.py --ci --binary target/debug/volts-broker --out "$RUNNER_TEMP/desk"
 
+  native-codecs:
+    needs: changes
+    if: always() && !cancelled() && (needs.changes.result == 'failure' || needs.changes.outputs.heavy == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.88.0
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Check opt-in broker and layout inspector
+        run: |
+          cargo clippy --locked -p volts-broker --features native-codecs --lib --bin volts-broker --example native_bench --test native_codecs -- -D warnings
+          cargo test --locked -p volts-broker --features native-codecs --lib native
+          cargo test --locked -p volts-broker --features native-codecs --test native_codecs
+          cargo build --locked -p volts-codec --bin volts-layout
+      - name: Verify generated SBE and Protobuf peers on WS and WSS
+        run: |
+          python3 -m pip install websockets==16.0
+          ./scripts/test-native-clients.sh
+          python3 -B scripts/native_handshake.py --bin-dir target/debug
+          python3 -B scripts/native_refusals.py --bin-dir target/debug
+          python3 -B scripts/native_high_offset.py target/debug
+          python3 -B scripts/native_counters.py target/debug
+          python3 -B scripts/native_readers.py --bin-dir target/debug
+          python3 -B scripts/native_display.py --bin-dir target/debug
+          python3 -B scripts/native_policy_swap.py target/debug
+      - name: Check storage vectors, restart, authorization and negative controls
+        run: |
+          python3 spec/sbe/v1/storage_vectors.py
+          cargo test --locked -p volts-storage --test native_rotation
+          python3 -B scripts/native_recovery.py --out "$RUNNER_TEMP/native-recovery" --auth --graceful
+          python3 -B scripts/native_fault_matrix.py --primary sbe --out "$RUNNER_TEMP/sbe-matrix"
+          python3 -B scripts/native_fault_matrix.py --primary protobuf --out "$RUNNER_TEMP/protobuf-matrix"
+          python3 -B -m unittest discover -s scripts -p 'test_native_*.py'
+      - name: Check broker stage tracing and unsampled confirmation
+        run: |
+          cargo build --locked -p volts-broker --features native-codecs --bin volts-broker --bin volts_stress_bench --example native_bench
+          python3 -B scripts/native_idle.py "$RUNNER_TEMP/native-idle" --bin-dir target/debug --seconds 1 --rounds 1 --idle 2 --cases r0
+          python3 -B scripts/native_idle.py "$RUNNER_TEMP/native-idle" --audit
+          python3 -B scripts/native_observer.py "$RUNNER_TEMP/native-observer" --binaries target/debug --rows 6 --rate 1 --readers 2 --sample-every 2
+          python3 -B scripts/native_observer.py "$RUNNER_TEMP/native-observer" --audit
+          git diff --exit-code -- spec/sbe/
+
   rust-lint:
     needs: changes
     if: always() && !cancelled() && (needs.changes.result == 'failure' || needs.changes.outputs.lint == 'true')

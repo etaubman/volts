@@ -244,6 +244,22 @@ impl BrokerRuntime {
         let read_fields = Arc::new(
             crate::read_fields::Restrictions::new(&config).map_err(BrokerInitError::Auth)?,
         );
+        #[cfg(not(feature = "native-codecs"))]
+        if config.codec_registry
+            || !config.codec_layouts.is_empty()
+            || config.enable_protobuf
+            || config.native_mixed
+            || config.native_data_dir.is_some()
+            || config.native_no_bind
+            || config.native_read_only
+            || config.create_native_root
+        {
+            return Err(BrokerInitError::Manifest(
+                "this binary lacks --features native-codecs".into(),
+            ));
+        }
+        #[cfg(feature = "native-codecs")]
+        let layouts = crate::native::compile(&config).map_err(BrokerInitError::Manifest)?;
         let queues = Arc::new(
             crate::named_queues::Catalog::open(config.data_dir.as_deref(), &config.work_queues)
                 .map_err(BrokerInitError::Queues)?,
@@ -311,32 +327,40 @@ impl BrokerRuntime {
         engine.configure_query_indexes(&config.query_indexes);
         engine.enable_exact_history(config.exact_history);
         let engine = Arc::new(RwLock::new(engine));
-        let topics = Arc::new(
-            TopicRegistry::new(
-                config.topic_name.clone(),
-                config.topic_id.clone(),
-                config.generation.clone(),
-                counters.clone(),
-                config.volatile_retention_entries,
-                config.delivery_queue_capacity,
-                config.memory.subscriber_quote_ring_capacity,
-                config.memory.wal_group_commit_bytes,
-                config.data_dir.clone(),
-                engine.clone(),
-            )
-            .with_wal_retention(
-                config.memory.wal_retain_entries,
-                config.memory.wal_segment_bytes,
-            )
-            .with_volatile_retention_bytes(config.memory.volatile_retention_bytes)
-            .with_sow_max_keys(config.effective_sow_max_keys())
-            .with_hold_budget_bytes(config.topic_hold_max_bytes)
-            .with_snapshot_held_bytes(config.memory.snapshot_catchup_bytes)
-            .with_topic_schemas(catalog.clone())
-            .with_query_indexes(config.query_indexes.clone())
-            .with_exact_history(config.exact_history)
-            .with_join_feed(join_feed, config.join_right_topic.clone()),
-        );
+        let topics = TopicRegistry::new(
+            config.topic_name.clone(),
+            config.topic_id.clone(),
+            config.generation.clone(),
+            counters.clone(),
+            config.volatile_retention_entries,
+            config.delivery_queue_capacity,
+            config.memory.subscriber_quote_ring_capacity,
+            config.memory.wal_group_commit_bytes,
+            config.data_dir.clone(),
+            engine.clone(),
+        )
+        .with_wal_retention(
+            config.memory.wal_retain_entries,
+            config.memory.wal_segment_bytes,
+        )
+        .with_volatile_retention_bytes(config.memory.volatile_retention_bytes)
+        .with_sow_max_keys(config.effective_sow_max_keys())
+        .with_hold_budget_bytes(config.topic_hold_max_bytes)
+        .with_snapshot_held_bytes(config.memory.snapshot_catchup_bytes)
+        .with_topic_schemas(catalog.clone())
+        .with_query_indexes(config.query_indexes.clone())
+        .with_exact_history(config.exact_history)
+        .with_join_feed(join_feed, config.join_right_topic.clone());
+        #[cfg(feature = "native-codecs")]
+        let topics = {
+            let mut topics = topics;
+            topics.native = Arc::new(
+                crate::native::Catalog::open(layouts, &config, &engine, &counters)
+                    .map_err(BrokerInitError::Manifest)?,
+            );
+            topics
+        };
+        let topics = Arc::new(topics);
         if let Some(lane) = default_lane {
             lane.serve_with(topics.wal_sync.clone());
         }
@@ -349,8 +373,12 @@ impl BrokerRuntime {
                 .store(true, std::sync::atomic::Ordering::SeqCst);
         }
         let auth = Arc::new(
-            AuthHub::open(
-                config.data_dir.as_deref(),
+            AuthHub::open_with_mode(
+                config
+                    .data_dir
+                    .as_deref()
+                    .or(config.native_data_dir.as_deref()),
+                config.native_read_only,
                 config.auth_principals.clone(),
                 counters.clone(),
                 service.clone(),
@@ -422,6 +450,15 @@ impl BrokerRuntime {
     }
 
     fn ensure_wal_group_commit_flusher(&self) {
+        #[cfg(feature = "native-codecs")]
+        if self.config.native_data_dir.is_some()
+            && !self.config.native_read_only
+            && !self.wal_flusher_started.swap(true, Ordering::SeqCst)
+        {
+            self.topics
+                .native
+                .start_flusher(&self.config, self.shutting_down_receiver());
+        }
         if self.config.data_dir.is_none() {
             return;
         }
@@ -487,6 +524,28 @@ impl BrokerRuntime {
         }
         let mut failures =
             crate::persist::checkpoint_for_shutdown(lanes, &self.config.checkpoint_policy).await;
+        #[cfg(feature = "native-codecs")]
+        for (name, topic) in &self.topics.native.topics {
+            if !topic.durable || topic.read_only {
+                continue;
+            }
+            let _drained = topic.admissions.write().await;
+            let engine = topic.engine.clone();
+            let result = tokio::task::spawn_blocking(move || {
+                engine
+                    .blocking_write()
+                    .native
+                    .as_mut()
+                    .expect("registered topic")
+                    .checkpoint()
+            })
+            .await;
+            match result {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => failures.push(format!("native checkpoint {name}: {e}")),
+                Err(e) => failures.push(format!("native worker {name}: {e}")),
+            }
+        }
         if let Err(e) = self.save_service_state(&*self.engine.read().await) {
             failures.push(format!("service state: {e}"));
         }
@@ -778,6 +837,17 @@ async fn require_admin_token(
     req: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
+    #[cfg(feature = "native-codecs")]
+    if !state.topics.native.topics.is_empty()
+        && matches!(
+            req.uri().path(),
+            "/replication/v1/stream"
+                | "/admin/v1/replication/promote"
+                | "/admin/v1/replication/fence"
+        )
+    {
+        return (StatusCode::CONFLICT, Json(json!({"code":"UNSUPPORTED"}))).into_response();
+    }
     let Some(token) = &state.admin_token else {
         return next.run(req).await;
     };
@@ -923,6 +993,9 @@ async fn startupz(State(state): State<AppState>) -> Json<Value> {
     let generation = eng.generation.clone();
     drop(eng);
     let topics = state.topics.list_topics().await;
+    let durable = state.data_dir.is_some();
+    #[cfg(feature = "native-codecs")]
+    let durable = durable || state.topics.native.journaled;
     Json(json!({
         "status": if state.ready.load(Ordering::Relaxed) { "started" } else { "starting" },
         "probe": "startup",
@@ -930,7 +1003,7 @@ async fn startupz(State(state): State<AppState>) -> Json<Value> {
         "wsPath": WS_PATH,
         "demo": state.demo.is_some(),
         "topicCount": topics.len(),
-        "durable": state.data_dir.is_some(),
+        "durable": durable,
         "runtimeProfile": format!("{:?}", state.runtime_profile),
     }))
 }
@@ -1281,7 +1354,21 @@ async fn admin_stats(State(state): State<AppState>, Query(q): Query<TopicQuery>)
         None => state.topics.all_engines().await,
     };
     let mut topics = Vec::with_capacity(engines.len());
+    #[cfg(feature = "native-codecs")]
+    for (name, topic) in &state.topics.native.topics {
+        if q.topic
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .is_none_or(|s| state.topics.canonical_name(s) == name)
+        {
+            topics.push(topic.diagnostics().await);
+        }
+    }
     for eng in engines {
+        #[cfg(feature = "native-codecs")]
+        if eng.read().await.native.is_some() {
+            continue;
+        }
         topics.push(crate::engine::shared_stats(&eng).await);
     }
     let eng = state.engine.read().await;
@@ -1290,7 +1377,7 @@ async fn admin_stats(State(state): State<AppState>, Query(q): Query<TopicQuery>)
         eng.volatile_log.retention_floor(),
         "live",
     );
-    Json(json!({
+    let report = json!({
         "counters": counters,
         "replication": state.replication.status(),
         "slowClientDefault": {
@@ -1300,7 +1387,16 @@ async fn admin_stats(State(state): State<AppState>, Query(q): Query<TopicQuery>)
         "topics": topics,
         "commitLanes": state.commit_lanes.stats(q.topic.as_deref().filter(|t| !t.is_empty())),
         "matchedStageTrace": state.stage_trace.summary_json(),
-    }))
+    });
+    #[cfg(feature = "native-codecs")]
+    let report = if !state.topics.native.topics.is_empty() {
+        let mut report = report;
+        report["codecRegistry"] = state.topics.native.diagnostics();
+        report
+    } else {
+        report
+    };
+    Json(report)
 }
 
 #[derive(Deserialize)]
@@ -1315,6 +1411,11 @@ struct SowQuery {
 type TopicRefusal = (StatusCode, Json<Value>);
 
 async fn admin_engine(state: &AppState, topic: Option<&str>) -> Result<SharedEngine, TopicRefusal> {
+    #[cfg(feature = "native-codecs")]
+    if let Some(binding) = state.topics.native_topic(topic.unwrap_or("")) {
+        binding.stats.admin_refused.fetch_add(1, Ordering::Relaxed);
+        return Err((StatusCode::CONFLICT, Json(json!({"code":"UNSUPPORTED"}))));
+    }
     state.topics.engine_for(topic).await.map_err(|e| {
         (
             StatusCode::SERVICE_UNAVAILABLE,
@@ -2048,6 +2149,8 @@ enum Flow {
 }
 
 pub(crate) mod dx;
+#[cfg(feature = "native-codecs")]
+mod native;
 
 /// One owner of the WebSocket and of all subscription IDs on that socket.
 ///
@@ -2055,6 +2158,8 @@ pub(crate) mod dx;
 /// Once registered, a scan in `catching_up` holds live changes at the engine.
 /// Other subscriptions on this session continue to make progress meanwhile.
 struct Session {
+    #[cfg(feature = "native-codecs")]
+    native: Box<native::Connection>,
     state: AppState,
     ws: WsStream,
     out: WsOut,
@@ -2210,7 +2315,7 @@ fn heartbeat_jitter(session_id: &str) -> Duration {
     Duration::from_millis(hasher.finish() % 500)
 }
 
-pub(crate) async fn handle_socket(ws: WsStream, state: AppState) {
+pub(crate) async fn handle_socket(ws: WsStream, state: AppState, _protocol: Option<&'static str>) {
     let queue_cap = state.delivery_queue_capacity;
     let (delivery_tx, normal_rx) = tokio::sync::mpsc::channel::<OutFrame>(queue_cap);
     let (critical_tx, critical_rx) = tokio::sync::mpsc::channel::<OutFrame>(queue_cap);
@@ -2229,6 +2334,8 @@ pub(crate) async fn handle_socket(ws: WsStream, state: AppState) {
     let write_vectored = socket_write_vectored(ws.get_ref());
     let egress_plan = EgressWritePlan::for_session(tls, write_vectored);
     let mut s = Session {
+        #[cfg(feature = "native-codecs")]
+        native: Box::new(native::Connection::new(_protocol)),
         state,
         ws,
         out: WsOut::with_plan(egress_plan),
@@ -2271,6 +2378,12 @@ pub(crate) async fn handle_socket(ws: WsStream, state: AppState) {
         dx: Box::new(dx::Extensions::default()),
         publish_stage: Box::new(crate::publish_stage::SessionPublishStage::default()),
     };
+    #[cfg(feature = "native-codecs")]
+    let native_wake = s.native.wake.clone();
+    #[cfg(feature = "native-codecs")]
+    let wait_native = || native_wake.notified();
+    #[cfg(not(feature = "native-codecs"))]
+    let wait_native = std::future::pending::<()>;
     let slow_kick = s.slow_kick.clone();
 
     let heartbeat_period = Duration::from_secs(2);
@@ -2311,6 +2424,10 @@ pub(crate) async fn handle_socket(ws: WsStream, state: AppState) {
                     if s.enforce_auth(revision).await == Flow::Close {
                         break;
                     }
+                }
+                _ = wait_native() => {
+                    #[cfg(feature = "native-codecs")]
+                    s.native_delivery().await;
                 }
                 _ = slow_kick.notify.notified() => {
                     s.begin_slow_close(slow_kick.take()).await;
@@ -2393,6 +2510,10 @@ pub(crate) async fn handle_socket(ws: WsStream, state: AppState) {
                     if s.enforce_auth(revision).await == Flow::Close {
                         break;
                     }
+                }
+                _ = wait_native() => {
+                    #[cfg(feature = "native-codecs")]
+                    s.native_delivery().await;
                 }
                 _ = slow_kick.notify.notified() => {
                     s.begin_slow_close(slow_kick.take()).await;
@@ -2487,6 +2608,10 @@ pub(crate) async fn handle_socket(ws: WsStream, state: AppState) {
                         break;
                     }
                 }
+                _ = wait_native() => {
+                    #[cfg(feature = "native-codecs")]
+                    s.native_delivery().await;
+                }
                 _ = slow_kick.notify.notified() => {
                     s.begin_slow_close(slow_kick.take()).await;
                 }
@@ -2557,6 +2682,10 @@ pub(crate) async fn handle_socket(ws: WsStream, state: AppState) {
                     if s.enforce_auth(revision).await == Flow::Close {
                         break;
                     }
+                }
+                _ = wait_native() => {
+                    #[cfg(feature = "native-codecs")]
+                    s.native_delivery().await;
                 }
                 _ = slow_kick.notify.notified() => {
                     s.begin_slow_close(slow_kick.take()).await;
@@ -3110,6 +3239,8 @@ impl Session {
             hub.applied(&self.auth_slot, revision);
             return Flow::Continue;
         }
+        #[cfg(feature = "native-codecs")]
+        self.invalidate_native(revision).await;
         let principal = self.cred.as_ref().map(|c| c.principal.clone());
         let actor = principal.as_deref().unwrap_or("anonymous").to_string();
         if let Err(denial) = hub.check_session(self.cred.as_ref()) {
@@ -3613,10 +3744,8 @@ impl Session {
         if self.publish_stage.gather.is_empty() {
             return;
         }
-        let runs = self.publish_stage.gather.take_ready_runs();
-        self.state
-            .publish_gather
-            .record(&self.publish_stage.gather.counters);
+        let (runs, counts) = self.publish_stage.gather.take_ready_runs();
+        self.state.publish_gather.record(&counts);
         self.publish_stage.hold_replies = true;
         for (topic, ordinals) in runs {
             self.run_topic = Some(topic);
@@ -4424,6 +4553,15 @@ impl Session {
         };
         let text = match msg {
             WsMessage::Text(t) => t,
+            #[cfg(feature = "native-codecs")]
+            WsMessage::Binary(bytes) if self.native.negotiated && self.active => {
+                self.state.counters.received.fetch_add(1, Ordering::Relaxed);
+                self.turn.ops += 1;
+                self.turn.bytes += bytes.len();
+                self.flush_publish_barrier().await;
+                self.native_publish(&bytes).await;
+                return Flow::Continue;
+            }
             WsMessage::Ping(payload) => {
                 self.out.push_pong(&payload);
                 self.flush().await;
@@ -4440,6 +4578,12 @@ impl Session {
         self.turn.ops += 1;
         let frame_bytes = text.len();
         self.turn.bytes += frame_bytes;
+        #[cfg(feature = "native-codecs")]
+        if !self.state.topics.native.topics.is_empty() {
+            if let Some(flow) = self.native_text(text.as_str()).await {
+                return flow;
+            }
+        }
         if self.active && (text.contains("independentTopics") || text.contains("\"delivery\"")) {
             if let Ok(raw) = serde_json::from_str::<Value>(text.as_str()) {
                 if let Some(err) = crate::desk_performance::reject_new_mode(
@@ -4743,6 +4887,19 @@ impl Session {
                     self.state.transactions,
                     !self.state.queues.is_empty(),
                 );
+                // Legacy WELCOME echoes client capability strings. These names
+                // require explicit server agreement, including in JSON builds.
+                if let Some(list) = welcome["capabilities"].as_array_mut() {
+                    list.retain(|c| {
+                        c != "codec_registry"
+                            && c != volts_protocol::native::SBE_SUBPROTOCOL
+                            && c != volts_protocol::native::PROTOBUF_SUBPROTOCOL
+                            && c != volts_protocol::sbe_fixed::CAPABILITY
+                            && c != volts_protocol::sbe_fixed::SUBPROTOCOL
+                    });
+                }
+                #[cfg(feature = "native-codecs")]
+                self.native.negotiate(&capabilities, &mut welcome);
                 if let Some(versions) = welcome.get_mut("extensions") {
                     self.dx
                         .desk
@@ -5266,7 +5423,10 @@ impl Session {
         extras: SubscribeExtras,
     ) {
         self.settle_prepared(&sid).await;
-        if self.dx.rpc.owns(&sid) || self.dx.live.handles.contains_key(&sid) {
+        let duplicate = self.dx.rpc.owns(&sid);
+        #[cfg(feature = "native-codecs")]
+        let duplicate = duplicate || self.native.subs.contains_key(&sid);
+        if duplicate || self.dx.live.handles.contains_key(&sid) {
             self.feed_value(&self.bad_schema(&rid, "duplicate subscription"))
                 .await;
             return;
@@ -5994,6 +6154,19 @@ impl Session {
         let default = self.state.topics.default_topic();
         let pattern = value.get("topic").and_then(Value::as_str);
         spec.topics = resolve_topics(pattern, &spec.topics, &catalog, default);
+        // Single-topic native viewports are handled before this legacy path.
+        #[cfg(feature = "native-codecs")]
+        if spec
+            .topics
+            .iter()
+            .any(|t| self.state.topics.native_topic(t).is_some())
+        {
+            self.feed_value(
+                &json!({"op":"ERROR","rid":rid,"code":"UNSUPPORTED","retryable":false}),
+            )
+            .await;
+            return;
+        }
         for topic in &spec.topics {
             if let Some(err) = self.auth_denial(Action::Subscribe, topic, &rid, Some(&sub_id)) {
                 self.feed_value(&err).await;

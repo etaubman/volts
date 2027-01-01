@@ -48,6 +48,8 @@ pub mod join_feed;
 mod metrics;
 pub mod metrics_scrape;
 pub mod monitor_snapshot;
+#[cfg(feature = "native-codecs")]
+mod native;
 mod persist;
 pub mod plan_identity;
 pub mod plan_registry;

@@ -68,3 +68,28 @@ The [throughput example](examples/pipelined_publish.rs) compares sequential publ
 ```sh
 cargo run --locked --release -p volts-client --example pipelined_publish -- ws://127.0.0.1:9000/v1/ws
 ```
+
+## Experimental SBE and Protobuf
+
+Use [native::Session](src/native.rs) with a trusted `ws://` endpoint and the local operator's exact generation and fingerprint. Choose `Profile::Sbe` or `Profile::Protobuf` explicitly. JSON failover and the frozen fixture decoder keep their existing APIs.
+
+```rust
+use volts_client::native::{Floor, Profile, Session, Start};
+
+let settings = Session::new(url, Profile::Sbe, "quotes", 1, fingerprint);
+let mut reader = settings.subscriber(Start::Snapshot, None).await?;
+let mut writer = settings.publisher(Floor::Durable).await?;
+let receipt = writer.publish("ACME", quote_bytes, ("desk-7", 1), None).await?;
+```
+
+Supply the exact local [journaled layout](../../spec/sbe/v1/quote-durable.layout.json) fingerprint for a durable publisher. The Rust SDK uses `ws://` and does not enable a TLS provider. Use a secure tunnel when passing credentials through `.token(...)`.
+
+An empty byte slice to `publish` deletes by key. Pass `Some(version)` as the last argument for a conditional write. Both handles own separate connections and keep at most one request in flight. Keep the original producer ID, sequence and bytes until reconciliation. A dropped write future or `Error::Unknown` fences the publisher. Reopen it and reconcile with the same identity.
+
+Every `Event::Row` owns its bytes. Validate them against the bound application schema. Save a snapshot only at `Event::End`, then keep each processed position with application state. On a stream error or cancelled read, drop the reader and use `Start::After(position)` on a new one. Use `Start::Live` for future changes only.
+
+The [runnable quote peer](examples/native_quote.rs) checks receipts, conflicts, ordered changes and replay against a generated Java client. See the [wire profile and test recipe](../../spec/sbe/v1/README.md).
+
+### Fixed SBE handoff profile
+
+For `volts.sbe.v1`, use `Session::fixed_sbe(url, topic, generation, layout_hash, layout)`. Construct `native::FixedLayout` from the approved manifest hash, schema ID, template ID, version and block length. Check `subscriber.fixed_metadata()` after a successful row for its authoritative previous version and ingest timestamp. The fixed profile supports `Floor::Applied` or `Floor::Durable`. The [AAPL example](../../spec/sbe/v1/fixed.md) uses a memory topic and the applied floor.

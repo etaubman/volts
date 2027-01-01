@@ -15,6 +15,7 @@ Start with [one order in Rust](../README.md#run-your-first-order) or open the [i
 |---|---|---|
 | Read keys, page a query and follow changes | [Application API](developer-experience.md) · [Implementation checklist](dx-progress.md) | [JSON extensions](../spec/dx/README.md) · [Live session test](../scripts/test-dx.py) |
 | Pick a client and install its local package | [Seven SDKs](../README.md#choose-a-client) | [Examples by language](../examples/README.md) · [Capability matrix](CLIENT_CAPABILITY_MATRIX.md) |
+| Try SBE or Protobuf on a standalone broker | [Run a quote](native-codecs.md) · [Compile a layout](native-layouts.md) | [Native wire profile](../spec/sbe/v1/README.md) · [Qualification](native-qualification.md) |
 | See the JSON exchange | [Plain JavaScript](../examples/javascript/first-order.mjs) | [Handshake, snapshot and live messages](wire-examples.md#session-lifecycle-json) |
 | Load the current rows before following changes | [TypeScript reducer](../examples/typescript/orders.mts) · [Python snapshot](../examples/python/snapshot.py) | [Subscription options](wire-examples.md#subscription-options) |
 | Handle a record leaving a filtered view | [Java filter exit](../examples/java/FilterExit.java) | [Filter builder](https://volts.ethantaubman.com/#filters) |
