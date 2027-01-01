@@ -1,0 +1,638 @@
+{
+  "broker_commit": "a787056ace52fcea19805c1b659807a992573028",
+  "broker_path": "target/release/volts-broker",
+  "broker_sha256": "5ab6a2d894471c8ea74f7703965a1a5a4ae7734f6ce89f20cbe1e3e0ee7957c5",
+  "capabilities": {
+    "journal_legacy": {
+      "legacy_json": true,
+      "strict_receipt": false
+    },
+    "journal_strict": {
+      "legacy_json": true,
+      "strict_receipt": true
+    },
+    "memory_legacy": {
+      "legacy_json": true,
+      "strict_receipt": false
+    },
+    "memory_legacy_caps": {
+      "legacy_json": true,
+      "strict_receipt": false
+    },
+    "memory_strict": {
+      "legacy_json": true,
+      "strict_receipt": true
+    },
+    "memory_strict_echo": {
+      "legacy_json": true,
+      "strict_receipt": false
+    }
+  },
+  "phase": "F00",
+  "round_trips": {
+    "journal_strict": {
+      "bookmark_ack": {
+        "achieved": "WRITTEN",
+        "bookmark": "1",
+        "level": "PERSISTED",
+        "op": "ACK",
+        "rid": "bm-1"
+      },
+      "conflict": {
+        "code": "SEQUENCE_CONFLICT",
+        "op": "ERROR",
+        "retryable": false,
+        "rid": "ord-1-conflict"
+      },
+      "hello": {
+        "capabilities": [
+          "strict_receipt",
+          "dx_extensions_v1"
+        ],
+        "client": "connect-f00",
+        "op": "HELLO",
+        "rid": "hello",
+        "versions": [
+          1
+        ]
+      },
+      "publish": {
+        "achieved": "DURABLE",
+        "level": "APPLIED",
+        "offset": "1",
+        "op": "ACK",
+        "rid": "ord-1"
+      },
+      "resume": [
+        {
+          "epoch": 1,
+          "generation": "g1",
+          "op": "ACCEPTED",
+          "partitions": [
+            0
+          ],
+          "rid": "sub-2",
+          "sid": "f00-restore",
+          "topicId": "events-fixture-connect.f00"
+        },
+        {
+          "dseq": "1",
+          "epoch": 1,
+          "from": {
+            "0": "1"
+          },
+          "op": "REPLAY_BEGIN",
+          "sid": "f00-restore",
+          "through": {
+            "0": "1"
+          }
+        },
+        {
+          "count": "0",
+          "dseq": "2",
+          "epoch": 1,
+          "op": "REPLAY_END",
+          "sid": "f00-restore",
+          "through": {
+            "0": "1"
+          }
+        }
+      ],
+      "resume_welcome": {
+        "authRevision": 0,
+        "capabilities": [
+          "strict_receipt",
+          "dx_extensions_v1"
+        ],
+        "epoch": 1,
+        "extensions": {
+          "strict_receipt": {
+            "floor": "DURABLE",
+            "version": 1
+          }
+        },
+        "generation": "g1",
+        "heartbeatSecs": 2,
+        "leaderWs": "ws://127.0.0.1:51623/v1/ws",
+        "limits": {
+          "maxBatchEntries": 256,
+          "maxFrameBytes": 1048576,
+          "maxNesting": 32,
+          "maxPayloadBytes": 262144,
+          "maxSubscriptions": 128
+        },
+        "op": "WELCOME",
+        "policyEpoch": 1,
+        "principal": null,
+        "rid": "hello",
+        "role": "primary",
+        "sessionId": "sess-09b40e73-1e42-4911-a922-b53dfcf399f0",
+        "version": 1
+      },
+      "retry": {
+        "achieved": "DURABLE",
+        "duplicate": true,
+        "level": "APPLIED",
+        "offset": "1",
+        "op": "ACK",
+        "rid": "ord-1-retry"
+      },
+      "snapshot": [
+        {
+          "epoch": 1,
+          "generation": "g1",
+          "op": "ACCEPTED",
+          "partitions": [
+            0
+          ],
+          "rid": "sub-1",
+          "sid": "f00-book",
+          "topicId": "events-fixture-connect.f00"
+        },
+        {
+          "dseq": "1",
+          "epoch": 1,
+          "from": {
+            "0": "0"
+          },
+          "op": "REPLAY_BEGIN",
+          "sid": "f00-book",
+          "through": {
+            "0": "1"
+          }
+        },
+        {
+          "data": {
+            "filled": "0",
+            "orderId": "order-1",
+            "qty": 10,
+            "region": "EMEA",
+            "status": "WORKING"
+          },
+          "dseq": "2",
+          "epoch": 1,
+          "key": "order-1",
+          "offset": "1",
+          "op": "UPSERT",
+          "p": 0,
+          "sid": "f00-book",
+          "version": "1"
+        },
+        {
+          "count": "1",
+          "dseq": "3",
+          "epoch": 1,
+          "op": "REPLAY_END",
+          "sid": "f00-book",
+          "through": {
+            "0": "1"
+          }
+        }
+      ],
+      "welcome": {
+        "authRevision": 0,
+        "capabilities": [
+          "strict_receipt",
+          "dx_extensions_v1"
+        ],
+        "epoch": 1,
+        "extensions": {
+          "strict_receipt": {
+            "floor": "DURABLE",
+            "version": 1
+          }
+        },
+        "generation": "g1",
+        "heartbeatSecs": 2,
+        "leaderWs": "ws://127.0.0.1:51623/v1/ws",
+        "limits": {
+          "maxBatchEntries": 256,
+          "maxFrameBytes": 1048576,
+          "maxNesting": 32,
+          "maxPayloadBytes": 262144,
+          "maxSubscriptions": 128
+        },
+        "op": "WELCOME",
+        "policyEpoch": 1,
+        "principal": null,
+        "rid": "hello",
+        "role": "primary",
+        "sessionId": "sess-5f0f35e2-dd75-44ac-a646-db2fd0f51171",
+        "version": 1
+      }
+    },
+    "memory": {
+      "bookmark_ack": {
+        "achieved": "WRITTEN",
+        "bookmark": "1",
+        "level": "PERSISTED",
+        "op": "ACK",
+        "rid": "bm-1"
+      },
+      "conflict": {
+        "code": "SEQUENCE_CONFLICT",
+        "op": "ERROR",
+        "retryable": false,
+        "rid": "ord-1-conflict"
+      },
+      "hello": {
+        "capabilities": [
+          "snapshot",
+          "progress"
+        ],
+        "client": "connect-f00",
+        "op": "HELLO",
+        "rid": "hello",
+        "versions": [
+          1
+        ]
+      },
+      "publish": {
+        "achieved": "APPLIED",
+        "level": "APPLIED",
+        "offset": "1",
+        "op": "ACK",
+        "rid": "ord-1"
+      },
+      "resume": [
+        {
+          "epoch": 1,
+          "generation": "g1",
+          "op": "ACCEPTED",
+          "partitions": [
+            0
+          ],
+          "rid": "sub-2",
+          "sid": "f00-restore",
+          "topicId": "events-fixture-connect.f00"
+        },
+        {
+          "dseq": "1",
+          "epoch": 1,
+          "from": {
+            "0": "1"
+          },
+          "op": "REPLAY_BEGIN",
+          "sid": "f00-restore",
+          "through": {
+            "0": "1"
+          }
+        },
+        {
+          "count": "0",
+          "dseq": "2",
+          "epoch": 1,
+          "op": "REPLAY_END",
+          "sid": "f00-restore",
+          "through": {
+            "0": "1"
+          }
+        }
+      ],
+      "resume_welcome": {
+        "authRevision": 0,
+        "capabilities": [
+          "snapshot",
+          "progress"
+        ],
+        "epoch": 1,
+        "generation": "g1",
+        "heartbeatSecs": 2,
+        "leaderWs": "ws://127.0.0.1:35481/v1/ws",
+        "limits": {
+          "maxBatchEntries": 256,
+          "maxFrameBytes": 1048576,
+          "maxNesting": 32,
+          "maxPayloadBytes": 262144,
+          "maxSubscriptions": 128
+        },
+        "op": "WELCOME",
+        "policyEpoch": 1,
+        "principal": null,
+        "rid": "hello",
+        "role": "primary",
+        "sessionId": "sess-83a2850e-499e-49b9-81ed-dedfd73ef077",
+        "version": 1
+      },
+      "retry": {
+        "achieved": "APPLIED",
+        "duplicate": true,
+        "level": "APPLIED",
+        "offset": "1",
+        "op": "ACK",
+        "rid": "ord-1-retry"
+      },
+      "snapshot": [
+        {
+          "epoch": 1,
+          "generation": "g1",
+          "op": "ACCEPTED",
+          "partitions": [
+            0
+          ],
+          "rid": "sub-1",
+          "sid": "f00-book",
+          "topicId": "events-fixture-connect.f00"
+        },
+        {
+          "dseq": "1",
+          "epoch": 1,
+          "from": {
+            "0": "0"
+          },
+          "op": "REPLAY_BEGIN",
+          "sid": "f00-book",
+          "through": {
+            "0": "1"
+          }
+        },
+        {
+          "data": {
+            "filled": "0",
+            "orderId": "order-1",
+            "qty": 10,
+            "region": "EMEA",
+            "status": "WORKING"
+          },
+          "dseq": "2",
+          "epoch": 1,
+          "key": "order-1",
+          "offset": "1",
+          "op": "UPSERT",
+          "p": 0,
+          "sid": "f00-book",
+          "version": "1"
+        },
+        {
+          "count": "1",
+          "dseq": "3",
+          "epoch": 1,
+          "op": "REPLAY_END",
+          "sid": "f00-book",
+          "through": {
+            "0": "1"
+          }
+        }
+      ],
+      "welcome": {
+        "authRevision": 0,
+        "capabilities": [
+          "snapshot",
+          "progress"
+        ],
+        "epoch": 1,
+        "generation": "g1",
+        "heartbeatSecs": 2,
+        "leaderWs": "ws://127.0.0.1:35481/v1/ws",
+        "limits": {
+          "maxBatchEntries": 256,
+          "maxFrameBytes": 1048576,
+          "maxNesting": 32,
+          "maxPayloadBytes": 262144,
+          "maxSubscriptions": 128
+        },
+        "op": "WELCOME",
+        "policyEpoch": 1,
+        "principal": null,
+        "rid": "hello",
+        "role": "primary",
+        "sessionId": "sess-ca7a1605-8b27-4eb0-8a96-1b05b39d74d9",
+        "version": 1
+      }
+    }
+  },
+  "stress_client_path": "target/release/volts_stress_bench",
+  "stress_client_sha256": "e2e73e7a61a000a1ff6408dc4e5cb1c3e0ab82eb6dec0c841b864b14b4a1cb3e",
+  "transcripts": {
+    "journal_legacy": {
+      "hello": {
+        "client": "connect-f00",
+        "op": "HELLO",
+        "rid": "hello",
+        "versions": [
+          1
+        ]
+      },
+      "welcome": {
+        "authRevision": 0,
+        "capabilities": [],
+        "epoch": 1,
+        "generation": "g1",
+        "heartbeatSecs": 2,
+        "leaderWs": "ws://127.0.0.1:51623/v1/ws",
+        "limits": {
+          "maxBatchEntries": 256,
+          "maxFrameBytes": 1048576,
+          "maxNesting": 32,
+          "maxPayloadBytes": 262144,
+          "maxSubscriptions": 128
+        },
+        "op": "WELCOME",
+        "policyEpoch": 1,
+        "principal": null,
+        "rid": "hello",
+        "role": "primary",
+        "sessionId": "sess-e856385e-79aa-472c-b68a-e82d24cb81e1",
+        "version": 1
+      }
+    },
+    "journal_strict": {
+      "hello": {
+        "capabilities": [
+          "strict_receipt",
+          "dx_extensions_v1"
+        ],
+        "client": "connect-f00",
+        "op": "HELLO",
+        "rid": "hello",
+        "versions": [
+          1
+        ]
+      },
+      "welcome": {
+        "authRevision": 0,
+        "capabilities": [
+          "strict_receipt",
+          "dx_extensions_v1"
+        ],
+        "epoch": 1,
+        "extensions": {
+          "strict_receipt": {
+            "floor": "DURABLE",
+            "version": 1
+          }
+        },
+        "generation": "g1",
+        "heartbeatSecs": 2,
+        "leaderWs": "ws://127.0.0.1:51623/v1/ws",
+        "limits": {
+          "maxBatchEntries": 256,
+          "maxFrameBytes": 1048576,
+          "maxNesting": 32,
+          "maxPayloadBytes": 262144,
+          "maxSubscriptions": 128
+        },
+        "op": "WELCOME",
+        "policyEpoch": 1,
+        "principal": null,
+        "rid": "hello",
+        "role": "primary",
+        "sessionId": "sess-f1c90e5f-6e71-47ba-b26e-bea0ffe0bbe6",
+        "version": 1
+      }
+    },
+    "memory_legacy": {
+      "hello": {
+        "client": "connect-f00",
+        "op": "HELLO",
+        "rid": "hello",
+        "versions": [
+          1
+        ]
+      },
+      "welcome": {
+        "authRevision": 0,
+        "capabilities": [],
+        "epoch": 1,
+        "generation": "g1",
+        "heartbeatSecs": 2,
+        "leaderWs": "ws://127.0.0.1:35481/v1/ws",
+        "limits": {
+          "maxBatchEntries": 256,
+          "maxFrameBytes": 1048576,
+          "maxNesting": 32,
+          "maxPayloadBytes": 262144,
+          "maxSubscriptions": 128
+        },
+        "op": "WELCOME",
+        "policyEpoch": 1,
+        "principal": null,
+        "rid": "hello",
+        "role": "primary",
+        "sessionId": "sess-bfb4cd34-2afe-4c3e-8cf9-d00da4eba940",
+        "version": 1
+      }
+    },
+    "memory_legacy_caps": {
+      "hello": {
+        "capabilities": [
+          "snapshot",
+          "progress"
+        ],
+        "client": "connect-f00",
+        "op": "HELLO",
+        "rid": "hello",
+        "versions": [
+          1
+        ]
+      },
+      "welcome": {
+        "authRevision": 0,
+        "capabilities": [
+          "snapshot",
+          "progress"
+        ],
+        "epoch": 1,
+        "generation": "g1",
+        "heartbeatSecs": 2,
+        "leaderWs": "ws://127.0.0.1:35481/v1/ws",
+        "limits": {
+          "maxBatchEntries": 256,
+          "maxFrameBytes": 1048576,
+          "maxNesting": 32,
+          "maxPayloadBytes": 262144,
+          "maxSubscriptions": 128
+        },
+        "op": "WELCOME",
+        "policyEpoch": 1,
+        "principal": null,
+        "rid": "hello",
+        "role": "primary",
+        "sessionId": "sess-742adbcb-88cd-4795-8c36-cb3a12656758",
+        "version": 1
+      }
+    },
+    "memory_strict": {
+      "hello": {
+        "capabilities": [
+          "strict_receipt",
+          "dx_extensions_v1"
+        ],
+        "client": "connect-f00",
+        "op": "HELLO",
+        "rid": "hello",
+        "versions": [
+          1
+        ]
+      },
+      "welcome": {
+        "authRevision": 0,
+        "capabilities": [
+          "strict_receipt",
+          "dx_extensions_v1"
+        ],
+        "epoch": 1,
+        "extensions": {
+          "strict_receipt": {
+            "floor": "DURABLE",
+            "version": 1
+          }
+        },
+        "generation": "g1",
+        "heartbeatSecs": 2,
+        "leaderWs": "ws://127.0.0.1:35481/v1/ws",
+        "limits": {
+          "maxBatchEntries": 256,
+          "maxFrameBytes": 1048576,
+          "maxNesting": 32,
+          "maxPayloadBytes": 262144,
+          "maxSubscriptions": 128
+        },
+        "op": "WELCOME",
+        "policyEpoch": 1,
+        "principal": null,
+        "rid": "hello",
+        "role": "primary",
+        "sessionId": "sess-1fe21293-678c-42a6-9453-6f306cd4bbff",
+        "version": 1
+      }
+    },
+    "memory_strict_echo": {
+      "hello": {
+        "capabilities": [
+          "strict_receipt"
+        ],
+        "client": "connect-f00",
+        "op": "HELLO",
+        "rid": "hello",
+        "versions": [
+          1
+        ]
+      },
+      "welcome": {
+        "authRevision": 0,
+        "capabilities": [
+          "strict_receipt"
+        ],
+        "epoch": 1,
+        "generation": "g1",
+        "heartbeatSecs": 2,
+        "leaderWs": "ws://127.0.0.1:35481/v1/ws",
+        "limits": {
+          "maxBatchEntries": 256,
+          "maxFrameBytes": 1048576,
+          "maxNesting": 32,
+          "maxPayloadBytes": 262144,
+          "maxSubscriptions": 128
+        },
+        "op": "WELCOME",
+        "policyEpoch": 1,
+        "principal": null,
+        "rid": "hello",
+        "role": "primary",
+        "sessionId": "sess-b59ac024-a387-4600-ab57-a4607a388a8c",
+        "version": 1
+      }
+    }
+  }
+}

@@ -324,6 +324,7 @@ jobs:
           cargo build --locked -p volts-broker --bin volts-broker
           node scripts/check-guide-p1.mjs
           node scripts/check-guide-generation.mjs
+          node scripts/check-roadmap.mjs
           node scripts/check-guide-audit-p2.mjs
           node scripts/test-website.mjs
       - name: Guide CLI, handshake, SQL, view and viewport checks
