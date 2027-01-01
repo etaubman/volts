@@ -707,4 +707,8 @@ console.log("verdict cases passed; probe mismatches 0/" + probeRows.length);
   assert.match(lRow.reason, /saved report said passed/);
 }
 
+// The benchmark reporter CI job runs this entry point.
+const trackA = await runNode(["--test", "scripts/test-track-a-rescore.mjs"]);
+assert.equal(trackA.code, 0, trackA.stdout + trackA.stderr);
+
 console.log("scripts/test-paired-bench.mjs: all tests passed");

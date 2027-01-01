@@ -3745,8 +3745,13 @@ impl Session {
             let (runs, counts) = stage.gather.take_ready_runs();
             #[cfg(test)]
             let (runs, counts) = track_a_tests::grouping(runs, counts);
+            let counts = if self.state.data_dir.is_some() {
+                stage.enqueue_journal_runs(runs, counts)
+            } else {
+                stage.ready.extend(runs);
+                counts
+            };
             self.state.publish_gather.record(&counts);
-            stage.ready.extend(runs);
         }
         #[cfg(not(test))]
         let width = crate::publish_stage::MAX_DISPATCH_LANES;
