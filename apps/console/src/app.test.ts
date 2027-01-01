@@ -24,8 +24,8 @@ class Peer extends EventTarget {
   send(text: string) {
     const frame = JSON.parse(text);
     this.sent.push(frame);
-    const op = { HELLO: "WELCOME", PUBLISH: "ACK", SUBSCRIBE: "ACCEPTED" }[String(frame.op)];
-    this.receive({ rid: frame.rid, op, version: 1, epoch: 1 });
+    const op = { HELLO: "WELCOME", PUBLISH: "ACK", UNSUBSCRIBE: "ACK", SUBSCRIBE: "ACCEPTED" }[String(frame.op)];
+    this.receive({ rid: frame.rid, sid: frame.sid, op, version: 1, epoch: 1 });
   }
   receive(frame: Frame) {
     this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(frame) }));
@@ -118,14 +118,14 @@ describe("Operations Console", () => {
   it("subscribes to the seeded topic, swaps a snapshot atomically and follows changes", async () => {
     const peer = await start();
     expect(peer.sent).toMatchObject([{ op: "HELLO" }, { op: "SUBSCRIBE", topic: "td.orders" }]);
-    peer.receive({ op: "SNAPSHOT_BEGIN", epoch: 1, cut: { 0: "4" } });
-    peer.receive({ op: "ROWS", epoch: 1, rows: [{ key: "abc", version: "1", data: { region: "EMEA" } }] });
+    peer.receive({ sid: "console-1", op: "SNAPSHOT_BEGIN", epoch: 1, cut: { 0: "4" } });
+    peer.receive({ sid: "console-1", op: "ROWS", epoch: 1, rows: [{ key: "abc", version: "1", data: { region: "EMEA" } }] });
     await tick();
     expect(text("#sow-grid")).not.toContain("abc");
-    peer.receive({ op: "SNAPSHOT_END", epoch: 1 });
+    peer.receive({ sid: "console-1", op: "SNAPSHOT_END", epoch: 1 });
     await tick();
     expect(text("#sow-grid")).toContain("EMEA");
-    const update = { op: "UPSERT", epoch: 1, key: "abc", version: "2", offset: "5",
+    const update = { sid: "console-1", op: "UPSERT", epoch: 1, key: "abc", version: "2", offset: "5",
       data: { region: "APAC", price: "17", quantity: 10, desk: "<b>demo</b>" } };
     peer.receive(update);
     await tick();
@@ -143,7 +143,7 @@ describe("Operations Console", () => {
     expect(text("#sow-grid")).not.toContain("abc");
     input("#sow-grid-search", "");
     expect(text("#sow-grid")).toContain("abc");
-    peer.receive({ op: "REMOVE", epoch: 1, key: "abc", reason: "FILTER_EXIT" });
+    peer.receive({ sid: "console-1", op: "REMOVE", epoch: 1, key: "abc", reason: "FILTER_EXIT" });
     await tick();
     expect(text("#sow-grid")).not.toContain("abc");
     expect(text("#tape")).toContain("REMOVE");
@@ -287,7 +287,9 @@ describe("Operations Console", () => {
 
   it("freezes the tape independently of ingestion and filters buffered rows", async () => {
     const peer = await start();
-    const deliver = (id: string) => peer.receive({ op: "UPSERT", key: id, version: "1", data: { symbol: id } });
+    peer.receive({ sid: "console-1", op: "SNAPSHOT_BEGIN", epoch: 1 });
+    peer.receive({ sid: "console-1", op: "SNAPSHOT_END", epoch: 1 });
+    const deliver = (id: string) => peer.receive({ sid: "console-1", epoch: 1, op: "UPSERT", key: id, version: "1", data: { symbol: id } });
     deliver("ACME");
     await tick();
     el("#tape-pause").click();
@@ -359,10 +361,10 @@ describe("Operations Console", () => {
     const peer = await start();
     el("#live-pause-toggle").click();
     el("#tape-pause").click();
-    peer.receive({ op: "SNAPSHOT_BEGIN", epoch: 2 });
-    peer.receive({ op: "ROWS", epoch: 2, rows: [{ key: "saved", data: { desk: "FX" } }] });
-    peer.receive({ op: "SNAPSHOT_END", epoch: 2 });
-    peer.receive({ op: "UPSERT", epoch: 2, key: "newer", data: { price: "5.25", qty: 2 } });
+    peer.receive({ sid: "console-1", op: "SNAPSHOT_BEGIN", epoch: 1 });
+    peer.receive({ sid: "console-1", op: "ROWS", epoch: 1, rows: [{ key: "saved", data: { desk: "FX" } }] });
+    peer.receive({ sid: "console-1", op: "SNAPSHOT_END", epoch: 1 });
+    peer.receive({ sid: "console-1", op: "UPSERT", epoch: 1, key: "newer", data: { price: "5.25", qty: 2 } });
     await tick(1100);
     expect(text("#sow-grid")).not.toContain("saved");
     el("#live-pause-toggle").click();
