@@ -3681,7 +3681,13 @@ impl Session {
             && !self.strict_receipt
             && job.receipt_floor.is_none()
             && job.producer.is_none()
-            && self.state.data_dir.is_none()
+            && self.independent_storage_eligible()
+    }
+
+    fn independent_storage_eligible(&self) -> bool {
+        // Only local advisory receipts. The owner classifies each offset
+        // against its own WAL install before returning the run.
+        self.state.data_dir.is_none() || self.state.replication.standalone()
     }
 
     async fn queue_independent_publish(&mut self, topic: Arc<str>, job: PublishJob) {
@@ -3739,8 +3745,13 @@ impl Session {
             let (runs, counts) = stage.gather.take_ready_runs();
             #[cfg(test)]
             let (runs, counts) = track_a_tests::grouping(runs, counts);
+            let counts = if self.state.data_dir.is_some() {
+                stage.enqueue_journal_runs(runs, counts)
+            } else {
+                stage.ready.extend(runs);
+                counts
+            };
             self.state.publish_gather.record(&counts);
-            stage.ready.extend(runs);
         }
         #[cfg(not(test))]
         let width = crate::publish_stage::MAX_DISPATCH_LANES;
@@ -3768,6 +3779,7 @@ impl Session {
             let trace = self.state.stage_trace.clone();
             let auth = self.state.auth.clone();
             let revision = stage.revision;
+            let journaled = self.state.data_dir.is_some();
             stage.flights.push(
                 async move {
                     let work = async {
@@ -3799,6 +3811,26 @@ impl Session {
                         };
                         let lane = lanes.lane(&topic);
                         let reply = lane.commit_reusing(&engine, jobs, Vec::new()).await?;
+                        // Never promote an advisory receipt or call a failed
+                        // install a safe rejection. Other lanes may have committed.
+                        if journaled
+                            && (!reply.journaled
+                                || reply.results.iter().any(|(_, result)| match result {
+                                    Ok(ack) => {
+                                        ack.applied_offset().is_some()
+                                            && !ReceiptLevel::satisfies(
+                                                ack.achieved,
+                                                ReceiptLevel::Written,
+                                            )
+                                    }
+                                    Err(err) => matches!(
+                                        err.code(),
+                                        ErrorCode::CorruptLog | ErrorCode::OutcomeUnknown
+                                    ),
+                                }))
+                        {
+                            return Err(OutcomeUnknown);
+                        }
                         for (token, (_, result)) in tokens.into_iter().zip(&reply.results) {
                             if let (Some(token), Ok(ack)) = (token, result) {
                                 if let Some(offset) = ack.applied_offset() {
@@ -3854,6 +3886,15 @@ impl Session {
                 msg = self.ws.next(), if can_read => return Some(msg),
                 }
             };
+            if self.state.data_dir.is_some()
+                && reply.as_ref().is_some_and(|(_, _, results)| {
+                    results
+                        .as_ref()
+                        .is_ok_and(|items| items.iter().any(|(_, item)| item.is_ok()))
+                })
+            {
+                spawn_persist_app_state(&self.state);
+            }
             if !reply.is_some_and(|r| self.publish_stage.finish_lane(r)) {
                 self.publish_stage.mark_unknown();
                 self.broken = true;

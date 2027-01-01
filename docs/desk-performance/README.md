@@ -10,6 +10,7 @@ This directory tracks the planned Desk Performance package. Default JSON session
 | P03 | [Publish preparation and ordered release](p03-publish-stage.md) |
 | P04 | [Independent-topic staging](p04-topic-staging.md) |
 | P05 | [Concurrent owner lanes](p05-concurrent-lanes.md) |
+| P06 | [Journaled writes and receipt boundaries](p06-journal-receipts.md) |
 | P07 | [Complete change signal](p07-commit-signal.md) |
 | P08 | [Event-driven exact drain](p08-event-drain.md) |
 | P09 | [Fairness and protected delivery](p09-fairness.md) |

@@ -15,7 +15,23 @@ P00 baseline numbers were recorded before this ratification. They remain ground 
 
 ## Capability advertisement
 
-2026-12-31: advertise a Desk Performance capability only after that mode is implemented and passing its acceptance tests. This revision does not advertise `dx_multi_topic_publish_v1`, `dx_view_batch_v1`, or any other new Desk Performance capability, even when the matching switch is on. Commit wake is an internal worker path, not a client capability.
+2026-12-31: advertise a Desk Performance capability only after that mode is implemented and passing its acceptance tests. The initial revision did not advertise `dx_multi_topic_publish_v1`, `dx_view_batch_v1`, or any other new Desk Performance capability, even when the matching switch is on. Commit wake is an internal worker path, not a client capability.
+
+## Track A results
+
+`--multi-topic-publish` is off by default. To use it, [negotiate the capability](p01-opt-in.md#negotiation-matrix) and declare independent topics per publish. Writes to one topic and replies on the session stay ordered. Across topics, commits can become visible in a different order.
+
+- Benefit: >=15% more writes/s OR >=20% less CPU per million writes.
+- Guardrail: p99 ACK <=1.05x control, measured at MATCHED offered load (the #299 guardrail was INVALID because arms ran unpaced).
+
+These loopback runs measured the CPU alternative at a fixed rate. The volatile run used Windows and the journal run used Linux under WSL2 on the same physical host. The same release executable served both arms of each pair. The control was serial and the candidate used eight lanes. Both used two publisher sockets, 40 rotating topics and 128 writes per burst per socket. Each measurement had two A/A noise pairs followed by five alternating 30-second pairs. Small-n p99 is descriptive. The links include per-round ratios and adverse rounds.
+
+| Mode | Offered writes/s | Control CPU s/M | Opt-in CPU s/M | CPU saved | Control p99 ms | Opt-in p99 ms | p99 ratio | Verdict |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| [Volatile](evidence/track-a-p05.md) | 12,000 | 68.316 | 10.764 | 84.2% | 14.836 | 7.450 | 0.5022× | PASS |
+| [Journal](evidence/track-a-p06-coalesced.md) | 1,280 | 114.063 | 62.500 | 45.2% | 409.089 | 302.859 | 0.7403× | PASS |
+
+The results apply to these two burst schedules. A/A variability was large, especially for latency. The [earlier journal run](evidence/track-a-p06-linux-final.md) failed both gates before queued runs were combined. No sustained capacity, strict durability speedup or full desk rate is established. See [P05](p05-concurrent-lanes.md) and [P06](p06-journal-receipts.md) for limits, invalid campaigns and reproduction.
 
 ## P03
 

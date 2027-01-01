@@ -160,3 +160,203 @@ async fn width_and_grouping_preserve_ordinals_and_make_progress_around_stalls() 
         }
     }
 }
+
+#[tokio::test]
+async fn strict_sync_failure_leaves_an_unknown_gap_before_a_failed_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let rt = BrokerRuntime::new(BrokerConfig {
+        data_dir: Some(dir.path().to_path_buf()),
+        ..config()
+    })
+    .unwrap();
+    let state = rt.app_state(Arc::new(AtomicBool::new(true)), None);
+    // Serve only the socket. The test drives the existing flusher explicitly.
+    let mut ws = client(state.clone(), true).await;
+    let eng = state.topics.engine_for(Some("delayed")).await.unwrap();
+    let lane = eng.read().await.durable_lane().unwrap().clone();
+    let request = |rid: &str| {
+        json!({"op":"PUBLISH","rid":rid,"topic":"delayed","key":rid,
+        "data":{"qty":1},"independentTopics":true,"receipt":"DURABLE"})
+    };
+    send(&mut ws, request("first")).await;
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while lane.wal_sync_stats().written_through == 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(
+        tokio::time::timeout(Duration::from_millis(40), recv(&mut ws))
+            .await
+            .is_err()
+    );
+    let flusher = crate::wal_sync::WalSyncFlusher::with_runner(
+        Duration::ZERO,
+        1,
+        state.counters.clone(),
+        Arc::new(|_, _| Err(std::io::Error::other("simulated sync failure"))),
+    );
+    for job in flusher.tick(std::slice::from_ref(&lane)) {
+        job.await.unwrap();
+    }
+    let stats = lane.wal_sync_stats();
+    assert!(stats.fenced.is_some());
+    assert_eq!(stats.synced_through, 0);
+    assert_eq!(stats.sync_failures, 1);
+    send(&mut ws, request("second")).await;
+    assert!(
+        tokio::time::timeout(Duration::from_millis(40), recv(&mut ws))
+            .await
+            .is_err()
+    );
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(31)).await;
+    tokio::time::resume();
+    let first = recv(&mut ws).await;
+    assert_eq!(first["rid"], "first");
+    assert_eq!(first["code"], "OUTCOME_UNKNOWN", "{first}");
+    assert_eq!(first["required"], "DURABLE");
+    assert_ne!(first["achieved"], "DURABLE");
+    let second = recv(&mut ws).await;
+    assert_eq!(second["rid"], "second");
+    assert_eq!(second["op"], "ERROR");
+    assert_eq!(eng.read().await.committed_offset(), 1);
+    assert_eq!(state.publish_gather.snapshot()["readyItems"], 0);
+}
+
+#[tokio::test]
+async fn j1_j10_and_d1_d10_track_each_owner_frontier_and_actual_mode() {
+    for strict in [false, true] {
+        for count in [1, 10] {
+            let dir = tempfile::tempdir().unwrap();
+            let rt = BrokerRuntime::new(BrokerConfig {
+                data_dir: Some(dir.path().to_path_buf()),
+                ..config()
+            })
+            .unwrap();
+            let state = rt.app_state(Arc::new(AtomicBool::new(true)), None);
+            let mut ws = client(state.clone(), strict).await;
+            let mut lanes = Vec::new();
+            for i in 0..count {
+                let topic = format!("book{i}");
+                let engine = state.topics.engine_for(Some(&topic)).await.unwrap();
+                lanes.push(engine.read().await.durable_lane().unwrap().clone());
+            }
+            // Advisory owners remain unsynced. Drive all strict lanes so a
+            // grouped run can reach its highest floor before the first ACK.
+            if strict {
+                let flusher = crate::wal_sync::WalSyncFlusher::new(
+                    Duration::from_millis(5),
+                    2,
+                    state.counters.clone(),
+                );
+                tokio::spawn(flusher.run(state.topics.wal_sync.clone()));
+            }
+            for n in 0..count * 3 {
+                let topic = format!("book{}", n % count);
+                let mut frame = json!({"op":"PUBLISH","rid":n.to_string(),"topic":topic,
+                    "key":"x","data":{"qty":n},"independentTopics":true});
+                if strict {
+                    frame["receipt"] = json!("DURABLE");
+                }
+                send(&mut ws, frame).await;
+            }
+            for n in 0..count * 3 {
+                let lane = &lanes[n % count];
+                let offset = (n / count + 1) as u64;
+                let msg = recv(&mut ws).await;
+                assert_eq!(msg["rid"], n.to_string());
+                assert_eq!(msg["offset"], offset.to_string());
+                assert_eq!(msg["level"], "APPLIED");
+                let stats = lane.wal_sync_stats();
+                assert!(stats.written_through >= offset);
+                if strict {
+                    assert!(stats.synced_through >= offset);
+                    assert_eq!(msg["achieved"], "DURABLE");
+                } else {
+                    assert_eq!(stats.synced_through, 0);
+                    assert_eq!(msg["achieved"], "WRITTEN");
+                }
+            }
+            let gather = state.publish_gather.snapshot();
+            assert_eq!(gather["readyItems"], if strict { 0 } else { count * 3 });
+            println!("strict={strict} topics={count} gather={gather}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn synchronous_replication_cannot_take_a_local_success() {
+    let dir = tempfile::tempdir().unwrap();
+    let rt = BrokerRuntime::new(BrokerConfig {
+        data_dir: Some(dir.path().to_path_buf()),
+        replication_sync_ack: Some(Duration::from_millis(100)),
+        ..config()
+    })
+    .unwrap();
+    let state = rt.app_state(Arc::new(AtomicBool::new(true)), None);
+    let mut ws = client(state.clone(), false).await;
+    send(
+        &mut ws,
+        json!({"op":"PUBLISH","rid":"sync","topic":"replicated","key":"k",
+        "data":{"qty":1},"independentTopics":true}),
+    )
+    .await;
+    let result = recv(&mut ws).await;
+    assert_eq!(result["rid"], "sync");
+    assert_eq!(result["code"], "REPLICATION_TIMEOUT", "{result}");
+    assert_eq!(result["offset"], "1");
+    assert_eq!(state.publish_gather.snapshot()["readyItems"], 0);
+}
+
+#[tokio::test]
+async fn producer_and_batch_barriers_cannot_leak_independence() {
+    let dir = tempfile::tempdir().unwrap();
+    let rt = BrokerRuntime::new(BrokerConfig {
+        data_dir: Some(dir.path().to_path_buf()),
+        ..config()
+    })
+    .unwrap();
+    let state = rt.app_state(Arc::new(AtomicBool::new(true)), None);
+    let mut ws = client(state.clone(), false).await;
+    let frame =
+        |rid: &str| json!({"op":"PUBLISH","rid":rid,"topic":"barrier","key":"k","data":{"qty":1}});
+    let mut independent = frame("a");
+    independent["independentTopics"] = json!(true);
+    let mut producer = frame("p");
+    producer["independentTopics"] = json!(true);
+    producer["producerId"] = json!("producer");
+    producer["producerSeq"] = json!("1");
+    let mut retry = producer.clone();
+    retry["rid"] = json!("retry");
+    let mut inner = frame("inner");
+    inner["independentTopics"] = json!(true);
+    for request in [
+        independent,
+        producer,
+        frame("plain"),
+        json!({"op":"BATCH","rid":"outer","entries":[inner]}),
+        retry,
+    ] {
+        send(&mut ws, request).await;
+    }
+    for (rid, offset) in [
+        ("a", "1"),
+        ("p", "2"),
+        ("plain", "3"),
+        ("inner", "4"),
+        ("outer", ""),
+        ("retry", "2"),
+    ] {
+        let reply = recv(&mut ws).await;
+        assert_eq!(reply["rid"], rid);
+        if rid == "outer" {
+            assert_eq!(reply["level"], "RECEIVED");
+        } else {
+            assert_eq!(reply["offset"], offset, "{reply}");
+            assert_eq!(reply["duplicate"] == true, rid == "retry");
+        }
+    }
+    assert_eq!(state.publish_gather.snapshot()["readyItems"], 1);
+}

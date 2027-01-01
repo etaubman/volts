@@ -28,6 +28,8 @@ If the connection closes or a deadline expires after sending, the result is **un
 | `ACK`, `level:"UNCHANGED"` | There was nothing to change. Like `REJECTED`, the offset identifies the topic head. |
 | `ERROR` | Read `code` and `retryable`. A replication timeout can follow a successful local commit. |
 
+Independent-topic staging preserves the achieved level of each local journal write. A `WRITTEN` receipt does not promise local sync. Strict sessions keep serial receipt processing.
+
 The outer `BATCH` receipt uses `level:"RECEIVED"`. Inspect each entry's own reply. A [named bookmark](protocol.md#bookmarks) uses `level:"PERSISTED"` to acknowledge a consumer position.
 
 ## Defaults (durable topics)

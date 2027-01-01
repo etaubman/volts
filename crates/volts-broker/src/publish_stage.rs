@@ -373,6 +373,27 @@ pub struct SessionPublishStage {
 }
 
 impl SessionPublishStage {
+    /// Coalesce only work still waiting for admission. Keep the first ready
+    /// position, and never append to an earlier run across a full same-topic run.
+    pub fn enqueue_journal_runs(
+        &mut self,
+        runs: ReadyRuns,
+        mut counts: GatherCounters,
+    ) -> GatherCounters {
+        for (topic, ordinals) in runs {
+            if let Some((_, pending)) = self.ready.iter_mut().rev().find(|(t, _)| *t == topic) {
+                if pending.len() + ordinals.len() <= crate::server::MAX_PUBLISH_RUN {
+                    pending.extend(ordinals);
+                    counts.owner_runs -= 1;
+                    counts.same_topic_repeats += 1;
+                    continue;
+                }
+            }
+            self.ready.push_back((topic, ordinals));
+        }
+        counts
+    }
+
     pub fn record_prepared(&mut self, spec: PrepareSpec) {
         if let Some(ordinal) = self.sink.prepare(spec) {
             let _ = self.sink.admit(ordinal);
@@ -471,6 +492,32 @@ impl SessionPublishStage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn journal_coalescing_preserves_ready_order_and_never_skips_a_newer_run() {
+        let mut stage = SessionPublishStage::default();
+        stage.active.insert(Arc::from("a"));
+        let mut submit = |topic: &str, start: u64, len: u64| {
+            let mut gather = TopicGather::default();
+            for ordinal in start..start + len {
+                assert!(gather.stage(Arc::from(topic), ordinal, 1));
+            }
+            let (runs, counts) = gather.take_ready_runs();
+            stage.enqueue_journal_runs(runs, counts)
+        };
+        assert_eq!(submit("a", 0, 63).owner_runs, 1);
+        assert_eq!(submit("b", 63, 1).owner_runs, 1);
+        assert_eq!(submit("a", 64, 2).owner_runs, 1);
+        let merged = submit("a", 66, 1);
+        assert_eq!(merged.owner_runs, 0);
+        assert_eq!(merged.same_topic_repeats, 1);
+        assert_eq!(merged.ready_items, 1);
+        assert_eq!(stage.ready.len(), 3);
+        assert_eq!(stage.ready[0].1, (0..63).collect::<Vec<_>>());
+        assert_eq!(stage.ready[1].1, [63]);
+        assert_eq!(stage.ready[2].1, [64, 65, 66]);
+        assert!(stage.active.contains("a"));
+    }
     use crate::ack::AckLevel;
     use volts_types::ErrorCode;
 
