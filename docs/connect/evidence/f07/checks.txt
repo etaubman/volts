@@ -1,0 +1,30 @@
+F07 local Docker reproduction (from connect/)
+cargo fmt --all -- --check
+cargo clippy --workspace --locked --all-targets -- -D warnings
+cargo test --workspace --locked -- --test-threads=1
+cargo test --locked -p connect-control --test admin
+test -x ../target/release/volts-broker
+cargo test --locked -p connect-volts-io --test live -- --test-threads=1 --nocapture
+
+The workspace on cb604be predates the required-broker gate. The live pair was
+rerun separately with the release binary mounted in the expected location.
+Both passed with the binary. The control suite passed all 13 tests.
+
+C01
+- A viewer, an unconfigured bearer role name, an unlisted route and stale
+  revisions cannot mutate status. The default configuration denies mutation.
+- A split HTTP request with the configured synthetic principal applies once.
+  Retrying after killing and restarting the process returns the same result.
+  Independent SQLite inspection finds a single journal entry.
+- A changed body conflicts. Readiness distinguishes paused, recovering and blocked.
+
+C02
+- Two loopback TLS connections verify different leaf certificates across
+  reload. Secret rotation preserves the original route event identity.
+- Canary checks cover the API, CLI errors, journal, metrics, diagnostics,
+  preview, captured process output and generated status bundle.
+- Console rendering remains outside this phase. Core files are disabled.
+- Run the Compose commands in docs/connect/control.md for the non-root
+  health probe, per-class cgroup quota and separate writable volume checks.
+
+No provider, remote TLS listener, UI qualification or performance tier is claimed.

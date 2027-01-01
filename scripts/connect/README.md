@@ -42,3 +42,20 @@ cargo test --manifest-path connect/Cargo.toml -p connect-codecs --locked
 
 See [the F05 codec notes](../../docs/connect/codecs.md).
 
+F06 runtime checks:
+
+```sh
+cargo test --manifest-path connect/Cargo.toml -p connect-runtime --locked
+```
+
+See [the F06 runtime notes](../../docs/connect/runtime.md).
+
+F07 operations checks:
+
+```sh
+cargo test --manifest-path connect/Cargo.toml -p connect-control --locked
+docker compose -f connect/deploy/docker-compose.connect.yml --profile connect config --quiet
+```
+
+See [the F07 operations notes](../../docs/connect/control.md).
+
