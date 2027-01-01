@@ -1,0 +1,51 @@
+{
+  "configuration": {
+    "users": 100,
+    "seconds": 5,
+    "drivers": 5,
+    "seed": 5031,
+    "protected": 200,
+    "market": 500,
+    "max_mib": 3072,
+    "binary": "/tmp/volts-broker-wake"
+  },
+  "status": "reconciled",
+  "display": {
+    "samples": 4348,
+    "p50Ms": 150.73,
+    "p99Ms": 905.207,
+    "p999Ms": 2135.833,
+    "maxMs": 2296.005
+  },
+  "sampledCritical": {
+    "samples": 400,
+    "p50Ms": 0.482,
+    "p99Ms": 3.022,
+    "p999Ms": 419.67,
+    "maxMs": 419.67
+  },
+  "failures": [
+    "display freshness"
+  ],
+  "result": "failed",
+  "mixedCounts": {
+    "rxBytes": 27889555,
+    "txBytes": 7941240,
+    "initialized": 100,
+    "fillsSent": 1000,
+    "quotesSent": 2500,
+    "fillsAck": 1000,
+    "quotesAck": 2500,
+    "fillsIngress": 200,
+    "quotesIngress": 500,
+    "moves": 44,
+    "plans": 2,
+    "denied": 100,
+    "frames": 35286,
+    "rows": 19580,
+    "paints": 1800,
+    "stale": 10,
+    "reconnected": 10,
+    "peakViewRows": 120
+  }
+}

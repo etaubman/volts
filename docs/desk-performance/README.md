@@ -10,6 +10,7 @@ This directory tracks the planned Desk Performance package. Default JSON session
 | P03 | [Publish preparation and ordered release](p03-publish-stage.md) |
 | P07 | [Complete change signal](p07-commit-signal.md) |
 | P08 | [Event-driven exact drain](p08-event-drain.md) |
+| P09 | [Fairness and protected delivery](p09-fairness.md) |
 | P10 | [Latest-state protocol](p10-latest-state.md) · [ADR 0008](../decisions/0008-latest-state-view-batches.md) |
 | Ledgers | [Tasks](Tasks.csv) · [Acceptance](Acceptance.csv) · [Results](results-ledger.md) · [Frozen thresholds](frozen-thresholds.json) |
 

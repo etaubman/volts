@@ -1,7 +1,8 @@
 //! Retained-log views. No additional indexing or listeners on the publish path.
 use super::*;
 use std::collections::BTreeMap;
-use std::sync::atomic::AtomicU32;
+use std::sync::atomic::{AtomicU32, AtomicUsize};
+use std::sync::Arc;
 use tokio::sync::mpsc;
 use volts_model::RetainedEntry;
 
@@ -28,6 +29,10 @@ pub(in crate::server) struct Streams {
     pub(in crate::server) handles: HashMap<String, Handle>,
     epochs: Arc<AtomicU32>,
     output: Option<(mpsc::Sender<Batch>, mpsc::Receiver<Batch>)>,
+    protected: Option<(mpsc::Sender<Batch>, mpsc::Receiver<Batch>)>,
+    market: Option<(mpsc::Sender<Batch>, mpsc::Receiver<Batch>)>,
+    queued_bytes: Arc<AtomicUsize>,
+    split_output: bool,
 }
 pub(in crate::server) struct Handle {
     opening: Option<String>,
@@ -48,6 +53,8 @@ pub(in crate::server) struct Batch {
     epoch: u32,
     frames: Vec<Value>,
     closed: bool,
+    bytes: usize,
+    sequenced: bool,
 }
 fn allocate_epoch(epochs: &AtomicU32) -> Result<u32, Fault> {
     epochs
@@ -57,8 +64,63 @@ fn allocate_epoch(epochs: &AtomicU32) -> Result<u32, Fault> {
 }
 
 impl Streams {
+    fn ensure_output(&mut self, split: bool) {
+        self.split_output = split;
+        if split {
+            if self.protected.is_none() {
+                self.protected = Some(mpsc::channel(4));
+            }
+            if self.market.is_none() {
+                self.market = Some(mpsc::channel(4));
+            }
+        } else if self.output.is_none() {
+            self.output = Some(mpsc::channel(4));
+        }
+    }
+
+    fn sink_for(&self, feed: bool) -> mpsc::Sender<Batch> {
+        if self.split_output {
+            if feed {
+                self.protected.as_ref().expect("protected queue").0.clone()
+            } else {
+                self.market.as_ref().expect("market queue").0.clone()
+            }
+        } else {
+            self.output.as_ref().expect("output queue").0.clone()
+        }
+    }
+
     pub(in crate::server) async fn receive(&mut self) -> Option<Batch> {
-        self.output.as_mut()?.1.recv().await
+        if self.split_output {
+            if let Some((_, rx)) = self.protected.as_mut() {
+                if let Ok(batch) = rx.try_recv() {
+                    self.release_bytes(batch.bytes);
+                    return Some(batch);
+                }
+            }
+            let batch = match (self.protected.as_mut(), self.market.as_mut()) {
+                (Some((_, protected)), Some((_, market))) => {
+                    tokio::select! {
+                        biased;
+                        batch = protected.recv() => batch,
+                        batch = market.recv() => batch,
+                    }
+                }
+                (Some((_, protected)), None) => protected.recv().await,
+                (None, Some((_, market))) => market.recv().await,
+                (None, None) => None,
+            }?;
+            self.release_bytes(batch.bytes);
+            return Some(batch);
+        }
+        let batch = self.output.as_mut()?.1.recv().await?;
+        self.release_bytes(batch.bytes);
+        Some(batch)
+    }
+
+    fn release_bytes(&self, bytes: usize) {
+        self.queued_bytes
+            .fetch_sub(bytes.min(self.queued_bytes.load(Relaxed)), Relaxed);
     }
 }
 
@@ -138,6 +200,7 @@ impl Session {
             }
             self.feed_value(&frame).await;
         }
+        let _ = batch.sequenced;
         if batch.closed {
             self.dx.live.handles.remove(&batch.sid);
         }
@@ -262,11 +325,9 @@ impl Session {
         let policy = self.state.auth.revision();
         let streams = &mut self.dx.live;
         let epoch = allocate_epoch(&streams.epochs)?;
-        let sink = streams
-            .output
-            .get_or_insert_with(|| mpsc::channel(4))
-            .0
-            .clone();
+        streams.ensure_output(self.state.desk_performance.dx_commit_wake);
+        let sink = streams.sink_for(cap == FEED);
+        let queued_bytes = streams.queued_bytes.clone();
         let (tx, commands) = mpsc::channel(2);
         let mut stream = Stream {
             transactions: self.dx.transaction,
@@ -299,6 +360,8 @@ impl Session {
             commit_wake: self.state.desk_performance.dx_commit_wake,
             wake: None,
             wake_mode: false,
+            queued_bytes,
+            fairness: self.state.desk_performance.dx_commit_wake,
         };
         let task = tokio::spawn(async move {
             if let Err(reason) = stream.run(req.clone(), commands).await {
@@ -354,6 +417,8 @@ struct Stream {
     commit_wake: bool,
     wake: Option<crate::commit_signal::CommitWakeReceiver>,
     wake_mode: bool,
+    queued_bytes: Arc<AtomicUsize>,
+    fairness: bool,
 }
 
 impl Stream {
@@ -404,12 +469,21 @@ impl Stream {
                 return Err(BUDGET);
             }
         }
+        if self.fairness {
+            let queued = self.queued_bytes.load(Relaxed);
+            if queued.saturating_add(bytes) > BYTES {
+                return Err(BUDGET);
+            }
+            self.queued_bytes.fetch_add(bytes, Relaxed);
+        }
         self.sink
             .send(Batch {
                 sid: self.sid.clone(),
                 epoch,
                 frames,
                 closed,
+                bytes,
+                sequenced: false,
             })
             .await
             .map_err(|_| DONE)
@@ -983,7 +1057,20 @@ impl Stream {
         } else {
             self.window
         };
-        self.advance(plan, false).await?;
+        if self.fairness {
+            let target = self.engine.read().await.committed_offset();
+            let mut spins = 0;
+            while self.offset < target && spins < 10_000 {
+                let before = self.offset;
+                self.advance(plan, false).await?;
+                if self.offset == before {
+                    break;
+                }
+                spins += 1;
+            }
+        } else {
+            self.advance(plan, false).await?;
+        }
         let old = self.revision;
         self.revision = old.checked_add(1).ok_or(BUDGET)?;
         self.source = next;
