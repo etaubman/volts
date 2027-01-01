@@ -18,6 +18,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@1.88.0
+        with:
+          components: rustfmt, clippy
       - name: Q02 strict receipt process boundaries
         env:
           VOLTS_CRASH_EVIDENCE: ${{ github.workspace }}/evidence
