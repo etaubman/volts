@@ -1,0 +1,102 @@
+
+> volts-console@0.0.0-f1 coverage
+> vitest run --coverage
+
+
+      Coverage enabled with v8
+
+ ✓ src/demo_publish.test.ts (3 tests) 4ms
+ ✓ src/subscriptions.test.ts (9 tests) 41ms
+ ✓ src/batch.test.ts (2 tests) 6ms
+ ✓ src/starter.test.ts (3 tests) 80ms
+ ✓ src/fetch_json.test.ts (4 tests) 7ms
+ ✓ src/metrics_chart.test.ts (4 tests) 20ms
+ ✓ src/qualification.test.ts (1 test) 292ms
+ ✓ src/overview_live.test.ts (3 tests) 5ms
+ ✓ src/cluster_health.test.ts (8 tests) 25ms
+ ✓ src/tape_summary.test.ts (5 tests) 5ms
+ ✓ src/telemetry.test.ts (3 tests) 4ms
+ ✓ src/inline_spark.test.ts (4 tests) 4ms
+ ✓ nginx.proxy.test.ts (2 tests) 4ms
+ ✓ src/shell_layout.test.ts (5 tests) 12ms
+ ✓ src/table_patch.test.ts (4 tests) 14ms
+ ✓ src/theme.test.ts (6 tests) 20ms
+ ✓ src/stream_empty_state.test.ts (3 tests) 3ms
+ ✓ src/tape_cells.test.ts (2 tests) 3ms
+ ✓ src/sow_grid.test.ts (1 test) 6ms
+ ✓ src/order_pin.test.ts (3 tests) 16ms
+ ✓ src/metrics_table.test.ts (2 tests) 17ms
+ ✓ src/watchlist.test.ts (2 tests) 5ms
+ ✓ src/pause_toggle.test.ts (2 tests) 6ms
+ ✓ src/watch.test.ts (2 tests) 6ms
+ ✓ src/recipe.test.ts (3 tests) 7ms
+ ✓ src/subscribers.test.ts (1 test) 4ms
+ ✓ src/worker.test.ts (1 test) 342ms
+   ✓ reports revisions and duplicate offsets per subscription and forwards snapshots 340ms
+ ✓ src/connections/inspection.test.ts (3 tests) 266ms
+ ✓ src/topic_schema.test.ts (2 tests) 4ms
+ ✓ src/schema.test.ts (4 tests) 11ms
+ ✓ src/ring_buffer.test.ts (3 tests) 4ms
+ ✓ src/json_highlight.test.ts (1 test) 4ms
+ ✓ src/tape_collect.test.ts (1 test) 3ms
+ ✓ src/queue_rows.test.ts (1 test) 10ms
+ ✓ src/sql_presets.test.ts (1 test) 2ms
+ ✓ src/app.test.ts (23 tests) 4565ms
+   ✓ Operations Console > subscribes to the seeded topic, swaps a snapshot atomically and follows changes 1481ms
+
+ Test Files  36 passed (36)
+      Tests  127 passed (127)
+   Start at  17:23:31
+   Duration  12.21s (transform 3.91s, setup 0ms, collect 9.28s, tests 5.83s, environment 186.90s, prepare 18.92s)
+
+ % Coverage report from v8
+-------------------|---------|----------|---------|---------|-------------------
+File               | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s 
+-------------------|---------|----------|---------|---------|-------------------
+All files          |   93.32 |    82.85 |   93.26 |   93.32 |                   
+ src               |   93.23 |    82.73 |   93.17 |   93.23 |                   
+  app.ts           |   90.41 |    76.77 |   83.01 |   90.41 | ...2777,2785-2786 
+  batch.ts         |     100 |      100 |     100 |     100 |                   
+  ...ter_health.ts |   83.66 |    71.15 |     100 |   83.66 | ...19-222,243-246 
+  config.ts        |   86.66 |    33.33 |     100 |   86.66 | 3-4               
+  demo_publish.ts  |     100 |      100 |     100 |     100 |                   
+  fetch_json.ts    |     100 |    69.23 |     100 |     100 | 6,10,20,29        
+  inline_spark.ts  |     100 |    93.33 |     100 |     100 | 9                 
+  ...ctor_frame.ts |    90.9 |    46.87 |     100 |    90.9 | 70-73,76-77       
+  ...r_schedule.ts |     100 |      100 |     100 |     100 |                   
+  ..._highlight.ts |   90.76 |    87.87 |     100 |   90.76 | 24,26,48-51       
+  main.ts          |     100 |      100 |     100 |     100 |                   
+  metrics_chart.ts |     100 |    91.93 |     100 |     100 | 20,67-69,82       
+  metrics_table.ts |   93.54 |    88.88 |     100 |   93.54 | 40-41,43-44,72,74 
+  order_pin.ts     |     100 |    95.08 |     100 |     100 | 56,58,99          
+  overview_live.ts |   99.09 |    83.33 |     100 |   99.09 | 113               
+  pause_toggle.ts  |     100 |      100 |     100 |     100 |                   
+  queue_rows.ts    |     100 |    53.84 |     100 |     100 | 28-35,42          
+  recipe.ts        |   96.59 |    97.95 |     100 |   96.59 | 97-99             
+  ring_buffer.ts   |     100 |      100 |     100 |     100 |                   
+  schema.ts        |     100 |       95 |     100 |     100 | ...48,157,159,161 
+  schema_panel.ts  |     100 |    82.35 |     100 |     100 | 43-45,58          
+  session_hooks.ts |     100 |      100 |     100 |     100 |                   
+  sow_grid.ts      |     100 |       90 |     100 |     100 | 17                
+  sparkline.ts     |     100 |    92.85 |     100 |     100 | 14,43             
+  sql_presets.ts   |     100 |      100 |     100 |     100 |                   
+  ...esult_page.ts |     100 |    85.71 |     100 |     100 | 12                
+  starter.ts       |   94.44 |       80 |     100 |   94.44 | 26-27             
+  starters.d.ts    |       0 |        0 |       0 |       0 |                   
+  ...mpty_state.ts |     100 |    95.45 |     100 |     100 | 48                
+  subscribers.ts   |   90.47 |    56.52 |     100 |   90.47 | ...28,65-66,68-69 
+  subscriptions.ts |   93.46 |    85.47 |     100 |   93.46 | ...81-185,188-190 
+  table_patch.ts   |   93.93 |    86.95 |     100 |   93.93 | 57-58,60-61       
+  tape_cells.ts    |     100 |      100 |     100 |     100 |                   
+  tape_collect.ts  |     100 |      100 |     100 |     100 |                   
+  tape_summary.ts  |   97.43 |    90.62 |     100 |   97.43 | 28-29             
+  telemetry.ts     |   97.72 |    74.07 |     100 |   97.72 | 46                
+  theme.ts         |     100 |    95.65 |      90 |     100 | 53                
+  topic_schema.ts  |   95.83 |    80.95 |     100 |   95.83 | 45-47             
+  watch.ts         |   89.28 |    86.66 |      80 |   89.28 | 34-36,51,55-56    
+  watchlist.ts     |     100 |      100 |     100 |     100 |                   
+  worker.ts        |     100 |    93.33 |     100 |     100 | 38                
+  worker_bridge.ts |   97.89 |    96.42 |     100 |   97.89 | 82-83             
+ src/connections   |     100 |    90.32 |     100 |     100 |                   
+  inspection.ts    |     100 |    90.32 |     100 |     100 | 42,60-64          
+-------------------|---------|----------|---------|---------|-------------------

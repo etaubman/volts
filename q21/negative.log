@@ -1,0 +1,7 @@
+{"revision":"72ec739ccd1dd9440faca769efc1eaf2512f5588","seconds":"4","tabs":"2","hz":"60","mode":"negative","os":["win32","10.0.26300"],"browser":"Chrome/149.0.7827.55","command":["node","qualification.mjs","4","2","60","negative"]}
+{"cycle":0,"usedSize":1927308,"dom":{"documents":14,"nodes":4003,"jsEventListeners":120},"workers":1,"subscriptions":1,"backlog":0,"peakBacklog":3,"updates":33,"faults":["missing or incorrect connection status","missing or incorrect connection status"],"foreground":{"frames":27,"longTasks":1,"maxTask":216,"renders":15,"maxLatency":654.7000000476837,"ticks":34,"maxTick":117.60000002384186,"observedHz":10,"frameMisses":0},"hidden":{"frames":0,"longTasks":0,"maxTask":0,"renders":0,"maxLatency":0,"ticks":0,"maxTick":0,"observedHz":null,"frameMisses":null},"switches":12}
+node:internal/modules/run_main:122
+    triggerUncaughtException(
+    ^
+
+AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:

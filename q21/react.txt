@@ -1,0 +1,74 @@
+
+> @volts/react@0.0.0-f1 test
+> npm run build && node --test test/*.test.mjs
+
+
+> @volts/react@0.0.0-f1 build
+> tsc -p tsconfig.json
+
+TAP version 13
+# Subtest: one watch per scope and plan even with StrictMode, releases all observers
+ok 1 - one watch per scope and plan even with StrictMode, releases all observers
+  ---
+  duration_ms: 14.7249
+  ...
+# Subtest: repeated mount and cleanup, same render plan
+ok 2 - repeated mount and cleanup, same render plan
+  ---
+  duration_ms: 37.9862
+  ...
+# Subtest: late subscribe completion closes only the obsolete plan
+ok 3 - late subscribe completion closes only the obsolete plan
+  ---
+  duration_ms: 1.4461
+  ...
+# Subtest: record hook follows inserts and deletes and aborts on teardown
+ok 4 - record hook follows inserts and deletes and aborts on teardown
+  ---
+  duration_ms: 2.7034
+  ...
+# Subtest: server side render opens no socket
+ok 5 - server side render opens no socket
+  ---
+  duration_ms: 5.7098
+  ...
+# Subtest: 100,000 authoritative updates coalesce while expiry immediately clears the screen
+ok 6 - 100,000 authoritative updates coalesce while expiry immediately clears the screen
+  ---
+  duration_ms: 65.4238
+  ...
+# Subtest: paused replay owns no subscription and advances one retained image per step
+ok 7 - paused replay owns no subscription and advances one retained image per step
+  ---
+  duration_ms: 4.2622
+  ...
+# Subtest: 100 StrictMode reconnect cycles discard revoked rows and retain no routes
+ok 8 - 100 StrictMode reconnect cycles discard revoked rows and retain no routes
+  ---
+  duration_ms: 120.6773
+  ...
+# Subtest: unsettled writes preserve the committed image across display ticks and ignore stale responses
+ok 9 - unsettled writes preserve the committed image across display ticks and ignore stale responses
+  ---
+  duration_ms: 61.525
+  ...
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: Q21-01 StrictMode releases a partial snapshot before the same plan remounts
+ok 10 - Q21-01 StrictMode releases a partial snapshot before the same plan remounts
+  ---
+  duration_ms: 1.8717
+  ...
+# Subtest: Q21-02 two independent viewports withstand 100 sort/filter intents per second
+ok 11 - Q21-02 two independent viewports withstand 100 sort/filter intents per second
+  ---
+  duration_ms: 44.1811
+  ...
+1..11
+# tests 11
+# suites 0
+# pass 11
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 521.6929
