@@ -498,6 +498,11 @@ impl DurablePartition {
         };
         match self.ledger.lookup(&key, &digest) {
             ProducerLookup::Duplicate(off) => {
+                // The ledger proves identity only. Preserve the durable retry
+                // contract without overtaking an outstanding background job.
+                if self.wal_sync_stats().synced_through < off {
+                    self.flush_wal()?;
+                }
                 return Ok(WriteAck {
                     offset: off,
                     level: ReceiptLevel::Durable,
@@ -1157,6 +1162,64 @@ mod tests {
     use volts_model::OrderRow;
 
     #[test]
+    fn duplicate_durable_receipt_requires_synced_original() {
+        let dir = TempDir::new().unwrap();
+        let mut part = DurablePartition::open(dir.path(), [7; 16]).unwrap();
+        part.configure_group_commit(1 << 20);
+        part.set_deferred_writes(true).unwrap();
+        let submit = |p: &mut DurablePartition| {
+            p.durable_write(
+                StateMutation::Replace(OrderRow {
+                    key: "one".into(),
+                    ..Default::default()
+                }),
+                "retry",
+                1,
+                1,
+                1,
+                1,
+            )
+        };
+        assert_eq!(submit(&mut part).unwrap().level, ReceiptLevel::Applied);
+        let retry = submit(&mut part).unwrap();
+        assert_eq!((retry.offset, retry.level), (1, ReceiptLevel::Durable));
+        assert_eq!(part.wal_sync_stats().synced_through, 1);
+        drop(part);
+        let restored = DurablePartition::open(dir.path(), [7; 16]).unwrap();
+        assert_eq!(restored.committed_offset(), 1);
+    }
+
+    #[test]
+    fn failed_sync_cannot_be_bypassed_by_duplicate() {
+        let dir = TempDir::new().unwrap();
+        let mut part = DurablePartition::open(dir.path(), [7; 16]).unwrap();
+        part.configure_group_commit(1 << 20);
+        part.set_background_wal_sync(true);
+        let submit = |p: &mut DurablePartition| {
+            p.durable_write(
+                StateMutation::Replace(OrderRow {
+                    key: "one".into(),
+                    ..Default::default()
+                }),
+                "retry",
+                1,
+                1,
+                1,
+                1,
+            )
+        };
+        assert_eq!(submit(&mut part).unwrap().level, ReceiptLevel::Written);
+        let job = part
+            .take_idle_wal_sync(std::time::Duration::ZERO)
+            .unwrap()
+            .unwrap();
+        assert!(submit(&mut part).is_err());
+        part.complete_wal_sync(job.through, Err(std::io::Error::other("failed sync")));
+        assert!(submit(&mut part).is_err());
+        assert_eq!(part.wal_sync_stats().synced_through, 0);
+    }
+
+    #[test]
     fn many_writes_without_checkpoint_do_not_create_snaps() {
         let dir = TempDir::new().expect("tmpdir");
         let gen = generation_from_str("cp-test");
@@ -1440,7 +1503,7 @@ mod tests {
         let docs = [
             ("k0", Some(json!({"b": 2, "a": [1, "x\"y"], "px": 1.5}))),
             ("k1", None),
-            ("k2", Some(json!({"u": "é\n"}))),
+            ("k2", Some(json!({"u": "Ã©\n"}))),
             ("k0", Some(json!({"v": -3, "nested": {"z": null}}))),
         ];
         for (i, (key, doc)) in docs.into_iter().enumerate() {
