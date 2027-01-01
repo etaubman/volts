@@ -371,3 +371,51 @@ fn timestamp_bookmarks_use_primary_commit_times_on_a_late_replica_after_failover
         );
     });
 }
+
+#[test]
+fn w0_catch_up_promote_restart_preserves_epoch_and_exact_suffix() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let (pdir, rdir) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let primary = Broker::spawn(pdir.path(), 37707, 37807, &[]);
+    let epoch = primary.replication()["epoch"].as_u64().unwrap();
+    rt.block_on(async {
+        publish(&primary.ws_url(), 0, 12).await;
+        assert!(is_acked(&bookmark_ack(&primary.ws_url(), "w0", 7).await, 7));
+    });
+    let replica = Broker::spawn(
+        rdir.path(),
+        37708,
+        37808,
+        &["--replicate-from", &primary.admin_ws()],
+    );
+    wait_for(Duration::from_secs(10), "data and bookmark cut", || {
+        caught_up(&primary, &replica) && replica.bookmarks_applied() >= 1
+    });
+    drop(primary);
+    replica.promote();
+    assert_eq!(replica.replication()["epoch"], epoch + 1);
+    rt.block_on(async {
+        let url = replica.ws_url();
+        assert_eq!(
+            replay(&url, json!("MOST_RECENT"), Some("w0")).await,
+            (7..12).collect::<Vec<_>>()
+        );
+        publish(&url, 12, 18).await;
+        assert!(is_acked(&bookmark_ack(&url, "w0", 14).await, 14));
+    });
+    assert_eq!(replica.committed(), 18);
+    drop(replica);
+    let restored = Broker::spawn(rdir.path(), 37708, 37808, &[]);
+    assert_eq!(restored.replication()["epoch"], epoch + 1);
+    rt.block_on(async {
+        let url = restored.ws_url();
+        assert_eq!(
+            replay(&url, json!("MOST_RECENT"), Some("w0")).await,
+            (14..18).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            replay(&url, json!("0"), None).await,
+            (0..18).collect::<Vec<_>>()
+        );
+    });
+}
