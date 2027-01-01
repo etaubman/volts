@@ -30,3 +30,21 @@ not completed messages. The feature gates both counters and call sites
 at compile time. New I/O plans and forced exits exist only in storage
 unit tests. Run `cargo test --locked -p volts-storage --lib --features route-counters`
 for the counter, one-shot write, delay and subprocess checks.
+
+## Strict A/A observation on the frozen reference
+
+[All six runs](w0-aa.json) used the identical uninstrumented release executable
+on one Windows host, alternating AB, BA, AB. Each reported 3,000 durable
+receipts and 3,000 observations with zero reported gaps or duplicate IDs.
+All failed the existing fixed-rate gate. Reader p99 ranged from 18.688 to
+2,228.224 ms. The host also ran development work during this experiment.
+Keep the result invalid for tuning and retain all adverse runs. No W1
+candidate or stage attribution is supported by this observation.
+
+Reproduce from the reference revision in PowerShell with an unused work directory.
+
+```powershell
+cargo build --locked --release -p volts-broker --bin volts-broker --bin volts_stress_bench
+$env:VOLTS_BENCH_STRICT='1'
+node scripts/paired-bench.mjs --rounds 3 --a-broker target/release/volts-broker.exe --b-broker target/release/volts-broker.exe --bench target/release/volts_stress_bench.exe --scenarios ramp.durable.1sub --focus-case ramp.durable.1sub --modes durable --subs 1 --steps 1000 --step-secs 3 --out-json target/aa.json --out-md target/aa.md --work-dir target/aa
+```
