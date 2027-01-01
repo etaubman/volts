@@ -51,6 +51,24 @@ function heading(id, text, level = 2) {
   return `<${tag} id="${html(id)}">${html(text)}<a aria-label="Link to ${html(text)}" class="anchor" href="#roadmap/${html(id)}">#</a></${tag}>`;
 }
 
+function coverageTable(data) {
+  const coverage = data.testCoverage;
+  if (!coverage) return "";
+  const rows = coverage.rows.map((row) => `<tr>
+<td data-label="Group">${html(row.name)}</td>
+<td data-label="Cases">${html(row.cases)}</td>
+<td data-label="Existing">${html(row.existing)}</td>
+<td data-label="Partial">${html(row.partial)}</td>
+<td data-label="New">${html(row.new)}</td>
+<td data-label="Blocked">${html(row.blocked)}</td>
+</tr>`).join("\n");
+  return `${heading("test-coverage", "Test coverage")}
+<p>${html(coverage.lead)} Counts come from <a href="https://github.com/etaubman/volts/blob/main/testing/review-backlog.csv">${html(coverage.source)}</a> at revision <code>${html(coverage.revision)}</code>.</p>
+<div class="tablewrap stack-rows" tabindex="0"><table class="stack-rows-table" id="roadmap-test-coverage"><thead><tr><th scope="col">Group</th><th scope="col">Cases</th><th scope="col">Existing</th><th scope="col">Partial</th><th scope="col">New</th><th scope="col">Blocked</th></tr></thead><tbody>
+${rows}
+</tbody></table></div>`;
+}
+
 function overviewTable(data) {
   const rows = data.enhancements.map((item) => `<tr data-roadmap-track="${html(trackKey(item))}" data-roadmap-status="${html(item.status)}">
 <td data-label="Name"><a href="#roadmap/${html(item.id)}">${html(item.name)}</a></td>
@@ -158,6 +176,7 @@ ${data.allowedStatuses.map((status) => `<option value="${html(status)}">${html(s
 </form>
 <p id="roadmap-filter-status" class="roadmap-filter-status" aria-live="polite">${data.enhancements.length} enhancements</p>
 ${overviewTable(data)}
+${coverageTable(data)}
 ${heading("sequence", "Execution order")}
 ${diagram(data)}
 ${heading("supporting", "Foundation and integration phases")}
@@ -189,6 +208,16 @@ export function renderRoadmapMarkdown(data) {
   for (const item of data.enhancements) {
     const prs = item.prs.length ? item.prs.map((pr) => `[#${pr.number}](${pr.url})`).join(", ") : "—";
     lines.push(`| ${item.name} | ${item.gives} | ${item.track} | ${item.phaseRange} | ${item.status} | ${prs} |`);
+  }
+  if (data.testCoverage) {
+    const coverage = data.testCoverage;
+    lines.push("", "## Test coverage", "", coverage.lead, "",
+      `Source: [${coverage.source}](${coverage.source}) at revision \`${coverage.revision}\`.`, "",
+      "| Group | Cases | Existing | Partial | New | Blocked |",
+      "| --- | ---: | ---: | ---: | ---: | ---: |");
+    for (const row of coverage.rows) {
+      lines.push(`| ${row.name} | ${row.cases} | ${row.existing} | ${row.partial} | ${row.new} | ${row.blocked} |`);
+    }
   }
   lines.push("", "## Execution order", "");
   for (const note of data.sequence.notes) lines.push(`- ${note}`);

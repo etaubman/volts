@@ -664,6 +664,10 @@ try {
     rows.map((row) => [...row.querySelectorAll("td")].map((cell) => cell.textContent.trim())),
   );
   assert.equal(overviewRows.length, 36);
+  assert.equal(await page.locator("#roadmap-test-coverage tbody tr").count(), 4);
+  assert.match(await page.locator("#roadmap-test-coverage tbody tr").nth(0).innerText(), /All cases/);
+  assert.match(await page.locator("#roadmap-test-coverage tbody tr").nth(0).innerText(), /200/);
+  assert.match(await page.locator("#page-roadmap").innerText(), /testing\/review-backlog.csv/);
   assert.equal(overviewRows[0][0], "Multi-topic publish batching");
   assert.equal(overviewRows[0][4], "In progress");
   assert.equal(overviewRows[2][0], "Pre-serialization conflation with viewport batches");
