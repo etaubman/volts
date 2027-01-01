@@ -1,7 +1,9 @@
 //! Opt-in Desk Performance controls. Every switch defaults off.
 //!
-//! P01 freezes negotiation, rejection and diagnostics. It does not emit new
-//! frames or change default JSON sessions.
+//! P01 freezes negotiation, rejection and diagnostics. P10 freezes the
+//! latest-state contract. Neither revision emits new frames or changes
+//! default JSON sessions. New capabilities stay unadvertised until the
+//! matching mode is implemented and passing its acceptance tests.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -19,7 +21,16 @@ pub struct DeskPerformanceConfig {
     pub dx_view_batches: bool,
     pub dx_share_plans: bool,
     pub dx_plan_shadow: bool,
+    /// Positive list of topics eligible for latest-state delivery. Empty means none.
+    pub replaceable_topics: Vec<String>,
 }
+
+/// Advertised latest-state periods in milliseconds.
+pub const VIEW_BATCH_PERIODS_MS: [u64; 4] = [50, 100, 250, 500];
+pub const VIEW_BATCH_DEFAULT_PERIOD_MS: u64 = 250;
+pub const VIEW_BATCH_MAX_PARTS: u64 = 16;
+pub const VIEW_BATCH_MAX_GROUP_BYTES: u64 = 4 * 1024 * 1024;
+pub const VIEW_BATCH_MAX_CHANGED_KEYS: u64 = 256;
 
 impl DeskPerformanceConfig {
     pub fn validate(&self) -> Result<(), String> {
@@ -53,7 +64,7 @@ impl DeskPerformanceConfig {
             },
             "fallback": {
                 "multiTopicPublish": if self.multi_topic_publish { "idle-until-negotiated-request" } else { "serial-default" },
-                "dxCommitWake": if self.dx_commit_wake { "poll-until-later-phase" } else { "20ms-poll" },
+                "dxCommitWake": if self.dx_commit_wake { "event-driven" } else { "20ms-poll" },
                 "dxViewBatches": if self.dx_view_batches { "exact-until-later-phase" } else { "exact-default" },
                 "dxSharePlans": if self.dx_plan_shadow && self.dx_share_plans {
                     "shadow-registry"
@@ -64,19 +75,26 @@ impl DeskPerformanceConfig {
                 },
             },
             "bounds": {
-                "maxTopicBuckets": 64,
-                "maxDispatchLanes": 8,
-                "maxResultSlots": 256,
+                "maxTopicBuckets": crate::publish_stage::MAX_TOPIC_BUCKETS,
+                "maxDispatchLanes": crate::publish_stage::MAX_DISPATCH_LANES,
+                "maxResultSlots": crate::publish_stage::MAX_RESULT_SLOTS,
                 "maxDxSessionBytes": 4 * 1024 * 1024,
                 "sharedHistoryBytes": 4 * 1024 * 1024,
                 "sharedHistoryRevisions": 256,
+                "viewBatchPeriodsMs": VIEW_BATCH_PERIODS_MS,
+                "viewBatchDefaultPeriodMs": VIEW_BATCH_DEFAULT_PERIOD_MS,
+                "viewBatchMaxParts": VIEW_BATCH_MAX_PARTS,
+                "viewBatchMaxGroupBytes": VIEW_BATCH_MAX_GROUP_BYTES,
+                "viewBatchMaxChangedKeys": VIEW_BATCH_MAX_CHANGED_KEYS,
+                "replaceableTopics": self.replaceable_topics,
+                "viewBatchCapability": VIEW_BATCH,
             },
             "traceEnabled": trace_enabled(),
         })
     }
 }
 
-/// Session-local negotiation result. Capability advertisement is not activation.
+/// Session-local negotiation result. This revision never advertises a new mode.
 #[derive(Clone, Debug, Default)]
 pub struct DeskNegotiation {
     pub multi_topic: bool,
@@ -91,31 +109,33 @@ impl DeskNegotiation {
         config: &DeskPerformanceConfig,
         root: bool,
     ) {
-        if !root {
-            return;
-        }
-        let wants = |name: &str| offers.iter().any(|offer| offer == name);
-        if config.multi_topic_publish && wants(MULTI_TOPIC) {
-            self.multi_topic = true;
-            versions[MULTI_TOPIC] = json!({
-                "version": 1,
-                "requires": ["dx_extensions_v1"],
-                "activation": "independentTopics"
-            });
-        }
-        if config.dx_view_batches && wants(VIEW_BATCH) {
-            self.view_batch = true;
-            versions[VIEW_BATCH] = json!({
-                "version": 1,
-                "requires": ["dx_extensions_v1", "dx_live_query_v1"],
-                "activation": "delivery=latest"
-            });
-        }
+        // Advertise a capability only after that mode works. Switches may be on
+        // for diagnostics, but WELCOME must not list an unimplemented mode.
+        let _ = (offers, versions, config, root);
+        self.multi_topic = false;
+        self.view_batch = false;
     }
 }
 
+fn latest_requested(req: &Value) -> bool {
+    req.get("delivery").and_then(Value::as_str) == Some("latest")
+        || req.get("scope").is_some()
+        || req.get("periodMs").is_some()
+}
+
+fn topic_approved(config: &DeskPerformanceConfig, topic: &str) -> bool {
+    config
+        .replaceable_topics
+        .iter()
+        .any(|allowed| allowed == topic)
+}
+
 /// Reject a new-mode field before the request can change state.
-pub fn reject_new_mode(req: &Value, negotiated: &DeskNegotiation) -> Option<Value> {
+pub fn reject_new_mode(
+    req: &Value,
+    negotiated: &DeskNegotiation,
+    config: &DeskPerformanceConfig,
+) -> Option<Value> {
     let rid = req.get("rid").and_then(Value::as_str).unwrap_or("0");
     let op = req.get("op").and_then(Value::as_str).unwrap_or("");
     if op == "PUBLISH" && req.get("independentTopics") == Some(&Value::Bool(true)) {
@@ -132,12 +152,57 @@ pub fn reject_new_mode(req: &Value, negotiated: &DeskNegotiation) -> Option<Valu
             "independent-topic publish is negotiated but not active in this revision",
         ));
     }
-    if op == "SUBSCRIBE_QUERY" && req.get("delivery").and_then(Value::as_str) == Some("latest") {
+    if latest_requested(req) {
+        if op != "SUBSCRIBE_QUERY" {
+            return Some(error(
+                rid,
+                "UNSUPPORTED",
+                "latest-state delivery is refused on this stream",
+            ));
+        }
+        if req.get("delivery").and_then(Value::as_str) != Some("latest") {
+            return Some(error(
+                rid,
+                "UNSUPPORTED",
+                "latest-state fields require delivery=latest",
+            ));
+        }
         if !negotiated.view_batch {
             return Some(error(
                 rid,
                 "UNSUPPORTED_CAPABILITY",
                 "delivery=latest requires dx_view_batch_v1",
+            ));
+        }
+        if req.get("scope").and_then(Value::as_str) != Some("replaceable_state") {
+            return Some(error(
+                rid,
+                "UNSUPPORTED",
+                "latest-state delivery requires scope=replaceable_state",
+            ));
+        }
+        if let Some(period) = req.get("periodMs") {
+            let Some(ms) = period.as_u64() else {
+                return Some(error(
+                    rid,
+                    "UNSUPPORTED",
+                    "periodMs must be an advertised integer",
+                ));
+            };
+            if !VIEW_BATCH_PERIODS_MS.contains(&ms) {
+                return Some(error(
+                    rid,
+                    "UNSUPPORTED",
+                    "periodMs is not an advertised period",
+                ));
+            }
+        }
+        let topic = req.get("topic").and_then(Value::as_str).unwrap_or("");
+        if !topic_approved(config, topic) {
+            return Some(error(
+                rid,
+                "UNSUPPORTED",
+                "topic is not approved for latest-state delivery",
             ));
         }
         return Some(error(
@@ -308,13 +373,146 @@ mod tests {
     fn unnegotiated_new_mode_is_rejected() {
         let negotiated = DeskNegotiation::default();
         let publish = json!({"op":"PUBLISH","rid":"p","independentTopics":true});
-        let err = reject_new_mode(&publish, &negotiated).unwrap();
+        let config = DeskPerformanceConfig::default();
+        let err = reject_new_mode(&publish, &negotiated, &config).unwrap();
         assert_eq!(err["code"], "UNSUPPORTED_CAPABILITY");
         let query = json!({"op":"SUBSCRIBE_QUERY","rid":"q","delivery":"latest"});
-        let err = reject_new_mode(&query, &negotiated).unwrap();
+        let err = reject_new_mode(&query, &negotiated, &config).unwrap();
         assert_eq!(err["code"], "UNSUPPORTED_CAPABILITY");
         let ordinary = json!({"op":"PUBLISH","rid":"p"});
-        assert!(reject_new_mode(&ordinary, &negotiated).is_none());
+        assert!(reject_new_mode(&ordinary, &negotiated, &config).is_none());
+        let negotiated = DeskNegotiation {
+            view_batch: true,
+            ..DeskNegotiation::default()
+        };
+        let config = DeskPerformanceConfig {
+            replaceable_topics: vec!["book0".into()],
+            ..DeskPerformanceConfig::default()
+        };
+        let feed = json!({"op":"SUBSCRIBE_CHANGES","rid":"c","delivery":"latest"});
+        assert_eq!(
+            reject_new_mode(&feed, &negotiated, &config).unwrap()["code"],
+            "UNSUPPORTED"
+        );
+        let unapproved = json!({
+            "op":"SUBSCRIBE_QUERY","rid":"q","topic":"events",
+            "delivery":"latest","scope":"replaceable_state","periodMs":250
+        });
+        assert_eq!(
+            reject_new_mode(&unapproved, &negotiated, &config).unwrap()["message"],
+            "topic is not approved for latest-state delivery"
+        );
+        let approved = json!({
+            "op":"SUBSCRIBE_QUERY","rid":"q","topic":"book0",
+            "delivery":"latest","scope":"replaceable_state","periodMs":250
+        });
+        assert_eq!(
+            reject_new_mode(&approved, &negotiated, &config).unwrap()["code"],
+            "UNSUPPORTED"
+        );
+    }
+
+    #[test]
+    fn enabled_switches_do_not_advertise_unimplemented_capabilities() {
+        let mut negotiated = DeskNegotiation::default();
+        let mut versions = json!({});
+        let config = DeskPerformanceConfig {
+            multi_topic_publish: true,
+            dx_commit_wake: true,
+            dx_view_batches: true,
+            dx_share_plans: true,
+            dx_plan_shadow: true,
+            ..DeskPerformanceConfig::default()
+        };
+        negotiated.offer(
+            &[
+                "dx_extensions_v1".into(),
+                MULTI_TOPIC.into(),
+                VIEW_BATCH.into(),
+            ],
+            &mut versions,
+            &config,
+            true,
+        );
+        assert!(!negotiated.multi_topic);
+        assert!(!negotiated.view_batch);
+        assert!(versions.get(MULTI_TOPIC).is_none());
+        assert!(versions.get(VIEW_BATCH).is_none());
+        assert_eq!(versions, json!({}));
+    }
+
+    #[test]
+    fn frozen_thresholds_match_ratified_values() {
+        let frozen: Value = serde_json::from_str(include_str!(
+            "../../../docs/desk-performance/frozen-thresholds.json"
+        ))
+        .expect("frozen threshold ledger");
+        assert_eq!(frozen["ratifiedAt"], "2026-12-31T23:34:00Z");
+        assert_eq!(frozen["decision"], "Approve the thresholds as proposed.");
+        assert_eq!(frozen["frozen"], true);
+        let rows = frozen["thresholds"].as_array().expect("thresholds");
+        assert_eq!(rows.len(), 16);
+        let expected = [
+            (
+                "A-benefit",
+                ">=15% more sustainable correctly acknowledged writes/s at the same latency ceiling, or >=20% less broker CPU per million writes at a fixed fully driven rate",
+            ),
+            (
+                "A-guardrail",
+                "p99 ACK <=1.05x control at fixed matched load; per-topic FIFO, strict fallback and serial default unchanged",
+            ),
+            (
+                "B-benefit",
+                ">=75% lower p99 commit-to-worker-start on sparse DX streams; no polling-dependent residual backlog",
+            ),
+            (
+                "B-guardrail",
+                "no missed last write, busy spin or interior transaction cut; p99 regression <=5% on protected mixed streams",
+            ),
+            (
+                "C-benefit",
+                ">=90% fewer market application messages and >=50% fewer projected row constructions vs fully driven exact streams",
+            ),
+            (
+                "C-guardrail",
+                "exact protected trace; <=500 ms model freshness; zero partial windows",
+            ),
+            (
+                "D-benefit",
+                ">=80% fewer predicate evaluations and >=20% lower broker CPU at identical output semantics",
+            ),
+            (
+                "D-guardrail",
+                "no private result divergence; unique-plan workload within 5% CPU and p99, or sharing disabled for that class",
+            ),
+            ("changed-row-display-p99", "<=500 ms"),
+            ("all-user-stricter-pooled-p99", "<=500 ms"),
+            (
+                "healthy-reader-steady-age",
+                "<=500 ms per healthy reader during steady periods",
+            ),
+            (
+                "repair-p99",
+                "<=5 s from network resume to validated live image under retained history",
+            ),
+            (
+                "drain",
+                "all clients reconciled within the declared 30 s drain in D1/D2/D4",
+            ),
+            (
+                "rate-gate",
+                "generator >=95% of requested rate; exact total ACK count per lane",
+            ),
+            (
+                "sustained-70k",
+                "each lane >=99% over the measured interval and no increasing debt",
+            ),
+            ("broker-memory-cap", "3072 MiB"),
+        ];
+        for (index, (id, value)) in expected.iter().enumerate() {
+            assert_eq!(rows[index]["id"], *id);
+            assert_eq!(rows[index]["value"], *value);
+        }
     }
 
     #[test]

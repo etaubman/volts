@@ -10,5 +10,6 @@ export * from "./analytics.js";
 export * from "./ring.js";
 export * from "./feed_state.js";
 export * from "./dx.js";
+export * from "./view_batch.js";
 export * from "./grid.js";
 export * from "./sql.js";

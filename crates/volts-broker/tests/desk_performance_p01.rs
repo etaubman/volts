@@ -107,6 +107,7 @@ async fn default_and_enabled_idle_sessions_keep_legacy_publish() {
             dx_view_batches: true,
             dx_share_plans: true,
             dx_plan_shadow: true,
+            ..DeskPerformanceConfig::default()
         },
         ..BrokerConfig::default()
     };
@@ -121,11 +122,10 @@ async fn default_and_enabled_idle_sessions_keep_legacy_publish() {
         ],
     )
     .await;
-    assert_eq!(
-        welcome["extensions"]["dx_multi_topic_publish_v1"]["version"],
-        1
-    );
-    assert_eq!(welcome["extensions"]["dx_view_batch_v1"]["version"], 1);
+    assert!(welcome["extensions"]
+        .get("dx_multi_topic_publish_v1")
+        .is_none());
+    assert!(welcome["extensions"].get("dx_view_batch_v1").is_none());
     let ack = call(
         &mut idle,
         json!({"op":"PUBLISH","rid":"p2","topic":"events","key":"B","data":{"qty":2}}),
@@ -162,16 +162,57 @@ async fn new_mode_without_negotiation_is_rejected_before_apply() {
     let (_rt, url) = with_settings(enabled).await;
     let (mut offered, welcome) =
         connect(&url, vec!["dx_extensions_v1", "dx_multi_topic_publish_v1"]).await;
-    assert_eq!(
-        welcome["extensions"]["dx_multi_topic_publish_v1"]["version"],
-        1
-    );
+    assert!(welcome["extensions"]
+        .get("dx_multi_topic_publish_v1")
+        .is_none());
     let inactive = call(
         &mut offered,
         json!({"op":"PUBLISH","rid":"p","topic":"events","key":"A","data":{"qty":1},"independentTopics":true}),
     )
     .await;
-    assert_eq!(inactive["code"], "UNSUPPORTED", "{inactive}");
+    assert_eq!(inactive["code"], "UNSUPPORTED_CAPABILITY", "{inactive}");
+}
+
+#[tokio::test]
+async fn enabled_switches_advertise_no_new_desk_capability() {
+    let enabled = BrokerConfig {
+        desk_performance: DeskPerformanceConfig {
+            multi_topic_publish: true,
+            dx_commit_wake: true,
+            dx_view_batches: true,
+            dx_share_plans: true,
+            dx_plan_shadow: true,
+            ..DeskPerformanceConfig::default()
+        },
+        ..BrokerConfig::default()
+    };
+    let (_rt, url) = with_settings(enabled).await;
+    let (_ws, welcome) = connect(
+        &url,
+        vec![
+            "dx_extensions_v1",
+            "dx_live_query_v1",
+            "dx_multi_topic_publish_v1",
+            "dx_view_batch_v1",
+            "dx_commit_wake",
+            "dx_share_plans",
+            "dx_plan_shadow",
+        ],
+    )
+    .await;
+    let extensions = welcome["extensions"].as_object().expect("extensions");
+    for name in [
+        "dx_multi_topic_publish_v1",
+        "dx_view_batch_v1",
+        "dx_commit_wake",
+        "dx_share_plans",
+        "dx_plan_shadow",
+    ] {
+        assert!(
+            !extensions.contains_key(name),
+            "unimplemented capability {name} was advertised: {welcome}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -203,10 +244,9 @@ async fn negotiation_matrix_keeps_echo_from_authorizing_new_modes() {
 
     let (_ws, accepted) =
         connect(&url, vec!["dx_extensions_v1", "dx_multi_topic_publish_v1"]).await;
-    assert_eq!(
-        accepted["extensions"]["dx_multi_topic_publish_v1"]["version"],
-        1
-    );
+    assert!(accepted["extensions"]
+        .get("dx_multi_topic_publish_v1")
+        .is_none());
 
     let (_ws, unknown) = connect(&url, vec!["dx_extensions_v1", "dx_multi_topic_publish_v9"]).await;
     assert!(unknown["extensions"]

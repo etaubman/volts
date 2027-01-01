@@ -1,0 +1,1230 @@
+{
+  "status": "P10 frozen fixture set for QUERY_DIFF_BATCH consumers. Independently revalidate with real clients.",
+  "assumptions": "Each example starts from the same base. Batch and rank moves negotiated. End of incomplete input simulates timeout. On invalidation the last complete display is stale and no new checkpoint is allowed.",
+  "base": {
+    "sid": "market",
+    "epoch": 3,
+    "dseq": "8",
+    "queryRevision": 4,
+    "cut": {
+      "topic": "book0",
+      "partition": "0",
+      "generation": "g1",
+      "offset": "100"
+    },
+    "rows": [
+      {
+        "key": "A",
+        "version": "96",
+        "data": {
+          "symbol": "A",
+          "bid": "100.00"
+        }
+      },
+      {
+        "key": "B",
+        "version": "98",
+        "data": {
+          "symbol": "B",
+          "bid": "100.50"
+        }
+      }
+    ]
+  },
+  "cases": [
+    {
+      "id": "valid-single",
+      "frames": [
+        {
+          "op": "QUERY_DIFF_BATCH",
+          "sid": "market",
+          "epoch": 3,
+          "dseq": "9",
+          "queryRevision": 4,
+          "fromRevision": 4,
+          "toRevision": 4,
+          "baseOffset": "100",
+          "cut": {
+            "topic": "book0",
+            "partition": "0",
+            "generation": "g1",
+            "offset": "103"
+          },
+          "sourceCut": [
+            {
+              "topic": "book0",
+              "partition": "0",
+              "generation": "g1",
+              "offset": "103"
+            }
+          ],
+          "group": "9",
+          "part": 0,
+          "parts": 1,
+          "count": 2,
+          "removes": [
+            {
+              "key": "A",
+              "reason": "WINDOW_EXIT",
+              "version": "103"
+            }
+          ],
+          "upserts": [
+            {
+              "key": "C",
+              "rank": 1,
+              "version": "103",
+              "data": {
+                "symbol": "C",
+                "bid": "101.50"
+              }
+            }
+          ],
+          "moves": [
+            [
+              "B",
+              0
+            ]
+          ]
+        }
+      ],
+      "expected": "commit",
+      "expectedVisibleKeys": [
+        "B",
+        "C"
+      ]
+    },
+    {
+      "id": "valid-two-parts",
+      "frames": [
+        {
+          "op": "QUERY_DIFF_BATCH",
+          "sid": "market",
+          "epoch": 3,
+          "dseq": "9",
+          "queryRevision": 4,
+          "fromRevision": 4,
+          "toRevision": 4,
+          "baseOffset": "100",
+          "cut": {
+            "topic": "book0",
+            "partition": "0",
+            "generation": "g1",
+            "offset": "103"
+          },
+          "sourceCut": [
+            {
+              "topic": "book0",
+              "partition": "0",
+              "generation": "g1",
+              "offset": "103"
+            }
+          ],
+          "group": "9",
+          "part": 0,
+          "parts": 2,
+          "count": 2,
+          "removes": [
+            {
+              "key": "A",
+              "reason": "WINDOW_EXIT",
+              "version": "103"
+            }
+          ],
+          "upserts": [],
+          "moves": []
+        },
+        {
+          "op": "QUERY_DIFF_BATCH",
+          "sid": "market",
+          "epoch": 3,
+          "dseq": "10",
+          "queryRevision": 4,
+          "fromRevision": 4,
+          "toRevision": 4,
+          "baseOffset": "100",
+          "cut": {
+            "topic": "book0",
+            "partition": "0",
+            "generation": "g1",
+            "offset": "103"
+          },
+          "sourceCut": [
+            {
+              "topic": "book0",
+              "partition": "0",
+              "generation": "g1",
+              "offset": "103"
+            }
+          ],
+          "group": "9",
+          "part": 1,
+          "parts": 2,
+          "count": 2,
+          "removes": [],
+          "upserts": [
+            {
+              "key": "C",
+              "rank": 1,
+              "version": "103",
+              "data": {
+                "symbol": "C",
+                "bid": "101.50"
+              }
+            }
+          ],
+          "moves": [
+            [
+              "B",
+              0
+            ]
+          ]
+        }
+      ],
+      "expected": "commit",
+      "expectedVisibleKeys": [
+        "B",
+        "C"
+      ]
+    },
+    {
+      "id": "incomplete-timeout",
+      "frames": [
+        {
+          "op": "QUERY_DIFF_BATCH",
+          "sid": "market",
+          "epoch": 3,
+          "dseq": "9",
+          "queryRevision": 4,
+          "fromRevision": 4,
+          "toRevision": 4,
+          "baseOffset": "100",
+          "cut": {
+            "topic": "book0",
+            "partition": "0",
+            "generation": "g1",
+            "offset": "103"
+          },
+          "sourceCut": [
+            {
+              "topic": "book0",
+              "partition": "0",
+              "generation": "g1",
+              "offset": "103"
+            }
+          ],
+          "group": "9",
+          "part": 0,
+          "parts": 2,
+          "count": 2,
+          "removes": [
+            {
+              "key": "A",
+              "reason": "WINDOW_EXIT",
+              "version": "103"
+            }
+          ],
+          "upserts": [],
+          "moves": []
+        }
+      ],
+      "expected": "invalidate",
+      "expectedVisibleKeys": [
+        "A",
+        "B"
+      ]
+    },
+    {
+      "id": "out-of-order",
+      "frames": [
+        {
+          "op": "QUERY_DIFF_BATCH",
+          "sid": "market",
+          "epoch": 3,
+          "dseq": "10",
+          "queryRevision": 4,
+          "fromRevision": 4,
+          "toRevision": 4,
+          "baseOffset": "100",
+          "cut": {
+            "topic": "book0",
+            "partition": "0",
+            "generation": "g1",
+            "offset": "103"
+          },
+          "sourceCut": [
+            {
+              "topic": "book0",
+              "partition": "0",
+              "generation": "g1",
+              "offset": "103"
+            }
+          ],
+          "group": "9",
+          "part": 1,
+          "parts": 2,
+          "count": 2,
+          "removes": [],
+          "upserts": [
+            {
+              "key": "C",
+              "rank": 1,
+              "version": "103",
+              "data": {
+                "symbol": "C",
+                "bid": "101.50"
+              }
+            }
+          ],
+          "moves": [
+            [
+              "B",
+              0
+            ]
+          ]
+        },
+        {
+          "op": "QUERY_DIFF_BATCH",
+          "sid": "market",
+          "epoch": 3,
+          "dseq": "9",
+          "queryRevision": 4,
+          "fromRevision": 4,
+          "toRevision": 4,
+          "baseOffset": "100",
+          "cut": {
+            "topic": "book0",
+            "partition": "0",
+            "generation": "g1",
+            "offset": "103"
+          },
+          "sourceCut": [
+            {
+              "topic": "book0",
+              "partition": "0",
+              "generation": "g1",
+              "offset": "103"
+            }
+          ],
+          "group": "9",
+          "part": 0,
+          "parts": 2,
+          "count": 2,
+          "removes": [
+            {
+              "key": "A",
+              "reason": "WINDOW_EXIT",
+              "version": "103"
+            }
+          ],
+          "upserts": [],
+          "moves": []
+        }
+      ],
+      "expected": "invalidate",
+      "expectedVisibleKeys": [
+        "A",
+        "B"
+      ]
+    },
+    {
+      "id": "seq-gap",
+      "frames": [
+        {
+          "op": "QUERY_DIFF_BATCH",
+          "sid": "market",
+          "epoch": 3,
+          "dseq": "9",
+          "queryRevision": 4,
+          "fromRevision": 4,
+          "toRevision": 4,
+          "baseOffset": "100",
+          "cut": {
+            "topic": "book0",
+            "partition": "0",
+            "generation": "g1",
+            "offset": "103"
+          },
+          "sourceCut": [
+            {
+              "topic": "book0",
+              "partition": "0",
+              "generation": "g1",
+              "offset": "103"
+            }
+          ],
+          "group": "9",
+          "part": 0,
+          "parts": 2,
+          "count": 2,
+          "removes": [
+            {
+              "key": "A",
+              "reason": "WINDOW_EXIT",
+              "version": "103"
+            }
+          ],
+          "upserts": [],
+          "moves": []
+        },
+        {
+          "op": "QUERY_DIFF_BATCH",
+          "sid": "market",
+          "epoch": 3,
+          "dseq": "11",
+          "queryRevision": 4,
+          "fromRevision": 4,
+          "toRevision": 4,
+          "baseOffset": "100",
+          "cut": {
+            "topic": "book0",
+            "partition": "0",
+            "generation": "g1",
+            "offset": "103"
+          },
+          "sourceCut": [
+            {
+              "topic": "book0",
+              "partition": "0",
+              "generation": "g1",
+              "offset": "103"
+            }
+          ],
+          "group": "9",
+          "part": 1,
+          "parts": 2,
+          "count": 2,
+          "removes": [],
+          "upserts": [
+            {
+              "key": "C",
+              "rank": 1,
+              "version": "103",
+              "data": {
+                "symbol": "C",
+                "bid": "101.50"
+              }
+            }
+          ],
+          "moves": [
+            [
+              "B",
+              0
+            ]
+          ]
+        }
+      ],
+      "expected": "invalidate",
+      "expectedVisibleKeys": [
+        "A",
+        "B"
+      ]
+    },
+    {
+      "id": "bad-base",
+      "frames": [
+        {
+          "op": "QUERY_DIFF_BATCH",
+          "sid": "market",
+          "epoch": 3,
+          "dseq": "9",
+          "queryRevision": 4,
+          "fromRevision": 4,
+          "toRevision": 4,
+          "baseOffset": "100",
+          "cut": {
+            "topic": "book0",
+            "partition": "0",
+            "generation": "g1",
+            "offset": "103"
+          },
+          "sourceCut": [
+            {
+              "topic": "book0",
+              "partition": "0",
+              "generation": "g1",
+              "offset": "103"
+            }
+          ],
+          "group": "9",
+          "part": 0,
+          "parts": 2,
+          "count": 2,
+          "removes": [
+            {
+              "key": "A",
+              "reason": "WINDOW_EXIT",
+              "version": "103"
+            }
+          ],
+          "upserts": [],
+          "moves": []
+        },
+        {
+          "op": "QUERY_DIFF_BATCH",
+          "sid": "market",
+          "epoch": 3,
+          "dseq": "10",
+          "queryRevision": 4,
+          "fromRevision": 4,
+          "toRevision": 4,
+          "baseOffset": "99",
+          "cut": {
+            "topic": "book0",
+            "partition": "0",
+            "generation": "g1",
+            "offset": "103"
+          },
+          "sourceCut": [
+            {
+              "topic": "book0",
+              "partition": "0",
+              "generation": "g1",
+              "offset": "103"
+            }
+          ],
+          "group": "9",
+          "part": 1,
+          "parts": 2,
+          "count": 2,
+          "removes": [],
+          "upserts": [
+            {
+              "key": "C",
+              "rank": 1,
+              "version": "103",
+              "data": {
+                "symbol": "C",
+                "bid": "101.50"
+              }
+            }
+          ],
+          "moves": [
+            [
+              "B",
+              0
+            ]
+          ]
+        }
+      ],
+      "expected": "invalidate",
+      "expectedVisibleKeys": [
+        "A",
+        "B"
+      ]
+    },
+    {
+      "id": "rank-collision",
+      "frames": [
+        {
+          "op": "QUERY_DIFF_BATCH",
+          "sid": "market",
+          "epoch": 3,
+          "dseq": "9",
+          "queryRevision": 4,
+          "fromRevision": 4,
+          "toRevision": 4,
+          "baseOffset": "100",
+          "cut": {
+            "topic": "book0",
+            "partition": "0",
+            "generation": "g1",
+            "offset": "103"
+          },
+          "sourceCut": [
+            {
+              "topic": "book0",
+              "partition": "0",
+              "generation": "g1",
+              "offset": "103"
+            }
+          ],
+          "group": "9",
+          "part": 0,
+          "parts": 2,
+          "count": 2,
+          "removes": [
+            {
+              "key": "A",
+              "reason": "WINDOW_EXIT",
+              "version": "103"
+            }
+          ],
+          "upserts": [],
+          "moves": []
+        },
+        {
+          "op": "QUERY_DIFF_BATCH",
+          "sid": "market",
+          "epoch": 3,
+          "dseq": "10",
+          "queryRevision": 4,
+          "fromRevision": 4,
+          "toRevision": 4,
+          "baseOffset": "100",
+          "cut": {
+            "topic": "book0",
+            "partition": "0",
+            "generation": "g1",
+            "offset": "103"
+          },
+          "sourceCut": [
+            {
+              "topic": "book0",
+              "partition": "0",
+              "generation": "g1",
+              "offset": "103"
+            }
+          ],
+          "group": "9",
+          "part": 1,
+          "parts": 2,
+          "count": 2,
+          "removes": [],
+          "upserts": [
+            {
+              "key": "C",
+              "rank": 1,
+              "version": "103",
+              "data": {
+                "symbol": "C",
+                "bid": "101.50"
+              }
+            }
+          ],
+          "moves": [
+            [
+              "B",
+              1
+            ]
+          ]
+        }
+      ],
+      "expected": "invalidate",
+      "expectedVisibleKeys": [
+        "A",
+        "B"
+      ]
+    },
+    {
+      "id": "repeat-key",
+      "frames": [
+        {
+          "op": "QUERY_DIFF_BATCH",
+          "sid": "market",
+          "epoch": 3,
+          "dseq": "9",
+          "queryRevision": 4,
+          "fromRevision": 4,
+          "toRevision": 4,
+          "baseOffset": "100",
+          "cut": {
+            "topic": "book0",
+            "partition": "0",
+            "generation": "g1",
+            "offset": "103"
+          },
+          "sourceCut": [
+            {
+              "topic": "book0",
+              "partition": "0",
+              "generation": "g1",
+              "offset": "103"
+            }
+          ],
+          "group": "9",
+          "part": 0,
+          "parts": 2,
+          "count": 2,
+          "removes": [
+            {
+              "key": "A",
+              "reason": "WINDOW_EXIT",
+              "version": "103"
+            }
+          ],
+          "upserts": [],
+          "moves": []
+        },
+        {
+          "op": "QUERY_DIFF_BATCH",
+          "sid": "market",
+          "epoch": 3,
+          "dseq": "10",
+          "queryRevision": 4,
+          "fromRevision": 4,
+          "toRevision": 4,
+          "baseOffset": "100",
+          "cut": {
+            "topic": "book0",
+            "partition": "0",
+            "generation": "g1",
+            "offset": "103"
+          },
+          "sourceCut": [
+            {
+              "topic": "book0",
+              "partition": "0",
+              "generation": "g1",
+              "offset": "103"
+            }
+          ],
+          "group": "9",
+          "part": 1,
+          "parts": 2,
+          "count": 2,
+          "removes": [],
+          "upserts": [
+            {
+              "key": "C",
+              "rank": 1,
+              "version": "103",
+              "data": {
+                "symbol": "C",
+                "bid": "101.50"
+              }
+            }
+          ],
+          "moves": [
+            [
+              "A",
+              0
+            ]
+          ]
+        }
+      ],
+      "expected": "invalidate",
+      "expectedVisibleKeys": [
+        "A",
+        "B"
+      ]
+    },
+    {
+      "id": "absent-move",
+      "frames": [
+        {
+          "op": "QUERY_DIFF_BATCH",
+          "sid": "market",
+          "epoch": 3,
+          "dseq": "9",
+          "queryRevision": 4,
+          "fromRevision": 4,
+          "toRevision": 4,
+          "baseOffset": "100",
+          "cut": {
+            "topic": "book0",
+            "partition": "0",
+            "generation": "g1",
+            "offset": "103"
+          },
+          "sourceCut": [
+            {
+              "topic": "book0",
+              "partition": "0",
+              "generation": "g1",
+              "offset": "103"
+            }
+          ],
+          "group": "9",
+          "part": 0,
+          "parts": 2,
+          "count": 2,
+          "removes": [
+            {
+              "key": "A",
+              "reason": "WINDOW_EXIT",
+              "version": "103"
+            }
+          ],
+          "upserts": [],
+          "moves": []
+        },
+        {
+          "op": "QUERY_DIFF_BATCH",
+          "sid": "market",
+          "epoch": 3,
+          "dseq": "10",
+          "queryRevision": 4,
+          "fromRevision": 4,
+          "toRevision": 4,
+          "baseOffset": "100",
+          "cut": {
+            "topic": "book0",
+            "partition": "0",
+            "generation": "g1",
+            "offset": "103"
+          },
+          "sourceCut": [
+            {
+              "topic": "book0",
+              "partition": "0",
+              "generation": "g1",
+              "offset": "103"
+            }
+          ],
+          "group": "9",
+          "part": 1,
+          "parts": 2,
+          "count": 2,
+          "removes": [],
+          "upserts": [
+            {
+              "key": "C",
+              "rank": 1,
+              "version": "103",
+              "data": {
+                "symbol": "C",
+                "bid": "101.50"
+              }
+            }
+          ],
+          "moves": [
+            [
+              "D",
+              0
+            ]
+          ]
+        }
+      ],
+      "expected": "invalidate",
+      "expectedVisibleKeys": [
+        "A",
+        "B"
+      ]
+    },
+    {
+      "id": "mismatched-count",
+      "frames": [
+        {
+          "op": "QUERY_DIFF_BATCH",
+          "sid": "market",
+          "epoch": 3,
+          "dseq": "9",
+          "queryRevision": 4,
+          "fromRevision": 4,
+          "toRevision": 4,
+          "baseOffset": "100",
+          "cut": {
+            "topic": "book0",
+            "partition": "0",
+            "generation": "g1",
+            "offset": "103"
+          },
+          "sourceCut": [
+            {
+              "topic": "book0",
+              "partition": "0",
+              "generation": "g1",
+              "offset": "103"
+            }
+          ],
+          "group": "9",
+          "part": 0,
+          "parts": 2,
+          "count": 2,
+          "removes": [
+            {
+              "key": "A",
+              "reason": "WINDOW_EXIT",
+              "version": "103"
+            }
+          ],
+          "upserts": [],
+          "moves": []
+        },
+        {
+          "op": "QUERY_DIFF_BATCH",
+          "sid": "market",
+          "epoch": 3,
+          "dseq": "10",
+          "queryRevision": 4,
+          "fromRevision": 4,
+          "toRevision": 4,
+          "baseOffset": "100",
+          "cut": {
+            "topic": "book0",
+            "partition": "0",
+            "generation": "g1",
+            "offset": "103"
+          },
+          "sourceCut": [
+            {
+              "topic": "book0",
+              "partition": "0",
+              "generation": "g1",
+              "offset": "103"
+            }
+          ],
+          "group": "9",
+          "part": 1,
+          "parts": 2,
+          "count": 3,
+          "removes": [],
+          "upserts": [
+            {
+              "key": "C",
+              "rank": 1,
+              "version": "103",
+              "data": {
+                "symbol": "C",
+                "bid": "101.50"
+              }
+            }
+          ],
+          "moves": [
+            [
+              "B",
+              0
+            ]
+          ]
+        }
+      ],
+      "expected": "invalidate",
+      "expectedVisibleKeys": [
+        "A",
+        "B"
+      ]
+    },
+    {
+      "id": "different-group",
+      "frames": [
+        {
+          "op": "QUERY_DIFF_BATCH",
+          "sid": "market",
+          "epoch": 3,
+          "dseq": "9",
+          "queryRevision": 4,
+          "fromRevision": 4,
+          "toRevision": 4,
+          "baseOffset": "100",
+          "cut": {
+            "topic": "book0",
+            "partition": "0",
+            "generation": "g1",
+            "offset": "103"
+          },
+          "sourceCut": [
+            {
+              "topic": "book0",
+              "partition": "0",
+              "generation": "g1",
+              "offset": "103"
+            }
+          ],
+          "group": "9",
+          "part": 0,
+          "parts": 2,
+          "count": 2,
+          "removes": [
+            {
+              "key": "A",
+              "reason": "WINDOW_EXIT",
+              "version": "103"
+            }
+          ],
+          "upserts": [],
+          "moves": []
+        },
+        {
+          "op": "QUERY_DIFF_BATCH",
+          "sid": "market",
+          "epoch": 3,
+          "dseq": "10",
+          "queryRevision": 4,
+          "fromRevision": 4,
+          "toRevision": 4,
+          "baseOffset": "100",
+          "cut": {
+            "topic": "book0",
+            "partition": "0",
+            "generation": "g1",
+            "offset": "103"
+          },
+          "sourceCut": [
+            {
+              "topic": "book0",
+              "partition": "0",
+              "generation": "g1",
+              "offset": "103"
+            }
+          ],
+          "group": "10",
+          "part": 1,
+          "parts": 2,
+          "count": 2,
+          "removes": [],
+          "upserts": [
+            {
+              "key": "C",
+              "rank": 1,
+              "version": "103",
+              "data": {
+                "symbol": "C",
+                "bid": "101.50"
+              }
+            }
+          ],
+          "moves": [
+            [
+              "B",
+              0
+            ]
+          ]
+        }
+      ],
+      "expected": "invalidate",
+      "expectedVisibleKeys": [
+        "A",
+        "B"
+      ]
+    },
+    {
+      "id": "unexpected-revision",
+      "frames": [
+        {
+          "op": "QUERY_DIFF_BATCH",
+          "sid": "market",
+          "epoch": 3,
+          "dseq": "9",
+          "queryRevision": 4,
+          "fromRevision": 4,
+          "toRevision": 4,
+          "baseOffset": "100",
+          "cut": {
+            "topic": "book0",
+            "partition": "0",
+            "generation": "g1",
+            "offset": "103"
+          },
+          "sourceCut": [
+            {
+              "topic": "book0",
+              "partition": "0",
+              "generation": "g1",
+              "offset": "103"
+            }
+          ],
+          "group": "9",
+          "part": 0,
+          "parts": 2,
+          "count": 2,
+          "removes": [
+            {
+              "key": "A",
+              "reason": "WINDOW_EXIT",
+              "version": "103"
+            }
+          ],
+          "upserts": [],
+          "moves": []
+        },
+        {
+          "op": "QUERY_DIFF_BATCH",
+          "sid": "market",
+          "epoch": 3,
+          "dseq": "10",
+          "queryRevision": 5,
+          "fromRevision": 4,
+          "toRevision": 4,
+          "baseOffset": "100",
+          "cut": {
+            "topic": "book0",
+            "partition": "0",
+            "generation": "g1",
+            "offset": "103"
+          },
+          "sourceCut": [
+            {
+              "topic": "book0",
+              "partition": "0",
+              "generation": "g1",
+              "offset": "103"
+            }
+          ],
+          "group": "9",
+          "part": 1,
+          "parts": 2,
+          "count": 2,
+          "removes": [],
+          "upserts": [
+            {
+              "key": "C",
+              "rank": 1,
+              "version": "103",
+              "data": {
+                "symbol": "C",
+                "bid": "101.50"
+              }
+            }
+          ],
+          "moves": [
+            [
+              "B",
+              0
+            ]
+          ]
+        }
+      ],
+      "expected": "invalidate",
+      "expectedVisibleKeys": [
+        "A",
+        "B"
+      ]
+    },
+    {
+      "id": "different-target",
+      "frames": [
+        {
+          "op": "QUERY_DIFF_BATCH",
+          "sid": "market",
+          "epoch": 3,
+          "dseq": "9",
+          "queryRevision": 4,
+          "fromRevision": 4,
+          "toRevision": 4,
+          "baseOffset": "100",
+          "cut": {
+            "topic": "book0",
+            "partition": "0",
+            "generation": "g1",
+            "offset": "103"
+          },
+          "sourceCut": [
+            {
+              "topic": "book0",
+              "partition": "0",
+              "generation": "g1",
+              "offset": "103"
+            }
+          ],
+          "group": "9",
+          "part": 0,
+          "parts": 2,
+          "count": 2,
+          "removes": [
+            {
+              "key": "A",
+              "reason": "WINDOW_EXIT",
+              "version": "103"
+            }
+          ],
+          "upserts": [],
+          "moves": []
+        },
+        {
+          "op": "QUERY_DIFF_BATCH",
+          "sid": "market",
+          "epoch": 3,
+          "dseq": "10",
+          "queryRevision": 4,
+          "fromRevision": 4,
+          "toRevision": 4,
+          "baseOffset": "100",
+          "cut": {
+            "topic": "book0",
+            "partition": "0",
+            "generation": "g1",
+            "offset": "104"
+          },
+          "sourceCut": [
+            {
+              "topic": "book0",
+              "partition": "0",
+              "generation": "g1",
+              "offset": "103"
+            }
+          ],
+          "group": "9",
+          "part": 1,
+          "parts": 2,
+          "count": 2,
+          "removes": [],
+          "upserts": [
+            {
+              "key": "C",
+              "rank": 1,
+              "version": "103",
+              "data": {
+                "symbol": "C",
+                "bid": "101.50"
+              }
+            }
+          ],
+          "moves": [
+            [
+              "B",
+              0
+            ]
+          ]
+        }
+      ],
+      "expected": "invalidate",
+      "expectedVisibleKeys": [
+        "A",
+        "B"
+      ]
+    },
+    {
+      "id": "mixed-generation",
+      "frames": [
+        {
+          "op": "QUERY_DIFF_BATCH",
+          "sid": "market",
+          "epoch": 3,
+          "dseq": "9",
+          "queryRevision": 4,
+          "fromRevision": 4,
+          "toRevision": 4,
+          "baseOffset": "100",
+          "cut": {
+            "topic": "book0",
+            "partition": "0",
+            "generation": "g2",
+            "offset": "103"
+          },
+          "sourceCut": [
+            {
+              "topic": "book0",
+              "partition": "0",
+              "generation": "g2",
+              "offset": "103"
+            }
+          ],
+          "group": "9",
+          "part": 0,
+          "parts": 1,
+          "count": 2,
+          "removes": [
+            {
+              "key": "A",
+              "reason": "WINDOW_EXIT",
+              "version": "103"
+            }
+          ],
+          "upserts": [
+            {
+              "key": "C",
+              "rank": 1,
+              "version": "103",
+              "data": {
+                "symbol": "C",
+                "bid": "101.50"
+              }
+            }
+          ],
+          "moves": [
+            [
+              "B",
+              0
+            ]
+          ]
+        }
+      ],
+      "expected": "invalidate",
+      "expectedVisibleKeys": [
+        "A",
+        "B"
+      ]
+    }
+  ]
+}

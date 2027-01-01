@@ -986,6 +986,23 @@
         },
         "checkpoint": {
           "$ref": "#/$defs/position"
+        },
+        "delivery": {
+          "enum": [
+            "exact",
+            "latest"
+          ]
+        },
+        "scope": {
+          "const": "replaceable_state"
+        },
+        "periodMs": {
+          "enum": [
+            50,
+            100,
+            250,
+            500
+          ]
         }
       },
       "required": [

@@ -1,0 +1,95 @@
+rank,phase,title,requires,guide,status
+1,F00,Pin the baseline and reconcile drift,,phases/F00.md,PASSED
+2,F01,Workspace and versioned contracts,F00,phases/F01.md,PASSED
+3,F02,Durable inbox and checkpoint store,F01,phases/F02.md,PASSED
+4,F03,Strict VOLTS writer,F01,phases/F03.md,PASSED
+5,F04,Lossless VOLTS reader and snapshot cuts,F01,phases/F04.md,PASSED
+6,F05,Codec and schema pipeline,F01,phases/F05.md,TODO
+7,F06,Bounded runtime and ownership,F02 F03 F04 F05,phases/F06.md,TODO
+8,F07,"Operations API, isolation and secure defaults",F06,phases/F07.md,TODO
+9,F08,Reference bridge and release test harness,F07,phases/F08.md,TODO
+10,F09,Columnar data and bulk transfer,F08,phases/F09.md,TODO
+11,F10,External worker protocol and JVM kit,F08,phases/F10.md,TODO
+12,F11,Connections console and operator CLI,F08,phases/F11.md,TODO
+13,A01A,Apache Kafka · Contract and provider lab,F10,adapters/A01_kafka.md,TODO
+14,A01B,Apache Kafka · Data path and recovery,A01A,adapters/A01_kafka.md,TODO
+15,A01C,Apache Kafka · Failure and performance qualification,A01B,adapters/A01_kafka.md,TODO
+16,A01D,Apache Kafka · Distribution and rollback,A01C,adapters/A01_kafka.md,TODO
+17,A02A,Aeron and SBE · Contract and provider lab,F10,adapters/A02_aeron.md,BLOCKED
+18,A02B,Aeron and SBE · Data path and recovery,A02A,adapters/A02_aeron.md,BLOCKED
+19,A02C,Aeron and SBE · Failure and performance qualification,A02B,adapters/A02_aeron.md,BLOCKED
+20,A02D,Aeron and SBE · Distribution and rollback,A02C,adapters/A02_aeron.md,BLOCKED
+21,A11A,REST and webhooks · Contract and provider lab,F08,adapters/A11_http.md,TODO
+22,A11B,REST and webhooks · Data path and recovery,A11A,adapters/A11_http.md,TODO
+23,A11C,REST and webhooks · Failure and performance qualification,A11B,adapters/A11_http.md,TODO
+24,A11D,REST and webhooks · Distribution and rollback,A11C,adapters/A11_http.md,TODO
+25,F12,Reference distribution and operator drill,F09 F10 F11 A01D A02D A11D,phases/F12.md,TODO
+26,A03A,Apache Flink · Contract and provider lab,F10 A01D,adapters/A03_flink.md,TODO
+27,A03B,Apache Flink · Data path and recovery,A03A,adapters/A03_flink.md,TODO
+28,A03C,Apache Flink · Failure and performance qualification,A03B,adapters/A03_flink.md,TODO
+29,A03D,Apache Flink · Distribution and rollback,A03C,adapters/A03_flink.md,TODO
+30,A04A,PostgreSQL CDC via Debezium · Contract and provider lab,A01D,adapters/A04_postgres-cdc.md,TODO
+31,A04B,PostgreSQL CDC via Debezium · Data path and recovery,A04A,adapters/A04_postgres-cdc.md,TODO
+32,A04C,PostgreSQL CDC via Debezium · Failure and performance qualification,A04B,adapters/A04_postgres-cdc.md,TODO
+33,A04D,PostgreSQL CDC via Debezium · Distribution and rollback,A04C,adapters/A04_postgres-cdc.md,TODO
+34,A05A,FIX drop copy · Contract and provider lab,F10,adapters/A05_fix.md,TODO
+35,A05B,FIX drop copy · Data path and recovery,A05A,adapters/A05_fix.md,TODO
+36,A05C,FIX drop copy · Failure and performance qualification,A05B,adapters/A05_fix.md,TODO
+37,A05D,FIX drop copy · Distribution and rollback,A05C,adapters/A05_fix.md,TODO
+38,A06A,ClickHouse · Contract and provider lab,F09,adapters/A06_clickhouse.md,TODO
+39,A06B,ClickHouse · Data path and recovery,A06A,adapters/A06_clickhouse.md,TODO
+40,A06C,ClickHouse · Failure and performance qualification,A06B,adapters/A06_clickhouse.md,TODO
+41,A06D,ClickHouse · Distribution and rollback,A06C,adapters/A06_clickhouse.md,TODO
+42,A09A,Apache Arrow Flight · Contract and provider lab,F09,adapters/A09_flight.md,TODO
+43,A09B,Apache Arrow Flight · Data path and recovery,A09A,adapters/A09_flight.md,TODO
+44,A09C,Apache Arrow Flight · Failure and performance qualification,A09B,adapters/A09_flight.md,TODO
+45,A09D,Apache Arrow Flight · Distribution and rollback,A09C,adapters/A09_flight.md,TODO
+46,A10A,Parquet and Amazon S3 · Contract and provider lab,F09,adapters/A10_parquet-s3.md,TODO
+47,A10B,Parquet and Amazon S3 · Data path and recovery,A10A,adapters/A10_parquet-s3.md,TODO
+48,A10C,Parquet and Amazon S3 · Failure and performance qualification,A10B,adapters/A10_parquet-s3.md,TODO
+49,A10D,Parquet and Amazon S3 · Distribution and rollback,A10C,adapters/A10_parquet-s3.md,TODO
+50,A07A,Redis and Redis Streams · Contract and provider lab,F08,adapters/A07_redis.md,TODO
+51,A07B,Redis and Redis Streams · Data path and recovery,A07A,adapters/A07_redis.md,TODO
+52,A07C,Redis and Redis Streams · Failure and performance qualification,A07B,adapters/A07_redis.md,TODO
+53,A07D,Redis and Redis Streams · Distribution and rollback,A07C,adapters/A07_redis.md,TODO
+54,A08A,NATS and JetStream · Contract and provider lab,F08,adapters/A08_nats.md,TODO
+55,A08B,NATS and JetStream · Data path and recovery,A08A,adapters/A08_nats.md,TODO
+56,A08C,NATS and JetStream · Failure and performance qualification,A08B,adapters/A08_nats.md,TODO
+57,A08D,NATS and JetStream · Distribution and rollback,A08C,adapters/A08_nats.md,TODO
+58,A12A,MQTT · Contract and provider lab,F08,adapters/A12_mqtt.md,TODO
+59,A12B,MQTT · Data path and recovery,A12A,adapters/A12_mqtt.md,TODO
+60,A12C,MQTT · Failure and performance qualification,A12B,adapters/A12_mqtt.md,TODO
+61,A12D,MQTT · Distribution and rollback,A12C,adapters/A12_mqtt.md,TODO
+62,A13A,RabbitMQ and AMQP · Contract and provider lab,F10,adapters/A13_rabbitmq.md,TODO
+63,A13B,RabbitMQ and AMQP · Data path and recovery,A13A,adapters/A13_rabbitmq.md,TODO
+64,A13C,RabbitMQ and AMQP · Failure and performance qualification,A13B,adapters/A13_rabbitmq.md,TODO
+65,A13D,RabbitMQ and AMQP · Distribution and rollback,A13C,adapters/A13_rabbitmq.md,TODO
+66,A18A,QuestDB · Contract and provider lab,F08,adapters/A18_questdb.md,TODO
+67,A18B,QuestDB · Data path and recovery,A18A,adapters/A18_questdb.md,TODO
+68,A18C,QuestDB · Failure and performance qualification,A18B,adapters/A18_questdb.md,TODO
+69,A18D,QuestDB · Distribution and rollback,A18C,adapters/A18_questdb.md,TODO
+70,A14A,kdb+ and q IPC · Contract and provider lab,F09 F10,adapters/A14_kdb.md,TODO
+71,A14B,kdb+ and q IPC · Data path and recovery,A14A,adapters/A14_kdb.md,TODO
+72,A14C,kdb+ and q IPC · Failure and performance qualification,A14B,adapters/A14_kdb.md,TODO
+73,A14D,kdb+ and q IPC · Distribution and rollback,A14C,adapters/A14_kdb.md,TODO
+74,A15A,AWS Kinesis Data Streams · Contract and provider lab,F10,adapters/A15_kinesis.md,TODO
+75,A15B,AWS Kinesis Data Streams · Data path and recovery,A15A,adapters/A15_kinesis.md,TODO
+76,A15C,AWS Kinesis Data Streams · Failure and performance qualification,A15B,adapters/A15_kinesis.md,TODO
+77,A15D,AWS Kinesis Data Streams · Distribution and rollback,A15C,adapters/A15_kinesis.md,TODO
+78,A16A,Azure Event Hubs · Contract and provider lab,F10,adapters/A16_eventhubs.md,TODO
+79,A16B,Azure Event Hubs · Data path and recovery,A16A,adapters/A16_eventhubs.md,TODO
+80,A16C,Azure Event Hubs · Failure and performance qualification,A16B,adapters/A16_eventhubs.md,TODO
+81,A16D,Azure Event Hubs · Distribution and rollback,A16C,adapters/A16_eventhubs.md,TODO
+82,A17A,Snowflake · Contract and provider lab,A10D F10,adapters/A17_snowflake.md,TODO
+83,A17B,Snowflake · Data path and recovery,A17A,adapters/A17_snowflake.md,TODO
+84,A17C,Snowflake · Failure and performance qualification,A17B,adapters/A17_snowflake.md,TODO
+85,A17D,Snowflake · Distribution and rollback,A17C,adapters/A17_snowflake.md,TODO
+86,A19A,Solace PubSub+ · Contract and provider lab,F10,adapters/A19_solace.md,TODO
+87,A19B,Solace PubSub+ · Data path and recovery,A19A,adapters/A19_solace.md,TODO
+88,A19C,Solace PubSub+ · Failure and performance qualification,A19B,adapters/A19_solace.md,TODO
+89,A19D,Solace PubSub+ · Distribution and rollback,A19C,adapters/A19_solace.md,TODO
+90,A20A,IBM MQ · Contract and provider lab,F10,adapters/A20_ibmmq.md,TODO
+91,A20B,IBM MQ · Data path and recovery,A20A,adapters/A20_ibmmq.md,TODO
+92,A20C,IBM MQ · Failure and performance qualification,A20B,adapters/A20_ibmmq.md,TODO
+93,A20D,IBM MQ · Distribution and rollback,A20C,adapters/A20_ibmmq.md,TODO
+94,F13,Full portfolio qualification and handoff,F12 A03D A04D A05D A06D A07D A08D A09D A10D A12D A13D A14D A15D A16D A17D A18D A19D A20D,phases/F13.md,TODO

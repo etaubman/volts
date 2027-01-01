@@ -30,6 +30,7 @@ The generator replaces only the marked example sections. Deep links use `#exampl
 - Update the [chapter index](../website/llms.txt) and [full guide](../website/llms-full.txt) in the same change. **Use with AI** copies the local Markdown file. Its shareable URL and starter prompt point to the public site.
 - Keep scripts, images and fonts local. The repository guide has no visitor tracking. A public deployment overlay may inject extra CSS, a source link and a privacy-oriented analytics script. Document those files in the deployment manifest. The overlay is not required to read the guide. Navigation also remembers collapsed groups. Keep the guide independent of a running broker.
 - Generation pipeline: `node scripts/generate-api-docs.mjs`, `node scripts/verify-api-examples.mjs`, `node scripts/render-docs-pages.mjs`, `node scripts/rewrite-docs.mjs`, `node scripts/sync-examples.mjs`. Check mode must not change tracked files. Do not hand-edit generated HTML.
+- Roadmap status lives in [website/data/roadmap.json](../website/data/roadmap.json). `rewrite-docs.mjs` renders the Roadmap page and `ROADMAP.md` from that file. After a status change, run `node scripts/check-roadmap.mjs`.
 
 ## Update benchmarks and diagrams
 
@@ -53,6 +54,7 @@ node scripts/check-guide-claims.mjs
 node scripts/check-duplicate-json.mjs
 node scripts/check-guide-revisions.mjs
 node scripts/check-guide-generation.mjs
+node scripts/check-roadmap.mjs
 node scripts/check-guide-audit-p2.mjs
 node scripts/test-website.mjs
 cargo build --locked -p volts-broker --bin volts-broker -p volts-cli --bin volts-cli

@@ -67,4 +67,5 @@ rcgen = { version = "=0.13.2", default-features = false, features = ["ring", "pe
 
 [dev-dependencies]
 tempfile = "3.14"
+tokio = { version = "=1.43.0", features = ["test-util"] }
 volts-client = { path = "../volts-client" }
