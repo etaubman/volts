@@ -3020,6 +3020,29 @@ mod wal_sync_safety {
     }
 
     #[test]
+    fn failed_idle_sync_claim_retains_retired_segments_for_retry() {
+        let dir = TempDir::new().unwrap();
+        let mut wal = open_bg(dir.path(), 256);
+        rotate_once(&mut wal);
+        assert!(
+            wal.test_retired_segment_count() >= 1,
+            "rotation should leave a retired segment"
+        );
+        wal.test_set_active_file_try_clone_failures(1);
+        let idle = Duration::ZERO;
+        assert!(matches!(wal.take_idle_sync(idle), Err(JournalError::Io(_))));
+        let retired_after_fail = wal.test_retired_segment_count();
+        assert!(retired_after_fail >= 1);
+        assert!(!wal.sync_stats().in_flight);
+        wal.test_set_active_file_try_clone_failures(0);
+        let job = wal.take_idle_sync(idle).unwrap().expect("retry claim");
+        assert!(job.files.len() > retired_after_fail);
+        job.run().unwrap();
+        wal.complete_sync(job.through, Ok(()));
+        assert_eq!(wal.sync_stats().synced_through, 40);
+    }
+
+    #[test]
     fn failed_compaction_barrier_cannot_discard_unsynced_retired_files() {
         use crate::faults::{arm, consumed, Action};
         let dir = TempDir::new().unwrap();
@@ -3045,29 +3068,6 @@ mod wal_sync_safety {
         assert!(wal.take_idle_sync(Duration::ZERO).is_err());
         assert!(wal.compact_through(2).is_err());
         assert_eq!(sorted_segments(dir.path()).unwrap(), before);
-    }
-
-    #[test]
-    fn failed_idle_sync_claim_retains_retired_segments_for_retry() {
-        let dir = TempDir::new().unwrap();
-        let mut wal = open_bg(dir.path(), 256);
-        rotate_once(&mut wal);
-        assert!(
-            wal.test_retired_segment_count() >= 1,
-            "rotation should leave a retired segment"
-        );
-        wal.test_set_active_file_try_clone_failures(1);
-        let idle = Duration::ZERO;
-        assert!(matches!(wal.take_idle_sync(idle), Err(JournalError::Io(_))));
-        let retired_after_fail = wal.test_retired_segment_count();
-        assert!(retired_after_fail >= 1);
-        assert!(!wal.sync_stats().in_flight);
-        wal.test_set_active_file_try_clone_failures(0);
-        let job = wal.take_idle_sync(idle).unwrap().expect("retry claim");
-        assert!(job.files.len() > retired_after_fail);
-        job.run().unwrap();
-        wal.complete_sync(job.through, Ok(()));
-        assert_eq!(wal.sync_stats().synced_through, 40);
     }
 
     #[test]
