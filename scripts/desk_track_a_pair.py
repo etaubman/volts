@@ -184,7 +184,13 @@ async def arm(args, enabled):
             finally:
                 if proc.poll() is None:
                     proc.terminate()
-                proc.wait(timeout=10)
+                try:
+                    proc.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    # Only the disposable child, after measurement and diagnostics.
+                    proc.kill()
+                    proc.wait()
+                    print("broker teardown exceeded 10s, reaped child", file=sys.stderr)
 
 
 async def main():
