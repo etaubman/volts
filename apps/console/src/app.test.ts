@@ -24,6 +24,11 @@ class Peer extends EventTarget {
   send(text: string) {
     const frame = JSON.parse(text);
     this.sent.push(frame);
+    if (frame.op === "DESCRIBE_TOPIC") return;
+    if (frame.client === "console-schema") {
+      this.receive({ op: "WELCOME", rid: frame.rid, version: 1, extensions: { dx_read_v1: { version: 1 } } });
+      return;
+    }
     const op = { HELLO: "WELCOME", PUBLISH: "ACK", UNSUBSCRIBE: "ACK", SUBSCRIBE: "ACCEPTED" }[String(frame.op)];
     this.receive({ rid: frame.rid, sid: frame.sid, op, version: 1, epoch: 1 });
   }
@@ -187,6 +192,167 @@ describe("Operations Console", () => {
     await tick();
     expect(text("#live-indicator")).toBe("STALE");
     expect(text("#sow-live-badge")).toBe("STALE");
+  });
+
+  it("selects same-millisecond versions, survives eviction and clears pins on denial", async () => {
+    const peer = await start();
+    const send = (op: string, extra = {}) => peer.receive({ op, sid: "console-1", epoch: 1, ...extra });
+    send("SNAPSHOT_BEGIN");
+    send("SNAPSHOT_END");
+    for (const filled of ["101", "102", "103"]) {
+      send("UPSERT", { key: "order", offset: filled, data: { filled, desk: "unchanged" } });
+    }
+    await tick();
+    const rows = Array.from(document.querySelectorAll<HTMLTableRowElement>("#tape tr")).filter(row => row.textContent?.includes("UPSERT"));
+    expect(new Set(rows.map(row => row.dataset.key)).size).toBe(3);
+    for (const row of rows) {
+      row.click();
+      expect(text("#inspector-body")).toContain(row.textContent!.match(/10[123]/)![0]);
+    }
+    rows.find(row => row.textContent?.includes("101"))!.click();
+    el("#order-pin").click();
+    el("#live-pause-toggle").click();
+    for (let i = 0; i < 405; i++) send("UPSERT", { key: "other", offset: String(i+104), data: {} });
+    el("#order-compare").click();
+    expect(text("#inspector-body")).toContain("Position 101");
+    expect(text("#inspector-body")).toContain("Position 508");
+    expect(text("#inspector-body")).toContain("103");
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    el("#order-copy").click();
+    expect(writeText.mock.calls[0][0]).not.toContain("unchanged");
+    send("REMOVE", { key: "order", offset: "509", reason: "FILTER_EXIT" });
+    el("#order-compare").click();
+    expect(text("#inspector-body")).toContain("Filter exit");
+    el("#live-pause-toggle").click();
+    el("#filter-preview").click();
+    peer.receive({ op: "ERROR", code: "NOT_ENTITLED", rid: "console-2" });
+    expect(el("#order-tools").hidden).toBe(false);
+    peer.receive({ op: "ERROR", code: "POLICY_CHANGED" });
+    await tick();
+    expect(el("#order-tools").hidden).toBe(true);
+    expect(text("#inspector-body")).not.toContain("101");
+    expect(text("#sow-grid")).not.toContain("other");
+  });
+
+  it("pins the painted grid version by keyboard, follows again and clears on reconnect", async () => {
+    const peer = await start();
+    const send = (op: string, extra = {}) => peer.receive({ op, sid: "console-1", epoch: 1, ...extra });
+    send("SNAPSHOT_BEGIN", { cut: { 0: "51" } });
+    send("ROWS", { rows: [{ key: "order", data: { filled: "4" } }] });
+    send("SNAPSHOT_END");
+    await tick();
+    send("UPSERT", { key: "order", offset: "52", data: { filled: "5" } });
+    key("#sow-grid tbody", "Home");
+    key("#sow-grid tbody", "Enter");
+    el("#order-pin").click();
+    el("#order-compare").click();
+    expect(text("#inspector-body")).toContain("Position 51");
+    expect(text("#inspector-body")).toContain("Position 52");
+    el("#order-follow").click();
+    send("UPSERT", { key: "next", offset: "53", data: {} });
+    await tick();
+    expect(text("#inspector-body")).toContain("next");
+    el("#sow-grid tbody tr").click();
+    el("#order-pin").click();
+    peer.close();
+    await tick();
+    expect(el("#order-tools").hidden).toBe(true);
+    expect(text("#inspector-body")).toBe("");
+  });
+
+  it("copies a local check and clears the report on recipe changes", async () => {
+    const peer = await start();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    input("#recipe-language", "java", "change");
+    input("#recipe-task", "snapshot", "change");
+    el("#recipe-copy").click();
+    expect(writeText).toHaveBeenCalledWith("./examples/run --check --json java snapshot");
+    input("#recipe-report", "<bad>");
+    expect(text("#recipe-result")).toContain("complete");
+    input("#recipe-task", "publish", "change");
+    expect(text("#recipe-result")).toContain("Waiting");
+    expect(peer.sent).toHaveLength(2);
+  });
+
+  it("builds shell commands only from the complete working subscription", async () => {
+    const peer = await start();
+    const command = el<HTMLTextAreaElement>("#watch-command");
+    expect(command.value).toBe("");
+    peer.receive({ op: "SNAPSHOT_BEGIN", sid: "console-1", epoch: 1 });
+    peer.receive({ op: "SNAPSHOT_END", sid: "console-1", epoch: 1 });
+    input("#filter-expr", "draft");
+    input("#watch-mode", "follow", "change");
+    expect(command.value).toContain("td.orders");
+    expect(command.value).toContain("WORKING");
+    expect(command.value).not.toContain("draft");
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    el("#watch-copy").click();
+    expect(writeText).toHaveBeenCalledWith(command.value);
+    peer.close();
+    await tick();
+    expect(command.value).toBe("");
+  });
+
+  it("revokes generated files when schema inputs change or fail validation", async () => {
+    await start();
+    el("#schema-review").click();
+    await vi.waitFor(() => expect(el("#schema-output").hidden).toBe(false));
+    expect(text("#schema-current")).toContain("$.fields.venue");
+    expect(text("#schema-proposed")).toContain("Compatible");
+    expect(el("#schema-rust").hasAttribute("href")).toBe(true);
+    input("#schema-target", "{}");
+    expect(el("#schema-output").hidden).toBe(true);
+    expect(el("#schema-ts").hasAttribute("href")).toBe(false);
+    el("#schema-review").click();
+    expect(text("#schema-status")).toContain("$.manifestVersion");
+  });
+
+  it("previews symbol changes without nesting old watchlists or publishing partial rows", async () => {
+    const peer = await start();
+    const complete = (sid: string) => {
+      peer.receive({ op: "SNAPSHOT_BEGIN", sid, epoch: 1 });
+      peer.receive({ op: "SNAPSHOT_END", sid, epoch: 1 });
+    };
+    complete("console-1");
+    input("#watch-symbols", "A, B");
+    el("#filter-preview").click();
+    expect(peer.sent.at(-1)?.where).toBe("(/status = 'WORKING') AND /symbol IN ('A', 'B')");
+    complete("console-2");
+    el("#filter-apply").click();
+    input("#watch-symbols", "B, C");
+    el("#filter-preview").click();
+    expect(peer.sent.at(-1)?.where).toBe("(/status = 'WORKING') AND /symbol IN ('B', 'C')");
+    el("#filter-cancel").click();
+    expect(el<HTMLInputElement>("#watch-symbols").value).toBe("A, B");
+    const count = peer.sent.length;
+    input("#watch-symbols", "A,A");
+    el("#filter-preview").click();
+    expect(peer.sent).toHaveLength(count);
+    expect(text("#subscription-notice")).toContain("Duplicate");
+  });
+
+  it("uses an opt-in read session and fences obsolete topic descriptions", async () => {
+    const peer = await start();
+    peer.receive({ op: "SNAPSHOT_BEGIN", sid: "console-1", epoch: 1 });
+    peer.receive({ op: "SNAPSHOT_END", sid: "console-1", epoch: 1 });
+    expect(sockets).toHaveLength(1);
+    el("#schema-inspect").click();
+    await tick();
+    const reader = sockets[1];
+    expect(reader.sent.at(-1)).toMatchObject({ op: "DESCRIBE_TOPIC", topic: "td.orders" });
+    reader.receive({ op: "TOPIC_DESCRIPTION", topic: "td.orders", rid: "schema-read", cut: { offset: "88" } });
+    await tick();
+    expect(text("#schema-observed")).toContain("88");
+    expect(reader.readyState).toBe(3);
+    el("#schema-inspect").click();
+    await tick();
+    input("#topic-select", "orders", "change");
+    sockets[2].receive({ op: "TOPIC_DESCRIPTION", topic: "td.orders", rid: "schema-read", cut: { offset: "99" } });
+    await tick();
+    expect(text("#schema-observed")).toBe("No live topic");
   });
 
   it("ignores messages and delayed closes from replaced sessions and reconnects on a real close", async () => {
@@ -393,7 +559,8 @@ describe("Operations Console", () => {
     expect(peer.sent.at(-1)).toMatchObject({ where: "/status = 'NEW'" });
     input("#sow-grid-search", "nonexistent");
     el('[data-console-action="reset-sow-filter"]').click();
-    expect(peer.sent.at(-1)).toMatchObject({ where: "" });
+    expect(peer.sent.at(-1)).toMatchObject({ op: "SUBSCRIBE" });
+    expect(peer.sent.at(-1)).not.toHaveProperty("where");
     expect(el<HTMLInputElement>("#sow-grid-search").value).toBe("");
   });
 
@@ -484,3 +651,27 @@ describe("Operations Console", () => {
 function key(selector: string, key: string, options: KeyboardEventInit = {}) {
   el(selector).dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, ...options }));
 }
+
+it("Q21-03 keeps the book current and discloses lost arrivals on final resume", async () => {
+  const peer = await start();
+  const send = (op: string, fields = {}) => peer.receive({ sid: "console-1", epoch: 1, op, ...fields });
+  send("SNAPSHOT_BEGIN");
+  send("SNAPSHOT_END");
+  input("#stream-filter", "FROZEN-KEY");
+  send("UPSERT", { key: "FROZEN-KEY", data: {} });
+  await tick();
+  el("#tape-pause").click();
+  for (let i = 1; i <= 403; i++) {
+    send("UPSERT", { key: "book", offset: String(i), version: String(i), data: { filled: i } });
+  }
+  await tick();
+  expect(text("#live-tape-badge")).toBe("PAUSED");
+  expect(text("#tape")).toContain("FROZEN-KEY");
+  expect(text("#sow-grid")).toContain("403");
+  el("#live-pause-toggle").click();
+  el("#tape-resume").click();
+  expect(text("#live-tape-badge")).toBe("PAUSED");
+  el("#live-pause-toggle").click();
+  expect(text("#panel-live")).toContain("Tape truncated · 3 missed");
+  expect(document.querySelector("#tape tr[data-key]")).toBeNull();
+});
