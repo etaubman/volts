@@ -457,6 +457,13 @@ async fn admin_process_restart_and_redaction() {
     let path = dir.join("config.json");
     std::fs::write(&path, config.to_string()).unwrap();
     let binary = env!("CARGO_BIN_EXE_connect-admin");
+    let missing = Process::new(binary)
+        .arg("validate")
+        .arg(dir.join(secret))
+        .output()
+        .unwrap();
+    assert_eq!(missing.status.code(), Some(2));
+    assert!(!String::from_utf8_lossy(&missing.stderr).contains("CANARY"));
     let mut results = Vec::new();
     for _ in 0..2 {
         let mut child = Process::new(binary)
@@ -525,4 +532,56 @@ fn deny_unlisted_routes_and_invalid_worker_bounds() {
     let mut config = ControlConfig::default();
     config.worker_cpu.insert("jvm".into(), 0);
     assert!(ControlPlane::new(config).is_err());
+}
+
+#[test]
+fn resume_cannot_bypass_recovery_or_reconciliation_after_restart() {
+    for state in [ReadyState::Blocked, ReadyState::Recovering] {
+        let path = std::env::temp_dir().join(format!("f07-{state:?}-{}.db", std::process::id()));
+        let mut plane = plane_with_mutations();
+        plane.open_journal(&path).unwrap();
+        if state == ReadyState::Blocked {
+            plane.mark_blocked("orders").unwrap();
+        } else {
+            plane.mark_recovering("orders").unwrap();
+        }
+        let resume = |revision| {
+            command(
+                "resume",
+                Role::Operator,
+                revision,
+                Action::Resume {
+                    route_id: "orders".into(),
+                },
+            )
+        };
+        assert!(plane.apply(resume(1)).is_err());
+        assert_eq!(plane.readyz(), state);
+        assert_eq!(plane.revision(), 1);
+        assert!(plane.audit().is_empty());
+        for rev in 1..=2 {
+            plane
+                .apply(command(
+                    &format!("pause-{rev}"),
+                    Role::Operator,
+                    rev,
+                    Action::Pause {
+                        route_id: "orders".into(),
+                    },
+                ))
+                .unwrap();
+        }
+        drop(plane);
+        let mut plane = plane_with_mutations();
+        plane.open_journal(&path).unwrap();
+        assert_eq!(plane.readyz(), ReadyState::Paused);
+        let result = plane.apply(resume(3)).unwrap();
+        assert_eq!(plane.readyz(), state);
+        drop(plane);
+        let mut plane = plane_with_mutations();
+        plane.open_journal(&path).unwrap();
+        assert_eq!(plane.apply(resume(3)).unwrap(), result);
+        assert_eq!(plane.readyz(), state);
+        assert_eq!(plane.audit().len(), 3);
+    }
 }

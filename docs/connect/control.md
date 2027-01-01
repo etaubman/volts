@@ -69,6 +69,11 @@ and `reload-tls` with `"secret":"secret://admin"`. Rotation selects a loaded
 reference. TLS reload reads the certificate and key again for new connections.
 A failed reload leaves the running certificate unchanged.
 
+Resume applies only to paused routes. It restores the state from before
+the pause, including blocked or recovering, even after repeated pauses
+and a supervisor restart. A legacy pause with no saved state resumes in
+recovery. Resolve the underlying fault before expecting readiness.
+
 After a lost response, retry the same command with the original principal,
 body and revision. A conflicting ID returns 409. A stale new command returns
 412. The SQLite journal commits a single audit and status record before
