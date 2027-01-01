@@ -1,6 +1,6 @@
 # P01 opt-in behavior and observability
 
-Default decisions are in [ADR 0007](../decisions/0007-desk-performance-defaults.md). Every new switch is off. `--multi-topic-publish` still advertises `dx_multi_topic_publish_v1` when enabled. P10 withholds `dx_view_batch_v1` until the batch sender and a real client agree. This revision does not emit new data frames.
+Default decisions are in [ADR 0007](../decisions/0007-desk-performance-defaults.md). Every new switch is off. This revision does not advertise a new Desk Performance capability, even when its switch is on. A capability is advertised only after that mode is implemented and passing its acceptance tests. This revision does not emit new data frames. P10 withholds `dx_view_batch_v1` until the batch sender and a real client agree.
 
 ## Flag validation
 
@@ -16,19 +16,19 @@ Startup rejects `--dx-view-batches` or `--dx-share-plans` without `--dx-commit-w
 
 ## Negotiation matrix
 
-Declared capability is separate from per-request activation.
+Declared capability is separate from per-request activation. In this revision no new Desk Performance capability is declared.
 
 | HELLO | WELCOME |
 | --- | --- |
 | no offer | no `extensions` object |
 | new capability without `dx_extensions_v1` | no `extensions` object; legacy echo is not proof |
 | echo only | same as root missing |
-| root plus accepted version, switch on | positive `extensions` entry, version 1 |
+| root plus new capability name, switch on | new capability omitted; mode is not implemented |
 | unknown version | omitted from `extensions` |
 | declined offer | omitted from `extensions` |
 | switch off | omitted even if the client offers the name |
 
-A request that sets `independentTopics: true` or `delivery: "latest"` without a positive negotiation returns `UNSUPPORTED_CAPABILITY` and does not apply the write or subscription. The same fields after positive negotiation return `UNSUPPORTED` in this revision. There is no hidden fallback.
+A request that sets `independentTopics: true` or `delivery: "latest"` returns `UNSUPPORTED_CAPABILITY` and does not apply the write or subscription. There is no hidden fallback.
 
 ## Diagnostics and metrics
 
@@ -47,4 +47,4 @@ A reused `rid` on another connection cannot join these samples because the ident
 
 ## Switch-off tests
 
-`crates/volts-broker/tests/desk_performance_p01.rs` covers default publish, enabled-idle publish, unnegotiated rejection, the negotiation matrix and diagnostics.
+`crates/volts-broker/tests/desk_performance_p01.rs` covers default publish, enabled-idle publish, unnegotiated rejection, the negotiation matrix, diagnostics, and the rule that enabled switches advertise no new Desk Performance capability.

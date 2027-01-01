@@ -91,16 +91,16 @@ struct Cli {
     /// Allow local transactions and atomic WAL shipping to upgraded durable replicas.
     #[arg(long)]
     transactions: bool,
-    /// Offer independent-topic publish after explicit negotiation. Off by default.
+    /// Reserve independent-topic publish. Off by default. Does not advertise the capability until the mode works.
     #[arg(long)]
     multi_topic_publish: bool,
-    /// Offer event-driven DX wakeups. Off by default.
+    /// Reserve event-driven DX wakeups. Off by default. Does not change the 20 ms poll until the mode works.
     #[arg(long)]
     dx_commit_wake: bool,
-    /// Offer latest-state viewport batches. Requires --dx-commit-wake. Off by default.
+    /// Reserve latest-state viewport batches. Requires --dx-commit-wake. Off by default. Does not advertise the capability until the mode works.
     #[arg(long)]
     dx_view_batches: bool,
-    /// Offer shared live query plans. Requires --dx-commit-wake. Off by default.
+    /// Reserve shared live query plans. Requires --dx-commit-wake. Off by default. Does not advertise sharing until the mode works.
     #[arg(long)]
     dx_share_plans: bool,
     /// Compare shared plans without serving shared output. Requires --dx-share-plans. Off by default.

@@ -9,6 +9,6 @@ This directory tracks the planned Desk Performance package. Default JSON session
 | P02 | [Independent oracles](p02-oracles.md) |
 | P10 | [Latest-state protocol](p10-latest-state.md) · [ADR 0008](../decisions/0008-latest-state-view-batches.md) |
 | P11 | [Internal latest-state sink](p11-internal-sink.md) |
-| Ledgers | [Tasks](Tasks.csv) · [Acceptance](Acceptance.csv) |
+| Ledgers | [Tasks](Tasks.csv) · [Acceptance](Acceptance.csv) · [Results](results-ledger.md) · [Frozen thresholds](frozen-thresholds.json) |
 
-P00 records ground truth. It does not enable multi-topic publish, commit wake, view batches or shared plans. Proposed performance thresholds are not applied here.
+P00 records ground truth. It does not enable multi-topic publish, commit wake, view batches or shared plans. Thresholds were ratified on 2026-12-31 23:34 GMT and frozen. P00 numbers were not judged against them.
