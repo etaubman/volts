@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import archives from "virtual:volts-starters";
 import { wireStarter } from "./starter.js";
 
@@ -26,13 +26,12 @@ it("never offers an obsolete archive after a different recipe is selected", asyn
   select("python", "readings");
   button.click();
   select("java", "publish");
-  await new Promise(resolve => setTimeout(resolve, 10));
+  await import("virtual:volts-starters");
   expect(button.hidden).toBe(true);
   expect(link.hasAttribute("href")).toBe(false);
   select("typescript", "readings");
   button.click();
-  await new Promise(resolve => setTimeout(resolve, 10));
-  expect(link.download).toBe("volts-typescript.tar");
+  await vi.waitFor(() => expect(link.download).toBe("volts-typescript.tar"));
   expect(document.querySelector("#starter-files")!.textContent).toContain("test.mts");
   select("typescript", "query");
   expect(link.hasAttribute("href")).toBe(false);
