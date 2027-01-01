@@ -517,9 +517,12 @@ class Workload:
                     self.stats[lane + "Sent"] += 1
                     total[desk] = seq
             if not seed:
-                self.stats[lane + "Ingress"] = round(
-                    count / max((clock() - self.start) / 1e9, self.args.seconds)
-                )
+                elapsed = max(clock() - self.start, self.args.seconds * 10**9)
+                if hasattr(self.args, "measure"):
+                    self.stats[lane + "ElapsedNs"] = elapsed
+                    self.stats[lane + "Ingress"] = count * 10**9 / elapsed
+                else:
+                    self.stats[lane + "Ingress"] = round(count / (elapsed / 1e9))
 
     def current(self, a):
         if not a.live or a.pending or a.seen != self.totals["fills"][a.desk]:

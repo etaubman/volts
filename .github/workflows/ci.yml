@@ -137,6 +137,12 @@ jobs:
           "$stage" -m pip download --only-binary=:all: --no-deps --dest "$RUNNER_TEMP/wheels" websockets==16.0 setuptools==80.9.0 wheel==0.45.1
           "$stage" scripts/dx_artifact_smoke.py --broker target/debug/volts-broker --wheelhouse "$RUNNER_TEMP/wheels" --out "$RUNNER_TEMP/browser-python"
           "$stage" scripts/test_dx_installs.py --bin-dir target/debug --out "$RUNNER_TEMP/consumers" rust native go java dotnet
+      - name: Check desk measurements on real loopback sessions
+        run: |
+          stage="$RUNNER_TEMP/stage-tools/bin/python"
+          "$stage" -B scripts/test_desk_measure.py
+          node scripts/test-desk-measure.mjs
+          "$stage" -B scripts/desk_campaign.py --ci --binary target/debug/volts-broker --out "$RUNNER_TEMP/desk"
 
   rust-lint:
     needs: changes

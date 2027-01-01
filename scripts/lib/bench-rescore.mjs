@@ -162,7 +162,12 @@ export function scoreDeskLoad(doc, frozen) {
           missing.push(lane + " ingress");
         } else {
           parts.push(lane + " " + ingress + "/s of " + requested);
-          if (ingress < 0.95 * requested) miss = true;
+          const elapsed = mc[lane + "ElapsedNs"];
+          if (elapsed !== undefined) {
+            need(Number.isSafeInteger(elapsed) && elapsed >= cfg.seconds * 1e9 &&
+              Number.isSafeInteger(sent) && sent >= 0, "invalid lane clock or count");
+            if (BigInt(sent) * 100000000000n < 95n * BigInt(requested) * BigInt(elapsed)) miss = true;
+          } else if (ingress < 0.95 * requested) miss = true;
         }
         if (Number.isInteger(ack) && Number.isInteger(sent)) {
           parts.push(lane + " ACK " + ack + "/" + sent);
@@ -181,7 +186,7 @@ export function scoreDeskLoad(doc, frozen) {
     gate(frozen, "broker-memory-cap", "peak broker memory <=3072 MiB", () => {
       need(Number.isInteger(doc.peakBrokerKiB) && doc.peakBrokerKiB > 0, "peakBrokerKiB missing");
       const mib = doc.peakBrokerKiB / 1024;
-      return { verdict: mib <= 3072 ? "PASS" : "FAIL", measured: mib.toFixed(0) + " MiB" };
+      return { verdict: mib <= 3072 ? "PASS" : "FAIL", measured: mib + " MiB" };
     }),
   );
   return rows;

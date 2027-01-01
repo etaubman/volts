@@ -31,6 +31,7 @@ export function deskMeasurements(doc, score) {
         typeof r.slow === "boolean" && typeof r.rejoin === "boolean"), "missing or duplicate reader");
     requireData(integer(m.start) && integer(m.end) && m.end - m.start === cfg.seconds * 1e9 &&
       m.periodNs === 250000000 && m.scenario === cfg.measure, "invalid measurement window");
+    requireData(doc.socketsReady === users, "authenticated session count differs from reader count");
     return m.readers;
   }
   function ages() {
@@ -40,6 +41,30 @@ export function deskMeasurements(doc, score) {
         integer(v) && v >= m.start && (!i || v >= xs[i - 1])), "incomplete quote timeline");
     requireData(rs.every((r) => r.agesNs?.length === cfg.seconds * 4 &&
       r.agesNs.every(integer)), "missing scheduled samples");
+    // Derive the first absent version independently of the driver's modular
+    // arithmetic by scanning forward from the last displayed source position.
+    const { books, symbols, visible, overscanPerSide } = doc.universe;
+    requireData(books === 40 && symbols === 5000 && visible === 80 && overscanPerSide === 20,
+      "unsupported desk geometry");
+    for (const r of rs) {
+      let cursor = 0, offset = 0, head = 125, previous = m.start;
+      for (const [index, age] of r.agesNs.entries()) {
+        const tick = m.start + (index + 1) * m.periodNs;
+        while (cursor < r.paints.length && r.paints[cursor][0] <= tick) {
+          const [time, skip, cut] = r.paints[cursor++];
+          requireData(integer(time) && time >= previous && integer(skip) && skip <= 5 &&
+            integer(cut) && cut >= head, "invalid paint sequence");
+          previous = time;
+          head = cut;
+          offset = skip;
+        }
+        let q = head - 125;
+        while (q % 125 < offset + 20 || q % 125 >= offset + 100) q++;
+        const receipt = m.quoteAckNs[q * books + r.user % books];
+        requireData(age === (receipt === undefined ? 0 : Math.max(0, tick - receipt)),
+          "age differs from painted cut for reader " + r.user);
+      }
+    }
     return rs;
   }
   const rows = [];
@@ -64,7 +89,9 @@ export function deskMeasurements(doc, score) {
   rows.push(score("all-user-stricter-pooled-p99", "all scheduled ticks", () => {
     const rs = ages();
     const result = tail(rs.flatMap((r) => r.agesNs), 500000000);
-    result.measured += ", worst reader p99 " + Math.max(...rs.map((r) => p99(r.agesNs))) + " ns";
+    const worst = rs.map((r) => ({ user: r.user, value: p99(r.agesNs) }))
+      .sort((a, b) => b.value - a.value)[0];
+    result.measured += ", worst reader " + worst.user + " p99 " + worst.value + " ns";
     return result;
   }));
   rows.push(score("healthy-reader-steady-age", "maximum per healthy reader", () => {
