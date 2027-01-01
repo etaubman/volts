@@ -54,6 +54,7 @@ pub mod plan_registry;
 mod principal;
 mod projection;
 mod publish_stage;
+pub mod ranked_eval;
 mod reader_isolation;
 pub mod replica_lag;
 pub mod replication;
