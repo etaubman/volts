@@ -20,6 +20,8 @@ cargo test --workspace --locked
 
 The [example guide](../../examples/README.md) lists the toolchains for the live SDK tests. Check the [website and Markdown exports](../website.md#check-the-site) whenever an example changes. The first run downloads dependencies. The separate `R6_SDK` check exercises the golden binary fixture. Its optional language checks can be skipped when a compiler is missing.
 
+GitHub Actions runs the same commands in `.github/workflows/ci.yml`. A superseded pull request run is cancelled; pushes to `main` are not. Docs-only or website-only pull requests skip the Rust, SDK and verify jobs and still run `frontend`. A pull request whose base is not `main` runs `rust-lint`, plus `frontend` when website or docs files changed, and skips the heavy jobs. Retargeting that pull request to `main` runs the full suite.
+
 ## Coverage
 
 Run these checks from the repository root on Linux. For Rust coverage, install the LLVM tools for the pinned toolchain and [cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov) (tested with 0.9.4).
