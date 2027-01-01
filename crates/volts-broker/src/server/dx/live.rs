@@ -329,6 +329,13 @@ impl Session {
         let sink = streams.sink_for(cap == FEED);
         let queued_bytes = streams.queued_bytes.clone();
         let (tx, commands) = mpsc::channel(2);
+        let shadow = shadow_context(
+            &self.state,
+            self.cred.as_ref(),
+            &topic,
+            &engine,
+            fields.as_ref(),
+        );
         let mut stream = Stream {
             transactions: self.dx.transaction,
             compact_moves: streams.enabled.contains(MOVES),
@@ -357,6 +364,7 @@ impl Session {
             window: None,
             source: req.clone(),
             policy,
+            shadow,
             commit_wake: self.state.desk_performance.dx_commit_wake,
             wake: None,
             wake_mode: false,
@@ -414,6 +422,7 @@ struct Stream {
     window: Option<(usize, usize)>,
     source: Value,
     policy: u64,
+    shadow: Option<ShadowAttach>,
     commit_wake: bool,
     wake: Option<crate::commit_signal::CommitWakeReceiver>,
     wake_mode: bool,
@@ -421,7 +430,75 @@ struct Stream {
     fairness: bool,
 }
 
+struct ShadowAttach {
+    registry: Arc<crate::plan_registry::PlanRegistry>,
+    enabled: bool,
+    canonical_topic: String,
+    access: crate::plan_identity::AccessIdentity,
+    incarnation: String,
+    waiter: u64,
+    token: Arc<std::sync::Mutex<Option<u64>>>,
+}
+
+impl Drop for Stream {
+    fn drop(&mut self) {
+        if let Some(shadow) = &self.shadow {
+            if let Some(token) = *shadow.token.lock().unwrap_or_else(|p| p.into_inner()) {
+                shadow.registry.cancel_waiter(token, shadow.waiter);
+            }
+        }
+    }
+}
+
 impl Stream {
+    fn start_shadow(&mut self, req: &Value, plan: &Bound, checkpoint: bool) {
+        let Some(shadow) = self.shadow.as_ref() else {
+            return;
+        };
+        if !shadow.enabled {
+            return;
+        }
+        let op = req["op"].as_str().unwrap_or("");
+        if crate::plan_identity::eligible_live_query(op, checkpoint).is_err() {
+            return;
+        }
+        let identity = crate::plan_identity::PlanIdentity::from_descriptor(
+            crate::plan_identity::PlanDescriptor {
+                broker_id: shadow.registry.broker_id(),
+                topic: shadow.canonical_topic.clone(),
+                partition: "0".into(),
+                generation: self.generation.clone(),
+                engine_incarnation: shadow.incarnation.clone(),
+                schema_hash: self
+                    .schema
+                    .as_deref()
+                    .map(|schema| schema.hash().to_string()),
+                access: shadow.access.clone(),
+                predicate: plan.structural_plan(),
+                select: plan.selected_fields(),
+                sort: plan.sort_identity(),
+                limit: plan.plan_limit(),
+                comparator_version: crate::plan_identity::COMPARATOR_VERSION,
+            },
+        );
+        let registry = shadow.registry.clone();
+        let waiter = shadow.waiter;
+        match registry.begin_attach(identity, waiter, true) {
+            crate::plan_registry::AttachDecision::Build { token } => {
+                *shadow.token.lock().unwrap_or_else(|p| p.into_inner()) = Some(token);
+                registry.mark_ready(token);
+            }
+            crate::plan_registry::AttachDecision::Wait { token }
+            | crate::plan_registry::AttachDecision::Join { token } => {
+                *shadow.token.lock().unwrap_or_else(|p| p.into_inner()) = Some(token);
+                tokio::spawn(async move {
+                    let _ = registry.wait_ready(token).await;
+                });
+            }
+            crate::plan_registry::AttachDecision::Private { .. } => {}
+        }
+    }
+
     fn source_limit(&self) -> usize {
         if self.join.is_some() {
             JOIN_ROWS
@@ -811,6 +888,7 @@ impl Stream {
         if let Some(join) = &mut self.join {
             join.initialize(&self.images, &plan).await?;
         }
+        self.start_shadow(&req, &plan, checkpoint.is_some());
         use sha2::{Digest, Sha256};
         let hash = hex::encode(Sha256::digest(
             json!([
@@ -1360,5 +1438,66 @@ pub(super) fn image(entry: &RetainedEntry) -> Result<Option<Value>, Fault> {
             serde_json::to_value(row).map(Some).map_err(|_| GAP)
         }
         _ => Err(GAP),
+    }
+}
+
+fn shadow_context(
+    state: &crate::server::AppState,
+    cred: Option<&volts_policy::Credential>,
+    topic: &str,
+    engine: &SharedEngine,
+    _fields: Option<&crate::read_fields::Allowed>,
+) -> Option<ShadowAttach> {
+    let desk = &state.desk_performance;
+    if !(desk.dx_share_plans && desk.dx_commit_wake && desk.dx_plan_shadow) {
+        return None;
+    }
+    let canonical = state.topics.canonical_topic(Some(topic)).to_string();
+    let access = access_identity(state, cred, &canonical);
+    let incarnation = format!("{:p}", Arc::as_ptr(engine));
+    Some(ShadowAttach {
+        registry: state.plan_registry.clone(),
+        enabled: true,
+        canonical_topic: canonical,
+        access,
+        incarnation,
+        waiter: state.plan_registry.next_waiter_id(),
+        token: Arc::new(std::sync::Mutex::new(None)),
+    })
+}
+
+fn access_identity(
+    state: &crate::server::AppState,
+    cred: Option<&volts_policy::Credential>,
+    canonical_topic: &str,
+) -> crate::plan_identity::AccessIdentity {
+    let revision = state.auth.revision();
+    if !state.auth.required() {
+        return crate::plan_identity::AccessIdentity::unrestricted(revision);
+    }
+    let Ok(tenant) = state.auth.tenant_for(cred) else {
+        let principal = cred
+            .map(|c| c.principal.clone())
+            .unwrap_or_else(|| "anonymous".into());
+        return crate::plan_identity::AccessIdentity::isolate(principal, revision);
+    };
+    if state
+        .auth
+        .authorize(cred, volts_policy::Action::Subscribe, canonical_topic)
+        .is_err()
+    {
+        let principal = cred
+            .map(|c| c.principal.clone())
+            .unwrap_or_else(|| "anonymous".into());
+        return crate::plan_identity::AccessIdentity::isolate(principal, revision);
+    }
+    match state.read_fields.descriptor_for(cred, canonical_topic) {
+        Some(descriptor) => crate::plan_identity::AccessIdentity::canonical(
+            tenant,
+            revision,
+            Some(descriptor.fields),
+            descriptor.predicate,
+        ),
+        None => crate::plan_identity::AccessIdentity::canonical(tenant, revision, None, None),
     }
 }

@@ -10,7 +10,7 @@ mod derived;
 mod history;
 pub(crate) mod index;
 mod live;
-mod plan;
+pub(crate) mod plan;
 mod queue;
 pub(in crate::server) mod rpc;
 mod top;

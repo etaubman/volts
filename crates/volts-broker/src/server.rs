@@ -135,6 +135,7 @@ pub struct AppState {
     pub(crate) queues: Arc<crate::named_queues::Catalog>,
     read_fields: Arc<crate::read_fields::Restrictions>,
     pub(crate) request_router: Arc<dx::rpc::Router>,
+    pub(crate) plan_registry: Arc<crate::plan_registry::PlanRegistry>,
 }
 
 /// Failures while opening configured resources, before either listener binds.
@@ -195,6 +196,7 @@ pub struct BrokerRuntime {
     reloader_started: Arc<AtomicBool>,
     // Both listeners must see the same topic owners, including in diagnostics.
     commit_lanes: Arc<TopicCommitLanes>,
+    plan_registry: Arc<crate::plan_registry::PlanRegistry>,
 }
 
 impl BrokerRuntime {
@@ -393,6 +395,9 @@ impl BrokerRuntime {
             read_fields,
             queues,
             auth,
+            plan_registry: crate::plan_registry::PlanRegistry::new(
+                crate::plan_registry::next_broker_id(),
+            ),
         })
     }
 
@@ -506,6 +511,7 @@ impl BrokerRuntime {
             desk_performance: self.config.desk_performance.clone(),
             queues: self.queues.clone(),
             read_fields: self.read_fields.clone(),
+            plan_registry: self.plan_registry.clone(),
             generation: self.config.generation.clone(),
             ready,
             shutting_down: self.shutting_down_tx.subscribe(),
@@ -1090,6 +1096,8 @@ async fn admin_diagnostics(State(state): State<AppState>) -> Json<Value> {
         generated_at_ms,
     )
     .await;
+    let mut desk_performance = state.desk_performance.diagnostics();
+    desk_performance["planRegistry"] = state.plan_registry.snapshot();
     Json(json!({
         "policyEpoch": policy_epoch,
         "runtimeProfile": format!("{:?}", state.runtime_profile),
@@ -1120,7 +1128,7 @@ async fn admin_diagnostics(State(state): State<AppState>) -> Json<Value> {
             state.counters.direct_single_reader.snapshot(),
         )
         .unwrap_or(json!({})),
-        "deskPerformance": state.desk_performance.diagnostics(),
+        "deskPerformance": desk_performance,
         "deskTrace": crate::desk_performance::snapshot(),
     }))
 }
