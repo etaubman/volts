@@ -206,7 +206,20 @@ async fn replay(url: &str, bookmark: Value, name: Option<&str>) -> Vec<u64> {
         let v = next_frame(&mut ws).await;
         match v["op"].as_str() {
             Some("UPSERT") => got.push(v["data"]["n"].as_u64().unwrap()),
-            Some("REPLAY_END") => return got,
+            Some("REPLAY_END") => {
+                // REPLAY_END transitions to live delivery. Require the
+                // server to release this SID before the next independent
+                // reader uses it. An extra delivery here is also a failure.
+                let end = json!({"op":"UNSUBSCRIBE","rid":"done","sid":"replay","epoch":1});
+                ws.send(Message::Text(end.to_string())).await.unwrap();
+                let ended = next_frame(&mut ws).await;
+                assert_eq!(ended["op"], "END", "{ended}");
+                assert_eq!(ended["sid"], "replay", "{ended}");
+                let ack = next_frame(&mut ws).await;
+                assert_eq!(ack["op"], "ACK", "{ack}");
+                assert_eq!(ack["rid"], "done", "{ack}");
+                return got;
+            }
             Some("ERROR") => panic!("subscribe failed: {v}"),
             _ => {}
         }
