@@ -279,7 +279,6 @@ pub struct TopicBucket {
 /// Serial multi-topic gather used after a session opts in.
 #[derive(Debug, Default)]
 pub struct TopicGather {
-    pub active: bool,
     pub buckets: Vec<TopicBucket>,
     pub first_ready: Vec<usize>,
     pub counters: GatherCounters,
@@ -352,16 +351,25 @@ impl TopicGather {
     }
 }
 
+pub(crate) type LaneReply = (
+    Arc<str>,
+    Vec<u64>,
+    Result<Vec<WriteResult>, crate::topic_commit::OutcomeUnknown>,
+);
+
 /// Per-session serial overlay used by the default publish run.
 #[derive(Default)]
 pub struct SessionPublishStage {
     pub sink: CompletionSink,
     pub run_ordinals: Vec<u64>,
-    pub independent: bool,
     pub gather: TopicGather,
-    pub held_writes: Vec<(u64, crate::server::QueuedWrite)>,
-    pub deferred_results: Vec<WriteResult>,
-    pub hold_replies: bool,
+    // Allocated only on independent sessions. Indexed by the live ring slot.
+    held_writes: Vec<crate::server::QueuedWriteSlot>,
+    pub revision: u64,
+    pub ready: std::collections::VecDeque<(Arc<str>, Vec<u64>)>,
+    pub active: std::collections::HashSet<Arc<str>>,
+    pub flights:
+        futures_util::stream::FuturesUnordered<futures_util::future::BoxFuture<'static, LaneReply>>,
 }
 
 impl SessionPublishStage {
@@ -425,28 +433,38 @@ impl SessionPublishStage {
         self.run_ordinals.clear();
         self.gather = TopicGather::default();
         self.held_writes.clear();
-        self.deferred_results.clear();
-        self.hold_replies = false;
+        self.ready.clear();
+        self.active.clear();
+        self.flights.clear();
     }
 
-    pub fn hold_write(&mut self, write: crate::server::QueuedWrite) {
-        if let Some(ordinal) = self.run_ordinals.last().copied() {
-            self.held_writes.push((ordinal, write));
+    pub fn hold_write(&mut self, ordinal: u64, write: crate::server::QueuedWrite) {
+        if self.held_writes.is_empty() {
+            self.held_writes.resize_with(MAX_RESULT_SLOTS, || None);
         }
+        self.held_writes[self.sink.index(ordinal)] = Some(write);
     }
 
     pub fn take_held_run(&mut self, ordinals: &[u64]) -> Vec<crate::server::QueuedWriteSlot> {
-        let mut jobs = Vec::with_capacity(ordinals.len());
-        for ordinal in ordinals {
-            if let Some(pos) = self
-                .held_writes
-                .iter()
-                .position(|(held, _)| held == ordinal)
-            {
-                jobs.push(Some(self.held_writes.remove(pos).1));
-            }
+        ordinals
+            .iter()
+            .map(|&ord| self.held_writes[self.sink.index(ord)].take())
+            .collect()
+    }
+
+    pub fn finish_lane(&mut self, (topic, ordinals, result): LaneReply) -> bool {
+        let valid = self.active.remove(&topic)
+            && result.is_ok_and(|results| {
+                results.len() == ordinals.len()
+                    && ordinals.into_iter().zip(results).all(|(ord, result)| {
+                        self.sink.slot(ord).is_some_and(|slot| slot.topic == topic)
+                            && self.sink.complete(ord, result)
+                    })
+            });
+        if !valid {
+            self.mark_unknown();
         }
-        jobs
+        valid
     }
 }
 
@@ -468,6 +486,38 @@ mod tests {
             rid.to_string(),
             Err(VoltsError::coded(ErrorCode::BadSchema, "bad", false)),
         )
+    }
+
+    #[test]
+    fn dropped_reply_after_commit_does_not_ack_through_the_gap() {
+        let mut stage = SessionPublishStage::default();
+        for rid in ["A", "B"] {
+            let topic: Arc<str> = rid.into();
+            stage.active.insert(topic.clone());
+            let ord = stage
+                .sink
+                .prepare(PrepareSpec {
+                    rid: rid.into(),
+                    topic,
+                    bytes: 7,
+                    receipt_floor: None,
+                    producer: None,
+                    expected: None,
+                    trace_ord: 0,
+                })
+                .unwrap();
+            assert!(stage.sink.hand_off(ord));
+        }
+        assert!(stage.finish_lane(("B".into(), vec![1], Ok(vec![ack("B", 1)]))));
+        assert!(stage.sink.take_ready_prefix().is_empty());
+        assert!(!stage.finish_lane((
+            "A".into(),
+            vec![0],
+            Err(crate::topic_commit::OutcomeUnknown)
+        )));
+        assert!(stage.sink.is_unknown());
+        assert!(stage.sink.take_ready_prefix().is_empty());
+        assert!(stage.active.is_empty() && stage.ready.is_empty());
     }
 
     #[test]
