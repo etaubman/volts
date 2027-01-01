@@ -93,3 +93,20 @@ for seconds in 3 15; do
   done
 done
 ```
+
+### Affinity control
+
+On the verification host the same Linux test executable passed
+`cpu_layout_reads_smt_groups_from_sysfs_when_present` with
+`taskset -c 0-7` and failed with `taskset -c 16-23`. Both masks exposed
+eight CPUs. The affinity reader in the frozen revision checks IDs below
+the available CPU count, so it can report an empty list for the latter
+mask. This finding alone does not explain the observed latency.
+
+[Six more 15-second runs](w0-aa-linux-15s-zero.json) repeated the command
+above with only the 15-second duration and container CPUs 0–7. The binary
+hashes match the earlier series. All 90,000 durable receipts matched the
+observation counts with zero reported drops, duplicates, gaps or unresolved
+writes. Three of six steps passed. The reader p99 range was 0.424–111.616 ms.
+Each of the three pairs contained one failed step. Keep the W1 comparison
+deferred even with a CPU mask the affinity reader recognizes.
