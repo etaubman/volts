@@ -50,6 +50,7 @@ struct Entry {
 
 struct Inner {
     buckets: HashMap<u64, Vec<Entry>>,
+    runtimes: HashMap<u64, Arc<Mutex<crate::shared_cursor::SharedWorker>>>,
 }
 
 #[derive(Default)]
@@ -64,6 +65,9 @@ struct Metrics {
     evictions: AtomicU64,
     failed: AtomicU64,
     fragments: Mutex<HashMap<&'static str, u64>>,
+    shadow_comparisons: AtomicU64,
+    shadow_mismatches: AtomicU64,
+    predicate_calls: AtomicU64,
 }
 
 static NEXT_BROKER_ID: AtomicU64 = AtomicU64::new(1);
@@ -104,6 +108,7 @@ impl PlanRegistry {
             build_deadline: DEFAULT_BUILD_DEADLINE,
             inner: Mutex::new(Inner {
                 buckets: HashMap::new(),
+                runtimes: HashMap::new(),
             }),
             metrics: Metrics::default(),
         })
@@ -373,7 +378,47 @@ impl PlanRegistry {
             "evictions": self.metrics.evictions.load(Ordering::Relaxed),
             "forcePrivate": self.force_private(),
             "fragments": fragments,
+            "shadowComparisons": self.metrics.shadow_comparisons.load(Ordering::Relaxed),
+            "shadowMismatches": self.metrics.shadow_mismatches.load(Ordering::Relaxed),
+            "predicateCalls": self.metrics.predicate_calls.load(Ordering::Relaxed),
         })
+    }
+
+    pub fn install_runtime(
+        &self,
+        token: u64,
+        worker: crate::shared_cursor::SharedWorker,
+    ) -> Arc<Mutex<crate::shared_cursor::SharedWorker>> {
+        let runtime = Arc::new(Mutex::new(worker));
+        self.inner
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .runtimes
+            .insert(token, runtime.clone());
+        runtime
+    }
+
+    pub fn runtime(&self, token: u64) -> Option<Arc<Mutex<crate::shared_cursor::SharedWorker>>> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .runtimes
+            .get(&token)
+            .cloned()
+    }
+
+    pub fn record_shadow_compare(&self, matched: bool, predicate_calls: u64) {
+        self.metrics
+            .shadow_comparisons
+            .fetch_add(1, Ordering::Relaxed);
+        self.metrics
+            .predicate_calls
+            .fetch_add(predicate_calls, Ordering::Relaxed);
+        if !matched {
+            self.metrics
+                .shadow_mismatches
+                .fetch_add(1, Ordering::Relaxed);
+        }
     }
 
     pub fn entry_state(&self, token: u64) -> Option<(EntryState, u64)> {
@@ -408,6 +453,7 @@ impl PlanRegistry {
             bucket.retain(|entry| entry.token != token);
             !bucket.is_empty()
         });
+        inner.runtimes.remove(&token);
     }
 }
 

@@ -58,7 +58,7 @@ impl DeskPerformanceConfig {
                 "dxSharePlans": if self.dx_plan_shadow && self.dx_share_plans {
                     "shadow-registry"
                 } else if self.dx_share_plans {
-                    "private-until-later-phase"
+                    "shared-exact"
                 } else {
                     "private-default"
                 },

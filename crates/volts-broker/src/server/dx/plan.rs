@@ -3,7 +3,7 @@ use super::*;
 use serde::Deserialize;
 use std::cmp::Ordering as Cmp;
 
-#[derive(Deserialize, Default)]
+#[derive(Clone, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Plan {
     #[serde(default)]
@@ -14,7 +14,7 @@ pub(super) struct Plan {
     pub sort: Vec<Sort>,
     pub limit: Option<usize>,
 }
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Sort {
     pub field: String,
@@ -43,7 +43,7 @@ pub(super) fn field(path: &Value) -> Result<String, Fault> {
     Ok(out)
 }
 
-#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 enum Scalar {
     Null,
     Bool(bool),
@@ -147,7 +147,7 @@ impl Scalar {
     }
 }
 
-#[derive(serde::Serialize)]
+#[derive(Clone, serde::Serialize)]
 enum Expr {
     Group(bool, Vec<Expr>),
     Not(Box<Expr>),
@@ -252,6 +252,7 @@ impl Expr {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Bound {
     visible: Option<crate::read_fields::Visibility>,
     expr: Option<Expr>,

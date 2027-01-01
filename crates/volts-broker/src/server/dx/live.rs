@@ -362,6 +362,7 @@ struct Stream {
 struct ShadowAttach {
     registry: Arc<crate::plan_registry::PlanRegistry>,
     enabled: bool,
+    authoritative: bool,
     canonical_topic: String,
     access: crate::plan_identity::AccessIdentity,
     incarnation: String,
@@ -380,7 +381,7 @@ impl Drop for Stream {
 }
 
 impl Stream {
-    fn start_shadow(&mut self, req: &Value, plan: &Bound, checkpoint: bool) {
+    async fn start_shadow(&mut self, req: &Value, plan: &Bound, checkpoint: bool) {
         let Some(shadow) = self.shadow.as_ref() else {
             return;
         };
@@ -415,17 +416,239 @@ impl Stream {
         match registry.begin_attach(identity, waiter, true) {
             crate::plan_registry::AttachDecision::Build { token } => {
                 *shadow.token.lock().unwrap_or_else(|p| p.into_inner()) = Some(token);
+                if self.install_shared(token, plan).is_err() {
+                    registry.fail(token);
+                    return;
+                }
                 registry.mark_ready(token);
+                self.spawn_shared_driver(token, plan.clone());
             }
             crate::plan_registry::AttachDecision::Wait { token }
             | crate::plan_registry::AttachDecision::Join { token } => {
                 *shadow.token.lock().unwrap_or_else(|p| p.into_inner()) = Some(token);
-                tokio::spawn(async move {
-                    let _ = registry.wait_ready(token).await;
-                });
+                let _ = registry.wait_ready(token).await;
+                if let Some(runtime) = registry.runtime(token) {
+                    let mut worker = runtime.lock().unwrap_or_else(|p| p.into_inner());
+                    let cut = worker.eval().cut();
+                    let _ = worker.attach(self.sid.clone(), self.epoch, self.policy, cut);
+                }
             }
             crate::plan_registry::AttachDecision::Private { .. } => {}
         }
+        self.compare_shadow(plan);
+    }
+
+    fn install_shared(&self, token: u64, plan: &Bound) -> Result<(), Fault> {
+        let Some(shadow) = self.shadow.as_ref() else {
+            return Ok(());
+        };
+        let mut eval = crate::ranked_eval::RankedEval::new(plan.sort_identity());
+        let rows = self
+            .images
+            .values()
+            .map(|(row, _)| crate::ranked_eval::RankedRow {
+                key: row.key.clone(),
+                version: row.version,
+                data: row.data.clone(),
+            })
+            .collect::<Vec<_>>();
+        eval.rebuild(self.offset, rows, |data| plan.matches(data))
+            .map_err(|_| BUDGET)?;
+        let mut worker = crate::shared_cursor::SharedWorker::new(eval);
+        let _ = worker.attach(self.sid.clone(), self.epoch, self.policy, self.offset);
+        shadow.registry.install_runtime(token, worker);
+        Ok(())
+    }
+
+    fn spawn_shared_driver(&self, token: u64, plan: Bound) {
+        let Some(shadow) = self.shadow.as_ref() else {
+            return;
+        };
+        let registry = shadow.registry.clone();
+        let engine = self.engine.clone();
+        let generation = self.generation.clone();
+        let mut offset = self.offset;
+        tokio::spawn(async move {
+            let mut clock = tokio::time::interval(Duration::from_millis(20));
+            clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                clock.tick().await;
+                if registry.entry_state(token).is_none() {
+                    return;
+                }
+                let Some(runtime) = registry.runtime(token) else {
+                    return;
+                };
+                let entries = {
+                    let owner = engine.read().await;
+                    if owner.generation != generation || owner.committed_offset() < offset {
+                        return;
+                    }
+                    let mut entries = Vec::new();
+                    let mut next = offset;
+                    while next < owner.committed_offset() && entries.len() < 64 {
+                        next += 1;
+                        if let Some((first, end, _)) = owner.transaction_at(next) {
+                            if next != first {
+                                return;
+                            }
+                            if end > owner.committed_offset() {
+                                break;
+                            }
+                            for pos in first..=end {
+                                let Some(entry) = owner.volatile_log.get(pos) else {
+                                    return;
+                                };
+                                entries.push(entry.clone());
+                            }
+                            break;
+                        }
+                        let Some(entry) = owner.volatile_log.get(next) else {
+                            return;
+                        };
+                        entries.push(entry.clone());
+                    }
+                    entries
+                };
+                for entry in entries {
+                    let Ok(after) = image(&entry) else {
+                        return;
+                    };
+                    let Some(key) = entry.mutation.key().map(str::to_string) else {
+                        return;
+                    };
+                    let data = after.map(Arc::new);
+                    let mut worker = runtime.lock().unwrap_or_else(|p| p.into_inner());
+                    if worker
+                        .eval_mut()
+                        .apply(entry.offset, key, entry.offset, data, |row| {
+                            plan.matches(row)
+                        })
+                        .is_err()
+                    {
+                        return;
+                    }
+                    offset = entry.offset;
+                }
+            }
+        });
+    }
+
+    fn share_authoritative(&self) -> bool {
+        self.shadow
+            .as_ref()
+            .is_some_and(|shadow| shadow.authoritative && shadow.enabled)
+    }
+
+    async fn advance_shared(&mut self, plan: &Bound) -> Result<(), Fault> {
+        let Some(shadow) = self.shadow.as_ref() else {
+            return self.advance(plan, false).await;
+        };
+        let Some(token) = *shadow.token.lock().unwrap_or_else(|p| p.into_inner()) else {
+            return self.advance(plan, false).await;
+        };
+        let Some(runtime) = shadow.registry.runtime(token) else {
+            return self.advance(plan, false).await;
+        };
+        let revisions = {
+            let worker = runtime.lock().unwrap_or_else(|p| p.into_inner());
+            let cut = worker.eval().cut();
+            if cut < self.offset {
+                return Err(GAP);
+            }
+            if cut == self.offset {
+                return Ok(());
+            }
+            worker.eval().suffix_after(self.offset).map_err(|_| GAP)?
+        };
+        let (offset, limit) = self.window.unwrap_or((0, plan.plan.limit.unwrap_or(CAP)));
+        for revision in revisions {
+            let rows = revision
+                .keys
+                .iter()
+                .skip(offset)
+                .take(limit)
+                .filter_map(|key| revision.rows.get(key))
+                .map(|row| {
+                    plan.project(Row {
+                        key: row.key.clone(),
+                        version: row.version,
+                        data: row.data.clone(),
+                    })
+                })
+                .collect::<Vec<_>>();
+            self.offset = revision.cut;
+            if self.visible != rows {
+                let mut output = Vec::new();
+                self.diff(rows, self.revision, &mut output, "WINDOW_EXIT");
+                self.send(output, false).await?;
+            }
+        }
+        Ok(())
+    }
+
+    fn compare_shadow(&self, plan: &Bound) {
+        let Some(shadow) = self.shadow.as_ref() else {
+            return;
+        };
+        if shadow.authoritative {
+            return;
+        }
+        let Some(token) = *shadow.token.lock().unwrap_or_else(|p| p.into_inner()) else {
+            return;
+        };
+        let Some(runtime) = shadow.registry.runtime(token) else {
+            return;
+        };
+        let worker = runtime.lock().unwrap_or_else(|p| p.into_inner());
+        if worker.eval().cut() != self.offset {
+            return;
+        }
+        let mut private: Vec<_> = self
+            .images
+            .values()
+            .filter_map(|(row, _)| plan.matches(&row.data).then_some(row.key.clone()))
+            .collect();
+        private.sort_by(|left, right| {
+            let a = self.images.get(left).map(|(row, _)| row);
+            let b = self.images.get(right).map(|(row, _)| row);
+            match (a, b) {
+                (Some(a), Some(b)) => plan.compare(a, b),
+                _ => left.cmp(right),
+            }
+        });
+        let matched = private.as_slice() == worker.eval().ordered_keys();
+        shadow
+            .registry
+            .record_shadow_compare(matched, worker.eval().predicate_calls());
+    }
+
+    fn shared_visible(&self, plan: &Bound) -> Option<Vec<Value>> {
+        let shadow = self.shadow.as_ref()?;
+        if !shadow.authoritative {
+            return None;
+        }
+        let token = (*shadow.token.lock().unwrap_or_else(|p| p.into_inner()))?;
+        let runtime = shadow.registry.runtime(token)?;
+        let worker = runtime.lock().unwrap_or_else(|p| p.into_inner());
+        let revision = worker.eval().revision_at(self.offset).ok()?;
+        let (offset, limit) = self.window.unwrap_or((0, plan.plan.limit.unwrap_or(CAP)));
+        Some(
+            revision
+                .keys
+                .iter()
+                .skip(offset)
+                .take(limit)
+                .filter_map(|key| revision.rows.get(key))
+                .map(|row| {
+                    plan.project(Row {
+                        key: row.key.clone(),
+                        version: row.version,
+                        data: row.data.clone(),
+                    })
+                })
+                .collect(),
+        )
     }
 
     fn source_limit(&self) -> usize {
@@ -630,6 +853,9 @@ impl Stream {
     }
 
     fn visible_rows(&self, plan: &Bound) -> Result<Vec<Value>, Fault> {
+        if let Some(rows) = self.shared_visible(plan) {
+            return Ok(rows);
+        }
         let mut rows: Vec<_> = self
             .images
             .values()
@@ -791,7 +1017,7 @@ impl Stream {
         if let Some(join) = &mut self.join {
             join.initialize(&self.images, &plan).await?;
         }
-        self.start_shadow(&req, &plan, checkpoint.is_some());
+        self.start_shadow(&req, &plan, checkpoint.is_some()).await;
         use sha2::{Digest, Sha256};
         let hash = hex::encode(Sha256::digest(
             json!([
@@ -859,7 +1085,13 @@ impl Stream {
         clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tokio::select! {
-                _=clock.tick()=>self.advance(&plan,is_feed).await?,
+                _=clock.tick()=>{
+                    if self.share_authoritative() && !is_feed {
+                        self.advance_shared(&plan).await?
+                    } else {
+                        self.advance(&plan,is_feed).await?
+                    }
+                },
                 command=edits.recv()=>{
                     let Some(command)=command else{return Ok(())};
                     if is_feed||aggregate||self.join.is_some()||self.buckets.is_some(){self.send(vec![error(command["rid"].as_str().ok_or(BAD)?,BAD)],false).await?;continue}
@@ -915,7 +1147,11 @@ impl Stream {
         } else {
             self.window
         };
-        self.advance(plan, false).await?;
+        if self.share_authoritative() {
+            self.advance_shared(plan).await?;
+        } else {
+            self.advance(plan, false).await?;
+        }
         let old = self.revision;
         self.revision = old.checked_add(1).ok_or(BUDGET)?;
         self.source = next;
@@ -1132,6 +1368,7 @@ impl Stream {
             }
             tokio::task::yield_now().await;
         }
+        self.compare_shadow(plan);
         Ok(())
     }
 }
@@ -1216,7 +1453,7 @@ fn shadow_context(
     _fields: Option<&crate::read_fields::Allowed>,
 ) -> Option<ShadowAttach> {
     let desk = &state.desk_performance;
-    if !(desk.dx_share_plans && desk.dx_commit_wake && desk.dx_plan_shadow) {
+    if !(desk.dx_share_plans && desk.dx_commit_wake) {
         return None;
     }
     let canonical = state.topics.canonical_topic(Some(topic)).to_string();
@@ -1225,6 +1462,7 @@ fn shadow_context(
     Some(ShadowAttach {
         registry: state.plan_registry.clone(),
         enabled: true,
+        authoritative: !desk.dx_plan_shadow,
         canonical_topic: canonical,
         access,
         incarnation,

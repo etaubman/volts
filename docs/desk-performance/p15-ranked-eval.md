@@ -18,4 +18,4 @@ cargo test --locked -p volts-broker --lib ranked_eval
 | P15-AC2 | A held snapshot keeps a contiguous suffix. An expired cut returns explicit retention recovery. |
 | P15-AC3 | 125, 1,000 and 4,096 keys succeed. The first over-limit rebuild is rejected without a partial image. |
 
-P08 commit-wake is still required before this evaluator can own the live wait path. Until then the evaluator is the shadow rank oracle.
+When `--dx-plan-shadow` is on, each private stream compares its authorized order with the shared evaluator at the same cut. `deskPerformance.planRegistry.shadowMismatches` must stay 0. The shared driver still uses a 20 ms poll until Track B P08 is wired in.
