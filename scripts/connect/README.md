@@ -26,3 +26,11 @@ cargo run --manifest-path connect/Cargo.toml --locked -p connect-cli -- validate
 
 See [the F01 contract notes](../../docs/connect/contracts.md).
 
+F04 reader checks:
+
+```sh
+cargo test --manifest-path connect/Cargo.toml -p connect-volts-io --locked
+```
+
+See [the F04 reader notes](../../docs/connect/reader.md).
+
