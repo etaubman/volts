@@ -656,7 +656,69 @@ Each page is a deployment pattern with real flags, client calls and limits.
 
 ## Patterns[#](https://volts.ethantaubman.com/#use-cases/use-cases-index)
 
-[**Live grid UI**A browser grid needs the current rows, then later changes, including when a slow tab cannot apply every intermediate value.](https://volts.ethantaubman.com/#use-live-grid)[**Inter-host state sync**A second host needs the same keyed documents and a rehearsed promotion path.](https://volts.ethantaubman.com/#use-replication)[**Shared-state cache**Services need the current document for a key and a stream of later changes, without a separate cache plus pub/sub pair.](https://volts.ethantaubman.com/#use-cache)[**Dashboards and metrics**A dashboard needs the latest reading per device and a live update stream.](https://volts.ethantaubman.com/#use-dashboards)[**Work queue and jobs**One worker should claim a job, finish it, and acknowledge the lease.](https://volts.ethantaubman.com/#use-queues)[**Config and feature flags**Processes need the current flag document and a live update when it changes.](https://volts.ethantaubman.com/#use-config)[**Event replay and audit**An auditor needs changes after a saved offset. If history expired, stop and reconcile the missing interval; a snapshot restores current state only.](https://volts.ethantaubman.com/#use-replay)[**Collaborative app state**Several clients edit the same keyed documents and need the current value plus later changes.](https://volts.ethantaubman.com/#use-collab)
+[**Live grid UI**](https://volts.ethantaubman.com/#use-live-grid)
+
+A browser grid needs the current rows, then later changes, including when a slow tab cannot apply every intermediate value.
+
+- Order blotter for an equities trading desk, with fills updating each order row in place
+- Positions and P&L grid for a risk desk, filtered to the books that desk watches
+- Fleet status board for a logistics operator, one row per vehicle with its latest location and state
+
+[**Inter-host state sync**](https://volts.ethantaubman.com/#use-replication)
+
+A second host needs the same keyed documents and a rehearsed promotion path.
+
+- Warm standby broker on a second host for a trading desk's order and position state
+- Read replica in a second data center that serves reporting queries from the same keyed documents
+- Disaster-recovery copy of a monitoring system's current device state, promoted after a rehearsed failover
+
+[**Shared-state cache**](https://volts.ethantaubman.com/#use-cache)
+
+Services need the current document for a key and a stream of later changes, without a separate cache plus pub/sub pair.
+
+- Current instrument reference data shared by pricing, risk and order-routing services
+- Latest user session and entitlement records read by several API services
+- Current inventory levels per SKU shared by a storefront and its warehouse services
+
+[**Dashboards and metrics**](https://volts.ethantaubman.com/#use-dashboards)
+
+A dashboard needs the latest reading per device and a live update stream.
+
+- Risk dashboard showing current exposure and limit usage per trading book
+- Operations dashboard with the latest CPU, memory and queue depth for each server
+- Building monitoring panel with the latest temperature and power reading per sensor
+
+[**Work queue and jobs**](https://volts.ethantaubman.com/#use-queues)
+
+One worker should claim a job, finish it, and acknowledge the lease.
+
+- End-of-day report generation, with each report job claimed by one worker
+- Trade confirmation delivery, where one worker owns each confirmation until it is sent
+- Nightly data-import jobs for a back office, each processed once by a single worker
+
+[**Config and feature flags**](https://volts.ethantaubman.com/#use-config)
+
+Processes need the current flag document and a live update when it changes.
+
+- Maintenance-mode flag that every API process reads at startup and updates live
+- Trading gateway connection settings changed by operators and picked up by each gateway
+- Log-level setting rolled out to a fleet of services without restarting them
+
+[**Event replay and audit**](https://volts.ethantaubman.com/#use-replay)
+
+An auditor needs changes after a saved offset. If history expired, stop and reconcile the missing interval; a snapshot restores current state only.
+
+- Compliance review that replays order-state changes after a saved journal offset
+- Downstream ledger catching up on position updates it missed while offline
+- Incident review of the configuration changes still retained in the journal
+
+[**Collaborative app state**](https://volts.ethantaubman.com/#use-collab)
+
+Several clients edit the same keyed documents and need the current value plus later changes.
+
+- Shared incident board where several operators edit the status of the same incidents
+- Multi-user runbook whose readers see the current steps and later edits
+- Team planning board with one document per card and stale edits rejected by version
 
 [Open this chapter on the site](https://volts.ethantaubman.com/#use-cases)
 

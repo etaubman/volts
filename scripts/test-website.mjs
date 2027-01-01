@@ -463,6 +463,27 @@ try {
   await page.setViewportSize({ width: 1440, height: 900 });
   await openChapter("use-cases");
   assert.match(await page.locator("#page-use-cases h1").innerText(), /Use cases/);
+  const useCaseCards = await page.locator("#page-use-cases .use-card").evaluateAll((cards) => cards.map((card) => ({
+    title: card.querySelector("strong")?.textContent ?? "",
+    lists: card.querySelectorAll("ul.use-examples").length,
+    bullets: [...card.querySelectorAll("ul.use-examples > li")].map((li) => li.textContent.trim()),
+    afterDescription: (() => {
+      const description = card.querySelector("span");
+      const list = card.querySelector("ul.use-examples");
+      return Boolean(description && list && (description.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING));
+    })(),
+  })));
+  assert.equal(useCaseCards.length, 8, "Use cases index lists eight pattern cards");
+  const llmsFullUseCases = await readFile(new URL("llms-full.txt", root), "utf8");
+  for (const card of useCaseCards) {
+    assert.equal(card.lists, 1, `${card.title}: exactly one example list`);
+    assert.equal(card.bullets.length, 3, `${card.title}: exactly 3 example bullets`);
+    assert.ok(card.afterDescription, `${card.title}: examples follow the description`);
+    for (const bullet of card.bullets) {
+      assert.ok(bullet.length > 0, `${card.title}: empty example bullet`);
+      assert.ok(llmsFullUseCases.includes(`- ${bullet}`), `${card.title}: llms-full.txt is missing example "${bullet}"`);
+    }
+  }
   await openChapter("use-live-grid");
   assert.ok(await page.locator("#page-use-live-grid svg").count() >= 1);
   const liveGridOrder = await page.locator("#page-use-live-grid .prose").evaluate((prose) => {
