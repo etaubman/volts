@@ -137,9 +137,11 @@ async fn width_and_grouping_preserve_ordinals_and_make_progress_around_stalls() 
                     .await
                     .expect("a busy first topic must not starve the last");
                 }
-                assert!(tokio::time::timeout(Duration::from_millis(10), ws.next())
-                    .await
-                    .is_err());
+                assert!(
+                    tokio::time::timeout(Duration::from_millis(10), recv(&mut ws))
+                        .await
+                        .is_err()
+                );
                 if width <= 1 {
                     assert_eq!(last.read().await.committed_offset(), 0);
                 }
@@ -184,9 +186,11 @@ async fn strict_sync_failure_leaves_an_unknown_gap_before_a_failed_write() {
     })
     .await
     .unwrap();
-    assert!(tokio::time::timeout(Duration::from_millis(40), ws.next())
-        .await
-        .is_err());
+    assert!(
+        tokio::time::timeout(Duration::from_millis(40), recv(&mut ws))
+            .await
+            .is_err()
+    );
     let flusher = crate::wal_sync::WalSyncFlusher::with_runner(
         Duration::ZERO,
         1,
@@ -201,9 +205,11 @@ async fn strict_sync_failure_leaves_an_unknown_gap_before_a_failed_write() {
     assert_eq!(stats.synced_through, 0);
     assert_eq!(stats.sync_failures, 1);
     send(&mut ws, request("second")).await;
-    assert!(tokio::time::timeout(Duration::from_millis(40), ws.next())
-        .await
-        .is_err());
+    assert!(
+        tokio::time::timeout(Duration::from_millis(40), recv(&mut ws))
+            .await
+            .is_err()
+    );
     tokio::time::pause();
     tokio::time::advance(Duration::from_secs(31)).await;
     tokio::time::resume();
@@ -237,7 +243,16 @@ async fn j1_j10_and_d1_d10_track_each_owner_frontier_and_actual_mode() {
                 let engine = state.topics.engine_for(Some(&topic)).await.unwrap();
                 lanes.push(engine.read().await.durable_lane().unwrap().clone());
             }
-            // No background flusher. Strict requests have to wait for local sync.
+            // Advisory owners remain unsynced. Drive all strict lanes so a
+            // grouped run can reach its highest floor before the first ACK.
+            if strict {
+                let flusher = crate::wal_sync::WalSyncFlusher::new(
+                    Duration::from_millis(5),
+                    2,
+                    state.counters.clone(),
+                );
+                tokio::spawn(flusher.run(state.topics.wal_sync.clone()));
+            }
             for n in 0..count * 3 {
                 let topic = format!("book{}", n % count);
                 let mut frame = json!({"op":"PUBLISH","rid":n.to_string(),"topic":topic,
@@ -250,16 +265,6 @@ async fn j1_j10_and_d1_d10_track_each_owner_frontier_and_actual_mode() {
             for n in 0..count * 3 {
                 let lane = &lanes[n % count];
                 let offset = (n / count + 1) as u64;
-                if strict {
-                    tokio::time::timeout(Duration::from_secs(3), async {
-                        while lane.wal_sync_stats().written_through < offset {
-                            tokio::task::yield_now().await;
-                        }
-                    })
-                    .await
-                    .unwrap();
-                    lane.flush_wal().unwrap();
-                }
                 let msg = recv(&mut ws).await;
                 assert_eq!(msg["rid"], n.to_string());
                 assert_eq!(msg["offset"], offset.to_string());
