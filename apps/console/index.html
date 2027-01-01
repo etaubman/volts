@@ -77,6 +77,7 @@
             <div class="nav-label">Data &amp; Queries</div>
             <button type="button" class="nav-item" data-panel="panel-sow" data-icon="topics"><span>Topics &amp; SOW</span></button>
             <button type="button" class="nav-item" data-panel="panel-subscribers" data-icon="subscriber"><span>Subscribers</span></button>
+            <button type="button" class="nav-item" data-panel="panel-connections" data-icon="topics"><span>Connections</span></button>
             <button type="button" class="nav-item" data-panel="panel-joins" data-icon="database"><span>Views &amp; Joins</span></button>
             <button type="button" class="nav-item" data-panel="panel-schema" data-icon="database"><span>Schemas</span></button>
             <button type="button" class="nav-item" data-panel="panel-sql" data-icon="terminal"><span>SQL Studio</span></button>
@@ -619,6 +620,18 @@
               <p class="hint panel-hint">R5 verification gate manifests (C01–C07, G01–G06, U08, X15); comparative ratios stay EXTERNAL_UNATTACHED without a reference broker</p>
             </div>
             <pre id="parity-view" class="mono-block panel-scroll-fill" aria-live="polite">loading parity evidence…</pre>
+          </section>
+          <section id="panel-connections" class="view-panel" role="tabpanel" hidden tabindex="0">
+            <h2>Connections · offline inspection</h2>
+            <strong>Static plan · runtime status and lag unavailable</strong>
+            <p>Choose the public JSON report from <code>volts-connect inspect</code>. Keep route files and credentials outside the browser.</p>
+            <input id="route-report" aria-label="Inspection report" type="file" accept=".json">
+            <button type="button" id="route-clear">Clear report</button>
+            <p id="route-summary" role="status">No report loaded</p>
+            <div class="schema-pair">
+              <select id="route-list" size="8" aria-label="Routes"></select>
+              <output id="route-detail"></output>
+            </div>
           </section>
           <section id="panel-schema" class="view-panel" role="tabpanel" hidden tabindex="0">
             <h2 class="panel-title">Schemas</h2>

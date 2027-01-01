@@ -179,3 +179,9 @@ Serve `apps/console/dist` via `BrokerConfig.static_ui_dir` or a static host. Con
 ### Inspect the active topic
 
 In Schemas, **Inspect active topic** opens a separate read session to the active endpoint. It requests the existing dx_read_v1 extension and reports the description's generation, observed offset, key, mode and declared schema identity. Review a proposal to compare its fingerprint with that observation. Inspect again to refresh. Changing topic or endpoint clears the observation. An unavailable extension, denied read or undeclared schema gives no compatibility verdict from the broker. Local review remains available without this read.
+
+### Connections offline inspection
+
+Run `volts-connect inspect route.json other.json > inspection.json` with the nested Connect CLI. Check the exit status before using the report. The compiler checks the plan together and emits only public route IDs, topics, directions, adapters, profiles and signatures. Use public IDs and topics of 1–128 ASCII letters, digits, dots, hyphens or underscores. Never select route files or include credentials in those names.
+
+Open the console with `?connections=offline` and choose **Connections**. Load the report (up to 500 routes and 512 KiB), then use arrow keys to inspect each direction. Clear releases the report. No Connect requests are made. The plan is static and says nothing about deployment, lag or health.

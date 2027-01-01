@@ -1946,3 +1946,11 @@ textarea:focus-visible {
 
 .topic-inspection { display: flex; flex-wrap: wrap; gap: 0.65rem; align-items: start; background: var(--panel); padding: 0.6rem; }
 #schema-observed { flex: 1 1 26rem; white-space: pre-line; font: var(--fs)/1.5 var(--mono); }
+
+#panel-connections { padding: 1rem; overflow: auto; font-size: var(--fs); }
+#panel-connections strong, #route-summary { color: var(--accent); }
+#panel-connections :focus-visible { outline: 2px solid var(--accent); }
+#route-report { max-width: 100%; margin-bottom: 0.6rem; }
+#route-list { height: 12rem; width: 100%; }
+#route-list option { padding: 0.35rem; }
+#route-detail { white-space: pre-line; overflow-wrap: anywhere; background: var(--panel); padding: 1rem; font: var(--fs)/1.65 var(--mono); }

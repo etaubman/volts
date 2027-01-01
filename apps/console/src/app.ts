@@ -1,3 +1,4 @@
+import { wireConnections } from "./connections/inspection.js";
 import {
   VoltsSession,
   VoltsError,
@@ -2154,6 +2155,7 @@ export function bootConsole(): void {
   updateThemeToggleUi();
   closeInspector();
   wireEndpoints();
+  wireConnections(location.search);
   wireNavigation();
   const viewsPinInput = document.getElementById("views-pin-refresh") as HTMLInputElement | null;
   if (viewsPinInput) {
