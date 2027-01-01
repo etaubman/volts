@@ -21,6 +21,10 @@ P00 baseline numbers were recorded before this ratification. They remain ground 
 
 P03 is a behavior-preserving publish refactor. It does not activate independent-topic publish and does not claim the Track A benefit or rate-gate thresholds. Those measurements wait until the mode is implemented. Owner i9-13900KF WSL2 paired runs remain BLOCKED on this guest.
 
+## P04
+
+P04 implements volatile independent-topic staging and advertises `dx_multi_topic_publish_v1` when the switch is on. Dispatch is still serial, so Track A benefit and rate-gate thresholds are not claimed here. Owner i9-13900KF WSL2 paired runs remain BLOCKED on this guest.
+
 ## Track B · P07–P09
 
 Host: 4-CPU cloud guest. Candidate revision is the P09 branch with `--dx-commit-wake`. Control is the same binary with the switch off. Five interleaved rounds. Latency is client publish-to-CHANGE.

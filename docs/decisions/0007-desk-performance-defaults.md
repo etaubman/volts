@@ -17,7 +17,7 @@ Desk Performance plans four opt-in tracks: multi-topic publish batching, event-d
 - Every new switch is off by default: `--multi-topic-publish`, `--dx-commit-wake`, `--dx-view-batches`, `--dx-share-plans`, `--dx-plan-shadow`.
 - `dx_view_batches` and `dx_share_plans` require `dx_commit_wake`. `dx_plan_shadow` requires `dx_share_plans`. Unsupported combinations fail startup.
 - Declared capability stays separate from per-request activation. An unnegotiated new-mode field is rejected with `UNSUPPORTED_CAPABILITY` before any write or subscription change.
-- Advertise a new capability only after that mode is implemented and passing its acceptance tests. This revision does not advertise `dx_multi_topic_publish_v1`, `dx_view_batch_v1`, or any other new Desk Performance capability, even when the matching switch is on.
+- Advertise a new capability only after that mode is implemented and passing its acceptance tests. P04 advertises `dx_multi_topic_publish_v1` when `--multi-topic-publish` is on. `dx_view_batch_v1` and the other unimplemented Desk Performance capabilities stay unadvertised.
 - Hot-path Desk Performance tracing stays off unless `VOLTS_DESK_TRACE=on`.
 - The 16 Desk Performance thresholds are ratified unchanged and frozen in `docs/desk-performance/frozen-thresholds.json`. Do not edit a frozen value after a result.
 
