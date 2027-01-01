@@ -13,6 +13,9 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -Dwarnings
+  # Runner images can inherit a shared cache daemon. A mid-compile
+  # connection reset aborts Cargo even with server I/O fallback enabled.
+  RUSTC_WRAPPER: ""
 
 jobs:
   changes:
