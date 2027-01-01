@@ -1837,3 +1837,29 @@ textarea:focus-visible {
   #panel-sow .topics-wrap { height: 4.3rem; }
   #panel-live table { min-width: 540px; }
 }
+
+#order-tools:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  padding: 0.5rem;
+  border-bottom: 1px solid var(--border);
+}
+#order-status { flex-basis: 100%; color: var(--accent); overflow-wrap: anywhere; }
+#order-tools button:disabled { opacity: 0.55; }
+#order-tools :focus-visible { outline: 2px solid var(--accent); }
+#inspector-body.comparing { white-space: normal; overflow-wrap: anywhere; }
+.order-diff { table-layout: fixed; border-collapse: collapse; width: 100%; }
+.order-diff th, .order-diff td {
+  width: 50%;
+  padding: 0.5rem;
+  text-align: left;
+  vertical-align: top;
+  border: 1px solid var(--border-strong);
+}
+.order-diff th { background: var(--panel); }
+.order-diff thead th { color: var(--accent); }
+.order-diff td { white-space: pre-wrap; }
+@media (max-width: 960px) {
+  .workspace .inspector-drawer { max-width: 100%; }
+}

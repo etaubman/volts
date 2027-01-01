@@ -346,7 +346,7 @@
                     <th scope="col">Desk</th>
                   </tr>
                 </thead>
-                <tbody></tbody>
+                <tbody tabindex="0" aria-label="Orders, use arrow keys and Enter to inspect"></tbody>
               </table>
             </div>
           </section>
@@ -614,6 +614,13 @@
               <h2>Inspector</h2>
               <button type="button" id="inspector-copy-json" class="btn-sm" title="Copy JSON">Copy JSON</button>
               <button type="button" id="inspector-close" class="icon-btn" aria-label="Close inspector">×</button>
+            </div>
+            <div id="order-tools" hidden>
+              <button id="order-pin" class="btn-sm" type="button">Pin order</button>
+              <button id="order-compare" class="btn-sm" type="button" disabled>Compare with latest</button>
+              <button id="order-follow" class="btn-sm" type="button">Follow again</button>
+              <button id="order-copy" class="btn-sm" type="button" disabled>Copy diff</button>
+              <span id="order-status" role="status"></span>
             </div>
             <div id="inspector-body" class="inspector-scroll mono-block"></div>
           </aside>

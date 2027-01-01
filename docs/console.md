@@ -21,7 +21,7 @@ cargo run --locked -p volts-broker -- --ws-bind 127.0.0.1:9000 --admin-bind 127.
 
 1. Open [the console](http://127.0.0.1:8080/) or the local URL printed by Vite. Select **Same-origin proxy** and **events**. A [demo broker](OPERATOR_RUNBOOK.md) initially selects `td.orders`.
 2. Open **Topics & SOW** and choose **Publish test** once. This writes a real working order under a `test-` key. Select the row to inspect its current state.
-3. Open **Live Stream & SOW**. Search for that key and click its `UPSERT` to see the received frame. Copy the JSON before another frame replaces the inspector contents.
+3. Open **Live Stream & SOW**. Search for that key and click its `UPSERT` to see the received frame. Selecting a full order holds that version in the inspector. Choose **Follow again** to resume automatic updates.
 4. For a moving example, open a third terminal and run `./examples/javascript/run.sh`. The order keeps its key as its filled quantity changes. Find the two writes on the tape and the latest value in the grid.
 
 For a short workload on `events`, run this from the repository root.
@@ -68,6 +68,15 @@ Use the sidebar to move between these views.
 - Search the retained tape by topic, key, operation or summary. Try `test-` or `/upsert/`. Enable **Show PROGRESS** to include progress frames.
 
 The tape holds 400 entries and renders up to 120 matches. A busy feed can displace a frame while the display is paused.
+
+### Compare an order
+
+Select a full order in the grid or an `UPSERT` in the tape. You can focus either table body, use the arrow keys and press Enter. **Pin order** keeps the selected image after tape eviction. **Compare with latest** reads the same key in the accepted view, even during display pause. Repeat the comparison for a new reading. **Follow again** releases the pair.
+
+The inspector shows each observation's position, subscription epoch and row version when available. A grid position describes the view when painted. A tape position describes the received update. The comparison cannot reconstruct intervening history. It distinguishes a filter exit from deletion when the removal was observed. Otherwise the reason is unavailable.
+
+**Copy diff** copies only changed top-level fields and identifying metadata. An absent side is omitted from JSON. An explicit null remains null. One pair per tab is limited to 1 MiB of serialized images. Partial frames are ineligible. A subscription switch, disconnect or loss of access clears the pin.
+
 
 ## SOW explorer
 

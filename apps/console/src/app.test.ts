@@ -189,6 +189,73 @@ describe("Operations Console", () => {
     expect(text("#sow-live-badge")).toBe("STALE");
   });
 
+  it("selects same-millisecond versions, survives eviction and clears pins on denial", async () => {
+    const peer = await start();
+    const send = (op: string, extra = {}) => peer.receive({ op, sid: "console-1", epoch: 1, ...extra });
+    send("SNAPSHOT_BEGIN");
+    send("SNAPSHOT_END");
+    for (const filled of ["101", "102", "103"]) {
+      send("UPSERT", { key: "order", offset: filled, data: { filled, desk: "unchanged" } });
+    }
+    await tick();
+    const rows = Array.from(document.querySelectorAll<HTMLTableRowElement>("#tape tr")).filter(row => row.textContent?.includes("UPSERT"));
+    expect(new Set(rows.map(row => row.dataset.key)).size).toBe(3);
+    for (const row of rows) {
+      row.click();
+      expect(text("#inspector-body")).toContain(row.textContent!.match(/10[123]/)![0]);
+    }
+    rows.find(row => row.textContent?.includes("101"))!.click();
+    el("#order-pin").click();
+    el("#live-pause-toggle").click();
+    for (let i = 0; i < 405; i++) send("UPSERT", { key: "other", offset: String(i+104), data: {} });
+    el("#order-compare").click();
+    expect(text("#inspector-body")).toContain("Position 101");
+    expect(text("#inspector-body")).toContain("Position 508");
+    expect(text("#inspector-body")).toContain("103");
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    el("#order-copy").click();
+    expect(writeText.mock.calls[0][0]).not.toContain("unchanged");
+    send("REMOVE", { key: "order", offset: "509", reason: "FILTER_EXIT" });
+    el("#order-compare").click();
+    expect(text("#inspector-body")).toContain("Filter exit");
+    el("#live-pause-toggle").click();
+    el("#filter-preview").click();
+    peer.receive({ op: "ERROR", code: "NOT_ENTITLED", rid: "console-2" });
+    expect(el("#order-tools").hidden).toBe(false);
+    peer.receive({ op: "ERROR", code: "POLICY_CHANGED" });
+    await tick();
+    expect(el("#order-tools").hidden).toBe(true);
+    expect(text("#inspector-body")).not.toContain("101");
+    expect(text("#sow-grid")).not.toContain("other");
+  });
+
+  it("pins the painted grid version by keyboard, follows again and clears on reconnect", async () => {
+    const peer = await start();
+    const send = (op: string, extra = {}) => peer.receive({ op, sid: "console-1", epoch: 1, ...extra });
+    send("SNAPSHOT_BEGIN", { cut: { 0: "51" } });
+    send("ROWS", { rows: [{ key: "order", data: { filled: "4" } }] });
+    send("SNAPSHOT_END");
+    await tick();
+    send("UPSERT", { key: "order", offset: "52", data: { filled: "5" } });
+    key("#sow-grid tbody", "Home");
+    key("#sow-grid tbody", "Enter");
+    el("#order-pin").click();
+    el("#order-compare").click();
+    expect(text("#inspector-body")).toContain("Position 51");
+    expect(text("#inspector-body")).toContain("Position 52");
+    el("#order-follow").click();
+    send("UPSERT", { key: "next", offset: "53", data: {} });
+    await tick();
+    expect(text("#inspector-body")).toContain("next");
+    el("#sow-grid tbody tr").click();
+    el("#order-pin").click();
+    peer.close();
+    await tick();
+    expect(el("#order-tools").hidden).toBe(true);
+    expect(text("#inspector-body")).toBe("");
+  });
+
   it("ignores messages and delayed closes from replaced sessions and reconnects on a real close", async () => {
     const old = await start();
     input("#topic-select", "orders", "change");

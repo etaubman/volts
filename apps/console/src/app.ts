@@ -8,6 +8,7 @@ import {
   type TradeEvent,
 } from "@volts/client";
 import { GridSubscriptions } from "./subscriptions.js";
+import { OrderPin, observeOrder, renderComparison, type Observation } from "./order_pin.js";
 import StoreWorker from "./worker?worker";
 import { brokerConfig } from "./config.js";
 import { BatchedFlush } from "./batch.js";
@@ -54,8 +55,6 @@ import {
 import { queueMonitorRows } from "./queue_rows.js";
 import {
   summarizeWireMessage,
-  tapeFrameIdentity,
-  tapeRowKey,
 } from "./tape_summary.js";
 import { onSessionClose } from "./session_hooks.js";
 import {
@@ -100,6 +99,7 @@ const JOINED_UI_LIMIT = 200;
 const adminBase = brokerConfig.adminBase;
 
 type TapeRow = {
+  ordinal: number;
   t: number;
   op: string;
   topic: string;
@@ -221,6 +221,7 @@ export function bootConsole(): void {
   let sqlResultGeneration = 0;
   const inspectorAuto = new InspectorAutoRender(
     (msg) => {
+      if (pin?.comparison) return;
       const theme = resolvedTheme(themeMode);
       inspectorEl.innerHTML = renderInspectorBody(msg, theme);
     },
@@ -238,6 +239,11 @@ export function bootConsole(): void {
   let subscriptions: GridSubscriptions | undefined;
   let acceptedFilter = filterInput.value;
   let session: VoltsSession | undefined;
+  let ordinal = 0;
+  const displayedRows = new Map<string, WireRow>();
+  let displayedPosition = "unknown";
+  let displayedSid: string | undefined;
+  let displayedEpoch: number | undefined;
   const tapeBuffer = new RingBuffer<TapeRow>(TAPE_CAP);
   let tapeFrozen: TapeRow[] | null = null;
   let tapePaused = false;
@@ -649,6 +655,35 @@ export function bootConsole(): void {
   let lastQueueRows: ReturnType<typeof queueMonitorRows> = [];
   let lastMetricDisplayRows: ReturnType<typeof filterMetricRows> = [];
 
+  let keyboardOrder: string | undefined;
+  let keyboardTape: string | undefined;
+  for (const body of [gridBody, tapeBody]) {
+    body.addEventListener("keydown", ev => {
+      const rows = Array.from(body.querySelectorAll<HTMLTableRowElement>("tr[data-key]"));
+      if (!rows.length) return;
+      const index = rows.findIndex(row => row.classList.contains("kbd-focus"));
+      let next: number;
+      switch (ev.key) {
+        case "Home": next = 0; break;
+        case "End": next = rows.length - 1; break;
+        case "ArrowDown": next = Math.min(index + 1, rows.length - 1); break;
+        case "ArrowUp": next = Math.max(index - 1, 0); break;
+        case "Enter":
+          ev.preventDefault();
+          rows[Math.max(index, 0)].click();
+          if (!orderTools.hidden && !pin) pinButton.focus();
+          return;
+        default: return;
+      }
+      ev.preventDefault();
+      rows[index]?.classList.remove("kbd-focus");
+      if (body === gridBody) keyboardOrder = rows[next].dataset.key;
+      else keyboardTape = rows[next].dataset.key;
+      rows[next].classList.add("kbd-focus");
+      rows[next].scrollIntoView?.({ block: "nearest" });
+    });
+  }
+
   function wireTapeDelegation(): void {
     if (tapeClickBound) {
       return;
@@ -689,8 +724,7 @@ export function bootConsole(): void {
 
   function syncTapeRowKeys(slice: TapeRow[]): void {
     for (const r of slice) {
-      const identity = tapeFrameIdentity({ ...r.raw, key: r.key || undefined }, r.t);
-      tapeRowByKey.set(tapeRowKey(r.t, r.op, identity), r);
+      tapeRowByKey.set(String(r.ordinal), r);
     }
   }
 
@@ -740,12 +774,11 @@ export function bootConsole(): void {
     patchTableBody(
       tapeBody,
       slice.map((r, i) => {
-        const identity = tapeFrameIdentity({ ...r.raw, key: r.key || undefined }, r.t);
-        const rowKey = tapeRowKey(r.t, r.op, identity);
+        const rowKey = String(r.ordinal);
         const prev = i > 0 ? slice[i - 1] : undefined;
         return {
           key: rowKey,
-          className: r.op === "ERROR" ? "tape-row-error" : "",
+          className: [r.op === "ERROR" ? "tape-row-error" : "", rowKey === keyboardTape ? "kbd-focus" : ""].join(" ").trim(),
           cellsHtml: liveTapeCells(r, prev),
         };
       }),
@@ -787,6 +820,11 @@ export function bootConsole(): void {
       selectedSowKey,
       sowGridCellCache,
     );
+    displayedRows.clear();
+    displayedSid = subscriptions?.active?.sid;
+    displayedEpoch = subscriptions?.active?.epoch;
+    displayedPosition = subscriptions?.active?.position ?? "unknown";
+    for (const item of visible) displayedRows.set(item.key, sow.rows.get(item.key)!);
     if (!visible.length) {
       const filterActive = Boolean(subscriptionFilter || searchQ.trim());
       const kind = classifyStreamEmpty({
@@ -800,6 +838,8 @@ export function bootConsole(): void {
       gridBody.innerHTML = streamEmptyRowHtml(5, kind, activeTopic, filterLabel);
       return;
     }
+    const focused = visible.find(row => row.key === keyboardOrder);
+    if (focused) focused.className += " kbd-focus";
     patchTableBody(gridBody, visible);
   }
 
@@ -811,16 +851,21 @@ export function bootConsole(): void {
         return;
       }
       selectedSowKey = tr.dataset.key;
-      const row = sow.rows.get(selectedSowKey);
+      const row = displayedRows.get(selectedSowKey);
       if (row) {
         openInspector();
         setInspector({
           op: "ROWS",
+          topic: activeTopic,
+          sid: displayedSid,
+          epoch: displayedEpoch,
+          offset: displayedPosition,
+          version: row.version,
           key: row.key,
           data: row.data,
         } as WireMessage);
       }
-      paintGrid();
+      if (!livePaused) paintGrid();
     });
   }
 
@@ -1074,7 +1119,98 @@ export function bootConsole(): void {
     brokerQueueTelemetry.textContent = lines.join("\n");
   }
 
+  const orderTools = document.getElementById("order-tools")!;
+  const orderStatus = document.getElementById("order-status")!;
+  const pinButton = document.querySelector<HTMLButtonElement>("#order-pin")!;
+  const compareButton = document.querySelector<HTMLButtonElement>("#order-compare")!;
+  const copyDiff = document.querySelector<HTMLButtonElement>("#order-copy")!;
+  const followButton = document.querySelector<HTMLButtonElement>("#order-follow")!;
+  let selectedOrder: Observation | undefined;
+  let pin: OrderPin | undefined;
+
+  function clearOrder(): void {
+    selectedOrder = pin = undefined;
+    lastInspectorMsg = null;
+    inspectorAuto.clear();
+    inspectorEl.replaceChildren();
+    inspectorEl.classList.remove("comparing");
+    orderTools.hidden = true;
+    orderStatus.textContent = "";
+    inspectorCopyBtn.hidden = false;
+    compareButton.disabled = copyDiff.disabled = true;
+    pinButton.disabled = false;
+  }
+
+  function clearOrderContext(): void {
+    clearOrder();
+    displayedRows.clear();
+    keyboardOrder = keyboardTape = undefined;
+    tapeRowByKey.clear();
+    tapeBuffer.clear();
+    tapeFrozen = livePaused || tapePaused ? [] : null;
+    tapeBody.replaceChildren();
+    overviewTapeBody.replaceChildren();
+  }
+
+  pinButton.addEventListener("click", () => {
+    if (!selectedOrder) return;
+    try {
+      pin = new OrderPin(selectedOrder);
+      for (const entry of tapeBuffer.toArray()) pin.observe(entry.raw);
+      pinButton.disabled = true;
+      inspectorCopyBtn.hidden = true;
+      compareButton.disabled = false;
+      orderStatus.textContent = `Pinned · ${selectedOrder.key} at ${selectedOrder.position}`;
+      compareButton.focus();
+    } catch (error) {
+      orderStatus.textContent = (error as Error).message;
+    }
+  });
+
+  compareButton.addEventListener("click", () => {
+    const current = subscriptions?.active;
+    if (!pin || !current || pin.image.sid !== current.sid || pin.image.epoch !== current.epoch ||
+        pin.image.topic !== activeTopic) return;
+    try {
+      const diff = pin.compare(current.grid.rows.get(pin.image.key), current.position);
+      inspectorEl.classList.add("comparing");
+      inspectorEl.innerHTML = renderComparison(diff);
+      copyDiff.disabled = false;
+      orderStatus.textContent = diff.reason ?? (diff.changes.length === 1 ? "1 changed field" : `${diff.changes.length} changed fields`);
+    } catch (error) {
+      copyDiff.disabled = true;
+      inspectorEl.replaceChildren();
+      orderStatus.textContent = (error as Error).message;
+    }
+  });
+  copyDiff.addEventListener("click", async () => {
+    const diff = pin?.comparison;
+    if (!diff) return;
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(diff, null, 2));
+      if (pin?.comparison === diff) orderStatus.textContent = "Diff copied";
+    } catch {
+      if (pin?.comparison === diff) orderStatus.textContent = "Clipboard unavailable";
+    }
+  });
+  followButton.addEventListener("click", () => {
+    const key = selectedOrder?.key;
+    clearOrder();
+    const row = key && subscriptions?.active?.grid.rows.get(key);
+    if (row) setInspector({ op: "ROWS", ...row, offset: subscriptions?.active?.position }, false);
+    else inspectorEl.textContent = "Following incoming events";
+    document.getElementById("inspector-close")?.focus();
+  });
+
   function setInspector(msg: WireMessage, immediate = true): void {
+    if (pin || (!immediate && selectedOrder)) return;
+    if (immediate) {
+      const current = subscriptions?.active;
+      selectedOrder = current && msg.sid === current.sid && msg.epoch === current.epoch
+        ? observeOrder(msg, activeTopic) : undefined;
+      orderTools.hidden = !selectedOrder;
+      orderStatus.textContent = selectedOrder ? "Selected · automatic follow paused" : "";
+    }
     lastInspectorMsg = msg;
     if (immediate) {
       inspectorAuto.renderExplicit(msg);
@@ -1112,6 +1248,7 @@ export function bootConsole(): void {
   }
 
   function handleMessage(msg: WireMessage): void {
+    pin?.observe(msg);
     const op = String(msg.op);
     const boundary =
       op === "SNAPSHOT_BEGIN" || op === "SNAPSHOT_END" || op === "REPLAY_BEGIN";
@@ -1130,6 +1267,7 @@ export function bootConsole(): void {
     }
 
     tapeBuffer.push({
+      ordinal: ++ordinal,
       t: Date.now(),
       op,
       topic: msgTopic,
@@ -1790,6 +1928,7 @@ export function bootConsole(): void {
     // Assign the replacement before calling close. The old session may still
     // finish opening, deliver queued frames or fire a late close. All three
     // paths check ownership before touching the display or scheduling a retry.
+    clearOrderContext();
     subscriptions?.dispose();
     subscriptions = undefined;
     showSubscription("Connecting…");
@@ -1818,12 +1957,14 @@ export function bootConsole(): void {
       const owner = subscriptions = new GridSubscriptions(current, activeTopic, (message) => {
         const active = owner.active;
         if (!active) {
+          if (pin || selectedOrder) clearOrder();
           statusEl.textContent = "Connected · stale";
           statusEl.classList.remove("ok");
         }
         if (active && active.grid !== sow) {
           statusEl.textContent = "Connected";
           statusEl.classList.add("ok");
+          clearOrderContext();
           sow = active.grid;
           acceptedFilter = active.where;
           selectedSowKey = "";
@@ -1845,7 +1986,31 @@ export function bootConsole(): void {
       current.onData((msg: WireMessage) => {
         if (session !== current) return;
         try {
-          if (owner.receive(msg)) handleMessage(msg);
+          const wasActive = owner.active;
+          const candidate = owner.pending;
+          const forward = owner.receive(msg);
+          const code = String(msg.code ?? msg.reason ?? "");
+          const denied = (msg.op === "ERROR" || msg.op === "END") &&
+            /DENIED|AUTH_|FORBIDDEN|PERMISSION|NOT_ENTITLED|POLICY_CHANGED/.test(code);
+          const refusedPreview = candidate?.preview &&
+            (msg.sid === candidate.sid || msg.rid === candidate.sid);
+          if (denied && (!refusedPreview || /AUTH_|POLICY_CHANGED/.test(code))) {
+            owner.dispose();
+            clearOrderContext();
+            sow = new SnapshotEpoch();
+            sowGridCellCache.clear();
+            gridBody.replaceChildren();
+            workerBridge.reset();
+            tradeEvents.length = 0;
+            tradeEventsRevision++;
+            analyticsSummary.textContent = "";
+            showSubscription("Access lost · " + code);
+            syncPanelLiveBadges();
+            current.close();
+            return;
+          }
+          if (wasActive && !owner.active) clearOrderContext();
+          if (forward) handleMessage(msg);
         } catch {
           subscriptionNotice.textContent = "Could not process delivery · reconnecting";
           current.close();
@@ -1853,8 +2018,9 @@ export function bootConsole(): void {
       });
       onSessionClose(current, () => {
         if (session !== current) return;
+        clearOrderContext();
         owner.dispose();
-        showSubscription("Disconnected · preview cleared");
+        if (!subscriptionNotice.textContent?.startsWith("Access lost")) showSubscription("Disconnected · preview cleared");
         wsLinkState = "disconnected";
         syncPanelLiveBadges();
         statusEl.textContent = "disconnected";
@@ -2180,7 +2346,7 @@ export function bootConsole(): void {
   streamFilterInput?.addEventListener("input", () => uiFlush.schedule());
   const inspectorCopyBtn = document.getElementById("inspector-copy-json") as HTMLButtonElement;
   inspectorCopyBtn?.addEventListener("click", async () => {
-    if (!lastInspectorMsg) {
+    if (!lastInspectorMsg || pin) {
       return;
     }
     const text = JSON.stringify(lastInspectorMsg, null, 2);
@@ -2326,11 +2492,7 @@ export function bootConsole(): void {
 
   function findTapeByRowKey(rowKey: string): TapeRow | undefined {
     const rows = tapeFrozen ?? tapeBuffer.toArray();
-    return rows.find(
-      (r) =>
-        tapeRowKey(r.t, r.op, tapeFrameIdentity({ ...r.raw, key: r.key || undefined }, r.t)) ===
-        rowKey,
-    );
+    return rows.find(r => String(r.ordinal) === rowKey);
   }
 
   subscribersTableBody.addEventListener("click", (ev) => {
