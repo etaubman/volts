@@ -443,14 +443,14 @@ Add `AND /status = 'ONLINE'` and subscribe again. The completed reading disappea
 Shell
 
 ```
-git log v0.1.4..main --oneline
+git log v0.1.4..v0.2.0 --oneline
 ```
 
-Changes on `main` since tag v0.1.4, prepared for v0.2.0. v0.2.0 is not tagged yet. The [changelog](https://volts.ethantaubman.com/#changelog) has the release notes.
+Changes in [v0.2.0](https://github.com/etaubman/volts/releases/tag/v0.2.0) since tag v0.1.4. The [changelog](https://volts.ethantaubman.com/#changelog) has the release notes.
 
 ## Shipped capabilities[#](https://volts.ethantaubman.com/#whats-new/whats-new-shipped)
 
-Since v0.1.4, `main` adds five Desk Performance broker switches, all off by default. `--dx-commit-wake` moves ordinary `SUBSCRIBE_QUERY` and `SUBSCRIBE_CHANGES` workers from the 20 ms poll to a commit signal. `--multi-topic-publish`, `--dx-view-batches` and `--dx-share-plans` are reserved in this revision, and `--dx-plan-shadow` only records shadow registry attaches. VOLTS Connect F00–F06 adds a separate `connect/` workspace; the broker does not start it, and no external adapter ships. See [Changelog](https://volts.ethantaubman.com/#changelog).
+v0.2.0 adds five Desk Performance broker switches, all off by default. `--dx-commit-wake` moves ordinary `SUBSCRIBE_QUERY` and `SUBSCRIBE_CHANGES` workers from the 20 ms poll to a commit signal. `--multi-topic-publish` stages eligible volatile publishes by topic; dispatch is still serial, so no throughput benefit is claimed. `--dx-view-batches` and `--dx-share-plans` are reserved, and `--dx-plan-shadow` only records shadow registry attaches. VOLTS Connect F00–F06 adds a separate `connect/` workspace; the broker does not start it, and no external adapter ships. See [Changelog](https://volts.ethantaubman.com/#changelog).
 
 v0.1.4 includes raw `SUBSCRIBE_VIEWPORT` windows, negotiated live queries, and opt-in transactions and named queues.
 

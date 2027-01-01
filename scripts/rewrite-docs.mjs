@@ -140,7 +140,7 @@ const leads = {
   guides: "Short task recipes with the commands and programs in this checkout.",
   changelog: "Release notes for Volts, starting with v0.1.4.",
   about: "Developer documentation for Volts JSON v1 and broker operation.",
-  "whats-new": "Changes on main since tag v0.1.4, prepared for v0.2.0. v0.2.0 is not tagged yet. The changelog has the release notes.",
+  "whats-new": "Changes in v0.2.0 since tag v0.1.4. The changelog has the release notes.",
   "use-cases": "Each page is a deployment pattern with real flags, client calls and limits.",
   "use-live-grid": "A browser grid needs the current rows, then later changes, including when a slow tab cannot apply every intermediate value.",
   "use-replication": "A second host needs the same keyed documents and a rehearsed promotion path.",
@@ -784,10 +784,10 @@ const home = `<section class="page home" data-key="home" id="page-home">
 
 const newPages = {
   roadmap: renderRoadmapBody(roadmapData),
-  "whats-new": `${codebox("Shell", "git log v0.1.4..main --oneline")}
-<p class="lead">Changes on <code>main</code> since tag v0.1.4, prepared for v0.2.0. v0.2.0 is not tagged yet. The <a href="#changelog">changelog</a> has the release notes.</p>
+  "whats-new": `${codebox("Shell", "git log v0.1.4..v0.2.0 --oneline")}
+<p class="lead">Changes in <a href="https://github.com/etaubman/volts/releases/tag/v0.2.0">v0.2.0</a> since tag v0.1.4. The <a href="#changelog">changelog</a> has the release notes.</p>
 <h2 id="whats-new-shipped">Shipped capabilities<a class="anchor" href="#whats-new/whats-new-shipped">#</a></h2>
-<p>Since v0.1.4, <code>main</code> adds five Desk Performance broker switches, all off by default. <code>--dx-commit-wake</code> moves ordinary <code>SUBSCRIBE_QUERY</code> and <code>SUBSCRIBE_CHANGES</code> workers from the 20 ms poll to a commit signal. <code>--multi-topic-publish</code>, <code>--dx-view-batches</code> and <code>--dx-share-plans</code> are reserved in this revision, and <code>--dx-plan-shadow</code> only records shadow registry attaches. VOLTS Connect F00–F06 adds a separate <code>connect/</code> workspace; the broker does not start it, and no external adapter ships. See <a href="#changelog">Changelog</a>.</p>
+<p>v0.2.0 adds five Desk Performance broker switches, all off by default. <code>--dx-commit-wake</code> moves ordinary <code>SUBSCRIBE_QUERY</code> and <code>SUBSCRIBE_CHANGES</code> workers from the 20 ms poll to a commit signal. <code>--multi-topic-publish</code> stages eligible volatile publishes by topic; dispatch is still serial, so no throughput benefit is claimed. <code>--dx-view-batches</code> and <code>--dx-share-plans</code> are reserved, and <code>--dx-plan-shadow</code> only records shadow registry attaches. VOLTS Connect F00–F06 adds a separate <code>connect/</code> workspace; the broker does not start it, and no external adapter ships. See <a href="#changelog">Changelog</a>.</p>
 <p>v0.1.4 includes raw <code>SUBSCRIBE_VIEWPORT</code> windows, negotiated live queries, and opt-in transactions and named queues.</p>
 <h2 id="whats-new-docs">New documentation<a class="anchor" href="#whats-new/whats-new-docs">#</a></h2>
 <p>This guide added query, use-case and architecture pages after the tag. Those pages describe the checkout, not a new product release.</p>
@@ -1064,7 +1064,7 @@ const llms = `# Volts · Developer guide
 
 > Volts is a Rust broker for keyed documents, filtered snapshots and live change streams.
 
-This is the developer guide for the v0.2.0 release candidate on main. The previous product tag is v0.1.4 (35804e91). Published at https://volts.ethantaubman.com/. The full guide text is at https://volts.ethantaubman.com/llms-full.txt.
+This is the developer guide for Volts on main, released as v0.2.0. The previous product tag is v0.1.4 (35804e91). Published at https://volts.ethantaubman.com/. The full guide text is at https://volts.ethantaubman.com/llms-full.txt.
 
 ## Full guide
 
