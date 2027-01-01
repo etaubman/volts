@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "workers/protocol",
     "crates/contract",
     "crates/store",
     "crates/runtime",
