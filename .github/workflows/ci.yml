@@ -431,6 +431,10 @@ jobs:
           npm run typecheck
           npm run coverage
           npm run build
+      - name: Benchmark reporter
+        run: |
+          node scripts/test-paired-bench.mjs
+          node scripts/paired-bench.mjs --rescore docs/desk-performance/evidence/*.json
       - name: Public guide
         run: |
           apps/console/node_modules/.bin/playwright install --with-deps chromium
