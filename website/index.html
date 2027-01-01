@@ -6519,7 +6519,7 @@ curl<span class="w"> </span>-fsS<span class="w"> </span>http://127.0.0.1:8080/ad
 <p>Every switch below is off by default. There is no environment variable or config-file key for these switches; pass them on the <code>volts-broker</code> command line. Flag definitions are in <a href="https://github.com/etaubman/volts/blob/main/docs/../crates/volts-broker/src/main.rs"><code>crates/volts-broker/src/main.rs</code></a>, and the dependency checks are in <a href="https://github.com/etaubman/volts/blob/main/docs/../crates/volts-broker/src/desk_performance.rs"><code>crates/volts-broker/src/desk_performance.rs</code></a>.</p>
 <div class="tablewrap"><table><thead><tr><th>Switch</th><th>Default</th><th>Requires</th><th>Behavior on <code>main</code> at <code>bed55bb</code></th><th>Status</th></tr></thead><tbody>
 <tr><td><code>--dx-commit-wake</code></td><td>Off</td><td>none</td><td>Ordinary <code>SUBSCRIBE_QUERY</code> and <code>SUBSCRIBE_CHANGES</code> workers drain on the commit signal. Protected and market DX output use separate queues. Joins, windows and aggregates keep the 20 ms poll.</td><td>Opt-in, works when enabled</td></tr>
-<tr><td><code>--multi-topic-publish</code></td><td>Off</td><td>none</td><td>Reserved. A publish with <code>independentTopics: true</code> is still rejected, and WELCOME does not advertise <code>dx_multi_topic_publish_v1</code>.</td><td>Experimental, reserved</td></tr>
+<tr><td><code>--multi-topic-publish</code></td><td>Off</td><td>none</td><td>Stages already-available volatile publishes by canonical topic when a publisher-only session negotiates <code>dx_multi_topic_publish_v1</code> and sets <code>independentTopics: true</code>. Dispatch is still serial and replies keep session order. Journaled brokers stay serial.</td><td>Experimental: staging works; no throughput benefit yet</td></tr>
 <tr><td><code>--dx-view-batches</code></td><td>Off</td><td><code>--dx-commit-wake</code></td><td>Reserved. Exact query delivery stays in force, and no <code>QUERY_DIFF_BATCH</code> frames are sent.</td><td>Experimental, reserved</td></tr>
 <tr><td><code>--dx-share-plans</code></td><td>Off</td><td><code>--dx-commit-wake</code></td><td>Each live query keeps a private evaluator unless <code>--dx-plan-shadow</code> is also on.</td><td>Experimental, reserved</td></tr>
 <tr><td><code>--dx-plan-shadow</code></td><td>Off</td><td><code>--dx-share-plans</code></td><td>Records shadow registry attaches. Private output stays authoritative.</td><td>Experimental, diagnostics only</td></tr>
@@ -6580,13 +6580,17 @@ curl<span class="w"> </span>-fsS<span class="w"> </span>http://127.0.0.1:8080/ad
 <li><strong>Some gates not yet measured.</strong> All-user pooled p99, healthy-reader age, repair time and drain time have no live measurement yet.</li>
 <li><strong>View-batch reducers disagree.</strong> The TypeScript and Python <code>QUERY_DIFF_BATCH</code> fixture consumers can disagree depending on how a batch is split, and the Python consumer accepts some malformed input. A fix is open in <a href="https://github.com/etaubman/volts/pull/307">#307</a>. The broker does not send these frames in this revision.</li>
 <li><strong>Track C batch work deferred.</strong> P11 is open in <a href="https://github.com/etaubman/volts/pull/287">#287</a>. P12 and P13 are deferred.</li>
+<li><strong>Track A P05 and P06 open.</strong> Concurrent owner lanes (<a href="https://github.com/etaubman/volts/pull/298">#298</a>) conflict with <code>main</code>, and <a href="https://github.com/etaubman/volts/pull/299">#299</a> waits on it.</li>
 <li><strong>Track D P16 conflicting.</strong> <a href="https://github.com/etaubman/volts/pull/294">#294</a> conflicts with its base branch.</li>
 <li><strong>Connect F07 and later deferred.</strong> F07 is open in <a href="https://github.com/etaubman/volts/pull/306">#306</a>.</li>
 <li><strong>Connect scheduling, settlement and fencing defects.</strong> Review found defects in the Connect runtime, including byte accounting that does not follow record size and live records skipped without an error. The fix is deferred.</li>
 <li><strong>Stale help text.</strong> <code>--dx-commit-wake</code> help text does not describe the P08 behavior.</li>
 </ul>
 <h3 id="changelog-v0-2-0-later-additions">Later additions<a class="anchor" href="#changelog/changelog-v0-2-0-later-additions">#</a></h3>
-<p>Pull requests merged after <code>bed55bb</code> and before the tag will be listed here.</p>
+<ul>
+<li><strong>Independent-topic staging, Track A P04 (<a href="https://github.com/etaubman/volts/pull/297">#297</a>).</strong> With <code>--multi-topic-publish</code>, WELCOME advertises <code>dx_multi_topic_publish_v1</code>, and eligible publishes with <code>independentTopics: true</code> are grouped by canonical topic owner. Dispatch stays serial, so no Track A benefit or rate gate is claimed. See <a href="https://github.com/etaubman/volts/blob/main/docs/desk-performance/p04-topic-staging.md">P04 topic staging</a>.</li>
+<li><strong>Shared ranked evaluator, Track D P15 (<a href="https://github.com/etaubman/volts/pull/292">#292</a>).</strong> An incremental ranked evaluator with a retention ring, used as a shadow oracle. Private per-stream evaluators stay authoritative and shared delivery stays off. See <a href="https://github.com/etaubman/volts/blob/main/docs/desk-performance/p15-ranked-eval.md">P15 ranked evaluator</a>.</li>
+</ul>
 <h3 id="changelog-v0-2-0-upgrade-notes">Upgrade notes<a class="anchor" href="#changelog/changelog-v0-2-0-upgrade-notes">#</a></h3>
 <p>Follow <a href="https://github.com/etaubman/volts/blob/main/docs/runbooks/upgrade-rollback.md">upgrade and rollback</a>. This draft changes no default. A broker started without the new switches behaves as it did on <code>main</code> before them: serial publish runs, the 20 ms DX poll and exact query delivery. Leave every Desk Performance switch off to keep that behavior. Journal segment versions are unchanged by this draft.</p>
 <h2 id="changelog-volts-v0-1-4">Volts v0.1.4<a class="anchor" href="#changelog/changelog-volts-v0-1-4">#</a></h2>
@@ -7380,7 +7384,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 <td data-label="Phase">P04</td>
 <td data-label="Work">Stage already available input by topic</td>
 <td data-label="Requires">P03</td>
-<td data-label="Status">In progress</td>
+<td data-label="Status">Shipped, behind flag</td>
 <td data-label="PRs"><a href="https://github.com/etaubman/volts/pull/297">#297</a></td>
 </tr>
 <tr>
@@ -7496,7 +7500,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 <td data-label="Phase">P15</td>
 <td data-label="Work">Share the source cursor and ranked evaluator</td>
 <td data-label="Requires">P14</td>
-<td data-label="Status">In progress</td>
+<td data-label="Status">Shipped, behind flag</td>
 <td data-label="PRs"><a href="https://github.com/etaubman/volts/pull/292">#292</a></td>
 </tr>
 <tr>

@@ -16835,7 +16835,7 @@ Every switch below is off by default. There is no environment variable or config
 | Switch | Default | Requires | Behavior on `main` at `bed55bb` | Status |
 | --- | --- | --- | --- | --- |
 | `--dx-commit-wake` | Off | none | Ordinary `SUBSCRIBE_QUERY` and `SUBSCRIBE_CHANGES` workers drain on the commit signal. Protected and market DX output use separate queues. Joins, windows and aggregates keep the 20 ms poll. | Opt-in, works when enabled |
-| `--multi-topic-publish` | Off | none | Reserved. A publish with `independentTopics: true` is still rejected, and WELCOME does not advertise `dx_multi_topic_publish_v1`. | Experimental, reserved |
+| `--multi-topic-publish` | Off | none | Stages already-available volatile publishes by canonical topic when a publisher-only session negotiates `dx_multi_topic_publish_v1` and sets `independentTopics: true`. Dispatch is still serial and replies keep session order. Journaled brokers stay serial. | Experimental: staging works; no throughput benefit yet |
 | `--dx-view-batches` | Off | `--dx-commit-wake` | Reserved. Exact query delivery stays in force, and no `QUERY_DIFF_BATCH` frames are sent. | Experimental, reserved |
 | `--dx-share-plans` | Off | `--dx-commit-wake` | Each live query keeps a private evaluator unless `--dx-plan-shadow` is also on. | Experimental, reserved |
 | `--dx-plan-shadow` | Off | `--dx-share-plans` | Records shadow registry attaches. Private output stays authoritative. | Experimental, diagnostics only |
@@ -16931,6 +16931,8 @@ Not yet measured: all-user pooled p99, healthy-reader age, repair time and drain
 
 - **Track C batch work deferred.** P11 is open in [#287](https://github.com/etaubman/volts/pull/287). P12 and P13 are deferred.
 
+- **Track A P05 and P06 open.** Concurrent owner lanes ([#298](https://github.com/etaubman/volts/pull/298)) conflict with `main`, and [#299](https://github.com/etaubman/volts/pull/299) waits on it.
+
 - **Track D P16 conflicting.** [#294](https://github.com/etaubman/volts/pull/294) conflicts with its base branch.
 
 - **Connect F07 and later deferred.** F07 is open in [#306](https://github.com/etaubman/volts/pull/306).
@@ -16941,7 +16943,9 @@ Not yet measured: all-user pooled p99, healthy-reader age, repair time and drain
 
 ### Later additions[#](https://volts.ethantaubman.com/#changelog/changelog-v0-2-0-later-additions)
 
-Pull requests merged after `bed55bb` and before the tag will be listed here.
+- **Independent-topic staging, Track A P04 ([#297](https://github.com/etaubman/volts/pull/297)).** With `--multi-topic-publish`, WELCOME advertises `dx_multi_topic_publish_v1`, and eligible publishes with `independentTopics: true` are grouped by canonical topic owner. Dispatch stays serial, so no Track A benefit or rate gate is claimed. See [P04 topic staging](https://github.com/etaubman/volts/blob/main/docs/desk-performance/p04-topic-staging.md).
+
+- **Shared ranked evaluator, Track D P15 ([#292](https://github.com/etaubman/volts/pull/292)).** An incremental ranked evaluator with a retention ring, used as a shadow oracle. Private per-stream evaluators stay authoritative and shared delivery stays off. See [P15 ranked evaluator](https://github.com/etaubman/volts/blob/main/docs/desk-performance/p15-ranked-eval.md).
 
 ### Upgrade notes[#](https://volts.ethantaubman.com/#changelog/changelog-v0-2-0-upgrade-notes)
 
@@ -17524,7 +17528,7 @@ PRs[#296](https://github.com/etaubman/volts/pull/296), [#297](https://github.com
 | Phase | Work | Requires | Status | PRs |
 | --- | --- | --- | --- | --- |
 | P03 | Separate publish preparation from ordered release | P01 P02 | Shipped, behind flag | [#296](https://github.com/etaubman/volts/pull/296) |
-| P04 | Stage already available input by topic | P03 | In progress | [#297](https://github.com/etaubman/volts/pull/297) |
+| P04 | Stage already available input by topic | P03 | Shipped, behind flag | [#297](https://github.com/etaubman/volts/pull/297) |
 | P05 | Run independent owner lanes concurrently | P04 | In progress | [#298](https://github.com/etaubman/volts/pull/298) |
 | P06 | Qualify journaled writes and receipt boundaries | P05 | In progress | [#299](https://github.com/etaubman/volts/pull/299) |
 
@@ -17598,7 +17602,7 @@ PRs[#286](https://github.com/etaubman/volts/pull/286), [#292](https://github.com
 | Phase | Work | Requires | Status | PRs |
 | --- | --- | --- | --- | --- |
 | P14 | Define safe shared-plan identity and lifecycle | P08 | Shipped, behind flag | [#286](https://github.com/etaubman/volts/pull/286) |
-| P15 | Share the source cursor and ranked evaluator | P14 | In progress | [#292](https://github.com/etaubman/volts/pull/292) |
+| P15 | Share the source cursor and ranked evaluator | P14 | Shipped, behind flag | [#292](https://github.com/etaubman/volts/pull/292) |
 | P16 | Switch exact subscribers and isolate slow members | P09 P15 | In progress | [#294](https://github.com/etaubman/volts/pull/294) |
 
 ## SBE and pluggable codecs[#](https://volts.ethantaubman.com/#roadmap/e05)

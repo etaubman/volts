@@ -342,12 +342,12 @@
           "requires": [
             "P03"
           ],
-          "status": "In progress",
+          "status": "Shipped, behind flag",
           "prs": [
             {
               "number": 297,
               "url": "https://github.com/etaubman/volts/pull/297",
-              "merged": false
+              "merged": true
             }
           ],
           "gates": 4
@@ -650,12 +650,12 @@
           "requires": [
             "P14"
           ],
-          "status": "In progress",
+          "status": "Shipped, behind flag",
           "prs": [
             {
               "number": 292,
               "url": "https://github.com/etaubman/volts/pull/292",
-              "merged": false
+              "merged": true
             }
           ],
           "gates": 3
